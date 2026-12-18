@@ -241,10 +241,10 @@ export const OfflineRoadMapsPanel = {
         <span class="gx-step__num" aria-hidden="true"><i class="bi bi-cloud-download"></i></span>
         <div>
           <div class="gx-navigation__step-title">
-            <h3 class="gx-section__title">Offline Map Management</h3>
-            <span class="gx-starport-pill gx-starport-pill--danger">Mapbox only</span>
+            <h3 class="gx-section__title">Mapbox tiles</h3>
+            <span class="gx-starport-pill gx-starport-pill--soon">Map widget</span>
           </div>
-          <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
+          <p class="gx-note">Saves Mapbox road lines on your comma so the map widget keeps drawing roads with no cell signal. Speed limits and phone navigation don't use these. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
         </div>
       </div>
       <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to manage offline road maps.</p>

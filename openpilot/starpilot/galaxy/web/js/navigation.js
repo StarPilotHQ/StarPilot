@@ -321,9 +321,10 @@ export const NavigationPage = {
     go: { type: Function, default: null }, initialTab: { type: String, default: "route" }, tabs: { type: Array, required: true } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, tab: this.initialTab, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, mapboxOpen: false, googleOpen: false, searched: false,
     suggestions: [], suggestOpen: false, savedSuggestionPlaces: {}, favoritePicker: null, searchPending: false, resultsProvider: null,
-    suggestionsProvider: null, slowdownDraft: null } },
+    suggestionsProvider: null, slowdownDraft: null, spotlight: null } },
   watch: {
     initialTab(value) { this.tab = value },
+    tab(value) { if (value !== 'maps') this.spotlight = null },
     "data.slowdownAlphaLong"(locked) { if (locked) this.slowdownDraft = null },
   },
   computed: {
@@ -341,6 +342,13 @@ export const NavigationPage = {
           limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." },
         { value: "phone", label: "Use navigation from phone", detail: "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Waze and Apple Maps aren't supported.",
           limit: "Needs Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority." }]
+    },
+    phoneStatus() { return this.data?.phoneNavigationStatus || null },
+    phoneStatusLabel() {
+      const status = this.phoneStatus
+      if (!status) return "Waiting for the phone · nothing received yet"
+      const state = ({ receiving: "Receiving directions", ended: "Phone route ended", expired: "Phone went quiet" })[status.state] || status.state
+      return `${state} · ${Math.round(status.receivedAgeMs / 1000)}s ago`
     },
     directionChoice() { return this.data?.phoneNavigation ? "phone" : this.data?.routeProvider || "mapbox" },
     gpsChoices() { return GPS_MODES.map((mode) => ({ value: mode.value, label: mode.label, detail: mode.hint })) },
@@ -466,6 +474,19 @@ export const NavigationPage = {
       this.tab = tab
       this.go?.(tab === 'route' ? '/navigation' : `/navigation/${tab}`)
     },
+    // Jump to one of the Maps tab's two downloads. From a setup link it also glows and explains why it was opened.
+    async showMaps(group, spotlight = false) {
+      if (this.tab !== 'maps') this.selectTab('maps')
+      this.spotlight = spotlight ? group : null
+      await this.$nextTick()
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      const target = () => this.$refs[group === 'osm' ? 'osmMaps' : 'mapboxMaps']
+      const scroll = () => target()?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+      scroll()
+      // The route change scrolls to the top and the panels grow as they load: land again once they settle.
+      setTimeout(scroll, 450)
+      target()?.focus({ preventScroll: true })
+    },
     // The comma opens the link, looks the place up, turns navigation on and starts the route.
     async openShared(text) {
       if (await this.client.action('share', { text: String(text).slice(0, 8192) })) return
@@ -574,8 +595,22 @@ export const NavigationPage = {
           type="button" class="gx-btn" :class="tab === item.tab ? '' : 'gx-btn--tonal'" :aria-pressed="tab === item.tab" @click="selectTab(item.tab)">{{ item.name }}</button>
       </div>
       <div v-if="tab === 'maps'" class="gx-navigation__offline">
-        <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" />
-        <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
+        <section class="gx-card gx-navigation__map-intro" aria-label="Two kinds of offline maps">
+          <p class="gx-note">Your comma saves two separate kinds of map. Each one has its own download.</p>
+          <div class="gx-navigation__map-jumps">
+            <a class="gx-navigation__map-jump" href="#/navigation/maps" @click.prevent="showMaps('mapbox')"><i class="bi bi-map" aria-hidden="true"></i>
+              <span><strong>Mapbox tiles</strong><small>The map widget</small></span></a>
+            <a class="gx-navigation__map-jump" href="#/navigation/maps" @click.prevent="showMaps('osm')"><i class="bi bi-signpost-split" aria-hidden="true"></i>
+              <span><strong>OpenStreetMap</strong><small>Speed limits and navigation</small></span></a>
+          </div>
+        </section>
+        <div ref="mapboxMaps" tabindex="-1" class="gx-navigation__map-group">
+          <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" />
+        </div>
+        <div ref="osmMaps" tabindex="-1" class="gx-navigation__map-group" :class="{ 'gx-navigation__map-group--spotlight': spotlight === 'osm' }">
+          <GxNotice v-if="spotlight === 'osm'" icon="bi-stars" title="Download your area here">Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn.</GxNotice>
+          <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
+        </div>
       </div>
       <template v-else-if="tab === 'setup'">
         <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
@@ -710,24 +745,44 @@ export const NavigationPage = {
               @update:model-value="saveDirectionSource($event)" />
             <section v-if="data?.phoneNavigation" class="gx-card gx-navigation__section" aria-labelledby="phone-navigation-heading">
               <h3 id="phone-navigation-heading">Use navigation from phone</h3>
-              <p>Phone guidance needs no Mapbox key. An active comma route takes priority.</p>
-              <ol><li><strong>Android:</strong> in the Galaxy app, open Connections → Phone sharing → Share navigation with StarPilot. This is its own switch: Share notifications with StarPilot doesn't send directions. In the Android list that opens, tap Galaxy, turn on Allow notification access, then tap Allow. It reaches the comma over the Galaxy app's Bluetooth pairing (Connections → Add Bluetooth Phone Pairing) or over Wi-Fi (the comma's hotspot or the same network); Android doesn't need music pairing. Then start Google Maps navigation.</li>
-            <li><strong>iPhone:</strong> in the StarPilot BT app → Connection settings, set up Phone music first; iPhone needs this classic Bluetooth pairing or no turns reach the comma. Then Phone notifications (tap Pair, then Allow). Directions reach the comma over Bluetooth only, not Wi-Fi.</li>
-            <li><strong>Google Maps on iPhone:</strong> allow its notifications with Time Sensitive on, allow Live Activities, and turn on Glanceable directions while navigating in Google Maps settings. Don't keep Google Maps open on screen: lock the phone or switch apps, or no turns reach the comma.</li>
-            <li>Only Google Maps works, on both phones. Waze and Apple Maps aren't supported.</li></ol>
-          <p>On Android, open Connections → Debugging options → Notification details in the Galaxy app to see detected text, parsed turns, permission state and delivery results.</p>
-          <p>Phone guidance uses the instruction and distance provided by the notification. Downloaded maps can cross-check upcoming turns when available; missing or uncertain map data does not hide guidance. Missing distance and ETA stay unknown. Once downloaded maps confirm a turn, Turn slowdown distance applies with openpilot longitudinal, and with the blinker on, Automatic Turn Initiation can start the turn.</p>
-          <template v-if="data?.phoneNavigationStatus">
-            <p class="gx-note">Phone updates: {{data.phoneNavigationStatus.state}} · last received {{Math.round(data.phoneNavigationStatus.receivedAgeMs / 1000)}} seconds ago.
-              <span v-if="!data.phoneNavigation">Phone navigation is off on the comma.</span>
-              <span v-else-if="data.enabled && data.hasKey && data.destination">An active comma route overrides these updates.</span>
-            </p>
-            <p v-if="data.phoneNavigationStatus.instruction" class="gx-navigation__instruction">{{data.phoneNavigationStatus.instruction}}
-              <span v-if="data.phoneNavigationStatus.distanceMeters != null"> · {{distance(data.phoneNavigationStatus.distanceMeters)}}</span>
-              <span v-if="data.phoneNavigationStatus.remainingMeters != null && data.phoneNavigationStatus.remainingSeconds != null"> · {{distance(data.phoneNavigationStatus.remainingMeters)}} | {{Math.max(1, Math.round(data.phoneNavigationStatus.remainingSeconds / 60))}} min left</span>
-            </p>
-          </template>
-          <p v-else class="gx-note">No phone navigation update received yet. Enable forwarding and notification access in Galaxy on your Android phone.</p>
+              <p class="gx-note">Turns come from Google Maps on your phone. No Mapbox key needed. An active comma route takes priority.</p>
+              <p class="gx-navigation__gps-status" role="status">
+                <span class="gx-starport-pill" :class="phoneStatus?.state === 'receiving' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ phoneStatusLabel }}</span>
+                <small v-if="phoneStatus && data.enabled && data.hasKey && data.destination" class="gx-note">An active comma route overrides these updates.</small>
+              </p>
+              <p v-if="phoneStatus?.instruction" class="gx-navigation__instruction">{{ phoneStatus.instruction }}
+                <span v-if="phoneStatus.distanceMeters != null"> · {{ distance(phoneStatus.distanceMeters) }}</span>
+                <span v-if="phoneStatus.remainingMeters != null && phoneStatus.remainingSeconds != null"> · {{ distance(phoneStatus.remainingMeters) }} | {{ Math.max(1, Math.round(phoneStatus.remainingSeconds / 60)) }} min left</span>
+              </p>
+              <div class="gx-navigation__gps-guides">
+                <div class="gx-navigation__gps-card">
+                  <strong><i class="bi bi-android2" aria-hidden="true"></i> Android</strong>
+                  <ol class="gx-starport-mirror-steps">
+                    <li>In the Galaxy app, open <strong>Connections → Phone sharing</strong> and turn on <strong>Share navigation with StarPilot</strong>.</li>
+                    <li>In the Android list that opens, tap Galaxy, turn on <strong>Allow notification access</strong>, then tap <strong>Allow</strong>.</li>
+                    <li>Connect with the Galaxy app's Bluetooth pairing (<strong>Connections → Add Bluetooth Phone Pairing</strong>) or over Wi-Fi (the comma's hotspot or the same network). Music pairing isn't needed.</li>
+                    <li>Start navigation in Google Maps.</li>
+                  </ol>
+                  <p><strong>Not seeing turns?</strong> Only Share navigation sends directions; Share notifications is a separate switch. <strong>Connections → Debugging options → Notification details</strong> shows detected text, parsed turns, permission state and delivery results.</p>
+                </div>
+                <div class="gx-navigation__gps-card">
+                  <strong><i class="bi bi-apple" aria-hidden="true"></i> iPhone</strong>
+                  <ol class="gx-starport-mirror-steps">
+                    <li>In the StarPilot BT app → <strong>Connection settings</strong>, set up <strong>Phone music</strong> first. Without this Bluetooth pairing no turns reach the comma.</li>
+                    <li>Then set up <strong>Phone notifications</strong> (tap Pair, then Allow).</li>
+                    <li>For Google Maps, allow notifications with <strong>Time Sensitive</strong> on, allow <strong>Live Activities</strong>, and turn on <strong>Glanceable directions while navigating</strong> in Google Maps settings.</li>
+                    <li>Start navigation, then lock the phone or switch apps.</li>
+                  </ol>
+                  <p><strong>Not seeing turns?</strong> Google Maps must be off screen; turns arrive now and then, over Bluetooth only, not Wi-Fi.</p>
+                </div>
+              </div>
+              <p class="gx-note"><strong>Google Maps only.</strong> Waze and Apple Maps aren't supported.</p>
+              <GxNotice icon="bi-signpost-split">Turns show without offline maps. For the car to slow for turns and start them, download your area in
+                <a class="gx-link" href="#/navigation/maps" @click.prevent="showMaps('osm', true)">OpenStreetMap maps</a>.</GxNotice>
+              <details class="gx-starport-wiki"><summary>How phone guidance works</summary>
+                <p>Phone guidance uses the instruction and distance provided by the notification. Downloaded OpenStreetMap maps can cross-check upcoming turns when available; missing or uncertain map data does not hide guidance. Missing distance and ETA stay unknown. Mapbox tiles aren't used for this.</p>
+                <p>Once OpenStreetMap maps confirm a turn, Turn slowdown distance applies with openpilot longitudinal, and with the blinker on, Automatic Turn Initiation can start the turn.</p>
+              </details>
             </section>
             <div ref="gpsSetup" tabindex="-1" class="gx-navigation__gps">
               <ChoiceGroup label="Position" :model-value="data?.gpsSource || 'backup'" :options="gpsChoices" :disabled="!available || !data"

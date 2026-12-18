@@ -21,8 +21,7 @@
 .gx-vasm__editor label { display: grid; gap: 8px; }
 .gx-vasm__editor input[type=file] { max-width: 100%; }
 .gx-vasm__canvas { display: block; width: 100%; height: auto; min-width: 0; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); touch-action: none; }
-.gx-map-manager { padding: var(--panel-padding); }
-.gx-map-manager > .gx-section__header { margin: calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding)) 0; }
+.gx-map-manager { padding: var(--panel-padding); display: grid; gap: var(--sp-4, 16px); }
 .gx-map-manager__body { display: grid; gap: 14px; }
 .gx-map-manager__picker { display: grid; gap: 8px; }
 .gx-map-manager__regions { max-height: 420px; overflow-y: auto; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); }

@@ -355,14 +355,22 @@ export const MapOperationsPanel = {
   },
   template: `
     <section class="gx-card gx-map-manager" :inert="busy" :aria-busy="busy || undefined">
-      <div class="gx-section__header"><i class="bi bi-map"></i><span class="gx-section__title">Speed Limit Maps</span></div>
+      <div class="gx-offline-roads__head">
+        <span class="gx-step__num" aria-hidden="true"><i class="bi bi-signpost-split"></i></span>
+        <div>
+          <div class="gx-navigation__step-title">
+            <h3 class="gx-section__title">OpenStreetMap</h3>
+            <span class="gx-starport-pill gx-starport-pill--soon">Speed limits and navigation</span>
+          </div>
+          <p class="gx-note">Offline road data for speed limits, curve speeds and confirming phone navigation turns. Called Speed Limit Maps on the comma. Download another region to add coverage; regions you already downloaded stay available.</p>
+        </div>
+      </div>
       <div class="gx-map-manager__body">
-        <p class="gx-note">Offline speed-limit and curve data. Download another region to add coverage. Previously downloaded regions stay available.</p>
         <p v-if="mode !== 'local'">Parked map management is unavailable in the offline preview.</p>
         <template v-else>
           <template v-if="setup"><p role="status">{{ setup.packageReady ? 'Map service ready.' : 'Map service setup required.' }} {{ setup.snapshotReady ? 'An offline map database is saved and selected for the next Maps service start.' : setup.packageReady && !catalogError ? 'Choose a region to download its maps.' : '' }}</p>
             <p class="gx-note">{{ formatBytes(setup.freeDiskBytes) }} available storage. {{ setup.parked ? 'Parked downloads available.' : 'Park to download maps.' }}</p></template>
-          <GxNotice tone="danger" title="Speed Limit Maps error" v-if="needsSupport">
+          <GxNotice tone="danger" title="OpenStreetMap maps error" v-if="needsSupport">
             <p v-if="error && !(setup?.packageReady && error === 'Offline map package is unavailable on this device.')">{{ error }}</p>
             <p v-if="operation?.errorCode">{{ errorLabel(operation.errorCode) }} ({{ operation.errorCode }}).</p>
             <p>{{ packageDetail }}</p>
