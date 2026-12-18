@@ -6072,6 +6072,10 @@ class BirdsEyeRenderer(Widget):
       return x + LEAD_LENGTH / 2, y, heading
     now = self.clock()
     previous = self._vehicle_history.get(obj.track_id)
+    # A closing camera track at a different range can briefly match a new lead.
+    # Do not carry an opposing pose through a sideways turn into the lead.
+    if lead and previous is not None and obj.vx < -2.8 and abs(obj.x - x) > 3.5 and math.cos(previous[2] - heading) < -.7:
+      previous = None
     # A new range from a different source can be several metres away. Ease the correction
     # in the track's direction of motion. Never delay a closer lead while braking.
     speed = scene.v_ego or 0.
@@ -6217,10 +6221,15 @@ class BirdsEyeRenderer(Widget):
         if o.track_id in self._lead_cars or (o.vx < -4. and o.y * y <= 0.) or abs(x - o.x) > 3.5 + 0.17 * x:
           continue
         direct = abs(y - o.y) < OBJECT_LEAD_GAP[1]
-        if not direct:
+        # At low speed a recent match can flicker at the lateral cutoff.
+        # Allow a small release margin without renewing its timestamp.
+        last = self._lead_matches.get(o.track_id)
+        recent = (not direct and last is not None and 0. <= (scene.v_ego or 0.) < 5.
+                  and 0. < now - last[0] <= .12 and abs(last[1] - x) < 1. and abs(last[2] - y) < .25
+                  and abs(y - o.y) < OBJECT_LEAD_GAP[1] + .1)
+        if not direct and not recent:
           # During a turn the same vehicle sweeps across the frame before the fused lead catches up.
           # Require a recent direct match and plausible motion along the observed camera trajectory.
-          last = self._lead_matches.get(o.track_id)
           if last is None or not o.moving or o.score < 0.8 or o.vx < -2.:
             continue
           if abs(scene.steering_deg) < 25 and (now - last[0] > 0.25 or abs(o.y - y) > 2.05):

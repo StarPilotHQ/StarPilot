@@ -1470,3 +1470,45 @@ def test_divider_needs_sustained_oncoming_traffic_and_follows_approach():
   view._map_locked = False
   step()
   assert view._approach is None
+
+
+@pytest.mark.parametrize("vx,offset,angle,reset", [
+  (-4.8, 5.1, 3.34, True),
+  (-4.8, 5.1, -3.0, True),
+  (-4.8, 1., 3.34, False),
+  (-4.8, 5.1, .7, False),
+  (1., 5.1, 3.34, False),
+])
+def test_lead_rejects_opposing_pose_at_another_range(vx, offset, angle, reset):
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import LEAD_LENGTH
+  view, _ = _renderer_with_scene()
+  view.clock = lambda: 1.
+  scene = SimpleNamespace(v_ego=.85, braking=False, hard_brake=False)
+  car = Shown(VEHICLE, 17.5 - offset, -.6, 1., True, track_id=76, score=.94, vx=vx, vy=-3.)
+  view._vehicle_history[76] = (.875, 14.44, angle)
+  x, _, heading = view._vehicle_pose(scene, car, 17.5, -.16, .01, lead=True)
+  if reset:
+    assert (x, heading) == pytest.approx((17.5 + LEAD_LENGTH / 2, .01))
+  else:
+    assert abs(heading - angle) <= .276
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('age,offset,speed,match', [
+  (.05, 1.605, 1., True),
+  (.15, 1.605, 1., False),
+  (.05, 1.8, 1., False),
+  (.05, 1.605, 25., False),
+])
+def test_slow_lead_release_margin_expires(side, age, offset, speed, match):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  view.scene.v_ego = speed
+  view.scene.leads = [ber.BirdsEyeLead(16., side * .25, 0., radar=True)]
+  pv = bem.view_params(RECT, view.config)
+  view.clock = lambda: now
+  for now, gap in [(1., 1.55), (1. + age, offset)]:
+    view.objects.shown = [Shown(VEHICLE, 12., side * (.25 - gap), 1., False, track_id=76, score=.9, vx=-1.5)]
+    view._lead_poses(view.scene, pv)
+  assert (76 in view._lead_cars) == match
+  assert view._lead_matches[76][0] == 1.
