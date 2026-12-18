@@ -29,7 +29,7 @@ from openpilot.starpilot.render_objects.telemetry import Telemetry
 from openpilot.starpilot.render_objects.timings import Pipeline, MonitorPairs
 from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
-from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
+from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp, yellow_warning
 from openpilot.starpilot.render_objects.geometry import Camera
 from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneFrame, PhoneLink, _thread_sched
 
@@ -792,6 +792,8 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, count
     if frame_camera.wide and frame_camera.in_narrow_view(box):
       if vehicle:
         cars["overlap"] += 1
+      continue
+    if read_lamps and yellow_warning(pixels, lb, box):
       continue
     place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
     if vehicle:

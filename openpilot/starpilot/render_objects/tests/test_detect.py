@@ -108,3 +108,19 @@ def test_passing_truck_does_not_spawn_a_second_car_from_its_cab():
   assert detect.resolve_people([cab, truck, next_car, far]) == [truck, next_car, far]
   assert detect.resolve_people([truck, strong]) == [truck, strong]
   assert detect.resolve_people([cab]) == [cab]
+
+
+def test_yellow_warning_requires_daylight_and_weak_stop_without_red():
+  host = np.zeros((1, 3, 80, 100), dtype=np.uint8)
+  lb = detect.Letterbox(100, 80, .5, .5)
+  box = detect.Box(STOP_SIGN, .44, 20, 60, 60, 100)
+  host[0, :, 30:50, 10:30] = np.array([42, 68, 84])[:, None, None]
+  assert not detect.yellow_warning(host, lb, box)
+  host[0, :, 10:30, 10:30] = np.array([148, 135, 111])[:, None, None]
+  assert detect.yellow_warning(host, lb, box)
+  assert not detect.yellow_warning(host, lb, box._replace(score=.7))
+  assert not detect.yellow_warning(host, lb, box._replace(cls=TRAFFIC_LIGHT))
+  assert not detect.yellow_warning(host, lb, box._replace(x0=-2))
+  assert not detect.yellow_warning(host, lb, box._replace(y0=12))
+  host[0, :, 34:40, 12:20] = np.array([35, 40, 128])[:, None, None]
+  assert not detect.yellow_warning(host, lb, box)

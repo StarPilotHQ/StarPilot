@@ -292,3 +292,22 @@ def observed_lamp(host, lb, box):
     if patch.mean() < 70 and not ((lower[:, :, 1] >= 181) & (lower[:, :, 2] >= 180)).any():
       return 0
   return lamp
+
+
+def yellow_warning(host, lb, box):
+  """Reject weak stop detections on yellow signs against bright sky. Preserve uncertain colours."""
+  from openpilot.starpilot.render_objects.classes import STOP_SIGN
+  if box.cls != STOP_SIGN or box.score >= .55:
+    return False
+  x, y, r, b = round(box.x0 * lb.sx), round(box.y0 * lb.sy), round(box.x1 * lb.sx), round(box.y1 * lb.sy)
+  h = b - y
+  if not (0 < x < r < lb.width and h < y < b < lb.height and 10 <= r - x <= 48 and 10 <= h <= 64):
+    return False
+  # Warm street lighting can make a red sign look amber at night.
+  blue, green, red = host[0, :, y-h:b, x:r].astype(np.int16)
+  if np.mean((blue[:h] > 120) & (blue[:h] - red[:h] > 15)) < .6:
+    return False
+  blue, green, red = blue[h:], green[h:], red[h:]
+  if np.mean((red - green > 20) & (green - blue < .30 * (red - blue))) >= .03:
+    return False
+  return bool(np.mean((red - blue > 22) & (green - blue > .42 * (red - blue)) & (red >= green)) > .45)
