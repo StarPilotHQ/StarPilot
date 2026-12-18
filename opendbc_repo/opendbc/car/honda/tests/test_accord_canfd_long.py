@@ -3,7 +3,8 @@ import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
-from opendbc.car.honda.canfd_longitudinal import (CanfdBoschLongitudinal, CanfdRadarTracker, RADAR_COM_CONT_DISABLE,
+from opendbc.car.honda.canfd_longitudinal import (HANDOVER_TIMEOUT_FRAMES, RELAY_TIMEOUT_FRAMES, HandoverFault,
+                                                  CanfdBoschLongitudinal, CanfdRadarTracker, RADAR_COM_CONT_DISABLE,
                                                   RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, qualified)
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, DBC, CarControllerParams
@@ -68,11 +69,13 @@ class Car:
     self.stock_radar = True
     self.camera_steering = True
     self.counter = 0
+    self.out = None
 
   def step(self, enabled=False, accel=0.0, long_state=LongCtrlState.off):
     now = 1_000_000_000 + self.frame * 10_000_000
     msgs = []
     pk = self.packer.make_can_msg
+    msgs.append(pk("SCM_FEEDBACK", 0, {"MAIN_ON": 1}))
     if self.camera_steering:
       msgs.append(pk("STEERING_CONTROL", 0, {"COUNTER": self.frame % 4}))
     if self.stock_radar and self.frame % 2 == 0:
@@ -87,7 +90,7 @@ class Car:
       msgs.append(pk("RADAR_HUD_TICK_REFERENCE", 1, {}))
     if self.frame % 2 == 0:
       msgs.append(pk("RADAR_50HZ_TICK_REFERENCE", 1, {}))
-    self.ci.update((now, msgs))
+    self.out = self.ci.update((now, msgs))
     control = structs.CarControl(enabled=enabled, longActive=enabled)
     control.actuators.accel = accel
     control.actuators.longControlState = long_state
@@ -103,6 +106,8 @@ def test_radar_handover_sequence():
     # relay closed: nothing silences the radar, and nothing competes with it
     sends = car.step()
     assert not any(addr in (0x1DF, 0x1EF, RADAR_DIAG_ADDR) + LOOK_ALIKES for addr, _, _ in sends)
+    # cruise main is on, but nothing would act on openpilot's longitudinal commands yet
+    assert not car.out.cruiseState.available and not car.out.accFaulted
   assert not car.ci.CS.canfd_radar.relay_open
 
   # relay opens: the camera's STEERING_CONTROL disappears from the PT bus
@@ -111,6 +116,7 @@ def test_radar_handover_sequence():
     sends = car.step()
     diag += [(car.frame - 1, dat, bus) for addr, dat, bus in sends if addr == RADAR_DIAG_ADDR]
     assert not any(addr in (0x1DF, 0x1EF) + LOOK_ALIKES for addr, _, _ in sends)
+    assert not car.out.cruiseState.available and not car.out.accFaulted
   assert car.ci.CS.canfd_radar.relay_open and car.ci.CS.canfd_radar.stock_acc_alive
   assert [dat for _, dat, _ in diag] == [RADAR_EXT_DIAG_SESSION, RADAR_COM_CONT_DISABLE]
   assert all(bus == 0 for _, _, bus in diag)
@@ -135,6 +141,8 @@ def test_radar_handover_sequence():
     cam_parser.update((now, [s for s in sends if s[2] == 2]))
 
   assert not car.ci.CS.canfd_radar.stock_acc_alive
+  assert car.ci.CS.canfd_radar.handover_complete and not car.ci.CS.canfd_radar.handover_fault
+  assert car.out.cruiseState.available and not car.out.accFaulted
   assert min(seen[(0x1DF, 0)]) - silent_frame <= 5
   assert (0x1DF, 2) not in seen
   # every look-alike reaches both the brake module and the camera, packed with valid counters and checksums
@@ -301,3 +309,81 @@ def test_actual_configure_restores_gas_alpha():
     learning = ci.CC.bosch_learning_params
     assert learning.owner is ci.CC.bosch_longitudinal
     assert learning.owner.gas_alpha == 0.27
+
+
+def _open_relay(car):
+  for _ in range(20):
+    car.step()
+  car.camera_steering = False
+
+
+def test_handover_fails_when_the_radar_keeps_transmitting():
+  car = Car()
+  _open_relay(car)
+  attempts = 0
+  for _ in range(HANDOVER_TIMEOUT_FRAMES + 50):
+    sends = car.step()
+    attempts += sum(1 for addr, dat, _ in sends if addr == RADAR_DIAG_ADDR and dat == RADAR_EXT_DIAG_SESSION)
+    assert not any(addr in (0x1DF, 0x1EF) + LOOK_ALIKES for addr, _, _ in sends)
+    assert not car.out.cruiseState.available
+  tracker = car.ci.CS.canfd_radar
+  assert tracker.handover_fault == HandoverFault.RADAR_ACTIVE and not tracker.handover_complete
+  assert car.out.accFaulted
+  assert attempts == HANDOVER_TIMEOUT_FRAMES // 50
+  # the radar is left to the car: no more disable requests or tester present
+  for _ in range(100):
+    sends = car.step()
+    assert not any(addr == RADAR_DIAG_ADDR for addr, _, _ in sends)
+    assert car.out.accFaulted
+
+
+def test_handover_lost_when_the_radar_returns():
+  car = Car()
+  _open_relay(car)
+  for _ in range(40):
+    car.step()
+  car.stock_radar = False
+  for _ in range(100):
+    car.step(enabled=True, accel=0.5, long_state=LongCtrlState.pid)
+  assert car.ci.CS.canfd_radar.handover_complete and car.out.cruiseState.available and not car.out.accFaulted
+
+  # the radar transmits again while engaged: openpilot stops authoring ACC_CONTROL and faults
+  car.stock_radar = True
+  sends = car.step(enabled=True, accel=0.5, long_state=LongCtrlState.pid)
+  tracker = car.ci.CS.canfd_radar
+  assert tracker.handover_fault == HandoverFault.RADAR_RETURNED
+  assert car.out.accFaulted and not car.out.cruiseState.available
+  assert not any(addr in (0x1DF,) + LOOK_ALIKES for addr, _, _ in sends)
+
+  # latched for the drive, even once the radar goes quiet again; the radar is left to the car
+  car.stock_radar = False
+  for _ in range(200):
+    sends = car.step()
+    assert car.out.accFaulted and not car.out.cruiseState.available
+    assert not any(addr == RADAR_DIAG_ADDR for addr, _, _ in sends)
+
+
+def test_relay_that_never_opens_is_a_fault_and_the_radar_is_never_touched():
+  car = Car()
+  for frame in range(RELAY_TIMEOUT_FRAMES + 50):
+    sends = car.step()
+    assert not any(addr in (0x1DF, RADAR_DIAG_ADDR) + LOOK_ALIKES for addr, _, _ in sends)
+    assert not car.out.cruiseState.available
+    # the old 5 s fallback assumed an open relay even with the camera still on the PT bus
+    assert not car.ci.CS.canfd_radar.relay_open
+    assert car.out.accFaulted == (frame + 1 >= RELAY_TIMEOUT_FRAMES)
+  assert car.ci.CS.canfd_radar.handover_fault == HandoverFault.RELAY_CLOSED
+
+
+def test_radar_already_silent_completes_once_the_relay_opens():
+  # e.g. openpilot restarted while the radar was still disabled from before
+  car = Car()
+  car.stock_radar = False
+  for _ in range(20):
+    car.step()
+    assert not car.out.cruiseState.available
+  car.camera_steering = False
+  for _ in range(10):
+    car.step()
+  assert car.ci.CS.canfd_radar.handover_complete
+  assert car.out.cruiseState.available and not car.out.accFaulted

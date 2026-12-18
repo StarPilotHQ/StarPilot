@@ -248,6 +248,13 @@ class CarState(CarStateBase):
         self.initial_acc_fault_cleared = True
       self.initial_acc_fault_cleared_timer = max(0, self.initial_acc_fault_cleared_timer - 1)
 
+      # Engagement follows the radar handover: until openpilot authors ACC_CONTROL nobody would act on its
+      # longitudinal commands, so hold engagement off; a failed or lost handover is a cruise fault for the drive
+      if not self.canfd_radar.handover_complete:
+        ret.cruiseState.available = False
+      if self.canfd_radar.handover_fault:
+        ret.accFaulted = True
+
     if self.CP.flags & HondaFlags.BOSCH:
       # TODO: find the radarless AEB_STATUS bit and make sure ACCEL_COMMAND is correct to enable AEB alerts
       if not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
