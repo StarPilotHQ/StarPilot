@@ -32,8 +32,10 @@ class FakeLease:
   def _get(self, path, interface, name):
     world = self.world
     if path == DEVICE:
-      return {"State": world.state, "Autoconnect": world.autoconnect,
+      return {"State": world.state, "Autoconnect": world.autoconnect, "ActiveConnection": "/active/1" if world.current else "/",
               "LastScan": -1 if world.scanned_at is None else int(world.scanned_at * 1000)}[name]
+    if path == "/active/1":
+      return {"Connection": world.current}[name]
     ssid, seen = world.access_points[path]
     return {"Ssid": ssid.encode(), "LastSeen": int(seen)}[name]
 
@@ -52,6 +54,7 @@ class FakeLease:
       return (list(world.access_points),)
     if member == "ActivateConnection":
       world.activated.append(body[0])
+      world.current = body[0]
       return ("/active/1",)
     raise AssertionError(member)
 
@@ -62,6 +65,7 @@ class World:
     self.state, self.autoconnect = network.DEVICE_STATE_DISCONNECTED, True
     self.scanned_at = None
     self.failing = False
+    self.current = ""
     self.in_range = list(in_range)
     self.access_points = {}
     self.profiles = {"/settings/1": profile("RayNetOutside", 50), "/settings/2": profile("Fantasia-5G", 40)}
@@ -69,28 +73,78 @@ class World:
     self.keeper = HomeWifiKeeper(lambda event, **fields: self.events.append(event), lease=lambda log, interface: cast("network.NetworkLease", FakeLease(self)),
                                  boottime=lambda: self.clock)
 
-  def run(self, seconds):
+  def run(self, seconds, rejoin=True, roam=False):
     for _ in range(int(seconds)):
       self.clock += 1
-      self.keeper.step(self.clock)
+      self.keeper.step(self.clock, rejoin, roam)
 
 
 def test_candidate_takes_only_saved_networks_networkmanager_would_join():
-  assert candidate(profile("Home", 7), "wlan0") == (7, b"Home")
+  assert candidate(profile("Home", 7), "wlan0") == (0, 7, b"Home")
+  assert candidate(profile("Home", 7, autoconnect_priority=("i", 3)), "wlan0") == (3, 7, b"Home")
   assert candidate(profile("Home", autoconnect=("b", False)), "wlan0") is None
   assert candidate(profile("Home", id=("s", network.CONNECTION_ID)), "wlan0") is None  # the car's projection network
   assert candidate(profile("Home", interface_name=("s", "aa0")), "wlan0") is None
-  assert candidate(profile("Home", interface_name=("s", "wlan0")), "wlan0") == (0, b"Home")
+  assert candidate(profile("Home", interface_name=("s", "wlan0")), "wlan0") == (0, 0, b"Home")
   hotspot = profile("weedle")
   hotspot["802-11-wireless"]["mode"] = ("s", "ap")
   assert candidate(hotspot, "wlan0") is None
   assert candidate({"connection": {"type": ("s", "gsm")}}, "wlan0") is None
 
 
-def test_choose_prefers_the_most_recently_used_network_in_range():
-  saved = [(40, b"A", "/a"), (50, b"B", "/b"), (60, b"C", "/c")]
+def test_choose_prefers_the_best_ranked_then_most_recently_used_network_in_range():
+  saved = [(0, 40, b"A", "/a"), (0, 50, b"B", "/b"), (0, 60, b"C", "/c"), (2, 10, b"D", "/d")]
   assert choose(saved, {b"A", b"B"}) == "/b"
+  assert choose(saved, {b"A", b"B", b"D"}) == "/d"
   assert choose(saved, {b"Other"}) == ""
+
+
+def ranked_world(in_range):
+  world = World(in_range=in_range)
+  world.profiles = {"/settings/home": profile("Home", 10, autoconnect_priority=("i", 3)),
+                    "/settings/phone": profile("Phone", 90, autoconnect_priority=("i", 2))}
+  world.state, world.current = network.DEVICE_STATE_ACTIVATED, "/settings/phone"
+  return world
+
+
+def test_moves_up_from_the_phone_hotspot_once_home_wifi_is_heard():
+  world = ranked_world(in_range=("Phone",))
+  world.run(600, roam=True)
+  assert world.activated == [] and 3 <= world.calls.count("RequestScan") <= 6  # 120 s apart, then further
+  world.in_range = ["Phone", "Home"]
+  world.run(1000, roam=True)
+  assert world.activated == ["/settings/home"] and world.events == ["home_wifi_roam"]
+  calls = len(world.calls)
+  world.run(600, roam=True)
+  assert world.activated == ["/settings/home"] and "RequestScan" not in world.calls[calls:]  # on the top network: no scans
+
+
+def test_does_not_move_up_unless_allowed_or_while_starport_holds_wlan0():
+  world = ranked_world(in_range=("Phone", "Home"))
+  world.run(600)
+  assert world.calls == []
+  world.autoconnect = False
+  world.run(600, roam=True)
+  assert world.calls == [] and world.activated == []
+
+
+def test_moves_through_the_given_joiner_by_uuid():
+  world, moved = ranked_world(in_range=("Phone", "Home")), []
+  world.profiles["/settings/home"]["connection"]["uuid"] = ("s", "home-uuid")
+  world.keeper._move = moved.append
+  world.run(30, roam=True)
+  assert moved == ["home-uuid"] and world.activated == [] and world.events == ["home_wifi_roam"]
+
+
+def test_a_move_that_does_not_hold_is_not_retried_right_away():
+  world = ranked_world(in_range=("Phone", "Home"))
+  world.run(30, roam=True)
+  assert world.activated == ["/settings/home"]
+  world.current = "/settings/phone"  # Home refused; NetworkManager went back to the phone
+  world.run(home_wifi.ROAM_SKIP_S - 60, roam=True)
+  assert world.activated == ["/settings/home"]
+  world.run(300, roam=True)
+  assert world.activated == ["/settings/home", "/settings/home"]
 
 
 def test_rejoins_a_saved_network_networkmanager_left_alone():
@@ -182,9 +236,10 @@ def test_closing_a_router_leaves_no_descriptor_behind():
 def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down(monkeypatch):
   steps, closed = [], []
   keeper = HomeWifiKeeper(lambda *args, **kwargs: None)
-  monkeypatch.setattr(keeper, "step", steps.append)
+  monkeypatch.setattr(keeper, "step", lambda now, rejoin, roam: steps.append((now, rejoin, roam)))
   monkeypatch.setattr(keeper, "close", lambda: closed.append(True))
-  tend(keeper, 1.0, parked=lambda: False, hotspot_up=lambda: False)
+  tend(keeper, 1.0, parked=lambda: False, hotspot_up=lambda: False, may_roam=lambda: True)
   tend(keeper, 2.0, parked=lambda: True, hotspot_up=lambda: True)
   tend(keeper, 3.0, parked=lambda: True, hotspot_up=lambda: False)
-  assert steps == [3.0] and len(closed) == 2
+  tend(keeper, 4.0, parked=lambda: True, hotspot_up=lambda: True, may_roam=lambda: True)
+  assert steps == [(3.0, True, False), (4.0, False, True)] and len(closed) == 2

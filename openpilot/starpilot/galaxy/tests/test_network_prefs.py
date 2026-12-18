@@ -96,12 +96,98 @@ def test_preferring_cellular_raises_only_the_wifi_route_cost(tmp_path):
   calls = []
   made, _ = settings(tmp_path, calls)
   assert made.apply({'action': 'prefer', 'value': 'cellular'}, lambda: True)['prefer'] == 'cellular'
-  assert changes(calls) == [['connection', 'modify', PHONE, 'ipv4.route-metric', '2000', 'ipv6.route-metric', '2000'],
+  assert changes(calls) == [['connection', 'modify', PHONE, 'connection.autoconnect-priority', '2'],
+                            ['connection', 'modify', HOME, 'connection.autoconnect-priority', '1'],
+                            ['connection', 'modify', PHONE, 'ipv4.route-metric', '2000', 'ipv6.route-metric', '2000'],
                             ['connection', 'modify', HOME, 'ipv4.route-metric', '2000', 'ipv6.route-metric', '2000'],
                             ['device', 'reapply', 'wlan0']]
   assert all('esim' not in ' '.join(call) and 'gsm' not in ' '.join(call) for call in changes(calls))
   calls.clear()
-  assert network_prefs.apply_preference(tmp_path, NetworkManagerCli(fake_run(calls, '2000'))) == 0 and changes(calls) == []
+  assert network_prefs.apply_preference(tmp_path, NetworkManagerCli(fake_run(calls, '2000'))) == 2
+  assert changes(calls) == [['connection', 'modify', PHONE, 'connection.autoconnect-priority', '2'],
+                            ['connection', 'modify', HOME, 'connection.autoconnect-priority', '1']]
+
+
+def in_range_run(calls):
+  """Both saved networks heard; only joins are recorded."""
+  base = fake_run(calls)
+
+  def run(argv, **kwargs):
+    if 'list' in argv:
+      return SimpleNamespace(returncode=0, stdout='Home:80\nPhone\\: 5G:70\n', stderr='')
+    if 'up' in argv:
+      calls.append(argv[1:])
+      return SimpleNamespace(returncode=0, stdout='', stderr='')
+    return base(argv, **kwargs)
+  return run
+
+
+def joins(calls):
+  return [call for call in calls if 'up' in call]
+
+
+def test_preferring_wifi_moves_up_to_the_top_saved_network_in_range(tmp_path):
+  calls = []
+  run = in_range_run(calls)
+
+  made = NetworkSettings(tmp_path, NetworkManagerCli(run), Mock(), link=lambda: {'link': 'wifi'})
+  made.apply({'action': 'prefer', 'value': 'cellular'}, lambda: True)
+  assert joins(calls) == []
+  made.apply({'action': 'prefer', 'value': 'wifi'}, lambda: True)
+  assert joins(calls) == [['--wait', '15', 'connection', 'up', 'uuid', PHONE, 'ifname', 'wlan0']]
+
+
+def test_reorder_moves_up_but_never_while_android_auto_is_on(tmp_path):
+  calls = []
+  run = in_range_run(calls)
+
+  car = tmp_path / 'aa0'
+  made = NetworkSettings(tmp_path, NetworkManagerCli(run), Mock(), link=lambda: {'link': 'wifi'}, car_iface=car)
+  car.touch()
+  made.apply({'action': 'order', 'uuids': [PHONE, HOME]}, lambda: True)
+  assert joins(calls) == []
+  car.unlink()
+  made.apply({'action': 'order', 'uuids': [PHONE, HOME]}, lambda: True)
+  assert joins(calls) == [['--wait', '15', 'connection', 'up', 'uuid', PHONE, 'ifname', 'wlan0']]
+
+
+def test_moving_up_waits_for_android_auto(tmp_path):
+  car = tmp_path / 'aa0'
+  assert network_prefs.may_roam(car)
+  car.touch()
+  assert not network_prefs.may_roam(car)
+
+
+def test_a_background_move_stands_the_hotspot_down_when_set_to(tmp_path, monkeypatch):
+  calls, events, works = [], [], []
+  network_prefs.atomic_json(network_prefs.prefs_path(tmp_path), {**network_prefs.DEFAULT, 'pauseHotspot': True})
+  iface = tmp_path / 'galaxy0'
+  iface.touch()
+  monkeypatch.setattr(network_prefs.hotspot, 'request_pause', lambda seconds: (events.append('pause'), iface.unlink()))
+  monkeypatch.setattr(network_prefs.hotspot, 'clear_pause', lambda: events.append('resume'))
+  made = NetworkSettings(tmp_path, NetworkManagerCli(fake_run(calls)), Mock(), link=lambda: {'link': 'wifi'}, hotspot_iface=iface, sleep=lambda _s: None)
+  network_prefs.move_to(HOME, lambda: True, made, spawn=works.append)
+  assert events == [] and len(works) == 1  # nothing happens on the caller's thread
+  works[0]()
+  assert events == ['pause', 'resume'] and joins(calls) == [['--wait', '15', 'connection', 'up', 'uuid', HOME, 'ifname', 'wlan0']]
+
+
+def test_a_background_move_rechecks_after_the_pause_and_logs_a_failure(tmp_path, monkeypatch):
+  calls, works, logged = [], [], []
+  car = tmp_path / 'aa0'
+  made = NetworkSettings(tmp_path, NetworkManagerCli(fake_run(calls)), Mock(), link=lambda: {'link': 'wifi'}, car_iface=car)
+  network_prefs.move_to(HOME, lambda: False, made, spawn=works.append)
+  car.touch()
+  network_prefs.move_to(HOME, lambda: True, made, spawn=works.append)
+  for work in works:
+    work()
+  assert joins(calls) == []
+  car.unlink()
+  monkeypatch.setattr(made, '_activate', Mock(side_effect=ValueError('Could not connect to that network right now.')))
+  from openpilot.common.swaglog import cloudlog
+  monkeypatch.setattr(cloudlog, 'exception', logged.append)
+  network_prefs.move_to(HOME, lambda: True, made, spawn=lambda work: work())
+  assert logged == ['wifi_move_failed']
 
 
 def test_cellular_switch_uses_the_existing_setting_and_changes_need_park(tmp_path):
@@ -200,7 +286,7 @@ def test_a_hotspot_client_gets_an_answer_before_the_join_runs(tmp_path, monkeypa
                          hotspot_iface=tmp_path / 'galaxy0', sleep=lambda _s: None, spawn=jobs.append)
   accepted = made.apply({'action': 'connect', 'uuid': PHONE}, lambda: True, background=True)
   assert accepted['lastJoin'] == {'ssid': 'Phone: 5G', 'state': 'joining', 'error': ''}
-  assert not any('up' in call for call in calls)
+  assert joins(calls) == []
   with pytest.raises(FileExistsError):
     made.apply({'action': 'forget', 'uuid': PHONE}, lambda: True)
   jobs.pop()()
