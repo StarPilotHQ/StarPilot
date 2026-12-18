@@ -341,7 +341,7 @@ export const NavigationPage = {
         { value: "google", label: "Google", detail: "Routes that follow live traffic, and place search by Google.", disabled: !this.googleReady, badge: !this.data || this.googleReady ? "" : "Needs key",
           limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." },
         { value: "phone", label: "Use navigation from phone", detail: "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Waze and Apple Maps aren't supported.",
-          limit: "Needs Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority." }]
+          limit: "Needs Share notifications and Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority." }]
     },
     phoneStatus() { return this.data?.phoneNavigationStatus || null },
     phoneStatusLabel() {
@@ -604,9 +604,10 @@ export const NavigationPage = {
         <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
         <section class="gx-card gx-navigation__section gx-navigation__power">
-          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Navigation</strong><small class="gx-note">Turn-by-turn guidance on your comma. It works with every driving model and never steers for you.</small></span>
+          <div class="gx-section__header"><i class="bi bi-signpost-2" aria-hidden="true"></i><span class="gx-section__title">Navigation</span>
             <label v-if="data" class="gx-switch"><input type="checkbox" role="switch" aria-label="Navigation" :checked="data.enabled" :disabled="!controlsAvailable"
               @change="$event.target.checked=data.enabled; reportSave(() => client.action('configure', {patch: {enabled: !data.enabled}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+          <p class="gx-note">Routes you start from Galaxy, planned by Mapbox or Google. Phone guidance works without this.</p>
           <div class="gx-navigation__prefs" role="group" aria-label="Route preferences">
             <div class="gx-navigation__prefs-head">
               <strong class="gx-row__label">Route preferences</strong>
@@ -727,13 +728,13 @@ export const NavigationPage = {
             <div><h3>Choose your sources</h3><p>Google maps and routes need both keys. Phone guidance needs the Galaxy app on Android or the StarPilot BT app on iPhone.</p></div>
           </div>
           <div class="gx-step__body">
-            <ChoiceGroup label="Map picture" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
+            <ChoiceGroup label="Map picture (Widget)" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
               @update:model-value="reportSave(() => client.action('configure', {patch: {mapProvider: $event}}))" />
-            <ChoiceGroup label="Directions" :model-value="directionChoice" :options="routeChoices" :disabled="!available || !data"
+            <ChoiceGroup label="Directions and Intents" :model-value="directionChoice" :options="routeChoices" :disabled="!available || !data"
               @update:model-value="saveDirectionSource($event)" />
             <section v-if="data?.phoneNavigation" class="gx-card gx-navigation__section" aria-labelledby="phone-navigation-heading">
               <h3 id="phone-navigation-heading">Use navigation from phone</h3>
-              <p class="gx-note">Turns come from Google Maps on your phone. No Mapbox key needed. An active comma route takes priority.</p>
+              <p class="gx-note"><strong>Google Maps only.</strong> Waze and Apple Maps aren't supported. No Mapbox key needed; an active comma route takes priority.</p>
               <p class="gx-navigation__gps-status" role="status">
                 <span class="gx-starport-pill" :class="phoneStatus?.state === 'receiving' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ phoneStatusLabel }}</span>
                 <small v-if="phoneStatus && data.enabled && data.hasKey && data.destination" class="gx-note">An active comma route overrides these updates.</small>
@@ -746,25 +747,24 @@ export const NavigationPage = {
                 <div class="gx-navigation__gps-card">
                   <strong><i class="bi bi-android2" aria-hidden="true"></i> Android</strong>
                   <ol class="gx-starport-mirror-steps">
-                    <li>In the Galaxy app, open <strong>Connections → Phone sharing</strong> and turn on <strong>Share navigation with StarPilot</strong>.</li>
-                    <li>In the Android list that opens, tap Galaxy, turn on <strong>Allow notification access</strong>, then tap <strong>Allow</strong>.</li>
-                    <li>Connect with the Galaxy app's Bluetooth pairing (<strong>Connections → Add Bluetooth Phone Pairing</strong>) or over Wi-Fi (the comma's hotspot or the same network). Music pairing isn't needed.</li>
+                    <li>In the Galaxy app, open <strong>Connections → Phone sharing</strong>.</li>
+                    <li>Turn on <strong>Share notifications with StarPilot</strong> and <strong>Share navigation with StarPilot</strong>. Both are needed.</li>
+                    <li>When Android asks for notification permission, tap Galaxy, turn on <strong>Allow notification access</strong>, then tap <strong>Allow</strong>.</li>
                     <li>Start navigation in Google Maps.</li>
                   </ol>
-                  <p><strong>Not seeing turns?</strong> Only Share navigation sends directions; Share notifications is a separate switch. <strong>Connections → Debugging options → Notification details</strong> shows detected text, parsed turns, permission state and delivery results.</p>
+                  <p class="gx-note">Connects over the Galaxy app's Bluetooth pairing or Wi-Fi.</p>
+                  <p><strong>Not seeing turns?</strong> Check both sharing switches are on. <strong>Connections → Debugging options → Notification details</strong> shows what was detected and sent.</p>
                 </div>
                 <div class="gx-navigation__gps-card">
                   <strong><i class="bi bi-apple" aria-hidden="true"></i> iPhone</strong>
                   <ol class="gx-starport-mirror-steps">
-                    <li>In the StarPilot BT app → <strong>Connection settings</strong>, set up <strong>Phone music</strong> first. Without this Bluetooth pairing no turns reach the comma.</li>
-                    <li>Then set up <strong>Phone notifications</strong> (tap Pair, then Allow).</li>
-                    <li>For Google Maps, allow notifications with <strong>Time Sensitive</strong> on, allow <strong>Live Activities</strong>, and turn on <strong>Glanceable directions while navigating</strong> in Google Maps settings.</li>
+                    <li>Set up <strong>Phone notifications</strong> in the StarPilot app.</li>
+                    <li>In Google Maps, allow notifications with <strong>Time Sensitive</strong> on, allow <strong>Live Activities</strong>, and turn on <strong>Glanceable directions while navigating</strong>.</li>
                     <li>Start navigation, then lock the phone or switch apps.</li>
                   </ol>
                   <p><strong>Not seeing turns?</strong> Google Maps must be off screen; turns arrive now and then, over Bluetooth only, not Wi-Fi.</p>
                 </div>
               </div>
-              <p class="gx-note"><strong>Google Maps only.</strong> Waze and Apple Maps aren't supported.</p>
               <GxNotice icon="bi-signpost-split">Turns show without offline maps. For the car to slow for turns and start them, download your area in
                 <a class="gx-link" href="#/navigation/maps" @click.prevent="showOsmMaps()">OpenStreetMap maps</a>.</GxNotice>
               <details class="gx-starport-wiki"><summary>How phone guidance works</summary>
