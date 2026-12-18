@@ -789,6 +789,8 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, count
     vehicle = cars is not None and box.cls == VEHICLE
     if vehicle:
       cars["decoded"] += 1
+    if frame_camera.wide and speed is not None and speed > 15. and frame_camera.passing_fragment(box, boxes):
+      continue
     if frame_camera.wide and frame_camera.in_narrow_view(box):
       if vehicle:
         cars["overlap"] += 1

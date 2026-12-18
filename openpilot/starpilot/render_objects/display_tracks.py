@@ -422,6 +422,11 @@ class DisplayTracks:
           cx, cy = self._to_car(b.wx, b.wy)
           if in_view(cx, cy) and not self._occluded(cx, cy, blockers):
             fade *= max(0.0, 1.0 - (o.unseen - STALE_IN_VIEW_S) / STALE_FADE_S)
+        # A weak final glimpse beside the windshield pillar should not
+        # leave a solid vehicle pacing us for seconds outside camera coverage.
+        if (highway and o is not None and o.moving and o.vx > 8. and o.score < .80 and
+            o.x < 8. and abs(o.y) > 2. and o.unseen > .5):
+          fade *= max(0., (1. - o.unseen) / .5)
         level = alpha * fade
         if (highway_car and x > 18.) or oblique:
           if o.score < .7 and (self._occluded(o.x, o.y, foreground) or

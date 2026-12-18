@@ -215,3 +215,38 @@ def test_hood_return_spanning_lower_corners_does_not_create_another_car(monkeypa
                 hood._replace(y1=700.), hood._replace(score=.92), hood._replace(cls=PERSON)):
     cam.locate(other, 14.)
     assert observed[-1] is other
+
+
+@pytest.mark.parametrize("wide, bounds", [(False, (1187, 702, 1338, 764)), (True, (1056, 303, 1329, 601))])
+@pytest.mark.parametrize("mirror", [True, False])
+def test_highway_corner_fragments_cannot_steal_a_passing_track(wide, bounds, mirror):
+  cam = geometry.Camera(1344, 760, wide=wide)
+  x, y, r, b = bounds
+  if mirror:
+    x, r = 1344 - r, 1344 - x
+  fragment = Box(VEHICLE, .54, x, y, r, b)
+  assert cam.locate(fragment, 24.) == (None, False, None)
+  assert cam.locate(fragment._replace(score=.92), 24.)[0] is not None
+  assert cam.locate(fragment, 8.)[0] is not None
+  assert cam.locate(fragment._replace(y0=350, y1=510), 24.)[0] is not None
+
+
+def test_tall_weak_wide_sliver_does_not_duplicate_the_passing_vehicle():
+  cam = geometry.Camera(1344, 760, wide=True)
+  assert cam.locate(Box(VEHICLE, .37, 1051, -19, 1325, 543), 24.) == (None, False, None)
+  assert cam.locate(Box(VEHICLE, .87, 886, 343, 1214, 518), 24.)[0] is not None
+  assert cam.locate(Box(VEHICLE, .43, 1064, 334, 1333, 579), 24.)[0] is not None
+  assert cam.locate(Box(VEHICLE, .38, 967, 388, 1144, 510), 24.) == (None, False, None)
+  assert cam.locate(Box(VEHICLE, .85, 967, 388, 1144, 510), 24.)[0] is not None
+
+
+def test_wide_fragment_requires_stronger_enclosing_vehicle():
+  cam = geometry.Camera(1344, 760, wide=True)
+  body = Box(VEHICLE, .84, 864, 349, 1189, 530)
+  corner = Box(VEHICLE, .54, 1124, 362, 1211, 493)
+  assert cam.passing_fragment(corner, [body, corner])
+  assert not cam.passing_fragment(corner, [corner])
+  assert not cam.passing_fragment(corner._replace(score=.8), [body])
+  assert not cam.passing_fragment(corner._replace(x0=1170), [body])
+  assert not cam.passing_fragment(corner._replace(y1=560), [body])
+  assert not cam.passing_fragment(corner._replace(cls=PERSON), [body])

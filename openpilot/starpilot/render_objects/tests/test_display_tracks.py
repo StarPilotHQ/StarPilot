@@ -276,3 +276,19 @@ def test_overlapping_highway_split_takes_over_before_second_body_appears():
       if last is not None:
         assert abs(out[0][1][0] - last) < 1.8
       last = out[0][1][0]
+
+
+def test_weak_highway_pass_fades_after_camera_exit():
+  from openpilot.starpilot.render_objects.memory import Shown
+  d = DisplayTracks()
+  for i in range(61):
+    t = i / 24.
+    age = max(0., t - 1.)
+    o = Shown(VEHICLE, 4., 3.6, 1., True, track_id=1, score=.73 if t >= 1. else .95, vx=25., unseen=age)
+    out = d.update([(1., (6.3, 3.6, 0.), 1)], [o], t, 25., 0.)
+    if i == 36:
+      assert out and out[0][0] > .95
+    if i == 42:
+      assert out and .45 < out[0][0] < .55
+    if i >= 48:
+      assert not out

@@ -117,8 +117,39 @@ class Camera:
       return x, y
     return None
 
+  def passing_fragment(self, box, boxes):
+    """A weak wheel or corner detection inside a broadside passing vehicle."""
+    if box.cls != VEHICLE or box.score >= .60 or not (box.x0 > .75 * self.width or box.x1 < .25 * self.width):
+      return False
+    w, h = box.x1 - box.x0, box.y1 - box.y0
+    if not 0. < w <= 1.3 * h or box.y1 < .55 * self.height:
+      return False
+    for other in boxes:
+      if other.cls != VEHICLE or other.score < max(.65, box.score + .15) or other.x1 - other.x0 < 2. * w:
+        continue
+      overlap = min(other.x1, box.x1) - max(other.x0, box.x0)
+      if overlap > .7 * w and other.y0 <= box.y0 + .1 * h and other.y1 >= box.y1:
+        return True
+    return False
+
   def locate(self, box, speed, *, yaw_rate=None):
     """Use the same depth cues while braking, stopped and pulling away."""
+    # A weak corner fragment can steal the track of a passing car. Its
+    # bottom is on the dashboard or image border, so it has no usable depth.
+    if box.cls == VEHICLE and box.score < .70 and speed is not None and speed > 15.:
+      corner = box.x0 > .75 * self.width or box.x1 < .25 * self.width
+      if self.wide and box.score < .40 and box.y0 > .45 * self.height and box.y1 > .65 * self.height:
+        if box.x0 > .70 * self.width or box.x1 < .30 * self.width:
+          return None, False, None
+      if corner and self.wide:
+        h = box.y1 - box.y0
+        pillar = box.y0 > .34 * self.height and box.y1 > .73 * self.height and (h > .36 * self.height or box.y0 > .5 * self.height)
+        # A second tall sliver can span the sky and the side of a passing car.
+        sliver = box.score < .45 and box.y0 < 0. and box.y1 > .66 * self.height and box.x1 - box.x0 < .6 * h
+        if pillar or sliver:
+          return None, False, None
+      if corner and not self.wide and box.y0 > .85 * self.height and box.y1 > .97 * self.height:
+        return None, False, None
     # The hood or its shadow can cover both bottom corners of a road image.
     # A partial car at either edge still has a useful bearing.
     if (box.cls == VEHICLE and box.score < .75 and box.x0 < .10 * self.width and box.x1 > .90 * self.width and
