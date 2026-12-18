@@ -309,7 +309,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
       if self.ev6_hda1_weight:
-        scale *= 1. - .18 * self.ev6_hda1_weight
+        # Ease shallow corrections without adding delay to steering reversals.
+        scale *= 1. - .30 * self.ev6_hda1_weight
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
