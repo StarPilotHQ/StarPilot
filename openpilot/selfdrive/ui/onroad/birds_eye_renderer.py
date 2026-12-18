@@ -318,8 +318,8 @@ NAV_LANES_RANGE = (15.0, 55.0)
 NAV_BENDS = {'straight': 0.0, 'slightright': 0.6, 'right': 1.35, 'sharpright': 2.2, 'uturn': -2.8,
              'slightleft': -0.6, 'left': -1.35, 'sharpleft': -2.2}  # rad, right-positive
 NAV_NO_ARROW = {'arrive', 'depart', 'notification', 'new name', 'continue'}
-MAP_FILL = {0: (48, 63, 82), 1: (48, 63, 82), 2: (48, 63, 82), 3: (48, 63, 82), 4: (32, 44, 61)}
-MAP_EDGE = {0: (62, 81, 103), 1: (62, 81, 103), 2: (62, 81, 103), 3: MAP_FILL[3], 4: MAP_FILL[4]}
+MAP_FILL = {0: (53, 61, 71), 1: (53, 61, 71), 2: (53, 61, 71), 3: (53, 61, 71), 4: (30, 38, 49)}
+MAP_EDGE = {0: (74, 87, 102), 1: (74, 87, 102), 2: (74, 87, 102), 3: MAP_FILL[3], 4: MAP_FILL[4]}
 MAP_EDGE_WIDTH = 0.22         # m of curb each side of a map road
 MAP_EDGE_KEY = 10             # layer key offset: road class + this is that class's curb layer
 MAP_ALPHA = 255
@@ -414,7 +414,7 @@ THROTTLE = ((140, 113, 224), (193, 153, 255))
 NO_THROTTLE = ((187, 166, 220), (212, 194, 237))
 
 BACKGROUND = (9, 16, 28)
-HORIZON = (32, 51, 75)
+HORIZON = (26, 44, 66)
 ROAD = MAP_FILL[0]                   # the road surface between the edges
 PANEL_FILL = (20, 21, 22, 235)
 PANEL_RADIUS = 28                     # px, the overlay panel's corner radius
@@ -437,10 +437,10 @@ CURVE_SHOW_MARGIN = 1.0               # m/s: an uncontrolling curve shows only t
 STOP_RED = (240, 64, 56)
 HARD_BRAKE_HZ = 2.0
 GHOST_OUTLINE = 0.12                  # m, the lane-change ghost's outline width
-SHADOW_ALPHA = 110
+SHADOW_ALPHA = 135
 EGO_BODY, EGO_GLASS = (219, 233, 255), (24, 43, 72)
 EGO_LIGHT, EGO_BRAKE = (174, 43, 60), (255, 57, 39)    # the ego's tail lights: idle (dim), braking (bright)
-LEAD_GLASS, LEAD_LIGHT = (40, 60, 80), (158, 46, 54)
+LEAD_GLASS, LEAD_LIGHT = (30, 49, 68), (158, 46, 54)
 BRAKE_LIGHT_ACCEL = -0.7              # m/s^2: the ego's tail lights also light below this measured or commanded deceleration
 BLINKER = (255, 168, 28)
 BLINKER_HZ = 1.5
@@ -450,9 +450,9 @@ GPU_FOG_START, GPU_FOG_END = 0.62, 1.12  # the GPU pass fades the ground into th
 GPU_FLOW_BASE, GPU_FLOW_RATE = 3.0, 0.35  # m/s: the engaged path's pulse flows ahead at base + rate * speed
 PATH_GLOW_SPREAD, PATH_GLOW_ALPHA = 2.4, 0.22  # the path's halo: this many times its width, at this share of its alpha
 SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft shadow beyond its body, its blur, its corners
-GPU_SHADOW_ALPHA = 150
+GPU_SHADOW_ALPHA = 178
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
-OBJECT_CAR = (177, 199, 219)
+OBJECT_CAR = (183, 204, 222)
 OBJECT_CAR_ALPHA = 1.0
 OBJECT_PERSON = (194, 198, 202)
 OBJECT_CYCLIST = (180, 187, 194)
@@ -2099,7 +2099,7 @@ class BirdsEyeRenderer(Widget):
     if not self.panel and camera == bem.DEFAULT_CONFIG:
       camera = bem.BirdsEyeConfig(pitch=25.0)
       if not self.speed_zoom:
-        camera = bem.BirdsEyeConfig(x_min=-9.6, pitch=12.5, fov=21.0)
+        camera = bem.BirdsEyeConfig(x_min=-9.6, pitch=11.5, fov=19.3, low_camera=True)
     view = self._cached('view', (key, self.panel), lambda: bem.view_params(rect, bem.zoomed_config(camera, x_max), yaw=yaw))
     return view, self._reference(rect.height, x_max)
 

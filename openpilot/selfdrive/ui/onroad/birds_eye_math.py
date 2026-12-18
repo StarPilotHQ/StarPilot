@@ -32,6 +32,7 @@ class BirdsEyeConfig:
   pitch: float = 23.0          # degrees the camera looks below the horizon
   fov: float = 40.0            # vertical field of view, degrees
   sample_step: float = 1.5     # meters between resampled line points near the car
+  low_camera: bool = False  # allow a shallower top ray for the fixed full-screen view
 
 
 DEFAULT_CONFIG = BirdsEyeConfig()
@@ -129,7 +130,8 @@ def view_params(rect, cfg: BirdsEyeConfig = DEFAULT_CONFIG, *, yaw: float = 0.0)
   """The camera that puts the ground at cfg.x_min on the rect's bottom edge and at cfg.x_max on its top edge."""
   width, height = float(rect.width), float(rect.height)
   half = math.radians(min(max(cfg.fov, 5.0), 120.0)) / 2.0
-  pitch = max(math.radians(cfg.pitch), half + MIN_FAR_RAY)
+  min_far = math.radians(1.85) if cfg.low_camera else MIN_FAR_RAY
+  pitch = max(math.radians(cfg.pitch), half + min_far)
   near, far = pitch + half, pitch - half
   span = max(1e-3, cfg.x_max - cfg.x_min)
   cam_h = span / (1.0 / math.tan(far) - 1.0 / math.tan(near))

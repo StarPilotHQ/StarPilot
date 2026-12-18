@@ -1345,7 +1345,8 @@ def test_fixed_live_view_keeps_far_road_and_adjacent_lanes():
   rect = SimpleNamespace(x=0., y=0., width=960., height=480.)
   camera, _ = view._views(rect, view.config)
   assert camera.x_max == 300.
-  assert camera.sin_pitch == pytest.approx(math.sin(math.radians(12.5)))
+  assert camera.sin_pitch == pytest.approx(math.sin(math.radians(11.5)))
+  assert 10.8 < camera.position[2] < 11.1
   points = np.array([[0., -5., 0.], [0., 5., 0.], [-3.1, 0., 0.], [300., 0., 0.]])
   left, right, rear, far = bem.car_to_widget(points, rect, view=camera)
   assert 0. < left[0] < right[0] < rect.width
