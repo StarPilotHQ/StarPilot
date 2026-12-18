@@ -686,3 +686,19 @@ def test_stopped_set_matches_limit_before_longitudinal_activates(proof):
   expected = 64.4 if proof == 'qualified' else cruise.V_CRUISE_INITIAL
   assert instance.v_cruise_helper.v_cruise_kph == expected
   assert bool(instance.slc_receipts) == (proof == 'qualified')
+
+
+@pytest.mark.parametrize('automatic, resume, expected', [(True, False, 100.), (False, False, 60.), (True, True, 75.)])
+def test_set_during_automatic_map_change(automatic, resume, expected):
+  _, sm, cp = drive(metric=True, limit=90., offset=10., confirmation=False)
+  state = sm['slcState']
+  state.source = 'map'
+  state.hasAccepted = state.hasAcceptedAdjustedLimit = True
+  state.acceptedMonoTime = START - 1
+  state.acceptedSpeedLimit, state.acceptedAdjustedLimit = 50 / 3.6, 60 / 3.6
+  state.hasPending, state.automaticAdoptionPending = True, automatic
+  state.pendingSource, state.pendingSpeedLimit, state.decisionId = 'map', state.speedLimit, 2
+  instance = owner(sm, cp, metric=True, resume=resume)
+  instance.v_cruise_helper.v_cruise_kph = instance.v_cruise_helper.v_cruise_cluster_kph = 75.
+  engage(instance)
+  assert instance.v_cruise_helper.v_cruise_kph == expected

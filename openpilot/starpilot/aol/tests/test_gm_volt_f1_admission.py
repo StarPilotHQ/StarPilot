@@ -202,11 +202,11 @@ def test_f1_does_not_acquire_unsupported_alternative_axis_policy(experience):
   assert safety.aol_get_request_mask() == safety.aol_get_permission_mask() == 0
 
 
-@pytest.mark.parametrize('gesture', ['foot', 'analog', 'paddle', 'cancel'])
+@pytest.mark.parametrize('gesture', ['foot', 'analog', 'paddle', 'cancel', 'be_paddle'])
 @pytest.mark.parametrize(
   'case', ['healthy', 'missing_receipt', 'old_receipt', 'wrong_state', 'no_physical', 'native_denied', 'native_fault', 'producer', 'epoch', 'critical']
 )
-def test_f1_physical_withdrawal_keeps_only_current_granted_lateral(gesture, case):
+def test_volt_cc_physical_withdrawal_keeps_only_current_granted_lateral(gesture, case):
   from dataclasses import replace
   from openpilot.common.params import Params
   from openpilot.selfdrive.selfdrived.events import EventName
@@ -218,27 +218,31 @@ def test_f1_physical_withdrawal_keeps_only_current_granted_lateral(gesture, case
   with OpenpilotPrefix():
     settings = Params()
     settings.put_bool('AlwaysOnLateral', True, block=True)
-    card = TestGmAol.card(params(), settings)
+    from opendbc.car.gm.tests.test_bolt_cc import feed
+    from opendbc.car.gm.tests.test_volt_cc_gas import fixture as be_fixture
+    be = gesture == 'be_paddle'
+    card = TestGmAol.card(be_fixture()[0] if be else params(), settings)
+    sample = feed if be else tick
     try:
       cp = card.CP
       packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
       for i in range(110):
         now = NOW - 1_100_000_000 + i * 10_000_000
-        cs, _ = tick(card.CI, packer, now, counter=i % 4, active=True)
+        cs, _ = sample(card.CI, packer, now, counter=i % 4, active=True)
       baseline, prior = peers(cp, 'f1-card', now, sequence=1)
       feedback = TransportPauseFeedback(cp)
       assert not feedback.observe(baseline, cp, cs, now, latched=True, intent_producer_session='f1-card')
       now += 10_000_000
       physical = case != 'no_physical'
-      cs, frames = tick(
+      cs, frames = sample(
         card.CI,
         packer,
         now,
         counter=2,
         active=False,
         brake=physical and gesture == 'foot',
-        analog=6 if physical and gesture == 'analog' else 0,
-        regen=physical and gesture == 'paddle',
+        **({} if be else {'analog': 6 if physical and gesture == 'analog' else 0}),
+        regen=physical and gesture in ('paddle', 'be_paddle'),
       )
       if gesture == 'cancel' and physical:
         from opendbc.car.gm.bolt_cc import button_bytes
@@ -285,6 +289,11 @@ def test_f1_physical_withdrawal_keeps_only_current_granted_lateral(gesture, case
           row.onroadEvents = events.to_msg()
         rows.append(row.as_reader())
       current = Peers(rows)
+      if be:
+        # The paddle was released before the next native LONG acknowledgment.
+        now += 10_000_000
+        cs, _ = feed(card.CI, packer, now, counter=3, active=False, regen=False)
+        assert not cs.regenBraking
       original = bytes(current['aolSafetyWire'])
       fault = feedback.observe(current, cp, cs, now, latched=True, gm_withdrawal_source_ns=source, intent_producer_session='f1-card')
       assert fault == (case != 'healthy')

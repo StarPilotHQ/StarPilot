@@ -2038,7 +2038,8 @@ class SelfdriveD:
       self.events_prev = self.events.names.copy()
 
   def _decide_aol_axes(self, CS, intent, native, *, now_ns=0, ordinary_lag=False):
-    from openpilot.starpilot.car.gm.aol import physical_cancel_lateral_allowed, stock_ascm_independent_lateral, independent_lateral_below_engage
+    from openpilot.starpilot.car.gm.aol import (physical_cancel_lateral_allowed, stock_ascm_independent_lateral,
+                                               independent_lateral_below_engage, volt_cc_idle_acknowledgment)
     from openpilot.starpilot.car.hyundai.aol import physical_cancel_lateral_allowed as hkg_cancel_lateral_allowed
     from openpilot.starpilot.car.mazda.aol import physical_cancel_lateral_allowed as mazda_cancel_lateral_allowed
     from openpilot.starpilot.car.honda.aol import (below_engage_lateral_allowed as honda_below_engage_lateral_allowed,
@@ -2067,6 +2068,8 @@ class SelfdriveD:
     if speed_limited:
       lateral_events.remove(EventName.speedTooHigh)
     below_entry_speed = EventName.belowEngageSpeed in lateral_events
+    volt_cc_idle = (below_entry_speed and not self.enabled and not self.active and
+                    volt_cc_idle_acknowledgment(self.CP, CS, intent, native))
     honda_below_entry_speed = below_entry_speed and honda_below_engage_lateral_allowed(
       self.CP, CS, intent, previously_active=getattr(self, 'aol_ever_active', False))
     # Full-range GM ACC keeps braking below the initial engagement speed.
@@ -2122,11 +2125,12 @@ class SelfdriveD:
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
                                axis_session_id=getattr(self, 'aol_session_id', ''))),
                            cruise_main_required=getattr(self, 'aol_cruise_main_required', True),
-                           allow_below_engage_speed=honda_below_entry_speed or gm_below_entry_speed or bool((is_volt_ascm_longitudinal(self.CP) or
-                                                        stock_ascm_independent_lateral(self.CP) or
-                                                        independent_lateral_below_engage(self.CP, intent,
-                                                          enabled=self.enabled, active=self.active)) and
-                                                       not self.CP.flags & GMFlags.PEDAL_LONG) or
+                           allow_below_engage_speed=volt_cc_idle or honda_below_entry_speed or gm_below_entry_speed or
+                             bool((is_volt_ascm_longitudinal(self.CP) or
+                                   stock_ascm_independent_lateral(self.CP) or
+                                   independent_lateral_below_engage(self.CP, intent,
+                                     enabled=self.enabled, active=self.active)) and
+                                  not self.CP.flags & GMFlags.PEDAL_LONG) or
                              toyota_below_engage_lateral_allowed(self.CP, CS, intent, native,
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
                                axis_session_id=getattr(self, 'aol_session_id', '')) or

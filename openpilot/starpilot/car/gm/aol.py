@@ -5,7 +5,7 @@ from opendbc.car.gm.cancel_remap import aol_enabled, enabled as cancel_remap_ena
 
 from opendbc.car.structs import CarParams
 from opendbc.car.gm.values import (CAR, GMFlags, VOLT_ASCM_CAMERA_BRAKE_BASE, control_flags, camera_acc_pedal_profile,
-                                  is_volt_ascm_longitudinal, is_volt_flashed_profile)
+                                  is_volt_ascm_longitudinal, is_volt_cc_longitudinal, is_volt_flashed_profile)
 from opendbc.car.gm.aol import GM_AOL_ALTERNATIVE_EXPERIENCE, GM_AOL_WORDS, qualified_gm
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 from openpilot.starpilot.aol.intent import AOL_TOGGLE, PAUSE_LATERAL, AolCardIntent
@@ -35,6 +35,16 @@ def independent_lateral_below_engage(cp, intent, *, enabled, active):
               not cp.flags & GMFlags.PEDAL_LONG and
               intent is not None and intent.settingsQualified and
               intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral)
+
+
+def volt_cc_idle_acknowledgment(cp, cs, intent, native):
+  # After Reverse, MAIN waits for healthy idle feedback before it can re-arm.
+  # With no latch and both standard axes off, decide_axes can only acknowledge idle.
+  return bool(cp.carFingerprint == CAR.CHEVROLET_VOLT_CC and is_volt_cc_longitudinal(cp) and
+              qualified_gm(cp) and aol_enabled(cp) and cs.cruiseState.available and not cs.cruiseState.enabled and
+              intent is not None and intent.settingsQualified and not intent.allowedLatch and not intent.pauseLateral and
+              native is not None and native.pandaInventory and not native.requestedLateral and not native.lateralAllowed and
+              not native.requestedLongitudinal and not native.longitudinalAllowed)
 
 
 def f1_conventional_lateral_owner(cp) -> bool:
@@ -487,19 +497,21 @@ def physical_longitudinal_withdrawal_source(cp, cs, parser, observation, now_ns)
   from opendbc.car.gm.values import CruiseButtons, is_bolt_present_no_acc_pedal_profile
   from opendbc.car.structs import car
   try:
-    if (not qualified_gm(cp) or not (is_bolt_present_no_acc_pedal_profile(cp) or f1_conventional_lateral_owner(cp)) or
+    f1 = f1_conventional_lateral_owner(cp)
+    paddle_only = not f1 and cs.regenBraking and is_volt_cc_longitudinal(cp)
+    if (not qualified_gm(cp) or not (is_bolt_present_no_acc_pedal_profile(cp) or f1 or paddle_only) or
         not aol_enabled(cp) or
         observation is None or observation[0] is not cs or not cs.canValid or cs.canTimeout):
       return 0
     fields = []
-    if cs.brakePressed and parser.vl['ECMEngineStatus']['BrakePressed']:
+    if not paddle_only and cs.brakePressed and parser.vl['ECMEngineStatus']['BrakePressed']:
       fields.append(('ECMEngineStatus', 'BrakePressed'))
-    if (f1_conventional_lateral_owner(cp) and cs.brakePressed and
+    if (f1 and cs.brakePressed and
         parser.vl['EBCMBrakePedalPosition']['BrakePedalPosition'] >= 6):
       fields.append(('EBCMBrakePedalPosition', 'BrakePedalPosition'))
     if cs.regenBraking and parser.vl['EBCMRegenPaddle']['RegenPaddle']:
       fields.append(('EBCMRegenPaddle', 'RegenPaddle'))
-    if (parser.vl['ASCMSteeringButton']['ACCButtons'] == CruiseButtons.CANCEL and
+    if (not paddle_only and parser.vl['ASCMSteeringButton']['ACCButtons'] == CruiseButtons.CANCEL and
         any(e.type == car.CarState.ButtonEvent.Type.cancel and e.pressed for e in cs.buttonEvents)):
       fields.append(('ASCMSteeringButton', 'ACCButtons'))
     _, received_ns, can_source_ns, boot_ns = observation
@@ -524,7 +536,7 @@ def retained_physical_longitudinal_intent(feedback, sm, cp, cs, axis, now_ns, *,
   from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS
   from openpilot.starpilot.aol.transport_pause import independent_lateral_health
   occurrence = feedback.gm_withdrawal_ns or source_ns
-  if (not qualified_gm(cp) or not (is_bolt_present_no_acc_pedal_profile(cp) or f1_conventional_lateral_owner(cp)) or
+  if (not qualified_gm(cp) or not (is_bolt_present_no_acc_pedal_profile(cp) or is_volt_cc_longitudinal(cp) or f1_conventional_lateral_owner(cp)) or
       not aol_enabled(cp) or
       not latched or feedback.failed or feedback.paused or feedback.pending_event or
       feedback.retention_started_ns or not feedback.session or str(axis.sessionId) != feedback.session or
