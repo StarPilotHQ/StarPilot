@@ -116,6 +116,35 @@ assert.equal(unavailable.states.at(-1).status, "ready")
 assert.equal(unavailable.states.at(-1).error, "")
 unavailable.feed.stop()
 
+// A transient 503 while opening must stay in the loading state after mounted() ends.
+const initialView = { initialChecking: false, status: "loading", error: "", requestMessage: () => "" }
+assert.equal(SoftwarePage.computed.updateBanner.call(initialView), null)
+assert.equal(SoftwarePage.computed.updateProgress.call(initialView).label, "Reading update status")
+
+// An initial automatic check can be accepted before its response snapshot fails.
+const checkUnavailable = fixture(true, () => assert.fail("metadata status loss is not a restart"))
+checkUnavailable.feed.start()
+await checkUnavailable.reply(0, snapshot())
+checkUnavailable.feed.action("check")
+await checkUnavailable.reply(1, { error: "Software updates are unavailable" }, 503)
+const confirmingCheck = checkUnavailable.states.at(-1)
+assert.equal(confirmingCheck.error, "")
+assert.equal(confirmingCheck.uncertain, true)
+assert.equal(SoftwarePage.computed.updateBanner.call(confirmingCheck).message,
+  "Waiting for the device to confirm the last action…")
+checkUnavailable.fire(1000)
+await checkUnavailable.reply(2, snapshot({ operations: { ...operations, request: request("check", "complete", "Dom") } }))
+assert.equal(checkUnavailable.states.at(-1).uncertain, false)
+assert.equal(checkUnavailable.requests.filter(({ options }) => options.method === "POST").length, 1)
+checkUnavailable.fire(5000)
+await checkUnavailable.reply(3, { error: "Software status is unavailable" }, 503)
+assert.equal(checkUnavailable.states.at(-1).error, "")
+assert.equal(checkUnavailable.states.at(-1).refreshingStatus, true)
+checkUnavailable.fire(2000)
+await checkUnavailable.reply(4, snapshot())
+assert.equal(checkUnavailable.states.at(-1).refreshingStatus, false)
+checkUnavailable.feed.stop()
+
 const persistentUnavailable = fixture()
 persistentUnavailable.feed.start()
 for (let attempt = 0; attempt < 3; attempt++) {
@@ -802,7 +831,7 @@ for (const [status, payload, unauthorized] of [
   f.feed.action('update', 'Dom')
   await f.reply(1, payload, status)
   assert.equal(f.unauthorized, Number(unauthorized))
-  if (!unauthorized) assert.equal(f.states.at(-1).error, payload.error)
+  if (!unauthorized) assert.equal(f.states.at(-1).error, payload.error === "Updater status is unavailable" ? "" : payload.error)
   f.feed.stop()
 }
 console.log('Software status and tunnel-envelope regressions passed')

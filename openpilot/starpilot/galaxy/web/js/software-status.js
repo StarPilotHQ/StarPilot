@@ -233,12 +233,12 @@ export class SoftwareStatusFeed {
         typeof message === "string" && /^Your comma cannot be reached(?:\. Check your connection and try again\.?)?$/i.test(message.trim()))
       if (!response.ok || deviceUnreachable) {
         const error = new Error(payload?.error || payload?.message || "Software request failed. Refresh to try again.")
+        error.statusUnavailable = response.status === 503 &&
+          ["Software status is unavailable", "Updater status is unavailable", "Software updates are unavailable"].includes(payload?.error)
         error.connectionLost = deviceUnreachable || [502, 504].includes(response.status) ||
-          response.status === 503 && !payload?.code &&
-          !["Software status is unavailable", "Updater status is unavailable"].includes(payload?.error)
+          response.status === 503 && !payload?.code && !error.statusUnavailable
         error.rejected = !error.connectionLost && response.status >= 400 && response.status < 500
-        error.startupUnavailable = body === null && response.status === 503 &&
-          ["Software status is unavailable", "Updater status is unavailable"].includes(payload?.error)
+        error.startupUnavailable = body === null && error.statusUnavailable
         throw error
       }
       if (!validSoftwareSnapshot(payload)) {
@@ -344,7 +344,10 @@ export class SoftwareStatusFeed {
             this.cancelPreparation()
           }
         }
-        if (!(body === null && (this.connectionLost || error?.startupUnavailable) && this.deferUpdateStatus())) {
+        if (error?.statusUnavailable && this.data) {
+          if (body === null) this.updateStatusMisses++
+          this.error = ""
+        } else if (!(body === null && this.connectionLost && this.deferUpdateStatus())) {
           this.updateStatusMisses = 0
           this.error = error?.message || "Software request failed. Refresh to try again."
         }
@@ -453,7 +456,7 @@ export const SoftwarePage = {
       if (this.backgroundProgress) return null
       if (progress?.active) return progress
       if (progress?.failed) return null
-      if (this.initialChecking || this.busy || this.pending) return {
+      if (this.initialChecking || this.status === "loading" || this.busy || this.pending) return {
         active: true, percent: null, label: this.operations?.request?.action === "check" ?
           "Checking for updates" : this.requestMessage(this.operations?.request) || "Reading update status", detail: "" }
       return null
@@ -481,7 +484,7 @@ export const SoftwarePage = {
         return { tone: "warn", message: "Waiting for the device to confirm the last action…" }
       if (!this.error && this.refreshingStatus)
         return { tone: "info", message: "Reconnecting to the updater…" }
-      if (!this.error && (this.initialChecking || this.metadataProgress)) return null
+      if (!this.error && (this.initialChecking || this.status === "loading" || this.metadataProgress)) return null
       const error = this.error || (request?.state === "failed" ? this.requestMessage(request) : "") ||
         (progress?.failed ? progress.detail || progress.label : "")
       if (error) return { tone: "danger", message: error }
