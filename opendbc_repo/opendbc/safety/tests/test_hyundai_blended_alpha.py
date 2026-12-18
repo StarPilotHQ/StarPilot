@@ -548,6 +548,49 @@ class TestHyundaiBlendedAlphaAol(unittest.TestCase):
     self.feed(lda=True)
     self.assertEqual(self.request(1), 0 if self.release else 1)
 
+  def test_hdai_angle_cut_does_not_interleave_factory_lkas_or_renew_steering(self):
+    if self.release:
+      self.skipTest("Mixed Alpha Long requires the debug safety build")
+    from opendbc.car.hyundai.hyundaican import hyundai_checksum
+
+    def send(counter, active=False, pause=False):
+      data = bytearray(self.packer.make_can_msg('LKAS11', 0, {
+        'CR_Lkas_StrToqReq': 0, 'CF_Lkas_ActToi': active, 'CF_Lkas_ToiFlt': pause, 'CF_Lkas_MsgCount': counter,
+      })[1])
+      data[0] = hyundai_checksum(bytes(data[1:]))
+      self.assertTrue(self.safety.safety_tx_hook(common.make_msg(0, 0x340, dat=bytes(data))))
+
+    for end in ('timeout', 'neutral', 'withdrawal', 'relay', 'third'):
+      with self.subTest(end=end):
+        self.reset()
+        self.warm()
+        self.feed(lda=True)
+        self.assertEqual(self.request(1), 1)
+        send(0, pause=True)
+        self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), 0)
+        send(1, active=True)
+        for counter in (2, 3):
+          self.feed(lda=True)
+          send(counter, pause=True)
+          self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), -1)
+          self.assertEqual(self.safety.safety_fwd_hook(2, 0x421), -1)
+        if end == 'timeout':
+          self.safety.set_timer(self.now + 3_000)
+          self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), -1)
+          self.safety.set_timer(self.now + 10_001)
+        elif end == 'third':
+          send(4, pause=True)
+        elif end == 'neutral':
+          send(4)
+        elif end == 'withdrawal':
+          self.request(0)
+        else:
+          self.safety.set_relay_malfunction(True)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), -1)
+          continue
+        self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), 0)
+
   def test_mixed_crc_counter_and_accepted_forwarding(self):
     self.reset()
     self.warm()

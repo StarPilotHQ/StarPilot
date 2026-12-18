@@ -21,6 +21,8 @@ static bool blended_aol_session = false;
 static bool blended_aol_request_seen = false;
 static bool blended_aol_brake_continuation = false;
 static bool blended_aol_stock_continuation = false;
+static uint8_t blended_aol_angle_cuts = 0U;
+static uint32_t blended_aol_angle_anchor = 0U;
 static bool blended_aol_idle_owned[2] = {false, false};
 static bool blended_aol_neutral[3] = {false, false, false};
 static bool blended_aol_pressed[3] = {false, false, false};
@@ -49,6 +51,8 @@ static void blended_aol_clear(void) {
   blended_aol_request_seen = false;
   blended_aol_brake_continuation = false;
   blended_aol_stock_continuation = false;
+  blended_aol_angle_cuts = 0U;
+  blended_aol_angle_anchor = 0U;
   blended_aol_idle_owned[0] = false;
   blended_aol_idle_owned[1] = false;
   blended_aol_token_ts = 0U;
@@ -79,6 +83,7 @@ static void blended_aol_reset(void) {
 static void blended_aol_host_request(uint8_t mask) {
   blended_aol_request_seen |= mask != 0U;
   if ((mask & 1U) == 0U) {
+    blended_aol_angle_cuts = 0U;
     blended_aol_brake_continuation = false;
   }
 }
@@ -359,6 +364,20 @@ static void blended_aol_tx(const CANPacket_t *msg, bool accepted) {
     const unsigned int count = (blended_aol_hda2 && blended_aol_long) ? 4U : 3U;
     if ((msg->addr == addresses[0]) && (msg->bus == 0U)) {
       const bool active = GET_BIT(msg, blended_aol_hda2 ? 52U : 27U);
+      // During the HDA I two-frame angle cut, avoid interleaving a second LKAS counter.
+      // Anchor forwarding to the last active TX. A pause cannot acquire or renew ownership.
+      if (!blended_aol_hda2) {
+        if (blended_aol_owned[0]) {
+          blended_aol_angle_anchor = blended_aol_tx_ts[0];
+        }
+        if (accepted && !active && GET_BIT(msg, 28U) &&
+            (blended_aol_owned[0] || (blended_aol_angle_cuts == 1U)) &&
+            (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= 40000U)) {
+          blended_aol_angle_cuts++;
+        } else {
+          blended_aol_angle_cuts = 0U;
+        }
+      }
       if (!accepted || !active) {
         for (unsigned int i = 0U; i < count; i++) {
           blended_aol_owned[i] = false;
@@ -405,6 +424,10 @@ static bool blended_aol_fwd(int bus, int addr) {
     }
   }
   if (blended_aol_enabled && (bus == 2) && aol_rx_healthy() && (controls_allowed || (blended_aol_permission_mask() != 0U))) {
+    if ((addr == 0x340) && (blended_aol_angle_cuts != 0U) && !relay_malfunction && !safety_rx_checks_invalid &&
+        (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= 40000U)) {
+      blocked = true;
+    }
     const uint32_t addresses[4] = {blended_aol_hda2 ? 0x50U : 0x340U, blended_aol_hda2 ? 0x2A4U : 0x364U, 0x485U, 0x340U};
     const unsigned int count = blended_aol_hda2 ? 2U : 3U;
     for (unsigned int i = 0U; i < count; i++) {

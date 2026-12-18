@@ -295,7 +295,11 @@ def test_hdai_fca_stock_standby_leaves_steering_and_display_to_factory():
     feed(ci, tick)
     _, messages = ci.apply(command.as_reader(), 1_000_000_000 + tick * 10_000_000)
     counters = [data[4] >> 4 for address, data, _ in messages if address == 0x340]
-    if command.latActive:
+    if command.latActive or tick in (16, 34):
+      if not command.latActive:
+        data = next(data for address, data, _ in messages if address == 0x340)
+        assert (int.from_bytes(data[2:4], 'little') & 0x1fff) == 1024
+        assert not {address for address, _, _ in messages} & {0x364, 0x485}
       previous = (previous + 1) % 16
       assert counters == [previous]
     else:

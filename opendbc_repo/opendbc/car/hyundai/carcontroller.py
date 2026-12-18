@@ -391,6 +391,8 @@ class CarController(CarControllerBase):
 
     hdai_fca = (self.blended_hdai_stock and bool(self.CP.flags & HyundaiFlags.USE_FCA)) or self.blended_hdai_alpha_fca
     factory_blended_standby = hdai_fca and not CC.enabled and not CC.latActive
+    # Release Panda's active LKAS forwarding lease before leaving standby to the camera.
+    release_lkas = factory_blended_standby and self.CP.alternativeExperience == 32 and self.blended_previous_lateral
     if is_blended(self.CP):
       if CC.latActive:
         self.blended_disengage_frame = None
@@ -419,7 +421,7 @@ class CarController(CarControllerBase):
             self.blended_camera_sent_counter = camera_counter
         else:
           self.blended_camera_sent_counter = None
-      elif not factory_blended_standby:
+      elif not factory_blended_standby or release_lkas:
         _projection_packet_index = len(can_sends) if _projection is not None else 0
         # Panda counts host LKAS frames only, even while the camera handles standby.
         counter = self.frame if self.blended_lkas_counter is None else self.blended_lkas_counter
@@ -433,7 +435,7 @@ class CarController(CarControllerBase):
         can_sends.extend(hyundaican.create_lkas11_can_canfd_blended(
           self.packer, counter, self.CP, apply_torque, apply_steer_req, torque_fault, CS.lkas11,
           sys_warning, sys_state, CC.enabled, hud_control.leftLaneVisible, hud_control.rightLaneVisible,
-          left_lane_warning, right_lane_warning, CS.msg_364))
+          left_lane_warning, right_lane_warning, CS.msg_364, include_alerts=not release_lkas))
         if _projection is not None:
           _projection.emit('hyundai.BLENDED_LKAS11', apply_torque, apply_steer_req, can_sends[_projection_packet_index])
     elif self.CP.carFingerprint != CAR.KIA_RAY_EV or self._ray_lkas11_active:
