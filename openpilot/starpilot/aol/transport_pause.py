@@ -171,6 +171,17 @@ class TransportPauseFeedback(HondaTransportPause):
     return native
 
   def _native_long_withdrawal_lateral_current(self, sm, cp, cs, axis, now_ns, *, latched, producer):
+    if (not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
+      not self.session or str(axis.sessionId) != self.session or
+      not producer or producer != self.availability_producer or
+      str(getattr(axis, 'intentProducerSessionId', '')) != producer or
+      int(getattr(axis, 'intentIntegrityEpoch', 0)) != self.availability_epoch or
+      not self.lateral_inventory or not self.lateral_baseline_ns or
+      str(axis.faultReason) != 'none' or not axis.nativeAcknowledged or
+      not axis.desiredLateral or not axis.lateralActive or
+      not 0 < self.lateral_source_ns <= axis.sourceCarStateMonoTime <= axis.observedMonoTime <= now_ns or
+      now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS):
+      return None
     from openpilot.starpilot.nostalgia import physical_cancel
     from openpilot.starpilot.car.gm.aol import native_accepts_cp
     from openpilot.starpilot.car.hyundai.aol import early_native_long_withdrawal_supported, classic_brake_withdrawal, raw_longitudinal_withdrawal
@@ -228,16 +239,7 @@ class TransportPauseFeedback(HondaTransportPause):
     released_volkswagen_brake = bool(volkswagen_withdrawal and volkswagen_brake_context and not cs.brakePressed and brake_event is not None and
       brake_event[1:] == (event_ns, self.session, producer, self.availability_epoch) and
       0 <= now_ns - brake_event[0] <= AXIS_MAX_AGE_NS)
-    if (not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
-      not self.session or str(axis.sessionId) != self.session or
-      not producer or producer != self.availability_producer or
-      str(getattr(axis, 'intentProducerSessionId', '')) != producer or
-      int(getattr(axis, 'intentIntegrityEpoch', 0)) != self.availability_epoch or
-      not self.lateral_inventory or not self.lateral_baseline_ns or
-      str(axis.faultReason) != 'none' or not early_long and str(axis.mode) != 'lateralOnly' or not axis.nativeAcknowledged or
-      not axis.desiredLateral or not axis.lateralActive or axis.longitudinalActive and not early_long or
-      not 0 < self.lateral_source_ns <= axis.sourceCarStateMonoTime <= axis.observedMonoTime <= now_ns or
-      now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS or
+    if (not early_long and (str(axis.mode) != 'lateralOnly' or axis.longitudinalActive) or
       not cs.canValid or cs.canTimeout or cs.steerFaultTemporary or cs.steerFaultPermanent or cs.accFaulted or
       cs.steeringDisengage or physical_cancel(cs, cp) and not (ford_withdrawal or volkswagen_withdrawal) or
       not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
@@ -1601,7 +1603,7 @@ class TransportPauseFeedback(HondaTransportPause):
         if native is None and current and continuity and baseline else None)
       first_ford_grant = (self._first_ford_gas_lateral_grant(sm, cp, cs, axis, now_ns,
         latched=latched, producer=intent_producer_session)
-        if native is None and lateral_native is None and current and continuity and baseline else None)
+        if brand == 'ford' and native is None and lateral_native is None and current and continuity and baseline else None)
       if first_ford_grant is not None:
         lateral_native = first_ford_grant
         self.availability_producer = str(axis.intentProducerSessionId)
