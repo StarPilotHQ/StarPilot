@@ -533,7 +533,7 @@ class CarController(CarControllerBase):
     one_pedal_enabled = (self.volt_one_pedal and is_volt_one_pedal(self.CP) and self.volt_one_pedal_input is not None and
                          self.volt_one_pedal_input.update(now_nanos))
     one_pedal_active = False
-    if not startup_keepalive and is_gm_auto_hold(self.CP):
+    if not startup_keepalive and self.hybrid_profile is None and is_gm_auto_hold(self.CP):
       hold_enabled = self.gm_auto_hold and self.gm_auto_hold_input is not None and self.gm_auto_hold_input.update(now_nanos)
       physical_current = (pedal_hold_ready and bool(CS.gm_auto_hold_sources) and
                           all(0 < stamp <= now_nanos and now_nanos - stamp <= limit for stamp, limit in CS.gm_auto_hold_sources) and
@@ -600,7 +600,7 @@ class CarController(CarControllerBase):
     if self.hybrid_profile is not None:
       stock_steer_ready = hybrid_sources_ready and (aol_lateral or
                            CS.out.cruiseState.enabled and not CS.out.brakePressed and not CS.out.gasPressed)
-    if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
+    elif is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP):
       sources = CS.silverado_stock_sources
       stock_steer_ready = (CS.out.canValid and not CS.out.canTimeout and len(sources) == 8 and
                           all(0 < stamp <= now_nanos <= stamp + limit for stamp, limit in sources) and
@@ -622,7 +622,7 @@ class CarController(CarControllerBase):
                           CS.out.canValid and not CS.out.canTimeout and CS.out.cruiseState.available and
                           (aol_lateral or not CS.out.brakePressed and not CS.out.regenBraking) and
                           CS.cruise_buttons != CruiseButtons.CANCEL)
-    if uses_camera_stock_controls(self.CP):
+    if self.hybrid_profile is None and uses_camera_stock_controls(self.CP):
       status_age = now_nanos - CS.camera_stock_status_ts_nanos
       stock_steer_ready = (CS.camera_stock_sources_valid and CS.camera_stock_status_ts_nanos > 0 and
                            0 <= status_age <= CAMERA_STOCK_STATUS_TIMEOUT_NS and
