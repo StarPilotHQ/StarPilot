@@ -222,3 +222,82 @@ def test_longitudinal_requires_the_admitted_profile():
   cp = final_cp(alpha=False)
   with pytest.raises(ValueError):
     CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+
+
+def test_gas_alpha_restore_rejects_values_the_learner_cannot_produce():
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.set_gas_alpha(0.27)
+  assert lon.gas_alpha == 0.27
+  for bad in (float("nan"), float("inf"), -0.01, 0.41):
+    lon.set_gas_alpha(bad)
+    assert lon.gas_alpha == 0.0
+
+
+class _SavedParams:
+  DEFAULTS = {"HondaGasFactorParams": 1.0, "HondaWindFactorParams": 1.0, "HondaGasAlphaParams": 0.0}
+
+  def __init__(self, **values):
+    self.values = dict(values)
+    self.writes = []
+
+  def get(self, key, return_default=False):
+    return self.values.get(key, self.DEFAULTS[key] if return_default else None)
+
+  def put(self, key, value):
+    self.writes.append((key, value))
+    self.values[key] = value
+
+
+def test_gas_alpha_is_loaded_and_saved_with_the_factors():
+  from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  saved = _SavedParams(HondaGasFactorParams=1.25, HondaWindFactorParams=0.85, HondaGasAlphaParams=0.27)
+  learning = BoschLearningParams(saved, lon)
+  assert (lon.bosch_gas_factor, lon.bosch_wind_factor, lon.gas_alpha) == (1.25, 0.85, 0.27)
+
+  # unchanged values are never rewritten, and nothing is written between minutes
+  learning.persist(6000)
+  lon.gas_alpha = 0.3
+  learning.persist(5999)
+  assert saved.writes == []
+  learning.persist(12000)
+  assert saved.writes == [("HondaGasFactorParams", 1.25), ("HondaWindFactorParams", 0.85), ("HondaGasAlphaParams", 0.3)]
+
+
+def test_gas_alpha_starts_from_zero_without_a_valid_saved_value():
+  from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
+  cp = final_cp()
+  for saved in (_SavedParams(), _SavedParams(HondaGasAlphaParams="broken"), _SavedParams(HondaGasAlphaParams=2.0)):
+    lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+    BoschLearningParams(saved, lon)
+    assert lon.gas_alpha == 0.0
+
+
+def test_classic_bosch_never_touches_the_gas_alpha_key():
+  from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
+  from opendbc.car.honda.bosch_longitudinal import BoschLongitudinal
+  cp = CarInterface.get_params(CAR.HONDA_ACCORD, gen_empty_fingerprint(), [], True, False, False)
+  owner = BoschLongitudinal(cp, CarControllerParams(cp))
+  saved = _SavedParams(HondaGasAlphaParams=0.3)
+  learning = BoschLearningParams(saved, owner)
+  owner.set_factors(1.1, 0.9)
+  learning.persist(6000)
+  assert saved.writes == [("HondaGasFactorParams", 1.1), ("HondaWindFactorParams", 0.9)]
+
+
+def test_actual_configure_restores_gas_alpha():
+  from openpilot.common.params import Params
+  from openpilot.common.prefix import OpenpilotPrefix
+  from openpilot.starpilot.controller_extensions import configure_controller
+
+  with OpenpilotPrefix():
+    saved = Params()
+    assert saved.get("HondaGasAlphaParams", return_default=True) == 0.0
+    saved.put("HondaGasAlphaParams", 0.27, block=True)
+    ci = CarInterface(final_cp())
+    configure_controller(ci, saved)
+    learning = ci.CC.bosch_learning_params
+    assert learning.owner is ci.CC.bosch_longitudinal
+    assert learning.owner.gas_alpha == 0.27
