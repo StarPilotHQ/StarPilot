@@ -445,7 +445,7 @@ class TransportPauseFeedback(HondaTransportPause):
       all(not event.immediateDisable and
           (not event.softDisable or event.name == log.OnroadEvent.EventName.steerTempUnavailable) for event in events))
     users = [event for event in events if event.userDisable]
-    if not (temporary or eps_recovery or users or cp.brand == 'mazda' and getattr(self, 'temporary_eps_event_ns', 0)):
+    if not (temporary or eps_recovery or users or cp.brand in ('mazda', 'tesla') and getattr(self, 'temporary_eps_event_ns', 0)):
       return False
     from opendbc.car.chrysler.aol_contract import qualified as chrysler_qualified
     from openpilot.starpilot.car.nissan.aol import qualified as nissan_qualified
@@ -460,7 +460,11 @@ class TransportPauseFeedback(HondaTransportPause):
 
     previous = self.signature
     eps_event = getattr(self, 'temporary_eps_event_ns', 0)
-    mazda_eps_recovery = bool(mazda_qualified(cp, marked_only=True) and self.lateral_only_baseline and
+    from opendbc.car.tesla.screen_button import modern_aol_qualified
+    # Cruise can already be back in standby when EPS recovers before its axis and warning updates.
+    tesla_standby = bool(cp.brand == 'tesla' and eps_event and modern_aol_qualified(cp, marked_only=True) and
+      not cs.cruiseState.enabled and not cs.gasPressed and not cs.brakePressed and not cs.steeringDisengage)
+    lateral_eps_recovery = bool((mazda_qualified(cp, marked_only=True) or tesla_standby) and self.lateral_only_baseline and
       not cs.steerFaultTemporary and not cs.doorOpen and not cs.seatbeltUnlatched and not cs.vehicleSensorsInvalid and
       not cs.regenBraking and not cs.buttonEvents and cs.cruiseState.available and
       cs.gearShifter == 'drive' and str(axis.faultReason) == 'none' and str(axis.mode) == 'off' and
@@ -514,7 +518,7 @@ class TransportPauseFeedback(HondaTransportPause):
       (cs.brakePressed or gm_physical_pedal_withdrawal(cp, cs)) and users and all(
       event.name == log.OnroadEvent.EventName.pedalPressed and
       not event.softDisable and not event.immediateDisable for event in users) and not faults)
-    if axis.longitudinalActive and not location_fault or not (temporary or eps_recovery or mazda_eps_recovery or pedal):
+    if axis.longitudinalActive and not location_fault or not (temporary or eps_recovery or lateral_eps_recovery or pedal):
       return False
     if (not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
       not self.session or str(axis.sessionId) != self.session or
@@ -523,7 +527,7 @@ class TransportPauseFeedback(HondaTransportPause):
       int(getattr(axis, 'intentIntegrityEpoch', 0)) != self.availability_epoch or
       not self.lateral_inventory or not self.lateral_baseline_ns or
       not cs.canValid or cs.canTimeout or cs.steerFaultPermanent or cs.accFaulted or cs.steerFaultTemporary or
-      users and not (pedal or stock_temporary_user or mazda_eps_recovery) or str(axis.faultReason) not in ('none', 'critical') or
+      users and not (pedal or stock_temporary_user or lateral_eps_recovery) or str(axis.faultReason) not in ('none', 'critical') or
       not 0 < self.lateral_source_ns <= axis.sourceCarStateMonoTime <= stamp <= now_ns or
       now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS or
       not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents']):
@@ -539,17 +543,17 @@ class TransportPauseFeedback(HondaTransportPause):
       0 < axis.faultEventMonoTime < event_ns and now_ns - event_ns <= AXIS_MAX_AGE_NS)
     if not (event_first or temporary and axis.faultEventMonoTime == event_ns and
       (withdrawn or str(axis.faultReason) == 'none' and axis.desiredLateral and
-       axis.lateralActive and axis.nativeAcknowledged) or eps_recovery and withdrawn or mazda_eps_recovery or
+       axis.lateralActive and axis.nativeAcknowledged) or eps_recovery and withdrawn or lateral_eps_recovery or
       pedal and str(axis.faultReason) == 'none' and axis.desiredLateral and axis.lateralActive and
       not axis.desiredLongitudinal and not axis.longitudinalActive and
       axis.nativeAcknowledged and axis.faultEventMonoTime == event_ns):
       return False
     native = _configured_transport_native(sm, cp, self.session, now_ns, require_longitudinal=not pedal,
-                                          allow_restricted_lateral=mazda_eps_recovery)
+                                          allow_restricted_lateral=lateral_eps_recovery)
     if (native is None or not native.pandaInventory or native.observedMonoTime < self.lateral_native_ns or
         (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) != self.lateral_inventory or
-        mazda_eps_recovery and (native.requestedLongitudinal or native.longitudinalAllowed) or
-        native.requestedLateral and not native.lateralAllowed and not mazda_eps_recovery or
+        lateral_eps_recovery and (native.requestedLongitudinal or native.longitudinalAllowed) or
+        native.requestedLateral and not native.lateralAllowed and not lateral_eps_recovery or
         pedal and not (native.requestedLateral and native.lateralAllowed) or
         axis.lateralActive and not (native.requestedLateral and native.lateralAllowed) or
         axis.longitudinalActive and not (native.requestedLongitudinal and native.longitudinalAllowed)):
