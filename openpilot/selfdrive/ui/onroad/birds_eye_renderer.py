@@ -2069,7 +2069,7 @@ class BirdsEyeRenderer(Widget):
     if not self.panel and camera == bem.DEFAULT_CONFIG:
       camera = bem.BirdsEyeConfig(pitch=25.0)
       if not self.speed_zoom:
-        camera = bem.BirdsEyeConfig(x_min=-8.5, pitch=18.0, fov=32.0)
+        camera = bem.BirdsEyeConfig(x_min=-9.6, pitch=15.0, fov=26.0)
     view = self._cached('view', (key, self.panel), lambda: bem.view_params(rect, bem.zoomed_config(camera, x_max), yaw=yaw))
     return view, self._reference(rect.height, x_max)
 
