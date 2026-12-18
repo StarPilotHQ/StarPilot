@@ -633,6 +633,24 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       self.assertEqual([(addr, data, 2 if addr == 0x315 and legacy_brake_bus else bus) for addr, data, bus in original], candidate)
       self.assertTrue(any(addr == 0x315 for addr, _, _ in candidate))
 
+  def test_ascm_reversed_pedal_tracks_block_resume_until_restart(self):
+    from opendbc.car.gm.gmcan import pedal_crc
+
+    for be in (False, True):
+      ci = CarInterface(volt_ascm_pedal_params(be=be))
+      for counter, (first, second, corrupt, fault, pressed) in enumerate((
+        (592, 305, False, False, False),
+        (305, 592, True, False, False),
+        (305, 592, False, True, False),
+        (592, 1122, False, True, True),
+        (592, 305, False, True, False),
+      )):
+        data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([counter])
+        data += bytes([pedal_crc(data) ^ int(corrupt)])
+        ci.update([(1_000_000_000 + counter * 10_000_000, [(0x201, data, 0)])])
+        self.assertEqual(ci.CS.out.accFaulted, fault)
+        self.assertEqual(ci.CS.out.gasPressed, pressed)
+
   def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):
     from opendbc.car.gm import gmcan
 
