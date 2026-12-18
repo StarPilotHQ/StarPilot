@@ -632,6 +632,46 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       self.assertEqual([(addr, data, 2 if addr == 0x315 and radar else bus) for addr, data, bus in original], candidate)
       self.assertTrue(any(addr == 0x315 for addr, _, _ in candidate))
 
+  def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):
+    from opendbc.car.gm import gmcan
+
+    for legacy in (False, True):
+      cp = volt_ascm_pedal_params(be=False)
+      if legacy:
+        cp.safetyConfigs[0].safetyParam = 0xEA01
+      ci = CarInterface(cp)
+      ci.CC.camera_pedal_input = ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now: True)
+      ci.CC.volt_sng = True
+      now = 1_000_000_000
+      ci.update([(now, [])])
+      cs = ci.CS
+      cs.camera_pedal_sources = cs.volt_sng_sources = ((now, 100_000_000),) * 8
+      cs.camera_pedal_forward = cs.pedal_sensor_healthy = True
+      cs.pedal_sensor_ts_nanos = now
+      state = structs.CarState(canValid=True, gearShifter=structs.CarState.GearShifter.drive)
+      state.cruiseState.available = True
+      command = structs.CarControl(enabled=True, longActive=True)
+      command.actuators.accel = .5
+      for scenario in ('override', 'launch', 'brake', 'regen', 'fault', 'stale', 'disabled'):
+        state.gasPressed = scenario == 'override'
+        state.brakePressed = scenario == 'brake'
+        state.regenBraking = scenario == 'regen'
+        state.accFaulted = scenario == 'fault'
+        state.cruiseState.standstill = state.standstill = not state.gasPressed
+        cs.pedal_sensor_healthy = scenario != 'stale'
+        cs.out = state.as_reader()
+        command.enabled = scenario != 'disabled'
+        command.longActive = command.enabled and not state.gasPressed
+        command.cruiseControl.resume = state.standstill
+        ci.CC.frame = 0
+        _, sends = ci.apply(command.as_reader(), now)
+        frames = {a: data for a, data, _ in sends}
+        self.assertEqual(bool(frames[0x2CB][0] & 1), legacy and scenario in ('override', 'launch'), scenario)
+        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario == 'launch' or legacy and scenario == 'override')
+        self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
+        self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+        self.assertEqual(ci.CC.apply_brake, 0)
+
   def test_ascm_pedal_resume_uses_the_controller_clock(self):
     from unittest.mock import patch
     from openpilot.starpilot.controller_extensions import configure_controller

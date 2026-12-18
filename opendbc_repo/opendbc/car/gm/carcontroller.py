@@ -1116,15 +1116,19 @@ class CarController(CarControllerBase):
             self.apply_brake = max(self.apply_brake, one_pedal_brake)
 
         camera_pedal = 0.
+        interceptor_resume = self.camera_pedal_profile is not None and self.volt_ascm_camera_brake
         if self.camera_pedal_profile is not None:
           sources = CS.camera_pedal_sources
           runtime_allowed = not startup_keepalive and self.camera_pedal_input is not None and self.camera_pedal_input.update(now_nanos)
-          ready = (runtime_allowed and len(sources) == (8 if self.camera_pedal_profile.volt else 7) and
-                   all(stamp > 0 and 0 <= now_nanos - stamp <= limit for stamp, limit in sources) and
-                   CS.pedal_sensor_healthy and 0 <= now_nanos - CS.pedal_sensor_ts_nanos <= PEDAL_SENSOR_TIMEOUT_NS and
-                   CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
-                   CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.gasPressed and not CS.out.accFaulted and
-                   (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
+          status_ready = (runtime_allowed and len(sources) == (8 if self.camera_pedal_profile.volt else 7) and
+                          all(stamp > 0 and 0 <= now_nanos - stamp <= limit for stamp, limit in sources) and
+                          CS.pedal_sensor_healthy and 0 <= now_nanos - CS.pedal_sensor_ts_nanos <= PEDAL_SENSOR_TIMEOUT_NS and
+                          CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
+                          CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.accFaulted and
+                          (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
+          ready = status_ready and not CS.out.gasPressed
+          if not interceptor_resume:
+            status_ready = ready
           launch = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
                     self.apply_gas > self.params.INACTIVE_REGEN and
                     CS.out.cruiseState.standstill and
@@ -1149,11 +1153,13 @@ class CarController(CarControllerBase):
           at_full_stop = at_full_stop or CS.out.cruiseState.standstill
           near_stop = near_stop or CS.out.vEgo < self.params.NEAR_STOP_BRAKE_PHASE
 
-        # Resume releases only the gas/regen ACC-state bit; friction remains separately owned.
-        acc_engaged = CC.enabled and not volt_sng_release(
+        # The F1 ASCM interceptor supplies the launch pulse. Also dropping ACC here
+        # takes the ECU out of standstill before Panda can accept the pulse.
+        # Driver override keeps the ACC state only; all actuator demands stay neutral.
+        acc_engaged = CC.enabled and (interceptor_resume or not volt_sng_release(
           self.CP, self.volt_sng, CC, CS, now_nanos,
-          plan_current=self.volt_sng_plan_input.update(now_nanos) if self.volt_sng and self.volt_sng_plan_input is not None else False)
-        if self.camera_pedal_profile is not None and not ready:
+          plan_current=self.volt_sng_plan_input.update(now_nanos) if self.volt_sng and self.volt_sng_plan_input is not None else False))
+        if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False
         if is_volt_sdgm_accepted_envelope(self.CP):
           self.apply_gas = min(self.apply_gas, self.params.MAX_GAS)
@@ -1189,7 +1195,7 @@ class CarController(CarControllerBase):
                                 self.volt_camera_long or self.volt_sdgm_long or self.CP.carFingerprint == CAR.CHEVROLET_SUBURBAN) else None
         if self.camera_pedal_profile is None or runtime_allowed or startup_keepalive:
           dashboard_enabled = CC.enabled and not (self.camera_pedal_profile is not None and
-                                                  self.camera_pedal_profile.topology in ("ascm", "sdgm") and not ready)
+                                                  self.camera_pedal_profile.topology in ("ascm", "sdgm") and not status_ready)
           can_sends.append(gmcan.create_acc_dashboard_command(self.packer_pt, CanBus.POWERTRAIN, dashboard_enabled,
                                                              hud_v_cruise * CV.MS_TO_KPH, hud_control, send_fcw,
                                                              cruise_state=dashboard_state,
