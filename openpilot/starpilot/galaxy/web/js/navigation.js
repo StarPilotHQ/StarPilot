@@ -321,10 +321,10 @@ export const NavigationPage = {
     go: { type: Function, default: null }, initialTab: { type: String, default: "route" }, tabs: { type: Array, required: true } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, tab: this.initialTab, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, mapboxOpen: false, googleOpen: false, searched: false,
     suggestions: [], suggestOpen: false, savedSuggestionPlaces: {}, favoritePicker: null, searchPending: false, resultsProvider: null,
-    suggestionsProvider: null, slowdownDraft: null, spotlight: null } },
+    suggestionsProvider: null, slowdownDraft: null, spotlight: false } },
   watch: {
     initialTab(value) { this.tab = value },
-    tab(value) { if (value !== 'maps') this.spotlight = null },
+    tab(value) { if (value !== 'maps') this.spotlight = false },
     "data.slowdownAlphaLong"(locked) { if (locked) this.slowdownDraft = null },
   },
   computed: {
@@ -474,18 +474,17 @@ export const NavigationPage = {
       this.tab = tab
       this.go?.(tab === 'route' ? '/navigation' : `/navigation/${tab}`)
     },
-    // Jump to one of the Maps tab's two downloads. From a setup link it also glows and explains why it was opened.
-    async showMaps(group, spotlight = false) {
+    // Open the OpenStreetMap download from a setup link, glowing with a note on why it was opened.
+    async showOsmMaps() {
       if (this.tab !== 'maps') this.selectTab('maps')
-      this.spotlight = spotlight ? group : null
+      this.spotlight = true
       await this.$nextTick()
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      const target = () => this.$refs[group === 'osm' ? 'osmMaps' : 'mapboxMaps']
-      const scroll = () => target()?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+      const scroll = () => this.$refs.osmMaps?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
       scroll()
       // The route change scrolls to the top and the panels grow as they load: land again once they settle.
       setTimeout(scroll, 450)
-      target()?.focus({ preventScroll: true })
+      this.$refs.osmMaps?.focus({ preventScroll: true })
     },
     // The comma opens the link, looks the place up, turns navigation on and starts the route.
     async openShared(text) {
@@ -595,20 +594,9 @@ export const NavigationPage = {
           type="button" class="gx-btn" :class="tab === item.tab ? '' : 'gx-btn--tonal'" :aria-pressed="tab === item.tab" @click="selectTab(item.tab)">{{ item.name }}</button>
       </div>
       <div v-if="tab === 'maps'" class="gx-navigation__offline">
-        <section class="gx-card gx-navigation__map-intro" aria-label="Two kinds of offline maps">
-          <p class="gx-note">Your comma saves two separate kinds of map. Each one has its own download.</p>
-          <div class="gx-navigation__map-jumps">
-            <a class="gx-navigation__map-jump" href="#/navigation/maps" @click.prevent="showMaps('mapbox')"><i class="bi bi-map" aria-hidden="true"></i>
-              <span><strong>Mapbox tiles</strong><small>The map widget</small></span></a>
-            <a class="gx-navigation__map-jump" href="#/navigation/maps" @click.prevent="showMaps('osm')"><i class="bi bi-signpost-split" aria-hidden="true"></i>
-              <span><strong>OpenStreetMap</strong><small>Speed limits and navigation</small></span></a>
-          </div>
-        </section>
-        <div ref="mapboxMaps" tabindex="-1" class="gx-navigation__map-group">
-          <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" />
-        </div>
-        <div ref="osmMaps" tabindex="-1" class="gx-navigation__map-group" :class="{ 'gx-navigation__map-group--spotlight': spotlight === 'osm' }">
-          <GxNotice v-if="spotlight === 'osm'" icon="bi-stars" title="Download your area here">Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn.</GxNotice>
+        <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" />
+        <div ref="osmMaps" tabindex="-1" class="gx-navigation__map-group" :class="{ 'gx-navigation__map-group--spotlight': spotlight }">
+          <GxNotice v-if="spotlight" icon="bi-stars" title="Download your area here">Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn.</GxNotice>
           <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
         </div>
       </div>
@@ -778,7 +766,7 @@ export const NavigationPage = {
               </div>
               <p class="gx-note"><strong>Google Maps only.</strong> Waze and Apple Maps aren't supported.</p>
               <GxNotice icon="bi-signpost-split">Turns show without offline maps. For the car to slow for turns and start them, download your area in
-                <a class="gx-link" href="#/navigation/maps" @click.prevent="showMaps('osm', true)">OpenStreetMap maps</a>.</GxNotice>
+                <a class="gx-link" href="#/navigation/maps" @click.prevent="showOsmMaps()">OpenStreetMap maps</a>.</GxNotice>
               <details class="gx-starport-wiki"><summary>How phone guidance works</summary>
                 <p>Phone guidance uses the instruction and distance provided by the notification. Downloaded OpenStreetMap maps can cross-check upcoming turns when available; missing or uncertain map data does not hide guidance. Missing distance and ETA stay unknown. Mapbox tiles aren't used for this.</p>
                 <p>Once OpenStreetMap maps confirm a turn, Turn slowdown distance applies with openpilot longitudinal, and with the blinker on, Automatic Turn Initiation can start the turn.</p>

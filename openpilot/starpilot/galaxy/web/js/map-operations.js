@@ -362,7 +362,7 @@ export const MapOperationsPanel = {
             <h3 class="gx-section__title">OpenStreetMap</h3>
             <span class="gx-starport-pill gx-starport-pill--soon">Speed limits and navigation</span>
           </div>
-          <p class="gx-note">Offline road data for speed limits, curve speeds and confirming phone navigation turns. Called Speed Limit Maps on the comma. Download another region to add coverage; regions you already downloaded stay available.</p>
+          <p class="gx-note">Offline road data for speed limits, curve speeds and confirming navigation turns. Download another region to add coverage.</p>
         </div>
       </div>
       <div class="gx-map-manager__body">

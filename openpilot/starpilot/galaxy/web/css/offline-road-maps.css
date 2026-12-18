@@ -27,16 +27,7 @@
 .gx-offline-roads__area { display: grid; gap: 2px; min-width: 160px; flex: 1; }
 .gx-offline-roads__area small { color: var(--text-muted); }
 
-/* Maps tab: two downloads, jump chips, and the glow a setup link lands on. */
-.gx-navigation__map-intro { display: grid; gap: var(--sp-3, 12px); padding: var(--panel-padding, 20px); }
-.gx-navigation__map-intro .gx-note { margin: 0; }
-.gx-navigation__map-jumps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-2, 8px); }
-.gx-navigation__map-jump { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; border-radius: var(--radius-md, 14px);
-  border: 1px solid var(--outline); background: var(--surface-container); color: inherit; text-decoration: none; }
-.gx-navigation__map-jump:hover, .gx-navigation__map-jump:focus-visible { border-color: var(--primary); }
-.gx-navigation__map-jump > .bi { font-size: 1.2rem; color: var(--primary); }
-.gx-navigation__map-jump span { display: grid; gap: 2px; min-width: 0; }
-.gx-navigation__map-jump small { color: var(--text-muted); font-size: .78rem; }
+/* The OpenStreetMap download glows when a setup link opens it. */
 .gx-navigation__map-group { display: grid; gap: var(--sp-3, 12px); min-width: 0; scroll-margin-top: 100px; outline: none; }
 .gx-navigation__map-group--spotlight > .gx-card { border: 1px solid var(--primary); box-shadow: 0 0 0 1px var(--primary-glow), 0 0 24px var(--primary-glow);
   animation: gx-map-spotlight 1.1s ease-in-out 3; }

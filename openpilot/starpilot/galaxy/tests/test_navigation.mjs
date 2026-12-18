@@ -323,40 +323,34 @@ console.log("Phone navigation: explicit enablement, Android permission guidance 
   assert.equal(label({ state: "receiving", receivedAgeMs: 2600 }), "Receiving directions · 3s ago")
   assert.equal(label({ state: "expired", receivedAgeMs: 12000 }), "Phone went quiet · 12s ago")
   assert.equal(NavigationPage.computed.phoneStatus.call({ data: {} }), null)
-  assert.match(NavigationPage.template, /@click\.prevent="showMaps\('osm', true\)"/)
+  assert.match(NavigationPage.template, /@click\.prevent="showOsmMaps\(\)"/)
 
   const hadWindow = "window" in globalThis, savedWindow = globalThis.window
   globalThis.window = { matchMedia: () => ({ matches: true }) }
   const group = () => { const el = { scrolled: [], focused: 0 }; el.scrollIntoView = (options) => el.scrolled.push(options); el.focus = () => el.focused++; return el }
-  const page = (tab) => { const refs = { osmMaps: group(), mapboxMaps: group() }, routes = []
-    const self = { tab, spotlight: "osm", $refs: refs, $nextTick: async () => {}, routes }
-    self.selectTab = (next) => { self.tab = next; routes.push(next) }
+  const page = (tab) => { const self = { tab, spotlight: false, $refs: { osmMaps: group() }, $nextTick: async () => {}, routes: [] }
+    self.selectTab = (next) => { self.tab = next; self.routes.push(next) }
     return self }
   try {
     const linked = page("setup")
-    await NavigationPage.methods.showMaps.call(linked, "osm", true)
+    await NavigationPage.methods.showOsmMaps.call(linked)
     assert.deepEqual(linked.routes, ["maps"])
-    assert.equal(linked.spotlight, "osm")
+    assert.equal(linked.spotlight, true)
     assert.deepEqual(linked.$refs.osmMaps.scrolled, [{ block: "start", behavior: "auto" }])
     assert.equal(linked.$refs.osmMaps.focused, 1)
-    assert.equal(linked.$refs.mapboxMaps.focused, 0)
-
-    const jumped = page("maps")
-    await NavigationPage.methods.showMaps.call(jumped, "mapbox")
-    assert.deepEqual(jumped.routes, [], "already on Maps: no route change")
-    assert.equal(jumped.spotlight, null, "jump buttons never glow")
-    assert.equal(jumped.$refs.mapboxMaps.focused, 1)
-    assert.equal(jumped.$refs.osmMaps.focused, 0)
+    const already = page("maps")
+    await NavigationPage.methods.showOsmMaps.call(already)
+    assert.deepEqual(already.routes, [], "already on Maps: no route change")
     await new Promise((resolve) => setTimeout(resolve, 500))
-    assert.equal(jumped.$refs.mapboxMaps.scrolled.length, 2, "lands again after panels load")
+    assert.equal(already.$refs.osmMaps.scrolled.length, 2, "lands again after panels load")
   } finally {
     if (hadWindow) globalThis.window = savedWindow
     else delete globalThis.window
   }
-  for (const [tab, spotlight] of [["setup", null], ["route", null], ["maps", "osm"]]) {
-    const self = { spotlight: "osm" }
+  for (const [tab, spotlight] of [["setup", false], ["route", false], ["maps", true]]) {
+    const self = { spotlight: true }
     NavigationPage.watch.tab.call(self, tab)
     assert.equal(self.spotlight, spotlight)
   }
-  console.log("Maps tab: phone setup link spotlights OpenStreetMap, jump buttons scroll only, leaving Maps clears it")
+  console.log("Maps tab: phone setup link spotlights OpenStreetMap, leaving Maps clears it")
 }
