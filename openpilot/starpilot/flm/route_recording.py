@@ -6,6 +6,7 @@ No new Cereal field or native permission is introduced.
 """
 
 from dataclasses import replace
+from functools import lru_cache
 import math
 from openpilot.starpilot.flm.canonical_surface_adapter import NAMES, coordinate_bounds
 from openpilot.starpilot.flm.offroad_surface import (
@@ -48,7 +49,7 @@ def configured_schema(schema):
   return parts is not None and parts[2]
 
 
-# Only the schema is constant. Validate the observed names and values on every frame.
+# Validate every observed coordinate. Only the internally constructed zero tuple is static.
 _LEGACY_FIELDS = tuple((name, *coordinate_bounds(name)) for name in NAMES)
 _ROUTE_FIELDS = tuple((name, *route_bounds(name)) for name in ROUTE_NAMES)
 _ZERO_COORDINATES = tuple((name, 0.0) for name in ROUTE_NAMES)
@@ -62,11 +63,24 @@ def _valid(values, scope, revision=REVISION):
   fields = _LEGACY_FIELDS if revision == LEGACY_REVISION else _ROUTE_FIELDS
   if type(values) is not tuple or len(values) != len(fields) or type(scope) is not str or len(scope) != 64 or scope.strip('0123456789abcdef'):
     raise ValueError('Complete original route fields and actual scope required')
+  if values is not _ZERO_COORDINATES:
+    _validate_coordinates(values, fields)
+
+
+def _validate_coordinates(values, fields):
   for (name, value), (expected, low, high) in zip(values, fields, strict=True):
     if type(name) is not str or name != expected:
       raise ValueError('Complete original route fields and actual scope required')
     if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
       raise ValueError('Recorded route value outside existing envelope')
+
+
+_validate_coordinates(_ZERO_COORDINATES, _ROUTE_FIELDS)
+
+
+@lru_cache(maxsize=8)
+def _scope_words(scope):
+  return tuple((SCOPE_PREFIX + str(i), float(int(scope[i * 8 : (i + 1) * 8], 16))) for i in range(8))
 
 
 def encode(evidence):
@@ -88,7 +102,7 @@ def encode(evidence):
       raise ValueError('Configured coordinates require their explicit recording version')
     if len(evidence.stage_values) > 40 or any(n.startswith('route.') for n, _ in evidence.stage_values):
       raise ValueError('Duplicate or overbound original stage metadata')
-    words = tuple((SCOPE_PREFIX + str(i), float(int(evidence.route_configuration_scope[i * 8 : (i + 1) * 8], 16))) for i in range(8))
+    words = _scope_words(evidence.route_configuration_scope)
     # Identity keeps distinct inputs (including signed zero) on the original path.
     actual = evidence.route_applied_coordinates
     applied = _ZERO_APPLIED if actual is _ZERO_COORDINATES else tuple((PREFIX + n, v) for n, v in actual)

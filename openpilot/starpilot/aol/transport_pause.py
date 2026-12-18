@@ -1289,7 +1289,9 @@ class TransportPauseFeedback(HondaTransportPause):
         if prior_main_off_intent_current(self, sm, cp, cs, axis, now_ns, latched=latched, main_arm_ns=main_arm_ns, producer=intent_producer_session):
           self.sequence, self.signature = int(axis.sequence), signature
           return False
-      if brand == 'gm' and current and continuity and latched:
+      # Only a cold, fully inactive availability pause can use this startup check.
+      if (brand == 'gm' and current and continuity and latched and not self.ever_lateral_active and
+          reason == 'availabilityPause' and not any(signature[9:13])):
         from openpilot.starpilot.car.gm.aol import cold_gm_main_intent_current
         native = _healthy_transport_native(sm, cp, cs, str(axis.sessionId), now_ns)
         if cold_gm_main_intent_current(self, sm, cp, cs, axis, native, now_ns, producer=intent_producer_session):
@@ -1306,7 +1308,6 @@ class TransportPauseFeedback(HondaTransportPause):
       if (brand == 'gm' and current and continuity and latched and not self.failed and
           not self.ever_lateral_active and not self.pending_event):
         from openpilot.starpilot.car.gm.aol import cold_main_readiness
-        native = _healthy_transport_native(sm, cp, cs, str(axis.sessionId), now_ns)
         event_ns = int(sm.logMonoTime['onroadEvents'])
         recovering = bool(reason == 'none' and axis.desiredLateral and not axis.desiredLongitudinal and
           not axis.lateralActive and not axis.longitudinalActive and axis.nativeAcknowledged and 0 < self.cold_main_wait_ns <= now_ns and
@@ -1318,7 +1319,7 @@ class TransportPauseFeedback(HondaTransportPause):
             sm.valid['onroadEvents'] and sm.alive['onroadEvents'] and 0 < event_ns <= stamp and now_ns - event_ns <= AXIS_MAX_AGE_NS and
             (axis.sourceCarStateMonoTime != 0 or not (cp.pcmCruise and not cp.openpilotLongitudinalControl) or
              0 < self.cold_main_source_ns <= stamp <= now_ns <= self.cold_main_source_ns + SAFETY_MAX_AGE_NS) and
-            cold_main_readiness(cp, cs, native, sm['onroadEvents'], recovering=recovering)):
+            cold_main_readiness(cp, cs, _healthy_transport_native(sm, cp, cs, str(session), now_ns), sm['onroadEvents'], recovering=recovering)):
           if recovering:
             self.cold_main_wait_ns = 0
             self.cold_main_source_ns = 0
@@ -1490,15 +1491,16 @@ class TransportPauseFeedback(HondaTransportPause):
         sm.seen['aolAxisState'] and sm.valid['aolAxisState'] and sm.alive['aolAxisState'] and
         axis.qualified and str(axis.faultSessionId) == self.session and same_cp and
         0 < stamp == axis.observedMonoTime < axis.validUntilMonoTime < now_ns)
-      brake_native = (self._honda_brake_lateral_current(sm, cp, cs, axis, now_ns,
-        latched=latched, brake_source_ns=brake_source_ns) if (current or honda_driver_pending) and continuity else None)
-      if brake_native is None and (current or honda_driver_pending) and continuity:
-        brake_native = self._honda_cancel_lateral_current(sm, cp, cs, axis, now_ns, latched=latched, cancel_source_ns=cancel_source_ns)
-      if brake_native is not None:
-        self.healthy_feedback_ns = stamp
-        self.healthy_native_ns = int(brake_native.observedMonoTime)
-        self.sequence, self.signature = int(axis.sequence), signature
-        return False
+      if brand == 'honda' and (current or honda_driver_pending) and continuity:
+        brake_native = self._honda_brake_lateral_current(sm, cp, cs, axis, now_ns,
+          latched=latched, brake_source_ns=brake_source_ns)
+        if brake_native is None:
+          brake_native = self._honda_cancel_lateral_current(sm, cp, cs, axis, now_ns, latched=latched, cancel_source_ns=cancel_source_ns)
+        if brake_native is not None:
+          self.healthy_feedback_ns = stamp
+          self.healthy_native_ns = int(brake_native.observedMonoTime)
+          self.sequence, self.signature = int(axis.sequence), signature
+          return False
       if current and continuity and (gm_withdrawal_source_ns or self.gm_withdrawal_ns):
         from openpilot.starpilot.car.gm.aol import retained_physical_longitudinal_intent
         gm_native = retained_physical_longitudinal_intent(self, sm, cp, cs, axis, now_ns,
