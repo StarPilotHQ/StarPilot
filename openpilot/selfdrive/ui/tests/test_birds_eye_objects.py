@@ -1412,8 +1412,18 @@ def test_motorway_surface_needs_parallel_edge_and_sustained_moving_vehicle():
   assert left == 0. and 6. <= right <= 6.7
   assert view._road_pair(scene)[1][0][0] > 11.
   assert scene.lanes[-1][0] == pytest.approx(5.4)
+  scene.lane_probs[-1] = .05
+  assert all(sample()[1] > 6. for _ in range(60))
+  for _ in range(120):
+    sample()
+  assert sample() == (0., 0.)
+  scene.lane_probs[-1] = .9
+  for _ in range(45):
+    sample()
   view.objects.shown = []
-  assert sample()[1] > 6.
+  assert all(sample()[1] > 6. for _ in range(70))
+  scene.edges[1][:] = 6.
+  assert view._road_pair(scene)[1][0][0] <= 6.
   for _ in range(130):
     sample()
   assert sample() == (0., 0.)

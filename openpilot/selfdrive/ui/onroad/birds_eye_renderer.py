@@ -2765,15 +2765,22 @@ class BirdsEyeRenderer(Widget):
     self._traffic_sides = sides
     result = []
     for sign, inner, outer, edge in ((-1, 1, 0, 0), (1, 2, 3, 1)):
-      t, start, seen, width = sides.get(sign, (now, now, -math.inf, 0.))
+      t, start, seen, painted, width = sides.get(sign, (now, now, -math.inf, -math.inf, 0.))
       dt = now - t
       if not 0. <= dt <= .3:
-        dt, start, seen, width = 0., now, -math.inf, 0.
+        dt, start, seen, painted, width = 0., now, -math.inf, -math.inf, 0.
       stripe = scene.lanes[outer]
       gap = sign * np.interp((10., 25., 45.), scene.grid, scene.edges[edge] - stripe)
       lane = sign * float(np.interp(18., scene.grid, stripe - scene.lanes[inner]))
-      if (scene.lane_probs[outer] > .35 and 2.75 < lane < 4.25 and 2.8 < min(gap)
-          and max(gap) < 8.8 and np.ptp(gap) < 1.5):
+      parallel = (2.75 < lane < 4.25 and 2.8 < min(gap)
+                    and max(gap) < 8.8 and np.ptp(gap) < 1.5)
+      # A passing car can hide the stripe. Bridge short gaps only while
+      # the edge remains parallel and moving traffic still supports it.
+      if not parallel:
+        painted = -math.inf
+      elif scene.lane_probs[outer] > .35:
+        painted = now
+      if now - painted < 4.:
         for o in self.objects.shown:
           if (o.cls != VEHICLE or o.side or o.crossing or o.unseen > .21 or o.score < .75 or
               o.vx < 8. or not 8. < o.x < 55.):
@@ -2785,6 +2792,10 @@ class BirdsEyeRenderer(Widget):
             seen = now
             break
       target = 0.
+      # Keep established pavement through a short break in traffic, but
+      # never grow from stale observations or carry it past a narrowing.
+      if parallel and now - painted < 4. and now - seen < 4. and width > 2.5:
+        target = min(width, float(min(gap)))
       if now - seen < 1.2 and seen - start >= .24:
         target = width
         if 2.75 < lane < 4.25 and min(gap) > 2.5 and max(gap) < 9.:
@@ -2792,7 +2803,7 @@ class BirdsEyeRenderer(Widget):
           if abs(measured - width) > .35:
             target = measured
       width += max(-2. * dt, min(5. * dt, (target - width) * -math.expm1(-dt / .28)))
-      sides[sign] = now, start, seen, width
+      sides[sign] = now, start, seen, painted, width
       result.append(round(width, 1))
     return tuple(result)
 
@@ -2835,13 +2846,13 @@ class BirdsEyeRenderer(Widget):
       left = self._shoulder_lane(left, scene.lanes[0], scene.lane_probs[0], -1.)
       right = self._shoulder_lane(right, scene.lanes[3], scene.lane_probs[3], 1.)
     extra_l, extra_r = getattr(self, '_traffic_widths', (0., 0.))
-    if (extra_l or extra_r) and len(scene.lanes) == 4:
+    if (extra_l or extra_r) and len(scene.lanes) == 4 and len(scene.edges) == 2:
       # Follow the current bend. Do not extrapolate the width into distant exits.
       taper = np.clip((105. - scene.grid) / 45., 0., 1.)
       if extra_l:
-        left = np.minimum(left, scene.lanes[0] - extra_l * taper)
+        left = np.minimum(left, np.maximum(scene.edges[0], scene.lanes[0] - extra_l * taper))
       if extra_r:
-        right = np.maximum(right, scene.lanes[3] + extra_r * taper)
+        right = np.maximum(right, np.minimum(scene.edges[1], scene.lanes[3] + extra_r * taper))
     return [(left, stds[visible[0]]), (right, stds[visible[-1]])]
 
   @staticmethod
