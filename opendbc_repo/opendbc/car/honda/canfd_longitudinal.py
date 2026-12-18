@@ -237,10 +237,13 @@ class CanfdBoschLongitudinal:
   """Bosch gas/brake split for the Accord 11G, as in the source's Bosch path.
 
   Same interface as BoschLongitudinal (observe_orientation, update, set_factors, bosch_gas_factor,
-  bosch_wind_factor), so StarPilot's BoschLearningParams persists the gas and wind factors."""
+  bosch_wind_factor), so StarPilot's BoschLearningParams persists the gas and wind factors. set_gas_alpha and
+  gas_alpha add the learned gas offset, which BoschLearningParams persists too (HondaGasAlphaParams), as the
+  source does, so each drive starts from the last one's offset instead of relearning it from 0."""
 
   GAS_LEARN_SPEED = 50.0
   WIND_LEARN_SPEED = 1000.0
+  GAS_ALPHA_MAX = 0.4
 
   def __init__(self, cp, params):
     if not qualified(cp):
@@ -264,6 +267,11 @@ class CanfdBoschLongitudinal:
     self.wind_factor_before_brake = self.bosch_wind_factor
     self.gas_factor_before_gasmax = self.bosch_gas_factor
     self.wind_factor_before_gasmax = self.bosch_wind_factor
+
+  def set_gas_alpha(self, gas_alpha):
+    # a saved value outside the learner's own range is not one it produced: start from 0
+    valid = math.isfinite(gas_alpha) and 0.0 <= gas_alpha <= self.GAS_ALPHA_MAX
+    self.gas_alpha = float(gas_alpha) if valid else 0.0
 
   def observe_orientation(self, orientation):
     if len(orientation) == 3 and math.isfinite(orientation[1]):
@@ -308,7 +316,7 @@ class CanfdBoschLongitudinal:
       if gas_error != 0.0 and gas_pedal_force > 0:
         self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / self.GAS_LEARN_SPEED * gas_pedal_force, 0.01, 3.0))
       if (-0.5 < gas_pedal_force - self.gas_alpha < 0.1) and v_ego > 1.0:
-        self.gas_alpha = float(np.clip(self.gas_alpha + gas_error / self.GAS_LEARN_SPEED / 10.0, 0.0, 0.4))
+        self.gas_alpha = float(np.clip(self.gas_alpha + gas_error / self.GAS_LEARN_SPEED / 10.0, 0.0, self.GAS_ALPHA_MAX))
       if gas_error != 0.0 and not CS.out.brakePressed and v_ego > 0.0:
         wind_adjust = 1 + wind_brake / self.WIND_LEARN_SPEED
         self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * (wind_adjust if gas_error > 0 else 1.0 / wind_adjust), 0.1, 3.0))

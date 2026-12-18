@@ -54,6 +54,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HondaCivicCluster", {PERSISTENT, BOOL, "0"}},
     {"HondaGasFactorParams", {PERSISTENT, FLOAT, "1.0"}},
     {"HondaWindFactorParams", {PERSISTENT, FLOAT, "1.0"}},
+    {"HondaGasAlphaParams", {PERSISTENT, FLOAT, "0.0"}},
     {"FordHandsFreeCluster", {PERSISTENT, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT, BOOL, "0"}},
     {"enable_human_turn_detection_curv", {PERSISTENT, BOOL, "1"}},
