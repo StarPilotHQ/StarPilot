@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.starpilot.render_objects import channel, student
+from openpilot.starpilot.render_objects.classes import VEHICLE
 from openpilot.starpilot.render_objects.telemetry import Telemetry
 from openpilot.starpilot.render_objects.timings import Pipeline, MonitorPairs
 from openpilot.starpilot.render_objects.cadence import MonitorCadence
@@ -605,6 +606,8 @@ class RunStats:
     self.upload_holds = 0
     self.phone_frames = 0
     self.phone_boxes = {False: [], True: []}
+    self.phone_cars = {wide: dict(frames=0, decoded=0, overlap=0, unplaced=0, placed=0, weak=0, published=0, frames_with_cars=0)
+                       for wide in (False, True)}
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -625,6 +628,9 @@ class RunStats:
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
            "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
+    for wide, totals in self.phone_cars.items():
+      if totals["frames"]:
+        out["phone_wide_cars" if wide else "phone_narrow_cars"] = totals
     if self.upload_holds:
       out["upload_expired_slots"] = self.upload_holds
     if self.health_holds:
@@ -764,7 +770,7 @@ def _shed(now, next_note, cloudlog):
   return now + 1.0
 
 
-def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, counts=None):
+def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, counts=None, cars=None):
   lb, frame_id, frame_h, frame_camera, ego = pending
   ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
   seen = []
@@ -776,10 +782,24 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, count
     pixels = student.Regions(runner.host if packed is None else packed, lb) if runner.student else runner.host
   if counts is not None:
     counts.append(len(boxes))
+  placed = 0
+  if cars is not None:
+    cars["frames"] += 1
   for box in boxes:
+    vehicle = cars is not None and box.cls == VEHICLE
+    if vehicle:
+      cars["decoded"] += 1
     if frame_camera.wide and frame_camera.in_narrow_view(box):
+      if vehicle:
+        cars["overlap"] += 1
       continue
     place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
+    if vehicle:
+      if place is None:
+        cars["unplaced"] += 1
+      else:
+        placed += 1
+        cars["weak"] += int(box.score < .55)
     if hint is not None:
       seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
     if place is not None:
@@ -787,6 +807,11 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, count
       seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place), side=side, lamp=lamp))
   decoded = time.monotonic()
   published = _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, drive_deadline=drive_deadline)
+  if cars is not None:
+    cars["placed"] += placed
+    if published:
+      cars["published"] += placed
+      cars["frames_with_cars"] += int(placed > 0)
   return decoded, published, len(seen)
 
 
@@ -1130,7 +1155,8 @@ def _run_detector(pauses) -> None:
         _telemetry.source = "phone"
         _telemetry.phone(dict(phone.health(), phone_rtt_ms=rtt))
         boxes = stats.phone_boxes[frame.wide]
-        _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed, counts=boxes if len(boxes) < 2000 else None)
+        _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed,
+                                  counts=boxes if len(boxes) < 2000 else None, cars=stats.phone_cars[frame.wide])
         if published:
           stats.phone_frames += 1
           shed_note = 0.

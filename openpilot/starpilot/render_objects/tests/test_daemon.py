@@ -802,3 +802,26 @@ def test_detector_prefers_online_big_cores():
   assert daemon._detector_cores(lambda c: c == 6) == (6,)
   assert daemon._detector_cores(lambda c: False) == (1, 2)
   assert 0 not in daemon.FALLBACK_CORES and 7 not in daemon.DETECTOR_CORES
+
+
+def test_phone_vehicle_counts_separate_overlap_geometry_and_publication(monkeypatch):
+  stats = daemon.RunStats(0., interval=1.)
+  boxes = [SimpleNamespace(cls=cls, score=score) for cls, score in [(0, .9), (0, .8), (0, .5), (1, .8)]]
+  monkeypatch.setattr(daemon.student, "decode", lambda *args: boxes)
+  monkeypatch.setattr(daemon, "_yaw_rate", lambda sm: None)
+  sent = []
+  def publish(seen, *args, **kw):
+    sent.append(seen)
+    return len(sent) == 1
+
+  monkeypatch.setattr(daemon, "_publish_fresh", publish)
+  camera = SimpleNamespace(wide=True, in_narrow_view=lambda box: box is boxes[0],
+                           locate=lambda box, *args, **kw: (None if box is boxes[1] else (15., 3.), False, None))
+  ego = SimpleNamespace(advance=lambda *args: None, apply=lambda x, y: (x, y))
+  for frame in (1, 2):
+    daemon._finish(SimpleNamespace(student=True), (None, frame, 760, camera, ego), SimpleNamespace(seen={"carState": False}),
+                   None, None, 0, cars=stats.phone_cars[True])
+  report = stats.report(1.)
+  assert report["phone_wide_cars"] == dict(frames=2, decoded=6, overlap=2, unplaced=2, placed=2, weak=2, published=1, frames_with_cars=1)
+  assert "phone_narrow_cars" not in report and "phone_wide_cars" not in stats.report(2.)
+  assert [[o.cls for o in frame] for frame in sent] == [[0, 1], [0, 1]]
