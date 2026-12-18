@@ -24,6 +24,10 @@ def f32(value):
   return struct.unpack('<f', struct.pack('<f', value))[0]
 
 
+def _unsigned(value):
+  return type(value) is int and 0 <= value < 2**64
+
+
 def _positive(value):
   return type(value) is int and 0 < value < 2**64
 
@@ -131,13 +135,14 @@ def validate_consumption(row):
   if type(row) is not CoConsumption or type(row.version) is not int or row.version != 1:
     raise ValueError('typed feedback consumption version')
   if (not _positive(row.control_ns) or
-      any(type(v) is not int or not 0 <= v < 2**64 for v in (row.publication_ns,row.recv_frame,row.receipt_ns)) or
-      row.seen and (not all(_positive(v) for v in (row.publication_ns,row.recv_frame,row.receipt_ns)) or
+      not _unsigned(row.publication_ns) or not _unsigned(row.recv_frame) or not _unsigned(row.receipt_ns) or
+      row.seen and (not row.publication_ns or not row.recv_frame or not row.receipt_ns or
         not row.publication_ns <= row.receipt_ns <= row.control_ns <= row.publication_ns+MAX_AGE_NS) or
       type(row.prior_publish_ns) is not int or not 0 <= row.prior_publish_ns < row.control_ns or
-      any(type(v) is not bool for v in (row.seen,row.valid,row.lat_active,row.input_limited,row.published_limited)) or
-      not all(_hex(v) for v in (row.co_body_sha256,row.source_epoch,row.cp_sha256)) or
-      any(f32(v) != v for v in (row.reported_torque,row.requested_torque))):
+      type(row.seen) is not bool or type(row.valid) is not bool or type(row.lat_active) is not bool or
+      type(row.input_limited) is not bool or type(row.published_limited) is not bool or
+      not _hex(row.co_body_sha256) or not _hex(row.source_epoch) or not _hex(row.cp_sha256) or
+      f32(row.reported_torque) != row.reported_torque or f32(row.requested_torque) != row.requested_torque):
     raise ValueError('feedback consumption fields/clock')
   expected = bool(row.lat_active and abs(row.requested_torque-row.reported_torque) > .01)
   if row.published_limited is not expected:
