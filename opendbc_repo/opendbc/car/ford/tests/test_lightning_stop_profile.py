@@ -1,10 +1,10 @@
 import unittest
 
 from opendbc.car import gen_empty_fingerprint
-from opendbc.car.ford.carcontroller import (LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL, LIGHTNING_STOP_CREEP_MAX_M,
+from opendbc.car.ford.carcontroller import (LIGHTNING_REENGAGE_MAX_S, LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL, LIGHTNING_STOP_CREEP_MAX_M,
                                            LIGHTNING_STOP_CREEP_RELEASE_JERK, LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL,
                                            LIGHTNING_STOP_HANDOVER_SPEED, LIGHTNING_STOP_REAPPLY_JERK, LIGHTNING_STOP_SETTLE_SPEED,
-                                           LIGHTNING_STOP_TAPER_SPEED, CarController, LightningStopProfile)
+                                           LIGHTNING_STOP_TAPER_SPEED, CarController, LightningReengageCap, LightningStopProfile)
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
 
@@ -130,6 +130,55 @@ class TestLightningStopProfile(unittest.TestCase):
       cp = CarInterface.get_params(candidate, fp, [], True, False, False)
       controller = CarController(DBC[candidate], cp)
       self.assertEqual(controller.stop_profile is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
+
+
+class TestLightningReengageCap(unittest.TestCase):
+  def run_cap(self, cap, accel, v, *, active=True, stopping=False, standstill=False):
+    return cap.update(accel, v, long_active=active, stopping=stopping, standstill=standstill, dt=DT)
+
+  def engage(self, v=.9):
+    cap = LightningReengageCap()
+    self.run_cap(cap, 0., v, active=False)
+    return cap
+
+  def test_mild_request_after_a_slow_takeover_is_capped(self):
+    cap = self.engage()
+    self.assertEqual(self.run_cap(cap, -.46, .9), -LIGHTNING_STOP_CREEP_DECEL)
+    self.assertEqual(self.run_cap(cap, -.2, .8), -.2)
+
+  def test_firm_request_is_not_capped(self):
+    cap = self.engage()
+    self.assertEqual(self.run_cap(cap, -1.4, .9), -1.4)
+
+  def test_fast_takeover_is_untouched(self):
+    cap = self.engage(1.9)
+    self.assertEqual(self.run_cap(cap, -.46, 1.8), -.46)
+
+  def test_cap_expires(self):
+    cap = self.engage()
+    outs = [self.run_cap(cap, -.46, .9) for _ in range(int(LIGHTNING_REENGAGE_MAX_S / DT) + 5)]
+    self.assertEqual(outs[0], -LIGHTNING_STOP_CREEP_DECEL)
+    self.assertEqual(outs[-1], -.46)
+
+  def test_stopping_and_standstill_hand_back_to_the_stop_logic(self):
+    for kwargs in ({"stopping": True}, {"standstill": True}):
+      cap = self.engage()
+      self.assertEqual(self.run_cap(cap, -.46, .9, **kwargs), -.46)
+      self.assertEqual(self.run_cap(cap, -.46, .9), -.46)
+
+  def test_continuous_engagement_never_arms(self):
+    cap = LightningReengageCap()
+    self.run_cap(cap, 0., 5.)
+    self.assertEqual(self.run_cap(cap, -.46, .9), -.46)
+
+  def test_only_the_lightning_gets_the_cap(self):
+    for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1):
+      fp = gen_empty_fingerprint()
+      fp[0][0x5A] = 8
+      fp[2].update({0x3D6: 8, 0x186: 8})
+      cp = CarInterface.get_params(candidate, fp, [], True, False, False)
+      controller = CarController(DBC[candidate], cp)
+      self.assertEqual(controller.reengage_cap is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
 
 
 if __name__ == "__main__":

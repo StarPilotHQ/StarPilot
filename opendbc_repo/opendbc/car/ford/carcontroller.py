@@ -58,6 +58,10 @@ LIGHTNING_STOP_CREEP_MAX_M = 1.
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
 LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
+# Taking over from the driver below ~1 m/s: friction bites 1.5-3x the request (Mach-E 133, Lightning 17f); hold the creep decel instead
+LIGHTNING_REENGAGE_SPEED = 1.5  # m/s
+LIGHTNING_REENGAGE_MAX_S = 2.
+LIGHTNING_REENGAGE_FIRM_DECEL = 1.  # requests firmer than this are not capped
 EV_PRPL_MIN = -2.  # panda min_gas
 
 
@@ -123,6 +127,25 @@ class LightningStopProfile:
     self.last = float(np.clip(target, self.last - apply_jerk * dt, upper))
     self.reapply = self.reapply and self.last > target
     return self.last
+
+
+class LightningReengageCap:
+  def __init__(self):
+    self.left = 0.
+    self.was_active = False
+
+  def update(self, accel: float, v_ego: float, *, long_active: bool, stopping: bool, standstill: bool, dt: float) -> float:
+    if long_active and not self.was_active and .05 < v_ego < LIGHTNING_REENGAGE_SPEED and not standstill:
+      self.left = LIGHTNING_REENGAGE_MAX_S
+    self.was_active = long_active
+    if not long_active or stopping or standstill or v_ego >= LIGHTNING_REENGAGE_SPEED:
+      self.left = 0.
+    if self.left <= 0.:
+      return accel
+    self.left -= dt
+    if accel < -LIGHTNING_REENGAGE_FIRM_DECEL:
+      return accel
+    return max(accel, -LIGHTNING_STOP_CREEP_DECEL)
 
 
 # Lightning stock ACC: on near -0.44, off near -0.36
@@ -208,6 +231,7 @@ class CarController(CarControllerBase):
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.reengage_cap = LightningReengageCap() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
     self.decel_request = EvDecelRequest() if CP.carFingerprint in FORD_EV_CARS else None
     self.stop_bit = StopBit()
 
@@ -337,6 +361,9 @@ class CarController(CarControllerBase):
                                            dt=CarControllerParams.ACC_CONTROL_STEP * DT_CTRL)
         else:
           self.stop_profile.reset()
+      if self.reengage_cap is not None:
+        accel = self.reengage_cap.update(accel, CS.out.vEgo, long_active=CC.longActive, stopping=stopping,
+                                         standstill=CS.out.standstill, dt=CarControllerParams.ACC_CONTROL_STEP * DT_CTRL)
       gas = accel
 
       if CC.longActive:
