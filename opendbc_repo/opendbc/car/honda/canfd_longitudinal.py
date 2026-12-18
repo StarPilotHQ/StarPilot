@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from opendbc.car import ACCEL_MAX_TAKEOFF, ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, structs
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, structs
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
@@ -298,7 +298,8 @@ class CanfdBoschLongitudinal:
       # the old stoppingDecelRate of 0.1 m/s^2/s at 50 Hz
       target_accel = max(target_accel, self.last_applied_brake - 0.002)
     self.last_applied_brake = target_accel
-    self.accel = float(np.clip(target_accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+    # the source's 11G cap (BOSCH_ACCEL_MAX, 2.0 m/s^2), not the classic-Bosch takeoff cap of 3.5
+    self.accel = float(np.clip(target_accel, self.params.BOSCH_ACCEL_MIN, self.params.BOSCH_ACCEL_MAX))
     gas_pedal_force = target_accel + wind_brake * self.bosch_wind_factor + hill_brake + self.gas_alpha
 
     # live-learn the gas pedal while openpilot controls gas
