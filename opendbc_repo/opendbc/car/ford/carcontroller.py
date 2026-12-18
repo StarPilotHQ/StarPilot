@@ -58,14 +58,16 @@ LIGHTNING_STOP_CREEP_MAX_M = 1.
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
 LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
-# Taking over from the driver below ~1 m/s: friction bites 1.5-3x the request (Mach-E 133, Lightning 17f); start from the creep decel instead
-LIGHTNING_REENGAGE_SPEED = 1.5  # m/s
+# Taking over from the driver below ~3 m/s: regen and friction bite 1.4-2x the request (Mach-E 133, Lightning 17f, 173, 178, 184);
+# start from the creep decel instead
+LIGHTNING_REENGAGE_SPEED = 3.  # m/s
 LIGHTNING_REENGAGE_MAX_S = 2.
-LIGHTNING_REENGAGE_FIRM_DECEL = 1.  # requests firmer than this are not capped
 # longcontrol reports stopping for 0.12-0.23 s after re-engaging (drive 182); a real stop holds it
 LIGHTNING_REENGAGE_STOPPING_S = .3
 # a flat creep cap left the brake bit off on a +0.35 pitch reading and the truck rolled toward the lead (drive 184)
-LIGHTNING_REENGAGE_APPLY_JERK = .5  # m/s^3
+LIGHTNING_REENGAGE_ENGAGE_SPEEDS = (1.5, 3.)  # m/s
+LIGHTNING_REENGAGE_APPLY_JERK = (.5, 1.)  # m/s^3
+LIGHTNING_REENGAGE_FIRM_DECEL = (1., 1.5)  # requests firmer than this are not capped
 EV_PRPL_MIN = -2.  # panda min_gas
 
 
@@ -139,11 +141,15 @@ class LightningReengageCap:
     self.was_active = False
     self.stopping_s = 0.
     self.last = 0.
+    self.jerk = 0.
+    self.firm = 0.
 
   def update(self, accel: float, v_ego: float, *, long_active: bool, stopping: bool, standstill: bool, dt: float) -> float:
     if long_active and not self.was_active and .05 < v_ego < LIGHTNING_REENGAGE_SPEED and not standstill:
       self.left = LIGHTNING_REENGAGE_MAX_S
       self.last = 0.
+      self.jerk = float(np.interp(v_ego, LIGHTNING_REENGAGE_ENGAGE_SPEEDS, LIGHTNING_REENGAGE_APPLY_JERK))
+      self.firm = float(np.interp(v_ego, LIGHTNING_REENGAGE_ENGAGE_SPEEDS, LIGHTNING_REENGAGE_FIRM_DECEL))
     self.was_active = long_active
     self.stopping_s = self.stopping_s + dt if stopping else 0.
     if (not long_active or self.stopping_s > LIGHTNING_REENGAGE_STOPPING_S or standstill or
@@ -152,10 +158,12 @@ class LightningReengageCap:
     if self.left <= 0.:
       return accel
     self.left -= dt
-    if accel < -LIGHTNING_REENGAGE_FIRM_DECEL:
+    if accel < -self.firm:
       self.last = accel
     else:
-      self.last = max(accel, min(self.last, -LIGHTNING_STOP_CREEP_DECEL) - LIGHTNING_REENGAGE_APPLY_JERK * dt)
+      self.last = max(accel, min(self.last, -LIGHTNING_STOP_CREEP_DECEL) - self.jerk * dt)
+    if self.left <= 0. and self.last > accel:
+      self.left = dt
     return self.last
 
 

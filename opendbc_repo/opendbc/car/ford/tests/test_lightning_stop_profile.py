@@ -144,7 +144,7 @@ class TestLightningReengageCap(unittest.TestCase):
 
   def test_request_after_a_slow_takeover_starts_at_the_creep_decel(self):
     cap = self.engage()
-    self.assertAlmostEqual(self.run_cap(cap, -.46, .9), -LIGHTNING_STOP_CREEP_DECEL - LIGHTNING_REENGAGE_APPLY_JERK * DT)
+    self.assertAlmostEqual(self.run_cap(cap, -.46, .9), -LIGHTNING_STOP_CREEP_DECEL - LIGHTNING_REENGAGE_APPLY_JERK[0] * DT)
     self.assertEqual(self.run_cap(cap, -.2, .8), -.2)
 
   def test_firm_request_is_not_capped(self):
@@ -152,8 +152,8 @@ class TestLightningReengageCap(unittest.TestCase):
     self.assertEqual(self.run_cap(cap, -1.4, .9), -1.4)
 
   def test_fast_takeover_is_untouched(self):
-    cap = self.engage(1.9)
-    self.assertEqual(self.run_cap(cap, -.46, 1.8), -.46)
+    cap = self.engage(3.2)
+    self.assertEqual(self.run_cap(cap, -.46, 3.1), -.46)
 
   def test_firmer_request_is_reached_before_the_cap_ends_without_a_step(self):
     for request in (-.46, -.9):
@@ -161,8 +161,25 @@ class TestLightningReengageCap(unittest.TestCase):
       outs = [self.run_cap(cap, request, .9) for _ in range(int(LIGHTNING_REENGAGE_MAX_S / DT) + 5)]
       self.assertGreater(outs[0], request)
       steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
-      self.assertGreaterEqual(min(steps), -LIGHTNING_REENGAGE_APPLY_JERK * DT - 1e-9)
+      self.assertGreaterEqual(min(steps), -LIGHTNING_REENGAGE_APPLY_JERK[0] * DT - 1e-9)
       self.assertEqual(outs[int(LIGHTNING_REENGAGE_MAX_S / DT) - 1], request)
+
+  def test_request_firming_at_the_end_of_the_window_is_still_ramped_into(self):
+    cap = self.engage()
+    for _ in range(int(LIGHTNING_REENGAGE_MAX_S / DT) - 5):
+      self.run_cap(cap, -.29, .9)
+    outs = [self.run_cap(cap, -.64, .9) for _ in range(60)]
+    steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
+    self.assertGreaterEqual(min(steps), -LIGHTNING_REENGAGE_APPLY_JERK[0] * DT - 1e-9)
+    self.assertEqual(outs[-1], -.64)
+
+  def test_faster_takeover_ramps_quicker_and_lets_only_firmer_requests_through(self):
+    cap = self.engage(2.6)
+    first = self.run_cap(cap, -1.2, 2.6)
+    self.assertGreater(first, -.4)
+    self.assertLess(first, -LIGHTNING_STOP_CREEP_DECEL - LIGHTNING_REENGAGE_APPLY_JERK[0] * DT)
+    self.assertEqual(self.run_cap(cap, -1.6, 2.5), -1.6)
+    self.assertEqual(self.run_cap(self.engage(.9), -1.2, .9), -1.2)
 
   def test_stopping_and_standstill_hand_back_to_the_stop_logic(self):
     cap = self.engage()
