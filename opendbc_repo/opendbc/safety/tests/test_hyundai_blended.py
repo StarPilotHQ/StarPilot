@@ -238,6 +238,53 @@ class TestHyundaiBlendedStock(unittest.TestCase):
       status.msg_seen = status.valid_checksum = status.valid_quality_flag = True
       status.last_timestamp = now
 
+  def test_hda1_stock_reengagement_brake_requires_owned_steering_and_main(self):
+    for stop in ('inactive', 'no_main', 'main_off', 'cancel', 'lease', 'relay', 'heartbeat', 'withdraw', 'stale_main'):
+      with self.subTest(stop=stop):
+        self.safety.init_tests()
+        self.safety.set_alternative_experience(32)
+        self.assertEqual(self.safety.set_safety_hooks(CarParams.SafetyModel.hyundai, 0x2000), 0)
+        self.safety.set_aol_test_heartbeat(True)
+        self._refresh_hda2_aol_rx(1_000_000)
+
+        def rx(addr, data):
+          self.assertTrue(self.safety.safety_rx_hook(common.make_msg(0, addr, dat=bytes.fromhex(data))))
+
+        rx(0x4F1, '04000000')
+        rx(0x4F1, '01000010')
+        rx(0x421, '0000001000000000' if stop == 'no_main' else '0000001800000000')
+        self.safety.aol_set_host_request(1)
+        self.assertTrue(self.safety.get_controls_allowed())
+        if stop != 'inactive':
+          self.assertTrue(self.safety.safety_tx_hook(common.make_msg(0, 0x340, dat=bytes.fromhex('4400020c00000000'))))
+        self._refresh_hda2_aol_rx(1_010_000)
+        rx(0x394, '036c000003449798')
+        self.assertFalse(self.safety.get_controls_allowed())
+        if stop in ('inactive', 'no_main'):
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          continue
+        rx(0x421, '0010000800000000')
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        if stop == 'main_off':
+          rx(0x421, '0020000000000000')
+        elif stop == 'cancel':
+          rx(0x4F1, '04000020')
+        elif stop == 'relay':
+          self.safety.set_relay_malfunction(True)
+        elif stop == 'heartbeat':
+          self.safety.set_aol_test_heartbeat(False)
+        elif stop == 'withdraw':
+          self.safety.aol_set_host_request(0)
+          self.safety.aol_set_host_request(1)
+        else:
+          self._refresh_hda2_aol_rx(1_110_001 if stop == "stale_main" else 1_310_001)
+          if stop == 'stale_main':
+            self.safety.aol_set_host_request(1)
+          else:
+            rx(0x421, '0020000800000000')
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    self.safety.set_alternative_experience(0)
+
   def test_hda2_brake_retains_aol_only_after_accepted_steering(self):
     for steering_before_brake in (False, True):
       self._start_hda2_aol()

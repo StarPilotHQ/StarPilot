@@ -121,7 +121,8 @@ static uint8_t blended_aol_permission_mask(void) {
   const uint32_t now = microsecond_timer_get();
   const bool source_current = (blended_aol_token_source < 3U) &&
     (safety_get_ts_elapsed(now, blended_aol_source_ts[blended_aol_token_source]) <= 300000U);
-  if (!aol_rx_healthy() || (blended_aol_token && !source_current)) {
+  if (!aol_rx_healthy() || (blended_aol_token && !source_current) ||
+      (blended_aol_brake_continuation && !blended_aol_hda2 && !blended_aol_main_current(now))) {
     blended_aol_clear();
   } else if ((blended_aol_request_mask() & 1U) != 0U) {
     const bool stock_main = blended_aol_hda2 && !blended_aol_long && blended_aol_main_current(now);
@@ -169,18 +170,20 @@ static void blended_aol_rx(const CANPacket_t *msg) {
     const unsigned int pt = blended_aol_hda2 ? 1U : 0U;
     const uint32_t now = microsecond_timer_get();
     const bool stock_hda2 = blended_aol_hda2 && !blended_aol_long;
-    if (stock_hda2 && msg_matches(msg, 0x421U, pt, 8U)) {
+    if (!blended_aol_long && msg_matches(msg, 0x421U, pt, 8U)) {
       const bool cruise_main = GET_BIT(msg, 27U);
-      if (blended_aol_main && !cruise_main) {
+      if (blended_aol_main && !cruise_main && (stock_hda2 || blended_aol_brake_continuation)) {
         blended_aol_clear();
       }
       blended_aol_main_seen = true;
       blended_aol_main = cruise_main;
       blended_aol_main_ts = now;
     }
-    if (stock_hda2 && msg_matches(msg, 0x394U, pt, 8U)) {
+    if (!blended_aol_long && msg_matches(msg, 0x394U, pt, 8U)) {
       const bool brake = ((msg->data[5] >> 5U) & 3U) == 2U;
-      if (brake && !brake_pressed && controls_allowed && blended_aol_owned[0] &&
+      // HDA I may carry existing steering through a stock ACC brake only with fresh MAIN and active SCC.
+      const bool paired = stock_hda2 || (cruise_engaged_prev && blended_aol_main_current(now));
+      if (paired && brake && !brake_pressed && controls_allowed && blended_aol_owned[0] &&
           (safety_get_ts_elapsed(now, blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US) &&
           ((blended_aol_request_mask() & 1U) != 0U) && aol_rx_healthy()) {
         blended_aol_brake_continuation = true;

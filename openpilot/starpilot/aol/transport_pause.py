@@ -1558,13 +1558,28 @@ class TransportPauseFeedback(HondaTransportPause):
         not native.requestedLateral and not native.lateralAllowed and
         not native.requestedLongitudinal and not native.longitudinalAllowed)
       from openpilot.starpilot.car.gm.aol import main_off_idle_native_baseline
-      gm_main_off = bool(not latched and current and continuity and
+      main_off = False
+      if (not latched and current and continuity and not cs.cruiseState.available and
         sm.seen['onroadEvents'] and sm.valid['onroadEvents'] and sm.alive['onroadEvents'] and
         0 < int(sm.logMonoTime['onroadEvents']) <= now_ns and
         now_ns - int(sm.logMonoTime['onroadEvents']) <= 1_500_000_000 and
-        axis.faultEventMonoTime == int(sm.logMonoTime['onroadEvents']) and
-        main_off_idle_native_baseline(cp, cs, axis, native, sm['onroadEvents'], producer=intent_producer_session))
-      baseline = bool(reason == 'none' and (axis.nativeAcknowledged or inactive or gm_main_off) and
+        axis.faultEventMonoTime == int(sm.logMonoTime['onroadEvents'])):
+        main_off = main_off_idle_native_baseline(cp, cs, axis, native, sm['onroadEvents'], producer=intent_producer_session)
+        if cp.brand == 'hyundai':
+          from openpilot.starpilot.car.hyundai.aol import _mixed_hda2_stock
+          # MAIN off leaves no axis to acknowledge. Clear a prior withdrawal only at verified idle,
+          # before the next physical MAIN press. This never arms lateral or grants native authority.
+          main_off = bool(native is not None and native.pandaInventory and _mixed_hda2_stock(cp, marked_only=True) and
+            previous is not None and previous[14:16] == signature[14:16] and self.session == axis.sessionId and
+            self.healthy_inventory == (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)) and
+            not cs.cruiseState.enabled and not cs.buttonEvents and not cs.vehicleSensorsInvalid and not cs.accFaulted and
+            not cs.doorOpen and not cs.seatbeltUnlatched and not cs.steeringDisengage and forward_gear_allowed(cp, cs.gearShifter) and
+            intent_producer_session and signature[14] == intent_producer_session and str(axis.mode) == 'off' and
+            not any(signature[9:13]) and not native.requestedLateral and not native.lateralAllowed and
+            not native.requestedLongitudinal and not native.longitudinalAllowed and
+            all(not e.immediateDisable and not e.softDisable and (not e.userDisable or e.name in
+                (log.OnroadEvent.EventName.wrongCarMode, log.OnroadEvent.EventName.pcmDisable)) for e in sm['onroadEvents']))
+      baseline = bool(reason == 'none' and (axis.nativeAcknowledged or inactive or main_off) and
         0 < axis.sourceCarStateMonoTime <= stamp and
         stamp - axis.sourceCarStateMonoTime <= AXIS_MAX_AGE_NS)
       if native is None and latched and current and continuity and baseline:
