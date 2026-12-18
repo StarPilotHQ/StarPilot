@@ -10,7 +10,7 @@ from unittest.mock import patch
 from opendbc.can import CANPacker
 from opendbc.car import structs
 from opendbc.car.hyundai.interface import CarInterface
-from opendbc.car.hyundai.values import CAR
+from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.classic_long_aol import qualified as qualified_classic
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_hyundai import checksum
@@ -30,10 +30,10 @@ disable_ecu_module = importlib.import_module('opendbc.car.disable_ecu')
 
 def classic_frames(ci, tick, *, main=0, lkas=0, button=0, engaged=False):
 
-  assert ci.CP.carFingerprint in (CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID, CAR.KIA_STINGER_2022)
+  assert qualified_classic(ci.CP)
   packer = CANPacker('hyundai_can_generated')
 
-  gas_name = 'E_EMS11' if ci.CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID else 'EMS16'
+  gas_name = 'E_EMS11' if ci.CP.flags & (HyundaiFlags.EV | HyundaiFlags.HYBRID) else 'EMS16'
   hz = {gas_name: 100, 'ELECT_GEAR': 20, 'WHL_SPD11': 100, 'TCS13': 100, 'MDPS12': 50, 'CLU11': 50, 'BCM_PO_11': 50, 'LKAS11': 100}
   scheduled = {(packer.dbc.name_to_msg[name].address, 0): name for name in hz if name != 'LKAS11'}
   for parser in ci.can_parsers.values():
@@ -524,19 +524,44 @@ def test_prepublication_classic_owner_preserves_real_boot_and_independent_axes(i
         card.vehicle_startup.close()
 
 
-def test_stinger_cluster_timeout_replaces_only_inactive_frames():
+@pytest.mark.parametrize('identity, fca, aol', [
+  (CAR.KIA_STINGER_2022, True, True),
+  (CAR.HYUNDAI_SONATA, False, False),
+  (CAR.HYUNDAI_SANTA_FE_HEV_2022, True, False),
+  (CAR.GENESIS_G90, False, True),
+  (CAR.GENESIS_G80, True, False),
+  (CAR.KIA_XCEED_PHEV, False, True),
+  (CAR.HYUNDAI_KONA_EV, True, True),
+  (CAR.KIA_NIRO_PHEV_2022, True, False),
+])
+def test_classic_cluster_timeout_replaces_only_inactive_frames(identity, fca, aol):
   from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.classic_long_aol import aol_word
   from opendbc.car.hyundai.ecu_startup import Outcome
-  from opendbc.car.hyundai.ordinary_classic_startup import OrdinaryClassicStartup
+  from opendbc.car.hyundai.g90_startup import G90Startup
+  from opendbc.car.hyundai.tests.test_fca11_legacy import NIRO_RADAR_FW, firmware
 
   fp = gen_empty_fingerprint()
-  fp[0].update({0x391: 8, 0x38D: 8})
-  cp = CarInterface.get_params(CAR.KIA_STINGER_2022, fp, [], True, False, False)
-  owner = OrdinaryClassicStartup(cp, (list, list))
-  cp.safetyConfigs[0].safetyParam = 0xC04
-  cp.alternativeExperience = 32
+  if aol:
+    fp[0][0x391] = 8
+  if fca:
+    fp[0][0x38D] = 8
+  fw = []
+  if identity == CAR.HYUNDAI_KONA_EV:
+    fw = [firmware()]
+  elif identity == CAR.KIA_NIRO_PHEV_2022:
+    fw = [firmware(NIRO_RADAR_FW)]
+  cp = CarInterface.get_params(identity, fp, fw, True, False, False)
+  cp.carFw = fw
+  owner = CarInterface.startup_owner(cp, (list, list), requested=True)
+  assert isinstance(owner, G90Startup)
+  cp = owner.cp
+  if aol:
+    cp.safetyConfigs[0].safetyParam = aol_word(cp)
+    cp.alternativeExperience = 32
   ci = CarInterface(cp)
   owner.ci = ci
+  reference = CarInterface(cp)
   owner.outcome = Outcome.SENT_UNCONFIRMED
   owner.published = owner.handed_off = True
   panda = SimpleNamespace(faults=[], safetyRxChecksInvalid=False, controlsAllowed=False)
@@ -561,6 +586,10 @@ def test_stinger_cluster_timeout_replaces_only_inactive_frames():
       owner.handed_off = False
       assert not owner.cluster_loss_frames(ci, now, panda)
       owner.handed_off = True
+      previous = cp.alternativeExperience
+      cp.alternativeExperience = 0 if aol else 32
+      assert not owner.cluster_loss_frames(ci, now, panda)
+      cp.alternativeExperience = previous
       cp.openpilotLongitudinalControl = False
       assert not owner.cluster_loss_frames(ci, now, panda)
       cp.openpilotLongitudinalControl = True
@@ -569,8 +598,14 @@ def test_stinger_cluster_timeout_replaces_only_inactive_frames():
     if tick > 240:
       assert not frames
       continue
-    expected = {0x340} if tick % 2 == 0 else {0x340, 0x420, 0x421, 0x389, 0x38D}
+    expected = {0x340} if tick % 2 == 0 else {0x340, 0x420, 0x421, 0x389}
+    if fca and tick % 2:
+      expected.add(0x38D)
     assert {addr for addr, _, bus in frames if bus == 0} == expected
+    if tick == 41:
+      reference.update([(now, classic_frames(reference, 0))])
+      _, disabled = reference.apply(structs.CarControl.new_message().as_reader(), now)
+      assert [f for f in frames if f[0] != 0x340] == [f for f in disabled if f[0] in expected and f[0] != 0x340]
     for addr, data, bus in frames:
       assert bus == 0
       if addr == 0x340:
@@ -584,3 +619,4 @@ def test_stinger_cluster_timeout_replaces_only_inactive_frames():
       elif addr == 0x38D:
         assert not data[1] and not data[2] & 16 and not data[3] & 128
   assert ci.CC.frame == 0 and ci.CC.cluster_loss_ticks == 200
+  assert ci.CC.legacy_fca11 == bool(fw)

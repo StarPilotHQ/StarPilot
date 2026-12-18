@@ -1789,10 +1789,10 @@ class Car(VehicleKeepalive):
     if self.vehicle_startup.owner is not None and not self.vehicle_startup.before_control(
         configured=self.startup_panda_configured(), ci=self.CI,
         now_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME), control_current=control_current):
-      from opendbc.car.hyundai.ordinary_classic_startup import OrdinaryClassicStartup
+      from opendbc.car.hyundai.g90_startup import G90Startup
       from openpilot.selfdrive.car.startup_panda import panda_identity_current
       frames = []
-      if isinstance(startup_owner, OrdinaryClassicStartup) and control_fresh and panda_identity_current(self):
+      if isinstance(startup_owner, G90Startup) and control_fresh and panda_identity_current(self):
         frames = startup_owner.cluster_loss_frames(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME), self.sm['pandaStates'][0])
       self.publish_sendcan(frames, valid=False)
       return

@@ -23,8 +23,6 @@ class OrdinaryClassicStartup(G90Startup):
       raise ValueError('Exact unmarked classic LONG configuration required before publication')
     ContinuousECUStartup.__init__(self, cp, callbacks, address=0x7D0, bus=0, label='Classic LONG')
     self.stock_cp = stock_copy(cp)
-    self.cluster_loss_start = 0
-    self.cluster_loss_last = 0
 
   def continuity_required(self):
     return required(self.cp)
@@ -54,69 +52,6 @@ class OrdinaryClassicStartup(G90Startup):
       ):
         return False
     return True
-
-  def before_control(self, **context):
-    self.check()
-    allowed = self.outcome is not Outcome.PENDING and (self.outcome is not Outcome.SENT_UNCONFIRMED or
-      (context['configured'] and context['sources_current'] and context['control_current']))
-    if allowed and self.cluster_loss_start:
-      self.cluster_loss_start = self.cluster_loss_last = 0
-    return allowed
-
-  def cluster_loss_frames(self, ci, now_ns, panda):
-    # A lost cluster denies control. Keep only the disabled replacement cadence for an
-    # established Stinger handoff. Never consume the rejected command or extend ECU disable.
-    from opendbc.car import structs
-    from opendbc.car.hyundai import hyundaican
-    cp = ci.CP
-    if (cp.carFingerprint != CAR.KIA_STINGER_2022 or self.outcome is not Outcome.SENT_UNCONFIRMED or
-        self.closed or not self.published or not self.handed_off or ci is not self.ci or
-        not qualified(cp, marked_only=True) or cp.alternativeExperience != 32 or
-        cp.safetyConfigs[0].safetyParam != 0xC04 or not cp.flags & HyundaiFlags.USE_FCA or
-        panda.faults or (panda.safetyRxChecksInvalid and panda.controlsAllowed) or
-        ci.CS.out.canTimeout or ci.CS.out.steerFaultPermanent):
-      return []
-
-    pt = ci.can_parsers[Bus.pt]
-    cluster = pt.message_states.get(0x4F1)
-    if cluster is None or not cluster.timestamps:
-      return []
-    last = int(cluster.timestamps[-1])
-    start = self.cluster_loss_start
-    if not start:
-      # Enter only on the CLU11 timeout edge, before Panda's next RX health tick.
-      if (panda.safetyRxChecksInvalid or not self.floor_ns < last or
-          not cluster.timeout_threshold < now_ns - last <= cluster.timeout_threshold + 30_000_000):
-        return []
-      start = last
-    elif not 0 < now_ns - self.cluster_loss_last <= 30_000_000:
-      return []
-    # Allow one RX health tick after the cluster returns. No renewal on repeated dropouts.
-    if not start <= last <= now_ns or now_ns - start > 2_200_000_000:
-      return []
-    if cluster.valid(now_ns) and not panda.safetyRxChecksInvalid and ci.CS.out.canValid:
-      return []
-    for parser in (pt, ci.can_parsers[Bus.cam]):
-      for addr, state in parser.message_states.items():
-        if state.ignore_alive:
-          continue
-        if (state.counter_fail >= MAX_BAD_COUNTER or not state.timestamps or
-            not self.floor_ns < state.timestamps[-1] <= now_ns or
-            not (parser is pt and addr in (0x4F1, 0x52A)) and not state.valid(now_ns)):
-          return []
-
-    self.cluster_loss_start, self.cluster_loss_last = start, now_ns
-    cc = ci.CC
-    frame = cc.frame + cc.cluster_loss_ticks
-    cc.cluster_loss_ticks += 1
-    cc.apply_torque_last = 0
-    # Preserve current camera warnings. No torque, steering request, brake or acceleration.
-    values = dict(ci.CS.lkas11, CR_Lkas_StrToqReq=0, CF_Lkas_ActToi=0, CF_Lkas_MsgCount=frame % 16)
-    frames = [hyundaican.pack_lkas11(cc.packer, cp, values)]
-    if frame % 2 == 0:
-      frames.extend(hyundaican.create_acc_commands(cc.packer, False, 0., 1., frame // 2,
-                                                  structs.CarControl.new_message().hudControl, 0, False, False, True, cp))
-    return frames
 
   def finalize_aol_configuration(self, ci):
     if self.published or self.closed or ci is not self.ci or not self.ready:
