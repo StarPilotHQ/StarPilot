@@ -94,7 +94,7 @@ test('leave as is and unauthorized clicks never write to the original forum',asy
   const click={type:3,guild_id:guild,channel_id:review,data:{custom_id:'refer:move:'+sample},member:{roles:[]}};
   assert.match(JSON.stringify(await (await referralInteraction(click,env,{})).json()),/requires StarPilot Sage/);
   const res=await referralStore('/referrals/action',{json:()=>({action:'leave',source:sample,actor:'987654321987654321'})},store,env);
-  assert.equal((await res.json()).message,'Left in driving feedback.');
+  assert.match((await res.json()).message,/Left in driving feedback.*Move to Companion Logs/);
   assert.equal(rows.get('report:'+sample).state,'dismissed');
 });
 
@@ -138,6 +138,11 @@ test('Move closes only after registration and retries the same destination on a 
   allowClose=true;
   assert.match((await (await click()).json()).message,/Driving thread closed/);
   await click();
+  const afterMove=action=>referralStore('/referrals/action',{json:()=>({action,value:'controller',source,actor:'987654321987654321'})},store,env);
+  assert.match((await (await afterMove('leave')).json()).message,/already been handled/);
+  assert.match((await (await afterMove('reviewType')).json()).message,/Driving thread closed/);
+  assert.equal(rows.get('report:'+source).destination,destination);
+  assert.equal(rows.get('report:'+source).state,'moved');
   assert.equal(patches,2);
   assert.equal(notices,1);
   assert.equal(rows.get('report:'+source).destination,destination);
@@ -203,6 +208,9 @@ test('review choices override detection and preserve the selected type during re
     ['controller','controller','ios',[env.CONTROLLER_FORUM_TAG_ID]],
   ]){
     rows.set('report:'+source,record);
+    await click('leave');
+    assert.equal((await (await click('move')).json()).chooseType,true);
+    assert.equal(rows.get('report:'+source).state,'dismissed');
     await click('reviewType',value);
     const saved=rows.get('report:'+source);
     assert.equal(saved.platform,platform);

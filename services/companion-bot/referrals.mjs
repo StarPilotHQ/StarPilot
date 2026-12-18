@@ -268,7 +268,9 @@ export async function referralStore(path,request,store,env){
   const previous=await store.get(key);
   if(action==='move'&&previous?.destination)return finishMove(store,env,key,previous);
   if(action==='move'&&previous?.state==='creating')return recoverMove(store,env,key,previous);
-  if(!['offering','pending'].includes(previous?.state))return Response.json({message:'This referral has already been handled.'});
+  // Leaving a report stops review reminders but still permits a later move.
+  const canAct=record=>!record?.destination&&(['offering','pending'].includes(record?.state)||(action==='move'&&record?.state==='dismissed'));
+  if(!canAct(previous))return Response.json({message:'This referral has already been handled.'});
   if(requested==='move')return Response.json({message:'Choose the Companion report type. This creates a Companion ticket and closes the driving thread.',chooseType:true});
   if(requested==='reviewType'&&!Object.hasOwn(drivingTypes,value))return Response.json({message:'Choose a valid report type.'});
   const [category,fixedPlatform]=requested==='reviewType'?drivingTypes[value]:[previous.category];
@@ -286,12 +288,12 @@ export async function referralStore(path,request,store,env){
     : previous.title;
   const record=await store.transaction(async tx=>{
     const current=await tx.get(key);
-    if(!['pending','offering'].includes(current?.state))return null;
+    if(!canAct(current))return null;
     await tx.put(key,{...current,category,state:action==='leave'?'dismissed':'creating',actor,platform,title,reportKind,created:Date.now()});
     return {...current,category};
   });
   if(!record)return Response.json({message:'Another staff action is already in progress.'});
-  if(action==='leave')return Response.json({message:'Left in driving feedback.'});
+  if(action==='leave')return Response.json({message:'Left in driving feedback. You can still select Move to Companion Logs on the original review.'});
   const tags=reportKind==='connection'
     ? [supportTags.Open,supportTags[platform==='ios'?'iOS':'Android'],...(record.category==='Galaxy'?[supportTags.Galaxy]:[])]
     : galaxyReportTags(env,reportKind,platform);
