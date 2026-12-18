@@ -43,6 +43,7 @@ from openpilot.starpilot.lateral.model_turn_assist import (
 )
 from openpilot.starpilot.lateral.turn_unlock import TurnUnlock
 from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
+from openpilot.starpilot.lateral.uncommanded_turn_guard import UncommandedTurnGuard
 from openpilot.starpilot.aol.runtime import (
   current_axis,
   current_native,
@@ -53,6 +54,7 @@ from openpilot.starpilot.aol.runtime import (
 from openpilot.starpilot.aol.transition_diagnostic import TransitionDiagnostic
 from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordinary_axis_request_allowed, allow_lateral_onset
 from openpilot.starpilot.lateral.lane_centering import (
+  FORD_ANGLE_HIGHWAY_CENTER_DAMPING,
   LaneCenteringController,
   LaneCenteringInput,
   LaneCenteringRequest,
@@ -198,6 +200,7 @@ class Controls:
     self.model_turn_assist = ModelTurnAssist()
     self.turn_unlock = TurnUnlock()
     self.turn_initiation_preferences = TurnInitiationPreference(self.params)
+    self.uncommanded_turn_guard = UncommandedTurnGuard()
     self.subaru_twitch_guard_armed = False
     self.aol_enabled_setting = True
     self.lateral_off = False
@@ -214,15 +217,22 @@ class Controls:
     camry_highway_damping = (self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_CAMRY and bool(self.CP.flags & ToyotaFlags.HYBRID) and
                              self.CP.openpilotLongitudinalControl and radar_filter.configured(self.CP) and
                              self.lateral_controller_selection.mode == ControllerMode.STARPILOT)
+    ford_angle_highway_damping = (self.CP.brand == "ford" and
+                                  self.CP.steerControlType == car.CarParams.SteerControlType.angle)
     self.lane_centering_controller = LaneCenteringController(
       body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
       body_required=predict_lane_clearance,
       damp_centered_highway=camry_highway_damping,
+      highway_center_damping=0.75 if camry_highway_damping else (FORD_ANGLE_HIGHWAY_CENTER_DAMPING if ford_angle_highway_damping else 0.0),
+      center_damping_min_speed=13.5 if ford_angle_highway_damping else 18.0,
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)
+    self._startup_safe_mode = bool(self.params.get_bool("SafeMode"))
     self.live_steering_preferences = (
-      LiveSteeringPreferences(self.params, self.CP) if self.highway_smoothing_supported and os.getenv("REPLAY") != "1" else None)
+      LiveSteeringPreferences(self.params, self.CP, fingerprint=str(self.CP.carFingerprint))
+      if self.highway_smoothing_supported and os.getenv("REPLAY") != "1" else None
+    )
     preferences = self.live_steering_preferences
     self.highway_gain = 1.0
     if self.highway_smoothing_supported:
@@ -234,7 +244,13 @@ class Controls:
     self.lane_change_policy = self.lane_change_preferences.applied
     self.lane_change_smoother = LaneChangeSmoother()
     self.lane_centering_host = LaneCenteringHost(
-      self.params, settings_reader=(lambda: preferences.current.lane_centering) if preferences is not None else None,
+      self.params,
+      settings_reader=(lambda: preferences.current.lane_centering) if preferences is not None else None,
+      strength_pref_reader=(
+        (lambda: (preferences.current.lane_strength_raw, preferences.current.lane_strength_raw_readable, preferences.current.auto_tune_allowed))
+        if preferences is not None else None
+      ),
+      cp=self.CP,
     ) if lane_runtime_supported(self.CP) else None
     self.torque_host = (
       TorqueHost(self.params, self.CP, allow_learning=(self.torque_learning_allowed if self.lateral_controller_selection.policy is not None else None))
@@ -712,6 +728,30 @@ class Controls:
     elif getattr(self, 'model_turn_assist', None) is not None:
       self.model_turn_assist.reset()
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(False, CS.vEgo, CS.standstill)
+    if getattr(self, 'uncommanded_turn_guard', None) is not None:
+      _prefs = getattr(self, "live_steering_preferences", None)
+      _safe_mode = bool(_prefs.current.safe_mode) if _prefs is not None else bool(getattr(self, "_startup_safe_mode", False))
+      if not self.sm.valid['lateralManeuverPlan'] and not _safe_mode:
+        lc_dir_enum = model_v2.meta.laneChangeDirection
+        lc_dir = -1 if lc_dir_enum == LaneChangeDirection.left else (1 if lc_dir_enum == LaneChangeDirection.right else 0)
+        new_desired_curvature = self.uncommanded_turn_guard.update(
+          desired_curvature=new_desired_curvature,
+          v_ego=CS.vEgo,
+          lat_active=CC.latActive,
+          left_blinker=bool(CS.leftBlinker),
+          right_blinker=bool(CS.rightBlinker),
+          steering_pressed=bool(CS.steeringPressed),
+          steering_torque=float(CS.steeringTorque),
+          steering_angle_deg=float(CS.steeringAngleDeg),
+          steering_rate_deg=float(CS.steeringRateDeg),
+          torque_units_nm=(self.CP.brand == 'ford'),
+          lane_change_active=model_v2.meta.laneChangeState != LaneChangeState.off,
+          lane_change_direction=lc_dir,
+          model_v2=model_v2,
+          model_valid=bool(self.sm.all_checks(['modelV2'])),
+        )
+      else:
+        self.uncommanded_turn_guard.reset()
     if not assist_ready and self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       subaru_gear_ok = CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low, car.CarState.GearShifter.manumatic)
       if self.sm.all_checks(['modelV2']) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
@@ -817,6 +857,7 @@ class Controls:
     accel_limit = 4.0 if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_I30_2026 else None
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll,
                                                                absolute_lat_accel_limit=accel_limit)
+    clip_limited = curvature_limited
     if self.last_lane_centering_result is not None and self.last_lane_centering_result.correction != 0.0:
       baseline_curvature, _ = clip_curvature(CS.vEgo, previous_curvature, limit_rate(CS.vEgo, previous_curvature, lane_base_curvature, factor),
                                             lp.roll, absolute_lat_accel_limit=accel_limit)
@@ -870,8 +911,16 @@ class Controls:
     if cycle_timing is not None:
       cycle_timing.mark()
     self.LaC.turn_assist_maneuver = turn_admitted and direction * self.desired_curvature > 0.0
+    # On angle/curvature platforms, LaneCentering.guard_applied() trimming its own centering nudge
+    # must still pause torque learning (curvature_limited) without falsely charging LatControl
+    # saturation -> EventName.steerSaturated ("take control / turn exceeds limit"; Issue #27).
+    lac_curvature_limited = (
+      clip_limited
+      if self.CP.steerControlType in (car.CarParams.SteerControlType.angle, car.CarParams.SteerControlType.curvature)
+      else curvature_limited
+    )
     steer, lateral_output, lac_log = self.LaC.update(
-      CC.latActive, CS, self.VM, lp, self.steer_limited_by_safety, self.desired_curvature, curvature_limited, lat_delay
+      CC.latActive, CS, self.VM, lp, self.steer_limited_by_safety, self.desired_curvature, lac_curvature_limited, lat_delay
     )
     actuators.torque = float(steer)
     if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:

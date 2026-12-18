@@ -32,7 +32,8 @@ from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButto
                                    is_bolt_present_no_acc_pedal_profile, is_bolt_euv_longitudinal,
                                    is_volt_cc_longitudinal, is_volt_cc_profile, is_silverado_cc_stock_profile, is_ordinary_cc_profile,
                                    is_ordinary_cc_stock_profile,
-                                   CC_GATEWAY_STOCK_CAR, uses_camera_stock_controls, CAR, BOLT_CC_WORDS, is_bolt_cc_profile)
+                                   CC_GATEWAY_STOCK_CAR, uses_camera_stock_controls, CAR, BOLT_CC_WORDS, is_bolt_cc_profile,
+                                   GM_NEXTEER_T1XX_CARS)
 from opendbc.car.interfaces import CarControllerBase
 
 from opendbc.car.gm.hybrid_cc import (HybridPedalCommand, rearm_ready as hybrid_rearm_ready,
@@ -148,6 +149,16 @@ def volt_grade_demands(accel: float, speed: float, orientation_ned, stopping_spe
   brake_scale = float(np.interp(speed, [5.0, 10.0], [0.0, 1.0]))
   brake_demand = float(np.clip(accel + pitch_accel * brake_scale, accel_min, accel_max))
   return gas_demand, brake_demand
+
+
+def gm_eps_slew_limit(v_ego: float, steer_step: int) -> int:
+  """Nexteer GM T1XX RH850 EPS LKA torque slew ceiling (CF010A GmTqArbn.c RampVal).
+
+  FinalSlew = max(3.0, 13.5 - 0.058333 * v_kph) Nm/s, converted to 0.01 Nm counts per steer_step.
+  """
+  v_kph = max(0.0, float(v_ego) * 3.6)
+  slew_nm_per_s = max(3.0, 13.5 - 0.058333 * v_kph)
+  return max(1, int(slew_nm_per_s * (steer_step * DT_CTRL) * 100.0))
 
 
 def fixed_stopping_brake(long_active: bool, near_stop: bool, stopping: bool, resume: bool,
@@ -671,8 +682,11 @@ class CarController(CarControllerBase):
                           0 < steering.status_ns <= now_nanos <= steering.status_ns + EPS_STATUS_TIMEOUT_NS)
     lat_active = CC.latActive and stock_steer_ready and not CS.steering_authority.latched and not sdgm_brake_pause
 
-    # Steering (Active: 50Hz, inactive: 10Hz)
-    steer_step = self.params.STEER_STEP if lat_active else self.params.INACTIVE_STEER_STEP
+    # Steering (Active: 33Hz, inactive: 10Hz; on verified Nexteer GM T1XX EPS, clear LKASTTMPLIMD=2
+    # at active cadence per CF009A GmOvrlStMgr.c LkaStTran)
+    is_t1xx_eps = self.CP.carFingerprint in GM_NEXTEER_T1XX_CARS
+    clearing_tmp_limit = is_t1xx_eps and not lat_active and getattr(CS, "lkas_status", 0) == 2
+    steer_step = self.params.STEER_STEP if (lat_active or clearing_tmp_limit) else self.params.INACTIVE_STEER_STEP
 
     if (not self.bolt_pedal_removed and not (self.hybrid_profile is not None and self.hybrid_profile.removed) and
         self.CP.networkLocation == NetworkLocation.fwdCamera and
@@ -704,6 +718,14 @@ class CarController(CarControllerBase):
         if _projection is not None:
           _projection.input(new_torque, self.params.STEER_MAX, self.apply_torque_last, CS.out.steeringTorque, self.params, limiter='driver')
         apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.params)
+        if is_t1xx_eps:
+          eps_step_lim = gm_eps_slew_limit(CS.out.vEgo, self.params.STEER_STEP)
+          # Only cap torque magnitude growth away from zero; never restrict downward release
+          # below Panda's STEER_DELTA_DOWN (15) above 90.5 mph.
+          if apply_torque > self.apply_torque_last and apply_torque > 0:
+            apply_torque = min(apply_torque, max(0, self.apply_torque_last) + eps_step_lim)
+          elif apply_torque < self.apply_torque_last and apply_torque < 0:
+            apply_torque = max(apply_torque, min(0, self.apply_torque_last) - eps_step_lim)
       else:
         apply_torque = 0
 

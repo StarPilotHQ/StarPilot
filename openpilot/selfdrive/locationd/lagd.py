@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import os
 import numpy as np
 import capnp
@@ -417,7 +418,10 @@ def main():
     if sm.frame % 5 == 0:
       lag_learner.update_estimate()
       lag_msg = lag_learner.get_msg(sm.all_checks(), DEBUG)
-      lag_msg_dat = geometry_owner.delay(lag_msg).to_bytes()
+      curv_cmd = abs(float(sm['carControl'].actuators.curvature)) if sm.valid['carControl'] else 0.0
+      curv_yaw = abs(float(sm['carState'].yawRate)) / max(float(lag_learner.v_ego), 1.0) if sm.valid['carState'] else 0.0
+      abs_curv = max(curv_cmd if math.isfinite(curv_cmd) else 0.0, curv_yaw if math.isfinite(curv_yaw) else 0.0)
+      lag_msg_dat = geometry_owner.delay(lag_msg, v_ego=lag_learner.v_ego, abs_curvature=abs_curv).to_bytes()
       pm.send('lateralDelay', lag_msg_dat)
 
       if sm.frame % 1200 == 0: # cache every 60 seconds
