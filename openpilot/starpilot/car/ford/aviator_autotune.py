@@ -160,7 +160,8 @@ FORD_LKAS_MAX_CURV = 0.010         # 10.0 /km (~100 m radius, ~31 deg wheel on C
 # Signal-quality & persistence gates so single-corner road camber or highway crown never chatter sliders.
 CURVE_MIN_CORRELATION = 0.80       # minimum cmd/meas cosine similarity on curves & lane changes
 STRAIGHT_MIN_CORRELATION = 0.85    # minimum AC (crown-removed) correlation on highway straights (rejects noisy OLS attenuation; Issues #30/#31)
-STRAIGHT_UPWARD_MAX_RMS_RATIO = 0.96  # require true variance ratio < 0.96 before stepping highway straight factor UP
+STRAIGHT_UPWARD_MIN_CORRELATION = 0.90  # stricter correlation floor before stepping highway straight dampening UP (Issue #37)
+STRAIGHT_UPWARD_MAX_RMS_RATIO = 0.85    # require true AC RMS ratio < 0.85 before stepping highway straight factor UP (prevents phase-lag yo-yo; Issue #37)
 STRAIGHT_DC_MIN_CORRELATION = 0.70 # minimum uncentered correlation for severe DC-only understeer recovery
 STRAIGHT_DC_SEVERE_UNDERSTEER = 0.65 # only recover severe DC understeer (<65%); ignore mild road-crown DC bias
 CONFIRM_FAST_DEV = 0.195           # >=19.5% curve gain error adapts on 1st window; 5-19.5% needs 2 consecutive windows
@@ -192,7 +193,8 @@ OSC_ERROR_AMP = 0.00014            # rad/m AC tracking residual threshold (~1 de
 OSC_MIN_REVERSALS = 4              # >= 4 half-cycles in 12 s (>= 0.17 Hz hunting)
 OSC_MIN_SPACING_S = 0.45           # reject >1.1 Hz pavement bump chatter while catching 0.17-1.0 Hz hunting
 OSC_COOLDOWN_S = 30.0              # at most -0.04 per 120 s persist window (prevents runaway -0.08 drops)
-OSC_UP_BLOCK_S = 120.0             # block open-loop upward gain nudges for 2 min after oscillation backoff
+OSC_UP_BLOCK_S = 900.0             # block upward highway gain nudges for 15 min after oscillation backoff (prevents Issue #37 yo-yo)
+LANE_OSC_UP_BLOCK_S = 600.0        # block LaneCenteringStrength drift boost for 10 min after lane_pingpong backoff (Issue #37)
 OSC_ENERGY_TAU_S = 4.0             # EMA window for verifying measured amplitude isn't pure understeer
 OSC_ERR_DC_TAU_S = 8.0             # slow DC baseline so road-crown / angleOffset bias never mimics oscillation
 OSC_MIN_MEAS_RATIO = 0.96          # require AC RMS(meas) >= 0.96 * AC RMS(cmd) so understeer never triggers oscillation
@@ -871,6 +873,7 @@ class AviatorAngleAutoTuner:
 
     if len(self._lane_osc_reversals) >= LANE_PINGPONG_MIN_REVERSALS:
       self._step_factor(KEY_LANE_STRENGTH, LANE_PINGPONG_STEP_DOWN, reason="lane_pingpong")
+      self._osc_up_block_until = max(self._osc_up_block_until, self._t + LANE_OSC_UP_BLOCK_S)
       self._lane_osc_reversals.clear()
       self._lane_drift_s = 0.0
       self._lane_drift_side = 0
@@ -1008,7 +1011,8 @@ class AviatorAngleAutoTuner:
     if key == KEY_HIGH_DAMPENING and delta > 0.0:
       if self._t < self._osc_up_block_until:
         return
-      if straight_rms_ratio is not None and straight_rms_ratio >= STRAIGHT_UPWARD_MAX_RMS_RATIO:
+      if straight_rms_ratio is not None and (
+          straight_rms_ratio >= STRAIGHT_UPWARD_MAX_RMS_RATIO or corr < STRAIGHT_UPWARD_MIN_CORRELATION):
         bucket.streak_dir = 0
         bucket.streak_count = 0
         return
