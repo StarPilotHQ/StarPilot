@@ -72,6 +72,8 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     can_sends = []
+    mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
+    lat_active = CC.latActive and not mqb_acc_fault
 
     # **** Steering Controls ************************************************ #
 
@@ -83,12 +85,12 @@ class CarController(CarControllerBase):
         # MEB rack can be used continuously without time limits
         # maximum real steering angle change ~ 120-130 deg/s
 
-        if CC.latActive:
+        if lat_active:
           hca_enabled = True
           # compensate the gap between measured and current curvature
           apply_curvature = actuators.curvature + (CS.curvature_meas - CC.currentCurvature)
           apply_curvature = self.CCP.CURVATURE_LIMITS.apply_limits(apply_curvature, self.apply_curvature_last, CS.out.vEgoRaw, CS.curvature_meas,
-                                                                   CC.latActive, self.CCP.STEER_STEP)
+                                                                   lat_active, self.CCP.STEER_STEP)
 
           min_power = max(self.steering_power_last - self.CCP.STEERING_POWER_STEP, self.CCP.STEERING_POWER_MIN)
           max_power = min(self.steering_power_last + self.CCP.STEERING_POWER_STEP, self.CCP.STEERING_POWER_MAX)
@@ -112,7 +114,7 @@ class CarController(CarControllerBase):
         self.steering_power_last = steering_power
 
       else:
-        if CC.latActive:
+        if lat_active:
           new_torque = int(round(actuators.torque * self.CCP.STEER_MAX))
           if _projection is not None:
             _projection.input(new_torque, self.CCP.STEER_MAX, self.apply_torque_last, CS.out.steeringTorque, self.CCP, limiter='driver')
@@ -140,7 +142,7 @@ class CarController(CarControllerBase):
       # MEB Emergency Assist brake jerks after 30s of continued hands-off time.
       # We send the stock wheeltouch message to start the stock DM timer when openpilot latches the critical driver monitoring alert
       if self.frame % self.CCP.KLR_01_STEP == 0:
-        lat_active = CC.latActive and not CC.driverMonitoringEscalation
+        lat_active = lat_active and not CC.driverMonitoringEscalation
         can_sends.append(mebcan.create_capacitive_wheel_touch(self.packer_pt, self.CAN.cam, lat_active, CS.klr_stock_values))
         can_sends.append(mebcan.create_capacitive_wheel_touch(self.packer_pt, self.CAN.pt, lat_active, CS.klr_stock_values))
 
@@ -157,12 +159,14 @@ class CarController(CarControllerBase):
                                                            CS.out.vEgoRaw * CV.MS_TO_KPH, CS.travel_assist_available))
 
         else:
-          stopping = actuators.longControlState == LongCtrlState.stopping
-          acc_control = self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive)
-          accel = float(np.clip(actuators.accel, self.CCP.ACCEL_MIN, min(ACCEL_MAX_TAKEOFF, 3.0)) if CC.longActive else 0)
-          starting = actuators.longControlState == LongCtrlState.pid and (CS.esp_hold_confirmation or CS.out.vEgo < 0.25)
-          can_sends.extend(self.CCS.create_acc_accel_control(self.packer_pt, self.CAN.pt, CS.acc_type, CC.longActive, accel,
-                                                             acc_control, stopping, starting, CS.esp_hold_confirmation))
+          long_active = CC.longActive and not mqb_acc_fault
+          esp_hold = CS.esp_hold_confirmation and not mqb_acc_fault
+          stopping = actuators.longControlState == LongCtrlState.stopping and not mqb_acc_fault
+          acc_control = self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
+          accel = float(np.clip(actuators.accel, self.CCP.ACCEL_MIN, min(ACCEL_MAX_TAKEOFF, 3.0)) if long_active else 0)
+          starting = not mqb_acc_fault and actuators.longControlState == LongCtrlState.pid and (esp_hold or CS.out.vEgo < 0.25)
+          can_sends.extend(self.CCS.create_acc_accel_control(self.packer_pt, self.CAN.pt, CS.acc_type, long_active, accel,
+                                                             acc_control, stopping, starting, esp_hold))
 
         self.accel_last = accel
 
@@ -177,12 +181,12 @@ class CarController(CarControllerBase):
     if self.frame % self.CCP.LDW_STEP == 0:
       # Card finalizes the AOL safety configuration after constructing the controller.
       mqb_aol_hud = stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True)
-      if not mqb_aol_hud or (CC.latActive and self.apply_torque_last != 0):
+      if not mqb_aol_hud or (lat_active and self.apply_torque_last != 0):
         hud_alert = 0
         if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
             not (self.mqb_hud and self.mute_cluster_takeover)):
           hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
-        can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, CC.latActive,
+        can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
                                                          CS.out.steeringPressed, hud_alert, hud_control))
 
     if hud_control.leadDistanceBars != self.lead_distance_bars_last:
