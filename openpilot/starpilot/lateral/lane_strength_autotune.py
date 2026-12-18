@@ -17,7 +17,7 @@ from collections import deque
 import math
 import threading
 
-from opendbc.car.ford.values import CAR as FORD_CAR, FORD_ANGLE_CARS, FordFlags
+from opendbc.car.ford.values import CAR as FORD_CAR, FordFlags
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 
@@ -43,6 +43,7 @@ LANE_DRIFT_ERR_M = 0.15
 LANE_DRIFT_DEADBAND_M = 0.08
 LANE_DRIFT_HOLD_S = 4.5
 LANE_DRIFT_STEP_UP = 0.045     # +3%
+LANE_OSC_UP_BLOCK_S = 600.0    # block drift boost for 10 min after lane_pingpong backoff (Issue #37)
 COOLDOWN_S = 30.0
 MANUAL_GRACE_S = 60.0
 PERSIST_INTERVAL_S = 120.0
@@ -60,8 +61,9 @@ def universal_lane_strength_autotune_eligible(cp) -> bool:
     fp = str(getattr(cp, "carFingerprint", ""))
     if brand == "ford":
       # Ford angle cars already tune LaneCenteringStrength in AviatorAngleAutoTuner; Transit MK5 LKA uses universal.
-      is_lka = (fp == str(FORD_CAR.FORD_TRANSIT_MK5)) or bool(int(getattr(cp, "flags", 0)) & int(FordFlags.LKA_STEERING))
-      if not is_lka and (fp in FORD_ANGLE_CARS or bool(fp)):
+      transit_fp = str(getattr(FORD_CAR, "FORD_TRANSIT_MK5", "FORD_TRANSIT_MK5"))
+      is_lka = (fp == transit_fp) or bool(int(getattr(cp, "flags", 0)) & int(FordFlags.LKA_STEERING))
+      if not is_lka and bool(fp):
         return False
     return bool(fp)
   except (AttributeError, TypeError, ValueError):
@@ -114,6 +116,7 @@ class UniversalLaneStrengthAutoTuner:
     self._osc_last_flip_t: float = -1e9
     self._osc_reversals: deque[float] = deque(maxlen=16)
     self._dropout_s: float = 0.0
+    self._osc_up_block_until: float = -1e9
     self._drift_side: int = 0
     self._drift_s: float = 0.0
 
@@ -168,6 +171,7 @@ class UniversalLaneStrengthAutoTuner:
         self._known_disk = val
         self._pending_write = None
         self._clear_detectors()
+        self._osc_up_block_until = -1e9
         self._manual_grace_until = self._t + MANUAL_GRACE_S
       elif not self._enabled:
         self._target = val
@@ -270,10 +274,11 @@ class UniversalLaneStrengthAutoTuner:
 
       if len(self._osc_reversals) >= LANE_PINGPONG_MIN_REVERSALS:
         self._step(LANE_PINGPONG_STEP_DOWN, "lane_pingpong")
+        self._osc_up_block_until = max(self._osc_up_block_until, self._t + LANE_OSC_UP_BLOCK_S)
         self._osc_reversals.clear()
         self._drift_s = 0.0
         self._drift_side = 0
-      elif not self._osc_reversals and abs(lane_error_m) >= LANE_DRIFT_ERR_M:
+      elif not self._osc_reversals and self._t >= self._osc_up_block_until and abs(lane_error_m) >= LANE_DRIFT_ERR_M:
         side = 1 if lane_error_m > 0.0 else -1
         if self._drift_side == side:
           self._drift_s += dt

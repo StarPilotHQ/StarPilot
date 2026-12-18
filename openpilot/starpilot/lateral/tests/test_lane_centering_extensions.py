@@ -1191,6 +1191,118 @@ class TestUniversalCurbGuard(unittest.TestCase):
     assert res is not None
     self.assertLess(res.correction, -0.00035)
 
+  def test_post_intersection_reacquire_ramp_and_suburban_overshoot_catch(self):
+    """Post-intersection line re-acquisition settles gently without step-kick, preserves
+    boundary encroachment authority, and catches 36 mph rotational overshoot."""
+    settings = LaneCenteringSettings(enabled=True, e2e_authority=0.35, strength=1.5)
+    m_off = model(left=-1.92, right=1.48, prob=0.92, std=0.07)
+    m_drop = model(left=-1.70, right=1.70, prob=0.08, std=0.80)
+
+    ctrl_cold = LaneCenteringController()
+    cold_res = ctrl_cold.update(observation(
+      m_off, base_curvature=0.0, measured_curvature=0.0, speed_mps=16.0,
+      settings=settings, model_sample_id=1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+    ))
+
+    ctrl_int = LaneCenteringController()
+    for tick in range(10):
+      ctrl_int.update(observation(
+        model(left=-1.70, right=1.70, prob=0.92, std=0.07), base_curvature=0.0, measured_curvature=0.0,
+        speed_mps=16.0, settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+    for tick in range(20):
+      ctrl_int.update(observation(
+        m_drop, base_curvature=0.0, measured_curvature=0.0, speed_mps=16.0,
+        settings=settings, model_sample_id=20 + tick, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+    reacq_1 = ctrl_int.update(observation(
+      m_off, base_curvature=0.0, measured_curvature=0.0, speed_mps=16.0,
+      settings=settings, model_sample_id=50, elapsed_seconds=0.05, lateral_delay_s=0.35,
+    ))
+    self.assertLess(abs(reacq_1.correction), abs(cold_res.correction) * 0.55)
+
+    m_enc = model(left=-2.45, right=0.95, prob=0.92, std=0.07)
+    reacq_enc = ctrl_int.update(observation(
+      m_enc, base_curvature=0.0, measured_curvature=0.0, speed_mps=16.0,
+      settings=settings, model_sample_id=51, elapsed_seconds=0.05, lateral_delay_s=0.35,
+    ))
+    self.assertGreater(abs(reacq_enc.correction), abs(reacq_1.correction) * 2.0)
+
+    ctrl_no_catch = LaneCenteringController()
+    ctrl_catch = LaneCenteringController()
+    for tick in range(15):
+      ctrl_no_catch.update(observation(
+        m_off, base_curvature=0.0, measured_curvature=0.0, speed_mps=16.0,
+        settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+      ctrl_catch.update(observation(
+        m_off, base_curvature=+0.0004, measured_curvature=-0.0014, speed_mps=16.0,
+        settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+    self.assertLess(abs(ctrl_catch._correction), abs(ctrl_no_catch._correction) * 0.65)
+
+  def test_poor_weather_noisy_highway_lines_calm_centered_jitter_and_strength_anti_yoyo(self):
+    """Noisy poor-weather highway lines calm centered jitter, and lane_pingpong blocks drift boost for 10 min."""
+    import math
+    from openpilot.starpilot.lateral.lane_strength_autotune import (
+      LANE_OSC_UP_BLOCK_S,
+      UniversalLaneStrengthAutoTuner,
+    )
+
+    settings = LaneCenteringSettings(enabled=True, e2e_authority=0.35, strength=1.5)
+    m_dry = model(left=-1.90, right=1.70, prob=0.95, std=0.06)
+    m_wet = model(left=-1.90, right=1.70, prob=0.66, std=0.22)
+
+    ctrl_dry = LaneCenteringController()
+    ctrl_wet = LaneCenteringController()
+    res_dry = res_wet = None
+    for tick in range(30):
+      res_dry = ctrl_dry.update(observation(
+        m_dry, base_curvature=0.0, measured_curvature=0.0, speed_mps=29.0,
+        settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+      res_wet = ctrl_wet.update(observation(
+        m_wet, base_curvature=0.0, measured_curvature=0.0, speed_mps=29.0,
+        settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+    assert res_dry is not None and res_wet is not None
+    self.assertLess(abs(res_wet.correction), abs(res_dry.correction) * 0.78)
+
+    m_wet_enc = model(left=-2.52, right=1.08, prob=0.72, std=0.18)
+    for tick in range(30, 50):
+      res_wet = ctrl_wet.update(observation(
+        m_wet_enc, base_curvature=0.0, measured_curvature=0.0, speed_mps=29.0,
+        settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35,
+      ))
+    self.assertLess(res_wet.correction, -0.00045)
+
+    self.assertEqual(LANE_OSC_UP_BLOCK_S, 600.0)
+    univ = UniversalLaneStrengthAutoTuner(1.56)
+    for i in range(900):
+      t = i * 0.01
+      univ.observe(
+        dt=0.01, lat_active=True, lane_centering_enabled=True, v_ego=29.0, desired_curvature=0.0001,
+        steering_pressed=False, lane_change=False, lane_error_m=0.16 * math.sin(2.0 * math.pi * 0.35 * t),
+      )
+    self.assertAlmostEqual(univ.target, 1.485, places=4)
+    for _ in range(900):
+      univ.observe(
+        dt=0.05, lat_active=True, lane_centering_enabled=True, v_ego=29.0, desired_curvature=0.0001,
+        steering_pressed=False, lane_change=False, lane_error_m=0.20,
+      )
+    self.assertAlmostEqual(univ.target, 1.485, places=4)
+    for _ in range(12000):
+      univ.observe(
+        dt=0.05, lat_active=True, lane_centering_enabled=True, v_ego=29.0, desired_curvature=0.0001,
+        steering_pressed=False, lane_change=False, lane_error_m=0.0,
+      )
+    for _ in range(120):
+      univ.observe(
+        dt=0.05, lat_active=True, lane_centering_enabled=True, v_ego=29.0, desired_curvature=0.0001,
+        steering_pressed=False, lane_change=False, lane_error_m=0.20,
+      )
+    self.assertAlmostEqual(univ.target, 1.53, places=4)
+
 
 class TestCenteredDamping(unittest.TestCase):
   def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):

@@ -86,6 +86,13 @@ POSITION_TRACKING_ERROR_HWY = 0.25
 POSITION_ACQUIRE_ERROR = 0.2
 DROPOUT_TRIM_HOLD_MAX_S = 4.0
 DROPOUT_TRIM_DECAY_TAU_S = 5.0
+REACQUIRE_DROPOUT_MIN_S = 0.35
+REACQUIRE_SETTLE_S = 1.6
+NOISY_HWY_MIN_SPEED = 18.0
+NOISY_HWY_STD_LO = 0.11
+NOISY_HWY_STD_HI = 0.23
+NOISY_HWY_PROB_HI = 0.78
+NOISY_HWY_PROB_LO = 0.62
 
 CURB_EDGE_MAX_STD = 1.20
 CURB_SINGLE_LINE_EDGE_M = 2.45
@@ -775,6 +782,8 @@ class LaneCenteringController:
     self._edge_hold_trim = 0.0
     self._saved_dropout_trim = 0.0
     self._saved_dropout_at = -1e9
+    self._dropout_elapsed_s = 0.0
+    self._reacquire_elapsed_s = REACQUIRE_SETTLE_S
     self._disturbance_accel = 0.0
     self._dist_last_sample_id: int | None = None
     self._dist_last_slope: float | None = None
@@ -896,6 +905,8 @@ class LaneCenteringController:
     self._edge_travel = 0.0
     self._saved_dropout_trim = 0.0
     self._saved_dropout_at = -1e9
+    self._dropout_elapsed_s = 0.0
+    self._reacquire_elapsed_s = REACQUIRE_SETTLE_S
     self._clear_edge_memory()
     self._clear_disturbance()
 
@@ -1266,6 +1277,10 @@ class LaneCenteringController:
       and base * self._correction < 0.0
       and abs(base) >= 0.00020
     )
+    if reason == "unqualified_model":
+      self._dropout_elapsed_s += dt
+    else:
+      self._dropout_elapsed_s = 0.0
     if reason == "unqualified_model" and not opposing_rescue and self._position_trim != 0.0:
       gap_prev = self._position_clock - self._saved_dropout_at
       if gap_prev > DROPOUT_TRIM_HOLD_MAX_S or abs(self._position_trim) >= abs(self._saved_dropout_trim) * 0.65:
@@ -1444,6 +1459,7 @@ class LaneCenteringController:
                 )
           self._position_trim = 0.0
           self._position_age = 0.0
+          self._dropout_elapsed_s += dt
           self._pingpong_side = 0
           self._pingpong_reversals.clear()
           self._pingpong_single_s = 0.0
@@ -1462,6 +1478,10 @@ class LaneCenteringController:
           self._correction = clip_scalar(self._correction, -EDGE_HOLD_MAX_CORRECTION, EDGE_HOLD_MAX_CORRECTION)
           return self._result(base, "clearance_limited" if curb_limited else "qualified")
       return self._fade(base, dt, "unqualified_model", intersection_dropout=(both_missing and not observation.turn_signal_active))
+    if self._dropout_elapsed_s >= REACQUIRE_DROPOUT_MIN_S:
+      self._reacquire_elapsed_s = 0.0
+    self._dropout_elapsed_s = 0.0
+    self._reacquire_elapsed_s = min(REACQUIRE_SETTLE_S, self._reacquire_elapsed_s + dt)
     self._edge_hold_trim = 0.0
     self._observe_road_edge_memory(observation.model, base, speed, dt, has_lines=True, _paths=paths, _edge_paths=edge_paths)
     eff_raw = raw
@@ -1638,14 +1658,21 @@ class LaneCenteringController:
       )
     else:
       corr_ceiling = MAX_CORRECTION
+    # Post-intersection dropout re-acquisition settle window (Issue #38): when painted lines reappear
+    # after a real (>= 0.35 s) dropout, gently ramp centering authority over 1.6 s instead of slapping
+    # full gain + restored trim on frame 1 into EPS phase lag; releases immediately on encroachment.
+    reacquire_calm = clip_scalar(1.0 - self._reacquire_elapsed_s / REACQUIRE_SETTLE_S, 0.0, 1.0) * (1.0 - restore_frac)
     target = clip_scalar(eff_raw * 0.30, -corr_ceiling, corr_ceiling)
     if strength != 1.0:
       target = clip_scalar(target * strength, -corr_ceiling, corr_ceiling)
     else:
       target = clip_scalar(target, -corr_ceiling, corr_ceiling)
+    if reacquire_calm > 0.0:
+      target *= 1.0 - 0.55 * reacquire_calm
     measured = _finite_number(observation.measured_curvature)
     delay = _finite_number(observation.lateral_delay_s)
     closing_release = False
+    noisy_hwy_calm = 0.0
     position_error_now: float | None = None
     remaining_frac_now = 1.0
     road_curv_now: float | None = None
@@ -1663,9 +1690,10 @@ class LaneCenteringController:
           road_curv_now = road_curv
           self._update_disturbance_accel(observation.model_sample_id, near, heading_slope, road_curv, measured, speed, dt)
           closing_accel_net = 0.0
-          if road_curv is not None and speed >= 18.0 and position_error != 0.0:
+          ca_speed_blend = clip_scalar((speed - 13.5) / 3.5, 0.0, 1.0)
+          if road_curv is not None and ca_speed_blend > 0.0 and position_error != 0.0:
             err_sign = 1.0 if position_error > 0.0 else -1.0
-            closing_accel_net = max(0.0, err_sign * ((measured - road_curv) * speed * speed + self._disturbance_accel))
+            closing_accel_net = ca_speed_blend * max(0.0, err_sign * ((measured - road_curv) * speed * speed + self._disturbance_accel))
           vel_remaining_frac = _closing_velocity_scale(position_error, heading_slope, speed, delay)
           remaining_frac = _closing_velocity_scale(
             position_error, heading_slope, speed, delay, closing_accel=closing_accel_net,
@@ -1673,6 +1701,19 @@ class LaneCenteringController:
           remaining_frac_now = vel_remaining_frac
           indices = (1, 2) if self._tracker.side is None else (self._tracker.side + 1,)
           line_std = max(float(observation.model.laneLineStds[i]) for i in indices)
+          min_line_prob = min(float(observation.model.laneLineProbs[i]) for i in indices)
+          if speed >= NOISY_HWY_MIN_SPEED and restore_frac < 1.0:
+            weather_noise = max(
+              clip_scalar((line_std - NOISY_HWY_STD_LO) / (NOISY_HWY_STD_HI - NOISY_HWY_STD_LO), 0.0, 1.0),
+              clip_scalar((NOISY_HWY_PROB_HI - min_line_prob) / (NOISY_HWY_PROB_HI - NOISY_HWY_PROB_LO), 0.0, 1.0),
+            )
+            if weather_noise > 0.0:
+              noisy_hwy_calm = (
+                weather_noise
+                * clip_scalar((speed - NOISY_HWY_MIN_SPEED) / 6.0, 0.0, 1.0)
+                * clip_scalar((0.22 - abs(position_error)) / 0.10, 0.0, 1.0)
+                * (1.0 - restore_frac)
+              )
           # For crisp high-confidence painted lines (std <= 0.075 m), acquire trim right outside the
           # 8 cm quiet zone instead of waiting until 14 cm; keep the conservative 2*std threshold
           # once line_std >= 0.09 m so noisier detections never wind up trim prematurely.
@@ -1767,24 +1808,28 @@ class LaneCenteringController:
             centered = clip_scalar((0.21 - abs(position_error)) / 0.07, 0.0, 1.0)
             straight = clip_scalar((0.0009 - abs(base)) / 0.0004, 0.0, 1.0)
             target *= 1.0 - self._highway_center_damping * highway * centered * straight * (1.0 - restore_frac)
+          if noisy_hwy_calm > 0.0:
+            target *= 1.0 - 0.35 * noisy_hwy_calm
           if restore_frac < 1.0:
             damped_t = _damp_centering_reinforcement(target, base, speed, position_error)
             target = damped_t + (target - damped_t) * restore_frac
           target = _damp_highway_curve_resistance(target, base, speed, position_error)
           if remaining_frac < 1.0 and target * position_error > 0.0:
             target *= remaining_frac
-          # Highway opposing-model overshoot catch (Drive 3a Seg 14/22/27/28): when the car is ALREADY
+          # Opposing-model overshoot catch (Drive 3a + Issue #38): when the car is ALREADY
           # strongly accelerating back toward center (closing_accel_net > 0.18 m/s^2, net of crosswind/crown)
           # AND the driving model has already reversed sign to catch the impending overshoot, smoothly yield
           # so Lane Centering never fights the model's recovery and triggers a violent snap-back.
           model_catching_return = (
-            speed >= 21.0
+            speed >= 15.5
             and target * base < 0.0
             and abs(base) >= 0.00018
             and closing_accel_net > 0.18
           )
           if model_catching_return:
-            catch_scale = clip_scalar((0.36 - closing_accel_net) / 0.18, 0.0, 1.0)
+            catch_speed_blend = clip_scalar((speed - 15.5) / 3.5, 0.0, 1.0)
+            raw_catch = clip_scalar((0.36 - closing_accel_net) / 0.18, 0.0, 1.0)
+            catch_scale = 1.0 - catch_speed_blend * (1.0 - raw_catch)
             target *= catch_scale
           if hunt > 0.0:
             # Release ping-pong attenuation smoothly once gusts/weave displace the car > 12..20 cm off center
@@ -1814,7 +1859,8 @@ class LaneCenteringController:
             )
             ff_mag = clip_scalar(0.95 * (abs(self._disturbance_accel) - 0.06), 0.0, 0.32) * dist_ff_speed * err_gate * rem_gate * (1.0 - trim_cov)
             dist_ff_acc = math.copysign(ff_mag, -self._disturbance_accel)
-          target = clip_scalar(target + (self._position_trim + dist_ff_acc) / speed / speed, -corr_ceiling, corr_ceiling)
+          applied_trim = self._position_trim * (1.0 - 0.45 * reacquire_calm)
+          target = clip_scalar(target + (applied_trim + dist_ff_acc) / speed / speed, -corr_ceiling, corr_ceiling)
           if model_catching_return:
             target *= catch_scale
           closing_release = (
@@ -1900,9 +1946,10 @@ class LaneCenteringController:
       base_tau = ACQUIRE_TAU - (0.08 + 0.10 * speed_tight) * cl_blend - enc_tau_drop * restore_frac
     else:
       base_tau = ACQUIRE_TAU
-    tau = base_tau + 0.10 * hwy_calm
+    tau = base_tau + (0.0 if closing_release else (0.10 * hwy_calm + 0.18 * noisy_hwy_calm + 0.24 * reacquire_calm))
     step = (target - self._correction) * (1.0 - math.exp(-dt / tau))
-    max_jerk = MAX_CORRECTION_JERK * (1.0 - 0.30 * hwy_calm)
+    jerk_calm = 0.0 if closing_release else max(0.30 * hwy_calm, 0.32 * noisy_hwy_calm, 0.38 * reacquire_calm)
+    max_jerk = MAX_CORRECTION_JERK * (1.0 - jerk_calm)
     max_step = max_jerk * dt / speed / speed
     self._correction += clip_scalar(step, -max_step, max_step)
     self._correction = clip_scalar(self._correction, -corr_ceiling, corr_ceiling)
