@@ -1536,3 +1536,25 @@ def test_adjacent_pass_releases_on_crossing_or_weak_lane(side):
   scene.lane_change_state = 0
   scene.lane_probs[2] = .4
   assert offset(car) == 2.6
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_mapped_highway_keeps_occluded_pavement_without_inventing_paint(side):
+  import numpy as np
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.v_ego = 27.
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.edges = [np.full_like(scene.grid, y) for y in (-7., 7.)]
+  scene.edge_stds = [.8, 1.5]
+  scene.lane_probs = np.array([0., .95, .95, 0.])
+  view.objects.shown = [Shown(VEHICLE, 14., side * 3.6, 1., True, score=.95, vx=27.)]
+  for visibility in (0., .5, 1.):
+    view._map_vis = visibility
+    view._outer_fill = view._outer_lane_fill(scene)
+    pair = view._road_pair(scene)
+    assert side * pair[int(side > 0)][0][0] == pytest.approx(5.4)
+    assert -side * pair[int(side < 0)][0][0] == pytest.approx(1.8)
+    assert scene.lane_probs[0] == scene.lane_probs[3] == 0.
+  scene.edge_stds = [.3, .3]
+  assert view._road_pair(scene)[1][0][0] >= 7.

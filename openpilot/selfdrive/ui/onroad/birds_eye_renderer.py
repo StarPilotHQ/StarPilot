@@ -2726,7 +2726,9 @@ class BirdsEyeRenderer(Widget):
 
   def _outer_lane_fill(self, scene):
     """Smooth only pavement width when a neighbouring lane marking fades at speed."""
-    if (self._map_vis > 0. or (scene.v_ego or 0.) < 22. or len(scene.lanes) != 4 or
+    # Map tiles can stay visible while one road edge is too uncertain to
+    # draw. Keep lane support through that fallback and through map fades.
+    if ((self._map_vis > 0. and len(scene.edges) != 2) or (scene.v_ego or 0.) < 22. or len(scene.lanes) != 4 or
         len(scene.lane_probs) < 4 or min(scene.lane_probs[1:3]) < .5):
       self._eased.pop('outer_left', None)
       self._eased.pop('outer_right', None)
@@ -2814,7 +2816,7 @@ class BirdsEyeRenderer(Widget):
       return []
     stds = self._ystds(scene.lane_ystds, len(scene.lanes))
     left, right = scene.lanes[visible[0]], scene.lanes[visible[-1]]
-    if self._outer_fill is not None and len(scene.lanes) == 4 and self._map_vis <= 0.:
+    if self._outer_fill is not None and len(scene.lanes) == 4:
       # Use the current measured geometry, never an old curve. Keep the
       # original fill when the outer marking is not one lane away.
       def blend(original, inner, outer, sign, weight):
