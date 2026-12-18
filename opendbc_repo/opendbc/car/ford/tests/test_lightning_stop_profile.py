@@ -1,8 +1,8 @@
 import unittest
 
 from opendbc.car import gen_empty_fingerprint
-from opendbc.car.ford.carcontroller import (LIGHTNING_REENGAGE_MAX_S, LIGHTNING_REENGAGE_STOPPING_S, LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL,
-                                           LIGHTNING_STOP_CREEP_MAX_M,
+from opendbc.car.ford.carcontroller import (LIGHTNING_REENGAGE_APPLY_JERK, LIGHTNING_REENGAGE_MAX_S, LIGHTNING_REENGAGE_STOPPING_S,
+                                           LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL, LIGHTNING_STOP_CREEP_MAX_M,
                                            LIGHTNING_STOP_CREEP_RELEASE_JERK, LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL,
                                            LIGHTNING_STOP_HANDOVER_SPEED, LIGHTNING_STOP_REAPPLY_JERK, LIGHTNING_STOP_SETTLE_SPEED,
                                            LIGHTNING_STOP_TAPER_SPEED, CarController, LightningReengageCap, LightningStopProfile)
@@ -142,9 +142,9 @@ class TestLightningReengageCap(unittest.TestCase):
     self.run_cap(cap, 0., v, active=False)
     return cap
 
-  def test_mild_request_after_a_slow_takeover_is_capped(self):
+  def test_request_after_a_slow_takeover_starts_at_the_creep_decel(self):
     cap = self.engage()
-    self.assertEqual(self.run_cap(cap, -.46, .9), -LIGHTNING_STOP_CREEP_DECEL)
+    self.assertAlmostEqual(self.run_cap(cap, -.46, .9), -LIGHTNING_STOP_CREEP_DECEL - LIGHTNING_REENGAGE_APPLY_JERK * DT)
     self.assertEqual(self.run_cap(cap, -.2, .8), -.2)
 
   def test_firm_request_is_not_capped(self):
@@ -155,11 +155,14 @@ class TestLightningReengageCap(unittest.TestCase):
     cap = self.engage(1.9)
     self.assertEqual(self.run_cap(cap, -.46, 1.8), -.46)
 
-  def test_cap_expires(self):
-    cap = self.engage()
-    outs = [self.run_cap(cap, -.46, .9) for _ in range(int(LIGHTNING_REENGAGE_MAX_S / DT) + 5)]
-    self.assertEqual(outs[0], -LIGHTNING_STOP_CREEP_DECEL)
-    self.assertEqual(outs[-1], -.46)
+  def test_firmer_request_is_reached_before_the_cap_ends_without_a_step(self):
+    for request in (-.46, -.9):
+      cap = self.engage()
+      outs = [self.run_cap(cap, request, .9) for _ in range(int(LIGHTNING_REENGAGE_MAX_S / DT) + 5)]
+      self.assertGreater(outs[0], request)
+      steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
+      self.assertGreaterEqual(min(steps), -LIGHTNING_REENGAGE_APPLY_JERK * DT - 1e-9)
+      self.assertEqual(outs[int(LIGHTNING_REENGAGE_MAX_S / DT) - 1], request)
 
   def test_stopping_and_standstill_hand_back_to_the_stop_logic(self):
     cap = self.engage()
@@ -177,7 +180,7 @@ class TestLightningReengageCap(unittest.TestCase):
         self.run_cap(cap, -.03, .7)
       for _ in range(int(.2 / DT)):
         self.run_cap(cap, -.12, .7, stopping=True)
-      self.assertEqual(self.run_cap(cap, -.41, .73), -LIGHTNING_STOP_CREEP_DECEL)
+      self.assertGreater(self.run_cap(cap, -.41, .73), -.41)
 
   def test_continuous_engagement_never_arms(self):
     cap = LightningReengageCap()
