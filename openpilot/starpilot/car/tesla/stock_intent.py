@@ -26,24 +26,30 @@ class TeslaPreapCardIntent(AolCardIntent):
     pass
 
   def update(self, CS, **kwargs):
-    state = structs.CarState(**CS.to_dict())
     pull = False
     cancel = False
-    events = []
-    for event in CS.buttonEvents:
-      if event.type == ButtonType.setCruise:
-        if event.pressed:
-          pull = self.pull_neutral and not self.pull_held
-          self.pull_held = True
-          self.pull_neutral = False
+    if len(CS.buttonEvents) == 0:
+      # Nearly every frame: nothing to filter, so no copy. Copying the whole CarState through a dict cost card
+      # about 0.5 ms a frame.
+      filtered = CS
+    else:
+      state = structs.CarState(**CS.to_dict())
+      events = []
+      for event in CS.buttonEvents:
+        if event.type == ButtonType.setCruise:
+          if event.pressed:
+            pull = self.pull_neutral and not self.pull_held
+            self.pull_held = True
+            self.pull_neutral = False
+          else:
+            self.pull_held = False
+            self.pull_neutral = True
         else:
-          self.pull_held = False
-          self.pull_neutral = True
-      else:
-        cancel |= event.type == ButtonType.cancel and event.pressed
-        events.append(structs.CarState.ButtonEvent(**event.to_dict()))
-    state.buttonEvents = events
-    super().update(state.as_reader(), **kwargs)
+          cancel |= event.type == ButtonType.cancel and event.pressed
+          events.append(structs.CarState.ButtonEvent(**event.to_dict()))
+      state.buttonEvents = events
+      filtered = state.as_reader()
+    super().update(filtered, **kwargs)
     healthy = bool(CS.canValid and not CS.canTimeout)
     fault = bool(kwargs.get('fault_active') or CS.accFaulted or CS.steerFaultPermanent or CS.steeringDisengage or
                  CS.doorOpen or CS.gearShifter not in (structs.CarState.GearShifter.drive,

@@ -6,6 +6,11 @@ from opendbc.car.tesla.preap.constants import ACCEL_PREAP_BP, ACCEL_PREAP_PROFIL
 
 
 def qualified(cp):
+  from opendbc.car.tesla.preap.cp_cache import cached
+  return cached(cp, "pedal", lambda: _qualified(cp))
+
+
+def _qualified(cp):
   try:
     word = int(cp.safetyConfigs[0].safetyParam)
     return bool(cp.brand == 'tesla' and cp.carFingerprint == CAR.TESLA_MODEL_S_PREAP and
