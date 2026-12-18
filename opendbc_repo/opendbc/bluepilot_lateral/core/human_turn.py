@@ -41,7 +41,7 @@ class HumanTurnDetector:
     self._pressed_last = False
     self._press_started_preturned = False
 
-  def update(self, enabled: bool, steering_pressed: bool, steering_angle_deg: float) -> bool:
+  def update(self, enabled: bool, steering_pressed: bool, steering_angle_deg: float, dt: float = _STEER_DT) -> bool:
     self._active_last = self.active
     # Was the wheel already past the angle threshold when this press began? If so the driver is
     # touching a wheel that lateral control turned (mid-curve nudge), not driving a turn -- hold
@@ -52,7 +52,7 @@ class HumanTurnDetector:
     if not enabled:
       self.hold_timer_s = 0.0
     elif steering_pressed and abs(steering_angle_deg) > HUMAN_TURN_ANGLE_DEG:
-      self.hold_timer_s += _STEER_DT
+      self.hold_timer_s += dt
     else:
       self.hold_timer_s = 0.0
     hold_req = HUMAN_TURN_HOLD_PRETURNED_S if self._press_started_preturned else HUMAN_TURN_HOLD_S

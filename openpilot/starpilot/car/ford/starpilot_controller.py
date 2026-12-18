@@ -24,7 +24,7 @@ from opendbc.car.ford.values import CarControllerParams
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import LateralResult
 from opendbc.bluepilot_lateral.core.values_ext import (
   ANGLE_GAIN_CAN, ANGLE_GAIN_CANFD_BOF, ANGLE_GAIN_CANFD_BOF_CARS, ANGLE_GAIN_CANFD_SUV, ANGLE_GAIN_CANFD_SUV_CARS,
-  BP_ANGLE_LIMITS, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
+  BP_ANGLE_LIMITS, BP_ANGLE_LIMITS_100HZ, FORD_CD6_CARS, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
 )
 from opendbc.bluepilot_lateral.params.manifest import default
 
@@ -84,7 +84,7 @@ class CurvatureConditioner:
   def reset(self):
     self.curvature = None
 
-  def update(self, target, speed, bypass=False):
+  def update(self, target, speed, bypass=False, dt=_STEER_DT):
     previous = self.curvature
     speed_squared = max(speed, 1.0) ** 2
     magnitude = max(abs(target), abs(previous or 0.0)) * speed_squared
@@ -93,8 +93,9 @@ class CurvatureConditioner:
       self.curvature = target
     else:
       # A constant coefficient avoids treating each downward ripple as a curve exit.
-      # At 20 Hz, alpha=0.5 gives 50 ms low-frequency group delay before bounding.
-      filtered = previous + 0.5 * (target - previous)
+      # At 20 Hz, alpha=0.5 gives 50 ms low-frequency group delay before bounding; match across cadences.
+      alpha = 0.5 if dt == _STEER_DT else (1.0 - 0.5 ** (dt / _STEER_DT))
+      filtered = previous + alpha * (target - previous)
       max_lag = 0.04 / speed_squared  # curvature * speed² request-error budget, not measured acceleration
       self.curvature = float(clip(filtered, target - max_lag, target + max_lag))
     return self.curvature
@@ -103,6 +104,11 @@ class CurvatureConditioner:
 class StarPilotFordController:
   def __init__(self, CP, inputs, shared):
     self.CP = CP
+    self._is_cd6 = getattr(CP, 'carFingerprint', '') in FORD_CD6_CARS
+    self._steer_dt = DT_CTRL if self._is_cd6 else _STEER_DT
+    self._cadence_scale = self._steer_dt / _STEER_DT
+    self._stall_blip_frames = int(round(0.30 / self._steer_dt))
+    self._angle_limits = BP_ANGLE_LIMITS_100HZ if self._is_cd6 else BP_ANGLE_LIMITS
     self.conditioner = CurvatureConditioner()
     self.native_curvature_bounds: tuple[float, float] | None = None
     # StarPilot uses the platform defaults, not hidden BluePilot user adjustment knobs.
@@ -226,7 +232,7 @@ class StarPilotFordController:
     # On release, no jump seed: path_angle_last is 0, so the normal flow below ramps the command
     # back in through the soft ROC -- generous at human-turn speeds.
     self.angle_human_turn_active = self.shared.human_turn_detector.update(
-      True, CS.out.steeringPressed, CS.out.steeringAngleDeg)
+      True, CS.out.steeringPressed, CS.out.steeringAngleDeg, dt=self._steer_dt)
     if self.angle_human_turn_active:
       self.conditioner.reset()
       self.shared.path_angle_last = 0.0
@@ -332,7 +338,9 @@ class StarPilotFordController:
     kappa_cmd = float(requested_curvature)
 
     kappa_cmd = self.conditioner.update(
-      kappa_cmd, v_ego, bypass=bool(CS.out.steeringPressed or self.lane_change or _pscm_lim >= 1 or _in_hard_sat))
+      kappa_cmd, v_ego,
+      bypass=bool(CS.out.steeringPressed or self.lane_change or _pscm_lim >= 1 or _in_hard_sat),
+      dt=self._steer_dt)
 
     # BluePilot: clip kappa_cmd to current_curvature (measured, from yaw rate) +- CURVATURE_ERROR,
     # mirroring lateral_curv_ext.py's apply_ford_curvature_limits_ext exactly (same formula, same
@@ -385,14 +393,15 @@ class StarPilotFordController:
     # Hard saturation (_in_hard_sat): block increases AND rate-limit decreases to _PSCM_SAT_UNWIND_RATE.
     #   Without the decrease cap, model+planner drop path_angle at ~0.36 rad/s at a sharp apex,
     #   driving desired steering 30°+ ahead of actual while the PSCM is pinned, causing a snap when released.
+    _sat_unwind = _PSCM_SAT_UNWIND_RATE * self._cadence_scale
     if _in_hard_sat:
       _last = self.shared.path_angle_last
       _last_mag = abs(_last)
       _curr_mag = abs(path_angle)
       if _curr_mag > _last_mag:  # magnitude growing — block
         path_angle = _last
-      elif _last_mag - _curr_mag > _PSCM_SAT_UNWIND_RATE:  # decreasing too fast — rate-limit
-        _limited_mag = _last_mag - _PSCM_SAT_UNWIND_RATE
+      elif _last_mag - _curr_mag > _sat_unwind:  # decreasing too fast — rate-limit
+        _limited_mag = _last_mag - _sat_unwind
         path_angle = float(_limited_mag if _last >= 0 else -_limited_mag)
     elif _pscm_lim >= 1:  # LimitClose (F150/non-angle-mode only): block increases only
       path_angle = float(clip(path_angle, -abs(self.shared.path_angle_last), abs(self.shared.path_angle_last)))
@@ -408,7 +417,7 @@ class StarPilotFordController:
     # scaled x5 from the original [0.011, 0.011, 0.0085, 0.0018] to restore the same real-world rate
     # (63/63/49/10 deg/s at v=9-10/15/25) on this branch's actual 20Hz cadence. See ford.h's
     # FORD_PATH_ANGLE_LIMITS, which must mirror this scaling (x1.02 looser) to stay a true backstop.
-    _soft_roc = float(interp(v_ego, [9., 10., 15., 25.], [0.055, 0.055, 0.0425, 0.009]))
+    _soft_roc = float(interp(v_ego, [9., 10., 15., 25.], [0.055, 0.055, 0.0425, 0.009])) * self._cadence_scale
     _path_angle_pre_roc = path_angle
     path_angle = float(clip(path_angle,
                             self.shared.path_angle_last - _soft_roc,
@@ -439,7 +448,7 @@ class StarPilotFordController:
     # ROC (apply_std_steer_angle_limits)? kappa_cmd is already error-clipped above (same clip
     # curvature mode applies), so only the rate-of-change portion remains to simulate here.
     _equiv_curv_rl = apply_std_steer_angle_limits(kappa_cmd, self.sim_curvature_last, v_ego,
-                                                  CS.out.steeringAngleDeg, CC.latActive, BP_ANGLE_LIMITS)
+                                                  CS.out.steeringAngleDeg, CC.latActive, self._angle_limits)
     self.bp_curvature_rate_limited = bool(abs(_equiv_curv_rl - kappa_cmd) > 1e-9)
     self.sim_curvature_last = float(_equiv_curv_rl)
 
@@ -448,7 +457,7 @@ class StarPilotFordController:
     # clip's tolerance while the clip was actually binding for _STALL_HOLD_S accumulated seconds.
     # Intermittent clip binding holds the accumulator; a closed gap or driver press
     # ends the recovery episode.
-    self.stall_blip_cooldown_s = max(0.0, self.stall_blip_cooldown_s - _STEER_DT)
+    self.stall_blip_cooldown_s = max(0.0, self.stall_blip_cooldown_s - self._steer_dt)
     _stall_gap = desired_curvature - current_curvature
     _stalled = (not CS.out.steeringPressed and not self.lane_change and v_ego > 9.0
                 and abs(_stall_gap) > _STALL_GAP_MIN
@@ -456,10 +465,10 @@ class StarPilotFordController:
     if _stalled:
       if (self.shared.bp_curvature_deviation_limited and self.stall_blip_cooldown_s <= 0.0 and
           not steering_responding):
-        self.stall_blip_hold_s += _STEER_DT
+        self.stall_blip_hold_s += self._steer_dt
       if (self.stall_blip_hold_s >= _STALL_HOLD_S and self.stall_blip_count < _STALL_MAX_BLIPS
           and abs(self.shared.path_angle_last) < _BLIP_MAX_PATH_ANGLE):
-        self.stall_blip_frames_left = _STALL_BLIP_FRAMES
+        self.stall_blip_frames_left = self._stall_blip_frames
         self.stall_blip_hold_s = 0.0
         self.stall_blip_count += 1
     else:
