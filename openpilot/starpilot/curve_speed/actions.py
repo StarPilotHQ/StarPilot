@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 
 from openpilot.starpilot.curve_speed.learning import LearnedCurve
+from openpilot.starpilot.curve_speed.offline_trainer import train_from_recent_drives
 from openpilot.starpilot.curve_speed.preferences import (
   DOCUMENT_KEY, LEGACY_KEY, MASTER_KEY, DOCUMENT_LIMIT,
   acquire_learning_lease, decode, learning_lock_path,
@@ -16,7 +17,7 @@ from openpilot.starpilot.curve_speed.preferences import (
 from openpilot.starpilot.saved_source import read_saved
 
 
-ACTION_KEYS = frozenset(('curve_reset',))
+ACTION_KEYS = frozenset(('curve_reset', 'curve_pretrain'))
 SOURCE_KEYS = (DOCUMENT_KEY, LEGACY_KEY, MASTER_KEY)
 
 
@@ -30,6 +31,7 @@ class LearningSnapshot:
   comfort: float | None
   has_samples: bool
   resettable: bool
+  pretrainable: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,17 +88,19 @@ def learning_snapshot(params) -> LearningSnapshot:
                           loaded.curve.progress if valid else None,
                           loaded.curve.average_comfort if valid else None,
                           bool(loaded.curve.document()['buckets']) if valid else False,
-                          allowed and (bool(loaded.curve.document()['buckets']) if valid else current is not None or legacy is not None))
+                          allowed and (bool(loaded.curve.document()['buckets']) if valid else current is not None or legacy is not None),
+                          allowed and valid)
 
 
 def apply_learning(params, kind: str, expected_sources: tuple[tuple[str, bytes | None], ...], *,
-                   authorized: Callable[[], bool]) -> ActionResult:
+                   authorized: Callable[[], bool], log_root=None, events_loader=None) -> ActionResult:
   """Caller owns confirmation. Fresh authority and exact sources are rechecked.
 
   Lock ordering is learning lease, then the ordinary Params root lock. Both
   acquisitions are nonblocking, keeping a parked UI action bounded under load.
   Legacy bytes and the saved master are never changed. Reset writes an empty
   canonical document so preserved legacy learning cannot become active again.
+  Pre-training scans recent closed drive logs into a copy of valid saved learning.
   """
   if kind not in ACTION_KEYS or not authorized():
     return ActionResult(False, 'unavailable')
@@ -108,8 +112,9 @@ def apply_learning(params, kind: str, expected_sources: tuple[tuple[str, bytes |
     return ActionResult(False, 'invalid_curve_switch')
   if kind == 'curve_reset' and current is None and legacy is None:
     return ActionResult(False, 'no_saved_learning')
-  document = LearnedCurve().document()
-  raw = json.dumps(document, allow_nan=False, separators=(',', ':')).encode()
+  loaded = _loaded(sources) if kind == 'curve_pretrain' else None
+  if kind == 'curve_pretrain' and (loaded is None or not loaded.valid):
+    return ActionResult(False, 'invalid_learning')
   lease = acquire_learning_lease(params)
   if lease is None:
     return ActionResult(False, 'learning_active')
@@ -117,6 +122,18 @@ def apply_learning(params, kind: str, expected_sources: tuple[tuple[str, bytes |
   temporary = None
   committed = False
   try:
+    if kind == 'curve_pretrain':
+      assert loaded is not None
+      trained = train_from_recent_drives(log_root=log_root, existing_curve=loaded.curve,
+                                         events_loader=events_loader)
+      if trained.samples_added == 0:
+        return ActionResult(False, 'no_recent_curves')
+      document = trained.curve.document()
+    else:
+      document = LearnedCurve().document()
+    raw = json.dumps(document, allow_nan=False, separators=(',', ':')).encode()
+    if len(raw) > DOCUMENT_LIMIT:
+      return ActionResult(False, 'write_failed')
     destination = Path(params.get_param_path(DOCUMENT_KEY))
     root = destination.parent.parent
     with tempfile.NamedTemporaryFile(prefix='.tmp_curve_action_', dir=root, delete=False) as staging:

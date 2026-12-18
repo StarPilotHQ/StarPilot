@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+from openpilot.starpilot.longitudinal.lead_coast import FACTORY_FOLLOW_DEFAULTS
 from openpilot.starpilot.longitudinal.profile_document import (
   PERSONALITY_PROFILES_PARAM, default_personality_profiles, profile_document,
   is_unconfigured_profile_document, migrate_profile_document,
@@ -138,6 +139,15 @@ def _scalar_value(key: str, raw: bytes | None, default: object) -> SavedValue:
   return SavedValue(raw, float(number) if valid and number is not None else None, valid, True)
 
 
+def _default_scalar(params, key: str):
+  reg_default = params.get_default_value(key)
+  if (key in FACTORY_FOLLOW_DEFAULTS and isinstance(reg_default, (int, float)) and
+      not isinstance(reg_default, bool) and math.isfinite(reg_default) and
+      FOLLOW_MIN_SECONDS <= reg_default <= FOLLOW_MAX_SECONDS):
+    return FACTORY_FOLLOW_DEFAULTS[key]
+  return reg_default
+
+
 def read_profile_health(params, *, master: SavedValue | None = None) -> ProfileHealth:
   values: dict[str, SavedValue] = {}
   values["CustomPersonalities"] = master if master is not None else read_master_value(params)
@@ -152,7 +162,7 @@ def read_profile_health(params, *, master: SavedValue | None = None) -> ProfileH
       values[key] = SavedValue(raw, None, False, False)
       continue
     if raw is None:
-      default = params.get_default_value(key)
+      default = _default_scalar(params, key)
       if key in FLAGS:
         values[key] = _bool_value(None, default)
       else:
@@ -177,7 +187,7 @@ def read_traffic_health(params) -> TrafficHealth:
     values[PERSONALITY_PROFILES_PARAM] = document
   for key in TRAFFIC_NUMBER_KEYS:
     raw, readable = _read(params, key) if custom else (None, True)
-    values[key] = (_scalar_value(key, raw, params.get_default_value(key))
+    values[key] = (_scalar_value(key, raw, _default_scalar(params, key))
                    if readable else SavedValue(raw, None, False, False))
   bad = next((key for key, value in values.items() if not value.valid), None)
   if bad is not None:

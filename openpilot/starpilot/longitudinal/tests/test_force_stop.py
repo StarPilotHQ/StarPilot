@@ -2,7 +2,7 @@ from dataclasses import replace
 import math
 import unittest
 
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, MODEL_APPROACH_DECEL, StopFrame, vehicle_tune
 
 
 BASE = 100_000_000_000
@@ -119,7 +119,7 @@ class ForceStopTests(unittest.TestCase):
       distance = 80. if tick < 10 else 80. - (tick - 9) * .5
       self.assertEqual(plan.forcing, tick >= 10)
       assert plan.speed_ceiling_mps is not None
-      self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(1.3 * (distance - 6)))
+      self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(2 * MODEL_APPROACH_DECEL * (distance - 6)))
       assert plan.obstacle_m is not None
       self.assertAlmostEqual(plan.obstacle_m, distance * .93)
       self.assertEqual(plan.jerk_scale, .32)
@@ -541,7 +541,7 @@ class ForceStopTests(unittest.TestCase):
           plan = self.owner.step(frame(tick, horizon_m=12.), self.tune, offset)
         expected = max(0., plan.tracked_distance_m + offset * .3048 - 6)
         assert plan.speed_ceiling_mps is not None
-        self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(1.3 * expected))
+        self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(2 * MODEL_APPROACH_DECEL * expected))
         assert plan.speed_ceiling_mps is not None
         self.assertEqual(plan.should_stop, plan.speed_ceiling_mps <= .5)
 
@@ -674,6 +674,65 @@ class MovingPreviewTests(unittest.TestCase):
       plan = owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('OTHER'))
     self.assertTrue(plan.should_stop)
     self.assertLess(plan.tracked_distance_m, 6.0)
+
+  def test_ford_smooth_handoff_counts_down_odometry_on_hesitating_stop_sign(self):
+    # Reproduces Route 23 seg 10: Ford smooth_handoff must NOT reset tracked_distance_m back out
+    # to a hovering E2E horizon (moving_preview=True), while preserving bumper stop reserve and 4.5 m handoff.
+    owner = EnhancedStop()
+    tune = vehicle_tune('LINCOLN_AVIATOR_MK2')
+    self.assertTrue(tune.smooth_handoff)
+    self.assertFalse(tune.distance_control)
+    for tick in range(15):
+      plan = owner.step(preview_frame(tick, speed_mps=8.0, horizon_m=30.0, moving_preview=True), tune)
+    self.assertTrue(plan.forcing)
+    self.assertFalse(owner.preview_tracking)
+    # Even when model horizon floats back up to 50 m, odometry keeps counting down to should_stop!
+    for tick in range(15, 90):
+      plan = owner.step(preview_frame(tick, speed_mps=8.0, horizon_m=50.0, moving_preview=True), tune)
+    self.assertTrue(plan.forcing)
+    self.assertTrue(plan.should_stop)
+    self.assertLess(plan.tracked_distance_m, 4.5)
+
+  def test_ford_smooth_handoff_tracks_far_red_light_preview_then_locks_under_40m(self):
+    # Reproduces Route 24 seg 11 / 32: far red lights (horizon > 45 m) refine depth smoothly until <= 40 m,
+    # then lock fixed-world odometry and stop cleanly right behind the stop bar (not 10 ft short).
+    owner = EnhancedStop()
+    tune = vehicle_tune('LINCOLN_AVIATOR_MK2')
+    for tick in range(15):
+      plan = owner.step(preview_frame(tick, speed_mps=16.0, horizon_m=90.0, moving_preview=True), tune)
+    self.assertTrue(plan.forcing)
+    self.assertTrue(owner.preview_tracking)
+    # Refined model depth moves smoothly to 88 m while still far (> 45 m): tracks refined depth
+    plan_ref = owner.step(preview_frame(15, speed_mps=16.0, horizon_m=88.0, moving_preview=True), tune)
+    self.assertAlmostEqual(plan_ref.tracked_distance_m, 88.0, places=5)
+    # Once inside 22 m (where vision depth is accurate), preview_tracking locks off permanently
+    # so hesitating horizons cannot push the stop back out.
+    plan_lock = owner.step(preview_frame(16, speed_mps=10.0, horizon_m=20.0, moving_preview=True), tune)
+    self.assertFalse(owner.preview_tracking)
+    plan_next = owner.step(preview_frame(17, speed_mps=10.0, horizon_m=55.0, moving_preview=True), tune)
+    self.assertLess(plan_next.tracked_distance_m, plan_lock.tracked_distance_m)
+
+  def test_cycle14_unbiased_red_light_recovery_stays_bounded_by_odometry_cap(self):
+    # Transient downward depth jitter must not permanently ratchet tracked_distance_m 3 m short
+    # when subsequent frames confirm the true stop bar <= odometry distance_cap, while hesitating
+    # horizons > 45 m or > distance_cap remain strictly blocked.
+    owner = EnhancedStop()
+    tune = vehicle_tune('LINCOLN_AVIATOR_MK2')
+    for tick in range(15):
+      plan = owner.step(frame(tick, speed_mps=8.0, horizon_m=30.0, raw_model_stopped=True), tune)
+    self.assertTrue(plan.forcing)
+    d_before = plan.tracked_distance_m
+    # Transient 1-frame -3.5 m depth dip pulls distance slightly down
+    dipped = owner.step(frame(15, speed_mps=8.0, horizon_m=d_before - 3.9, raw_model_stopped=True), tune)
+    self.assertLess(dipped.tracked_distance_m, d_before - 0.5)
+    # Next frame cleanly confirms true stop bar (odometry d_before - 0.8 <= distance_cap): recovers smoothly toward truth!
+    true_bar = d_before - 0.8
+    rec = owner.step(frame(16, speed_mps=8.0, horizon_m=true_bar, raw_model_stopped=True), tune)
+    self.assertGreater(rec.tracked_distance_m, dipped.tracked_distance_m - 0.4)
+    self.assertLessEqual(rec.tracked_distance_m, true_bar + 1e-6)
+    # Hesitating horizon reopening to 60 m still counts down strictly by odometry
+    reopened = owner.step(frame(17, speed_mps=8.0, horizon_m=60.0, raw_model_stopped=False), tune)
+    self.assertAlmostEqual(reopened.tracked_distance_m, rec.tracked_distance_m - 0.4, places=5)
 
 
 class Ioniq5PreviewTests(unittest.TestCase):

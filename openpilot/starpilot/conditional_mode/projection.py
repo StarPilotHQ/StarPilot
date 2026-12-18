@@ -25,7 +25,8 @@ from openpilot.starpilot.conditional_mode.slower_lead import SlowerLeadDetector,
 from openpilot.starpilot.conditional_mode.stop import FORD_STOP_NAMES, StopFrame, StopLead, StopLightDetector, StopObservation
 from openpilot.starpilot.conditional_mode.turn_scene import committed_turn_scene
 from openpilot.starpilot.model_geometry import (
-  STANDSTILL_MODEL_PREFIX_NOISE_M as STANDSTILL_MODEL_PREFIX_NOISE_M, STANDSTILL_SPEED_NOISE_MPS, normalized_origin,
+  STANDSTILL_MODEL_PREFIX_NOISE_M as STANDSTILL_MODEL_PREFIX_NOISE_M, STANDSTILL_RELEASE_SPEED_MPS,
+  STANDSTILL_SPEED_NOISE_MPS, normalized_origin,
   standstill_clear_horizon as _standstill_clear_horizon, standstill_release_speed,
 )
 
@@ -155,12 +156,12 @@ def _field(source, field: str):
 
 
 def _ego_speed(car) -> float | None:
-  speed = _number(_field(car, 'vEgo'), low=-STANDSTILL_SPEED_NOISE_MPS, high=80.0)
+  # Allow up to -STANDSTILL_RELEASE_SPEED_MPS (-0.05 m/s) wheel-speed KF undershoot ONLY when physically
+  # Allow small negative KF1D undershoot (-0.12 m/s covers stops up to -3.0 m/s^2) strictly when
+  # physically stopped (standstill=True & vEgoRaw==0.0) so firm stops never wipe StopLightDetector (Issues #26 & #27).
+  speed = _number(_field(car, 'vEgo'), low=-0.12, high=80.0)
   if speed is None or speed >= 0.0:
     return speed
-  # The wheel-speed Kalman estimate can undershoot zero while physically stopped.
-  # Require both standstill and exactly zero raw wheel speed; moving or materially
-  # negative estimates remain unavailable rather than gaining scene authority.
   if _field(car, 'standstill') is True and _number(_field(car, 'vEgoRaw'), high=80.0) == 0.0:
     return 0.0
   return None

@@ -44,11 +44,11 @@ def test_registered_half_second_follow_reaches_mpc_and_resets_to_stock_owner(tmp
   assert stock.output_should_stop == reference.output_should_stop
   for _ in range(30):
     planner.update(sm, traffic_mode=False)
-  assert float(planner.mpc.params[0, 4]) == pytest.approx(1.45)
+  assert float(planner.mpc.params[0, 4]) == pytest.approx(1.10)
   for _ in range(30):
     planner.update(sm, profile_tuning=tuning, traffic_mode=True)
   planner.update(sm, traffic_mode=None)
-  assert float(planner.mpc.params[0, 4]) == pytest.approx(1.45)
+  assert float(planner.mpc.params[0, 4]) == pytest.approx(1.10)
   assert params.get('TrafficFollow') == .5
 
 
@@ -98,6 +98,10 @@ def test_following_bounds_across_speed_personality_and_profiles(tmp_path, speed,
   expected_stock = {log.LongitudinalPersonality.aggressive: 1.25,
                     log.LongitudinalPersonality.standard: 1.45,
                     log.LongitudinalPersonality.relaxed: 1.75}[personality]
+  frac = 0.0 if speed <= 10.0 else (1.0 if speed >= 25.0 else (speed - 10.0) / 15.0)
+  expected_native = {log.LongitudinalPersonality.aggressive: 0.80 + 0.05 * frac,
+                     log.LongitudinalPersonality.standard: 1.10 + 0.05 * frac,
+                     log.LongitudinalPersonality.relaxed: 1.40 + 0.05 * frac}[personality]
   for traffic in (False, True, False):
     settings = read_traffic_settings(params) if traffic else read_settings(params)
     tuning = resolve(settings, personality, speed, cp, traffic_mode=traffic)
@@ -109,4 +113,4 @@ def test_following_bounds_across_speed_personality_and_profiles(tmp_path, speed,
     assert float(stock.mpc.params[0, 4]) == pytest.approx(expected_stock)
     assert planner.mpc.solution_status == stock.mpc.solution_status == 0
   planner.update(sm, traffic_mode=None)
-  assert float(planner.mpc.params[0, 4]) == pytest.approx(expected_stock)
+  assert float(planner.mpc.params[0, 4]) == pytest.approx(expected_native)

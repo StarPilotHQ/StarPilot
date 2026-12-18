@@ -842,6 +842,50 @@ def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_
   assert owner.clear_seconds > 3.
 
 
+def test_distant_opening_and_cruising_leads_recover_without_stalling_and_yield_to_slowing_leads():
+  # 1. Distant opening lead (79-85m) must not be capped at opening_speed when room/distant_lead allows higher recovery.
+  sm, _ = frame(0)
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel, lead.aLeadK = True, 79., 17.2, 17.2, 0.9, 0.0
+  assert lead_recovery_speed(lead, 16.3, 22.8, 1.25) > 21.0
+  lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = 85., 18.4, 18.4, 1.1
+  assert lead_recovery_speed(lead, 17.3, 22.8, 1.25) == pytest.approx(22.8)
+
+  # 2. Distant lead (100m, slightly slower with mild coast jitter -0.27) recovers smoothly,
+  #    while true braking (-0.36) or a slow turning lead (14 m/s) immediately yields.
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 20.5
+    sm['carState'].aEgo = .02
+    sm['modelV2'].velocity.x = [20.5] * 33
+    sm['modelV2'].orientationRate.z = [.001] * 33
+    l1 = sm['radarState'].leadOne
+    l1.present, l1.dRel = True, 100.
+    l1.vLead, l1.vLeadK, l1.vRel, l1.aLeadK = 18.0, 18.0, -2.5, -.27
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=24.6,
+                          model_accel=.01, mpc_accel=.8, cruise_accel=.9, lateral_accel=.1,
+                          blocked=False, converge=True, follow_seconds=1.25, uncapped=True)
+    assert output <= .8
+  assert output > .4
+
+  # Real lead decel (-0.36) withdraws immediately
+  sm, now = frame(100)
+  sm['carState'].vEgo = 20.5
+  sm['modelV2'].velocity.x = [20.5] * 33
+  sm['modelV2'].orientationRate.z = [.001] * 33
+  l1 = sm['radarState'].leadOne
+  l1.present, l1.dRel, l1.vLead, l1.vLeadK, l1.vRel, l1.aLeadK = True, 109., 15.6, 15.6, -4.9, -.36
+  assert owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=24.6,
+                      model_accel=-.06, mpc_accel=.8, cruise_accel=.9, lateral_accel=.1,
+                      blocked=False, converge=True, follow_seconds=1.25, uncapped=True) == pytest.approx(-.06)
+  assert owner.boost == 0.
+
+  # Slow turning lead (14.4 m/s vs 20.5 m/s) yields even with aLeadK = 0
+  l1.dRel, l1.vLead, l1.vLeadK, l1.vRel, l1.aLeadK = 97., 14.4, 14.4, -6.1, 0.0
+  assert lead_recovery_speed(l1, 20.5, 24.6, 1.25) == pytest.approx(20.5)
+
+
 @pytest.mark.parametrize('restriction', [None, 'off', 'closing', 'braking', 'close_second'])
 def test_manual_boost_recovers_before_distant_lead_cutoff(restriction):
   owner, params = Encouragement(), cp()

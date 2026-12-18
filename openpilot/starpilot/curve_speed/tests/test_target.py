@@ -13,13 +13,28 @@ class TestTarget(unittest.TestCase):
     assert evaluate(CurveProfile((0.02,), (2000.0,), 100), LearnedCurve(), 30.0) == Envelope(30.0, 0.0)
 
   def test_farfield_correction_and_weather_only_lower_envelope(self):
+    from openpilot.starpilot.curve_speed.target import FARFIELD_CURVATURE_MIN, FARFIELD_CURVATURE_SCALE
     curve = LearnedCurve()
-    profile = CurveProfile((0.004,), (30.0,), 100)
+    # Moderate banked freeway ramp (4 /km @ 30 m) is NOT artificially inflated by farfield multiplier
+    ramp = CurveProfile((0.004,), (30.0,), 100)
+    ramp_env = evaluate(ramp, curve, 35.0)
+    self.assertAlmostEqual(ramp_env.speed_mps, math.sqrt(curve.comfort(0.004) / 0.004 + 0.6 * 30))
+    # Tighter far curve (>= 6 /km @ 30 m) applies bounded 1.10x farfield correction
+    profile = CurveProfile((FARFIELD_CURVATURE_MIN,), (30.0,), 100)
     corrected = evaluate(profile, curve, 35.0)
-    expected = math.sqrt(curve.comfort(0.004 * 1.23) / (0.004 * 1.23) + 0.6 * 30)
+    k_eff = FARFIELD_CURVATURE_MIN * FARFIELD_CURVATURE_SCALE
+    expected = math.sqrt(curve.comfort(k_eff) / k_eff + 0.6 * 30)
     self.assertAlmostEqual(corrected.speed_mps, expected)
     assert evaluate(profile, curve, 35.0, weather_reduction=0.3).speed_mps < corrected.speed_mps
-    assert evaluate(CurveProfile((-0.004,), (30.0,), 100), curve, 35.0) == corrected
+    assert evaluate(CurveProfile((-FARFIELD_CURVATURE_MIN,), (30.0,), 100), curve, 35.0) == corrected
+    # Isolated 1-point hill-crest curvature spike in a full 33-point horizon is rejected, while 2+ points bind
+    dists = tuple(float(i * 5) for i in range(33))
+    spike = [0.0005] * 33
+    spike[12] = 0.012
+    self.assertEqual(evaluate(CurveProfile(tuple(spike), dists, 100), curve, 30.0).speed_mps, 30.0)
+    sustained = list(spike)
+    sustained[13] = 0.012
+    self.assertLess(evaluate(CurveProfile(tuple(sustained), dists, 100), curve, 30.0).speed_mps, 25.0)
 
   def test_invalid_profile_rejected_before_arithmetic(self):
     for curvatures, distances in [

@@ -9,6 +9,9 @@ from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE, STOP_DISTANCE
+from openpilot.starpilot.longitudinal.lead_coast import (
+  AGGRESSIVE_STOPPED_TRIM_FADE_MS, AGGRESSIVE_STOPPED_TRIM_RADAR_M, moving_stopped_gap_trim_scale, personality_follow_seconds,
+)
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
@@ -60,6 +63,7 @@ T_IDXS_LST = [index_function(idx, max_val=MAX_T, max_idx=N) for idx in range(N+1
 T_IDXS = np.array(T_IDXS_LST)
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
+STOP_LINE_T_FOLLOW = 0.30
 MIN_X_LEAD_FACTOR = 0.5
 LEAD_T_IDXS_MODEL = np.asarray(ModelConstants.LEAD_T_IDXS, dtype=np.float64)
 RADAR_RESIDUAL_W = np.exp(-T_IDXS / 2.0)
@@ -293,15 +297,9 @@ def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
     raise NotImplementedError("Longitudinal personality not supported")
 
 
-def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
-  if personality==log.LongitudinalPersonality.relaxed:
-    return 1.75
-  elif personality==log.LongitudinalPersonality.standard:
-    return 1.45
-  elif personality==log.LongitudinalPersonality.aggressive:
-    return 1.25
-  else:
-    raise NotImplementedError("Longitudinal personality not supported")
+def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard, v_ego: float | None = None, *,
+                 radar_unavailable: bool = False):
+  return personality_follow_seconds(personality, v_ego, radar_unavailable=radar_unavailable)
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
@@ -468,6 +466,8 @@ class LongitudinalMpc:
     self.solver.cost_set(N, "yref", self.yref[N][:COST_E_DIM])
 
     self.params = np.zeros((N+1, PARAM_DIM))
+    self._stop_line_t_follow: float | None = None
+    self._prev_stop_line_t_follow: float | None = None
     for i in range(N+1):
       self.solver.set(i, 'x', np.zeros(X_DIM))
 
@@ -567,7 +567,7 @@ class LongitudinalMpc:
 
   def update(self, radarstate, personality=log.LongitudinalPersonality.standard,
              *, follow_seconds: float | None = None, acceleration_max: float | None = None, stop_line_m: float | None = None, faster_takeoffs: bool = False,
-             modelV2=None, extra_stopped_gap_m: float = 0.0):
+             modelV2=None, extra_stopped_gap_m: float = 0.0, stopped_gap_trim_m: float = 0.0):
     t_follow = get_T_FOLLOW(personality)
     if follow_seconds is not None and math.isfinite(follow_seconds) and 0.5 <= follow_seconds <= 3.0:
       t_follow = follow_seconds
@@ -590,14 +590,37 @@ class LongitudinalMpc:
         lead_0_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_0[:, 1] / 5.0, 0.0, 1.0)
       if radarstate.leadTwo.present:
         lead_1_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_1[:, 1] / 5.0, 0.0, 1.0)
+    elif (type(stopped_gap_trim_m) in (int, float) and math.isfinite(stopped_gap_trim_m) and
+          0.0 < stopped_gap_trim_m <= AGGRESSIVE_STOPPED_TRIM_RADAR_M):
+      # Match factory Bar-1/Bar-2 low-speed gap in moving traffic while tapering smoothly to 0
+      # for stopped/crawling leads so stopped vehicles and tall trucks keep full bumper clearance.
+      if radarstate.leadOne.present:
+        lead_0_obstacle += stopped_gap_trim_m * moving_stopped_gap_trim_scale(lead_xv_0[:, 1], radarstate.leadOne.dRel)
+      if radarstate.leadTwo.present:
+        lead_1_obstacle += stopped_gap_trim_m * moving_stopped_gap_trim_scale(lead_xv_1[:, 1], radarstate.leadTwo.dRel)
 
     x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
     self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
+    prev_t_follow = getattr(self, '_prev_stop_line_t_follow', None)
+    target_t_follow = None
     if stop_line_m is not None and math.isfinite(stop_line_m) and 0.0 <= stop_line_m <= 500.0:
       stop_obstacle = stop_line_m + STOP_DISTANCE
       if stop_obstacle < np.min(x_obstacles[0]):
         self.source = LongitudinalPlanSource.cruise
+      if bool(np.all(stop_obstacle < np.min(x_obstacles, axis=1))):
+        # Stationary stop lines do not need a 1.25-1.75 s moving-car reaction headway.
+        target_t_follow = min(t_follow, STOP_LINE_T_FOLLOW)
       x_obstacles = np.column_stack((x_obstacles, np.full(N + 1, stop_obstacle)))
+    if target_t_follow is not None:
+      self._stop_line_t_follow = target_t_follow
+    elif prev_t_follow is not None and prev_t_follow < t_follow - 1e-4:
+      # Slew-limit upward headway transition (<= 1.0 s/s) when exiting stop-line override
+      # so a lead entering the 10 s horizon never causes a 1-frame 5x headway step slam.
+      ramped = min(t_follow, prev_t_follow + 1.0 * self.dt)
+      self._stop_line_t_follow = ramped if ramped < t_follow - 1e-4 else None
+    else:
+      self._stop_line_t_follow = None
+    self._prev_stop_line_t_follow = self._stop_line_t_follow
 
     self.yref[:,:] = 0.0
     for i in range(N):
@@ -622,8 +645,14 @@ class LongitudinalMpc:
       self.crash_cnt = 0
 
   def run(self):
+    t_follow_override = getattr(self, '_stop_line_t_follow', None)
     for i in range(N+1):
-      self.solver.set(i, 'p', self.params[i])
+      if t_follow_override is not None:
+        p = self.params[i].copy()
+        p[4] = t_follow_override
+        self.solver.set(i, 'p', p)
+      else:
+        self.solver.set(i, 'p', self.params[i])
     self.solver.constraints_set(0, "lbx", self.x0)
     self.solver.constraints_set(0, "ubx", self.x0)
 
@@ -643,11 +672,13 @@ class LongitudinalMpc:
 
     status = self.solution_status
     t = time.monotonic()
-    if self.solution_status != 0:
+    if status != 0:
       if t > self.last_cloudlog_t + 5.0:
         self.last_cloudlog_t = t
-        cloudlog.warning(f"Long mpc reset, solution_status: {self.solution_status}")
+        cloudlog.warning(f"Long mpc reset, solution_status: {status}")
       self.reset()
+      # Preserve solver failure status after reset() so downstream safety vetoes see non-zero status.
+      self.solution_status = status
     return status
 
 

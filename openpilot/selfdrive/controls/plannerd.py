@@ -23,6 +23,7 @@ from openpilot.starpilot.longitudinal.encouragement import NudgePreferences
 from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
 from openpilot.starpilot.longitudinal.stop_resume import collect_resume
 from openpilot.starpilot.longitudinal.lead_approach_runtime import LeadApproachPreferences
+from openpilot.starpilot.curve_speed.extra_prefs import read_extra_prefs as read_curve_extra_prefs
 from openpilot.starpilot.curve_speed.host import CurveHost
 from openpilot.starpilot.curve_speed.runtime import DriverEvent as CurveDriverEvent
 from openpilot.starpilot.curve_speed.preferences import PreferenceHost as CurvePreferenceHost
@@ -337,6 +338,8 @@ def starpilot_main():
   downhill_available = CP.openpilotLongitudinalControl and not (CP.passive or CP.dashcamOnly or CP.notCar)
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
                                              navigation_slowdown_percent=navigation_slowdown_percent)
+  base_gentle_lat_accel = longitudinal_planner.curve_speed.max_lat_accel
+  extra_curve_refresh_ns = -1_000_000_000
   downhill_request_ns = -1_000_000_000
   if downhill_available and 'REPLAY' in os.environ:
     longitudinal_planner.downhill_surplus_mps = read_surplus(params)
@@ -358,7 +361,7 @@ def starpilot_main():
   lane_gap_preferences = LaneGapPreferences(params) if CP.openpilotLongitudinalControl else None
   approach_preferences = LeadApproachPreferences(params) if CP.openpilotLongitudinalControl else None
   curve_preferences = CurvePreferenceHost(params) if curve_replay else None
-  curve_host = curve_preferences.make_host(replay='REPLAY' in os.environ) if curve_preferences is not None else None
+  curve_host = curve_preferences.make_host(replay='REPLAY' in os.environ, mass_kg=float(CP.mass)) if curve_preferences is not None else None
   curve_status = CurveStatusPublisher() if curve_host is not None else None
   force_stop_owner = EnhancedStopRuntime(params) if CP.openpilotLongitudinalControl else None
   takeoff_preferences = TakeoffPreferences(params) if CP.openpilotLongitudinalControl else None
@@ -401,6 +404,8 @@ def starpilot_main():
     optional_slc.append('starpilotCarState')
   if force_stop_owner is not None and 'slcVisionObservation' not in optional_slc:
     optional_slc.append('slcVisionObservation')
+  if curve_host is not None and 'mapdOut' not in optional_slc:
+    optional_slc.append('mapdOut')
   subscribed_services.extend(optional_slc)
   subscribed_services.append('starpilotNavigation')
   optional_conditional = ['starpilotNavigation'] + (['starpilotRadarState'] if conditional_host is not None else []) + optional_slc
@@ -543,6 +548,21 @@ def starpilot_main():
         lead_approach_key = lead_approach_for_frame(approach_preferences, sm, CP, now_ns)
         if curve_preferences is not None and curve_host is not None:
           curve_preferences.refresh(curve_host, now_ns)
+          gentle_scale = curve_host.runtime.comfort_scale * (1.0 - curve_host.active_weather_reduction)
+          longitudinal_planner.curve_speed.max_lat_accel = min(max(base_gentle_lat_accel * gentle_scale, 1.2), 3.2)
+        elif now_ns < extra_curve_refresh_ns or now_ns - extra_curve_refresh_ns >= 1_000_000_000:
+          extra_curve_refresh_ns = now_ns
+          extra = read_curve_extra_prefs(params)
+          gentle_scale = extra.prefs.comfort_scale if extra.valid else 1.0
+          if extra.valid and extra.prefs.slippery:
+            from openpilot.starpilot.curve_speed.extra_prefs import SLIPPERY_WEATHER_REDUCTION, read_ford_slippery_mode
+            from openpilot.starpilot.curve_speed.host import FORD_CD6_FINGERPRINTS
+            slippery_active = bool(getattr(sm['carState'], 'espActive', False))
+            if not slippery_active and str(getattr(CP, 'carFingerprint', '')) in FORD_CD6_FINGERPRINTS:
+              slippery_active = read_ford_slippery_mode(now_ns)
+            if slippery_active:
+              gentle_scale *= (1.0 - SLIPPERY_WEATHER_REDUCTION)
+          longitudinal_planner.curve_speed.max_lat_accel = min(max(base_gentle_lat_accel * gentle_scale, 1.2), 3.2)
         conditional_handoff = (conditional_handoff_for_frame(conditional_host, sm, CP, clock_pair[0], current_start_ns)
                                if clock_pair is not None else None)
         wheel_coast.conditional_stop = bool(conditional_handoff is not None and conditional_host is not None and
