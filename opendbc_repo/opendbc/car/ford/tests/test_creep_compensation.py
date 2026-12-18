@@ -303,6 +303,36 @@ class TestCreepCompensation(unittest.TestCase):
     )
     self.assertAlmostEqual(gas_out, 1.2)
 
+  def test_issue35_mache_ev_brake_blend_smooth_and_urgent_fast(self):
+    """Mach-E/EV brake rate limit blends smoothly across regen->friction while keeping urgent/FCW fast."""
+    from opendbc.car.ford.carcontroller import apply_brake_rate_limit
+
+    a_reg, g_reg = apply_brake_rate_limit(
+      -1.75, -1.75, 0.0, 10.0, CAR.FORD_MUSTANG_MACH_E_MK1,
+      stopping=False, standstill=False, fcw=False,
+    )
+    self.assertAlmostEqual(a_reg, -0.036, places=4)
+    self.assertAlmostEqual(g_reg, -0.036, places=4)
+
+    a_fric, _ = apply_brake_rate_limit(
+      -1.75, -1.75, -0.50, 10.0, CAR.FORD_MUSTANG_MACH_E_MK1,
+      stopping=False, standstill=False, fcw=False,
+    )
+    self.assertGreaterEqual(a_fric, -0.565)
+    self.assertLess(a_fric, -0.545)
+
+    a_urg, _ = apply_brake_rate_limit(
+      -2.50, -2.50, -0.50, 10.0, CAR.FORD_MUSTANG_MACH_E_MK1,
+      stopping=False, standstill=False, fcw=False,
+    )
+    self.assertAlmostEqual(a_urg, -0.78, places=4)
+
+    a_fcw, g_fcw = apply_brake_rate_limit(
+      -2.50, -2.50, 0.0, 10.0, CAR.FORD_MUSTANG_MACH_E_MK1,
+      stopping=False, standstill=False, fcw=True,
+    )
+    self.assertEqual((a_fcw, g_fcw), (-2.50, -2.50))
+
 
 if __name__ == '__main__':
   unittest.main()

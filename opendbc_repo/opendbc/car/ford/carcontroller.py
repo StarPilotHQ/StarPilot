@@ -557,24 +557,32 @@ def apply_brake_rate_limit(accel: float, gas: float, accel_last: float, v_ego: f
   mild_braking = (
     -1.0 < gas < 0.0 and v_ego >= 5.0 and not (stopping or standstill)
   )
-  # On Ford EVs (Lightning, Mach-E; Issue #32), ease moderate non-urgent brake entry (-1.8 < accel < 0.0)
-  # smoothly through the pure motor-regen band (0.0 -> -0.50 m/s^2 at -2.0 m/s^3, ~0.25 s) before
-  # ramping into hydraulic friction braking; hard/emergency stops (<= -1.8 m/s^2 or FCW) keep full speed.
+  # On Ford EVs (Lightning, Mach-E; Issues #32 & #35), ease everyday non-FCW brake entry smoothly
+  # through pure motor regen (0.0 -> -0.50 m/s^2 at -1.8 m/s^3) and blend progressively into hydraulic
+  # eBooster friction braking (-0.50 -> -1.85 m/s^2 at 2.0..3.2 m/s^3 instead of jumping straight to
+  # 5.8 m/s^3 at -0.50); urgent/emergency stops (<= -1.85 m/s^2 or FCW) retain full 6..14 m/s^3 speed.
+  is_ev = car_fingerprint in FORD_EV_CARS
   ev_regen_entry = (
-    car_fingerprint in FORD_EV_CARS and
-    -1.8 < accel < 0.0 and
+    is_ev and
+    -1.85 < accel < 0.0 and
     accel_last > CarControllerParams.MIN_GAS and
-    v_ego >= 5.0 and
+    v_ego >= 3.5 and
     not (stopping or standstill)
   )
-  if mild_braking or ev_regen_entry:
+  if ev_regen_entry:
+    accel = max(accel, min(accel_last, 0.0) - 1.8 * dt)
+    gas = accel
+  elif mild_braking:
     accel = max(accel, min(accel_last, 0.0) - 2.0 * dt)
     gas = accel
   elif accel < 0.0:
-    # Keep everyday moderate braking (up to -1.2 m/s^2) smooth at -3.5 m/s^3 while progressively
-    # opening urgent braking (-1.8..-2.5 m/s^2 -> 6.0..14.0 m/s^3) so sudden stopped-lead
-    # and highway cut-in stops do not lose 3.5-4.0 m of stopping clearance waiting 1.0 s to ramp.
-    jerk_limit = float(np.interp(-accel, [1.2, 1.8, 2.5], [3.5, 6.0, 14.0]))
+    if is_ev and not (stopping or standstill):
+      jerk_limit = float(np.interp(-accel, [0.5, 1.5, 1.85, 2.5], [2.0, 2.6, 3.2, 14.0]))
+    else:
+      # Keep everyday moderate braking (up to -1.2 m/s^2) smooth at -3.5 m/s^3 while progressively
+      # opening urgent braking (-1.8..-2.5 m/s^2 -> 6.0..14.0 m/s^3) so sudden stopped-lead
+      # and highway cut-in stops do not lose 3.5-4.0 m of stopping clearance waiting 1.0 s to ramp.
+      jerk_limit = float(np.interp(-accel, [1.2, 1.8, 2.5], [3.5, 6.0, 14.0]))
     accel = max(accel, min(accel_last, 0.0) - jerk_limit * dt)
     if car_fingerprint in FORD_EV_CARS and stopping and not standstill and accel_last < 0.0 and accel > accel_last:
       # Bidirectional stopping-state release jerk limit (1.5 m/s^3) prevents Ford EV eBooster
