@@ -51,6 +51,7 @@ export function validNavigation(value) {
         Number.isFinite(row.distanceMeters) && row.distanceMeters >= 0 && Array.isArray(row.geometry) && row.geometry.length <= 512 && row.geometry.every(coordinate)) ||
       !Number.isInteger(value.selectedRoute) || value.selectedRoute < 0 || value.selectedRoute > 2)) return false
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
+    (value.phoneNavigation === undefined || typeof value.phoneNavigation === "boolean") &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
@@ -337,8 +338,11 @@ export const NavigationPage = {
     routeChoices() {
       return [{ value: "mapbox", label: "Mapbox", detail: "Turn-by-turn with lane arrows.", limit: "Counted against your Mapbox allowance." },
         { value: "google", label: "Google", detail: "Routes that follow live traffic, and place search by Google.", disabled: !this.googleReady, badge: !this.data || this.googleReady ? "" : "Needs key",
-          limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." }]
+          limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." },
+        { value: "phone", label: "Use navigation from phone", detail: "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Waze and Apple Maps aren't supported.",
+          limit: "Needs Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority." }]
     },
+    directionChoice() { return this.data?.phoneNavigation ? "phone" : this.data?.routeProvider || "mapbox" },
     gpsChoices() { return GPS_MODES.map((mode) => ({ value: mode.value, label: mode.label, detail: mode.hint })) },
     destinationWays() {
       return [{ icon: "bi-search", title: "Search here", detail: "Type an address or place on the Destination page." },
@@ -384,7 +388,7 @@ export const NavigationPage = {
       if (!this.data) return []
       const google = (value) => value === "google" && !!this.data.hasGoogleKey ? "Google" : "Mapbox"
       return [{ label: "Map", value: google(this.data.mapProvider), icon: "bi-map" },
-        { label: "Directions", value: google(this.data.routeProvider), icon: "bi-signpost-split" },
+        { label: "Directions", value: this.data.phoneNavigation ? "Phone" : google(this.data.routeProvider), icon: "bi-signpost-split" },
         { label: "Places", value: google(this.data.routeProvider), icon: "bi-geo-alt" },
         { label: "Position", value: this.gpsLabel.replace("GPS: ", ""), icon: "bi-crosshair" }]
     },
@@ -447,6 +451,10 @@ export const NavigationPage = {
       const saved = await this.reportSave(() => this.client.action('configure', { patch: { turnSlowdownPercent: percent } }))
       if (saved) this.slowdownDraft = null
       refreshRestartNeeds()
+    },
+    saveDirectionSource(value) {
+      const patch = value === "phone" ? { phoneNavigation: true } : { routeProvider: value, phoneNavigation: false }
+      return this.reportSave(() => this.client.action('configure', { patch }))
     },
     async openGpsSetup() {
       this.selectTab('setup')
@@ -693,13 +701,34 @@ export const NavigationPage = {
         <section class="gx-card gx-step">
           <div class="gx-step__head">
             <span class="gx-step__num" aria-hidden="true">3</span>
-            <div><h3>Choose your sources</h3><p>Google choices need both keys. Each one falls back to Mapbox if it can't work.</p></div>
+            <div><h3>Choose your sources</h3><p>Google maps and routes need both keys. Phone guidance needs the Galaxy app on Android or the StarPilot BT app on iPhone.</p></div>
           </div>
           <div class="gx-step__body">
             <ChoiceGroup label="Map picture" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
               @update:model-value="reportSave(() => client.action('configure', {patch: {mapProvider: $event}}))" />
-            <ChoiceGroup label="Directions" :model-value="data?.routeProvider || 'mapbox'" :options="routeChoices" :disabled="!available || !data"
-              @update:model-value="reportSave(() => client.action('configure', {patch: {routeProvider: $event}}))" />
+            <ChoiceGroup label="Directions" :model-value="directionChoice" :options="routeChoices" :disabled="!available || !data"
+              @update:model-value="saveDirectionSource($event)" />
+            <section v-if="data?.phoneNavigation" class="gx-card gx-navigation__section" aria-labelledby="phone-navigation-heading">
+              <h3 id="phone-navigation-heading">Use navigation from phone</h3>
+              <p>Phone guidance needs no Mapbox key. An active comma route takes priority.</p>
+              <ol><li><strong>Android:</strong> in the Galaxy app, open Connections → Phone sharing → Share navigation with StarPilot. This is its own switch: Share notifications with StarPilot doesn't send directions. In the Android list that opens, tap Galaxy, turn on Allow notification access, then tap Allow. It reaches the comma over the Galaxy app's Bluetooth pairing (Connections → Add Bluetooth Phone Pairing) or over Wi-Fi (the comma's hotspot or the same network); Android doesn't need music pairing. Then start Google Maps navigation.</li>
+            <li><strong>iPhone:</strong> in the StarPilot BT app → Connection settings, set up Phone music first; iPhone needs this classic Bluetooth pairing or no turns reach the comma. Then Phone notifications (tap Pair, then Allow). Directions reach the comma over Bluetooth only, not Wi-Fi.</li>
+            <li><strong>Google Maps on iPhone:</strong> allow its notifications with Time Sensitive on, allow Live Activities, and turn on Glanceable directions while navigating in Google Maps settings. Don't keep Google Maps open on screen: lock the phone or switch apps, or no turns reach the comma.</li>
+            <li>Only Google Maps works, on both phones. Waze and Apple Maps aren't supported.</li></ol>
+          <p>On Android, open Connections → Debugging options → Notification details in the Galaxy app to see detected text, parsed turns, permission state and delivery results.</p>
+          <p>Phone guidance uses the instruction and distance provided by the notification. Downloaded maps can cross-check upcoming turns when available; missing or uncertain map data does not hide guidance. Missing distance and ETA stay unknown. Once downloaded maps confirm a turn, Turn slowdown distance applies with openpilot longitudinal, and with the blinker on, Automatic Turn Initiation can start the turn.</p>
+          <template v-if="data?.phoneNavigationStatus">
+            <p class="gx-note">Phone updates: {{data.phoneNavigationStatus.state}} · last received {{Math.round(data.phoneNavigationStatus.receivedAgeMs / 1000)}} seconds ago.
+              <span v-if="!data.phoneNavigation">Phone navigation is off on the comma.</span>
+              <span v-else-if="data.enabled && data.hasKey && data.destination">An active comma route overrides these updates.</span>
+            </p>
+            <p v-if="data.phoneNavigationStatus.instruction" class="gx-navigation__instruction">{{data.phoneNavigationStatus.instruction}}
+              <span v-if="data.phoneNavigationStatus.distanceMeters != null"> · {{distance(data.phoneNavigationStatus.distanceMeters)}}</span>
+              <span v-if="data.phoneNavigationStatus.remainingMeters != null && data.phoneNavigationStatus.remainingSeconds != null"> · {{distance(data.phoneNavigationStatus.remainingMeters)}} | {{Math.max(1, Math.round(data.phoneNavigationStatus.remainingSeconds / 60))}} min left</span>
+            </p>
+          </template>
+          <p v-else class="gx-note">No phone navigation update received yet. Enable forwarding and notification access in Galaxy on your Android phone.</p>
+            </section>
             <div ref="gpsSetup" tabindex="-1" class="gx-navigation__gps">
               <ChoiceGroup label="Position" :model-value="data?.gpsSource || 'backup'" :options="gpsChoices" :disabled="!available || !data"
                 @update:model-value="reportSave(() => client.action('configure', {patch: {gpsSource: $event}}))" />

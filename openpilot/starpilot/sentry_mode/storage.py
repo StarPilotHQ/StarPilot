@@ -130,6 +130,16 @@ class EventStore:
     finally:
       os.close(fd)
 
+  def signature(self) -> tuple[int, int, int] | None:
+    """The event directory's identity and modification time: it changes whenever an event is published (linked in)
+    or removed, so a reader can keep its last snapshot's events until it does. None when unavailable."""
+    try:
+      with self._directory() as directory:
+        info = os.fstat(directory)
+        return info.st_dev, info.st_ino, info.st_mtime_ns
+    except (OSError, StorageUnavailable):
+      return None
+
   def record(self, kind: str, mono_time_ns: int, *, permitted: Callable[[], bool], images: dict | None = None, simulated: bool = False,
              details: dict | None = None) -> RecordReceipt:
     event_id = uuid.uuid4().hex

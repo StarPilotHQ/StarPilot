@@ -50,6 +50,26 @@ def test_large_navigation_optional_widget_controls_draw_and_touch_bounds():
   assert not card.press(920, 670, observed)
 
 
+def test_iphone_distance_counts_down_from_its_fix():
+  nav = message()
+  nav.source, nav.distanceKnown, nav.controlValid = 'phone:iphoneGoogleMaps', True, True
+  nav.locationMonoTime = nav.observationMonoTime = NOW - 1_300_000_000
+  later = NOW + 800_000_000
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE, v_ego=15.).distance_m == pytest.approx(120 - 15 * 2.1)
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE).distance_m == 120.
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE, v_ego=80.).distance_m == 0.
+  nav.controlValid = False
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE, v_ego=15.).distance_m == pytest.approx(120 - 15 * .8)
+
+
+@pytest.mark.parametrize('source', ['', 'phone:googleMaps'])
+def test_routed_and_android_distance_is_shown_as_published(source):
+  nav = message()
+  nav.source, nav.distanceKnown, nav.controlValid = source, True, True
+  nav.locationMonoTime = nav.observationMonoTime = NOW - 1_300_000_000
+  assert navigation_display(nav, now_ns=NOW + 800_000_000, drive_id=DRIVE, v_ego=15.).distance_m == 120.
+
+
 def test_actual_instruction_does_not_require_control_authority():
   nav = message()
   nav.controlValid = False
@@ -165,6 +185,7 @@ def test_original_maneuver_assets_and_fallback_are_bounded():
   assert icon_name('turn', 'slightRight') == 'direction_turn_slight_right.png'
   assert icon_name('roundabout', 'left') == 'direction_roundabout_left.png'
   assert icon_name('unknown/../../', 'anything') == 'direction_turn_straight.png'
+  assert icon_name('', '') == icon_name('invalid', '') == ''
   for name, row in MANIFEST.items():
     data = (ASSETS / name).read_bytes()
     assert len(data) == row['bytes']
@@ -235,7 +256,7 @@ def test_compact_two_line_instruction_clears_then_chip():
                 then_type='turn', then_modifier='right', then_distance_m=300.)
   with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
        patch.object(rl, 'draw_rectangle_rounded') as rounded, patch.object(rl, 'draw_rectangle_rounded_lines_ex'), \
-       patch.object(rl, 'draw_texture_pro'):
+       patch.object(rl, 'draw_texture_pro'), patch.object(rl, 'draw_line_ex'):
     card.render(replace(state(), navigation=nav))
   instruction = [call.args for call in fonts.draw.call_args_list if call.args[1] == FontRole.SEMI_BOLD and call.args[2] == 20]
   assert len(instruction) == 2
@@ -388,6 +409,110 @@ def test_projection_navigation_resize_scales_draw_and_touch_together(scale):
   drawn = draw.call_args.args[1]
   assert drawn.width == NAV_CARD_SIZE[0]
   assert drawn.height == pytest.approx(placed['height'] / scale)
+
+
+def test_cue_replaces_the_then_chip_and_tints_the_border():
+  fonts = Mock(profile=Profile.LARGE)
+  fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
+  card = NavigationCard(fonts, clock=lambda: datetime(2026, 10, 7, 15, 42))
+  nav = replace(state().navigation, then_type='turn', then_modifier='right', then_distance_m=300.)
+  with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
+       patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex') as border, \
+       patch.object(rl, 'draw_texture_pro'), patch.object(rl, 'draw_line_ex'), patch.object(rl, 'draw_rectangle_rec'):
+    card.render(replace(state(), navigation=replace(nav, cue='signalLeft')))
+    drawn = [call.args[0] for call in fonts.draw.call_args_list]
+    assert 'Signal left' in drawn and 'Then' not in drawn
+    assert border.call_args.args[3] == 4
+    fonts.draw.reset_mock()
+    card.render(replace(state(), navigation=nav))
+    drawn = [call.args[0] for call in fonts.draw.call_args_list]
+    assert 'Then' in drawn and 'Signal left' not in drawn
+    assert border.call_args.args[3] == 2
+
+
+@pytest.mark.parametrize('profile', [Profile.LARGE, Profile.COMPACT])
+def test_cue_keeps_its_words_beside_a_shorter_lane_strip(profile):
+  fonts = Mock(profile=profile)
+  fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
+  card = NavigationCard(fonts, clock=lambda: datetime(2026, 10, 7, 15, 42))
+  nav = replace(state().navigation, lanes=LANES)
+  def lane_cells(cue):
+    with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
+         patch.object(rl, 'draw_rectangle_rounded') as rounded, patch.object(rl, 'draw_rectangle_rounded_lines_ex'), \
+         patch.object(rl, 'draw_texture_pro') as textures, patch.object(rl, 'draw_line_ex'), patch.object(rl, 'draw_rectangle_rec'):
+      fonts.draw.reset_mock()
+      card.render(replace(state(), navigation=replace(nav, cue=cue)))
+      drawn = [call.args[0] for call in fonts.draw.call_args_list]
+      cells = [call.args[0] for call in rounded.call_args_list[-1 - len(LANES):-1]]
+      icons = [call.args[2] for call in textures.call_args_list]
+      return drawn, cells, icons
+  drawn, plain, _ = lane_cells('')
+  assert 'Turn assist' not in drawn
+  drawn, beside, icons = lane_cells('assist')
+  assert 'Turn assist' in drawn
+  chip = fonts.measure('Turn assist', FontRole.SEMI_BOLD, (20 if profile == Profile.COMPACT else 28) - 4).width + 24
+  assert beside[0].x >= card.bounds(state()).x + (18 if profile == Profile.COMPACT else 24) + chip, 'the lanes start after the label'
+  rect = card.bounds(state())
+  right = rect.x + rect.width - (18 if profile == Profile.COMPACT else 24)
+  assert beside[-1].x + beside[-1].width <= right + .01, 'and still end inside the card'
+  assert beside[0].width <= plain[0].width + .01
+  assert all(icon.width <= cell.width for icon, cell in zip(icons, beside, strict=True)), 'arrows fit their narrower cells'
+
+
+@pytest.mark.parametrize('kind,modifier,text', [
+  ('turn', 'left', 'Turn left'), ('turn', 'slightRight', 'Slight right'), ('turn', 'uturn', 'Make a U-turn'),
+  ('fork', 'right', 'Keep right'), ('off ramp', '', 'Take exit'), ('on ramp', '', 'Take ramp'), ('merge', '', 'Merge'),
+  ('turn', '', 'Turn'), ('', '', 'Next step'),
+])
+def test_unknown_distance_headline_names_the_maneuver(kind, modifier, text):
+  from openpilot.starpilot.ui.navigation_state import maneuver_text
+  assert maneuver_text(kind, modifier) == text
+
+
+def test_unmatched_iphone_step_outlasts_the_usual_prompt_lifetime():
+  nav = message()
+  nav.source, nav.distanceKnown, nav.controlValid = 'phone:iphoneGoogleMaps', False, False
+  later = NOW + 200_000_000_000
+  nav.frameMonoTime, nav.observationMonoTime = later, later - 150_000_000_000
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE).text == 'Turn left onto Main Street'
+  nav.source = 'phone:googleMaps'
+  assert navigation_display(nav, now_ns=later, drive_id=DRIVE) is None
+
+
+def test_exit_number_comes_from_the_instruction_but_never_a_roundabout():
+  from openpilot.starpilot.ui.navigation_state import exit_number
+  assert exit_number('Take exit 42B toward Main St', 'off ramp') == '42B'
+  assert exit_number('Take Exit 12-A to I-15 N', 'fork') == '12-A'
+  assert exit_number('At the roundabout, take exit 2', 'roundabout') == ''
+  assert exit_number('Take the 2nd exit onto Elm St', 'rotary') == exit_number('Turn left onto Main Street', 'turn') == ''
+
+
+def test_the_display_carries_the_route_once_and_the_exit():
+  nav = message()
+  nav.instruction.text = 'Take exit 42 toward Main St'
+  nav.route = [{'latitude': 36.1 + i * 1e-3, 'longitude': -115.1} for i in range(5)]
+  first = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  again = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  assert first.exit == '42' and first.route[0] == pytest.approx((36.1, -115.1)) and len(first.route) == 5
+  assert again.route is first.route, 'the same route is converted once and shared'
+  nav.status = 'arrived'
+  arrived = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  assert arrived.route == () and arrived.exit == ''
+
+
+@pytest.mark.parametrize('profile', [Profile.LARGE, Profile.COMPACT])
+def test_waiting_state_replaces_the_maneuver_with_a_short_noninteractive_card(profile):
+  nav = message()
+  nav.source, nav.phoneCardState, nav.status = 'phone:iphoneGoogleMaps', 'waiting', 'waitingForPhone'
+  nav.observationMonoTime = NOW
+  display = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  assert display.waiting and display.text == 'Waiting for next direction' and not display.maneuver_type
+  view = replace(state(), navigation=display)
+  card = NavigationCard(Mock(profile=profile))
+  bounds = card.bounds(view)
+  assert bounds.height <= 54 and not card.press(bounds.x + 1, bounds.y + 1, view)
+  nav.phoneCardState = 'completed'
+  assert navigation_display(nav, now_ns=NOW, drive_id=DRIVE) is None
 
 
 def auto_hide_state(distance_m=2000., speed_mps=25., **changes):

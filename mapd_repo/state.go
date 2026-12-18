@@ -19,6 +19,9 @@ import (
 
 const mapLoadRetryDelay = time.Second
 
+// A loop stall can age the fix past its TTL; the same receiver back this soon is still on the same road.
+const gpsBlipNs = 3_000_000_000
+
 type MapLoader func(m.Position) (maps.Offline, error)
 
 type State struct {
@@ -47,12 +50,20 @@ type State struct {
 	ProducerSession           uint64
 	MatchedLimitMps           float32
 	LimitPreview              LimitPreview
+	NavigationBranches        []navigationBranch
 	lastMapLoadAttempt        time.Time
 	bootNow                   func() uint64
 	// The fix the current road result was computed from. The loop runs at
 	// 20 Hz and GPS arrives at 1-10 Hz; a repeated fix has the same answer.
 	roadFixMonoTime   uint64
 	roadFixGeneration uint64
+	// Road the navigation junctions came from; held through near ties and stops.
+	navigationHold navigationHold
+	// Last matched road, kept through fixes that fit several roads.
+	track roadTrack
+	// Last fresh fix, to tell a brief stall from a real source change.
+	lastFixSource   cereal.GpsSource
+	lastFixMonoTime uint64
 }
 
 func (s *State) Init() {
@@ -76,6 +87,16 @@ func (s *State) RoadMatched() bool {
 		s.RoadStatus == custom.MapdOut_SampleStatus_matchedLimit
 }
 
+// RoadPublished: a road is matched and published, including one whose speed limit is withheld
+// (status unknown, limit 0) because a rival road is too plausible.
+func (s *State) RoadPublished() bool {
+	return s.RoadMatched() || s.limitWithheld()
+}
+
+func (s *State) limitWithheld() bool {
+	return s.RoadStatus == custom.MapdOut_SampleStatus_unknown && s.CurrentWay.LimitWithheld && s.CurrentWay.Way.Nodes.Len() > 1
+}
+
 func (s *State) clearSpeedLimitEvidence() {
 	s.SpeedLimit = SpeedLimitState{}
 	s.SpeedLimit.Init()
@@ -92,13 +113,17 @@ func (s *State) clearRoadDerived() {
 	s.MapCurveSpeed = 0
 	s.MatchedLimitMps = 0
 	s.LimitPreview = LimitPreview{}
+	s.NavigationBranches = nil
 	s.NextHazard.Reset()
 	s.NextAdvisorySpeed.Reset()
 	s.clearSpeedLimitEvidence()
 }
 
 func (s *State) ResetRoadEvidence() {
+	s.lastFixSource, s.lastFixMonoTime = cereal.GpsSourceNone, 0
 	s.clearRoadDerived()
+	s.track.clear()
+	s.navigationHold = navigationHold{}
 	s.roadFixMonoTime = 0
 	s.Data = maps.Offline{}
 	s.Position = m.Position{}
@@ -158,16 +183,27 @@ func (s *State) ProcessGps(sample cereal.GpsSample, success bool, load MapLoader
 	s.GpsMonoTime = sample.FixMonoTime
 	s.SourceGeneration = sample.SourceGeneration
 	s.GpsSource = custom.MapdOut_GpsSource(sample.Source)
-	if sample.SourceChanged {
-		s.ResetRoadEvidence()
-	}
 	if !success {
-		s.ResetRoadEvidence()
+		if boot := s.bootTime(); s.lastFixMonoTime != 0 && boot >= s.lastFixMonoTime && boot-s.lastFixMonoTime <= gpsBlipNs {
+			s.expireRoadEvidence()
+		} else {
+			s.ResetRoadEvidence()
+		}
 		s.GpsSource = custom.MapdOut_GpsSource_none
 		s.GpsMonoTime = 0
 		s.RoadStatus = custom.MapdOut_SampleStatus_noGps
 		return
 	}
+	blip := sample.Source == s.lastFixSource && s.lastFixMonoTime != 0 &&
+		sample.FixMonoTime >= s.lastFixMonoTime && sample.FixMonoTime-s.lastFixMonoTime <= gpsBlipNs
+	if sample.SourceChanged && !blip {
+		s.ResetRoadEvidence()
+	} else if !blip && s.lastFixMonoTime != 0 && sample.FixMonoTime-s.lastFixMonoTime > gpsBlipNs {
+		// An outage long enough to have moved on: the old road no longer settles ties.
+		s.track.clear()
+		s.navigationHold = navigationHold{}
+	}
+	s.lastFixSource, s.lastFixMonoTime = sample.Source, sample.FixMonoTime
 	// A replaced cached tile cannot lend its old road or accepted limit to
 	// either a new fix or another loop using the same fix.
 	s.invalidateChangedTile()
@@ -213,17 +249,26 @@ func (s *State) ProcessGps(sample cereal.GpsSample, success bool, load MapLoader
 	}
 
 	s.roadFixMonoTime, s.roadFixGeneration = sample.FixMonoTime, sample.SourceGeneration
-	way, err := GetCurrentWay(s.CurrentWay, s.NextWays, &s.Data, location)
+	way, err := GetCurrentWay(s.CurrentWay, s.NextWays, &s.Data, location, &s.track, sample.FixMonoTime)
 	if err != nil || way.Way.Nodes.Len() < 2 {
 		s.clearRoadDerived()
+		s.RoadStatus = custom.MapdOut_SampleStatus_noMatch
 		if errors.Is(err, ErrAmbiguousWay) {
 			s.RoadStatus = custom.MapdOut_SampleStatus_unknown
-		} else {
-			s.RoadStatus = custom.MapdOut_SampleStatus_noMatch
+		}
+		// Navigation-only junctions; the output stays invalid without a road or limit.
+		switch pick, reason := navigationPick(&s.Data, location, s.navigationHold); reason {
+		case navigationPicked:
+			s.navigationHold = holdOf(&pick.Way)
+			s.NavigationBranches = s.navigationBranchesFrom(pick)
+		case navigationNoCandidates:
+			s.NavigationBranches = navigationApproach(&s.Data, location)
 		}
 		return
 	}
 	s.CurrentWay = way
+	s.navigationHold = holdOf(&way.Way)
+	s.NavigationBranches = s.localNavigationBranches()
 	if !s.ShadowOnly {
 		s.NextWays, err = NextWays(location, way, &s.Data, way.OnWay.IsForward)
 		if err != nil {
@@ -249,7 +294,12 @@ func (s *State) ProcessGps(sample cereal.GpsSample, success bool, load MapLoader
 		s.RoadStatus = custom.MapdOut_SampleStatus_noMatch
 		return
 	}
-	if limit == 0 {
+	if way.LimitWithheld {
+		// Same as upstream's unknown for every limit consumer; the road itself stays matched.
+		s.clearSpeedLimitEvidence()
+		s.MatchedLimitMps = 0
+		s.RoadStatus = custom.MapdOut_SampleStatus_unknown
+	} else if limit == 0 {
 		s.clearSpeedLimitEvidence()
 		s.MatchedLimitMps = 0
 		s.RoadStatus = custom.MapdOut_SampleStatus_matchedNoLimit
@@ -257,7 +307,16 @@ func (s *State) ProcessGps(sample cereal.GpsSample, success bool, load MapLoader
 		s.MatchedLimitMps = float32(limit)
 		s.RoadStatus = custom.MapdOut_SampleStatus_matchedLimit
 	}
-	s.LimitPreview = s.previewLimit()
+	s.LimitPreview = LimitPreview{}
+	if !way.LimitWithheld {
+		s.LimitPreview = s.previewLimit()
+	}
+	if s.track.held {
+		// A hold keeps the track's age fresh but not its distance budget.
+		s.track.held, s.track.fixMonoTime = false, sample.FixMonoTime
+	} else {
+		s.track.set(way, s.NextWays, sample.FixMonoTime)
+	}
 }
 
 func (s *State) SuggestedSpeed() float32 {
@@ -284,6 +343,7 @@ func (s *State) SuggestedSpeed() float32 {
 func (s *State) UpdateCarState(carData car.CarState) {
 	s.Car.Update(carData)
 	s.DistanceSinceLastPosition += float32(s.Car.UpdateTime.DiffMA.Estimate) * s.Car.VEgo
+	s.track.driven += float32(s.Car.UpdateTime.DiffMA.Estimate) * s.Car.VEgo
 }
 
 func (s *State) UpdateRoadDependentCar() {
@@ -337,7 +397,7 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 		return nil, err
 	}
 	event.SetLogMonoTime(now)
-	event.SetValid(s.RoadMatched())
+	event.SetValid(s.RoadPublished())
 	output, err := event.NewMapdOut()
 	if err != nil {
 		return nil, err
@@ -349,7 +409,11 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 	output.SetComputedMonoTime(s.ComputedMonoTime)
 	output.SetSourceGeneration(s.SourceGeneration)
 	output.SetProducerSession(s.ProducerSession)
-	if !s.RoadMatched() {
+	if err := s.setNavigationBranches(output); err != nil {
+		return nil, err
+	}
+	if !s.RoadPublished() {
+		// An ambiguous fix may carry navigation-only junctions; the event stays invalid.
 		return msg, nil
 	}
 	id := s.CurrentWay.Way.Id()
@@ -418,9 +482,14 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 		output.SetSpeedLimitAccepted(ms.Settings.SpeedLimitAccepted())
 	}
 
-	if s.RoadStatus == custom.MapdOut_SampleStatus_matchedNoLimit {
+	if s.RoadStatus == custom.MapdOut_SampleStatus_matchedNoLimit || s.limitWithheld() {
 		output.SetSpeedLimitSuggestedSpeed(0)
 		output.SetSpeedLimitAccepted(false)
+	}
+	if s.limitWithheld() {
+		output.SetConditionalSpeedLimit("")
+		output.SetNextSpeedLimit(0)
+		output.SetNextSpeedLimitDistance(0)
 	}
 	return msg, nil
 }

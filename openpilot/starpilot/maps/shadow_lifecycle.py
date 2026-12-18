@@ -26,6 +26,8 @@ OPT_IN_KEY = 'MapdShadowEnabled'
 MAX_MANIFEST_BYTES = 4096
 MAX_SELECTOR_BYTES = 256
 MAX_RECEIPT_BYTES = 16 << 20
+MAX_NAVIGATION_SETTINGS_BYTES = 256 * 1024  # navigation/owner.py MAX_DOCUMENT
+_navigation_cache: tuple = (None, False)
 
 
 def _open_regular(path: Path, *, max_bytes: int | None = None, executable: bool = False):
@@ -206,6 +208,27 @@ def preflight(binary: Path = PROVIDER_BINARY, manifest_path: Path = PROVIDER_MAN
     return False
 
 
+def phone_guidance_forwarded(path: Path | None = None) -> bool:
+  """Phone navigation forwarding is on. Its turns are confirmed against Mapd's junctions, so Mapd runs for it
+  even when Maps is not a speed limit source. Reparsed only after the settings file is replaced."""
+  global _navigation_cache
+  if path is None:
+    from openpilot.starpilot.storage import starpilot_storage_root
+    path = starpilot_storage_root() / 'navigation' / 'settings.json'
+  try:
+    info = os.stat(path)
+    key = (str(path), info.st_ino, info.st_mtime_ns, info.st_size)
+    if _navigation_cache[0] == key:
+      return _navigation_cache[1]
+    with _open_regular(path, max_bytes=MAX_NAVIGATION_SETTINGS_BYTES) as file:
+      value = json.loads(file.read(MAX_NAVIGATION_SETTINGS_BYTES + 1))
+    result = type(value) is dict and value.get('phoneNavigation') is True
+  except (OSError, ValueError, TypeError, RecursionError):
+    return False
+  _navigation_cache = (key, result)
+  return result
+
+
 def enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not started or CP.notCar:
     return False
@@ -215,6 +238,8 @@ def enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
         return True
   except (OSError, ValueError):
     pass
+  if phone_guidance_forwarded():
+    return True
   # Selecting Maps owns producer demand directly. Do not rewrite the separate
   # diagnostic opt-in, and do not start control inside the Go shadow provider.
   from openpilot.starpilot.saved_source import read_saved

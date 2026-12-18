@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"pfeifer.dev/mapd/cereal/custom"
@@ -22,7 +23,10 @@ type CurrentWay struct {
 	LastChangeTime    time.Time
 	StableDistance    float32
 	SelectionType     custom.WaySelectionType
-	maxSpeed          utils.Curry[float64]
+	// LimitWithheld: the road is matched, but a rival road is too plausible to publish its speed limit
+	// (upstream's crossing rule, 122d1825e9, applied to the limit only).
+	LimitWithheld bool
+	maxSpeed      utils.Curry[float64]
 }
 
 func (w *CurrentWay) _maxSpeed() float64 {
@@ -102,74 +106,72 @@ func plausibleLoadedWays(offlineMaps *maps.Offline, location log.GpsLocationData
 	return ways
 }
 
-const (
-	// Moving acquisition across a perpendicular crossing requires reliable GPS heading.
-	minCrossingAcquireSpeedMps      = 1.5
-	maxCrossingAcquireBearingAccDeg = 30
-)
-
-// resolveCandidate picks the unique aligned way when every other plausible way
-// is a perpendicular crossing (|sin(delta)| >= 0.7). A way matched only past its
-// open end yields to an aligned way that covers the fix, so a split hands over at
-// the shared node. Keeping the current way works at any speed; acquiring a new
-// way across crossings requires motion and a reliable GPS heading.
-func resolveCandidate(currentWay CurrentWay, candidates []maps.Way, location log.GpsLocationData) (maps.Way, error) {
-	if len(candidates) == 1 {
-		return candidates[0], nil
+// GetCurrentWay matches the fix to one road. When it cannot, a car too slow
+// for its heading to count keeps the road it was tracked on while beside it.
+func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offlineMaps *maps.Offline, location log.GpsLocationData, track *roadTrack, fixMonoTime uint64) (CurrentWay, error) {
+	tracking := track.usable(fixMonoTime)
+	way, err := matchWay(currentWay, nextWays, offlineMaps, location, track, tracking, fixMonoTime)
+	if err == nil || !tracking {
+		return way, err
 	}
-	pos := m.NewPosition(location.Latitude(), location.Longitude())
-	covering := make([]maps.Way, 0, len(candidates))
-	coveredAligned := false
-	for _, candidate := range candidates {
-		if d, err := candidate.DistanceFrom(pos); err == nil && !(d.AtWayEnd && d.EndOvershoot > 0) {
-			covering = append(covering, candidate)
-			if alignment, err := candidate.BearingAlignment(location); err == nil && alignment <= 0.5 {
-				coveredAligned = true
-			}
+	held, onWay, ok := track.heldWhileSlow(offlineMaps, location)
+	if !ok {
+		return way, err
+	}
+	track.held = true
+	start, end := held.GetStartEnd(onWay.IsForward)
+	selection, confidence, lastChange := custom.WaySelectionType_extended, 1, time.Now()
+	if currentWay.Way.Nodes.Len() > 1 && currentWay.Way.Id() == held.Id() {
+		selection, confidence, lastChange = custom.WaySelectionType_current, currentWay.ConfidenceCounter+1, currentWay.LastChangeTime
+	}
+	// The road is held only because matching failed, so the limit follows the crossing rule here too.
+	candidates := plausibleLoadedWays(offlineMaps, location)
+	limitSelection := custom.WaySelectionType_fail
+	if selection == custom.WaySelectionType_current {
+		// Upstream's "current" also needs the fix inside the road's narrow envelope and short of either end.
+		narrow, err := held.OnWay(location, held.DistanceMultiplier())
+		if err == nil && narrow.OnWay && !narrow.Distance.AtWayEnd {
+			limitSelection = selection
 		}
 	}
-	if coveredAligned {
-		candidates = covering
-	}
-	var chosen maps.Way
-	found := false
-	for _, candidate := range candidates {
-		alignment, err := candidate.BearingAlignment(location)
-		if err != nil {
-			return maps.Way{}, ErrAmbiguousWay
-		}
-		if alignment >= 0.7 {
-			continue
-		}
-		if found || !(alignment <= 0.5) {
-			return maps.Way{}, ErrAmbiguousWay
-		}
-		chosen = candidate
-		found = true
-	}
-	if !found {
-		return maps.Way{}, ErrAmbiguousWay
-	}
-	isCurrent := currentWay.Way.Nodes.Len() > 1 && currentWay.Way.Id() == chosen.Id()
-	if !isCurrent {
-		bAcc := location.BearingAccuracyDeg()
-		if !(location.Speed() >= minCrossingAcquireSpeedMps) || !(bAcc >= 0 && bAcc <= maxCrossingAcquireBearingAccDeg) {
-			return maps.Way{}, ErrAmbiguousWay
-		}
-	}
-	return chosen, nil
+	limitWithheld := len(candidates) > 1 && crossingRuleWithholdsLimit(candidates, held, limitSelection, location)
+	return CurrentWay{Way: held, Distance: onWay.Distance, OnWay: onWay, StartPosition: start, EndPosition: end,
+		ConfidenceCounter: confidence, LastChangeTime: lastChange, StableDistance: onWay.Distance.Distance, SelectionType: selection,
+		LimitWithheld: limitWithheld}, nil
 }
 
-func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offlineMaps *maps.Offline, location log.GpsLocationData) (CurrentWay, error) {
+func matchWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offlineMaps *maps.Offline, location log.GpsLocationData, track *roadTrack, tracking bool, fixMonoTime uint64) (CurrentWay, error) {
 	candidates := plausibleLoadedWays(offlineMaps, location)
 	if len(candidates) == 0 {
 		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, errors.New("no plausible loaded-tile way")
 	}
+	candidates = coveringCandidates(candidates, location)
 	// Use the loaded tile's representation, even when a prior sticky way has the
 	// same ID. This prevents an old tile's geometry/limit from being republished.
-	way, err := resolveCandidate(currentWay, candidates, location)
-	if err != nil {
-		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, err
+	way := candidates[0]
+	if crossed, ok := crossingCandidate(currentWay, candidates, location, tracking); len(candidates) > 1 && ok {
+		// Every other road crosses the one the car is heading along: no second fix is needed.
+		way = crossed
+	} else if len(candidates) > 1 {
+		resolved, limit, ok, keep := resolveWay(candidates, location, track, tracking)
+		if keep && !ok {
+			track.unsure = true
+			track.touch(fixMonoTime)
+		}
+		// A road with no history, one that changes the limit, or one after a near tie needs a second fix.
+		if !ok {
+			track.pending = 0
+		}
+		if ok && (!tracking || track.unsure || math.Abs(limit-track.limit) > trackLimitTolerance) && !track.confirmed(resolved.Id(), fixMonoTime) {
+			if tracking {
+				track.touch(fixMonoTime)
+			}
+			ok = false
+		}
+		if !ok {
+			return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
+		}
+		way = resolved
 	}
 	onWay, err := way.OnWay(location, 2)
 	if err != nil || !onWay.OnWay {
@@ -190,9 +192,6 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 			onWay = narrow
 		}
 	}
-	if len(candidates) > 1 && !narrowInterior {
-		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
-	}
 	// A narrow interior match continuing from the prior matched way's forward
 	// endpoint confirms the same road across an OSM way split.
 	if selection == custom.WaySelectionType_fail && narrowInterior &&
@@ -205,6 +204,7 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 			}
 		}
 	}
+	limitWithheld := len(candidates) > 1 && crossingRuleWithholdsLimit(candidates, way, selection, location)
 	if selection == custom.WaySelectionType_fail && narrowErr == nil && narrow.OnWay {
 		for _, next := range nextWays {
 			if next.Way.Nodes.Len() > 1 && next.Way.Id() == way.Id() {
@@ -230,7 +230,89 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 	return CurrentWay{Way: way, Distance: onWay.Distance, OnWay: onWay,
 		StartPosition: start, EndPosition: end, ConfidenceCounter: confidence,
 		LastChangeTime: lastChange, StableDistance: stableDistance,
-		SelectionType: selection}, nil
+		SelectionType: selection, LimitWithheld: limitWithheld}, nil
+}
+
+const (
+	// Moving acquisition across a perpendicular crossing requires reliable GPS heading.
+	minCrossingAcquireSpeedMps      = 1.5
+	maxCrossingAcquireBearingAccDeg = 30
+)
+
+// coveringCandidates drops ways matched only past their open end when an aligned
+// way covers the fix, so the pieces of a split hand over at their shared node.
+func coveringCandidates(candidates []maps.Way, location log.GpsLocationData) []maps.Way {
+	if len(candidates) < 2 {
+		return candidates
+	}
+	pos := m.NewPosition(location.Latitude(), location.Longitude())
+	covering := make([]maps.Way, 0, len(candidates))
+	coveredAligned := false
+	for _, candidate := range candidates {
+		if d, err := candidate.DistanceFrom(pos); err == nil && !(d.AtWayEnd && d.EndOvershoot > 0) {
+			covering = append(covering, candidate)
+			if alignment, err := candidate.BearingAlignment(location); err == nil && alignment <= 0.5 {
+				coveredAligned = true
+			}
+		}
+	}
+	if coveredAligned {
+		return covering
+	}
+	return candidates
+}
+
+// crossingCandidate is the unique aligned way (|sin(delta)| <= 0.5) when every other
+// plausible way is a perpendicular crossing (|sin(delta)| >= 0.7). Keeping the current
+// way works at any speed while its road track is fresh; acquiring a new one requires
+// motion and a reliable GPS heading.
+func crossingCandidate(currentWay CurrentWay, candidates []maps.Way, location log.GpsLocationData, tracking bool) (maps.Way, bool) {
+	var chosen maps.Way
+	found := false
+	for _, candidate := range candidates {
+		alignment, err := candidate.BearingAlignment(location)
+		if err != nil {
+			return maps.Way{}, false
+		}
+		if alignment >= 0.7 {
+			continue
+		}
+		if found || !(alignment <= 0.5) {
+			return maps.Way{}, false
+		}
+		chosen, found = candidate, true
+	}
+	if !found {
+		return maps.Way{}, false
+	}
+	// A stale road track (driven or aged out) is not kept without the acquisition checks.
+	if currentWay.Way.Nodes.Len() < 2 || currentWay.Way.Id() != chosen.Id() || !tracking {
+		bAcc := location.BearingAccuracyDeg()
+		if !(location.Speed() >= minCrossingAcquireSpeedMps) || !(bAcc >= 0 && bAcc <= maxCrossingAcquireBearingAccDeg) {
+			return maps.Way{}, false
+		}
+	}
+	return chosen, true
+}
+
+// crossingRuleWithholdsLimit is upstream's crossing rule (122d1825e9), applied to the published speed limit only:
+// with several plausible roads, the limit is shown only while the car stays on the road it was already on, heading
+// along it, and every other plausible road crosses it rather than running alongside.
+func crossingRuleWithholdsLimit(candidates []maps.Way, way maps.Way, selection custom.WaySelectionType, location log.GpsLocationData) bool {
+	if selection != custom.WaySelectionType_current {
+		return true
+	}
+	for _, candidate := range candidates {
+		if candidate.Id() == way.Id() {
+			continue
+		}
+		alignment, err := candidate.BearingAlignment(location)
+		if err != nil || !(alignment >= 0.7) {
+			return true
+		}
+	}
+	alignment, err := way.BearingAlignment(location)
+	return err != nil || !(alignment <= 0.5)
 }
 
 func NextWays(location log.GpsLocationData, currentWay CurrentWay, offlineMaps *maps.Offline, isForward bool) ([]maps.NextWayResult, error) {
