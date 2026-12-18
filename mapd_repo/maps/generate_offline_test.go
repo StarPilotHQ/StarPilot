@@ -76,3 +76,30 @@ func TestGeneratorPreservesFixedOneWayDirectionAndSpeedTags(t *testing.T) {
 		})
 	}
 }
+
+func TestSignedExitSurvivesOfflineGeneration(t *testing.T) {
+	for _, tc := range []struct{ signed, wayRef, direction, want string }{
+		{"42A", "", "yes", "42A"}, {"42A", "", "-1", ""}, {"", "93", "yes", "93"},
+		{"42A", "42B", "yes", ""}, {"42A;42B", "", "yes", ""},
+	} {
+		root := t.TempDir()
+		pbf := filepath.Join(root, "exit.osm.pbf")
+		if err := os.WriteFile(pbf, signedPBF(tc.signed, "highway", "motorway_link", "oneway", tc.direction, "junction:ref", tc.wayRef), 0600); err != nil {
+			t.Fatal(err)
+		}
+		output := filepath.Join(root, "tiles")
+		if err := GenerateOffline(OfflineSettings{InputFile: pbf, OutputDirectory: output, Overlap: .001,
+			Box: m.Box{MinPos: m.NewPosition(35, -98), MaxPos: m.NewPosition(35.25, -97.75)}}); err != nil {
+			t.Fatal(err)
+		}
+		tile, err := FindWaysAroundPositionIn(m.NewPosition(35.15, -97.9), output)
+		if err != nil || tile.Ways.Len() != 1 {
+			t.Fatalf("missing way: %v", err)
+		}
+		way := tile.Ways.At(0)
+		got, err := way.Way.ExitNumber()
+		if err != nil || got != tc.want {
+			t.Fatalf("%+v: got %q (%v)", tc, got, err)
+		}
+	}
+}

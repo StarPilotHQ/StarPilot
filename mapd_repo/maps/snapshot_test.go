@@ -309,7 +309,9 @@ func pbfBlock(kind string, raw []byte) []byte {
 	data = append(data, header...)
 	return append(data, blob...)
 }
-func syntheticPBF(tags ...string) []byte {
+func syntheticPBF(tags ...string) []byte { return signedPBF("", tags...) }
+
+func signedPBF(exitRef string, tags ...string) []byte {
 	header := pbfBytesField(nil, 4, []byte("OsmSchema-V0.6"))
 	header = pbfBytesField(header, 5, []byte("LocationsOnWays"))
 	if len(tags) == 0 {
@@ -332,6 +334,17 @@ func syntheticPBF(tags ...string) []byte {
 	way = pbfBytesField(way, 9, pbfPacked(protowire.EncodeZigZag(351000000), protowire.EncodeZigZag(1000000)))
 	way = pbfBytesField(way, 10, pbfPacked(protowire.EncodeZigZag(-979000000), protowire.EncodeZigZag(0)))
 	group := pbfBytesField(nil, 3, way)
+	if exitRef != "" {
+		base := uint64(len(tags) + 1)
+		for _, value := range []string{"highway", "motorway_junction", "ref", exitRef} {
+			table = pbfBytesField(table, 1, []byte(value))
+		}
+		node := pbfBytesField(nil, 1, pbfPacked(protowire.EncodeZigZag(1)))
+		node = pbfBytesField(node, 8, pbfPacked(protowire.EncodeZigZag(351000000)))
+		node = pbfBytesField(node, 9, pbfPacked(protowire.EncodeZigZag(-979000000)))
+		node = pbfBytesField(node, 10, pbfPacked(base, base+1, base+2, base+3, 0))
+		group = append(pbfBytesField(nil, 2, node), group...)
+	}
 	block := pbfBytesField(nil, 1, table)
 	block = pbfBytesField(block, 2, group)
 	block = pbfVarintField(block, 17, 100)

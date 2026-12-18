@@ -1,4 +1,4 @@
-"""Mapbox turn-by-turn for the car's own displays (instrument cluster, HUD), as a phone sends it.
+"""Turn-by-turn (Mapbox route or forwarded phone guidance) for the car's own displays (instrument cluster, HUD), as a phone sends it.
 
 Only head units that advertise the navigation status service receive it, and only while a route is
 guiding. The route is polled on its own thread; the session loop just compares and sends.
@@ -11,7 +11,9 @@ import threading
 import time
 from collections.abc import Callable
 from functools import lru_cache
+from typing import Any
 
+from openpilot.starpilot.navigation.wire import PHONE_PASSED_SLACK_M, SteadyDistance
 from openpilot.starpilot.system.starport.wire import field, one, parse_fields, signed
 
 MSG_CHANNEL_OPEN_REQUEST = 0x07
@@ -34,7 +36,7 @@ SIDE_LEFT, SIDE_RIGHT, SIDE_UNSPECIFIED = 1, 2, 0
 (EVENT_DEPART, EVENT_NAME_CHANGE, EVENT_SLIGHT_TURN, EVENT_TURN, EVENT_SHARP_TURN, EVENT_U_TURN, EVENT_ON_RAMP,
  EVENT_OFF_RAMP, EVENT_FORK, EVENT_MERGE, EVENT_ROUNDABOUT_ENTER, EVENT_ROUNDABOUT_EXIT,
  EVENT_ROUNDABOUT_ENTER_AND_EXIT, EVENT_STRAIGHT) = range(1, 15)
-EVENT_DESTINATION = 19
+EVENT_UNKNOWN, EVENT_DESTINATION = 0, 19
 UNIT_METERS, UNIT_KILOMETERS, UNIT_KILOMETERS_P1, UNIT_MILES, UNIT_MILES_P1, UNIT_FEET = 1, 2, 3, 4, 5, 6
 
 STEP_TIMEOUT = 3.0
@@ -42,6 +44,7 @@ START_GRACE = 2.0  # some head units never send the start request
 CHECK_EVERY = 0.25
 MIN_INTERVAL = 1.0
 STALE_AFTER = 3.0
+ROAD_NAME_MAX_AGE = 3.0
 FALLBACK_SPEED = 13.4  # m/s, for the time to the turn when the route gives no pace
 
 
@@ -64,6 +67,8 @@ def _normal(value: str) -> str:
 def maneuver_event(maneuver_type: str, modifier: str) -> tuple[int, int]:
   """Mapbox maneuver -> (event, turn side)."""
   kind, mod = _normal(maneuver_type), _normal(modifier)
+  if not kind:
+    return EVENT_UNKNOWN, SIDE_UNSPECIFIED
   side = SIDE_LEFT if 'left' in mod else SIDE_RIGHT if 'right' in mod else SIDE_UNSPECIFIED
   if kind in ('roundabout', 'rotary', 'roundaboutturn'):
     return EVENT_ROUNDABOUT_ENTER_AND_EXIT, side
@@ -107,7 +112,10 @@ def turn_image(maneuver_type: str, modifier: str, width: int, height: int) -> by
     import io
     from PIL import Image
     from openpilot.starpilot.ui.navigation_icons import ASSETS, icon_name
-    with Image.open(ASSETS / icon_name(maneuver_type, modifier)) as icon:
+    name = icon_name(maneuver_type, modifier)
+    if not name:
+      return None
+    with Image.open(ASSETS / name) as icon:
       icon = icon.convert('RGBA')
       icon.thumbnail((width, height))
       canvas = Image.new('RGBA', (width, height), (0, 0, 0, 0))
@@ -137,6 +145,8 @@ def modern_maneuver(maneuver_type: str, modifier: str) -> int:
   kind, mod = _normal(maneuver_type), _normal(modifier)
   right = 'right' in mod
   directional = right or 'left' in mod
+  if not kind or (kind == 'turn' and not mod):
+    return 0  # Phone guidance without a parsed maneuver or side: no arrow rather than straight.
   if kind == 'depart':
     return 1
   if kind == 'arrive':
@@ -177,33 +187,69 @@ class NavFeed:
   """Guidance from the Mapbox route owner, read off the Android Auto loop."""
   def __init__(self, read: Callable[[], dict | None] | None = None):
     self.read = read or self._read_cereal
+    self._steady = SteadyDistance()
     self._lock = threading.Lock()
     self._stop = threading.Event()
     self._value: dict | None = None
-    self._sm = None
+    self._sm: Any = None
     self._thread = threading.Thread(target=self._run, name='aa-nav-status', daemon=True)
     self._thread.start()
 
   def _read_cereal(self) -> dict | None:
-    from openpilot.starpilot.navigation.wire import navigation_state
+    from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
     if self._sm is None:
       from openpilot.cereal import messaging
-      self._sm = messaging.SubMaster(['starpilotNavigation'])
+      self._sm = messaging.SubMaster(['starpilotNavigation', 'carState', 'mapdOut'])
     self._sm.update(0)
     stamp = self._sm.logMonoTime['starpilotNavigation']
     if not self._sm.valid['starpilotNavigation'] or not 0 < stamp <= time.monotonic_ns() <= stamp + int(STALE_AFTER * 1e9):
       return None
     state = navigation_state(self._sm['starpilotNavigation'])
-    if state is None or state.status not in ('guiding', 'routing'):
+    if state is None:
       return None
+    phone = is_phone_navigation(state)
     from openpilot.common.params import Params
+    card = getattr(state, 'phoneCardState', '') if phone else ''
+    if card == 'completed':
+      return None
+    if phone and (state.status == 'waitingForPhone' or card == 'waiting'):
+      # Between phone prompts, keep the dash on the road ahead instead of handing it back to the car.
+      return {'state': 'guiding', 'metric': Params().get_bool('IsMetric'), 'road': self._road(), 'type': 'continue',
+              'modifier': '', 'distance': None, 'remaining': 0., 'duration': 0.}
+    if state.status not in ('guiding', 'routing') or phone and state.status != 'guiding':
+      return None
     snapshot = {'state': state.status, 'metric': Params().get_bool('IsMetric')}
     if state.status == 'guiding':
       instruction = state.instruction
       snapshot.update(road=instruction.text, type=instruction.maneuverType, modifier=instruction.maneuverModifier,
                       distance=float(instruction.distanceMeters), remaining=float(instruction.remainingDistanceMeters),
                       duration=float(instruction.remainingDurationSeconds))
+      if phone and not snapshot['type'] and snapshot['road'].strip():
+        snapshot['type'] = 'continue'  # a road without a readable turn: straight rather than "unavailable"
+      if phone and not state.totalsKnown:
+        snapshot.update(remaining=0., duration=0.)
+      if phone and not state.distanceKnown:
+        snapshot['distance'] = None  # ramps and exits the map cannot place: show the turn without a distance
+      elif phone:
+        # Phone distances only change when the notification does, so count down between updates.
+        speed = float(self._sm['carState'].vEgo) if self._sm.alive['carState'] else 0.
+        # navigationd counts unconfirmed steps down to its own frame; confirmed ones are measured at the map fix.
+        since = state.locationMonoTime if state.controlValid else state.frameMonoTime
+        age = max(0., (time.monotonic_ns() - since) * 1e-9)
+        driven = max(0., speed) * age
+        if driven > snapshot['distance'] + PHONE_PASSED_SLACK_M:
+          return None
+        snapshot['distance'] = max(0., snapshot['distance'] - driven)
+        snapshot['distance'] = self._steady.update((state.sessionId, snapshot['road'], snapshot['type'], snapshot['modifier']),
+                                                   snapshot['distance'], speed, time.monotonic_ns())
     return snapshot
+
+  def _road(self) -> str:
+    stamp = self._sm.logMonoTime['mapdOut']
+    if not self._sm.valid['mapdOut'] or not 0 < stamp <= time.monotonic_ns() <= stamp + int(ROAD_NAME_MAX_AGE * 1e9):
+      return ''
+    out = self._sm['mapdOut']
+    return out.roadName or out.wayName
 
   def _run(self) -> None:
     while not self._stop.is_set():
@@ -304,7 +350,7 @@ class NavStatus:
       self.shown_turn, self.shown_distance = None, None
       self._send(NAV_STATUS, status_message(STATUS_ACTIVE))
       self.sent_status = STATUS_ACTIVE
-    turn = (snap['road'], snap['type'], snap['modifier'])
+    turn = (snap['road'], snap['type'], snap['modifier'], snap['distance'] is None)
     if turn != self.shown_turn:
       _, side = maneuver_event(snap['type'], snap['modifier'])
       event = modern_maneuver(snap['type'], snap['modifier'])
@@ -315,6 +361,8 @@ class NavStatus:
       self._send(NAV_NOTIFICATION, notification_message(snap['road'], event))
       self.log('nav_guidance_sent', maneuver=event, legacy=True, modern=True, image=image is not None)
       self.shown_turn, self.shown_distance = turn, None
+    if snap['distance'] is None:
+      return
     metric = bool(snap.get('metric'))
     shown = display_distance(snap['distance'], metric)
     if shown != self.shown_distance and (self.shown_distance is None or now >= self.next_distance):

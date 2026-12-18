@@ -36,6 +36,7 @@ TEST_PHOTO_AGE = 900
 MAX_TEST_PHOTOS = 4
 MAX_ATTEMPTS = 4
 RETRY_SECONDS = (30, 120, 600, 600)
+EVENTS_RESCAN_S = 60.0  # longest a tick reuses unchanged stored events (see _events)
 ID = re.compile(r'[0-9a-f]{32}\Z')
 JOB_FIELDS = {'eventId', 'kind', 'channel', 'generation', 'subscriptionId', 'created', 'next', 'attempts', 'state', 'error'}
 
@@ -90,6 +91,7 @@ class NotificationOwner:
     self.available = True
     self.lock_fd = None
     self.saved_bytes = None
+    self.events_cache: tuple | None = None  # (store signature, monotonic time, snapshot events)
     try:
       directory = self._directory()
       try:
@@ -541,6 +543,17 @@ class NotificationOwner:
         raise
       return remove()
 
+  def _events(self) -> list:
+    """Stored events, re-read when the directory changes or after EVENTS_RESCAN_S; the signature is taken before the scan."""
+    signature = getattr(self.store, 'signature', lambda: None)()
+    now = time.monotonic()
+    cached = self.events_cache
+    if signature is not None and cached is not None and cached[0] == signature and now - cached[1] < EVENTS_RESCAN_S:
+      return cached[2]
+    events = self.store.snapshot()['events']
+    self.events_cache = (signature, now, events) if signature is not None else None
+    return events
+
   def tick(self) -> None:
     with self.lock:
       if self.test_photos:
@@ -564,8 +577,7 @@ class NotificationOwner:
       self.state['queueFull'] = False
       if not any(cfg["enabled"] for cfg in self.state["channels"].values()):
         return
-      snapshot = self.store.snapshot()
-      for event in snapshot['events']:
+      for event in self._events():
         if 0 <= now - event['wallTimeNs'] / 1e9 <= MAX_AGE:
           self._enqueue(event)
       for key, job in self.state['jobs'].items():
