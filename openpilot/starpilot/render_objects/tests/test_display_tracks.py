@@ -145,3 +145,13 @@ def test_memory_counts_lamp_votes_on_a_car():
     m.observe(t, k, [channel.Seen(VEHICLE, .9, 20., 1., lamp=HEADLIGHTS if k < 5 else TAILLIGHTS)])
   shown = m.visible(0.9)
   assert shown and shown[0].face == 3
+
+
+def test_unseen_split_does_not_first_appear_while_coasting_toward_us():
+  d = DisplayTracks()
+  for i in range(14):
+    t = i * DT
+    x = 34. - 34. * t
+    shown = [_shown(9, x, 0., -5., moving=True, unseen=t)]
+    assert not d.update([(1., (x, 0., math.pi), 9)], shown, t, 29., 0., (), [_track(9, 0., 34., 0.)])
+  assert d.update([(1., (10., 0., math.pi), 9)], [_shown(9, 10., 0., -5., moving=True)], .7, 29., 0.)

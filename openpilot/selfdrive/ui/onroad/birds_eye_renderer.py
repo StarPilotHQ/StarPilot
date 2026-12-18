@@ -1677,6 +1677,8 @@ class BirdsEyeRenderer(Widget):
     self._street_span = None
     self._shoulder_sample = None
     self._road_shoulder = bef.SHOULDER
+    self._outer_fill = None
+    self._stopped_profile = None
     self._fill_state = None
     self._fill_amount = 0.
     self._fill_width = 0.
@@ -2596,13 +2598,14 @@ class BirdsEyeRenderer(Widget):
       reach, share = self._road_fade(scene, reach)
     reach, share = self._road_handoff(reach, share)
     self._map_lane_count = self._map_lanes()
+    self._outer_fill = self._outer_lane_fill(scene)
     style = self.road_style
     arrays, (reach, share, *eased) = self._settled(
       'road', (scene.grid, scene.path, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
            scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
-           self._map_vis > 0.0, self._street_base(scene), *eased, share)
+           self._map_vis > 0.0, self._street_base(scene), self._outer_fill, *eased, share)
     def build():
       self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
                           len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
@@ -2670,6 +2673,33 @@ class BirdsEyeRenderer(Widget):
     self._fill_amount = amount
     self._fill_width = width
 
+  def _outer_lane_fill(self, scene):
+    """Smooth only pavement width when a neighbouring lane marking fades at speed."""
+    if (self._map_vis > 0. or (scene.v_ego or 0.) < 22. or len(scene.lanes) != 4 or
+        len(scene.lane_probs) < 4 or min(scene.lane_probs[1:3]) < .5):
+      self._eased.pop('outer_left', None)
+      self._eased.pop('outer_right', None)
+      return None
+
+    def share(name, inner, outer, sign):
+      prob = scene.lane_probs[outer]
+      weight = (prob - FILL_FAINT_PROB) / (LANE_HEADING_PROB - FILL_FAINT_PROB)
+      # A nearby pacing car can obscure the outer paint. Keep the
+      # pavement to that line while the model still has room for a lane.
+      if weight < 1. and len(scene.edges) == 2:
+        for car in self.objects.shown:
+          if (car.cls != VEHICLE or car.side or car.crossing or car.score < .8 or car.unseen > .25
+              or car.vx < 8. or not 5. < car.x < 40. or not 2. < sign * car.y < 7.):
+            continue
+          line = float(np.interp(car.x, scene.grid, scene.lanes[inner]))
+          edge = float(np.interp(car.x, scene.grid, scene.edges[0 if sign < 0 else 1]))
+          if .8 < sign * (car.y - line) < 3.2 and sign * (edge - line) > 3.:
+            weight = 1.
+            break
+      return round(self._ease(name, min(1., max(0., weight))), 2)
+
+    return share('outer_left', 1, 0, -1.), share('outer_right', 2, 3, 1.)
+
   def _road_pair(self, scene) -> list:
     """Fill the span between the outermost confident lane markings, or the road edges while the map is shown."""
     if self._fill_state is not None and self._fill_width > 0. and len(scene.edges) == 2:
@@ -2690,6 +2720,14 @@ class BirdsEyeRenderer(Widget):
       return []
     stds = self._ystds(scene.lane_ystds, len(scene.lanes))
     left, right = scene.lanes[visible[0]], scene.lanes[visible[-1]]
+    if self._outer_fill is not None and len(scene.lanes) == 4 and self._map_vis <= 0.:
+      # Use the current measured geometry, never an old curve. Keep the
+      # original fill when the outer marking is not one lane away.
+      def blend(original, inner, outer, sign, weight):
+        gap = sign * (outer - inner)
+        return np.where((gap > EDGE_LANE_GAP[0]) & (gap < EDGE_LANE_GAP[1]), inner + weight * (outer - inner), original)
+      left = blend(left, scene.lanes[1], scene.lanes[0], -1., self._outer_fill[0])
+      right = blend(right, scene.lanes[2], scene.lanes[3], 1., self._outer_fill[1])
     if self._map_vis <= 0.0 and len(scene.edges) == 2 and len(scene.edge_stds) >= 2:  # a lane the model sees the road edge beside is road too
       near = self._edge_lane(left - scene.edges[0], scene.edge_stds[0])
       far = self._edge_lane(scene.edges[1] - right, scene.edge_stds[1])
@@ -2697,7 +2735,7 @@ class BirdsEyeRenderer(Widget):
         left = np.where(near, scene.edges[0], left)
       if far.any():
         right = np.where(far, scene.edges[1], right)
-    if self._map_vis <= 0. and len(scene.lanes) == 4 and len(scene.lane_probs) >= 4 and min(scene.lane_probs[1:3]) >= .5:
+    if self._outer_fill is None and self._map_vis <= 0. and len(scene.lanes) == 4 and len(scene.lane_probs) >= 4 and min(scene.lane_probs[1:3]) >= .5:
       left = self._shoulder_lane(left, scene.lanes[0], scene.lane_probs[0], -1.)
       right = self._shoulder_lane(right, scene.lanes[3], scene.lane_probs[3], 1.)
     return [(left, stds[visible[0]]), (right, stds[visible[-1]])]
@@ -4560,6 +4598,13 @@ class BirdsEyeRenderer(Widget):
     fade = age * min(1., max(0., (length + 1.5 - dx) / 2.))
     return y + math.copysign((width - abs(y)) * blend * side, y), 1. - fade * (1. - side)
 
+  @staticmethod
+  def _behind_lead(o, pose):
+    x, y, heading = pose
+    bumper = x - LEAD_LENGTH / 2
+    return (15. < bumper < 60. and bumper < o.x < 1.6 * bumper and abs(heading) < .25 and
+            abs(y) < 1.5 and abs(o.y - y) < 1.25 and abs(o.ray * bumper - y) < .6 and o.vx > -2.)
+
   def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
     """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
     taken = [pose for lead, pose in leads if lead is not self._lead_hint]
@@ -4600,6 +4645,13 @@ class BirdsEyeRenderer(Widget):
       self._closing_since = {k: p for k, p in self._closing_since.items() if 0. <= now - p[0] <= .3}
     for o in sorted(self.objects.shown, key=lambda o: (o.track_id not in parked, -o.alpha)):
       if o.cls != VEHICLE or o.track_id in self._lead_cars:
+        continue
+      # A complete rear silhouette can be ranged long by the size estimate.
+      # Only consolidate a lone same-bearing return behind an unmatched lead.
+      if (not self._lead_cars and len(taken) == 1 and not o.side and not o.crossing and o.ray is not None
+          and self._behind_lead(o, taken[0]) and not any(
+            p is not o and p.cls == VEHICLE and p.ray is not None and abs(p.ray - o.ray) < .025
+            and p.unseen < .20 and p.x < o.x - LEAD_LENGTH for p in self.objects.shown)):
         continue
       profile_gap = self._coasting_profile(o, now) or self._brief_profile(o, now)
       if profile_gap:
@@ -4685,7 +4737,22 @@ class BirdsEyeRenderer(Widget):
       if alpha > .01:
         out.append((alpha, (cx, cy, heading)))
         ids.append(o.track_id)
-    return self.objects.steady(out, ids, [pose for _, pose in leads])
+    return self._separate_bodies(self.objects.steady(out, ids, taken), taken)
+
+  @classmethod
+  def _separate_bodies(cls, bodies, leads):
+    """After smoothing, a fading track may occupy the same space as its replacement."""
+    if not bodies:
+      return bodies
+    occupied = [(EGO_FRONT - EGO_LENGTH / 2, 0., 0.), *leads]
+    kept = []
+    for alpha, pose in sorted(bodies, key=lambda item: -item[0]):
+      if any(cls._row_overlap(pose, other) for other in occupied):
+        continue
+      occupied.append(pose)
+      kept.append((alpha, pose))
+    kept.sort(key=lambda item: -item[1][0])
+    return kept
 
   def _object_cars_cpu(self, view) -> None:
     if not self._object_cars:
@@ -5882,10 +5949,37 @@ class BirdsEyeRenderer(Widget):
       matches.append(o)
     return matches[0] if len(matches) == 1 else None
 
+  def _stopped_side(self, scene, lead, now):
+    """A stopped return beside our path can be the side of a parked car."""
+    frame, _ = self.objects.sample
+    if (frame is None or frame.shed or lead is None or scene.hard_brake or lead.braking or
+        scene.v_ego is None or not abs(scene.v_ego) < .5 or not abs(lead.v_rel) < .6 or
+        not 6. < lead.d_rel < 18. or not 1. < abs(lead.y) < 3.):
+      self._stopped_profile = None
+      return None
+    x = lead.d_rel + EGO_FRONT + LEAD_WIDTH / 2
+    last = self._stopped_profile
+    if last is not None and (not 0. <= now - last[0] <= .45 or abs(x - last[1]) > 1. or abs(lead.y - last[2]) > .7):
+      last = None
+    stamp = frame.stamp_ns * 1e-9 - frame.age_s
+    if 0. <= now - stamp < .3 and (last is None or stamp > last[0]):
+      profiles = [p for p in frame.profiles if not p.edge and p.score > .85 and 2.4 * p.h < p.w < 3.2 * p.h
+                  and abs(p.x - x) < .18 * x and abs(p.y - lead.y) < .8]
+      if len(profiles) == 1:
+        last = stamp, x, lead.y, 1 if last is None else last[3] + 1
+      elif profiles:
+        last = None
+    self._stopped_profile = last
+    if last is None or last[3] < 3:
+      return None
+    # The box gives an axis, not the front bumper. Face inward consistently.
+    return x, lead.y, -math.copysign(math.pi / 2, lead.y)
+
   def _lead_poses(self, scene, view) -> list[tuple]:
     """Resolve the lead and camera track before either layer draws it. Never change the driving messages."""
     leads = [lead for lead in sorted(scene.leads, key=lambda lead: -lead.d_rel) if lead.d_rel + EGO_FRONT <= view.x_max]
     now = self.clock()
+    stopped_side = self._stopped_side(scene, leads[0] if len(leads) == 1 else None, now)
     self._lead_cars.clear()
     self._vehicle_history = {k: p for k, p in self._vehicle_history.items() if 0. <= now - p[0] <= 0.25}
     self._lead_matches = {k: v for k, v in self._lead_matches.items() if 0 <= now - v[0] <= 0.85}
@@ -5929,7 +6023,7 @@ class BirdsEyeRenderer(Widget):
           self._lead_matches[o.track_id] = now, x, y
         self._lead_cars.add(o.track_id)
         cx, y, heading = self._vehicle_pose(scene, o, x, y, heading, lead=True)
-      poses.append((lead, (cx, y, heading)))
+      poses.append((lead, stopped_side or (cx, y, heading)))
     return poses
 
   def _uncertain_approach(self, scene, lead):

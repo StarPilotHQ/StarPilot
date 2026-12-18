@@ -280,6 +280,10 @@ class DisplayTracks:
         clear = b.score >= CLEAR_SCORE
         age = now - b.first
         known = b.moving or b.leaning or facing is not None or (v_ego is not None and v_ego < 1.0 and len(b.history) >= FIT_MIN_POINTS)
+        # A brief split from the lead can coast into the near field after
+        # the camera has already lost it. Only a recent sighting may reveal a new body.
+        if b.shown_since is None and o is not None and o.unseen > .20:
+          continue
         if b.shown_since is None and ((age >= SHOW_AFTER_S and (known or x < NEAR_M)) or age >= KNOWN_AFTER_S or (clear and x < NEAR_M)):
           b.shown_since = now
         if b.shown_since is None:

@@ -1272,3 +1272,89 @@ def test_detector_stats_are_drawn_in_a_corner_and_only_when_present():
   texts = [text for text, _, _ in drawn]
   assert "Detector: Phone  12 fps  2 seen" in texts and any("Round trip 20 ms" in text for text in texts)
   assert all(x < RECT.x + RECT.width / 2 and y < RECT.y + RECT.height / 2 for _, x, y in drawn)
+
+
+def test_final_faded_bodies_do_not_cover_fresh_cars_leads_or_ego():
+  view, _ = _renderer_with_scene()
+  fresh = (1., (12., 3.5, 0.))
+  distant = (1., (32., 0., 0.))
+  fading = (.5, (13., 4., math.pi / 2))
+  edge = (.8, (12., 6., 0.))
+  cars = [fading, distant, edge, fresh, (1., (1., 0., 0.)), (1., (21., 1., 0.))]
+  assert view._separate_bodies(cars, [(20., 0., 0.)]) == [distant, fresh, edge]
+
+
+def test_long_range_return_on_lead_ray_does_not_hide_adjacent_or_opposing_traffic():
+  from dataclasses import replace
+  view, _ = _renderer_with_scene()
+  lead = (33., .1, 0.)
+  same = Shown(VEHICLE, 43., .1, 1., True, track_id=4, ray=.003, vx=20.)
+  assert view._behind_lead(same, lead)
+  for other in (replace(same, y=3.5), replace(same, x=60.), replace(same, vx=-10.),
+                replace(same, ray=.05), replace(same, x=18.)):
+    assert not view._behind_lead(other, lead)
+
+
+def test_outer_fill_eases_only_while_inner_lane_is_reliable():
+  import numpy as np
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.v_ego = 25.
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.lane_probs = np.array([.9, .9, .9, .9])
+  scene.edges = []
+  view.clock = lambda: 10.
+  assert view._outer_lane_fill(scene) == (1., 1.)
+  scene.lane_probs[3] = .05
+  view.clock = lambda: 10.1
+  view._outer_fill = view._outer_lane_fill(scene)
+  assert 4.5 < view._road_pair(scene)[1][0][0] < 5.4
+  assert scene.lane_probs[3] == .05
+  scene.lane_probs[1] = .1
+  assert view._outer_lane_fill(scene) is None
+  scene.lane_probs[1] = .9
+  assert view._outer_lane_fill(scene) == (1., 0.)
+  view._map_vis = 1.
+  assert view._outer_lane_fill(scene) is None
+
+
+def test_a_pacing_car_supports_fill_only_with_room_beyond_the_line():
+  import numpy as np
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.v_ego = 27.
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.edges = [np.full_like(scene.grid, y) for y in (-7., 7.)]
+  scene.lane_probs = np.array([0., .9, .9, 0.])
+  view.objects.shown = [Shown(VEHICLE, 14., 3.6, 1., True, score=.95, vx=27.)]
+  assert view._outer_lane_fill(scene) == (0., 1.)
+  view._eased.clear()
+  scene.edges[1][:] = 2.4
+  assert view._outer_lane_fill(scene) == (0., 0.)
+  scene.v_ego = 10.
+  assert view._outer_lane_fill(scene) is None
+
+
+def test_stopped_broadside_requires_distinct_recent_camera_frames():
+  from openpilot.starpilot.render_objects.channel import Silhouette
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeLead
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.v_ego = 0.
+  lead = BirdsEyeLead(10., 1.8, 0.)
+  side = Silhouette(.95, 12., 1.7, 800., 450., 420., 150.)
+
+  def sample(t, boxes=(side,)):
+    view.objects.sample = Frame(round(t * 1e9), round(t * 10), False, (), profiles=boxes), t
+    return view._stopped_side(scene, lead, t + .05)
+
+  assert sample(1.) is None and sample(1.) is None and sample(1.1) is None
+  assert sample(1.2) == pytest.approx((12.45, 1.8, -math.pi / 2))
+  assert sample(1.3, ()) is not None
+  assert sample(1.4, (side, side)) is None
+  assert sample(1.5) is None and sample(1.6) is None
+  scene.v_ego = 2.
+  assert sample(1.7) is None
+  scene.v_ego = 0.
+  assert sample(1.8) is None
+  assert sample(2.5, ()) is None
