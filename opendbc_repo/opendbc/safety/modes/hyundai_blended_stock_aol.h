@@ -21,6 +21,10 @@ static bool blended_aol_session = false;
 static bool blended_aol_request_seen = false;
 static bool blended_aol_brake_continuation = false;
 static bool blended_aol_stock_continuation = false;
+// Four missed 100 Hz steering frames must not leave the camera blocked for the host heartbeat timeout.
+#define BLENDED_HDAI_LKAS_TIMEOUT_US 40000U
+static bool blended_aol_high_angle = false;
+static uint32_t blended_aol_angle_ts = 0U;
 static uint8_t blended_aol_angle_cuts = 0U;
 static uint32_t blended_aol_angle_anchor = 0U;
 static bool blended_aol_idle_owned[2] = {false, false};
@@ -53,6 +57,7 @@ static void blended_aol_clear(void) {
   blended_aol_stock_continuation = false;
   blended_aol_angle_cuts = 0U;
   blended_aol_angle_anchor = 0U;
+  blended_aol_high_angle = false;
   blended_aol_idle_owned[0] = false;
   blended_aol_idle_owned[1] = false;
   blended_aol_token_ts = 0U;
@@ -175,6 +180,12 @@ static void blended_aol_rx(const CANPacket_t *msg) {
     const unsigned int pt = blended_aol_hda2 ? 1U : 0U;
     const uint32_t now = microsecond_timer_get();
     const bool stock_hda2 = blended_aol_hda2 && !blended_aol_long;
+    // Stock HDA I clears ToiFlt on zero-torque cuts. SAS only identifies the pause, never steering authority.
+    if (!blended_aol_hda2 && !blended_aol_long && msg_matches(msg, 0x2B0U, 0U, 6U)) {
+      const int angle = to_signed(GET_BYTES_LE(msg, 0, 2), 16);
+      blended_aol_high_angle = (msg->data[3] == 7U) && (((angle >= 850) && (angle <= 9000)) || ((angle <= -850) && (angle >= -9000)));
+      blended_aol_angle_ts = now;
+    }
     if (!blended_aol_long && msg_matches(msg, 0x421U, pt, 8U)) {
       const bool cruise_main = GET_BIT(msg, 27U);
       if (blended_aol_main && !cruise_main && (stock_hda2 || blended_aol_brake_continuation)) {
@@ -370,9 +381,12 @@ static void blended_aol_tx(const CANPacket_t *msg, bool accepted) {
         if (blended_aol_owned[0]) {
           blended_aol_angle_anchor = blended_aol_tx_ts[0];
         }
-        if (accepted && !active && GET_BIT(msg, 28U) &&
+        const bool neutral_cut = !blended_aol_long && vehicle_moving && blended_aol_high_angle &&
+          ((aol_host_axis_mask & 1U) != 0U) && ((GET_BYTES_LE(msg, 2, 2) & 0x7FFU) == 1024U) &&
+          (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_ts) <= 20000U);
+        if (accepted && !active && (GET_BIT(msg, 28U) || neutral_cut) &&
             (blended_aol_owned[0] || (blended_aol_angle_cuts == 1U)) &&
-            (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= 40000U)) {
+            (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= BLENDED_HDAI_LKAS_TIMEOUT_US)) {
           blended_aol_angle_cuts++;
         } else {
           blended_aol_angle_cuts = 0U;
@@ -425,14 +439,15 @@ static bool blended_aol_fwd(int bus, int addr) {
   }
   if (blended_aol_enabled && (bus == 2) && aol_rx_healthy() && (controls_allowed || (blended_aol_permission_mask() != 0U))) {
     if ((addr == 0x340) && (blended_aol_angle_cuts != 0U) && !relay_malfunction && !safety_rx_checks_invalid &&
-        (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= 40000U)) {
+        (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= BLENDED_HDAI_LKAS_TIMEOUT_US)) {
       blocked = true;
     }
     const uint32_t addresses[4] = {blended_aol_hda2 ? 0x50U : 0x340U, blended_aol_hda2 ? 0x2A4U : 0x364U, 0x485U, 0x340U};
     const unsigned int count = blended_aol_hda2 ? 2U : 3U;
     for (unsigned int i = 0U; i < count; i++) {
+      const uint32_t timeout = (!blended_aol_hda2 && (i == 0U)) ? BLENDED_HDAI_LKAS_TIMEOUT_US : AOL_HOST_REQUEST_TIMEOUT_US;
       blocked |= (addr == (int)addresses[i]) && blended_aol_owned[i] &&
-        (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_tx_ts[i]) <= AOL_HOST_REQUEST_TIMEOUT_US);
+        (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_tx_ts[i]) <= timeout);
     }
   }
   return blocked;

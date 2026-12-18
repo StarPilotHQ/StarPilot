@@ -1157,7 +1157,7 @@ static void hyundai_optional_rx_hook(const CANPacket_t *msg) {
     }
   }
   hyundai_daw_rx(msg);
-  if ((msg->addr == 0x391U) || (msg->addr == 0x50CU)) {
+  if ((msg->addr == 0x391U) || (msg->addr == 0x50CU) || (msg->addr == 0x2B0U)) {
     blended_aol_rx(msg);
   }
   // The unselected physical alternative does not renew mandatory RX health.

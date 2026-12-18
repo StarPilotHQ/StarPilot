@@ -236,13 +236,13 @@ class TestHyundaiBlendedAlphaAol(unittest.TestCase):
     self.safety.aol_set_host_request(mask)
     return self.safety.aol_get_permission_mask()
 
-  def feed(self, *, button=0, lda=False, gas=False, brake=False, available=True, omit=None):
+  def feed(self, *, button=0, lda=False, gas=False, brake=False, available=True, omit=None, speed=0):
     self.safety.set_timer(self.now)
     c = self.counter
     self.counter += 1
     messages = (
       ('EMS16', {'AliveCounter': c % 4, 'CF_Ems_AclAct': int(gas)}, True),
-      ('WHL_SPD11', {'WHL_SPD_AliveCounter_LSB': c % 4, 'WHL_SPD_AliveCounter_MSB': (c // 4) % 4}, True),
+      ('WHL_SPD11', {'WHL_SPD_FL': speed, 'WHL_SPD_AliveCounter_LSB': c % 4, 'WHL_SPD_AliveCounter_MSB': (c // 4) % 4}, True),
       ('TCS13', {'AliveCounterTCS': c % 8, 'ACCEnable': 0 if available else 1,
                  'DriverOverride': 2 if brake else 0}, True),
       ('MDPS12', {'CR_Mdps_StrColTq': 0}, False),
@@ -547,6 +547,42 @@ class TestHyundaiBlendedAlphaAol(unittest.TestCase):
     self.feed()
     self.feed(lda=True)
     self.assertEqual(self.request(1), 0 if self.release else 1)
+
+  def test_hdai_stock_neutral_turn_and_missing_release(self):
+    from opendbc.car.hyundai.hyundaican import hyundai_checksum
+
+    def send(counter, active):
+      data = bytearray(self.packer.make_can_msg('LKAS11', 0, {'CR_Lkas_StrToqReq': 0, 'CF_Lkas_ActToi': active, 'CF_Lkas_MsgCount': counter})[1])
+      data[0] = hyundai_checksum(bytes(data[1:]))
+      self.assertTrue(self.safety.safety_tx_hook(common.make_msg(0, 0x340, dat=bytes(data))))
+
+    for case in ('left', 'right', 'idle', 'straight', 'stale', 'status', 'wrong_bus', 'lost_release'):
+      with self.subTest(case=case):
+        self.reset(0x2000)
+        for i in range(9):
+          self.assertTrue(self.safety.safety_rx_hook(self.packer.make_can_msg_safety('SCC11', 0, {})))
+          self.assertTrue(self.safety.safety_rx_hook(self.packer.make_can_msg_safety(
+            'SCC12', 0, {'COUNTER': self.counter % 16, 'MainMode_ACC': 1, 'ACCMode': 0})))
+          self.feed(lda=i == 8, speed=0 if case == 'idle' else 10)
+        self.assertEqual(self.request(1), 1)
+        send(0, True)
+        anchor = self.now - 10_000
+        angle = {'right': -1200, 'straight': 849}.get(case, 1200)
+        sas = angle.to_bytes(2, 'little', signed=True) + bytes([0, 0 if case == 'status' else 7, 0, 0])
+        self.safety.safety_rx_hook(common.make_msg(2 if case == 'wrong_bus' else 0, 0x2B0, dat=sas))
+        if case != 'lost_release':
+          self.safety.set_timer(anchor + (20_001 if case == 'stale' else 10_000))
+          send(1, False)
+          if case not in ('left', 'right'):
+            self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), 0)
+            continue
+          self.safety.set_timer(anchor + 20_000)
+          send(2, False)
+        self.safety.set_timer(anchor + 40_000)
+        self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), -1)
+        self.safety.set_timer(anchor + 40_001)
+        self.assertEqual(self.safety.safety_fwd_hook(2, 0x340), 0)
+        self.assertFalse(self.safety.get_controls_allowed())
 
   def test_hdai_angle_cut_does_not_interleave_factory_lkas_or_renew_steering(self):
     if self.release:
