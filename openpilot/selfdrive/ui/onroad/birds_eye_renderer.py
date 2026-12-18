@@ -453,7 +453,7 @@ SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft sh
 GPU_SHADOW_ALPHA = 150
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
 OBJECT_CAR = (174, 178, 183)
-OBJECT_CAR_ALPHA = 0.94
+OBJECT_CAR_ALPHA = 1.0
 OBJECT_PERSON = (194, 198, 202)
 OBJECT_CYCLIST = (180, 187, 194)
 OBJECT_LAMPS = ((96, 101, 109),) * 3  # unlit: the detector does not know the light's colour yet
@@ -2068,6 +2068,8 @@ class BirdsEyeRenderer(Widget):
     camera = self.config
     if not self.panel and camera == bem.DEFAULT_CONFIG:
       camera = bem.BirdsEyeConfig(pitch=25.0)
+      if not self.speed_zoom:
+        camera = bem.BirdsEyeConfig(x_min=-8.5, pitch=18.0, fov=32.0)
     view = self._cached('view', (key, self.panel), lambda: bem.view_params(rect, bem.zoomed_config(camera, x_max), yaw=yaw))
     return view, self._reference(rect.height, x_max)
 
@@ -2419,7 +2421,7 @@ class BirdsEyeRenderer(Widget):
       rgb = bem.lead_color(lead.d_rel, lead.v_rel if math.isfinite(lead.v_rel) else 0.0)
       lit = lead.braking or (scene.hard_brake and lead is leads[-1][0])
       gp.car_colours(rgb, LEAD_GLASS, EGO_BRAKE if lit else LEAD_LIGHT, 1.0 if lit else 0.0)
-      gp.mode(beg.MODE_CAR, (1.0, 1.0, 1.0, (1.0 if lead.radar else 0.7) * self.opacity))
+      gp.mode(beg.MODE_CAR, (1.0, 1.0, 1.0, self.opacity))
       gp.draw(lead_mesh, beg.placement(*pose))
     gp.car_colours(EGO_BODY, EGO_GLASS, EGO_BRAKE if scene.braking else EGO_LIGHT, 1.0 if scene.braking else 0.0)
     gp.mode(beg.MODE_CAR, (1.0, 1.0, 1.0, self.opacity))
@@ -4692,7 +4694,7 @@ class BirdsEyeRenderer(Widget):
                   for _, (x, y, h) in self._object_cars)
     palettes = []
     for alpha, _ in self._object_cars:
-      a = int(round(255 * OBJECT_CAR_ALPHA * alpha * self.opacity / 16) * 16)
+      a = min(255, round(255 * OBJECT_CAR_ALPHA * alpha * self.opacity))
       palettes.append(((OBJECT_CAR, a), (LEAD_GLASS, a), (LEAD_LIGHT, a)))
     mesh = _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False)
     gpu = _gpu()
@@ -5065,7 +5067,9 @@ class BirdsEyeRenderer(Widget):
         if entry is None or entry[4] is None:
           entry = [cells, None, None, None, gpu.upload(cells.triangles, cells.colours)]
         kept[id(cells)] = entry
-        batched.append((entry[4], transform, _cell_runs(cells.firsts, picked)))
+        if entry[2] is None or not np.array_equal(entry[2], picked):
+          entry[2], entry[3] = picked, _cell_runs(cells.firsts, picked)
+        batched.append((entry[4], transform, entry[3]))
         continue
       if entry is None or entry[1] != a or not np.array_equal(entry[2], picked):
         calls = cells.calls
@@ -5158,6 +5162,23 @@ class BirdsEyeRenderer(Widget):
   def _route_ops(self, scene, anchor, pose, lateral: float, turn: float, x_max: float, tiles=()) -> list:
     """Draw a continuous route and indicate approximate placement in amber."""
     from openpilot.starpilot.ui.birds_eye_map import to_car
+    distance = getattr(self.navigation, 'distance_m', math.nan)
+    if self._map_locked and scene.valid and math.isfinite(distance) and distance > 0.:
+      # Only use the visible approach. Let the mapped turn take over before the junction.
+      reach = min(scene.draw_distance, x_max, 100.)
+      if distance > reach + 20. and reach > 12. and scene.path is not None:
+        x = scene.grid
+        y = scene.path
+        if len(scene.lanes) >= 3 and np.all(scene.lane_probs[1:3] >= .5):
+          left, right = scene.lanes[1:3]
+          width = right - left
+          centre = (left + right) * .5
+          y = np.where((width >= 2.4) & (width <= 5.) & (np.abs(centre - y) < 1.75), centre, y)
+        ok = (x >= 0.) & (x <= reach) & np.isfinite(y)
+        if np.count_nonzero(ok) >= 3:
+          rgb = _rgba(GPU_ROUTE_RGB, 180 * self.opacity)
+          return [_strip(bem.strip_points(*_ribbon(np.column_stack((x[a:b], y[a:b])), 1.35)), rgb)
+                  for a, b in bem.valid_runs(ok) if b - a >= 2]
     key = (id(anchor), tuple(id(tile) for tile, _ in tiles))
     if self._route_dense[0] != key:
       lines = [_densify(np.asarray(line, dtype=np.float64), ROUTE_STEP).copy() for _, line in anchor.lines if len(line) >= 2]
@@ -5783,12 +5804,18 @@ class BirdsEyeRenderer(Widget):
       at, old_x, old_heading = previous
       if 0. < now - at <= .25 and abs(old_x - x) < 7. and math.cos(old_heading) > 0.:
         approaching = False
+    road_angle = heading
     if approaching:
       # A truncated silhouette can appear to move sideways just as it leaves the image.
       # Use the local road tangent for a weak longitudinal velocity estimate.
       heading = math.atan2(obj.vy, obj.vx) if obj.vx <= -5. or abs(obj.vy) < 1. else heading + math.pi
     elif obj.vx > 3. and obj.score >= 0.8 and obj.unseen <= 0.32:
       heading = math.atan2(obj.vy, obj.vx)
+    if not lead and 0. < x < 55. and 2. < abs(y) < 6.5 and abs(obj.vx) > 3.:
+      axis = road_angle + (math.pi if approaching else 0.)
+      error = math.remainder(heading - axis, math.tau)
+      if abs(error) < math.radians(35):
+        heading = axis + error * min(1., max(0., (abs(error) - math.radians(27)) / math.radians(8)))
     if previous is not None:
       at, old_x, old_heading = previous
       dt = now - at
