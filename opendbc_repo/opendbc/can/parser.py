@@ -34,6 +34,7 @@ class MessageState:
   require_exact_size: bool = False
 
   _raw_fields: tuple[tuple[int, int, int], ...] = field(init=False, default=())
+  _unchecked_fields: tuple[tuple[int, int, int, int, float, float], ...] = field(init=False, default=())
   _raw_little: bool = field(init=False, default=False)
   _raw_big: bool = field(init=False, default=False)
 
@@ -56,6 +57,11 @@ class MessageState:
       self._raw_little |= sig.is_little_endian
       self._raw_big |= not sig.is_little_endian
     self._raw_fields = tuple(fields)
+    if all(sig.calc_checksum is None and sig.type != 1 for sig in self.signals):
+      self._unchecked_fields = tuple(
+        (word, shift, mask, (mask + 1) >> 1 if sig.is_signed else 0, sig.factor, sig.offset)
+        for (word, shift, mask), sig in zip(fields, self.signals, strict=True)
+      )
 
   def rate_limited_log(self, last_update_nanos: int, msg: str) -> None:
     if (last_update_nanos - self.last_warning_log_nanos) >= 1_000_000_000:
@@ -77,27 +83,32 @@ class MessageState:
     if self._raw_fields and len(dat) == self.size:
       words = (int.from_bytes(dat, "little") if self._raw_little else 0,
                int.from_bytes(dat, "big") if self._raw_big else 0)
-      raw_values = [(words[word] >> shift) & mask for word, shift, mask in self._raw_fields]
     else:
-      raw_values = None
+      words = None
 
-    tmp_vals: list[float] = [0.0] * len(self.signals)
-    for i, sig in enumerate(self.signals):
-      tmp = sig.get_raw_value(dat) if raw_values is None else raw_values[i]
-      if sig.is_signed:
-        tmp -= ((tmp >> (sig.size - 1)) & 0x1) * (1 << sig.size)
+    if self._unchecked_fields and words is not None:
+      tmp_vals = [((((words[word] >> shift) & mask) ^ sign) - sign) * factor + offset
+                  for word, shift, mask, sign, factor, offset in self._unchecked_fields]
+    else:
+      raw_values = [(words[word] >> shift) & mask for word, shift, mask in self._raw_fields] if words is not None else None
 
-      if not self.ignore_checksum and sig.calc_checksum is not None:
-        expected_checksum = sig.calc_checksum(self.address, sig, bytearray(dat))
-        if tmp != expected_checksum:
-          checksum_failed = True
-          self.rate_limited_log(nanos, f"checksum failed: received {hex(tmp)}, calculated {hex(expected_checksum)}")
+      tmp_vals: list[float] = [0.0] * len(self.signals)
+      for i, sig in enumerate(self.signals):
+        tmp = sig.get_raw_value(dat) if raw_values is None else raw_values[i]
+        if sig.is_signed:
+          tmp -= ((tmp >> (sig.size - 1)) & 0x1) * (1 << sig.size)
 
-      if not self.ignore_counter and sig.type == 1:  # COUNTER
-        if not self.update_counter(tmp, sig.max_counter):
-          counter_failed = True
+        if not self.ignore_checksum and sig.calc_checksum is not None:
+          expected_checksum = sig.calc_checksum(self.address, sig, bytearray(dat))
+          if tmp != expected_checksum:
+            checksum_failed = True
+            self.rate_limited_log(nanos, f"checksum failed: received {hex(tmp)}, calculated {hex(expected_checksum)}")
 
-      tmp_vals[i] = tmp * sig.factor + sig.offset
+        if not self.ignore_counter and sig.type == 1:  # COUNTER
+          if not self.update_counter(tmp, sig.max_counter):
+            counter_failed = True
+
+        tmp_vals[i] = tmp * sig.factor + sig.offset
 
     # must have good counter and checksum to update data
     if checksum_failed or counter_failed:
