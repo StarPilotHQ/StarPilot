@@ -183,3 +183,29 @@ def test_diagnostics_reset_on_disabled_update(vehicle_model):
   assert controller.resume_limit_error_deg == 0.0
   assert controller.cooperative_limit_error_deg == 0.0
   assert controller.cooperative_offset_deg == 0.0
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_model_y_turn_lead_tracks_motion_and_resets(direction):
+  controller = CarController(DBC[CAR.TESLA_MODEL_Y], get_safety_CP())
+  state = make_car_state(speed=5.0).out
+  state.canValid = True
+  state.steeringPressed = state.canTimeout = state.steerFaultTemporary = state.steerFaultPermanent = False
+  for angle in range(0, 200, 2):
+    target = direction * angle
+    state.steeringAngleDeg = direction * max(0, angle - 24)
+    shaped = controller._turn_target(target, state, True)
+    assert 0 <= direction * (shaped - target) <= 12
+    if angle > 100:
+      assert direction * (shaped - target) > 5
+  state.steeringAngleDeg = target
+  assert controller._turn_target(target, state, True) == target
+  for signal, value in (('steeringPressed', True), ('steeringTorque', 1.0), ('canValid', False),
+                        ('canTimeout', True), ('steerFaultTemporary', True), ('steerFaultPermanent', True),
+                        ('vEgo', 2.0), ('vEgo', 10.0)):
+    original = getattr(state, signal)
+    setattr(state, signal, value)
+    assert controller._turn_target(0., state, True) == 0.
+    setattr(state, signal, original)
+    assert controller._turn_target(target, state, True) == target
+  assert controller._turn_target(0., state, False) == 0.

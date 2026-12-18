@@ -8,7 +8,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.preap.stock import PreAPStockCarController
 from opendbc.car.tesla.hw1 import HW1CarController
-from opendbc.car.tesla.values import CAR, CarControllerParams, TeslaSafetyFlags
+from opendbc.car.tesla.values import CAR, CarControllerParams, STEER_THRESHOLD, TeslaSafetyFlags
 from opendbc.car.tesla.coop_steering import CooperativeSteeringController
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.tesla.speed_sync import SpeedSynchronizer, selected as speed_sync_selected, sync_controller
@@ -32,6 +32,8 @@ class CarController(CarControllerBase):
       self.hw1 = HW1CarController(dbc_names, CP)
       return
     self.apply_angle_last = 0
+    self.filtered_turn_angle = None
+    self.turn_lead = 0.0
     self.last_accelerator_pressed_ns = 0
     self.coop_steer = CooperativeSteeringController()
     self.coop_enabled = (CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and
@@ -42,6 +44,29 @@ class CarController(CarControllerBase):
 
     # Vehicle model used for lateral limiting
     self.VM = VehicleModel(get_safety_CP())
+
+  def _turn_target(self, target, state, active):
+    if (not active or state.steeringPressed or abs(state.steeringTorque) >= STEER_THRESHOLD or
+        state.steerFaultTemporary or state.steerFaultPermanent or not state.canValid or state.canTimeout or
+        not 2.0 < state.vEgo < 10.0):
+      self.filtered_turn_angle = None
+      self.turn_lead = 0.0
+      return target
+
+    if self.filtered_turn_angle is None:
+      self.filtered_turn_angle = target
+    # Follow changes in the target, with no additional angle once the wheel catches up.
+    self.filtered_turn_angle += (target - self.filtered_turn_angle) / 6.0
+    lead = target - self.filtered_turn_angle
+    error = target - state.steeringAngleDeg
+    turn = float(np.clip((abs(target) - 12.0) / 30.0, 0.0, 1.0))
+    speed = min(1.0, state.vEgo - 2.0, (10.0 - state.vEgo) / 3.0)
+    correction = min(abs(lead), abs(error) * 0.65, 12.0) if lead * error > 0.0 else 0.0
+    desired = float(np.copysign(correction * turn * speed, lead))
+    self.turn_lead += float(np.clip(desired - self.turn_lead, -0.6, 0.6))
+    if self.turn_lead * error <= 0.0:
+      self.turn_lead = 0.0
+    return target + self.turn_lead
 
   def update(self, CC, CS, now_nanos):
     if self.CP.carFingerprint == CAR.TESLA_MODEL_S_PREAP:
@@ -62,7 +87,10 @@ class CarController(CarControllerBase):
 
     if self.frame % 2 == 0:
       # Angular rate limit based on speed
-      self.apply_angle_last = apply_steer_angle_limits_vm(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
+      target = actuators.steeringAngleDeg
+      if self.coop_enabled and self.CP.carFingerprint == CAR.TESLA_MODEL_Y:
+        target = self._turn_target(target, CS.out, lat_active)
+      self.apply_angle_last = apply_steer_angle_limits_vm(target, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CarControllerParams, self.VM)
 
       command_angle, lat_active = self.coop_steer.update(self.apply_angle_last, lat_active, self.coop_enabled, CS, self.VM)
@@ -70,11 +98,11 @@ class CarController(CarControllerBase):
       if self.coop_enabled and lat_active:
         self.steering_limit_info = {
           "valid": True, "monoTime": now_nanos,
-          "modelLimitErrorDeg": abs(actuators.steeringAngleDeg - self.apply_angle_last),
+          "modelLimitErrorDeg": abs(target - self.apply_angle_last),
           "resumeLimitErrorDeg": self.coop_steer.resume_limit_error_deg,
           "cooperativeLimitErrorDeg": self.coop_steer.cooperative_limit_error_deg,
           "cooperativeOffsetDeg": self.coop_steer.cooperative_offset_deg,
-          "combinedLimitErrorDeg": abs(actuators.steeringAngleDeg + self.coop_steer.cooperative_offset_deg - command_angle),
+          "combinedLimitErrorDeg": abs(target + self.coop_steer.cooperative_offset_deg - command_angle),
         }
       can_sends.append(self.tesla_can.create_steering_control(command_angle, lat_active))
 
