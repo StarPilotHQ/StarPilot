@@ -4823,6 +4823,7 @@ class BirdsEyeRenderer(Widget):
           continue
       elif o.track_id and not o.crossing and not o.side:
         cx, cy, heading = self._vehicle_pose(scene, o, o.x, o.y, heading)
+        cy = self._passing_offset(scene, o, cx, cy, heading)
         supported = bool(segments) and math.cos(heading) > 0.95 and self._flow_supported(o, segments)
         if supported:
           heading += math.pi
@@ -6065,6 +6066,29 @@ class BirdsEyeRenderer(Widget):
       return [_fan(outline, _rgba(rgb, fill * alpha * self.opacity)),
               _strip(bem.ring_strip(outline, GHOST_OUTLINE), _rgba(rgb, 255 * alpha * self.opacity))]
     return self._cached('ghost', (self.opacity, side, width, rgb, alpha), build)
+
+  @staticmethod
+  def _passing_offset(scene, obj, cx, cy, heading):
+    """Reduce inward bias as a neighbouring car passes the narrow camera edge."""
+    if (obj.side or obj.crossing or not obj.moving or obj.score < .8 or obj.vx <= 10. or
+        not 3. < obj.x < 10. or abs(heading) >= .15 or obj.y * cy <= 0. or
+        (scene.v_ego or 0.) <= 12. or scene.lane_change_state or abs(obj.vy) >= 1.2):
+      return cy
+    # Use the continuous track bearing. The last camera ray can disappear
+    # between packets as its predicted depth passes the near cutoff.
+    bearing = abs(obj.y) / obj.x
+    if not (.35 < bearing < .8 and len(scene.lanes) == 4 and len(scene.lane_probs) >= 3
+            and min(scene.lane_probs[1:3]) > .8):
+      return cy
+    edge = bem.lateral_at(scene.grid, scene.lanes[1 if cy < 0. else 2], cx, math.nan)
+    gap = abs(cy) - abs(edge)
+    # Release before the centre crosses the line. Never move a track from
+    # inside our lane to the adjacent one, even if the display pose lags.
+    if not (cy * edge > 0. and 1.3 < abs(edge) < 2.3 and .2 < gap < 1.35 and abs(obj.y) > abs(edge) + .2):
+      return cy
+    weight = min(1., (bearing - .35) / .08, (.8 - bearing) / .16, (gap - .2) / .28,
+                 (10. - obj.x) / 2., obj.x - 3., (1.2 - abs(obj.vy)) / .45)
+    return cy + math.copysign(min(1.35 - gap, bearing * 1.3, .55) * weight, cy)
 
   def _vehicle_pose(self, scene, obj, x: float, y: float, heading: float, *, lead=False) -> tuple[float, float, float]:
     """Keep a single display pose across changes of lead source. x is the rear bumper."""

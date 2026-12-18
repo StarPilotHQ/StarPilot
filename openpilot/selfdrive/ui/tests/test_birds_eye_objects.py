@@ -1512,3 +1512,27 @@ def test_slow_lead_release_margin_expires(side, age, offset, speed, match):
     view._lead_poses(view.scene, pv)
   assert (76 in view._lead_cars) == match
   assert view._lead_matches[76][0] == 1.
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_adjacent_pass_releases_on_crossing_or_weak_lane(side):
+  from dataclasses import replace
+  import numpy as np
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  scene = SimpleNamespace(grid=np.array([0., 12.]), lanes=[np.full(2, y) for y in (-5.5, -1.9, 1.9, 5.5)],
+                          lane_probs=[.8, .95, .95, .8], lane_change_state=0, v_ego=24.)
+  car = Shown(VEHICLE, 5., side * 2.6, 1., True, track_id=8, score=.96, vx=20., vy=-side * .5)
+  def offset(o, y=2.6, h=0.):
+    return side * BirdsEyeRenderer._passing_offset(scene, o, o.x + 2.3, side * y, h)
+  assert offset(car) == pytest.approx(3.15)
+  assert offset(replace(car, ray=.48 * side)) == offset(car)
+  for change in (dict(vx=-20.), dict(vy=-side * 1.3), dict(x=18.), dict(side=True),
+                 dict(crossing=1.), dict(moving=False), dict(y=1.8 * side), dict(score=.6)):
+    assert offset(replace(car, **change)) == 2.6
+  assert offset(car, 1.85) == 1.85
+  assert offset(car, h=.25) == 2.6
+  scene.lane_change_state = 1
+  assert offset(car) == 2.6
+  scene.lane_change_state = 0
+  scene.lane_probs[2] = .4
+  assert offset(car) == 2.6
