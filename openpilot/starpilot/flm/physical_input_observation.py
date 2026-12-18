@@ -36,9 +36,14 @@ def _typed_body(item):
   raise ValueError('physical exact original body primitive')
 
 
+# _typed_body builds a fresh tree containing only primitives and lists.
+# Reuse the encoder and avoid tracking cycles a second time in that tree.
+_BODY_ENCODER = json.JSONEncoder(separators=(',', ':'), allow_nan=False, check_circular=False)
+
+
 def _body_digest_original(value):
   """Bit/type exact original primitives, including CAN bytes and signed zero."""
-  return hashlib.sha256(json.dumps(_typed_body(value), separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+  return hashlib.sha256(_BODY_ENCODER.encode(_typed_body(value)).encode()).hexdigest()
 
 
 def _exact_primitive_body(value):
