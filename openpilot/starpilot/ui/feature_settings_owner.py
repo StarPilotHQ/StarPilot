@@ -56,6 +56,7 @@ from openpilot.starpilot.speed_limits.offset_document import MPH_TO_MPS
 from openpilot.starpilot.speed_limits.runtime_settings import (
   ADVANCE_BYTES, ADVANCE_KEYS, CONFIRMATION_CHOICES,
   PEDAL_OVERRIDE_BYTES, PEDAL_OVERRIDE_CHOICES, PEDAL_OVERRIDE_KEY, SOURCE_PRIORITY_KEYS, WHEEL_OVERRIDE_KEY, PedalOverride,
+  VISION_MINIMUM_KEY, VISION_MINIMUM_MPH,
 )
 from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
@@ -67,7 +68,7 @@ from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, LEGACY_KEY
 from openpilot.starpilot.ui.torque_feature import TorqueFeature
 from openpilot.starpilot.ui.controller_feature import ControllerFeature, SETUP_ACTION
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner
-from openpilot.starpilot.ui.slc_policy_feature import SLC_ADVANCE_CHOICES, policy_rows
+from openpilot.starpilot.ui.slc_policy_feature import SLC_ADVANCE_CHOICES, VISION_MINIMUM_CHOICES, policy_rows, vision_minimum_row
 from openpilot.starpilot.longitudinal.profile_preferences import read_document_value, read_profile_health
 from openpilot.starpilot.ui.long_profile_feature import (
   LongProfileFeature,
@@ -1170,6 +1171,7 @@ class FeatureSettingsOwner:
           (source, *choices) if valid and source not in choices else choices,
           available=source_allowed and valid and readable and (len(choices) > 1 or source != "Dashboard"),
           reason=reason, capability=source_capability))
+      rows.append(vision_minimum_row(self._value, allowed=allowed))
       rows.extend(offset_rows)
       title = "Speed Limit Controller"
     elif page == FeaturePage.LANE:
@@ -1568,7 +1570,7 @@ class FeatureSettingsOwner:
     elif key.startswith(LONG_PREFIX):
       source_key = PERSONALITY_PROFILES_PARAM
       group = "long"
-    elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY):
+    elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY, VISION_MINIMUM_KEY):
       source_key = key
       long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
@@ -1712,6 +1714,10 @@ class FeatureSettingsOwner:
         if request.value not in CONFIRMATION_CHOICES.values():
           return False
         encoded = next(mode for mode, label in CONFIRMATION_CHOICES.items() if label == request.value)
+      elif key == VISION_MINIMUM_KEY:
+        if request.value not in VISION_MINIMUM_CHOICES:
+          return False
+        encoded = VISION_MINIMUM_MPH[VISION_MINIMUM_CHOICES.index(request.value)]
       elif key in ADVANCE_KEYS:
         _, raw, valid = self._value(key)
         if (request.value not in SLC_ADVANCE_CHOICES or request.value != 'Off' and
@@ -1825,7 +1831,7 @@ class FeatureSettingsOwner:
         return result.committed and result.verified
       if source_key in BOOL_DEFAULTS:
         self.params.put_bool(source_key, encoded == "1", block=True)
-      elif source_key in (*ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY):
+      elif source_key in (*ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY, VISION_MINIMUM_KEY):
         self.params.put(source_key, int(encoded), block=True)
       elif source_key == AOL_THRESHOLD:
         self.params.put(source_key, encoded, block=True)

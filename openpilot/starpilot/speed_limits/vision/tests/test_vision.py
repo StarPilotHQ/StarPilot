@@ -433,6 +433,38 @@ class TestVision(unittest.TestCase):
     confirmed = Runtime(parse({'SpeedLimitController': True, 'SLCConfirmation': 1,
                                'SLCPriority1': 'Vision', 'SLCPriority2': 'Dashboard'}),
                         session_id='trial', vision_enabled=True, vision_control_qualified=True)
+    from openpilot.starpilot.speed_limits.runtime_settings import VISION_MINIMUM_KEY
+    from openpilot.starpilot.speed_limits.offset_document import MPH_TO_MPS
+
+    original_speed = evidence.speedMps
+    for minimum, speed, should_select_vision in ((0, 15, True), (20, 15, False), (20, 20, True), (20, 25, True)):
+      evidence.speedMps = speed * MPH_TO_MPS
+      filtered = Runtime(parse({'SpeedLimitController': True, 'SLCConfirmation': 1,
+                                'SLCPriority1': 'Vision', 'SLCPriority2': 'Dashboard',
+                                VISION_MINIMUM_KEY: minimum}), session_id='trial',
+                         vision_enabled=True, vision_control_qualified=True)
+      state = filtered.step(sm, cp, now_ns=2_000_000_000, now_boot_ns=6_000_000_000).message.slcState
+      self.assertEqual(state.source == 'vision', should_select_vision)
+      self.assertEqual(state.hasPending, should_select_vision)
+      self.assertEqual(filtered.vision_diagnostic.kind, ObservationKind.VALID)
+
+    evidence.speedMps = 15 * MPH_TO_MPS
+    dashboard.status = 'valid'
+    dashboard.speedMps = 15 * MPH_TO_MPS
+    dashboard.producerSessionId = 'card-a'
+    dashboard.episode = 1
+    dashboard.observedMonoTime = 1_980_000_000
+    dashboard.validUntilMonoTime = 2_200_000_000
+    sm.advance(2_000_000_000)
+    filtered = Runtime(parse({'SpeedLimitController': True, 'SLCConfirmation': 1, 'SLCPriority1': 'Vision',
+                              'SLCPriority2': 'Dashboard', VISION_MINIMUM_KEY: 20}), session_id='trial',
+                       vision_enabled=True, vision_control_qualified=True)
+    state = filtered.step(sm, cp, now_ns=2_000_000_000, now_boot_ns=6_000_000_000).message.slcState
+    self.assertEqual(state.source, 'dashboard')
+    self.assertTrue(state.hasPending)
+    dashboard.status = 'unknown'
+    evidence.speedMps = original_speed
+
     first = confirmed.step(sm, cp, now_ns=2_000_000_000, now_boot_ns=6_000_000_000)
     self.assertEqual(first.message.slcState.source, 'vision')
     self.assertTrue(first.message.slcState.hasPending)
