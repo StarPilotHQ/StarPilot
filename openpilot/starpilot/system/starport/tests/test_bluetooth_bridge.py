@@ -416,9 +416,9 @@ def test_projection_phone_class_is_journaled_and_restored_after_a_crash(tmp_path
   phone.acquire.assert_called_once_with(phone_class=True)
   lease.process_lock.close()
   second = owner(tmp_path, state, bluez)
-  second.set_class = Mock(return_value=True)
+  bluez.set_class = Mock(return_value=True)
   assert second.recover_phone_role() is True
-  second.set_class.assert_called_once_with(4, 5)
+  bluez.set_class.assert_called_once_with(4, 5)
   second.close()
 
 
@@ -432,9 +432,9 @@ def test_pairing_window_phone_class_is_journaled_and_restored_after_a_crash(tmp_
   phone.acquire.assert_called_once_with(phone_class=True)
   lease.process_lock.close()
   second = owner(tmp_path, state, bluez)
-  second.set_class = Mock(return_value=True)
+  bluez.set_class = Mock(return_value=True)
   assert second.recover_phone_role() is True
-  second.set_class.assert_called_once_with(4, 5)
+  bluez.set_class.assert_called_once_with(4, 5)
   second.close()
 
 
@@ -448,9 +448,9 @@ def test_projection_without_phone_class_keeps_the_old_journal(tmp_path):
   phone.acquire.assert_called_once_with(phone_class=False)
   lease.process_lock.close()
   second = owner(tmp_path, state, bluez)
-  second.set_class = Mock(return_value=True)
+  bluez.set_class = Mock(return_value=True)
   assert second.recover_phone_role() is True
-  second.set_class.assert_not_called()
+  bluez.set_class.assert_not_called()
   second.close()
 
 

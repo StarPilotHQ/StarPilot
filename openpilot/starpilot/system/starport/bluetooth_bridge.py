@@ -229,7 +229,7 @@ class SharedBluetoothOwner(BluetoothOwner):
     self._restore_visibility(client, data['path'], data['sender'], data['pairable'], data['discoverable'])
     original = data.get('device_class')
     if original is not None and client.adapter_identity()[::2] == (data['path'], data['sender']):
-      self.set_class((original >> 8) & 0x1F, (original >> 2) & 0x3F)
+      client.set_class((original >> 8) & 0x1F, (original >> 2) & 0x3F)
     self.journal_path.unlink()
 
   def recover_phone_role(self) -> bool:
