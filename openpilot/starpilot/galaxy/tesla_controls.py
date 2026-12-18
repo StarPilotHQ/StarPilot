@@ -74,8 +74,8 @@ class GalaxyTeslaControls(TeslaControlsFeature):
       notes = list(missing)
       tap, valid = None, row.value != 'Invalid saved assignments'
       default = DEFAULTS.get(DEFAULT_BINDINGS.get(name, {}).get('key') or '', 'Unassigned')
-      choices = tuple(NATIVE)
-      value = DISPLAY.get(row.value, 'Saved action no longer available')
+      choices = tuple(DISPLAY.get(choice, choice) for choice in row.choices if choice not in (AOL_ACTION, 'Toggle NostalgiaMode'))
+      value = DISPLAY.get(row.value, row.value) if row.value in row.choices else 'Saved action no longer available'
       if name == SCREEN:
         notes.append(SCREEN_HELP)
         tap, readable = read_saved(self.owner.params, AOL_KEY, 8)
@@ -99,9 +99,9 @@ class GalaxyTeslaControls(TeslaControlsFeature):
 
   def apply(self, request):
     if not request.key.endswith(':speed') and request.value != AOL_ACTION:
-      if request.value not in NATIVE:
+      if request.value not in NATIVE and not request.value.startswith("Go to "):
         return False
-      request = replace(request, value=NATIVE[request.value])
+      request = replace(request, value=NATIVE.get(request.value, request.value))
     if request.key in (PREFIX + SCREEN, PREFIX + SCREEN + ':speed'):
       return _TapWrite(self.owner, request.related_source).apply(request)
     return super().apply(request)

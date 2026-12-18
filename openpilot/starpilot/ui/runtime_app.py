@@ -88,7 +88,7 @@ from openpilot.starpilot.system.starport.projection_slc_action import SlcActionR
 from openpilot.starpilot.controllers.mode_actions import ModeActionPublisher, producer_available, authority as mode_action_authority
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, INCREASE_SPEED, DECREASE_SPEED, SET_SPEED,
                                                   FORCE_COAST, PULSE_GLIDE, DISENGAGE, TOGGLE_AOL, TRAFFIC, SWITCHBACK, SCREEN_OFF,
-                                                  END_NAVIGATION, end_navigation_action, mapped_actions, saved_navigation_actions)
+                                                  END_NAVIGATION, NAVIGATE_TO, end_navigation_action, mapped_actions, saved_navigation_actions)
 from openpilot.starpilot.favorites.state import FavoriteAction
 from openpilot.starpilot.ui.tesla_speed_actions import TeslaSpeedActions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
@@ -416,12 +416,19 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     return self._resolve_favorite_actions(keys)
 
   def _resolve_favorite_actions(self, keys=None):
+    navigation = {}
+    if keys is None or any(key.startswith(NAVIGATE_TO) for key in keys):
+      navigation = saved_navigation_actions(self._navigation_owner(),
+        lambda: self._favorite_authority() and not getattr(ui_state, "projection_read_only", False))
+      if keys is not None and all(key.startswith(NAVIGATE_TO) for key in keys):
+        return {key: action for key, action in navigation.items() if key in keys}
     actions = mapped_actions(lambda page: self.feature_snapshot(page, favorite=True), self.feature_request,
                              lambda: self.appearance_owner.snapshot(self.profile), self.appearance_owner.apply, requested_keys=keys)
     actions.update(layout_actions(ui_state.params, str(self.profile),
                                   lambda: self._settings_preference_authority() or self._favorite_authority(),
                                   lambda: self.adapter.invalidate_appearance(), requested_keys=keys))
     actions.update(self._native_favorite_actions())
+    actions.update(navigation)
     return actions if keys is None else {key: action for key, action in actions.items() if key in keys}
 
   def native_favorite_actions(self, bookmark, personality):

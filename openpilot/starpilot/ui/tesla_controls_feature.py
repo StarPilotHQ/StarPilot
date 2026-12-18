@@ -1,10 +1,12 @@
 """Vehicle input assignments shared by native settings and Galaxy."""
 import json
+from collections import Counter
 from openpilot.starpilot.common.car_control_config import (PARAM, MAX_ASSIGNMENT_BYTES, INPUTS, MODELS, SPEED_SET, SPEED_RESUME, STALK_HOLD, STALK_TAP,
   STALK_TAP_FULL, WHEEL_HOLDS, DEFAULT_BINDINGS, FIXED_BINDINGS, NO_ACTION, comma_speed, effective_bindings, parse_assignments,
   vehicle_supported, screen_reserved)
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL, FORCE_COAST, PULSE_GLIDE, DISENGAGE, SELFIE,
-                                                   SCREEN_OFF, TRAFFIC, SWITCHBACK, FEATURE_KEYS, APPEARANCE_KEYS)
+                                                   SCREEN_OFF, TRAFFIC, SWITCHBACK, FEATURE_KEYS, APPEARANCE_KEYS, NAVIGATE_TO,
+                                                   saved_navigation_actions)
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow
@@ -60,6 +62,17 @@ class TeslaControlsFeature:
     from opendbc.car.tesla.screen_button import screen_tap_supported
     return screen_tap_supported(cp)
 
+  def navigation_options(self):
+    from openpilot.starpilot.navigation.owner import NavigationOwner
+    owner = NavigationOwner()
+    try:
+      actions = saved_navigation_actions(owner, lambda: False)
+    finally:
+      owner.close()
+    counts = Counter(action.label for action in actions.values())
+    return {(action.label if counts[action.label] == 1 else f"{action.label} [{key.removeprefix(NAVIGATE_TO)}]"): key
+            for key, action in actions.items()}
+
   def rows(self):
     cp, raw, doc, valid = self.context()
     if cp is None or cp.carFingerprint not in MODELS:
@@ -72,6 +85,7 @@ class TeslaControlsFeature:
     metric_on = metric == b'1'
     bindings = effective_bindings(doc) if valid else {}
     owned = comma_speed(self.owner.params, cp)
+    navigation = self.navigation_options()
     for control, value, amount in SCROLL_INFO:
       amount = amount.format(unit='km/h' if metric_on else 'mph')
       rows.append(FeatureRow('', 'Right scroll wheel / ' + control, value, reason='.\n'.join((*missing, amount))))
@@ -86,14 +100,15 @@ class TeslaControlsFeature:
       fixed = name in FIXED_BINDINGS
       binding = bindings.get(name, {})
       key = binding.get('key', '')
-      choice = next((name for name, value in OPTIONS.items() if value == key), 'Unavailable saved action')
+      options = OPTIONS | navigation if name.startswith('right_wheel_') else OPTIONS
+      choice = next((name for name, value in options.items() if value == key), 'Unavailable saved action')
       if aol_on:
         choice = AOL_ACTION
       notes = [*missing, *([SET_SPEED_NEEDS] if key == SPEED_SET and not owned else []),
                *([AOL_PENDING] if reserved and not aol_on else [AOL_NOTE] if aol else [])]
       help_text = '.\n'.join(notes)
       rows.append(FeatureRow(PREFIX + name, group + ' / ' + label, choice if valid else 'Invalid saved assignments', raw,
-        tuple(OPTIONS) + ((AOL_ACTION,) if aol else ()), available=self.allowed() and valid and not fixed, reason=help_text,
+        tuple(options) + ((AOL_ACTION,) if aol else ()), available=self.allowed() and valid and not fixed, reason=help_text,
         vehicle_fingerprint=self.owner.vehicle_fingerprint()))
       if key == SPEED_SET:
         value = binding.get('value')
@@ -134,9 +149,12 @@ class TeslaControlsFeature:
       aol = name == SCREEN and request.value == AOL_ACTION
       if aol and not self.aol_supported(cp):
         return False
-      if (request.value not in OPTIONS and not aol) or request.dependencies or request.display_unit:
+      options = OPTIONS
+      if name.startswith('right_wheel_') and request.value not in OPTIONS:
+        options = OPTIONS | self.navigation_options()
+      if (request.value not in options and not aol) or request.dependencies or request.display_unit:
         return False
-      key = '' if aol else OPTIONS[request.value]
+      key = '' if aol else options[request.value]
       if key:
         updated['bindings'][name] = {'key': key, 'value': 30 if key == SPEED_SET else None, 'label': request.value}
       elif name in DEFAULT_BINDINGS:

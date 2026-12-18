@@ -98,6 +98,20 @@ def test_unavailable_keyed_action_is_not_invoked(setup):
   assert not calls
 
 
+def test_real_wheel_nudge_starts_saved_navigation(setup, tmp_path):
+  from openpilot.starpilot.favorites.actions import NAVIGATE_TO, saved_navigation_actions
+  from openpilot.starpilot.navigation.owner import NavigationOwner
+
+  navigation = NavigationOwner(tmp_path / 'nav', runtime_source=lambda: None, transient_root=tmp_path / 'boot')
+  initial = navigation.configure({'enabled': True, 'token': 'pk.test'}, '0', True)
+  saved = navigation.favorite({'name': 'Library', 'latitude': 39, 'longitude': -90}, initial['revision'], True)
+  identity = saved['favorites'][0]['id']
+  bind(setup, right_wheel_left=NAVIGATE_TO + identity)
+  keyed_receiver(setup, lambda keys: saved_navigation_actions(navigation, lambda: True))
+  press_nudge(setup)
+  assert navigation.read()['destination']['id'] == identity
+
+
 def test_speed_scroll_keeps_its_own_catalog(setup):
   s = setup
 

@@ -15,7 +15,7 @@ export function validFavorites(data) {
     typeof data.valid === "boolean" && Array.isArray(data.slots) && data.slots.length === 3 &&
     data.slots.every((slot) => slot && typeof slot.enabled === "boolean" && typeof slot.show_onroad === "boolean" &&
       (slot.key === null || typeof slot.key === "string") && typeof slot.label === "string" && slot.label.length <= 32) &&
-    Array.isArray(data.options) && data.options.length <= 128 && data.options.every((option) => option &&
+    Array.isArray(data.options) && data.options.length <= 228 && data.options.every((option) => option &&
       typeof option.key === "string" && typeof option.label === "string" && ["toggle", "enum", "action"].includes(option.kind)) &&
     new Set(data.options.map((option) => option.key)).size === data.options.length &&
     Array.isArray(data.states) && data.states.length === 3 && data.states.every((state, index) => state &&
