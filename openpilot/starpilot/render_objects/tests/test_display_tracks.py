@@ -38,6 +38,38 @@ def _headings(out):
   return [[h for _, (_, _, h), _ in frame] for frame in out]
 
 
+def test_outer_highway_track_needs_independent_sightings():
+  d = DisplayTracks()
+  for k in range(14):
+    t = k * DT
+    last = 0. if k < 3 else .15
+    car = _shown(1, 9., 18., vx=26., moving=True, score=.77, unseen=t - last)
+    assert not d.update([(1., (9., 18., 0.), 1)], [car], t, 26., 0., (), [_track(1, last, 9., 18.)])
+  far = _drive([(k * DT, [(1, 9., 18., 0., 26., 0., 0)]) for k in range(15)], v_ego=26.)
+  assert not far[0] and far[-1][0][0] == 1.
+  near = _drive([(0., [(1, 9., 3.6, 0., 26., 0., 0)])], v_ego=26.)
+  assert near[0][0][0] == 1.
+
+
+def test_highway_clipping_bounds_outward_drift_but_preserves_bearing():
+  d, reference = DisplayTracks(), DisplayTracks()
+  for k in range(9):
+    t = k * DT
+    y = 14. if k < 8 else 21.
+    car = _shown(1, 10., y, vx=26., moving=True)
+    out = d.update([(1., (10., y, 0.), 1)], [car], t, 26., 0., (), [_track(1, t, 10., y)])
+    # Same proposals and motion fit without the outer-camera classification.
+    car.y = 11.
+    expected = reference.update([(1., (10., y, 0.), 1)], [car], t, 26., 0., (), [_track(1, t, 10., y)])
+    if k == 7:
+      assert out[0][1][1] == 14.
+    if k == 8:
+      x, lateral, _ = out[0][1]
+      assert 14. < lateral <= 14.13
+      ref_x, ref_y, _ = expected[0][1]
+      assert ref_y > lateral and math.isclose(lateral / x, ref_y / ref_x)
+
+
 def test_a_parked_car_does_not_flip_when_its_proposal_toggles():
   frames = []
   for k in range(60):

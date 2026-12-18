@@ -321,6 +321,19 @@ class DisplayTracks:
         # Dropping below the fit threshold must not turn a pacing car into a parked one.
         highway_car = (highway and o is not None and x > 12. and abs(math.cos(h)) > .9
                        and not getattr(o, 'crossing', False) and not getattr(o, 'side', False))
+        # A clipped box in the outer camera can report a short forward
+        # distance even when its range across the road is very uncertain.
+        oblique = (highway and o is not None and x > 0. and abs(o.y) > 12. and
+                   not getattr(o, 'crossing', False) and not getattr(o, 'side', False))
+        supported = False
+        if oblique and b.shown_since is None:
+          # Count actual camera observations, never extrapolated frames.
+          samples = [p[0] for p in b.history if now - p[0] <= .9]
+          supported = abs(o.y) < 16. and o.vx > 12. and abs(o.vy) < 5. and b.score >= .65
+          strong = b.score >= .84
+          if not supported and (len(samples) < (2 if strong else 4) or samples[-1] - samples[0] < (.12 if strong else .48)):
+            b.seen = now
+            continue
         if highway_car and o.unseen < .2 and o.score >= .68 and o.vx > 8. and abs(o.vy) < 5.:
           c, s = math.cos(ph), math.sin(ph)
           vx, vy = c * o.vx - s * o.vy, s * o.vx + c * o.vy
@@ -339,6 +352,7 @@ class DisplayTracks:
         motorway = (v_ego is not None and v_ego > 22. and x > 12. and (math.cos(h) > .9 or b.cruise is not None)
                     and (b.moving or b.cruise is not None) and 0. < dt < .2 and elapsed < .25)
         limit = max(14., .4 * x) if motorway else MAX_STEP_M * 3
+        old_wx, old_wy = b.wx, b.wy
         if b.shown_since is None or (math.hypot(wx - px, wy - py) > limit and not replaced):
           b.wx, b.wy = wx, wy
         else:
@@ -351,6 +365,16 @@ class DisplayTracks:
             if correction > 0.:
               k = min(k, (4. if b.cruise and x > 25. else 7.) * dt / correction)
           b.wx, b.wy = px + k * ex, py + k * ey
+        if oblique and b.shown_since is not None and 0. < elapsed <= .2 and math.cos(h) > .9:
+          # Size-based range drifts outward as a passing car is clipped.
+          # Bound outward motion across the road, preserving the bearing
+          # and allowing an immediate move back toward the camera.
+          _, old_y = self._to_car(old_wx, old_wy)
+          cx, cy = self._to_car(b.wx, b.wy)
+          reach = abs(old_y) + (2.5 if o.unseen < .2 else .5) * elapsed
+          if 0. < cx < 35. and old_y * cy > 0. and abs(cy) > reach and abs(old_y) > 8.:
+            scale = reach / abs(cy)
+            b.wx, b.wy = self._to_world(cx * scale, cy * scale)
         if fresh or (r is None and o is not None and o.unseen < 0.01):
           # The tracker's own speed counts when it is clearly fast on two updates running and they agree.
           speed = math.hypot(o.vx, o.vy) if o is not None else 0.0
@@ -375,7 +399,7 @@ class DisplayTracks:
           continue
         # Behind a much clearer car, require independent sightings instead of
         # counting frames that just carry the same box forward.
-        if highway_car and b.shown_since is None and (not clear or (x > 35. and b.score < .82)):
+        if highway_car and not supported and b.shown_since is None and (not clear or (x > 35. and b.score < .82)):
           samples = [p[0] for p in b.history if now - p[0] <= .85]
           if len(samples) < 3 or samples[-1] - samples[0] < .24:
             continue
@@ -399,7 +423,7 @@ class DisplayTracks:
           if in_view(cx, cy) and not self._occluded(cx, cy, blockers):
             fade *= max(0.0, 1.0 - (o.unseen - STALE_IN_VIEW_S) / STALE_FADE_S)
         level = alpha * fade
-        if highway_car and x > 18.:
+        if (highway_car and x > 18.) or oblique:
           if o.score < .7 and (self._occluded(o.x, o.y, foreground) or
                               (o.unseen > .19 and abs(o.vy) > 2.5 and o.vx < .5 * v_ego)):
             level = 0.
