@@ -258,7 +258,8 @@ export const LiveCameraPage = {
       this.relayBusy = busy
       this.relayMessage = ""
       try {
-        const result = await post(this.live.fetcher, "./api/cameras/live/relay", body, 20000)
+        // Cloudflare can take ~15 s to answer the comma on some cellular carriers
+        const result = await post(this.live.fetcher, "./api/cameras/live/relay", body, 45000)
         if (result.status === 401) { this.unauthorized(); return }
         this.relayTone = result.ok ? "success" : "warn"
         this.relayMessage = result.ok ? success : result.data.error || "The relay could not be saved."
