@@ -76,7 +76,8 @@ class TestHondaMvlStock(unittest.TestCase):
           check_physical_pcm_camera_override_cancel_and_validated_arrival_expiry(word, experience)
 
   def test_unqualified_mvl_words_and_independent_axis_have_no_transmit_table(self):
-    for word, experience in ((64, 0), (82, 0), (83, 0), (80, 1), (80, 33), (81, 1), (81, 33)):
+    # 82/83 are the Accord 11G openpilot-longitudinal words, see test_honda_mvl_long.py
+    for word, experience in ((64, 0), (66, 0), (80, 1), (80, 33), (81, 1), (81, 33), (82 | 32, 0), (82 | 4, 0)):
       with self.subTest(word=word, experience=experience):
         check_unqualified_mvl_words_and_independent_axis_have_no_transmit_table(word, experience)
 

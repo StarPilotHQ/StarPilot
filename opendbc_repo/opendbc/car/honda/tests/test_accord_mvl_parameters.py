@@ -28,9 +28,10 @@ def test_original_accord11_geometry_and_stock_controller_parameters(alpha, relea
   assert list(cp.lateralTuning.pid.kiBP) == [0.0]
   assert list(cp.lateralTuning.pid.kpV) == pytest.approx([0.115])
   assert list(cp.lateralTuning.pid.kiV) == pytest.approx([0.052])
-  assert cp.safetyConfigs[-1].safetyParam == (81 if alternate_brake else 80)
-  assert cp.pcmCruise and not cp.openpilotLongitudinalControl
-  assert not cp.alphaLongitudinalAvailable
+  long = alpha and not release
+  assert cp.safetyConfigs[-1].safetyParam == (80 | (2 if long else 0) | (1 if alternate_brake else 0))
+  assert cp.pcmCruise != long and cp.openpilotLongitudinalControl == long
+  assert cp.alphaLongitudinalAvailable == (not release)
   ci = CarInterface(cp)
   assert ci.CC.CP.steerRatio == pytest.approx(16.7)
   assert ci.CC.accord_mvl_stock is not None

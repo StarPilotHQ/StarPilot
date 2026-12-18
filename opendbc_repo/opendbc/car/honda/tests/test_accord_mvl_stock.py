@@ -13,12 +13,12 @@ def final_cp(alpha=False, release=False):
   return CarInterface.get_params(CAR.HONDA_ACCORD_11G, fingerprint, [], alpha, release, False)
 
 
-@pytest.mark.parametrize("alpha,release", ((False, False), (True, False), (True, True)))
+@pytest.mark.parametrize("alpha,release", ((False, False), (False, True), (True, True)))
 def test_factory_keeps_stock_acc_without_long_handover(alpha, release):
   cp = final_cp(alpha, release)
   assert cp.safetyConfigs[0].safetyParam == 80
   assert cp.pcmCruise and not cp.openpilotLongitudinalControl
-  assert not cp.alphaLongitudinalAvailable
+  assert cp.alphaLongitudinalAvailable == (not release)
   assert qualified(cp)
   assert CarInterface(cp).CC.accord_mvl_stock is not None
   for word in (16, 18, 82, 112, 114):
@@ -27,6 +27,15 @@ def test_factory_keeps_stock_acc_without_long_handover(alpha, release):
   cp = final_cp()
   cp.alternativeExperience = 32
   assert qualified(cp)
+
+
+def test_alpha_long_hands_over_to_the_canfd_long_profile():
+  cp = final_cp(alpha=True)
+  assert cp.alphaLongitudinalAvailable
+  assert cp.openpilotLongitudinalControl and not cp.pcmCruise
+  assert cp.safetyConfigs[0].safetyParam == 82
+  # the long profile is not the stock profile: no stock ownership, no AOL
+  assert not qualified(cp)
 
 
 def test_real_parser_controller_camera_button_cadence_and_override_exclusion():
@@ -67,7 +76,7 @@ def test_real_parser_controller_camera_button_cadence_and_override_exclusion():
   assert pulses == [500, 504, 508]
 
 
-@pytest.mark.parametrize("alpha,release", ((False, False), (True, False), (True, True)))
-def test_actual_card_publication_and_disabled_controls_remains_stock80(alpha, release, monkeypatch):
+@pytest.mark.parametrize("alpha,release,word", ((False, False, 80), (True, False, 82), (True, True, 80)))
+def test_actual_card_publication_and_disabled_controls(alpha, release, word, monkeypatch):
   from opendbc.car.honda.tests.test_stock_startup import exercise_startup
-  exercise_startup(CAR.HONDA_ACCORD_11G, alpha, release, False, 80, monkeypatch)
+  exercise_startup(CAR.HONDA_ACCORD_11G, alpha, release, False, word, monkeypatch)
