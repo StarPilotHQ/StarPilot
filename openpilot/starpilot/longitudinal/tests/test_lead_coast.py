@@ -298,6 +298,46 @@ class TestAggressiveFactoryFollowAndLeadCoast(unittest.TestCase):
     self.assertFalse(out_stop3)
     self.assertEqual(out_a3, 0.50)
 
+  def test_unhurried_stopped_lead_approach_smoothing_and_fail_closed(self):
+    """Standard/Relaxed soften unhurried stoplight/stopped-lead MPC jerk with strict fail-closed bounds."""
+    rs_stop = _radar(_lead(d_rel=40.0, v_lead=0.0, a_lead=0.0))
+    self.assertEqual(mild_lead_slowdown_context(rs_stop, 8.2, 1.10), (False, 1.0))
+
+    a_std, s_std = smooth_decel_jerk_override(Personality.standard, rs_stop, 8.2, 1.10)
+    self.assertIsNotNone(a_std)
+    self.assertGreater(a_std, 1.05)
+    self.assertLessEqual(a_std, 1.30)
+    self.assertEqual(a_std, s_std)
+    a_rel, _ = smooth_decel_jerk_override(Personality.relaxed, rs_stop, 8.2, 1.40)
+    self.assertIsNotNone(a_rel)
+    self.assertGreater(a_rel, 1.05)
+
+    self.assertEqual(smooth_decel_jerk_override(Personality.aggressive, rs_stop, 8.2, 0.80), (None, None))
+    self.assertEqual(
+      smooth_decel_jerk_override(Personality.standard, rs_stop, 8.2, 1.10, has_custom_profile=True),
+      (None, None),
+    )
+    self.assertEqual(
+      smooth_decel_jerk_override(Personality.standard, _radar(_lead(d_rel=16.0, v_lead=0.0, a_lead=0.0)), 8.2, 1.10),
+      (None, None),
+    )
+    self.assertEqual(
+      smooth_decel_jerk_override(Personality.standard, _radar(_lead(d_rel=25.0, v_lead=0.0, a_lead=0.0)), 8.2, 1.10),
+      (None, None),
+    )
+    self.assertEqual(
+      smooth_decel_jerk_override(Personality.standard, _radar(_lead(d_rel=60.0, v_lead=0.0, a_lead=0.0)), 14.0, 1.10),
+      (None, None),
+    )
+    self.assertEqual(
+      smooth_decel_jerk_override(Personality.standard, _radar(_lead(d_rel=45.0, v_lead=5.0, a_lead=-2.2)), 10.0, 1.10),
+      (None, None),
+    )
+    rs_two = _radar(_lead(d_rel=45.0, v_lead=0.0, a_lead=0.0), _lead(d_rel=14.0, v_lead=0.0, a_lead=0.0))
+    self.assertEqual(smooth_decel_jerk_override(Personality.standard, rs_two, 8.2, 1.10), (None, None))
+    rs_nan = _radar(_lead(d_rel=float("nan"), v_lead=0.0, a_lead=0.0))
+    self.assertEqual(smooth_decel_jerk_override(Personality.standard, rs_nan, 8.2, 1.10), (None, None))
+
 
 if __name__ == "__main__":
   unittest.main()

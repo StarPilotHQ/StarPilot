@@ -232,7 +232,7 @@ def train_from_recent_drives(log_root: str | Path | None = None,
   base_doc = existing_curve.document() if existing_curve is not None else None
   working = LearnedCurve.load(base_doc).curve
   if log_root is None:
-    from openpilot.system.hardware.hw import Paths
+    from openpilot.common.hardware.hw import Paths
     root = Path(Paths.log_root())
   else:
     root = Path(log_root)

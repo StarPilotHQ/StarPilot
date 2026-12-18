@@ -101,6 +101,13 @@ COAST_MIN_DECEL = -0.55          # m/s^2 deepest coast/regen shelf
 COAST_MAX_DECEL = -0.25          # m/s^2 shallowest coast/regen shelf
 COAST_THROTTLE_LIFT_JERK = 1.2   # m/s^3 rapid transition from 0 -> natural coast/regen
 
+# Fail-closed unhurried approach jerk shaping for non-aggressive personalities (Issue #35):
+# softens late stoplight / slowing-traffic MPC brake onset only with ample space and TTC.
+APPROACH_SMOOTH_MIN_DIST_M = 18.0
+APPROACH_SMOOTH_MIN_TTC = 4.0
+APPROACH_SMOOTH_MAX_REQ_BRAKE = 1.4
+APPROACH_SMOOTH_MAX_LEAD_BRAKE = 1.8
+
 
 def personality_follow_seconds(personality=log.LongitudinalPersonality.standard,
                                v_ego: float | None = None, *,
@@ -312,25 +319,71 @@ def mild_lead_slowdown_context(radar_state, v_ego: float, follow_seconds: float)
   return any_slowing, max_urgency
 
 
+def _unhurried_approach_context(radar_state, v_ego: float) -> tuple[bool, float]:
+  """Return (is_unhurried_approach, urgency in [0, 1]) for slowing/stopped-lead approaches.
+
+  Fail-closed: inspects BOTH leadOne and leadTwo; if ANY present lead has invalid telemetry,
+  tight gap (< 18 m), short TTC (< 4.0 s), high kinematic brake demand (> 1.4 m/s^2), or hard
+  lead braking (> 1.8 m/s^2), returns (False, 1.0) so native MPC jerk applies untouched.
+  """
+  if radar_state is None or not math.isfinite(v_ego) or v_ego < COAST_MIN_EGO_SPEED:
+    return False, 1.0
+
+  leads = (getattr(radar_state, 'leadOne', None), getattr(radar_state, 'leadTwo', None))
+  present_metrics = []
+  for lead in leads:
+    if lead is not None and bool(getattr(lead, 'present', False)):
+      metrics = _lead_metrics(lead, v_ego)
+      if metrics is None:
+        return False, 1.0
+      present_metrics.append(metrics)
+
+  if not present_metrics:
+    return False, 1.0
+
+  any_approaching = False
+  max_urgency = 0.0
+  for d_rel, _v_lead, lead_brake, closing, ttc, _headway, req_brake in present_metrics:
+    if (d_rel < APPROACH_SMOOTH_MIN_DIST_M or
+        ttc < APPROACH_SMOOTH_MIN_TTC or
+        req_brake > APPROACH_SMOOTH_MAX_REQ_BRAKE or
+        lead_brake > APPROACH_SMOOTH_MAX_LEAD_BRAKE):
+      return False, 1.0
+    if closing > 0.5 or lead_brake > 0.2:
+      any_approaching = True
+      u_req = req_brake / APPROACH_SMOOTH_MAX_REQ_BRAKE
+      u_ttc = max(0.0, (7.5 - min(ttc, 7.5)) / (7.5 - APPROACH_SMOOTH_MIN_TTC))
+      u_dist = max(0.0, (32.0 - min(d_rel, 32.0)) / (32.0 - APPROACH_SMOOTH_MIN_DIST_M))
+      max_urgency = max(max_urgency, min(1.0, max(u_req, u_ttc, u_dist)))
+
+  return any_approaching, max_urgency
+
+
 def smooth_decel_jerk_override(personality, radar_state, v_ego: float, follow_seconds: float,
                                *, has_custom_profile: bool = False) -> tuple[float | None, float | None]:
-  """Return (acceleration_jerk, speed_jerk) overrides for mild unhurried lead slowdowns.
+  """Return (acceleration_jerk, speed_jerk) overrides for unhurried lead slowdowns & approaches.
 
-  Prevents Aggressive's 0.5x acceleration jerk from stabbing the brakes on minor lead dips
-  while immediately reverting to native 0.5x/1.0x jerk on any urgent braking event.
+  Prevents Aggressive's 0.5x acceleration jerk from stabbing the brakes on minor lead dips and
+  softens Standard/Relaxed stoplight/stopped-lead approaches when ample kinematic room exists,
+  while immediately failing closed to native jerk on any short TTC, tight gap, or urgent stop.
   """
   if has_custom_profile:
     return None, None
   is_mild, urgency = mild_lead_slowdown_context(radar_state, v_ego, follow_seconds)
-  if not is_mild:
-    return None, None
-  if personality == log.LongitudinalPersonality.aggressive:
-    # Smooth coast/regen on gentle dips (1.15x), tapering toward 0.70x as urgency rises;
-    # urgent events bypass this function entirely and get full 0.50x instantly.
-    jerk = float(np.interp(urgency, (0.0, 0.7, 1.0), (1.15, 0.90, 0.70)))
+  if is_mild:
+    if personality == log.LongitudinalPersonality.aggressive:
+      # Smooth coast/regen on gentle dips (1.15x), tapering toward 0.70x as urgency rises;
+      # urgent events bypass this function entirely and get full 0.50x instantly.
+      jerk = float(np.interp(urgency, (0.0, 0.7, 1.0), (1.15, 0.90, 0.70)))
+      return jerk, jerk
+    jerk = float(np.interp(urgency, (0.0, 0.7, 1.0), (1.20, 1.08, 1.00)))
     return jerk, jerk
-  jerk = float(np.interp(urgency, (0.0, 0.7, 1.0), (1.20, 1.08, 1.00)))
-  return jerk, jerk
+  if personality != log.LongitudinalPersonality.aggressive:
+    is_approach, approach_urgency = _unhurried_approach_context(radar_state, v_ego)
+    if is_approach:
+      jerk = float(np.interp(approach_urgency, (0.0, 0.7, 1.0), (1.30, 1.18, 1.05)))
+      return jerk, jerk
+  return None, None
 
 
 def feather_mild_lead_decel(target: float, a_prev: float, *, radar_state, mpc_source,
