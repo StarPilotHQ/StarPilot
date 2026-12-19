@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR, accord_angle_steer_ratio
-from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
@@ -128,6 +128,12 @@ def tesla_pedal_sources_current(sm, now_ns: int) -> bool:
              0 < sm.logMonoTime[name] <= now_ns <= sm.logMonoTime[name] + age for name, age in limits)
 
 
+def _ioniq6_highway_damping(cp, mode: ControllerMode) -> bool:
+  return (cp.carFingerprint == HYUNDAI_CAR.HYUNDAI_IONIQ_6 and mode == ControllerMode.STARPILOT and
+          cp.openpilotLongitudinalControl and not cp.pcmCruise and cp.steerControlType == car.CarParams.SteerControlType.torque and
+          bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG))
+
+
 class Controls:
   def __init__(self, *, predict_lane_clearance: bool = False) -> None:
     if type(predict_lane_clearance) is not bool:
@@ -217,7 +223,7 @@ class Controls:
     self.lane_centering_controller = LaneCenteringController(
       body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
       body_required=predict_lane_clearance,
-      damp_centered_highway=camry_highway_damping,
+      damp_centered_highway=camry_highway_damping or _ioniq6_highway_damping(self.CP, self.lateral_controller_selection.mode),
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)
