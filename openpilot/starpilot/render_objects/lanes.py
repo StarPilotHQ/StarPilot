@@ -71,7 +71,14 @@ def _sure_edges(scene, grid):
   return None
 
 
-def _unpainted_road(scene, grid, map_lanes: int) -> Road | None:
+def _mask_edges(mask, centre: float):
+  if mask is None:
+    return None
+  from openpilot.starpilot.render_objects.road_mask import edges_at
+  return edges_at(mask, REF_X, centre)
+
+
+def _unpainted_road(scene, grid, map_lanes: int, mask=None) -> Road | None:
   """Without clear lane lines the car drives its own lane: the plan path is its centre, and the road edges, split into
   lanes of a plausible width (the map's count when it fits), give the width and the lanes either side."""
   path = getattr(scene, 'path', None)
@@ -83,7 +90,9 @@ def _unpainted_road(scene, grid, map_lanes: int) -> Road | None:
     return None
   centre = np.interp(grid, grid[ok], path[ok])
   middle = float(np.interp(REF_X, grid, centre))
-  edges = _sure_edges(scene, grid)
+  edges, source = _sure_edges(scene, grid), 'edges_path'
+  if edges is None or not edges[0] < middle < edges[1]:
+    edges, source = _mask_edges(mask, middle), 'mask_path'
   if edges is None or not edges[0] < middle < edges[1]:
     return Road(grid, centre, DEFAULT_LANE, None, None, None, 'path', 0.4)
   span = edges[1] - edges[0]
@@ -94,17 +103,17 @@ def _unpainted_road(scene, grid, map_lanes: int) -> Road | None:
   width = span / min(fits, key=lambda n: abs(span / n - DEFAULT_LANE))
   left = min(MAX_LANES, max(0, int((middle - width / 2 - edges[0]) / width + 0.35)))
   right = min(MAX_LANES, max(0, int((edges[1] - middle - width / 2) / width + 0.35)))
-  return Road(grid, centre, width, left, right, edges, 'edges_path', 0.6)
+  return Road(grid, centre, width, left, right, edges, source, 0.6)
 
 
-def fit_road(scene, map_lanes: int = 0, *, unpainted: bool = False) -> Road | None:
+def fit_road(scene, map_lanes: int = 0, *, unpainted: bool = False, mask=None) -> Road | None:
   """The road from the model's lines and edges, from its path and edges when the lines are not clear, or None."""
   grid = getattr(scene, 'grid', None)
   lanes, probs = getattr(scene, 'lanes', ()), getattr(scene, 'lane_probs', ())
   if not getattr(scene, 'valid', False) or grid is None:
     return None
   if unpainted or len(lanes) != 4 or len(probs) < 4 or min(probs[1], probs[2]) < LINE_PROB:
-    return _unpainted_road(scene, grid, map_lanes)
+    return _unpainted_road(scene, grid, map_lanes, mask)
   left_line, right_line = np.asarray(lanes[1], float), np.asarray(lanes[2], float)
   centre = (left_line + right_line) / 2
   ok = np.isfinite(centre)
@@ -116,12 +125,15 @@ def fit_road(scene, map_lanes: int = 0, *, unpainted: bool = False) -> Road | No
     return None
   width = min(LANE_MAX, max(LANE_MIN, r1 - l1))
   edges = _sure_edges(scene, grid)
+  source = 'edges'
+  if edges is None:
+    edges, source = _mask_edges(mask, (l1 + r1) / 2), 'mask'
   if edges is not None and not (edges[0] < l1 and edges[1] > r1):
     edges = None
   if edges is not None:
     left = min(MAX_LANES, max(0, int((l1 - edges[0]) / width + 0.35)))
     right = min(MAX_LANES, max(0, int((edges[1] - r1) / width + 0.35)))
-    return Road(grid, centre, width, left, right, edges, 'edges')
+    return Road(grid, centre, width, left, right, edges, source)
   return Road(grid, centre, width, None, None, None, 'map' if map_lanes > 1 else 'lines')
 
 

@@ -12,6 +12,7 @@ from openpilot.starpilot.render_objects.channel import MAX_CAPTURE_AGE_S, Reader
 from openpilot.starpilot.render_objects.crossing import CrossTraffic
 from openpilot.starpilot.render_objects.display_tracks import DisplayTracks
 from openpilot.starpilot.render_objects.lanes import LaneFusion, fit_road
+from openpilot.starpilot.render_objects import road_mask
 from openpilot.starpilot.render_objects.memory import ObjectMemory, Shown
 
 
@@ -27,6 +28,7 @@ class ObjectLayer:
     self.cross_traffic = CrossTraffic()
     self.display = DisplayTracks()
     self.lanes = LaneFusion()
+    self.road_mask = road_mask.source()
     self._fuse = True
     self._steady = True
     self._motion = (None, None)
@@ -128,7 +130,10 @@ class ObjectLayer:
           continue
         vx, vy = c * b.vx + s * b.vy, -s * b.vx + c * b.vy
         bodies.append((key, x, y, h, (vx, vy) if b.moving else (0., 0.)))
-      lanes = self.lanes.update(bodies, fit_road(scene, map_lanes), now)
+      mask = self.road_mask.latest() if self.road_mask is not None else None
+      if not road_mask.fresh(mask, round(now * 1e9)):
+        mask = None
+      lanes = self.lanes.update(bodies, fit_road(scene, map_lanes, mask=mask), now)
       placed = []
       for alpha, (x, y, h), key in out:
         lane = lanes.get(key)
