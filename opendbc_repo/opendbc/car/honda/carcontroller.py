@@ -241,7 +241,7 @@ class CarController(CarControllerBase):
 
     # CAN FD radar look-alikes, mirrored onto the powertrain and camera buses (only once the radar is silent)
     if self.canfd_radar is not None:
-      can_sends.extend(self.canfd_radar.look_alikes(self.packer, self.CAN, CC.enabled, CS.canfd_radar))
+      can_sends.extend(self.canfd_radar.look_alikes(self.packer, self.CAN, CC, CS.out, CS.canfd_radar, now_nanos))
 
     # Send steering command.
     if self.angle_mode:
