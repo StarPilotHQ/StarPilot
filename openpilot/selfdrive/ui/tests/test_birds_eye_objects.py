@@ -14,7 +14,7 @@ from openpilot.starpilot.render_objects.memory import Shown
 @pytest.fixture(autouse=True)
 def _rule_poses(monkeypatch):
   """These tests check the pose rules; the steadying after them is tested in test_display_tracks."""
-  monkeypatch.setattr(ObjectLayer, 'steady', lambda self, poses, track_ids, leads: poses)
+  monkeypatch.setattr(ObjectLayer, 'steady', lambda self, poses, track_ids, leads, *_: poses)
 
 
 class _Reader:

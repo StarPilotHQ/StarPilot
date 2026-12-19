@@ -5,11 +5,13 @@ and the render carries on without it.
 """
 from __future__ import annotations
 
+import math
 import time
 
 from openpilot.starpilot.render_objects.channel import MAX_CAPTURE_AGE_S, Reader
 from openpilot.starpilot.render_objects.crossing import CrossTraffic
 from openpilot.starpilot.render_objects.display_tracks import DisplayTracks
+from openpilot.starpilot.render_objects.lanes import LaneFusion, fit_road
 from openpilot.starpilot.render_objects.memory import ObjectMemory, Shown
 
 
@@ -24,6 +26,8 @@ class ObjectLayer:
     self.memory = ObjectMemory()
     self.cross_traffic = CrossTraffic()
     self.display = DisplayTracks()
+    self.lanes = LaneFusion()
+    self._fuse = True
     self._steady = True
     self._motion = (None, None)
     self.clock = clock
@@ -51,6 +55,7 @@ class ObjectLayer:
         self.cross_traffic.clear()
         self.memory.clear()
         self.display.clear()
+        self.lanes.clear()
         self._resuming = True
         self.shown = []
         return self.shown
@@ -88,15 +93,19 @@ class ObjectLayer:
         pass
     return self.shown
 
-  def steady(self, poses, track_ids, leads):
-    """The renderer's car poses, held to one steady body per car (see DisplayTracks). Falls back to the poses as given."""
+  def steady(self, poses, track_ids, leads, scene=None, map_lanes=0):
+    """The renderer's car poses, held to one steady body per car (see DisplayTracks) and lined up with their lanes
+    (see LaneFusion). Falls back to the poses as given."""
     if not self._steady or self.failed:
       return poses
     try:
       proposals = [(alpha, pose, tid) for (alpha, pose), tid in zip(poses, track_ids, strict=True)]
       v_ego, yaw = self._motion
-      return [(alpha, pose) for alpha, pose, _ in self.display.update(proposals, self.shown, self.clock(), v_ego, yaw, leads,
-                                                                       self.memory.objects)]
+      now = self.clock()
+      out = self.display.update(proposals, self.shown, now, v_ego, yaw, leads, self.memory.objects)
+      if scene is not None and self._fuse:
+        out = self._in_lanes(out, scene, map_lanes, now)
+      return [(alpha, pose) for alpha, pose, _ in out]
     except Exception:
       self._steady = False
       try:
@@ -105,3 +114,33 @@ class ObjectLayer:
       except Exception:
         pass
       return poses
+
+  def _in_lanes(self, out, scene, map_lanes, now):
+    try:
+      ph = self.display._pose[2]
+      c, s = math.cos(ph), math.sin(ph)
+      info = {o.track_id: o for o in self.shown}
+      bodies = []
+      for _, (x, y, h), key in out:
+        b = self.display.bodies.get(key)
+        o = info.get(b.track_id) if b is not None else None
+        if b is None or (o is not None and (o.crossing or o.side)):
+          continue
+        vx, vy = c * b.vx + s * b.vy, -s * b.vx + c * b.vy
+        bodies.append((key, x, y, h, (vx, vy) if b.moving else (0., 0.)))
+      lanes = self.lanes.update(bodies, fit_road(scene, map_lanes), now)
+      placed = []
+      for alpha, (x, y, h), key in out:
+        lane = lanes.get(key)
+        if lane is not None:
+          y, h = self.lanes.place(x, y, h, lane)
+        placed.append((alpha, (x, y, h), key))
+      return placed
+    except Exception:
+      self._fuse = False
+      try:
+        from openpilot.common.swaglog import cloudlog
+        cloudlog.exception("3D view lane fusion failed; drawing without it")
+      except Exception:
+        pass
+      return out

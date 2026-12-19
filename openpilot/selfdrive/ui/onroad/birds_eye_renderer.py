@@ -2042,6 +2042,7 @@ class BirdsEyeRenderer(Widget):
         report.update(self._receiver.summary())
         report.update(map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene), map_shift_m=round(self._map_shift[0], 2),
                       map_doubt=self._map_doubt, street_base=self._street_on)
+        report.update(self.objects.lanes.summary())
         self._receiver.reset()
         cloudlog.event("birds_eye_stats", gpu=gpu, **report)
         view3d_log.write("view_stats", gpu=gpu, **report)
@@ -4919,7 +4920,7 @@ class BirdsEyeRenderer(Widget):
       if alpha > .01:
         out.append((alpha, (cx, cy, heading)))
         ids.append(o.track_id)
-    return self._separate_bodies(self.objects.steady(out, ids, taken), taken)
+    return self._separate_bodies(self.objects.steady(out, ids, taken, scene, self._map_lane_count), taken)
 
   @classmethod
   def _separate_bodies(cls, bodies, leads):
