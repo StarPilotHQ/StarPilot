@@ -344,6 +344,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
         gradual_curve = np.interp(speed, (12., 18.), (0., .85)) * np.interp(abs(jerk), (.7, 1.5), (1., 0.))
         blend = .92 * np.interp(speed, (3.5, 9.), (0., 1.)) * np.interp(demand, (.9, 1.75 + gradual_curve), (1., 0.))
+        road_weight = arc_weight = 0.
         if self.tucson_stock_camera:
           road_weight = np.interp(speed, (13., 20., 28., 32.), (0., 1., 1., 0.))
           arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
@@ -353,6 +354,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           if adjustment * value > 0.:
             adjustment *= np.interp(demand, (.55, 1.4), (1., 0.))
           output = value + adjustment
+          if road_weight and arc_weight:
+            small = np.interp(abs(output), (.13, .34), (1., 0.))
+            output *= 1. - .18 * road_weight * arc_weight * small
           return output if output * value > 0. else 0.
         self.tucson_output.initialized = False
       return value
