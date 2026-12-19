@@ -360,21 +360,22 @@ class LongitudinalPlanner:
         acceleration_cap = preap_acceleration_cap
     selected_gap = selected_profiles.extra_stopped_gap_m if selected_profiles is not None else None
     stopped_gap = (selected_gap or 0.0) if profile_eligible else 0.0
-    ev6_default = self.ev6_stopped_gap and profile_eligible and sm['selfdriveState'].experimentalMode and not stopped_gap
+    ev6_default = self.ev6_stopped_gap and profile_eligible and sm['selfdriveState'].experimentalMode
+    compensation = 0.0
     if ev6_default:
       # Give the EV6 more room for its slow final brake response. The MPC only shifts lead obstacles.
-      stopped_gap = 1.524 * min(1.0, max(0.0, (10.0 - v_ego) / 3.0))
+      compensation = 1.524 * min(1.0, max(0.0, (10.0 - v_ego) / 3.0))
     # The full profile document is excluded from route logs. Record only the resolved spacing inputs.
     gap_setting = (selected_gap, profile_eligible, ev6_default)
     if gap_setting != self.last_gap_setting or sample_now_ns >= self.next_gap_log_ns:
       cloudlog.info({"event": "stoppedLeadGap", "selected_m": selected_gap, "eligible": profile_eligible,
-                     "ev6_default": ev6_default, "mpc_input_m": stopped_gap})
+                     "ev6_default": ev6_default, "compensation_m": compensation, "mpc_input_m": stopped_gap + compensation})
       self.last_gap_setting = gap_setting
       self.next_gap_log_ns = sample_now_ns + 5_000_000_000
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
                     follow_seconds=follow if follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
-                    extra_stopped_gap_m=stopped_gap,
+                    extra_stopped_gap_m=stopped_gap, stop_compensation_m=compensation,
                     stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history))
 
     # MPC has selected the actual follow time for this model cycle. Its solve
