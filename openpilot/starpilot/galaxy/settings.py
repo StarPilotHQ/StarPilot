@@ -698,7 +698,7 @@ class SettingsGateway:
   def _appearance_owner(self, ctx: AuthorityContext, *, live: bool = False,
                         session_valid: Callable[[], bool] = lambda: True) -> AppearanceOwner:
     authorized = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
-    return AppearanceOwner(self.params, authorized)
+    return AppearanceOwner(self.params, authorized, vehicle_params=lambda: ctx.cp)
 
   def _sounds_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SoundsOwner:
