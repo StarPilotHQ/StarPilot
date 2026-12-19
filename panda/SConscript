@@ -84,6 +84,9 @@ def to_c_uint32(x):
 def build_project(project_name, project, main, extra_flags):
   project_dir = Dir(f'./board/obj/{project_name}/')
 
+  paired = project_name.startswith("panda_h7")
+  if paired:
+    extra_flags = extra_flags + ["-DPAIRED_SAFETY"]
   flags = project["FLAGS"] + extra_flags + common_flags + [
     "-Wall",
     "-Wextra",
@@ -136,9 +139,15 @@ def build_project(project_name, project, main, extra_flags):
   bs_env.AddPostAction(bs_bin, Chmod("$TARGET", 0o644))
 
   # Build + sign main (aka app)
+  extra_objects = []
+  if paired:
+    secondary = env.Object("./board/secondary.c")
+    extra_objects = env.Command(f"{project_dir}/secondary.o", secondary,
+                                "$OBJCOPY --keep-global-symbol=dual_secondary $SOURCE $TARGET")
   main_elf = env.Program(f"{project_dir}/main.elf", [
     startup,
     *([env.Object("./board/stm32h7/self_test.s")] if "-DSTM32H7" in project["FLAGS"] else []),
+    *extra_objects,
     main
   ], LINKFLAGS=[f"-Wl,--section-start,.isr_vector={project['APP_START_ADDRESS']}"] + flags)
   main_bin = env.Objcopy(f"{project_dir}/main.bin", main_elf)

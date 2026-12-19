@@ -10,7 +10,11 @@
 #include "board/early_init.h"
 #include "board/provision.h"
 
+#ifdef PAIRED_SAFETY
+#include "board/paired_safety.h"
+#else
 #include "opendbc/safety/safety.h"
+#endif
 
 #include "board/health.h"
 
@@ -44,11 +48,19 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   #ifdef STM32H7
   mpu_safety_open();
   #endif
+#ifdef PAIRED_SAFETY
+  int err = paired_setup(mode_copy, param);
+#else
   int err = set_safety_hooks(mode_copy, param);
+#endif
   if (err == -1) {
     print("Error: safety set mode failed. Falling back to SILENT\n");
     mode_copy = SAFETY_SILENT;
+#ifdef PAIRED_SAFETY
+    err = paired_setup(mode_copy, 0U);
+#else
     err = set_safety_hooks(mode_copy, 0U);
+#endif
     // TERMINAL ERROR: we can't continue if SILENT safety mode isn't succesfully set
     assert_fatal(err == 0, "Error: Failed setting SILENT mode. Hanging\n");
   }
@@ -146,7 +158,13 @@ static void tick_handler(void) {
       #ifdef STM32H7
       mpu_safety_open();
       #endif
+#ifdef PAIRED_SAFETY
+      mpu_safety_open();
+      warning_engaged = paired_permissions() != 0U;
+      mpu_safety_close();
+#else
       warning_engaged = aol_get_permission_mask() != 0U;
+#endif
       #ifdef STM32H7
       mpu_safety_close();
       #endif
@@ -230,6 +248,13 @@ static void tick_handler(void) {
       }
 
       // exit controls allowed if unused by openpilot for a few seconds
+#ifdef PAIRED_SAFETY
+      mpu_safety_open();
+      dual_secondary.check_heartbeat();
+      check_engaged();
+      (void)consistent(true);
+      mpu_safety_close();
+#else
       if (controls_allowed && !heartbeat_engaged) {
         heartbeat_engaged_mismatches += 1U;
         if (heartbeat_engaged_mismatches >= 3U) {
@@ -244,6 +269,7 @@ static void tick_handler(void) {
       } else {
         heartbeat_engaged_mismatches = 0U;
       }
+#endif
 
       if (!heartbeat_disabled) {
         // if the heartbeat has been gone for a while, go to SILENT safety mode and enter power save
@@ -263,7 +289,11 @@ static void tick_handler(void) {
           }
 
           // clear heartbeat engaged state
+#ifdef PAIRED_SAFETY
+          paired_heartbeat(false);
+#else
           heartbeat_engaged = false;
+#endif
 
           if (current_safety_mode != SAFETY_SILENT) {
             set_safety_mode(SAFETY_SILENT, 0U);
@@ -309,7 +339,9 @@ static void tick_handler(void) {
 
       // on to the next one
       uptime_cnt += 1U;
+#ifndef PAIRED_SAFETY
       safety_mode_cnt += 1U;
+#endif
       ignition_can_cnt += 1U;
       wake_on_can_cnt += 1U;
       #ifdef PANDA_HKG_REMOTE_START
@@ -320,12 +352,21 @@ static void tick_handler(void) {
       #ifdef STM32H7
       mpu_safety_open();
       #endif
+#ifdef PAIRED_SAFETY
+      paired_tick();
+#else
       safety_tick();
+#endif
       #ifdef STM32H7
       mpu_safety_close();
       #endif
       #ifdef STM32H7
       mpu_check();
+#ifdef PAIRED_SAFETY
+      if (redundancy_fault) {
+        fault_occurred(FAULT_SAFETY_REDUNDANCY);
+      }
+#endif
       #endif
     }
 

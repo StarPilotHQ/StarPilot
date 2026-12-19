@@ -98,8 +98,19 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
   switch (req->request) {
     // Fork-local frozen Dom Pre-AP calibration. Configuration is never CAN TX.
     case 0xb7:
+#ifdef PAIRED_SAFETY
+      {
+        mpu_safety_open();
+        bool allowed = !is_car_safety_mode(current_safety_mode) && !controls_allowed && !heartbeat_engaged;
+        bool secondary = dual_secondary.configure(req->param1, req->param2, allowed);
+        bool primary = tesla_preap_pedal_config_word(req->param1, req->param2, allowed);
+        (void)consistent(primary == secondary);
+        mpu_safety_close();
+      }
+#else
       (void)tesla_preap_pedal_config_word(req->param1, req->param2,
         !is_car_safety_mode(current_safety_mode) && !controls_allowed && !heartbeat_engaged);
+#endif
       break;
     case 0xb8:
       resp_len = tesla_preap_pedal_config_read(resp);
@@ -114,8 +125,13 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
         aol_safety_health_t status = {
           .magic = AOL_SAFETY_PROTOCOL_MAGIC,
           .version = AOL_SAFETY_PROTOCOL_VERSION,
+#ifdef PAIRED_SAFETY
+          .request_mask = paired_requests(),
+          .permission_mask = paired_permissions(),
+#else
           .request_mask = aol_get_request_mask(),
           .permission_mask = aol_get_permission_mask(),
+#endif
           .safety_mode = (uint8_t)current_safety_mode,
           .safety_param = current_safety_param,
           .capability_flags = (aol_policy != NULL) ? (0x1U | (aol_optional_release_capable ? 0x2U : 0U)) : 0U,
@@ -306,7 +322,12 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     case 0xdf:
       // you can only set this if you are in a non car safety mode
       if (!is_car_safety_mode(current_safety_mode)) {
+#ifdef PAIRED_SAFETY
+        dual_secondary.experience(req->param1);
+        set_experience(req->param1);
+#else
         alternative_experience = req->param1;
+#endif
       }
       break;
     // **** 0xe5: set CAN loopback (for testing)
@@ -428,7 +449,11 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
         heartbeat_tick_counter = 0U;
         heartbeat_lost = false;
         heartbeat_disabled = false;
+#ifdef PAIRED_SAFETY
+        paired_heartbeat(req->param1 == 1U);
+#else
         heartbeat_engaged = (req->param1 == 1U);
+#endif
         break;
       }
     // **** 0xf6: set siren enabled
@@ -447,7 +472,11 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       #ifdef STM32H7
       mpu_safety_open();
       #endif
+#ifdef PAIRED_SAFETY
+      paired_request((uint8_t)req->param1);
+#else
       aol_set_host_request((uint8_t)req->param1);
+#endif
       #ifdef STM32H7
       mpu_safety_close();
       #endif

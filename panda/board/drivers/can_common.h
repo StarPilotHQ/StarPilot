@@ -192,11 +192,18 @@ void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
     #ifdef STM32H7
     mpu_safety_open();
     #endif
+#ifdef PAIRED_SAFETY
+    tx_allowed = paired_tx(to_push);
+#else
     tx_allowed = safety_tx_hook(to_push) != 0;
+#endif
     #ifdef STM32H7
     mpu_safety_close();
     #endif
   }
+  #ifdef PAIRED_SAFETY
+  tx_allowed = tx_allowed && !redundancy_fault;
+  #endif
   if (tx_allowed) {
     if (bus_number < PANDA_CAN_CNT) {
       // add CAN packet to send queue
