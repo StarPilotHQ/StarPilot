@@ -373,6 +373,13 @@ MAP_TRACK_LATERAL = 2.0       # m: a bigger camera correction is a new road, tak
 MAP_TRACK_TURN = math.radians(4.0)
 MAP_SWITCH_RAMP_S = 0.35     # s: a correction from a new match source is brought in over this long
 MAP_CAMERA_HOLD_S = 8.0       # s: after a camera match, keep its correction instead of the GPS-only guess
+MAP_JUMP_M = 4.0              # m: a match this far from the drawn map is a different road, taken only once it repeats ...
+MAP_JUMP_AGREE_M = 1.5        # ... within this ...
+MAP_JUMP_CONFIRM_S = 1.0      # ... for this long
+FUSE_HOLD_S = 0.5             # s the last fused road is kept when one frame cannot be fused
+MAP_DOUBT_VIS = 0.35          # the map fades to this while its match or GPS position is in doubt
+MAP_DOUBT_POSE_M = 6.0        # m: GPS this far from wheel odometry puts the map in doubt
+MAP_DOUBT_FIX_S = 1.0         # s: and so does a GPS fix this old
 GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with the car within a few frames
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
 MAP_NEAR, MAP_NEAR_STEP = 80.0, 20.0  # m: segments considered when lining the map up, and how often they're re-picked
@@ -643,6 +650,7 @@ STREET_BASE_MAX_SPEED = 18.0  # m/s: faster than this the model's own road is dr
 STREET_HOLD_S = 1.6      # s the map street stays the road when its match source flickers
 STREET_CHECK_X = 12.0    # m ahead where the map street is checked against the model's lanes
 STREET_UNDER_M = 5.0     # m: the street's centre must lie this close to the car
+STREET_WIDER_M = 2.0     # m: the model's road edges this much wider than the map street mean the map is too narrow
 TURN_HOLD_S = 0.6       # s a turn mode outlasts the frame that set it, so one odd model frame does not flip the drawing
 TURN_STEP = 1.5        # m between the samples of a turning path
 TURN_ROAD_WIDTH = 3.9   # m: the pavement drawn under a path that turns, so the turn has a road even where the map has none
@@ -1639,6 +1647,9 @@ class BirdsEyeRenderer(Widget):
     self._map_lane_count = 0  # this frame's map segments near the car, car frame before alignment
     self._map_lock_at = -math.inf
     self._map_vis = 0.0
+    self._map_doubt = False
+    self._fuse_good = None  # (geometry, when) of the last frame the map could be fused, held through brief misses
+    self._map_jump: tuple[float, float] | None = None  # (lateral, since) of a far match waiting to repeat
     self._map_clock: float | None = None
     self._map_colours: tuple = (None, {})  # (alpha, layer key -> Color) of the map tiles
     self._building_gpu: dict = {}  # id(BuildingMesh) -> its uploaded buffers
@@ -2016,17 +2027,21 @@ class BirdsEyeRenderer(Widget):
                                 buildings=len(held[2]) if held is not None and held[1] is underlay else 0,
                                 objects=len(self.objects.shown), scene_valid=bool(scene.valid), car_fresh=self._car_fresh,
                                 leads=len(scene.leads or ()))
-      state = (fix, self._map_locked, fused, bool(scene.valid), self.objects.failed)
+      state = (fix, self._map_locked, fused, bool(scene.valid), self.objects.failed, self._map_doubt, self._street_on)
       now = self.clock()
       if state != self._log_state and now - self._log_state_at >= 1.0:
         self._log_state, self._log_state_at = state, now
         view3d_log.write("view_state", map_fix=fix, map_locked=self._map_locked, map_fused=fused, model_road=bool(scene.valid),
                          objects_failed=self.objects.failed, map_shift_m=round(self._map_shift[0], 2),
-                         map_turn_deg=round(math.degrees(self._map_shift[1]), 2), v_ego=round(scene.v_ego or 0.0, 1))
+                         map_turn_deg=round(math.degrees(self._map_shift[1]), 2), v_ego=round(scene.v_ego or 0.0, 1),
+                         align_source=self._align_source, map_doubt=self._map_doubt, street_base=self._street_on,
+                         map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene))
       if report is not None:
         from openpilot.common.swaglog import cloudlog
         gpu = bool(self.gpu_render and _gpu_pass_state)
         report.update(self._receiver.summary())
+        report.update(map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene), map_shift_m=round(self._map_shift[0], 2),
+                      map_doubt=self._map_doubt, street_base=self._street_on)
         self._receiver.reset()
         cloudlog.event("birds_eye_stats", gpu=gpu, **report)
         view3d_log.write("view_stats", gpu=gpu, **report)
@@ -2539,7 +2554,8 @@ class BirdsEyeRenderer(Widget):
     shown = self._map_vis > 0.0 and len(scene.lanes) == 4 and len(scene.edges) == 2 and len(scene.lane_probs) >= 4 \
       and min(scene.lane_probs[1], scene.lane_probs[2]) >= 0.5
     if not shown:
-      self._eased.pop('map_fuse', None)
+      self._eased['map_fuse'] = (0.0, self.clock())
+      self._fuse_good = None
       return scene
     arrays = (scene.grid, *scene.lanes, *scene.edges)
     # Map odometry advances between model frames. Use the same pose as the tiles.
@@ -2548,8 +2564,13 @@ class BirdsEyeRenderer(Widget):
     if self._fused[0] != key:
       self._fused = key, self._fuse_geometry(scene), arrays
     geometry = self._fused[1]
+    now = self.clock()
+    if geometry is not None:
+      self._fuse_good = geometry, now
+    elif self._fuse_good is not None and now - self._fuse_good[1] < FUSE_HOLD_S:
+      geometry = self._fuse_good[0]
     if geometry is None:
-      self._eased['map_fuse'] = (0.0, self.clock())
+      self._eased['map_fuse'] = (0.0, now)
       return scene
     at, centre, along = geometry
     amount = round(self._ease('map_fuse', 1.0) * self._map_vis, 1)
@@ -2902,11 +2923,26 @@ class BirdsEyeRenderer(Widget):
       self._street_until = now + STREET_HOLD_S
     self._street_on = held and (self._align_source in ('camera', 'held', 'turn', 'exit') or now < self._street_until)
 
+  def _model_road_m(self, scene):
+    span = self._model_span(scene, STREET_CHECK_X)
+    return None if span is None else round(span, 1)
+
+  @staticmethod
+  def _model_span(scene, x):
+    """Metres between the model's two road edges x ahead, when it is sure of both."""
+    if not scene.valid or len(scene.edges) != 2 or len(scene.edge_stds) < 2 or not all(0. <= std <= 1. for std in scene.edge_stds[:2]):
+      return None
+    left, right = (bem.lateral_at(scene.grid, edge, x, math.nan) for edge in scene.edges)
+    return right - left if math.isfinite(left) and math.isfinite(right) and right > left else None
+
   def _street_covers(self, scene) -> bool:
     """A map street lies under the car and reaches every confident model lane line."""
     from openpilot.starpilot.ui.birds_eye_map import road_at
     lateral, turn = self._map_shift
     half = bef.SHOULDER + 3.25
+    span = self._model_span(scene, STREET_CHECK_X)
+    if span is not None and span > 2 * half + STREET_WIDER_M:
+      return False
     for x in (0.0, STREET_CHECK_X):  # under the car and a little ahead
       road = road_at(self._map_segments, x=x, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
       if road is None:
@@ -5132,7 +5168,12 @@ class BirdsEyeRenderer(Widget):
     dt = 0.0 if self._map_clock is None else min(max(now - self._map_clock, 0.0), 0.5)
     self._map_clock = now
     step = dt / MAP_FADE_S
-    self._map_vis = min(1.0, self._map_vis + step) if self._map_locked else max(0.0, self._map_vis - step)
+    if not self._map_locked:
+      self._map_vis = max(0.0, self._map_vis - step)
+    elif self._map_doubt and not self.gpu_render:
+      self._map_vis = max(MAP_DOUBT_VIS, self._map_vis - step) if self._map_vis > MAP_DOUBT_VIS else min(MAP_DOUBT_VIS, self._map_vis + step)
+    else:
+      self._map_vis = min(1.0, self._map_vis + step)
     if self._map_locked and self._map_vis > .9 and not self.gpu_render:
       self._divider = self._divided_exit(self._map_segments, lateral, turn)
     self._street_span = self._measured_street(scene)
@@ -5979,6 +6020,7 @@ class BirdsEyeRenderer(Widget):
           target = (centre - y * math.cos(turn) - 7. * math.sin(turn), turn)
           source = 'aisle'
     target = self._queue_alignment(scene, segments, dt, turning, weak, target)
+    target, source = self._confirm_jump(target, source, now)
     if target is not None:
       if self._map_locked:
         self.stats.maximum("match_delta_max_m", abs(target[0] - self._map_shift[0]))
@@ -6045,6 +6087,29 @@ class BirdsEyeRenderer(Widget):
       self._map_segments = segments + [c * x + s * y, c * y - s * x]
     self._exit_surface(scene, dt)
     return self._map_shift
+
+  def _confirm_jump(self, target, source, now):
+    """A match far from the drawn map holds the map where it is, faded, until the same match repeats."""
+    underlay = self.map_underlay
+    pose_error = getattr(underlay, 'pose_error_m', None)
+    fix_age = getattr(underlay, 'fix_age_ms', None)
+    doubt = ((pose_error is not None and math.isfinite(pose_error) and pose_error > MAP_DOUBT_POSE_M) or
+             (fix_age is not None and math.isfinite(fix_age) and fix_age > MAP_DOUBT_FIX_S * 1000.))
+    far = (target is not None and self._map_locked and not self.gpu_render and source in ('camera', 'gps') and
+           abs(target[0] - self._map_shift[0]) > MAP_JUMP_M)
+    if not far:
+      self._map_jump = None
+    else:
+      if self._map_jump is None or abs(target[0] - self._map_jump[0]) > MAP_JUMP_AGREE_M:
+        self._map_jump = (target[0], now)
+      else:
+        self._map_jump = (target[0], self._map_jump[1])
+      if now - self._map_jump[1] < MAP_JUMP_CONFIRM_S:
+        target, source, doubt = self._map_shift, 'held', True
+      else:
+        doubt = True
+    self._map_doubt = doubt
+    return target, source
 
   def _ego_ground(self) -> None:
     """The ego's shadow and front tyres, drawn on the road during the ground pass (meters)."""

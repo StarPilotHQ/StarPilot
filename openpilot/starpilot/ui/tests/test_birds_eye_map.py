@@ -219,7 +219,13 @@ def test_map_matching_snaps_the_car_onto_its_road():
     'the first match snaps: the car half a lane right of the road centre, turned to the road'
   edge = np.ones_like(view.scene.grid)
   view.scene.edges = [edge * -5.0, edge * 5.0]
+  first = lateral
+  for _ in range(round(ber.MAP_JUMP_CONFIRM_S / 0.05) - 1):
+    now[0] += 0.05
+    lateral, turn = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
+    assert lateral == pytest.approx(first) and view._map_doubt, 'a match on another road waits, faded, until it repeats'
   for _ in range(300):
+    now[0] += 0.05
     lateral, turn = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
   assert lateral == pytest.approx(-4.0, abs=0.05), 'with a model road, its centre picks the lane'
   view.scene.edges = []
@@ -414,6 +420,24 @@ def test_vehicle_motion_softens_small_gps_jumps_and_reacquires_after_gaps():
   assert underlay.update()[0][1][0] - start[0] == pytest.approx(8.0, abs=0.1)
 
 
+def test_a_far_gps_jump_slides_the_map_over_instead_of_snapping():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=0.0, speed=0.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock, gyro=lambda: 0.0)
+  underlay.vehicle_speed = 0.0
+  _, start = underlay.update()[0]
+  feed.fix = _fix(lat=LAT + 27.0 / 111_000, bearing=0.0, speed=0.0, at=100.05)
+  moves, last = [], 0.0
+  for step in range(1, 220):
+    clock.t = 100.0 + step * 0.05
+    feed.fix = _fix(lat=LAT + 27.0 / 111_000, bearing=0.0, speed=0.0, at=clock.t)
+    north = underlay.update()[0][1][0] - start[0]
+    moves.append(north - last)
+    last = north
+  assert max(moves) <= bm.GPS_JUMP_SLEW_MPS * 0.05 * 1.05, 'never more than the slew rate in a frame'
+  assert last == pytest.approx(27.0, abs=0.2), 'but it gets there'
+
+
 def test_a_late_fix_does_not_hold_the_car_back():
   clock = _Clock()
   feed = _Feed(_fix(bearing=0.0, speed=10.0))
@@ -531,10 +555,33 @@ def test_map_follows_an_established_camera_road_quickly_and_survives_a_stall():
   view.scene.edges = [edge * 50.0, edge * 60.0]
   held = align(15.0)
   view.scene.edges = [edge * -5.0, edge * 5.0]
-  assert view._acquiring and abs(align(15.0) - held) <= ber.MAP_SHIFT_SPEED * 0.05 + 1e-9, 'a held frame keeps acquiring'
+  waited = 0.0
+  while abs(align(15.0) - held) < 1e-9 and waited < 2.0:
+    waited += 0.05
+  assert ber.MAP_JUMP_CONFIRM_S - 0.1 <= waited < 2.0, 'a far match is only taken once it repeats'
+  assert view._acquiring and abs(align(15.0) - held) <= ber.MAP_SHIFT_SPEED * 0.1 + 1e-9, 'then the map glides onto it'
   for _ in range(400):
     lateral = align(15.0)
   assert not view._acquiring and lateral == pytest.approx(-15.0, abs=0.06), 'acquiring ends once settled'
+
+
+def test_a_doubtful_map_fades_but_stays_matched():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  view.map_underlay = SimpleNamespace(pose_error_m=0.5, fix_age_ms=100.)
+  view._map_locked, view._map_vis = True, 1.0
+  target = view._confirm_jump(view._map_shift, 'camera', now[0])
+  assert target == (view._map_shift, 'camera') and not view._map_doubt
+  view.map_underlay.pose_error_m = 20.
+  view._confirm_jump(view._map_shift, 'camera', now[0])
+  assert view._map_doubt, 'GPS far from wheel odometry'
+  view.map_underlay.pose_error_m, view.map_underlay.fix_age_ms = 0.5, 1500.
+  view._confirm_jump(view._map_shift, 'camera', now[0])
+  assert view._map_doubt, 'a stale fix'
+  assert ber.MAP_DOUBT_VIS < 1.
 
 
 def test_map_is_matched_to_the_road_as_drawn():

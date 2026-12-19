@@ -240,6 +240,7 @@ def test_nothing_that_drives_the_car_reads_the_detector():
     "openpilot/starpilot/ui/onroad_customization.py",
     "openpilot/starpilot/ui/render_objects.py",
     "openpilot/starpilot/galaxy/settings.py",
+    "openpilot/starpilot/system/starport/view.py",
   }, users
 
 

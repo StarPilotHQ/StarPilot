@@ -1281,10 +1281,16 @@ def test_the_map_street_is_the_road_only_while_it_is_matched_and_the_car_is_slow
   view.scene.lane_probs = np.array([0.1, 0.9, 0.9, 0.1])
   view._map_locked, view._map_vis, view._align_source = True, 1.0, 'camera'
   view._map_segments = np.array([[[-50.0, 0.0], [100.0, 0.0]]])
+  wide = view.scene.edges
+  view.scene.edges = [np.full_like(view.scene.grid, y) for y in (-4.0, 4.0)]
 
   def street():
     view._update_street(view.scene)
     return view._street_base(view.scene)
+  assert street()
+  view.scene.edges = wide
+  assert not street(), 'a road the camera sees wider than the map street keeps the camera road'
+  view.scene.edges = [np.full_like(view.scene.grid, y) for y in (-4.0, 4.0)]
   assert street()
   now[0] += 0.3
   view._align_source = 'gps'

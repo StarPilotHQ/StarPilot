@@ -19,6 +19,7 @@ from openpilot.starpilot.navigation.road_tiles import DATA_ZOOM, EXTENT, LINK, M
 RADIUS_M = 400.0          # tiles touching this radius around the car are loaded
 NEAR_M = 300.0            # tiles this close to the car are drawn
 MAX_DEAD_RECKON_S = 1.5
+GPS_JUMP_SLEW_MPS = 8.0  # m/s: a GPS fix far from wheel odometry pulls the map over, never snaps it
 FEED_PERIOD_S = 0.1       # GPS is read at 10 Hz; frames between reads dead-reckon from the last fix
 KEYS_PERIOD_S = 0.5
 MIN_BEARING_SPEED = 1.5   # m/s: slower than this the GPS bearing is noise, so the last good one is kept
@@ -638,6 +639,10 @@ class MapUnderlay:
         north_step, east_step = north, east
       elif 0.0 < error < 15.0:
         weight = min(-math.expm1(-dt / 0.6), 2.4 * dt / error)
+        north_step = north + weight * (north_step - north)
+        east_step = east + weight * (east_step - east)
+      elif error >= 15.0:
+        weight = min(1.0, GPS_JUMP_SLEW_MPS * dt / error)
         north_step = north + weight * (north_step - north)
         east_step = east + weight * (east_step - east)
     self._car = (wx, wy, north_step, east_step, heading)
