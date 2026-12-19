@@ -21,7 +21,7 @@ const Logs = page(() => import("./logs.js").then((module) => module.Logs))
 import { SoftwarePage } from "./software-status.js"
 const NavigationPage = page(() => import("./navigation.js").then((module) => module.NavigationPage))
 const ModelsPage = page(() => import("./models.js").then((module) => module.ModelsPage))
-import { SettingsPage } from "./settings.js"
+import { SettingsPage, clearSettingsPages, prefetchSettingsPages } from "./settings.js"
 import { SettingsRecoveryPage } from "./settings-recovery.js"
 import { ToggleSearch } from "./toggle-search.js"
 import { SaveFeedback } from "./save-feedback.js"
@@ -88,6 +88,8 @@ const authState = reactive({ status: "checking", error: "", localAccess: false, 
 const authForm = reactive({ password: "" })
 const auth = new LocalAuth({ publish: (update) => {
   Object.assign(authState, update)
+  if (update.status === "authenticated") prefetchSettingsPages(() => auth.expired())
+  else if (["login", "gateway_login", "setup_required", "unavailable", "checking"].includes(update.status)) clearSettingsPages()
   if (update.status === "unavailable") scheduleReconnect()
 } })
 

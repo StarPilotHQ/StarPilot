@@ -34,6 +34,31 @@ const lane = { page: "lane", title: "Lane Centering", subtitle: "Saved preferenc
   rows: [{ revision: "row-1", label: "Enable Lane Centering", value: "Off", available: true, action: true, page: "", confirm: false,
     choices: ["Off", "On"], step: 0, repairValue: "" }] }
 
+// Returning to a visited page renders it immediately, but its old view cannot be edited
+// until the server has supplied a fresh snapshot.
+{
+  const cache = new Map(), requests = [], states = []
+  const feed = new SettingsFeed({ cache, publish: state => states.push(state), later: () => 1, cancelTimer: () => {},
+    fetcher: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })) })
+  feed.start('hub')
+  requests[0].resolve(response({ ...lane, page: 'hub' })); await flush()
+  feed.load('lane')
+  requests[1].resolve(response(lane)); await flush()
+  feed.load('hub')
+  assert.equal(states.at(-1).status, 'refreshing')
+  assert.equal(states.at(-1).data.page, 'hub')
+  await feed.preview(0, 1)
+  assert.equal(requests.length, 3)
+  requests[2].resolve(response({ ...lane, page: 'hub', view: 'fresh' })); await flush()
+  assert.equal(states.at(-1).data.view, 'fresh')
+  feed.stop()
+  feed.start('lane')
+  assert.equal(states.at(-1).data.page, 'lane')
+  assert.equal(states.at(-1).status, 'refreshing')
+  requests[3].resolve(response(lane)); await flush()
+  feed.stop()
+}
+
 const normal = fixture()
 normal.feed.start()
 assert.equal(normal.requests[0].url, "./api/settings/pages/hub")

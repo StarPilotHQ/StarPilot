@@ -316,9 +316,9 @@ class LiveContextSource:
       self.lock.acquire()
     return self._messages() if refreshed and not self.closed else None
 
-  def configuration_allowed(self) -> bool:
+  def configuration_allowed(self, *, offroad: bool | None = None) -> bool:
     """Allow configuration in effective offroad mode or a fresh stationary Park."""
-    if self.offroad():
+    if self.offroad() if offroad is None else offroad:
       return True
     with self.lock:
       if self.closed:
@@ -377,10 +377,11 @@ class LiveContextSource:
     return cp, cp_raw if readable else None
 
   def sample(self) -> AuthorityContext:
-    parked = self.configuration_allowed()
+    offroad = self.offroad()
+    parked = self.configuration_allowed(offroad=offroad)
     cp, cp_raw = self.runtime_vehicle()
     editing_saved = configurable_long = configuration_vehicle = configuration_only = False
-    if parked and self.offroad():
+    if parked and offroad:
       from openpilot.starpilot.galaxy.vehicle_configuration import settings_configuration
       physical = cp
       cp, cp_raw, editing_saved, configurable_long = settings_configuration(self.params, physical, cp_raw)
