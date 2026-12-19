@@ -20,6 +20,7 @@ LANE_MIN, LANE_MAX = 2.6, 4.6
 DEFAULT_LANE = 3.5
 MAX_LANES = 4             # lanes either side considered
 FIT_MAX_X = 70.0          # cars beyond this are left as the camera placed them
+FIT_MIN_X = -8.0          # cars the wide camera sees alongside and just behind keep their lanes
 SWITCH_MARGIN = 0.18      # share of a lane past the line before a change counts ...
 SWITCH_S = 0.4            # ... held this long
 OFFSET_TAU_S = 0.5        # a car's place across its lane is smoothed over this long; its lane still follows at once
@@ -151,6 +152,7 @@ class Lane:
   smooth: float = math.nan
   moving: bool = False
   stamp: float = 0.0
+  offroad: bool = False
 
 
 @dataclass
@@ -178,7 +180,7 @@ class LaneFusion:
       self.cars = {k: c for k, c in self.cars.items() if now - c.seen < FORGET_S}
       return out
     for key, x, y, _, (vx, vy) in bodies:
-      if not 0. < x < FIT_MAX_X:
+      if not FIT_MIN_X < x < FIT_MAX_X:
         continue
       raw = self._index(x, y, road)
       nearest = int(round(raw))
@@ -208,8 +210,10 @@ class LaneFusion:
       else:
         lane.smooth += (lane.offset - lane.smooth) * -math.expm1(-dt / OFFSET_TAU_S)
       lane.seen = now
+      lane.offroad = ((road.left is not None and lane.index < -road.left) or
+                      (road.right is not None and lane.index > road.right))
       lane.moving = math.isfinite(v_along) and abs(v_along) > SAME_MPS
-      if math.isfinite(v_along):
+      if math.isfinite(v_along) and not lane.offroad:
         if v_along < -ONCOMING_MPS:
           lane.oncoming, lane.same = True, False
           self.flow[lane.index] = (now, True)
@@ -229,7 +233,7 @@ class LaneFusion:
   def place(self, x: float, y: float, heading: float, lane: Lane) -> tuple[float, float]:
     """Hold a car's place across its lane steady and line a car driving along the lane up with it."""
     road = self.road
-    if road is None:
+    if road is None or lane.offroad:
       return y, heading
     if road.confidence >= PLACE_CONFIDENCE:
       y = road.centre_at(x) + (lane.index + lane.smooth) * road.width
@@ -251,6 +255,7 @@ class LaneFusion:
            "lane_switches": self.stats["switches"],
            "lane_assigned_frames": self.stats["assigned"],
            "map_lanes_disagree": bool(map_lanes and fused is not None and fused not in (map_lanes, 2 * map_lanes)),
-           "lane_cars": sorted([[c.index, int(c.oncoming), road.confidence if road is not None else 0.] for c in self.cars.values()])[:12]}
+           "lane_cars": sorted([[c.index, int(c.oncoming), road.confidence if road is not None else 0., int(c.offroad)]
+                                for c in self.cars.values()])[:12]}
     self.stats = {"switches": 0, "assigned": 0, "frames": 0}
     return out

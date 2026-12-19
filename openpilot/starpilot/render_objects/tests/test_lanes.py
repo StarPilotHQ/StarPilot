@@ -90,3 +90,11 @@ def test_a_car_on_an_unpainted_street_keeps_its_lane():
   for k in range(60):
     lanes = fusion.update([(4, 20., -3.5 + rng.normal(0., 0.5), math.pi, (-6., 0.))], road, k * 0.05)
   assert lanes[4].index == -1 and lanes[4].switches == 0 and lanes[4].oncoming
+
+
+def test_a_car_alongside_keeps_its_lane_and_one_past_the_road_edge_is_left_alone():
+  fusion, road = LaneFusion(), fit_road(_scene(edges=(-5.6, 5.6)))
+  for k in range(18):
+    lanes = fusion.update([(1, 12. - k, 3.6, 0., (0., 0.)), (2, 10., 9.5, 0.4, (0., 0.))], road, k * 0.05)
+  assert lanes[1].index == 1 and not lanes[1].offroad, 'still in its lane as it draws alongside'
+  assert lanes[2].offroad and fusion.place(10., 9.5, 0.4, lanes[2]) == (9.5, 0.4)
