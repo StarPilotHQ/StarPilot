@@ -1,8 +1,4 @@
-"""Nearby road centre lines for the Android Auto bird's-eye map, from StarPilot's stored road tiles.
-
-Read-only: it never downloads. Tiles exist where navtilesd already saved them (offline areas, save as you drive,
-or the onroad map cache). Lines come back in metres east/north of the requested point, thinned for the phone.
-"""
+"""Road centre lines near the car from stored road tiles, in local meters; never downloads."""
 
 import math
 

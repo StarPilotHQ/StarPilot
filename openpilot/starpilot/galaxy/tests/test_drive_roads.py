@@ -27,7 +27,7 @@ class DriveRoadsTest(unittest.TestCase):
     far = np.array([[0, 0], [10, 0]]) + np.array([fx + 3000, fy + 3000])
     self.store = Store({self.key: encode_road_tile({MAJOR: [major], MOTORWAY: [far]})})
 
-  def test_lines_are_local_metres_around_the_request(self):
+  def test_lines_are_local_meters_around_the_request(self):
     result = DriveRoads(self.store).nearby(self.lat, self.lon, 300)
     self.assertEqual(result['tiles'], 1)
     self.assertFalse(result['truncated'])

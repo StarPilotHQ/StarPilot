@@ -1,12 +1,4 @@
-"""Bird's-eye driving scene for the Android Auto companion map: geometry only, display only.
-
-The phone draws what openpilot sees as a top-down map layer (lane lines, road edges, the planned path,
-the lead car and radar cars in the next lanes) instead of showing camera video. Nothing here is read by
-anything that drives the car, and no camera pixels are ever included.
-
-Frame: x is metres ahead of the device, y is metres to the RIGHT (openpilot's model frame). Radar's
-left-positive yRel is converted on the way out so every list uses the same frame.
-"""
+"""Bird's-eye driving scene for the Android Auto map, as geometry in a right-positive frame; never camera pixels."""
 
 import math
 import threading
@@ -34,7 +26,7 @@ def _finite(value, digits=2):
 
 
 def curve(line, limit=LINE_RANGE_M, points=LINE_POINTS):
-  """One XYZT curve as {"x": [...], "y": [...]} out to limit metres, at most points samples."""
+  """One XYZT curve as {"x": [...], "y": [...]} out to limit meters, at most points samples."""
   xs, ys = list(line.x), list(line.y)
   count = min(len(xs), len(ys))
   keep = [i for i in range(count) if math.isfinite(xs[i]) and math.isfinite(ys[i]) and 0 <= xs[i] <= limit]
@@ -90,11 +82,7 @@ class DriveSceneSource:
 
   @staticmethod
   def _lane_of(d, y, lanes, path):
-    """-1 for the lane to our left, +1 for the one to our right, else None.
-
-    Uses the model's own lane lines when it is confident about the two around us, and a standard lane width
-    from the planned path otherwise.
-    """
+    """-1 for the lane left of ours, +1 for the right one, else None; model lane lines first, else a standard width."""
     near = [ln for ln in lanes if ln.get('p', 0) >= 0.3 and ln.get('x')]
     walls = sorted(path_y_at(ln, d) for ln in near)
     centre = path_y_at(path, d) if path else 0.0
