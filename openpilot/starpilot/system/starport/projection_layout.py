@@ -181,6 +181,7 @@ def projection_appearance(appearance, document):
                  show_lead_indicator=lead_indicator, lead_info_mode=lead_info_mode,
                  show_blindspot_border=document.get('blindSpotBorder', False) is True,
                  show_signal_border=document.get('signalBorder', False) is True,
+                 wheel_brake_lights=False,
                  wheel_pedal_feedback=document.get('wheelPedalFeedback', False) is True)
 
 

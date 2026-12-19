@@ -697,7 +697,7 @@ class SettingsGateway:
         return False
       fresh = self.context.sample() if live else ctx
       return fresh.cp_raw == ctx.cp_raw
-    return AppearanceOwner(self.params, authorized)
+    return AppearanceOwner(self.params, authorized, vehicle_params=lambda: ctx.cp)
 
   def _sounds_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SoundsOwner:
