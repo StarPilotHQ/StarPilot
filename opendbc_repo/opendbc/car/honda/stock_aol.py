@@ -31,7 +31,8 @@ CANFD_STOCK = frozenset((CAR.HONDA_CRV_6G, CAR.HONDA_PILOT_4G,
   CAR.HONDA_PASSPORT_4G, CAR.ACURA_MDX_4G_MMR, CAR.ACURA_TLX_2G_MMR))
 ALT_RADAR_STOCK = frozenset((CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR,
   CAR.ACURA_TLX_2G, CAR.ACURA_MDX_4G))
-BOSCH_WORDS = frozenset((CLUSTER_WORD, ALT_BRAKE_CLUSTER_WORD, 0, 1, 8, 9, 10, 11, 16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571, 2082, 2083, 2211))
+BOSCH_WORDS = frozenset((CLUSTER_WORD, ALT_BRAKE_CLUSTER_WORD, 0, 1, 8, 9, 10, 11, 16, 17, 80, 81, 114, 115, 512, 513, 1058, 1059, 1570, 1571,
+                         2082, 2083, 2211))
 NIDEC_WORDS = frozenset((0, 4, 64, 260, 544, 548, 608, 804))
 MANUAL_SELECTION_PORTS = CLASSIC_BOSCH | NIDEC | RADARLESS | CANFD_STOCK | ALT_RADAR_STOCK | {CAR.HONDA_ACCORD_11G}
 
@@ -84,6 +85,10 @@ def qualified(cp, *, marked_only=False):
   if flags & _UNSUPPORTED:
     return False
   if fingerprint == CAR.HONDA_ACCORD_11G:
+    if cp.openpilotLongitudinalControl:
+      # CAN FD alpha long (82/83); with Always On Lateral the word also carries AOL_BOSCH_LONG (114/115)
+      from opendbc.car.honda.canfd_longitudinal import qualified as qualified_canfd_long
+      return qualified_canfd_long(cp)
     from opendbc.car.honda.accord_mvl_stock import qualified as qualified_mvl
     return qualified_mvl(cp)
   if fingerprint in CANFD_STOCK:

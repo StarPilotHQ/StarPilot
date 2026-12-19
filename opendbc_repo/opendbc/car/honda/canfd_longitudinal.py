@@ -32,8 +32,11 @@ from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 CANFD_LONG_CARS = frozenset((CAR.HONDA_ACCORD_11G,))
-# hondaBosch words: BOSCH_CANFD | BOSCH_CANFD_MVL | BOSCH_LONG, optionally | ALT_BRAKE (panda: honda_mvl_long)
+# hondaBosch words: BOSCH_CANFD | BOSCH_CANFD_MVL | BOSCH_LONG, optionally | ALT_BRAKE (panda: honda_mvl_long): 82/83.
+# With Always On Lateral (alternative experience 32) also | AOL_BOSCH_LONG: 114/115, which the panda's stock AOL
+# module handles with the same EPS, gear and gesture checks as the stock 11G words 80/81.
 CANFD_LONG_SAFETY_PARAM = int(HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_CANFD_MVL | HondaSafetyFlags.BOSCH_LONG)
+CANFD_LONG_AOL = int(HondaSafetyFlags.AOL_BOSCH_LONG)
 
 # UDS requests to the radar (0x18DAB0F1), allowed by the panda only in this profile
 RADAR_DIAG_ADDR = 0x18DAB0F1
@@ -68,9 +71,10 @@ def qualified(cp) -> bool:
   return (cp.brand == "honda" and cp.carFingerprint in CANFD_LONG_CARS and
           bool(cp.flags & HondaFlags.BOSCH) and bool(cp.flags & HondaFlags.BOSCH_CANFD) and
           cp.openpilotLongitudinalControl and not cp.pcmCruise and
-          not cp.passive and not cp.dashcamOnly and not cp.notCar and
+          not cp.passive and not cp.dashcamOnly and not cp.notCar and cp.alternativeExperience in (0, 32) and
           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hondaBosch and
-          cp.safetyConfigs[0].safetyParam == (CANFD_LONG_SAFETY_PARAM | int(bool(cp.flags & HondaFlags.BOSCH_ALT_BRAKE))))
+          cp.safetyConfigs[0].safetyParam == (CANFD_LONG_SAFETY_PARAM | int(bool(cp.flags & HondaFlags.BOSCH_ALT_BRAKE)) |
+                                              (CANFD_LONG_AOL if cp.alternativeExperience == 32 else 0)))
 
 
 class CanfdRadarTracker:

@@ -667,8 +667,10 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
   honda_bosch_long = GET_FLAG(param, HONDA_PARAM_BOSCH_LONG);
   honda_rdx_high_gas = (param == 131U) || (param == 163U) || (param == 2211U);
   aol_honda_bosch_long = honda_bosch_long && ((param == 34U) || (param == 35U) || (param == 163U));
-  // CAN FD (16) | MVL (64) | BOSCH_LONG (2), optionally | ALT_BRAKE (1): no other bits
-  honda_mvl_long = honda_bosch_long && honda_bosch_canfd && ((param == 82U) || (param == 83U));
+  // CAN FD (16) | MVL (64) | BOSCH_LONG (2), optionally | ALT_BRAKE (1): no other bits. With Always On Lateral
+  // (alternative experience 32) also | AOL_BOSCH_LONG (32): 114/115, handled by the stock AOL module like 80/81.
+  honda_mvl_long = honda_bosch_long && honda_bosch_canfd && ((param == 82U) || (param == 83U) ||
+    (((param == 114U) || (param == 115U)) && (alternative_experience == 32)));
 #endif
   if (aol_honda_bosch_long) {
     static const AolSafetyPolicy aol_honda_policy = {

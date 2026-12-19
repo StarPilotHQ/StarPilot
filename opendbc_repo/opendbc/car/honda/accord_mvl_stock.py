@@ -22,7 +22,8 @@ class AccordMvlStock:
   def update(self, packer, can, cp, control, state, frame):
     # The independent session can outlive the PCM. Its prior control envelope
     # must not keep camera button substitution alive after physical withdrawal.
-    if cp.alternativeExperience == 32 and (state.out.brakePressed or not state.out.cruiseState.enabled):
+    # With openpilot long (no PCM cruise) engagement is control.enabled, checked below.
+    if cp.alternativeExperience == 32 and (state.out.brakePressed or (cp.pcmCruise and not state.out.cruiseState.enabled)):
       return []
     if not control.enabled or frame % 4 or control.cruiseControl.cancel or control.cruiseControl.resume:
       return []
