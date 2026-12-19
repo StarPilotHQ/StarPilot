@@ -227,7 +227,8 @@ def model_request(data: dict, action: str, model_id: str = "", profile: str = ""
   if action == "active":
     return action, {"profile": profile, "model": model_id}
   if action == "preferences":
-    favorites = [m["value"] for m in data["models"] if m.get("userFavorite") and m["value"] != model_id]
+    saved = data.get("userFavorites")
+    favorites = [v for v in (saved if isinstance(saved, list) else [m["value"] for m in data["models"] if m.get("userFavorite")]) if v != model_id]
     if model and not model.get("userFavorite"):
       favorites.append(model_id)
     return action, {"userFavorites": favorites}

@@ -102,25 +102,44 @@ class TestJetlinkSettings(unittest.TestCase):
     (Path(tmp) / "catalog.json").write_text(json.dumps(catalog))
     return ModelManager(root=Path(tmp), parked=lambda: True, gpu_present=lambda: False, jetlink=self.owner)
 
-  def test_active_big_is_jetlinks_choice_by_its_onnx(self):
+  def manager_with_index(self, tmp):
+    """A Jetlink index with a model listed from a guessed match, which Galaxy must leave out."""
+    root, guessed, extra = Path(tmp), "1" * 64, "2" * 64
+    (root / "jetlink").mkdir()
+    (root / "jetlink" / "index.json").write_text(json.dumps({
+      "onnx": {ONNX: {"size": 100}, guessed: {"size": 300}, extra: {"size": 400}},
+      "refs": {"a" * 40: {"method": "weights", "oid": ONNX}, "f" * 40: {"method": "message", "ambiguous": True, "oid": guessed}},
+      "models": [{"name": "Lebowski Model (July 01, 2026)", "oid": ONNX, "ref": "a" * 40, "size": 100, "build_time": "2026-07-01T00:00:00Z"},
+                 {"name": "Guessed Model", "oid": guessed, "ref": "f" * 40, "size": 300},
+                 {"name": "Extra Model", "oid": extra, "ref": "9" * 40, "size": 400}]}))
+    (root / "jetlink" / f"{ONNX[:16]}.onnx").write_bytes(b"x" * 100)
+    return ModelManager(root=root, parked=lambda: True, gpu_present=lambda: False, jetlink=self.owner)
+
+  def test_jetson_list_is_jetlinks_own(self):
     with tempfile.TemporaryDirectory() as tmp:
-      manager = self.manager_with_onnx(tmp)
+      manager = self.manager_with_index(tmp)
       self.owner.configure({"mode": "usb"})
+      self.params.values["JetlinkSpec"] = {"sha256": "2" * 64}
       view = manager.snapshot()
       self.assertTrue(view["jetlinkBig"])
-      # neither is downloaded: the one whose ONNX the catalog names is selectable
-      ready = {m["value"]: m["selectable"] for m in view["models"] if m["requiresGpu"]}
-      self.assertEqual((ready["lebowski3"], ready["tt-driving"]), (True, False))
+      self.assertEqual(view["bigTarget"], "jetlink")
+      jetson = {m["value"]: m for m in view["jetsonModels"]}
+      self.assertEqual(list(jetson), ["jetlink:" + ONNX[:16], "jetlink:" + "2" * 16])
+      lebowski = jetson["jetlink:" + ONNX[:16]]
+      self.assertEqual((lebowski["label"], lebowski["selectable"], lebowski["chestnut"]), ("Lebowski", True, False))
+      self.assertEqual(lebowski["jetson"], {"sha256": ONNX, "size": 100, "where": "comma"})
+      self.assertEqual(jetson["jetlink:" + "2" * 16]["jetson"]["where"], "jetson")
+      # catalog rows are Chestnut's: under Jetlink none is picked for the Jetson
+      self.assertFalse(any(m["selectable"] for m in view["models"] if m["requiresGpu"]))
+      self.assertFalse(any("jetson" in m for m in view["models"]))
       self.assertEqual((view["activeBigModel"], view["bigNoneLabel"]), ("", "Jetlink app's choice"))
       # no download: Jetlink's host fetches the ONNX itself
-      manager.action("active", {"profile": "big", "model": "lebowski3"})
-      label = next(m["label"] for m in view["models"] if m["value"] == "lebowski3")
-      self.assertEqual(self.params.values["JetlinkModel"], {"sha256": ONNX, "displayName": label})
-      self.assertEqual(manager.snapshot()["activeBigModel"], "lebowski3")
-      # Chestnut's own choice is not Jetlink's
+      manager.action("active", {"profile": "big", "model": "jetlink:" + ONNX[:16]})
+      self.assertEqual(self.params.values["JetlinkModel"], {"sha256": ONNX, "displayName": "Lebowski", "ref": "a" * 40})
+      self.assertEqual(manager.snapshot()["activeBigModel"], "jetlink:" + ONNX[:16])
       self.assertEqual(preferences(Path(tmp))["big"], "")
-      with self.assertRaisesRegex(ModelError, "names no ONNX"):
-        manager.action("active", {"profile": "big", "model": "tt-driving"})
+      with self.assertRaisesRegex(ModelError, "choose one under Jetson"):
+        manager.action("active", {"profile": "big", "model": "lebowski3"})
       # a newer choice made in the Jetlink app, which jetlink writes back: shown as the app's when not listed
       self.params.values["JetlinkModel"] = {"sha256": "c" * 64, "ref": "b" * 40, "displayName": "Cinque Terre V3 Model"}
       view = manager.snapshot()
@@ -128,6 +147,31 @@ class TestJetlinkSettings(unittest.TestCase):
       # none leaves it to the Jetlink app
       manager.action("active", {"profile": "big", "model": ""})
       self.assertNotIn("JetlinkModel", self.params.values)
+
+      self.owner.configure({"mode": "off"})
+      view = manager.snapshot()
+      self.assertEqual(view["bigTarget"], "none")
+      self.assertFalse(any(m["selectable"] for m in view["jetsonModels"]))
+      with self.assertRaisesRegex(ModelError, "does not match"):
+        manager.action("active", {"profile": "big", "model": "jetlink:" + ONNX[:16]})
+
+  def test_jetson_models_can_be_favorites(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      manager = self.manager_with_index(tmp)
+      lebowski = "jetlink:" + ONNX[:16]
+      manager.action("preferences", {"userFavorites": [lebowski]})
+      view = manager.snapshot()
+      self.assertEqual(view["userFavorites"], [lebowski])
+      self.assertTrue(next(m for m in view["jetsonModels"] if m["value"] == lebowski)["userFavorite"])
+      # the randomizer's exclusions stay the catalog's
+      with self.assertRaises(ModelError):
+        manager.action("preferences", {"blacklistedModels": [lebowski]})
+
+  def test_without_an_index_the_jetson_list_is_empty(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      manager = ModelManager(root=Path(tmp), parked=lambda: True, gpu_present=lambda: False, jetlink=self.owner)
+      self.owner.configure({"mode": "usb"})
+      self.assertEqual(manager.snapshot()["jetsonModels"], [])
 
   def test_without_jetlink_active_big_is_chestnuts(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -143,3 +187,18 @@ class TestJetlinkSettings(unittest.TestCase):
       with self.assertRaisesRegex(ModelError, "Download and verify"):
         manager.action("active", {"profile": "big", "model": "lebowski3"})
       self.assertNotIn("JetlinkModel", self.params.values)
+
+class TestJetsonVersions(unittest.TestCase):
+  def test_version_by_onnx_then_name(self):
+    from openpilot.starpilot.models.jetlink_catalog import catalog_versions, name_key
+    entries = {"tt": {"name": "Train Track 👀📡", "version": "v16", "uses_external_gpu": True, "source_sha256": {"tt.onnx": "3" * 64}},
+               "ft": {"name": "Fairy Tale V1.1", "version": "v16", "uses_external_gpu": True},
+               "small": {"name": "Impala", "version": "v9"},
+               "a": {"name": "Twin", "version": "v15", "uses_external_gpu": True}, "b": {"name": "Twin", "version": "v16", "uses_external_gpu": True}}
+    by_sha, by_name = catalog_versions(entries)
+    self.assertEqual(by_sha, {"3" * 64: "v16"})
+    self.assertEqual(name_key("Fairy Tale Model v1.1"), name_key("Fairy Tale V1.1"))
+    self.assertEqual(by_name.get(name_key("Fairy Tale Model v1.1")), "v16")
+    self.assertNotIn("impala", by_name)
+    self.assertIsNone(by_name["twin"])
+
