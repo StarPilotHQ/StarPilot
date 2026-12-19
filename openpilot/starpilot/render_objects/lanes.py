@@ -1,7 +1,8 @@
 """Which lane each drawn car is in, from the driving model's lane lines and road edges. Display only.
 
 The road is the model's ego lane repeated sideways at its own width, bounded by the model's road edges when it is sure
-of them. The map's lane count only fills in when the edges are not known. Each car keeps its lane until its offset
+of them. On streets without clear lane lines the model's path is the ego lane's centre and the road edges, split into
+lanes of a plausible width, give the rest, at a lower confidence. Each car keeps its lane until its offset
 clearly leaves it for a while, so range and bearing noise do not move it between lanes, and lanes where oncoming
 traffic has just driven stay oncoming for the parked or queued cars in them.
 """
@@ -16,12 +17,13 @@ REF_X = 12.0              # m ahead where the road is measured for the log
 LINE_PROB = 0.4           # the ego lane lines must be at least this likely
 EDGE_STD = 1.0            # road edges are used only below this std
 LANE_MIN, LANE_MAX = 2.6, 4.6
-DEFAULT_LANE = 3.6
+DEFAULT_LANE = 3.5
 MAX_LANES = 4             # lanes either side considered
 FIT_MAX_X = 70.0          # cars beyond this are left as the camera placed them
 SWITCH_MARGIN = 0.18      # share of a lane past the line before a change counts ...
 SWITCH_S = 0.4            # ... held this long
 OFFSET_TAU_S = 0.5        # a car's place across its lane is smoothed over this long; its lane still follows at once
+PLACE_CONFIDENCE = 0.5     # a road only the plan path describes labels lanes but does not move cars
 HEADING_GATE = 0.6        # rad: only a heading this close to the lane's is lined up with it
 HEADING_PULL = 0.6
 ONCOMING_MPS = 2.5
@@ -38,7 +40,8 @@ class Road:
   left: int | None         # lanes left of ours inside the road edges, None when the edges are unknown
   right: int | None
   edges: tuple[float, float] | None  # road edges at REF_X
-  source: str              # 'edges', 'lines' or 'map'
+  source: str              # 'edges', 'lines' or 'map' from painted lines; 'edges_path' or 'path' without them
+  confidence: float = 1.0
 
   @property
   def lanes(self) -> int | None:
@@ -59,12 +62,49 @@ def _at(grid, ys, x):
   return float(np.interp(x, grid[ok], ys[ok]))
 
 
-def fit_road(scene, map_lanes: int = 0) -> Road | None:
-  """The road from the model's lines and edges, or None when the ego lane itself is not clear."""
+def _sure_edges(scene, grid):
+  stds = getattr(scene, 'edge_stds', ())
+  if len(getattr(scene, 'edges', ())) == 2 and len(stds) >= 2 and all(0. <= s <= EDGE_STD for s in stds[:2]):
+    el, er = (_at(grid, np.asarray(e, float), REF_X) for e in scene.edges)
+    if math.isfinite(el) and math.isfinite(er) and el < er:
+      return el, er
+  return None
+
+
+def _unpainted_road(scene, grid, map_lanes: int) -> Road | None:
+  """Without clear lane lines the car drives its own lane: the plan path is its centre, and the road edges, split into
+  lanes of a plausible width (the map's count when it fits), give the width and the lanes either side."""
+  path = getattr(scene, 'path', None)
+  if path is None:
+    return None
+  path = np.asarray(path, float)
+  ok = np.isfinite(path)
+  if np.count_nonzero(ok) < 2:
+    return None
+  centre = np.interp(grid, grid[ok], path[ok])
+  middle = float(np.interp(REF_X, grid, centre))
+  edges = _sure_edges(scene, grid)
+  if edges is None or not edges[0] < middle < edges[1]:
+    return Road(grid, centre, DEFAULT_LANE, None, None, None, 'path', 0.4)
+  span = edges[1] - edges[0]
+  counts = {max(1, round(span / DEFAULT_LANE))} | {n for n in (map_lanes, 2 * map_lanes) if n >= 1}
+  fits = [n for n in counts if LANE_MIN <= span / n <= LANE_MAX]
+  if not fits:
+    return Road(grid, centre, DEFAULT_LANE, None, None, edges, 'path', 0.4)
+  width = span / min(fits, key=lambda n: abs(span / n - DEFAULT_LANE))
+  left = min(MAX_LANES, max(0, int((middle - width / 2 - edges[0]) / width + 0.35)))
+  right = min(MAX_LANES, max(0, int((edges[1] - middle - width / 2) / width + 0.35)))
+  return Road(grid, centre, width, left, right, edges, 'edges_path', 0.6)
+
+
+def fit_road(scene, map_lanes: int = 0, *, unpainted: bool = False) -> Road | None:
+  """The road from the model's lines and edges, from its path and edges when the lines are not clear, or None."""
   grid = getattr(scene, 'grid', None)
   lanes, probs = getattr(scene, 'lanes', ()), getattr(scene, 'lane_probs', ())
-  if not getattr(scene, 'valid', False) or grid is None or len(lanes) != 4 or len(probs) < 4 or min(probs[1], probs[2]) < LINE_PROB:
+  if not getattr(scene, 'valid', False) or grid is None:
     return None
+  if unpainted or len(lanes) != 4 or len(probs) < 4 or min(probs[1], probs[2]) < LINE_PROB:
+    return _unpainted_road(scene, grid, map_lanes)
   left_line, right_line = np.asarray(lanes[1], float), np.asarray(lanes[2], float)
   centre = (left_line + right_line) / 2
   ok = np.isfinite(centre)
@@ -75,12 +115,9 @@ def fit_road(scene, map_lanes: int = 0) -> Road | None:
   if not math.isfinite(l1) or not math.isfinite(r1):
     return None
   width = min(LANE_MAX, max(LANE_MIN, r1 - l1))
-  edges = None
-  stds = getattr(scene, 'edge_stds', ())
-  if len(scene.edges) == 2 and len(stds) >= 2 and all(0. <= s <= EDGE_STD for s in stds[:2]):
-    el, er = (_at(grid, np.asarray(e, float), REF_X) for e in scene.edges)
-    if math.isfinite(el) and math.isfinite(er) and el < l1 and er > r1:
-      edges = (el, er)
+  edges = _sure_edges(scene, grid)
+  if edges is not None and not (edges[0] < l1 and edges[1] > r1):
+    edges = None
   if edges is not None:
     left = min(MAX_LANES, max(0, int((l1 - edges[0]) / width + 0.35)))
     right = min(MAX_LANES, max(0, int((edges[1] - r1) / width + 0.35)))
@@ -143,6 +180,7 @@ class LaneFusion:
         if lane.pending != nearest:
           lane.pending, lane.pending_since = nearest, now
         elif now - lane.pending_since >= SWITCH_S:
+          lane.smooth -= nearest - lane.index
           lane.index, lane.since, lane.pending = nearest, now, None
           lane.switches += 1
           self.stats["switches"] += 1
@@ -181,7 +219,8 @@ class LaneFusion:
     road = self.road
     if road is None:
       return y, heading
-    y = road.centre_at(x) + (lane.index + lane.smooth) * road.width
+    if road.confidence >= PLACE_CONFIDENCE:
+      y = road.centre_at(x) + (lane.index + lane.smooth) * road.width
     if lane.moving:
       direction = road.heading_at(x) + (math.pi if lane.oncoming else 0.)
       turn = math.remainder(direction - heading, math.tau)
@@ -192,6 +231,7 @@ class LaneFusion:
   def summary(self) -> dict:
     road = self.road
     out = {"fusion_source": road.source if road is not None else "none",
+           "fusion_confidence": road.confidence if road is not None else 0.,
            "fused_lanes": road.lanes if road is not None else None,
            "fused_lane_width_m": round(road.width, 2) if road is not None else None,
            "fused_road_width_m": round(road.edges[1] - road.edges[0], 1) if road is not None and road.edges else None,

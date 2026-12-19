@@ -8,9 +8,10 @@ from openpilot.starpilot.render_objects.lanes import SWITCH_S, LaneFusion, fit_r
 GRID = np.linspace(0., 100., 101)
 
 
-def _scene(lines=(-5.4, -1.8, 1.8, 5.4), probs=(0.6, 0.9, 0.9, 0.6), edges=(-9.0, 9.0), stds=(0.4, 0.4)):
+def _scene(lines=(-5.4, -1.8, 1.8, 5.4), probs=(0.6, 0.9, 0.9, 0.6), edges=(-9.0, 9.0), stds=(0.4, 0.4), path=None):
   return SimpleNamespace(valid=True, grid=GRID, lanes=[np.full_like(GRID, y) for y in lines], lane_probs=np.array(probs),
-                         edges=[np.full_like(GRID, y) for y in edges], edge_stds=np.array(stds))
+                         edges=[np.full_like(GRID, y) for y in edges], edge_stds=np.array(stds),
+                         path=None if path is None else np.full_like(GRID, path))
 
 
 def test_the_road_is_counted_from_the_model_edges():
@@ -70,3 +71,22 @@ def test_placing_keeps_the_first_position_then_holds_it_steady_in_its_lane():
   assert max(ys[-10:]) - min(ys[-10:]) < 0.25, 'sightings bouncing 1.2 m across the lane are drawn within a quarter metre'
   _, parked = fusion.place(20., 3.6, 0.3, fusion.update([(6, 20., 3.6, 0.3, (0., 0.))], road, 3.0)[6])
   assert parked == 0.3, 'a still car keeps its own facing'
+
+
+def test_an_unpainted_street_is_split_from_its_edges_around_the_path():
+  weak = (0.6, 0.1, 0.1, 0.6)
+  road = fit_road(_scene(probs=weak, edges=(-5.25, 5.25), path=0.))
+  assert road.source == 'edges_path' and road.confidence < 1. and road.width == 3.5 and (road.left, road.right) == (1, 1)
+  road = fit_road(_scene(probs=weak, edges=(-1.75, 5.25), path=0.), map_lanes=1)
+  assert (road.left, road.right) == (0, 1) and abs(road.width - 3.5) < 1e-9
+  road = fit_road(_scene(probs=weak, stds=(2., 2.), path=0.3))
+  assert road.source == 'path' and road.lanes is None and road.centre_at(20.) == 0.3
+
+
+def test_a_car_on_an_unpainted_street_keeps_its_lane():
+  fusion = LaneFusion()
+  road = fit_road(_scene(probs=(0.6, 0.1, 0.1, 0.6), edges=(-5.25, 5.25), path=0.))
+  rng = np.random.default_rng(2)
+  for k in range(60):
+    lanes = fusion.update([(4, 20., -3.5 + rng.normal(0., 0.5), math.pi, (-6., 0.))], road, k * 0.05)
+  assert lanes[4].index == -1 and lanes[4].switches == 0 and lanes[4].oncoming
