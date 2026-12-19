@@ -233,7 +233,8 @@ class Controls:
     self.highway_gain = 1.0
     if self.highway_smoothing_supported:
       self.highway_gain = preferences.current.highway_gain if preferences is not None else read_gain(self.params, self.CP)
-    self.lateral_pause = LateralPause(read_lateral_pause(self.params), self.params)
+    self.lateral_pause = (LateralPause(preferences.current.pause) if preferences is not None else
+                          LateralPause(read_lateral_pause(self.params), self.params))
     self.lane_change_preferences = LiveLaneChangePolicy(
       self.params, now_ns=0 if os.getenv('REPLAY') == '1' else time.monotonic_ns(),
       settings_reader=(lambda: preferences.current.lane_change) if preferences is not None else None)
@@ -537,7 +538,10 @@ class Controls:
       diagnostic_onset = bool(CC.latActive)
 
     pause_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
-    self.lateral_pause.refresh(pause_now_ns)
+    if getattr(self, "live_steering_preferences", None) is not None:
+      self.lateral_pause.apply_settings(self.live_steering_preferences.current.pause)
+    else:
+      self.lateral_pause.refresh(pause_now_ns)
     pause_allowed = True
     if self.lateral_pause.settings.speed_mps > 0:
       device = self.sm['deviceState']

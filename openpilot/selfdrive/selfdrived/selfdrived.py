@@ -146,6 +146,7 @@ class SelfdriveD:
     self.low_speed_advisory = LowSpeedAdvisory()
     self.switchback_setting_ns = 0
     self.switchback_cooldown_ns = 300_000_000_000
+    self._refresh_switchback_cooldown(time.monotonic_ns())
     self.conditional_car_state_valid = False
 
     self.car_events = CarEvents(self.CP)
@@ -1374,13 +1375,6 @@ class SelfdriveD:
                       self.sm.valid['slcState'] and self.sm['carControl'].latActive and
                       self.switchback_status.sample_state(self.sm['slcState'], drive_id=drive, now_ns=now_ns,
                         event_ns=int(self.sm.logMonoTime['slcState'])))
-    if now_ns - self.switchback_setting_ns >= 1_000_000_000:
-      self.switchback_setting_ns = now_ns
-      try:
-        cooldown = float(self.params.get('SwitchbackModeCooldown') or 5)
-        self.switchback_cooldown_ns = int(cooldown * 60e9) if math.isfinite(cooldown) and 0 <= cooldown <= 30 else 0
-      except (TypeError, ValueError, OverflowError):
-        self.switchback_cooldown_ns = 0
     # Reset the advisory clock even on frames without either advisory.
     self.switchback_cooldown.allow('', active=switchback, drive_id=drive, now_ns=now_ns,
                                   cooldown_ns=self.switchback_cooldown_ns)
@@ -2698,9 +2692,19 @@ class SelfdriveD:
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")
     self.chestnut_active = self.params.get("ChestnutActive")
 
+  def _refresh_switchback_cooldown(self, now_ns):
+    if now_ns - self.switchback_setting_ns >= 1_000_000_000:
+      self.switchback_setting_ns = now_ns
+      try:
+        cooldown = float(self.params.get('SwitchbackModeCooldown') or 5)
+        self.switchback_cooldown_ns = int(cooldown * 60e9) if math.isfinite(cooldown) and 0 <= cooldown <= 30 else 0
+      except (TypeError, ValueError, OverflowError):
+        self.switchback_cooldown_ns = 0
+
   def params_thread(self, evt):
     while not evt.is_set():
       self._refresh_chestnut_status()
+      self._refresh_switchback_cooldown(time.monotonic_ns())
       self.is_metric = self.params.get_bool("IsMetric")
       if self.aol_replay:
         self.aol_settings = read_settings(self.params)

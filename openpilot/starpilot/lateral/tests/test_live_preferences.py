@@ -17,7 +17,7 @@ from openpilot.starpilot.lateral.live_preferences import LiveSteeringPreferences
 from openpilot.starpilot.lateral.tests.test_lane_runtime import Frame, feed
 
 
-@pytest.mark.parametrize('reader', ['highway', 'centering', 'lane_change'])
+@pytest.mark.parametrize('reader', ['highway', 'centering', 'lane_change', 'pause'])
 def test_actual_control_cycle_does_not_wait_for_live_settings_disk(reader):
   with OpenpilotPrefix(), mock.patch.dict(os.environ, {'SIMULATION': '1', 'REPLAY': '0', 'AOL_REPLAY_RUNTIME': '0'}), \
        mock.patch('openpilot.selfdrive.controls.controlsd.messaging.PubMaster'):
@@ -34,6 +34,7 @@ def test_actual_control_cycle_does_not_wait_for_live_settings_disk(reader):
         command, _ = reference.state_control()
         expected.append(command.to_dict())
     targets = {
+      'pause': 'openpilot.starpilot.lateral.pause.read_settings',
       'highway': 'openpilot.selfdrive.controls.controlsd.read_gain',
       'centering': 'openpilot.starpilot.lateral.lane_runtime.read_settings',
       'lane_change': 'openpilot.starpilot.lateral.lane_change_preferences.read_saved',
@@ -120,15 +121,19 @@ def test_live_reader_uses_existing_validation_for_each_completed_refresh():
     params.put('HighwaySmoothingLevel', 3., block=True)
     params.put_bool('LaneCentering', True, block=True)
     params.put('LaneCenterOffset', .1, block=True)
+    params.put('PauseLateralSpeed', 10., block=True)
     Path(params.get_param_path('LaneChangePreferences')).write_bytes(b'not-json')
     refreshed = reader._read()
+    assert refreshed.pause.speed_mps > 0
     assert refreshed.highway_gain == .3
     assert refreshed.lane_centering.enabled
     assert refreshed.lane_centering.offset_m == .1
     assert not refreshed.lane_change.valid
     Path(params.get_param_path('HighwaySmoothingLevel')).write_bytes(b'nan')
     Path(params.get_param_path('LaneCentering')).write_bytes(b'bad')
+    Path(params.get_param_path('PauseLateralSpeed')).write_bytes(b'bad')
     invalid = reader._read()
+    assert invalid.pause is None
     assert invalid.highway_gain == 1.
     assert not invalid.lane_centering.enabled
 

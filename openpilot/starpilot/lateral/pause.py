@@ -51,12 +51,13 @@ class LateralPause:
 
   def refresh(self, now_ns: int) -> None:
     if self.params is not None and (now_ns < self._refresh_ns or now_ns - self._refresh_ns >= 1_000_000_000):
-      settings = read_settings(self.params)
-      if settings is not None:
-        if settings != self.settings:
-          self.reset()
-        self.settings = settings
+      self.apply_settings(read_settings(self.params))
       self._refresh_ns = now_ns
+
+  def apply_settings(self, settings: PauseSettings | None) -> None:
+    if settings is not None and settings != self.settings:
+      self.reset()
+      self.settings = settings
 
   def allowed(self, cs, *, now_ns: int, source_ns: int, drive_id: int | None = None) -> bool:
     self.refresh(now_ns)
