@@ -9,7 +9,7 @@ from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.preap.stock import PreAPStockCarController
 from opendbc.car.tesla.hw1 import HW1CarController
 from opendbc.car.tesla.values import CAR, CarControllerParams, STEER_THRESHOLD, TeslaSafetyFlags
-from opendbc.car.tesla.coop_steering import CooperativeSteeringController
+from opendbc.car.tesla.coop_steering import CooperativeSteeringController, STEER_OVERRIDE_MIN_TORQUE
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.tesla.speed_sync import SpeedSynchronizer, selected as speed_sync_selected, sync_controller
 
@@ -59,6 +59,10 @@ class CarController(CarControllerBase):
     self.filtered_turn_angle += (target - self.filtered_turn_angle) / 6.0
     lead = target - self.filtered_turn_angle
     error = target - state.steeringAngleDeg
+    # Release residual offset only after the driver's torque returns to neutral.
+    if (abs(state.steeringTorque) <= STEER_OVERRIDE_MIN_TORQUE and not state.steeringDisengage and
+        self.coop_steer.angle_override * error < 0.0 and abs(error) > 5.0):
+      self.coop_steer.unwind_override_angle(float(np.clip(-error * .05, -.6, .6)))
     if lead * target <= 0.0 or lead * error <= 0.0:
       self.turn_lead = 0.0
       return target

@@ -14,6 +14,7 @@ from opendbc.car.vehicle_model import VehicleModel
 def make_car_state(torque=0.0, speed=15.0, angle=0.0):
   return SimpleNamespace(out=SimpleNamespace(
     steeringTorque=torque,
+    steeringDisengage=False,
     steeringAngleDeg=angle,
     vEgo=speed,
     vEgoRaw=speed,
@@ -225,3 +226,28 @@ def test_model_y_unwind_follows_unmodified_target(direction):
     state.steeringAngleDeg = direction * (angle + 20)
     target = direction * angle
     assert controller._turn_target(target, state, True) == target
+
+
+@pytest.mark.parametrize("direction", (-1, 1))
+def test_model_y_releases_only_residual_opposing_offset(direction):
+  controller = CarController(DBC[CAR.TESLA_MODEL_Y], get_safety_CP())
+  state = make_car_state(speed=3., angle=direction * 100.).out
+  state.canValid = True
+  state.steeringPressed = state.canTimeout = state.steerFaultTemporary = state.steerFaultPermanent = False
+  controller.coop_steer.angle_override = -direction * 22.
+  for signal, value in (('steeringPressed', True), ('steeringTorque', -.51 * direction), ('steeringDisengage', True),
+                        ('steerFaultTemporary', True), ('steerFaultPermanent', True), ('canValid', False),
+                        ('canTimeout', True), ('vEgo', 2.), ('vEgo', 10.)):
+    original = getattr(state, signal)
+    setattr(state, signal, value)
+    controller._turn_target(direction * 140., state, True)
+    setattr(state, signal, original)
+  controller._turn_target(direction * 140., state, False)
+  for target in (60., 100., 105.):
+    controller._turn_target(direction * target, state, True)
+  assert controller.coop_steer.angle_override == -direction * 22.
+  controller._turn_target(direction * 140., state, True)
+  assert controller.coop_steer.angle_override == pytest.approx(-direction * 21.4)
+  for _ in range(50):
+    controller._turn_target(direction * 140., state, True)
+  assert controller.coop_steer.angle_override == 0.
