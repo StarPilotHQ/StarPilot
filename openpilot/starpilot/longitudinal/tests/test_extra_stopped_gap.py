@@ -195,10 +195,11 @@ def test_galaxy_editor_converts_units_and_rejects_old_unit_press():
 @pytest.mark.parametrize("vehicle,enabled,saved,expected", [
   ("KIA_EV6", True, 0., 1.524),
   ("KIA_EV6", True, .75, .75),
+  ("KIA_EV6", True, 3.048, 3.048),
   ("KIA_EV6", False, 0., 0.),
   ("KIA_STINGER_2022", True, 0., 0.),
 ])
-def test_ev6_end_to_end_default_keeps_explicit_stopped_gap(vehicle, enabled, saved, expected):
+def test_ev6_end_to_end_default_keeps_explicit_stopped_gap(vehicle, enabled, saved, expected, monkeypatch):
   from opendbc.car import gen_empty_fingerprint
   from opendbc.car.hyundai.interface import CarInterface
   from opendbc.car.hyundai.values import CAR
@@ -218,5 +219,13 @@ def test_ev6_end_to_end_default_keeps_explicit_stopped_gap(vehicle, enabled, sav
     gaps.append(kwargs['extra_stopped_gap_m'])
     return original_update(*args, **kwargs)
   planner.mpc.update = update
-  planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS, selected_profiles=SelectedProfileTuning(extra_stopped_gap_m=saved))
-  assert gaps == [expected]
+  records = []
+  monkeypatch.setattr("openpilot.selfdrive.controls.lib.longitudinal_planner.cloudlog.info", records.append)
+  tuning = SelectedProfileTuning(extra_stopped_gap_m=saved)
+  for _ in range(2):
+    planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS, selected_profiles=tuning)
+  assert gaps == [expected, expected]
+  assert records == [{"event": "stoppedLeadGap", "selected_m": saved, "eligible": True,
+                      "ev6_default": expected != saved, "mpc_input_m": expected}]
+  planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS, selected_profiles=None)
+  assert len(records) == 2 and records[-1]["selected_m"] is None

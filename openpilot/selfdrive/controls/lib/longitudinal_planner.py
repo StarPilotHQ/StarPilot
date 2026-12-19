@@ -143,6 +143,8 @@ class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, clock_ns: Callable[[], int] = time.monotonic_ns, *,
                developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.):
     self.CP = CP
+    self.last_gap_setting = None
+    self.next_gap_log_ns = 0
     self.ev6_stopped_gap = CP.carFingerprint == HYUNDAI.KIA_EV6
     # Tesla: hold the true speed at which the car's own dash shows the set speed, learned per car (dash_speed.py)
     self.dash_speed = (tesla_dash_speed.DashSpeed(tesla_dash_speed.car_key(CP), now_s=clock_ns() * 1e-9)
@@ -356,10 +358,19 @@ class LongitudinalPlanner:
         follow_seconds=selected_follow, active=profile_eligible and not reset_state)
       if preap_acceleration_cap is not None:
         acceleration_cap = preap_acceleration_cap
-    stopped_gap = selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0
-    if self.ev6_stopped_gap and profile_eligible and sm['selfdriveState'].experimentalMode and not stopped_gap:
+    selected_gap = selected_profiles.extra_stopped_gap_m if selected_profiles is not None else None
+    stopped_gap = (selected_gap or 0.0) if profile_eligible else 0.0
+    ev6_default = self.ev6_stopped_gap and profile_eligible and sm['selfdriveState'].experimentalMode and not stopped_gap
+    if ev6_default:
       # Give the EV6 more room for its slow final brake response. The MPC only shifts lead obstacles.
       stopped_gap = 1.524 * min(1.0, max(0.0, (10.0 - v_ego) / 3.0))
+    # The full profile document is excluded from route logs. Record only the resolved spacing inputs.
+    gap_setting = (selected_gap, profile_eligible, ev6_default)
+    if gap_setting != self.last_gap_setting or sample_now_ns >= self.next_gap_log_ns:
+      cloudlog.info({"event": "stoppedLeadGap", "selected_m": selected_gap, "eligible": profile_eligible,
+                     "ev6_default": ev6_default, "mpc_input_m": stopped_gap})
+      self.last_gap_setting = gap_setting
+      self.next_gap_log_ns = sample_now_ns + 5_000_000_000
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
                     follow_seconds=follow if follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
