@@ -4361,7 +4361,7 @@ msgstr "開発プレビュー: このホーム画面の操作にはバックエ�
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Development — Dom"
-msgstr "開発版（Dom）"
+msgstr "Development（Dom）"
 
 #: openpilot/starpilot/galaxy/settings.py
 #: openpilot/starpilot/galaxy/web/js/settings.js
@@ -12458,7 +12458,7 @@ msgstr "安定版のリリースです。ほとんどのユーザーにおすす
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Stable — StarPilot"
-msgstr "安定版（StarPilot）"
+msgstr "Stable（StarPilot）"
 
 #: openpilot/starpilot/galaxy/web/js/plots.js
 msgid "Stale plot values"
@@ -20062,7 +20062,7 @@ msgstr "テスト"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 msgid "testing"
-msgstr "テスト中"
+msgstr "testing"
 
 #: openpilot/starpilot/galaxy/web/js/localization.js
 #: openpilot/starpilot/galaxy/web/js/navigation.js
@@ -35874,11 +35874,11 @@ msgstr "Spotify のダウンロード確認がリダイレクトされました"
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 #: openpilot/starpilot/ui/home.py
 msgid "Stable"
-msgstr "安定版"
+msgstr "Stable"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Stable — StarPilot (legacy name)"
-msgstr "安定版（StarPilot、旧名称）"
+msgstr "Stable（旧名称 StarPilot）"
 
 #: openpilot/starpilot/system/starport/setup_ladder.py
 msgid "Standard handshake"
@@ -36478,7 +36478,7 @@ msgstr "テスト中のボタン操作を検出"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Testing"
-msgstr "テスト版"
+msgstr "Testing"
 
 #: openpilot/starpilot/galaxy/web/js/flm-training-results.js
 msgid "Testing a small correction"
@@ -36486,7 +36486,7 @@ msgstr "小さな補正を試行中"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Testing — Dom (legacy name)"
-msgstr "テスト版（Dom、旧名称）"
+msgstr "Testing（旧名称 Dom）"
 
 #: openpilot/starpilot/galaxy/web/js/sentry-notifications.js
 msgid "Testing…"
