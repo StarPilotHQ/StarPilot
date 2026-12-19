@@ -292,3 +292,62 @@ def test_weak_highway_pass_fades_after_camera_exit():
       assert out and .45 < out[0][0] < .55
     if i >= 48:
       assert not out
+
+
+def _parked(d, until, x=15., y=3.5, v_ego=0., start=0.):
+  out = None
+  for k in range(round(start / DT), round(until / DT)):
+    t = k * DT
+    out = d.update([(1., (x - v_ego * t, y, 0.), 7)], [_shown(7, x - v_ego * t, y)], t, v_ego, 0., (), [_track(7, t, x - v_ego * t, y)])
+  return out
+
+
+def test_a_new_car_waits_for_a_second_look_before_it_is_drawn():
+  from openpilot.starpilot.render_objects.display_tracks import SHOW_AFTER_S
+  d = DisplayTracks()
+  for k in range(round(SHOW_AFTER_S / DT)):
+    assert not d.update([(1., (25., 3., 0.), 7)], [_shown(7, 25., 3., score=.6)], k * DT, 0., 0., (), [_track(7, k * DT, 25., 3.)])
+  assert _parked(DisplayTracks(), SHOW_AFTER_S + 0.2, x=25., y=3.)
+
+
+def test_a_lost_car_coasts_with_our_motion_then_fades():
+  from openpilot.starpilot.render_objects.display_tracks import HOLD_S, HOLD_SOLID_S
+  d = DisplayTracks()
+  v = 5.
+  _parked(d, 2., v_ego=v)
+  lost = 2.
+  seen = []
+  for k in range(round(lost / DT), round((lost + HOLD_S + 0.2) / DT)):
+    t = k * DT
+    out = d.update([], [], t, v, 0., (), [])
+    seen.append((t - lost, out))
+  for gone, out in seen:
+    if gone < HOLD_SOLID_S:
+      assert out and out[0][0] > .95
+      x = out[0][1][0]
+      assert abs(x - (15. - v * (lost + gone))) < 0.3, 'a parked car stays put on the road while we drive past'
+    elif gone >= HOLD_S:
+      assert not out
+  alphas = [out[0][0] for gone, out in seen if HOLD_SOLID_S <= gone < HOLD_S and out]
+  assert alphas == sorted(alphas, reverse=True) and alphas[-1] < .3
+
+
+def test_a_doubted_car_dims_slowly_instead_of_blinking():
+  from openpilot.starpilot.render_objects.display_tracks import DIM_S
+  d = DisplayTracks()
+  _parked(d, 2.)
+  t = 2.
+  out = d.update([(0., (15., 3.5, 0.), 7)], [_shown(7, 15., 3.5, unseen=.1)], t, 0., 0., (), [_track(7, t - .1, 15., 3.5)])
+  assert out and out[0][0] >= 1. - 2 * DT / DIM_S
+  out = d.update([(1., (15., 3.5, 0.), 7)], [_shown(7, 15., 3.5)], t + DT, 0., 0., (), [_track(7, t + DT, 15., 3.5)])
+  assert out and out[0][0] > .9 and len({key for _, _, key in out}) == 1
+
+
+def test_a_car_that_drops_out_and_returns_keeps_one_body_without_a_gap():
+  d = DisplayTracks()
+  _parked(d, 2.)
+  outs = [d.update([], [], k * DT, 0., 0., (), []) for k in range(40, 50)]
+  outs += [d.update([(1., (15.2, 3.4, 0.), 8)], [_shown(8, 15.2, 3.4)], k * DT, 0., 0., (), [_track(8, k * DT, 15.2, 3.4)])
+           for k in range(50, 60)]
+  assert all(outs)
+  assert len({key for out in outs for _, _, key in out}) == 1

@@ -37,13 +37,15 @@ TURN_RATE = 2.5          # rad/s the body may turn
 HANDOVER_S = 1.0         # a new track this soon after another vanished nearby is the same car
 HANDOVER_M = 2.2
 HANDOVER_PER_M = 0.07
-HOLD_S = 0.45            # a shown car missing from the proposals coasts this long while fading
-MIN_SHOWN_S = 0.5        # ... once it has been shown this long
-SHOW_AFTER_S = 0.25      # a new car waits this long before it is drawn ...
+HOLD_S = 0.9             # a shown car missing from the proposals coasts this long ...
+HOLD_SOLID_S = 0.35      # ... at full strength for the first part, then fading
+MIN_SHOWN_S = 0.25       # ... once it has been shown this long
+SHOW_AFTER_S = 0.4       # a new car waits this long before it is drawn ...
 KNOWN_AFTER_S = 0.6      # ... and, beyond NEAR_M, until its motion is known or this long
 NEAR_M = 20.0
 CLEAR_SCORE = 0.7        # ... unless the camera is sure of it
 FADE_IN_S = 0.25
+DIM_S = 0.8              # a shown car dims from solid to gone no faster than this
 POSITION_K = 0.55
 MAX_STEP_M = 2.5
 STALE_IN_VIEW_S = 1.0    # unseen this long right in front of the camera, and nothing in the way, it fades
@@ -434,6 +436,9 @@ class DisplayTracks:
             level = 0.
           # Short gaps should not alternate a solid car with a translucent copy.
           level = max(b.alpha - 4. * dt, min(level, b.alpha + 5. * dt))
+        elif not highway and level < b.alpha and not (o is not None and o.unseen > STALE_IN_VIEW_S):
+          # A car the tracker briefly doubts dims slowly instead of blinking.
+          level = max(level, b.alpha - dt / DIM_S)
         b.alpha = level
         if b.alpha <= 0.01:
           continue
@@ -449,7 +454,7 @@ class DisplayTracks:
         x, y = self._to_car(b.wx + vx * coast, b.wy + vy * coast)
         if x < -5.0 or any(abs(x - lx) < LEAD_CLEAR[0] and abs(y - ly) < LEAD_CLEAR[1] for lx, ly, _ in leads):
           continue
-        out.append((b.alpha * (1.0 - gone / HOLD_S), (x, y, _wrap(b.heading - ph)), key))
+        out.append((b.alpha * min(1.0, (HOLD_S - gone) / (HOLD_S - HOLD_SOLID_S)), (x, y, _wrap(b.heading - ph)), key))
         continue
       x, y = self._to_car(b.wx, b.wy)
       out.append((b.alpha, (x, y, _wrap(b.heading - ph)), key))

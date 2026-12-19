@@ -48,7 +48,33 @@ def crashing_view(tmp_path, events, script="import sys; print('Traceback: boom',
   return ViewSource('car', request(), lambda event, **fields: events.append((event, fields)),
                     car_path=str(tmp_path / 'frame'), touch_path=str(tmp_path / 'touch'),
                     control_path=f"/tmp/aa-control-{uuid.uuid4().hex}.sock",
-                    renderer_command=[sys.executable, '-c', script], renderer_log=tmp_path / 'car_ui.log')
+                    renderer_command=[sys.executable, '-c', script], renderer_log=tmp_path / 'car_ui.log',
+                    objects_path=str(tmp_path / 'objects.view'))
+
+
+def test_starting_car_view_keeps_the_object_detector_wanted(tmp_path):
+  from openpilot.starpilot.system.starport.projection_stream_lease import projection_stream_active
+  events = []
+  source = crashing_view(tmp_path, events, script="import time; time.sleep(30)")
+  try:
+    lease = str(tmp_path / 'objects.view')
+    assert not projection_stream_active(lease)
+    source.check(100.0)
+    assert source.waiting_for_first_frame and projection_stream_active(lease)
+  finally:
+    source.close()
+
+
+def test_exited_car_view_does_not_ask_for_objects(tmp_path):
+  from openpilot.starpilot.system.starport.projection_stream_lease import projection_stream_active
+  events = []
+  source = crashing_view(tmp_path, events)
+  try:
+    source.process.wait(timeout=10)
+    source.check(100.0)
+    assert not projection_stream_active(str(tmp_path / 'objects.view'))
+  finally:
+    source.close()
 
 
 def test_crashed_renderer_is_restarted_and_its_output_is_logged(tmp_path):
