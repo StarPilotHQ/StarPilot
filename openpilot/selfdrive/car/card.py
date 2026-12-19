@@ -12,7 +12,8 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.structs import car
 
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
+from openpilot.starpilot.car import brake_lights as lamp_detection
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 
@@ -329,6 +330,7 @@ class Car(VehicleKeepalive):
         raise ValueError('explicit car interface requires a radar interface')
       self.RI = RI
 
+    self.pending_lamp_update = None if REPLAY else lamp_detection.pending_update(self.params, self.CP)
     self.volt_cc_selected = gm_cc_transport_required(self.CP)
     self.volt_cc_boot_offset_ns = None
     self.volt_cc_source_floor_ns = 0
@@ -1290,6 +1292,19 @@ class Car(VehicleKeepalive):
     elif self.CP.brand == 'hyundai':
       from openpilot.starpilot.car.hyundai.dashboard import compose as hyundai_compose
       companion = hyundai_compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
+    brake_lights = getattr(self.CI.CS, 'brake_lights', None)
+    if type(brake_lights) is bool and CS.canValid and not CS.canTimeout:
+      stamp = int(cs_send.logMonoTime)
+      if companion is None:
+        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=stamp)
+      companion.starpilotCarState.sourceCarStateMonoTime = stamp
+      companion.starpilotCarState.brakeLights = brake_lights
+      if self.pending_lamp_update is not None:
+        try:
+          self.params.put(lamp_detection.KEY, self.pending_lamp_update, block=False)
+        except (UnknownKeyName, OSError):
+          cloudlog.warning("Could not save brake light detection")
+        self.pending_lamp_update = None
     self.car_gps_publisher.update(self.CI.CS, self.pm, companion)
     self.pm.send('carState', cs_send)
     if getattr(self, 'learning_stamp_observer', None) is not None:

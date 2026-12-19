@@ -15,6 +15,9 @@ ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
 TransmissionType = structs.CarParams.TransmissionType
 
+# The Mach-E sends lamp changes immediately and repeats steady state about once per second.
+LAMP_MAX_AGE_NS = 1_500_000_000
+
 
 class CarState(CarStateBase):
   def __init__(self, CP):
@@ -69,6 +72,11 @@ class CarState(CarStateBase):
 
     # gas pedal
     ret.gasPressed = cp.vl["EngVehicleSpThrottle"]["ApedPos_Pc_ActlArb"] / 100. > 1e-6
+
+    # The BCM reports lamp status independently of pedal, regen and brake requests.
+    stamp = cp.ts_nanos["BCM_Lamp_Stat_FD1"]["StopLghtOn_B_Stat"]
+    self.brake_lights = (bool(cp.vl["BCM_Lamp_Stat_FD1"]["StopLghtOn_B_Stat"])
+                         if stamp and 0 <= cp.last_nonempty_nanos - stamp <= LAMP_MAX_AGE_NS else None)
 
     # brake pedal
     ret.brakePressed = cp.vl["EngBrakeData"]["BpedDrvAppl_D_Actl"] == 2
@@ -217,8 +225,8 @@ class CarState(CarStateBase):
         gear = ("Gear_Shift_by_Wire_FD1" if CP.flags & FordFlags.CANFD else
                 "TransGearData" if CP.flags & FordFlags.ALT_STEER_ANGLE else "PowertrainData_10")
         pt_messages.append((gear, 10))
-    if CP.transmissionType == TransmissionType.manual:
-      pt_messages.append(("BCM_Lamp_Stat_FD1", 10))
+    # Manual cars require reverse status. Elsewhere this display-only frame is optional.
+    pt_messages.append(("BCM_Lamp_Stat_FD1", 10 if CP.transmissionType == TransmissionType.manual else math.nan))
     if CP.flags & FordFlags.LKA_STEERING:
       pt_messages.append(("Lane_Assist_Data3_FD1", 30))
       cam_messages.append(("LateralMotionControl", 20))
@@ -239,7 +247,10 @@ class CarState(CarStateBase):
         "EngBrakeData": ("BpedDrvAppl_D_Actl", "Veh_V_DsplyCcSet", "CcStat_D_Actl", "AccStopMde_D_Rq"),
       }
 
-    return {
+    parsers = {
       Bus.pt: CANParser(dbc_name, pt_messages, CanBus(CP).main, signals=pt_signals),
       Bus.cam: CANParser(dbc_name, cam_messages, CanBus(CP).camera),
     }
+    # A truncated frame cannot establish lamp support or refresh the observation.
+    parsers[Bus.pt].message_states[0x3C3].require_exact_size = True
+    return parsers
