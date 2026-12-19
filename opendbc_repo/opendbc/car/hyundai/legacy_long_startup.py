@@ -52,11 +52,6 @@ class LegacyLongStartup(G90Startup):
         return False
     return True
 
-  def before_control(self, **context):
-    self.check()
-    return self.outcome is not Outcome.PENDING and (self.outcome is not Outcome.SENT_UNCONFIRMED or
-      (context['configured'] and context['sources_current'] and context['control_current']))
-
   def finalize_aol_configuration(self, ci):
     if self.published or self.closed or ci is not self.ci or not self.ready:
       raise RuntimeError('Legacy LONG AOL finalization requires configured startup')

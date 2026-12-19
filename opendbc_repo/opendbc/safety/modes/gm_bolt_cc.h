@@ -9,6 +9,7 @@ static bool gm_aol_mode_valid(void);
 static GmBoltCcGate gm_bolt_cc_state;
 static bool gm_bolt_cc_removed;
 static bool gm_bolt_cc_stock_only;
+static bool gm_bolt_cc_adaptive;
 static bool gm_bolt_cc_stock_main;
 static unsigned int gm_bolt_cc_generation;
 static uint8_t gm_bolt_cc_pscm[8];
@@ -69,7 +70,12 @@ static bool gm_bolt_cc_profile_tx(const CANPacket_t *msg) {
     allowed = stock_cancel && gm_bolt_cc_transmit(&gm_bolt_cc_state, msg->addr, msg->bus, msg->data, GET_LEN(msg), now,
                                   longitudinal_controls_allowed(), get_longitudinal_allowed());
   } else if ((msg->addr == 0x180U) && (msg->bus == 0U) && (GET_LEN(msg) == 4U)) {
-    allowed = fresh && (!gm_aol_lateral_allowed() || gm_bolt_cc_state.drive) && gm_tx_hook(msg);
+    const bool paddle_steer = !gm_bolt_cc_adaptive && !gm_bolt_cc_stock_only &&
+      gm_bolt_cc_state.paddle_gear && (gm_bolt_cc_state.paddle_pressed_ns != 0ULL) &&
+      ((now - gm_bolt_cc_state.paddle_pressed_ns) <= 100000000ULL) &&
+      ((now - gm_bolt_cc_state.stamps[5]) <= 100000000ULL) &&
+      ((now - gm_bolt_cc_state.regen_ts) <= 100000000ULL);
+    allowed = fresh && (!gm_aol_lateral_allowed() || gm_bolt_cc_state.drive || paddle_steer) && gm_tx_hook(msg);
   } else if ((msg->addr == 0x184U) && (msg->bus == 2U) && (GET_LEN(msg) == 8U) && (gm_bolt_cc_generation != 0U)) {
     const uint8_t masks[8] = {0x3FU, 0xFFU, 0x3FU, 0xFFU, 0x7BU, 0xFFU, 7U, 0xFFU};
     uint8_t expected[8];
@@ -115,7 +121,7 @@ static bool gm_bolt_cc_profile_fwd(int bus, int addr) {
 static safety_config gm_bolt_cc_profile_init(uint16_t tag) {
   const unsigned int tag_value = tag;
   const unsigned int generation = ((tag_value >= 1U) && (tag_value <= 6U)) ? (((tag_value - 1U) / 2U) + 1U) : 0U;
-  const bool gm_bolt_cc_adaptive = (tag == 7U) || (tag == 8U);
+  gm_bolt_cc_adaptive = (tag == 7U) || (tag == 8U);
   const bool gm_bolt_cc_camera_required = tag == 7U;
   gm_bolt_cc_generation = gm_bolt_cc_adaptive ? 3U : generation;
   gm_bolt_cc_removed = (gm_bolt_cc_generation != 0U) && ((tag % 2U) == 0U);

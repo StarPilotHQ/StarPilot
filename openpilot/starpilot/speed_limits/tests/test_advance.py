@@ -603,6 +603,37 @@ def test_existing_settings_owner_saves_guards_and_repairs_each_timing_option(tmp
   assert settings.advance_higher_seconds == settings.advance_lower_seconds == 0 and settings.enabled
 
 
+def test_advanced_vision_minimum_is_off_by_default_and_persists(tmp_path):
+  from openpilot.starpilot.speed_limits.offset_document import MPH_TO_MPS
+  from openpilot.starpilot.speed_limits.runtime_settings import VISION_MINIMUM_KEY
+  from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
+  from openpilot.starpilot.ui.feature_settings_state import SettingLevel, row_default, row_request
+
+  params = Params(str(tmp_path))
+  params.put_bool('SpeedLimitController', True, block=True)
+  drive = Drive()
+  owner = FeatureSettingsOwner(params, lambda group: True, vehicle_fingerprint=lambda: drive.cp.carFingerprint)
+  owner.vehicle_params = lambda: drive.cp
+  owner.configuration_vehicle = lambda: True
+
+  def row():
+    return next(item for item in owner.snapshot('slc', parked=True, system_long=True, lateral_context=True,
+                                               metric=False).rows if item.key == VISION_MINIMUM_KEY)
+
+  assert row().level is SettingLevel.ADVANCED and row().available and row().value == 'Off'
+  assert read_params(params).vision_minimum_mps == 0
+  request = row_request(row(), '20 mph')
+  assert request is not None and owner.apply(request)
+  assert row().value == '20 mph'
+  assert read_params(params).vision_minimum_mps == 20 * MPH_TO_MPS
+  Path(params.get_param_path(VISION_MINIMUM_KEY)).write_bytes(b'99')
+  assert read_params(params).vision_minimum_mps == 0
+  assert read_params(params).enabled
+  request = row_default(row())
+  assert request is not None and owner.apply(request)
+  assert row().value == 'Off'
+
+
 @pytest.mark.parametrize('target', [15., 25.])
 def test_editing_the_other_direction_does_not_cancel_a_latched_choice(target):
   drive = Drive(confirm=True)

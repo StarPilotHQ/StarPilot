@@ -18,6 +18,7 @@ HORIZON_VIENNA_RING_SCALE = 1.58
 WIDTH = HORIZON_CARD_WIDTH
 CARD_HEIGHT = HORIZON_CARD_HEIGHT
 CRUISE_SCALE_RANGE = (50, 150, 100)
+SPEED_CARD_WIDGETS = ('cruise_limits', 'current_speed')
 CRUISE_OPACITY_RANGE = (0, 100, 0)
 # The compact display's physical size at 402.5 PPI, enlarged 1.3x: the windshield-mounted screen is
 # read at arm's length, and this puts the numbers near 27 arcmin at 70 cm (ISO 15008 recommends 20).
@@ -81,11 +82,54 @@ def migrate_legacy_cruise(placement: dict) -> None:
   placement.setdefault('opacity', CRUISE_OPACITY_RANGE[2])
 
 
+def scaled_card_size(width: float, height: float, placement: dict | None) -> tuple[int, int]:
+  s = cruise_scale(placement)
+  return scaled_dim(width, s), scaled_dim(height, s)
+
+
+# Box (x, y, width, height) of each speed widget Show choice, within the layout drawn for Both.
+SPEED_DISPLAY_RECTS = {
+  'left': {'both': (0, 0, 580, 220), 'speed': (0, 0, 360, 220), 'max': (296, 23, 180, 110)},
+  'centered': {'both': (0, 0, 580, 220), 'speed': (110, 0, 360, 220), 'max': (315, 46, 180, 110)},
+  'projection': {'both': (0, 0, 580, 300), 'speed': (110, 0, 360, 300), 'max': (315, 101, 180, 110)},
+}
+
+
+def speed_display(document: dict) -> str:
+  if document.get('hideCurrentSpeed') is True:
+    return 'max'
+  return 'both' if document.get('showMaxSpeed', True) is not False else 'speed'
+
+
+def speed_display_rect(document: dict, *, projection: bool = False) -> tuple[int, int, int, int]:
+  layout = 'projection' if projection else 'centered' if document.get('centerSpeedDisplay') is True else 'left'
+  return SPEED_DISPLAY_RECTS[layout][speed_display(document)]
+
+
+def speed_size(document: dict, placement: dict | None, *, projection: bool = False) -> tuple[int, int]:
+  _, _, width, height = speed_display_rect(document, projection=projection)
+  return scaled_card_size(width, height, placement)
+
+
+def speed_origin(document: dict, placement: dict, *, projection: bool = False) -> tuple[float, float]:
+  """Top-left of the Both layout for a speed widget saved at its shown box."""
+  left, top, _, _ = speed_display_rect(document, projection=projection)
+  s = cruise_scale(placement)
+  return float(placement['x'] - scaled_dim(left, s)), float(placement['y'] - scaled_dim(top, s))
+
+
+def moved_speed_box(before: dict, after: dict, placement: dict, *, projection: bool = False) -> tuple[float, float]:
+  """Speed widget x and y after a Show change, keeping what is drawn in place."""
+  old, new = speed_display_rect(before, projection=projection), speed_display_rect(after, projection=projection)
+  s = cruise_scale(placement)
+  return (placement['x'] - scaled_dim(old[0], s) + scaled_dim(new[0], s),
+          placement['y'] - scaled_dim(old[1], s) + scaled_dim(new[1], s))
+
+
 def cruise_size(placement: dict | None = None, document: dict | None = None) -> tuple[int, int]:
   """Scaled (width, height) of the standalone SLC widget, including sources if shown."""
   extra = sources_extent(document) if document is not None else 0
-  s = cruise_scale(placement)
-  return scaled_dim(WIDTH, s), scaled_dim(CARD_HEIGHT + extra, s)
+  return scaled_card_size(WIDTH, CARD_HEIGHT + extra, placement)
 
 
 def confirmation_bounds(profile, x, y, *, opened=False, placement=None):

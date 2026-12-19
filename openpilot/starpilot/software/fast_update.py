@@ -190,8 +190,20 @@ def conflicting_paths(repo, git, target):
                             if name.rstrip('/') in tracked or name.rstrip('/') in directories or any(str(parent) in tracked for parent in Path(name).parents)))
 
 
+def cached_version_path(paths, branch, commit):
+  from openpilot.starpilot.software.history import downloaded_versions
+  for path in paths:
+    if not Path(path).is_dir():
+      continue
+    receipt = subprocess.run(['git', '-C', str(path), 'rev-parse', '--verify', f'refs/starpilot/downloaded/{branch}/{commit}'],
+                             capture_output=True, text=True, timeout=2)
+    if receipt.returncode == 0 and receipt.stdout.strip() == commit and downloaded_versions([Path(path)], [commit]):
+      return Path(path)
+  return None
+
+
 def fast_update(repo, branch, *, params, parked, expected_commit, current_os=None, invalidate=None, run=run, rollback=False,
-                progress=None, sleep=None, selected_commit=None, versions_only=False, approved_conflict=None):
+                progress=None, sleep=None, selected_commit=None, versions_only=False, approved_conflict=None, cache_paths=()):
   repo = Path(repo)
 
   def notify(stage, detail):
@@ -205,6 +217,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
   notify('preparing', 'Resolving active branch...')
 
   route_config = []
+  using_cached = False
 
   def git(*arguments, stdin=None):
     command = [
@@ -227,7 +240,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       *arguments,
     ]
     if run is _DEFAULT_RUN:
-      return run(command, cwd=str(repo), download=not rollback and any(action in arguments for action in ('show', 'checkout', 'reset')),
+      return run(command, cwd=str(repo), download=not rollback and not using_cached and any(action in arguments for action in ('show', 'checkout', 'reset')),
                  progress=(lambda detail: notify('fetching', detail)) if 'fetch' in arguments else None, stdin=stdin)
     return run(command, cwd=str(repo), **({'stdin': stdin} if stdin is not None else {}))
 
@@ -251,6 +264,12 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     branch = saved[1]
     git('check-ref-format', '--branch', branch)
     notify('fetching', 'Previous installed version is available locally.')
+  elif selected_commit is not None and (cached := cached_version_path((repo, *cache_paths), branch, selected_commit)) is not None:
+    using_cached = True
+    target = selected_commit
+    notify('fetching', 'Using the downloaded version available offline.')
+    if cached.resolve() != repo.resolve():
+      git('fetch', '--no-tags', '--no-recurse-submodules', str(cached), target)
   else:
     recent = versions_only or selected_commit is not None
     history_limit = MAX_COMMITS if selected_commit is not None else RECENT_VERSION_LIMIT
@@ -312,6 +331,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
   if collisions and (approved_conflict is None or approved_conflict.paths != collisions):
     raise UntrackedConflict(target, collisions)
   fetch_files(git, target)
+  git('update-ref', f'refs/starpilot/downloaded/{branch}/{target}', target)
   admitted()
   if git('rev-parse', 'HEAD^{commit}').strip() != previous:
     raise FastUpdateError('Source changed during download')

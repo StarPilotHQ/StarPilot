@@ -35,7 +35,7 @@ class TestBlendedCruiseAcknowledgment(unittest.TestCase):
     holder.owner = stream.owner
     helper = VCruiseHelper(stream.ci.CP)
     helper.v_cruise_kph = helper.v_cruise_kph_last = 90.
-    instance = SimpleNamespace(sm={'carControl': SimpleNamespace(enabled=True)},
+    instance = SimpleNamespace(CP=stream.ci.CP, sm={'carControl': SimpleNamespace(enabled=True)},
                                CC_prev=SimpleNamespace(enabled=False), CS_prev=previous,
                                experimental_mode=False, is_metric=True, initial_cruise_speed=V_CRUISE_INITIAL,
                                vehicle_startup=holder, v_cruise_helper=helper)

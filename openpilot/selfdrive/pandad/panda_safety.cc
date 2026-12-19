@@ -75,7 +75,7 @@ bool PandaSafety::setSafetyMode(const std::string &params_string) {
   auto safety_configs = car_params.getSafetyConfigs();
   uint16_t alternative_experience = car_params.getAlternativeExperience();
   const bool pedal = car_params.getBrand() == "tesla" && car_params.getCarFingerprint() == "TESLA_MODEL_S_PREAP" &&
-    car_params.getOpenpilotLongitudinalControl();
+    car_params.getOpenpilotLongitudinalControl() && !preap_no_pedal_startup(car_params);
   std::optional<PreapPedalWords> pedal_words;
   std::string pedal_capsule;
   if (pedal) {
@@ -114,6 +114,9 @@ bool PandaSafety::setSafetyMode(const std::string &params_string) {
   preap_pedal_words_ = pedal_words;
   preap_pedal_capsule_ = pedal ? pedal_capsule : std::string();
   preap_pedal_cp_bytes_ = pedal ? params_string : std::string();
+  lightning_combined_aol_ = pandas_.size() == 1 && safety_config_count_ == 1 &&
+      car_params.getCarFingerprint() == "FORD_F_150_LIGHTNING_MK1" &&
+      car_params.getOpenpilotLongitudinalControl() && alternative_experience_ == 32U;
   return true;
 }
 

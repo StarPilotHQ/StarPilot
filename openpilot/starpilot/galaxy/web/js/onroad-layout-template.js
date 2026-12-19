@@ -5,11 +5,11 @@ export const ONROAD_LAYOUT_TEMPLATE = `
       </div>
       <GxNotice v-if="mode === 'local' && state.data && !state.data.editable && !(projection && state.data.reason)" tone="warn">Park the vehicle and reload to edit. If it stays unavailable, reload saved settings.</GxNotice>
       <div class="gx-layout__targets">
-        <nav class="gx-layout__tabs gx-layout__segment" aria-label="Layout target">
+        <nav class="gx-layout__tabs gx-layout__segment gx-segmented" aria-label="Layout target">
           <button class="gx-btn gx-btn--tonal" :aria-pressed="!projection" :disabled="!!state.drag" @click="$emit('target', 'device')">Comma</button>
           <button class="gx-btn gx-btn--tonal" :aria-pressed="projection" :disabled="!!state.drag" @click="$emit('target', 'projection')">StarPort</button>
         </nav>
-        <div v-if="mode === 'local' && state.data && state.draft && !projection && availableProfiles.length" class="gx-layout__tabs gx-layout__segment" role="group" aria-label="Layout size">
+        <div v-if="mode === 'local' && state.data && state.draft && !projection && availableProfiles.length" class="gx-layout__tabs gx-layout__segment gx-segmented" role="group" aria-label="Layout size">
           <button v-for="tab in [{id:'large',label:'Big'}, {id:'compact',label:'Small'}].filter(tab => availableProfiles.includes(tab.id))" :key="tab.id" class="gx-btn gx-btn--tonal" type="button"
             :aria-pressed="state.profile === tab.id" :disabled="!!state.drag" @click="selectProfile(tab.id)">{{ tab.label }}<span v-if="state.data.activeProfile === tab.id" class="gx-layout__active" title="Active UI on the comma"><span class="gx-sr-only"> (active UI)</span></span></button>
         </div>
@@ -35,58 +35,69 @@ export const ONROAD_LAYOUT_TEMPLATE = `
             <div ref="moreMenu" class="gx-layout__more" @keydown.esc="closeFloating('moreOpen')">
               <button class="gx-btn gx-btn--tonal" type="button" :aria-expanded="state.moreOpen" aria-haspopup="menu" aria-label="More actions" title="More actions" @click="toggleFloating('moreOpen', 'moreMenu')"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg><span class="gx-layout__action-label">More</span></button>
               <template v-if="state.moreOpen">
-                <div class="gx-layout__menu" role="menu" aria-label="More actions">
+                <div class="gx-layout__menu gx-popover" role="menu" aria-label="More actions">
                   <button class="gx-layout__menu-item" type="button" role="menuitem" :disabled="!!state.drag || !!state.layerDrag" @click="closeFloating('moreOpen'); requestLeave('reload')"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg>Reload saved</button>
                   <button class="gx-layout__menu-item" type="button" role="menuitem" :disabled="!editAvailable || !stockChanged || !!state.drag || !!state.layerDrag" @click="closeFloating('moreOpen'); resetToStock()"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7"/></svg>Reset to stock StarPilot</button>
+                  <button class="gx-layout__menu-item" type="button" role="menuitem" :disabled="!state.draft || !!state.drag || !!state.layerDrag" @click="closeFloating('moreOpen'); exportLayoutFile()"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 21h16"/></svg>Export layout</button>
+                  <button class="gx-layout__menu-item" type="button" role="menuitem" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @click="closeFloating('moreOpen'); $refs.layoutFile.click()"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 21h16"/></svg>Import layout</button>
                 </div>
               </template>
             </div>
             <button class="gx-btn gx-layout__save" type="button" :disabled="!editAvailable || !dirty || !!state.drag || !!state.layerDrag" aria-label="Save changes" title="Save changes" @click="save"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg><span class="gx-layout__action-label gx-layout__save-label">Save<span class="gx-layout__long"> changes</span></span></button>
           </template>
         </div>
+        <input ref="layoutFile" type="file" accept=".json,application/json" class="gx-sr-only" tabindex="-1" aria-label="Choose layout file" @change="importLayoutFile">
         <GxNotice tone="danger" v-if="state.error">{{ state.error }}</GxNotice>
+        <GxNotice tone="danger" v-if="state.fileError">{{ state.fileError }}</GxNotice>
+        <GxNotice tone="warn" v-if="state.fileWarning">{{ state.fileWarning }}</GxNotice>
         <template v-if="state.data && state.draft">
           <p v-if="!state.data.valid" class="gx-note" role="status">{{ projection ? 'Default StarPort positions are shown. Save to keep your separate layout.' : 'The saved customization is invalid. Default colors and positions are shown; save your edits to replace it.' }}</p>
+          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact'" :row="switchRow('Auto hide the widget bar', state.draft.autoHideWidgetBar !== false)" :index="0"
+            :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setWidgetBarAutoHide(value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Reduce Quick Select motion', state.draft.reduceMotion === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('reduceMotion', value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Center speed display', state.draft.centerSpeedDisplay === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('centerSpeedDisplay', value === 'On')" />
-          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Hide Current speed', state.draft.hideCurrentSpeed === true)" :index="0"
-            :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('hideCurrentSpeed', value === 'On')" />
           <p v-if="quickSelectBlocked" class="gx-note" role="status">Quick Select needs space. Move a speed widget clear of either shelf area. Show tap areas to see them.</p>
           <div class="gx-layout__workspace" :inert="busy">
             <section ref="pinned" class="gx-card gx-layout__preview-card" :class="{'is-stuck': state.stuck.pinned}" aria-label="Driving screen preview" :style="{'--layout-ratio': profile.width / profile.height}">
-              <div class="gx-layout__subhead"><strong>Layout preview</strong><span>{{ state.layerDrag ? "Adjusting " + selectedWidget.label : state.art.status === 'updating' || state.backdrop.status === 'updating' ? 'Updating preview…' : profile.width + " × " + profile.height }}</span></div>
+              <div class="gx-layout__subhead"><strong>{{ layoutName }}</strong><span>{{ state.layerDrag ? "Adjusting " + selectedWidget.label : state.art.status === 'updating' || state.backdrop.status === 'updating' ? 'Updating preview…' : profile.width + " × " + profile.height }}</span></div>
               <div class="gx-layout__preview-bar">
                 <GalaxySelect class="gx-field gx-field--full" aria-label="Preview scene" :value="state.scene" :disabled="!!state.drag || !!state.layerDrag" @change="state.scene = $event.target.value">
                   <optgroup v-for="group in sceneGroups" :key="group.label" :label="group.label">
-                    <option v-for="scene in group.scenes" :key="scene.id" :value="scene.id">{{ scene.label }}</option>
+                    <option v-for="scene in group.scenes" :key="scene.id" :value="scene.id" :data-collapsed-label="scene.shortLabel || scene.label">{{ scene.label }}</option>
                   </optgroup>
+                  <template #note>Scenarios only preview your one <strong>{{ layoutName }}</strong>. They aren't separate layouts.</template>
                 </GalaxySelect>
                 <button class="gx-icon-btn gx-layout__bar-toggle" type="button" :aria-pressed="state.snapEnabled" :disabled="!!state.drag || !!state.layerDrag" aria-label="Snap to edges and centers" title="Snap to edges and centers" @click="toggleSnap"><i class="bi bi-magnet" aria-hidden="true"></i></button>
                 <button class="gx-icon-btn gx-layout__bar-toggle" type="button" :aria-pressed="state.showEditingAids" aria-label="Show editing aids" title="Show editing aids" @click="toggleEditingAids"><i class="bi bi-bounding-box" aria-hidden="true"></i></button>
                 <button v-if="!projection && profile.inputZones?.length" class="gx-icon-btn gx-layout__bar-toggle" type="button" :aria-pressed="state.showFavoriteZones" aria-label="Show Favorite tap areas" title="Show Favorite tap areas" @click="state.showFavoriteZones = !state.showFavoriteZones"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i></button>
                 <button class="gx-icon-btn gx-layout__bar-toggle" type="button" :aria-expanded="state.tipsOpen" aria-controls="gx-layout-tips" aria-label="Preview tips and display behavior" title="Preview tips and display behavior" @click="state.tipsOpen = !state.tipsOpen"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
               </div>
-              <p class="gx-note gx-layout__scene-note">{{ state.scene === 'general' ? 'Arrange all enabled widgets with sample readings. Use a driving scene to check when they appear.' : 'Eyes follow this driving scene. Choose General edit to arrange widgets hidden here.' }}</p>
               <div class="gx-layout__stage">
-              <span v-if="previewDenied" class="gx-layout__stage-chip gx-layout__stage-chip--bottom" role="status">Shift into Park to see the comma screen preview.</span>
+              <span v-if="previewDenied" class="gx-layout__stage-chip gx-layout__stage-chip--bottom gx-pill" role="status">Shift into Park to see the comma screen preview.</span>
               <template v-else>
-                <span v-if="state.backdrop.status === 'unavailable'" class="gx-layout__stage-chip gx-layout__stage-chip--bottom" role="status">{{ nativeBackdropReady ? 'The comma screen could not refresh. Showing the last one.' : 'The comma screen is unavailable. Showing a sketch.' }}</span>
-                <span v-if="state.art.status === 'unavailable'" class="gx-layout__stage-chip gx-layout__stage-chip--bottom" :class="{'gx-layout__stage-chip--second': state.backdrop.status === 'unavailable'}" role="status">{{ state.art.url ? 'Widget preview could not refresh. Showing the last preview.' : 'Widget preview unavailable. Placement controls remain available.' }}</span>
+                <span v-if="state.backdrop.status === 'unavailable'" class="gx-layout__stage-chip gx-layout__stage-chip--bottom gx-pill" role="status">{{ nativeBackdropReady ? 'The comma screen could not refresh. Showing the last one.' : 'The comma screen is unavailable. Showing a sketch.' }}</span>
+                <span v-if="state.art.status === 'unavailable'" class="gx-layout__stage-chip gx-layout__stage-chip--bottom gx-pill" :class="{'gx-layout__stage-chip--second': state.backdrop.status === 'unavailable'}" role="status">{{ state.art.url ? 'Widget preview could not refresh. Showing the last preview.' : 'Widget preview unavailable. Placement controls remain available.' }}</span>
               </template>
-              <span v-if="state.showEditingAids && state.snapGuides.length && !snapInBar" class="gx-layout__stage-chip gx-layout__stage-chip--start" :class="{'gx-layout__stage-chip--with-tap-areas': !projection && state.showFavoriteZones && state.profile !== 'compact'}" aria-hidden="true">{{ snapSummary }}</span>
-              <span v-if="!projection && state.showFavoriteZones && state.showEditingAids && state.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"></i>Tap areas</span>
-              <svg ref="preview" class="gx-layout__preview" :style="{'--layout-glow': state.profile === 'compact' ? '4px' : '14px'}" :viewBox="'0 0 ' + profile.width + ' ' + profile.height" :width="profile.width" :height="profile.height"
+              <span v-if="state.showEditingAids && state.snapGuides.length && !snapInBar" class="gx-layout__stage-chip gx-layout__stage-chip--start gx-pill" :class="{'gx-layout__stage-chip--with-tap-areas': !projection && state.showFavoriteZones && state.profile !== 'compact'}" aria-hidden="true">{{ snapSummary }}</span>
+              <span v-if="!projection && state.showFavoriteZones && state.showEditingAids && state.profile !== 'compact'" class="gx-layout__stage-chip gx-pill" aria-hidden="true"><i class="bi bi-grid-3x3-gap"></i>Tap areas</span>
+              <svg ref="preview" class="gx-layout__preview" :style="{border: projection ? undefined : 'none', '--layout-glow': state.profile === 'compact' ? '4px' : '14px'}" :viewBox="'0 0 ' + profile.width + ' ' + profile.height" :width="profile.width" :height="profile.height"
                 @pointerdown="previewPointerDown" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
-                role="group" :aria-label="projection ? 'StarPort layout preview' : (state.profile === 'large' ? 'Big' : 'Small') + ' layout preview'">
+                role="group" :aria-label="layoutName + ' preview'">
                 <g id="gx-layout-stage">
                 <image v-if="nativeBackdropReady" :href="layers.backdrop.url" :width="profile.width" :height="profile.height" preserveAspectRatio="none" data-preview-source="device-backdrop" />
                 <template v-else>
-                <rect width="100%" height="100%" fill="#252b32" />
+                <defs v-if="!projection"><clipPath id="gx-road-corners">
+                  <rect :width="borderFrame.width" :height="borderFrame.height" :rx="borderFrame.radius" />
+                  <rect :x="borderFrame.width" :width="profile.width - borderFrame.width" :height="profile.height" />
+                </clipPath></defs>
+                <rect v-if="!projection" width="100%" height="100%" fill="black" />
+                <g :clip-path="projection ? undefined : 'url(#gx-road-corners)'">
+                <rect width="100%" height="100%" :fill="state.profile === 'compact' ? '#000' : '#252b32'" />
                 <polygon :points="roadPoints([[0,1],[.4,.45],[.55,.45],[.83,1]])" fill="#303943" />
                 <defs><linearGradient id="layout-road-gradient" gradientUnits="userSpaceOnUse" x1="0" :y1="profile.bounds.y" x2="0" :y2="profile.bounds.y + profile.bounds.height">
-                  <stop v-for="stop in roadGradient" :key="stop.offset" :offset="stop.offset" :stop-color="stop.color" :stop-opacity="stop.alpha" />
+                  <stop v-for="stop in (state.profile === 'compact' && roadMode === 'color' ? [...roadGradient].reverse() : roadGradient)" :key="stop.offset" :offset="stop.offset" :stop-color="stop.color" :stop-opacity="stop.alpha" />
                 </linearGradient></defs>
                 <defs><linearGradient id="layout-edge-gradient" gradientUnits="userSpaceOnUse" x1="0" :y1="profile.bounds.y" x2="0" :y2="profile.bounds.y + profile.bounds.height">
                   <stop offset="0" :stop-color="roadColors.pathEdge.slice(0,7)" stop-opacity="0" />
@@ -99,8 +110,9 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <path v-for="(line,index) in [[[.16,1],[.43,.45]],[[.71,1],[.52,.45]],[[.02,1],[.38,.45]],[[.85,1],[.57,.45]]]" :key="'road-line-'+index"
                   :d="'M'+roadPoints(line).replace(' ', ' L')"
                   :stroke="state.profile === 'compact' && index < 2 ? (roadStyle.pathEdge || '#00ff40ff') : roadColors.laneLines"
-                  opacity=".7" :stroke-width="state.profile === 'compact' ? 2 : 5" />
-                <rect v-if="!projection && !expandedRoad" :x="state.profile === 'large' ? 1860 : 476" y="0" :width="state.profile === 'large' ? 300 : 60" :height="profile.height" fill="#090c10" />
+                  opacity=".7" :stroke-width="state.profile === 'compact' ? 1 : 5" />
+                <image v-if="state.profile === 'compact'" href="./assets/onroad_fade.png" width="536" height="240" preserveAspectRatio="none" />
+                <rect v-if="!projection && !expandedRoad && state.profile === 'large'" x="1860" y="0" width="300" :height="profile.height" fill="#090c10" />
                 <g v-if="!projection && state.profile === 'large' && !expandedRoad" aria-hidden="true" pointer-events="none">
                   <g v-for="(sample, index) in [{label:'ACCEL',value:'1.08 ft/s²',accent:'#ffffff'}, {label:'STEER DELAY',value:'0.15000',accent:'#3b82f6'}, {label:'FRICTION',value:'0.12000',accent:'#22c55e'}, {label:'LAT ACCEL',value:'2.50000',accent:'#3b82f6'}, {label:'LATERAL %',value:'78.00%',accent:'#ffffff'}, {label:'TORQUE %',value:'42%',accent:'#ffffff'}, {label:'CHESTNUT',value:'',accent:'#ffffff'}]" :key="sample.label" :transform="'translate(1873 ' + (24 + index * 150) + ')'">
                     <rect width="275" height="126" rx="16" fill="#000000" stroke="#ffffff55" stroke-width="2" />
@@ -109,23 +121,29 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                     <text v-if="sample.value" x="137" y="91" text-anchor="middle" font-size="30" font-weight="600" fill="#ffffff">{{ sample.value }}</text>
                   </g>
                 </g>
+                </g>
                 </template>
                 <defs v-if="!nativeBackdropReady && fallbackBorderStops"><linearGradient id="gx-fallback-border" x2="100%" y2="100%">
                   <stop v-for="(color, index) in fallbackBorderStops" :key="color" :offset="index / 3" :stop-color="color" />
                 </linearGradient></defs>
                 <rect v-if="!nativeBackdropReady" data-preview-source="scene-border"
                   :x="projection ? profile.bounds.x : borderInset" :y="projection ? profile.bounds.y : borderInset"
-                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + (projection ? 0 : 60 - 2 * borderInset)"
+                  :width="projection ? roadBounds.width : borderFrame.width - borderStroke"
                   :height="projection ? profile.bounds.height : profile.height - 2 * borderInset"
-                  :rx="state.profile === 'compact' ? 14 : 61" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
+                  :rx="projection ? 61 : borderFrame.radius - borderInset" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
+                <!-- Operation Redshift shares a rail between native and fallback previews. -->
+                <g v-if="state.profile === 'compact' && renderWidgets.some(w => railTransform(w.id))" pointer-events="none">
+                  <rect x="474" y="15" width="46" height="210" rx="21" fill="#060a12" fill-opacity=".73" />
+                  <path d="M484 82.5H510 M484 153.5H510" stroke="#f4f8ff" stroke-opacity=".29" />
+                </g>
                 <rect v-if="!projection" class="gx-layout__widget" role="button" tabindex="0" style="cursor: pointer"
                   :class="{'is-editing': state.inspectorPanel === 'border'}" aria-label="Edit Screen Border"
                   :aria-pressed="state.inspectorPanel === 'border'" :x="borderInset" :y="borderInset"
-                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + 60 - 2 * borderInset"
-                  :height="profile.height - 2 * borderInset" :rx="state.profile === 'compact' ? 14 : 61"
+                  :width="borderFrame.width - borderStroke"
+                  :height="profile.height - 2 * borderInset" :rx="projection ? 61 : borderFrame.radius - borderInset"
                   fill="none" stroke="transparent" :stroke-width="state.profile === 'compact' ? 16 : 48"
                   @pointerdown.stop @click="openBorderEditor" @keydown.enter.prevent="openBorderEditor" @keydown.space.prevent="openBorderEditor" />
-                <rect v-if="state.showEditingAids" :x="roadBounds.x" :y="roadBounds.y" :width="roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
+                <rect v-if="state.showEditingAids && (projection || state.inspectorPanel !== 'border')" :rx="projection ? 0 : borderFrame.radius - roadBounds.x" pointer-events="none" :x="roadBounds.x" :y="roadBounds.y" :width="state.profile === 'compact' ? profile.width : roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
                 <g v-if="!projection && state.showFavoriteZones && state.showEditingAids" aria-hidden="true" pointer-events="none">
                   <g v-if="state.profile === 'large'">
                     <g v-for="zone in quickSelectShelves" :key="zone.id">
@@ -173,7 +191,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   @pointerdown="startDrag(widget.id, $event)">
                   <template v-if="widget.hitBands"><rect v-for="band in widget.hitBands" :key="band.x" class="gx-layout__hit" v-bind="band" fill="transparent" /></template>
                   <rect v-else class="gx-layout__hit" :y="-(widget.visualInsetTop || 0)" :width="widget.width" :height="widget.height + (widget.visualInsetTop || 0) + (widget.visualInsetBottom || 0)" fill="transparent" />
-                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" />
+                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" :transform="railTransform(widget.id)" />
                   <rect class="gx-layout__selection" v-bind="widget.outline" fill="none" stroke="#b799ff" :stroke-width="state.profile === 'large' ? 5 : 1.5" stroke-dasharray="6 4" />
                   <g v-if="widget.box && state.selected === widget.id && editable" class="gx-layout__resize" role="button" :aria-label="'Resize ' + widget.label"
                     :transform="'translate(' + widget.width + ' ' + widget.height + ')'" @pointerdown="startResize(widget.id, $event)">
@@ -197,24 +215,26 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 </g>
               </svg>
               </div>
+              <p v-if="state.scene === 'general'" class="gx-note gx-layout__scene-note">General preview · Pick a scenario above to test {{ layoutName }} on the road.</p>
+              <p v-else class="gx-note gx-layout__scenario-note">One scenario · Edits your whole layout</p>
               <Teleport to="body"><div v-if="loupe" class="gx-layout__loupe" aria-hidden="true" :style="loupe.style">
                 <svg :viewBox="loupe.viewBox" preserveAspectRatio="xMidYMid meet"><use href="#gx-layout-stage" /></svg>
               </div></Teleport>
               <!-- The Small screen is too short to carry the chip over the layout; it sits underneath instead. -->
-              <span v-if="!projection && state.showFavoriteZones && state.showEditingAids && state.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below" aria-hidden="true"><i class="bi bi-grid-3x3-gap"></i>Tap areas</span>
+              <span v-if="!projection && state.showFavoriteZones && state.showEditingAids && state.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below gx-pill" aria-hidden="true"><i class="bi bi-grid-3x3-gap"></i>Tap areas</span>
               <GxCollapse><div v-show="state.tipsOpen" id="gx-layout-tips" class="gx-layout__tips">
                 <p class="gx-note">Drag widgets to place them. Behind them is the comma's own screen for the chosen scene, including its border, road and alerts. Readings are samples.</p>
                 <p class="gx-note">Widgets snap to the screen edges, the center and other widgets. Turn snapping off with the magnet button, or hold Option (Alt) while dragging.</p>
-              <p class="gx-note">General edit shows samples of all enabled widgets together. Driving scenes hide widgets that would be absent, and the eyes follow the scene. Eye changes stay with that scene; your General edit eyes are remembered.</p>
+              <p class="gx-note">General preview shows samples of all enabled widgets together. Scenarios hide widgets that would be absent, and the eyes follow the scenario. Eye changes stay with that scenario; your General preview eyes are remembered.</p>
               <p v-if="selectedWidget?.kind === 'weather'" class="gx-note">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>. Uses your GPS area when enabled; updates in the background about every 10 minutes.</p>
-              <p class="gx-note">The stopped timer appears in General edit and Stopped timer. Turn off editing aids to see the screen without outlines and guides.</p>
+              <p class="gx-note">The stopped timer appears in General preview and Stopped timer. Turn off editing aids to see the screen without outlines and guides.</p>
               <p class="gx-note">The steering wheel and driver monitoring icon can be resized in each layout.{{ projection ? ' Drag the corner to resize the map, PiP views, and turn-by-turn card. The map also has adjustable opacity.' : profile.widgets.nav_map ? ' The map overlay has adjustable size and opacity.' : '' }} Existing display preferences and driving state still control when widgets appear.</p>
               <p v-if="!projection && state.showFavoriteZones" class="gx-note">Favorite tap areas apply to enabled slots. Speed-limit controls and the steering wheel take priority when the drawer is closed.</p>
               </div></GxCollapse>
               <GxNotice v-if="state.placementError" tone="warn">{{ state.placementError }}</GxNotice>
             </section>
             <section class="gx-card gx-layout__inspector" aria-label="Widget placement" @focusin="revealField"> <!-- codespell:ignore focusin -->
-              <nav ref="sections" class="gx-layout__switcher gx-layout__sections gx-settings-tabs" :class="{'is-stuck': state.stuck.sections}" aria-label="Editor sections">
+              <nav ref="sections" class="gx-layout__switcher gx-layout__sections gx-settings-tabs gx-segmented" :class="{'is-stuck': state.stuck.sections}" aria-label="Editor sections">
                 <button class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'widgets'" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel = 'widgets'">Widgets</button>
                 <button class="gx-btn gx-btn--tonal" :aria-pressed="['edit', 'lead'].includes(state.inspectorPanel)" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel === 'lead' ? revealEditPanel() : openEditPanel()"><span>Edit<span class="gx-layout__long"> widget</span></span></button>
                 <button v-if="!projection" class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'border'" :disabled="!!state.drag || !!state.layerDrag" @click="openBorderEditor">Border</button>
@@ -224,8 +244,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               <div v-show="state.inspectorPanel === 'widgets'" class="gx-layout__panel">
               <div ref="widgetsHelp" class="gx-layout__subhead gx-layout__help-anchor"><h3>Widgets</h3><span>{{ activeWidgets.length }} active</span>
                 <button class="gx-icon-btn gx-layout__info" type="button" :aria-expanded="state.widgetsHelpOpen" aria-controls="gx-layout-widgets-help" aria-label="How the widget list works" title="How the widget list works" @click="toggleFloating('widgetsHelpOpen', 'widgetsHelp')"><i class="bi bi-info-circle" aria-hidden="true"></i></button>
-                <GxCollapse><div v-show="state.widgetsHelpOpen" id="gx-layout-widgets-help" class="gx-layout__popover" @click="closeFloating('widgetsHelpOpen')" @keydown.esc="closeFloating('widgetsHelpOpen')">
-                  <p>Tap a widget to edit it.</p><p>Drag ⠿ to reorder. The top row is in front, and alerts stay above all widgets. Each Adj Spot Camera can be locked to the front; unlock it to move widgets above.</p><p>The eyes follow the chosen scene. Choose General edit to arrange every enabled widget. Hiding a widget with the eye affects only this scene's preview.</p>
+                <GxCollapse><div v-show="state.widgetsHelpOpen" id="gx-layout-widgets-help" class="gx-layout__popover gx-popover" @click="closeFloating('widgetsHelpOpen')" @keydown.esc="closeFloating('widgetsHelpOpen')">
+                  <p>Tap a widget to edit it.</p><p>Drag ⠿ to reorder. The top row is in front, and alerts stay above all widgets. Each Adj Spot Camera can be locked to the front; unlock it to move widgets above.</p><p>The eyes follow the chosen scenario. Choose General preview to arrange every enabled widget. Hiding a widget with the eye affects only this scenario's preview.</p>
                 </div></GxCollapse>
               </div>
               <div v-if="!projection && leadRows.length" class="gx-actions">
@@ -280,7 +300,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   <option v-for="widget in widgets" :key="widget.id" :value="widget.id">{{ widget.label }}{{ layout[widget.id].enabled ? '' : ' · Inactive' }}</option>
                 </GalaxySelect></label>
                 <div v-if="selectedWidget && !selectedPosition.enabled" class="gx-layout__panel"><p class="gx-note">Add this widget to edit its position and colors.</p><button class="gx-btn" :disabled="!editAvailable" @click="add(state.selected)">Add to layout</button></div>
-              <p v-if="selectedWidget && selectedPosition.enabled && sceneHidden(state.selected)" class="gx-note">This widget is hidden in this driving scene. <button class="gx-btn gx-btn--tonal" type="button" :disabled="!!state.drag || !!state.layerDrag" @click="state.scene = 'general'">Edit in General edit</button></p>
+              <p v-if="selectedWidget && selectedPosition.enabled && sceneHidden(state.selected)" class="gx-note">This widget is hidden in this scenario. <button class="gx-btn gx-btn--tonal" type="button" :disabled="!!state.drag || !!state.layerDrag" @click="state.scene = 'general'">Edit in General preview</button></p>
               <div v-if="selectedWidget && selectedPosition.enabled" class="gx-layout__position">
                 <label v-if="selectedWidget.resizable">Size
                   <input class="gx-field" type="number" step="1" :min="selectedWidget.resizable.min" :max="selectedWidget.resizable.max"
@@ -303,7 +323,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   <p class="gx-note">Which alerts appear is set in Uniden Preferences, under On the screen. It applies to this widget and the full-screen warning.</p>
                 </template>
                 <template v-if="selectedWidget.opacity">
-                  <label for="layout-widget-opacity">{{ selectedWidget.box ? 'Map opacity' : ['cruise_limits', 'jetlink_status', 'network_signal'].includes(selectedWidget.kind) ? 'Background opacity' : 'Opacity' }} · {{ selectedPosition.opacity }}%</label>
+                  <label for="layout-widget-opacity">{{ selectedWidget.box ? 'Map opacity' : ['cruise_limits', 'current_speed', 'jetlink_status', 'network_signal'].includes(selectedWidget.kind) ? 'Background opacity' : 'Opacity' }} · {{ selectedPosition.opacity }}%</label>
                   <input id="layout-widget-opacity" class="gx-slider" type="range" step="1" :min="selectedWidget.opacity.min" :max="selectedWidget.opacity.max"
                     :value="selectedPosition.opacity" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @input="opacityInput($event)" @change="finishColorEdit" @blur="finishColorEdit">
                 </template>
@@ -311,7 +331,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setWidgetBackground(value)" />
                 <div v-if="selectedWidget.sizes" class="gx-layout__favorite-display">
                   <span>{{ sizeChoice.label }}</span>
-                  <div class="gx-segment" role="group" :aria-label="selectedWidget.label + ' ' + sizeChoice.label.toLowerCase()">
+                  <div class="gx-segment gx-segmented" role="group" :aria-label="selectedWidget.label + ' ' + sizeChoice.label.toLowerCase()">
                     <button v-for="size in sizeChoice.options" :key="size" class="gx-btn" type="button"
                       :class="selectedPosition.size === size ? 'gx-btn--primary' : 'gx-btn--tonal'"
                       :aria-pressed="selectedPosition.size === size" :disabled="!editAvailable || !!state.drag || !!state.layerDrag"
@@ -333,16 +353,24 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <p v-if="selectedWidget.note" class="gx-note">{{ selectedWidget.note }}</p>
                 <div v-if="selectedWidget.kind === 'clock'" class="gx-row"><div class="gx-row__info"><span class="gx-row__label">Use 24-hour time</span></div>
                   <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Use 24-hour time" :checked="!!state.draft.clock24Hour" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @change="setClock24Hour"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+                <GalaxySettingRow feedback="draft" v-if="selectedWidget.kind === 'nav_map'" :row="{label: 'Map orientation', value: state.draft.mapNorthUp === true ? 'North Up' : 'Heading Up', choices: ['Heading Up', 'North Up'], available: true, action: true, reason: 'North Up keeps street names upright and turns only the car marker. Heading Up turns the map so travel is toward the top.'}" :index="0"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setMapNorthUp(value === 'North Up')" />
                 <GalaxySettingRow feedback="draft" v-if="selectedWidget.kind === 'cruise_limits'" :row="switchRow('Show Speed-Limit Sources', state.draft.speedSources === true)" :index="0"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setSpeedSources('speedSources', value === 'On')" />
                 <GalaxySettingRow feedback="draft" v-if="selectedWidget.kind === 'cruise_limits' && state.draft.speedSources === true" :row="switchRow('Show as Separate Card', state.draft.speedSourcesCard === true)" :index="1"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setSpeedSources('speedSourcesCard', value === 'On')" />
-                <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact' && ['nav_card', 'nav_chip'].includes(selectedWidget.kind)" :row="switchRow('Only when needed', state.draft.navAutoHide === true, 'Show only the Nav indicator between turns, and pop out when a turn, maneuver or lane change is coming up.')" :index="0"
+                <GalaxySettingRow feedback="draft" v-if="!projection && ['nav_card', 'nav_chip'].includes(selectedWidget.kind)" :row="switchRow('Only when needed', state.draft.navAutoHide === true, 'Show only the turn icon between turns, and pop out when a turn, maneuver or lane change is coming up.')" :index="0"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setNavAutoHide(value === 'On')" />
                 <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact' && ['nav_card', 'nav_chip'].includes(selectedWidget.kind) && state.draft.navAutoHide === true" :row="{label: 'Pop-out', value: state.draft.navPopout === 'pill' ? 'Compact' : 'Full card', choices: ['Full card', 'Compact'], available: true, action: true, reason: 'Compact grows the Nav indicator into an arrow and distance; Full card opens the Turn-by-turn card at its own spot.'}" :index="1"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setNavPopout(value === 'Compact' ? 'pill' : 'card')" />
-                <div v-if="selectedWidget.kind === (projection ? 'cruise_limits' : 'current_speed')" class="gx-row"><div class="gx-row__info"><span class="gx-row__label">{{ projection ? "Show set speed" : "Show MAX speed" }}</span></div>
-                  <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="projection ? 'Show set speed' : 'Show MAX speed'" :checked="state.draft.showMaxSpeed !== false" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @change="setShowMaxSpeed"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+                <div v-if="selectedWidget.kind === 'current_speed'" class="gx-layout__favorite-display">
+                  <span>Show</span>
+                  <div class="gx-segment gx-segmented" role="group" aria-label="Speed and MAX display">
+                    <button v-for="choice in speedDisplayChoices" :key="choice.id" class="gx-btn" type="button"
+                      :class="speedDisplay === choice.id ? 'gx-btn--primary' : 'gx-btn--tonal'" :aria-pressed="speedDisplay === choice.id"
+                      :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @click="setSpeedDisplay(choice.id)">{{ choice.label }}</button>
+                  </div>
+                </div>
                 <GalaxySettingRow feedback="draft" v-if="canRotateWheel" :row="switchRow('Rotate with steering', selectedPosition.rotate === true, 'Device only. Layout backups do not include this option.')" :index="0"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setWheelRotation(value)" />
                 <GalaxySettingRow feedback="draft" v-if="projection && selectedWidget.kind === 'steering_wheel'" :row="switchRow('Brake & Acceleration Colors', state.draft.wheelPedalFeedback === true)" :index="0"
@@ -351,7 +379,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag || !displayAvailable(displayRow('ShowBrakeStatus'))" :save-value="(index, value) => setDisplay('ShowBrakeStatus', value)" />
                 <div v-if="!projection && selectedWidget.kind === 'model_confidence' && displayRow('StockConfidenceBallWidget')" class="gx-layout__favorite-display">
                   <span>Style</span>
-                  <div class="gx-segment" role="group" aria-label="Model confidence style">
+                  <div class="gx-segment gx-segmented" role="group" aria-label="Model confidence style">
                     <button v-for="choice in [['On', 'StarPilot widgets'], ['Off', 'Stock confidence ball']]" :key="choice[0]" class="gx-btn" type="button"
                       :class="displayValue('StockConfidenceBallWidget') === choice[0] ? 'gx-btn--primary' : 'gx-btn--tonal'"
                       :aria-pressed="displayValue('StockConfidenceBallWidget') === choice[0]"
@@ -362,7 +390,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <p v-if="!projection && stockConfidence && selectedWidget.kind === 'conditional_mode'" class="gx-note">Hidden while Model confidence uses the stock confidence ball.</p>
                 <div v-if="projection && selectedWidget.iconSize" class="gx-layout__favorite-display">
                   <span>Show as</span>
-                  <div class="gx-segment" role="group" :aria-label="selectedWidget.label + ' display'">
+                  <div class="gx-segment gx-segmented" role="group" :aria-label="selectedWidget.label + ' display'">
                     <button v-for="display in ['icons', 'words']" :key="display" class="gx-btn" type="button"
                       :class="selectedPosition.display === display ? 'gx-btn--primary' : 'gx-btn--tonal'"
                       :aria-pressed="selectedPosition.display === display" :disabled="!editAvailable || !!state.drag || !!state.layerDrag"

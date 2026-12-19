@@ -68,7 +68,7 @@ def sleeping_wheel(personality_session, monkeypatch):
     session.profile = Profile.COMPACT if profile == 'c4' else Profile.LARGE
     owner = compact.TogglesLayoutMici() if profile == 'c4' else large.TogglesLayout()
     owner.set_visible(False)
-    session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, owner.request_personality, lambda: True)
+    session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, owner.request_personality)
     return owner
 
   return NS(session=session, ui=ui, clock=clock, device=device, shown=shown, queue=queue, emit=emit,
@@ -218,7 +218,7 @@ def test_sleeping_wheel_bookmark_uses_live_drive_not_last_render(sleeping_wheel,
   test = sleeping_wheel
   calls = []
   test.session._native_favorite_actions = lambda: test.session.native_favorite_actions(
-    lambda: calls.append('bookmark') or True, lambda _index: False, lambda: False)
+    lambda: calls.append('bookmark') or True, lambda _index: False)
   test.ui.params.put('DistanceButtonControl', 8, block=True)
   test.emit(action=8)
   test.ui.started = test.ui.sm['deviceState'].started = onroad

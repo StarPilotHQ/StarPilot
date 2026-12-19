@@ -58,6 +58,8 @@ def play_saved_alert(key, *, params, context, sound, audio, alert, now=time.mono
     raise AlertPreviewError('Offroad audio is unavailable.')
   context.evidence_wait_ms = 0
   sound.refresh_saved_volumes(now())
+  if ALERTS[key] in ('warningSoft', 'warningImmediate'):
+    sound.warning_mute_allowed = True
   if key == AOL_ENGAGE_VOLUME:
     sound.update_alert(alert, chime_volume=key)
   else:

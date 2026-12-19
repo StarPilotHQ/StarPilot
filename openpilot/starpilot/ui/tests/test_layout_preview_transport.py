@@ -76,6 +76,14 @@ class TestLayoutPreviewTransport(unittest.TestCase):
     result = self.request_with_pump()
     self.assertIsInstance(result['error'], PreviewDenied)
 
+  def test_quick_widget_edits_skip_the_full_preview_delay(self):
+    for art in ('backdrop', True, True):
+      self.assertIn('image', self.request_with_pump({**self.payload, 'art': art}))
+    for i in (1, 2):
+      interval = self.calls[i][0] - self.calls[i - 1][0]
+      self.assertGreaterEqual(interval, 0.09)
+      self.assertLess(interval, 0.49)
+
   def test_rate_limit_defers_latest_request_then_expires_unpolled_request(self):
     self.assertIn('image', self.request_with_pump())
     self.assertIn('image', self.request_with_pump())

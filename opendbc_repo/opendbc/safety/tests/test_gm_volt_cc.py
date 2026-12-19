@@ -89,6 +89,28 @@ class TestGmVoltCc(unittest.TestCase):
     self.feed(counter=0)
     self.assertEqual(self.tx(counter=1, button=6), not self.release)
 
+  def test_recorded_early_neutral_frames_grant_one_checked_slot(self):
+    literals = ('000000000010f0', '000000000114e0', '000000000218d0', '00000000031cc0')
+    for counter, raw in enumerate(literals):
+      self.reset()
+      frames = [frame for frame in self.frames(counter=counter) if frame[0] != 0x1E1]
+      for frame in frames:
+        self.safety.safety_rx_hook(self.packet(frame))
+      data = bytes.fromhex(raw)
+      for index in range(len(data)):
+        bad = bytearray(data)
+        bad[index] ^= 1
+        self.safety.safety_rx_hook(self.packet((0x1E1, bytes(bad), 0)))
+        self.assertFalse(self.tx(counter=(counter + 1) % 4, button=3))
+
+      self.reset()
+      for frame in [*frames, (0x1E1, data, 0)]:
+        self.assertTrue(self.safety.safety_rx_hook(self.packet(frame)))
+      self.assertEqual(self.tx(counter=(counter + 1) % 4, button=3), not self.release)
+      self.safety.set_timer(1_010_000)
+      self.safety.safety_rx_hook(self.packet((0x1E1, data, 0)))
+      self.assertFalse(self.tx(counter=(counter + 1) % 4, button=6))
+
   def test_cancel_is_independently_paced_after_direction_and_override(self):
     for button in (2, 3):
       for elapsed in range(0, 40_001, 1_000):

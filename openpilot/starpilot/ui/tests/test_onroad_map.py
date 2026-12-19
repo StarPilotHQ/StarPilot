@@ -831,6 +831,18 @@ def test_map_rotation_ignores_heading_wobble_and_turns_gently(tmp_path):
     overlay.close()
 
 
+def test_north_up_keeps_the_map_still_and_centers_the_car(tmp_path):
+  overlay = MapOverlay(tmp_path)
+  try:
+    overlay._advance(MapInput(MapFix(*CENTER, 120., 15., 100.)), 100.)
+    assert (overlay._rotation, overlay._anchor) == (120., CAR_ANCHOR)
+    overlay.north_up = True
+    assert (overlay._rotation, overlay._anchor) == (0., .5)
+    assert overlay._bearing == 120., "the car marker keeps its real heading"
+  finally:
+    overlay.close()
+
+
 def test_map_stays_still_along_a_kinked_straight_route(tmp_path):
   from openpilot.starpilot.navigation.road_tiles import meters_per_tile
   overlay = MapOverlay(tmp_path)

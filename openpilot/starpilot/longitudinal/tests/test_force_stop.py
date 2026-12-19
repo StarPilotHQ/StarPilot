@@ -1,8 +1,10 @@
 from dataclasses import replace
 import math
+from types import SimpleNamespace
 import unittest
 
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import LIGHTNING_APPROACH, EnhancedStop, StopFrame, approach_ceiling, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop_runtime import model_slow_point
 
 
 BASE = 100_000_000_000
@@ -14,7 +16,111 @@ def frame(tick, **changes):
                            False, False, 200., 30., False, 0., False, 0.), **changes)
 
 
+class ModelSignStopTests(unittest.TestCase):
+  def setUp(self):
+    self.owner = EnhancedStop()
+    self.tune = vehicle_tune('HYUNDAI_IONIQ_6')
+
+  def sample(self, tick, **changes):
+    defaults = {'model_sign_waypoint': True, 'light': False, 'speed_mps': 2., 'horizon_m': 40., 'sign': True,
+                'acceleration_mps2': -.5, 'model_acceleration_mps2': -.5, 'actuator_delay_s': .5}
+    return self.owner.step(frame(tick, **(defaults | changes)), self.tune)
+
+  def test_model_only_handoff_leaves_final_stop_to_model_on_both_distance_policies(self):
+    for vehicle in ('HYUNDAI_IONIQ_6', 'OTHER'):
+      with self.subTest(vehicle=vehicle):
+        owner = EnhancedStop()
+        tune = vehicle_tune(vehicle)
+        for tick in range(45):
+          plan = owner.step(frame(tick, speed_mps=1.8, horizon_m=5., follow_model_stop=True), tune)
+        self.assertTrue(plan.forcing)
+        self.assertFalse(plan.should_stop)
+        self.assertIsNone(plan.obstacle_m)
+        self.assertIsNone(plan.speed_ceiling_mps)
+        plan = owner.step(frame(45, speed_mps=1.0, horizon_m=4., follow_model_stop=True,
+                                model_should_stop=True), tune)
+        self.assertFalse(plan.should_stop)
+        self.assertIsNone(plan.speed_ceiling_mps)
+        plan = owner.step(frame(46, speed_mps=0., horizon_m=0., standstill=True,
+                                follow_model_stop=True), tune)
+        self.assertTrue(plan.manual_hold)
+        plan = owner.step(frame(47, speed_mps=0., horizon_m=0., standstill=True,
+                                follow_model_stop=True, resume_requested=True), tune)
+        self.assertFalse(plan.should_stop)
+        self.assertTrue(plan.resume_override)
+
+  def test_uses_first_model_slow_point_before_departure(self):
+    model = SimpleNamespace(position=SimpleNamespace(x=[0., 7., 11., 15., 22., 30.]),
+                            velocity=SimpleNamespace(x=[5., 2., 1., 3., 2., .5]))
+    self.assertEqual(model_slow_point(model, 5.), 11.)
+    model.position.x[-1] = math.nan
+    self.assertIsNone(model_slow_point(model, 5.))
+
+  def test_sign_confirms_intent_without_substituting_sign_range(self):
+    pending = self.sample(1, vision_distance_m=3.)
+    self.assertFalse(pending.forcing)
+    plan = self.sample(2, slow_point_m=8., vision_distance_m=3.)
+    self.assertTrue(plan.forcing)
+    self.assertFalse(plan.should_stop)
+    self.assertEqual(plan.tracked_distance_m, 8.)
+    self.assertIsNone(plan.obstacle_m)
+    assert plan.model_sign_accel is not None
+    self.assertGreaterEqual(plan.model_sign_accel, -.6)
+    stopped_short = self.sample(3, speed_mps=0., standstill=True)
+    self.assertFalse(stopped_short.forcing)
+
+  def test_waits_for_queue_then_stops_for_model_waypoint(self):
+    queued = self.sample(1, speed_mps=0., standstill=True, model_should_stop=True, slow_point_m=1.5,
+                         lead_present=True, lead_distance_m=4., lead_speed_mps=0.)
+    self.assertFalse(queued.manual_hold)
+    departing = self.sample(2, speed_mps=.5, lead_present=True, lead_distance_m=12., lead_speed_mps=4.)
+    self.assertFalse(departing.should_stop)
+    own_stop = self.sample(3, slow_point_m=1.5, lead_present=True, lead_distance_m=18., lead_speed_mps=5.)
+    self.assertTrue(own_stop.should_stop)
+    self.assertFalse(own_stop.manual_hold)
+    held = self.sample(4, speed_mps=0., standstill=True, sign=False, tracking_lead=True)
+    self.assertTrue(held.manual_hold)
+    released = self.sample(5, speed_mps=0., standstill=True, resume_requested=True)
+    self.assertFalse(released.should_stop)
+    self.assertTrue(released.resume_override)
+    self.assertFalse(self.sample(6, speed_mps=0., standstill=True, slow_point_m=.5).forcing)
+
+  def test_confirmed_waypoint_cannot_be_resurrected_on_mode_change(self):
+    self.assertTrue(self.sample(1, slow_point_m=1.5).should_stop)
+    self.sample(2, model_sign_waypoint=False, sign=False)
+    self.assertFalse(self.sample(3, sign=False, slow_point_m=1.5).should_stop)
+
+
 class ForceStopTests(unittest.TestCase):
+  def test_carnival_dashboard_sign_preserves_model_approach(self):
+    tune = vehicle_tune('KIA_CARNIVAL_HEV_4TH_GEN')
+    carnival, stock = EnhancedStop(), EnhancedStop()
+    for tick in range(11):
+      sample = frame(tick, horizon_m=55.)
+      self.assertEqual(carnival.step(sample, tune), stock.step(sample, vehicle_tune('OTHER')))
+
+    sample = frame(11, horizon_m=48., sign=True, dashboard_sign=True)
+    plan = carnival.step(sample, tune)
+    self.assertGreater(plan.tracked_distance_m, stock.step(sample, vehicle_tune('OTHER')).tracked_distance_m)
+    self.assertLessEqual(plan.tracked_distance_m, sample.horizon_m)
+
+    farther = carnival.step(frame(12, horizon_m=49., sign=True, dashboard_sign=True), tune)
+    self.assertLess(farther.tracked_distance_m, plan.tracked_distance_m)
+    held = carnival.step(frame(13, speed_mps=0., standstill=True, sign=True, dashboard_sign=True), tune)
+    self.assertTrue(held.should_stop and held.manual_hold)
+    self.assertFalse(carnival.step(frame(14, pedal_override=True), tune).forcing)
+
+  def test_carnival_dashboard_sign_preserves_urgent_and_ranged_stops(self):
+    tune = vehicle_tune('KIA_CARNIVAL_HEV_4TH_GEN')
+    standard = vehicle_tune('OTHER')
+    for changes in ({'model_should_stop': True}, {'vision_distance_m': 13.},
+                    {'lead_present': True, 'lead_distance_m': 18.}):
+      with self.subTest(changes=changes):
+        carnival, stock = EnhancedStop(), EnhancedStop()
+        for tick in range(20):
+          sample = frame(tick, horizon_m=48., sign=True, dashboard_sign=True, **changes)
+          self.assertEqual(carnival.step(sample, tune), stock.step(sample, standard))
+
   def test_negative_offset_keeps_the_cold_approach_obstacle(self):
     for vehicle in ['OTHER','HYUNDAI_IONIQ_6']:
       plan = EnhancedStop().step(frame(0,speed_mps=8.,horizon_m=10.),vehicle_tune(vehicle),-20)
@@ -488,6 +594,52 @@ class ForceStopTests(unittest.TestCase):
       plan = self.owner.step(frame(tick, speed_mps=1., horizon_m=15., light=False), self.tune)
       self.assertFalse(plan.forcing)
 
+  def roll_up_behind_departing_lead(self, tune):
+    for tick in range(10):
+      plan = self.owner.step(frame(tick, speed_mps=5., horizon_m=40., light=False, sign=True, lead_present=True,
+                                   lead_distance_m=12., lead_speed_mps=.5), tune)
+      self.assertFalse(plan.forcing)
+    for tick in range(10, 30):
+      plan = self.owner.step(frame(tick, speed_mps=2.5, horizon_m=15., light=False, sign=True, lead_present=True,
+                                   lead_distance_m=12. + tick - 10, lead_speed_mps=4.), tune)
+    self.assertTrue(plan.forcing)
+    self.assertTrue(self.owner.sign_confirmed)
+    for tick in range(30, 50):
+      plan = self.owner.step(frame(tick, speed_mps=1., horizon_m=5., light=False, lead_present=True,
+                                   lead_distance_m=30., lead_speed_mps=5.), tune)
+      self.assertTrue(plan.forcing)
+    return plan
+
+  def test_sign_behind_a_lead_that_pulled_through_holds_at_the_line(self):
+    for vehicle in ('HYUNDAI_IONIQ_6', 'FORD_F_150_LIGHTNING_MK1', 'OTHER'):
+      with self.subTest(vehicle=vehicle):
+        self.owner.reset()
+        tune = vehicle_tune(vehicle)
+        self.roll_up_behind_departing_lead(tune)
+        for tick in range(50, 120):
+          plan = self.owner.step(frame(tick, speed_mps=0., horizon_m=5., light=False, standstill=True, lead_present=True,
+                                       lead_distance_m=22., lead_speed_mps=.3), tune)
+          self.assertTrue(plan.manual_hold)
+        released = self.owner.step(frame(120, speed_mps=0., horizon_m=5., light=False, standstill=True,
+                                         pedal_override=True), tune)
+        self.assertFalse(released.manual_hold)
+
+  def test_lead_closing_on_us_still_takes_over_from_a_confirmed_sign(self):
+    self.roll_up_behind_departing_lead(self.tune)
+    plan = self.owner.step(frame(50, speed_mps=1., horizon_m=5., light=False, lead_present=True,
+                                 lead_distance_m=6., lead_speed_mps=0.), self.tune)
+    self.assertFalse(plan.forcing)
+
+  def test_departing_lead_does_not_release_the_veto_without_a_sign_or_at_speed(self):
+    for changes in ({'sign': False}, {'speed_mps': 8.}):
+      with self.subTest(changes=changes):
+        self.owner.reset()
+        for tick in range(30):
+          plan = self.owner.step(frame(tick, **{'speed_mps': 2.5, 'horizon_m': 15., 'light': False, 'sign': True,
+                                                'lead_present': True, 'lead_distance_m': 15., 'lead_speed_mps': 10., **changes}),
+                                 self.tune)
+          self.assertFalse(plan.forcing)
+
   def test_positive_offset_keeps_stop_target_until_native_stop(self):
     for tick in range(40):
       plan = self.owner.step(frame(tick, horizon_m=12.), self.tune, 8)
@@ -515,6 +667,31 @@ class ForceStopTests(unittest.TestCase):
         self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(1.3 * expected))
         assert plan.speed_ceiling_mps is not None
         self.assertEqual(plan.should_stop, plan.speed_ceiling_mps <= .5)
+
+  def test_lightning_approach_follows_the_driver_profile_with_a_faded_model_bias(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    distances, speeds = LIGHTNING_APPROACH
+    for effective, model, expected in ((100., False, speeds[distances.index(100.)]), (108., True, speeds[distances.index(100.)]),
+                                       (20., True, speeds[distances.index(20.)]), (6., True, 0.)):
+      with self.subTest(effective=effective, model=model):
+        self.assertAlmostEqual(approach_ceiling(tune, effective, .65, model), expected)
+    self.assertGreater(approach_ceiling(tune, 200., .65, False), speeds[-1])
+    self.assertAlmostEqual(approach_ceiling(vehicle_tune('OTHER'), 60., .65, True), math.sqrt(1.3 * 54))
+
+  def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    for tick in range(15):
+      plan = self.owner.step(frame(tick, speed_mps=12., horizon_m=80.), tune)
+    before = plan.speed_ceiling_mps
+    plan = self.owner.step(frame(15, speed_mps=12., horizon_m=60.), tune)
+    assert before is not None and plan.speed_ceiling_mps is not None
+    self.assertAlmostEqual(plan.speed_ceiling_mps, before - 1.2 * .05, delta=1e-6)
+    for tick in range(16, 40):
+      plan = self.owner.step(frame(tick, speed_mps=12., horizon_m=25.), tune)
+      assert plan.speed_ceiling_mps is not None
+      self.assertLessEqual(plan.speed_ceiling_mps,
+                           max(approach_ceiling(tune, plan.tracked_distance_m, .65, True),
+                               math.sqrt(2 * 2. * max(0., plan.tracked_distance_m - 6))) + 1e-6)
 
   def test_current_platform_rules(self):
     self.assertEqual(vehicle_tune('TOYOTA_CAMRY_TSS2').handoff_m, 4.5)

@@ -8,6 +8,7 @@ ButtonType = structs.CarState.ButtonEvent.Type
 class PreAPEngagement:
   def __init__(self, double_pull_enabled: bool, double_pull_window_ms: int):
     self.enableDoublePull = double_pull_enabled
+    self.no_pedal_acc = False
     self.double_pull_window_ms = double_pull_window_ms
     self.cruiseEnabled = False
     self.lateralEnabled = False
@@ -44,6 +45,8 @@ class PreAPEngagement:
     self.preap_cc_cancel_needed = False
     self.preap_cc_engage_needed = False
     button_events: list[structs.CarState.ButtonEvent] = []
+    # NAP: a pull with the brake held gives lateral only.
+    long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
 
     if cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN:
       self.lateralEnabled = True
@@ -54,7 +57,7 @@ class PreAPEngagement:
         self.cruiseEnabled = True
         self.enableLongControl = long_control_allowed
         self.enableJustCC = not long_control_allowed
-        self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units) if pedal_long_allowed else 0.0
+        self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units) if pedal_long_allowed or self.no_pedal_acc else 0.0
         if not use_pedal and di_cruise_state == "STANDBY":
           self.preap_cc_engage_needed = True
           self.preap_last_cc_spoof_ms = curr_time_ms
@@ -66,11 +69,20 @@ class PreAPEngagement:
       self.pending_enable = False
 
     brake_rising_edge = real_brake_pressed and not self.preap_brake_pressed_prev
-    if use_pedal and brake_rising_edge and self.cruiseEnabled and self.enableLongControl:
+    # NAP: with the pedal, the brake level, not its edge, drops pedal cruise; getting it back needs a new double pull.
+    # No-pedal ACC keeps its rising-edge rule.
+    if (((use_pedal and real_brake_pressed) or (self.no_pedal_acc and brake_rising_edge)) and
+        self.cruiseEnabled and self.enableLongControl):
       self.enableLongControl = False
       self.enableJustCC = True
       self.pending_enable = False
       self.pedal_speed_kph = 0.0
+    # Panda (tesla_preap.h rx hook): brake clears tesla_preap_pedal_pull_seen on every frame, so a pull made with the
+    # brake held is not the first half of a double pull there. Give it no credit here either; otherwise the host asks
+    # for pedal LONG the panda never armed (controlsMismatch after 1 s; route 00000017, 2026-12-09, 31-32 s).
+    if use_pedal and real_brake_pressed:
+      self.stalk_pull_time_ms = min(self.stalk_pull_time_ms, curr_time_ms - self.double_pull_window_ms - 1)
+      self.pending_enable = False
     self.preap_brake_pressed_prev = real_brake_pressed
 
     return button_events
@@ -96,7 +108,8 @@ class PreAPEngagement:
     self.pending_enable = False
     self.enableLongControl = long_control_allowed if double_pull else False
     self.enableJustCC = not self.enableLongControl
-    self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units) if pedal_long_allowed and double_pull else 0.0
+    self.pedal_speed_kph = (self._capture_target_speed(v_ego, speed_units)
+                            if (pedal_long_allowed and self.enableLongControl) or (self.no_pedal_acc and double_pull) else 0.0)
 
     if double_pull:
       if not use_pedal:
@@ -131,14 +144,18 @@ class PreAPEngagement:
       self.prev_stalk_pull_time_ms = -1000
     elif CruiseButtons.is_accel(state):
       be.type = ButtonType.accelCruise
-      if be.pressed and use_pedal and self.enableLongControl:
+      if be.pressed and self.no_pedal_acc:
+        self.last_stalk_non_cancel_ms = curr_time_ms
+      if be.pressed and (use_pedal or self.no_pedal_acc) and self.enableLongControl:
         speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
         actual_kph = int(v_ego * CV.MS_TO_KPH / speed_uom_kph + 0.5) * speed_uom_kph
         self.pedal_speed_kph = min(max(self.pedal_speed_kph, actual_kph) +
                                    (5 * speed_uom_kph if state == CruiseButtons.RES_ACCEL_2ND else speed_uom_kph), 270.0)
     elif CruiseButtons.is_decel(state):
       be.type = ButtonType.decelCruise
-      if be.pressed and use_pedal and self.enableLongControl:
+      if be.pressed and self.no_pedal_acc:
+        self.last_stalk_non_cancel_ms = curr_time_ms
+      if be.pressed and (use_pedal or self.no_pedal_acc) and self.enableLongControl:
         speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
         self.pedal_speed_kph = max(self.pedal_speed_kph - (5 * speed_uom_kph if state == CruiseButtons.DECEL_2ND else speed_uom_kph), 0.0)
     else:

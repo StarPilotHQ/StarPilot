@@ -62,6 +62,8 @@ class Ev6CardIntent(AolCardIntent):
     else:
       super()._perform(action)
 
+  controller_aol_action = _perform
+
   def optional_set_release_policy(self):
     return bool(self.settings.enabled and self.settings.lkas_action == AOL_TOGGLE
                 and self._buttons_current and not self._fault_inhibit and not self._acc_faulted)

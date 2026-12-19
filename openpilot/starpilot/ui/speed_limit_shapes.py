@@ -1,5 +1,6 @@
 """One cached atlas for transparent speed signs, buttons, arrows and wheel cues."""
 
+from functools import lru_cache
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
@@ -19,7 +20,19 @@ SPRITES = {
 SPRITE_DENSITIES = {name: 2 for name in SPRITES if name.startswith('button') or name in ('arrow_compact', 'wheel_plus', 'wheel_minus')}
 
 
+@lru_cache(maxsize=4)
+def _outline_strips(scale, width_scale):
+  # Small UI software path. Keep a transparent sampling margin around the atlas ink.
+  x, y, w, h = SPRITES['outline']
+  sx = scale * width_scale
+  return tuple((rl.Rectangle(x + left, y + top, width, height),
+                rl.Vector2((w / 2 - left) * sx, (h / 2 - top) * scale), width * sx, height * scale)
+               for left, top, width, height in ((4, 4, 128, 8), (4, 140, 128, 8), (4, 12, 6, 128), (126, 12, 6, 128)))
+
+
 class SpeedLimitShapes:
+  split_outline = False
+
   def __init__(self, scale=1, *, headless_context=False):
     self.scale = scale
     self._headless_context = headless_context
@@ -53,6 +66,10 @@ class SpeedLimitShapes:
   def _draw(self, name, x, y, color, rotation=0, *, scale=None, width_scale=1):
     self._load()
     assert self.texture is not None
+    if name == 'outline' and self.split_outline:
+      for strip, offset, width, height in _outline_strips(self.scale if scale is None else scale, width_scale):
+        rl.draw_texture_pro(self.texture, strip, rl.Rectangle(x, y, width, height), offset, rotation, color)
+      return
     source = self.sources[name]
     origin = self.origins[name] if scale is None else rl.Vector2(source.width * scale / SPRITE_DENSITIES.get(name, 1) / 2,
                                                                source.height * scale / SPRITE_DENSITIES.get(name, 1) / 2)

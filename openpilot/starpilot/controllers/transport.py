@@ -88,6 +88,10 @@ def request_status(socket_path=None, timeout=1.5):
   return _request({'operation': 'status'}, socket_path, timeout)
 
 
+def request_diagnostics(socket_path=None, timeout=1.5):
+  return _request({'operation': 'diagnostics'}, socket_path, timeout)
+
+
 def request_action(payload, socket_path=None, timeout=1.5):
   if type(payload) is not dict or payload.get('operation') not in {'save', 'learn', 'cancel', 'test', 'remove'}:
     raise ControllerInvalid('Invalid controller operation')
@@ -106,8 +110,9 @@ class _Job:
 
 class ControllerService:
   """The socket accepts configuration; physical button execution stays on the UI thread."""
-  def __init__(self, owner, socket_path=None):
+  def __init__(self, owner, socket_path=None, diagnostics=None):
     self.owner = owner
+    self.diagnostics = diagnostics
     self.path = Path(socket_path or DEFAULT_SOCKET_PATH)
     self._lock = threading.Lock()
     self._pending = None
@@ -172,7 +177,7 @@ class ControllerService:
           if not 0 < size <= MAX_BYTES:
             raise ControllerInvalid('Invalid controller request size')
           payload = _decode(_receive(peer, size))
-          if type(payload) is not dict or payload.get('operation') not in {'status', 'save', 'learn', 'cancel', 'test', 'remove'}:
+          if type(payload) is not dict or payload.get('operation') not in {'status', 'diagnostics', 'save', 'learn', 'cancel', 'test', 'remove'}:
             raise ControllerInvalid('Invalid controller operation')
           job = _Job(payload)
           with self._lock:
@@ -209,7 +214,11 @@ class ControllerService:
       payload = job.payload
       if payload == {'operation': 'status'}:
         result = self.owner.snapshot()
-      elif payload.get('operation') == 'status':
+      elif payload == {'operation': 'diagnostics'}:
+        if self.diagnostics is None:
+          raise ControllerUnavailable('Controller diagnostics are unavailable')
+        result = self.diagnostics()
+      elif payload.get('operation') in ('status', 'diagnostics'):
         raise ControllerInvalid('Invalid controller status request')
       else:
         result = self.owner.action(payload)

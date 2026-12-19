@@ -169,3 +169,69 @@ def test_stopped_lead_owner_requires_existing_mache_open_long_configuration():
     changed = cp.as_reader().as_builder()
     setattr(changed, field, value)
     assert owner_for(changed, 5.5) is None
+
+
+def test_escape_standstill_does_not_pulse_brakes_on_vision_radar_handoff():
+  from openpilot.starpilot.car.ford.stopped_lead import owner_for
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x5A] = 8
+  fp[2].update({0x3D6: 8, 0x186: 8})
+  stock = CarInterface.get_params(CAR.FORD_ESCAPE_MK4_5, fp, [], False, False, False)
+  assert owner_for(stock, 5.5) is None
+  alpha = CarInterface.get_params(CAR.FORD_ESCAPE_MK4_5, fp, [], True, False, False)
+  owner = owner_for(alpha, 5.5)
+  sm = StopApproachFrame()
+  car = sm['carState']
+  lead = sm['radarState'].leadOne
+  car.standstill = True
+  car.vEgo = -.001  # Filter noise at a physical standstill.
+  car.vEgoRaw = 0.
+  lead.radar = False
+
+  def sample(elapsed, target, stopping=False):
+    now_ns = 1_000_000_000 + round(elapsed * 1e9)
+    sm.logMonoTime.update(dict.fromkeys(sm.logMonoTime, now_ns))
+    return stopped_sample(owner, sm, now_ns=now_ns, target=target, stopping=stopping)
+
+  assert sample(0., -.1, True) == (-.1, True)
+  lead.vLead = .78
+  assert sample(.5, .11) == (0., True)
+  lead.vLead = 1.65
+  assert sample(1., .39) == (0., True)
+  lead.radar = True
+  lead.vLead = .10
+  car.standstill = False  # ECU can drop this status before the wheels move.
+  assert sample(1.19, .39) == (0., True)
+  assert sample(1.50, -.06, True) == (-.06, True)
+  lead.vLead = 1.5
+  assert sample(1.69, .08, True) == (.08, True)
+  assert sample(2., .3) == (.3, False)
+
+
+@pytest.mark.parametrize('release', ['timeout', 'moving_radar', 'gas', 'brake', 'wheel_motion', 'stale'])
+def test_escape_departure_hold_is_bounded_and_yields_to_driver_and_source_loss(release):
+  from openpilot.starpilot.car.ford.stopped_lead import EscapeStoppedLeadRelease
+
+  owner, sm = EscapeStoppedLeadRelease(5.5), StopApproachFrame()
+  sm['carState'].standstill = True
+  sm['carState'].vEgoRaw = 0.
+  lead = sm['radarState'].leadOne
+  lead.radar = False
+  assert stopped_sample(owner, sm, stopping=True) == (-.05, True)
+  assert stopped_sample(owner, sm, target=.3) == (0., True)
+  elapsed = .1
+  if release == 'timeout':
+    elapsed = 1.1
+  elif release == 'moving_radar':
+    lead.radar = True
+    lead.vLead = 1.1
+  elif release in ('gas', 'brake'):
+    setattr(sm['carState'], release + 'Pressed', True)
+  elif release == 'wheel_motion':
+    sm['carState'].vEgoRaw = .07
+  now_ns = 1_000_000_000 + round(elapsed * 1e9)
+  sm.logMonoTime.update(dict.fromkeys(sm.logMonoTime, now_ns))
+  if release == 'stale':
+    sm.logMonoTime['radarState'] -= 250_000_001
+  assert stopped_sample(owner, sm, now_ns=now_ns, target=.3) == (.3, False)

@@ -103,12 +103,12 @@ def test_saved_refresh_uses_existing_profile_snapshot_and_expires_bad_data(owner
   assert host.sample_selected(11_000_000_000, log.LongitudinalPersonality.standard, 1., cp) is None
 
 
-def solve(gap=0., *, speed=1., lead_speed=0., present=True, stop_line=None):
+def solve(gap=0., *, compensation=0., speed=1., lead_speed=0., present=True, stop_line=None):
   mpc = LongitudinalMpc()
   mpc.set_cur_state(speed, 0.)
   lead = NS(present=present, radar=True, dRel=10., vLead=lead_speed, aLeadK=0., aLeadTau=1.5, modelProb=.99)
   radar = NS(leadOne=lead, leadTwo=NS(present=False))
-  mpc.update(radar, extra_stopped_gap_m=gap, stop_line_m=stop_line)
+  mpc.update(radar, extra_stopped_gap_m=gap, stop_compensation_m=compensation, stop_line_m=stop_line)
   assert mpc.solution_status == 0
   return mpc
 
@@ -129,6 +129,19 @@ def test_invalid_runtime_input_keeps_original_mpc(bad):
   before, after = solve(), solve(bad)
   np.testing.assert_array_equal(before.params, after.params)
   np.testing.assert_array_equal(before.a_solution, after.a_solution)
+
+
+def test_vehicle_stop_allowance_preserves_user_bounds_and_only_offsets_slow_leads():
+  baseline, extra = solve(3.048), solve(3.048, compensation=1.524)
+  np.testing.assert_allclose(extra.params[:, 2], baseline.params[:, 2] - 1.524, rtol=0, atol=1e-12)
+  np.testing.assert_array_equal(extra.params[:, [0, 1, 3, 4, 5]], baseline.params[:, [0, 1, 3, 4, 5]])
+  for invalid in (-1., 1.525, float('nan'), float('inf'), True, None):
+    np.testing.assert_array_equal(solve(3.048, compensation=invalid).params, baseline.params)
+  for kwargs in ({'present': False}, {'speed': 20., 'lead_speed': 20.}, {'present': False, 'stop_line': 0.}):
+    np.testing.assert_array_equal(solve(3.048, **kwargs).params, solve(3.048, compensation=1.524, **kwargs).params)
+  line = solve(present=False, stop_line=0.)
+  combined = solve(3.048, compensation=1.524, stop_line=0.)
+  np.testing.assert_array_equal(combined.params[:, 2], np.minimum(line.params[:, 2], extra.params[:, 2]))
 
 
 def test_unconfigured_document_and_zero_reset_are_editable(owner):
@@ -190,3 +203,47 @@ def test_galaxy_editor_converts_units_and_rejects_old_unit_press():
     assert fixture.params.get('LongitudinalPersonalityProfiles') == saved
   finally:
     fixture.doCleanups()
+
+
+@pytest.mark.parametrize("vehicle,enabled,saved,speed,allowance", [
+  ("KIA_EV6", True, 0., 1., 1.524),
+  ("KIA_EV6", True, .75, 1., 1.524),
+  ("KIA_EV6", True, 3.048, 1., 1.524),
+  ("KIA_EV6", False, 0., 1., 0.),
+  ("KIA_EV6", False, 3.048, 1., 0.),
+  ("KIA_STINGER_2022", True, 0., 1., 0.),
+  ("KIA_EV6", True, 3.048, 8.5, .762),
+  ("KIA_EV6", True, 3.048, 10., 0.),
+  ("KIA_STINGER_2022", True, 3.048, 1., 0.),
+])
+def test_ev6_stop_allowance_is_separate_from_selected_gap(vehicle, enabled, saved, speed, allowance, monkeypatch):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.values import CAR
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+  from openpilot.starpilot.longitudinal.profile_runtime import SelectedProfileTuning
+  from openpilot.starpilot.longitudinal.tests.test_lead_approach_planner import Frame, DRIVE_NS
+  cp = CarInterface.get_params(CAR[vehicle], gen_empty_fingerprint(), [], True, False, False)
+  assert cp.openpilotLongitudinalControl
+  planner = LongitudinalPlanner(cp, init_v=speed)
+  sm = Frame(0)
+  sm['selfdriveState'].experimentalMode = enabled
+  sm['carState'].vEgo = speed
+  sm['carState'].aEgo = 0.
+  original_update = planner.mpc.update
+  gaps = []
+  def update(*args, **kwargs):
+    gaps.append((kwargs['extra_stopped_gap_m'], kwargs['stop_compensation_m']))
+    return original_update(*args, **kwargs)
+  planner.mpc.update = update
+  records = []
+  monkeypatch.setattr("openpilot.selfdrive.controls.lib.longitudinal_planner.cloudlog.info", records.append)
+  tuning = SelectedProfileTuning(extra_stopped_gap_m=saved)
+  for _ in range(2):
+    planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS, selected_profiles=tuning)
+  assert gaps == [(saved, allowance)] * 2
+  assert records == [{"event": "stoppedLeadGap", "selected_m": saved, "eligible": True,
+                      "ev6_default": vehicle == "KIA_EV6" and enabled,
+                      "compensation_m": allowance, "mpc_input_m": saved + allowance}]
+  planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS, selected_profiles=None)
+  assert len(records) == 2 and records[-1]["selected_m"] is None

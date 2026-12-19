@@ -1,5 +1,6 @@
 #include "system/loggerd/logger.h"
 #include "system/loggerd/model_metadata.h"
+#include "system/loggerd/settings_snapshot.h"
 
 #include <fstream>
 #include <map>
@@ -93,10 +94,11 @@ kj::Array<capnp::word> logger_build_init_data(bool route_log) {
   return capnp::messageToFlatArray(msg);
 }
 
-// Refresh only the descriptive model namespace, preserving route timestamps,
+// Refresh descriptive model and settings metadata, preserving route timestamps,
 // all original Params/commands and the upstream InitData schema.
 kj::Array<capnp::word> logger_model_init_data(kj::ArrayPtr<const capnp::word> original,
-                                           const std::map<std::string, std::string> &metadata) {
+                                           const std::map<std::string, std::string> &metadata,
+                                           const std::string &settings) {
   capnp::FlatArrayMessageReader reader(original);
   MessageBuilder copy;
   copy.setRoot(reader.getRoot<cereal::Event>());
@@ -105,10 +107,11 @@ kj::Array<capnp::word> logger_model_init_data(kj::ArrayPtr<const capnp::word> or
   for (auto entry : init.getCommands().getEntries()) {
     const std::string key = entry.getKey().cStr();
     const auto value = entry.getValue();
-    if (key.rfind(logger_model_metadata::PREFIX, 0) != 0)
+    if (key.rfind(logger_model_metadata::PREFIX, 0) != 0 && key != "starpilot.settings.v1")
       commands.emplace_back(key, std::string(reinterpret_cast<const char *>(value.begin()), value.size()));
   }
   for (const auto &[key, value] : metadata) commands.emplace_back(std::string(logger_model_metadata::PREFIX) + key, value);
+  if (!settings.empty()) commands.emplace_back("starpilot.settings.v1", settings);
   auto entries = init.initCommands().initEntries(commands.size());
   size_t index = 0;
   for (const auto &[key, value] : commands) {
@@ -214,7 +217,8 @@ bool LoggerState::next() {
   bool ret = util::create_directories(segment_path, 0775);
   assert(ret == true);
 
-  const std::string provider = Params().get("ConnectProvider");
+  Params params;
+  const std::string provider = params.get("ConnectProvider");
   const std::string cloud = provider.empty() ? "comma" : provider;
   const std::string cloud_file = segment_path + "/.cloud-provider";
   const bool tagged = logger_write_cloud_marker(cloud_file, cloud);
@@ -232,7 +236,8 @@ bool LoggerState::next() {
   const auto metadata = logger_model_metadata::collect("../../starpilot/models/catalog-v26.json", "/data/models/v26",
                                                        Path::shm_path(), util::getenv("OPENPILOT_PREFIX", "d"),
                                                        "/proc", nanos_monotonic());
-  auto segment_init = logger_model_init_data(init_data.asPtr(), metadata);
+  const auto settings = logger_settings::snapshot(params.getParamPath());
+  auto segment_init = logger_model_init_data(init_data.asPtr(), metadata, settings.dump());
   write(segment_init.asBytes(), true);
   log_sentinel(this, part > 0 ? SentinelType::START_OF_SEGMENT : SentinelType::START_OF_ROUTE);
   return true;

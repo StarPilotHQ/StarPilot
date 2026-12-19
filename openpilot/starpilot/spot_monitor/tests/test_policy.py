@@ -23,21 +23,19 @@ def test_frozen_pixel_polygons_normalize_and_even_nv12_crop():
   assert crop is not None
   assert (crop.x, crop.y, crop.width, crop.height) == (10, 10, 72, 72)
   assert crop is not None
-  assert (crop.model_width, crop.model_height, crop.pad_left, crop.pad_top) == (352, 352, 0, 0)
   doubled = crop_for_side(annotation, "left", 400, 200)
   assert doubled is not None
   assert (doubled.x, doubled.y, doubled.width, doubled.height) == (20, 20, 142, 142)
   assert decode_annotation(encode_annotation(annotation)) == annotation
 
 
-def test_rectangular_crop_letterboxes_to_frozen_352_square():
+def test_rectangular_crop_has_even_nv12_bounds():
   config = {"version": 1, "width": 200, "height": 100,
             "poly_left": [[10, 10], [110, 10], [110, 50], [10, 50]], "poly_right": []}
   crop = crop_for_side(decode_annotation(json.dumps(config)), "left", 200, 100)
   assert crop is not None
   assert (crop.x, crop.y, crop.width, crop.height) == (10, 10, 102, 42)
   assert crop is not None
-  assert (crop.model_width, crop.model_height, crop.pad_left, crop.pad_top) == (352, 145, 0, 103)
 
 
 def test_frozen_float32_pixel_projection_same_and_cross_resolution():
@@ -58,7 +56,7 @@ def test_frozen_float32_pixel_projection_same_and_cross_resolution():
   annotation = decode_annotation(json.dumps(config))
   crop = crop_for_side(annotation, "left", 1344, 760)
   assert crop is not None
-  assert (crop.x, crop.y, crop.width, crop.height) == (448, 252, 188, 94)
+  assert (crop.x, crop.y, crop.width, crop.height) == (448, 252, 188, 96)
 
 
 @pytest.mark.parametrize("changed", [
@@ -87,33 +85,39 @@ def test_duplicate_unknown_oversized_and_nonfinite_json_rejected():
 
 
 def test_class_one_and_camera_to_display_swap_with_hysteresis():
-  assert class_one_confidence([0.05, 0.95, 0.0]) == 0.95
-  assert class_one_confidence([0.2, 0.8]) == 0.8
+  assert class_one_confidence([0.05, 0.95]) == 0.95
   for malformed in ([0.9], [0.1, float("nan")], [0.1, 1.1], [], None):
     assert class_one_confidence(malformed) == 0.0
-  policy = WarningPolicy(threshold=0.94, smooth_seconds=0.2)
-  state = policy.update("left", [0.05, 0.95, 0.0], now=1.0, dt=0.5)
-  assert (state.display_left, state.display_right) == (False, True)
-  assert (state.display_left_confidence, state.display_right_confidence) == (0.0, 0.95)
-  assert policy.update("left", [0.2, 0.8, 0.0], now=1.5, dt=0.5).display_right
-  assert not policy.update("left", [0.22, 0.78, 0.0], now=2.0, dt=0.5).display_right
-  assert policy.update("right", [0.04, 0.96, 0.0], now=2.5, dt=0.5).display_left
-  assert not policy.update("left", [0.1, float("nan")], now=2.6, dt=0.5).display_left
+  policy = WarningPolicy()
+  for i in range(1, 10):
+    state = policy.update("left", [0.01, 0.99], now=i * 0.05, dt=0.05)
+  assert state.display_right and not state.display_left
+  assert state.display_right_confidence == 0.99
+  assert policy.update("left", [0.4, 0.6], now=0.50, dt=0.05).display_right
+  for i in range(11, 25):
+    state = policy.update("left", [0.9, 0.1], now=i * 0.05, dt=0.05)
+  assert not state.display_right
+  assert not policy.update("left", [0.1, float("nan")], now=1.3, dt=0.05).display_right
 
 
-def test_frozen_ema_and_per_side_freshness_fail_closed():
-  policy = WarningPolicy(threshold=0.8, smooth_seconds=0.5)
-  for index in range(1, 8):
-    state = policy.update("left", [0.0, 1.0], now=index / 10, dt=0.1)
-    assert not state.display_right
-  state = policy.update("left", [0.0, 1.0], now=0.8, dt=0.1)
-  assert state.display_right
-  assert policy.score["left"] == pytest.approx(1 - 0.8**8)
-  assert not policy.state(3.81).display_right
-  # Fresh raw confidence after a gap must build the EMA again.
-  assert not policy.update("left", [0.0, 1.0], now=4.0, dt=0.1).display_right
-  assert not policy.update("left", [0.0, 1.0], now=4.0, dt=0.1).display_right
-  assert not policy.update("left", [0.0, 1.0], now=4.1, dt=float("nan")).display_right
+def test_vasm_ema_matches_training_reference_and_gap_resets_confirmation():
+  policy = WarningPolicy()
+  ema, on_seconds, active = 0.0, 0.0, False
+  now = 0.0
+  for raw, dt in [(0.99, .05)] * 15 + [(0.1, .1)] * 12 + [(0.95, .05)] * 12:
+    now += dt
+    alpha = 1 - (1 - (.5 if raw >= ema else .15)) ** (dt * 20)
+    ema += alpha * (raw - ema)
+    if not active:
+      on_seconds = on_seconds + dt if ema >= .85 else 0.0
+      active = on_seconds + 1e-9 >= .3
+    elif ema < .425:
+      active, on_seconds = False, 0.0
+    state = policy.update("left", [1-raw, raw], now=now, dt=dt)
+    assert state.display_right == active
+    assert policy.score['left'] == pytest.approx(ema)
+  assert not policy.state(now + 3.01).display_right
+  assert not policy.update("left", [0.0, 1.0], now=now + 3.1, dt=3.1).display_right
 
 
 def test_disabled_or_clock_invalid_reset_never_retains_warning():

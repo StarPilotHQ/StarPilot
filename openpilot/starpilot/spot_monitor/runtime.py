@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 from pathlib import Path
 import signal
@@ -18,19 +19,19 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.feature_runtime import requested as feature_requested
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH, VASMInference
-from openpilot.starpilot.spot_monitor.policy import WarningPolicy, WarningState
+from openpilot.starpilot.spot_monitor.policy import Annotation, WarningPolicy, WarningState, crop_for_side
 from openpilot.starpilot.spot_monitor.preferences import SavedPreferences, read_preferences
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VASM_WITH_VISION
+from openpilot.starpilot.drive_state.forward import vision_drive_ready
 
 
-TICK_SECONDS = 0.1
+TICK_SECONDS = 0.05
 SETTINGS_REFRESH_NS = 2_000_000_000
 SOURCE_TTL_NS = 500_000_000
-DEVICE_TTL_NS = 1_500_000_000  # hardwared publishes at 2 Hz; allow one missed sample.
 RESUME_SKEW_NS = 5_000_000
-BASE_INTERVAL_NS = 1_000_000_000
-FOLLOWUP_INTERVAL_NS = 300_000_000
-FOLLOWUP_WINDOW_NS = 1_000_000_000
+BASE_INTERVAL_NS = 100_000_000  # 10 Hz
+START_SLACK_NS = 10_000_000  # the loop's 50 ms tick lands a little early or late; still one inference per interval
+FRAME_RETRY_SECONDS = 0.005  # due for a frame the camera has not delivered yet: look again soon, not a whole tick later
 BACKOFF_START_NS = SOURCE_TTL_NS * 4 // 5
 MAX_BACKOFF_FACTOR = 4
 MODEL_RETRY_NS = 5_000_000_000
@@ -70,8 +71,31 @@ class Observation:
   right_source_mono_ns: int
 
 
-def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
-  """Copy the complete visible NV12 planes before releasing the VisionBuf."""
+@dataclass(frozen=True)
+class CabinFrame:
+  """A received cabin VisionBuf's validated layout; its pixels stay in the buffer until copied."""
+  y: np.ndarray
+  uv: np.ndarray
+  eof_boot_ns: int
+  frame_id: int
+
+  @property
+  def width(self) -> int:
+    return self.y.shape[1]
+
+  @property
+  def height(self) -> int:
+    return self.y.shape[0]
+
+
+class InvalidCabinFrame(ValueError):
+  """A received cabin buffer whose layout or timestamps cannot be used."""
+
+
+def receive_cabin(client: Any) -> CabinFrame | None:
+  """The next cabin frame's metadata and plane views, or None when there is no new one; nothing is copied yet.
+
+  InvalidCabinFrame: a buffer arrived but cannot be used."""
   buffer = client.recv(0)
   if buffer is None:
     return None
@@ -82,18 +106,54 @@ def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
     if (width < 32 or height < 32 or width > 8192 or height > 8192 or width % 2 or height % 2 or
         stride < width or stride > 16384 or stride % 2 or uv_offset < stride * height or uv_offset % stride or
         uv_offset + stride * (height // 2) > MAX_BUFFER_BYTES or eof_boot_ns <= 0 or frame_id < 0):
-      return None
+      raise InvalidCabinFrame("cabin frame layout")
     raw = np.frombuffer(buffer.data, dtype=np.uint8)
     required = uv_offset + stride * (height // 2)
     if raw.size < required or raw.size > MAX_BUFFER_BYTES:
-      return None
+      raise InvalidCabinFrame("cabin frame size")
     y = raw[:stride * height].reshape((height, stride))[:, :width]
     uv = raw[uv_offset:required].reshape((height // 2, stride))[:, :width]
-    return np.concatenate((y, uv), axis=0), eof_boot_ns, frame_id
-  except (AttributeError, TypeError, ValueError, OverflowError):
-    return None
+    return CabinFrame(y, uv, eof_boot_ns, frame_id)
+  except InvalidCabinFrame:
+    raise
+  except (AttributeError, TypeError, ValueError, OverflowError) as error:
+    raise InvalidCabinFrame(str(error)) from error
   finally:
     del buffer
+
+
+def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
+  """Copy the complete visible NV12 planes before releasing the VisionBuf."""
+  try:
+    frame = receive_cabin(client)
+  except InvalidCabinFrame:
+    return None
+  if frame is None:
+    return None
+  return np.concatenate((frame.y, frame.uv), axis=0), frame.eof_boot_ns, frame.frame_id
+
+
+@lru_cache(maxsize=8)
+def capture_regions(annotation: Annotation, width: int, height: int) -> tuple[tuple[str, int, int, int, int], ...]:
+  """(side, x, y, width, height) of each configured side's crop: only changes with the annotation or the camera."""
+  regions = []
+  for side in annotation.configured_sides:
+    if (crop := crop_for_side(annotation, side, width, height)) is not None:
+      regions.append((side, crop.x, crop.y, crop.width, crop.height))
+  return tuple(regions)
+
+
+def copy_cabin_crops(frame: CabinFrame, regions, buffers: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+  """Each crop straight into its own reused packed NV12 buffer (Y rows over UV rows), the layout inference reads."""
+  crops = {}
+  for side, x, y, w, h in regions:
+    out = buffers.get(side)
+    if out is None or out.shape != (h * 3 // 2, w):
+      out = buffers[side] = np.empty((h * 3 // 2, w), dtype=np.uint8)
+    out[:h] = frame.y[y:y + h, x:x + w]
+    out[h:] = frame.uv[y // 2:(y + h) // 2, x:x + w]
+    crops[side] = out
+  return crops
 
 
 def publish_observation(pm: Any, observation: Observation) -> None:
@@ -160,24 +220,28 @@ class VASMRuntime:
     self.last_eof_boot_ns = 0
     self.camera_after_boot_ns = 0
     self.last_processed_ns = 0
+    self.last_started_ns = 0
     self.last_inference_duration_ns = 0
+    self.waiting_for_frame = False
+    self.waiting_since_ns = 0
+    self._health_sequence, self._health_ns = 0, 0  # results since the last minute summary
+    self._crops: dict[str, np.ndarray] = {}
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
-    self.next_side = "left"
-    self.followup_until_ns = 0
     self.status = "disabled"
     self.last_diagnostic_ns: int | None = None
 
-  def _diagnostic(self, now_ns: int, status: str, reason: str, **details) -> None:
+  def _diagnostic(self, now_ns: int, status: str, reason: str, **details) -> bool:
     # One shared budget also bounds noisy fail/recover cycles. Successful
     # inference gets only a minute summary; observations already carry scores.
     interval = HEALTH_INTERVAL_NS if status == "valid" else DIAGNOSTIC_INTERVAL_NS
     if self.last_diagnostic_ns is not None and 0 <= now_ns - self.last_diagnostic_ns < interval:
-      return
+      return False
     self.last_diagnostic_ns = now_ns
     cloudlog.event("vasm.status", status=status, reason=reason,
                    settings_fingerprint=self.saved.fingerprint, cores=list(self.inference_cores), **details)
+    return True
 
   def _reset(self, status: str, now_ns: int, *, reason: str = "", **details) -> None:
     if reason:
@@ -192,15 +256,17 @@ class VASMRuntime:
     self.session = uuid.uuid4().hex if changed else self.session
     if changed:
       self.sequence = 0
+      self._health_sequence, self._health_ns = 0, 0
     self.last_pair_offset_ns = None
     self.last_frame_id = -1
+    self.waiting_for_frame = False
+    self.waiting_since_ns = 0
     self.last_eof_boot_ns = 0
     self.last_processed_ns = 0
     self.last_inference_duration_ns = 0
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
-    self.followup_until_ns = 0
     self.status = status
     if changed:
       self.emit(self._observation(status, now_ns, 0, 0, 0, ""))
@@ -218,19 +284,7 @@ class VASMRuntime:
                        self.last_side_mono_ns["left"], self.last_side_mono_ns["right"])
 
   def _fresh_authority(self, now_ns: int) -> bool:
-    from opendbc.car.structs import car
-
-    sm = self.messages
-    for name in ("deviceState", "carState"):
-      ttl_ns = DEVICE_TTL_NS if name == "deviceState" else SOURCE_TTL_NS
-      stamp = int(sm.logMonoTime[name])
-      receipt = int(float(sm.recv_time[name]) * 1e9)
-      if (not sm.seen[name] or not sm.alive[name] or not sm.valid[name] or
-          not 0 < stamp <= now_ns or not 0 < receipt <= now_ns or
-          now_ns - stamp > ttl_ns or now_ns - receipt > ttl_ns):
-        return False
-    return (bool(sm["deviceState"].started) and bool(sm["carState"].canValid) and
-            sm["carState"].gearShifter == car.CarState.GearShifter.drive)
+    return vision_drive_ready(self.messages, now_ns)
 
   def _settings_current(self) -> bool:
     current = read_preferences(self.params)
@@ -249,11 +303,14 @@ class VASMRuntime:
     saved = read_preferences(self.params)
     if saved != self.saved:
       self.saved = saved
+      if self.model is not None:
+        self.model.close()
       self.model = None
       self.last_model_attempt_ns = -MODEL_RETRY_NS
       self._reset("disabled", now_ns)
 
   def tick(self) -> Observation | None:
+    self.waiting_for_frame = False  # set again only when a due tick finds no new camera frame
     self.messages.update(0)
     now_ns = self.mono_clock()
     self._refresh_settings(now_ns)
@@ -293,15 +350,27 @@ class VASMRuntime:
         self.client = self.client_factory()
         self.client.connect(False)
         return None
-      base_interval_ns = FOLLOWUP_INTERVAL_NS if now_ns < self.followup_until_ns else BASE_INTERVAL_NS
-      interval_ns = _post_completion_interval_ns(base_interval_ns, self.last_inference_duration_ns)
-      if self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
+      # One inference per camera frame, start to start; a slow one (past BACKOFF_START_NS) also waits after it ends.
+      interval_ns = _post_completion_interval_ns(BASE_INTERVAL_NS, self.last_inference_duration_ns)
+      if self.last_started_ns and now_ns - self.last_started_ns < BASE_INTERVAL_NS - START_SLACK_NS:
         return None
-      frame = copy_cabin_nv12(self.client)
-      if frame is None:
+      if interval_ns > BASE_INTERVAL_NS and self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
+        return None
+      try:
+        frame = receive_cabin(self.client)
+      except InvalidCabinFrame:
         self._diagnostic(now_ns, "unavailable", "camera_frame_missing_or_invalid")
         return None
-      image, eof_boot_ns, frame_id = frame
+      if frame is None:
+        # Due before the camera's next frame: look again soon. Only a camera silent past the TTL is reported, so
+        # these routine waits do not use up the shared diagnostic budget.
+        self.waiting_for_frame = True
+        self.waiting_since_ns = self.waiting_since_ns or now_ns
+        if now_ns - self.waiting_since_ns > SOURCE_TTL_NS:
+          self._diagnostic(now_ns, "unavailable", "camera_frame_missing_or_invalid")
+        return None
+      self.waiting_since_ns = 0
+      eof_boot_ns, frame_id = frame.eof_boot_ns, frame.frame_id
       pair = self.pair_clock()
       if pair is None:
         self._reset("stale", now_ns, reason="clock_pair")
@@ -318,17 +387,21 @@ class VASMRuntime:
         return None
       self.last_pair_offset_ns = offset_ns
       self.last_eof_boot_ns, self.last_frame_id = eof_boot_ns, frame_id
+      self.last_started_ns = now_ns
+      annotation = self.saved.preferences.annotation
+      width, height = frame.width, frame.height
+      # Fresh and due: copy just the crops, then release the camera buffer before the DSP runs.
+      crops = copy_cabin_crops(frame, capture_regions(annotation, width, height), self._crops)
+      del frame
       sides = self.saved.preferences.annotation.configured_sides
-      side = self.next_side if self.next_side in sides else sides[0]
+      side = sides[0]  # Event discriminator; each side retains its own source fields.
       source_mono_ns = eof_boot_ns - offset_ns
-      previous_side_ns = self.last_side_mono_ns[side]
-      dt = (source_mono_ns - previous_side_ns) / 1e9 if previous_side_ns else interval_ns / 1e9
       inference_started_ns = self.mono_clock()
-      score = self.model.infer_nv12(image, width=image.shape[1], height=image.shape[0] * 2 // 3,
-                                    annotation=self.saved.preferences.annotation, side=side)
+      scores = self.model.infer_crops(crops, width=width, height=height, annotation=annotation)
       inference_duration_ns = self.mono_clock() - inference_started_ns
-      if score is None:
+      if scores is None:
         self._diagnostic(self.mono_clock(), "stale", "inference", detail=self.model.last_error, side=side)
+        self.model.close()
         self.model = None
         self.last_model_attempt_ns = self.mono_clock()
         self._reset("stale", now_ns)
@@ -345,7 +418,6 @@ class VASMRuntime:
         return None
       self.last_processed_ns = after[0]
       self.last_inference_duration_ns = inference_duration_ns
-      self.next_side = sides[(sides.index(side) + 1) % len(sides)]
       if after[1] - eof_boot_ns > SOURCE_TTL_NS:
         self._diagnostic(after[0], "stale", "camera_expired_after_inference",
                          frame_age_ms=(after[1] - eof_boot_ns) / 1e6,
@@ -358,21 +430,28 @@ class VASMRuntime:
          self.policy.smooth_seconds != self.saved.preferences.smooth_seconds:
         self.policy = WarningPolicy(threshold=self.saved.preferences.confidence,
                                     smooth_seconds=self.saved.preferences.smooth_seconds)
-      self.policy.update(side, [1.0 - score, score, 0.0], now=source_mono_ns / 1e9, dt=dt)
-      self.last_side_mono_ns[side] = source_mono_ns
-      self.side_frame_id[side], self.side_eof_boot_ns[side] = frame_id, eof_boot_ns
+      if set(scores) != set(sides):
+        raise ValueError("Incomplete DSP side scores")
+      for camera_side in sides:
+        score = scores[camera_side]
+        previous_side_ns = self.last_side_mono_ns[camera_side]
+        dt = (source_mono_ns - previous_side_ns) / 1e9 if previous_side_ns else 0.05
+        self.policy.update(camera_side, [1.0 - score, score], now=source_mono_ns / 1e9, dt=dt)
+        self.last_side_mono_ns[camera_side] = source_mono_ns
+        self.side_frame_id[camera_side], self.side_eof_boot_ns[camera_side] = frame_id, eof_boot_ns
       state = self.policy.state(source_mono_ns / 1e9)
-      if state.display_left or state.display_right:
-        self.followup_until_ns = after[0] + FOLLOWUP_WINDOW_NS
       self.status = "valid"
       self.sequence += 1
       observation = self._observation("valid", after[0], after[1], eof_boot_ns, frame_id, side, state)
       self.emit(observation)
-      self._diagnostic(after[0], "valid", "inference_ok", frame_id=frame_id,
+      results_per_s = ((self.sequence - self._health_sequence) / ((after[0] - self._health_ns) / 1e9)
+                       if self._health_ns and after[0] > self._health_ns else None)
+      if self._diagnostic(after[0], "valid", "inference_ok", frame_id=frame_id, results_per_s=results_per_s,
                        frame_age_ms=(after[1] - eof_boot_ns) / 1e6, inference_ms=(after[0] - pair[0]) / 1e6,
                        interval_ms=interval_ns / 1e6, left_confidence=state.display_left_confidence,
                        right_confidence=state.display_right_confidence,
-                       opencv_version=getattr(self.model.cv2, "__version__", "unknown"))
+                       backend="snpe_dsp", batch=2):
+        self._health_sequence, self._health_ns = self.sequence, after[0]
       return observation
     except Exception as error:
       self._reset("unavailable", now_ns, reason="exception", detail=str(error), error=True)
@@ -380,6 +459,9 @@ class VASMRuntime:
 
   def close(self) -> None:
     self._reset("disabled", self.mono_clock())
+    if self.model is not None:
+      self.model.close()
+      self.model = None
     for socket in getattr(self.messages, "sock", {}).values():
       close = getattr(socket, "close", None)
       if close is not None:
@@ -407,7 +489,8 @@ def main() -> None:
     while not stop.is_set():
       started = time.monotonic()
       runtime.tick()
-      stop.wait(max(0.0, TICK_SECONDS - (time.monotonic() - started)))
+      wait = FRAME_RETRY_SECONDS if runtime.waiting_for_frame else TICK_SECONDS - (time.monotonic() - started)
+      stop.wait(max(0.0, wait))
   finally:
     runtime.close()
     for number, handler in previous.items():

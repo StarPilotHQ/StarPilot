@@ -1,7 +1,7 @@
 import { GxState } from "./state.js"
 import { GxIconButton } from "./icon-button.js"
 import { GxNotice } from "./notice.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
 const RUNNING = new Set(["downloading", "verifying"])
@@ -69,12 +69,12 @@ export class SoundPacksFeed {
       this.pollTimer = this.later(() => { this.pollTimer = null; this.refresh() }, 5000)
     }, 4000)
     try {
-      const response = await this.fetcher(path, body === null
+      const response = await abortable(request.signal, () => this.fetcher(path, body === null
         ? { credentials: "same-origin", cache: "no-store", signal: request.signal }
         : { method: "POST", credentials: "same-origin", cache: "no-store", signal: request.signal,
-            headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }))
       if (!this.active || generation !== this.generation || request.signal.aborted) return
-      const payload = await response.json().catch(() => null)
+      const payload = await abortable(request.signal, () => response.json()).catch(() => null)
       if (!this.active || generation !== this.generation || request.signal.aborted) return
       if (response.status === 401 || (response.status === 503 &&
           ["access_unavailable", "setup_required"].includes(payload?.code))) {

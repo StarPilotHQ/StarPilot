@@ -9,6 +9,9 @@ import subprocess
 from pathlib import Path
 
 
+TESLA_PEDAL_CALLERS = 'openpilot/starpilot/car/tesla/tests/test_pedal_callers.py'
+
+
 def digest(data):
   return hashlib.sha256(data).hexdigest()
 
@@ -189,7 +192,7 @@ def release_matches(identity, target):
 
 
 def release_partition(targets, identities, count):
-  """Keep every declared module/class/function intact; balance by actual case count."""
+  """Keep declared targets intact except for reviewed independent parameter cases."""
   if type(count) is not int or not 1 <= count <= 16 or len(set(targets)) != len(targets) or len(set(identities)) != len(identities):
     raise ValueError('Invalid RELEASE catalog')
   groups = {target: [] for target in targets}
@@ -200,11 +203,22 @@ def release_partition(targets, identities, count):
     groups[owners[0]].append(identity)
   if not groups or any(not cases for cases in groups.values()):
     raise ValueError('RELEASE target collected no cases')
+  weights = {target: len(cases) for target, cases in groups.items()}
+  if count > 1 and TESLA_PEDAL_CALLERS in weights:
+    # Each case creates fresh host callers and resets its native safety state.
+    # The 636-case module alone took more than 20 minutes in hosted RELEASE.
+    prefix = TESLA_PEDAL_CALLERS.removesuffix('.py').replace('/', '.') + '.'
+    del weights[TESLA_PEDAL_CALLERS]
+    for identity in groups[TESLA_PEDAL_CALLERS]:
+      selector = identity.removeprefix(prefix)
+      if not selector.startswith('test_real_selected_pedal_fault_withdrawal_and_physical_reengagement['):
+        raise ValueError('Unreviewed Tesla pedal caller parameter case')
+      weights[f'{TESLA_PEDAL_CALLERS}::{selector}'] = 10
   shards, loads = [[] for _ in range(count)], [0] * count
-  for target in sorted(groups, key=lambda target: (-len(groups[target]), target)):
+  for target in sorted(weights, key=lambda target: (-weights[target], target)):
     index = min(range(count), key=lambda i: (loads[i], i))
     shards[index].append(target)
-    loads[index] += len(groups[target])
+    loads[index] += weights[target]
   return shards
 
 

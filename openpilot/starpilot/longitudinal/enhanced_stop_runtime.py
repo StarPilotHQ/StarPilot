@@ -12,10 +12,13 @@ from openpilot.starpilot.conditional_mode.stop import (
 )
 from openpilot.starpilot.lead_tracking import LeadDetector
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as always_hold_selected
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import (
+  MODEL_SIGN_FINISH_DISTANCE_M, EnhancedStop, StopFrame, StopPlan, vehicle_tune,
+)
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
 
@@ -23,6 +26,24 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STO
 KEY = 'ForceStops'
 OFFSET_KEY = 'ForceStopDistanceOffset'
 SOURCE_AGE_NS = 150_000_000
+DEPARTURE_MAX_DISTANCE = 12.0
+DEPARTURE_MAX_LATERAL = 1.0
+DEPARTURE_MIN_SPEED = 0.3
+DEPARTURE_MIN_ACCEL = 0.15
+DEPARTURE_MIN_MODEL_ACCEL = 0.1
+DEPARTURE_CONFIRM_NS = 200_000_000
+
+
+def lead_departing(lead, model, car) -> bool:
+  """A stopped Corolla's radar lead pulling away while the model plans to go."""
+  try:
+    values = (float(lead.dRel), float(lead.yRel), float(lead.vLead), float(lead.aLeadK), float(model.action.desiredAcceleration))
+    return bool(car.standstill is True and lead.present is True and lead.radar is True and all(math.isfinite(v) for v in values) and
+                0.0 < values[0] <= DEPARTURE_MAX_DISTANCE and abs(values[1]) <= DEPARTURE_MAX_LATERAL and
+                values[2] >= DEPARTURE_MIN_SPEED and values[3] >= DEPARTURE_MIN_ACCEL and
+                model.action.shouldStop is False and values[4] >= DEPARTURE_MIN_MODEL_ACCEL)
+  except (AttributeError, TypeError, ValueError):
+    return False
 
 
 def standstill_takeoff_light(model, car) -> bool | None:
@@ -36,6 +57,22 @@ def standstill_takeoff_light(model, car) -> bool | None:
   if horizon is None:
     return None
   return should_stop or horizon < FROZEN_RAW_STOP_DISTANCE_M + STOP_MODEL_RELEASE_MARGIN_M
+
+
+def model_slow_point(model, speed: float) -> float | None:
+  position, velocity = model.position.x, model.velocity.x
+  if len(position) != len(velocity) or not position or not math.isfinite(speed):
+    return None
+  if not all(math.isfinite(value) for values in (position, velocity) for value in values):
+    return None
+  for i in range(1, len(velocity)):
+    v = velocity[i]
+    distance = position[i] - position[0]
+    if not 0. < distance <= 55. or v > min(1.8, speed - .3) or v > velocity[i - 1]:
+      continue
+    if v <= 0. or i == len(velocity) - 1 or v <= velocity[i + 1]:
+      return distance
+  return None
 
 
 def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
@@ -69,6 +106,7 @@ class EnhancedStopRuntime:
     self.offset = 0
     self.options = CEMOptions()
     self.clock_offset = None
+    self.departure_since = None
 
   def reset(self):
     self.vision_stop.reset()
@@ -78,6 +116,7 @@ class EnhancedStopRuntime:
     self.light.reset()
     self.lead.reset()
     self.plan = StopPlan()
+    self.departure_since = None
 
   def _preferences(self, now_ns: int):
     if now_ns < self.next_refresh_ns:
@@ -139,6 +178,9 @@ class EnhancedStopRuntime:
       curvature = road_curvature(model, car.vEgo)
       raw_curve = frozen_raw_curve(model, car.vEgo, sm['controlsState'].curvature, car.leftBlinker, car.rightBlinker)
       lead = sm['radarState'].leadOne
+      departing = takeoff_enabled and corolla_eligible(cp) and lead_departing(lead, model, car)
+      self.departure_since = (stamp if self.departure_since is None else self.departure_since) if departing else None
+      departed = self.departure_since is not None and stamp - self.departure_since >= DEPARTURE_CONFIRM_NS
       perception_available = horizon is not None and curvature is not None and raw_curve is not None
       tracked = None
       light_context = False
@@ -160,7 +202,7 @@ class EnhancedStopRuntime:
           right_blinker=bool(car.rightBlinker), steering_angle_deg=float(car.steeringAngleDeg),
           driving_in_curve=raw_curve[1], car_fingerprint=str(cp.carFingerprint), dashboard_stop_sign=False,
           pedal_override=bool(car.gasPressed), model_tick_mono_s=stamp / 1e9,
-          model_should_stop=bool(model.action.shouldStop)))
+          model_should_stop=bool(model.action.shouldStop), stationary_launch_clear=departed))
         perception_available = observation.light_detected is not None
         light_context = observation.light_detected is True or (observation.standstill_hold is True and
                                                              observation.standstill_reason == 'light')
@@ -171,7 +213,7 @@ class EnhancedStopRuntime:
       if takeoff_enabled and not perception_available:
         fallback = standstill_takeoff_light(model, car)
         if fallback is not None:
-          takeoff_observed, takeoff_light = True, fallback
+          takeoff_observed, takeoff_light = True, fallback and not departed
       if takeoff_enabled and not self.enabled:
         # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
         self.resume.reset()
@@ -210,6 +252,7 @@ class EnhancedStopRuntime:
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
+                        follow_model_stop=bool(state.experimentalMode and self.offset == 0),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
                                             math.isfinite(model.velocity.x[-1])))
@@ -217,6 +260,17 @@ class EnhancedStopRuntime:
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
+      if self.offset == 0 and (frame.sign or self.policy.waypoint_sign_ns):
+        slow_point = model_slow_point(model, frame.speed_mps)
+        model_accel = float(model.action.desiredAcceleration)
+        # A launch can put a shallow trough immediately in front of the car.
+        # Do not establish a new stop there while the model is asking to go.
+        if (self.policy.waypoint_distance is None and slow_point is not None and
+            slow_point <= MODEL_SIGN_FINISH_DISTANCE_M and not frame.model_should_stop and
+            not model_accel < 0.):
+          slow_point = None
+        frame = replace(frame, model_sign_waypoint=True, slow_point_m=slow_point,
+                        model_acceleration_mps2=model_accel if state.experimentalMode else 0.)
       offset_ft = self.offset
       model_stop = frame.light or (self.policy.forcing and self.policy.from_light)
       if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_ACC_2022_2023 and is_bolt_euv_longitudinal(cp) and

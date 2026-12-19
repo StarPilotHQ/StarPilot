@@ -1,33 +1,9 @@
-import math
 import time
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.starpilot.controllers.toyota_cruise import ToyotaCruisePreference, capability as toyota_cruise_capability
-
-
-class MachEBrakeReleaseInputs:
-  def __init__(self):
-    self.sm = messaging.SubMaster(["deviceState", "longitudinalPlan", "radarState"])
-
-  def clear_road(self, now_ns, speed):
-    from openpilot.starpilot.conditional_mode.ui_action import fresh_service
-    self.sm.update(0)
-    device = self.sm['deviceState']
-    drive_id = int(device.startedMonoTime)
-    if (not math.isfinite(speed) or not device.started or not 0 < drive_id < now_ns or
-        not fresh_service(self.sm, 'deviceState', drive_id, now_ns, 1_500_000_000) or
-        not all(fresh_service(self.sm, name, drive_id, now_ns, 150_000_000) for name in ('longitudinalPlan', 'radarState'))):
-      return False
-    plan = self.sm['longitudinalPlan']
-    if not math.isfinite(plan.aTarget) or plan.aTarget <= 0. or plan.shouldStop or plan.fcw:
-      return False
-    radar = self.sm['radarState']
-    leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.present]
-    return (not plan.hasLead or bool(leads)) and all(
-      math.isfinite(lead.dRel) and math.isfinite(lead.vRel) and
-      lead.dRel > max(35., 4. * speed) and lead.vRel >= -.75 for lead in leads)
 
 
 class ResumePlanInputs:
@@ -48,13 +24,6 @@ class ResumePlanInputs:
 def configure_controller(CI, params):
   cp = CI.CP
   controller = CI.CC
-  if controller is not None and cp.brand == "ford" and cp.openpilotLongitudinalControl:
-    from opendbc.car.ford.values import CAR
-    if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
-      try:
-        controller.brake_release_inputs = MachEBrakeReleaseInputs()
-      except OSError:
-        cloudlog.exception("Mach-E brake release inputs unavailable")
   if controller is not None and cp.brand == "volkswagen":
     from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
     from openpilot.starpilot.saved_source import read_saved
@@ -148,10 +117,9 @@ def configure_controller(CI, params):
   from opendbc.car.gm.values import is_volt_longitudinal
   if controller is not None and is_volt_longitudinal(cp) and controller.volt_sng:
     try:
-      from opendbc.car.gm.values import GMFlags, is_volt_ascm_longitudinal, is_volt_sdgm_profile
+      from opendbc.car.gm.steering_authority import monitored_profile
       controller.volt_sng_plan_input = ResumePlanInputs(
-        boottime=(is_volt_sdgm_profile(cp, longitudinal=True) and cp.safetyConfigs[0].safetyParam == 0x5007 or
-                  cp.alternativeExperience == 32 and not cp.flags & GMFlags.PEDAL_LONG and is_volt_ascm_longitudinal(cp)))
+        boottime=monitored_profile(cp))
     except OSError:
       controller.volt_sng_plan_input = None
       cloudlog.exception('Optional Volt resume input transport unavailable')
@@ -211,6 +179,9 @@ def configure_controller(CI, params):
 
 
 def observe_controller_can(CI, can_list):
+  if getattr(CI, 'preap_radar_runtime', None) is not None:
+    from openpilot.starpilot.car.tesla.radar_donor_runtime import observe as observe_preap_radar
+    observe_preap_radar(CI, can_list)
   controller = getattr(CI, "CC", None)
   if controller is not None and CI.CP.brand == 'ford':
     from openpilot.starpilot.car.ford.bluepilot import FordBluePilotController
@@ -219,6 +190,9 @@ def observe_controller_can(CI, can_list):
 
 
 def order_controller_can(CI, frames):
+  if getattr(CI, 'preap_radar_runtime', None) is not None:
+    from openpilot.starpilot.car.tesla.radar_donor_runtime import extend as extend_preap_radar
+    return extend_preap_radar(CI, frames)
   controller = getattr(CI, "CC", None)
   if controller is not None and getattr(getattr(CI, 'CP', None), 'brand', None) == 'ford':
     from openpilot.starpilot.car.ford.bluepilot import FordBluePilotController

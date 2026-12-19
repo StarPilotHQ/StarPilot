@@ -2,7 +2,7 @@ from opendbc.car.gm.steering_authority import SteeringAuthority, STEERING_COMMAN
 from opendbc.car.gm.values import is_volt_flashed_profile
 from opendbc.car.gps import CarGpsTracker, get_car_gps_config
 from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, BrakeSource, volt_cc_pedal_profile
-from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold
+from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word
 from opendbc.car.gm.auto_hold import config_for as auto_hold_config_for, stopped_for_hold
 import copy
 from opendbc.can import CANDefine, CANParser, CANPacker
@@ -10,7 +10,7 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gm.gmcan import pedal_crc
-from opendbc.car.gm.cc_longitudinal import VoltCcPhysical
+from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, VOLT_CC_EARLY_NEUTRAL
 from opendbc.car.gm.ordinary_cc import PhysicalObservation
 from opendbc.car.gm.hybrid_cc import HybridButtons, HybridStatusPhysical
 from opendbc.car.gm.values import malibu_hybrid_profile
@@ -34,6 +34,7 @@ PEDAL_SENSOR_TIMEOUT_NS = 100_000_000  # Five expected 50 Hz frames.
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
+HYBRID_PEDAL_BUTTONS = {button: event for button, event in BUTTONS_DICT.items() if button != CruiseButtons.CANCEL}
 
 
 class CarState(CarStateBase):
@@ -43,11 +44,13 @@ class CarState(CarStateBase):
     self.car_gps_tracker = CarGpsTracker(CP)
     self.car_gps_supported = self.car_gps_tracker.config is not None
     self.hybrid_profile = malibu_hybrid_profile(CP)
+    self.hybrid_control_word = gm_control_word(CP) if self.hybrid_profile is not None else None
     self.hybrid_buttons = HybridButtons()
     self.hybrid_sources = ()
     self.hybrid_status = None
     self.gm_auto_hold_config = auto_hold_config_for(CP)
     self.camera_pedal_profile = camera_acc_pedal_profile(CP)
+    self.bolt_cc_paddle_ns = 0
     self.camera_pedal_sources = ()
     self.camera_pedal_rear = (0., 0.)
     self.camera_pedal_forward = False
@@ -79,6 +82,7 @@ class CarState(CarStateBase):
     self.bolt_pedal_gear_ts_nanos = 0
     self.bolt_acc_dashboard_paddle = (0, False)
     self.bolt_pedal_main_ts_nanos = 0
+    self.volt_ascm_pedal_reversed = False
     self.pedal_sensor_counter = None
     self.pedal_packer = CANPacker(DBC[CP.carFingerprint][Bus.pt]) if CP.flags & GMFlags.PEDAL_LONG.value else None
     self.stock_acc_status_ts_nanos = 0
@@ -97,6 +101,8 @@ class CarState(CarStateBase):
     self.volt_cc_physical = None
     self.volt_cc_button_counter = None
     self.volt_cc_button_source_ns = self.volt_cc_button_credit_ns = 0
+    self.volt_cc_early_buttons = is_volt_cc_profile(CP) and not is_volt_cc_f1_profile(CP)
+    self.volt_cc_raw_button = (0, b'')
     self.volt_gateway_source_ns = ()
     self.volt_sng_sources = ()
     self.gm_auto_hold_sources = ()
@@ -138,15 +144,20 @@ class CarState(CarStateBase):
     return self.car_gps_tracker.get()
 
   def update(self, can_parsers) -> structs.CarState:
-    bolt_pedal_profile = is_bolt_pedal_profile(self.CP)
-    volt_camera_removed = is_volt_camera_removed(self.CP)
+    # Hybrid CC has its own pedal, cruise and brake sources.
+    hybrid = self.hybrid_profile is not None
+    bolt_pedal_profile = not hybrid and is_bolt_pedal_profile(self.CP)
+    conventional_pedal = not hybrid and is_conventional_cc_pedal_profile(self.CP)
+    ordinary_removed = not hybrid and is_ordinary_camera_removed(self.CP)
+    alternate_gateway_brake = not hybrid and is_volt_gateway_alternate_brake(self.CP)
+    volt_camera_removed = not hybrid and is_volt_camera_removed(self.CP)
     pt_cp = can_parsers[Bus.pt]
     cam_cp = can_parsers[Bus.cam]
     loopback_cp = can_parsers[Bus.loopback]
 
     ret = structs.CarState()
     pedal_stock_no_acc = self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP, stock_only=True)
-    removed_pedal = is_bolt_pedal_removed_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP, stock_only=True)
+    removed_pedal = not hybrid and (is_bolt_pedal_removed_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP, stock_only=True))
     if removed_pedal:
       self.bolt_pedal_removed_acc_active = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] != AccState.OFF
       fields = (("PSCMStatus", "LKATorqueDelivered", 300_000_000), ("EBCMWheelSpdRear", "RLWheelSpd", 100_000_000),
@@ -190,7 +201,7 @@ class CarState(CarStateBase):
       gear = pt_cp.vl["ECMPRDNL2"]
       self.camera_pedal_forward = gear["PRNDL2"] in (4, 6) or gear["ManualMode"] == 1 and 4 <= gear["PRNDL2"] <= 7
 
-    if is_conventional_cc_pedal_profile(self.CP) and not is_silverado_cc_pedal_profile(self.CP):
+    if conventional_pedal and not is_silverado_cc_pedal_profile(self.CP):
       source_fields = (("PSCMStatus", "LKATorqueDelivered"), ("EBCMBrakePedalPosition", "BrakePedalPosition"),
                        ("ECMEngineStatus", "CruiseMainOn"), ("ECMCruiseControl", "CruiseActive"),
                        ("ASCMSteeringButton", "RollingCounter"), ("AcceleratorPedal2", "CruiseState"),
@@ -199,7 +210,7 @@ class CarState(CarStateBase):
       if self.CP.carFingerprint == CAR.CHEVROLET_MALIBU_CC and not self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG:
         self.conventional_pedal_sources += (pt_cp.ts_nanos["ECMAcceleratorPos"]["BrakePedalPos"],)
 
-    if is_silverado_cc_pedal_profile(self.CP):
+    if not hybrid and is_silverado_cc_pedal_profile(self.CP):
       analog = (("EBCMBrakePedalPosition", "BrakePedalPosition") if self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG else
                 ("ECMAcceleratorPos", "BrakePedalPos"))
       source_fields = (("PSCMStatus", "LKATorqueDelivered"), analog, ("ECMEngineStatus", "CruiseMainOn"),
@@ -237,7 +248,7 @@ class CarState(CarStateBase):
                 ("ECMPRDNL2", "PRNDL2", 1_000_000_000),
                 ("ECMCruiseControl", "CruiseActive", 300_000_000))
       self.silverado_stock_sources = tuple((pt_cp.ts_nanos[name][signal], limit) for name, signal, limit in fields)
-    if is_ordinary_camera_removed(self.CP):
+    if ordinary_removed:
       names = (("PSCMStatus", "LKATorqueDelivered"), ("EBCMBrakePedalPosition", "BrakePedalPosition"),
                ("ECMEngineStatus", "CruiseMainOn"), ("AcceleratorPedal2", "CruiseState"),
                ("ASCMSteeringButton", "RollingCounter"), ("ECMPRDNL2", "PRNDL2"))
@@ -265,7 +276,7 @@ class CarState(CarStateBase):
         if first or counter != self.volt_removed_counter:
           self.volt_removed_observed_ns = stamp
         self.volt_removed_counter, self.volt_removed_button_ns = counter, stamp
-    if requires_camera_state_sources(self.CP) and not pedal_stock_no_acc and not is_ordinary_camera_removed(self.CP):
+    if self.hybrid_profile is None and requires_camera_state_sources(self.CP) and not pedal_stock_no_acc and not ordinary_removed:
       self.camera_stock_status_ts_nanos = cam_cp.ts_nanos["ASCMActiveCruiseControlStatus"]["ACCCruiseState"]
       self.camera_stock_sources_valid = pt_cp.can_valid and cam_cp.can_valid
     if is_volt_cc_profile(self.CP) or is_ordinary_cc_profile(self.CP):
@@ -274,6 +285,8 @@ class CarState(CarStateBase):
       counter = int(button["RollingCounter"])
       neutral = bool(button["ACCButtons"] == CruiseButtons.UNPRESS and button["ACCAlwaysOne"] == 1 and
                      button["DistanceButton"] == 0 and button["LKAButton"] == 0 and button["DriveModeButton"] == 0)
+      if self.volt_cc_early_buttons and not neutral:
+        neutral = self.volt_cc_raw_button == (button_ns, VOLT_CC_EARLY_NEUTRAL[counter])
       if button_ns != self.volt_cc_button_source_ns:
         first = self.volt_cc_button_counter is None
         timely = 0 < button_ns - self.volt_cc_button_source_ns <= 100_000_000
@@ -295,13 +308,15 @@ class CarState(CarStateBase):
          pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"])
       if is_volt_cc_profile(self.CP):
         source_ns += (pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"],)
+      wheels = pt_cp.vl["EBCMWheelSpdRear"]
+      forward = wheels["RLWheelDir"] == 1 and wheels["RRWheelDir"] == 1
+      if self.CP.carFingerprint == CAR.CADILLAC_XT5_CC and wheels["RLWheelDir"] == 3 and wheels["RRWheelDir"] == 3:
+        forward = pt_cp.vl["ECMPRDNL2"]["TransmissionState"] == 9  # Forward, with fresh PRNDL required by the sender.
       self.volt_cc_physical = physical_type(
-        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral,
-        bool(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 1 and pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 1),
-        self.volt_cc_button_credit_ns)
-    if is_volt_gateway_profile(self.CP) and not self.CP.openpilotLongitudinalControl:
+        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral, forward, self.volt_cc_button_credit_ns)
+    if not hybrid and is_volt_gateway_profile(self.CP) and not self.CP.openpilotLongitudinalControl:
       brake_name, brake_signal = (("EBCMBrakePedalPosition", "BrakePedalPosition")
-                                  if is_volt_gateway_alternate_brake(self.CP) else ("ECMAcceleratorPos", "BrakePedalPos"))
+                                  if alternate_gateway_brake else ("ECMAcceleratorPos", "BrakePedalPos"))
       # Card can finalize the preference after the CI has already been created.
       # Observe the same physical messages before reading their lazy timestamps.
       for name in ("PSCMStatus", "EBCMWheelSpdRear", "ASCMSteeringButton", brake_name,
@@ -315,10 +330,12 @@ class CarState(CarStateBase):
         pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"],
         pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"],
         pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"])
-    control_word = gm_control_word(self.CP)
-    if is_volt_longitudinal(self.CP):
+    control_word = self.hybrid_control_word if self.hybrid_control_word is not None else gm_control_word(self.CP)
+    if not hybrid and is_volt_longitudinal(self.CP):
       # Observe only actual resume/driver sources, using the finalized brake owner.
-      alternate = is_volt_gateway_alternate_brake(self.CP) or (
+      alternate = alternate_gateway_brake or (
+        self.camera_pedal_profile is not None and self.camera_pedal_profile.topology == "ascm" and
+        self.camera_pedal_profile.brake_source == BrakeSource.F1) or (
         volt_camera_removed and bool(self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG))
       c9 = self.CP.networkLocation == NetworkLocation.fwdCamera and not (
         control_word & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) and
@@ -336,9 +353,9 @@ class CarState(CarStateBase):
       if requires_camera_state_sources(self.CP):
         cam_cp.vl["ASCMActiveCruiseControlStatus"]
         self.volt_sng_sources += ((cam_cp.ts_nanos["ASCMActiveCruiseControlStatus"]["ACCCruiseState"], 100_000_000),)
-    gm_auto_hold = is_gm_auto_hold(self.CP)
+    gm_auto_hold = not hybrid and is_gm_auto_hold(self.CP)
     if gm_auto_hold:
-      alternate = is_volt_gateway_alternate_brake(self.CP)
+      alternate = alternate_gateway_brake
       alternate_force = alternate or (volt_camera_removed and bool(self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG)) or (
         self.camera_pedal_profile is not None and self.camera_pedal_profile.volt and
         self.camera_pedal_profile.brake_source == BrakeSource.F1)
@@ -373,7 +390,7 @@ class CarState(CarStateBase):
       self.gm_auto_hold_moving = wheels["RLWheelSpd"] >= 12 * .0311 and wheels["RRWheelSpd"] >= 12 * .0311
       self.gm_auto_hold_wheel_ns = pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"]
       self.gm_auto_hold_unavailable = bool(pt_cp.vl["EBCMFrictionBrakeStatus"]["FrictionBrakeUnavailable"])
-    volt_one_pedal = is_volt_one_pedal(self.CP)
+    volt_one_pedal = not hybrid and is_volt_one_pedal(self.CP)
     if volt_one_pedal:
       gear = pt_cp.vl["ECMPRDNL2"]
       low = gear["PRNDL2"] == 6 and not gear["ManualMode"]
@@ -392,35 +409,40 @@ class CarState(CarStateBase):
       self.loopback_lka_steering_cmd_counter = loopback_cp.vl["ASCMLKASteeringCmd"]["RollingCounter"]
       self.loopback_lka_steering_cmd_ts_nanos = loopback_cp.ts_nanos["ASCMLKASteeringCmd"]["RollingCounter"]
     if (self.CP.networkLocation == NetworkLocation.fwdCamera and
-        not (is_conventional_cc_pedal_profile(self.CP) and self.CP.flags & GMFlags.NO_CAMERA) and
+        not (conventional_pedal and self.CP.flags & GMFlags.NO_CAMERA) and
         not (self.camera_pedal_profile is not None and self.camera_pedal_profile.removed) and
         not (self.volt_cc_pedal_profile is not None and self.volt_cc_pedal_profile.removed) and
         not (self.hybrid_profile is not None and self.hybrid_profile.removed) and not removed_pedal):
-      if not is_conventional_cc_pedal_profile(self.CP):
+      if not conventional_pedal:
         self.pt_lka_steering_cmd_counter = pt_cp.vl["ASCMLKASteeringCmd"]["RollingCounter"]
-      if not self.bolt_cc_removed and not volt_camera_removed and not is_ordinary_camera_removed(self.CP):
+      if not self.bolt_cc_removed and not volt_camera_removed and not ordinary_removed:
         self.cam_lka_steering_cmd_counter = cam_cp.vl["ASCMLKASteeringCmd"]["RollingCounter"]
 
     # This is to avoid a fault where you engage while still moving backwards after shifting to D.
     # An Equinox has been seen with an unsupported status (3), so only check if either wheel is in reverse (2)
-    left_whl_sign = -1 if pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 2 else 1
-    right_whl_sign = -1 if pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 2 else 1
+    rear_wheels = pt_cp.vl["EBCMWheelSpdRear"]
+    front_wheels = pt_cp.vl["EBCMWheelSpdFront"]
+    gear = pt_cp.vl["ECMPRDNL2"]
+    left_whl_sign = -1 if rear_wheels["RLWheelDir"] == 2 else 1
+    right_whl_sign = -1 if rear_wheels["RRWheelDir"] == 2 else 1
+    fl, fr = front_wheels["FLWheelSpd"], front_wheels["FRWheelSpd"]
+    rl, rr = rear_wheels["RLWheelSpd"], rear_wheels["RRWheelSpd"]
+    # An isolated rear direction flip can cancel the four-wheel average during forward travel.
+    if (self.CP.carFingerprint == CAR.CHEVROLET_SILVERADO and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl and
+        {rear_wheels["RLWheelDir"], rear_wheels["RRWheelDir"]} == {1, 2} and
+        self.out.gearShifter == structs.CarState.GearShifter.drive and self.out.vEgo > 10. and
+        gear["PRNDL2"] == 4 and not gear["ManualMode"] and
+        all(abs(speed * CV.KPH_TO_MS * self.CP.wheelSpeedFactor - self.out.vEgo) < 2. for speed in (fl, fr, rl, rr))):
+      left_whl_sign = right_whl_sign = 1
     if self.gm_auto_hold_config.continued_stop_speed > .02:
       # Publish unscaled physical rear speeds for the exact SDGM retained-hold bound.
-      ret.wheelSpeeds.rl = pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"] * CV.KPH_TO_MS
-      ret.wheelSpeeds.rr = pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"] * CV.KPH_TO_MS
-    self.parse_wheel_speeds(ret,
-      left_whl_sign * pt_cp.vl["EBCMWheelSpdFront"]["FLWheelSpd"],
-      right_whl_sign * pt_cp.vl["EBCMWheelSpdFront"]["FRWheelSpd"],
-      left_whl_sign * pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"],
-      right_whl_sign * pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"],
-    )
+      ret.wheelSpeeds.rl = rl * CV.KPH_TO_MS
+      ret.wheelSpeeds.rr = rr * CV.KPH_TO_MS
+    self.parse_wheel_speeds(ret, left_whl_sign * fl, right_whl_sign * fr, left_whl_sign * rl, right_whl_sign * rr)
     # sample rear wheel speeds to match the safety which only uses the rear CAN message
     # standstill=True if ECM allows engagement with brake
-    ret.standstill = abs(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"]) <= STANDSTILL_THRESHOLD and \
-                     abs(pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"]) <= STANDSTILL_THRESHOLD
+    ret.standstill = abs(rl) <= STANDSTILL_THRESHOLD and abs(rr) <= STANDSTILL_THRESHOLD
 
-    gear = pt_cp.vl["ECMPRDNL2"]
     self.gm_regen_gear = self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["PRNDL2"] in (5, 7)
     if gear["ManualMode"] == 1:
       ret.gearShifter = self.parse_gear_shifter("T")
@@ -437,13 +459,13 @@ class CarState(CarStateBase):
       ret.brakePressed = (pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"] >= 21 or
                           pt_cp.vl["EBCMBrakePedalPosition"]["BrakePressed"] != 0 or
                           pt_cp.vl["ECMEngineStatus"]["BrakePressed"] != 0)
-    elif is_conventional_cc_pedal_profile(self.CP) and self.CP.carFingerprint == CAR.CHEVROLET_MALIBU_CC:
+    elif conventional_pedal and self.CP.carFingerprint == CAR.CHEVROLET_MALIBU_CC:
       ret.brakePressed = (pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"] / 0xD0 >= .10
                           if self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG else
                           pt_cp.vl["ECMAcceleratorPos"]["BrakePedalPos"] >= 8)
     elif volt_camera_removed:
       ret.brakePressed = pt_cp.vl["ECMEngineStatus"]["BrakePressed"] != 0
-    elif is_volt_gateway_alternate_brake(self.CP):
+    elif alternate_gateway_brake:
       pedal_position = pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"]
       ret.brakePressed = pedal_position >= 6
     elif self.CP.networkLocation == NetworkLocation.fwdCamera and not source_be_brake:
@@ -458,6 +480,24 @@ class CarState(CarStateBase):
     # Regen braking is braking
     if self.CP.transmissionType == TransmissionType.direct:
       ret.regenBraking = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"] != 0
+    self.bolt_cc_paddle = False
+    if self.gm_regen_gear and gear["ManualMode"] == 1:
+      regen_gear = 5 if self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 else 7
+      now = pt_cp._last_update_nanos
+      paddle = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"]
+      paddle_ns = pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"]
+      gear_ns = pt_cp.ts_nanos["ECMPRDNL2"]["PRNDL2"]
+      if (gear["PRNDL2"] == regen_gear and paddle in (0, 2) and
+          all(0 < stamp <= now and now - stamp <= 100_000_000 for stamp in (paddle_ns, gear_ns))):
+        if paddle == 2:
+          self.bolt_cc_paddle_ns = paddle_ns
+        # A release can lead the ECM's return to D or L by a few frames.
+        self.bolt_cc_paddle = 0 < self.bolt_cc_paddle_ns <= now <= self.bolt_cc_paddle_ns + 100_000_000
+        ret.regenBraking |= self.bolt_cc_paddle
+    if not self.bolt_cc_paddle:
+      self.bolt_cc_paddle_ns = 0
+    if self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["ManualMode"] == 1 and ret.regenBraking and not self.bolt_cc_paddle:
+      ret.gearShifter = structs.CarState.GearShifter.unknown
 
     ret.gasPressed = pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] / 254. > 1e-5
 
@@ -500,6 +540,11 @@ class CarState(CarStateBase):
         state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
                                   self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
         self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
+        # ASCM resume commands drive the higher-voltage track first. Never try
+        # to learn or swap outputs from a reversed sensor pair during a drive.
+        if (self.pedal_sensor_healthy and self.CP.carFingerprint == CAR.CHEVROLET_VOLT_ASCM and
+            self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal and first < second):
+          self.volt_ascm_pedal_reversed = True
       elif sensor_ts < self.pedal_sensor_ts_nanos:
         self.pedal_sensor_healthy = False
         self.pedal_sensor_ts_nanos = 0
@@ -569,11 +614,11 @@ class CarState(CarStateBase):
       # AcceleratorPedal2 CruiseState is an ACC state, not a conventional-cruise fault source.
       ret.accFaulted = False
       ret.cruiseState.enabled = pt_cp.vl["ECMCruiseControl"]["CruiseActive"] != 0
-      if not is_conventional_cc_pedal_profile(self.CP):
+      if not conventional_pedal:
         ret.cruiseState.standstill = False
       ret.cruiseState.speed = pt_cp.vl["ECMCruiseControl"]["CruiseSetSpeed"] * CV.KPH_TO_MS
       ret.cruiseState.nonAdaptive = not ((is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)) or
-                                         is_ordinary_cc_profile(self.CP) or is_conventional_cc_pedal_profile(self.CP) or
+                                         is_ordinary_cc_profile(self.CP) or conventional_pedal or
                                          is_volt_cc_profile(self.CP))
       if self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
         ret.cruiseState.enabled &= ret.cruiseState.available
@@ -605,7 +650,7 @@ class CarState(CarStateBase):
     if (self.hybrid_profile is None and not removed_pedal and self.volt_cc_pedal_profile is None and self.CP.networkLocation == NetworkLocation.fwdCamera
         and self.CP.carFingerprint != CAR.CHEVROLET_VOLT_CAMERA_CC
         and not volt_camera_removed
-        and not is_conventional_cc_pedal_profile(self.CP) and not is_ordinary_camera_removed(self.CP)
+        and not conventional_pedal and not ordinary_removed
         and not (self.camera_pedal_profile is not None and self.camera_pedal_profile.removed)):
       if (self.CP.carFingerprint not in ALT_ACCS or self.camera_pedal_profile is not None or is_ordinary_camera_profile(self.CP) or
           is_ordinary_camera_profile(self.CP, longitudinal=True)) and not self.bolt_cc_profile and self.CP.carFingerprint not in NO_ACC_BOLT_CAR:
@@ -633,10 +678,10 @@ class CarState(CarStateBase):
       ret.cruiseState.nonAdaptive = False
       ret.accFaulted = False
 
-    if (self.CP.carFingerprint in (ORDINARY_ASCM_CAR | ORDINARY_SDGM_CAR) or
+    if not hybrid and (self.CP.carFingerprint in (ORDINARY_ASCM_CAR | ORDINARY_SDGM_CAR) or
         is_ordinary_camera_profile(self.CP) or is_ordinary_camera_profile(self.CP, longitudinal=True) or
         self.CP.carFingerprint in (CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_2019)) and not volt_camera_removed and \
-        not is_ordinary_camera_removed(self.CP):
+        not ordinary_removed:
       self.stock_fcw_alert = int(cam_cp.vl["ASCMActiveCruiseControlStatus"]["FCWAlert"]) & 0x3
       ret.stockFcw = self.stock_fcw_alert != 0
 
@@ -684,7 +729,7 @@ class CarState(CarStateBase):
       ret.rightBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["RightBSM"] == 1
 
     # Don't add event if transitioning from INIT, unless it's to an actual button
-    if self.cruise_buttons != CruiseButtons.UNPRESS or prev_cruise_buttons != CruiseButtons.INIT:
+    if self.hybrid_profile is None and (self.cruise_buttons != CruiseButtons.UNPRESS or prev_cruise_buttons != CruiseButtons.INIT):
       ret.buttonEvents = [
         *create_button_events(self.cruise_buttons, prev_cruise_buttons, BUTTONS_DICT,
                               unpressed_btn=CruiseButtons.UNPRESS),
@@ -713,7 +758,7 @@ class CarState(CarStateBase):
       self.cruise_buttons = CruiseButtons.INIT if semantic is None else semantic
       # Physical Cancel stops stock cruise while this exact pedal owner stays enabled.
       cancel_passthrough = self.hybrid_profile.pedal and self.hybrid_profile.longitudinal
-      button_map = {k: v for k, v in BUTTONS_DICT.items() if k != CruiseButtons.CANCEL} if cancel_passthrough else BUTTONS_DICT
+      button_map = HYBRID_PEDAL_BUTTONS if cancel_passthrough else BUTTONS_DICT
       side_buttons = (previous_semantic, semantic, *(value for edge in edges for value in edge))
       suppress_side_buttons = cancel_passthrough and any(b in (CruiseButtons.CANCEL, CruiseButtons.MAIN) for b in side_buttons)
       distance_events = [] if suppress_side_buttons else create_button_events(
@@ -746,7 +791,7 @@ class CarState(CarStateBase):
                     not ret.gasPressed and not ret.regenBraking)
     if volt_one_pedal and (
         self.camera_pedal_profile is not None and self.camera_pedal_profile.volt and not self.camera_pedal_profile.auto_hold or
-        self.camera_pedal_profile is None and int(self.CP.safetyConfigs[0].safetyParam) < 0xD110):
+        self.camera_pedal_profile is None and volt_ascm_brake_base_word(self.CP) < 0xD110):
       hold_current = hold_current and self.volt_one_pedal_mode and self.volt_one_pedal_stopped and not ret.brakePressed
     if not hold_current:
       self.gm_auto_hold_engaged = False
@@ -967,8 +1012,21 @@ class CarState(CarStateBase):
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]
 
+    pt_options = {}
+    cam_options = {}
+    if hybrid is not None:
+      # Keep message validation and timestamps for the inputs used by the hybrid.
+      pt_options["signals"] = {
+        "BCMGeneralPlatformStatus": ("ParkBrakeSwActive",),
+        "ECMEngineStatus": ("CruiseMainOn", "BrakePressed"),
+        "ECMAcceleratorPos": ("BrakePedalPos",),
+        "ESPStatus": ("TractionControlOn",),
+      }
+      # Hybrid button edges come from raw CAN. Steering receipts still use loopback history.
+      pt_options["store_history"] = cam_options["store_history"] = False
+
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **pt_options),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2, **cam_options),
       Bus.loopback: CANParser(DBC[CP.carFingerprint][Bus.pt], loopback_messages, 128),
     }

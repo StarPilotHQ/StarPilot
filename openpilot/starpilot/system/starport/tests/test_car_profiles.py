@@ -245,7 +245,7 @@ def test_only_the_unofficial_dongle_waits_longer_for_video_acks():
 
 
 @pytest.mark.parametrize("profile, expected", [("aawireless", "Waiting for the adapter to finish starting up"),
-                                               ("default", "Connect your paired car in Galaxy Bluetooth first")])
+                                               ("default", "Pair your car too")])
 def test_an_adapter_without_hands_free_yet_waits_or_asks_for_the_car(sup, profile, expected):
   bluez = Mock()
   bluez.device.return_value = {"address": ADAPTER, "paired": True, "starport": True, "uuids": []}

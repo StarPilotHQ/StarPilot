@@ -20,6 +20,7 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
 
   def __init__(self, parent, cp):
     super().__init__(parent, cp)
+    self.classic = cp.carFingerprint == CAR.HYUNDAI_PALISADE
     self.hda2 = cp.carFingerprint == CAR.HYUNDAI_PALISADE_2023 and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.center_output_taper = 0.27 if self.hda2 else shaping.PALISADE_CENTER_OUTPUT_TAPER_MAX
     self.driver_steering = False
@@ -35,6 +36,9 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
         self.feedforward_filter.initialized = False
       self.feedforward_demand = curvature * cs.vEgo**2
       if active:
+        demand = max(abs(self.feedforward_demand), abs(self.feedforward_filter.x))
+        shallow = 0. if self.signaling else np.interp(demand, (.25, .65), (1., 0.))
+        self.feedforward_filter.update_alpha(.27 + .18 * shallow)
         self.feedforward_filter.update(self.feedforward_demand)
     return super().update(active, cs, vm, params, safety_limited, curvature, curvature_limited, delay)
 
@@ -62,6 +66,10 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
 
   def friction_context(self, setpoint, jerk, measurement, speed):
     threshold, scale = self.friction(setpoint, jerk, speed)
+    if self.classic and not (self.driver_steering or self.previous_pressed or self.signaling):
+      highway = np.interp(speed, (28., 33.), (0., 1.))
+      shallow = np.interp(abs(setpoint), (.30, .85), (1., 0.))
+      threshold += .65 * highway * shallow
     if self.hda2 and not (self.driver_steering or self.previous_pressed):
       speed_weight = np.interp(speed, (10.5, 17.0), (0., 1.))
       curve_weight = np.interp(abs(setpoint), (.55, 1.65), (1., 0.))
@@ -69,7 +77,18 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
       ramp_speed = np.interp(speed, (10.5, 13.5, 20.5, 24.), (0., 1., 1., 0.))
       near_center = np.interp(abs(setpoint), (.12, .65), (1., 0.))
       threshold += .25 * ramp_speed * near_center
+      if not self.signaling:
+        city = np.interp(speed, (5., 6.5, 8.5, 10.5), (0., 1., 1., 0.))
+        shallow = np.interp(max(abs(setpoint), abs(self.feedforward_demand)), (.25, .80), (1., 0.))
+        scale *= 1.0 - .65 * city * shallow
     return threshold, scale
+
+  def pid_error_context(self, error, setpoint, speed):
+    if not self.hda2 or self.driver_steering or self.previous_pressed or self.signaling:
+      return error
+    speed_weight = np.interp(speed, (5., 13.), (0., 1.))
+    shallow = np.interp(max(abs(setpoint), abs(self.feedforward_demand)), (.25, .75), (1., 0.))
+    return error * (1.0 - .20 * speed_weight * shallow)
 
   def output(self, value, setpoint, speed):
     return value * shaping.get_palisade_center_output_scale(setpoint, speed, taper_max=self.center_output_taper)

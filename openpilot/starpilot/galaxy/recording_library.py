@@ -8,7 +8,7 @@ import tempfile
 import time
 from typing import BinaryIO
 
-from openpilot.starpilot.galaxy.drive_history import DIR_FLAGS, FILES, _same_directory
+from openpilot.starpilot.galaxy.drive_history import DIR_FLAGS, FILES, SEGMENT_NAME, _same_directory
 from openpilot.starpilot.galaxy.recording_media import MAX_SOURCE_BYTES, MediaLease, VerifiedRecording, RecordingMediaChanged, RecordingMediaUnsupported
 from openpilot.system.loggerd.storage_roots import legacy_recordings_present
 
@@ -123,15 +123,7 @@ class RecordingLibrary:
         raise ValueError('Confirm deletion first')
       if not permitted():
         raise PermissionError('Turn off the vehicle before managing recordings')
-      inventory = self.history.snapshot()
-      if inventory['scanIncomplete']:
-        raise ValueError('Recording scan is incomplete; delete individual routes instead')
-      deleted = 0
-      for route in self.describe(inventory)['routes']:
-        if payload['includePreserved'] or not route['preserved']:
-          self.action({'action': 'delete', 'routeId': route['routeId'], 'confirmed': True}, permitted=permitted, before_delete=before_delete)
-          deleted += 1
-      return {'saved': True, 'deleted': deleted}
+      return self._delete_all(payload['includePreserved'], permitted, before_delete)
     if type(payload) is not dict or payload.get('action') not in {'rename', 'preserve', 'delete'}:
       raise ValueError('Invalid recording action')
     action = payload['action']
@@ -199,6 +191,57 @@ class RecordingLibrary:
     finally:
       for _, fd in opened:
         os.close(fd)
+      os.close(root)
+
+  def _delete_all(self, include_preserved, permitted, before_delete):
+    from openpilot.starpilot.galaxy.route_inventory import MAX_ROOT_ENTRIES
+
+    result = {'saved': True, 'deleted': 0, 'skipped': 0}
+    try:
+      root = os.open(self.history.root, DIR_FLAGS)
+    except FileNotFoundError:
+      return result
+    try:
+      routes = {}
+      root_device = os.fstat(root).st_dev
+      with os.scandir(root) as entries:
+        for count, entry in enumerate(entries, 1):
+          if count > MAX_ROOT_ENTRIES:
+            raise ValueError('Too many entries in the recording folder to verify deletion safely')
+          if match := SEGMENT_NAME.fullmatch(entry.name):
+            routes.setdefault(match['route'].replace('_', '|'), []).append(entry.name)
+      for route_id, names in routes.items():
+        if not permitted() or not _same_directory(root, None, self.history.root):
+          raise PermissionError('Recording action is no longer available')
+        opened = []
+        try:
+          try:
+            for name in names:
+              fd = os.open(name, DIR_FLAGS, dir_fd=root)
+              opened.append((name, fd))
+              fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if any(os.fstat(fd).st_dev != root_device or not _same_directory(fd, root, name) or
+                   any(entry.endswith('.lock') for entry in os.listdir(fd)) for name, fd in opened):
+              result['skipped'] += 1
+              continue
+            if not include_preserved and any(attribute(fd, PRESERVE_ATTR) == b'1' for _, fd in opened):
+              continue
+          except OSError:
+            result['skipped'] += 1
+            continue
+          if before_delete is not None:
+            before_delete(route_id)
+          for name, fd in opened:
+            if (not permitted() or not _same_directory(root, None, self.history.root) or
+                not _same_directory(fd, root, name) or any(entry.endswith('.lock') for entry in os.listdir(fd))):
+              raise PermissionError('Recording action is no longer available')
+            shutil.rmtree(name, dir_fd=root)
+          result['deleted'] += 1
+        finally:
+          for _, fd in opened:
+            os.close(fd)
+      return result
+    finally:
       os.close(root)
 
 

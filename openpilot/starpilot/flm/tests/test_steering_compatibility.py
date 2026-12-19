@@ -33,7 +33,9 @@ def test_unrelated_updates_preserve_queued_accepted_and_rollback_selection(closu
   root, _, _, token = closure
   before = token()
   for name in ('opendbc_repo/opendbc/car/car_helpers.py', 'opendbc_repo/opendbc/car/chrysler/discovery.py',
-               'openpilot/starpilot/galaxy/server.py', 'openpilot/starpilot/flm/offroad_worker.py'):
+               'openpilot/starpilot/galaxy/server.py', 'openpilot/starpilot/flm/offroad_worker.py',
+               'openpilot/starpilot/flm/route_recording.py', 'openpilot/starpilot/flm/feedback_wire.py',
+               'openpilot/starpilot/aol/transport_pause.py'):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('unrelated changed implementation\n')

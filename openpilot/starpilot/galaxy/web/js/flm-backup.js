@@ -70,7 +70,7 @@ export const FlmBackup = {
       finally { this.busy = false }
     },
   },
-  template: `<details class="gx-card gx-tuner__section gx-tuner__disclosure" data-role="flm-backup"><summary>Back up or restore your tune</summary>
+  template: `<details class="gx-card gx-tuner__section gx-tuner__disclosure gx-disclosure" data-role="flm-backup"><summary>Back up or restore your tune</summary>
     <p>Download manual sliders and saved Auto Learn setups as a backup file. Import reviews compatibility before anything changes.</p>
     <p v-if="bluetooth">Connect over Wi-Fi to transfer tune files.</p><div v-else class="gx-actions">
       <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="downloadTune()">Download tune</button>

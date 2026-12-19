@@ -89,7 +89,7 @@ def test_pe_main_recovery_requires_original_healthy_receipt(monkeypatch, case):
   feedback.lateral_inventory = ('panda', ('panda',))
   axis = NS(sessionId='session', intentProducerSessionId='producer', intentIntegrityEpoch=4,
     faultReason='none', mode='lateralOnly', nativeAcknowledged=True, desiredLateral=True,
-    lateralActive=True, longitudinalActive=False, sourceCarStateMonoTime=now - 1_000_000, observedMonoTime=now)
+    lateralActive=True, desiredLongitudinal=False, longitudinalActive=False, sourceCarStateMonoTime=now - 1_000_000, observedMonoTime=now)
   slot = PandaSlot(0, 'panda', 28, 0x5495, 32, False, False)
   native = SafetyState(1, True, now, now + 30_000_000, 28, 0x5495, True, False, True, True,
     'panda', 'session', now, (slot,))

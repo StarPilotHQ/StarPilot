@@ -52,7 +52,7 @@ class StreamSession:
     self.params = Params()
     self.is_body = "testJoystick" in body.bridge_services_in
 
-    builder = WebRTCAnswerBuilder(body.sdp, bind_address=_default_route_ip())
+    builder = WebRTCAnswerBuilder(body.sdp, bind_address=None if body.all_interfaces else _default_route_ip())
 
     # create video tracks and add to sdp
     from openpilot.system.webrtc.device.video import LiveStreamVideoStreamTrack
@@ -67,6 +67,8 @@ class StreamSession:
 
     # start proxies
     self.raw = body.raw
+    self.meter_relay = body.meter_relay
+    self.metered_bytes = 0
     self.incoming_bridge: CerealIncomingMessageProxy | None = None
     self.incoming_bridge_services = body.bridge_services_in
     self.outgoing_bridge: CerealOutgoingMessageProxy | None = None
@@ -180,6 +182,8 @@ class StreamSession:
           self.background_tasks.append(asyncio.create_task(self.outgoing_bridge.run()))
       if self.bitrate_controller is not None:
         self.background_tasks.append(asyncio.create_task(self.bitrate_controller.run()))
+      if self.meter_relay:
+        self.background_tasks.append(asyncio.create_task(self.relay_meter()))
 
       with cloudlog.ctx(session_id=self.identifier):
         cloudlog.warning("webrtcd.session.connected")
@@ -196,11 +200,39 @@ class StreamSession:
     finally:
       await self.post_run_cleanup()
 
+  def meter_once(self) -> bool:
+    """Count bytes sent while the browser receives through a relay; True once the monthly allowance is used."""
+    from openpilot.starpilot.galaxy import relay_usage
+    self.metered_bytes, exhausted = relay_usage.meter(self.stream.peer_connection, self.metered_bytes)
+    return exhausted
+
+  async def relay_meter(self):
+    failing = False
+    while True:
+      await asyncio.sleep(5)
+      try:
+        exhausted = self.meter_once()
+      except (OSError, ValueError, RuntimeError):
+        if not failing:
+          self.logger.exception("Relay meter failure")
+        failing = True
+        continue
+      failing = False
+      if exhausted:
+        cloudlog.warning("webrtcd.session.relay_allowance_used")
+        with contextlib.suppress(Exception):
+          self.stream.get_messaging_channel().send(json.dumps({"type": "disconnect", "data": "Relay allowance used"}))
+        asyncio.get_running_loop().create_task(self.stop())
+        return
+
   async def post_run_cleanup(self):
     async with self._cleanup_lock:
       if self._cleanup_done:
         return
       self._cleanup_done = True
+      if self.meter_relay:
+        with contextlib.suppress(OSError, ValueError, RuntimeError):
+          self.meter_once()
       self.params.put("LivestreamRequestKeyframe", False)
       for task in self.background_tasks:
         task.cancel()

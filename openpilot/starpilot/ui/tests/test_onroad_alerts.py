@@ -118,7 +118,10 @@ def test_visible_pip_keeps_lane_text_without_the_full_width_banner():
 @pytest.mark.parametrize('event,direction,icon', [
   ('preLaneChangeLeft', -1, 'turn_signal_left.png'),
   ('preLaneChangeRight', 1, 'turn_signal_left.png'),
+  ('laneChange', -1, 'turn_signal_left.png'),
   ('laneChange', 1, 'turn_signal_left.png'),
+  ('turnLeft', -1, 'turn_signal_left.png'),
+  ('turnRight', 1, 'turn_signal_left.png'),
   ('laneChangeBlocked', -1, 'blind_spot_left.png'),
 ])
 def test_native_guidance_icon_text_shadow_share_entrance_and_exit(event, direction, icon):
@@ -135,7 +138,12 @@ def test_native_guidance_icon_text_shadow_share_entrance_and_exit(event, directi
     return NS(path=path, width=width, height=height, flipped=kwargs.get('flip_x', False))
   renderer = onroad_alerts.AlertRenderer(Mock(profile=Profile.COMPACT))
   bounds = rl.Rectangle(0, 0, 476, 240)
-  notice = OnroadAlert(AlertSize.SMALL, 'Steer Left', 'Once Safe', alert_type=event + '/warning')
+  renderer.background_width = 536
+  turning = event in ('turnLeft', 'turnRight')
+  side = 'Left' if direction < 0 else 'Right'
+  title = 'Turning ' + side if turning else 'Changing Lanes' if event == 'laneChange' else 'Steer ' + side
+  detail = 'Once Safe' if event.startswith('preLane') or event == 'laneChangeBlocked' else ''
+  notice = OnroadAlert(AlertSize.SMALL, title, detail, alert_type=event + ('/info' if turning else '/warning'))
   with patch.object(native, 'UnifiedLabel', side_effect=label), patch.object(native.gui_app, 'texture', side_effect=texture), \
        patch.object(rl, 'draw_rectangle') as solid, patch.object(rl, 'draw_rectangle_gradient_v') as shadow, \
        patch.object(rl, 'draw_texture_ex') as draw:
@@ -150,13 +158,31 @@ def test_native_guidance_icon_text_shadow_share_entrance_and_exit(event, directi
       if draw.called:
         assert draw.call_args.args[0].path.endswith(icon)
         assert draw.call_args.args[0].flipped is (direction > 0)
-        assert labels[0].set_text.call_args.args == ('steer left',)
-        assert labels[1].set_text.call_args.args == ('once safe',)
+        if event != 'laneChangeBlocked':
+          assert labels[0].set_text.call_args.args == (title.lower().replace(' ', '\n'),)
+          rect = labels[0].rect
+          assert (rect.x + rect.width == 444 if direction < 0 else rect.x == 104)
+          font_size = labels[0].set_font_size.call_args.args[0]
+          assert labels[0].set_line_height.call_args.args[0] * font_size == pytest.approx(1.12 * 66)
+          labels[0].set_alignment.assert_called_with(native.TextAlignment.RIGHT if direction < 0 else native.TextAlignment.LEFT)
+        else:
+          assert labels[0].set_text.call_args.args == ('steer left',)
+        if detail:
+          assert labels[1].set_text.call_args.args == ('once safe',)
+          labels[1].render.assert_called_once()
+        else:
+          labels[1].render.assert_not_called()
         labels[0].render.assert_called_once()
-        labels[1].render.assert_called_once()
         solid.assert_called_once()
         shadow.assert_called_once()
-        assert draw.call_args.args[1].x == ((8 if icon.startswith('blind') else 2) if direction < 0 else 370)
+        assert solid.call_args.args[2] == shadow.call_args.args[2] == 536
+        if event != "laneChangeBlocked":
+          assert draw.call_args.args[1].y == 33
+          assert draw.call_args.args[1].x == (84 if direction < 0 else 360)
+        else:
+          labels[0].set_line_height.assert_called_with(0.86)
+          assert draw.call_args.args[1].y == (8 if icon.startswith('blind') else 13)
+          assert draw.call_args.args[1].x == ((8 if icon.startswith('blind') else 2) if direction < 0 else 370)
       else:
         assert frame > 60
         labels[0].render.assert_not_called()
@@ -308,3 +334,19 @@ def test_subtitle_longer_than_a_screen_retains_every_line_at_reading_size():
       assert 0 <= y <= 210 - size
       if role == FontRole.ROMAN:
         assert size == 36
+
+
+def test_bookmark_shades_full_camera_without_widening_the_text_area():
+  fonts = Mock(profile=Profile.COMPACT)
+  fonts.measure.side_effect = lambda line, role, size, **kw: NS(width=len(line)*size*.5, height=size)
+  renderer = onroad_alerts.AlertRenderer(fonts)
+  renderer.background_width = 536
+  bounds = rl.Rectangle(0, 0, 476, 240)
+  with patch.object(rl, 'draw_rectangle') as solid, patch.object(rl, 'draw_rectangle_gradient_v') as shadow:
+    for notice in (OnroadAlert(AlertSize.SMALL, 'Bookmark saved', alert_type='userBookmark/permanent'), OnroadAlert()):
+      renderer.render(bounds, notice)
+      assert solid.call_args.args[2] == shadow.call_args.args[2] == 536
+      assert renderer._compact_layout_key is not None
+      assert renderer._compact_layout_key[2] == 428
+      solid.reset_mock()
+      shadow.reset_mock()

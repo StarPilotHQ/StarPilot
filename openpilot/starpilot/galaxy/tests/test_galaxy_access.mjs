@@ -59,7 +59,7 @@ try {
   assert.doesNotMatch(text(host), /MB today|Status:|offline app version/)
   assert.ok(tools.some(tool => tool.path === '/starport'), 'StarPort remains a standalone tool')
   assert.equal(nodes.filter(item => item.props.class === 'gx-menu-tile').length, 0)
-  const nav = nodes.find(item => item.type === 'nav' && item.props.class === 'gx-settings-tabs')
+  const nav = nodes.find(item => item.type === 'nav' && item.props.class?.split(' ').includes('gx-settings-tabs'))
   const chips = nav.children.filter(item => item.type === 'button' && item.props.class?.includes('gx-chip'))
   assert.deepEqual(chips.map(item => item.text), [
     'Access & App', 'Networks', 'Bluetooth', 'Spotify & Phone Audio', 'Uniden', 'Controllers',

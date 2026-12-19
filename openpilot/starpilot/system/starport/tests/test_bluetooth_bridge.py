@@ -405,6 +405,55 @@ def test_projection_crash_recovery_requires_same_bluez_generation(tmp_path):
   fourth.close()
 
 
+def test_projection_phone_class_is_journaled_and_restored_after_a_crash(tmp_path):
+  state = {'parked': True, 'session': ('galaxy', '42')}
+  bluez = FakeBlueZ()
+  bluez.props['Class'] = 0x240414
+  phone = Mock()
+  first = owner(tmp_path, state, bluez)
+  lease = first.acquire_projection_role('AA:BB:CC:DD:EE:FF', phone, enabled=lambda: True,
+                                        selected_receiver=lambda: 'AA:BB:CC:DD:EE:FF', phone_class=True)
+  phone.acquire.assert_called_once_with(phone_class=True)
+  lease.process_lock.close()
+  second = owner(tmp_path, state, bluez)
+  bluez.set_class = Mock(return_value=True)
+  assert second.recover_phone_role() is True
+  bluez.set_class.assert_called_once_with(4, 5)
+  second.close()
+
+
+def test_pairing_window_phone_class_is_journaled_and_restored_after_a_crash(tmp_path):
+  state = {'parked': True, 'session': ('galaxy', '42')}
+  bluez = FakeBlueZ()
+  bluez.props['Class'] = 0x240414
+  phone = Mock()
+  first = owner(tmp_path, state, bluez)
+  lease = first.acquire_phone_role(state['session'], phone, phone_class=True)
+  phone.acquire.assert_called_once_with(phone_class=True)
+  lease.process_lock.close()
+  second = owner(tmp_path, state, bluez)
+  bluez.set_class = Mock(return_value=True)
+  assert second.recover_phone_role() is True
+  bluez.set_class.assert_called_once_with(4, 5)
+  second.close()
+
+
+def test_projection_without_phone_class_keeps_the_old_journal(tmp_path):
+  state = {'parked': True, 'session': ('galaxy', '42')}
+  bluez = FakeBlueZ()
+  bluez.props['Class'] = 0x240414
+  phone = Mock()
+  first = owner(tmp_path, state, bluez)
+  lease = first.acquire_projection_role('AA:BB:CC:DD:EE:FF', phone, enabled=lambda: True, selected_receiver=lambda: 'AA:BB:CC:DD:EE:FF')
+  phone.acquire.assert_called_once_with(phone_class=False)
+  lease.process_lock.close()
+  second = owner(tmp_path, state, bluez)
+  bluez.set_class = Mock(return_value=True)
+  assert second.recover_phone_role() is True
+  bluez.set_class.assert_not_called()
+  second.close()
+
+
 def test_projection_partial_visibility_failure_uses_recovery_journal(tmp_path):
   state = {'parked': True, 'session': ('galaxy', '42')}
 

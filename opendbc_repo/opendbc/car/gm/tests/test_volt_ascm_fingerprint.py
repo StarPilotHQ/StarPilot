@@ -25,7 +25,10 @@ def receive(fingerprint):
   return lambda **kwargs: [packets]
 
 
-def test_recorded_startup_selects_ascm_and_preserves_manual_override(fingerprint):
+@pytest.mark.parametrize('pedal', [False, True])
+def test_recorded_startup_selects_ascm_and_preserves_manual_override(fingerprint, pedal):
+  if pedal:
+    fingerprint[0][0x201] = fingerprint[2][0x201] = 6
   fw = structs.CarParams.CarFw.new_message(brand='gm', logging=True)
   cache = SimpleNamespace(carFingerprint='MOCK', carVin=VIN, carFw=[fw], brand='mock')
   with patch.dict(car_helpers.os.environ, {'FINGERPRINT': '', 'SKIP_FW_QUERY': '', 'DISABLE_FW_CACHE': ''}), \
@@ -36,8 +39,9 @@ def test_recorded_startup_selects_ascm_and_preserves_manual_override(fingerprint
     manual = car_helpers.get_car(*args, forced_candidate=CAR.CHEVROLET_VOLT).CP
   assert auto.carFingerprint == CAR.CHEVROLET_VOLT_ASCM
   assert auto.fingerprintSource == structs.CarParams.FingerprintSource.can
-  assert auto.pcmCruise and not auto.openpilotLongitudinalControl and not auto.dashcamOnly
-  assert auto.safetyConfigs[0].safetyParam == 0xE05
+  assert not auto.openpilotLongitudinalControl and not auto.dashcamOnly
+  assert auto.pcmCruise == (not pedal)
+  assert auto.safetyConfigs[0].safetyParam == (0xE413 if pedal else 0xE05)
   assert manual.carFingerprint == CAR.CHEVROLET_VOLT
   assert manual.fingerprintSource == structs.CarParams.FingerprintSource.fixed
 
@@ -47,7 +51,7 @@ def test_layout_alone_does_not_match(fingerprint, vin):
   assert car_helpers.can_fingerprint(receive(fingerprint), vin=vin)[0] is None
 
 
-@pytest.mark.parametrize('bus,address,size', [(0, 0x2FF, 8), (0, 0x201, 6), (0, 0x320, 6),
+@pytest.mark.parametrize('bus,address,size', [(0, 0x2FF, 8), (0, 0x201, 8), (2, 0x201, 6), (0, 0x320, 6),
                                              (2, 0x180, None), (1, 0x474, None)])
 def test_other_harness_or_control_sources_do_not_match(fingerprint, bus, address, size):
   for target in (0, 2) if bus == 0 else (bus,):

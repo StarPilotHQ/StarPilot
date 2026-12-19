@@ -1,10 +1,11 @@
 import { WikiHelp } from './wiki-help.js'
-import { GxDialog } from "./dialog.js"
+import { GxSaveDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { SettingsFeed, settingsBusy } from "./settings.js"
 import { GalaxySettingRow } from "./galaxy-setting-row.js"
+import { closeAlphaWhy } from "./alpha-why.js"
 
 export const PROFILES = Object.freeze(["aggressive", "standard", "relaxed"])
 export const CATEGORIES = Object.freeze(["acceleration", "braking", "following"])
@@ -39,7 +40,7 @@ export function curveGeometry(points) {
 }
 
 export const LongitudinalCurvesPage = {
-  components: { WikiHelp, GxDialog, GxState, GxNotice, GalaxySettingRow },
+  components: { WikiHelp, GxSaveDialog, GxState, GxNotice, GalaxySettingRow },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true }, go: { type: Function, required: true } },
   setup(props) {
     const state = reactive({ status: "idle", data: null, pending: null, error: "", profile: "standard", category: "acceleration" })
@@ -54,7 +55,7 @@ export const LongitudinalCurvesPage = {
     preset() { return this.state.data?.rows?.[0] },
   },
   mounted() { if (this.mode === "local") this.feed.start(this.page) },
-  beforeUnmount() { this.feed.stop() },
+  beforeUnmount() { this.feed.stop(); closeAlphaWhy(false) },
   methods: {
     selectProfile(profile) { if (PROFILES.includes(profile) && !this.busy && !this.feed.saving) { this.state.profile = profile; this.feed.load(this.page) } },
     selectCategory(category) { if (CATEGORIES.includes(category) && !this.busy && !this.feed.saving) { this.state.category = category; this.feed.load(this.page) } },
@@ -65,17 +66,17 @@ export const LongitudinalCurvesPage = {
         <p>Adjust acceleration, braking, and following curves for each driving personality.</p></div><WikiHelp /></header>
       <GxState v-if="mode !== 'local'">Local saved curves are unavailable in preview.</GxState>
       <template v-else>
-        <div class="gx-long-curves__tabs gx-tabs" role="group" aria-label="Personality profile">
+        <div class="gx-long-curves__tabs gx-tabs gx-segmented" role="group" aria-label="Personality profile">
           <button v-for="profile in profiles" :key="profile" type="button" class="gx-btn gx-btn--tonal" :aria-pressed="state.profile === profile"
             @click="selectProfile(profile)">{{ profile }}</button></div>
-        <div class="gx-long-curves__tabs gx-tabs" role="group" aria-label="Curve category">
+        <div class="gx-long-curves__tabs gx-tabs gx-segmented" role="group" aria-label="Curve category">
           <button v-for="category in categories" :key="category" type="button" class="gx-btn gx-btn--tonal" :aria-pressed="state.category === category"
             @click="selectCategory(category)">{{ category }}</button></div>
         <GxState v-if="state.status === 'loading'" loading>Loading saved curve…</GxState>
         <GxNotice tone="danger" v-else-if="state.status === 'unavailable' && !state.error">Saved curve is unavailable.</GxNotice>
         <GxNotice tone="danger" v-if="state.error">{{ state.error }}
           </GxNotice>
-        <article v-if="state.data" class="gx-card gx-long-curves__body">
+        <article v-if="state.data" class="gx-card gx-long-curves__body gx-card--flush-header">
           <div class="gx-section__header"><i class="bi bi-graph-up" aria-hidden="true"></i><span class="gx-section__title">{{ state.data.title }}</span></div>
           <p>Enable saved profiles and this personality in All profile settings to use its curve.</p>
           <p v-if="!state.data.parked" class="gx-note">Editing requires fresh parked vehicle evidence.</p>
@@ -100,9 +101,7 @@ export const LongitudinalCurvesPage = {
           <p v-else class="gx-note">{{ preset?.value === 'custom' ? 'Saved custom points are unavailable; review the saved profile.' : 'Choose the Custom preset to edit saved points. Preset curves remain managed by the vehicle profile.' }}</p>
           <button type="button" class="gx-btn gx-btn--tonal" @click="go('/driving/profiles')">All profile settings</button>
         </article>
-        <GxDialog v-if="state.pending" labelledby="gx-longitudinal-curves-confirm-title" @close="feed.cancel()"><h3 id="gx-longitudinal-curves-confirm-title">Confirm Saved Preference</h3><p>{{ state.pending.question }}</p>
-            <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="feed.cancel()">Cancel</button>
-              <button type="button" class="gx-btn" @click="feed.confirm()">Save</button></div></GxDialog>
+        <GxSaveDialog v-if="state.pending" labelledby="gx-longitudinal-curves-confirm-title" title="Confirm Saved Preference" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()" />
       </template>
     </section>`,
 }

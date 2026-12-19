@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "system/loggerd/logger.h"
+#include "system/loggerd/settings_snapshot.h"
 #include "system/loggerd/model_metadata.h"
 
 namespace fs = std::filesystem;
@@ -116,7 +117,22 @@ int main() {
   entries[1].setKey("starpilot.model.lastConfirmedLoadedId");
   entries[1].setValue(capnp::Data::Reader(reinterpret_cast<const kj::byte *>("old"), 3));
   const auto words = capnp::messageToFlatArray(original);
-  auto updated = logger_model_init_data(words.asPtr(), sample());
+  const auto prefs = root / "params";
+  put(prefs / "GentleCurveSlowdown", "1");
+  put(prefs / "LongitudinalPersonalityProfiles", R"({"enabled":false,"extraStoppedGapM":3.048,"unknown":"private"})");
+  put(prefs / "StarPilotControllerBindings", R"({"bindings":[{"deviceId":"private","name":"private","slot":2,"code":4}]})");
+  put(prefs / "VASMPreferences", R"({"enabled":true,"annotation":"private"})");
+  put(prefs / "AccessToken", "private");
+  put(prefs / "LaneChangePreferences", "{");
+  put(prefs / "VehicleSelection", std::string(65537, ' '));
+  const auto settings = logger_settings::snapshot(prefs);
+  require(settings["LongitudinalPersonalityProfiles"]["extraStoppedGapM"].number_value() == 3.048, "saved gap retained");
+  require(settings["StarPilotControllerBindings"]["bindings"][0]["slot"] == 2, "controller slot retained");
+  require(settings["VASMPreferences"]["enabled"] == true && settings.dump().find("private") == std::string::npos, "private fields excluded");
+  require(settings["LaneChangePreferences"].is_null() && settings["VehicleSelection"].is_null(), "invalid settings omitted");
+  put(prefs / "GentleCurveSlowdown", "0");
+  require(settings["GentleCurveSlowdown"] == true && logger_settings::snapshot(prefs)["GentleCurveSlowdown"] == false, "snapshot refreshed");
+  auto updated = logger_model_init_data(words.asPtr(), sample(), settings.dump());
   for (const auto *name : {"qlog.zst", "rlog.zst"}) {
     ZstdFileWriter writer((root / name).string(), LOG_COMPRESSION_LEVEL);
     writer.write(updated.asBytes());
@@ -133,6 +149,7 @@ int main() {
     const auto data = entry.getValue();
     values[entry.getKey().cStr()] = std::string(reinterpret_cast<const char *>(data.begin()), data.size());
   }
+  require(values["starpilot.settings.v1"] == settings.dump(), "settings in both segment headers");
   require(values["original"] == "kept" && values["starpilot.model.lastConfirmedLoadedId"] == "sc23", "opening metadata refreshed without old identity");
   require(values["starpilot.model.clockDomain"] == "CLOCK_MONOTONIC", "clock domain serialized");
   fs::remove_all(root);

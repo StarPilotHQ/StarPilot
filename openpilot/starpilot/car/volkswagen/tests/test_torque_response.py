@@ -8,10 +8,11 @@ from opendbc.car.volkswagen.interface import CarInterface
 from opendbc.car.volkswagen.values import CAR
 from openpilot.starpilot.car.volkswagen.model_smoothing import CHRONOS_SHA256, ControlSmoothing
 from openpilot.starpilot.car.volkswagen.torque_response import ChronosTorqueResponse
+from openpilot.starpilot.models.chronos_plan import CHRONOS_RELEASES
 from openpilot.starpilot.models.status import ModelLoad, ModelVariant
 
 
-@pytest.mark.parametrize('veto', ('none', 'pid', 'automatic', 'stock', 'untagged', 'fallback', 'big', 'hash',
+@pytest.mark.parametrize('veto', ('none', 'pid', 'automatic', 'stock', 'untagged', 'fallback', 'big', 'hash', 'newer_release',
                                      'early', 'old', 'future', 'restarted'))
 def test_chronos_tune_requires_exact_golf_and_current_model(veto):
   fingerprint = {b: {} for b in range(8)}
@@ -26,9 +27,10 @@ def test_chronos_tune_requires_exact_golf_and_current_model(veto):
     cp.safetyConfigs[-1].safetyParam |= 24 if veto != 'automatic' else 8
   owner = ControlSmoothing(cp)
   load = ModelLoad(42, 123, 1_000_000_000, 'chronos', ModelVariant.SMALL, CHRONOS_SHA256)
-  if veto in ('fallback', 'big', 'hash'):
+  if veto in ('fallback', 'big', 'hash', 'newer_release'):
     edit = {'fallback': {'fallback_reason': 'selected-load-failed'}, 'big': {'variant': ModelVariant.CHESTNUT},
-            'hash': {'artifact_sha256': '0'*64}}[veto]
+            'hash': {'artifact_sha256': '0'*64},
+            'newer_release': {'model_id': 'chronos-1-1', 'artifact_sha256': CHRONOS_RELEASES['chronos-1-1'].sha256}}[veto]
     load = replace(load, **edit)
   model_ns = {'early': 999_999_999, 'old': 1_874_999_999, 'future': 2_000_000_001}.get(veto, 1_980_000_000)
   module = 'openpilot.starpilot.car.volkswagen.model_smoothing'

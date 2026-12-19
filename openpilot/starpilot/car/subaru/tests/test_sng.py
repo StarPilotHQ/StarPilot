@@ -30,14 +30,14 @@ def state():
   return cc, SimpleNamespace(out=out, close_distance=4.0, sng_lead_ready=True)
 
 
-def test_one_bounded_departure_burst_and_no_old_request_after_disable():
+def test_no_departure_burst_and_no_request_after_disable():
   owner = StopAndGo()
   cc, cs = state()
   assert owner.update(cc, cs, 0) == (False, False)
   cs.close_distance = 4.019607
-  assert owner.update(cc, cs, 1) == (True, False)
-  assert sum(owner.update(cc, cs, frame)[0] for frame in range(2, 30)) == 14
-  for frame in range(30, 100):
+  assert owner.update(cc, cs, 1) == (False, False)
+  assert owner.departure_seen
+  for frame in range(2, 100):
     cs.close_distance = 4.0 if frame % 2 else 4.019607
     assert not owner.update(cc, cs, frame)[0]
   cc.enabled = False
@@ -52,7 +52,7 @@ def test_hold_readiness_after_settling_and_clear_on_lead_loss():
   pulses = [frame for frame in range(111) if owner.update(cc, cs, frame)[1]]
   assert pulses == list(range(51, 111))
   cs.close_distance += 0.02
-  assert owner.update(cc, cs, 111)[0]
+  assert not owner.update(cc, cs, 111)[0]
   cc.hudControl.leadVisible = False
   assert owner.update(cc, cs, 112) == (False, False)
   cc.hudControl.leadVisible = True
@@ -71,15 +71,15 @@ def test_hold_readiness_after_settling_and_clear_on_lead_loss():
     ('canTimeout', True),
   ],
 )
-def test_physical_vetoes_clear_pending_burst(field, value):
+def test_physical_vetoes_clear_departure_state(field, value):
   owner = StopAndGo()
   cc, cs = state()
   owner.update(cc, cs, 0)
   cs.close_distance += 0.02
-  assert owner.update(cc, cs, 1)[0]
+  assert not owner.update(cc, cs, 1)[0] and owner.departure_seen
   setattr(cs.out, field, value)
   assert owner.update(cc, cs, 2) == (False, False)
-  assert owner.remaining == 0 and owner.previous_distance is None
+  assert owner.remaining == 0 and owner.previous_distance is None and not owner.departure_seen
 
 
 @pytest.mark.parametrize('address', [0x40, 0x139])

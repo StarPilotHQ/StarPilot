@@ -547,6 +547,7 @@ class MapOverlay:
     self._world: tuple[float, float] | None = None
     self._latitude = 0.0
     self._bearing = 0.0
+    self.north_up = False
     self._heading_target = 0.0                    # smoothed GPS or route heading the map rotates toward
     self._turning = False
     self._has_heading = False
@@ -809,9 +810,19 @@ class MapOverlay:
       rl.end_blend_mode()
     return len(textures)
 
+  @property
+  def _rotation(self) -> float:
+    return 0.0 if self.north_up else self._bearing
+
+  @property
+  def _anchor(self) -> float:
+    return 0.5 if self.north_up else CAR_ANCHOR
+
   def _puck(self, x: float, y: float) -> None:
     rl.draw_circle_v(rl.Vector2(x, y), 26, premultiplied((150, 110, 255, 70)))
-    points = [(0, -19), (-14, 15), (0, 7), (14, 15)]
+    turn = math.radians(self._bearing - self._rotation)
+    cos, sin = math.cos(turn), math.sin(turn)
+    points = [(px * cos - py * sin, px * sin + py * cos) for px, py in ((0, -19), (-14, 15), (0, 7), (14, 15))]
     outline = [rl.Vector2(x + px * 1.25, y + py * 1.25) for px, py in points]
     body = [rl.Vector2(x + px, y + py) for px, py in points]
     for shape, color in ((outline, premultiplied((96, 70, 210))), (body, premultiplied((255, 255, 255)))):
@@ -823,7 +834,7 @@ class MapOverlay:
     inset = max(22.0, min(width, height) * 0.09)
     cx, cy = width - inset, inset
     rl.draw_circle_v(rl.Vector2(cx, cy), 13, premultiplied((8, 12, 20, 170)))
-    angle = math.radians(-self._bearing)
+    angle = math.radians(-self._rotation)
     def point(r, a):
       return rl.Vector2(cx + r * math.sin(angle + a), cy - r * math.cos(angle + a))
     rl.draw_triangle(point(10, 0), point(5, -2.3), point(5, 2.3), premultiplied((255, 110, 96)))
@@ -850,7 +861,7 @@ class MapOverlay:
         # The car's spot on the canvas, in canvas pixels.
         car_x = (self._world[0] - request.center[0]) * px_per_unit * request.supersample + side / 2
         car_y = (self._world[1] - request.center[1]) * px_per_unit * request.supersample + side / 2
-        anchor = rl.Vector2(width / 2, height * CAR_ANCHOR)
+        anchor = rl.Vector2(width / 2, height * self._anchor)
         if guidance:
           # Road geometry is cached across many frames. Guidance is trimmed at the
           # interpolated car, but only again once the car has moved a few screen
@@ -867,7 +878,7 @@ class MapOverlay:
           rl.rl_push_matrix()
           try:
             rl.rl_translatef(anchor.x, anchor.y, 0)
-            rl.rl_rotatef(-self._bearing, 0, 0, 1)
+            rl.rl_rotatef(-self._rotation, 0, 0, 1)
             rl.rl_scalef(zoom, zoom, 1)
             rl.rl_translatef(-car_x, -car_y, 0)
             for color, strip in self._route_layers:
@@ -881,7 +892,7 @@ class MapOverlay:
         else:
           rl.draw_texture_pro(self._canvas.texture, rl.Rectangle(0, 0, side, -side),
                               rl.Rectangle(anchor.x, anchor.y, side * zoom, side * zoom),
-                              rl.Vector2(car_x * zoom, car_y * zoom), -self._bearing, rl.WHITE)
+                              rl.Vector2(car_x * zoom, car_y * zoom), -self._rotation, rl.WHITE)
       rl.rl_pop_matrix()
       rl.end_blend_mode()
     finally:
@@ -1007,7 +1018,7 @@ class MapOverlay:
       from openpilot.starpilot.ui.presentation import FontRole
       measured = self.fonts.measure(text, FontRole.MEDIUM, 26)
       self.fonts.draw(text, FontRole.MEDIUM, 26, rect.x + (rect.width - measured.width) / 2,
-                      rect.y + rect.height * CAR_ANCHOR + 40, rl.Color(225, 228, 238, round(200 * opacity)))
+                      rect.y + rect.height * self._anchor + 40, rl.Color(225, 228, 238, round(200 * opacity)))
 
   def _draw_road_name(self, rect: rl.Rectangle) -> None:
     """Draw the current road below the car, independent of map opacity."""
@@ -1025,7 +1036,7 @@ class MapOverlay:
       self._name_layout = key, text, fonts.measure(text, FontRole.MEDIUM, size).width
     _, text, text_width = self._name_layout
     pad = size * 0.55
-    pill = rl.Rectangle(rect.x + (rect.width - text_width) / 2 - pad, rect.y + rect.height * CAR_ANCHOR + 38,
+    pill = rl.Rectangle(rect.x + (rect.width - text_width) / 2 - pad, rect.y + rect.height * self._anchor + 38,
                         text_width + pad * 2, size * 1.55)
     rl.draw_rectangle_rounded(pill, 0.5, 8, rl.Color(15, 13, 23, 255))
     rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 1.5, rl.Color(150, 140, 200, 255))

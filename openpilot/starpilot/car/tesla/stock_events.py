@@ -3,7 +3,7 @@ import json
 
 from openpilot.cereal import log
 from openpilot.selfdrive.selfdrived.events import Alert, ET, Priority, NormalPermanentAlert, VisualAlert
-from opendbc.car.tesla.preap.aol import qualified
+from opendbc.car.tesla.preap.aol import qualified, no_pedal_acc_qualified
 
 
 def cp_fingerprint(cp):
@@ -17,7 +17,7 @@ def cp_fingerprint(cp):
 
 def publish_stock_status(pm, cp, internal, *, session, sequence, car_state_stamp, valid):
   from openpilot.cereal import messaging
-  if cp.openpilotLongitudinalControl:
+  if cp.openpilotLongitudinalControl and not no_pedal_acc_qualified(cp):
     return
   binding = cp_fingerprint(cp)
   if binding is None:
@@ -31,6 +31,7 @@ def publish_stock_status(pm, cp, internal, *, session, sequence, car_state_stamp
   record.observedMonoTime = car_state_stamp
   record.teslaStockCruise = {'version': 1, 'carStateMonoTime': car_state_stamp, 'cpFingerprint': binding,
                             'engaged': internal.di_cruise_state == 'ENABLED',
+                            'brakeHandoff': bool(getattr(internal, 'no_pedal_brake_handoff', False)),
                             'notArmed': internal.cruiseEnabled and internal.enableLongControl and
                                         internal.di_cruise_state not in ('STANDBY', 'ENABLED')}
   pm.send('slcCruiseEvent', message)
@@ -40,6 +41,7 @@ class StockCruiseConsumer:
   def __init__(self, cp):
     from openpilot.starpilot.car.tesla.pedal_events import PedalStatusConsumer
     self.pedal = PedalStatusConsumer(cp)
+    self.radar = PedalStatusConsumer(cp, radar_only=True)
     self.binding = cp_fingerprint(cp)
     self.session = None
     self.sequence = -1
@@ -69,7 +71,9 @@ class StockCruiseConsumer:
         alerts.extend(self.update(sm, envelope=envelope, now_ns=now_ns, session=session,
                                   car_state=car_state, source_ns=source_ns, source_valid=source_valid))
     self.pending = [item for item in self.pending if current_stamp < item.logMonoTime <= now_ns + 100_000_000]
-
+    if self.radar.enabled:
+      alerts.extend(self.radar.update(sm, now_ns=now_ns, session=session, car_state=car_state,
+                                      source_ns=source_ns, source_valid=source_valid))
     return alerts
 
   def update(self, sm, *, envelope, now_ns, session, car_state=None, source_ns=None, source_valid=False):
@@ -96,6 +100,8 @@ class StockCruiseConsumer:
         alerts.append(stock_alert('engaged'))
       elif not stock.engaged and self.previous:
         alerts.append(stock_alert('disengaged'))
+      if stock.brakeHandoff:
+        alerts.append(stock_alert('brakeHandoff'))
       if stock.notArmed:
         alerts.append(stock_alert('notArmed'))
       self.previous = bool(stock.engaged)
@@ -105,7 +111,12 @@ class StockCruiseConsumer:
 
 
 def stock_alert(kind):
-  if kind == 'notArmed':
+  if kind == 'brakeHandoff':
+    alert = Alert('Brake Now', 'Pedal-less ACC canceled', log.SelfdriveState.AlertStatus.critical,
+                  log.SelfdriveState.AlertSize.mid, Priority.HIGHEST, VisualAlert.brakePressed,
+                  log.SelfdriveState.AudibleAlert.warningImmediate, 2.0)
+    alert.event_type = ET.WARNING
+  elif kind == 'notArmed':
     alert = NormalPermanentAlert('Arm Stock Cruise to Enable Speed Control')
     alert.event_type = ET.PERMANENT
   else:

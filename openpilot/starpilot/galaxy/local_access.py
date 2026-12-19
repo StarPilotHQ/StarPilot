@@ -101,6 +101,99 @@ BLE_MESSAGE = re.compile(''.join((
 )))
 INTERFACE_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,32}\Z')
 
+WIFI_UNITS = ('NetworkManager.service', 'wpa_supplicant.service')
+WIFI_STATE = re.compile(r"device \(wlan0\): state change: ([a-z-]{1,24}) -> ([a-z-]{1,24}) \(reason '([a-z0-9-]{1,48})'")
+WIFI_SUPPLICANT = re.compile(r'device \(wlan0\): supplicant interface state: ([a-z0-9_-]{1,24}) -> ([a-z0-9_-]{1,24})')
+WIFI_DISCONNECT = re.compile(r'wlan0: CTRL-EVENT-DISCONNECTED .*?reason=([0-9]{1,4})(?: locally_generated=(1))?')
+WIFI_BEACON_LOSS = re.compile(r'wlan0: CTRL-EVENT-BEACON-LOSS')
+WIFI_EVENTS = 40
+
+
+def _wifi_event(message):
+  if match := WIFI_STATE.search(message):
+    return f'wlan0 {match[1]} -> {match[2]} (reason {match[3]})', match[1] == 'activated'
+  if match := WIFI_SUPPLICANT.search(message):
+    return f'wlan0 supplicant {match[1]} -> {match[2]}', False
+  if match := WIFI_DISCONNECT.search(message):
+    return f'wlan0 disconnected (reason code {match[1]}{", by comma" if match[2] else ""})', False
+  if WIFI_BEACON_LOSS.search(message):
+    return 'wlan0 beacon loss', False
+  return None
+
+
+def _wifi_history(run, hotspot, netwatch):
+  lines = ['Wi-Fi history']
+  try:
+    result = run(['nmcli', '-t', '-f', 'IN-USE,SIGNAL,FREQ', 'device', 'wifi', 'list', 'ifname', 'wlan0', '--rescan', 'no'],
+                 capture_output=True, timeout=2, check=True)
+    link = next((line.split(':') for line in result.stdout.decode('ascii', errors='replace').splitlines()[:64]
+                 if line.startswith('*:')), None)
+    if link and len(link) >= 3 and link[1].isdigit() and re.fullmatch(r'[0-9]{4} MHz', link[2]):
+      lines.append(f'wlan0 link now: signal {int(link[1])}%, {link[2]}')
+    else:
+      lines.append('wlan0 link now: not connected')
+  except (OSError, subprocess.SubprocessError):
+    lines.append('wlan0 link now: unavailable')
+  try:
+    status = netwatch()
+    if status:
+      changed = status.get('changedAt') or 0
+      when = datetime.fromtimestamp(changed, UTC).isoformat(timespec='seconds') if type(changed) in (int, float) and changed > 0 else 'never'
+      lines.append(f"Internet link: {status.get('link', 'unknown')}; Wi-Fi up: {bool(status.get('wifi'))}; " +
+                   f"cellular up: {bool(status.get('cellular'))}; network changes since boot: {int(status.get('changes', 0))}; last change: {when}")
+    else:
+      lines.append('Internet link watcher: not reporting')
+  except Exception:
+    lines.append('Internet link watcher: unavailable')
+  try:
+    state = hotspot()
+    channel = f", channel {state['channel']}" if type(state.get('channel')) is int else ''
+    lines.append(f"Galaxy hotspot: {'on' if state.get('enabled') else 'off'}; state={str(state.get('state', 'unknown'))[:24]}{channel}")
+  except Exception:
+    lines.append('Galaxy hotspot: unavailable')
+  lines.append('wlan0 events (last 2 hours, up to 400 journal records read)')
+  try:
+    units = [arg for unit in WIFI_UNITS for arg in ('-u', unit)]
+    result = run(['journalctl', '--no-pager', '--quiet', *units, '--since', '-2h', '-n', '400', '-o', 'json',
+                  '--output-fields=MESSAGE'], capture_output=True, timeout=3, check=True)
+    events, drops = [], 0
+    for raw in result.stdout.splitlines()[-400:]:
+      if len(raw) > 8192:
+        continue
+      try:
+        entry = json.loads(raw)
+      except ValueError:
+        continue
+      message = entry.get('MESSAGE') if isinstance(entry, dict) else None
+      found = _wifi_event(message) if isinstance(message, str) else None
+      if found is None:
+        continue
+      text, dropped = found
+      drops += dropped
+      stamp = entry.get('__REALTIME_TIMESTAMP', '')
+      if isinstance(stamp, str) and re.fullmatch(r'[0-9]{1,16}', stamp):
+        try:
+          text = f"{datetime.fromtimestamp(int(stamp) / 1e6, UTC).isoformat(timespec='seconds')} {text}"
+        except (OSError, OverflowError, ValueError):
+          pass
+      events.append(text)
+    lines.append(f'wlan0 drops from connected: {drops}')
+    lines.extend(events[-WIFI_EVENTS:] or ['No matching events'])
+  except (OSError, subprocess.SubprocessError):
+    lines.append('Wi-Fi journal unavailable')
+  return lines
+
+
+def _hotspot_state():
+  from openpilot.starpilot.galaxy.hotspot import HotspotSettings
+  snapshot = HotspotSettings().snapshot(False)
+  return {'enabled': snapshot['config']['enabled'], 'state': snapshot.get('state'), 'channel': snapshot.get('channel')}
+
+
+def _netwatch_state():
+  from openpilot.starpilot.system.netwatch import read_status
+  return read_status()
+
 
 def _network_inventory(run):
   lines = []
@@ -206,8 +299,8 @@ def _service_capture(run, unit, pattern, label):
   return lines
 
 
-def connection_capture(addresses, *, configuration_allowed=None, run=subprocess.run):
-  lines = ['StarPilot connection capture', 'Capture schema: 2',
+def connection_capture(addresses, *, configuration_allowed=None, run=subprocess.run, hotspot=_hotspot_state, netwatch=_netwatch_state):
+  lines = ['StarPilot connection capture', 'Capture schema: 3',
            f'Captured at (UTC): {datetime.now(UTC).isoformat(timespec="seconds")}',
            'Galaxy endpoint: HTTP port 8082', 'Bonjour service: _sp-galaxy._tcp.local.']
   try:
@@ -224,11 +317,12 @@ def connection_capture(addresses, *, configuration_allowed=None, run=subprocess.
   lines.extend(f'{row["interface"]}: {row["url"]}' for row in addresses['addresses'])
   if not addresses['available']:
     lines.append(addresses['reason'] or 'No eligible local address')
-  with ThreadPoolExecutor(max_workers=3) as pool:
+  with ThreadPoolExecutor(max_workers=4) as pool:
     network = pool.submit(_network_inventory, run)
+    wifi = pool.submit(_wifi_history, run, hotspot, netwatch)
     discovery = pool.submit(_service_capture, run, DISCOVERY_UNIT, DISCOVERY_MESSAGE, 'Bonjour advertiser')
     bluetooth = pool.submit(_service_capture, run, BLE_UNIT, BLE_MESSAGE, 'Bluetooth bridge')
-    lines.extend(['', 'Network interfaces', *network.result(), '', *discovery.result(), '', *bluetooth.result()])
+    lines.extend(['', 'Network interfaces', *network.result(), '', *wifi.result(), '', *discovery.result(), '', *bluetooth.result()])
   report = '\n'.join(lines) + '\n'
   output = BytesIO()
   with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:

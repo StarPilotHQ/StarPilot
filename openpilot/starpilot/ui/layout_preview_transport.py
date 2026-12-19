@@ -21,6 +21,7 @@ MAX_WIDTH = 2560
 MAX_HEIGHT = 1440
 RENDER_DEADLINE = 2.0
 MIN_INTERVAL = 0.5
+WIDGET_MIN_INTERVAL = 0.1
 ERROR_LOG_INTERVAL = 10.0
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 SCENES = frozenset(('general', 'engaged', 'aol', 'long_only', 'experimental', 'braking', 'stopped',
@@ -179,6 +180,7 @@ class PreviewService:
     self._pending: _Job | None = None
     self._rendering = False
     self._last_render = -MIN_INTERVAL
+    self._widget_interval = MIN_INTERVAL
     self._last_error_log = float('-inf')
     self._closed = threading.Event()
     self._listener: socket.socket | None = None
@@ -292,12 +294,14 @@ class PreviewService:
       if job is None or job.cancelled or self._closed.is_set():
         return False
       completing = job.result is not None
-      if not completing and time.monotonic() - self._last_render < MIN_INTERVAL:
+      interval = self._widget_interval if job.payload.get('art') is True else MIN_INTERVAL
+      if not completing and time.monotonic() - self._last_render < interval:
         return False
       self._pending = None
       self._rendering = True
       if not completing:
         self._last_render = time.monotonic()
+        self._widget_interval = MIN_INTERVAL
     deferred = False
     stage = 'next-frame completion' if completing else 'before render'
     try:
@@ -321,6 +325,10 @@ class PreviewService:
         with self._lock:
           if self._closed.is_set() or job.cancelled:
             raise PreviewUnavailable('Preview service closed or request cancelled')
+          # Leave two render durations for normal UI work between fast widget requests.
+          if 'art' in job.payload:
+            elapsed = time.monotonic() - self._last_render
+            self._widget_interval = min(MIN_INTERVAL, max(WIDGET_MIN_INTERVAL, 3 * elapsed))
           job.result = result
           self._pending = job
           deferred = True

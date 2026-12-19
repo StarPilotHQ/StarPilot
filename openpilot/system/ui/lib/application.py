@@ -134,9 +134,15 @@ class TextAlignmentVertical(IntEnum):
   BOTTOM = 2
 
 
-def font_fallback(font: rl.Font) -> rl.Font:
-  """Use a fallback atlas for CJK/Thai or languages switched past startup."""
+def font_fallback(font: rl.Font, text: str | None = None) -> rl.Font:
+  """Use a fallback atlas for CJK/Thai or languages switched past startup.
+
+  Given the text, keep the requested font when its atlas already draws every character, so
+  numbers, units and untranslated English keep their weight and design in a CJK/Thai UI,
+  as the StarPilot bitmap fonts already do for ASCII text. Language name fonts already draw their own script."""
   if multilang.requires_font_fallback() or gui_app.needs_language_fallback():
+    if gui_app.is_language_name_font(font) or (text is not None and gui_app.covers(text)):
+      return font
     return gui_app.fallback_font()
   return font
 
@@ -255,6 +261,7 @@ class GuiApplication:
     self._font_language: str = multilang.language
     self._language_needs_fallback: bool = False
     self._fallback_fonts: dict[str, rl.Font] = {}
+    self._language_name_fonts: dict[str, rl.Font] = {}
     self._font_chars: set[str] = set()
     self._width = width if width is not None else GuiApplication._default_width()
     self._height = height if height is not None else GuiApplication._default_height()
@@ -655,6 +662,9 @@ class GuiApplication:
     for font in self._fallback_fonts.values():
       rl.unload_font(font)
     self._fallback_fonts = {}
+    for font in self._language_name_fonts.values():
+      rl.unload_font(font)
+    self._language_name_fonts = {}
     self._font_chars = set()
     self._language_needs_fallback = False
 
@@ -864,6 +874,11 @@ class GuiApplication:
   def font_chars(self) -> set[str]:
     return self._font_chars
 
+  def covers(self, text: str) -> bool:
+    """Whether the startup atlases draw every character of text (line breaks are not drawn)."""
+    chars = self._font_chars
+    return bool(chars) and all(char in chars or char == "\n" for char in text)
+
   def fallback_font(self) -> rl.Font:
     language = multilang.language
     if language not in self._fallback_fonts:
@@ -877,6 +892,20 @@ class GuiApplication:
       self._fallback_fonts.clear()
       self._fallback_fonts[language] = font
     return self._fallback_fonts[language]
+
+  def language_name_font(self, code: str) -> rl.Font:
+    """A font that draws a language's name in its own script, for the language picker.
+
+    Loaded on first use, so startup does not pay for it. One atlas per font file holds every name drawn with it."""
+    filename = NOTO_FONTS.get(code, FontWeight.MEDIUM)
+    if filename not in self._language_name_fonts:
+      names = "".join(name for name, c in multilang.languages.items() if NOTO_FONTS.get(c, FontWeight.MEDIUM) == filename)
+      codepoints = sorted(map(ord, set(names) | set(" .")))  # "." for an elided name
+      self._language_name_fonts[filename] = self._load_font(filename, 200, codepoints)
+    return self._language_name_fonts[filename]
+
+  def is_language_name_font(self, font: rl.Font) -> bool:
+    return any(font.texture.id == f.texture.id for f in self._language_name_fonts.values())
 
   @property
   def width(self):
@@ -919,7 +948,7 @@ class GuiApplication:
       rl._orig_draw_text_ex = rl.draw_text_ex
 
     def _draw_text_ex_scaled(font, text, position, font_size, spacing, tint):
-      font = font_fallback(font)
+      font = font_fallback(font, text)
       return rl._orig_draw_text_ex(font, text, position, font_size * FONT_SCALE, spacing, tint)
 
     vars(rl).update(draw_text_ex=_draw_text_ex_scaled)

@@ -21,7 +21,7 @@ def _create_radar_can_parser(CP):
 
   messages.append(('STATUS_MSG', 10))
 
-  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 1)
+  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 1, store_history=CP.carFingerprint != CAR.TOYOTA_SIENNA_4TH_GEN)
 
 
 class RadarInterface(RadarInterfaceBase):

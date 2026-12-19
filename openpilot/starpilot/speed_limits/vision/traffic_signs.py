@@ -90,7 +90,9 @@ class TrafficSignModelCore(model.VisionModelCore):
   PUBLISHED_SCORE_MARGIN = .001
   STOP_PROJECTION_SHA256 = "f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270"
   ASSET_MANIFEST = (DETECTOR_SHA256, model.VisionModelCore.CLASSIFIER_SHA256, MODEL_SHA256, STOP_PROJECTION_SHA256)
-  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v1\n" + "\n".join(ASSET_MANIFEST) + "\n").encode()).hexdigest() +
+  DSP_MANIFEST_SHA256 = "2a0e342ad1488e16c3a8461df6a500143f832d6afe83735facf62f2b75740ef1"
+  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v2\n" + "\n".join(ASSET_MANIFEST) +
+                             "\n" + DSP_MANIFEST_SHA256 + "\n").encode()).hexdigest() +
               ":" + model.VisionModelCore.CLASSIFIER_SHA256)
   STOP_THRESHOLD = .6
   _speed_face_filter: SpeedFaceVerifier | None = None
@@ -104,9 +106,12 @@ class TrafficSignModelCore(model.VisionModelCore):
     self._speed_face_filter = None
     self._stop_face_filter = None
     super().__init__(is_metric=is_metric, load_classifier=speed_enabled)
-    identity = SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
+    identity = self._load_identity()
     self._stop_face_filter = StopFaceVerifier(identity.net)
     self._speed_face_filter = identity if speed_enabled else None
+
+  def _load_identity(self) -> SpeedFaceVerifier:
+    return SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
 
   def set_speed_enabled(self, enabled):
     if enabled == self.speed_enabled:
@@ -145,6 +150,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def reset(self) -> None:
     super().reset()
     self.stop_detections = ()
+    self.last_speed_proposals = ()
     self._tiny_candidate = None
     self._tiny_recovery = False
     if self._speed_face_filter is not None:
@@ -182,6 +188,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def _collect_detector_classifier_proposals(self, frame_bgr):
     self._tiny_candidate = None
     proposals = super()._collect_detector_classifier_proposals(frame_bgr)
+    self.last_speed_proposals = proposals
     callback = getattr(self, '_stop_ready_callback', None)
     if callback is not None and self.net is not None:
       callback(tuple(self.stop_detections))

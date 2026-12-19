@@ -115,6 +115,52 @@ def _create_ccnc_adrv_message(car_fingerprint, address: int, bus: int, counter: 
   d[1] = (crc >> 8) & 0xFF
   return CanData(address, bytes(d), bus)
 
+def create_wind_cluster_keepalive(CAN, counter: int) -> CanData:
+  # Factory Wind standby matches the Ioniq 5 PE cluster packet exactly.
+  return _create_ccnc_adrv_message(CAR.HYUNDAI_IONIQ_5_PE, 0x1E0, CAN.ECAN, counter)
+
+
+def create_wind_adrv_keepalives(CAN, frame: int) -> list[CanData]:
+  return [_create_ccnc_adrv_message(CAR.HYUNDAI_IONIQ_5_PE, address, CAN.ECAN, frame // 20)
+          for address in (0x345, 0x38C)] if frame % 20 == 0 else []
+
+
+_WIND_PARKED_ADRV = {
+  0x100: (1, "000000000000210000000000fb02000070ffff0008000000"),
+  0x500: (20, "00000000000000000000000000000000"),
+  0x160: (2, "0000000000000000fffc0100a8001000"),
+  0x161: (5, "000000c000000000c0fff0c003000040000000000000000000ff000000000000"),
+  0x162: (5, "0000002700000000c0ff00000000000000000000000000000000000000000000"),
+  0x1BA: (5, "0000000000000088020000000000000000010000000000ff"),
+  0x1E5: (5, "00000000000000000000220300000080"),
+  0x1EA: (5, "000000080000000000000000000000ff000000000000000000000000000f0f00"),
+  0x200: (5, "0000000c401b0000"),
+  0x1DA: (100, "0000002200310000000000000000000000000000000000000000000000000000"),
+}
+_WIND_ACAN_ADRV = (0x100, 0x500)
+
+
+def _wind_parked_frame(address: int, bus: int, counter: int) -> CanData:
+  d = bytearray.fromhex(_WIND_PARKED_ADRV[address][1])
+  d[2] = counter & 0xFF
+  crc = hkg_can_fd_checksum(address, None, d)
+  d[0], d[1] = crc & 0xFF, (crc >> 8) & 0xFF
+  return CanData(address, bytes(d), bus)
+
+
+def create_wind_parked_adrv_messages(CAN, frame: int, parked: bool) -> list[CanData]:
+  ret = []
+  for address, (period, _) in _WIND_PARKED_ADRV.items():
+    if frame % period != 0:
+      continue
+    if address in _WIND_ACAN_ADRV:
+      if parked:
+        ret += [_wind_parked_frame(address, bus, frame // period) for bus in (CAN.ACAN, CAN.CAM)]
+    else:
+      ret.append(_wind_parked_frame(address, CAN.ECAN, frame // period))
+  return ret
+
+
 def _set_ccnc_message_signals(packer, message_name: str, dat: bytearray, values: dict) -> None:
   dbc_msg = packer.dbc.name_to_msg[message_name]
   for name, value in values.items():

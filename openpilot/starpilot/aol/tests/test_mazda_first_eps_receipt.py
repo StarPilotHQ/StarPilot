@@ -43,3 +43,60 @@ def test_first_eps_frame_with_previous_active_receipt(stop, fault):
   set_events(resumed)
   assert not feedback.observe(resumed, cp, cs, now + 100_000_000, latched=True, intent_producer_session=PRODUCER)
   assert output(cs, grant).lateral_active
+
+
+@pytest.mark.parametrize('fault', [None, 'native_denied', 'permanent_eps', 'critical_event'])
+def test_eps_reblock_on_first_recovered_axis(fault):
+  cp, cs, feedback = setup(acc=True)
+  cs.steerFaultTemporary = True
+  stamp = NOW + 10_000_000
+  withdrawn, _ = sample(cp, stamp, stamp, 2, active=False, requested=False, allowed=False, event_stamp=stamp)
+  set_events(withdrawn, {'name': 'steerTempUnavailableSilent'})
+  assert not feedback.observe(withdrawn, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER)
+
+  cs.steerFaultTemporary = False
+  stamp += 10_000_000
+  recovery, _ = sample(cp, stamp, stamp, 3, active=False, requested=False, allowed=False, event_stamp=stamp)
+  set_events(recovery)
+  assert not feedback.observe(recovery, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER)
+
+  cs.steerFaultTemporary = True
+  cs.steerFaultPermanent = fault == 'permanent_eps'
+  stamp += 10_000_000
+  reblocked, native = sample(cp, stamp, stamp, 4, allowed=fault != 'native_denied', event_stamp=stamp)
+  set_events(reblocked, *([{'name': 'canError', 'immediateDisable': True}] if fault == 'critical_event' else []))
+  assert feedback.observe(reblocked, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER) == bool(fault)
+  assert not output(cs, native).lateral_active
+
+  if fault is None:
+    cs.steerFaultTemporary = False
+    stamp += 10_000_000
+    resumed, grant = sample(cp, stamp, stamp, 5, event_stamp=stamp)
+    set_events(resumed)
+    assert not feedback.observe(resumed, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER)
+    assert output(cs, grant).lateral_active
+
+
+@pytest.mark.parametrize('fault', [None, 'different_event', 'cancel', 'gas'])
+def test_brake_release_during_eps_pause_keeps_only_the_accepted_brake_event(fault):
+  cp, cs, feedback = setup()
+  cs.steerFaultTemporary = cs.brakePressed = True
+  brake = {'name': 'pedalPressed', 'userDisable': True}
+  events = (brake, {'name': 'steerTempUnavailableSilent'})
+  event_stamp = NOW + 10_000_000
+  stamp = NOW + 60_000_000
+  held, _ = sample(cp, stamp, stamp, 2, active=False, requested=False, allowed=False, event_stamp=event_stamp)
+  set_events(held, *events)
+  assert not feedback.observe(held, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER)
+
+  cs.brakePressed = False
+  cs.gasPressed = fault == 'gas'
+  stamp += 10_000_000
+  released, native = sample(cp, stamp, stamp, 3, active=False, requested=False, allowed=False,
+                            event_stamp=stamp if fault == 'different_event' else event_stamp)
+  set_events(released, *events, *([{'name': 'buttonCancel', 'userDisable': True}] if fault == 'cancel' else []))
+  lost = feedback.observe(released, cp, cs, stamp, latched=True, intent_producer_session=PRODUCER)
+  assert (feedback.mazda_restriction_native_ns == native.observedMonoTime) == (fault is None)
+  if fault is None:
+    assert not lost
+  assert not output(cs, native).lateral_active

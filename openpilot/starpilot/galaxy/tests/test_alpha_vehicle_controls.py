@@ -41,6 +41,7 @@ def test_alpha_current_supported_config_stays_visible_and_can_enable_then_disabl
       for expected in ('On', 'Off'):
         page, index = alpha_row(gateway)
         assert page['rows'][index]['available']
+        assert page['rows'][index]['level'] == 'simple'
         intent = gateway.preview(page['view'], index, 0, 'session', b'generation', value=expected)
         assert intent['proposed'] == expected
         assert 'Emergency Braking' in intent['question']
@@ -87,5 +88,21 @@ def test_alpha_parked_authority_revocation_rejects_pending_save():
       assert not params.get_bool('OnroadCycleRequested')
       page, index = alpha_row(gateway)
       assert not page['rows'][index]['available']
+    finally:
+      gateway.close()
+
+
+def test_early_crosstrek_explains_factory_cruise_without_offering_alpha_control():
+  with OpenpilotPrefix():
+    params, state, gateway = fixture('SUBARU_CROSSTREK_2018')
+    try:
+      assert state.cp.pcmCruise and not state.cp.alphaLongitudinalAvailable and not state.cp.openpilotLongitudinalControl
+      page, index = alpha_row(gateway)
+      row = page['rows'][index]
+      assert row['value'] == 'Unavailable'
+      assert not row['available'] and not row['action']
+      assert 'factory EyeSight cruise' in row['reason']
+      assert all(feature in row['reason'] for feature in ('End to End', 'Enhanced Stops', 'Curve Speed Controller'))
+      assert not params.get_bool(KEY)
     finally:
       gateway.close()

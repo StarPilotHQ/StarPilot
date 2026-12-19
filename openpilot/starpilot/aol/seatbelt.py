@@ -4,6 +4,7 @@ def seatbelt_lateral_soft_event_allowed(cp, cs, intent, native, event, *, source
   from opendbc.car.structs import car
   from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
   from openpilot.starpilot.aol.vehicle import policy_for
+  from openpilot.starpilot.car.volkswagen.aol import known_mqb_park_pause
   from openpilot.cereal import log
   from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, native_inventory_matches_cp
   try:
@@ -12,7 +13,8 @@ def seatbelt_lateral_soft_event_allowed(cp, cs, intent, native, event, *, source
                         cs.gearShifter == gears.manumatic)
     paused_gear = bool(gear_pause is True and (cs.gearShifter in
                        (gears.drive, gears.low, gears.sport, gears.brake, gears.neutral, gears.reverse) or
-                       legacy_manumatic))
+                       legacy_manumatic or
+                       cs.gearShifter == gears.park and known_mqb_park_pause(cp, cs)))
     paused_native = bool(paused_gear and native is not None and
                          not native.requestedLateral and not native.lateralAllowed and
                          not native.requestedLongitudinal and not native.longitudinalAllowed)

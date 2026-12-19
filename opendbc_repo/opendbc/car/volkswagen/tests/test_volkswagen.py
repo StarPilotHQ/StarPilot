@@ -35,6 +35,66 @@ class TestVolkswagenHCAMitigation(unittest.TestCase):
         expected_torque = actuator_value - (1, -1)[actuator_value < 0] if should_nudge else actuator_value
         assert hca_mitigation.update(actuator_value, actuator_value) == expected_torque, f"{frame=}"
 
+class TestMqbRadarAccFault(unittest.TestCase):
+  def test_gateway_alpha_long_requires_live_cluster_confirmation(self):
+    for alpha in (False, True):
+      with self.subTest(alpha=alpha):
+        self.check_gateway_radar_fault(alpha)
+
+  def check_gateway_radar_fault(self, alpha):
+    fingerprint = {bus: {} for bus in range(8)}
+    fingerprint[0][0xAD] = 8
+    fingerprint[1][0xFD] = 8
+    cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+    dbc = DBC[CAR.SKODA_KODIAQ_MK1]
+    state = CarState(cp)
+    parsers = state.get_can_parsers(cp)
+    state.update(parsers)
+    packer = CANPacker(dbc[Bus.pt])
+
+    def update(seconds, status, text=None, corrupt=False):
+      frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": 3}),
+                packer.make_can_msg("ACC_06", 2, {"ACC_Status_ACC": status, "ACC_Typ": 2})]
+      if text is not None:
+        address, payload, bus = packer.make_can_msg("ACC_04", 2, {"ACC_Texte": text})
+        frames.append((address, bytes([payload[0] ^ 1]) + payload[1:] if corrupt else payload, bus))
+      now = round(seconds * 1e9)
+      for parser in parsers.values():
+        parser.update((now, frames))
+      state.out = state.update(parsers).as_reader()
+
+    update(1.00, 3, 1)
+    self.assertFalse(state.out.accFaulted)
+    update(1.20, 7)
+    self.assertFalse(state.out.accFaulted)
+    update(1.22, 7, 1, corrupt=True)
+    self.assertFalse(state.out.accFaulted)
+    update(1.24, 7, 1)
+    self.assertEqual(state.out.accFaulted, alpha)
+    update(1.26, 7, 0)
+    self.assertEqual(state.out.accFaulted, alpha)
+
+    if alpha:
+      control = structs.CarControl(latActive=True, longActive=True)
+      control.actuators.torque = 0.3
+      control.actuators.accel = -0.8
+      controller = CarController(dbc, cp)
+      for mode in ("stopping", "pid"):
+        control.actuators.longControlState = mode
+        controller.frame = 0
+        _, sent = controller.update(control.as_reader(), state, 1_280_000_000)
+        observed = CANParser(dbc[Bus.pt], [("ACC_06", 0), ("ACC_07", 0), ("HCA_01", 0)], 0)
+        self.assertEqual(observed.update((1_280_000_000, sent)), {0x122, 0x12E, 0x126})
+        self.assertEqual(observed.vl["ACC_06"]["ACC_Status_ACC"], 6)
+        self.assertEqual(observed.vl["ACC_06"]["ACC_StartStopp_Info"], 0)
+        self.assertAlmostEqual(observed.vl["ACC_06"]["ACC_Sollbeschleunigung_02"], 3.01)
+        self.assertEqual(observed.vl["ACC_07"]["ACC_Anforderung_HMS"], 0)
+        self.assertEqual(observed.vl["HCA_01"]["HCA_01_LM_Offset"], 0)
+
+    update(1.30, 2, 0)
+    self.assertFalse(state.out.accFaulted)
+
+
 class TestVolkswagenPlatformConfigs(unittest.TestCase):
   MEB_BATCH = (CAR.VOLKSWAGEN_ID3_MK1, CAR.VOLKSWAGEN_ID3_MK2,
                CAR.AUDI_Q4_MK1, CAR.AUDI_Q4_MK2,
@@ -225,3 +285,31 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
 
                 expected_matches = {platform} if should_match else set()
                 assert expected_matches == matches, "Bad match"
+
+
+class TestMqbEpsForwarding(unittest.TestCase):
+  def test_gateway_eps_source_follows_steering_ownership(self):
+    for alpha in (False, True):
+      for aol in (False, True):
+        with self.subTest(alpha=alpha, aol=aol):
+          fingerprint = {bus: {} for bus in range(8)}
+          fingerprint[0][0xAD] = fingerprint[1][0xFD] = fingerprint[2][0x126] = 8
+          cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+          controller = CarController(DBC[CAR.SKODA_KODIAQ_MK1], cp)
+          if aol:
+            cp.safetyConfigs[-1].safetyParam |= 8
+            cp.alternativeExperience = 32
+          state = CarState(cp)
+          state.out = state.update(state.get_can_parsers(cp)).as_reader()
+          for active, torque, fault in ((False, 0., False), (True, 0., False), (True, .3, False),
+                                        (True, .3, True), (False, 0., False)):
+            cs = state.out.as_builder()
+            cs.accFaulted = fault
+            state.out = cs.as_reader()
+            control = structs.CarControl(latActive=active)
+            control.actuators.torque = torque
+            controller.frame = 0
+            _, sent = controller.update(control.as_reader(), state, 1_000_000_000)
+            owns = active and torque != 0 and not (alpha and fault)
+            self.assertEqual(sum(addr == 0x9F and bus == 2 for addr, _, bus in sent), int(not aol or owns))
+            self.assertEqual(sum(addr == 0x397 and bus == 0 for addr, _, bus in sent), int(not aol or owns))

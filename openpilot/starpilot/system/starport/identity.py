@@ -21,6 +21,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+# The old Polestar 2 fix, now the Unacknowledged video toggle for every car; a comma that had it on keeps it on.
+LEGACY_UNACKED_RULE = "polestar_ps2_aar_301433653"
+
 
 def boot_id() -> str:
   try:
@@ -157,6 +160,7 @@ DEFAULT_CONFIG = {
   "receiver_name": "",
   "companion_address": "",    # explicitly selected bonded car used before a separate wireless adapter
   "companion_name": "",
+  "companion_learned": False,  # the companion was learned from a car that kept its own screen, not chosen
   "rfcomm_channel": 0,         # 0 = discover through SDP (normal); set only to work around a broken SDP record
   "verify_head_unit": False,   # verify the car's certificate against root-cert.pem when present
   "connection": "wireless",    # "wireless": Bluetooth + the car's Wi-Fi; "wired": USB cable from the car to the comma's USB-C port;
@@ -246,8 +250,10 @@ def load_config(path: Path | None = None) -> dict:
   config["wired_handsfree"] = config["wired_handsfree"] is True
   config["usb_phone"] = config["usb_phone"] is True
   config["head_unit_experiments"] = config["head_unit_experiments"] is True
-  config["head_unit_experiment_rules"] = sorted({str(rule)[:64] for rule in config["head_unit_experiment_rules"]
-                                                 if isinstance(rule, str)})[:16]
+  rules = {str(rule)[:64] for rule in config["head_unit_experiment_rules"] if isinstance(rule, str)}
+  if config["head_unit_experiments"] and LEGACY_UNACKED_RULE in rules:
+    config["unacked_video"] = True
+  config["head_unit_experiment_rules"] = sorted(rules - {LEGACY_UNACKED_RULE})[:16]
   if config["rate_control"] not in ("cbr", "vbr"):
     config["rate_control"] = "cbr"
   config["render_profile_kb"] = max(16, min(4096, int(config["render_profile_kb"])))

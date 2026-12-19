@@ -52,6 +52,8 @@ class RivianStockCardIntent(AolCardIntent):
     else:
       self._perform(action)
 
+  controller_aol_action = _cancel_action
+
   def update(self, CS, **kwargs):
     # The stalk UP_1 producer owns these actions. No availability/Main edge
     # is converted into a button, and no received cancel echo can arm a session.

@@ -400,3 +400,9 @@ Mode changes validate replacement networks before use and discard previous
 evidence. Scheduling, processing cooldown, source clocks, thresholds and
 confirmation rules are unchanged. This execution change does not establish
 loaded Controls performance or a camera frame-rate guarantee.
+
+## Selective sign DSP backend
+
+The supported comma four AGNOS 20.8.3 path uses Prabhaav Pillai’s PAN96 sign detector and Danny Irwin’s sign DSP worker and feature decoders. The DSP runtime and the two shipped-detector feature DLCs come from StarPilot’s `vasm-dsp` at `e390098429669f324816c5507f51be80b4dfd980`. The worker source and ARM64 build helper are in `tools/dsp/`. The corresponding Qualcomm headers and runtime are from comma’s pinned SNPE 1.61.0.3358 distribution as documented in that branch.
+
+PAN96 was fine-tuned and quantized with SNPE 1.59.0.3230. Training and calibration recordings and tensors remain private. The CPU speed confirmation projection retains only `output0` from the shipped joint detector. Its classifier and identity checks reuse the shipped assets. The CPU confirms possible STOP proposals and weak speed results that disagree with PAN96, along with ambiguous panel context. `dsp_manifest.json` pins the runtime, decoders and projections.

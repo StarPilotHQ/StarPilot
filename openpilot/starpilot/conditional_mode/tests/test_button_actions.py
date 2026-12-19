@@ -54,8 +54,8 @@ class ButtonActionsTests(unittest.TestCase):
     self.assertTrue(runtime_map_ready(self.snapshot()))
     for key in MEDIA_KEYS:
       with self.subTest(key=key):
-        self.assertTrue(self.write(key, "Cycle conditional mode").verified)
-        self.assertEqual(read_saved(self.params, key, 8), (b"5", True))
+        self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+        Path(self.params.get_param_path(key)).write_bytes(b"5")
         self.assertEqual(getattr(read_button_map(self.params, include_ioniq_media=True),
                                  {"ModeButtonControl": "mode", "LongModeButtonControl": "mode_long",
                                   "VeryLongModeButtonControl": "mode_very_long", "StarButtonControl": "custom",
@@ -65,18 +65,18 @@ class ButtonActionsTests(unittest.TestCase):
         self.assertEqual(read_saved(self.params, key, 8), (b"0", True))
         self.assertTrue(self.write(key, "Toggle traffic mode").verified)
         self.assertEqual(read_saved(self.params, key, 8), (b"6", True))
-        self.assertEqual(display_action(b"6")[:2], ("Toggle traffic mode", ("Off", "Cycle conditional mode", "Toggle traffic mode", "Switchback Mode")))
+        self.assertEqual(display_action(b"6")[:2], ("Toggle traffic mode", ("Off", "Toggle traffic mode", "Switchback Mode")))
         self.assertTrue(self.write(key, "Off").verified)
 
   def test_corrupt_or_unsupported_saved_value_requires_explicit_repair(self):
     key = MEDIA_KEYS[0]
     Path(self.params.get_param_path(key)).write_bytes(b"05")
     self.assertEqual(display_action(self.snapshot().raw(key)), ("Unsupported saved action", (), "Off"))
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
     self.assertTrue(self.write(key, "Off").verified)
     Path(self.params.get_param_path(key)).write_bytes(b"14")
     self.assertEqual(display_action(self.snapshot().raw(key))[2], "Off")
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
     self.assertTrue(self.write(key, "Off").verified)
     self.assertFalse(self.write(key, "Pause longitudinal").committed)
     self.assertFalse(self.write("CancelButtonControl", "Off").committed)
@@ -85,7 +85,7 @@ class ButtonActionsTests(unittest.TestCase):
     key = MEDIA_KEYS[0]
     Path(self.params.get_param_path(CONFIG_KEY)).write_bytes(b'{"version":9}')
     self.assertFalse(self.write(key, "Off").committed)
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
     Path(self.params.get_param_path(CONFIG_KEY)).unlink()
     Path(self.params.get_param_path(SAFE_KEY)).write_bytes(b"yes")
     self.assertFalse(self.write(key, "Off").committed)
@@ -94,21 +94,21 @@ class ButtonActionsTests(unittest.TestCase):
     key = MEDIA_KEYS[0]
     captured = self.snapshot()
     Path(self.params.get_param_path("LongStarButtonControl")).write_bytes(b"5")
-    self.assertFalse(self.write(key, "Cycle conditional mode", captured).committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode", captured).committed)
     self.assertIsNone(read_saved(self.params, key, 8)[0])
     captured = self.snapshot()
     Path(self.params.get_param_path("CancelButtonControl")).write_bytes(b"5")
     self.assertFalse(runtime_map_ready(self.snapshot()))
     self.assertIsNone(read_button_map(self.params, include_ioniq_media=True))
-    self.assertFalse(self.write(key, "Cycle conditional mode", captured).committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode", captured).committed)
     captured = self.snapshot()
     self.params.put_bool(SAFE_KEY, True, block=True)
-    self.assertFalse(self.write(key, "Cycle conditional mode", captured).committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode", captured).committed)
     self.parked = False
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
     self.parked = True
     self.cp.flags = int(self.cp.flags & ~HyundaiFlags.CANFD_LKA_STEER_MSG)
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
 
   def test_unreadable_source_and_commit_uncertainty(self):
     key = MEDIA_KEYS[0]
@@ -120,10 +120,10 @@ class ButtonActionsTests(unittest.TestCase):
     path.write_bytes(b"0")
     from openpilot.starpilot import saved_document
     with patch.object(saved_document.os, "fsync", side_effect=[None, OSError("post-rename failure")]):
-      result = self.write(key, "Cycle conditional mode")
+      result = self.write(key, "Toggle traffic mode")
     self.assertTrue(result.committed)
     self.assertFalse(result.verified)
-    self.assertEqual(path.read_bytes(), b"5")
+    self.assertEqual(path.read_bytes(), b"6")
 
   def test_all_dependencies_captured_once_and_nonregular_source(self):
     sources = self.snapshot()
@@ -131,7 +131,7 @@ class ButtonActionsTests(unittest.TestCase):
     key = MEDIA_KEYS[0]
     Path(self.params.get_param_path(key)).mkdir()
     self.assertFalse(self.snapshot().readable)
-    self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+    self.assertFalse(self.write(key, "Toggle traffic mode").committed)
 
   def test_stage_to_lock_rechecks_parked_cp_and_config(self):
     from openpilot.starpilot import saved_document
@@ -153,7 +153,7 @@ class ButtonActionsTests(unittest.TestCase):
             path.write_bytes(b'{"version":9}')
           return result
         with patch.object(saved_document.os, "fsync", side_effect=change_at_stage):
-          self.assertFalse(self.write(key, "Cycle conditional mode").committed)
+          self.assertFalse(self.write(key, "Toggle traffic mode").committed)
         self.assertFalse(Path(self.params.get_param_path(key)).exists())
 
 

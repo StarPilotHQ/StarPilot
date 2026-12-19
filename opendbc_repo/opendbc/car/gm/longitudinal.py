@@ -25,6 +25,7 @@ class PedalStartEvidence:
   traffic_mode: bool = False
   custom_acceleration: bool = False
   profile_max_accel: float | None = None
+  stopped_lead_approach: float = 0.0
 
 
 class GMPedalStartPolicy:
@@ -133,7 +134,7 @@ class GMPedalLongitudinalPolicy:
     sat_pushing_upper = at_pos_sat and error > 0.05
     return self.integrator_hold_frames > 0 or sat_pushing_lower or sat_pushing_upper
 
-  def feedforward(self, target: float, speed: float, last_output: float) -> float:
+  def feedforward(self, target: float, speed: float, last_output: float, *, stopped_lead_approach: float = 0.0) -> float:
     gain = PEDAL_FEEDFORWARD_GAIN
     if self.friction_variant and target < 0.0:
       regen_limit = _interp(speed, REGEN_SPEED, REGEN_LIMIT)
@@ -146,6 +147,12 @@ class GMPedalLongitudinalPolicy:
         gap_restore = _interp(gap, (0.2, 0.6, 1.0, 1.6), (0.0, 0.25, 0.60, 1.0))
         speed_factor = _interp(speed, (5.0, 8.0, 12.0, 18.0), (0.0, 0.35, 0.75, 1.0))
         restore = max(restore, max(target_restore, gap_restore) * speed_factor)
+      if stopped_lead_approach > 0.0:
+        # Carry more of the planner request into the final approach, where the
+        # pedal gain and high-speed restore otherwise soften braking.
+        approach_speed = _interp(speed, (1.5, 4.0, 8.0, 12.0), (0.0, 1.0, 1.0, 0.0))
+        approach_demand = _interp(-target, (1.0, 2.25), (0.0, 0.75))
+        restore = max(restore, stopped_lead_approach * approach_speed * approach_demand)
       gain += (1.0 - gain) * float(np.clip(restore, 0.0, 1.0))
     return target * gain
 

@@ -6,6 +6,7 @@ from typing import TypedDict, cast
 from types import SimpleNamespace
 from functools import lru_cache
 import struct
+import math
 
 from capnp.lib.capnp import _DynamicListReader, _DynamicStructReader
 from openpilot.cereal import custom, messaging
@@ -176,6 +177,15 @@ def _read_effect_trace(row):
   ).validate()
 
 
+@lru_cache(maxsize=16)
+def _stage_value_template(names):
+  evidence = custom.LearningControlEvidence.new_message()
+  rows = evidence.init('stageValues', len(names))
+  for row, name in zip(rows, names, strict=True):
+    row.name = name
+  return evidence.as_reader()
+
+
 def write_control(parent, evidence):
   from openpilot.starpilot.flm.route_recording import encode, MAX_ROUTE_STAGE_VALUES
 
@@ -254,12 +264,20 @@ def write_control(parent, evidence):
   # and the validation above remain unchanged.
   wire = parent.init('learningEvidence')
   for name, value in payload.items():
-    if name in ('replaySnapshot', 'replayInputs', 'stageValues'):
+    if name == 'stageValues':
+      stages = cast(list[tuple[str, float]], value)
+      # Copy the immutable field names in one operation and fill the observed values.
+      wire.stageValues = _stage_value_template(tuple(field for field, _ in stages)).stageValues
+      rows = wire.stageValues
+      for i, (_, item) in enumerate(stages):
+        if item != 0. or math.copysign(1., item) < 0.:
+          rows[i].value = item
+    elif name in ('replaySnapshot', 'replayInputs'):
       nested_values = cast(list[tuple[str, object]], value)
       rows = wire.init(name, len(nested_values))
       for row, (field, item) in zip(rows, nested_values, strict=True):
         row.name = field
-        kind = 'value' if name == 'stageValues' else 'boolean' if type(item) is bool else 'text' if type(item) is str else 'number'
+        kind = 'boolean' if type(item) is bool else 'text' if type(item) is str else 'number'
         setattr(row, kind, item)
     else:
       setattr(wire, name, value)
@@ -362,22 +380,26 @@ def read_control(event):
 def write_applied(parent, evidence):
   if not isinstance(evidence, AppliedEvidence) or not finite(evidence.applied):
     raise ValueError('applied evidence')
-  parent.appliedEvidence = {
-    'version': VERSION,
-    'controlMonoTime': evidence.control_ns,
-    'sourceStateMonoTime': evidence.state_ns,
-    'appliedMonoTime': evidence.apply_ns,
-    'domain': _string(evidence.domain),
-    'applied': evidence.applied,
-    **{name: getattr(evidence, name) for name in ('valid', 'active', 'override', 'fault', 'limited')},
-    'nativeAllowed': evidence.native_allowed,
-    'carrierFrame': evidence.carrier_frame,
-    'carrierObservedMonoTime': evidence.carrier_observed_ns,
-  }
+  domain = _string(evidence.domain)
+  wire = parent.init('appliedEvidence')
+  wire.version = VERSION
+  wire.controlMonoTime = evidence.control_ns
+  wire.sourceStateMonoTime = evidence.state_ns
+  wire.appliedMonoTime = evidence.apply_ns
+  wire.domain = domain
+  wire.applied = evidence.applied
+  wire.valid = evidence.valid
+  wire.active = evidence.active
+  wire.override = evidence.override
+  wire.fault = evidence.fault
+  wire.limited = evidence.limited
+  wire.nativeAllowed = evidence.native_allowed
+  wire.carrierFrame = evidence.carrier_frame
+  wire.carrierObservedMonoTime = evidence.carrier_observed_ns
   if evidence.projection is not None:
     from openpilot.starpilot.flm.projection_wire import write_projection
 
-    parent.appliedEvidence.projection = write_projection(evidence.projection)
+    wire.projection = write_projection(evidence.projection)
 
 
 def _read_projection(value):

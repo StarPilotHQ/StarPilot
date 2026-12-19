@@ -1,14 +1,11 @@
 // Coordinates are saved in the unmirrored source camera frame. The editor is mirrored for the driver.
-export const FORMATS = [[1928, 1208], [1344, 760]]
+import { supportedCameraFormat, sourcePoint as cameraSourcePoint } from "./camera-geometry.js"
+export { FORMATS } from "./camera-geometry.js"
 export const displaySide = (cameraSide) => cameraSide === "cameraRight" ? "Vehicle left (camera right)" :
   cameraSide === "cameraLeft" ? "Vehicle right (camera left)" : ""
 
 export function sourcePoint(clientX, clientY, rect, width, height) {
-  if (!(rect?.width > 0 && rect.height > 0) || !FORMATS.some(([w, h]) => w === width && h === height)) return null
-  const x = (clientX - rect.left) / rect.width
-  const y = (clientY - rect.top) / rect.height
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return null
-  return [Math.round((1 - x) * width), Math.round(y * height)]
+  return cameraSourcePoint(clientX, clientY, rect, width, height, true)
 }
 
 const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -41,7 +38,7 @@ export function validPolygon(points, width, height) {
 }
 
 export function annotationDraft(width, height, cameraLeft, cameraRight) {
-  if (!FORMATS.some(([w, h]) => w === width && h === height)) return null
+  if (!supportedCameraFormat(width, height)) return null
   if (!Array.isArray(cameraLeft) || !Array.isArray(cameraRight) ||
       (!cameraLeft.length && !cameraRight.length) ||
       (cameraLeft.length && !validPolygon(cameraLeft, width, height)) ||

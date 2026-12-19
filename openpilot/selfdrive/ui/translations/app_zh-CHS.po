@@ -1031,9 +1031,9 @@ msgstr "在有最新前车和停车信息时，辅助巡航停车后的自动恢
 msgid "Assists automatic resume from a cruise-controlled stop. Requires StarPilot speed control; applies after the next startup"
 msgstr "辅助从巡航停车状态自动恢复行驶。需要 StarPilot 速度控制；下次启动后生效"
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Assists lead departure and standstill hold with factory ACC. Applies after the next startup."
-msgstr "配合原厂 ACC 辅助前车起步和静止保持。下次启动后生效。"
+#: openpilot/starpilot/ui/vehicle_feature_rows.py
+msgid "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup."
+msgstr "辅助原厂自适应巡航在停车时保持静止。恢复行驶由原厂系统控制。下次启动后生效。"
 
 #: openpilot/starpilot/galaxy/web/js/logs.js
 #: openpilot/starpilot/galaxy/web/js/sentry.js

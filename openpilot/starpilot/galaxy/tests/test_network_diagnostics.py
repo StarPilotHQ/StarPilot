@@ -119,6 +119,51 @@ class TestNetworkDiagnostics(unittest.TestCase):
     self.assertIn('Advertiser journal unavailable', partial)
     self.assertIn('192.168.50.21', partial)
 
+  def test_connection_capture_reports_wifi_history_without_private_values(self):
+    source, _ = self.addresses([interface()])
+    nm = [{'MESSAGE': "<info>  [1764518400.1] device (wlan0): state change: activated -> deactivating (reason 'ssid-not-found', " +
+                      "sys-iface-state: 'managed')", '__REALTIME_TIMESTAMP': '1764518400000000'},
+          {'MESSAGE': 'wlan0: CTRL-EVENT-DISCONNECTED bssid=aa:bb:cc:dd:ee:ff reason=4 locally_generated=1'},
+          {'MESSAGE': 'wlan0: CTRL-EVENT-BEACON-LOSS'},
+          {'MESSAGE': "<info>  [1764518460.1] device (wlan0): supplicant interface state: completed -> disconnected"},
+          {'MESSAGE': "<info>  [1764518465.1] device (wlan0): supplicant interface state: associated -> 4way_handshake"},
+          {'MESSAGE': "<info>  [1764518470.1] device (wlan0): Activation: starting connection 'HomeNetwork' (uuid)"},
+          {'MESSAGE': "<info>  [1764518480.1] device (wlan0): state change: config -> ip-config (reason 'none', sys-iface-state: 'managed')"}]
+
+    def run(args, **_kwargs):
+      if args[0] == 'nmcli':
+        return SimpleNamespace(stdout=b' :40:5180 MHz\n*:62:2437 MHz\n')
+      if args[0] == 'journalctl' and 'NetworkManager.service' in args:
+        return SimpleNamespace(stdout='\n'.join(map(json.dumps, nm)).encode())
+      return SimpleNamespace(stdout=b'[]')
+
+    text = connection_capture(source.snapshot(), run=run, hotspot=lambda: {'enabled': True, 'state': 'active', 'channel': 6},
+                              netwatch=lambda: {'link': 'wifi', 'wifi': True, 'cellular': False, 'changes': 7, 'changedAt': 1764518400.0})['text']
+    self.assertIn('wlan0 link now: signal 62%, 2437 MHz', text)
+    self.assertIn('network changes since boot: 7; last change: 2025-11-30T16:00:00+00:00', text)
+    self.assertIn('Galaxy hotspot: on; state=active, channel 6', text)
+    self.assertIn('wlan0 drops from connected: 1', text)
+    self.assertIn('2025-11-30T16:00:00+00:00 wlan0 activated -> deactivating (reason ssid-not-found)', text)
+    self.assertIn('wlan0 disconnected (reason code 4, by comma)', text)
+    self.assertIn('wlan0 beacon loss', text)
+    self.assertIn('wlan0 supplicant completed -> disconnected', text)
+    self.assertIn('wlan0 supplicant associated -> 4way_handshake', text)
+    self.assertIn('wlan0 config -> ip-config (reason none)', text)
+    for private_value in ('aa:bb:cc:dd:ee:ff', 'HomeNetwork'):
+      self.assertNotIn(private_value, text)
+
+    def missing(*_args, **_kwargs):
+      raise FileNotFoundError()
+
+    def broken():
+      raise OSError()
+
+    partial = connection_capture(source.snapshot(), run=missing, hotspot=broken, netwatch=dict)['text']
+    self.assertIn('wlan0 link now: unavailable', partial)
+    self.assertIn('Internet link watcher: not reporting', partial)
+    self.assertIn('Galaxy hotspot: unavailable', partial)
+    self.assertIn('Wi-Fi journal unavailable', partial)
+
   def test_console_uses_exact_readonly_launcher_pane_and_cache(self):
     source, calls = self.console(b'first\nsecond\n')
     result = source.snapshot()

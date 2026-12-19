@@ -102,7 +102,7 @@
       "guard_source_blob": "e9113b0c1e44d0975721a3ae165fdf056a7a106e",
       "guard_source_path": "openpilot/starpilot/system/starport/tests/test_gpu_nv12.py",
       "reason": "Skipped: STARPILOT_AUTO_GL_TEST=1 enables tests requiring a real graphics context",
-      "source_blob": "92db495f2fdadcd961a92da8bbdb2118a0085a81"
+      "source_blob": "9ca0f51ed21504fa5fee5db47e4c74de493e7f8c"
     },
     "openpilot/starpilot/ui/tests/test_onroad_map.py::test_overlay_opacity_fades_map_background": {
       "basis": "Re-audited unchanged map GPU test bodies and shared fixture alias; software EGL setup through ff5342ca; exact environment guard unchanged; skipped remains unavailable, never passed",
@@ -110,7 +110,7 @@
       "guard_source_blob": "e9113b0c1e44d0975721a3ae165fdf056a7a106e",
       "guard_source_path": "openpilot/starpilot/system/starport/tests/test_gpu_nv12.py",
       "reason": "Skipped: STARPILOT_AUTO_GL_TEST=1 enables tests requiring a real graphics context",
-      "source_blob": "92db495f2fdadcd961a92da8bbdb2118a0085a81"
+      "source_blob": "9ca0f51ed21504fa5fee5db47e4c74de493e7f8c"
     },
     "openpilot/starpilot/ui/tests/test_onroad_map.py::test_overlay_without_gps_waits_without_drawing_roads": {
       "basis": "Re-audited unchanged map GPU test bodies and shared fixture alias; software EGL setup through ff5342ca; exact environment guard unchanged; skipped remains unavailable, never passed",
@@ -118,7 +118,7 @@
       "guard_source_blob": "e9113b0c1e44d0975721a3ae165fdf056a7a106e",
       "guard_source_path": "openpilot/starpilot/system/starport/tests/test_gpu_nv12.py",
       "reason": "Skipped: STARPILOT_AUTO_GL_TEST=1 enables tests requiring a real graphics context",
-      "source_blob": "92db495f2fdadcd961a92da8bbdb2118a0085a81"
+      "source_blob": "9ca0f51ed21504fa5fee5db47e4c74de493e7f8c"
     },
     "openpilot/starpilot/ui/tests/test_onroad_map.py::test_route_stays_bright_at_minimum_map_opacity": {
       "basis": "Re-audited unchanged map GPU test bodies and shared fixture alias; software EGL setup through ff5342ca; exact environment guard unchanged; skipped remains unavailable, never passed",
@@ -126,10 +126,14 @@
       "guard_source_blob": "e9113b0c1e44d0975721a3ae165fdf056a7a106e",
       "guard_source_path": "openpilot/starpilot/system/starport/tests/test_gpu_nv12.py",
       "reason": "Skipped: STARPILOT_AUTO_GL_TEST=1 enables tests requiring a real graphics context",
-      "source_blob": "92db495f2fdadcd961a92da8bbdb2118a0085a81"
+      "source_blob": "9ca0f51ed21504fa5fee5db47e4c74de493e7f8c"
     }
   },
   "independent_functions": {
+    "openpilot/starpilot/car/tesla/tests/test_pedal_callers.py": {
+      "basis": "Independent host/native setup per parameter case, hosted run 49586983993",
+      "seconds_per_case": 3.0
+    },
     "openpilot/starpilot/car/toyota/tests/test_2aa_forwarded_copy_callers.py": {
       "basis": "6d hosted shard8: all60 cases completed in259.223682681 phase seconds; Fresh per-case caller/native state and cleanup source-verified; full in-case timeline remains unchanged.",
       "seconds_per_case": 5.0

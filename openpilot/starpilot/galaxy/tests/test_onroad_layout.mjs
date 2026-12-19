@@ -4,6 +4,7 @@ import * as documentHelpers from "../web/js/onroad-layout-document.js"
 import * as layoutModule from "../web/js/onroad-layout.js"
 import { ONROAD_LAYOUT_TEMPLATE } from "../web/js/onroad-layout-template.js"
 import { readFileSync } from "node:fs"
+import { encodeLayoutBackup, exportLayout } from "../web/js/layout-backup.js"
 import { LayoutWidgetPreview, OnroadLayoutFeed, OnroadLayoutPage, validSnapshot, validDocument, clampPlacement, previewPoint, withAlpha, widgetPalette,
   withDisplay, layoutDocument, previewDocument } from "../web/js/onroad-layout.js"
 import { SettingsPage, SETTINGS_SECTIONS } from "../web/js/settings.js"
@@ -55,7 +56,7 @@ export function snapshot() {
   metadata.roadColorFields = [{ id: 'path', label: 'Path', default: '#30FF9CFF' },
     { id: 'pathEdge', label: 'Path edges', default: '#00FF40FF' }, { id: 'laneLines', label: 'Lane lines', default: '#FFFFFFFF' }]
   metadata.profiles.compact.widgets.speed_limit.visualInsetTop = 32
-  const document = { version: 20, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
+  const document = { version: 23, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
     layouts: Object.fromEntries(Object.entries(metadata.profiles).map(([id, profile]) => [id,
       Object.fromEntries(Object.entries(profile.widgets).map(([key, definition]) => [key,
         { ...definition.default, ...(definition.resizable ? { size: definition.resizable.default } : {}) }]))])) }
@@ -639,10 +640,10 @@ assert.equal(vm.selectedColors.text, "#ABCDEF80")
 // Driving scenes do not leave a CEM editing placeholder behind.
 assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 // The Small screen shows the tap-areas chip under the layout instead of over it.
-assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
-assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
+assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip gx-pill" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
+assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below gx-pill"/)
 // One scene dropdown, grouped, with every scene exactly once.
-assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Automatic End to End", "Speed limit"])
+assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Edit everything", "Preview driving scenario", "Preview Automatic End to End scenario", "Preview speed limit scenario"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
 // Compact exposes its pedal and display-only states just like the large screen.
 vm.state.scene = "slc_display"
@@ -653,6 +654,12 @@ for (const id of ["slc_pedal", "slc_display", "slc_retained"]) assert.ok(smallSc
 assert.ok(smallScenes.includes("slc_unavailable") && smallScenes.includes("slc_disengaged"))
 vm.selectProfile("large")
 assert.equal(vm.sceneGroups.flatMap(group => group.scenes).length, vm.scenes.length)
+// The preview names the one saved layout; scenarios only preview it.
+const layoutName = (projection, profile) => OnroadLayoutPage.computed.layoutName.call({ projection, state: { profile } })
+assert.deepEqual([layoutName(false, "large"), layoutName(false, "compact"), layoutName(true, "large")], ["Big layout", "Small layout", "StarPort layout"])
+assert.match(OnroadLayoutPage.template, /:data-collapsed-label="scene\.shortLabel \|\| scene\.label"/)
+assert.match(OnroadLayoutPage.template, /<template #note>Scenarios only preview your one <strong>\{\{ layoutName \}\}<\/strong>/)
+assert.match(OnroadLayoutPage.template, /<p v-else class="gx-note gx-layout__scenario-note">One scenario · Edits your whole layout<\/p>/)
 assert.match(OnroadLayoutPage.template, /<GalaxySelect class="gx-field gx-field--full" aria-label="Preview scene"/)
 // The widget open in Edit glows; the sources panel is a layout setting, not an on-screen toggle.
 assert.match(OnroadLayoutPage.template, /'is-editing': state\.showEditingAids && state\.inspectorPanel === 'edit' && state\.selected === widget\.id/)
@@ -885,7 +892,7 @@ for (const status of [409, 503, 400]) {
 }
 const timeout = feedFixture(); timeout.feed.start(); await timeout.reply(0); timeout.feed.save(draft)
 const expire = timeout.timers.get(timeout.feed.timer); expire()
-assert.match(timeout.updates.at(-1).error, /result is unknown/)
+assert.match(timeout.updates.at(-1).error, /checks the saved layout/)
 assert.equal(timeout.requests[1].options.signal.aborted, true)
 await timeout.reply(1, { ...snapshot(), document: draft })
 assert.equal(timeout.feed.data.document.layouts.compact.max_speed.x, 0)
@@ -949,7 +956,7 @@ const appSource = readFileSync(new URL("../web/js/app.js", import.meta.url), "ut
 const editorSource = readFileSync(new URL("../web/js/onroad-layout.js", import.meta.url), "utf8")
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))
 assert.ok(appSource.includes("['/theme_maker', '/theme_maker/starport', '/appearance'].includes(route.path)"))
-assert.ok(appSource.includes(':key="route.path" :projection="route.path ==='))
+assert.ok(appSource.includes(`:key="'layout:' + route.path" :projection="route.path ===`))
 assert.ok(appSource.includes('@target="go($event ==='))
 assert.match(appSource, /goFromMenu\(path\)/)
 assert.match(appSource, /requestLeave\(proceed, presentation\)/)
@@ -1305,9 +1312,16 @@ display.vm.undo()
 assert.equal(display.vm.leadColor, "#22CCFFFF")
 display.vm.resetToStock()
 display.vm.state.selected = "current_speed"
-display.vm.setShowMaxSpeed({ target: { checked: false } })
+display.vm.setSpeedDisplay("speed")
 assert.equal(display.vm.state.draft.showMaxSpeed, false)
+assert.equal(display.vm.speedDisplay, "speed")
 assert.equal(validDocument(display.vm.state.draft, display.vm.state.data.metadata), true)
+display.vm.setSpeedDisplay("max")
+assert.deepEqual([display.vm.state.draft.showMaxSpeed, display.vm.state.draft.hideCurrentSpeed, display.vm.speedDisplay], [true, true, "max"])
+display.vm.setSpeedDisplay("hidden")
+assert.equal(display.vm.speedDisplay, "max")
+display.vm.state.draft.showMaxSpeed = false
+assert.equal(display.vm.speedDisplay, "max")
 display.vm.resetToStock()
 assert.deepEqual(display.vm.state.draft, merged.defaults)
 assert.match(OnroadLayoutPage.template, /state\.inspectorPanel = 'display'">Options<\/button>/)
@@ -1491,4 +1505,35 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   vm.changePosition("current_speed", 100, 400)
   assert.equal(cluster.y, 400)
   assert.equal(sign.x, 680)
+}
+
+{
+  const { vm } = editor(), saved = copy(vm.state.draft)
+  const source = copy(saved), [first] = Object.keys(source.layouts.large)
+  source.layouts.large[first].enabled = !source.layouts.large[first].enabled
+  const chosen = async (screen, document) => { const text = await encodeLayoutBackup(screen, document); return { target: { value: "x", files: [{ size: text.length, text: async () => text }] } } }
+  const good = await chosen("large", exportLayout(source, "large", vm.state.data.metadata))
+  await vm.importLayoutFile(good)
+  assert.equal(good.target.value, "")
+  assert.equal(vm.state.fileError, "")
+  assert.equal(vm.state.draft.layouts.large[first].enabled, source.layouts.large[first].enabled)
+  assert.deepEqual(vm.state.draft.layouts.compact, saved.layouts.compact)
+  assert.match(vm.state.notice, /imported into your draft/)
+  assert.equal(vm.canUndo, true)
+  vm.undo()
+  assert.deepEqual(vm.state.draft, saved)
+  assert.equal(vm.state.fileWarning, "")
+  await vm.importLayoutFile(await chosen("compact", exportLayout(source, "compact", vm.state.data.metadata)))
+  assert.match(vm.state.fileError, /Small \(comma four\)/)
+  const older = exportLayout(source, "large", vm.state.data.metadata)
+  older.version = 3
+  delete older.layouts.large[first]
+  await vm.importLayoutFile(await chosen("large", older))
+  assert.match(vm.state.fileWarning, /left off/)
+  assert.equal(vm.state.draft.layouts.large[first].enabled, vm.state.data.metadata.profiles.large.widgets[first].required === true)
+  vm.undo()
+  assert.deepEqual(vm.state.draft, saved)
+  vm.selectProfile("compact")
+  assert.equal(vm.state.fileError, "")
+  console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
 }

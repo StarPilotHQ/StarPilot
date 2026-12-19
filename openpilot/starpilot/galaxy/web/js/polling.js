@@ -22,3 +22,15 @@ export class PollTimer {
 
 export const connectionError = (error, fallback = "Galaxy could not connect. Reconnecting automatically…") =>
   error instanceof TypeError || error?.name === "NetworkError" || error?.name === "AbortError" || error?.name === "TimeoutError" ? fallback : error?.message || fallback
+
+// Retire the caller even when the transport or response body ignores cancellation.
+export async function abortable(signal, operation) {
+  signal.throwIfAborted()
+  let abort
+  const canceled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+  })
+  try { return await Promise.race([canceled, operation()]) }
+  finally { signal.removeEventListener("abort", abort) }
+}

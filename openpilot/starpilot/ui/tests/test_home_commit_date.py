@@ -50,20 +50,23 @@ class TestHomeCommitDate(unittest.TestCase):
 
   def test_large_home_only_relabels_matching_branch_field(self):
     self.view.fonts.profile = Profile.LARGE
-    self.view._sidebar = Mock()
-    self.view._mode_banner = Mock()
     self.view._label = Mock()
-    for branch in ("StarPilot", "Dom", "StarPilot-dev", ""):
-      with self.subTest(branch=branch), patch("openpilot.starpilot.ui.home.DriveStatsDashboard"):
-        self.view._label.reset_mock()
-        description = f"7.0 / {branch} / abc123 / Nov 16"
-        state = replace(self.state, branch=branch, description=description)
-        self.view.render(state)
-        label = "Stable" if branch == "StarPilot" else branch
-        detail = self.view._label.call_args_list[1].args[0]
-        self.assertEqual(detail, f" 7.0 / {label} / abc123 / Nov 16 - {state.model_label}")
-        self.assertEqual(state.description, description)
-        self.assertEqual(state.branch, branch)
+    with patch.multiple("openpilot.starpilot.ui.nightfall", rl=Mock(), _rect=Mock(return_value=SimpleNamespace(y=300, height=150)),
+                        _panel=Mock(), _eclipse=Mock(),
+                        _action=Mock(), _journal_card=Mock(), _status_strip=Mock()):
+      for branch in ("StarPilot", "stable", "Dom", "StarPilot-dev", ""):
+        with self.subTest(branch=branch):
+          self.view._label.reset_mock()
+          self.view.fonts.draw.reset_mock()
+          description = f"7.0 / {branch} / abc123 / Nov 16"
+          state = replace(self.state, branch=branch, description=description)
+          drawn = self.render(state)
+          label = "Stable" if branch in ("StarPilot", "stable") else branch
+          revision = f"6.7.7  /  {label}  /  Sep 15" if label else "6.7.7  /  Sep 15"
+          self.assertEqual(drawn[revision][3:5], (89, 131))
+          self.assertEqual(self.view._label.call_args.args[0], state.model_label)
+          self.assertEqual(state.description, description)
+          self.assertEqual(state.branch, branch)
 
   def test_missing_date_preserves_full_version_row(self):
     state = replace(self.state, commit_date="", branch="a" * 28)

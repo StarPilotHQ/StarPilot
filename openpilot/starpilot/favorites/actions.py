@@ -11,10 +11,13 @@ DECREASE_SPEED = "__starpilot_controller_action__:decrease_speed"
 FORCE_COAST = "__starpilot_controller_action__:force_coast"
 PULSE_GLIDE = "__starpilot_controller_action__:pulse_and_glide"
 DISENGAGE = "__starpilot_controller_action__:disengage_openpilot"
+TOGGLE_AOL = "__starpilot_controller_action__:toggle_aol"
 SET_SPEED = "__starpilot_controller_action__:set_speed"
 SELFIE = "__starpilot_controller_action__:selfie"
 EXPERIMENTAL = "ExperimentalMode"
 SCREEN_OFF = "__starpilot_controller_action__:toggle_screen_off"
+END_NAVIGATION = "__starpilot_controller_action__:end_navigation"
+NAVIGATE_TO = "__starpilot_controller_action__:navigate_to:"
 TRAFFIC = "__starpilot_controller_action__:traffic_mode"
 SWITCHBACK = "__starpilot_controller_action__:switchback_mode"
 CYCLE_PERSONALITY = "__starpilot_controller_action__:cycle_driving_personality"
@@ -57,14 +60,66 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
       if row.key in APPEARANCE_KEYS and (requested_keys is None or row.key in requested_keys):
         actions[row.key] = _row_action(row, appearance_apply, "Visual")
   actions[BOOKMARK] = FavoriteAction(BOOKMARK, "Bookmark", reason="Use this control on the device")
-  actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle", state_label="On device",
-                                        reason="Use this control on the device")
+  actions[END_NAVIGATION] = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
   actions[CYCLE_PERSONALITY] = FavoriteAction(CYCLE_PERSONALITY, "Cycle Driving Personality", kind="enum", state_label="On device",
                                             reason="Use this control on the device")
   for key, label in ((INCREASE_SPEED, "Increase Set Speed"), (DECREASE_SPEED, "Decrease Set Speed"),
                      (SET_SPEED, "Set Speed To"), (FORCE_COAST, "Force Coasting"),
                      (PULSE_GLIDE, "Pulse and Glide"), (DISENGAGE, "Disengage Openpilot"),
+                     (TOGGLE_AOL, "Toggle AOL"),
                      (TRAFFIC, "Traffic Mode"), (SWITCHBACK, "Switchback Mode"), (SCREEN_OFF, "Toggle Screen Off"), (SELFIE, "Selfie")):
     actions[key] = FavoriteAction(key, label, kind="toggle" if key in (TRAFFIC, SWITCHBACK, SCREEN_OFF) else "action",
                                   reason="Use the qualified control on the device", section="Driving")
   return actions if requested_keys is None else {key: action for key, action in actions.items() if key in requested_keys}
+
+
+def end_navigation_action(owner, authorized):
+  action = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
+  try:
+    route = owner.read_routing()
+    if route["destination"] is None:
+      return action
+  except (OSError, ValueError):
+    return FavoriteAction(END_NAVIGATION, action.label, reason="Navigation is unavailable", section=action.section)
+  revision = route["revision"]
+
+  def end_navigation():
+    if not authorized():
+      return False
+    try:
+      owner.clear(revision, authorized)
+    except (OSError, ValueError):
+      return False
+    return True
+
+  return FavoriteAction(END_NAVIGATION, action.label, available=True, reason="", token=revision,
+                        invoke=end_navigation, section=action.section)
+
+
+def saved_navigation_actions(owner, authorized):
+  try:
+    settings = owner.read()
+  except (OSError, ValueError):
+    return {}
+  if not settings["favorites"]:
+    return {}
+  revision = settings["revision"]
+  available = bool(settings["enabled"] and settings["token"] and authorized())
+
+  def navigate(identity):
+    if not authorized():
+      return False
+    try:
+      owner.select_favorite(identity, revision, authorized)
+    except (OSError, ValueError):
+      return False
+    return True
+
+  actions = {}
+  for place in settings["favorites"]:
+    key = NAVIGATE_TO + place["id"]
+    name = ''.join(char if char.isprintable() else ' ' for char in place["name"]).strip()[:32]
+    prefix = place["label"].title() + ": " if "label" in place else ""
+    actions[key] = FavoriteAction(key, f"Go to {prefix}{name or 'Saved place'}", available=available, token=revision,
+                                  invoke=lambda identity=place["id"]: navigate(identity), section="Navigation")
+  return actions

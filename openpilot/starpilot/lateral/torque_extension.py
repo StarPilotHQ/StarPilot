@@ -54,9 +54,9 @@ def create_extension(parent, cp, mode, selected, *, turn_assist=False):
     if supported_cp(cp):
       return TorqueExtension(Rav4TSS2TorquePolicy(parent, cp))
   if selected == 'corolla_tss2':
-    from openpilot.starpilot.lateral.corolla_tss2_policy import CorollaTSS2TorquePolicy, supported_cp
+    from openpilot.starpilot.lateral.corolla_tss2_policy import CorollaTSS2GasTorquePolicy, CorollaTSS2TorquePolicy, gas_cp, supported_cp
     if supported_cp(cp):
-      return TorqueExtension(CorollaTSS2TorquePolicy(parent, cp))
+      return TorqueExtension((CorollaTSS2GasTorquePolicy if gas_cp(cp) else CorollaTSS2TorquePolicy)(parent, cp))
   if selected in ('ordinary_camera', 'silverado_cc'):
     from openpilot.starpilot.lateral.camera_policy import CameraTorquePolicy
     return TorqueExtension(CameraTorquePolicy(parent, cp))

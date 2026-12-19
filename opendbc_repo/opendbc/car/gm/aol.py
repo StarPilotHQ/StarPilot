@@ -11,7 +11,7 @@ from opendbc.car.gm.values import (malibu_hybrid_profile, volt_cc_pedal_profile,
   camera_acc_pedal_profile, CAR, GMFlags, GMSafetyFlags, is_bolt_cc_profile, is_bolt_pedal_profile,
   is_ordinary_ascm_profile, is_ordinary_camera_profile, is_ordinary_sdgm_profile, is_bolt_euv_longitudinal,
   is_volt_gateway_profile, is_volt_cc_profile, is_silverado_cc_stock_profile, VOLT_CAMERA_CC_WORD,
-  is_volt_ascm_longitudinal, is_volt_camera_stock, is_volt_camera_longitudinal,
+  is_volt_ascm_longitudinal, is_volt_camera_stock, is_volt_camera_longitudinal, volt_ascm_brake_base_word,
   is_volt_camera_removed, is_volt_sdgm_profile, is_ordinary_cc_profile, is_ordinary_cc_stock_profile, is_conventional_cc_pedal_profile,
 )
 from opendbc.car.gm.lateral import lane_centering_supported
@@ -38,7 +38,8 @@ GM_AOL_WORDS = (frozenset(range(0xE600, 0xE608)) | frozenset(range(0xE610, 0xE61
   0xC1D1, 0xC1D3,
   0xC110, 0xC111, 0xC120, 0xC121, 0xC130, 0xC131, 0xC140, 0xC141,
   0xE800, 0xE801, 0xE802, 0xE803, 0xE804, 0xE805,
-  0xC150, 0xC151, 0xC160, 0xC161, 0xC162, 0xC163, 0xC170, 0xC171, 0xC172, 0xC173, 0xC180, 0xC181, 0xC182, 0xC183, 0xC184, 0xC185, 0xC186, 0xC187,
+  0xC150, 0xC151, 0xC160, 0xC161, 0xC162, 0xC163, 0xC165, 0xC170, 0xC171, 0xC172, 0xC173,
+  0xC180, 0xC181, 0xC182, 0xC183, 0xC184, 0xC185, 0xC186, 0xC187,
   VOLT_CAMERA_CC_WORD,
 ))
 
@@ -48,7 +49,7 @@ def _qualified_gm_uncached(cp) -> bool:
     if (cp.brand != 'gm' or cp.notCar or cp.passive or cp.dashcamOnly or
         cp.steerControlType != CarParams.SteerControlType.torque or
         len(cp.safetyConfigs) != 1 or cp.safetyConfigs[0].safetyModel != CarParams.SafetyModel.gm or
-        int(cp.safetyConfigs[0].safetyParam) not in GM_AOL_WORDS or
+        volt_ascm_brake_base_word(cp) not in GM_AOL_WORDS or
         not valid_alternative_experience(cp) or
         cp.lateralTuning.which() not in ('pid', 'torque')):
       return False
@@ -129,7 +130,7 @@ def qualified_gm(cp) -> bool:
 
 def lateral_request(cp, cc) -> bool:
   """Only a finalized independent-axis owner may relax its cruise-active lateral gate."""
-  return (qualified_gm(cp) and aol_enabled(cp) and cc.latActive)
+  return cc.latActive and qualified_gm(cp) and aol_enabled(cp)
 
 
 def native_bootstrap_supported(cp) -> bool:

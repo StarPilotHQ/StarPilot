@@ -226,7 +226,7 @@ class TestGalaxyConnection(unittest.TestCase):
     flow = GalaxyAccessFlow(owner, lambda: True)
     url = "http://192.168.1.111:8082/#/"
     qr_widgets = [Mock(_texture=None, _url=""), Mock(_texture=None, _url="")]
-    with patch("openpilot.system.ui.widgets.scroller.NavScroller", Scroller), \
+    with patch("openpilot.starpilot.ui.umbra.menu_rows.ReadingPage", Scroller), \
          patch("openpilot.selfdrive.ui.mici.widgets.qr.QR", side_effect=qr_widgets), \
          patch("openpilot.selfdrive.ui.mici.widgets.button.GreyBigButton") as button, \
          patch("openpilot.selfdrive.ui.mici.widgets.button.BigButton"), \

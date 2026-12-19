@@ -15,7 +15,7 @@ import numpy as np
 from dataclasses import replace
 
 from openpilot.starpilot.ui.raylib import rl
-from openpilot.starpilot.ui.render_target import load_render_target
+from openpilot.starpilot.ui.render_target import load_native_target, load_render_target, software_readback
 
 from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_preview_document
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
@@ -142,9 +142,11 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
   return struct.pack(">I", len(data)) + payload + struct.pack(">I", zlib.crc32(payload) & 0xffffffff)
 
 
-def _straight_rgba(pixels: bytes) -> bytes:
+def _straight_rgba(pixels: bytes, *, bgra: bool = False) -> bytes:
   """PNG uses straight alpha; the transparent GL scratch target stores premultiplied RGB."""
   values = np.frombuffer(pixels, dtype=np.uint8).reshape(-1, 4).copy()
+  if bgra:
+    values[:, [0, 2]] = values[:, [2, 0]]
   alpha = values[:, 3]
   values[alpha == 0, :3] = 0
   translucent = (alpha > 0) & (alpha < 255)
@@ -216,11 +218,30 @@ class _DriverMonitorArt:
     self.textures.clear()
 
 
+def _sprite_keys(state: OnroadState, profile: Profile, scene: str) -> dict:
+  document = state.customization
+  layout = document['layouts'][str(profile)]
+  colors = document['widgetColors'][str(profile)]
+  widgets = RUNTIME_PREVIEW_WIDGETS[str(profile)]
+  shared = {k: v for k, v in document.items() if k not in ('layouts', 'widgetColors')}
+  shared['layout'] = {k: v for k, v in layout.items() if k not in widgets}
+  shared['colors'] = {k: v for k, v in colors.items() if k not in widgets}
+  context = (scene, state.viewport_width, json.dumps(shared, sort_keys=True))
+  local: dict = {k: json.dumps((layout[k], colors.get(k)), sort_keys=True) for k in widgets}
+  # Speed cards share geometry, and compact MAX can cover the driver monitor.
+  if profile == Profile.LARGE:
+    local['current_speed'] = local['cruise_limits'] = (local['current_speed'], local['cruise_limits'])
+  else:
+    local['driver_monitor'] = (local['driver_monitor'], local['max_speed'])
+  return {k: (context, value) for k, value in local.items()}
+
+
 class _Canvas:
   def __init__(self, profile: Profile, viewport=None):
     from openpilot.starpilot.ui.onroad import OnroadView
 
     self.profile = profile
+    self._sprites: dict = {}
     self.viewport = viewport
     self.fonts: BitmapFonts | None = None
     self.view: OnroadView | None = None
@@ -320,6 +341,7 @@ class _Canvas:
     placed = self._map_placement(state) if self.map is not None else None
     if placed is not None and self.map is not None:
       from openpilot.starpilot.ui.onroad_map import sample_input
+      self.map.north_up = state.customization.get("mapNorthUp") is True
       self.map.prepare(sample_input(), placed["width"], placed["height"])  # offscreen, before the preview target
     rl.begin_texture_mode(self.target)
     try:
@@ -350,7 +372,7 @@ class _Canvas:
     finally:
       rl.unload_image(image)
 
-  def render_widget_art(self, state: OnroadState, positions: dict, *, general: bool = False) -> bytes:
+  def render_widget_art(self, state: OnroadState, positions: dict, *, general: bool = False, scene: str | None = None) -> bytes:
     """Transparent arrangement art from the same widgets/fonts as the live view."""
     if self.view is None or self.fonts is None or self.target is None:
       raise RuntimeError("Layout preview resources are closed")
@@ -365,8 +387,10 @@ class _Canvas:
                else rl.Rectangle(0, 0, 476, 240))
     sprites = {}
     # A bounded subset covers the edited widgets without adding an onroad render loop.
-    x = y = row_height = 0
-    captures = []
+    captures = {}
+    cache_keys = {}
+    if scene and self.viewport is None and state.speed_limit.pending_speed_limit_mps is None:
+      cache_keys = _sprite_keys(live_state, self.profile, scene)
     keys, extra = RUNTIME_PREVIEW_WIDGETS[str(self.profile)], {}
     if self.viewport is not None:
       from openpilot.starpilot.system.starport.projection_layout import SPRITE_WIDGETS, layout_metadata_for_viewport, placement_size
@@ -374,7 +398,12 @@ class _Canvas:
       extra = {key: metadata[key] for key in SPRITE_WIDGETS if positions.get(key, {}).get('enabled')}
       keys = (*keys, *extra)
     base_state, base_width = state, content.width
+    software = software_readback()
     for key in keys:
+      if key in cache_keys and (cached := self._sprites.get(key)) and cached[0] == cache_keys[key]:
+        _, slot, captures[key] = cached
+        sprites[key] = slot.copy()
+        continue
       horizon_art = (self.profile == Profile.LARGE and key in ('current_speed', 'cruise_limits') or
                      live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar'))
       if horizon_art:
@@ -442,35 +471,33 @@ class _Canvas:
           rl.end_blend_mode()
       finally:
         rl.end_texture_mode()
-      image = load_render_target(self.target)
+      image = load_native_target(self.target)
       try:
         img_w, img_h = getattr(image, 'width', canvas_width), getattr(image, 'height', canvas_height)
         if horizon_art:
           # Horizon can place a widget outside its saved pre-Horizon layout box.
           rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
           full = np.frombuffer(image.data, dtype=np.uint8, count=img_w * img_h * 4).reshape(img_h, img_w, 4)
-          alpha = full[img_h - canvas_height:, :canvas_width, 3]
+          alpha = (full if software else full[::-1])[:canvas_height, :canvas_width, 3]
           cols, rows = np.flatnonzero(alpha.any(axis=0)), np.flatnonzero(alpha.any(axis=1))
           if cols.size:
-            crop_x, crop_y = int(cols[0]), canvas_height - 1 - int(rows[-1])
+            crop_x, crop_y = int(cols[0]), int(rows[0])
             width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
           else:
             width = height = 1
           shift = widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH) if self.viewport is None else 0
           offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
-        # The render texture is bottom-up. Crop first so only the sprite is flipped.
-        rl.image_crop(image, rl.Rectangle(crop_x, img_h - crop_y - height, width, height))
+        rl.image_crop(image, rl.Rectangle(crop_x, crop_y if software else img_h - crop_y - height, width, height))
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-        rl.image_flip_vertical(image)
-        data = _straight_rgba(bytes(image.data[:width * height * 4]))
+        if not software:
+          rl.image_flip_vertical(image)
+        data = _straight_rgba(bytes(image.data[:width * height * 4]), bgra=software)
       finally:
         rl.unload_image(image)
       # StarPort widgets with nothing to show keep the editor's sketch.
       if key in extra and not any(data[3::4]):
         continue
-      if x + width > MAX_SHEET_WIDTH:
-        x, y, row_height = 0, y + row_height + SPRITE_GUTTER, 0
-      sprites[key] = {'x': x, 'y': y, 'width': width, 'height': height, 'offsetX': offset_x, 'offsetY': offset_y,
+      sprites[key] = {'x': 0, 'y': 0, 'width': width, 'height': height, 'offsetX': offset_x, 'offsetY': offset_y,
                       'visible': any(data[3::4])}
       if horizon_art:
         sprites[key]['horizon'] = True
@@ -490,15 +517,21 @@ class _Canvas:
             ink_left, ink_right = self.fonts.horizontal_ink(text, role, size)
             left, right = min(left, max(0, math.floor(start + ink_left))), max(right, min(width, math.ceil(start + ink_right)))
         sprites[key]['ink'] = [left, int(rows[0]), right - left, int(rows[-1] - rows[0] + 1)]
-      x += width + SPRITE_GUTTER
-      row_height = max(row_height, height)
-      captures.append((key, data))
+      captures[key] = data
+    x = y = row_height = 0
+    for slot in sprites.values():
+      if x + slot['width'] > MAX_SHEET_WIDTH:
+        x, y, row_height = 0, y + row_height + SPRITE_GUTTER, 0
+      slot['x'], slot['y'] = x, y
+      x += slot['width'] + SPRITE_GUTTER
+      row_height = max(row_height, slot['height'])
     sheet_width = max(slot['x'] + slot['width'] for slot in sprites.values())
     sheet_height = y + row_height
     if not (0 < sheet_width <= MAX_SHEET_WIDTH and 0 < sheet_height <= 1440):
       raise ValueError("Widget art sheet exceeds preview bounds")
     pixels = bytearray(sheet_width * sheet_height * 4)
-    for key, data in captures:
+    self._sprites = {key: (cache_keys[key], sprites[key], captures[key]) for key in cache_keys}
+    for key, data in captures.items():
       slot = sprites[key]
       for row in range(slot['height']):
         start = ((slot['y'] + row) * sheet_width + slot['x']) * 4
@@ -534,6 +567,9 @@ class _Canvas:
       hud._wheel_y.x = 0.0 if state.lateral_active else 25.0
     self.view.torque_bar._torque_filter.x = state.torque_utilization if state.lateral_active else 0.0
     self.view.torque_bar._alpha_filter.x = 1.0 if state.lateral_active else 0.0
+    # A still frame shows the scene's settled border, not the sweep from the last scene.
+    edge = self.view.status_edge
+    edge.sweep.role = edge.sweep.started = edge.cruise_mode = edge.pending_since = edge.established_role = None
     if gauge := getattr(self.view, 'cem_gauge', None):
       from openpilot.starpilot.ui.onroad_cem_gauge import gauge_data, _get_road_height
       data = gauge_data(state)
@@ -622,7 +658,7 @@ class LayoutPreviewRenderer:
       return self._canvas.render(state, scene)
     if payload['art'] is True:
       positions = payload['document']['layout']['widgets'] if viewport else document['layouts'][str(profile)]
-      image = self._canvas.render_widget_art(state, positions, general=scene == 'general')
+      image = self._canvas.render_widget_art(state, positions, general=scene == 'general', scene=scene)
     else:
       # Everything the car draws except the movable widgets, which the editor places over it.
       # A non-empty order that names no widget keeps the ordered path and draws none of them.

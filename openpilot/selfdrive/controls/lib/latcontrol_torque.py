@@ -8,6 +8,7 @@ from opendbc.car import structs
 from opendbc.car.honda.values import CAR as HONDA_CAR, HondaFlags
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.lateral import FRICTION_THRESHOLD, get_friction
+from opendbc.car.subaru.values import CAR as SUBARU_CAR
 from opendbc.car.toyota import legacy_advert_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR
 from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY, CV
@@ -67,13 +68,23 @@ class LatControlTorque(LatControl):
     self.controller_policy = policy_for(CP)
     if self.controller_mode == ControllerMode.STARPILOT and self.controller_policy is None:
       raise ValueError('No StarPilot torque policy for CarParams')
+    self.crosstrek_curve_trim = bool(
+      CP.brand == 'subaru' and CP.carFingerprint == SUBARU_CAR.SUBARU_CROSSTREK_2018 and
+      CP.pcmCruise and not (CP.openpilotLongitudinalControl or CP.notCar or CP.passive or CP.dashcamOnly) and
+      self.controller_mode == ControllerMode.STANDARD)
     self.torque_params = CP.lateralTuning.torque.as_builder()
     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
     self.chronos_active = False
     self.chronos_response = None
+    self.mqb_speed_history = None
     if CP.brand == 'volkswagen' and self.controller_mode == ControllerMode.STANDARD:
+      from opendbc.car.volkswagen.long_aol import qualified as mqb_long
+      from opendbc.car.volkswagen.stock_aol import qualified as mqb_stock
+      if mqb_stock(CP, marked_only=True) or mqb_long(CP, marked_only=True):
+        count = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
+        self.mqb_speed_history = deque([0.] * count, maxlen=count)
       from openpilot.starpilot.car.volkswagen.torque_response import ChronosTorqueResponse, supported as chronos_torque_supported
       if chronos_torque_supported(CP):
         self.chronos_response = ChronosTorqueResponse(self.dt)
@@ -164,8 +175,14 @@ class LatControlTorque(LatControl):
     )
 
     delay_frames = int(np.clip(lat_delay / self.dt + 1, 1, self.lat_accel_request_buffer_len))
-    expected_lateral_accel = self.lat_accel_request_buffer[-delay_frames]
-    setpoint = expected_lateral_accel
+    setpoint = self.lat_accel_request_buffer[-delay_frames]
+    if self.mqb_speed_history is not None:
+      self.mqb_speed_history.append(CS.vEgo)
+      delayed_speed = self.mqb_speed_history[-delay_frames]
+      if CS.brakePressed and 0. <= CS.vEgo < min(delayed_speed, 6.):
+        # Keep the curvature delay, but compare acceleration at the current speed as the car slows.
+        weight = float(np.interp(CS.vEgo, (3., 6.), (1., 0.)))
+        setpoint *= 1. - weight * (1. - (CS.vEgo / delayed_speed)**2)
     error = setpoint - measurement
 
     lookahead_idx = int(np.clip(-delay_frames + self.lookahead_frames, -self.lat_accel_request_buffer_len + 1, -2))
@@ -221,6 +238,17 @@ class LatControlTorque(LatControl):
 
       output_torque = apply_turn_assist(self, CS, VM, params, desired_curvature, output_torque)
       output_torque = flm.angle_assist(self.flm_surface, CS, VM, params, desired_curvature, setpoint, desired_lateral_jerk, output_torque)
+
+      # The early Crosstrek overtracked steady curves at road speeds.
+      if (self.crosstrek_curve_trim and 14. < CS.vEgo < 27. and not (steer_limited_by_safety or curvature_limited) and
+          not (CS.steeringPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker) and
+          output_torque * setpoint > 0. and setpoint * future_desired_lateral_accel > 0. and abs(desired_lateral_jerk) < .35):
+        excess = math.copysign(1., setpoint) * (measurement - setpoint)
+        speed_weight = np.interp(CS.vEgo, (14., 17.5, 23.5, 27.), (0., 1., 1., 0.))
+        curve_weight = np.interp(abs(setpoint), (.30, .55), (0., 1.))
+        excess_weight = np.interp(excess, (.02, .10), (0., 1.))
+        jerk_weight = np.interp(abs(desired_lateral_jerk), (.12, .35), (1., 0.))
+        output_torque *= 1. - .08 * speed_weight * curve_weight * excess_weight * jerk_weight
 
       if friction_policy is not None:
         output_torque *= friction_policy.output_scale(setpoint, CS.vEgo)

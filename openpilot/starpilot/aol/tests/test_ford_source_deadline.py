@@ -16,11 +16,11 @@ SOURCE=10_020_000_000
 PUBLISHED_OFFSET=5_920_000
 SOURCE_AGE=33_452_000
 
-def profile(bluepilot=False, stock=False):
+def profile(bluepilot=False, stock=False, *, platform=CAR.FORD_MUSTANG_MACH_E_MK1):
   fingerprint = gen_empty_fingerprint()
   fingerprint[0].update({0x5A: 8, 0x3A6: 8, 0x3A7: 8})
   fingerprint[2].update({0x3D6: 8, 0x186: 8})
-  cp = CarInterface.get_params(CAR.FORD_MUSTANG_MACH_E_MK1, fingerprint, [], not stock, False, False)
+  cp = CarInterface.get_params(platform, fingerprint, [], not stock, False, False)
   cp.alternativeExperience = 32
   assert cp.flags == 3 and cp.safetyConfigs[0].safetyParam == (2 if stock else 3)
   if bluepilot:
@@ -302,11 +302,15 @@ def test_combined_gas_override_keeps_only_its_original_lateral_proof(bluepilot, 
     assert state.enabled and axis.lateralActive and command.latActive and not command.longActive
 
 
+@pytest.mark.parametrize('platform', [
+  pytest.param(CAR.FORD_MUSTANG_MACH_E_MK1, id='mache'),
+  pytest.param(CAR.FORD_F_150_LIGHTNING_MK1, id='lightning'),
+])
 @pytest.mark.parametrize('gas', [False, True])
 @pytest.mark.parametrize('after_deadline', [False, True])
 @pytest.mark.parametrize('pulse', ['healthy', 'cancel_then_enable', 'brake_then_clear', 'permanent_eps',
                                   'invalid_then_valid', 'missing_intent', 'lateral_denied', 'temporary_eps'])
-def test_ford_merge_reconciles_late_input_before_axis_decision(gas, after_deadline, pulse):
+def test_ford_merge_reconciles_late_input_before_axis_decision(platform, gas, after_deadline, pulse):
   from collections import deque
   from openpilot.starpilot.aol.tests.test_carstate_queue import message
   from openpilot.starpilot.aol.tests.test_input_deadline_continuity import intent
@@ -315,7 +319,7 @@ def test_ford_merge_reconciles_late_input_before_axis_decision(gas, after_deadli
   with ExitStack() as cleanup:
     cleanup.callback(case.doCleanups)
     cleanup.enter_context(OpenpilotPrefix())
-    sd, _, drive = case._authority_callers(True, cp=profile(bluepilot=True), genuine_events=True)
+    sd, _, drive = case._authority_callers(True, cp=profile(bluepilot=True, platform=platform), genuine_events=True)
     cs = fixture.car_state()
     cs.cruiseState.enabled = True
     for tick in range(3):
@@ -325,8 +329,9 @@ def test_ford_merge_reconciles_late_input_before_axis_decision(gas, after_deadli
         **settings('combined', stamp, tick+1))
     assert old.lateralActive and command.latActive and old.longitudinalActive == (not gas)
     source = SOURCE
-    fresh = source + (36_000_000 if after_deadline else 29_563_312)
-    observed = source + (40_000_000 if after_deadline else 32_956_912)
+    received_before_cutoff = (27_757_000, 31_157_000) if platform == CAR.FORD_F_150_LIGHTNING_MK1 else (29_563_312, 32_956_912)
+    source_offset, observed_offset = (36_000_000, 40_000_000) if after_deadline else received_before_cutoff
+    fresh, observed = source + source_offset, source + observed_offset
     assert (observed > old.validUntilMonoTime) == after_deadline
     now = [source + 27_000_000]
     queue, wires = deque(), deque()
@@ -402,3 +407,30 @@ def test_ford_merge_reconciles_late_input_before_axis_decision(gas, after_deadli
         assert not sd.events.contains(fixture.ET.ENABLE)
       if pulse == 'invalid_then_valid':
         assert axis.sourceCarStateMonoTime == 0 and not sd.conditional_car_state_valid
+
+
+
+@pytest.mark.parametrize('withdrawal', [False, True])
+def test_lightning_warns_when_native_zeroes_both_requested_axes(withdrawal):
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cp = profile(bluepilot=True, platform=CAR.FORD_F_150_LIGHTNING_MK1)
+    sd, _, drive = case._authority_callers(True, cp=cp, genuine_events=True)
+    cs = fixture.car_state()
+    cs.cruiseState.enabled = True
+    for tick in range(3):
+      axis, _, command = drive(tick, observed_state=cs, **settings('combined', 10_000_000_000 + tick * 10_000_000, tick + 1))
+    assert axis.lateralActive and axis.longitudinalActive and command.latActive
+    inputs = settings('combined', 10_030_000_000, 4)
+    inputs.update(native_request_lat=not withdrawal, native_request_long=not withdrawal, allowed=not withdrawal)
+    axis, state, command = drive(3, observed_state=cs, long_allowed=not withdrawal, panda_controls_allowed=True, **inputs)
+    assert command.latActive == (not withdrawal) and command.longActive == (not withdrawal)
+    assert axis.desiredLateral and axis.desiredLongitudinal
+    assert getattr(sd, "aol_native_takeover_alert", False) == withdrawal
+    if withdrawal:
+      assert state.alertType == 'commIssue/softDisable'
+      assert state.alertText1 == 'TAKE CONTROL IMMEDIATELY'
+      assert str(state.alertSound) == 'warningImmediate'
+      axis, _, command = drive(4, observed_state=cs, **settings('combined', 10_040_000_000, 5))
+      assert command.latActive and command.longActive

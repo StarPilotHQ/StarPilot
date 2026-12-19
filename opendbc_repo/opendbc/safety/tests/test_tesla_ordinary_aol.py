@@ -80,6 +80,54 @@ class TestTeslaOrdinaryAol(unittest.TestCase):
         self.feed(state=2, brake=True)
         self.assertFalse(self.lib.safety_tx_hook(positive))
 
+  def test_braking_keeps_only_existing_lateral_during_cruise_off(self):
+    for word in (2048, 2304, 3072, 3328):
+      with self.subTest(word=word):
+        self.start(word)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0)
+        self.feed(state=2)
+        self.assertEqual(self.permission(3), 1)
+        self.feed(state=1, brake=True)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=0, brake=True, eps=0)
+        self.assertEqual(self.permission(3), 0)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=1)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=0, brake=True)
+        self.feed(state=0)
+        self.assertEqual(self.permission(3), 0)
+        for _ in range(3):
+          self.time += 75_000
+          self.lib.set_timer(self.time)
+          self.feed(state=0)
+          self.assertEqual(self.permission(3), 0)
+        self.feed(state=1)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+
+  def test_braked_main_recovery_requires_fresh_standby_before_deadline(self):
+    for blocked in ('expired', 'driver_override', 'request_withdrawn'):
+      with self.subTest(blocked=blocked):
+        self.start(2048)
+        self.feed(state=1)
+        self.assertEqual(self.permission(), 1)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(), 1)
+        self.feed(state=0)
+        self.assertEqual(self.permission(), 0)
+        for _ in range(5 if blocked == 'expired' else 1):
+          self.time += 100_000
+          self.lib.set_timer(self.time)
+          self.feed(state=0, hands=3 if blocked == 'driver_override' else 0)
+          self.assertEqual(self.permission(0 if blocked == 'request_withdrawn' else 1), 0)
+        self.time += 1
+        self.lib.set_timer(self.time)
+        self.feed(state=1)
+        self.assertEqual(self.permission(), 0)
+
   def test_profile_must_be_exact_and_saved_aol_opt_in_is_required(self):
     for word in (2048 | 512, 2048 | 16, 2048 | 2, 2048 | 4096, 3072 | 512):
       self.assertEqual(self.lib.set_safety_hooks(10, word), -1)

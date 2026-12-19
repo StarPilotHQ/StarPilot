@@ -18,6 +18,9 @@ def required(cp):
 
 
 class G90Startup(ContinuousECUStartup):
+  cluster_loss_start = 0
+  cluster_loss_last = 0
+
   def __init__(self, cp, callbacks, *, clock=time.monotonic, keeper_factory=StartupKeeper):
     super().__init__(cp, callbacks, address=0x7d0, bus=0, label='G90', clock=clock, keeper_factory=keeper_factory)
 
@@ -61,7 +64,71 @@ class G90Startup(ContinuousECUStartup):
       raise
 
   def before_control(self, **context):
-    return self.outcome is not Outcome.PENDING and super().before_control(**context)
+    self.check()
+    allowed = self.outcome is not Outcome.PENDING and (self.outcome is not Outcome.SENT_UNCONFIRMED or
+      (context['configured'] and context['sources_current'] and context['control_current']))
+    if allowed and self.cluster_loss_start:
+      self.cluster_loss_start = self.cluster_loss_last = 0
+    return allowed
+
+  def cluster_loss_frames(self, ci, now_ns, panda):
+    # A lost cluster denies control. Keep only the disabled replacement cadence for a
+    # completed classic radar handoff. Never consume the rejected command or extend ECU disable.
+    from opendbc.car import structs
+    from opendbc.car.hyundai import hyundaican
+    from opendbc.car.hyundai.classic_long_aol import qualified, ordinary_word, aol_word
+    cp = ci.CP
+    if (self.outcome is not Outcome.SENT_UNCONFIRMED or
+        self.closed or not self.published or not self.handed_off or ci is not self.ci or
+        not self.continuity_required() or not qualified(cp) or
+        cp.safetyConfigs[0].safetyParam != (aol_word(cp) if cp.alternativeExperience == 32 else ordinary_word(cp)) or
+        ci.can_parsers[Bus.pt].bus != 0 or ci.can_parsers[Bus.cam].bus != 2 or
+        panda.faults or (panda.safetyRxChecksInvalid and panda.controlsAllowed) or
+        ci.CS.out.canTimeout or ci.CS.out.steerFaultPermanent):
+      return []
+
+    pt = ci.can_parsers[Bus.pt]
+    cluster = pt.message_states.get(0x4F1)
+    if cluster is None or not cluster.timestamps:
+      return []
+    last = int(cluster.timestamps[-1])
+    start = self.cluster_loss_start
+    if not start:
+      # Enter only on the CLU11 timeout edge, before Panda's next RX health tick.
+      if (panda.safetyRxChecksInvalid or not self.floor_ns < last or
+          not cluster.timeout_threshold < now_ns - last <= cluster.timeout_threshold + 30_000_000):
+        return []
+      start = last
+    elif not 0 < now_ns - self.cluster_loss_last <= 30_000_000:
+      return []
+    # Allow one RX health tick after the cluster returns. No renewal on repeated dropouts.
+    if not start <= last <= now_ns or now_ns - start > 2_200_000_000:
+      return []
+    if cluster.valid(now_ns) and not panda.safetyRxChecksInvalid and ci.CS.out.canValid:
+      return []
+    for parser in (pt, ci.can_parsers[Bus.cam]):
+      for addr, state in parser.message_states.items():
+        if state.ignore_alive:
+          continue
+        if (state.counter_fail >= MAX_BAD_COUNTER or not state.timestamps or
+            not self.floor_ns < state.timestamps[-1] <= now_ns or
+            not (parser is pt and addr in (0x4F1, 0x52A)) and not state.valid(now_ns)):
+          return []
+
+    self.cluster_loss_start, self.cluster_loss_last = start, now_ns
+    cc = ci.CC
+    frame = cc.frame + cc.cluster_loss_ticks
+    cc.cluster_loss_ticks += 1
+    cc.apply_torque_last = 0
+    # Preserve current camera warnings. No torque, steering request, brake or acceleration.
+    values = dict(ci.CS.lkas11, CR_Lkas_StrToqReq=0, CF_Lkas_ActToi=0, CF_Lkas_MsgCount=frame % 16)
+    frames = [hyundaican.pack_lkas11(cc.packer, cp, values)]
+    if frame % 2 == 0:
+      frames.extend(hyundaican.create_acc_commands(cc.packer, False, 0., 1., frame // 2,
+                                                  structs.CarControl.HUDControl(), 0, False, False,
+                                                  bool(cp.flags & HyundaiFlags.USE_FCA), cp, legacy_fca11=cc.legacy_fca11,
+                                                  legacy_scc14=cc.legacy_fca11 and cp.carFingerprint == CAR.HYUNDAI_KONA_EV))
+    return frames
 
   def continuity_required(self):
     return required(self.cp)

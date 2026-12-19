@@ -33,7 +33,8 @@ static bool legacy_long_aol_param(uint16_t param) {
 }
 
 static bool classic_long_aol_param(uint16_t param) {
-  return ((param & 0x0404U) == 0x0404U) && ((param & 0xF3B8U) == 0U) && ((param & 3U) != 3U);
+  return (param == 0x840CU) || (param == 0x840EU) || (param == 0x8C0CU) || (param == 0x8C0EU) ||
+         (((param & 0x0404U) == 0x0404U) && ((param & 0xF3B8U) == 0U) && ((param & 3U) != 3U));
 }
 
 static bool classic_scc_aol_param(uint16_t param) {

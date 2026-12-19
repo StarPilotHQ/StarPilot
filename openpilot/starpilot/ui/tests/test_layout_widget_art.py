@@ -10,6 +10,7 @@ from openpilot.starpilot.ui.layout_preview_renderer import _png_rgba, _straight_
 from openpilot.starpilot.ui.layout_preview_transport import _payload, validate_png, PreviewInvalid
 from openpilot.starpilot.ui.onroad_customization import RUNTIME_PREVIEW_WIDGETS, customization_metadata, default_document
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
+from openpilot.starpilot.ui.status_edge import StatusEdge
 
 
 def test_widget_art_request_uses_same_validated_document_and_scene():
@@ -156,7 +157,8 @@ def test_static_compact_sample_settles_actual_hud_without_changing_live_blink_po
   hud = CompactHudRenderer(Mock(), Path('/unused-assets'))
   canvas = _Canvas.__new__(_Canvas)
   canvas.profile = Profile.COMPACT
-  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), compact_hud=hud, torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
+  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), compact_hud=hud, status_edge=StatusEdge(),
+                                      torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
   sample = sample_state('engaged', default_document())
   for _ in range(2):
     canvas._settle(sample)
@@ -177,7 +179,8 @@ def test_scene_switches_settle_cem_geometry_independently_of_previous_scene():
   gauge = AetherGauge(Mock())
   canvas = _Canvas.__new__(_Canvas)
   canvas.profile = Profile.LARGE
-  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), cem_gauge=gauge, torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
+  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), cem_gauge=gauge, status_edge=StatusEdge(),
+                                      torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
   for scene in ('cem_stop_light', 'cem_curve', 'cem_lead', 'engaged', 'cem_curve'):
     state = sample_state(scene, default_document())
     gauge._road_h_filter.x = -1  # A previous animation must never leak into a static scene.
@@ -225,7 +228,8 @@ def test_large_wheel_art_is_drawn_inside_its_crop_with_or_without_sidebar(monkey
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image', 'draw_circle', 'draw_ring', 'draw_texture_pro'):
     monkeypatch.setattr(rl, method, Mock())
   pixels = np.zeros(192 * 192 * 4, dtype=np.uint8)
-  monkeypatch.setattr(renderer, 'load_render_target', Mock(return_value=NS(data=pixels)))
+  monkeypatch.setattr(renderer, 'software_readback', lambda: False)
+  monkeypatch.setattr(renderer, 'load_native_target', Mock(return_value=NS(data=pixels)))
   monkeypatch.setattr(renderer, '_png_rgba', Mock(return_value=b'png'))
   state = renderer.sample_state('braking', document)
   canvas.render_widget_art(replace(state, appearance=replace(state.appearance, show_developer_sidebar=sidebar)), positions)
@@ -263,7 +267,8 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image'):
     monkeypatch.setattr(rl, method, Mock())
   # Only the nav card draws anything; every other StarPort widget comes back transparent.
-  monkeypatch.setattr(renderer, 'load_render_target', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
+  monkeypatch.setattr(renderer, 'software_readback', lambda: False)
+  monkeypatch.setattr(renderer, 'load_native_target', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
   png = Mock(return_value=b'png')
   monkeypatch.setattr(renderer, '_png_rgba', png)
   canvas.render_widget_art(renderer.sample_state('general', document), layout['widgets'], general=True)
@@ -315,6 +320,7 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   from unittest.mock import Mock
   from openpilot.starpilot.ui import horizon
   from openpilot.starpilot.ui.layout_preview_renderer import sample_state
+  from openpilot.starpilot.ui.large_speed_geometry import moved_speed_box
   from openpilot.starpilot.ui.onroad_customization import decode_document
   from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
   from typing import cast
@@ -342,7 +348,10 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   assert label.call_args.args[2] == unit_y
   assert divider.call_args.args[0] == (1137 if centered else 356 + dx)
   max_labels = [call.args[:4] for call in label.call_args_list[:2]]
+  before = dict(restored)
   restored['hideCurrentSpeed'] = True
+  speed = restored['layouts']['large']['current_speed']
+  speed['x'], speed['y'] = moved_speed_box(before, restored, speed)
   divider.reset_mock()
   fonts.draw.reset_mock()
   label.reset_mock()
@@ -350,3 +359,46 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   assert [call.args[:4] for call in label.call_args_list] == max_labels
   fonts.draw.assert_not_called()
   divider.assert_not_called()
+  restored['showMaxSpeed'] = False
+  label.reset_mock()
+  CurrentSpeedHud(cast("BitmapFonts", fonts)).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  assert [call.args[:4] for call in label.call_args_list] == max_labels
+
+
+@pytest.mark.parametrize(('profile', 'widget', 'options', 'count'), [
+  ('large', 'steering_wheel', {'size': 150}, 1),
+  ('large', 'current_speed', {'opacity': 50}, 2),
+  ('compact', 'max_speed', {'enabled': False}, 2),
+])
+def test_widget_edits_reuse_unchanged_sprites(monkeypatch, profile, widget, options, count):
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui import layout_preview_renderer as renderer
+  from openpilot.starpilot.ui.raylib import rl
+
+  owns_window = not rl.is_window_ready()
+  if owns_window:
+    rl.init_window(128, 128, 'Preview sprite reuse')
+  render = renderer.LayoutPreviewRenderer()
+  read = Mock(wraps=renderer.load_native_target)
+  monkeypatch.setattr(renderer, 'load_native_target', read)
+  try:
+    document = default_document()
+    request = {'document': document, 'profile': profile, 'scene': 'engaged', 'art': True}
+    render(request)
+    read.reset_mock()
+    document['layouts'][profile][widget].update(options)
+    edited = render(request)
+    assert read.call_count == count
+    assert render._canvas is not None
+    render._sheets.clear()
+    render._canvas._sprites.clear()
+    read.reset_mock()
+    assert render(request) == edited
+    assert read.call_count == len(RUNTIME_PREVIEW_WIDGETS[profile])
+    read.reset_mock()
+    render({**request, 'scene': 'braking'})
+    assert read.call_count == len(RUNTIME_PREVIEW_WIDGETS[profile])
+  finally:
+    render.close()
+    if owns_window:
+      rl.close_window()

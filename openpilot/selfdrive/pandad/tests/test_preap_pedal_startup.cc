@@ -141,7 +141,34 @@ void actual_panda_safety_to_native_startup() {
   auto device = std::make_unique<NativePedalHandle>(native);
   auto *handle = device.get();
   NativePedalPanda panda(std::move(device));
-  for (const uint16_t bus : {0, 2}) for (const uint16_t word : {1, 3, 7}) {
+  for (const uint16_t word : {8, 10, 14, 9, 12}) {
+    capnp::MallocMessageBuilder cp_message;
+    auto cp = cp_message.initRoot<cereal::CarParams>();
+    cp.setBrand("tesla"); cp.setCarFingerprint("TESLA_MODEL_S_PREAP"); cp.setWheelbase(2.96F); cp.setSteerRatio(15.0F);
+    cp.setOpenpilotLongitudinalControl(true); cp.setPcmCruise(false); cp.setRadarUnavailable(word == 8 || word == 9);
+    cp.setSteerAtStandstill(true); cp.setSteerControlType(cereal::CarParams::SteerControlType::ANGLE);
+    cp.setTransmissionType(cereal::CarParams::TransmissionType::AUTOMATIC);
+    cp.setFingerprintSource(cereal::CarParams::FingerprintSource::CAN); cp.setAlternativeExperience(32);
+    auto safety = cp.initSafetyConfigs(1);
+    safety[0].setSafetyModel(cereal::CarParams::SafetyModel::TESLA_PREAP); safety[0].setSafetyParam(word);
+    params.remove("TeslaPreAPPedalStartup");
+    params.put("CarParams", serialized(cp_message)); params.putBool("FirmwareQueryDone", true); params.putBool("ControlsReady", true);
+    const auto before = handle->word_writes;
+    PandaSafety owner({&panda});
+    owner.configureSafetyMode(true);
+    if (word == 9 || word == 12) {
+      CHECK(native.mode() == static_cast<int>(cereal::CarParams::SafetyModel::NO_OUTPUT));
+    } else {
+      CHECK(native.mode() == 39); CHECK(native.param() == word);
+      owner.configureSafetyMode(false);
+      cp.setRadarUnavailable(!cp.getRadarUnavailable());
+      params.put("CarParams", serialized(cp_message));
+      owner.configureSafetyMode(true);
+      CHECK(native.mode() == static_cast<int>(cereal::CarParams::SafetyModel::NO_OUTPUT));
+    }
+    CHECK(handle->word_writes == before);
+  }
+  for (const uint16_t bus : {0, 2}) for (const uint16_t word : {1, 3, 7, 19}) {
     capnp::MallocMessageBuilder cp_message;
     auto cp = cp_message.initRoot<cereal::CarParams>();
     cp.setBrand("tesla"); cp.setCarFingerprint("TESLA_MODEL_S_PREAP"); cp.setWheelbase(2.96F); cp.setSteerRatio(15.0F);

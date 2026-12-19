@@ -51,6 +51,7 @@ class SoundsOwner:
       if key in ("WarningImmediateVolume", "WarningSoftVolume") and saved.valid:
         reason = (("StarPilot Auto keeps a 50% baseline; ramps to full volume" if selected == DEFAULT_PACK else
                    "Follows ambient sound; ramps to full volume") if saved.value == AUTO else
+                  "Soft-disable sounds are muted. Emergency warnings remain audible." if saved.value == 0 else
                   "Minimum starting level; still ramps to full volume")
       rows.append(FeatureRow(key, label, value, source=saved.raw, choices=("Auto",) if numeric else choices(key),
                              step=5.0 if saved.valid else 0.0, minimum=float(SPECS[key][1]), maximum=100.0,
@@ -64,10 +65,11 @@ class SoundsOwner:
     without_lateral_raw, without_lateral_readable = read_saved(self.params, BLINDSPOT_KEYS[1], 8)
     without_lateral_on = without_lateral_readable and without_lateral_raw == b"1"
     for key, label, reason in (*DEPARTURE_TOGGLES,
-      (BLINDSPOT_KEYS[0], "Loud Blindspot Alert", "Uses the soft-warning sound when a lane change is blocked by a detected blind-spot vehicle."),
+      (BLINDSPOT_KEYS[0], "Loud Blindspot Alert",
+       "Chimes once for a vehicle in the blind spot on the side you’re signaling toward."),
       (BLINDSPOT_KEYS[1], "Blindspot Alert While Lateral Is Off",
-       "Warns when signaling toward a detected blind-spot vehicle with steering assistance off or paused. "
-       + "Independent of Loud Blindspot Alert. Hazards do not trigger it."),
+       "Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. "
+       "Works independently of Loud Blindspot Alert."),
       (BLINDSPOT_KEYS[2], "Mute Blindspot Alert at Standstill",
        "Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph."),
     ):

@@ -82,40 +82,52 @@ def retain_pending_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, 
 
   prior = feedback.signature
   physical = state.steerFaultTemporary or state.standstill
-  eps_on_previous_grant = bool(state.steerFaultTemporary and axis.lateralActive and
-    axis.desiredLateral and axis.nativeAcknowledged and str(axis.mode) == 'lateralOnly' and
-    prior is not None and prior[9] and prior[11] and prior[13] and not prior[10] and not prior[12] and
-    0 < prior[8] <= prior[2] <= now_ns <= prior[4])
   restricted_ns = getattr(feedback, 'mazda_restriction_ns', 0)
+  recovering = 0 < restricted_ns <= now_ns <= restricted_ns + SAFETY_MAX_AGE_NS
+  active_eps = bool(state.steerFaultTemporary and axis.lateralActive and
+    axis.desiredLateral and axis.nativeAcknowledged and str(axis.mode) == 'lateralOnly')
+  eps_on_previous_grant = bool(active_eps and prior is not None and
+    prior[9] and prior[11] and prior[13] and not prior[10] and not prior[12] and
+    0 < prior[8] <= prior[2] <= now_ns <= prior[4])
+  # EPS can reblock on the first Card sample to receive the recovered LAT axis.
+  eps_on_recovered_grant = bool(active_eps and recovering and prior is not None and
+    not (prior[9] or prior[10] or prior[12]) and restricted_ns <= axis.observedMonoTime)
   if (not latched or feedback.failed or feedback.paused or feedback.pending_event or feedback.retention_started_ns or
       not qualified(cp, marked_only=True) or not state.canValid or state.canTimeout or state.steerFaultPermanent or
       state.gearShifter != structs.CarState.GearShifter.drive or not state.cruiseState.available or
       state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or
       state.steeringDisengage or state.buttonEvents or state.regenBraking or
-      not (physical or 0 < restricted_ns <= now_ns <= restricted_ns + SAFETY_MAX_AGE_NS) or
+      not (physical or recovering) or
       prior is None or not producer or prior[14:16] != (producer, int(axis.intentIntegrityEpoch)) or axis.intentProducerSessionId != producer or
       prior[5] != 'none' or str(axis.faultReason) != 'none' or
       not feedback.session or axis.sessionId != feedback.session or not feedback.healthy_inventory or
-      axis.lateralActive and not eps_on_previous_grant or axis.desiredLongitudinal or axis.longitudinalActive or
+      axis.lateralActive and not (eps_on_previous_grant or eps_on_recovered_grant) or axis.desiredLongitudinal or axis.longitudinalActive or
       not 0 < prior[8] <= axis.sourceCarStateMonoTime <= stamp <= now_ns or
       now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS):
     return False
   event_ns = int(sm.logMonoTime['onroadEvents'])
   names = log.OnroadEvent.EventName
+  # A previously accepted brake event can accompany the first released sample.
+  brake_sample_ns, brake_event_ns = getattr(feedback, 'mazda_brake', (0, 0))
+  brake_event = state.brakePressed or (
+    0 < event_ns == brake_event_ns <= brake_sample_ns <= now_ns <= brake_sample_ns + AXIS_MAX_AGE_NS)
   if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
       not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000 or
       any(e.immediateDisable or e.softDisable and e.name != names.steerTempUnavailable or
           e.userDisable and not (e.name == names.pcmDisable and not state.cruiseState.enabled or
-                                e.name == names.pedalPressed and state.brakePressed and not state.gasPressed)
+                                e.name == names.pedalPressed and brake_event and not state.gasPressed)
           for e in sm['onroadEvents'])):
     return False
   native = _configured_transport_native(sm, cp, feedback.session, now_ns, allow_restricted_lateral=True)
   if (native is None or not native.pandaInventory or native.requestedLongitudinal or native.longitudinalAllowed or
       eps_on_previous_grant and not native.requestedLateral or
+      eps_on_recovered_grant and not (native.requestedLateral and native.lateralAllowed) or
       native.observedMonoTime < feedback.healthy_native_ns or
       (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) != feedback.healthy_inventory):
     return False
   feedback.mazda_restriction_native_ns = int(native.observedMonoTime)
   if physical:
     feedback.mazda_restriction_ns = now_ns
+    if state.brakePressed and not state.gasPressed and any(e.name == names.pedalPressed and e.userDisable for e in sm['onroadEvents']):
+      feedback.mazda_brake = (now_ns, event_ns)
   return True

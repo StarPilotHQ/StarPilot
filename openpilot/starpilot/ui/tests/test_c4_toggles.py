@@ -64,7 +64,7 @@ class TestC4Toggles(unittest.TestCase):
 
   def test_accelerator_toggle_saves_shared_param_without_restart(self):
     accelerator = dict(self.panel._refresh_toggles)["DisengageOnAccelerator"]
-    self.assertIn(accelerator, self.panel._scroller.items)
+    self.assertTrue(any(accelerator in spread.buttons for spread in self.panel._scroller.items))
     self.assertFalse(accelerator._checked)
     for desired in (True, False):
       with patch.object(self.params, "put_bool", wraps=self.params.put_bool) as save:

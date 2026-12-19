@@ -1,6 +1,6 @@
 from copy import copy
 
-from opendbc.car.gm.values import is_bolt_cc_profile
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_cc_profile
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, ImmediateDisableAlert
@@ -39,5 +39,6 @@ def event_rules(cp) -> dict:
   return {name: {**EVENTS[name], ET.USER_DISABLE: ImmediateDisableAlert("Gear not D")}}
 
 
-def unsupported_gear(cp, gear) -> bool:
-  return qualified(cp) and gear not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
+def unsupported_gear(cp, gear, *, regen_braking=False) -> bool:
+  paddle = cp.carFingerprint in NO_ACC_BOLT_CAR and regen_braking and gear == car.CarState.GearShifter.manumatic
+  return qualified(cp) and not paddle and gear not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)

@@ -80,6 +80,25 @@ def controller_step(cp, demand, *, frame=4, controller=None, stock_acc=False, lo
 
 
 class GMPedalLongPolicyTests(unittest.TestCase):
+  def test_stopped_lead_approach_restores_acc_pedal_feedforward(self):
+    context = LongitudinalContext(gm_start_evidence=PedalStartEvidence(1, 10, True, stopped_lead_approach=1.0))
+    plain = LongitudinalContext()
+
+    def request(candidate, speed, target, *, active=True, should_stop=False, evidence=plain):
+      controller = LongControl(bolt_params(candidate, setting=True, pedal=True, alpha_long=True))
+      controller.long_control_state = structs.CarControl.Actuators.LongControlState.pid
+      return controller.update(active, state(speed, accel=-1.66), target, should_stop, (-4.0, 2.0), context=evidence)
+
+    self.assertLess(request(ACC_PEDAL, 6.4, -2.27, evidence=context), request(ACC_PEDAL, 6.4, -2.27) - 1.0)
+    for candidate in PEDAL_BOLT_CAR:
+      if candidate != ACC_PEDAL:
+        self.assertEqual(request(candidate, 6.4, -2.27, evidence=context), request(candidate, 6.4, -2.27))
+    for speed, target in ((1.0, -2.27), (12.0, -2.27), (6.4, -0.9), (6.4, 0.2)):
+      self.assertEqual(request(ACC_PEDAL, speed, target, evidence=context), request(ACC_PEDAL, speed, target))
+    self.assertEqual(request(ACC_PEDAL, 6.4, -2.27, evidence=context, active=False), 0.0)
+    self.assertEqual(request(ACC_PEDAL, 6.4, -2.27, evidence=context, should_stop=True),
+                     request(ACC_PEDAL, 6.4, -2.27, should_stop=True))
+
   def test_start_branch_order_and_profile_sentinels(self):
     from opendbc.car.gm.longitudinal import GMPedalStartPolicy
 
@@ -157,7 +176,8 @@ class GMPedalLongPolicyTests(unittest.TestCase):
 
     class SubMaster(SimpleNamespace):
       def __getitem__(self, name):
-        return {'carState': state(0.0), 'selfdriveState': SimpleNamespace(personality=1)}[name]
+        return {'carState': state(6.4), 'longitudinalPlan': SimpleNamespace(hasLead=True),
+                'selfdriveState': SimpleNamespace(personality=1)}[name]
 
     names = ('carState', 'longitudinalPlan', 'selfdriveState')
     self.enterContext(
@@ -168,10 +188,14 @@ class GMPedalLongPolicyTests(unittest.TestCase):
         create=True,
       )
     )
-    with patch.object(controls.longitudinal_inputs, '_qualified_radar_leads', return_value=((SimpleNamespace(present=True),), now, 900_000_000)):
+    lead = SimpleNamespace(present=True, distance_m=14.0, speed_mps=0.0)
+    with patch.object(controls.longitudinal_inputs, '_qualified_radar_leads', return_value=((lead,), now, 900_000_000)):
       evidence = controls.longitudinal_inputs._gm_start_evidence()
       self.assertTrue(evidence.has_lead)
       self.assertTrue(evidence.custom_acceleration)
+      self.assertEqual(evidence.stopped_lead_approach, 1.0)
+      lead.speed_mps = 3.0
+      self.assertEqual(controls.longitudinal_inputs._gm_start_evidence().stopped_lead_approach, 0.0)
       long = LongControl(controls.CP)
       self.assertAlmostEqual(long.update(True, state(0.0), 0.3, False, (-4.0, 2.0), context=LongitudinalContext(gm_start_evidence=evidence)), 0.3)
       controls.sm.logMonoTime['longitudinalPlan'] = now - 160_000_000

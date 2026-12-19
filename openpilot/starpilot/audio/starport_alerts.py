@@ -28,11 +28,11 @@ class AlertTap:
         self.sock = None
       return False
 
-  def capture(self, owner):
+  def capture(self, owner, *, muted=False):
     sound, end = owner.current_sound, owner.current_sound_frame
     start = self.cursor if self.sound == sound and self.cursor <= end else 0
     self.sound, self.cursor = sound, end
-    if end <= start or sound not in owner.loaded_sounds:
+    if muted or end <= start or sound not in owner.loaded_sounds:
       return
     if not self.connected() or (sock := self.sock) is None:
       return

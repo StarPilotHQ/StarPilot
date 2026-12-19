@@ -221,7 +221,6 @@ class TestGmFeatureRuntime(unittest.TestCase):
               patch('openpilot.starpilot.audio.departure_alert.DepartureNotifications',
                     side_effect=lambda: DepartureNotifications(params)),
               patch.object(plannerd, 'config_realtime_process'),
-              patch.object(plannerd, 'ConditionalPlannerHost', wraps=plannerd.ConditionalPlannerHost) as conditional,
               patch.object(plannerd, 'CurvePreferenceHost', wraps=plannerd.CurvePreferenceHost) as curve,
               patch.object(plannerd, 'ProfileHost', wraps=plannerd.ProfileHost) as profile,
               patch.object(slc_host, 'SlcRuntime', wraps=slc_host.SlcRuntime) as slc,
@@ -231,7 +230,6 @@ class TestGmFeatureRuntime(unittest.TestCase):
               patch.dict('os.environ', {}, clear=True)):
           with self.assertRaises(EndLoop):
             plannerd.main()
-          self.assertEqual(conditional.call_count, int(not disabled))
           self.assertEqual(curve.call_count, int(not disabled))
           self.assertEqual(profile.call_count, int(not disabled))
           slc.assert_called_once()

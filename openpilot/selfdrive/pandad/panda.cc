@@ -60,16 +60,15 @@ void Panda::set_alternative_experience(uint16_t alternative_experience) {
   handle->control_write(0xdf, alternative_experience, 0);
 }
 
-std::string Panda::serial_read(int port_number) {
+std::string Panda::serial_read(double deadline_ms) {
   std::string ret;
   char buffer[USBPACKET_MAX_SIZE] = {};
 
   // Firmware exposes one debug ring; bound each drain so CAN work keeps its cadence.
-  (void)port_number;
   constexpr size_t max_debug_bytes = 1024;
   while (ret.size() < max_debug_bytes) {
     const uint16_t length = std::min<size_t>(USBPACKET_MAX_SIZE, max_debug_bytes - ret.size());
-    int bytes_read = handle->control_read(0xb6, 0, 0, (unsigned char *)buffer, length);
+    int bytes_read = handle->read_debug(reinterpret_cast<unsigned char *>(buffer), length, deadline_ms);
     if (bytes_read <= 0 || bytes_read > length) {
       break;
     }

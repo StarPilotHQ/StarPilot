@@ -65,7 +65,8 @@ class Events:
     self.event_rules = EVENTS | event_rules if event_rules else EVENTS
     self.events: list[int] = []
     self.static_events: list[int] = []
-    self.event_counters = dict.fromkeys(self.event_rules.keys(), 0)
+    self.event_counters = dict.fromkeys(self.event_rules, 0)
+    self._counted_events: set[int] = set()
 
   @property
   def names(self) -> list[int]:
@@ -80,7 +81,12 @@ class Events:
     bisect.insort(self.events, event_name)
 
   def clear(self) -> None:
-    self.event_counters = {k: (v + 1 if k in self.events else 0) for k, v in self.event_counters.items()}
+    current = {name for name in self.events if name in self.event_counters}
+    for name in self._counted_events - current:
+      self.event_counters[name] = 0
+    for name in current:
+      self.event_counters[name] += 1
+    self._counted_events = current
     self.events = self.static_events.copy()
 
   def contains(self, event_type: str) -> bool:

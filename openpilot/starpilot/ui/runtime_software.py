@@ -11,19 +11,21 @@ def deliver_software(self: Any, request: SoftwareAction, *, shell_mode, destinat
   if request.request not in fresh.available_actions:
     return False
   owner = self._panel_owner(PanelType.SOFTWARE)
+  if request.request == software_request.SET_AUTOMATIC_UPDATES:
+    if type(request.desired_enabled) is not bool:
+      return False
+    return owner._direct_update.submit('preferences', automaticDownloads=request.desired_enabled,
+                                       expectedAutomaticDownloads=owner._direct_update.operations.get('automaticDownloads'))
   if request.request in (software_request.CHECK_FOR_UPDATES, software_request.DOWNLOAD_UPDATE):
     expected = download_label.DOWNLOAD if request.request == software_request.DOWNLOAD_UPDATE else download_label.CHECK
     owner._update_state()
-    if (fresh.download_label != expected or owner._waiting_for_updater or
-        not owner._download_btn.action_item.enabled):
+    action = 'download' if expected == download_label.DOWNLOAD else 'check'
+    if fresh.download_label != expected or not owner._direct_update.available(action):
       return False
-    from openpilot.system.ui.lib.multilang import tr
-    if owner._download_btn.action_item.text != tr(expected.value):
-      return False
-    owner._on_download_update()
+    owner._on_download_update(action)
   elif request.request in (software_request.FAST_UPDATE, software_request.ROLLBACK):
     owner._update_state()
-    owner._confirm_direct_update("rollback" if request.request == software_request.ROLLBACK else "fast")
+    owner._confirm_direct_update("rollback" if request.request == software_request.ROLLBACK else "update")
   elif request.request == software_request.OPEN_BRANCH_CHOOSER:
     owner._on_select_branch(self._confirmed_offroad)
   elif request.request == software_request.OPEN_UNINSTALL_CONFIRMATION:

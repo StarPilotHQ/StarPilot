@@ -56,7 +56,8 @@ class TestSpeedFaceNativeBinding(unittest.TestCase):
   def test_full_three_asset_identity_wire_and_None_speed_valid_STOP(self):
     assets = (TrafficSignModelCore.DETECTOR_SHA256, TrafficSignModelCore.CLASSIFIER_SHA256, MODEL_SHA256, TrafficSignModelCore.STOP_PROJECTION_SHA256)
     expected = (
-      hashlib.sha256(('vision_joint_stop_projection_identity_v1\n' + '\n'.join(assets) + '\n').encode()).hexdigest()
+      hashlib.sha256(('vision_joint_stop_projection_identity_v2\n' + '\n'.join(assets) +
+                        '\n' + TrafficSignModelCore.DSP_MANIFEST_SHA256 + '\n').encode()).hexdigest()
       + ':'
       + TrafficSignModelCore.CLASSIFIER_SHA256
     )

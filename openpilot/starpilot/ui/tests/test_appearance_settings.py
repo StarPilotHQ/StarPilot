@@ -19,7 +19,7 @@ from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureInput, FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput, OnroadState, SpeedLimitObservation
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
 from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState, tile_rects
 from openpilot.starpilot.ui.shell import ShellInput, ShellMode
@@ -53,11 +53,11 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
                      ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker", "LeadInfo",
-                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion"))
+                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "TurnByTurnAutoHide:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
                       "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
-                      "TurnByTurnAutoHide", "TurnByTurnPopout"))
+                      "TurnByTurnAutoHide:compact", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})
@@ -331,7 +331,7 @@ class AppearanceSettingsTests(unittest.TestCase):
   def test_stock_confidence_rail_requires_fresh_source_and_road_camera(self):
     from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
     view = onroad.OnroadView.__new__(onroad.OnroadView)
-    view._fade = Mock()
+    view._fade = Mock(width=536, height=240)
     view.personality = Mock()
     view.navigation = Mock()
     view.background_layer = None
@@ -357,7 +357,7 @@ class AppearanceSettingsTests(unittest.TestCase):
                        stock_confidence_drive_frame=3)
     with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
          patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
-         patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_ex"), \
+         patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_pro"), \
          patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.StatusEdge, "draw"), \
          patch.object(view, "_slc_actions"):
       view.render(base)
@@ -634,12 +634,12 @@ class AppearanceSettingsTests(unittest.TestCase):
     with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, \
          patch.object(rl, "draw_line_ex"), patch.object(rl, "draw_rectangle"), \
          patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-      UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
+      CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
       card.assert_not_called()
       self.assertEqual([c.args[0] for c in hlabel.call_args_list[:2]], ['MAX', '37'])
     for profile in (Profile.LARGE, Profile.COMPACT):
       view = onroad.OnroadView.__new__(onroad.OnroadView)
-      view._fade = Mock()
+      view._fade = Mock(width=536, height=240)
       view.status_edge = Mock()
       view.personality = Mock()
       view.navigation = Mock()
@@ -662,7 +662,7 @@ class AppearanceSettingsTests(unittest.TestCase):
       with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
            patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
            patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
-           patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), \
+           patch.object(onroad.rl, "draw_texture_pro"), patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), \
            patch.object(onroad, "render_corner_hint"), \
            patch.object(view, "_slc_actions") as slc:
         view.render(base)
@@ -743,13 +743,15 @@ def _change(row):
   return request
 
 
-def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path):
+def test_native_turn_card_auto_hide_on_both_screens_and_needs_the_card(tmp_path):
   from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
   params = Params(str(tmp_path))
   parked = [True]
   owner = AppearanceOwner(params, lambda: parked[0])
-  assert not any(row.key == 'TurnByTurnAutoHide' for row in owner.snapshot(Profile.LARGE).rows)
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  large = next(row for row in owner.snapshot(Profile.LARGE).rows if row.key == 'TurnByTurnAutoHide:large')
+  assert (large.value, large.available) == ('Off', True)
+  assert not any(row.key == 'TurnByTurnPopout' for row in owner.snapshot(Profile.LARGE).rows)
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert (row.value, row.default_value, row.available) == ('Off', 'Off', True)
   request = _change(row)
   parked[0] = False
@@ -758,13 +760,13 @@ def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path)
   assert owner.apply(request)
   assert not owner.apply(request), 'stale native edits must not overwrite Galaxy edits'
   assert params.get(PARAM_KEY)['navAutoHide'] is True
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert row.value == 'On'
   assert owner.apply(_change(row))
   assert 'navAutoHide' not in params.get(PARAM_KEY)
   card = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurn:compact')
   assert owner.apply(_change(card))
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert not row.available and row.reason == 'Turn on Turn-by-turn first'
   assert not owner.apply(replace(_change(replace(row, available=True)), expected=row.source))
 
@@ -777,7 +779,7 @@ def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
   def popout():
     return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
   assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
-  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert owner.apply(_change(auto))
   row = popout()
   assert row.available

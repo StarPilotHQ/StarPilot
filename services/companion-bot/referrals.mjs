@@ -1,6 +1,6 @@
 import {issueSummary} from './issue-summary.mjs';
-import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard} from './bot-delivery.mjs';
-import {caseButtons} from './case-actions.mjs';
+import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard,ticketEmbed} from './bot-delivery.mjs';
+import {caseButtons,companionTypePicker} from './case-actions.mjs';
 import {openTicketDefinition} from './open-ticket.mjs';
 import {discordTags,galaxyReportTags,supportForum,supportTags} from './thread-tags.mjs';
 
@@ -65,7 +65,10 @@ export function reportDetails(message,bot){
   const reporter=/^<@!?(\d{17,20})>/.exec(by||message.content||'')?.[1];
   if(!reporter)return null;
   const metadata=/wiki|related article|assigned|route (?:link|tracker|id)|donation|reported by|^by$|^reporter$|^submitted by$|^requested by$/i;
-  const body=text=>clean(String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0]);
+  const body=text=>{
+    const kept=String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0].replace(/[\s\[(\p{Extended_Pictographic}\uFE0F\u200D*_-]+$/u,'');
+    return /[\p{L}\p{N}]/u.test(kept)?clean(kept):'';
+  };
   const parts=[...embeds.flatMap(embed=>[body(embed.title),body(embed.description)]),
     ...fields.filter(f=>!metadata.test(f.name)).map(f=>body(f.value))].filter(Boolean);
   const observed=body(fields.find(f=>/^observed behavio[u]?r$/i.test(f.name.trim()))?.value)||parts[0];
@@ -240,7 +243,7 @@ export async function referralStore(path,request,store,env){
     return Response.json({ok:true});
   }
   const {action:requested,source,actor,value}=await request.json();
-  const choice=requested==='type'?'move':requested;
+  const choice=['type','reviewType'].includes(requested)?'move':requested;
   if(requested==='type'&&id(source)){
     const message=await chooseType(store,env,source,value);
     if(message)return Response.json({message});
@@ -265,35 +268,41 @@ export async function referralStore(path,request,store,env){
   const previous=await store.get(key);
   if(action==='move'&&previous?.destination)return finishMove(store,env,key,previous);
   if(action==='move'&&previous?.state==='creating')return recoverMove(store,env,key,previous);
-  if(!['offering','pending'].includes(previous?.state))return Response.json({message:'This referral has already been handled.'});
-  const reportKind=previous.category==='StarPort'?'starport':previous.category==='Bluetooth controller'?'controller':'connection';
+  // Leaving a report stops review reminders but still permits a later move.
+  const canAct=record=>!record?.destination&&(['offering','pending'].includes(record?.state)||(action==='move'&&record?.state==='dismissed'));
+  if(!canAct(previous))return Response.json({message:'This referral has already been handled.'});
+  if(requested==='move')return Response.json({message:'Choose the Companion report type. This creates a Companion ticket and closes the driving thread.',chooseType:true});
+  if(requested==='reviewType'&&!Object.hasOwn(drivingTypes,value))return Response.json({message:'Choose a valid report type.'});
+  const [category,fixedPlatform]=requested==='reviewType'?drivingTypes[value]:[previous.category];
+  const reportKind=category==='StarPort'?'starport':category==='Bluetooth controller'?'controller':'connection';
   const evidence=[previous.sourceTitle,previous.observed,previous.summary].join(' ');
   const apple=/\b(?:iphone[s]?|ios|car[ -]?play)\b/i.test(evidence);
   const android=/\bandroid\b/i.test(evidence);
-  const platform=selected||previous.platform||(reportKind==='starport'?'android':apple===android?null:apple?'ios':'android');
+  const inferred=apple===android?null:apple?'ios':'android';
+  // Match /open-ticket's optional phone default for Galaxy and controller reports.
+  const platform=fixedPlatform||selected||previous.platform||(reportKind==='starport'?'android':inferred)||(requested==='reviewType'?'ios':null);
   if(action==='move'&&!platform)return Response.json({message:'Choose the phone platform for this ticket.',choosePlatform:true});
   const details=[previous.observed,previous.reportText||previous.summary,previous.sourceTitle].filter(Boolean).join('\n');
   const title=action==='move'
-    ? previous.category+' — '+(await issueSummary(env.AI,details,details.replace(/\*\*[^*]+\*\*/g,''))).slice(0,68)
+    ? category+' — '+(await issueSummary(env.AI,details,details.replace(/\*\*[^*]+\*\*/g,''))).slice(0,68)
     : previous.title;
   const record=await store.transaction(async tx=>{
     const current=await tx.get(key);
-    if(!['pending','offering'].includes(current?.state))return null;
-    await tx.put(key,{...current,state:action==='leave'?'dismissed':'creating',actor,platform,title,reportKind,created:Date.now()});
-    return current;
+    if(!canAct(current))return null;
+    await tx.put(key,{...current,category,state:action==='leave'?'dismissed':'creating',actor,platform,title,reportKind,created:Date.now()});
+    return {...current,category};
   });
   if(!record)return Response.json({message:'Another staff action is already in progress.'});
-  if(action==='leave')return Response.json({message:'Left in driving feedback.'});
+  if(action==='leave')return Response.json({message:'Left in driving feedback. You can still select Move to Companion Logs on the original review.'});
   const tags=reportKind==='connection'
     ? [supportTags.Open,supportTags[platform==='ios'?'iOS':'Android'],...(record.category==='Galaxy'?[supportTags.Galaxy]:[])]
     : galaxyReportTags(env,reportKind,platform);
   const recipients=[...new Set([record.reporter,env.REPORT_MAINTAINER_ID,env.ANDROID_REPORT_MAINTAINER_ID].filter(id))];
-  const mentions=recipients.map(user=>'<@'+user+'>').join(' ');
   const original=record.reportText||record.summary||record.observed;
-  const excerpt=original.length>3200?original.slice(0,3199)+'…':original;
-  const content=mentions+'\n\n**'+record.category+' support**\nWe moved your report here from driving feedback so the Companion support team can help. We copied your report below. You can reply in this thread with updates.\n\n'+excerpt+'\n\n[Original driving report]('+urlFor(source)+')';
+  const assignee=reportKind==='controller'?env.CONTROLLER_REPORT_MAINTAINER_ID:platform==='android'?env.ANDROID_REPORT_MAINTAINER_ID??env.REPORT_MAINTAINER_ID:env.REPORT_MAINTAINER_ID;
+  const embed=ticketEmbed({title:record.category+' support',text:original,by:record.reporter,assignee,fields:[{name:'Moved from',value:'[Original driving report]('+urlFor(source)+')'}]});
   let receipt;
-  try{receipt=await botPost(env,supportForum,{content,components:caseButtons(record.reporter,platform),thread_name:title,applied_tags:tags,allowed_mentions:{parse:[],users:recipients}});}
+  try{receipt=await botPost(env,supportForum,{content:recipients.map(user=>'<@'+user+'>').join(' '),embeds:[embed],components:caseButtons(record.reporter,platform),thread_name:title,applied_tags:tags,allowed_mentions:{parse:[],users:recipients}});}
   catch{return Response.json({message:'Ticket delivery is uncertain. Choose Move again in a minute to check Discord.'});}
   if(!receipt.ok){
     if(receipt.status>=400&&receipt.status<500)await store.put(key,record);
@@ -314,7 +323,7 @@ async function recoverMove(store,env,key,record){
     for(const thread of threads){
       if(thread.parent_id!==supportForum||thread.owner_id!==bot.id||!(thread.name===title||thread.name===ticketTitle(title,ticketStates.new)))continue;
       const opener=await discordTags(env,'/channels/'+thread.id+'/messages/'+thread.id);
-      if(opener.author?.id===bot.id&&messageText(opener).endsWith('[Original driving report]('+urlFor(record.source)+')'))return thread.id;
+      if(opener.author?.id===bot.id&&messageText(opener).includes('[Original driving report]('+urlFor(record.source)+')'))return thread.id;
     }
   }
   let destination=await find(active.threads);
@@ -453,7 +462,7 @@ async function moveLegacy(store,env,{channel,message,reporter}){
 }
 
 export function isReferral(i){
-  return (i.type===3 && /^legacy-starport:\d{17,20}$/.test(i.data?.custom_id||'')) || (i.type===2 && i.data?.type===3 && i.data.name===command) || (i.type===3 && /^refer:(leave|move|retry|ios|android|type):\d{17,20}$/.test(i.data?.custom_id||''));
+  return (i.type===3 && /^legacy-starport:\d{17,20}$/.test(i.data?.custom_id||'')) || (i.type===2 && i.data?.type===3 && i.data.name===command) || (i.type===3 && /^refer:(leave|move|retry|ios|android|type|reviewType):\d{17,20}$/.test(i.data?.custom_id||''));
 }
 export async function referralInteraction(i,env,ctx){
   const inReview=configured(env)&&i.guild_id===guild&&i.channel_id===env.COMPANION_REVIEW_THREAD_ID;
@@ -467,6 +476,7 @@ export async function referralInteraction(i,env,ctx){
   const inSource=!manual&&!legacySelect&&i.channel_id===source;
   if(!configured(env)||i.guild_id!==guild||(!manual && !legacySelect && !inSource && i.channel_id!==env.COMPANION_REVIEW_THREAD_ID))return reply('Use the configured support review thread.');
   if(action==='type'&&!inSource)return reply('Use this command in a driving report thread.');
+  if(action==='reviewType'&&!inReview)return reply('Use the configured support review thread.');
   const settings=env.REPORTS.get(env.REPORTS.idFromName('companion-bot-setup'));
   const sage=await settings.fetch('https://reports/sage-role');
   if(!sage.ok || !i.member?.roles?.includes((await sage.json()).id))return reply('This action requires StarPilot Sage.');
@@ -484,6 +494,7 @@ export async function referralInteraction(i,env,ctx){
       const res=legacySelect ? await object(env).fetch('https://reports/referrals/legacy-starport',{method:'POST',body:JSON.stringify({channel:i.channel_id,message:i.data.custom_id.split(':')[1],reporter:i.data.values?.[0]})}) : await object(env).fetch('https://reports/referrals/action',{method:'POST',body:JSON.stringify({action,source,actor:i.member.user.id,value:i.data?.values?.[0]})});
       const result=await res.json();
       text=result.message||text;
+      if(result.chooseType)controls=[companionTypePicker('refer:reviewType:'+source)];
       const choices=result.choosePlatform?[['ios','iOS'],['android','Android']]:result.retryMove?[['retry','Retry creation']]:[];
       if(choices.length)controls=[{type:1,components:choices.map(([key,label])=>({type:2,style:2,label,custom_id:'refer:'+key+':'+source}))}];
     }finally{

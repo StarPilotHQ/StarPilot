@@ -245,47 +245,92 @@ class TestVoltCc(unittest.TestCase):
             self.assertFalse(any(msg[0] in (0x2cb, 0x315, 0x200, 0x3d1) for msg in sent[-1][0]))
 
 
-  def test_slc_cap_reaches_cruise_down_without_changing_driver_set(self):
+  def test_e2e_steady_cruise_does_not_step_below_max(self):
+    from opendbc.car.gm.cc_longitudinal import button_request
+    from opendbc.car.gm.values import CruiseButtons
+    controls, card, _, _, _, now, _ = fixture()
+    card.volt_cc_now_mono_ns = now
+    sm = controls.sm
+    sm.seen['longitudinalPlan'] = sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
+    sm.logMonoTime['longitudinalPlan'] = sm.logMonoTime['carControl'] = now - 2_000_000
+    sm.recv_time['longitudinalPlan'] = (now - 1_000_000) / 1e9
+    cs = structs.CarState(vCruise=60., vEgo=59.23 / 3.6)
+    for change in ({}, {'hasLead': True}, {'shouldStop': True}, {'fcw': True}, {'allowThrottle': False},
+                   {'aTarget': -.3}, {'longitudinalPlanSource': 'lead0'}):
+      plan = messaging.new_message('longitudinalPlan').longitudinalPlan
+      plan.longitudinalPlanSource, plan.aTarget, plan.allowThrottle = 'e2e', .01, True
+      plan.from_dict(change)
+      sm.data['longitudinalPlan'] = plan
+      for curve in (None, 14.):
+        adjusted = card.volt_cc_plan_adjustment(0, cs, curve)
+        for metric in (True, False):
+          button, _ = button_request(cs.vEgo, 60 / 3.6, -.846, cs.vCruise, adjusted, metric)
+          self.assertEqual(button, CruiseButtons.DECEL_SET if change or curve else CruiseButtons.INIT)
+        if not change and curve is None:
+          self.assertEqual(button_request(cs.vEgo, 59 / 3.6, .5, 60., adjusted, True)[0], CruiseButtons.RES_ACCEL)
+          self.assertEqual(button_request(cs.vEgo, 60 / 3.6, -.846, 50., adjusted, True)[0], CruiseButtons.DECEL_SET)
+          cs.vEgo = 62 / 3.6
+          self.assertTrue(card.volt_cc_plan_adjustment(0, cs, None))
+          cs.vEgo = 59.23 / 3.6
+
+  def test_fresh_planner_and_speed_caps_reach_cruise_down_without_changing_driver_set(self):
     for metric in (False, True):
-      with self.subTest(metric=metric):
-        controls, card, ci, packer, sent, base, offset = fixture()
-        card.is_metric, card.slc_control_enabled, card.slc_source_floor_ns = metric, True, 0
-        state = messaging.new_message('slcState').slcState
-        state.enabled, state.sessionId, state.hasCeiling, state.effectiveCap = True, 'drive', True, 45 * .44704
-        controls.sm.data['slcState'] = state
-        for flags in (controls.sm.seen, controls.sm.valid, controls.sm.alive):
-          flags['slcState'] = True
-          flags['carControl'] = True
-        command = structs.CarControl(enabled=True, latActive=True, longActive=True)
-        command.actuators.accel = -1.
-        command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
-        command.hudControl.setSpeed = 70 * .44704
-        controls.sm.data['carControl'] = command
-        controls.sm.logMonoTime['carControl'] = base
-        by_phase = []
-        for phase in ('active', 'stale'):
-          directions = []
-          for tick in range(100):
-            now = base + (len(by_phase) * 100 + tick) * 10_000_000
-            out = ci.update([(now + offset - 2_000_000,
-                              physical_frames(packer, speed=55 * .44704, target_speed=70 * .44704, counter=(tick // 3) % 4))])
-            self.assertTrue(out.canValid)
-            out.vCruise = out.vCruiseCluster = 70 * .44704 * 3.6
-            for name in controls.sm.logMonoTime:
-              controls.sm.logMonoTime[name] = now - 2_000_000
-              controls.sm.recv_time[name] = (now - 1_000_000) / 1e9
-            controls.sm.logMonoTime['slcState'] = state.frameMonoTime = now - (2_000_000 if phase == 'active' else 200_000_000)
-            with patch('openpilot.selfdrive.car.card.clock_pair_ns', return_value=(now, now + offset)), \
-                 patch('openpilot.selfdrive.car.card.time.monotonic_ns', return_value=now), \
-                 patch('openpilot.selfdrive.car.card.REPLAY', False):
-              card.controls_update(out, command.as_reader())
-            directions.extend((data[5] >> 4) & 7 for address, data, _ in sent[-1][0] if address == 0x1e1)
-            self.assertAlmostEqual(out.vCruise, 70 * .44704 * 3.6, places=4)
-            self.assertAlmostEqual(command.hudControl.setSpeed, 70 * .44704, places=4)
-          by_phase.append(directions)
-        self.assertIn(3, by_phase[0])
-        self.assertEqual(by_phase[1], [])
-        self.assertIsNone(ci.CC.volt_cc_speed_ceiling_mps)
+      for source in ('slc', 'curve', 'e2e'):
+        with self.subTest(metric=metric, source=source):
+          self.check_cruise_down(metric, source)
+
+  def check_cruise_down(self, metric, source):
+    controls, card, ci, packer, sent, base, offset = fixture()
+    card.is_metric, card.slc_control_enabled, card.slc_source_floor_ns = metric, source == 'slc', 0
+    state = messaging.new_message('slcState').slcState
+    state.enabled, state.sessionId, state.hasCeiling, state.effectiveCap = True, 'drive', True, 45 * .44704
+    curve = state.init('curve') if source == 'curve' else None
+    if curve is not None:
+      curve.from_dict({'version': 1, 'sessionId': 'curve', 'sequence': 1, 'configured': True, 'documentValid': True,
+                     'hasCeiling': True, 'ceilingMps': 45 * .44704, 'applied': True, 'controlling': True,
+                     'plannerStatus': 'selected', 'comfortAccel': 2.})
+    if source == 'e2e':
+      controls.sm['longitudinalPlan'].longitudinalPlanSource = 'e2e'
+    controls.sm.data['slcState'] = state
+    for flags in (controls.sm.seen, controls.sm.valid, controls.sm.alive):
+      flags['slcState'] = True
+      flags['carControl'] = True
+    command = structs.CarControl(enabled=True, latActive=True, longActive=True)
+    command.actuators.accel = -1.
+    command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+    command.hudControl.setSpeed = 70 * .44704
+    controls.sm.data['carControl'] = command
+    controls.sm.logMonoTime['carControl'] = base
+    by_phase = []
+    for phase in ('active', 'stale'):
+      directions = []
+      for tick in range(100):
+        now = base + (len(by_phase) * 100 + tick) * 10_000_000
+        out = ci.update([(now + offset - 2_000_000,
+                          physical_frames(packer, speed=55 * .44704, target_speed=70 * .44704, counter=(tick // 3) % 4))])
+        self.assertTrue(out.canValid)
+        out.vCruise = out.vCruiseCluster = 70 * .44704 * 3.6
+        for name in controls.sm.logMonoTime:
+          controls.sm.logMonoTime[name] = now - 2_000_000
+          controls.sm.recv_time[name] = (now - 1_000_000) / 1e9
+        source_ns = now - (2_000_000 if phase == 'active' else 200_000_000)
+        controls.sm.logMonoTime['slcState'] = state.frameMonoTime = source_ns
+        if curve is not None:
+          curve.observedMonoTime = curve.modelMonoTime = source_ns
+          curve.validUntilMonoTime = source_ns + 100_000_000
+        if source == 'e2e':
+          controls.sm.logMonoTime['longitudinalPlan'] = source_ns
+        with patch('openpilot.selfdrive.car.card.clock_pair_ns', return_value=(now, now + offset)), \
+             patch('openpilot.selfdrive.car.card.time.monotonic_ns', return_value=now), \
+             patch('openpilot.selfdrive.car.card.REPLAY', False):
+          card.controls_update(out, command.as_reader())
+        directions.extend((data[5] >> 4) & 7 for address, data, _ in sent[-1][0] if address == 0x1e1)
+        self.assertAlmostEqual(out.vCruise, 70 * .44704 * 3.6, places=4)
+        self.assertAlmostEqual(command.hudControl.setSpeed, 70 * .44704, places=4)
+      by_phase.append(directions)
+    self.assertIn(3, by_phase[0])
+    self.assertEqual(by_phase[1], [])
+    self.assertIsNone(ci.CC.volt_cc_speed_ceiling_mps)
 
   def test_actual_card_constructor_subscribes_selected_consumer(self):
     class Registered(Exception):

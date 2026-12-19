@@ -193,3 +193,51 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
       native=native, car_state=cs, initialized=True, model_ready=True, no_entry=False,
       immediate_disable=False, dm_lockout=False, pause_brake_mps=0.0)
     assert axes.lateral_active and not axes.longitudinal_active
+
+
+@pytest.mark.parametrize('native_first', [True, False])
+def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_first):
+  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  feedback = TransportPauseFeedback(cp)
+  for tick in range(10):
+    now = NOW + tick * 10_000_000
+    cs.standstill = 1 <= tick < 9
+    cs.vEgo = cs.vEgoRaw = 0. if cs.standstill else 1.
+    cs.brakePressed = 2 <= tick < 8
+    host_long = tick < 2 or (native_first and tick == 2)
+    cs.cruiseState.enabled = tick < 5
+    sm, native = full_sample(cp, now, tick + 1, allowed=not cs.standstill, long_active=host_long)
+    if 2 <= tick < 5:
+      # The 10 Hz Panda report can lead or trail the brake edge at Card.
+      allowed = not native_first
+      change(sm, 'pandaStates', lambda pandas: setattr(pandas[0], 'controlsAllowed', allowed))
+      native_change(sm, native, requestedLongitudinal=True, longitudinalAllowed=allowed,
+                    pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=allowed),))
+    assert not feedback.observe(sm, cp, cs, now, latched=True, intent_producer_session=PRODUCER), tick
+    assert not feedback.failed
+
+
+@pytest.mark.parametrize('fault', ['timeout', 'heartbeat', 'eps', 'can'])
+def test_pe_stopped_brake_handoff_fails_closed(fault):
+  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  feedback = TransportPauseFeedback(cp)
+  for tick in range(24):
+    now = NOW + tick * 10_000_000
+    cs.standstill = tick > 0
+    cs.vEgo = cs.vEgoRaw = 0. if cs.standstill else 1.
+    cs.brakePressed = tick >= 2
+    sm, native = full_sample(cp, now, tick + 1, allowed=not cs.standstill)
+    if cs.brakePressed:
+      cs.steerFaultPermanent = fault == 'eps'
+      cs.canValid = fault != 'can'
+      native_change(sm, native, longitudinalAllowed=False,
+                    pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=False, heartbeatLost=fault == 'heartbeat'),))
+    rejected = feedback.observe(sm, cp, cs, now, latched=True, intent_producer_session=PRODUCER)
+    if tick == (23 if fault == 'timeout' else 2):
+      assert rejected
+      break
+    assert not rejected

@@ -97,6 +97,16 @@ class ModelManagerTest(unittest.TestCase):
   def model_status(self):
     return next(x for x in self.manager.snapshot()['models'] if x['value'] == 'gwm8223')
 
+  def test_upstream_master_badge_is_optional_and_only_a_literal_true(self):
+    self.assertFalse(self.model_status()['upstreamMaster'])
+    for value, expected in ((True, True), (False, False), ("true", False), (1, False)):
+      with self.subTest(value=value):
+        self.row["op_master"] = value
+        self.manager._refresh()
+        status = self.model_status()
+        self.assertIs(status['upstreamMaster'], expected)
+        self.assertTrue(status['downloadAvailable'])
+
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
     self.manager.download_allowed = lambda: True
@@ -177,6 +187,19 @@ class ModelManagerTest(unittest.TestCase):
     assert selected.small_path is not None
     self.assertEqual(selected.small_path.read_bytes(), self.data)
     self.assertTrue(all('/v26/' in u or f'model_names_v{MANIFEST_VERSION}.json' in u for u in self.urls))
+
+  def test_small_only_bulk_download_excludes_gpu_artifacts_even_with_gpu_connected(self):
+    gpu = next(row for row in self.manifest["models"] if row.get("uses_external_gpu"))
+    for key in ("artifact_format", "artifact_sha256", "artifact_size", "artifact_chunk_count"):
+      gpu[key] = self.row[key]
+    with patch.object(self.manager, "_download") as download:
+      self.manager.action("download_all", {"smallOnly": True, "allowGpuWithoutGpu": False})
+      assert self.manager.worker is not None
+      self.manager.worker.join(3)
+      self.assertEqual(self.manager.progress, "Downloaded!")
+      downloaded = {call.args[0] for call in download.call_args_list}
+      self.assertIn(self.row["id"], downloaded)
+      self.assertTrue(downloaded.isdisjoint({row["id"] for row in self.manifest["models"] if row.get("uses_external_gpu")}))
 
   def test_corruption_never_publishes_or_selects(self):
     self.bad = True

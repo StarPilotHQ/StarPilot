@@ -1,28 +1,19 @@
 """A head unit that shows video but never acknowledges it."""
+import json
 import time
-from pathlib import Path
 
 import pytest
 
 from openpilot.starpilot.system.starport import head_unit_fixes as hf
-from openpilot.starpilot.system.starport.quirk_state import QuirkState
+from openpilot.starpilot.system.starport import identity as identity_store
 from openpilot.starpilot.system.starport.session import CODEC_H265, MSG_PING_REQUEST, ProjectionSession
 from openpilot.starpilot.system.starport.tests.fake_head_unit import FakeHeadUnit, make_identity
 from openpilot.starpilot.system.starport.tests.test_starport import connect, delta_au, keyframe_au, pump_until
 from openpilot.starpilot.system.starport.wire import field
 
-POLESTAR_RULE = next(rule for rule in hf.RULES if rule.id == "polestar_ps2_aar_301433653")
-POLESTAR = dict(POLESTAR_RULE.match)
-ON = {"head_unit_experiments": True, "head_unit_experiment_rules": [POLESTAR_RULE.id]}
-
-
 @pytest.fixture(scope="module")
 def identity(tmp_path_factory):
   return make_identity(tmp_path_factory.mktemp("unacked-identity"))
-
-
-def pick(config, transport="wired", key="usb:polestar"):
-  return hf.select(config, POLESTAR, transport, QuirkState(Path("/nonexistent/q.json")), key, car_type="usb", profile="default")
 
 
 def silent_car_session(identity, *, fix: bool):
@@ -63,26 +54,26 @@ def names(events):
   return [name for name, _ in events]
 
 
-# ------------------------------------------------------------------ the rule
+# ------------------------------------------------------- the old Polestar rule
 
-def test_the_polestar_rule_is_the_one_action_and_nothing_a_phone_opens():
-  assert POLESTAR_RULE.ladder == (hf.UNACKED_VIDEO,)
-  assert hf.validate_rules() == []
-
-
-def test_the_fix_needs_the_owners_opt_in_and_works_wired_or_wireless():
-  assert pick({}) is None
-  assert pick({**ON, "head_unit_experiments": False}) is None
-  for transport, key in (("wired", "usb:polestar"), ("wireless", "bt:AA")):
-    selection = pick(ON, transport=transport, key=key)
-    assert selection is not None and selection.actions == (hf.UNACKED_VIDEO,)
+def write_config(path, **values):
+  path.write_text(json.dumps({"config_version": identity_store.CONFIG_VERSION, **values}))
+  return identity_store.load_config(path)
 
 
-def test_another_build_of_the_same_car_does_not_get_it():
-  other = {**POLESTAR, "head_unit_software_version": "AAR.301433654 (6.1) 1"}
-  quirks = QuirkState(Path("/nonexistent/q.json"))
-  assert hf.select(ON, other, "wired", quirks, "usb:other", car_type="usb", profile="default") is None
-  assert hf.near_miss(POLESTAR_RULE, other)
+def test_the_polestar_rule_is_gone_and_one_toggle_covers_every_car():
+  assert identity_store.LEGACY_UNACKED_RULE not in hf.experiment_ids()
+  assert not any(hf.UNACKED_VIDEO in rule.ladder for rule in hf.RULES)
+
+
+def test_a_comma_with_the_old_polestar_rule_on_keeps_unacknowledged_video(tmp_path):
+  legacy = identity_store.LEGACY_UNACKED_RULE
+  config = write_config(tmp_path / "a.json", head_unit_experiments=True, head_unit_experiment_rules=[legacy, "phone_ping"])
+  assert config["unacked_video"] is True and config["head_unit_experiment_rules"] == ["phone_ping"]
+  config = write_config(tmp_path / "b.json", head_unit_experiments=False, head_unit_experiment_rules=[legacy])
+  assert config["unacked_video"] is False and config["head_unit_experiment_rules"] == []
+  assert write_config(tmp_path / "c.json", unacked_video=True)["unacked_video"] is True
+  assert write_config(tmp_path / "d.json")["unacked_video"] is False
 
 
 # --------------------------------------------------------------- the session

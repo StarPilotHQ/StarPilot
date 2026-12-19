@@ -3,8 +3,10 @@ from pathlib import Path
 import tempfile
 import unittest
 from dataclasses import dataclass
+from unittest.mock import patch
 
 from openpilot.starpilot.controllers.owner import CONTROLLER_BINDINGS_PARAM, ControllerOwner
+from openpilot.starpilot.favorites.actions import NAVIGATE_TO, SET_SPEED, saved_navigation_actions
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSlot, FavoriteSnapshot
 
 
@@ -36,6 +38,7 @@ class TestControllerOwner(unittest.TestCase):
     self.token = "original"
     self.calls = 0
     self.favorite_calls = []
+    self.speed_calls = []
     self.device: dict = {"id": "stable-device", "name": "Test pad", "bus": 3}
     self.owner = ControllerOwner(self.params, parked=lambda: self.parked, actions=self.actions,
                                  favorites=self.favorites, invoke_favorite=self.invoke_favorite, clock=lambda: self.now)
@@ -43,7 +46,9 @@ class TestControllerOwner(unittest.TestCase):
 
   def actions(self):
     return {"safe.action": FavoriteAction("safe.action", "Safe action", available=self.available,
-                                           token=self.token, invoke=self.invoke, section="Actions")}
+                                           token=self.token, invoke=self.invoke, section="Actions"),
+            SET_SPEED: FavoriteAction(SET_SPEED, "Set Speed To", available=self.available, token=self.token,
+                                      invoke_value=lambda speed: self.speed_calls.append(speed) is None)}
 
   def invoke(self):
     self.calls += 1
@@ -83,6 +88,93 @@ class TestControllerOwner(unittest.TestCase):
                                                            "slots": ["safe.action"] + [None] * 9, "bindings": []})
     with self.assertRaises(RuntimeError):
       self.owner.action({"operation": "save", "revision": before["revision"], "enabled": False, "slots": [None] * 10})
+
+  def test_route_log_identifies_only_mapped_bluetooth_buttons_without_raw_ids(self):
+    self.configure()
+    self.learn(3, code=42)
+    with patch("openpilot.starpilot.controllers.owner.cloudlog.event") as logged:
+      self.owner.observe_bluetooth_button(self.device["id"], 72, "press", 10)
+      self.owner.observe_bluetooth_button("unbound-device", 42, "press", 10)
+      self.owner.observe_bluetooth_button(self.device["id"], 42, "stale", 300)
+    logged.assert_called_once_with("bluetooth_wheel_button", slot=3, outcome="stale", age_ms=300)
+
+  def test_action_button_sends_only_its_explicit_saved_speed(self):
+    self.configure(key=SET_SPEED)
+    self.learn(3)
+    self.device["bus"] = 5
+    self.owner.set_devices([self.device])
+
+    def press():
+      self.now += 1_000_000
+      self.owner.feed(Press(self.device["id"], 42, self.now))
+
+    press()
+    self.assertEqual(self.speed_calls, [])
+    payload = {"operation": "save", "revision": self.owner.snapshot()["revision"], "enabled": True,
+               "slots": [SET_SPEED] + [None] * 9}
+    for invalid in ({"0": 146}, {"0": True}, {"1": 45}, {"00": 45}):
+      with self.assertRaises(ValueError):
+        self.owner.action(payload | {"speedValues": invalid})
+    self.parked = False
+    with self.assertRaises(PermissionError):
+      self.owner.action(payload | {"speedValues": {"0": 45}})
+    self.parked = True
+    saved = self.owner.action(payload | {"speedValues": {"0": 45}})
+    self.assertEqual(saved["slots"][3]["value"], 45)
+    self.assertTrue(saved["slots"][3]["available"])
+    self.configure(key=SET_SPEED)  # Older editors do not send speedValues.
+    self.parked = False
+    self.available = False
+    press()
+    self.assertEqual(self.speed_calls, [])
+    self.available = True
+    press()
+    self.assertEqual(self.speed_calls, [45])
+    self.parked = True
+    self.configure()
+    self.configure(key=SET_SPEED)
+    press()
+    self.assertEqual(self.speed_calls, [45])
+
+  def test_bluetooth_button_routes_to_the_saved_place_by_identity(self):
+    from openpilot.starpilot.navigation.owner import NavigationOwner
+
+    navigation = NavigationOwner(self.params.root / "navigation", runtime_source=lambda: None,
+                                 transient_root=self.params.root / "boot")
+    settings = navigation.configure({"enabled": True, "token": "pk.fixture"}, "0", True)
+    for place in ({"name": "Coffee Shop", "latitude": 39, "longitude": -90},
+                  {"name": "Library", "latitude": 40, "longitude": -90}):
+      settings = navigation.favorite(place, settings["revision"], True)
+    coffee = next(place for place in settings["favorites"] if place["name"] == "Coffee Shop")
+    key = NAVIGATE_TO + coffee["id"]
+    self.owner.actions = lambda: saved_navigation_actions(navigation, lambda: self.available)
+    self.device["bus"] = 5
+    self.owner.set_devices([self.device])
+    self.available = False
+    self.assertIn({"key": key, "label": "Go to Coffee Shop", "section": "Navigation"}, self.owner.snapshot()["options"])
+    self.configure(key=key)
+    self.learn(3)
+
+    def press():
+      self.now += 1_000_000
+      self.owner.feed(Press(self.device["id"], 42, self.now))
+
+    press()  # Configuration is allowed, but the physical action has no authority yet.
+    self.assertIsNone(navigation.read()["destination"])
+    before_label = self.owner.actions()[key]
+    navigation.label_favorite(coffee["id"], "work", navigation.read()["revision"], True)
+    self.available = True
+    self.parked = False
+    self.assertFalse(before_label.invoke())
+    with patch("openpilot.starpilot.navigation.owner.response_json", side_effect=AssertionError("Saved place searched")):
+      press()
+    self.assertEqual(navigation.read()["destination"], coffee)
+    self.assertTrue(self.owner.snapshot()["lastPress"]["executed"])
+    navigation.remove_favorite(coffee["id"], navigation.read()["revision"], True)
+    navigation.clear(navigation.read()["revision"], True)
+    self.assertEqual(self.owner.snapshot()["slots"][3]["label"], "Saved destination unavailable")
+    press()
+    self.assertIsNone(navigation.read()["destination"])
 
   def test_learning_only_trusted_new_press_then_fresh_execution(self):
     self.configure()

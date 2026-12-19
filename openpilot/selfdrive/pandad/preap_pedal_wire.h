@@ -31,21 +31,31 @@ inline std::string read_preap_pedal_capsule(const std::string &path) {
   return std::string(bytes.data(), static_cast<size_t>(count));
 }
 
+inline bool preap_long_startup_identity(cereal::CarParams::Reader cp) {
+  return cp.getBrand() == "tesla" && cp.getCarFingerprint() == "TESLA_MODEL_S_PREAP" &&
+    !cp.getPassive() && !cp.getNotCar() && !cp.getDashcamOnly() && cp.getOpenpilotLongitudinalControl() &&
+    !cp.getPcmCruise() && !cp.getAlphaLongitudinalAvailable() && cp.getFlags() == 0 &&
+    (cp.getAlternativeExperience() == 0 || cp.getAlternativeExperience() == 32) &&
+    cp.getSafetyConfigs().size() == 1 && cp.getSafetyConfigs()[0].getSafetyModel() == cereal::CarParams::SafetyModel::TESLA_PREAP &&
+    cp.getTransmissionType() != cereal::CarParams::TransmissionType::MANUAL &&
+    cp.getFingerprintSource() != cereal::CarParams::FingerprintSource::FIXED &&
+    cp.getSteerControlType() == cereal::CarParams::SteerControlType::ANGLE && cp.getSteerAtStandstill() &&
+    std::isfinite(cp.getWheelbase()) && std::fabs(cp.getWheelbase() - 2.96F) <= 1e-6F && cp.getSteerRatio() == 15.0F;
+}
+
+inline bool preap_no_pedal_startup(cereal::CarParams::Reader cp) {
+  if (!preap_long_startup_identity(cp)) return false;
+  const uint16_t word = cp.getSafetyConfigs()[0].getSafetyParam();
+  return cp.getRadarUnavailable() ? word == 8 : (word == 10 || word == 14);
+}
+
 inline std::optional<PreapPedalWords> preap_pedal_words(const std::string &raw,
                                                        const std::string &cp_bytes,
                                                        cereal::CarParams::Reader cp) {
   if (raw.size() < 16 || raw.size() > 512 || raw.size() % 8 || cp_bytes.empty() || cp_bytes.size() > 1024 * 1024 ||
-      cp.getBrand() != "tesla" || cp.getCarFingerprint() != "TESLA_MODEL_S_PREAP" ||
-      cp.getPassive() || cp.getNotCar() || cp.getDashcamOnly() || !cp.getOpenpilotLongitudinalControl() ||
-      cp.getPcmCruise() || cp.getAlphaLongitudinalAvailable() || cp.getFlags() != 0 ||
-      (cp.getAlternativeExperience() != 0 && cp.getAlternativeExperience() != 32) ||
-      cp.getSafetyConfigs().size() != 1 || cp.getSafetyConfigs()[0].getSafetyModel() != cereal::CarParams::SafetyModel::TESLA_PREAP ||
-      cp.getTransmissionType() == cereal::CarParams::TransmissionType::MANUAL ||
-      cp.getFingerprintSource() == cereal::CarParams::FingerprintSource::FIXED ||
-      cp.getSteerControlType() != cereal::CarParams::SteerControlType::ANGLE || !cp.getSteerAtStandstill() ||
-      !std::isfinite(cp.getWheelbase()) || std::fabs(cp.getWheelbase() - 2.96F) > 1e-6F || cp.getSteerRatio() != 15.0F) return std::nullopt;
+      !preap_long_startup_identity(cp)) return std::nullopt;
   const uint16_t word = cp.getSafetyConfigs()[0].getSafetyParam();
-  if ((word != 1 && word != 3 && word != 7) || cp.getRadarUnavailable() != (word == 1)) return std::nullopt;
+  if ((word != 1 && word != 3 && word != 7 && word != 19) || cp.getRadarUnavailable() != (word == 1)) return std::nullopt;
   uint32_t segments = 0, words = 0;
   memcpy(&segments, raw.data(), 4);
   memcpy(&words, raw.data() + 4, 4);

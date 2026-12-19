@@ -1,7 +1,7 @@
 from opendbc.car import structs
 from opendbc.car.config_cache import cached_config
 from opendbc.car.gm.values import (GMFlags, camera_acc_pedal_profile, is_volt_ascm_longitudinal,
-                                   is_volt_ascm_stock, is_volt_sdgm_accepted_envelope)
+                                   is_volt_ascm_stock, is_volt_sdgm_accepted_envelope, volt_ascm_brake_base_word)
 
 # PSCMStatus is expected at 10 Hz. Three periods bound first acquisition and missing feedback.
 EPS_STATUS_TIMEOUT_NS = 300_000_000
@@ -12,14 +12,19 @@ STEERING_SOURCE_LENGTHS = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
 
 @cached_config
 def monitored_profile(CP: structs.CarParams) -> bool:
+  profile = camera_acc_pedal_profile(CP)
+  if profile is not None:
+    return profile.topology == "ascm" and profile.longitudinal and volt_ascm_brake_base_word(CP) == 0xE403
   return ((is_volt_ascm_longitudinal(CP) or is_volt_ascm_stock(CP) or is_volt_sdgm_accepted_envelope(CP)) and
-          camera_acc_pedal_profile(CP) is None and
           not CP.flags & GMFlags.PEDAL_LONG)
 
 
 class SteeringAuthority:
   def __init__(self, CP: structs.CarParams):
     self.enabled = monitored_profile(CP)
+    self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
+    self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) == 0x4E07
+    self.cancel_pause_ns = 0
     self.min_speed = CP.minSteerSpeed
     self.latched = False
     self.command_active = False
@@ -76,11 +81,14 @@ class SteeringAuthority:
     if active:
       if not self.command_active:
         self.command_edge_ns = now_ns
-        # A measured inactive response to emitted neutral requires active acquisition.
-        # Retain episode/feed history, and never renew an acquisition on brief edges.
+        # After a full EPS status period of ASCM neutral output, the inactive
+        # response can arrive just after the active command resumes.
+        # Retain episode/feed history and the original acquisition deadline.
         if (not self.acquire_since_ns and self.neutral_since_ns and
             self.neutral_since_ns < self.status_ns <= now_ns and
-            now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS and self.status == 0):
+            now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS and
+            (self.status == 0 or self.ascm_longitudinal and self.seen_active and self.status == 1 and
+             now_ns - self.neutral_since_ns >= STEERING_COMMAND_TIMEOUT_NS)):
           self.acquire_since_ns = now_ns
       # A sustained emitted neutral with healthy inactive feedback is a new acquisition.
       # Brief withdrawals retain the confirmed episode; a fault latch never clears here.
@@ -116,6 +124,11 @@ class SteeringAuthority:
     pedal_fresh = (CS.brakePressed and (main_fresh or fresh(0xBE)) or
                    CS.regenBraking and fresh(0xBD))
     cancel = buttons_fresh and any(b.type == ButtonType.cancel and b.pressed for b in CS.buttonEvents)
+    if self.ascm_cancel_handshake and healthy and cancel and self.command_active and not self.latched:
+      self.cancel_pause_ns = now_ns
+    if self.cancel_pause_ns and (now_ns - self.cancel_pause_ns >= EPS_STATUS_TIMEOUT_NS or
+                                 self.status == 0 and self.cancel_pause_ns < self.status_ns <= now_ns):
+      self.cancel_pause_ns = 0
     if self.latched and healthy:
       if pedal_fresh or cancel or main_fresh and not CS.cruiseState.available:
         if not self.disable_ns:

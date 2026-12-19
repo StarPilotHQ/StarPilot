@@ -41,6 +41,8 @@ class ChryslerCardIntent(AolCardIntent):
     else:
       super()._perform(action)
 
+  controller_aol_action = _perform
+
   def _arm_from_full_engagement(self, CS, *, source_ns):
     self._set_seen = True
     self._main_cycle_required = False

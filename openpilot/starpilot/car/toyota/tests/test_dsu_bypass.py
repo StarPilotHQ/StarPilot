@@ -79,6 +79,22 @@ def test_native_bus_mirror_is_not_adapter_identity(candidate, address):
   assert not dsu_bypass.hardware_supported(candidate, fp, fw)
 
 
+def test_early_prius_stock_dsu_is_not_a_camera_bypass():
+  candidate = CAR.TOYOTA_PRIUS
+  fp = fingerprint(candidate)
+  fw = acquired(candidate)
+  dsu = next(row for row in fw if row.ecu == structs.CarParams.Ecu.dsu)
+  dsu.fwVersion = b'881514702300' + bytes(4)
+  next(row for row in fw if row.ecu == structs.CarParams.Ecu.fwdCamera).fwVersion = b'8646F4701300' + bytes(4)
+  assert dsu_bypass.hardware_supported(candidate, fp, fw)
+  fp[0].update({0x343: 8, 0x344: 8, 0x4CB: 8})
+  fp[2].update({0x344: 8, 0x4CB: 8})
+  cp = CarInterface.get_params(candidate, fp, fw, False, False, False)
+  assert not cp.flags & ToyotaFlags.DSU_BYPASS
+  assert cp.safetyConfigs[0].safetyParam == 0x242
+  assert cp.pcmCruise and not cp.openpilotLongitudinalControl
+
+
 @pytest.mark.parametrize('kind', ('foreign-pedal', 'filter', 'sdsu', 'camera-dlc', 'unknown-eps', 'logging', 'wrong-fw-bus'))
 def test_mixed_topology_or_unknown_firmware_does_not_enroll(kind):
   fp = fingerprint(CAR.TOYOTA_RAV4H)

@@ -61,6 +61,14 @@ def hardware_supported(candidate, fingerprint, car_fw):
   from opendbc.car.toyota.fingerprints import FW_VERSIONS
 
   known = FW_VERSIONS[CAR.TOYOTA_PRIUS if candidate == CAR.TOYOTA_PRIUS_RETROFIT else candidate]
+  if candidate == CAR.TOYOTA_PRIUS:
+    pt = fingerprint.get(0, {})
+    stock_dsu = known[(structs.CarParams.Ecu.dsu, 0x791, None)]
+    if (all(pt.get(address) == camera.get(address) == 8 for address in (0x343, 0x344)) and
+        any(fw.ecu == structs.CarParams.Ecu.dsu and fw.address == 0x791 and not fw.subAddress and
+            fw.bus == 0 and fw.brand == 'toyota' and not fw.logging and bytes(fw.fwVersion) in stock_dsu for fw in car_fw)):
+      # Factory ACC can appear on both buses until relay initialization.
+      return False
   for ecu in (structs.CarParams.Ecu.eps, structs.CarParams.Ecu.fwdCamera, structs.CarParams.Ecu.fwdRadar):
     if not any(key[0] == ecu for key in known) and candidate != CAR.TOYOTA_PRIUS_RETROFIT:
       continue

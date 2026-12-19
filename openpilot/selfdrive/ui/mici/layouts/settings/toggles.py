@@ -1,6 +1,5 @@
 from openpilot.cereal import log
 
-from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle, BigToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -15,7 +14,9 @@ PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
 
 
 
-class TogglesLayoutMici(NavScroller):
+from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+
+class TogglesLayoutMici(PagedActions):
   def __init__(self):
     super().__init__()
     self._slc_offsets = SlcOffsetOwner(ui_state.params, lambda: native_parked(ui_state), lambda: ui_state.CP)
@@ -33,13 +34,6 @@ class TogglesLayoutMici(NavScroller):
                                                                "Relaxed leaves more space.\n" +
                                                                "Use the steering wheel distance button on supported cars.")
     self._safe_mode_btn = BigParamControl("safe mode", "SafeMode", toggle_callback=restart_needed_callback)
-    self._experimental_btn = BigParamControl("End to End", "ExperimentalMode",
-                                       description_icon=gui_app.texture("icons_mici/experimental_mode.png", 64, 64),
-                                       description="Let the driving model control gas and brakes.\n" +
-                                                   "Includes stopping for red lights and stop signs.\n" +
-                                                   "Set speed is a maximum, not a target.\n" +
-                                                   "These are alpha features. Expect mistakes.\n" +
-                                                   "The path colors show acceleration and braking.")
     disengage_on_accelerator = BigParamControl("disengage on accelerator", "DisengageOnAccelerator",
                                               description="When enabled, pressing the accelerator pedal will disengage openpilot.")
     self._initial_cruise_speed = InitialCruiseSpeedButton()
@@ -65,7 +59,6 @@ class TogglesLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self._personality_toggle,
       self._safe_mode_btn,
-      self._experimental_btn,
       disengage_on_accelerator,
       self._initial_cruise_speed,
       is_metric_toggle,
@@ -80,7 +73,6 @@ class TogglesLayoutMici(NavScroller):
     # Toggle lists
     self._refresh_toggles = (
       ("SafeMode", self._safe_mode_btn),
-      ("ExperimentalMode", self._experimental_btn),
       ("DisengageOnAccelerator", disengage_on_accelerator),
       ("IsMetric", is_metric_toggle),
       ("IsLdwEnabled", ldw_toggle),
@@ -120,24 +112,18 @@ class TogglesLayoutMici(NavScroller):
     self._initial_cruise_speed.refresh()
 
     safe_mode = ui_state.params.get_bool("SafeMode")
-    self._experimental_btn.set_enabled(not safe_mode)
     self._personality_toggle.set_enabled(not safe_mode)
     if safe_mode:
-      if ui_state.params.get_bool("ExperimentalMode"):
-        live_params(ui_state.params).put_bool("ExperimentalMode", False, block=True)
       if ui_state.params.get("LongitudinalPersonality", return_default=True) != int(log.LongitudinalPersonality.relaxed):
         live_params(ui_state.params).put("LongitudinalPersonality", int(log.LongitudinalPersonality.relaxed), block=True)
-      self._experimental_btn.set_checked(False)
       self._personality_toggle.set_value("relaxed")
 
     # CP gating for End to End
     if ui_state.CP is not None:
       if ui_state.has_longitudinal_control:
-        self._experimental_btn.set_visible(True)
         self._personality_toggle.set_visible(True)
       else:
         # Unavailable now, but retain the saved choice for a qualified drive.
-        self._experimental_btn.set_visible(False)
         self._personality_toggle.set_visible(False)
 
     # Refresh toggles from params to mirror external changes
@@ -169,12 +155,3 @@ class TogglesLayoutMici(NavScroller):
     if ui_state.CP is None or not ui_state.has_longitudinal_control:
       return False
     return self._personality_toggle.request_index(index, block=True)
-
-  def request_experimental(self) -> bool:
-    self._update_toggles()
-    if ui_state.CP is None or not ui_state.has_longitudinal_control or not self._experimental_btn.enabled:
-      return False
-    desired = not ui_state.sm["selfdriveState"].experimentalMode
-    live_params(ui_state.params).put_bool("ExperimentalMode", desired)
-    self._experimental_btn.set_checked(desired)
-    return True

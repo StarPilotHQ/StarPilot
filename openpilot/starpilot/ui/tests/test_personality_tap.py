@@ -113,8 +113,10 @@ def test_critical_alert_cannot_impersonate_a_personality_notice(gesture):
   assert not requests and not touch.claimed
 
 
-def test_speed_limit_controls_keep_priority_over_an_overlapping_widget(gesture):
+@pytest.mark.parametrize('factory', [False, True])
+def test_speed_limit_controls_keep_priority_over_an_overlapping_widget(gesture, factory):
   profile, touch, requests, state = gesture
+  state = replace(state, stock_cruise_configured=factory, stock_cruise_active=factory, longitudinal_active=not factory)
   state = replace(state, speed_limit=SpeedLimitObservation(
     kind=ObservationKind.VALID, speed_limit_mps=20, pending_speed_limit_mps=22, action_enabled=True,
     session_id='drive', decision_id=1, presentation_id=1))
@@ -122,6 +124,9 @@ def test_speed_limit_controls_keep_priority_over_an_overlapping_widget(gesture):
   touch.press(*point, state)
   touch.release(*point, state)
   state = touch.present(state)
+  if factory:
+    assert not state.slc_prompt_open and not slc_controls(profile, state) and not requests
+    return
   control = slc_controls(profile, state)[0]
   x, y = center(control.bounds)
   width, height = widget_size(state.customization, profile, 'following_distance')
@@ -152,3 +157,16 @@ def test_session_consumes_widget_tap_without_home_or_favorite_fallthrough(gestur
     assert len(requests) == 1 and requests[0].action == OnroadRequest('cycle_personality')
     session.favorites.press.assert_not_called()
     session.view.onroad.navigation.press.assert_not_called()
+
+
+@pytest.mark.parametrize('active', [False, True])
+def test_factory_cruise_dial_is_display_only(gesture, active):
+  profile, touch, requests, state = gesture
+  factory = replace(state, longitudinal_active=False, stock_cruise_configured=True, stock_cruise_active=active)
+  point = center(personality_bounds(profile, factory))
+  touch.press(*point, factory)
+  assert not touch.claimed
+  touch.release(*point, factory)
+  touch.press(*point, state)
+  touch.release(*point, factory)
+  assert not requests

@@ -14,14 +14,33 @@ class TeslaScreenCardIntent(AolCardIntent):
     self.previous_available = False
     self.brake_blocked = False
     self.screen_held = False
+    self.cruise_state_source_ns = 0
+    self.braked_off_ns = 0
+
+  def observe_vehicle_state(self, car_state):
+    self.cruise_state_source_ns = car_state.cruise_state_source_ns
 
   def update(self, CS, **kwargs):
+    was_armed = self.allowed_latch
     filtered = structs.CarState(**CS.to_dict())
     filtered.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
                              if event.type != ButtonType.lkas]
     super().update(filtered.as_reader(), **kwargs)
     engaged = bool(CS.cruiseState.enabled)
-    available = bool(CS.cruiseState.available)
+    now_ns = kwargs.get('now_ns', 0)
+    retained_main = False
+    if (not CS.cruiseState.available and not self.brake_disengage and was_armed and self.previous_available and
+        CS.gearShifter == structs.CarState.GearShifter.drive):
+      if CS.brakePressed:
+        self.braked_off_ns = now_ns
+        retained_main = True
+      else:
+        # DI can continue reporting OFF after brake release. Keep intent pending while DI is fresh.
+        retained_main = (0 < self.braked_off_ns <= now_ns <= self.braked_off_ns + 500_000_000 and
+                         0 < self.cruise_state_source_ns <= now_ns <= self.cruise_state_source_ns + 120_000_000)
+    if not retained_main:
+      self.braked_off_ns = 0
+    available = bool(CS.cruiseState.available or retained_main)
     # Stock cruise availability does not revoke an explicit screen selection.
     if (engaged and not self.previous_enabled) or (self.previous_available and not available and not CS.brakePressed and
                                                   (not self.screen_enabled or self.screen_override is not True)):
@@ -49,15 +68,31 @@ class TeslaScreenCardIntent(AolCardIntent):
           CS.gearShifter == structs.CarState.GearShifter.drive and not CS.steerFaultTemporary and
           not fault and not cancel and self.settings.enabled and
           not (self.brake_disengage and CS.brakePressed)):
-        current = (available if self.screen_override is None else self.screen_override)
-        current = not self.pause_lateral and bool(current or kwargs.get('standard_enabled'))
-        self.screen_override = not current
-        self.brake_blocked = False
-        self.pause_lateral = current
-        self._last_latch_edge_ns = kwargs.get('now_ns', 0)
+        self._toggle_aol(available, kwargs.get('standard_enabled', False), kwargs.get('now_ns', 0))
     self.allowed_latch = bool((available if self.screen_override is None else self.screen_override) and
                               not self.brake_blocked and not fault and not cancel and self.settings.enabled)
+    if not self.allowed_latch:
+      self.braked_off_ns = 0
     self.previous_enabled, self.previous_available = engaged, available
+
+  def _toggle_aol(self, available: bool, standard_enabled: bool, now_ns: int) -> None:
+    current = available if self.screen_override is None else self.screen_override
+    current = not self.pause_lateral and bool(current or standard_enabled)
+    self.screen_override = not current
+    self.brake_blocked = False
+    self.pause_lateral = current
+    self._last_latch_edge_ns = now_ns
+
+  def toggle_aol_from_controller(self, CS, *, standard_enabled: bool, now_ns: int,
+                                 fault_active: bool, native_rejection_ns: int) -> bool:
+    if (not self._controller_aol_ready(CS, fault_active=fault_active, native_rejection_ns=native_rejection_ns) or
+        CS.gearShifter != structs.CarState.GearShifter.drive or self.brake_disengage and CS.brakePressed):
+      return False
+    self._toggle_aol(CS.cruiseState.available, standard_enabled, now_ns)
+    self.allowed_latch = self.screen_override is True
+    if not self.allowed_latch:
+      self._withdraw_full_engagement()
+    return True
 
   def _arm_from_full_engagement(self, CS, *, source_ns):
     if not (self.brake_blocked or self.brake_disengage and CS.brakePressed or

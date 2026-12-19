@@ -76,6 +76,30 @@ class TestTeslaPreapStock(unittest.TestCase):
     self.safety.aol_set_host_request(1)
     self.assertEqual(self.safety.aol_get_permission_mask(), 1)
 
+  def test_fresh_main_restores_stock_cruise_permission_after_aol_only(self):
+    self.arm()
+    self.assertTrue(self.safety.get_controls_allowed())
+    # Panda can withdraw ordinary controls independently of the AOL grant.
+    self.safety.set_controls_allowed(False)
+    self.feed(lever=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+    self.feed()
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed(lever=2)
+    self.safety.aol_set_host_request(1)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+    self.feed(brake=2)
+    self.feed(lever=2, brake=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed(lever=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed()
+    self.feed(lever=2)
+    self.assertTrue(self.safety.get_controls_allowed())
+
   def test_unbuckled_aol_requires_valid_belt_source_but_denies_stock_resume(self):
     self.safety.set_aol_test_heartbeat(False)
     for _ in range(10):
@@ -191,11 +215,11 @@ class TestTeslaPreapStock(unittest.TestCase):
     self.assertFalse(self.safety.safety_tx_hook(make_msg(0, 0x488, dat=bytes([64, 0, 64, 0]))))
     self.assertFalse(self.safety.safety_tx_hook(make_msg(1, 0x488, dat=bytes([64, 0, 64, 12]))))
 
-  def test_all_16bit_parameters_accept_only_stock_and_radar_profiles(self):
+  def test_all_16bit_parameters_accept_only_supported_non_pedal_profiles(self):
     command = self.steering(control_type=0)
     for parameter in range(65536):
       self.safety.set_safety_hooks(39, parameter)
-      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6), parameter)
+      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6, 8, 10, 14, 18), parameter)
 
   def test_required_sources_loss_wrong_bus_length_and_fresh_rearm(self):
     for address in (0x370, 0x108, 0x118, 0x20A, 0x368, 0x318, 0x45, 0x155, 0x201):

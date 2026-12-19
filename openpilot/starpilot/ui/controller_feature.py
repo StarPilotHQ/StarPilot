@@ -10,7 +10,7 @@ from openpilot.starpilot.lateral.controller_selection import (
   DOCUMENT_KEY, LEARNING_OFF_KEY, MAX_DOCUMENT_BYTES, ControllerMode, policy_for, replace_mode, selection_from_bytes, torque_choice_cp,
 )
 from openpilot.starpilot.lateral.learning_preferences import (
-  KEY as LEARNING_PREFERENCES_KEY, MAX_BYTES as LEARNING_PREFERENCES_LIMIT, read_preference, replace_preference,
+  KEY as LEARNING_PREFERENCES_KEY, MAX_BYTES as LEARNING_PREFERENCES_LIMIT, automatic_learning_supported, read_preference, replace_preference,
 )
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -81,7 +81,7 @@ class ControllerFeature:
   def learning_capability(self, CP=None) -> tuple | None:
     CP = self.vehicle_params() if CP is None else CP
     try:
-      if steering_controller(CP) != 'torque':
+      if steering_controller(CP) != 'torque' or not automatic_learning_supported(CP):
         return None
       tune = CP.lateralTuning.torque
       basis = (float(tune.latAccelFactor), float(tune.latAccelOffset), float(tune.friction),

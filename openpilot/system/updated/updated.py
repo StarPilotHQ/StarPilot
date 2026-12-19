@@ -25,12 +25,11 @@ from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.software.update_control import UpdaterControlError, UpdaterControlServer
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, download_permitted
 from openpilot.starpilot.software.fast_update import (
-  FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
+  CONFLICT_WARNING, FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
   validate_legacy_return,
 )
 from openpilot.starpilot.software.history import MAX_COMMITS, METADATA_ROOT, commit_history
 from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
-from openpilot.starpilot.software.auto_install import InstallSettings, cron_matches, scheduled_restart
 from openpilot.starpilot.ui.brand import read_display_version
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
@@ -64,13 +63,15 @@ class UserRequest:
   UPDATE = 7
 
 class WaitTimeHelper:
-  def __init__(self, metadata=None, idle_tick=None):
+  def __init__(self, metadata=None, idle_tick=None, operations=None):
     self.ready_event = threading.Event()
     self.user_request = UserRequest.NONE
     self.request_lock = threading.RLock()
     self.request_generation = 0
     self.fast_target: tuple[str, str] | tuple[str, str, str] | None = None
     self.metadata = metadata
+    self.operations = operations
+    self.processing = False
     self.idle_tick = idle_tick
     self.automatic_pending = False
     signal.signal(signal.SIGHUP, self.update_now)
@@ -103,17 +104,26 @@ class WaitTimeHelper:
 
   def _control_request(self, action: str, *, branch=None, commit=None, selected_commit=None) -> None:
     if self.metadata is not None and action in ('check', 'versions'):
-      self.metadata(branch=branch, commit=commit, download_after=action == 'check')
+      self.metadata(branch=branch, commit=commit, download_after=False)
       return
     request = {'update-anyway': UserRequest.RETRY_CONFLICT, 'update': UserRequest.UPDATE, 'check': UserRequest.CHECK, 'download': UserRequest.FETCH,
                'fast': UserRequest.FAST, 'rollback': UserRequest.ROLLBACK,
                'versions': UserRequest.VERSIONS, 'version': UserRequest.VERSION, 'download-version': UserRequest.DOWNLOAD_VERSION}.get(action)
     if request is not None:
-      self._request(request, branch=branch, commit=commit, selected_commit=selected_commit)
+      with self.request_lock:
+        owner = getattr(self, 'operations', None)
+        if owner is not None:
+          if self.user_request != UserRequest.NONE or self.processing:
+            raise UpdaterControlError('Updater is busy')
+          owner.begin_operation(action, branch, selected_commit, commit=commit)
+        self._request(request, branch=branch, commit=commit, selected_commit=selected_commit)
 
   def update_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGHUP, attempting to downloading update")
-    self._request(UserRequest.FETCH)
+    try:
+      self._control_request('download')
+    except UpdaterControlError:
+      cloudlog.info('ignoring download signal while updater is busy')
 
   def check_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGUSR1, checking for updates")
@@ -123,6 +133,7 @@ class WaitTimeHelper:
     with self.request_lock:
       self.ready_event.clear()
       self.automatic_pending = False
+      self.processing = True
       return self.user_request, self.request_generation, self.fast_target
 
   def wake_automatic(self):
@@ -130,10 +141,14 @@ class WaitTimeHelper:
       self.automatic_pending = True
       self.ready_event.set()
 
-  def finish_request(self, generation: int) -> bool:
+  def finish_request(self, generation: int, error=None) -> bool:
     with self.request_lock:
       if self.request_generation != generation:
         return False
+      owner = getattr(self, 'operations', None)
+      if owner is not None:
+        owner.finish_operation(error)
+      self.processing = False
       self.user_request = UserRequest.NONE
       self.fast_target = None
       if self.automatic_pending:
@@ -394,8 +409,9 @@ def handle_agnos_update(progress=None) -> None:
 
 
 class Updater:
-  def __init__(self, install_settings=None):
-    self.params = Params()
+  def __init__(self, *, params=None, physical_source=None):
+    self.params = params if params is not None else Params()
+    self._physical_source = physical_source
     self.branches: dict[str, str] = {}
     self._branches_checked = False
     self._update_source = None
@@ -410,34 +426,36 @@ class Updater:
     self._checked_at = 0.0
     self._checked_branch = None
     self.wake_automatic = None
-    self.install_settings = install_settings if install_settings is not None else InstallSettings()
 
-  def maybe_install(self, idle=lambda: True) -> bool:
-    from zoneinfo import ZoneInfo
-    value = self.install_settings.read()
-    now = datetime.datetime.now(ZoneInfo(value.get('timezone', 'UTC') if value else 'UTC'))
-    if not value or not value['enabled'] or not system_time_valid() or not cron_matches(value['cron'], now):
+  def maybe_restart(self, idle=lambda: True) -> bool:
+    request = (self.params.get('UpdaterFastState') or {}).get('operation') or {}
+    if (request.get('action') not in ('download', 'update', 'fast', 'rollback', 'version', 'update-anyway') or
+        request.get('state') != 'complete' or self.params.get_bool('DoReboot') or self.params.get_bool('DisableUpdates') or
+        not idle() or self.params.get('UpdaterState') != 'idle' or self._check_thread is not None or not self.update_ready or
+        Path(FINALIZED, '.overlay_consistent').is_symlink()):
       return False
     from openpilot.starpilot.drive_state.evidence import PhysicalSource
-    source = PhysicalSource()
+    source = self._physical_source() if self._physical_source is not None else PhysicalSource()
     def parked():
       deadline = time.monotonic() + 1.5
-      while True:
-        if source.update_ready(self.params.get_bool('IsOffroad')):
+      while self.params.get_bool('IsOffroad'):
+        if source.update_ready(True):
           return True
         if time.monotonic() >= deadline:
-          return False
-        time.sleep(0.02)
-    def ready():
-      if (not idle() or self.params.get('UpdaterState') != 'idle' or
-          self._check_thread is not None or not self.update_ready or Path(FINALIZED, '.overlay_consistent').is_symlink()):
+          break
+        time.sleep(.02)
+      return False
+    try:
+      if not parked():
         return False
       validate_update_revision(FINALIZED, 'HEAD', self.get_branch(FINALIZED))
+      if not idle() or not parked() or self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
+        return False
+      self.progress('rebooting', 'Update ready. Restarting device...')
+      self.params.put_bool('DoReboot', True, block=True)
       return True
-    try:
-      return scheduled_restart(self.params, self.install_settings, ready, parked, now)
     except (OSError, ValueError, FastUpdateError, subprocess.SubprocessError):
-      cloudlog.exception('Scheduled update restart was not admitted')
+      cloudlog.exception('Automatic update restart was not admitted')
       return False
     finally:
       source.close()
@@ -451,6 +469,25 @@ class Updater:
       state.update(values)
       self.params.put('UpdaterFastState', state, block=True)
 
+  def begin_operation(self, action, branch, selected_commit, *, background=False, commit=None):
+    from openpilot.starpilot.software.operation import new_operation
+    if self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
+      raise UpdaterControlError('Updates disabled or restart pending')
+    self._write_progress(operation=new_operation(action, branch or self.target_branch, selected_commit, commit),
+                         stage='preparing', detail='Update request accepted.', percent=None, background=background)
+
+  def finish_operation(self, error=None):
+    with self._progress_lock:
+      state = self.params.get('UpdaterFastState') or {}
+      request = state.get('operation')
+      if not isinstance(request, dict) or request.get('state') != 'pending':
+        return
+      request = dict(request, state='failed' if error is not None else 'complete',
+                     error=str(error)[:512] if error is not None else None)
+      if error is None and request['action'] in ('update', 'update-anyway', 'fast', 'rollback', 'version'):
+        request['outcome'] = 'restarting' if self.params.get_bool('DoReboot') else 'up_to_date'
+      self._write_progress(operation=request)
+
   def progress(self, stage, detail, *, background=False, percent=None):
     if percent is None and (match := re.search(r'(\d+)%', detail)):
       percent = min(100, int(match[1]))
@@ -461,6 +498,8 @@ class Updater:
       download_after = download_after or bool(self._pending_check and self._pending_check[2])
       self._pending_check = (branch or self.target_branch, commit, download_after)
       if self._check_thread is None:
+        self._write_progress(check={'state': 'checking', 'branch': self._pending_check[0],
+                                    'detail': 'Fetching version metadata...'})
         self._check_thread = threading.Thread(target=self._run_checks, name='updater-metadata', daemon=True)
         self._check_thread.start()
 
@@ -703,7 +742,7 @@ class Updater:
       if pending is None or pending[:2] != (branch, commit):
         raise FastUpdateError('The update warning expired. Check for updates again.')
       approved_conflict, selected_commit, rollback, automatic = pending[2:]
-    source = PhysicalSource()
+    source = self._physical_source() if self._physical_source is not None else PhysicalSource()
 
     def parked():
       deadline = time.monotonic() + 0.75
@@ -763,7 +802,7 @@ class Updater:
         progress(stage, detail)
       outcome = fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
                          current_os=HARDWARE.get_os_version(), invalidate=invalidate, rollback=rollback, progress=installed_progress,
-                         selected_commit=selected_commit, versions_only=versions_only,
+                         selected_commit=selected_commit, versions_only=versions_only, cache_paths=(Path(OVERLAY_MERGED), Path(FINALIZED)),
                          **({'approved_conflict': approved_conflict} if approved_conflict is not None else {}))
       if retry_conflict and rollback:
         self.params.put_bool(AUTOMATIC_DOWNLOADS, False, block=True)
@@ -790,6 +829,8 @@ class Updater:
     self.params.put("UpdaterState", "checking...", block=True)
     if phone_uplink_active():
       raise FastUpdateError("Software downloads are disabled while using phone internet")
+    if selected_commit is None:
+      self.check_for_update(branch)
     if not self.fetch_update(selected_commit=selected_commit, admitted=admitted):
       raise FastUpdateError("Target branch is no longer available")
     admitted()
@@ -873,6 +914,7 @@ class Updater:
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
     if restore_origin is not None:
       run(['git', 'config', 'remote.origin.url', restore_origin], OVERLAY_MERGED)
+    run(["git", "update-ref", f"refs/starpilot/downloaded/{branch}/{fetched_commit}", fetched_commit], OVERLAY_MERGED)
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     if AGNOS and not legacy_return:
@@ -894,6 +936,11 @@ def recover_fast_state(params):
   if not isinstance(previous, dict):
     return
   state = dict(previous)
+  request = state.get('operation')
+  if isinstance(request, dict) and request.get('state') == 'pending':
+    state['operation'] = dict(request, state='failed', error='Updater restarted before completion; check the installed version and retry.')
+  if isinstance(request, dict) and request.get('error') == CONFLICT_WARNING:
+    state['operation'] = dict(request, state='failed', error='Updater restarted; check for updates again.')
   if state.get('check', {}).get('state') == 'checking':
     state['check'] = {**state['check'], 'state': 'error', 'completedAt': time.monotonic(),
                       'detail': 'Metadata check was interrupted when the updater restarted. Retry the check.'}
@@ -926,16 +973,16 @@ def main() -> None:
       params.put("InstallDate", t, block=True)
 
     updater = Updater()
+    recover_fast_state(params)
     update_failed_count = max(0, params.get("UpdateFailedCount") or 0)
-    wait_helper = WaitTimeHelper(metadata=updater.request_check)
-    wait_helper.idle_tick = lambda: updater.maybe_install(lambda: not wait_helper.ready_event.is_set())
+    wait_helper = WaitTimeHelper(metadata=updater.request_check, operations=updater)
+    wait_helper.idle_tick = lambda: updater.maybe_restart(lambda: not wait_helper.ready_event.is_set())
     updater.wake_automatic = wait_helper.wake_automatic
     atexit.register(updater.close)
 
     # invalidate old finalized update
     set_consistent_flag(False)
 
-    recover_fast_state(params)
     # set initial state
     params.put("UpdaterState", "idle", block=True)
 
@@ -975,15 +1022,17 @@ def main() -> None:
           # ensure we have some params written soon after startup
           updater.set_params(False, update_failed_count, exception)
 
-          if not system_time_valid() or first_run:
+          if requested == UserRequest.NONE and (not system_time_valid() or first_run):
             first_run = False
+            wait_helper.finish_request(request_generation)
             wait_helper.sleep(60)
             continue
 
           update_failed_count += 1
 
           # check for update
-          if requested == UserRequest.CHECK or updater._checked_branch != updater.target_branch or time.monotonic() - updater._checked_at > 60:
+          if (requested in (UserRequest.CHECK, UserRequest.FETCH) or updater._checked_branch != updater.target_branch or
+              time.monotonic() - updater._checked_at > 60):
             updater.check_for_update()
 
           # download update
@@ -995,6 +1044,8 @@ def main() -> None:
           elif requested == UserRequest.CHECK:
             cloudlog.info('metadata-only check complete')
           elif phone_uplink_active():
+            if user_requested_fetch:
+              raise FastUpdateError("Software downloads are disabled while using phone internet")
             cloudlog.info("skipping fetch, phone uplink forbids updates")
           elif params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
             cloudlog.info("skipping fetch, connection metered")
@@ -1003,8 +1054,12 @@ def main() -> None:
           elif not user_requested_fetch and (updater.latest_update_ready or not updater.update_available):
             cloudlog.info("skipping fetch, checked version is already installed or staged")
           else:
+            if not user_requested_fetch:
+              updater.begin_operation('download', updater.target_branch, None, background=True)
             if updater.fetch_update(background=not user_requested_fetch):
               write_time_to_param(params, "UpdaterLastFetchTime")
+            elif user_requested_fetch:
+              raise FastUpdateError("Selected update could not be downloaded")
         update_failed_count = 0
       except subprocess.CalledProcessError as e:
         cloudlog.event(
@@ -1040,7 +1095,7 @@ def main() -> None:
         cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
 
       # infrequent attempts if we successfully updated recently
-      if not wait_helper.finish_request(request_generation):
+      if not wait_helper.finish_request(request_generation, exception):
         continue
       wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60)
 

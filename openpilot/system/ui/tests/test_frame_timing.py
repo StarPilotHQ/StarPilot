@@ -182,7 +182,7 @@ def test_ui_poll_precedes_every_frame_including_wake(frame, monkeypatch, awake):
   events = []
   monkeypatch.setattr(application.time, "sleep", lambda _: None)
   monkeypatch.setattr(ui, "gui_app", app)
-  monkeypatch.setattr(ui, "ui_state", SimpleNamespace(update=lambda: events.append("messages")))
+  monkeypatch.setattr(ui, "ui_state", SimpleNamespace(update=lambda: events.append("messages"), ignition=True))
   monkeypatch.setattr(ui, "device", SimpleNamespace(awake=awake))
   controllers = SimpleNamespace(poll=lambda: events.append("controls"))
   preview = SimpleNamespace(poll=lambda: events.append("preview"))
@@ -192,9 +192,14 @@ def test_ui_poll_precedes_every_frame_including_wake(frame, monkeypatch, awake):
                          _poll_detector=lambda: events.append("detector"))
   app._nav_stack_ticks = [lambda: events.append("transition")]
   app._nav_stack[0].render.side_effect = lambda _: events.append("draw")
-  loop = app.render(before_frame=lambda: ui.update_frame(preview, controllers, star))
+
+  def home_ignition(ignition):
+    assert ignition is True
+    events.append("home ignition")
+
+  loop = app.render(before_frame=lambda: ui.update_frame(preview, controllers, star, home_ignition=home_ignition))
   assert next(loop)[0] is awake
-  assert events == ["messages", "bookmark", "slc"] + ([] if awake else ["wheel"]) + ["detector", "controls", "preview"] + (
+  assert events == ["messages", "home ignition", "bookmark", "slc"] + ([] if awake else ["wheel"]) + ["detector", "controls", "preview"] + (
     ["transition", "draw"] if awake else [])
   with pytest.raises(StopIteration):
     next(loop)

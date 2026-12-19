@@ -8,9 +8,10 @@ from opendbc.can.tests import TEST_DBC
   (TEST_DBC, 'CAN_FD_MESSAGE', 'SIGNED'),
   ('honda_civic_touring_2016_can_generated', 'STEERING_CONTROL', 'STEER_TORQUE'),
 ])
-def test_selected_values_preserve_integrity_and_freshness(dbc, message, field):
+@pytest.mark.parametrize('store_history', [True, False])
+def test_selected_values_preserve_integrity_and_freshness(dbc, message, field, store_history):
   full = CANParser(dbc, [(message, 100)], 0)
-  selected = CANParser(dbc, [(message, 100)], 0, signals={message: [field]})
+  selected = CANParser(dbc, [(message, 100)], 0, signals={message: [field]}, store_history=store_history)
   packer = CANPacker(dbc)
   frames = [packer.make_can_msg(message, 0, {field: 12}) for _ in range(12)]
   frames += [frames[-1]] * 8  # Repeated counters must still fail.
@@ -24,7 +25,7 @@ def test_selected_values_preserve_integrity_and_freshness(dbc, message, field):
     assert selected.bus_timeout == full.bus_timeout
     for key in selected.vl[message]:
       assert selected.vl[message][key] == full.vl[message][key]
-      assert selected.vl_all[message][key] == full.vl_all[message][key]
+      assert selected.vl_all[message][key] == (full.vl_all[message][key] if store_history else [])
       assert selected.ts_nanos[message][key] == full.ts_nanos[message][key]
     for addr, state in selected.message_states.items():
       reference = full.message_states[addr]

@@ -152,10 +152,22 @@ _CC_PEDAL_ALLOWED_FLAGS = _BOLT_REMOVED_CONTROL_FLAGS | _GM_NO_ACCELERATOR_POS_F
 VOLT_ONE_PEDAL_BASE_WORDS = (0x4084, 0xC084, 0x4287, 0x4687, 0x4A87, 0x4E87, 0x4087, 0x5087, 0x5487, 0xC1D1, 0xC1D3)
 VOLT_ONE_PEDAL_WORDS = {start + index: word for start in (0xD100, 0xD110)
                         for index, word in enumerate(VOLT_ONE_PEDAL_BASE_WORDS)}
+VOLT_ASCM_CAMERA_BRAKE_WORDS = {
+  0x4E07: 0xEA00, 0xE403: 0xEA01,
+  0x4E87: 0xEA02, 0xE423: 0xEA03,
+  0xD105: 0xEA04, 0xE443: 0xEA05,
+  0xD115: 0xEA06, 0xE463: 0xEA07,
+}
+VOLT_ASCM_CAMERA_BRAKE_BASE = {word: base for base, word in VOLT_ASCM_CAMERA_BRAKE_WORDS.items()}
+
+
+def volt_ascm_brake_base_word(cp):
+  word = int(cp.safetyConfigs[0].safetyParam)
+  return VOLT_ASCM_CAMERA_BRAKE_BASE.get(word, word) if cp.carFingerprint == CAR.CHEVROLET_VOLT_ASCM else word
 
 
 def gm_control_word(cp: CarParams) -> int:
-  word = int(cp.safetyConfigs[0].safetyParam)
+  word = volt_ascm_brake_base_word(cp)
   if word == 0xE900 and cp.carFingerprint == CAR.BUICK_ENVISION_SDGM:
     return 0x1001
   if word in VOLT_ONE_PEDAL_WORDS:
@@ -205,7 +217,7 @@ def is_volt_one_pedal(cp: CarParams) -> bool:
     profile = camera_acc_pedal_profile(cp)
     if profile is not None and profile.volt:
       return profile.longitudinal and profile.one_pedal
-    return (int(cp.safetyConfigs[0].safetyParam) in VOLT_ONE_PEDAL_WORDS and
+    return (volt_ascm_brake_base_word(cp) in VOLT_ONE_PEDAL_WORDS and
             cp.transmissionType == CarParams.TransmissionType.direct and is_gm_auto_hold(cp))
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
@@ -381,6 +393,15 @@ def is_volt_ascm_longitudinal(cp: CarParams) -> bool:
             bool(flags & int(GMSafetyFlags.ASCM_RADAR)) is not cp.radarUnavailable)
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
+
+
+def volt_ascm_camera_brake_supported(cp):
+  return is_volt_ascm_longitudinal(cp) and volt_ascm_brake_base_word(cp) in VOLT_ASCM_CAMERA_BRAKE_WORDS
+
+
+def apply_volt_ascm_camera_brake(cp):
+  if volt_ascm_camera_brake_supported(cp):
+    cp.safetyConfigs[0].safetyParam = VOLT_ASCM_CAMERA_BRAKE_WORDS[volt_ascm_brake_base_word(cp)]
 
 
 def is_volt_ascm_stock(cp: CarParams) -> bool:
@@ -1080,6 +1101,7 @@ def is_silverado_cc_stock_profile(cp):
 ORDINARY_CC_CAR = CC_GATEWAY_STOCK_CAR - {CAR.CHEVROLET_SILVERADO_CC}
 ORDINARY_CC_WORD = 0xC160
 VOLT_CAMERA_CC_WORD = 0xC164
+XT5_CC_WORD = 0xC165
 
 def is_ordinary_cc_stock_profile(cp):
   """Conventional cruise retains the stock owner when speed control is disabled."""
@@ -1126,7 +1148,8 @@ def is_ordinary_cc_profile(cp):
             cp.networkLocation == CarParams.NetworkLocation.gateway and cp.radarUnavailable and not cp.pcmCruise and
             not cp.alphaLongitudinalAvailable and not cp.passive and not cp.dashcamOnly and not cp.notCar and
             control_flags(cp) == int(GMFlags.CC_LONG) and len(configs) == 1 and
-            configs[0].safetyModel == CarParams.SafetyModel.gm and int(configs[0].safetyParam) == ORDINARY_CC_WORD)
+            configs[0].safetyModel == CarParams.SafetyModel.gm and
+            int(configs[0].safetyParam) == (XT5_CC_WORD if cp.carFingerprint == CAR.CADILLAC_XT5_CC else ORDINARY_CC_WORD))
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
 
@@ -1207,7 +1230,7 @@ def camera_acc_pedal_profile(cp):
       return None
     if len(cp.safetyConfigs) != 1:
       return None
-    profile = CAMERA_ACC_PEDAL_PROFILES.get(int(cp.safetyConfigs[0].safetyParam))
+    profile = CAMERA_ACC_PEDAL_PROFILES.get(volt_ascm_brake_base_word(cp))
     if profile is None:
       return None
     flags = (_GM_PEDAL_LONG_FLAG | (_GM_NO_CAMERA_FLAG if profile.removed else 0) |

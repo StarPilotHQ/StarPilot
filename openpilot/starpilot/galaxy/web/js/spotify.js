@@ -3,7 +3,8 @@ import { GxDialog } from "./dialog.js"
 import { requestJson } from "./startup.js"
 import { GxNotice } from "./notice.js"
 import { connectionError } from "./polling.js"
-import { uploadPackage } from "./starport.js"
+import { uploadPackage, packageInstallChecks, PackageChecks, PackageUploadProgress,
+  packageInstallComputed, packageInstallMethods, packageInstallState } from "./package-install.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { BluetoothTabs } from "./bluetooth-tabs.js"
 
@@ -53,18 +54,7 @@ export function importProblem(job) {
 }
 
 export function installChecks(job) {
-  const at = job?.state === "done" ? STAGES.length : STAGES.indexOf(job?.stage)
-  const ends = CHECKS.map((_, index) => STAGES.indexOf(index + 1 < CHECKS.length ? CHECKS[index + 1].stage : "done"))
-  let failed = -1
-  if (job?.state === "failed") {
-    failed = CHECKS.findIndex((check) => check.codes.includes(job.code))
-    if (failed < 0) failed = Math.max(0, ends.findIndex((end) => at < end))
-  }
-  return CHECKS.map((check, index) => ({
-    label: check.label,
-    status: failed >= 0 ? (index < failed ? "done" : index === failed ? "failed" : "pending") :
-      at >= ends[index] ? "done" : at >= STAGES.indexOf(check.stage) ? "active" : "pending",
-  }))
+  return packageInstallChecks(job, STAGES, CHECKS)
 }
 
 export function releaseInfo(release, locale = undefined) {
@@ -261,7 +251,7 @@ export class SpotifyFeed {
 }
 
 export const SpotifyPage = {
-  components: { WikiHelp, GxDialog, GxNotice, GalaxySettingRow, BluetoothTabs },
+  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxDialog, GxNotice, GalaxySettingRow, BluetoothTabs },
   props: {
     mode: { type: String, required: true },
     unauthorized: { type: Function, required: true },
@@ -291,6 +281,7 @@ export const SpotifyPage = {
     "setup.preferences.deviceName": { immediate: true, handler(value) { if (typeof value === "string") this.nameValue = value } },
   },
   computed: {
+    ...packageInstallComputed,
     release() { return releaseInfo(this.setup?.release) },
     installed() { return !!this.setup?.release.installed && !this.setup.release.expired },
     outputChosen() {
@@ -322,19 +313,6 @@ export const SpotifyPage = {
       if (prefs.output === "starport") return "StarPort"
       return prefs.output === "test" ? "Silent test output" : prefs.outputName || prefs.outputAddress || "Not chosen"
     },
-    uploadPercent() {
-      const { loaded, total } = this.uploadProgress || {}
-      return total > 0 ? Math.min(100, Math.round(100 * loaded / total)) : 0
-    },
-    onPhone() {
-      return typeof navigator !== "undefined" && (navigator.userAgentData?.mobile === true ||
-        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
-    },
-    downloadsHint() {
-      if (typeof navigator === "undefined") return ""
-      if (/iPhone|iPad|iPod/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return "In Files, open Downloads."
-      return /Android/i.test(navigator.userAgent || "") ? "Open Downloads." : ""
-    },
     archiveError() {
       if (!this.archiveFile) return ""
       const preflight = archivePreflight(this.archiveFile)
@@ -353,15 +331,7 @@ export const SpotifyPage = {
       if (this.setup.import?.state === "running") return "Wait for the current install to finish."
       return ""
     },
-    installState() {
-      const job = this.setup?.import
-      const current = this.installAttempted && job && job.started !== this.installBaseline
-      if (this.uploadProgress || this.installAttempted && this.busy && !current) return "uploading"
-      if (job?.state === "running") return "checking"
-      if (!current) return "choose"
-      if (job.state === "done" && this.setup.release.installed) return "done"
-      return job.state === "failed" ? "failed" : "choose"
-    },
+    installState() { return packageInstallState(this, this.setup?.release?.installed) },
     checks() { return installChecks(this.setup?.import) },
     problem() { return importProblem(this.setup?.import) },
     keyValid() { return /^[A-Za-z0-9._~+/=-]{16,256}$/.test(this.keyValue.trim()) },
@@ -375,6 +345,7 @@ export const SpotifyPage = {
     },
   },
   methods: {
+    ...packageInstallMethods,
     switchRow, formatTime,
     setEnabled(enabled) { return this.feed.post("./api/spotify/enable", { enabled }) },
     async saveKey() {
@@ -417,12 +388,6 @@ export const SpotifyPage = {
       } finally {
         this[`${field}Draft`] = null
       }
-    },
-    openInstall() { this.chooseAgain(); Object.assign(this, { installOpen: true, downloadStarted: false }) },
-    closeInstall() { this.installOpen = false },
-    markDownloadStarted() {
-      if (!this.busy && ["choose", "failed"].includes(this.installState)) this.chooseAgain()
-      this.downloadStarted = true
     },
     chooseAgain() {
       this.archiveSelection++
@@ -565,7 +530,7 @@ export const SpotifyPage = {
 
       <section v-if="setup && setupDone && !phoneSource" class="gx-card gx-settings__section" aria-labelledby="gx-spotify-now-title">
         <div class="gx-section__header"><i class="bi bi-spotify" aria-hidden="true"></i><span id="gx-spotify-now-title" class="gx-section__title">Spotify</span>
-          <span role="status" class="gx-starport-pill" :class="{ 'gx-starport-pill--ready': playing }">{{ statusText }}</span></div>
+          <span role="status" class="gx-starport-pill gx-pill gx-pill--dot" :class="{ 'gx-starport-pill--ready': playing }">{{ statusText }}</span></div>
         <div class="gx-row">
           <div class="gx-row__info">
             <span class="gx-row__label"><span class="gx-truncate" translate="no">{{ track?.title || setup.preferences.deviceName }}</span></span>
@@ -614,7 +579,7 @@ export const SpotifyPage = {
           </div>
           <div class="gx-step__body">
             <div class="gx-starport-status">
-              <span class="gx-starport-pill" :class="'gx-starport-pill--' + release.level" role="status">{{ release.label }}</span>
+              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="'gx-starport-pill--' + release.level" role="status">{{ release.label }}</span>
               <div class="gx-actions gx-starport-status__actions">
                 <button v-if="!setup.release.installed" class="gx-btn" :disabled="installBlocked" @click="openInstall">Install</button>
                 <button v-else-if="release.level !== 'ok'" class="gx-btn" :disabled="installBlocked" @click="openInstall">Update</button>
@@ -634,7 +599,7 @@ export const SpotifyPage = {
           </div>
           <div class="gx-step__body">
             <template v-if="setup.keyPresent && !keyEditing">
-              <span class="gx-starport-pill gx-starport-pill--ok" role="status">Key saved on this comma</span>
+              <span class="gx-starport-pill gx-starport-pill--ok gx-pill gx-pill--dot" role="status">Key saved on this comma</span>
               <div class="gx-actions">
                 <button type="button" class="gx-btn gx-btn--tonal" @click="keyEditing = true">Replace Key</button>
                 <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="removeKey">Remove Key</button>
@@ -721,10 +686,10 @@ export const SpotifyPage = {
 
       <section class="gx-settings gx-starport-wiki-list" aria-label="Spotify help">
         <h4>Help</h4>
-        <details class="gx-starport-wiki"><summary>Why do I download Soloist myself?</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Why do I download Soloist myself?</summary>
           <p>Spotify asks that each person download Soloist from Spotify and use their own API key, so StarPilot can’t include it. Your comma checks that the file you upload is exactly what Spotify is offering before installing it.</p>
         </details>
-        <details class="gx-starport-wiki"><summary>Spotify doesn’t show my comma</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Spotify doesn’t show my comma</summary>
           <ol>
             <li>Keep Spotify enabled in step 4. A disconnected Bluetooth speaker can wait while you pair; music will be silent until it connects.</li>
             <li>Put your phone on the same Wi‑Fi or hotspot as your comma. Some hotspots and guest networks block devices from seeing each other.</li>
@@ -734,19 +699,19 @@ export const SpotifyPage = {
             <li>In Spotify, tap the device icon and look for <strong><span translate="no">{{ setup?.preferences.deviceName || 'StarPilot' }}</span></strong>.</li>
           </ol>
         </details>
-        <details class="gx-starport-wiki"><summary>Can I use the comma hotspot or wireless Android Auto?</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Can I use the comma hotspot or wireless Android Auto?</summary>
           <p>The comma hotspot can provide the local connection for pairing, but the comma also needs internet access to stream. A wireless Android Auto connection alone does not guarantee Spotify discovery or internet access. After pairing, Spotify can use the saved account over the comma’s cellular connection.</p>
         </details>
-        <details class="gx-starport-wiki"><summary>Does it use my data plan?</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Does it use my data plan?</summary>
           <p>Yes, when your comma streams over cellular. Music usually uses about 40–150 MB an hour depending on quality. Songs you’ve played recently come from the cache instead.</p>
         </details>
-        <details class="gx-starport-wiki"><summary>Will music cover up StarPilot’s alerts?</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Will music cover up StarPilot’s alerts?</summary>
           <p>Alerts play from the comma’s speaker. With StarPort selected, turn on Comma alerts on car speakers to hear them over the music too. You can set their volume, lower the music during alerts, optionally mute the comma speaker while StarPort is connected, and play a test tone.</p>
         </details>
-        <details class="gx-starport-wiki"><summary>Can I use it with Android Auto?</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>Can I use it with Android Auto?</summary>
           <p>Yes. Under <strong>Send audio to</strong>, choose <strong>Car speakers via StarPort (Android Auto)</strong>, and music plays through the car as Android Auto audio alongside the StarPilot screen. It needs Android Auto to be connected, so if it isn’t, music has nowhere to play.</p>
         </details>
-        <details class="gx-starport-wiki"><summary>More help from Spotify</summary>
+        <details class="gx-starport-wiki gx-disclosure"><summary>More help from Spotify</summary>
           <p><a class="gx-link" :href="setup?.links.help || '#'" target="_blank" rel="noopener noreferrer">Spotify’s Soloist getting-started guide</a></p>
         </details>
       </section>
@@ -778,7 +743,7 @@ export const SpotifyPage = {
             <div class="gx-starport-done-badge"><i class="bi bi-check-lg" aria-hidden="true"></i></div>
             <h3 id="gx-spotify-install-title">Soloist is installed</h3>
             <p class="gx-note">{{ release.label }}</p>
-            <ul class="gx-starport-checks"><li v-for="check in checks" :key="check.label" :class="'gx-starport-check--' + check.status">{{ check.label }}</li></ul>
+            <PackageChecks :checks="checks" />
             <button class="gx-btn gx-starport-cta" @click="closeInstall">Done</button>
           </div>
           <div v-else class="gx-stack">
@@ -828,15 +793,8 @@ export const SpotifyPage = {
                 <div class="gx-step-card__body">
                   <button v-if="installState === 'choose'" class="gx-btn gx-starport-cta" :disabled="!!uploadReason" @click="upload">Install</button>
                   <small v-if="installState === 'choose' && uploadReason && archiveFile && !archiveError" class="gx-note" role="status">{{ uploadReason }}</small>
-                  <div v-if="installState === 'uploading'" role="status" aria-live="polite" class="gx-stack">
-                    <div class="gx-update-progress__track" role="progressbar" aria-label="Sending to your comma" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="uploadPercent">
-                      <div class="gx-update-progress__fill" :style="{ width: uploadPercent + '%' }"></div>
-                    </div>
-                    <small>Sending to your comma… {{ uploadPercent }}%</small>
-                  </div>
-                  <ul v-if="['checking', 'failed'].includes(installState)" class="gx-starport-checks" aria-live="polite">
-                    <li v-for="check in checks" :key="check.label" :class="'gx-starport-check--' + check.status">{{ check.label }}</li>
-                  </ul>
+                  <PackageUploadProgress v-if="installState === 'uploading'" :percent="uploadPercent" />
+                  <PackageChecks v-if="['checking', 'failed'].includes(installState)" :checks="checks" aria-live="polite" />
                   <GxNotice v-if="installState === 'failed'" tone="danger">
                     <p>{{ problem }}</p>
                     <template #actions><button class="gx-btn gx-btn--tonal" @click="chooseAgain">Choose Another File</button></template>

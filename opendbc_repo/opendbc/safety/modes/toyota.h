@@ -288,8 +288,8 @@ static void toyota_rx_hook(const CANPacket_t *msg) {
     acc_main_on = GET_BIT(msg, 0U);
     toyota_aol_observe(msg);
   }
-  // The RAV4 SmartDSU PCM gas bit also reflects our own interceptor output.
-  const bool composite_pcm_gas = toyota_pedal_composite && (current_safety_param != 0xB549U);
+  // These exact PCM gas bits also reflect our own interceptor output.
+  const bool composite_pcm_gas = toyota_pedal_composite && (current_safety_param != 0xB549U) && (current_safety_param != 0xBC49U);
   if (msg->bus == 0U) {
     if (toyota_pedal && (msg->addr == 0x201U) && (GET_LEN(msg) == 6U)) {
       const unsigned int gas = (((unsigned int)msg->data[0] << 8U) + msg->data[1] +

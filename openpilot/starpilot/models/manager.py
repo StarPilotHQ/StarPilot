@@ -21,10 +21,11 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
+from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog, catalog_versions, name_key
+from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -38,6 +39,8 @@ MAX_ARTIFACT = 2 * 1024 * 1024 * 1024
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 SUPPORTED_VERSIONS = {f"v{version}" for version in range(8, 17)}
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+# The catalog only refreshes from a Models view, so a cache written by the previous build must keep loading offline after an update.
+CACHED_MANIFEST_VERSIONS = (MANIFEST_VERSION - 2, MANIFEST_VERSION - 1, MANIFEST_VERSION)
 SHIPPED_MODELS = Path(__file__).resolve().parents[2] / "selfdrive/modeld/models"
 DOM_CATALOG_PATH = Path(__file__).with_name("catalog-dom-v25.json")
 DOM_CATALOG_SHA256 = "363dd6d29182186bdaf6a32f0cd6f0bbf7d7720ee77cfd1538e3b82b874d2821"
@@ -50,6 +53,10 @@ FAILURE_SHOWN_SECONDS = 600
 
 
 class ModelError(ValueError):
+  pass
+
+
+class ModelDownloadOffroadError(ModelError):
   pass
 
 
@@ -88,8 +95,9 @@ def state_lock(root: Path):
 def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
   if (not isinstance(data, dict) or data.get("generation") != GENERATION or data.get("compiler_revision") != COMPILER_REVISION or
       data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list) or
-      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, MANIFEST_VERSION))):
+      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, *CACHED_MANIFEST_VERSIONS))):
     raise ModelError("The model catalog targets a different runtime")
+  chronos_versions = (MANIFEST_VERSION,) if online else CACHED_MANIFEST_VERSIONS
   rows = {}
   for entry in data["models"]:
     if not isinstance(entry, dict):
@@ -137,14 +145,20 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
       if "artifact_sha256" not in artifact:
         continue
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
-      chronos = (model_id == CHRONOS_ID and data.get("manifest_version") == MANIFEST_VERSION and
+      release = CHRONOS_RELEASES.get(model_id)
+      chronos = (release is not None and data.get("manifest_version") in chronos_versions and
                  artifact is entry and not variants and not runtime_artifacts and
                  entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
-                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == CHRONOS_SHA256 and
-                 size == CHRONOS_SIZE and chunks == 3 and artifact.get("artifact_format") == CHRONOS_FORMAT)
+                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == release.sha256 and
+                 size == release.size and chunks == release.chunk_count and artifact.get("artifact_format") == CHRONOS_FORMAT)
+      road_context = (release is None and known is None and artifact is entry and not variants and not runtime_artifacts and
+                      data.get("manifest_version") in range(29, MANIFEST_VERSION + 1) and entry["version"] == "v16" and
+                      not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
+                      artifact.get("artifact_format") == ROAD_CONTEXT_FORMAT and type(size) is int and
+                      sum(WARP_PART_SIZES) < size <= sum(WARP_PART_SIZES) + 512 * 1024**2)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          (not chronos and (model_id == CHRONOS_ID or artifact.get("artifact_format") != ARTIFACT_ABI))):
+          (not (chronos or road_context) and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
@@ -204,11 +218,17 @@ def catalog(root: Path = ROOT) -> dict[str, dict]:
     base.update(validate_manifest(read_json(root / "catalog.json")))
   except (OSError, ValueError, TypeError):
     pass
+  base[DEFAULT_SMALL]["name"] = BY_ID[DEFAULT_SMALL].name
   for mid, artifact in dom_laboratory_catalog().items():
     if mid in base and 'amd' not in base[mid].get('accelerator_artifacts', {}):
       base[mid] = {**base[mid], 'model_lab_eligible': True,
                    'accelerator_artifacts': {**base[mid].get('accelerator_artifacts', {}), 'amd': artifact}}
   return base
+
+
+def jetson_ids(root: Path) -> set[str]:
+  """The Jetson list's model ids, which can be favorites too."""
+  return {m["id"] for m in JetlinkCatalog(root).models()}
 
 
 def preferences(root: Path = ROOT) -> dict:
@@ -222,9 +242,11 @@ def preferences(root: Path = ROOT) -> dict:
       if isinstance(mid, str) and (mid == BUNDLED_CURRENT or (profile == "big" and mid == "") or (
           mid in entries and entries[mid].uses_external_gpu == (profile == "big"))):
         default[profile] = (DEFAULT_SMALL if profile == "small" else "") if mid == BUNDLED_CURRENT else mid
+    jetson = jetson_ids(root)
     for key in ("userFavorites", "blacklistedModels"):
       if isinstance(saved.get(key), list):
-        default[key] = list(dict.fromkeys(x for x in saved[key] if isinstance(x, str) and x in entries))
+        known = entries.keys() | jetson if key == "userFavorites" else entries
+        default[key] = list(dict.fromkeys(x for x in saved[key] if isinstance(x, str) and x in known))
     if type(saved.get("randomizer")) is bool:
       default["randomizer"] = saved["randomizer"]
     if saved.get("sortMode") in ("name", "date", "date_oldest", "community", "series", "favorites", "released"):
@@ -272,20 +294,11 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
     return None
 
 
-def onnx_sha256(row: dict) -> str | None:
-  """The ONNX a big model was built from, by the hash the catalog gives it: what Jetlink runs. None without one."""
-  digests = row.get("source_sha256")
-  if not isinstance(digests, dict) or len(digests) != 1:
-    return None
-  digest = next(iter(digests.values()))
-  return digest if isinstance(digest, str) and SHA.fullmatch(digest) else None
-
-
-def jetlink_active_big(entries: dict[str, dict], pick: dict | None) -> tuple[str, str]:
-  """Active Big while Jetlink runs the big model: the model whose ONNX Jetlink was told to run, and what none
-  means, the Jetlink app's choice, named when it is one StarPilot does not list."""
+def jetlink_active_big(listed: list[dict], pick: dict | None) -> tuple[str, str]:
+  """Active Big while Jetlink runs the big model: the Jetlink model it was told to run, and what none means,
+  the Jetlink app's choice, named when it is one the comma's Jetlink list does not have."""
   sha = pick["sha256"] if pick else None
-  mid = next((mid for mid, row in entries.items() if row.get("uses_external_gpu") and onnx_sha256(row) == sha), "") if sha else ""
+  mid = next((m["id"] for m in listed if m["sha256"] == sha), "") if sha else ""
   name = pick.get("displayName") if pick and not mid else None
   return mid, f"{name} · from the Jetlink app" if isinstance(name, str) and name else "Jetlink app's choice"
 
@@ -353,7 +366,7 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
     shipped = True
     small_path = shipped_default()
   if small_path is None:
-    raise ModelError("Shipped Crumbly Cheddar is missing or corrupt; reinstall the validated model package")
+    raise ModelError("Shipped Scarab is missing or corrupt; reinstall the validated model package")
   big_path = verified_artifact(big, entries, root) if big not in ("", BUNDLED_CURRENT) and chestnut_available else None
   allow_big = chestnut_available and big_path is not None
   return RuntimeSelection(small, small_path, entries[small]["version"], big, big_path,
@@ -370,6 +383,7 @@ class ModelManager:
     self.refresh_catalog = refresh_catalog
     self.last_refresh_attempt: float | None = None
     self.jetlink = jetlink
+    self.jetlink_catalog = JetlinkCatalog(root)
     self.parked = parked or (lambda: False)
     self.download_allowed = download_allowed
     if gpu_present is None:
@@ -409,7 +423,7 @@ class ModelManager:
       job = read_json(self.root / ".download-job.json", 16384)
       if (job.get("schemaVersion") == 1 and isinstance(job.get("jobId"), str) and
           re.fullmatch(r"[0-9a-f]{32}", job["jobId"]) and job.get("state") in ("running", "completed", "failed", "interrupted") and
-          job.get("model") in ("", *catalog(self.root)) and isinstance(job.get("progress"), str) and
+          (job.get("model") == "" or job.get("model") in catalog(self.root)) and isinstance(job.get("progress"), str) and
           type(job.get("downloadAll")) is bool and type(job.get("cancelRequested")) is bool and
           job.get("variant", "standard") in ("standard", "amd")):
         return job
@@ -620,19 +634,41 @@ class ModelManager:
     return {"phase": phase, "model": model if model in catalog(self.root) else "", "received": whole("received"), "total": whole("total"),
             "rate": rate, "index": whole("index"), "count": whole("count"), "error": error}
 
-  def snapshot(self) -> dict:
+  def prepare_snapshot(self) -> tuple[bool, bool]:
+    # Read live transport state on its owning thread. These flags are display-only.
     with self.lock:
       self._refresh_if_needed()
+      parked = self.parked()
+      return parked, parked or (self.download_allowed is not None and self.download_allowed())
+
+  def snapshot(self) -> dict:
+    with self.lock:
+      return self.read_snapshot(*self.prepare_snapshot())
+
+  def read_snapshot(self, parked: bool, downloads: bool) -> dict:
+    with self.lock:
       from openpilot.starpilot.models.laboratory import configuration
-      entries, prefs = catalog(self.root), preferences(self.root)
-      parked, gpu = self.parked(), self.gpu_present()
-      downloads = parked or (self.download_allowed is not None and self.download_allowed())
+      # Reuse only the display metadata. Actions and artifact checks still read live state.
+      identities = MODEL_RUNNER_REVISION, tuple(_document_identity(path) for path in (CATALOG_PATH, self.root / "catalog.json", DOM_CATALOG_PATH))
+      if identities != getattr(self, "_display_identities", None):
+        self._display_entries = catalog(self.root)
+        self._display_identities = identities
+      entries, prefs = self._display_entries, preferences(self.root)
+      gpu = self.gpu_present()
       job = self._job_status()
       owner = self.jetlink_owner()
       jetlink = owner.snapshot()
       # with Jetlink running the big model, Active Big is its choice: a model whose ONNX the catalog names
       jetlink_big = owner.chooses_big(jetlink)
-      active_big, big_none = (jetlink_active_big(entries, owner.pick()) if jetlink_big else
+      listed = self.jetlink_catalog.models()
+      built = getattr(owner, "built_sha256", lambda: None)()
+
+      def jetson(found):
+        where = ("jetson" if found["sha256"] == built else
+                 "comma" if self.jetlink_catalog.on_comma(found["sha256"], found["size"]) else "download")
+        return {"sha256": found["sha256"], "size": found["size"], "where": where}
+
+      active_big, big_none = (jetlink_active_big(listed, owner.pick()) if jetlink_big else
                               (prefs["big"], "None — always use Active Small"))
       models = []
       for mid, row in entries.items():
@@ -641,17 +677,31 @@ class ModelManager:
         published = "artifact_sha256" in row
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
+                       "upstreamMaster": row.get("op_master") is True,
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,
                        "requiresGpu": requires_gpu, "gpuAvailable": gpu or not requires_gpu, "small": not requires_gpu,
-                       "selectable": onnx_sha256(row) is not None if requires_gpu and jetlink_big else installed,
+                       "chestnut": requires_gpu,
+                       "selectable": False if requires_gpu and jetlink_big else installed,
                        "downloadAvailable": published, "artifactSize": row.get("artifact_size", 0),
                        "unavailableReason": "" if installed else "Checking artifact" if checking else
                        "Download required" if published else f"{GENERATION} download not published"})
       count = sum(bool(row["installed"]) for row in models)
+      by_sha, by_name = catalog_versions(entries)
+
+      def version(m):
+        return by_sha.get(m["sha256"]) or by_name.get(name_key(m["name"])) or ""
+
+      jetson_models = [{"value": m["id"], "label": m["name"], "version": version(m), "series": "", "released": m["released"],
+                  "communityFavorite": False, "upstreamMaster": False, "blacklisted": False,
+                  "userFavorite": m["id"] in prefs["userFavorites"],
+                  "installed": False, "checking": False, "builtin": False, "requiresGpu": True, "gpuAvailable": gpu,
+                  "small": False, "chestnut": False, "jetson": jetson(m), "jetsonOnly": True, "selectable": jetlink_big,
+                  "downloadAvailable": False, "deletable": False, "artifactSize": 0, "unavailableReason": ""} for m in listed]
       return {"schemaVersion": 1, "models": models, "activeSmallModel": prefs["small"], "activeBigModel": active_big,
               "jetlinkBig": jetlink_big, "bigNoneLabel": big_none, "laboratory": configuration(self.root),
+              "bigTarget": "chestnut" if gpu else "jetlink" if jetlink_big else "none", "jetsonModels": jetson_models,
               "currentModel": prefs["big"] if gpu and prefs["big"] else prefs["small"], "userFavorites": prefs["userFavorites"],
               "sortMode": prefs["sortMode"], "randomizer": prefs["randomizer"], "blacklistedModels": prefs["blacklistedModels"],
               "summary": {"total": len(models), "installed": count, "missing": len(models)-count},
@@ -674,7 +724,7 @@ class ModelManager:
 
   def _require_download_allowed(self) -> None:
     if not self._can_download():
-      raise ModelError("Model downloads require confirmed offroad status")
+      raise ModelDownloadOffroadError("Model downloads require confirmed offroad status")
 
   def action(self, action: str, payload: dict) -> dict:
     if not isinstance(payload, dict):
@@ -702,10 +752,12 @@ class ModelManager:
       if action == "preferences":
         if not payload or set(payload) - {"userFavorites", "sortMode", "randomizer", "blacklistedModels"}:
           raise ModelError("Invalid model preferences")
+        jetson = {m["id"] for m in self.jetlink_catalog.models()}
         for key in ("userFavorites", "blacklistedModels"):
           values = payload.get(key, [])
-          if (not isinstance(values, list) or len(values) > len(model_entries(self.root)) or
-              any(not isinstance(x, str) or x not in model_entries(self.root) for x in values)):
+          known = model_entries(self.root).keys() | jetson if key == "userFavorites" else model_entries(self.root)
+          if (not isinstance(values, list) or len(values) > len(known) or
+              any(not isinstance(x, str) or x not in known for x in values)):
             raise ModelError("Unknown model preference")
         if "randomizer" in payload and type(payload["randomizer"]) is not bool:
           raise ModelError("Invalid randomizer preference")
@@ -723,7 +775,10 @@ class ModelManager:
         if action == "download" and (set(payload) - {"model", "allowGpuWithoutGpu", "variant"} or
                                      not isinstance(payload.get("model"), str) or payload["model"] not in catalog(self.root)):
           raise ModelError("Unknown model download")
-        if action != "download" and set(payload) - {"allowGpuWithoutGpu"}:
+        if action == "download_all" and (set(payload) - {"allowGpuWithoutGpu", "smallOnly"} or
+                                         "smallOnly" in payload and type(payload["smallOnly"]) is not bool):
+          raise ModelError("Invalid bulk download request")
+        if action == "refresh_manifest" and set(payload) - {"allowGpuWithoutGpu"}:
           raise ModelError("Invalid download request")
         if "allowGpuWithoutGpu" in payload and type(payload["allowGpuWithoutGpu"]) is not bool:
           raise ModelError("Invalid GPU download preference")
@@ -780,14 +835,16 @@ class ModelManager:
         if preferences(self.root)["randomizer"]:
           raise ModelError("Turn Model Randomizer off before choosing a model")
         mid, profile, entries = payload["model"], payload["profile"], catalog(self.root)
-        # Jetlink runs a big model's ONNX, so it needs no download here, only the catalog's hash for it
+        # Jetlink runs a model from its own list, so it needs no download here
         jetlink = profile == "big" and self.jetlink_owner().chooses_big()
+        listed = {m["id"]: m for m in self.jetlink_catalog.models()} if jetlink else {}
         if mid != BUNDLED_CURRENT and not (profile == "big" and mid == ""):
-          if mid not in entries or entries[mid].get("uses_external_gpu", False) != (profile == "big"):
+          if jetlink and mid in listed:
+            pass
+          elif mid not in entries or entries[mid].get("uses_external_gpu", False) != (profile == "big"):
             raise ModelError("Model does not match the selected hardware profile")
-          if jetlink:
-            if onnx_sha256(entries[mid]) is None:
-              raise ModelError("Jetlink cannot run this model yet: its catalog entry names no ONNX")
+          elif jetlink:
+            raise ModelError("Jetlink runs models from its own list; choose one under Jetson")
           elif not self._installed(mid, entries):
             raise ModelError("Download and verify this model first")
         with state_lock(self.root):
@@ -801,8 +858,8 @@ class ModelManager:
             raise ModelError("Wait for the model download to finish before selecting a model")
           if jetlink:
             # Chestnut's choice stays as it was; none leaves the model to the Jetlink app
-            row = entries.get(mid, {})
-            self.jetlink_owner().choose(onnx_sha256(row), row.get("name", ""))
+            found = listed.get(mid)
+            self.jetlink_owner().choose(found["sha256"] if found else None, found["name"] if found else "", found["ref"] if found else None)
             return {"message": "Model selected for Jetlink"}
           saved[profile] = mid
           atomic_json(self.root / "preferences.json", saved)
@@ -832,7 +889,15 @@ class ModelManager:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
     validate_manifest(data, online=True)
-    atomic_json(self.root / "catalog.json", data)
+    path = self.root / "catalog.json"
+    # Replacing an identical file invalidates catalog and model-name caches in every process.
+    try:
+      if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_MANIFEST and path.read_bytes() == json.dumps(
+          data, ensure_ascii=False, allow_nan=False, sort_keys=True).encode():
+        return
+    except OSError:
+      pass
+    atomic_json(path, data)
 
   def _work(self, action: str, payload: dict, lock) -> None:
     failed = True
@@ -845,7 +910,8 @@ class ModelManager:
       entries = catalog(self.root)
       variant = payload.get("variant", "standard")
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
-            if "artifact_sha256" in row and (not row.get("uses_external_gpu") or self.gpu_present() or payload.get("allowGpuWithoutGpu"))]
+            if "artifact_sha256" in row and (not row.get("uses_external_gpu") or
+              not payload.get("smallOnly") and (self.gpu_present() or payload.get("allowGpuWithoutGpu")))]
       if action != "refresh_manifest":
         variants = {mid: ('standard', 'amd') if variant == 'amd' and 'artifact_sha256' in entries[mid] else (variant,) for mid in ids}
         pending = [mid for mid in ids if any(not self._installed(mid, entries, current) for current in variants[mid])]

@@ -15,7 +15,8 @@ class TrainingResultsHTTPTest(unittest.TestCase):
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
     self.addCleanup(temporary.cleanup)
-    self.access = GalaxyAccessOwner(Path(temporary.name) / 'access')
+    self.root = Path(temporary.name)
+    self.access = GalaxyAccessOwner(self.root / 'access')
     self.results = mock.Mock()
     self.results.snapshot.return_value = {'version': 1, 'current': {'fresh': True, 'progress': {'blocks': 3}}, 'history': []}
     self.parked = mock.Mock(return_value=False)
@@ -32,8 +33,8 @@ class TrainingResultsHTTPTest(unittest.TestCase):
     self.thread.join(2)
     self.server.server_close()
 
-  def request(self, path='/api/flm/training-results', *, payload=None, origin=None):
-    headers = {'Forwarded': 'for=203.0.113.8', **({'Cookie': self.cookie} if self.cookie else {})}
+  def request(self, path='/api/flm/training-results', *, payload=None, origin=None, direct=False):
+    headers = {**({} if direct else {'Forwarded': 'for=203.0.113.8'}), **({'Cookie': self.cookie} if self.cookie else {})}
     if payload is not None:
       headers.update({'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.server.server_port}'})
     if origin is not None:
@@ -47,9 +48,9 @@ class TrainingResultsHTTPTest(unittest.TestCase):
     finally:
       connection.close()
 
-  def login(self):
+  def login(self, *, direct=False):
     assert self.access.configure('password123', lambda: True)
-    status, _, headers = self.request('/api/auth/login', payload={'password': 'password123'})
+    status, _, headers = self.request('/api/auth/login', payload={'password': 'password123'}, direct=direct)
     assert status == 200
     self.cookie = headers['Set-Cookie'].split(';', 1)[0]
 
@@ -83,6 +84,22 @@ class TrainingResultsHTTPTest(unittest.TestCase):
         assert status == 404
     self.results.snapshot.assert_not_called()
     self.parked.assert_not_called()
+
+  def test_local_segment_review_post_queues_a_segment(self):
+    self.login(direct=True)
+    submit = '/api/settings/flm-segment-review'
+    payload = {'routeId': '00000012--0123456789', 'segment': 7}
+    preference = {'valid': True, 'parked': False, 'controller': 'torque', 'vehicle': 'test vehicle'}
+    self.results.preference.return_value = preference
+    with mock.patch('openpilot.starpilot.flm.segment_review._path', return_value=self.root / 'segment.json'):
+      status, body, _ = self.request(submit, payload=payload, direct=True)
+      assert status == 409 and 'Park' in body['error']
+      self.results.preference.return_value = {**preference, 'parked': True}
+      status, body, _ = self.request(submit, payload=payload, direct=True)
+      assert status == 202 and body['state'] == 'queued'
+      assert all(body[key] == value for key, value in payload.items())
+      status, result, _ = self.request('/api/flm/segment-review', direct=True)
+      assert status == 200 and result == {'review': body}
 
   def test_logout_during_snapshot_discards_report(self):
     self.login()

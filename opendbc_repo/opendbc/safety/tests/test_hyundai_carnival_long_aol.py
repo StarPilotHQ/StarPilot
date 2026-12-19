@@ -5,9 +5,9 @@ from opendbc.can import CANPacker
 from opendbc.car import structs
 from opendbc.car.hyundai.hyundaicanfd import create_steering_messages
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
-from opendbc.car.hyundai.canfd_stock_aol import CARNIVAL_LONG_AOL_WORD
+from opendbc.car.hyundai.canfd_stock_aol import CARNIVAL_HEV_LONG_AOL_WORD, CARNIVAL_LONG_AOL_WORD
 
-SPORTAGE_LONG_AOL_WORDS = (CARNIVAL_LONG_AOL_WORD,)
+SPORTAGE_LONG_AOL_WORDS = (CARNIVAL_LONG_AOL_WORD, CARNIVAL_HEV_LONG_AOL_WORD)
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests import test_hyundai_shared_canfd_stock_aol as fixtures
 

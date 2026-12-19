@@ -1,7 +1,9 @@
+import { abortable } from "./polling.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { GxDialog } from "./dialog.js"
 import { GxNotice } from "./notice.js"
 import { beginSave, finishSave } from "./save-feedback.js"
+import { refreshRestartNeeds } from "./restart-needs.js"
 
 export const ToyotaToolsPage = {
   props: { mode: String, unauthorized: Function },
@@ -20,12 +22,12 @@ export const ToyotaToolsPage = {
       const timeout = setTimeout(() => controller.abort(), 8000)
       this.state.busy = true
       try {
-        const response = await fetch(payload ? "./api/toyota-tools/action" : "./api/toyota-tools", {
+        const response = await abortable(controller.signal, () => fetch(payload ? "./api/toyota-tools/action" : "./api/toyota-tools", {
           method: payload ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-          headers: payload ? { "Content-Type": "application/json" } : {}, body: payload ? JSON.stringify(payload) : undefined })
+          headers: payload ? { "Content-Type": "application/json" } : {}, body: payload ? JSON.stringify(payload) : undefined }))
         if (!this.alive || generation !== this.generation) return null
         if (response.status === 401) this.unauthorized?.()
-        const result = await response.json()
+        const result = await abortable(controller.signal, () => response.json())
         if (!response.ok) throw new Error(result.error || "Toyota settings are unavailable")
         this.state.error = ""
         return result
@@ -58,7 +60,7 @@ export const ToyotaToolsPage = {
       const result = await this.request(payload)
       finishSave(feedback, result?.saved === true)
       this.state.value = ""
-      if (result?.saved) await this.load()
+      if (result?.saved) { refreshRestartNeeds(); await this.load() }
       else if (this.alive) this.timer = setTimeout(() => this.load(), 2000)
     },
   },

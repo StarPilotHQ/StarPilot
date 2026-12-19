@@ -23,6 +23,11 @@
       "sha256": "ec3dcf64cbc34251d8423cb8b3b31d743e93d14002dec43c389a857cb7e8eb17"
     },
     {
+      "file": "icons_mici/egpu_crossed.png",
+      "bytes": 2034,
+      "sha256": "8a8c5fece2a1c7587feb41cbe04c6aee08e768ecd9b5d00da6af9832a4ccc842"
+    },
+    {
       "file": "icons_mici/egpu_gray.png",
       "bytes": 7279,
       "sha256": "7409c53d7c72681c24982fd83b56ce70f80797c9c0f936d9296a5c18557ac472"
@@ -41,6 +46,11 @@
       "file": "icons_mici/settings.png",
       "bytes": 2198,
       "sha256": "14b457d2dc19d8658f525cc6989c9cfcf0edaf695b18767514242acbdbe2a6dd"
+    },
+    {
+      "file": "icons_mici/settings/device/update.png",
+      "bytes": 2409,
+      "sha256": "f28cdeaba9146521335bc11ad60a8e0368eb0ed1381e88b35a12a6138ba22ed6"
     },
     {
       "file": "icons_mici/settings/bluetooth.png",

@@ -34,7 +34,7 @@ class TestCalibrationReset(unittest.TestCase):
     self.pushed = self.enterContext(patch.object(gui_app, "push_widget"))
     with patch.object(device_layout, "Params", return_value=self.params):
       self.panel = device_layout.DeviceLayoutMici()
-    self.button = next(item for item in self.panel._scroller._items
+    self.button = next(item for item in self.panel.controls
                        if isinstance(item, device_layout.EngagedConfirmationButton) and item.get_text() == "reset calibration")
 
   def wait_for_reset(self):

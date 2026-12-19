@@ -15,7 +15,7 @@ RETIRED_CRUMBLY_SHA256 = {
   "c1d8adad5f364cd0dc347946acf912f1f71ed45633fa9fba67a21a3201fd6805",
 }
 GENERATION = "v26"
-MANIFEST_VERSION = 27
+MANIFEST_VERSION = 29
 COMPILER_REVISION = "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf"
 ARTIFACT_ABI = "tinygrad_single_v1_arena"
 CATALOG_PATH = Path(__file__).with_name("catalog-v26.json")
@@ -37,7 +37,7 @@ class ModelEntry:
 BUNDLED = (
   ModelEntry(
     model_id=BUNDLED_CURRENT,
-    name="Crumbly Cheddar",
+    name="Scarab",
     source_sha256=DEFAULT_SMALL_SHA256,
     source_path="openpilot/selfdrive/modeld/models/ch3_driving_tinygrad.pkl",
     compiler_revision="9d0446a4ba8a532c8b674fb6ad795af015cd9dcf",

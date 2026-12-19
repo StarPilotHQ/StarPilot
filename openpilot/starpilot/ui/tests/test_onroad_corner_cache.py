@@ -111,7 +111,7 @@ class TestCornerHintCache(TestCase):
     assert len(app._render_prepare) == 1
     app._textures = {}
     app._fonts = {}
-    app._fallback_fonts = {}
+    app._fallback_fonts = app._language_name_fonts = {}
     app._render_texture = app._burn_in_shader = None
     app.close_ffmpeg = Mock()
     trace = []

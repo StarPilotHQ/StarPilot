@@ -27,6 +27,19 @@ QUEUE_LEAD_LENGTH_M = 4.5
 QUEUE_CLEAR_M = 5.0
 QUEUE_SIGN_RECENT_NS = 10_000_000_000
 QUEUE_MAX_SPEED_MPS = 6.0
+SIGN_DEPARTING_LEAD_MPS = 1.0
+MODEL_SIGN_FINISH_DISTANCE_M = 2.0
+MODEL_SIGN_FINISH_SPEED_MPS = 2.0
+MODEL_SIGN_APPROACH_DECEL = 2.6
+MODEL_SIGN_CORRECTION_MPS = 8.0
+MODEL_SIGN_BRAKING_JERK = 1.8
+# Median speed (m/s) by distance to the stop (m) over 14 of the Lightning driver's manual sign and light stops
+LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.0, 5.5, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
+PROFILE_TAIL_DECEL = .76
+# The model's stop reads 7-21 m long at signs and 0-10 m long at lights on the Lightning
+LIGHTNING_HORIZON_BIAS_M = 8.
+HORIZON_BIAS_FADE_M = (20., 50.)
+CEILING_SAFETY_DECEL = 2.
 
 
 @dataclass(frozen=True)
@@ -39,11 +52,42 @@ class StopTune:
   low_speed_hold_mps: float | None = None
   distance_control: bool = False
   distance_handoff: bool = False
+  model_dashboard_sign_distance: bool = False
+  approach_profile: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+  horizon_bias_m: float = 0.0
+  ceiling_drop_mps2: float | None = None
+
+
+def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
+  if x <= xs[0]:
+    return ys[0]
+  for x0, x1, y0, y1 in zip(xs, xs[1:], ys, ys[1:], strict=False):
+    if x <= x1:
+      return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+  return ys[-1]
+
+
+def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool) -> float:
+  if model and tune.horizon_bias_m:
+    near, far = HORIZON_BIAS_FADE_M
+    effective -= tune.horizon_bias_m * min(1., max(0., (effective - near) / (far - near)))
+  if tune.approach_profile is None:
+    return math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
+  if effective <= tune.handoff_m:
+    return 0.
+  distances, speeds = tune.approach_profile
+  if effective >= distances[-1]:
+    return math.sqrt(speeds[-1] ** 2 + 2 * PROFILE_TAIL_DECEL * (effective - distances[-1]))
+  return _interp(effective, distances, speeds)
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
+  if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
+    return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
+  if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
+    return StopTune(model_dashboard_sign_distance=True)
   if fingerprint == 'TOYOTA_CAMRY_TSS2':
     return StopTune(handoff_m=4.5, distance_bias_m=6.0)
   if fingerprint == 'HYUNDAI_ELANTRA_2021':
@@ -85,6 +129,10 @@ class StopFrame:
   always_hold: bool = False
   acceleration_ns: int = 0
   sample_ns: int = 0
+  follow_model_stop: bool = False
+  model_sign_waypoint: bool = False
+  slow_point_m: float | None = None
+  model_acceleration_mps2: float = 0.
 
 
 @dataclass(frozen=True)
@@ -104,6 +152,7 @@ class StopPlan:
   episode_ns: int = 0
   model_approach_age_s: float | None = None
   sign_approach_decel: float | None = None
+  model_sign_accel: float | None = None
 
 
 class EnhancedStop:
@@ -131,6 +180,7 @@ class EnhancedStop:
     self.previously_enabled = False
     self.distance = 0.0
     self.distance_cap = 0.0
+    self.ceiling_out = None
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
@@ -138,6 +188,12 @@ class EnhancedStop:
     self.queue_line = None
     self.rolling_queue_track = None
     self.rolling_queue_source_ns = 0
+    self.waypoint_sign_ns = 0
+    self.waypoint_distance: float | None = None
+    self.waypoint_holding = False
+    self.waypoint_episode_ns = 0
+    self.waypoint_accel = 0.
+    self.waypoint_stopping = False
     self._clear_sign_estimate()
 
   def _clear_sign_estimate(self):
@@ -163,8 +219,8 @@ class EnhancedStop:
       self.vision_samples += 1
       self.vision_distance = vision if self.vision_distance is None else (
         self.vision_distance + (vision - self.vision_distance) / self.vision_samples)
-    if frame.dashboard_sign or frame.sign and self.vision_distance is None:
-      self.dash_distance = SIGN_SEED_M if self.dash_distance is None else min(self.dash_distance, SIGN_SEED_M)
+    if self.dash_distance is None and (frame.dashboard_sign or frame.sign and self.vision_distance is None):
+      self.dash_distance = SIGN_SEED_M
     if frame.sign or vision is not None:
       self.sign_evidence_ns = now
     estimates = [value for value in (self.dash_distance, self.vision_distance) if value is not None]
@@ -219,6 +275,14 @@ class EnhancedStop:
                              distance_target(frame.speed_mps, frame.acceleration_mps2, self.queue_line * .93,
                                              frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL)))
 
+  def _sign_outranks_lead(self, frame: StopFrame, speed: float) -> bool:
+    # A car that already pulled through the sign must not take the stop line away from us.
+    if not frame.lead_present or speed > QUEUE_MAX_SPEED_MPS:
+      return False
+    if self.sign_confirmed:
+      return frame.lead_speed_mps >= speed - .5
+    return frame.sign and frame.lead_speed_mps >= max(speed, 0.0) + SIGN_DEPARTING_LEAD_MPS
+
   def _clear_standstill(self):
     self.standstill_since_ns = 0
     self.standstill_clear_ns = 0
@@ -227,6 +291,98 @@ class EnhancedStop:
   @property
   def can_commit_next_frame(self) -> bool:
     return self.timer + SIGN_CONFIRM_STEP_S >= STOP_COMMIT_TIME_S
+
+  def _waypoint_stop(self, frame: StopFrame, now: int, dt: float) -> StopPlan | None:
+    speed = max(0., frame.speed_mps)
+    was_holding = self.waypoint_holding
+    if frame.pedal_override or frame.resume_requested:
+      if self.waypoint_sign_ns:
+        self.reset()
+        self.last_model_ns = now
+        self.override_until_ns = now + QUEUE_SIGN_RECENT_NS
+        if was_holding and frame.standstill and frame.resume_requested and not (frame.lead_present or frame.tracking_lead):
+          self.resume_until_ns = now + 6_000_000_000
+        return StopPlan(model_ns=now, resume_override=now < self.resume_until_ns)
+      return None
+    if now < self.override_until_ns:
+      return None
+    if frame.sign and self.standstill_reason is None:
+      self.waypoint_sign_ns = now
+    if not self.waypoint_sign_ns:
+      return None
+    if not was_holding and now - self.waypoint_sign_ns > QUEUE_SIGN_RECENT_NS:
+      self.reset()
+      self.last_model_ns = now
+      return None
+    if was_holding:
+      if speed < MODEL_SIGN_FINISH_SPEED_MPS:
+        return StopPlan(model_ns=now, speed_ceiling_mps=0., forcing=True, should_stop=True,
+                        manual_hold=True, episode_ns=self.waypoint_episode_ns)
+      self.reset()
+      self.last_model_ns = now
+      return StopPlan(model_ns=now)
+    distance = self.waypoint_distance
+    if distance is not None:
+      distance = max(0., distance - speed * dt)
+    projected = frame.slow_point_m if frame.perception_available and not frame.driving_in_curve else None
+    if frame.lead_present or frame.tracking_lead and not self.waypoint_stopping:
+      reference = distance if distance is not None else projected
+      clear_margin = 0. if self.waypoint_stopping else QUEUE_CLEAR_M
+      if (reference is None or frame.lead_distance_m <= reference + clear_margin or
+          not self.waypoint_stopping and frame.lead_speed_mps <= max(1., speed)):
+        # Following the queue must never latch the hold for this sign.
+        self.waypoint_distance = None
+        self.waypoint_episode_ns = 0
+        self.waypoint_accel = 0.
+        self.waypoint_stopping = self.waypoint_holding = False
+        return StopPlan(model_ns=now)
+    if (projected is not None and speed < SIGN_MAX_SPEED_MPS and not self.waypoint_stopping and
+        not (frame.blinker and abs(frame.steering_angle_deg) >= 25.)):
+      if distance is not None:
+        correction = MODEL_SIGN_CORRECTION_MPS * dt
+        # A later preview can contain the departure or a different slowing point.
+        # Keep sampling the approach, but allow the target to move away only slowly.
+        projected = max(distance - correction, min(distance + .2 * correction, projected))
+      distance = projected
+    if frame.standstill and frame.model_should_stop and not frame.lead_present:
+      distance = 0.
+    if distance is None:
+      # Preserve the existing fallback until the model supplies a usable waypoint.
+      return None
+    self.waypoint_distance = distance
+    self.waypoint_episode_ns = self.waypoint_episode_ns or now
+    near = distance <= MODEL_SIGN_FINISH_DISTANCE_M
+    if frame.standstill and not near and not self.waypoint_stopping:
+      return StopPlan(model_ns=now)
+    self.waypoint_stopping |= near and speed <= MODEL_SIGN_FINISH_SPEED_MPS
+    self.waypoint_holding = self.waypoint_stopping and frame.standstill
+    if self.waypoint_holding:
+      return StopPlan(model_ns=now, speed_ceiling_mps=0., forcing=True, should_stop=True,
+                      manual_hold=True, episode_ns=self.waypoint_episode_ns)
+    # Add a gentle finishing request beside the existing model and lead limits.
+    # A confirmed sign does not become a second, independently ranged MPC obstacle.
+    acceleration = frame.acceleration_mps2
+    delay = frame.actuator_delay_s
+    if acceleration is None or delay is None:
+      return StopPlan(model_ns=now)
+    target = distance_target(speed, acceleration, distance + STOP_RESERVE_M, delay + DT_MDL, existing_brake=True)
+    # Ease off at walking pace so the stop does not arrive with a step in braking.
+    if self.waypoint_stopping:
+      target = min(target, -.65)
+    model_accel = frame.model_acceleration_mps2
+    model_accel = min(0., model_accel) if math.isfinite(model_accel) else 0.
+    if -.85 < model_accel < 0. and speed > 3. and not (frame.lead_present or frame.tracking_lead):
+      # Start easing in when the model's approach braking is mild.
+      closing_speed = max(0., speed - math.sqrt(.7 * distance))
+      target = min(target, model_accel - .48 * min(1., speed - 3., closing_speed))
+    close = max(0., 1. - distance / 5.)
+    braking_floor = max(-MODEL_SIGN_APPROACH_DECEL, -1.2 - .4 * speed, model_accel - 1.35 - .65 * close)
+    target = max(target, braking_floor, -speed / .6)
+    previous_target = min(self.waypoint_accel, model_accel)
+    self.waypoint_accel = max(target, previous_target - MODEL_SIGN_BRAKING_JERK * dt)
+    return StopPlan(model_ns=now, forcing=True, should_stop=self.waypoint_stopping,
+                    tracked_distance_m=distance, episode_ns=self.waypoint_episode_ns,
+                    model_sign_accel=self.waypoint_accel)
 
   def step(self, frame: StopFrame, tune: StopTune, offset_ft: int = 0) -> StopPlan:
     now = frame.model_ns
@@ -246,6 +402,13 @@ class EnhancedStop:
         frame.perception_available and not all(math.isfinite(value) for value in (horizon, curvature))):
       self.reset()
       return StopPlan()
+    if frame.model_sign_waypoint:
+      plan = self._waypoint_stop(frame, now, dt)
+      if plan is not None:
+        return plan
+    elif self.waypoint_sign_ns:
+      self.reset()
+      self.last_model_ns = now
     available = frame.perception_available
     if (tune.distance_control and self.forcing and self.from_light and not self.sign_confirmed and
         frame.dashboard_sign and frame.vision_distance_m is None and self.dash_distance is not None and
@@ -257,6 +420,8 @@ class EnhancedStop:
     lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead)
     rolling_queue_clear = self._rolling_queue_clear(frame, now, tune)
+    if lead and self._sign_outranks_lead(frame, speed):
+      lead = False
     if lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual'):
       queue_sign_ns, queue_line = self.queue_sign_ns, self.queue_line
       rolling_queue_track, rolling_queue_source_ns = self.rolling_queue_track, self.rolling_queue_source_ns
@@ -409,6 +574,11 @@ class EnhancedStop:
         terminal_distance = self.distance
         if sign_estimate is not None and (self.sign_confirmed or frame.sign and available and horizon < SIGN_MODEL_AGREE_M):
           sign_distance = min(sign_estimate, cap)
+          if (tune.model_dashboard_sign_distance and frame.dashboard_sign and self.vision_distance is None and
+              self.queue_line is None and (sign_path or model_path) and
+              not (self.sign_distance_committed or self.stop_requested or frame.model_should_stop)):
+            # The dashboard flag carries no range. Preserve the qualified model approach at sign handoff.
+            self.dash_distance = sign_distance = max(sign_distance, min(terminal_distance, SIGN_MODEL_AGREE_M))
           vision_handoff = (tune.distance_control and was_model_approach and not self.sign_distance_committed and
                             self.vision_distance is not None and self.dash_distance is None and self.queue_line is None and
                             offset_ft == 0 and tune.distance_bias_m == 0. and
@@ -435,7 +605,7 @@ class EnhancedStop:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
         decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
-        ceiling = math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
+        ceiling = approach_ceiling(tune, effective, decel, not self.sign_distance_committed and self.queue_line is None)
         native_stop = ceiling <= .5
         if tune.distance_control:
           ceiling = math.sqrt(2 * decel * max(0, effective - STOP_RESERVE_M))
@@ -452,7 +622,12 @@ class EnhancedStop:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
         if effective > tune.handoff_m:
-          ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - tune.handoff_m))
+          ceiling = approach_ceiling(tune, effective, MODEL_APPROACH_DECEL, True)
+    if tune.ceiling_drop_mps2 is not None and ceiling is not None and not native_stop:
+      previous = self.ceiling_out if self.ceiling_out is not None else max(speed, ceiling)
+      safety = math.sqrt(2 * CEILING_SAFETY_DECEL * max(0., effective - tune.handoff_m))
+      ceiling = max(ceiling, min(previous - tune.ceiling_drop_mps2 * dt, safety))
+    self.ceiling_out = ceiling
     self.previously_enabled = frame.enabled
     self.stop_requested = bool(self.forcing and (self.stop_requested or native_stop))
     if self.forcing and not self.episode_ns:
@@ -468,6 +643,11 @@ class EnhancedStop:
       obstacle = max(0.0,min(self.distance * .93 + offset + tune.distance_bias_m,
                              (self.distance + offset + tune.distance_bias_m) * .93))
     should_stop = self.stop_requested if tune.distance_control else bool(self.forcing and ceiling is not None and ceiling <= .5)
+    if (should_stop and frame.follow_model_stop and self.from_light and not held and not frame.standstill and
+        not frame.sign and not self.sign_confirmed and self.queue_line is None):
+      # A distance handoff must not replace the model's final approach with an early stop.
+      self.stop_requested = should_stop = False
+      self.ceiling_out = ceiling = obstacle = None
     if tune.distance_handoff and should_stop and not frame.standstill:
       obstacle = max(0.0, self.distance * .93 + offset + tune.distance_bias_m)
     model_approach = (tune.distance_control and self.forcing and model_path and not should_stop and

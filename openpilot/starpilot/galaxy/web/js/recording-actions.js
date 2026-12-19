@@ -22,10 +22,11 @@ export const RecordingActions = {
       const payload = this.all ? { action: "delete-all", confirmed: true, includePreserved: this.includePreserved } : { action, routeId: this.recording.routeId,
         ...(action === "rename" ? { name: this.name } : action === "preserve" ? { preserved: !this.recording.preserved } : { confirmed: true }) }
       try {
-        await requestJson("./api/recordings/action", {
+        const result = await requestJson("./api/recordings/action", {
           request: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
         })
         this.action = ""
+        if (this.all && result?.skipped > 0) this.error = `${result.skipped} routes could not be deleted. Stop any recordings or replay and try again.`
         this.$emit("changed", action)
       } catch (error) {
         if (error.status === 401) this.unauthorized()

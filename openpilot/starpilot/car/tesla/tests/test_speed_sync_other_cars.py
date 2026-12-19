@@ -194,7 +194,7 @@ GATES = {
   'openpilot/starpilot/controllers/cruise_action.py': [
     'return bool(cp is not None and (not cp.pcmCruise or tesla_set_speed(cp)) and cp.openpilotLongitudinalControl and',
     'not tesla_set_speed(cp)):',
-    "if kind == \"cruiseStep\" and not getattr(helper, 'tesla_set_speed', False):",
+    "if kind == \"cruiseStep\" and (not getattr(helper, 'tesla_set_speed', False) or getattr(helper, 'tesla_direct_steps', False)):",
     "if not (eligible(cp) and (not cp.pcmCruise or getattr(helper, 'tesla_set_speed', False)) and",
   ],
   'openpilot/starpilot/controllers/tesla_receiver.py': [
@@ -251,6 +251,8 @@ SHARED = {
   'openpilot/selfdrive/car/card.py': (r'tesla_set_speed|speed_sync', [
     'self.slc_set_speed = tesla_set_speed_card.attach(self)',
     'enabled=bool((host_control_enabled or cruise_helper.tesla_set_speed and host_enabled) and',
+    "if getattr(cruise_helper, 'tesla_set_speed', False):",
+    'tesla_set_speed_card.apply_driver_steps(self, CS, enabled=bool(host_enabled and can_rcv_valid))',
     'tesla_set_speed_card.apply_commands(self, CS, observation, now_ns, long_active=slc_long_active, after_ns=floor_ns)',
     'rule = tesla_set_speed_card.rule(self)',
     'tesla_set_speed_card.write_receipt(record, kind, detail)',
@@ -260,7 +262,7 @@ SHARED = {
     'Card applies a request only while the switch is on (helper.tesla_set_speed)."""',
     'return bool(cp is not None and (not cp.pcmCruise or tesla_set_speed(cp)) and cp.openpilotLongitudinalControl and',
     'not tesla_set_speed(cp)):',
-    "if kind == \"cruiseStep\" and not getattr(helper, 'tesla_set_speed', False):",
+    "if kind == \"cruiseStep\" and (not getattr(helper, 'tesla_set_speed', False) or getattr(helper, 'tesla_direct_steps', False)):",
     "if not (eligible(cp) and (not cp.pcmCruise or getattr(helper, 'tesla_set_speed', False)) and"]),
   'openpilot/starpilot/ui/runtime_app.py': (r'tesla_set_speed\(', [
     'if ui_state.CP is not None and (not ui_state.CP.pcmCruise or self._tesla_set_speed(ui_state.CP)):']),
@@ -320,7 +322,7 @@ def test_the_car_interface_does_not_select_it():
 
 @pytest.mark.parametrize('name', ['match_speed_owner', 'software_cruise_requested', 'tesla_controls_requested', 'tesla_controls_active',
                                   'slc_sets_set_speed', 'TeslaIndependentSetSpeed', 'TeslaOverrideSetSpeed', 'TeslaGentleSlowing',
-                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'dash_speed', 'tesla_speed_sync_warning',
+                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'tesla_speed_sync_warning',
                                   'pedal_handover', 'PedalHandover', 'HandoverSample', 'gas_release_frame', 'tesla_vehicle_feature',
                                   'indicator_left_half', 'beam_pull', 'wiper_half'])
 def test_removed_parts_are_gone_from_the_code(name):

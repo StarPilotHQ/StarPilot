@@ -101,9 +101,23 @@ static void gm_aol_initialize(bool profile_supported) {
   }
 }
 
+static uint16_t gm_volt_ascm_brake_base_word(uint16_t word) {
+  switch (word) {
+    case 0xEA00U: return 0x4E07U;
+    case 0xEA01U: return 0xE403U;
+    case 0xEA02U: return 0x4E87U;
+    case 0xEA03U: return 0xE423U;
+    case 0xEA04U: return 0xD105U;
+    case 0xEA05U: return 0xE443U;
+    case 0xEA06U: return 0xD115U;
+    case 0xEA07U: return 0xE463U;
+    default: return word;
+  }
+}
+
 static bool gm_aol_profile_word(uint16_t word) {
   bool supported = false;
-  switch (word) {
+  switch (gm_volt_ascm_brake_base_word(word)) {
     case 0xD100U: case 0xD101U: case 0xD110U: case 0xD111U:
     case 0U: case 0x80U:
     case 0x201U: case 0x601U: case 0xA01U: case 0xE01U:
@@ -126,7 +140,7 @@ static bool gm_aol_profile_word(uint16_t word) {
     case 0xE800U: case 0xE801U: case 0xE802U: case 0xE803U: case 0xE804U: case 0xE805U:
     case 0xE700U: case 0xE701U: case 0xE702U: case 0xE703U:
     case 0x205U: case 0x605U: case 0xA05U: case 0xE05U:
-    case 16U: case 0xC160U: case 0xC161U: case 0xC162U: case 0xC180U: case 0xC181U:
+    case 16U: case 0xC160U: case 0xC161U: case 0xC162U: case 0xC165U: case 0xC180U: case 0xC181U:
     case 0xC182U: case 0xC183U: case 0xC184U: case 0xC185U: case 0xC186U: case 0xC187U:
     case 0xE900U:
     case 0x1001U: case 0x1401U: case 0x3001U: case 0x3401U:

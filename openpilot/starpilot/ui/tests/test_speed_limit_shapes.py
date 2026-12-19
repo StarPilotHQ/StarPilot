@@ -197,3 +197,27 @@ def test_buttons_share_one_upload_and_each_uses_one_quad(gpu):
   gpu['load_texture_from_image'].assert_called_once()
   owner.close()
   gpu['unload_texture'].assert_called_once()
+
+
+@pytest.mark.parametrize('height', [150, 160])
+def test_software_outline_covers_all_ink_without_sampling_the_center(gpu, height):
+  owner = shapes.SpeedLimitShapes()
+  owner.split_outline = True
+  scale = height / 144
+  owner.outline(400, 90, shapes.rl.WHITE, scale=scale, width_scale=.9)
+  x, y, w, h = shapes.SPRITES['outline']
+  with Image.open(shapes.ATLAS_PATH) as atlas:
+    ink = np.asarray(atlas.crop((x, y, x+w, y+h)))[:, :, 3] > 0
+  coverage = np.zeros_like(ink, dtype=int)
+  for call in gpu['draw_texture_pro'].call_args_list:
+    _, src, dest, origin, _, color = call.args
+    if color.a != 255:
+      continue
+    left, top = int(src.x - x), int(src.y - y)
+    coverage[top:top+int(src.height), left:left+int(src.width)] += 1
+    assert (dest.width, dest.height) == pytest.approx((src.width * scale * .9, src.height * scale))
+    assert (origin.x, origin.y) == pytest.approx(((w / 2 - left) * scale * .9, (h / 2 - top) * scale))
+  assert np.all(coverage[ink] == 1)
+  assert coverage.sum() < w * h / 5
+  gpu['load_texture_from_image'].assert_called_once()
+  owner.close()

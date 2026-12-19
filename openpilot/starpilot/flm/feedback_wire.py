@@ -33,12 +33,18 @@ def _carrier(parent, schema):
     raise ValueError('exact reserved feedback carrier schema')
 
 
-def _write(row, fields):
-  values = {}
-  for wire, name in fields:
+def _writer_fields(schema, fields):
+  return tuple((schema.fields[wire], name, name in _DATA) for wire, name in fields)
+
+
+_PUB_FIELDS = _writer_fields(custom.StarPilotCarState.schema.fields['feedbackPublication'].schema, _PUB)
+_CON_FIELDS = _writer_fields(custom.StarPilotLateralState.schema.fields['feedbackConsumption'].schema, _CON)
+
+
+def _write(target, row, fields):
+  for field, name, binary in fields:
     value = getattr(row, name)
-    values[wire] = bytes.fromhex(value) if name in _DATA else value
-  return values
+    target._set_by_field(field, bytes.fromhex(value) if binary else value)
 
 
 def _read(row, fields):
@@ -66,7 +72,7 @@ def _read(row, fields):
 def write_publication(parent, row):
   _carrier(parent,custom.StarPilotCarState.schema)
   validate_publication(row)
-  parent.feedbackPublication = _write(row,_PUB)
+  _write(parent.init('feedbackPublication'), row, _PUB_FIELDS)
 
 
 def read_publication(parent):
@@ -80,7 +86,7 @@ def read_publication(parent):
 def write_consumption(parent, row):
   _carrier(parent,custom.StarPilotLateralState.schema)
   validate_consumption(row)
-  parent.feedbackConsumption = _write(row,_CON)
+  _write(parent.init('feedbackConsumption'), row, _CON_FIELDS)
 
 
 def read_consumption(parent):

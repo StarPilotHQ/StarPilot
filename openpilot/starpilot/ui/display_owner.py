@@ -5,7 +5,8 @@ from dataclasses import replace
 import math
 
 from openpilot.starpilot.ui.display_preferences import (
-  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, KEYS, MASTER, SCREEN_OFF, SCREEN_OFF_DESCRIPTION, default_value, read_choice,
+  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, DISPLAY_SWITCHES, KEYS, MASTER, MAX_SCREEN_OFF_MINUTES, RETAIN_CAMERA_SATURATION,
+  SCREEN_OFF, SCREEN_OFF_DESCRIPTION, SCREEN_OFF_MINUTES, default_value, read_choice,
 )
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState
 from openpilot.starpilot.ui.presentation import Profile
@@ -18,9 +19,12 @@ LABELS = {
   "ScreenTimeout": "Parked Screen Timeout",
   "ScreenTimeoutOnroad": "Driving Interaction Timeout",
   SCREEN_OFF: "Turn Off Comma Screen",
+  SCREEN_OFF_MINUTES: "On-Road Screen Off Timer",
   GPU_LOADING: "Keep Screen On While eGPU Loads",
+  RETAIN_CAMERA_SATURATION: "Retain color saturation through all engagement levels",
 }
 AUTO_PREFIX = "display:auto:"
+INDEPENDENT = (SCREEN_OFF, SCREEN_OFF_MINUTES, GPU_LOADING, RETAIN_CAMERA_SATURATION)
 BRIGHTNESS_CHOICES = ("Auto",) + tuple(f"{number}%" for number in range(5, 101))
 TIMEOUT_CHOICES = tuple(f"{number} s" for number in range(5, 61, 5))
 
@@ -30,7 +34,7 @@ def _display(key: str, value: int | None, valid: bool, unsupported: bool) -> str
     return "Saved Off (unsupported)"
   if not valid or value is None:
     return "Invalid saved choice"
-  if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+  if key in DISPLAY_SWITCHES:
     return "On" if value else "Off"
   if key in BRIGHTNESS:
     return "Auto" if value == AUTO else str(value)
@@ -65,25 +69,30 @@ class DisplayOwner:
       elif key in (SCREEN_OFF, GPU_LOADING):
         reason = (SCREEN_OFF_DESCRIPTION if key == SCREEN_OFF else
                   "Keep the driving screen awake while an eGPU model loads. Manual Screen Off still takes priority.")
+      elif key == SCREEN_OFF_MINUTES:
+        reason = "Requires Turn Off Comma Screen. 0 min uses the existing Driving Interaction Timeout."
+      elif key == RETAIN_CAMERA_SATURATION:
+        reason = "Keeps the road camera at full color even when disengaged."
       elif key != MASTER and master.value != 1:
         reason = "Saved; custom display is off"
       elif key == "ScreenTimeoutOnroad":
-        reason = "Returns to driving view; turns off screen if Turn Off Comma Screen is on"
+        reason = "Returns to driving view; also turns off the screen if no separate screen-off timer is set"
       else:
         reason = ""
-      boolean = key in (MASTER, SCREEN_OFF, GPU_LOADING)
-      repair = "Off" if boolean else "Auto" if key in BRIGHTNESS else "30 s" if key == "ScreenTimeout" else \
+      boolean = key in DISPLAY_SWITCHES
+      repair = "Off" if boolean else "0 min" if key == SCREEN_OFF_MINUTES else "Auto" if key in BRIGHTNESS else "30 s" if key == "ScreenTimeout" else \
         "10 s" if large else "5 s"
-      dependencies = (() if key in (SCREEN_OFF, GPU_LOADING) else tuple((name, saved[name].raw) for name in CUSTOM_KEYS) if key == MASTER else
+      dependencies = (() if key in INDEPENDENT else tuple((name, saved[name].raw) for name in CUSTOM_KEYS) if key == MASTER else
                       ((MASTER, master.raw),))
-      editable = parked and choice.readable and (boolean or master.valid and master.value == 1 or not valid)
+      editable = parked and choice.readable and (boolean or key == SCREEN_OFF_MINUTES or master.valid and master.value == 1 or not valid)
       numeric = valid and not boolean and choice.value != AUTO
       rows.append(FeatureRow(key, LABELS[key], value, source=choice.raw,
                              choices=("Off", "On") if boolean else
                                      (("Auto",) if numeric else BRIGHTNESS_CHOICES) if key in BRIGHTNESS else (),
-                             step=(1.0 if key in BRIGHTNESS else 5.0) if valid and not boolean else 0.0,
-                             minimum=5.0, maximum=100.0 if key in BRIGHTNESS else 60.0,
-                             unit=("%" if key in BRIGHTNESS else "s") if valid and not boolean else "",
+                             step=(1.0 if key in (*BRIGHTNESS, SCREEN_OFF_MINUTES) else 5.0) if valid and not boolean else 0.0,
+                             minimum=0.0 if key == SCREEN_OFF_MINUTES else 5.0,
+                             maximum=MAX_SCREEN_OFF_MINUTES if key == SCREEN_OFF_MINUTES else 100.0 if key in BRIGHTNESS else 60.0,
+                             unit=("%" if key in BRIGHTNESS else "min" if key == SCREEN_OFF_MINUTES else "s") if valid and not boolean else "",
                              available=editable, reason=reason,
                              repair_value=repair if not valid and choice.readable else "",
                              dependencies=dependencies))
@@ -91,7 +100,7 @@ class DisplayOwner:
         rows.append(FeatureRow(AUTO_PREFIX + key, "Use Auto " + LABELS[key], "Fixed level saved",
                                source=choice.raw, available=editable,
                                repair_value="Auto", dependencies=((MASTER, master.raw),)))
-    defaults = {key: ('Off' if key in (MASTER, SCREEN_OFF, GPU_LOADING) else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
+    defaults = {key: ('Off' if key in DISPLAY_SWITCHES else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
                 for key in KEYS}
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     return FeatureSettingsState(page="display", title="Display", subtitle="Saved brightness and interaction timing.",
@@ -103,7 +112,7 @@ class DisplayOwner:
       return False
     if request.key.startswith(AUTO_PREFIX) and key not in BRIGHTNESS:
       return False
-    if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+    if key in DISPLAY_SWITCHES:
       if request.value not in ("Off", "On"):
         return False
       desired = int(request.value == "On")
@@ -118,6 +127,14 @@ class DisplayOwner:
         if not math.isfinite(number) or not number.is_integer() or not 5 <= number <= 100:
           return False
         desired = int(number)
+    elif key == SCREEN_OFF_MINUTES:
+      try:
+        number = float(request.value.removesuffix(" min"))
+      except ValueError:
+        return False
+      if not number.is_integer() or not 0 <= number <= MAX_SCREEN_OFF_MINUTES:
+        return False
+      desired = int(number)
     else:
       try:
         number = float(request.value.removesuffix(" s"))
@@ -134,7 +151,7 @@ class DisplayOwner:
         return False
       # Turning the master off stays available even when other saved choices
       # are corrupt or have changed while the user was viewing the page.
-      if key not in (SCREEN_OFF, GPU_LOADING) and not (key == MASTER and desired == 0):
+      if key not in INDEPENDENT and not (key == MASTER and desired == 0):
         expected = dict(request.dependencies)
         required = set(CUSTOM_KEYS) if key == MASTER else {MASTER}
         if set(expected) != required:
@@ -148,7 +165,7 @@ class DisplayOwner:
       if not final:
         continue
     try:
-      if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+      if key in DISPLAY_SWITCHES:
         self.params.put_bool(key, bool(desired), block=True)
       else:
         self.params.put(key, desired, block=True)

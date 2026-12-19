@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus
-from opendbc.car.hyundai.hyundaicanfd import CanBus, create_buttons
+from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import Buttons, CAR, HyundaiFlags
 from opendbc.car.structs import CarControl, CarParams, CarState
 from openpilot.starpilot.car.hyundai.stock_slc import Adjustment
@@ -29,26 +29,17 @@ class Subscriptions(dict):
     self.valid = self.alive = self.seen = dict.fromkeys(self, True)
 
 
-@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
-  ('map', 'automatic', True, Buttons.RES_ACCEL),
-  ('map', 'old', True, None),
-  ('map', 'restored', True, None),
-  ('map', 'accepted_while_off', True, None),
-  ('map', 'wheel', True, Buttons.RES_ACCEL),
-  ('map', 'wheel', False, None),
-  ('map', 'wheel_wrong_target', True, None),
-  ('online', 'automatic', True, None),
-))
-def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected):
+def stock_slc_inputs(source, action, factory_active, below):
   now = 10_000_000_000
+  target = 20. if below else 26.
   accepted = 0 if action == 'restored' else now - 50_000_000 if action == 'old' else now
   wheel = now - 20_000_000 if action.startswith('wheel') else 0
   limit = SimpleNamespace(enabled=True, displayOnly=False, sessionId='planner', frameMonoTime=now,
-                          observationKind='valid', source=source, speedLimit=26., upcomingBoundaryId='',
+                          observationKind='valid', source=source, speedLimit=target, upcomingBoundaryId='',
                           acceptedIsPreview=False, hasAcceptedAdjustedLimit=True, hasPresentationAdjustedLimit=True,
-                          acceptedSource=source, acceptedSpeedLimit=26., acceptedAdjustedLimit=26., presentationAdjustedLimit=26.,
+                          acceptedSource=source, acceptedSpeedLimit=target, acceptedAdjustedLimit=target, presentationAdjustedLimit=target,
                           hasCeiling=action != 'accepted_while_off', acceptedMonoTime=accepted, wheelAdoptMonoTime=wheel,
-                          wheelAdoptTargetMps=25. if action == 'wheel_wrong_target' else 26., sourceEpisode=0,
+                          wheelAdoptTargetMps=target - 1. if action == 'wheel_wrong_target' else target, sourceEpisode=0,
                           sourceProducerSessionId='')
   cp = car_params(True)
   packer = CANPacker('hyundai_canfd_generated')
@@ -66,8 +57,25 @@ def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action,
                          slc_producer_session='card', sm=Subscriptions(now, limit),
                          CI=SimpleNamespace(CS=SimpleNamespace(is_metric=True), can_parsers={Bus.pt: parser},
                                             CC=SimpleNamespace(packer=packer, CAN=CanBus(cp))))
+  return card, cs, cc, now
+
+
+@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
+  ('map', 'automatic', True, Buttons.RES_ACCEL),
+  ('map', 'old', True, None),
+  ('map', 'restored', True, None),
+  ('map', 'accepted_while_off', True, None),
+  ('map', 'wheel', True, Buttons.RES_ACCEL),
+  ('map', 'wheel', False, None),
+  ('map', 'wheel_wrong_target', True, None),
+  ('online', 'automatic', True, None),
+))
+@pytest.mark.parametrize("below", (False, True))
+def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
+  card, cs, cc, now = stock_slc_inputs(source, action, factory_active, below)
   controller = Adjustment()
-  expected_frame = create_buttons(packer, cp, CanBus(cp), 8, expected) if expected is not None else None
+  body = bytes.fromhex("7b80022000000000" if below else "b180012000000000")
+  expected_frame = (0x1CF, body, 1) if expected is not None else None
   assert controller.update(card, cs, cc, now) == expected_frame
   assert controller.update(card, cs, cc, now + 1) is None
 
@@ -93,6 +101,18 @@ def test_factory_cruise_buttons_cannot_adopt_and_another_button_can(tmp_path):
     for key in wheel_actions.FACTORY_CRUISE_KEYS:
       assert 'Adopt speed limit' in feature.choices(key)
       assert wheel_actions.factory_button_adopt_allowed(car_params(False), key)
+
+
+@pytest.mark.parametrize('target,button', [(65, Buttons.RES_ACCEL), (55, Buttons.SET_DECEL)])
+def test_stock_slc_waits_for_next_button_frame_without_losing_acceptance(target, button):
+  controller = Adjustment()
+  now = 10_000_000_000
+  identity = ('new limit',)
+  assert controller.step(now, identity, now, 60, target, send_window=False) is None
+  assert controller.step(now + 10_000_000, identity, 0, 60, target) == button
+  assert controller.step(now + 220_000_000, identity, 0, 60, target) is None
+  assert controller.step(now + 230_000_000, None, 0, 60, target, send_window=False) is None
+  assert controller.step(now + 240_000_000, identity, 0, 60, target) is None
 
 
 def test_new_acceptance_does_not_send_while_a_step_is_unacknowledged():
@@ -126,3 +146,68 @@ def test_cancel_adoption_receipt_respects_stock_acc_mode(tmp_path, marked):
   event = messaging.log_from_bytes(sink.events[0][1])
   accepted = wheel_actions.WheelConsumer().accept(event, params, cp, services(cp), now_ns=NOW)
   assert (accepted is not None) == (not marked)
+
+
+@pytest.mark.parametrize(('target', 'button'), ((64, Buttons.RES_ACCEL), (56, Buttons.SET_DECEL)))
+def test_ioniq_5_retries_one_missed_step_with_fresh_evidence(target, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  identity = ('accepted', target)
+  assert adjustment.step(start, identity, start, 60, target) == button
+  assert adjustment.step(start + 450_000_000, identity, 0, 60, target) is None
+  assert adjustment.step(start + 460_000_000, identity, 0, 60, target, send_window=False) is None
+  assert adjustment.step(start + 470_000_000, identity, 0, 60, target) == button
+  assert adjustment.step(start + 930_000_000, identity, 0, 60, target) is None
+
+
+@pytest.mark.parametrize(('identity', 'target', 'speed'), ((None, 64, 60), (('accepted',), 61, 60),
+                                                         (('accepted',), 64, 61)))
+def test_ioniq_5_missed_step_does_not_retry_after_ownership_loss_or_near_target(identity, target, speed):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  assert adjustment.step(start, ('accepted',), start, 60, target) == Buttons.RES_ACCEL
+  assert adjustment.step(start + 460_000_000, identity, 0, speed, target) is None
+  assert adjustment.step(start + 500_000_000, ('accepted',), 0, 60, target) is None
+
+
+@pytest.mark.parametrize('direction, button', [(1, Buttons.RES_ACCEL), (-1, Buttons.SET_DECEL)])
+def test_ioniq_5_retry_is_per_confirmed_speed_step(direction, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  target = 80 + direction * 3
+  identity = ('accepted', target)
+
+  def step(ms, speed):
+    return adjustment.step(start + ms * 1_000_000, identity, start, speed, target)
+
+  assert step(0, 80) == button
+  assert step(460, 80) == button
+  assert step(530, 80 + direction) is None
+  assert step(670, 80 + direction) == button
+  assert step(1130, 80 + direction) == button
+  assert step(1590, 80 + direction) is None
+  assert step(1800, 80 + direction) is None
+
+
+@pytest.mark.parametrize('direction', (1, -1))
+@pytest.mark.parametrize('ioniq_5', (True, False))
+def test_stock_slc_button_cadence(direction, ioniq_5):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, direction < 0)
+  controller = Adjustment(retry_missed_step=ioniq_5)
+  parser = card.CI.can_parsers[Bus.pt]
+  packer = card.CI.CC.packer
+  sent = []
+  for frame in range(101, 260):
+    card.CI.CC.frame = frame
+    now = start + (frame - 101) * 10_000_000
+    limit = card.sm['slcState']
+    limit.frameMonoTime = now
+    card.sm = Subscriptions(now, limit)
+    parser.update([(now, [
+      packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': 80 + direction * len(sent)}),
+      packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': frame % 15}),
+      packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0}),
+    ])])
+    if controller.update(card, cs, cc, now) is not None:
+      sent.append(frame)
+  assert sent == ([101, 122, 144, 165, 186, 208, 229, 250] if ioniq_5 else list(range(101, 260, 20)))

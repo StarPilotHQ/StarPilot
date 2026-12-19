@@ -1,6 +1,6 @@
 import { markRaw } from "../vendor/vue/vue.esm-browser.js"
 import { GxNotice } from "./notice.js"
-import { PollTimer, connectionError } from "./polling.js"
+import { abortable, PollTimer, connectionError } from "./polling.js"
 import { RasterMap } from "./navigation-map.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
@@ -78,12 +78,12 @@ export class OfflineRoadsClient {
     const generation = ++this.generation, controller = this.controller = new AbortController()
     const deadline = this.later(() => controller.abort(), 10000)
     try {
-      const response = await this.fetcher("./api/navigation/offline", {
+      const response = await abortable(controller.signal, () => this.fetcher("./api/navigation/offline", {
         credentials: "same-origin", cache: "no-store",
         signal: controller.signal,
         ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      })
-      const payload = await response.json().catch(() => null)
+      }))
+      const payload = await abortable(controller.signal, () => response.json().catch(() => null))
       if (!this.active || generation !== this.generation) return null
       if (controller.signal.aborted) throw new Error("Offline maps did not respond. Try again shortly.")
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(payload?.code)) {
@@ -93,7 +93,10 @@ export class OfflineRoadsClient {
       if (!validOffline(payload)) throw new Error("Offline maps returned an unexpected answer. Reload to try again.")
       return payload
     } catch (error) {
-      if (this.active && generation === this.generation) throw error
+      if (this.active && generation === this.generation) {
+        if (controller.signal.aborted) throw new Error(body ? "Waiting to confirm the offline map change…" : "Reconnecting to offline maps…")
+        throw error
+      }
       return null
     } finally { this.cancel(deadline) }
   }
@@ -239,7 +242,7 @@ export const OfflineRoadMapsPanel = {
         <div>
           <div class="gx-navigation__step-title">
             <h3 class="gx-section__title">Offline Map Management</h3>
-            <span class="gx-starport-pill gx-starport-pill--danger">Mapbox only</span>
+            <span class="gx-starport-pill gx-starport-pill--danger gx-pill gx-pill--dot">Mapbox only</span>
           </div>
           <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
         </div>
@@ -283,10 +286,10 @@ export const OfflineRoadMapsPanel = {
             <p v-if="notice" class="gx-note" role="status">{{ notice }}</p>
           </div>
         </div>
-        <ul v-if="data?.areas.length" class="gx-offline-roads__areas" aria-label="Saved offline areas">
-          <li v-for="area in data.areas" :key="area.id">
+        <ul v-if="data?.areas.length" class="gx-offline-roads__areas gx-list" aria-label="Saved offline areas">
+          <li v-for="area in data.areas" :key="area.id" class="gx-list-row">
             <div class="gx-offline-roads__area"><strong>{{ area.name }}</strong><small>{{ radiusLabel(area.radiusKm, metric) }} radius · {{ areaLabel(area) }}</small>
-              <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: '#9d72ff' }"></i></div></div>
+              <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: 'var(--primary)' }"></i></div></div>
             <div class="gx-navigation__actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="focus(area, area.radiusKm)">Show</button>
               <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal" @click="confirmDelete = area.id">Delete</button>

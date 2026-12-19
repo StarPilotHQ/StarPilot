@@ -10,7 +10,8 @@ import math
 
 from openpilot.starpilot.ui.raylib import rl
 
-from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SPEED_X, HORIZON_SPEED_Y, LARGE_SIGN_SCALE, PADDING
+from openpilot.starpilot.ui.large_speed_geometry import (HORIZON_SPEED_X, HORIZON_SPEED_Y, LARGE_SIGN_SCALE, PADDING, cruise_opacity,
+                                                         cruise_scale, speed_origin)
 from openpilot.starpilot.ui.onroad_customization import offset, placement, rgba, widget_anchor_shift, widget_size
 from openpilot.starpilot.ui import horizon
 from openpilot.starpilot.ui.onroad_state import (AlertSize, OnroadState, horizon_card, horizon_wheel_center, manual_slc_confirmation,
@@ -29,29 +30,72 @@ DISENGAGED = rl.Color(145, 155, 149, 255)
 
 def _horizon_speed_geometry(state: OnroadState) -> tuple[bool, float, float]:
   """Return (centered_in_box, box_cx, base_y) for Horizon current speed and paired MAX."""
-  saved = placement(state.customization, 'large', 'current_speed')
+  x, y = _speed_origin(state)
   if state.horizon_layout:
-    dy = float(saved['y']) - HORIZON_SPEED_Y
+    dy = y - HORIZON_SPEED_Y
     if state.customization.get('centerSpeedDisplay', False):
-      return True, float(saved['x']) + (state.viewport_width - 1860) / 2 + 290., dy
-    return False, float(saved['x']) - HORIZON_SPEED_X, dy
-  box_x = float(saved['x']) + (state.viewport_width - 1860) / 2
-  return True, box_x + 290., float(saved['y']) - 30.
+      return True, x + (state.viewport_width - 1860) / 2 + 290., dy
+    return False, x - HORIZON_SPEED_X, dy
+  box_x = x + (state.viewport_width - 1860) / 2
+  return True, box_x + 290., y - 30.
 
 
+def _speed_origin(state: OnroadState) -> tuple[float, float]:
+  saved = placement(state.customization, 'large', 'current_speed')
+  return speed_origin(state.customization, saved, projection=not state.horizon_layout)
 
-def _draw_horizon_max(fonts, state, shown, text, *, show_divider=True):
-  centered, box_cx, base_y = _horizon_speed_geometry(state)
-  digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921))))
-  divider = round(box_cx) - 3 if centered else round(box_cx) + 356 + max(0, digits - 2) * 104
-  dy = base_y + (23 if centered else 0)
-  if show_divider:
-    rl.draw_rectangle(divider, round(102 + dy), 6, 119, rl.Color(255, 255, 255, 167))
-  horizon.label('MAX', divider + 34, 112 + dy, 23, text)
-  horizon.label(shown.max_text, divider + 32, dy + (150 if shown.max_text != '–' else 177), 64 if shown.max_text != '–' else 10, text)
+
+class _SpeedFrame:
+  """Scales the speed group's drawing about its widget's top-left corner."""
+
+  def __init__(self, state: OnroadState):
+    saved = placement(state.customization, 'large', 'current_speed')
+    self.centered, self.box_cx, self.base_y = _horizon_speed_geometry(state)
+    origin_x, self.y0 = _speed_origin(state)
+    self.x0 = self.box_cx - 290. if self.centered else origin_x
+    self.s = cruise_scale(saved)
+    self.opacity = cruise_opacity(saved)
+    self.ink: list[tuple[float, float, float, float]] = []
+
+  def x(self, value):
+    return self.x0 + (value - self.x0) * self.s
+
+  def y(self, value):
+    return self.y0 + (value - self.y0) * self.s
+
+  def rect(self, x, y, width, height):
+    return self.x(x), self.y(y), width * self.s, height * self.s
+
+
+def _max_layout(state, shown, frame, *, show_divider=True):
+  """Screen rectangles for MAX, its number and divider, scaled by the speed widget."""
+  digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921)))) if show_divider else 2
+  divider = round(frame.box_cx) - 3 if frame.centered else round(frame.box_cx) + 356 + max(0, digits - 2) * 104
+  dy = frame.base_y + (23 if frame.centered else 0)
+  dash = shown.max_text == '–'
+  number_h = 10 if dash else 64
+  parts = {
+    'divider': frame.rect(divider, 102 + dy, 6, 119) if show_divider else None,
+    'label': frame.rect(divider + 32 + horizon.ink_left(shown.max_text, number_h) - horizon.ink_left('MAX', 23), 112 + dy,
+                        horizon.label_width('MAX', 23), 23),
+    'number': frame.rect(divider + 32, dy + (177 if dash else 150), horizon.label_width(shown.max_text, number_h), number_h),
+    'status': (frame.x(divider + 80), frame.y(30 + dy), frame.y(30 + dy + SET_STATUS_ROW * LARGE_SIGN_SCALE)),
+  }
+  frame.ink.extend(rect for key in ('divider', 'label', 'number') if (rect := parts[key]) is not None)
+  return parts
+
+
+def _draw_horizon_max(fonts, state, shown, text, parts, scale):
+  if parts['divider'] is not None:
+    x, y, width, height = parts['divider']
+    rl.draw_rectangle(round(x), round(y), max(1, round(width)), round(height), rl.Color(255, 255, 255, 167))
+  for key, label in (('label', 'MAX'), ('number', shown.max_text)):
+    x, y, _, height = parts[key]
+    horizon.label(label, x, y, height, text)
   if label := set_speed_status(state, Profile.LARGE, shown):
-    draw_set_status(fonts, label, divider + 80, 30 + dy, OVERRIDE, row=30 + dy + SET_STATUS_ROW * LARGE_SIGN_SCALE,
-                    max_width=min(108 * LARGE_SIGN_SCALE, 176), halo=False)
+    center, top, row = parts['status']
+    draw_set_status(fonts, label, center, top, OVERRIDE, scale=scale, row=row,
+                    max_width=min(108 * LARGE_SIGN_SCALE, 176) * scale, halo=False)
 
 
 class UnifiedSpeedWidget:
@@ -98,8 +142,6 @@ class UnifiedSpeedWidget:
 
   def _horizon_card(self, state, shown, text):
     """Unified Horizon speed and standalone SLC card (background, sign, and sources)."""
-    if not state.horizon_layout and shown.mode != 'limit_only':
-      _draw_horizon_max(self.fonts, state, shown, text)
     card = horizon_card(state)
     s = card.scale
     bg_fill = rl.Color(0, 0, 0, round(255 * card.opacity / 100))
@@ -126,8 +168,6 @@ class UnifiedSpeedWidget:
 
   def render(self, content: rl.Rectangle, state: OnroadState) -> None:
     shown = resolve_unified_speed(state, confirmation=manual_slc_confirmation(Profile.LARGE, state))
-    if not state.horizon_layout and shown.mode == 'hidden':
-      return
     text = rl.Color(*rgba(state.customization, 'text', 'large', 'cruise_limits'))
     self._horizon_card(state, shown, text)
 
@@ -140,8 +180,8 @@ class CurrentSpeedHud:
     pending = manual_slc_confirmation(Profile.LARGE, state)
     shown = resolve_unified_speed(state, confirmation=pending)
     color = rl.Color(*rgba(state.customization, 'text', 'large', 'current_speed'))
-    show_max = state.customization.get('showMaxSpeed', True) and state.alert.size != AlertSize.FULL
-    hide_speed = state.horizon_layout and state.customization.get('hideCurrentSpeed') is True
+    hide_speed = state.customization.get('hideCurrentSpeed') is True
+    show_max = (hide_speed or state.customization.get('showMaxSpeed', True)) and state.alert.size != AlertSize.FULL
     if state.horizon_layout and pending:
       speed_position = placement(state.customization, 'large', 'current_speed')
       left = speed_position['x'] + widget_anchor_shift(state.customization, 'current_speed') * (state.viewport_width - 1860)
@@ -149,41 +189,56 @@ class CurrentSpeedHud:
       width, height = widget_size(state.customization, 'large', 'current_speed')
       if slc_action_occludes(Profile.LARGE, state, (left, top, left + width, top + height)):
         return
-    if state.horizon_layout and show_max:
-      _draw_horizon_max(self.fonts, state, shown, color, show_divider=not hide_speed)
+    frame = _SpeedFrame(state)
+    s = frame.s
+    max_parts = _max_layout(state, shown, frame, show_divider=not hide_speed) if show_max else None
     speed_mps = state.display_speed_mps
-    if hide_speed or speed_mps is None:
-      return
-    speed = str(round(speed_mps * (3.6 if state.metric else 2.2369362921)))
-    centered, box_cx, base_y = _horizon_speed_geometry(state)
-    top, bottom = self.fonts.vertical_ink('0123456789', FontRole.BOLD, 100)
-    size = (13400 if centered else 14500) / max(1, bottom - top)
-    left, right = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
-    top, _ = self.fonts.vertical_ink('0123456789', FontRole.BOLD, size)
-    cruise_shown = show_max if state.horizon_layout else (
-      placement(state.customization, 'large', 'cruise_limits')['enabled'] and shown.mode != 'limit_only')
-    if centered and not cruise_shown:
-      x = round(box_cx) - (left + right) / 2
-      unit_x = round(box_cx) - 139 / 4
-    elif centered:
-      x = round(box_cx) - 37 - right
-      unit_x = x + (left + right) / 2 - 139 / 4
-    else:
-      x = HORIZON_SPEED_X + box_cx - left
-      unit_x = HORIZON_SPEED_X + box_cx + 4
-    y = base_y + (113 if centered else 85) - top
-    unit_y = base_y + (266 if centered else 252)
-    unit = 'KM/H' if state.metric else 'MPH'
-    if pending:
+    speed = None if hide_speed or speed_mps is None else str(round(speed_mps * (3.6 if state.metric else 2.2369362921)))
+    if speed is not None:
+      centered, box_cx, base_y = frame.centered, frame.box_cx, frame.base_y
+      top, bottom = self.fonts.vertical_ink('0123456789', FontRole.BOLD, 100)
+      size = (13400 if centered else 14500) / max(1, bottom - top)
+      left, right = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
+      top, _ = self.fonts.vertical_ink('0123456789', FontRole.BOLD, size)
+      if centered and not show_max:
+        x = round(box_cx) - (left + right) / 2
+        unit_x = round(box_cx) - 139 / 4
+      elif centered:
+        x = round(box_cx) - 37 - right
+        unit_x = x + (left + right) / 2 - 139 / 4
+      else:
+        x = HORIZON_SPEED_X + box_cx - left
+        unit_x = HORIZON_SPEED_X + box_cx + 4
+      y = base_y + (113 if centered else 85) - top
+      unit_y = base_y + (266 if centered else 252)
+      unit = 'KM/H' if state.metric else 'MPH'
       unit_w = horizon.GLYPHS[unit][1] * 22 / horizon.GLYPHS[unit][2]
-      for text, role in ((speed, FontRole.BOLD),):
-        num_t, num_b = self.fonts.vertical_ink(text, role, size)
-        if (slc_action_occludes(Profile.LARGE, state, (x + left, y + num_t, x + right, y + num_b)) or
-            slc_action_occludes(Profile.LARGE, state, (unit_x, unit_y, unit_x + unit_w, unit_y + 22))):
-          return
-    self.fonts.draw(speed, FontRole.BOLD, size, x + 1, y + 2, rl.Color(0, 0, 0, 95))
-    self.fonts.draw(speed, FontRole.BOLD, size, x, y, color)
-    horizon.label(unit, unit_x, unit_y, 22, color)
+      x, y, unit_x, unit_y, size = frame.x(x), frame.y(y), frame.x(unit_x), frame.y(unit_y), size * s
+      num_t, num_b = self.fonts.vertical_ink(speed, FontRole.BOLD, size)
+      left, right = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
+      number_box = (x + left, y + num_t, x + right, y + num_b)
+      unit_box = (unit_x, unit_y, unit_x + unit_w * s, unit_y + 22 * s)
+      if pending and (slc_action_occludes(Profile.LARGE, state, number_box) or slc_action_occludes(Profile.LARGE, state, unit_box)):
+        speed = None
+      else:
+        frame.ink.extend((left_, top_, right_ - left_, bottom_ - top_) for left_, top_, right_, bottom_ in (number_box, unit_box))
+    if frame.opacity > 0 and frame.ink:
+      pad = 20 * s
+      left = min(r[0] for r in frame.ink) - pad
+      top = min(r[1] for r in frame.ink) - pad
+      right = max(r[0] + r[2] for r in frame.ink) + pad
+      bottom = max(r[1] + r[3] for r in frame.ink) + pad
+      rect = rl.Rectangle(left, top, right - left, bottom - top)
+      roundness = roundness_for(rect, 22 * s)
+      rl.draw_rectangle_rounded(rect, roundness, 16, rl.Color(0, 0, 0, round(255 * frame.opacity / 100)))
+      rl.draw_rectangle_rounded_lines_ex(rect, roundness, 16, max(1.0, 1.25 * s),
+                                         rl.Color(255, 255, 255, round(255 * 0.14 * min(1.0, frame.opacity / 60.0))))
+    if max_parts is not None:
+      _draw_horizon_max(self.fonts, state, shown, color, max_parts, s)
+    if speed is not None:
+      self.fonts.draw(speed, FontRole.BOLD, size, x + 1, y + 2, rl.Color(0, 0, 0, 95))
+      self.fonts.draw(speed, FontRole.BOLD, size, x, y, color)
+      horizon.label(unit, unit_x, unit_y, 22 * s, color)
 
 
 

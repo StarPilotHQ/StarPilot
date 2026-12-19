@@ -154,3 +154,25 @@ class TestVoltCcGas(unittest.TestCase):
       _, messages = ci.apply(self.command().as_reader(), now + 2)
       self.assertFalse(any(message[0] == 0x1E1 for message in messages))
       self.assertEqual(ci.CC.apply_torque_last, 0)
+
+
+def test_volt_cc_below_minimum_disables_long_and_sends_cancel():
+  from openpilot.selfdrive.car.car_events import CarEvents, EventName
+  from opendbc.car.gm.values import CruiseButtons
+  test = TestVoltCcGas()
+  cp, ci, _, now = test.prepare(gas=False)
+  cc = test.command(long_active=True)
+  ci.CC.frame = 140
+  ci.apply(cc.as_reader(), now + 1)
+  cs = ci.CS.out
+  cs.vEgo = cp.minEnableSpeed
+  events = CarEvents(cp)
+  assert EventName.pcmDisable not in events.update(cs, cs, cc).names
+  cs.vEgo -= .01
+  assert EventName.pcmDisable in events.update(cs, cs, cc).names
+  ci.CS.out = cs.as_reader()
+  cc.enabled = cc.longActive = False
+  _, sent = ci.apply(cc.as_reader(), now + 2)
+  buttons = [m for m in sent if m[0] == 0x1E1]
+  assert len(buttons) == 1 and buttons[0][1][5] >> 4 == CruiseButtons.CANCEL
+  assert native('tx', buttons[0], now // 1000)

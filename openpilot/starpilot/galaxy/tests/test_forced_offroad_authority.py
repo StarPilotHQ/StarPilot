@@ -79,6 +79,18 @@ def test_powered_offroad_resume_requires_new_evidence(powered):
   assert not authority.configuration_allowed()
 
 
+def test_settings_sample_checks_offroad_once(powered, monkeypatch):
+  authority, _, _, _ = powered
+  calls = []
+  offroad = authority.offroad
+  def counted():
+    calls.append(True)
+    return offroad()
+  monkeypatch.setattr(authority, 'offroad', counted)
+  authority.sample()
+  assert len(calls) == 1
+
+
 @pytest.mark.parametrize('vehicle', ['HYUNDAI_IONIQ_6', 'TOYOTA_HIGHLANDER_TSS2'])
 def test_all_settings_match_ignition_off_in_forced_offroad(powered, vehicle, request):
   authority, params, messages, _ = powered

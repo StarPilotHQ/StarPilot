@@ -28,6 +28,16 @@ class TestExplicitYellowAdvisory(unittest.TestCase):
     self.assertFalse(case[0].last_classifier_advisory_rejected)
     self.assertFalse(case[0].last_classifier_reject_dominant)
 
+  def test_dim_amber_requires_supported_regulatory_identity(self):
+    for score, logit, digit, published in ((.5, .5, .90, False), (.5, .5, .999, True),
+                                          (.5, 2.5, .90, True), (.85, .5, .90, True)):
+      with self.subTest(score=score, logit=logit, digit=digit):
+        case = self.case((15, 37, 55), proposals=[(score, 0, (1410, 110, 1452, 159))])
+        case[1].last_verified_candidate = case[2][0]
+        case[1].last_identity_logit = logit
+        case[0].classifier_net.confidence = digit
+        self.assertEqual(self.run_case(case)[0] is not None, published)
+
   def test_no_yellow_white_gray_and_yellow_tint_keep_rescue(self):
     for color in ((255, 255, 255), (90, 90, 90), (170, 210, 210)):
       with self.subTest(color=color):

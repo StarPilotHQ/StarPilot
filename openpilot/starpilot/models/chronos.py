@@ -18,9 +18,10 @@ from tinygrad.uop.ops import UOp
 from openpilot.common.transformations.camera import get_view_frame_from_calib_frame, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.starpilot.models.chronos_plan import (
-  CHRONOS_SHA256, CHRONOS_SIZE, PART_SIZES, ChronosPlan, _MetadataUnpickler, frame_part, host_shapes, pack_layout, read_part,
+  ChronosPlan, ChronosRelease, STANDARD_WARP_SHA256, _MetadataUnpickler, frame_part, host_shapes, pack_layout, read_part,
 )
 from openpilot.starpilot.models.parser import Parser
+from openpilot.starpilot.models.road_context import ROAD_CONTEXT_WIDTH
 from openpilot.starpilot.models.runner import CatalogModelState, REQUIRED_OUTPUTS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
@@ -44,19 +45,28 @@ class ChronosModelState(CatalogModelState):
   queue_device = warp_device = "QCOM"
   camera_warp_descriptor = last_warp = None
 
-  def __init__(self, cam_w: int, cam_h: int, path: Path):
+  def __init__(self, cam_w: int, cam_h: int, path: Path, release: ChronosRelease, *, road_context: bool = False):
     part_index = WARP_PART[(cam_w, cam_h)]
-    offsets = np.cumsum((0, *PART_SIZES))
+    offsets = np.cumsum((0, *release.part_sizes))
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as payload:
-      if len(payload) != CHRONOS_SIZE or hashlib.sha256(payload).hexdigest() != CHRONOS_SHA256:
+      if len(payload) != release.size or hashlib.sha256(payload).hexdigest() != release.sha256:
         raise ValueError("Chronos package does not match the qualified release")
       model, extras = read_part(payload[:offsets[1]])
+      if road_context:
+        if extras["metadata"]["metadata"].get("view") not in (None, "standard"):
+          raise ValueError("Unsupported road-context camera view")
+        for i, digest in enumerate(STANDARD_WARP_SHA256, start=1):
+          if hashlib.sha256(payload[offsets[i]:offsets[i+1]]).hexdigest() != digest:
+            raise ValueError("Road-context camera warp digest mismatch")
+      input_specs = extras["input_specs"]
+      output_specs = extras["output_specs"]
+      self.has_road_context = road_context
+      if road_context != ("speed_limit" in input_specs) or (
+          road_context and input_specs["speed_limit"] != ((1, ROAD_CONTEXT_WIDTH), "<f4", "QCOM")):
+        raise ValueError("Unexpected road context input contract")
       road, _ = read_part(payload[offsets[part_index]:offsets[part_index+1]])
       light, _ = read_part(payload[offsets[part_index+1]:offsets[part_index+2]])
       self.plan = ChronosPlan(*frame_part(model, road, light, extras))
-
-    input_specs = extras["input_specs"]
-    output_specs = extras["output_specs"]
     self.state_pairs = {name: f"next_{name}" for name in input_specs if f"next_{name}" in output_specs}
     shapes = host_shapes({name: shape for name, (shape, _, _) in input_specs.items()}, self.state_pairs)
     offsets, size = pack_layout(shapes, 0)
@@ -135,6 +145,8 @@ class ChronosModelState(CatalogModelState):
     self.npy["light_tfm"][0] = self.light_transform
     for name in ("action_t", "traffic_convention"):
       self.npy[name][:] = inputs[name]
+    if self.has_road_context:
+      self.npy["speed_limit"][:] = inputs["speed_limit"]
     output = self._infer(self._camera(bufs["img"]), self._camera(bufs["big_img"]))
     if after_enqueue is not None:
       after_enqueue()

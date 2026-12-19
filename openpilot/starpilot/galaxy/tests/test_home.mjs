@@ -165,7 +165,7 @@ globalThis.document = { hidden: true, addEventListener: (name, fn) => listeners.
   removeEventListener: (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name) } }
 globalThis.fetch = async (url) => {
   requested.push(url)
-  return { ok: true, status: 200, json: async () => url.includes("monitor") ? monitor : url.includes("models") ? model :
+  return { ok: true, status: 200, json: async () => url.includes("summary") ? monitor : url.includes("models") ? model :
     url.includes("drives") ? drives : software }
 }
 const page = { mode: "local", monitor: { snapshot: null, status: "idle", error: "" },
@@ -179,7 +179,7 @@ assert.equal(requested.length, 0, "hidden mount must not fetch")
 document.hidden = false
 listeners.get("visibilitychange")()
 for (let i = 0; i < 12; i++) await Promise.resolve()
-assert.deepEqual(new Set(requested), new Set(["./api/system/monitor", "./api/models/status", "./api/software/status?history=0", "./api/drives/stats?timezone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")]))
+assert.deepEqual(new Set(requested), new Set(["./api/system/summary", "./api/models/status", "./api/software/status?history=0", "./api/drives/stats?timezone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")]))
 assert.equal(homeSummary(page.monitor, page.model, page.software).model.variant, "Small")
 assert.equal(homeSummary(page.monitor, page.model, page.software).software.update, "None reported")
 assert.equal(driveSummary(page.drives).totals.distance, "12.0 km")
@@ -213,7 +213,7 @@ pending.find((entry) => entry.url.includes("software")).resolve({ ok: false, sta
 for (let i = 0; i < 12; i++) await Promise.resolve()
 assert.equal(revoked, 1)
 assert.equal(pending.every((entry) => entry.signal.aborted), true)
-pending.find((entry) => entry.url.includes("monitor")).resolve({ ok: true, status: 200, json: async () => monitor })
+pending.find((entry) => entry.url.includes("summary")).resolve({ ok: true, status: 200, json: async () => monitor })
 pending.find((entry) => entry.url.includes("models")).resolve({ ok: true, status: 200, json: async () => model })
 pending.find((entry) => entry.url.includes("drives")).resolve({ ok: true, status: 200, json: async () => drives })
 for (let i = 0; i < 12; i++) await Promise.resolve()

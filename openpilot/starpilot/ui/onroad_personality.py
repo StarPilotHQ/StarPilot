@@ -5,10 +5,16 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, is_lane_change_notice, personality_bounds
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
-from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
+from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 from openpilot.system.ui.lib.application import gui_app
 
 HIGHLIGHT_TIME = 2.5
+# Tesla pre-AP stalk dial positions 1..7 shown on the three bars, with the follow time written under them.
+DIAL_BARS = (0, 1, 1, 2, 2, 2, 3, 3)
+
+
+def dial_follow_label(position: int) -> str:
+  return f"{0.7 + 0.2 * (position - 1):.1f}s"
 
 
 class PersonalityWidget:
@@ -49,7 +55,7 @@ class PersonalityWidget:
     width, height = right - left, bottom - top
     rect = rl.Rectangle(left, top, width, height)
     draw_widget_frame(rect, state.customization, profile, 'following_distance')
-    if profile == Profile.COMPACT and (state.stock_cruise_active or state.stock_cruise_configured):
+    if state.stock_cruise_active or state.stock_cruise_configured:
       self.reset()
       if routine:
         texture = gui_app.texture('icons_mici/longitudinal/speed_dial.png')
@@ -58,10 +64,12 @@ class PersonalityWidget:
     driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
     self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
-              gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
+              gas_override=state.gas_pressed_override and driver_feedback, visible=routine,
+              follow_dial=state.follow_dial)
 
   def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
-           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:
+           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True,
+           follow_dial: int = 0) -> None:
     self._prepare()
     assert self._lead_car is not None
     alpha = self._alpha_filter.update(visible)
@@ -74,15 +82,17 @@ class PersonalityWidget:
     self._draw_centered(self._lead_car[1], rect, 100, green_f.update(float(engaged_lead)) * alpha, fit=fit)
 
     now = rl.get_time()
-    if self._personality is not None and personality != self._personality:
+    # The stalk dial, when the car reports it, is the follow distance: show it in place of the personality.
+    shown = 10 + follow_dial if 1 <= follow_dial <= 7 else personality
+    if self._personality is not None and shown != self._personality:
       self._personality_changed_time = now
-    self._personality = personality
+    self._personality = shown
     # The personality notice hides the bars; retain its highlight until they return.
     if not visible and now - self._personality_changed_time < HIGHLIGHT_TIME:
       self._personality_changed_time = now
     highlight = now - self._personality_changed_time < HIGHLIGHT_TIME
     blink = 0.35 / 0.9 if gas_override and longitudinal_active and not traffic_mode and now % 0.375 > 0.1875 else 1.0
-    count = 1 if traffic_mode else personality + 1
+    count = 1 if traffic_mode else (DIAL_BARS[follow_dial] if 1 <= follow_dial <= 7 else personality + 1)
     compact = self.fonts is not None and self.fonts.profile == Profile.COMPACT
     if compact:
       if count != self._gap_key:
@@ -105,6 +115,20 @@ class PersonalityWidget:
       color = (200, 32, 48) if traffic_mode and i < count else (255, 255, 255)
       self._draw_centered(white, rect, y, (0.35 * (1 - active) + 0.9 * (active - green_alpha) * blink) * alpha, color, fit=fit)
       self._draw_centered(green, rect, y, green_alpha * blink * alpha, fit=fit)
+    if 1 <= follow_dial <= 7 and not traffic_mode and self.fonts is not None and alpha > 0:
+      self._draw_label(dial_follow_label(follow_dial), rect, 168, alpha, highlight, fit=fit)
+
+  def _draw_label(self, text: str, rect: rl.Rectangle, y: float, alpha: float, highlight: bool, *, fit: bool = True) -> None:
+    assert self.fonts is not None
+    padding = rect.width / 15
+    scale = min((rect.width - padding) / 76, (rect.height - padding) / 94) if fit else 1.0
+    cx = rect.x + rect.width / 2 if fit else rect.x + 46
+    cy = rect.y + rect.height / 2 + (y - 126) * scale if fit else rect.y + y
+    size = 15 * scale
+    measured = self.fonts.measure(text, FontRole.SEMI_BOLD, size)
+    color = (23, 134, 68) if highlight else (255, 255, 255)
+    self.fonts.draw(text, FontRole.SEMI_BOLD, size, cx - measured.width / 2, cy - measured.height / 2,
+                    rl.Color(*color, round(255 * 0.9 * alpha)))
 
   @staticmethod
   def _draw_centered(art, rect: rl.Rectangle, y: float, alpha: float,

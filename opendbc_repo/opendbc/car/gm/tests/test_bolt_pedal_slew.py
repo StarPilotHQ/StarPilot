@@ -52,6 +52,27 @@ def pedal_wire(fraction, counter):
 
 
 class TestBoltPedalSlew(unittest.TestCase):
+  def test_auto_paddle_releases_when_already_overbraking_for_an_open_road_stop(self):
+    for candidate in PEDAL_BOLT_CAR:
+      for open_road_stop, accel, measured, mode in (
+        (True, -.70, -2.0, "auto"),
+        (False, -.70, -2.0, "auto"),
+        (True, -.95, -2.0, "auto"),
+        (True, -.70, -1.0, "auto"),
+        (True, -.70, -2.0, "force"),
+      ):
+        with self.subTest(candidate=candidate, open_road_stop=open_road_stop, accel=accel, measured=measured, mode=mode):
+          cp = params(candidate, setting=True, pedal=True)
+          cc = CarController(DBC[candidate], cp)
+          for _ in range(36):
+            self.assertTrue(cc.update_bolt_paddle(-1.5, -2.0, 5.0, True) or cc.regen_press_count > 0)
+          self.assertTrue(cc.regen_paddle_pressed)
+          cc.maneuver_paddle_mode = mode
+          for _ in range(8):
+            pressed = cc.update_bolt_paddle(accel, measured, 3.8, True, open_road_stop=open_road_stop)
+          releases = candidate in NO_ACC_BOLT_CAR and open_road_stop and accel == -.70 and measured == -2.0 and mode == "auto"
+          self.assertEqual(pressed, not releases)
+
   def test_measured_braking_does_not_add_paddle_regen_on_a_gentle_bolt_stop(self):
     for candidate in PEDAL_BOLT_CAR:
       with self.subTest(candidate=candidate):

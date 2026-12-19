@@ -125,7 +125,10 @@ assert(waitingNodes.some(node => node.type === "button" && node.props && "disabl
 // Upload progress uses the software-update bar so both share one palette.
 const sending = page()
 Object.assign(sending, { installOpen: true, installAttempted: true, uploadProgress: { loaded: 25, total: 100 } })
-const fill = nodes(sending).find(node => node.props?.class === "gx-update-progress__fill")
+const progress = nodes(sending).find(node => node.type === "PackageUploadProgress")
+assert.equal(progress?.props.percent, 25)
+const progressRender = compile(StarPortPage.components.PackageUploadProgress.template, { decodeEntities: value => value })
+const fill = progressRender({ percent: progress.props.percent }, []).children[0].children[0]
 assert(fill, "upload bar reuses the update progress fill")
 assert.deepEqual(fill.props.style, { width: "25%" })
 assert(!nodes(sending).some(node => node.type === "progress"), "no native progress element")

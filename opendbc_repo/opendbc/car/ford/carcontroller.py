@@ -30,8 +30,137 @@ def anti_overshoot(apply_curvature, apply_curvature_last, v_ego):
   return float(np.interp(v_ego, [5, 10], [apply_curvature, output_curvature]))
 
 
+# The brake bits light the stop lamps even when regen does the braking; stock ACC coasts on AccPrpl_A_Rq down to ~-0.12.
+BRAKE_HYSTERESIS_MIN_SPEED = 5.  # m/s
+BRAKE_ACTUATE_ON = -.14  # m/s^2, pitch compensated
+BRAKE_ACTUATE_OFF = -.06
+BRAKE_HOLD_ON = 0.
+BRAKE_HOLD_OFF = .3
+
+LIGHTNING_STOP_BUDGET_M = 5.8  # of Enhanced Stop's 6 m handoff
+LIGHTNING_STOP_ENTRY_SPEED = .5  # m/s
+LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
+LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
+# Entering below handover speed with an eased request, 3 m/s^3 back to the floor re-bit the friction brakes (drives 164, 166)
+LIGHTNING_STOP_REAPPLY_JERK = 1.
+# Below ~4 mph regen hands over to friction; easing the request there makes friction let go as creep torque comes in.
+LIGHTNING_STOP_HANDOVER_SPEED = 1.8  # m/s
+# friction blends in from ~2.3 m/s; easing below this re-bites
+LIGHTNING_STOP_SETTLE_SPEED = 2.4  # m/s
+# Minimum decel by speed. Friction takes over below ~4.5 mph (stock ACC too, finishing at 0.3-0.5)
+LIGHTNING_STOP_FINISH = ((0., .45, .9, LIGHTNING_STOP_HANDOVER_SPEED), (.7, .9, 1., 1.))
+LIGHTNING_STOP_TAPER_SPEED = .45  # m/s
+# Stopping entered below ENTRY_SPEED: stock ACC holds ~0.3 against creep torque until standstill (drive 175)
+LIGHTNING_STOP_CREEP_DECEL = .3
+LIGHTNING_STOP_CREEP_RELEASE_JERK = .6  # m/s^3
+LIGHTNING_STOP_CREEP_MAX_S = 4.
+LIGHTNING_STOP_CREEP_MAX_M = 1.
+# At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
+LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
+LIGHTNING_STOP_MAX_DECEL = 2.
+EV_PRPL_MIN = -2.  # panda min_gas
+
+
+def _handover_distance() -> float:
+  speeds, decels = LIGHTNING_STOP_FINISH
+  grid = np.linspace(0., LIGHTNING_STOP_HANDOVER_SPEED, 201)
+  return float(np.sum(grid / np.interp(grid, speeds, decels)) * (grid[1] - grid[0]))
+
+
+LIGHTNING_STOP_HANDOVER_M = _handover_distance()
+
+
+class LightningStopProfile:
+  """Replaces longcontrol's ramp to stopAccel on a rolling stopping handoff."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.distance: float | None = None
+    self.last = 0.
+    self.reapply = False
+    self.creep: float | None = None
+    self.creep_m = 0.
+
+  def update(self, accel: float, v_ego: float, *, stopping: bool, standstill: bool, dt: float) -> float:
+    if not stopping:
+      self.reset()
+      return accel
+    if self.distance is None and self.creep is None:
+      if standstill or v_ego < .05:
+        return accel
+      if v_ego <= LIGHTNING_STOP_ENTRY_SPEED:
+        self.creep, self.creep_m, self.last = 0., 0., min(accel, 0.)
+    if self.creep is not None:
+      self.creep += dt
+      self.creep_m += max(v_ego, 0.) * dt
+      rolling = (not standstill and v_ego >= .05 and self.creep <= LIGHTNING_STOP_CREEP_MAX_S and
+                 self.creep_m <= LIGHTNING_STOP_CREEP_MAX_M)
+      target = -LIGHTNING_STOP_CREEP_DECEL if rolling else accel
+      self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, self.last + LIGHTNING_STOP_CREEP_RELEASE_JERK * dt))
+      return self.last
+    if self.distance is None:
+      self.distance, self.last = 0., min(accel, 0.)
+      self.reapply = v_ego <= LIGHTNING_STOP_HANDOVER_SPEED
+    self.distance += max(v_ego, 0.) * dt
+    remaining = LIGHTNING_STOP_BUDGET_M - self.distance
+    a_start = LIGHTNING_STOP_FINISH[1][-1]
+    upper = self.last + LIGHTNING_STOP_RELEASE_JERK * dt
+    if standstill or v_ego < .05:
+      target = accel
+    elif v_ego > LIGHTNING_STOP_HANDOVER_SPEED:
+      decel = (v_ego ** 2 - LIGHTNING_STOP_HANDOVER_SPEED ** 2) / (2 * max(remaining - LIGHTNING_STOP_HANDOVER_M, .5))
+      release_cap = math.sqrt(LIGHTNING_STOP_HANDOVER_MAX_DECEL ** 2 +
+                              2 * LIGHTNING_STOP_RELEASE_JERK * max(v_ego - LIGHTNING_STOP_SETTLE_SPEED, 0.))
+      target = -min(max(decel, a_start), release_cap, LIGHTNING_STOP_MAX_DECEL)
+    else:
+      scheduled = float(np.interp(v_ego, *LIGHTNING_STOP_FINISH))
+      target = -min(max(scheduled, v_ego ** 2 / (2 * max(remaining, .3))), LIGHTNING_STOP_HANDOVER_MAX_DECEL)
+    if LIGHTNING_STOP_TAPER_SPEED < v_ego <= LIGHTNING_STOP_SETTLE_SPEED:
+      upper = min(upper, max(self.last, -LIGHTNING_STOP_HANDOVER_MAX_DECEL))
+    apply_jerk = LIGHTNING_STOP_REAPPLY_JERK if self.reapply else LIGHTNING_STOP_APPLY_JERK
+    self.last = float(np.clip(target, self.last - apply_jerk * dt, upper))
+    self.reapply = self.reapply and self.last > target
+    return self.last
+
+
+# Lightning stock ACC: on near -0.44, off near -0.36
+EV_DECEL_ON, EV_DECEL_OFF = -.45, -.35
+FORD_EV_CARS = frozenset({CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1})
+
+
+class EvDecelRequest:
+  def __init__(self):
+    self.active = False
+
+  def update(self, accel_pitch_compensated: float, *, coast_allowed: bool, brake_request: bool, long_active: bool) -> bool:
+    if not long_active:
+      self.active = False
+    elif not coast_allowed:
+      self.active = brake_request
+    elif accel_pitch_compensated > EV_DECEL_OFF:
+      self.active = False
+    elif accel_pitch_compensated < EV_DECEL_ON:
+      self.active = True
+    return self.active
+
+
+# Lightning stock ACC sets it at 0.31-0.38 m/s
+STOP_BIT_SPEED = .4
+
+
+class StopBit:
+  def __init__(self):
+    self.active = False
+
+  def update(self, stopping: bool, v_ego: float, standstill: bool) -> bool:
+    self.active = stopping and (self.active or standstill or v_ego < STOP_BIT_SPEED)
+    return self.active
+
+
 def apply_creep_compensation(accel: float, v_ego: float, car_fingerprint: str, *, standstill: bool, stopping: bool) -> float:
-  if car_fingerprint == CAR.FORD_MUSTANG_MACH_E_MK1 and not (standstill and stopping):
+  if car_fingerprint in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and not (standstill and stopping):
     return accel
   creep_accel = np.interp(v_ego, [1., 3.], [0.6, 0.])
   creep_accel = np.interp(accel, [0., 0.2], [creep_accel, 0.])
@@ -71,7 +200,6 @@ class CarController(CarControllerBase):
     self.accel = 0.0
     self.gas = 0.0
     self.brake_request = False
-    self.brake_release_inputs = None
     self.main_on_last = False
     self.lkas_enabled_last = False
     self.steer_alert_last = False
@@ -79,6 +207,9 @@ class CarController(CarControllerBase):
     self.distance_bar_frame = 0
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
+    self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.decel_request = EvDecelRequest() if CP.carFingerprint in FORD_EV_CARS else None
+    self.stop_bit = StopBit()
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -199,8 +330,14 @@ class CarController(CarControllerBase):
     # send acc msg at 50Hz
     if self.CP.openpilotLongitudinalControl and (self.frame % CarControllerParams.ACC_CONTROL_STEP) == 0:
       accel = actuators.accel
-      gas = accel
       stopping = actuators.longControlState == LongCtrlState.stopping
+      if self.stop_profile is not None:
+        if CC.longActive:
+          accel = self.stop_profile.update(accel, CS.out.vEgo, stopping=stopping, standstill=CS.out.standstill,
+                                           dt=CarControllerParams.ACC_CONTROL_STEP * DT_CTRL)
+        else:
+          self.stop_profile.reset()
+      gas = accel
 
       if CC.longActive:
         accel = apply_creep_compensation(accel, CS.out.vEgo, self.CP.carFingerprint,
@@ -225,21 +362,28 @@ class CarController(CarControllerBase):
         accel_due_to_pitch = math.sin(CC.orientationNED[1]) * ACCELERATION_DUE_TO_GRAVITY
 
       accel_pitch_compensated = accel + accel_due_to_pitch
-      if accel_pitch_compensated > 0.3 or not CC.longActive:
+      coast_allowed = (actuators.longControlState == LongCtrlState.pid and len(CC.orientationNED) == 3 and
+                       CS.out.vEgo >= BRAKE_HYSTERESIS_MIN_SPEED and not (CS.out.standstill or CS.out.cruiseState.standstill) and
+                       CS.out.canValid and not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
+                       not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation))
+      brake_on, brake_off = (BRAKE_ACTUATE_ON, BRAKE_ACTUATE_OFF) if coast_allowed else (BRAKE_HOLD_ON, BRAKE_HOLD_OFF)
+      if accel_pitch_compensated > brake_off or not CC.longActive:
         self.brake_request = False
-      elif accel_pitch_compensated < 0.0:
+      elif accel_pitch_compensated < brake_on:
         self.brake_request = True
-      elif (self.brake_request and self.brake_release_inputs is not None and
-            actuators.longControlState == LongCtrlState.pid and accel >= 0.02 and gas >= 0.02 and
-            len(CC.orientationNED) == 3 and accel_pitch_compensated >= 0.08 and
-            CS.out.vEgo >= 5. and not (CS.out.standstill or CS.out.cruiseState.standstill) and
-            CS.out.canValid and not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
-            not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation) and
-            self.brake_release_inputs.clear_road(now_nanos, CS.out.vEgo)):
-        self.brake_request = False
+
+      decel_request = self.brake_request
+      if self.decel_request is not None:
+        decel_request = self.decel_request.update(accel_pitch_compensated, coast_allowed=coast_allowed,
+                                                  brake_request=self.brake_request, long_active=CC.longActive)
+        if CC.longActive and coast_allowed:
+          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, EV_PRPL_MIN, ACCEL_MAX_TAKEOFF))
+
+      stop_bit = self.stop_bit.update(stopping, CS.out.vEgo, CS.out.standstill)
 
       # TODO: look into using the actuators packet to send the desired speed
-      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))
+      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stop_bit, self.brake_request,
+                                              v_ego_kph=V_CRUISE_MAX, decel_request=decel_request))
 
       self.accel = accel
       self.gas = gas

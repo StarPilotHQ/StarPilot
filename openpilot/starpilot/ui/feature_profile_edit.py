@@ -11,7 +11,7 @@ from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAK
 from openpilot.starpilot.longitudinal.profile_document import (
   ACCELERATION_PRESETS, ACCELERATION_SPEEDS_MPH, BRAKING_PRESETS, FOLLOWING_PRESETS, CURVE_BOUNDS,
   DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, default_personality_profiles, initial_custom_curve,
-  FOLLOWING_SPEEDS_MPH, is_truck_fingerprint, personality_reference_curves, serialize_personality_profiles,
+  FOLLOWING_SPEEDS_MPH, is_ev_fingerprint, is_truck_fingerprint, personality_reference_curves, serialize_personality_profiles,
   update_personality_profile, profile_document,
 )
 from openpilot.starpilot.speed_limits.offset_document import MPH_TO_MPS
@@ -70,7 +70,7 @@ def edit_document(self: FeatureSettingsOwner, key: str, value: str, *, seed_capa
   cp = self.vehicle_params() if name == "traffic" else None
   ev = (bool(cp is not None and getattr(cp, "transmissionType", None) == car.CarParams.TransmissionType.direct)
         if name == "traffic" else
-        seed_capability is not None and seed_capability[1] == car.CarParams.TransmissionType.direct)
+        seed_capability is not None and seed_capability[1] == car.CarParams.TransmissionType.direct) or is_ev_fingerprint(fingerprint)
   truck = is_truck_fingerprint(fingerprint) and not ev if name == "traffic" or seed_capability is not None else is_truck_fingerprint(fingerprint)
   profiles = document["profiles"] if document is not None else default_personality_profiles(ev, truck)
   config = profiles[name][category]

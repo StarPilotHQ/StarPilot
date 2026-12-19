@@ -40,16 +40,17 @@ def test_confidence_uses_model_probabilities_and_marks_unknown_as_unknown():
 
   widget = MiciSidebarWidgets()
   rect = rl.Rectangle(476, 0, 60, 80)
-  with patch.object(rl, 'draw_rectangle_gradient_v') as gradient, patch.object(rl, 'draw_ring'):
+  with patch.object(rl, 'load_texture_from_image'), patch.object(rl, 'set_texture_filter'), \
+       patch.object(rl, 'update_texture'), patch.object(rl, 'draw_texture_ex'):
     widget._confidence_ball(rect, road(model_confidence=None, stock_confidence_source_fresh=False))
-    assert gradient.call_args.args[4].r == 50
+    assert tuple(widget._ball_pixels[0, 18, :3]) == (50, 50, 50)
     for index in range(80):
       widget._confidence_ball(rect, road(model_confidence=0.9, stock_confidence_source_fresh=True,
                                         stock_confidence_source_stamp_ns=1_000_000_000 + index * 16_000_000,
                                         stock_confidence_drive_frame=1))
-    assert gradient.call_args.args[4].g == 255
+    assert widget._ball_pixels[0, 18, 1] == 255
     widget._confidence_ball(rect, road(model_confidence=None, stock_confidence_source_fresh=False))
-    assert gradient.call_args.args[4].r == 50
+    assert tuple(widget._ball_pixels[0, 18, :3]) == (50, 50, 50)
 
 
 def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
@@ -66,7 +67,8 @@ def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
   colors = set()
   stamp = 1_000_000_000
   with patch.object(confidence_ball, 'ui_state', native_ui), patch.object(confidence_ball, 'draw_circle_gradient') as moving, \
-       patch.object(rl, 'draw_rectangle_gradient_v') as stationary, patch.object(rl, 'draw_ring'):
+       patch.object(rl, 'load_texture_from_image') as load, patch.object(rl, 'set_texture_filter'), \
+       patch.object(rl, 'update_texture'), patch.object(rl, 'draw_texture_ex') as stationary:
     for status, lateral, brake, steer, count in (
         (UIStatus.ENGAGED, True, 0.05, 0.05, 30),
         (UIStatus.OVERRIDE, True, 0.05, 0.05, 10),
@@ -86,9 +88,10 @@ def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
                                           stock_confidence_drive_frame=1, model_confidence_engaged=status == UIStatus.ENGAGED,
                                           model_confidence_overriding=status == UIStatus.OVERRIDE))
         assert widget._confidence_filter.x == native._confidence_filter.x
-        assert stationary.call_args.args[:4] == (488, 22, 36, 36)
-        color = stationary.call_args.args[4]
-        rgb = (color.r, color.g, color.b)
+        origin = stationary.call_args.args[1]
+        image = load.call_args.args[0]
+        assert (origin.x, origin.y, image.width, image.height) == (488, 22, 36, 36)
+        rgb = tuple(widget._ball_pixels[0, 18, :3])
         stock_color = moving.call_args.args[-2]
         assert rgb == (stock_color.r, stock_color.g, stock_color.b)
         colors.add(rgb)

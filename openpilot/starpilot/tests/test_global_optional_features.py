@@ -1,5 +1,4 @@
 """Generic admission reaches real Toyota hosts and native planner application."""
-from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
 import pytest
@@ -79,13 +78,11 @@ def test_toyota_actual_default_plannerd_constructs_requested_hosts(tmp_path):
         patch.object(plannerd.messaging, 'sub_sock'),
         patch.object(plannerd.messaging, 'SubMaster', return_value=sm) as subscriber,
         patch.object(plannerd.messaging, 'PubMaster') as publisher,
-        patch.object(plannerd, 'ConditionalPlannerHost', wraps=plannerd.ConditionalPlannerHost) as conditional,
         patch.object(plannerd, 'ProfileHost', wraps=ProfileHost) as profiles,
         patch.object(plannerd, 'CurveHost', wraps=CurveHost),
         patch.dict('os.environ', {}, clear=True)):
     with pytest.raises(EndLoop):
       plannerd.main()
-    conditional.assert_called_once()
     profiles.assert_called_once()
     assert 'slcState' in publisher.call_args.args[0]
     assert 'starpilotLongitudinalPlan' in publisher.call_args.args[0]
@@ -142,62 +139,6 @@ def mode_transport():
       yield case
     finally:
       case.doCleanups()
-
-
-def test_toyota_actual_selfdrived_acceptance_keeps_current_axis_and_freshness(mode_transport):
-  from openpilot.cereal import messaging
-  from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
-  from openpilot.starpilot.conditional_mode.policy import ManualIntent
-  from openpilot.starpilot.conditional_mode.tests.test_projection import MONO, BOOT
-  case = mode_transport
-  drive = SelfdriveD.__new__(SelfdriveD)
-  drive.conditional_replay = False
-  drive.requested_experimental_mode = True
-  drive.update_conditional_mode(None)
-  case.assertTrue(drive.experimental_mode)
-  case.params.put_bool('ExperimentalMode', True, block=True)
-  case.owner.refresh(MONO, force=True)
-  drive.conditional_replay = True
-  drive.conditional_settings = case.owner
-  drive.conditional_consumer = case.consumer
-  drive.conditional_car_state_valid = True
-  drive.initialized = True
-  drive.enabled = True
-  drive.aol_replay = True
-  axes = NS(longitudinal_active=True, lateral_active=False)
-  case.enterContext(patch.object(drive, "aol_axis_decision", axes, create=True))
-  drive.CP = toyota()
-  for index, intent in enumerate((ManualIntent.FORCE_CHILL, ManualIntent.FORCE_EXPERIMENTAL), start=1):
-    now = MONO + index * 50_000_000
-    event, _, sm = case.produce(now, intent=intent)
-    device = messaging.new_message('deviceState', valid=True)
-    device.deviceState.started = True
-    device.deviceState.startedMonoTime = case.drive_id
-    sm.payloads['deviceState'] = messaging.log_from_bytes(device.to_bytes()).deviceState
-    sm.payloads['slcState'] = messaging.log_from_bytes(event.as_reader().as_builder().to_bytes()).slcState
-    for service in ('deviceState', 'slcState'):
-      sm.logMonoTime[service] = now
-      sm.recv_time[service] = now / 1e9
-      sm.seen[service] = sm.alive[service] = sm.valid[service] = True
-    sm.valid['slcState'] = False  # Unavailable SLC does not invalidate this nested proposal.
-    drive.sm = sm
-    drive.aol_car_state_log_ns = now - 2_000_000
-    with patch('openpilot.selfdrive.selfdrived.selfdrived.paired_clocks_ns', return_value=(now, BOOT + now - MONO, 1000)):
-      drive.update_conditional_mode(sm['carState'])
-      case.assertEqual(drive.experimental_mode, intent is ManualIntent.FORCE_EXPERIMENTAL)
-      axes.longitudinal_active = False
-      drive.update_conditional_mode(sm['carState'])
-      case.assertTrue(drive.experimental_mode)  # Exact existing stock request; no conditional override.
-      axes.longitudinal_active = True
-
-
-def test_toyota_actual_conditional_planner_host_uses_native_mpc_and_adjacent_radar():
-  # Reuse the serialized fresh-source integration trace with Toyota's unchanged
-  # native CarParams, including pcmCruise=True, rather than a modified CP stub.
-  from openpilot.selfdrive.controls.tests import test_conditional_runtime_loop as fixture
-  case = fixture.TestConditionalRuntimeLoop('test_retired_chill_setting_maps_to_cem_and_native_radar_still_vetoes_ccm')
-  with patch.object(fixture, 'CarInterface', NS(get_non_essential_params=lambda candidate: toyota())):
-    case.test_retired_chill_setting_maps_to_cem_and_native_radar_still_vetoes_ccm()
 
 
 def test_toyota_galaxy_long_authority_and_native_curve_rows(tmp_path):

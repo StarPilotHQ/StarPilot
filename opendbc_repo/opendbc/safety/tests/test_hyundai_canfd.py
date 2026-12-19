@@ -330,9 +330,14 @@ class TestHyundaiCanfdLKASteeringAltLongEV(TestHyundaiCanfdLKASteeringLongEV):
 # Tests longitudinal for ICE, hybrid, EV cars with LFA steering
 class TestHyundaiCanfdLFASteeringLongBase(HyundaiCanfdLongitudinalMixin, HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
 
-  FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0, 0x160]}
-
-  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x1a0, 0x160)}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL, ADRV_0x160
+  def setUp(self):
+    if not self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CCNC:
+      addresses = (0x12A, 0x1E0, 0x1A0)
+      if not self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC:
+        addresses += (0x160,)
+      self.FWD_BLACKLISTED_ADDRS = {2: list(addresses)}
+      self.RELAY_MALFUNCTION_ADDRS = {0: addresses}
+    super().setUp()
 
   DISABLED_ECU_UDS_MSG = (0x7D0, 0)
   DISABLED_ECU_ACTUATION_MSG = (0x1a0, 0)
@@ -455,10 +460,13 @@ def test_stock_slc_decrement_requires_fresh_factory_buttons_and_authority():
   def rx(name, fields):
     assert safety.safety_rx_hook(packer.make_can_msg_safety(name, 1, fields)), name
 
-  def decrement(counter):
-    return packer.make_can_msg_safety("CRUISE_BUTTONS", 1, {
+  def decrement(counter, *, valid_crc=True):
+    frame = packer.make_can_msg_safety("CRUISE_BUTTONS", 1, {
       "COUNTER": counter, "CRUISE_BUTTONS": Buttons.SET_DECEL, "SET_ME_1": 1,
     })
+    if valid_crc:
+      frame.data[0] = {3: 0x0C, 4: 0x04}[counter]
+    return frame
 
   safety.set_alternative_experience(0)
   for word in (0x0811, 0x1811):
@@ -479,6 +487,7 @@ def test_stock_slc_decrement_requires_fresh_factory_buttons_and_authority():
     assert not safety.safety_tx_hook(decrement(3))
     safety.set_controls_allowed(True)
     assert not safety.safety_tx_hook(decrement(4))
+    assert not safety.safety_tx_hook(decrement(3, valid_crc=False))
     assert bool(safety.safety_tx_hook(decrement(3))) == (word == 0x1811)
     assert not safety.safety_tx_hook(decrement(3))
     safety.set_timer(1_250_000)

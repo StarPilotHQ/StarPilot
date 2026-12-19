@@ -6,7 +6,9 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible
 from opendbc.car.structs import car
 from opendbc.car.toyota.pedal import supports_standstill_resume
-from openpilot.starpilot.longitudinal.toyota_output_policy import COROLLA, ToyotaOutputPolicy, development_enabled, production_enabled
+from openpilot.starpilot.longitudinal.toyota_output_policy import (
+  COROLLA, COROLLA_PRERELEASE_ACCEL, ToyotaOutputPolicy, development_enabled, production_enabled,
+)
 from openpilot.starpilot.longitudinal.ioniq6_start import Ioniq6StartPolicy, StartEvidence, eligible as ioniq6_start_eligible
 from openpilot.starpilot.longitudinal.vehicle_policy import policy_for as vehicle_policy_for, stopping_decel_rate, stopping_policy_for
 from opendbc.car.gm.longitudinal import GMPedalLongitudinalPolicy, GMPedalStartPolicy, volt_sng_resume_policy_for
@@ -30,6 +32,7 @@ class LongitudinalContext:
   force_stop_braking: bool = False
   toyota_resume_fresh: bool = False
   toyota_brake_release: bool = False
+  avalon_creeping: bool = False
   bolt_cruise_settle: bool = False
 
 
@@ -48,6 +51,7 @@ class LongitudinalExtension:
     self.toyota_pcm_resume = self.toyota_stopped_lead and CP.autoResumeSng
     self.toyota_pedal_resume = supports_standstill_resume(CP)
     self.toyota_output = ToyotaOutputPolicy(CP) if toyota_production or development_enabled(CP) else None
+    self.corolla_prerelease = False
     self.ioniq6_start = Ioniq6StartPolicy() if ioniq6_start_eligible(CP) else None
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.vehicle_target = getattr(self.vehicle_policy, "target", None)
@@ -79,6 +83,11 @@ class LongitudinalExtension:
 
   def transition(self, native_state, previous_state, active, CS, a_target, should_stop, accel_limits, *,
                  context):
+    self.corolla_prerelease = False
+    if self.toyota_stopped_lead and self.toyota_output is not None:
+      self.toyota_output.observe_go(
+        a_target, CS.vEgo, should_stop, context.leads,
+        interrupted=bool(not active or CS.brakePressed or CS.gasPressed or context.force_stop_braking or not CS.canValid or CS.canTimeout))
     start_evidence = context.start_evidence
     gm_start_evidence = context.gm_start_evidence
     vehicle_stop_evidence = context.vehicle_stop_evidence
@@ -102,7 +111,7 @@ class LongitudinalExtension:
     if self.stopping_policy is not None:
       state = self.stopping_policy.transition(state, previous_state, active, CS, a_target, should_stop,
                                               has_lead=context.has_lead)
-    if self.toyota_pedal_resume and active and CS.standstill and CS.cruiseState.standstill:
+    if self.toyota_pedal_resume and active and CS.cruiseState.standstill and (CS.standstill or context.avalon_creeping):
       # This PCM stays latched until it receives a positive request. Only a
       # current departure plan may release it through the existing pedal path.
       can_resume = (context.toyota_brake_release and not should_stop and not context.force_stop_braking and
@@ -124,13 +133,19 @@ class LongitudinalExtension:
         state != LongCtrlState.off and not should_stop and not CS.brakePressed and
         self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads)):
       state = LongCtrlState.stopping
+    self.corolla_prerelease = bool(
+      self.toyota_stopped_lead and self.toyota_output is not None and active and state == LongCtrlState.stopping and
+      CS.standstill and CS.canValid and not CS.canTimeout and not CS.brakePressed and not CS.gasPressed and
+      not context.force_stop_braking and self.toyota_output.lead_creeping(CS.vEgo, context.leads))
     return state
 
   def stopping_output(self, output_accel, a_target, should_stop, CS):
     if self.stopping_policy is not None:
       output_accel = self.stopping_policy.stopping_output(output_accel, a_target, should_stop, CS)
     if hasattr(self.vehicle_policy, "stopping_output"):
-      return self.vehicle_policy.stopping_output(output_accel, a_target, should_stop, CS)
+      output_accel = self.vehicle_policy.stopping_output(output_accel, a_target, should_stop, CS)
+    if self.corolla_prerelease:
+      output_accel = max(output_accel, COROLLA_PRERELEASE_ACCEL)
     return output_accel
 
   def starting_output(self, pid, a_target, accel_limits, context):
@@ -167,8 +182,14 @@ class LongitudinalExtension:
   def prepare_pid(self, pid, a_target, error, CS, last_output, accel_limits, should_stop, context):
     if self.bolt_mode is not None:
       self.bolt_mode.update(context.experimental_mode, DT_CTRL)
-    feedforward = (self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
-                   if self.vehicle_policy is not None else a_target)
+    feedforward = a_target
+    if self.vehicle_policy is not None:
+      evidence = context.gm_start_evidence
+      if self.gm_start is not None and evidence is not None:
+        feedforward = self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output,
+                                                      stopped_lead_approach=evidence.stopped_lead_approach)
+      else:
+        feedforward = self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
     freeze_integrator = False
     if context.bolt_cruise_settle and isinstance(self.vehicle_policy, GMPedalLongitudinalPolicy):
       freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,

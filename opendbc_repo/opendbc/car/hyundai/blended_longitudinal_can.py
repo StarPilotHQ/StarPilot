@@ -52,8 +52,8 @@ def create_acc_commands_can_canfd_blended(packer, enabled, accel, upper_jerk, id
   if use_fca and not (CP.flags & HyundaiFlags.CAMERA_SCC):
     fca11_values = {
       "cr_vsm_deccmd": 255,
-      "cf_vsm_deccmdact": 127,
-      "COUNTER": idx % 0x10,
+      "cf_vsm_deccmdact": 0,
+      "COUNTER": idx % 15,
     }
     fca11_values["CHECKSUM"] = create_checksum_can_canfd_blended(packer, bus, "FCA11", fca11_values)
     commands.append(packer.make_can_msg("FCA11", bus, fca11_values))

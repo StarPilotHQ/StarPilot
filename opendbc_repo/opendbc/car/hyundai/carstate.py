@@ -1,8 +1,10 @@
+from opendbc.car.hyundai.generic_hda2_startup import carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
+from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
 from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock, qualified_alpha as qualified_blended_alpha, MixedStockLkasSources
 from opendbc.car.hyundai.classic_long_aol import qualified as qualified_classic_long
@@ -28,7 +30,7 @@ from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
 from opendbc.car.hyundai.ccnc_ev_stock import ev6_hda2_profile
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
+from opendbc.car.dashboard_speed_limit import Status as LimitStatus, Tracker as LimitTracker, hyundai_can_sign, hyundai_canfd_sign, parser_expiry
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -90,6 +92,8 @@ class CarState(CarStateBase):
     self.long_buttons = (LongCruiseButtons(track_main=CP.carFingerprint != CAR.HYUNDAI_IONIQ_5_PE)
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
+    self.wind_long = wind_long(CP)
+    self.optional_rear_bsm = self.wind_long or (CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(CP))
     self.pe_ready = PEReadySource() if self.pe_long or ev9_long_qualified(CP) else None
     self.ev9_long = ev9_long_qualified(CP) or self.pe_long
     self.ev9_camera_lead = (CANFDCameraLead(CP, CanBus(CP).ECAN) if self.pe_long else
@@ -98,6 +102,7 @@ class CarState(CarStateBase):
                                if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl else None)
     self.torque_ev_camera_lead = CANFDCameraLead(CP, CanBus(CP).ECAN) if torque_ev_scc_eligible(CP) else None
     self.angle_steering_angle = 0.0
+    self.angle_reference = None
     self.ev6_hda2_angle = ev6_hda2_profile(CP)
     self.angle_steering_fault = False
     self.hba_icon = 0
@@ -109,6 +114,8 @@ class CarState(CarStateBase):
 
     self.cruise_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     self.main_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
+    self._gv60_button_config = None
+    self._gv60_button_samples = False
     self.lda_button = 0
     self.ev6_aol_samples = ()
     self.ev6_aol_sample_stamp_ns = 0
@@ -152,6 +159,9 @@ class CarState(CarStateBase):
     self.ccnc_162_ts_ns = 0
     self.ccnc_1b5_ts_ns = 0
     self.dashboard_limit = LimitTracker()
+    # The refresh Elantra has a qualified camera sign source.
+    self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
+                              CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
     self.dashboard_stop_sign = None
     self.drive_mode = None
     self.ioniq6_bsm_sources = (Ioniq6BlindspotSources()
@@ -219,6 +229,21 @@ class CarState(CarStateBase):
     if is_blended(self.CP) and self.CP.openpilotLongitudinalControl:
       # Card's after-state owner can grant one later acknowledged enable credit.
       ret.buttonEnable = False
+
+  def update_refresh_dashboard_limit(self, packets):
+    for sample_ns, frames in packets:
+      for address, data, bus in frames:
+        if bus != 2 or address != 0x53E or len(data) != 8:
+          continue
+        # Refresh Elantra LKAS12 carries the US cluster limit in MPH.
+        speed = data[2]
+        if speed == 0:
+          self.dashboard_limit.update(sample_ns, LimitStatus.ABSENT, valid_until_ns=sample_ns + 1_000_000_000)
+        elif speed <= 150:
+          self.dashboard_limit.update(sample_ns, LimitStatus.VALID, speed * CV.MPH_TO_MS,
+                                      valid_until_ns=sample_ns + 1_000_000_000)
+        else:
+          self.dashboard_limit.update(sample_ns, LimitStatus.UNKNOWN)
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -437,6 +462,9 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
+    if self.can_limit_sources:
+      self.update_can_dashboard_limit(cp)
+
     # low speed steer alert hysteresis logic (only for cars with steer cut off above 10 m/s)
     if ret.vEgo < (self.CP.minSteerSpeed + 2.) and self.CP.minSteerSpeed > 10.:
       self.low_speed_alert = True
@@ -445,6 +473,25 @@ class CarState(CarStateBase):
     ret.lowSpeedAlert = self.low_speed_alert
 
     return ret
+
+  def _uses_aol_button_samples(self) -> bool:
+    from opendbc.car.hyundai.canfd_stock_aol import INDEPENDENT_LONG_BUTTON_CARS, qualified_long
+    cp = self.CP
+    if cp.carFingerprint == CAR.GENESIS_GV60_EV_1ST_GEN and len(cp.safetyConfigs) == 1:
+      # Reuse only the static button layout decision. Recheck live source health on every update.
+      config = cp.safetyConfigs[0]
+      key = (cp.brand, cp.flags, cp.passive, cp.dashcamOnly, cp.notCar, cp.steerControlType,
+             cp.openpilotLongitudinalControl, cp.pcmCruise, cp.alternativeExperience, config.safetyModel, config.safetyParam)
+      if key != self._gv60_button_config:
+        self._gv60_button_samples = qualified_long(cp, marked_only=True)
+        self._gv60_button_config = key
+      return self._gv60_button_samples
+
+    from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
+    from opendbc.car.hyundai.ev9_long_aol import qualified as ev9_long_aol_qualified
+    from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_aol_qualified
+    return (ev6_aol_qualified(cp) or ev9_long_aol_qualified(cp, marked_only=True) or pe_long_aol_qualified(cp, marked_only=True) or
+            (cp.carFingerprint in INDEPENDENT_LONG_BUTTON_CARS and qualified_long(cp, marked_only=True)))
 
   def update_canfd(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -486,8 +533,13 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["MDPS"]["MDPS_LkaFailSta"] != 0
     if self.CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING.value:
       angle_fault = int(cp.vl["MDPS"]["MDPS_ADAS_AciFltSig_Lv2"])
+      eps_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
+      wheel_ns = cp.ts_nanos["STEERING_SENSORS"]["STEERING_ANGLE"]
+      eps_ns = cp.ts_nanos["MDPS"]["MDPS_EstStrAnglVal"]
+      self.angle_reference = (min(wheel_ns, eps_ns), eps_angle, ret.steeringAngleDeg - eps_angle) if (
+        not angle_fault and wheel_ns and eps_ns and abs(wheel_ns - eps_ns) <= 20_000_000 and abs(eps_angle) <= 360.) else None
       if self.ev9_long or self.ev6_hda2_angle:
-        self.angle_steering_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
+        self.angle_steering_angle = eps_angle
         self.angle_steering_fault = bool(angle_fault) if self.pe_long or self.ev6_hda2_angle else bool(angle_fault & 2)
         ret.steerFaultTemporary |= self.angle_steering_fault
       else:
@@ -515,8 +567,10 @@ class CarState(CarStateBase):
         ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(self.niro_mirror_side_bits)
     elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
-      ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)
-      ret.rightBlindspot = rear["BCW_RtIndSta"] in (1, 2)
+      rear_current = not self.optional_rear_bsm or ioniq_6_bsm_source_fresh(
+        cp._last_update_nanos, cp.ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"])
+      ret.leftBlindspot = rear_current and rear["BCW_LtIndSta"] in (1, 2)
+      ret.rightBlindspot = rear_current and rear["BCW_RtIndSta"] in (1, 2)
       if self.CP.carFingerprint == CAR.KIA_EV9:
         corner_left, corner_right = decode_ioniq_6_corner_bsm(int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]))
         if self.ev9_long:
@@ -578,14 +632,9 @@ class CarState(CarStateBase):
     if self.CP.flags & HyundaiFlags.EV.value:
       ret.cruiseState.nonAdaptive = cp.vl["MANUAL_SPEED_LIMIT_ASSIST"]["MSLA_ENABLED"] == 1
 
-    from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
     self.ev6_aol_samples = ()
     self.ev6_aol_source_healthy = False
-    from opendbc.car.hyundai.canfd_stock_aol import INDEPENDENT_LONG_BUTTON_CARS, qualified_long
-    from opendbc.car.hyundai.ev9_long_aol import qualified as ev9_long_aol_qualified
-    from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_aol_qualified
-    if ev6_aol_qualified(self.CP) or ev9_long_aol_qualified(self.CP, marked_only=True) or pe_long_aol_qualified(self.CP, marked_only=True) or (
-        self.CP.carFingerprint in INDEPENDENT_LONG_BUTTON_CARS and qualified_long(self.CP, marked_only=True)):
+    if self._uses_aol_button_samples():
       from opendbc.can.parser import MAX_BAD_COUNTER
       source = cp.message_states.get(cp.dbc.name_to_msg[self.cruise_btns_msg_canfd].address)
       self.ev6_aol_sample_stamp_ns = int(source.timestamps[-1]) if source is not None and source.timestamps else 0
@@ -653,6 +702,14 @@ class CarState(CarStateBase):
 
     return ret
 
+  def update_can_dashboard_limit(self, cp):
+    sample_ns, expiry = parser_expiry(cp, "Navi_HU", "SpeedLim_Nav_Clu")
+    if sample_ns <= self.dashboard_limit.observation.observed_ns or not cp.ts_nanos["CLU11"]["CF_Clu_SPEED_UNIT"]:
+      # Wait for real cluster units before interpreting the navigation value.
+      return
+    status, value_mps = hyundai_can_sign(int(cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"]), self.is_metric)
+    self.dashboard_limit.update(sample_ns, status, value_mps, valid_until_ns=expiry)
+
   def get_can_parsers_canfd(self, CP):
     msgs = []
     if ev9_long_qualified(CP) or pe_long_qualified(CP):
@@ -663,6 +720,8 @@ class CarState(CarStateBase):
       # The separately gated exact-long controller may use a fresh source for
       # paired dashboard status; parsing alone never authorizes TX.
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
+    if CP.deprecated.enableBsm and self.optional_rear_bsm:
+      msgs.append(("ADAS_CMD_50_50ms", math.nan))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
     if CP.flags & HyundaiFlags.EV:
@@ -714,9 +773,9 @@ class CarState(CarStateBase):
         msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
       if not (ev9_long_qualified(CP) or pe_long_qualified(CP)):
         (cam_msgs if CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else msgs).append(("SCC_CONTROL", 50))
-    elif CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and CP.openpilotLongitudinalControl and CP.safetyConfigs[-1].safetyParam in (0x20B4, 0x28B4):
+    elif carnival_long(CP):
       msgs = [(name, frequency) for name, frequency in msgs if name != "CRUISE_BUTTONS_ALT"]
-      msgs.extend((("CRUISE_BUTTONS_ALT", 50), ("ACCELERATOR_BRAKE_ALT", 100), ("TCS", 50),
+      msgs.extend((("CRUISE_BUTTONS_ALT", 50), (self.accelerator_msg_canfd, 100), ("TCS", 50),
                    ("WHEEL_SPEEDS", 100), ("MDPS", 100), (self.gear_msg_canfd, 100),
                    ("STEERING_SENSORS", 100), ("DOORS_SEATBELTS", 10), ("BLINKERS", 10), ("SCC_CONTROL", math.nan)))
       cam_msgs.append(("CAM_0x362", 20))
@@ -763,7 +822,12 @@ class CarState(CarStateBase):
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     cam_msgs.append(("ADAS_0x380", math.nan))
     pt_signals = None
-    if ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and CP.safetyConfigs[-1].safetyParam in (0x15, 0x815):
+    cam_signals = None
+    gv60_camera_long = (CP.carFingerprint == CAR.GENESIS_GV60_EV_1ST_GEN and CP.openpilotLongitudinalControl and
+                        not CP.pcmCruise and not CP.flags & (HyundaiFlags.CANFD_ALT_BUTTONS | HyundaiFlags.CANFD_LKA_STEER_MSG) and
+                        len(CP.safetyConfigs) == 1 and CP.safetyConfigs[0].safetyParam in (0x0D, 0x80D))
+    if gv60_camera_long or (ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and
+                            CP.safetyConfigs[-1].safetyParam in (0x15, 0x815)):
       pt_signals = {
         "ACCELERATOR": ("ACCELERATOR_PEDAL", "GEAR"),
         "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
@@ -778,10 +842,32 @@ class CarState(CarStateBase):
         "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
         "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
       }
+      if gv60_camera_long:
+        cam_signals = {"FR_CMR_02_100ms": pt_signals.pop("FR_CMR_02_100ms"), "ADAS_0x380": ("STOP_SIGN",)}
+    elif CP.carFingerprint == CAR.HYUNDAI_TUCSON_HEV_2025:
+      pt_signals = {
+        "BLINKERS": ("LEFT_LAMP", "RIGHT_LAMP", "USE_ALT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"),
+        "DOORS_SEATBELTS": ("DRIVER_DOOR", "DRIVER_SEATBELT"),
+        "MDPS": ("MDPS_StrTqSnsrVal", "MDPS_OutTqVal", "MDPS_LkaFailSta", "MDPS_ADAS_AciFltSig_Lv2", "MDPS_EstStrAnglVal"),
+        "STEERING_SENSORS": ("STEERING_RATE", "STEERING_ANGLE"),
+        "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
+        "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
+      }
+      if (CP.openpilotLongitudinalControl and not CP.pcmCruise and len(CP.safetyConfigs) == 1 and
+          CP.safetyConfigs[0].safetyParam == 0x0C0E and not CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
+        pt_signals.update({
+          "ACCELERATOR_ALT": ("ACCELERATOR_PEDAL",),
+          "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
+          "CRUISE_BUTTONS_ALT": ("DISTANCE_UNIT",),
+        })
+        cam_signals = {
+          "ADAS_0x380": ("STOP_SIGN",),
+          "FR_CMR_02_100ms": ("ISLW_SpdCluMainDis", "ISLW_SysSta"),
+        }
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN, signals=pt_signals),
       # Native CANParser accepts NaN to subscribe without a CAN-valid frequency gate.
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM, signals=cam_signals),
     }
 
   def get_can_parsers(self, CP):
@@ -833,11 +919,17 @@ class CarState(CarStateBase):
         "WHL_SPD11": ("WHL_SPD_FL", "WHL_SPD_FR", "WHL_SPD_RL", "WHL_SPD_RR"),
       }
 
+    if self.can_limit_sources:
+      # Optional on cars without navigation.
+      msgs.append(("Navi_HU", math.nan))
+      pt_signals = {**(pt_signals or {}), "Navi_HU": ("SpeedLim_Nav_Clu",)}
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0, signals=pt_signals),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, 2),
     }
 
+    if self.can_limit_sources:
+      parsers[Bus.pt].message_states[0x544].require_exact_size = True
     if ray_pedal_enabled(CP):
       parsers[Bus.party] = CANParser("hyundai_kia_ray_pedal", [("GAS_SENSOR", 50)], 0)
     return parsers

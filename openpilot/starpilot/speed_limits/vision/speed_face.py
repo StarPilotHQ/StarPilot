@@ -185,6 +185,14 @@ class SpeedFaceVerifier:
     box = np.concatenate([raw[:2] - raw[2:] / 2, raw[:2] + raw[2:] / 2])
     self._proposals.setdefault(candidate, []).append((self._blob, box, int(dense_id)))
 
+  def remember_box(self, candidate, detector_xyxy):
+    """Bind an external proposal to its real detector-space box."""
+    if self._blob is None:
+      raise ValueError('Missing detector region binding')
+    box = np.asarray(detector_xyxy, dtype=np.float32)
+    bounds(np, box)
+    self._proposals.setdefault(candidate, []).append((self._blob, box, None))
+
   def reject_once(self, candidate):
     if self._checked or candidate[1] != 0:
       return False

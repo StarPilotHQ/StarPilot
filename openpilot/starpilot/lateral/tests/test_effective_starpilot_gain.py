@@ -41,7 +41,7 @@ def test_every_starpilot_torque_profile_uses_effective_stable_gain():
 def test_ev6_low_speed_proportional_term_matches_stable_effective_loop():
   cp, selected = controller()
   params = log.VehicleParameters.new_message(angleOffsetDeg=-.53, roll=.015)
-  state = SimpleNamespace(vEgo=2.3547, steeringAngleDeg=-38.1, steeringPressed=False)
+  state = SimpleNamespace(vEgo=2.3547, steeringAngleDeg=-38.1, steeringPressed=False, leftBlinker=False, rightBlinker=False)
   vm = VehicleModel(cp)
   for frame in range(100):
     _, _, result = selected.update(frame > 5, state, vm, params, False, -.001, False, .3)

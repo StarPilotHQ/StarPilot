@@ -127,7 +127,7 @@ for (const status of [409, 503, 400]) {
 const timeout = fixture(); timeout.feed.start(); await timeout.reply(0); timeout.feed.update(0, { key: BOOKMARK })
 const expire = timeout.timers.get(timeout.feed.timer); expire()
 assert.equal(timeout.requests[1].options.signal.aborted, true)
-assert.match(timeout.updates.at(-1).error, /Reload to check/)
+assert.match(timeout.updates.at(-1).error, /Checking saved Quick Select automatically/)
 await timeout.reply(1); assert.equal(timeout.feed.needsReload, true)
 const retired = fixture(); retired.feed.start(); retired.feed.stop(); await retired.reply(0)
 assert.equal(retired.feed.data, null)

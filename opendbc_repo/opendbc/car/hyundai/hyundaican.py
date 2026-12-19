@@ -41,7 +41,7 @@ def _legacy_fca11_checksum(data):
 
 
 def i30_camera_quiet(lkas11):
-  return lkas11["CF_Lkas_SysWarning"] == 0 and lkas11["CF_Lkas_LdwsSysState"] in (0, 1, 3)
+  return lkas11["CF_Lkas_SysWarning"] == 0 and lkas11["CF_Lkas_LdwsSysState"] in (0, 1, 2, 3, 4)
 
 
 def create_lkas11(packer, frame, CP, apply_torque, steer_req,
@@ -139,6 +139,10 @@ def create_lkas11(packer, frame, CP, apply_torque, steer_req,
     # Genesis and Optima fault when forwarding while engaged
     values["CF_Lkas_LdwsActivemode"] = 2
 
+  return pack_lkas11(packer, CP, values)
+
+
+def pack_lkas11(packer, CP, values):
   dat = packer.make_can_msg("LKAS11", 0, values)[1]
 
   if CP.flags & HyundaiFlags.CHECKSUM_CRC8:
