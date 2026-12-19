@@ -1,4 +1,7 @@
 """Accord 11G (Bosch CAN FD) openpilot longitudinal: profile, startup and the deferred radar handover."""
+import math
+
+import numpy as np
 import pytest
 
 from opendbc.can import CANPacker, CANParser
@@ -600,3 +603,137 @@ def test_canfd_lane_length_follows_speed_and_is_clamped():
   assert lane_path.canfd_lane_length(blank) == 6 and lane_path.canfd_lane_offsets(blank) == lane_path.CANFD_IDLE_OFFSETS
   # the radarless encoding is unchanged
   assert lane_path.encode_lane_path_poly([0.5, 0, 0, 0])[0] == round(-lane_path.GAIN[0] * 0.5)
+
+
+# ---- final stop ---------------------------------------------------------------------------------------------------
+
+def test_stopping_output_follows_only_a_clearly_stronger_planner_target():
+  from opendbc.car.honda.canfd_longitudinal import STOP_FOLLOW_MARGIN, stopping_output
+  # stronger by more than the margin, moving, not braking: one speed-dependent step toward the target
+  assert stopping_output(-0.5, -2.5, True, 8.0, False) == pytest.approx(-0.5 - np.interp(8.0, [1, 3, 6, 10], [.02, .03, .05, .07]))
+  assert stopping_output(-0.5, -2.5, True, 2.0, False) == pytest.approx(-0.525)
+  # never past the target
+  assert stopping_output(-0.5, -0.8, True, 30.0, False) == pytest.approx(-0.57)
+  assert stopping_output(-0.77, -0.8, True, 30.0, False) == -0.77  # within the margin: the stop ramp decides
+  assert stopping_output(-2.45, -2.5, True, 30.0, False) == -2.45
+  # everything else leaves StarPilot's stop ramp alone
+  for args in ((-0.5, -0.5 - STOP_FOLLOW_MARGIN, True, 8.0, False),  # not beyond the margin
+               (-0.5, -2.5, False, 8.0, False),                      # not stopping
+               (-0.5, -2.5, True, 8.0, True),                        # the driver is braking
+               (-0.5, -2.5, True, 1.0, False),                       # the last metre
+               (-0.5, float("nan"), True, 8.0, False), (-0.5, -2.5, True, float("nan"), False),
+               (-0.5, 1.0, True, 8.0, False)):                       # weaker target
+    assert stopping_output(*args) == -0.5, args
+
+
+def test_final_stop_comfort_ramp_stays_for_starpilots_own_stop_ramp():
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.update(_cc(-0.5), _CS(5.0, -0.5), -0.5)
+  request, applied = -0.5, []
+  for _ in range(100):  # StarPilot's 0.3 m/s^2/s stop ramp: 0.006 per 50 Hz tick
+    request -= 0.006
+    applied.append(lon.update(_cc(request, LongCtrlState.stopping), _CS(5.0, -0.5), request)[0])
+  # the car deepens at the comfort rate of 0.1 m/s^2/s, slower than the request
+  assert all(a - b == pytest.approx(0.002) for a, b in zip(applied, applied[1:], strict=False))
+  assert applied[-1] == pytest.approx(-0.5 - 0.2, abs=0.003) and request == pytest.approx(-1.1)
+
+
+def test_final_stop_follows_a_stronger_request_without_the_comfort_ramp():
+  # StarPilot's stopping output (100 Hz) against a planner target of -2.5 at 8 m/s, fed to the controller at 50 Hz
+  from opendbc.car.honda.canfd_longitudinal import stopping_output
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.update(_cc(-0.5), _CS(8.0, -0.5), -0.5)
+  output, followed = -0.5, 0
+  for tick in range(150):
+    for _ in range(2):
+      ramp = output - 0.003 if output > cp.stopAccel else output  # StarPilot's own 0.3 m/s^2/s stop ramp
+      following = stopping_output(ramp, -2.5, True, 8.0, False)
+      followed += following < ramp
+      output = following
+    accel = lon.update(_cc(output, LongCtrlState.stopping), _CS(8.0, -0.5), output)[0]
+    if tick < 15:  # while following, the car brakes as hard as StarPilot asks
+      assert accel == pytest.approx(output)
+  assert followed > 0
+  # StarPilot follows to within its margin of the target, then its own ramp takes over: the car never lags that
+  # by more than the comfort ramp allows over the remaining time, and it never brakes harder than asked
+  assert -2.5 + 0.25 - 1e-6 >= accel >= output
+  assert accel - output < 0.25
+
+
+def test_final_stop_comfort_ramp_catches_up_when_a_stronger_request_arrives_late():
+  # the comfort ramp lagged StarPilot's ramp for 2 s, then the planner needs more: the car jumps to the request
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.update(_cc(-0.3), _CS(6.0, -0.3), -0.3)
+  request = -0.3
+  for _ in range(100):
+    request -= 0.006
+    accel = lon.update(_cc(request, LongCtrlState.stopping), _CS(6.0, -0.3), request)[0]
+  assert accel - request == pytest.approx(0.4, abs=0.01)
+  request -= 0.1
+  assert lon.update(_cc(request, LongCtrlState.stopping), _CS(6.0, -0.5), request)[0] == pytest.approx(request)
+
+
+# ---- invalid inputs -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("field", ("v_ego", "a_ego", "accel"))
+@pytest.mark.parametrize("bad", (float("nan"), float("inf"), float("-inf")))
+def test_invalid_inputs_never_gas_and_keep_requested_braking(field, bad):
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  for _ in range(50):  # build up gas, learning and the low-speed brake helper
+    lon.update(_cc(1.0), _CS(10.0, 0.2), 1.0)
+  for _ in range(20):
+    lon.update(_cc(-0.5), _CS(2.0, 0.3), -0.5)
+  assert lon.brake_pid.i < 0.0
+  factors = (lon.bosch_gas_factor, lon.bosch_wind_factor, lon.gas_alpha)
+  for requested in (1.0, -1.5):
+    values = {"v_ego": 10.0, "a_ego": 0.0, "accel": requested}
+    values[field] = bad
+    accel, gas, force, braking = lon.update(_cc(values["accel"]), _CS(values["v_ego"], values["a_ego"]), values["accel"])
+    assert gas == 0.0 and lon.brake_pid.i == 0.0
+    assert all(math.isfinite(x) for x in (accel, force))
+    if field != "accel" and requested < 0.0:
+      assert accel == pytest.approx(requested) and braking  # braking asked for is still applied
+    else:
+      assert accel == 0.0 and not braking
+    assert (lon.bosch_gas_factor, lon.bosch_wind_factor, lon.gas_alpha) == factors  # nothing learned
+  # back to valid inputs: normal control, gas ramps up from 0 again
+  accel, gas, _, _ = lon.update(_cc(1.0), _CS(10.0, 0.0), 1.0)
+  assert accel == pytest.approx(1.0) and 0.0 < gas <= 60.0
+
+
+# ---- gas and brake ------------------------------------------------------------------------------------------------
+
+def test_gas_and_brake_are_never_requested_together():
+  # the packed ACC_CONTROL over a random sweep of requests, speeds, measured accel, grades, learned offsets and states
+  rng = np.random.default_rng(11)
+  car = Car()
+  car.camera_steering = False
+  for _ in range(20):
+    car.step()
+  car.stock_radar = False
+  lon = car.ci.CC.bosch_longitudinal
+  parser = CANParser(DBC[CAR.HONDA_ACCORD_11G][Bus.pt], [("ACC_CONTROL", 0)], 0)
+  states = (LongCtrlState.pid, LongCtrlState.stopping, LongCtrlState.starting, LongCtrlState.off)
+  checked = gas_seen = brake_seen = 0
+  for _ in range(3000):
+    lon.observe_orientation([0.0, float(rng.uniform(-0.12, 0.12)), 0.0])
+    lon.gas_alpha = float(rng.uniform(0.0, 0.4))
+    enabled = bool(rng.random() < 0.9)
+    now = 1_000_000_000 + car.frame * 10_000_000
+    sends = car.step(enabled=enabled, accel=float(rng.uniform(-4.0, 3.0)), long_state=states[rng.integers(4)])
+    acc = [s for s in sends if s[0] == 0x1DF and s[2] == 0]
+    if not acc:
+      continue
+    parser.update((now, acc))
+    v = parser.vl["ACC_CONTROL"]
+    gas_on, brake_on = v["GAS_COMMAND"] > 0, v["BRAKE_REQUEST"] == 1
+    assert not (gas_on and brake_on)
+    assert v["ACCEL_COMMAND"] <= 2.0 + 1e-6
+    checked += 1
+    gas_seen += gas_on
+    brake_seen += brake_on
+  assert checked > 1000 and gas_seen > 100 and brake_seen > 100

@@ -58,6 +58,9 @@ def test_acc_control_limits(safety, packer, word):
   safety.set_controls_allowed(True)
   assert safety.safety_tx_hook(acc(packer, 1000, 0))
   assert safety.safety_tx_hook(acc(packer, NO_GAS, -3.0))
+  assert safety.safety_tx_hook(acc(packer, 1000, 2.0))
+  assert not safety.safety_tx_hook(acc(packer, 1000, 2.01))  # the controller's own 2.0 m/s^2 cap, not 3.5
+  assert not safety.safety_tx_hook(acc(packer, 1000, 3.5))
   assert not safety.safety_tx_hook(acc(packer, 2500, 0))
   assert not safety.safety_tx_hook(acc(packer, NO_GAS, -4.0))
   assert not safety.safety_tx_hook(acc(packer, NO_GAS, -1.0, AEB_BRAKING=1))
@@ -80,6 +83,8 @@ def test_acc_control_limits_with_always_on_lateral(word):
     tx = case.safety.safety_tx_hook
     assert tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": 1000, "ACCEL_COMMAND": 0}, 0))
     assert tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": NO_GAS, "ACCEL_COMMAND": -3.0}, 0))
+    assert tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": 1000, "ACCEL_COMMAND": 2.0}, 0))
+    assert not tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": 1000, "ACCEL_COMMAND": 2.01}, 0))
     assert not tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": 2500, "ACCEL_COMMAND": 0}, 0))
     assert not tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": NO_GAS, "ACCEL_COMMAND": -4.0}, 0))
     assert not tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": NO_GAS, "ACCEL_COMMAND": 0}, 2))
@@ -90,6 +95,15 @@ def test_acc_control_limits_with_always_on_lateral(word):
     assert tx(case.packet("ACC_CONTROL", {"GAS_COMMAND": NO_GAS, "ACCEL_COMMAND": 0}, 0))
   finally:
     case.tearDown()
+
+
+@pytest.mark.parametrize("word", (2, 3))
+def test_classic_bosch_long_keeps_3_5(safety, packer, word):
+  # the 2.0 m/s^2 cap is the Accord 11G alpha long's only: classic Bosch long (ACC_CONTROL on bus 1) keeps 3.5
+  setup(safety, word, 0)
+  safety.set_controls_allowed(True)
+  assert safety.safety_tx_hook(acc(packer, 1000, 3.5, bus=1))
+  assert not safety.safety_tx_hook(acc(packer, 1000, 3.51, bus=1))
 
 
 @pytest.mark.parametrize("word", WORDS)
