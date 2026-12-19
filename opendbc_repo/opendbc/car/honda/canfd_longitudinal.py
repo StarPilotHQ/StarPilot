@@ -293,6 +293,27 @@ class CanfdRadarEmulator:
             self.hud_author.create(packer, bus, lead, None, self.radar_mux, now_nanos * 1e-9, canfd=True)]
 
 
+# Final stop. In LongCtrlState.stopping StarPilot ramps its output toward stopAccel at 0.3 m/s^2/s and no longer follows
+# the planner, and the controller below deepens braking at only 0.1 m/s^2/s for comfort. If the planner asks for clearly
+# more braking than that (a lead braking hard after the stop began, a cut-in), both ramps brake late. stopping_output
+# (StarPilot, 100 Hz) then steps toward the planner's target instead, and the controller lets a request falling faster
+# than STOP_RAMP_BYPASS_DROP per 50 Hz tick through its comfort ramp. Starting values, to be tuned from drive logs.
+STOP_FOLLOW_MARGIN = 0.25     # m/s^2 the planner's target must be below the stop output
+STOP_FOLLOW_MIN_SPEED = 1.0   # m/s: below this the final-stop comfort ramp keeps the last metre smooth
+STOP_FOLLOW_STEP_BP = [1.0, 3.0, 6.0, 10.0]  # m/s
+STOP_FOLLOW_STEP_V = [0.02, 0.03, 0.05, 0.07]  # m/s^2 per 10 ms: 2-7 m/s^2/s, faster at speed
+# StarPilot's own stop ramp moves 0.006 per 50 Hz tick; a following step moves >= 0.04
+STOP_RAMP_BYPASS_DROP = 0.02  # m/s^2 per 50 Hz tick
+
+
+def stopping_output(output: float, target: float, should_stop: bool, v_ego: float, brake_pressed: bool) -> float:
+  """StarPilot's LongCtrlState.stopping output for the Accord 11G alpha long (see above)."""
+  if (should_stop and not brake_pressed and math.isfinite(target) and math.isfinite(v_ego) and
+      v_ego > STOP_FOLLOW_MIN_SPEED and target < output - STOP_FOLLOW_MARGIN):
+    return max(target, output - float(np.interp(v_ego, STOP_FOLLOW_STEP_BP, STOP_FOLLOW_STEP_V)))
+  return output
+
+
 def get_wind_brake_mps2(v_ego: float) -> float:
   return float(np.interp(v_ego, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]))
 
@@ -320,6 +341,7 @@ class CanfdBoschLongitudinal:
     self.last_gas = 0.0
     self.last_applied_brake = 0.0
     self.stop_ramp_free = False  # the driver just had the car: the next stop isn't held to the slow stopping ramp
+    self.last_accel_request = 0.0
     self.gas_alpha = 0.0
     # Low-speed extra brake: integrates the decel shortfall while asking to slow below 3 m/s
     self.brake_pid = PIDController(k_p=0.0, k_i=1.0, pos_limit=0.0, neg_limit=-2.0, rate=50)
@@ -341,10 +363,23 @@ class CanfdBoschLongitudinal:
     if len(orientation) == 3 and math.isfinite(orientation[1]):
       self.pitch = orientation[1]
 
+  def _invalid_input(self, accel):
+    """A speed, measured accel or request that isn't a finite number: no gas, keep any braking asked for, and start the
+    helpers afresh. Nothing is learned from it."""
+    self.brake_pid.reset()
+    brake = min(float(accel), 0.0) if math.isfinite(accel) else 0.0
+    self.accel = float(np.clip(brake, self.params.BOSCH_ACCEL_MIN, 0.0))
+    self.last_applied_brake = self.last_accel_request = self.accel
+    self.gas = self.last_gas = 0.0
+    gas_pedal_force = self.accel if self.accel < 0.0 else 0.0
+    return self.accel, self.gas, gas_pedal_force, gas_pedal_force < 0.0
+
   def update(self, CC, CS, accel):
     """50 Hz. Returns (accel command, gas command, gas pedal force, braking)."""
     actuators = CC.actuators
     v_ego, a_ego = CS.out.vEgo, CS.out.aEgo
+    if not (math.isfinite(v_ego) and math.isfinite(a_ego) and math.isfinite(accel)):
+      return self._invalid_input(accel)
     hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
     wind_brake = get_wind_brake_mps2(v_ego)
 
@@ -366,7 +401,10 @@ class CanfdBoschLongitudinal:
       target_accel = min(accel, accel + self.brake_pid.i)
     if v_ego < 1e-3:
       self.stop_ramp_free = False
-    if actuators.longControlState == LongCtrlState.stopping and not self.stop_ramp_free:
+    # a request falling faster than StarPilot's stop ramp is it following a stronger planner target (stopping_output)
+    stronger_stop = self.last_accel_request - accel > STOP_RAMP_BYPASS_DROP
+    self.last_accel_request = accel
+    if actuators.longControlState == LongCtrlState.stopping and not self.stop_ramp_free and not stronger_stop:
       # the old stoppingDecelRate of 0.1 m/s^2/s at 50 Hz
       target_accel = max(target_accel, self.last_applied_brake - 0.002)
     self.last_applied_brake = target_accel

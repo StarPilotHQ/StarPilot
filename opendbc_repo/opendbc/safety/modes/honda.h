@@ -255,7 +255,8 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
 static bool honda_tx_hook(const CANPacket_t *msg) {
   const LongitudinalLimits HONDA_BOSCH_LONG_LIMITS = {
-    .max_accel = 350,   // accel is used for brakes
+    // accel is used for brakes. Accord 11G alpha long: its controller's own cap, BOSCH_ACCEL_MAX (2.0 m/s^2)
+    .max_accel = honda_mvl_long ? 200 : 350,
     .min_accel = -350,
 
     .max_gas = honda_rdx_high_gas ? 2200 : 2000,
