@@ -250,6 +250,18 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   weather_source = None
   weather_lock = threading.Lock()
 
+  scene_source = None
+  scene_lock = threading.Lock()
+
+  def scene_status():
+    nonlocal scene_source
+    with scene_lock:
+      if scene_source is None:
+        from openpilot.starpilot.galaxy.drive_scene import DriveSceneSource
+        scene_source = DriveSceneSource()
+        server.scene_source = scene_source
+      return scene_source.sample()
+
   def weather_status():
     nonlocal weather_source
     with weather_lock:
@@ -1071,6 +1083,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         result = weather_status()
         if self.require_session():
           self.json(200, result)
+      elif path == '/api/drive/scene':
+        # Bird's-eye geometry for the Android Auto map. Display only; never camera pixels.
+        if not self.require_session():
+          return
+        try:
+          result = scene_status()
+        except (OSError, RuntimeError, ValueError, AttributeError, KeyError, TypeError):
+          self.json(503, {'error': 'Driving scene is unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path in ('/api/system/summary', '/api/system/monitor'):
         if not self.require_session():
           return

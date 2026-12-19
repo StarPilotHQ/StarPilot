@@ -31,6 +31,25 @@ class AuthRuntimeTest(unittest.TestCase):
       self.assertEqual(self.request('/api/weather', headers={'Cookie': cookie})[0], 200)
       source.sample.side_effect = lambda: (self.owner.replace_for_pairing('newpassword123', lambda: True), sample)[1]
       self.assertEqual(self.request('/api/weather', headers={'Cookie': cookie})[0], 401)
+  def test_drive_scene_requires_session_and_rechecks_revocation(self):
+    sample = {'version': 1, 'live': True, 'speed': 10.0, 'lanes': [], 'leads': []}
+    source = mock.Mock()
+    source.sample.return_value = sample
+    with mock.patch('openpilot.starpilot.galaxy.drive_scene.DriveSceneSource', return_value=source) as factory:
+      self.assertEqual(self.request('/api/drive/scene')[0], 503)
+      factory.assert_not_called()
+      self.assertTrue(self.owner.configure('password123', lambda: True))
+      _, _, cookie = self.login()
+      cookie = cookie.split(';', 1)[0]
+      status, body = self.request('/api/drive/scene', headers={'Cookie': cookie})[:2]
+      self.assertEqual(status, 200)
+      self.assertEqual(json.loads(body), sample)
+      source.sample.side_effect = OSError('unavailable')
+      self.assertEqual(self.request('/api/drive/scene', headers={'Cookie': cookie})[0], 503)
+      source.sample.side_effect = lambda: (self.owner.replace_for_pairing('newpassword123', lambda: True), sample)[1]
+      self.assertEqual(self.request('/api/drive/scene', headers={'Cookie': cookie})[0], 401)
+      factory.assert_called_once_with()
+
   def test_reverse_proxy_requires_password_even_without_forwarding_headers(self):
     self.stop()
     self.server = make_server(port=0, owner=self.owner, monitor=self.monitor,
