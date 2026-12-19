@@ -22,6 +22,7 @@ import ctypes
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import chain, repeat, starmap
+import collections
 import math
 import operator
 import os
@@ -342,6 +343,8 @@ EXIT_SIGN = (0, 112, 74)      # the green of a highway exit sign
 EXIT_SIGN_RANGE = (12.0, 400.0)  # m ahead the exit sign is shown
 MAP_LANE_ALPHA = 0.6          # lane lines added from mapd's lane count, beside the model's: fainter, as inferred
 MAP_LANE_PROB = 0.3           # a model lane line this likely counts as a lane the model already shows
+VISION_LANES_HOLD_S = 1.5     # s of the camera's lane counts the drawn lanes follow the most common of
+VISION_LANES_AT = 12.0        # m ahead where lane fusion counts them
 MAP_LANE_AT = 20.0            # m ahead where the room between the model's outer lines and the road edges is measured
 CONTROL_RANGE = (4.0, 190.0)  # m ahead a yield sign from the map is shown
 CONTROL_ON_ROAD = 3.0         # m: only those this near a map line heading the car's way (MAP_MATCH_ANGLE): a side
@@ -1648,6 +1651,8 @@ class BirdsEyeRenderer(Widget):
     self._map_locked = False      # the map has been lined up with the model's road: only then is it shown
     self._map_segments = np.empty((0, 2, 2))
     self._map_lane_count = 0  # this frame's map segments near the car, car frame before alignment
+    self._lane_line_count = 0  # lanes drawn: the map's count or the camera's, whichever is more
+    self._vision_lane_state = (0, collections.deque())  # (shown, recent (time, count)) of the camera's lane count
     self._map_lock_at = -math.inf
     self._map_vis = 0.0
     self._map_doubt = False
@@ -2271,11 +2276,12 @@ class BirdsEyeRenderer(Widget):
     """The road fill, edges and lane lines as one strip piece, on the same cache key as _road_draw."""
     reach = round(max(scene.draw_distance, ROAD_MIN_REACH) * 2) / 2
     self._map_lane_count = self._map_lanes()
+    self._lane_line_count = max(self._map_lane_count, self._vision_lanes(scene))
     style = self.road_style
     arrays = (scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
               *scene.lane_ystds, *scene.edge_ystds)
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count)
+           scene.lat_active, scene.lane_centering_direction, self._lane_line_count)
     return self._cached('gpu_road', key, lambda: self._build_gpu_road(scene, reference, reach), keep=arrays)
 
   def _build_gpu_road(self, scene, reference: Reference, reach: float) -> np.ndarray:
@@ -2662,6 +2668,7 @@ class BirdsEyeRenderer(Widget):
     if ROAD_SOFT_ENDS:
       reach, share = self._road_fade(scene, reach)
     self._map_lane_count = self._map_lanes()
+    self._lane_line_count = max(self._map_lane_count, self._vision_lanes(scene))
     self._outer_fill = self._outer_lane_fill(scene)
     widths = self._traffic_width(scene)
     can_fuse = (self._map_vis > 0. and len(scene.lanes) == 4 and len(scene.edges) == 2 and
@@ -2674,7 +2681,7 @@ class BirdsEyeRenderer(Widget):
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, *widths, self._road_shoulder, self._fill_width, self._fill_amount))
     self._traffic_widths = left, right
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
+           scene.lat_active, scene.lane_centering_direction, self._lane_line_count, self._street_span is not None,
            self._map_vis > 0.0, self._street_base(scene), self._outer_fill, self._traffic_widths, *eased, share,
            can_fuse, self._map_locked, self._map_vis >= .9, self._divider is not None,
            self._settled_arrays['road'][2] if self._map_placed else None)
@@ -2992,9 +2999,30 @@ class BirdsEyeRenderer(Widget):
       color = lane_color(self.road_style, False, default, prob)
       lines.append((lane, LANE_WIDTH, LANE_MIN_PX, (color.r, color.g, color.b),
                     (color.a if color is default else min(255, color.a / 0.7)) * certainty * self.opacity, lane_ystds[i]))
-    for offsets, outer in self._map_lane_lines(scene, self._map_lane_count):
+    vision = self._lane_line_count > self._map_lane_count
+    for offsets, outer in self._map_lane_lines(scene, self._lane_line_count, VISION_LANES_AT if vision else MAP_LANE_AT):
       lines.append((offsets, LANE_WIDTH, LANE_MIN_PX, (236, 240, 248), 235 * MAP_LANE_ALPHA * self.opacity, lane_ystds[outer]))
     return lines
+
+  def _vision_lanes(self, scene) -> int:
+    """Lanes between the model's road edges (lane fusion): the most common count over the last VISION_LANES_HOLD_S."""
+    from openpilot.starpilot.render_objects.lanes import fit_road
+    try:
+      road = fit_road(scene)
+    except Exception:
+      road = None
+    count = road.lanes if road is not None and road.source == 'edges' and road.lanes is not None else 0
+    now = self.clock()
+    shown, recent = self._vision_lane_state
+    recent.append((now, count))
+    while recent and not 0. <= now - recent[0][0] <= VISION_LANES_HOLD_S:
+      recent.popleft()
+    votes = collections.Counter(c for _, c in recent)
+    best = max(votes.values())
+    if votes.get(shown, 0) < best:
+      shown = max(votes, key=lambda c: (votes[c], c))
+    self._vision_lane_state = shown, recent
+    return shown
 
   def _map_lanes(self) -> int:
     """mapd's lane count in the car's direction while the map is shown, else 0."""
@@ -3006,7 +3034,7 @@ class BirdsEyeRenderer(Widget):
       return 0
 
   @staticmethod
-  def _map_lane_lines(scene, lanes: int) -> list[tuple[np.ndarray, int]]:
+  def _map_lane_lines(scene, lanes: int, at_x: float = MAP_LANE_AT) -> list[tuple[np.ndarray, int]]:
     """[(offsets, index of the model line it continues)] for the lanes mapd counts beyond those the model shows: lane
     lines one ego-lane width further out, on the side(s) with room before the model's road edge, cut at that edge."""
     if lanes < 2 or len(scene.lanes) != 4 or len(scene.edges) != 2 or len(scene.lane_probs) < 4:
@@ -3015,7 +3043,7 @@ class BirdsEyeRenderer(Widget):
     if not (probs[1] >= 0.5 and probs[2] >= 0.5):
       return []
     width = scene.lanes[2] - scene.lanes[1]
-    at = int(np.argmin(np.abs(scene.grid - MAP_LANE_AT)))
+    at = int(np.argmin(np.abs(scene.grid - at_x)))
     w0 = float(width[at])
     if not math.isfinite(w0) or not 2.5 < abs(w0) < 5.0:
       return []
@@ -3032,7 +3060,7 @@ class BirdsEyeRenderer(Widget):
     count = [0, 0]
     for _ in range(extra):  # each extra lane to the side with the most room left
       side = 0 if room[0] - count[0] > room[1] - count[1] else 1
-      if room[side] - count[side] < 0.75:
+      if room[side] - count[side] < 0.65:
         break
       count[side] += 1
     out = []

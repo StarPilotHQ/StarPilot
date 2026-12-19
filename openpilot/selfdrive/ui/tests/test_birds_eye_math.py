@@ -1358,3 +1358,28 @@ def test_fixed_live_view_keeps_far_road_and_adjacent_lanes():
   assert 0. < left[0] < right[0] < rect.width
   assert .65 < rear[1] / rect.height < .9
   assert abs(far[1]) < .01
+
+
+def test_lanes_the_camera_finds_between_the_road_edges_are_drawn():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  scene = view.scene
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.lane_probs = np.array([0.1, 0.9, 0.9, 0.1])
+  scene.edges = [np.full_like(scene.grid, y) for y in (-9.0, 9.0)]
+  scene.edge_stds = np.array([0.4, 0.4])
+  assert not view._map_lane_lines(scene, view._map_lanes()), 'the model alone shows only our lane'
+  counts = []
+  while now[0] < ber.VISION_LANES_HOLD_S + 0.5:
+    counts.append(view._vision_lanes(scene))
+    now[0] += 0.1
+  assert counts[-1] == 5
+  extras = view._map_lane_lines(scene, counts[-1], ber.VISION_LANES_AT)
+  at = int(np.argmin(np.abs(scene.grid - ber.VISION_LANES_AT)))
+  assert len(extras) == 4 and sorted(round(float(line[at]), 1) for line, _ in extras if np.isfinite(line[at])) == [-5.4, 5.4]
+  scene.edges = [np.full_like(scene.grid, y) for y in (-5.6, 5.6)]
+  for _ in range(3):
+    now[0] += 0.1
+    assert view._vision_lanes(scene) == 5, 'a brief narrower reading does not drop lanes'
