@@ -105,12 +105,19 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
     not cs.regenBraking and not cs.doorOpen and not cs.accFaulted and not cs.vehicleSensorsInvalid and
     not cs.steeringDisengage and not cs.buttonEvents and
     not axis.desiredLongitudinal and not axis.longitudinalActive)
+  # Brake cancels EV9 cruise during a driver takeover. Retain only the existing
+  # lateral intent while temporary EPS unavailability still blocks steering.
+  from opendbc.car.hyundai.ev9_long_aol import qualified as ev9_qualified
+  ev9_brake = bool(cp.carFingerprint == HYUNDAI.KIA_EV9 and ev9_qualified(cp, marked_only=True) and
+    withdrawn and cs.brakePressed and cs.steeringPressed and not cs.gasPressed and not cs.buttonEvents and
+    cs.gearShifter == structs.CarState.GearShifter.drive and not cs.steeringDisengage and
+    not cs.accFaulted and not cs.vehicleSensorsInvalid and not cs.doorOpen)
   # Seatbelt blocks normal LONG, not admitted LAT intent. Keep warnings/native/output checks.
   events = tuple(event for event in sm['onroadEvents'] if not (
     honda_eps and _fit_cruise_minimum_event(cp, cs, event)) and not (
     stock_eps_user and event.name == stock_user and event.userDisable and
     not event.softDisable and not event.immediateDisable) and not (
-    (subaru_brake or honda_eps and (cs.brakePressed or honda_brake_release) or
+    (ev9_brake or subaru_brake or honda_eps and (cs.brakePressed or honda_brake_release) or
      mazda_eps and cs.brakePressed and not cs.gasPressed) and
     event.name == log.OnroadEvent.EventName.pedalPressed and event.userDisable and
     not event.softDisable and not event.immediateDisable) and not (
