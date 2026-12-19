@@ -228,8 +228,9 @@ class LaneFusion:
         heading = heading + HEADING_PULL * turn
     return y, heading
 
-  def summary(self) -> dict:
+  def summary(self, map_lanes: int = 0) -> dict:
     road = self.road
+    fused = road.lanes if road is not None else None
     out = {"fusion_source": road.source if road is not None else "none",
            "fusion_confidence": road.confidence if road is not None else 0.,
            "fused_lanes": road.lanes if road is not None else None,
@@ -237,6 +238,7 @@ class LaneFusion:
            "fused_road_width_m": round(road.edges[1] - road.edges[0], 1) if road is not None and road.edges else None,
            "lane_switches": self.stats["switches"],
            "lane_assigned_frames": self.stats["assigned"],
-           "lane_cars": sorted([[c.index, int(c.oncoming)] for c in self.cars.values()])[:12]}
+           "map_lanes_disagree": bool(map_lanes and fused is not None and fused not in (map_lanes, 2 * map_lanes)),
+           "lane_cars": sorted([[c.index, int(c.oncoming), road.confidence if road is not None else 0.] for c in self.cars.values()])[:12]}
     self.stats = {"switches": 0, "assigned": 0, "frames": 0}
     return out

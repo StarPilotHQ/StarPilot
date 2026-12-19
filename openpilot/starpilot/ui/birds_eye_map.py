@@ -275,6 +275,39 @@ def pose_matrices(poses, lateral: float = 0.0, turn: float = 0.0) -> np.ndarray:
   return m
 
 
+def _inside(ring: np.ndarray, n: float, e: float) -> bool:
+  inside = False
+  j = len(ring) - 1
+  for i in range(len(ring)):
+    ni, ei = ring[i]
+    nj, ej = ring[j]
+    if (ei > e) != (ej > e) and n < (nj - ni) * (e - ei) / (ej - ei) + ni:
+      inside = not inside
+    j = i
+  return inside
+
+
+def in_buildings(meshes, points, lateral: float = 0.0, turn: float = 0.0) -> list[bool]:
+  """Whether each car-frame (x, y) point lies inside a drawn building footprint, with the map placed as drawn."""
+  out = [False] * len(points)
+  if not len(points):
+    return out
+  query = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+  for mesh, pose in meshes:
+    bounds = getattr(mesh, 'bounds', None)
+    if bounds is None or not len(bounds):
+      continue
+    m = pose_matrix(*pose, lateral=lateral, turn=turn)
+    rotation, shift = m[:2, :2], m[:2, 3]
+    local = (query - shift) @ rotation  # car frame back to (north, east) in the tile's frame
+    for k, (n, e) in enumerate(local):
+      if out[k]:
+        continue
+      hits = np.nonzero((bounds[:, 0] <= n) & (n <= bounds[:, 2]) & (bounds[:, 1] <= e) & (e <= bounds[:, 3]))[0]
+      out[k] = any(_inside(mesh.footprints[b], n, e) for b in hits)
+  return out
+
+
 def road_at(segments: np.ndarray, x: float = ALIGN_X, max_y: float = ALIGN_MAX_Y, max_angle: float = ALIGN_MAX_ANGLE):
   """(y, heading) where the nearest roughly forward map line crosses x ahead, from car-frame segments, or None."""
   if not len(segments):
@@ -347,6 +380,8 @@ class BuildingMesh:
   # (C, 3): class (building_tiles.STOP_SIGN / TRAFFIC_SIGNALS / YIELD_SIGN), north, east in the frame of positions
   scenery: object = None      # birds_eye_scenery.SceneryMesh, in the frame of positions
   scenery_gpu: dict = dataclass_field(default_factory=dict)  # the renderer's uploaded buffers per scenery list
+  footprints: tuple = ()      # (north, east) ring of each building, in the frame of positions
+  bounds: np.ndarray = dataclass_field(default_factory=lambda: np.empty((0, 4), dtype=np.float32))  # (B, 4) n0, e0, n1, e1
 
 
 def building_mesh(tile) -> BuildingMesh:
@@ -357,7 +392,7 @@ def building_mesh(tile) -> BuildingMesh:
   size = meters / scale
   light = np.asarray(BUILDING_LIGHT, dtype=np.float64)
   light /= np.linalg.norm(light)
-  positions, colors = [], []
+  positions, colors, rings = [], [], []
   ln, le, lu = light.tolist()
   roof = tuple(c * (0.85 + 0.15 * lu) for c in BUILDING_ROOF) + (255,)
   # Convert once per tile. Most footprints have only four sides.
@@ -371,6 +406,7 @@ def building_mesh(tile) -> BuildingMesh:
     # Reverse clockwise exterior rings for the counter-clockwise ear clipper in (east, north).
     flat = [(x / EXTENT * size, -y / EXTENT * size) for x, y in reversed(ring)]
     top, base = float(tile.heights[b]), float(tile.bases[b])
+    rings.append(np.array([(n, e) for e, n in flat], dtype=np.float32))
     upper = [(n, e, top) for e, n in flat]
     for i, (e, n) in enumerate(flat):
       j = (i + 1) % len(flat)
@@ -399,7 +435,8 @@ def building_mesh(tile) -> BuildingMesh:
     extras = scenery_mesh(scene, size)
   return BuildingMesh((tile.key.z, tile.key.x, tile.key.y), frame,
                       np.asarray(positions, dtype=np.float32).reshape(-1, 3), np.asarray(colors, dtype=np.uint8).reshape(-1, 4),
-                      controls=controls, scenery=extras)
+                      controls=controls, scenery=extras, footprints=tuple(rings),
+                      bounds=np.array([(*r.min(axis=0), *r.max(axis=0)) for r in rings], dtype=np.float32).reshape(-1, 4))
 
 
 def _log_warning(*args) -> None:

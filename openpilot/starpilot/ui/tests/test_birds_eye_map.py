@@ -803,3 +803,41 @@ def test_one_way_pair_far_apart_is_left_alone():
   down = np.stack((north[::-1], np.full_like(north, 30.0)), axis=1)
   out = merge_carriageways([(MAJOR, up), (MAJOR, down)])
   assert np.allclose(out[0][1][:, 1], -30.0) and np.allclose(out[1][1][:, 1], 30.0)
+
+
+def _l_building():
+  from openpilot.starpilot.navigation import building_tiles as bt
+  from openpilot.starpilot.navigation.road_tiles import TileKey
+  ring = np.array([[0, 0], [60, 0], [60, 20], [20, 20], [20, 60], [0, 60]], dtype=np.float32)
+  mesh = bm.building_mesh(bt.BuildingTile(TileKey(15, 9082, 11975), ring, np.array([0, len(ring)]), np.array([7]), np.array([2])))
+  return mesh, mesh.bounds[0, 3] / 60.
+
+
+def test_points_inside_a_concave_footprint_are_found_with_the_map_as_drawn():
+  mesh, k = _l_building()
+  pose = (0.0, 0.0, 0.0)
+  solid, notch, away = (-10 * k, 40 * k), (-40 * k, 40 * k), (5., -5.)
+  assert bm.in_buildings([(mesh, pose)], [solid, notch, away]) == [True, False, False]
+  assert bm.in_buildings([(mesh, pose)], [(solid[0], solid[1] + 3.)], lateral=3.) == [True], 'the map shift moves the buildings'
+  assert bm.in_buildings([], [solid]) == [False]
+
+
+def test_ego_inside_a_building_fades_the_map_and_hides_its_buildings():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  mesh, k = _l_building()
+  view, _ = _renderer_with_scene()
+  now = [10.0]
+  view.clock = lambda: now[0]
+  view.map_underlay = SimpleNamespace(buildings=lambda: [(mesh, (-10 * k, 40 * k, 0.0))], pose_error_m=0.5, fix_age_ms=100.)
+  view._map_vis, view._map_locked = 1.0, True
+  view._check_buildings(now[0])
+  assert view._ego_in_building and view._map_doubt is False
+  view._confirm_jump(view._map_shift, 'camera', now[0])
+  assert view._map_doubt, 'the map is off: it fades'
+  view._buildings(None)
+  now[0] += ber.BUILDING_HOLD_S + 0.1
+  view.map_underlay.buildings = lambda: [(mesh, (500., 500., 0.0))]
+  view._check_buildings(now[0])
+  view._confirm_jump(view._map_shift, 'camera', now[0])
+  assert not view._ego_in_building and not view._map_doubt

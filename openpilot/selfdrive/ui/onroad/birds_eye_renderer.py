@@ -376,6 +376,9 @@ MAP_CAMERA_HOLD_S = 8.0       # s: after a camera match, keep its correction ins
 MAP_JUMP_M = 4.0              # m: a match this far from the drawn map is a different road, taken only once it repeats ...
 MAP_JUMP_AGREE_M = 1.5        # ... within this ...
 MAP_JUMP_CONFIRM_S = 1.0      # ... for this long
+BUILDING_CHECK_S = 0.25       # s between checks that the car and the cars it sees are not inside a map building
+BUILDING_CARS = 2             # cars inside buildings at once that show the map is off (one may be in a garage)
+BUILDING_HOLD_S = 2.0         # s the map stays faded and its buildings hidden after that
 FUSE_HOLD_S = 0.5             # s the last fused road is kept when one frame cannot be fused
 MAP_DOUBT_VIS = 0.35          # the map fades to this while its match or GPS position is in doubt
 MAP_DOUBT_POSE_M = 6.0        # m: GPS this far from wheel odometry puts the map in doubt
@@ -1648,6 +1651,9 @@ class BirdsEyeRenderer(Widget):
     self._map_lock_at = -math.inf
     self._map_vis = 0.0
     self._map_doubt = False
+    self._buildings_checked = -math.inf
+    self._building_conflict_until = -math.inf  # the map drew the car or the cars it sees inside buildings until then
+    self._ego_in_building, self._cars_in_buildings = False, 0
     self._fuse_good = None  # (geometry, when) of the last frame the map could be fused, held through brief misses
     self._map_jump: tuple[float, float] | None = None  # (lateral, since) of a far match waiting to repeat
     self._map_clock: float | None = None
@@ -2027,7 +2033,7 @@ class BirdsEyeRenderer(Widget):
                                 buildings=len(held[2]) if held is not None and held[1] is underlay else 0,
                                 objects=len(self.objects.shown), scene_valid=bool(scene.valid), car_fresh=self._car_fresh,
                                 leads=len(scene.leads or ()))
-      state = (fix, self._map_locked, fused, bool(scene.valid), self.objects.failed, self._map_doubt, self._street_on)
+      state = (fix, self._map_locked, fused, bool(scene.valid), self.objects.failed, self._map_doubt, self._street_on, self._ego_in_building)
       now = self.clock()
       if state != self._log_state and now - self._log_state_at >= 1.0:
         self._log_state, self._log_state_at = state, now
@@ -2035,14 +2041,16 @@ class BirdsEyeRenderer(Widget):
                          objects_failed=self.objects.failed, map_shift_m=round(self._map_shift[0], 2),
                          map_turn_deg=round(math.degrees(self._map_shift[1]), 2), v_ego=round(scene.v_ego or 0.0, 1),
                          align_source=self._align_source, map_doubt=self._map_doubt, street_base=self._street_on,
-                         map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene))
+                         map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene),
+                         ego_in_building=self._ego_in_building)
       if report is not None:
         from openpilot.common.swaglog import cloudlog
         gpu = bool(self.gpu_render and _gpu_pass_state)
         report.update(self._receiver.summary())
         report.update(map_lanes=self._map_lane_count, model_road_m=self._model_road_m(scene), map_shift_m=round(self._map_shift[0], 2),
-                      map_doubt=self._map_doubt, street_base=self._street_on)
-        report.update(self.objects.lanes.summary())
+                      map_doubt=self._map_doubt, street_base=self._street_on, ego_in_building=self._ego_in_building,
+                      cars_in_buildings=self._cars_in_buildings)
+        report.update(self.objects.lanes.summary(self._map_lane_count))
         self._receiver.reset()
         cloudlog.event("birds_eye_stats", gpu=gpu, **report)
         view3d_log.write("view_stats", gpu=gpu, **report)
@@ -5175,6 +5183,7 @@ class BirdsEyeRenderer(Widget):
       self._map_vis = max(MAP_DOUBT_VIS, self._map_vis - step) if self._map_vis > MAP_DOUBT_VIS else min(MAP_DOUBT_VIS, self._map_vis + step)
     else:
       self._map_vis = min(1.0, self._map_vis + step)
+    self._check_buildings(now)
     if self._map_locked and self._map_vis > .9 and not self.gpu_render:
       self._divider = self._divided_exit(self._map_segments, lateral, turn)
     self._street_span = self._measured_street(scene)
@@ -5203,6 +5212,8 @@ class BirdsEyeRenderer(Widget):
     """3D buildings from the map, extruded from their footprints and placed like the road lines, with the fences,
     walls and hedges. Drawn after the ground (a building always covers the ground behind it) with depth testing
     among themselves, before the cars."""
+    if self.clock() < self._building_conflict_until:
+      return
     got = [g for g in (self._building_tiles('buildings'), self._building_tiles('solids')) if g is not None]
     if got:
       self._draw_tile_meshes(view, got[0][0], [d for _, drawn in got for d in drawn], depth=True)
@@ -6089,6 +6100,26 @@ class BirdsEyeRenderer(Widget):
     self._exit_surface(scene, dt)
     return self._map_shift
 
+  def _check_buildings(self, now) -> None:
+    """The car and the cars the camera sees are on the road: one drawn inside a building means the map is off here."""
+    underlay = self.map_underlay
+    if underlay is None or self._map_vis <= 0.:
+      self._ego_in_building, self._cars_in_buildings = False, 0
+      return
+    if 0. <= now - self._buildings_checked < BUILDING_CHECK_S:
+      return
+    self._buildings_checked = now
+    from openpilot.starpilot.ui.birds_eye_map import in_buildings
+    cars = [(o.x, o.y) for o in self.objects.shown if o.cls == VEHICLE and o.alpha > .3 and o.unseen < .3 and not o.side]
+    try:
+      hits = in_buildings(self._tile_meshes(underlay), [(0.0, 0.0), *cars], *self._map_shift)
+    except Exception:
+      return
+    self._ego_in_building, self._cars_in_buildings = hits[0], sum(hits[1:])
+    if self._ego_in_building or self._cars_in_buildings >= BUILDING_CARS:
+      self._building_conflict_until = now + BUILDING_HOLD_S
+      self.stats.maximum('cars_in_buildings_max', self._cars_in_buildings)
+
   def _confirm_jump(self, target, source, now):
     """A match far from the drawn map holds the map where it is, faded, until the same match repeats."""
     underlay = self.map_underlay
@@ -6109,7 +6140,7 @@ class BirdsEyeRenderer(Widget):
         target, source, doubt = self._map_shift, 'held', True
       else:
         doubt = True
-    self._map_doubt = doubt
+    self._map_doubt = doubt or now < self._building_conflict_until
     return target, source
 
   def _ego_ground(self) -> None:
