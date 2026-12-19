@@ -1,8 +1,10 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const { readFileSync } = require('node:fs')
 const path = require('node:path')
+const { tmpdir } = require('node:os')
 const assert = require('node:assert/strict')
 const web = path.resolve(__dirname, '../../web')
+const tabs = JSON.parse(readFileSync(path.join(web, 'data/catalog.json'))).tools.find(tool => tool.path === '/navigation').children
 const place = { id: 'coffee', name: 'Coffee Shop', address: '123 Main Street', latitude: 40, longitude: -90 }
 const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestination', revision: '1',
   destination: null, favorites: [], recents: [], location: null, route: [], instruction: null }
@@ -32,14 +34,14 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
         return route.fulfill({ json: status })
       }
       if (pathname.startsWith('/api/')) return route.fulfill({ json: status })
-      if (pathname === '/' && new URL(request.url()).searchParams.has('shell')) return route.fulfill({ contentType: 'text/html', body:
-        `<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css">
-        <link rel="stylesheet" href="/css/galaxy.css"><link rel="stylesheet" href="/css/setup.css"><link rel="stylesheet" href="/css/settings.css"><link rel="stylesheet" href="/css/navigation.css"><div id="galaxy-app"></div><script type="module" src="/js/app.js"></script>` })
+      if (pathname === '/' && new URL(request.url()).searchParams.has('shell')) return route.fulfill({
+        contentType: 'text/html', body: readFileSync(path.join(web, 'index.html')),
+      })
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<meta name="viewport" content="width=device-width,initial-scale=1">
-        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"><link rel="stylesheet" href="/css/setup.css"><link rel="stylesheet" href="/css/settings.css"><link rel="stylesheet" href="/css/navigation.css"><main class="gx-content"><div id="app"></div></main>
+        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"><main class="gx-content"><div id="app"></div></main>
         <script type="module">import {createApp} from '/vendor/vue/vue.esm-browser.js';
         import {NavigationPage} from '/js/navigation.js';
-        window.navigation = createApp(NavigationPage,{mode:'local',unauthorized:()=>{}}).mount('#app');</script>` })
+        window.navigation = createApp(NavigationPage,{mode:'local',unauthorized:()=>{},tabs:${JSON.stringify(tabs)}}).mount('#app');</script>` })
       return route.fulfill({ body: readFileSync(path.join(web, pathname)),
         contentType: pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css' : pathname.endsWith('.json') ? 'application/json' : pathname.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream' })
     })
@@ -59,7 +61,7 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
       if (width < 400) {
         assert((await page.locator('.gx-navigation-map canvas').boundingBox()).height <= 300, 'phone map stays compact')
       }
-      await page.screenshot({ path: '/private/tmp/navigation-compact-' + width + '.png', fullPage: true })
+      await page.screenshot({ path: path.join(tmpdir(), 'navigation-compact-' + width + '.png'), fullPage: true })
     }
     await choices.getByRole('button', { name: 'Home', exact: true }).click()
     await page.waitForFunction(() => window.navigation.data.favorites[0]?.label === 'home')
@@ -75,16 +77,16 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
     await page.evaluate(() => window.navigation.client.load())
     await page.getByText('Using your last saved location to plan routes.', { exact: false }).waitFor()
     assert.equal(await search.isEnabled(), true, 'a saved location works online without downloaded maps')
-    assert.equal(await page.getByRole('link', { name: 'download maps for offline navigation views' }).count(), 0)
+    assert.equal(await page.getByRole('link', { name: 'Open offline maps' }).count(), 0)
     status.network = 'offline'
     await page.evaluate(() => window.navigation.client.load())
-    const offlineLink = page.getByRole('link', { name: 'download maps for offline navigation views' })
+    const offlineLink = page.getByRole('link', { name: 'Open offline maps' })
     await offlineLink.waitFor()
     assert.equal(await offlineLink.getAttribute('href'), '#/navigation/maps')
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-      await page.screenshot({ path: `/private/tmp/navigation-offline-${width}.png`, fullPage: true })
+      await page.screenshot({ path: path.join(tmpdir(), `navigation-offline-${width}.png`), fullPage: true })
     }
     await offlineLink.click()
     await page.getByText('Offline Map Management', { exact: true }).waitFor()
@@ -125,7 +127,7 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
           assert.notEqual(colors.background, 'rgba(0, 0, 0, 0)', 'selected tab uses the shared selected-button style')
         }
         await page.getByRole('button', { name: 'Destination', exact: true }).click()
-        await page.screenshot({ path: `/private/tmp/navigation-shell-${theme}-${width}.png`, fullPage: true })
+        await page.screenshot({ path: path.join(tmpdir(), `navigation-shell-${theme}-${width}.png`), fullPage: true })
       }
     }
     for (const pinned of [false, true]) {

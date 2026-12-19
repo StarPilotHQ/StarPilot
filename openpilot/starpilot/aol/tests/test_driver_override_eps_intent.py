@@ -154,3 +154,37 @@ def test_override_eps_missing_pair_cannot_renew_original_deadline(full_op, order
     assert (feedback.lateral_baseline_ns, feedback.lateral_source_ns) == original
     assert not receive(10_050_000_001, state=temporary, **fresh_half(10_050_000_001))
     assert not card.aol_card_intent.allowed_latch
+
+
+@pytest.mark.parametrize('fault', [None, 'permanent', 'invalid_native', 'unexpected_long', 'disarm'])
+def test_g70_eps_after_driver_releases_wheel_before_warning_arrives(fault):
+  from openpilot.common.params import Params
+  from openpilot.starpilot.aol.tests.test_classic_scc_profiles import params
+  from opendbc.car.hyundai.values import CAR
+
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    Params().put('LKASButtonControl', 9, block=True)
+    sd, _, drive, card, receive = case._ioniq_availability_callers(full_op=False, cp=params(CAR.GENESIS_G70, 0x391))
+    state = fixture.car_state()
+    state.steeringAngleDeg = -105.
+    for tick in range(2, 21):
+      state.steerFaultTemporary = 4 <= tick < 19
+      axis, _, command = drive(tick, observed_state=state, steering=tick == 2, gas=True,
+                               native_valid=tick != 3 or fault != 'invalid_native',
+                               native_request_long=tick == 3 and fault == 'unexpected_long')
+      assert axis.lateralActive == command.latActive == (not state.steerFaultTemporary and not (tick == 3 and fault == "invalid_native"))
+      if tick == 3:
+        # Card sees temporary EPS before the next selfdrived cycle publishes the withdrawal.
+        state.steerFaultTemporary = True
+        state.steerFaultPermanent = fault == 'permanent'
+        state.steeringDisengage = fault == 'disarm'
+        if fault:
+          assert not receive(10_030_000_000, state=state, axis=sd.pm.messages['aolAxisState'],
+                             event=sd.pm.messages['onroadEvents'])
+          return
+      assert receive(10_000_000_000 + tick * 10_000_000, state=state,
+                     axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents']), (tick, card.aol_card_intent.latch_clear_reason)
+      assert not command.longActive

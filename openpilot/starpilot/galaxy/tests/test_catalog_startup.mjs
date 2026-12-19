@@ -57,6 +57,14 @@ for (const hangInBody of [false, true]) {
   assert.equal(canceled, 42)
 }
 
+// A caller that already canceled must not dispatch a request.
+const canceledRequest = new AbortController()
+canceledRequest.abort()
+await assert.rejects(requestJson("/test", {
+  fetcher: () => assert.fail("canceled request was sent"),
+  request: { signal: canceledRequest.signal },
+}), { name: "AbortError" })
+
 // Exercise actual startup recovery and stale request ordering.
 const initializer = app.slice(app.indexOf("let startupGeneration = 0"), app.lastIndexOf("initialize()"))
 assert.ok(initializer.startsWith("let startupGeneration = 0"))

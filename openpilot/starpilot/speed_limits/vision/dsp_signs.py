@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+import ctypes
 import hashlib
 import json
 import logging
@@ -24,7 +25,8 @@ from openpilot.starpilot.speed_limits.vision.model import (
   _primary_regulatory_panel,
   require_cv2,
 )
-from openpilot.starpilot.speed_limits.vision.speed_face import MODEL_FILE, MODEL_SHA256, SpeedFaceVerifier
+from openpilot.starpilot.speed_limits.vision.speed_face import SharedSpeedFaceVerifier
+from openpilot.starpilot.speed_limits.vision.stop_signs import CapturedSignDetectorOutputs, CapturedStopDetectorOutputs
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore
 from openpilot.starpilot.vision_dsp import BUNDLED_DIRECTORY, ReplayNet
 
@@ -38,7 +40,7 @@ def supported(is_metric: bool) -> bool:
     return (
       Path('/AGNOS').is_file()
       and Path('/VERSION').read_text().strip() == '20.8.3'
-      and Path('/sys/firmware/devicetree/base/model').read_text().strip('\x00') == 'comma mici'
+      and Path('/sys/firmware/devicetree/base/model').read_text().strip('\x00') in ('comma tici', 'comma tizi', 'comma mici')
     )
   except OSError:
     return False
@@ -53,18 +55,56 @@ def checked_file(path: Path, digest: str) -> Path:
   return path
 
 
-class ProjectedDetector(VisionModelCore):
+def release_freed_memory() -> None:
+  # glibc keeps freed model buffers mapped until asked to return them.
+  try:
+    ctypes.CDLL(None).malloc_trim(0)
+  except (AttributeError, OSError):
+    pass
+
+
+class DspBound:
+  """Run CPU sign logic on DSP networks without loading the OpenCV models they replace."""
+
+  _dsp_reader = None
+
+  def _load_classifier_net(self):
+    return self._dsp_reader
+
+  def _classifier_logits_layer(self):
+    return 'digit_scores' if self.classifier_net is not None else None
+
+  def _validate_model_abi(self):
+    # Each DSP worker checks its tensor layout during its startup handshake.
+    pass
+
+
+class DspSignCore(DspBound, TrafficSignModelCore):
+  def __init__(self, joint, reader, face, *, speed_enabled: bool = True):
+    self._dsp_joint, self._dsp_reader, self._dsp_face = joint, reader, face
+    super().__init__(is_metric=False, speed_enabled=speed_enabled)
+
+  def _load_detector_net(self):
+    return (CapturedSignDetectorOutputs if self.speed_enabled else CapturedStopDetectorOutputs)(self._dsp_joint)
+
+  def _load_identity(self):
+    return SharedSpeedFaceVerifier(self._dsp_face)
+
+  def set_speed_enabled(self, enabled):
+    raise NotImplementedError('DSP sign cores keep the mode they were built with')
+
+
+class ProjectedDetector(DspBound, VisionModelCore):
   PROPOSAL_LOGIT_CALIBRATION = TrafficSignModelCore.PROPOSAL_LOGIT_CALIBRATION
   PUBLISHED_SCORE_MARGIN = TrafficSignModelCore.PUBLISHED_SCORE_MARGIN
 
-  def __init__(self, projection: Path):
-    self._projection = projection
+  def __init__(self, detector, reader, face):
+    self._dsp_detector, self._dsp_reader = detector, reader
     super().__init__(is_metric=False)
-    self._speed_face_filter = SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
+    self._speed_face_filter = SharedSpeedFaceVerifier(face)
 
   def _load_detector_net(self):
-    cv2 = require_cv2()
-    return cv2.dnn.readNetFromONNX(str(self._projection))
+    return self._dsp_detector
 
 
 class FrameNetworkCache:
@@ -96,7 +136,6 @@ class SelectiveSignals:
       manifest = json.loads(checked_file(TrafficSignModelCore.ASSET_DIR / 'dsp_manifest.json', MANIFEST_SHA256).read_text())
       for name, digest in manifest['runtime'].items():
         checked_file(directory / name, digest)
-      projection = checked_file(TrafficSignModelCore.ASSET_DIR / 'traffic_signs_us_speed_projection.onnx', manifest['speed_projection_sha256'])
       runner = directory / 'vision_runner'
       env = dict(os.environ, LD_LIBRARY_PATH=str(directory), ADSP_LIBRARY_PATH=f'{directory};/;/dsp/cdsp')
       # A V-ASM listener may already be serving FastRPC. Worker handshakes are authoritative.
@@ -154,25 +193,14 @@ class SelectiveSignals:
       self._shorten_negative_retries = True
       reader = self._speed_readers[0]
       face = FaceVerifier(load_sign('face'))
-      self._joint = TrafficSignModelCore(is_metric=False)
-      self._joint.net.net = joint
-      self._stop_screen = TrafficSignModelCore(is_metric=False, speed_enabled=False)
-      self._stop_screen.net.net = joint
-      self._stop_cpu = TrafficSignModelCore(is_metric=False, speed_enabled=False)
-      self._stop_cpu.net.net = joint
-      self._speed_cpu = ProjectedDetector(projection)
-      self._speed_cpu.net = verify
+      self._joint = DspSignCore(joint, reader, face)
+      self._stop_screen = DspSignCore(joint, None, face, speed_enabled=False)
+      self._stop_cpu = DspSignCore(joint, None, face, speed_enabled=False)
+      self._speed_cpu = ProjectedDetector(verify, reader, face)
       self._speed_cpu.temporal_tracking_enabled = True
-      self._joint.classifier_net = self._speed_cpu.classifier_net = reader
-      self._joint.classifier_logits_layer = self._speed_cpu.classifier_logits_layer = 'digit_scores'
-      joint_speed, joint_stop = self._joint._speed_face_filter, self._joint._stop_face_filter
-      stop_screen, stop_cpu = self._stop_screen._stop_face_filter, self._stop_cpu._stop_face_filter
-      if joint_speed is None or joint_stop is None or stop_screen is None or stop_cpu is None:
-        raise RuntimeError('DSP vision requires the speed and stop face filters')
-      joint_speed.net = self._speed_cpu._speed_face_filter.net = face
-      joint_stop.net = stop_screen.net = stop_cpu.net = face
       cv2 = require_cv2()
       self._plate_contrast = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(12, 8))
+      release_freed_memory()
     except BaseException:
       self.close()
       raise

@@ -77,6 +77,7 @@ def main():
     preview_authority = LiveContextSource(ui_state.params, messages=ui_state.sm,
                                           borrowed_messages=True, evidence_wait_ms=0)
     controllers = None if ui_state.replay_clock is not None else ControllerRuntime(ui_state.params, actions=layout.star._favorite_actions,
+                                    button_actions=layout.star.controller_button_actions,
                                     favorites=layout.star.favorites_owner.snapshot,
                                     invoke_favorite=layout.star.favorites_owner.invoke, authority=controller_authority, input_capture=game_input,
                                     vehicle=lambda: ui_state.CP, messages=lambda: ui_state.sm,

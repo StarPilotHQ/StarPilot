@@ -101,8 +101,12 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
   from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
 
-  # Keep an established brake transition armed during a recoverable EPS inhibit.
-  eps_pause = bool(feedback.tesla_brake_pause_ns and state.brakePressed and not state.cruiseState.available and state.steerFaultTemporary)
+  brake_pause_ns = feedback.tesla_brake_pause_ns
+  brake_recovery = bool(brake_pause_ns and (state.brakePressed or 0 <= now_ns - brake_pause_ns <= 500_000_000))
+  # An EPS inhibit can start after release, and its axis and event echoes arrive separately.
+  eps_pause = brake_recovery and (
+    state.steerFaultTemporary or 0 < feedback.tesla_brake_eps_ns <= now_ns <= feedback.tesla_brake_eps_ns + AXIS_MAX_AGE_NS)
+  eps_axis_inactive = eps_pause and not axis.lateralActive
   if (
     not latched
     or feedback.failed
@@ -120,8 +124,7 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
     or int(cp.safetyConfigs[0].safetyParam) & TeslaSafetyFlags.AOL_SCREEN_DISENGAGE_ON_BRAKE
     or any(event.pressed for event in state.buttonEvents)
     or str(axis.faultReason) != 'none'
-    or not axis.nativeAcknowledged
-    or not axis.desiredLateral
+    or not (axis.nativeAcknowledged and axis.desiredLateral or eps_axis_inactive)
     or axis.desiredLongitudinal
     or axis.longitudinalActive
     or not 0 < axis.sourceCarStateMonoTime <= axis.observedMonoTime <= now_ns
@@ -147,7 +150,7 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
   if (
     native is None
     or not native.pandaInventory
-    or not native.requestedLateral
+    or not (native.requestedLateral or eps_axis_inactive)
     or native.requestedLongitudinal
     or native.longitudinalAllowed
     or native.observedMonoTime < feedback.lateral_native_ns
@@ -163,13 +166,13 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
       if native_first:
         feedback.tesla_brake_native_ns = int(native.observedMonoTime)
       return native_first
-  elif state.cruiseState.available and native.lateralAllowed:
+  elif not brake_recovery or (state.cruiseState.available and native.lateralAllowed and not eps_pause):
     return False
-  elif not state.brakePressed and now_ns - feedback.tesla_brake_pause_ns > 500_000_000:
-    return False
+  if state.steerFaultTemporary:
+    feedback.tesla_brake_eps_ns = now_ns
   if state.brakePressed:
     feedback.tesla_brake_pause_ns = now_ns
-  if not native.lateralAllowed:
+  if native.requestedLateral and not native.lateralAllowed:
     feedback.tesla_brake_native_ns = int(native.observedMonoTime)
   return True
 

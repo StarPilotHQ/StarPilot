@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.gm import gmcan
-from opendbc.car.gm.values import CAR, DBC
+from opendbc.car.gm.values import CAR, DBC, VOLT_ASCM_CAMERA_BRAKE_BASE
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
 
@@ -47,6 +47,7 @@ class TestGmCameraAccPedal(unittest.TestCase):
       alternate = self.word in tuple(base + i for base in (0xE500, 0xE510, 0xE520, 0xE540, 0xE560) for i in (1, 3)) or self.word in (
         0xE101, 0xE103, 0xE111, 0xE113,
                                 0xE401, 0xE403, 0xE411, 0xE413, 0xE421, 0xE423, 0xE441, 0xE443, 0xE461, 0xE463,
+                                0xEA01, 0xEA03, 0xEA05, 0xEA07,
                                 0xE301, 0xE303, 0xE311, 0xE313, 0xE321, 0xE323, 0xE341, 0xE343, 0xE361, 0xE363,
                                 0xC171, 0xE201, 0xE203, 0xE211, 0xE213, 0xE221, 0xE223, 0xE241, 0xE243, 0xE261, 0xE263)
       gateway_f1 = self.word in (0xE301, 0xE303, 0xE321, 0xE323, 0xE341, 0xE343, 0xE361, 0xE363)
@@ -110,6 +111,53 @@ class TestGmCameraAccPedal(unittest.TestCase):
     checksum = (0x10000 - (mode << 12) - raw - idx) & 0xFFFF
     return libsafety_py.make_CANPacket(0x315, 2, bytes([(mode << 4) | (raw >> 8), raw & 255,
                                                      checksum >> 8, checksum & 255, idx]))
+
+  def test_volt_ascm_camera_brake_is_opt_in_and_preserves_safety(self):
+    for base, opt_in in ((0x4E07, 0xEA00), (0xE403, 0xEA01)):
+      with self.subTest(base=hex(base)):
+        self.init(opt_in)
+        if self.release:
+          self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(0, mode=1)))
+          self.assertEqual(self.safety.safety_fwd_hook(0, 0x123), -1)
+          continue
+        self.assertTrue(self.safety.safety_tx_hook(self.sdgm_hold(0, mode=1)))
+        self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(40)))
+        self.assertFalse(self.safety.safety_tx_hook(self.brake()))
+        self.assertEqual(self.safety.safety_fwd_hook(2, 0x315), -1)
+        self.observations(analog=opt_in == 0xEA01)
+        self.safety.set_controls_allowed(True)
+        self.assertTrue(self.safety.safety_tx_hook(self.sdgm_hold(40)))
+        self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(401)))
+        self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(0x315, 2, bytes(5))))
+        if opt_in == 0xEA01:
+          self.assertTrue(self.safety.safety_tx_hook(self.gas(-650)))
+          self.assertTrue(self.safety.safety_tx_hook(self.sdgm_hold(0, mode=1)))
+          self.assertTrue(self.safety.safety_tx_hook(self.pedal()))
+        self.init(base)
+        self.assertTrue(self.safety.safety_tx_hook(self.brake()))
+        self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(0, mode=1)))
+
+  def test_ascm_legacy_brake_bus_retains_auto_hold_and_release(self):
+    for word in (0xEA02, 0xEA03, 0xEA06, 0xEA07):
+      with self.subTest(word=hex(word)):
+        self.init(word)
+        hold = self.sdgm_hold(100)
+        if self.release:
+          self.assertFalse(self.safety.safety_tx_hook(hold))
+          self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(0, mode=1)))
+          continue
+        pedal = VOLT_ASCM_CAMERA_BRAKE_BASE[word] in (0xE423, 0xE463)
+        self.assertFalse(self.safety.safety_tx_hook(hold))
+        for _ in range(320):
+          self.observations(speed=100, sensor=pedal, analog=pedal)
+        self.observations(brake=True, sensor=pedal, analog=pedal)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(0x315, 0, bytes(hold.data[0:5]))))
+        self.assertTrue(self.safety.safety_tx_hook(hold))
+        self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(241, idx=1)))
+        self.observations(gas=True, sensor=pedal, analog=pedal)
+        self.assertFalse(self.safety.safety_tx_hook(self.sdgm_hold(100, idx=1)))
+        self.assertTrue(self.safety.safety_tx_hook(self.sdgm_hold(0, idx=1, mode=1)))
 
   def test_volt_sdgm_exact_compositions_and_cam_brake_credit(self):
     for base in (0xE500, 0xE520, 0xE540, 0xE560):

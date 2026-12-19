@@ -4,6 +4,7 @@ from openpilot.cereal import log, messaging
 from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.starpilot.navigation import nav_head_channel
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
 from openpilot.starpilot.ui.path_markers import PathMarkers, valid_lead_numbers
 from openpilot.starpilot.ui.rainbow_path import RainbowPath
 from openpilot.starpilot.ui.road_colors import lane_color, path_mode, solid_gradient
@@ -192,7 +193,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     cs = sm['carState']
     return (sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated and
             cs.canValid and not cs.canTimeout and
-            cs.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low) and
+            cs.gearShifter in FORWARD_GEARS and
             not (cs.parkingBrake or cs.accFaulted or cs.steerFaultPermanent or cs.espDisabled or cs.invalidLkasSetting))
 
   def _draw_disengaged_path(self, available: bool) -> None:

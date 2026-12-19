@@ -91,7 +91,7 @@ class TestConditionalStatus(unittest.TestCase):
     self.assertIsNone(projector.project(state, now_ns=NOW - 1, **arguments))
     self.assertIsNone(projector.project(state, now_ns=NOW, **{**arguments, 'selfdrive_experimental': False}))
 
-  def test_actual_snapshot_saved_gradient_and_same_frame_ack(self):
+  def test_live_snapshot_ignores_legacy_conditional_config_and_ack(self):
     with tempfile.TemporaryDirectory() as directory:
       params = Params(directory)
       params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.CEM))), block=True)
@@ -111,30 +111,9 @@ class TestConditionalStatus(unittest.TestCase):
       ui.sm.logMonoTime['starpilotSelfdriveState'] = NOW
       adapter = RuntimeSnapshotAdapter(ui)
       shown = adapter.build(ShellMode.ONROAD, now_ns=NOW)
-      self.assertEqual(shown.home.mode, HomeMode.CONDITIONAL_EXPERIMENTAL)
-      self.assertIsNotNone(shown.onroad.conditional_effective)
-      assert shown.onroad.conditional_effective is not None
-      self.assertEqual(shown.onroad.conditional_effective.reason, 'cem_speed')
+      self.assertEqual(shown.home.mode, HomeMode.EXPERIMENTAL)
+      self.assertIsNone(shown.onroad.conditional_effective)
       self.assertTrue(shown.onroad.longitudinal_active)
-
-      # Presentation keeps the same joined receipt across ordinary UI-frame
-      # gaps and stale health messages, without authorizing SLC commands.
-      ui.sm.alive['pandaStates'] = False
-      ui.sm.alive['deviceState'] = False
-      for service in ('carState', 'carControl'):
-        ui.sm.logMonoTime[service] = NOW - 50_000_000
-      held = adapter.build(ShellMode.ONROAD, now_ns=NOW)
-      self.assertEqual(held.onroad.conditional_effective, shown.onroad.conditional_effective)
-      self.assertTrue(held.onroad.camera_available)
-      self.assertFalse(held.onroad.slc_system_long_available)
-
-      ui.sm.logMonoTime['selfdriveState'] = SOURCE - 50_000_001
-      stale_join = adapter.build(ShellMode.ONROAD, now_ns=NOW)
-      self.assertIsNone(stale_join.onroad.conditional_effective)
-      self.assertEqual(stale_join.home.mode, HomeMode.CONDITIONAL_EXPERIMENTAL)  # Config remains independently truthful.
-      ui.sm.logMonoTime['selfdriveState'] = SOURCE
-      ui.sm['carControl'].longActive = False
-      self.assertIsNone(adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.conditional_effective)
 
   def test_stop_light_and_orange_border_share_accepted_stop_state(self):
     from openpilot.starpilot.ui.onroad import axis_status_color

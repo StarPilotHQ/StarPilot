@@ -103,3 +103,33 @@ def test_sierra_actual_lateral_callers_keep_main_intent_when_crossing_24mph(brak
       assert bool(command.latActive) == (mph > 7.)
       assert (log.OnroadEvent.EventName.belowEngageSpeed in sd.events.names) == (mph < 24.)
       assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names
+
+
+def test_volt_cc_idle_after_reverse_can_acknowledge_main_below_cruise_minimum():
+  from opendbc.car.gm.tests.test_volt_cc_gas import fixture as volt_fixture
+  cp, _, _ = volt_fixture()
+  cp.alternativeExperience = 32
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    sd, _, step = case._authority_callers(False, cp=cp, genuine_events=True)
+    sd.aol_settings = read_settings(sd.params)
+    cs = fixture.car_state()
+    cs.vEgo = cs.vEgoRaw = 5.
+    for tick in range(3):
+      axis, state, command = step(tick, observed_state=cs, latched=tick > 0, allowed=tick == 2,
+                                  native_request_lat=tick == 2, native_request_long=False, panda_controls_allowed=False)
+      assert log.OnroadEvent.EventName.belowEngageSpeed in sd.events.names
+      assert not state.enabled and not command.longActive and not axis.desiredLongitudinal
+      assert axis.nativeAcknowledged
+      assert axis.desiredLateral == (tick > 0)
+      assert command.latActive == (tick == 2)
+
+    # Factory cruise can still be reporting active while CANCEL is in flight.
+    for tick, kph in enumerate((41., 40., 38.6, 39., 38.), start=3):
+      cs.cruiseState.enabled = True
+      cs.vEgo = cs.vEgoRaw = kph / 3.6
+      axis, state, command = step(tick, observed_state=cs, native_request_long=tick in (4, 5), panda_controls_allowed=True)
+      assert axis.lateralActive and command.latActive
+      assert state.enabled == (tick < 5)
+      assert command.longActive == (tick == 4)

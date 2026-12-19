@@ -84,8 +84,8 @@ class TestBlendedStopping(unittest.TestCase):
     self.assertIsNone(LongControl(params()).extension)
     hdai = params()
     hdai.flags |= HyundaiFlags.USE_FCA.value
-    self.assertFalse(alpha_eligible(hdai))
-    self.assertIsNone(candidate_from_stock(hdai, alpha_requested=True, native_qualified=True))
+    self.assertTrue(alpha_eligible(hdai))
+    self.assertIsNone(candidate_from_stock(hdai, alpha_requested=True, native_qualified=False))
     hdaii = params('hdaii')
     hdaii.flags |= HyundaiFlags.USE_FCA.value
     self.assertTrue(alpha_eligible(hdaii))

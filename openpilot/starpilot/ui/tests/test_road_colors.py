@@ -254,7 +254,9 @@ def test_compact_available_path_requires_fresh_drive_calibration_and_hardware():
   sm.__getitem__.side_effect = services.__getitem__
   sm.all_checks.return_value = True
   with patch.object(compact, 'ui_state', NS(started=True, CP=NS(passive=False))):
-    assert compact.ModelRenderer._can_show_disengaged_path(sm)
+    for gear in ('drive', 'low', 'manumatic'):
+      cs.gearShifter = gear
+      assert compact.ModelRenderer._can_show_disengaged_path(sm)
     cs.brakePressed = True
     assert compact.ModelRenderer._can_show_disengaged_path(sm)
     cs.gearShifter = car.CarState.GearShifter.reverse

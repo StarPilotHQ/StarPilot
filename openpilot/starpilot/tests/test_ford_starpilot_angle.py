@@ -183,6 +183,18 @@ def test_small_signal_filter_is_left_right_symmetric():
     assert left.update(target, 25.) == -right.update(-target, 25.)
 
 
+@pytest.mark.parametrize('car,speed,gain', [
+  (CAR.FORD_F_150_LIGHTNING_MK1, 5., 1.64), (CAR.FORD_F_150_LIGHTNING_MK1, 13.5, 1.30),
+  (CAR.FORD_MUSTANG_MACH_E_MK1, 5., 1.30), (CAR.FORD_F_150_MK14, 5., 1.30),
+])
+def test_low_speed_turn_gain_is_platform_specific(car, speed, gain):
+  angle, cc, cs = controller(speed=speed, car=car)
+  for _ in range(60):
+    set_curve(angle, cc, cs, .01)
+    result = angle.update_angle_strategy(cc, cs, cc.actuators)
+  assert result.path_angle == pytest.approx(.01 * speed * gain, rel=1e-6)
+
+
 def test_candidate_uses_platform_defaults_not_hidden_bluepilot_tuning():
   from opendbc.bluepilot_lateral.params.param_store import ParamStore
   angle, _, _ = controller()

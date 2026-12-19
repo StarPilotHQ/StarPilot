@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from opendbc.car.gm.profiles import profiles_supported as gm_profiles_supported
 import hashlib
 
-from openpilot.starpilot.conditional_mode.manual import EXPERIMENTAL_MODE_ACTION, TRAFFIC_MODE_ACTION, ioniq6_media_eligible
+from openpilot.starpilot.conditional_mode.manual import TRAFFIC_MODE_ACTION, ioniq6_media_eligible
 from openpilot.starpilot.conditional_mode.preferences import MAX_DOCUMENT_BYTES, PreferenceError, decode_preferences
 from openpilot.starpilot.saved_document import WriteResult, commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -20,7 +20,7 @@ RUNTIME_KEYS = ("LKASButtonControl", "DistanceButtonControl", "LongDistanceButto
 CONFIG_KEY = "ConditionalModeConfig"
 SAFE_KEY = "SafeMode"
 MAX_SCALAR_BYTES = 8
-CHOICES = {"Off": b"0", "Cycle conditional mode": str(EXPERIMENTAL_MODE_ACTION).encode(),
+CHOICES = {"Off": b"0",
            "Toggle traffic mode": str(TRAFFIC_MODE_ACTION).encode(), "Switchback Mode": b"7"}
 _CANONICAL_ACTIONS = frozenset(str(value).encode() for value in range(16))
 
@@ -72,8 +72,6 @@ def assignment_capability(cp, key):
 def display_action(raw: bytes | None) -> tuple[str, tuple[str, ...], str]:
   if raw is None or raw == b"0":
     return "Off", tuple(CHOICES), ""
-  if raw == CHOICES["Cycle conditional mode"]:
-    return "Cycle conditional mode", tuple(CHOICES), ""
   if raw == b"7":
     return "Switchback Mode", tuple(CHOICES), ""
   if raw == CHOICES["Toggle traffic mode"]:
@@ -94,7 +92,7 @@ def runtime_map_ready(sources: ButtonSources, *, cp=None) -> bool:
 def commit_assignment(params, *, key: str, choice: str, expected: bytes | None,
                       dependencies: tuple[tuple[str, bytes | None], ...], authorized) -> WriteResult:
   if key not in (*MEDIA_KEYS, *DISTANCE_KEYS) or choice not in CHOICES or \
-     (key in DISTANCE_KEYS and choice == "Cycle conditional mode") or len(dependencies) != len(RUNTIME_KEYS) + 2 or \
+     len(dependencies) != len(RUNTIME_KEYS) + 2 or \
      tuple(name for name, _ in dependencies) != (CONFIG_KEY, SAFE_KEY, *RUNTIME_KEYS) or \
      dict(dependencies)[key] != expected:
     return WriteResult(False, False)

@@ -14,15 +14,15 @@ from openpilot.starpilot.aol.wire import IntentState, PandaSlot, SafetyState, en
 STAMP = 10_000_000_000
 
 
-def snapshot(cp, stamp, native, *, combined, names=(), controls_allowed=True, sequence=None, lateral_active=True):
+def snapshot(cp, stamp, native, *, combined, names=(), controls_allowed=True, sequence=None, lateral_active=True, desired_lateral=True, native_ack=True):
   wire = message('aolSafetyWire', native.observedMonoTime, 0)
   wire.aolSafetyWire = encode_safety(native)
   axis = message('aolAxisState', stamp)
   axis.aolAxisState = {'sessionId': 'axis', 'faultSessionId': 'axis', 'sequence': sequence if sequence is not None else 1 if combined else 2,
     'qualified': True, 'faultReason': 'none', 'observedMonoTime': stamp, 'sourceCarStateMonoTime': stamp,
     'validUntilMonoTime': stamp + 30_000_000, 'intentProducerSessionId': 'card', 'intentIntegrityEpoch': 1,
-    'desiredLateral': True, 'lateralActive': lateral_active, 'desiredLongitudinal': combined, 'longitudinalActive': combined,
-    'nativeAcknowledged': True, 'mode': 'combined' if combined else 'lateralOnly' if lateral_active else 'off'}
+    'desiredLateral': desired_lateral, 'lateralActive': lateral_active, 'desiredLongitudinal': combined, 'longitudinalActive': combined,
+    'nativeAcknowledged': native_ack, 'mode': 'combined' if combined else 'lateralOnly' if lateral_active else 'off'}
   pandas = message('pandaStates', stamp, 1)
   pandas.pandaStates[0] = {'safetyModel': 'tesla', 'safetyParam': cp.safetyConfigs[0].safetyParam,
     'alternativeExperience': 32, 'controlsAllowed': controls_allowed}
@@ -72,7 +72,7 @@ def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, bra
 
 
 @pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch',
-                                   'wrong_panda', 'expired', 'native_first', 'eps_pause'])
+                                   'wrong_panda', 'expired', 'native_first', 'eps_pause', 'release_eps', 'release_eps_override'])
 def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault):
   cp = screen_params(CAR.TESLA_MODEL_3, harness=False, long=True)
   apply_modern_aol(cp, True, False, fault == 'brake_disarm')
@@ -114,7 +114,7 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
     native_stamp += 10_000_000
     peers = snapshot(cp, native_stamp, denied, combined=False, controls_allowed=False, sequence=4,
                      names=names, lateral_active=False)
-  rejected = fault not in (None, 'expired', 'native_first', 'eps_pause')
+  rejected = fault not in (None, 'expired', 'native_first', 'eps_pause', 'release_eps', 'release_eps_override')
   assert feedback.observe(peers, cp, cs, native_stamp, intent_producer_session='card') is rejected
   if rejected:
     assert not feedback.tesla_brake_native_ns
@@ -137,6 +137,28 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
     cs.steerFaultTemporary = False
 
   cs.brakePressed = False
+  if fault in ('release_eps', 'release_eps_override'):
+    inhibited = native_stamp + 130_000_000
+    cs.steerFaultTemporary = True
+    cs.steeringDisengage = fault == 'release_eps_override'
+    eps = replace(denied, observedMonoTime=inhibited, validUntilMonoTime=inhibited+200_000_000,
+                  sourcePandaStatesMonoTime=inhibited)
+    peers = snapshot(cp, inhibited, eps, combined=False, controls_allowed=False,
+                     names=('wrongCarMode', 'pcmDisable'), sequence=4, lateral_active=False)
+    assert feedback.observe(peers, cp, cs, inhibited, intent_producer_session='card') is cs.steeringDisengage
+    if cs.steeringDisengage:
+      assert not feedback.tesla_brake_native_ns
+      return
+    assert feedback.tesla_brake_native_ns == inhibited
+
+    # The EPS state can clear before the axis and warning topics carry that recovery.
+    cs.steerFaultTemporary = False
+    echo = inhibited + 10_000_000
+    peers = snapshot(cp, echo, eps, combined=False, controls_allowed=False,
+                     names=('wrongCarMode', 'pcmDisable', 'steerTempUnavailable'), sequence=5,
+                     lateral_active=False, desired_lateral=False, native_ack=False)
+    assert not feedback.observe(peers, cp, cs, echo, intent_producer_session='card')
+
   if fault == 'expired':
     expired = native_stamp+500_000_001
     stale_pause = replace(denied, observedMonoTime=expired, validUntilMonoTime=expired+200_000_000,
@@ -150,7 +172,7 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
   cs.cruiseState.available = True
   granted = replace(denied, observedMonoTime=recovery, validUntilMonoTime=recovery+200_000_000,
                     sourcePandaStatesMonoTime=recovery, lateralAllowed=True)
-  assert not feedback.observe(snapshot(cp, recovery, granted, combined=False, controls_allowed=False, sequence=5), cp, cs,
+  assert not feedback.observe(snapshot(cp, recovery, granted, combined=False, controls_allowed=False, sequence=6), cp, cs,
                               recovery, intent_producer_session='card')
   assert not feedback.tesla_brake_native_ns
   intent = IntentState('card', 4, recovery, recovery, recovery+30_000_000, True, False, False, True, True)
@@ -201,3 +223,65 @@ def test_cancel_health_can_arrive_before_tesla_long_withdrawal_ack(axis_first, f
   peers = snapshot(cp, stamp, full, combined=not axis_first, names=names, controls_allowed=False, sequence=2)
   now = stamp + (31_000_000 if fault == 'expired' else 0)
   assert feedback.observe(peers, cp, cs, now, intent_producer_session='card') is (fault is not None)
+
+
+@pytest.mark.parametrize('screen', [False, True])
+@pytest.mark.parametrize('fault', [None, 'override', 'cancel', 'permanent', 'expired', 'wrong_panda', 'critical'])
+def test_standby_eps_recovery_waits_for_native_steering(screen, fault):
+  from openpilot.starpilot.tests.test_ford_reverse_intent import NOW, PRODUCER, change, native_change, sample
+
+  cp = screen_params(CAR.TESLA_MODEL_Y if screen else CAR.TESLA_MODEL_3, harness=screen, long=True)
+  apply_modern_aol(cp, True, screen, False)
+  cp.alternativeExperience = 32
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=12.)
+  cs.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+  sm, _ = sample(cp, NOW, NOW, 1)
+  assert not feedback.observe(sm, cp, cs, NOW, intent_producer_session=PRODUCER)
+  assert feedback.lateral_only_baseline
+
+  stamp = NOW + 10_000_000
+  cs.steerFaultTemporary = True
+  sm, _ = sample(cp, stamp, stamp, 2, active=False, requested=False, allowed=False, event_stamp=stamp)
+  change(sm, 'aolAxisState', lambda axis: setattr(axis, 'nativeAcknowledged', False))
+  events = message('onroadEvents', stamp, 2)
+  events.onroadEvents = [{'name': 'steerTempUnavailable', 'softDisable': True}, {'name': 'pcmDisable', 'userDisable': True}]
+  sm.messages['onroadEvents'] = events.as_reader()
+  assert not feedback.observe(sm, cp, cs, stamp, intent_producer_session=PRODUCER)
+  assert feedback.temporary_eps_event_ns == stamp
+
+  cs.steerFaultTemporary = False
+  cs.steerFaultPermanent = fault == 'permanent'
+  cs.steeringDisengage = fault == 'override'
+  if fault == 'cancel':
+    cs.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  now = stamp + (210_000_000 if fault == 'expired' else 10_000_000)
+  sm, native = sample(cp, now, now, 3, active=False, requested=False, allowed=False, event_stamp=stamp)
+  change(sm, 'aolAxisState', lambda axis: setattr(axis, 'nativeAcknowledged', False))
+  sm.messages['onroadEvents'] = events.as_reader()
+  sm.logMonoTime['onroadEvents'] = stamp
+  if fault == 'wrong_panda':
+    native_change(sm, native, pandaSerial='other')
+  if fault == 'critical':
+    events.onroadEvents[0].immediateDisable = True
+  assert feedback._temporary_host_intent_current(sm, cp, cs, sm['aolAxisState'], now, now,
+    latched=True, producer=PRODUCER) is (fault is None)
+  dropped = feedback.observe(sm, cp, cs, now, intent_producer_session=PRODUCER)
+  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.starpilot.car.tesla.screen_intent import TeslaScreenCardIntent
+  owner = TeslaScreenCardIntent(cp, AolSettings(True, 0, 9, 0, (0, 0, 0), (0, 0, 0)))
+  owner.update(structs.CarState(canValid=True, gearShifter='drive', cruiseState={'enabled': True, 'available': True}).as_reader(), now_ns=NOW)
+  assert owner.allowed_latch
+  owner.update(cs.as_reader(), now_ns=now, fault_active=dropped)
+  assert owner.allowed_latch is (fault is None)
+  if fault is None:
+    assert not native.lateralAllowed
+    pending = now + 10_000_000
+    sm, native = sample(cp, pending, pending, 4, active=False, requested=False, allowed=False, event_stamp=pending)
+    change(sm, 'aolAxisState', lambda axis: setattr(axis, 'desiredLateral', True))
+    assert not feedback.observe(sm, cp, cs, pending, intent_producer_session=PRODUCER)
+    assert not native.lateralAllowed
+    recovered = pending + 20_000_000
+    sm, native = sample(cp, recovered, recovered, 5, event_stamp=pending)
+    assert not feedback.observe(sm, cp, cs, recovered, intent_producer_session=PRODUCER)
+    assert native.lateralAllowed and not native.longitudinalAllowed

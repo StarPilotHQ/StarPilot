@@ -66,6 +66,26 @@ class TestStockAscmSteeringAuthority(unittest.TestCase):
   def test_exact_recorded_profile_enabled(self):
     self.assertTrue(self.monitor.enabled)
 
+  def test_radar_f1_ascm_pedal_warns_when_eps_does_not_accept_steering(self):
+    cp = params()
+    cp.flags |= int(GMFlags.PEDAL_LONG | GMFlags.VOLT_CAMERA_NO_ACCEL_POS)
+    cp.transmissionType = 'direct'
+    cp.pcmCruise = False
+    cp.openpilotLongitudinalControl = True
+    cp.alphaLongitudinalAvailable = True
+    cp.radarUnavailable = False
+    cp.safetyConfigs[0].safetyParam = 0xE403
+    self.monitor = SteeringAuthority(cp)
+    self.assertTrue(self.monitor.enabled)
+    for tick in range(41):
+      cs = self.step(tick, status=0)
+    self.assertTrue(cs.steerFaultTemporary)
+    self.assertTrue(self.monitor.latched)
+
+    cp.safetyConfigs[0].safetyParam = 0xE413
+    cp.openpilotLongitudinalControl = False
+    self.assertFalse(monitored_profile(cp))
+
   def test_both_brake_sources_radar_and_bsm_variants(self):
     for word in (0x205, 0x605, 0xA05, 0xE05):
       for bsm in (0, 16):

@@ -144,18 +144,12 @@ export const ToggleSearch = {
   },
   mounted() {
     this.onViewportChange = () => { if (this.state.open) this.measure() }
-    this.onDrivingModeChange = () => {
-      this.index.stop()
-      if (this.settingsEnabled && this.showResults) this.index.load()
-    }
-    globalThis.addEventListener("galaxy-driving-mode-changed", this.onDrivingModeChange)
     window.addEventListener("resize", this.onViewportChange)
     window.addEventListener("scroll", this.onViewportChange, true)
     document.addEventListener("pointerdown", this.onOutsidePointer, true)
   },
   beforeUnmount() {
     this.index.stop()
-    globalThis.removeEventListener("galaxy-driving-mode-changed", this.onDrivingModeChange)
     window.removeEventListener("resize", this.onViewportChange)
     window.removeEventListener("scroll", this.onViewportChange, true)
     document.removeEventListener("pointerdown", this.onOutsidePointer, true)
@@ -215,7 +209,7 @@ export const ToggleSearch = {
         @input="onInput" @focus="onFocus" @keydown="onKey">
       </div>
       <Teleport to="body">
-        <div v-if="showResults && state.rect" id="gx-toggle-search-results" ref="results" class="gx-search-results" :style="resultsStyle" role="listbox" aria-label="Galaxy search results">
+        <div v-if="showResults && state.rect" id="gx-toggle-search-results" ref="results" class="gx-search-results gx-popover" :style="resultsStyle" role="listbox" aria-label="Galaxy search results">
           <p v-if="state.status === 'loading' && !results.length" class="gx-search-results__status" role="status">Searching…</p>
           <button v-for="(hit, index) in results" :key="(hit.path || hit.page) + ':' + hit.label" type="button" role="option"
             :id="'gx-toggle-result-' + index" class="gx-search-results__item" :class="{active:index === state.active}"

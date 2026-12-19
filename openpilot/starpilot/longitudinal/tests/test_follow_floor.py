@@ -10,7 +10,7 @@ from openpilot.starpilot.longitudinal.profile_runtime import read_settings, read
 from openpilot.starpilot.longitudinal.upstream.planner import LongitudinalPlanner as StockPlanner
 from openpilot.starpilot.longitudinal.tests.test_profile_runtime import FrameSM
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages
-from openpilot.starpilot.conditional_mode.planner_host import selected_follow_time
+from openpilot.starpilot.longitudinal.profile_runtime import selected_follow_time
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, ApproachFrame
 
 

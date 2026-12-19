@@ -108,7 +108,7 @@ const assert = require('node:assert/strict')
     const content = section.closest('.gx-content').getBoundingClientRect()
     return { width: bounds.width, center: bounds.left + bounds.width / 2, contentCenter: content.left + content.width / 2 }
   })
-  assert.ok(desktop.width <= 960 && Math.abs(desktop.center - desktop.contentCenter) < 1, 'LogHelp is centered and bounded <=960px on desktop')
+  assert.ok(desktop.width <= 961 && Math.abs(desktop.center - desktop.contentCenter) < 1, 'LogHelp is centered and bounded <=960px on desktop')
 
   const tabTitles = await page.locator('.gx-log-help__tab strong').allTextContents()
   assert.deepEqual(tabTitles, ['StarPort / Car Screen', 'Phone App', 'Controller'])

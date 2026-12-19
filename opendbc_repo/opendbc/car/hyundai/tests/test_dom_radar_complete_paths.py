@@ -49,7 +49,7 @@ FROZEN_LAST_TARGETS = {'hyundai_genesis_g90_radar_generated': '006001a900003f38'
  'hyundai_mrr30_radar_generated': '0000000000000000000000000000000000000000000030005223fe383f000000',
  'hyundai_mrr35_radar_generated': '0000000000003000a921fe383f0000000000000000000000',
  'hyundai_mrrevo14f_radar_generated': 'ff030000559c871f',
- 'hyundai_radar_210_21f_generated': '0000000000000000000000000000000000000000000030005223fe383f000000'}
+ 'hyundai_radar_210_21f_generated': '29b4000000000000000000000000000000000000000030005223fe383f000000'}
 
 
 def factory(name, bus, start, count, length, lka, *, absent=False, wrong_bus=False):

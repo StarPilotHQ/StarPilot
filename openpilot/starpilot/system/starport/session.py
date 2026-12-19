@@ -956,6 +956,10 @@ class ProjectionSession(Session):
           done = True
       self.event("fix_action", action=action, done=done)
 
+  def car_bluetooth_address(self) -> str:
+    bluetooth = next((ch["bluetooth"] for ch in self.channels if "bluetooth" in ch), None) or {}
+    return str(bluetooth.get("car_address", ""))
+
   def link_handsfree(self) -> bool:
     """Connect hands-free to the address the car reports, then send the pairing request, as a wired phone does."""
     if self.connect_handsfree is None or not (self.bluetooth_channel is not None or self._open_bluetooth(pair=False)):

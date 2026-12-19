@@ -8,6 +8,7 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.gm.values import NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
@@ -42,13 +43,11 @@ from openpilot.starpilot.conditional_mode.ui_action import current_authority, fr
 from openpilot.starpilot.longitudinal.throttle_gate import ModelThrottleGate
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneChangeGap, project as project_lane_gap
-from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff, ExperimentalRelease, project as project_release
 from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
-from openpilot.starpilot.longitudinal.lead_behavior import adjust as adjust_lead_behavior
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
@@ -147,6 +146,9 @@ class LongitudinalPlanner:
                developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.,
                navigation_auto_drive: bool = False):
     self.CP = CP
+    self.last_gap_setting = None
+    self.next_gap_log_ns = 0
+    self.ev6_stopped_gap = CP.carFingerprint == HYUNDAI.KIA_EV6
     # Tesla: hold the true speed at which the car's own dash shows the set speed, learned per car (dash_speed.py)
     self.dash_speed = (tesla_dash_speed.DashSpeed(tesla_dash_speed.car_key(CP), now_s=clock_ns() * 1e-9)
                        if tesla_dash_speed.enabled(CP) else None)
@@ -176,7 +178,6 @@ class LongitudinalPlanner:
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.kona_distance_handoff = self.force_stop_distance_braking and kona_eligible(CP)
     self.lane_change_gap = LaneChangeGap()
-    self.experimental_release = ExperimentalRelease()
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -215,7 +216,6 @@ class LongitudinalPlanner:
              curve_provider: Callable[[float | None], CurveCeiling | None] | None = None,
              traffic_mode: bool | None = False, lane_change_policy: LaneChangePolicy | None = None,
              global_braking_response: str | None = None, selected_profiles: SelectedProfileTuning | None = None,
-             conditional_handoff: ConditionalHandoff | None = None,
              lead_approach_key: LeadApproachKey | None = None,
              force_stop_provider: Callable[[float], StopPlan] | None = None,
              faster_lead_takeoff: bool = False, takeoff_drive_id: int = 0,
@@ -380,10 +380,24 @@ class LongitudinalPlanner:
         follow_seconds=selected_follow, active=profile_eligible and not reset_state)
       if preap_acceleration_cap is not None:
         acceleration_cap = preap_acceleration_cap
+    selected_gap = selected_profiles.extra_stopped_gap_m if selected_profiles is not None else None
+    stopped_gap = (selected_gap or 0.0) if profile_eligible else 0.0
+    ev6_default = self.ev6_stopped_gap and profile_eligible and sm['selfdriveState'].experimentalMode
+    compensation = 0.0
+    if ev6_default:
+      # Give the EV6 more room for its slow final brake response. The MPC only shifts lead obstacles.
+      compensation = 1.524 * min(1.0, max(0.0, (10.0 - v_ego) / 3.0))
+    # The full profile document is excluded from route logs. Record only the resolved spacing inputs.
+    gap_setting = (selected_gap, profile_eligible, ev6_default)
+    if gap_setting != self.last_gap_setting or sample_now_ns >= self.next_gap_log_ns:
+      cloudlog.info({"event": "stoppedLeadGap", "selected_m": selected_gap, "eligible": profile_eligible,
+                     "ev6_default": ev6_default, "compensation_m": compensation, "mpc_input_m": stopped_gap + compensation})
+      self.last_gap_setting = gap_setting
+      self.next_gap_log_ns = sample_now_ns + 5_000_000_000
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
                     follow_seconds=follow if follow is not None else closer_follow if closer_follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
-                    extra_stopped_gap_m=(selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0),
+                    extra_stopped_gap_m=stopped_gap, stop_compensation_m=compensation,
                     stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history))
 
     # MPC has selected the actual follow time for this model cycle. Its solve
@@ -692,10 +706,11 @@ class LongitudinalPlanner:
                                             self.force_stop_plan.obstacle_m, action_t,
                                             self.force_stop_plan.model_approach_age_s, self.dt)
       candidates.append((stop_target, LongitudinalPlanSource.cruise, False))
+    if self.force_stop_plan.model_sign_accel is not None:
+      candidates.append((self.force_stop_plan.model_sign_accel, LongitudinalPlanSource.cruise, False))
     if sm['selfdriveState'].experimentalMode:
       candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 
-    mpc_source = self.mpc.source
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     extra_boost_ceiling = min(extra_boost_model, output_a_target)
     without_extra_boost = max(manual_model, personality_model)
@@ -704,22 +719,6 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
                                       (not sm['selfdriveState'].experimentalMode or self.a_cruise < output_a_target_e2e))
     self.output_should_stop = self.force_stop_plan.should_stop or any(should_stop for _, _, should_stop in candidates)
-    if conditional_handoff is None:
-      self.experimental_release.reset()
-    else:
-      mpc_lead_index = {LongitudinalPlanSource.lead0: 0, LongitudinalPlanSource.lead1: 1}.get(mpc_source)
-      release_cap = self.experimental_release.step(
-        conditional_handoff, project_release(sm, self.CP, sample_now_ns, lead_index=mpc_lead_index,
-                                             conditional_handoff=conditional_handoff),
-        previous_target=a_prev, target=output_a_target, follow_seconds=float(self.mpc.params[0, 4]),
-        blocked=bool(reset_state or self.output_should_stop or self.fcw))
-      if release_cap is not None:
-        output_a_target = min(output_a_target, release_cap)
-    output_a_target = adjust_lead_behavior(
-      target=output_a_target, sm=sm, cp=self.CP, now_ns=sample_now_ns, key=conditional_handoff,
-      follow_seconds=float(self.mpc.params[0, 4]), mpc_target=output_a_target_mpc,
-      cruise_target=self.a_cruise, model_target=output_a_target_e2e, stopping=self.output_should_stop,
-      force_stop=self.force_stop_plan.forcing, traffic_mode=traffic_mode, accel_min=ACCEL_MIN)
     if faster_lead_takeoff:
       # Dom takeoff bypasses the standstill cruise slew, never its final bounds.
       takeoff_max = accel_ceiling if sm['selfdriveState'].experimentalMode else get_max_accel(v_ego, faster_takeoffs)

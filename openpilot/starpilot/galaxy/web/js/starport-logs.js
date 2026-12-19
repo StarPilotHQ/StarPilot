@@ -82,12 +82,11 @@ export const SEND_URL = `${LOGS_URL}/send`
 export const MESSAGE_LIMIT = 60
 const POLL_MS = 1500
 
-// "Send StarPort logs": the device builds the same zip as Download all logs and posts it to the developer's Discord.
-// Only small JSON crosses the connection, so this also works over Bluetooth.
-export class StarPortLogSend {
+// Log operations share generation checks and a single pending poll.
+export class LogJobClient {
   constructor({ publish, unauthorized = () => {}, fetcher = (...args) => fetch(...args), schedule = (fn, ms) => setTimeout(fn, ms),
-    cancel = (id) => clearTimeout(id) }) {
-    Object.assign(this, { publish, unauthorized, fetcher, schedule, cancel })
+    cancel = (id) => clearTimeout(id) }, { url, interval, unavailable, retryPollFailure }) {
+    Object.assign(this, { publish, unauthorized, fetcher, schedule, cancel, url, interval, unavailable, retryPollFailure })
     this.active = false
     this.timer = null
     this.generation = 0
@@ -107,7 +106,7 @@ export class StarPortLogSend {
   }
 
   async call(options, generation) {
-    const response = await this.fetcher(SEND_URL, { cache: "no-store", credentials: "same-origin", ...options })
+    const response = await this.fetcher(this.url, { cache: "no-store", credentials: "same-origin", ...options })
     if (!this.active || generation !== this.generation) return null
     if (response.status === 401) {
       this.stop()
@@ -116,19 +115,13 @@ export class StarPortLogSend {
     }
     const body = await response.json().catch(() => null)
     if (!this.active || generation !== this.generation) return null
-    if (!response.ok) throw new Error(body?.error || "Sending StarPort logs is unavailable")
+    if (!response.ok) throw new Error(body?.error || this.unavailable)
     return body
-  }
-
-  apply(body) {
-    if (!this.active || !body) return
-    this.publish({ state: body.state, message: body.message || "", available: body.available !== false, fork: body.fork === true, error: "" })
-    this.queuePoll(body.state === "sending")
   }
 
   queuePoll(pending = true) {
     if (this.timer !== null) this.cancel(this.timer)
-    this.timer = this.active && pending ? this.schedule(() => { this.timer = null; this.poll() }, POLL_MS) : null
+    this.timer = this.active && pending ? this.schedule(() => { this.timer = null; this.poll() }, this.interval) : null
   }
 
   async poll() {
@@ -138,10 +131,24 @@ export class StarPortLogSend {
       this.apply(await this.call({}, generation))
     } catch (error) {
       if (this.active && generation === this.generation) {
-        this.publish({ error: error?.message || "Sending StarPort logs is unavailable" })
-        this.queuePoll()
+        this.publish({ error: error?.message || this.unavailable })
+        this.queuePoll(this.retryPollFailure)
       }
     }
+  }
+}
+
+// "Send StarPort logs": the device builds the same zip as Download all logs and posts it to the developer's Discord.
+// Only small JSON crosses the connection, so this also works over Bluetooth.
+export class StarPortLogSend extends LogJobClient {
+  constructor(options) {
+    super(options, { url: SEND_URL, interval: POLL_MS, unavailable: "Sending StarPort logs is unavailable", retryPollFailure: true })
+  }
+
+  apply(body) {
+    if (!this.active || !body) return
+    this.publish({ state: body.state, message: body.message || "", available: body.available !== false, fork: body.fork === true, error: "" })
+    this.queuePoll(body.state === "sending")
   }
 
   async send(message, discord = "") {

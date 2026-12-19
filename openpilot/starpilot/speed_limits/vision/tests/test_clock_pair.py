@@ -70,7 +70,7 @@ class TestClockPair(unittest.TestCase):
         sent = []
         ns = {'clock_pair_ns': lambda: pair, 'MAX_PAIR_SKEW_NS': observation.MAX_PAIR_SKEW_NS,
               'MAX_RESULT_AGE_NS': observation.MAX_RESULT_AGE_NS, 'STOP_MAX_AGE_NS': 1_500_000_000,
-              '_driving_model_ready': lambda sm, now, reason=reason: reason != 'DM', 'StopEvidence': Evidence,
+              '_inference_ready': lambda sm, now, reason=reason: reason != 'DM', 'StopEvidence': Evidence,
               'StopBox': Box, '_send': lambda pm, sent=sent, **kw: sent.append(kw)}
         publish = function(Path(observation.__file__).with_name('producer.py'), '_publish_ready_stop', ns)
         offset = pair[1] - pair[0]

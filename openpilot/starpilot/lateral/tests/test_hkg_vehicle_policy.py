@@ -418,3 +418,46 @@ def test_ev6_hda2_highway_arc_feedforward_keeps_steady_gain(alpha):
       setattr(policy, flag, True)
       assert policy.feedforward_context(1., accel, jerk, 0., 33.) == original
       setattr(policy, flag, False)
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_ev6_camera_scc_releases_path_correction_without_holding_old_steering(alpha, direction):
+  from opendbc.car import gen_empty_fingerprint
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x1CF] = 8
+  ci = interfaces[CAR.KIA_EV6]
+  cp = ci.get_params(CAR.KIA_EV6, fp, [], alpha, False, False)
+  assert cp.openpilotLongitudinalControl == alpha
+  policy = LatControlTorque(cp.as_reader(), ci(cp), .01, controller_mode=ControllerMode.STARPILOT).starpilot_extension.policy
+  speed = 23.
+  bank = .08
+  path = policy.ev6_hda1_path
+  path.update(.3 * direction)
+
+  for demand in (.05 * direction, 0., -.05 * direction):
+    policy.future_lateral_accel = demand
+    policy.ev6_hda1_weight = 1.
+    result = policy.feedforward_context(demand - bank, demand, 0., 0., speed)
+    scale = shaping.get_kia_ev6_ff_scale(demand, 0., speed) * shaping.get_kia_ev6_center_taper_scale(demand, speed)
+    expected = demand if demand * direction > 0. else 0.
+    assert result == pytest.approx((expected - bank) * scale)
+
+  value = .2 * direction
+  damped = policy.output_context(value, 0., 0., 0., speed)
+  policy.ev6_hda1_weight = 0.
+  assert damped == pytest.approx(.70 * policy.output_context(value, 0., 0., 0., speed))
+
+  # The extra taper must fade out for a curve and preserve steering direction.
+  for demand, weight in ((.35, 1.), (.6, .5), (.85, 0.)):
+    policy.future_lateral_accel = direction * demand
+    policy.ev6_hda1_weight = 1.
+    policy.feedforward_context(direction * demand, direction * demand, 0., 0., speed)
+    assert policy.ev6_hda1_weight == pytest.approx(weight)
+    output = policy.output_context(value, direction * demand, 0., 0., speed)
+    policy.ev6_hda1_weight = 0.
+    original = policy.output_context(value, direction * demand, 0., 0., speed)
+    assert output == pytest.approx(original * (1. - .30 * weight))
+    assert output * direction > 0.

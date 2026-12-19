@@ -108,7 +108,7 @@ export const GalaxyHotspot = {
         </div>
         <a class="gx-btn gx-btn--tonal" :href="snapshot.url">Open {{ snapshot.url }}</a>
       </div>
-      <details class="gx-hotspot__details gx-starport-wiki">
+      <details class="gx-hotspot__details gx-starport-wiki gx-disclosure">
         <summary>How hotspot access works</summary>
         <ul class="gx-install-benefits">
           <li><i class="bi bi-power" aria-hidden="true"></i><span>Starts automatically when enabled. Needs the comma on and Wi-Fi available.</span></li>

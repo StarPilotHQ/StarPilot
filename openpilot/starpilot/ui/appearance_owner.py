@@ -99,14 +99,14 @@ class AppearanceOwner:
                           source=raw, choices=("Off", "On"), available=parked and document is not None, default_value="On",
                           reason="On the comma screen only; StarPort has its own layout" if document is not None else
                                  "Repair the saved layout in Colors & Layout"),)
+      shown = document is not None and document["layouts"][str(profile)]["nav_card"]["enabled"]
+      rows += (FeatureRow(f"TurnByTurnAutoHide:{profile}", "Turn-by-turn only when needed",
+                          ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
+                          source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
+                          reason="Shrinks to the turn icon until a turn, maneuver or lane change is coming up" if shown else
+                                 "Turn on Turn-by-turn first" if document is not None else
+                                 "Repair the saved layout in Colors & Layout"),)
       if profile == Profile.COMPACT:
-        shown = document is not None and document["layouts"]["compact"]["nav_card"]["enabled"]
-        rows += (FeatureRow("TurnByTurnAutoHide", "Turn-by-turn only when needed",
-                            ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
-                            source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
-                            reason="Shrinks to a small nav icon until a turn, maneuver or lane change is coming up" if shown else
-                                   "Turn on Turn-by-turn first" if document is not None else
-                                   "Repair the saved layout in Colors & Layout"),)
         auto = shown and document.get("navAutoHide") is True
         rows += (FeatureRow("TurnByTurnPopout", "Turn-by-turn pop-out",
                             POPOUT_LABELS[document.get("navPopout", "card")] if document is not None else "Unavailable",
@@ -214,10 +214,10 @@ class AppearanceOwner:
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
       return result.committed and result.verified
-    if request.key == 'TurnByTurnAutoHide':
+    if request.key in ('TurnByTurnAutoHide:large', 'TurnByTurnAutoHide:compact'):
       raw, document = self._motion_source()
       if (document is None or request.expected != raw or request.value not in ('Off', 'On') or
-          not document['layouts']['compact']['nav_card']['enabled']):
+          not document['layouts'][request.key.split(':')[1]]['nav_card']['enabled']):
         return False
       if request.value == 'On':
         document['navAutoHide'] = True

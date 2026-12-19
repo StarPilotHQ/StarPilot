@@ -25,6 +25,9 @@ PEDAL_OVERRIDE_KEY = 'SLCOverrideMode'
 PEDAL_OVERRIDE_CHOICES = ('Resume the adjusted limit', 'Hold the speed you reached', 'Use your SET speed')
 PEDAL_OVERRIDE_BYTES = (b'0', b'1', b'2')
 WHEEL_OVERRIDE_KEY = 'SLCWheelOverride'
+VISION_MINIMUM_KEY = 'SLCVisionMinimumMPH'
+VISION_MINIMUM_MPH = (0, *range(5, 31))
+VISION_MINIMUM_BYTES = tuple(str(mph).encode() for mph in VISION_MINIMUM_MPH)
 
 
 class PedalOverride(IntEnum):
@@ -50,6 +53,7 @@ class Settings:
   # Tesla set-speed rule: SLC writes SET on this car (Comma can set speed on Tesla dashboard is on). The planner host
   # reads the switch; nothing saved under SLC's own keys sets it.
   set_speed_rule: bool = False
+  vision_minimum_mps: float = 0.0
 
 
 def _bool(values: Mapping[str, object], key: str, default: bool = False) -> bool:
@@ -98,9 +102,13 @@ def parse(values: Mapping[str, object]) -> Settings:
     pedal_override = values.get(PEDAL_OVERRIDE_KEY, PedalOverride.SPEED_REACHED.value)
     if type(pedal_override) is not int or pedal_override not in (0, 1, 2):
       pedal_override = PedalOverride.OFF.value
+    vision_minimum = values.get(VISION_MINIMUM_KEY, 0)
+    if type(vision_minimum) is not int or vision_minimum not in VISION_MINIMUM_MPH:
+      vision_minimum = 0
     return Settings(control, display, sel.SelectionPolicy(mode, slots, False), policy, offsets,
                     requested=control, advance_higher_seconds=higher, advance_lower_seconds=lower,
-                    pedal_override=PedalOverride(pedal_override), wheel_override=values.get(WHEEL_OVERRIDE_KEY) is True)
+                    pedal_override=PedalOverride(pedal_override), wheel_override=values.get(WHEEL_OVERRIDE_KEY) is True,
+                    vision_minimum_mps=vision_minimum * od.MPH_TO_MPS)
   except (ValueError, OverflowError) as error:
     return _disabled(str(error))
 
@@ -111,6 +119,9 @@ SAVED_KEYS = ("SpeedLimitController", "ShowSpeedLimits", "IsMetric", *SOURCE_PRI
 
 def read_params(params) -> Settings:
   values = {WHEEL_OVERRIDE_KEY: read_saved(params, WHEEL_OVERRIDE_KEY, 1) == (b'1', True)}
+  raw_minimum, readable_minimum = read_saved(params, VISION_MINIMUM_KEY, 2)
+  if readable_minimum and raw_minimum in VISION_MINIMUM_BYTES:
+    values[VISION_MINIMUM_KEY] = int(raw_minimum)
   raw_override, readable_override = read_saved(params, PEDAL_OVERRIDE_KEY, 1)
   if raw_override is not None or not readable_override:
     values[PEDAL_OVERRIDE_KEY] = int(raw_override) if readable_override and raw_override in PEDAL_OVERRIDE_BYTES else 0

@@ -104,8 +104,6 @@ class FeatureSettingsCompact:
         button = GreyBigButton(row.label.lower(), detail.lower())
         button.umbra_binary = boolean_value(row) if not row.page else None
         cards.append(button)
-    if page_name == FeaturePage.TORQUE and len(state.rows) == 1 and not state.rows[0].vehicle_fingerprint and state.rows[0].capability is None:
-      cards.append(GreyBigButton("Vehicle-specific controls", "Waiting for vehicle data · More settings appear when StarPilot recognizes a supported vehicle."))
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 

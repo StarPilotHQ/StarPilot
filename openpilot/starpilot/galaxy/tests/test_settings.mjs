@@ -11,7 +11,7 @@ function fixture() {
   let nextTimer = 0
   let unauthorized = 0
   const feed = new SettingsFeed({ publish: (state) => states.push(state), unauthorized: () => { unauthorized++ },
-    later: (fn, ms) => { assert.ok([1500, 3000, 4000].includes(ms)); const id = ++nextTimer; timers.set(id, { fn, ms }); return id },
+    later: (fn, ms) => { assert.ok([1500, 3000, 4000, 10000].includes(ms)); const id = ++nextTimer; timers.set(id, { fn, ms }); return id },
     cancelTimer: (id) => timers.delete(id),
     fetcher: (url, options) => new Promise((resolve) => requests.push({ url, options, resolve })) })
   async function reply(index, body, status = 200) { requests[index].resolve(response(body, status)); await flush() }
@@ -23,7 +23,7 @@ function fixture() {
     fn()
   }
   function firePoll() {
-    const entry = [...timers.entries()].find(([, timer]) => timer.ms === 1500)
+    const entry = [...timers.entries()].find(([, timer]) => [1500, 10000].includes(timer.ms))
     assert.ok(entry)
     timers.delete(entry[0]); entry[1].fn()
   }
@@ -33,6 +33,31 @@ function fixture() {
 const lane = { page: "lane", title: "Lane Centering", subtitle: "Saved preference", parked: true, view: "opaque-view",
   rows: [{ revision: "row-1", label: "Enable Lane Centering", value: "Off", available: true, action: true, page: "", confirm: false,
     choices: ["Off", "On"], step: 0, repairValue: "" }] }
+
+// Returning to a visited page renders it immediately, but its old view cannot be edited
+// until the server has supplied a fresh snapshot.
+{
+  const cache = new Map(), requests = [], states = []
+  const feed = new SettingsFeed({ cache, publish: state => states.push(state), later: () => 1, cancelTimer: () => {},
+    fetcher: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })) })
+  feed.start('hub')
+  requests[0].resolve(response({ ...lane, page: 'hub' })); await flush()
+  feed.load('lane')
+  requests[1].resolve(response(lane)); await flush()
+  feed.load('hub')
+  assert.equal(states.at(-1).status, 'refreshing')
+  assert.equal(states.at(-1).data.page, 'hub')
+  await feed.preview(0, 1)
+  assert.equal(requests.length, 3)
+  requests[2].resolve(response({ ...lane, page: 'hub', view: 'fresh' })); await flush()
+  assert.equal(states.at(-1).data.view, 'fresh')
+  feed.stop()
+  feed.start('lane')
+  assert.equal(states.at(-1).data.page, 'lane')
+  assert.equal(states.at(-1).status, 'refreshing')
+  requests[3].resolve(response(lane)); await flush()
+  feed.stop()
+}
 
 const normal = fixture()
 normal.feed.start()
@@ -168,6 +193,18 @@ const cardsFor = () => {
   return SettingsPage.computed.rowCards.call(view).map(({ title, entries }) => [title, entries.map(({ index }) => index)])
 }
 assert.deepEqual(cardsFor(), [["", [0]], ["StarPort", [2, 3]]], "a heading row starts its own card")
+
+// Every Tesla control sits under a heading, so Wheel Controls has no empty first card there. Other pages keep theirs.
+const headedCards = (page, control) => {
+  const rows = [{ id: "heading:tesla_assign_wheel", label: "Right Scroll Wheel", value: "", reason: "How these work.", heading: true },
+    { id: control, label: "Nudge left", value: "Unassigned", reason: "" }]
+  const view = { state: { data: { page, rows } }, initialPage: "hub", activeSection: {} }
+  view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+  return SettingsPage.computed.rowCards.call(view).map(({ title, desc }) => [title, desc || ""])
+}
+assert.deepEqual(headedCards("wheel", "tesla_input:right_wheel_left"), [["Right Scroll Wheel", "How these work."]])
+assert.deepEqual(headedCards("wheel", "wheel:distance"), [["", ""], ["Right Scroll Wheel", "How these work."]])
+assert.deepEqual(headedCards("vehicle", "tesla_input:right_wheel_left").length, 2)
 
 const experimentRows = [{ label: "Stay on Wi-Fi", value: "On", reason: "" }, { key: "heading:experiments", label: "Specific car experiments", value: "", reason: "", heading: true, collapsed: true },
   { label: "Try experimental fixes", value: "Off", reason: "" }]

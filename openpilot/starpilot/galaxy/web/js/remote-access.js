@@ -135,7 +135,7 @@ export const RemoteAccess = {
       <div class="gx-remote-head__copy">
         <div class="gx-remote-head__title">
           <h3>{{ title }}</h3>
-          <span v-if="mode === 'local' && !loading" class="gx-starport-pill" :class="paired ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ paired ? 'Paired' : 'Not paired' }}</span>
+          <span v-if="mode === 'local' && !loading" class="gx-starport-pill gx-pill gx-pill--dot" :class="paired ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ paired ? 'Paired' : 'Not paired' }}</span>
         </div>
         <p>{{ paired && !detailsOpen ? 'Firestar Link active when away from your comma.' : 'Use a Firestar Link in the app or browser when you are away from your comma. Both devices need Internet.' }}</p>
       </div>
@@ -151,7 +151,7 @@ export const RemoteAccess = {
         <template v-if="paired">
           <GxNotice v-if="!tunnelClientAvailable" tone="warn">Remote access is not ready on this comma yet.</GxNotice>
           <BluetoothNotice v-if="bluetooth" feature="Galaxy QR code">Your Galaxy link remains available below.</BluetoothNotice>
-          <div class="gx-remote-list">
+          <div class="gx-remote-list gx-list">
             <div class="gx-row gx-row--borderless gx-remote-row">
               <div class="gx-remote-row__body">
                 <span class="gx-row__label">Browser link</span>

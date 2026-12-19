@@ -32,6 +32,8 @@ class Adjustment:
     self.expected = 0
     self.previous = 0
     self.sent_at = 0
+    self.next_button_frame = 0
+    self.button_phase = 0
     self.awaiting = False
 
   def step(self, now, identity, action, speed, target, *, send_window=True):
@@ -74,7 +76,7 @@ class Adjustment:
       self.previous = speed
     if not send_window or now - self.sent_at < STEP_NS:
       return None
-    self.retried |= retry
+    self.retried = retry
     self.expected = speed + (1 if target > speed else -1)
     self.sent_at = now
     self.awaiting = True
@@ -118,10 +120,16 @@ class Adjustment:
           max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
         identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
                     str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
-    button = self.step(now, identity, action, speed, target, send_window=now - button_ns <= BUTTON_SEND_AGE_NS)
+    send_window = now - button_ns <= BUTTON_SEND_AGE_NS
+    if self.retry_missed_step:
+      send_window = send_window and card.CI.CC.frame >= self.next_button_frame
+    button = self.step(now, identity, action, speed, target, send_window=send_window)
     if button is None:
       return None
     controller = card.CI.CC
+    if self.retry_missed_step:
+      self.next_button_frame = controller.frame + (21, 22, 21)[self.button_phase]
+      self.button_phase = (self.button_phase + 1) % 3
     address, data, bus = create_buttons(controller.packer, card.CP, controller.CAN, (int(buttons['COUNTER']) + 1) % 15, button)
     return CanData(address, bytes((button_crc(data[1:]),)) + data[1:], bus)
 

@@ -151,11 +151,11 @@ class TrafficOwnerTests(unittest.TestCase):
 
   def test_card_event_has_own_queue_and_100ms_expiry(self):
     event = self.event(1, NOW)
-    slc, curve, manual, traffic = (deque() for _ in range(4))
-    queue_cruise_event(event, slc, curve, manual, traffic)
-    self.assertEqual((len(slc), len(curve), len(manual), len(traffic)), (0, 0, 0, 1))
+    slc, curve, traffic = (deque() for _ in range(3))
+    queue_cruise_event(event, slc, curve, traffic)
+    self.assertEqual((len(slc), len(curve), len(traffic)), (0, 0, 1))
     self.assertIs(current_traffic_event(traffic, NOW, NOW - 5_000_000), event)
-    queue_cruise_event(event, slc, curve, manual, traffic)
+    queue_cruise_event(event, slc, curve, traffic)
     self.assertIsNone(current_traffic_event(traffic, NOW + 100_000_000, NOW + 100_000_000))
 
   def test_toggle_retains_intent_only_through_fresh_same_drive_authority(self):

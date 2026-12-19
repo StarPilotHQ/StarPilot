@@ -60,6 +60,49 @@ statusOnly.feed.action("check")
 assert.equal(statusOnly.requests.length, 1)
 statusOnly.feed.stop()
 
+// A foreground status timeout preserves the last sample and retries without a reload.
+const statusTimeout = fixture()
+statusTimeout.feed.start()
+await statusTimeout.reply(0, snapshot())
+statusTimeout.fire(5000)
+statusTimeout.fire(5000)
+const reconnecting = statusTimeout.states.at(-1)
+assert.equal(reconnecting.data.installed.commit, installed.commit)
+assert.equal(reconnecting.error, "")
+assert.equal(reconnecting.refreshingStatus, true)
+assert.equal(SoftwarePage.computed.updateBanner.call(reconnecting).message, "Reconnecting to the updater…")
+statusTimeout.feed.action("check")
+assert.equal(statusTimeout.requests.length, 2)
+statusTimeout.fire(2000)
+await statusTimeout.reply(2, snapshot())
+assert.equal(statusTimeout.states.at(-1).refreshingStatus, false)
+
+// Hiding the page cancels only a read, and returning asks for a fresh snapshot.
+statusTimeout.fire(5000)
+statusTimeout.feed.setVisible(false)
+assert.equal(statusTimeout.requests[3].options.signal.aborted, true)
+assert.equal(statusTimeout.timers.size, 0)
+statusTimeout.feed.setVisible(true)
+assert.equal(statusTimeout.requests.length, 5)
+assert.equal(statusTimeout.requests[4].options.method, undefined)
+await statusTimeout.reply(4, snapshot())
+
+// An action can survive hiding the tab. A lost reply triggers status reads only.
+statusTimeout.feed.action("check")
+statusTimeout.feed.setVisible(false)
+assert.equal(statusTimeout.requests[5].options.signal.aborted, false)
+statusTimeout.fire(12000)
+assert.equal(statusTimeout.timers.size, 0)
+statusTimeout.feed.setVisible(true)
+const confirming = statusTimeout.states.at(-1)
+assert.equal(confirming.uncertain, true)
+assert.equal(SoftwarePage.computed.updateProgress.call({ ...confirming, initialChecking: true }), null)
+assert.equal(SoftwarePage.computed.updateBanner.call(confirming).message, "Waiting for the device to confirm the last action…")
+await statusTimeout.reply(6, snapshot({ operations: { ...operations, request: request("check") } }))
+assert.equal(statusTimeout.states.at(-1).uncertain, false)
+assert.equal(statusTimeout.requests.filter(({ options }) => options.method === "POST").length, 1)
+statusTimeout.feed.stop()
+
 const unavailable = fixture()
 unavailable.feed.start()
 assert.equal(unavailable.states.at(-1).status, "loading")
@@ -72,6 +115,35 @@ await unavailable.reply(1, snapshot())
 assert.equal(unavailable.states.at(-1).status, "ready")
 assert.equal(unavailable.states.at(-1).error, "")
 unavailable.feed.stop()
+
+// A transient 503 while opening must stay in the loading state after mounted() ends.
+const initialView = { initialChecking: false, status: "loading", error: "", requestMessage: () => "" }
+assert.equal(SoftwarePage.computed.updateBanner.call(initialView), null)
+assert.equal(SoftwarePage.computed.updateProgress.call(initialView).label, "Reading update status")
+
+// An initial automatic check can be accepted before its response snapshot fails.
+const checkUnavailable = fixture(true, () => assert.fail("metadata status loss is not a restart"))
+checkUnavailable.feed.start()
+await checkUnavailable.reply(0, snapshot())
+checkUnavailable.feed.action("check")
+await checkUnavailable.reply(1, { error: "Software updates are unavailable" }, 503)
+const confirmingCheck = checkUnavailable.states.at(-1)
+assert.equal(confirmingCheck.error, "")
+assert.equal(confirmingCheck.uncertain, true)
+assert.equal(SoftwarePage.computed.updateBanner.call(confirmingCheck).message,
+  "Waiting for the device to confirm the last action…")
+checkUnavailable.fire(1000)
+await checkUnavailable.reply(2, snapshot({ operations: { ...operations, request: request("check", "complete", "Dom") } }))
+assert.equal(checkUnavailable.states.at(-1).uncertain, false)
+assert.equal(checkUnavailable.requests.filter(({ options }) => options.method === "POST").length, 1)
+checkUnavailable.fire(5000)
+await checkUnavailable.reply(3, { error: "Software status is unavailable" }, 503)
+assert.equal(checkUnavailable.states.at(-1).error, "")
+assert.equal(checkUnavailable.states.at(-1).refreshingStatus, true)
+checkUnavailable.fire(2000)
+await checkUnavailable.reply(4, snapshot())
+assert.equal(checkUnavailable.states.at(-1).refreshingStatus, false)
+checkUnavailable.feed.stop()
 
 const persistentUnavailable = fixture()
 persistentUnavailable.feed.start()
@@ -573,7 +645,7 @@ const updateView = { ...SoftwarePage.data(), data: snapshot(), operations: { ...
 for (const key of ['pending', 'reportedProgress', 'metadataProgress', 'backgroundProgress', 'updateProgress', 'updateAvailable', 'osUpdateRequired', 'updateBanner', 'repositoryUrl', 'commitUrl', 'commitsUrl']) {
   Object.defineProperty(updateView, key, { get: () => SoftwarePage.computed[key].call(updateView) })
 }
-assert.equal(updateView.updateProgress.label, 'Checking for updates')
+assert.equal(updateView.updateProgress.label, 'Reading update status')
 assert.equal(updateView.updateBanner, null)
 updateView.initialChecking = false
 assert.deepEqual(updateView.updateBanner, { tone: 'success', message: 'Update Available' })
@@ -759,7 +831,7 @@ for (const [status, payload, unauthorized] of [
   f.feed.action('update', 'Dom')
   await f.reply(1, payload, status)
   assert.equal(f.unauthorized, Number(unauthorized))
-  if (!unauthorized) assert.equal(f.states.at(-1).error, payload.error)
+  if (!unauthorized) assert.equal(f.states.at(-1).error, payload.error === "Updater status is unavailable" ? "" : payload.error)
   f.feed.stop()
 }
 console.log('Software status and tunnel-envelope regressions passed')

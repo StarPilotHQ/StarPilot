@@ -351,7 +351,12 @@ class Runtime:
             self._last_vision_eof_boot = eof_boot
             self._last_vision_episode = episode
         if self.vision_control_qualified or self.vision_display_qualified:
-          values[sel.Source.VISION] = self.vision_diagnostic
+          candidate = self.vision_diagnostic.candidate
+          # Camera speed is Float32. Do not reject a sign equal to the configured cutoff.
+          if self.settings.enabled and candidate is not None and candidate.speed_mps + 1e-5 < self.settings.vision_minimum_mps:
+            values[sel.Source.VISION] = acc.Observation(acc.ObservationKind.ABSENT)
+          else:
+            values[sel.Source.VISION] = self.vision_diagnostic
       else:
         self.vision_diagnostic = acc.Observation(acc.ObservationKind.STALE)
     elif self.vision_enabled and sm.logMonoTime.get('slcVisionObservation', 0):

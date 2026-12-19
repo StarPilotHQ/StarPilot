@@ -282,7 +282,7 @@ export const RouteWorkspace = {
       <div class="gx-route-workspace__body">
       <section class="gx-card gx-route-workspace__viewer" aria-label="Route viewer">
         <div class="gx-route-workspace__toolbar">
-          <div class="gx-tabs gx-route-workspace__modes" aria-label="Viewing mode">
+          <div class="gx-tabs gx-route-workspace__modes gx-segmented" aria-label="Viewing mode">
             <button class="gx-btn gx-btn--tonal" :aria-pressed="viewMode === 'footage'" :disabled="changingMode || exports.busy" @click="changeMode('footage')"><i class="bi bi-camera-video" aria-hidden="true"></i>Footage</button>
             <button class="gx-btn gx-btn--tonal" :aria-pressed="viewMode === 'replay'" :disabled="changingMode || exports.busy" @click="changeMode('replay')"><i class="bi bi-play-circle" aria-hidden="true"></i>Replay with UI</button>
           </div>
@@ -327,7 +327,7 @@ export const RouteWorkspace = {
               </div>
               <GxNotice v-if="exports.error" tone="danger">{{ exports.error }}</GxNotice><p v-if="exports.running && !job" class="gx-note">Another route is being exported. Open it from Routes to check progress.</p>
             </template>
-            <details class="gx-route-workspace__help"><summary>{{ viewMode === 'footage' ? 'About footage downloads' : 'Export details · offroad only' }}</summary>
+            <details class="gx-route-workspace__help gx-disclosure"><summary>{{ viewMode === 'footage' ? 'About footage downloads' : 'Export details · offroad only' }}</summary>
               <p v-if="viewMode === 'footage'" class="gx-note">Original footage, without the driving interface. Route video joins the saved segments for this camera.<template v-if="cameras.includes(camera) && !route.footageDownloads?.[camera]"> Combined downloads are limited to 512 MB; download individual segments for larger routes.</template></p>
               <p v-else class="gx-note">Camera + driving interface in one MP4. Uses the saved replayable coverage; missing ranges are skipped. Export runs at normal speed and continues when you leave this view. Preview stops while rendering.</p>
             </details>
@@ -362,7 +362,7 @@ export const RouteWorkspace = {
         <template v-else-if="infoMode === 'files'">
           <div class="gx-route-workspace__file-group"><h3>Segment {{ segment.number }}</h3><div class="gx-actions"><a v-for="filename in segment.logFiles || []" :key="filename" class="gx-btn gx-btn--tonal" :href="logUrl(segment.segmentName, filename)" :download="segment.segmentName + '-' + filename"><i class="bi bi-download" aria-hidden="true"></i>{{ filename }}<span v-if="segment.logBytes?.[filename]"> · {{ formatBytes(segment.logBytes[filename]) }}</span></a><span v-if="!segment.logFiles?.length" class="gx-note">No logs saved for this segment.</span></div>
             <p class="gx-note">{{ availableFiles(segment.files).join(' · ') }}</p>
-            <details v-if="hasVideo(segment.files)" class="gx-route-workspace__help"><summary>Segment actions</summary><button class="gx-btn gx-btn--tonal gx-recordings__danger" :disabled="deleting !== null || exports.running" @click="confirmDeleteVideos(segment)">Delete segment videos</button></details>
+            <details v-if="hasVideo(segment.files)" class="gx-route-workspace__help gx-disclosure"><summary>Segment actions</summary><button class="gx-btn gx-btn--tonal gx-recordings__danger" :disabled="deleting !== null || exports.running" @click="confirmDeleteVideos(segment)">Delete segment videos</button></details>
           </div>
           <div class="gx-route-workspace__file-group gx-route-workspace__route-files"><h3>Saved route</h3><div class="gx-actions"><a v-if="route.logArchiveAvailable" class="gx-btn gx-btn--tonal" :href="logArchiveUrl(routeId)" :download="routeId + '-logs.tar'">Download all logs (.tar)</a><a v-if="connect" class="gx-btn gx-btn--tonal" :href="connect" target="_blank" rel="noopener noreferrer">Open in connect</a></div><p v-if="!route.logArchiveAvailable && route.segments.some(item => item.logFiles?.length)" class="gx-note">A combined log archive is unavailable. Download individual log files above.</p></div>
         </template>

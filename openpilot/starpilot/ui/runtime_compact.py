@@ -91,7 +91,7 @@ class StarMiciMainLayout(MiciMainLayout):
       return self._compact_panels[runtime.Destination.TOGGLES]
 
     return self.star.native_favorite_actions(
-      lambda: self._on_bookmark_clicked() or True, lambda index: panel().request_personality(index), lambda: panel().request_experimental()
+      lambda: self._on_bookmark_clicked() or True, lambda index: panel().request_personality(index)
     )
 
   def poll_home_ignition(self, ignition: bool) -> None:

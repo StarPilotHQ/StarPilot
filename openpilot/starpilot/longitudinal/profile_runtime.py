@@ -483,3 +483,12 @@ class ProfileHost:
       self.disabled = False
       return None
     return resolve(self.settings, personality, v_ego, CP, traffic_mode=traffic_mode)
+
+
+def selected_follow_time(planner) -> float | None:
+  """Read the time the native MPC actually selected in this model cycle."""
+  try:
+    value = float(planner.mpc.params[0, 4])
+  except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+    return None
+  return value if math.isfinite(value) and 0.5 <= value <= 3.0 else None

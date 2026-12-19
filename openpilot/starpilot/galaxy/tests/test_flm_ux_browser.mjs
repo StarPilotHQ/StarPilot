@@ -320,6 +320,8 @@ try {
     for (const theme of ['dark', 'light']) {
       await execute('document.documentElement.dataset.theme=arguments[0]', theme)
       await change('ideas');await layout(`${width}/${theme}/overview`)
+      const overviewColumns = await execute('return getComputedStyle(document.querySelector(".gx-tuner__overview-grid")).gridTemplateColumns.split(" ").length')
+      assert.equal(overviewColumns, width <= 1040 ? 1 : 2, 'Overview cards stack on narrow screens and share the row on desktop')
       assert.equal(await execute('return scrollY'),0, 'Initial interaction check runs before any scrolling')
       await tabsClear(`${width}/${theme}/initial-tabs`)
       if (width === 416) await graphContrast(theme)
@@ -693,7 +695,7 @@ try {
   checks.push('finding/polling-stale-fresh/no-flicker/fresh-confirmation/one-write/stale-no-write')
   for (const [width, height, phase] of [[320, 844, 'reading'], [416, 844, 'checking'], [720, 480, 'preparing'], [1280, 900, 'verifying']]) {
     await viewport(width, height);await change('analysis-' + phase)
-    const progress = await execute('const e=document.querySelector("[data-role=analysis-progress]"),p=e.querySelector("[role=progressbar]");return {text:e.textContent,now:p.getAttribute("aria-valuenow"),indeterminate:p.classList.contains("is-indeterminate"),animation:getComputedStyle(p.firstElementChild).animationName}')
+    const progress = await execute('const e=document.querySelector("[data-role=analysis-progress]"),p=e.querySelector("[role=progressbar]");return {text:e.textContent,now:p.getAttribute("aria-valuenow"),indeterminate:p.classList.contains("gx-progress--indeterminate"),animation:getComputedStyle(p.firstElementChild).animationName}')
     assert.equal(progress.indeterminate, phase !== 'reading')
     assert.equal(progress.now, phase === 'reading' ? String(23 / 101 * 100) : null,
       'Only reading exposes a measured percentage')

@@ -323,11 +323,12 @@ class TestVoltStop(unittest.TestCase):
       self.assertFalse(provider.update(boot))
       sm.valid['longitudinalPlan'] = True
       self.assertTrue(provider.update(boot))
-    # Outside the exact ASCM independent-axis profile, retain the prior clock.
+    # Card uses BOOTTIME for monitored steering even with independent axes off.
     cp.alternativeExperience = 0
     with patch('openpilot.starpilot.controller_extensions.messaging.SubMaster', return_value=sm):
       configure_controller(ci, None)
-    self.assertFalse(ci.CC.volt_sng_plan_input.boottime)
+    self.assertTrue(ci.CS.steering_authority.enabled)
+    self.assertTrue(ci.CC.volt_sng_plan_input.boottime)
 
   def test_frozen_card_opt_in_qualifies_plan_when_controls_snapshot_is_off(self):
     from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences

@@ -32,6 +32,7 @@ class LongitudinalContext:
   force_stop_braking: bool = False
   toyota_resume_fresh: bool = False
   toyota_brake_release: bool = False
+  avalon_creeping: bool = False
   bolt_cruise_settle: bool = False
 
 
@@ -110,7 +111,7 @@ class LongitudinalExtension:
     if self.stopping_policy is not None:
       state = self.stopping_policy.transition(state, previous_state, active, CS, a_target, should_stop,
                                               has_lead=context.has_lead)
-    if self.toyota_pedal_resume and active and CS.standstill and CS.cruiseState.standstill:
+    if self.toyota_pedal_resume and active and CS.cruiseState.standstill and (CS.standstill or context.avalon_creeping):
       # This PCM stays latched until it receives a positive request. Only a
       # current departure plan may release it through the existing pedal path.
       can_resume = (context.toyota_brake_release and not should_stop and not context.force_stop_braking and

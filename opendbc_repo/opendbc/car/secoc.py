@@ -1,7 +1,23 @@
 import struct
+from threading import local
 
 from Crypto.Hash import CMAC
 from Crypto.Cipher import AES
+
+
+_cmac_state = local()
+
+
+def _digest(key, payload):
+  # Clone the unused CMAC state so each packet starts with an empty message.
+  if type(key) is bytes:
+    if getattr(_cmac_state, 'key', None) != key:
+      _cmac_state.template = CMAC.new(key, ciphermod=AES)
+      _cmac_state.key = key
+    cmac = _cmac_state.template.copy()
+  else:
+    cmac = CMAC.new(key, ciphermod=AES)
+  return cmac.update(payload).digest()
 
 
 def add_mac(key, trip_cnt, reset_cnt, msg_cnt, msg):
@@ -21,9 +37,7 @@ def add_mac(key, trip_cnt, reset_cnt, msg_cnt, msg):
   to_auth = struct.pack('>H', addr) + payload + freshness_value
 
   # Step 3: Calculate CMAC (28 bit)
-  cmac = CMAC.new(key, ciphermod=AES)
-  cmac.update(to_auth)
-  mac = cmac.digest().hex()[:7] # truncated MAC
+  mac = _digest(key, to_auth).hex()[:7] # truncated MAC
 
   # Step 4: Build message
   # [Payload (32 bit)][Message Counter Flag (2 bit)][Reset Flag (2 bit)][Authenticator (28 bit)]
@@ -41,9 +55,6 @@ def build_sync_mac(key, trip_cnt, reset_cnt, id_=0xf):
 
   to_auth = id_ + trip_cnt + reset_cnt # SecOC 11.4.1.1 page 138
 
-  cmac = CMAC.new(key, ciphermod=AES)
-  cmac.update(to_auth)
-
-  msg = "0" + cmac.digest().hex()[:7]
+  msg = "0" + _digest(key, to_auth).hex()[:7]
   msg = bytes.fromhex(msg)
   return struct.unpack('>I', msg)[0]

@@ -283,7 +283,10 @@ class VehicleStartupPreferences:
   def finalize(self, cp) -> None:
     from opendbc.car.volkswagen.meb_modes import prepare_stock as prepare_meb_stock
     prepare_meb_stock(cp, self.disable_bolt_long or self.vw_stock_long)
-    from opendbc.car.gm.values import apply_gm_auto_hold, is_gm_auto_hold, apply_volt_one_pedal, is_volt_one_pedal
+    from opendbc.car.gm.values import (apply_gm_auto_hold, is_gm_auto_hold, apply_volt_one_pedal, is_volt_one_pedal,
+                                     apply_volt_ascm_camera_brake, VOLT_ASCM_CAMERA_BRAKE_BASE, volt_ascm_camera_brake_supported)
+    ascm_camera_brake = (volt_ascm_camera_brake_supported(cp) and
+                         cp.safetyConfigs[0].safetyParam in VOLT_ASCM_CAMERA_BRAKE_BASE)
     admitted_one_pedal = is_volt_one_pedal(cp)
     admitted_hold = is_gm_auto_hold(cp)
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
@@ -321,6 +324,8 @@ class VehicleStartupPreferences:
     self._prepare_camera_pedal(cp)
     apply_gm_auto_hold(cp, self.gm_auto_hold and admitted_hold)
     apply_volt_one_pedal(cp, self.volt_one_pedal and admitted_one_pedal and not self.disable_bolt_long, self.gm_auto_hold and admitted_hold)
+    if ascm_camera_brake:
+      apply_volt_ascm_camera_brake(cp)
     from opendbc.car.gm.cancel_remap import prepare as prepare_cancel_remap
     prepare_cancel_remap(cp, self.gm_cancel_remap)
     if cp.brand == "toyota":

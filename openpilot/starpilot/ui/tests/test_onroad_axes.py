@@ -163,6 +163,7 @@ class TestOnroadAxes(unittest.TestCase):
     current = self.state(True, False)
     self.assertFalse(current.aol_latched)
     self.assertTrue(current.lateral_active)
+    self.assertEqual(driving_mode_description(current), "Disengaged")
     self.assertEqual(rgba(axis_status_color(current)), (18, 40, 57, 255))
 
   def test_latch_display_requires_fresh_current_drive_valid_qualified_intent(self):
@@ -406,7 +407,7 @@ class TestOnroadAxes(unittest.TestCase):
     self.ui.sm.put('longitudinalPlan', NS(aTarget=-0.5, hasLead=True, shouldStop=False, longitudinalPlanSource='lead0'))
     slowing = self.state(True, True)
     self.assertEqual(slowing.e2e_slowdown, 'Lead vehicle')
-    self.assertEqual(driving_mode_description(slowing), 'E2E · Lead vehicle')
+    self.assertEqual(driving_mode_description(slowing), 'Slowing Down')
     from openpilot.starpilot.ui.onroad_cem_gauge import IndicatorType, gauge_data
     gauge = gauge_data(slowing)
     assert gauge is not None
@@ -665,7 +666,7 @@ class TestOnroadAxes(unittest.TestCase):
     state = self.state(True, True)
     self.assertTrue(state.extra_boost_active)
     self.assertEqual(rgba(axis_status_color(state)), rgba(axis_status_color(replace(state, extra_boost_active=False))))
-    self.assertEqual(driving_mode_description(state), "E2E · Boost")
+    self.assertEqual(driving_mode_description(state), "Boosting")
     gauge = gauge_data(state)
     assert gauge is not None
     self.assertEqual(gauge.text, 'BOOST')
@@ -775,6 +776,7 @@ class TestOnroadAxes(unittest.TestCase):
       (OnroadAlert(size=AlertSize.SMALL, text1='Steering Paused'), (18, 40, 57, 255)),
       (OnroadAlert(size=AlertSize.MID), (18, 40, 57, 255)),
       (OnroadAlert(size=AlertSize.FULL), blue), (OnroadAlert(size=AlertSize.SMALL, critical=True), blue))]
+    cases.append((True, False, False, OnroadAlert(), (18, 40, 57, 255), False))
     cases = [(*case, False) for case in cases]
     cases += [(True, True, override, alert, color, None, True) for override, alert, color in (
       (False, OnroadAlert(), (201, 34, 49, 255)),
@@ -836,7 +838,10 @@ class TestOnroadAxes(unittest.TestCase):
           expected = compact_color
           self.assertEqual(rgba(border.call_args.args[3]), expected)
           if alert.size == AlertSize.NONE:
-            self.assertIn(driving_mode_description(state), [call.args[0] for call in view.fonts.draw.call_args_list])
+            drawn = [call.args[0] for call in view.fonts.draw.call_args_list]
+            self.assertIn(driving_mode_description(state), drawn)
+            if not longitudinal and (not lateral or latched is False) and not override:
+              self.assertIn("Disengaged", drawn)
 
   def test_driving_mode_text_uses_active_axes_and_effective_mode(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
@@ -845,10 +850,10 @@ class TestOnroadAxes(unittest.TestCase):
 
     base = self.state(True, True)
     for changes, expected in [
-      ({}, 'ACC - Chill'),
-      ({'experimental_enabled': True}, 'ACC - End to End'),
+      ({}, 'Cruising'),
+      ({'experimental_enabled': True}, 'Cruising'),
       ({'longitudinal_active': False}, 'Always On Lateral'),
-      ({'lateral_active': False}, 'ACC - Chill'),
+      ({'lateral_active': False}, 'Speed Control Only'),
       ({'switchback_mode': True, 'traffic_mode': True}, 'Switchback Mode'),
       ({'traffic_mode': True, 'experimental_enabled': True}, 'Traffic Mode'),
       ({'longitudinal_overridden': True}, 'ACC - Override'),
@@ -861,9 +866,9 @@ class TestOnroadAxes(unittest.TestCase):
         self.assertEqual(driving_mode_description(replace(base, **changes)), expected)
     stop = ConditionalDisplay(ModeChoice.CEM, True, 'cem_stop', 8, 'test', 1)
     chill = replace(stop, effective_experimental=False, reason='manual_chill')
-    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'ACC - End to End')
-    self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'ACC - Chill')
-    self.assertEqual(driving_mode_description(replace(base, traffic_mode=True, conditional_effective=stop)), 'Traffic Mode')
+    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'Slowing Down')
+    self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'Cruising')
+    self.assertEqual(driving_mode_description(replace(base, traffic_mode=True, conditional_effective=stop)), 'Slowing Down')
 
   def test_mode_widget_is_optional_and_yields_to_alerts(self):
     from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert

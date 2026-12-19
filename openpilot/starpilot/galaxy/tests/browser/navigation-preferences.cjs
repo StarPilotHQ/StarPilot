@@ -1,6 +1,7 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const { readFileSync } = require('node:fs')
 const path = require('node:path')
+const { tmpdir } = require('node:os')
 const assert = require('node:assert/strict')
 const web = path.resolve(__dirname, '../../web')
 const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestination', revision: '1',
@@ -25,8 +26,7 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
       }
       if (pathname.startsWith('/api/')) return route.fulfill({ json: status })
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<meta name="viewport" content="width=device-width,initial-scale=1">
-        <link rel="stylesheet" href="/css/galaxy.css"><link rel="stylesheet" href="/css/setup.css"><link rel="stylesheet" href="/css/settings.css"><link rel="stylesheet" href="/css/navigation.css">
-        <main class="gx-content"><div id="app"></div></main><script type="module">
+        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"><main class="gx-content"><div id="app"></div></main><script type="module">
         import {createApp} from '/vendor/vue/vue.esm-browser.js'; import {NavigationPage} from '/js/navigation.js';
         window.navigation = createApp(NavigationPage,{mode:'local',initialTab:'setup',unauthorized:()=>{}}).mount('#app');</script>` })
       return route.fulfill({ body: readFileSync(path.join(web, pathname)),
@@ -49,7 +49,7 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
       for (const width of [360, 1280]) {
         await page.setViewportSize({ width, height: 844 })
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-        await page.screenshot({ path: `/private/tmp/navigation-preferences-${theme}-${width}.png`, fullPage: true })
+        await page.screenshot({ path: path.join(tmpdir(), `navigation-preferences-${theme}-${width}.png`), fullPage: true })
       }
     }
     await page.evaluate(() => window.navigation.stale = true)

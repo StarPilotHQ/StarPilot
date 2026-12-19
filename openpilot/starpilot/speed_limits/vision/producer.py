@@ -19,6 +19,7 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import StopEvidenc
 from openpilot.starpilot.speed_limits.vision.observation import MODEL_ID, MAX_FRAME_AGE_NS, MAX_RESULT_AGE_NS, MAX_PAIR_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VISION_WITH_VASM
+from openpilot.starpilot.drive_state.forward import vision_drive_ready
 
 UNAVAILABLE_RETRY_SECONDS = 1.0
 INFERENCE_INTERVAL_NS = 166_666_667
@@ -99,9 +100,9 @@ def _place_inference(params) -> bool:
   return coexistence
 
 
-def _driving_model_ready(sm, now_ns: int) -> bool:
+def _inference_ready(sm, now_ns: int) -> bool:
   service = 'drivingModelData'
-  if not sm.seen[service] or not sm.valid[service]:
+  if not vision_drive_ready(sm, now_ns) or not sm.seen[service] or not sm.valid[service]:
     return False
   stamp_ns = sm.logMonoTime[service]
   drop = float(sm[service].frameDropPerc)
@@ -191,7 +192,7 @@ def _publish_ready_stop(pm, sm, params, stops, *, session, stream, is_metric, of
       abs((pair[1] - pair[0]) - offset_ns) > MAX_PAIR_SKEW_NS or
       not 0 <= pair[1] - eof_boot_ns <= MAX_RESULT_AGE_NS or
       not 0 <= pair[0] - source_observed_ns < STOP_MAX_AGE_NS or
-      not _driving_model_ready(sm, pair[0])):
+      not _inference_ready(sm, pair[0])):
     return
   speed_fresh = (last_result is not None and session == last_result_session and
                  0 < last_result_observed_ns <= pair[0] <= last_result_valid_until_ns)
@@ -219,7 +220,7 @@ def _run(cleanup: ExitStack) -> None:
   _configure_process()
   params = Params()
   pm = messaging.PubMaster(['slcVisionObservation'])
-  sm = messaging.SubMaster(['drivingModelData'])
+  sm = messaging.SubMaster(['drivingModelData', 'carState', 'deviceState'])
   session = uuid.uuid4().hex
   stream = 'unknown'
   client = None
@@ -303,6 +304,22 @@ def _run(cleanup: ExitStack) -> None:
                        session=session, stream=stream)
         last_result = None
         _send(pm, session=session, status='unknown', stream=stream)
+      now_ns = time.monotonic_ns()
+      if not vision_drive_ready(sm, now_ns):
+        client = None
+        if not model_paused:
+          core.reset()
+          session = uuid.uuid4().hex
+          last_result = last_stop_sample = None
+          last_inference_ns = processing_interval_ns = repay_at_ns = 0
+          last_clock_offset_ns = None
+          cloudlog.event('vision.session_reset', reason='vehicle_state_unready', session=session, stream=stream)
+        if not model_paused or now_ns / 1e9 - last_unavailable >= UNAVAILABLE_RETRY_SECONDS:
+          _send(pm, session=session, status='unavailable', stream=stream)
+          last_unavailable = now_ns / 1e9
+        model_paused = True
+        time.sleep(0.1)
+        continue
       available = VisionIpcClient.available_streams('camerad', block=False)
       wanted = (VisionStreamType.VISION_STREAM_NARROW_ROAD if VisionStreamType.VISION_STREAM_NARROW_ROAD in available else
                 VisionStreamType.VISION_STREAM_WIDE_ROAD if VisionStreamType.VISION_STREAM_WIDE_ROAD in available else None)
@@ -351,7 +368,7 @@ def _run(cleanup: ExitStack) -> None:
         del buffer_info
         _send(pm, session=session, status='stale', stream=stream, eof_boot_ns=eof_boot_ns, frame_id=frame_id)
         continue
-      if not _driving_model_ready(sm, admission_pair[0]):
+      if not _inference_ready(sm, admission_pair[0]):
         del buffer_info
         if not model_paused:
           core.reset()
@@ -401,7 +418,7 @@ def _run(cleanup: ExitStack) -> None:
                         0 <= heartbeat_pair[0] - last_stop_sample.observed_ns < STOP_MAX_AGE_NS)
           if not (speed_fresh or stop_fresh):
             continue
-          if not _driving_model_ready(sm, heartbeat_pair[0]):
+          if not _inference_ready(sm, heartbeat_pair[0]):
             core.reset()
             session = uuid.uuid4().hex
             cloudlog.event('vision.session_reset', reason='heartbeat_driving_model_unready',
@@ -488,7 +505,7 @@ def _run(cleanup: ExitStack) -> None:
         last_clock_offset_ns = None
         _send(pm, session=session, status='stale', stream=stream, eof_boot_ns=eof_boot_ns, frame_id=frame_id)
         continue
-      if not _driving_model_ready(sm, observed_pair[0]):
+      if not _inference_ready(sm, observed_pair[0]):
         core.reset()
         session = uuid.uuid4().hex
         cloudlog.event('vision.session_reset', reason='completion_driving_model_unready',

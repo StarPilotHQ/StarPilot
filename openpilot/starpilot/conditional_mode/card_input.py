@@ -1,4 +1,4 @@
-"""Card input qualification for physical conditional-mode gestures."""
+"""Card input qualification for Traffic and Switchback wheel gestures."""
 
 from opendbc.car.structs import car
 from opendbc.car.gm.distance_button import DistanceObservation
@@ -7,78 +7,8 @@ from opendbc.car.hyundai.ioniq6_media import MediaObservation
 from openpilot.common.params import Params
 from openpilot.starpilot.speed_limits import physical_actions as slc_physical
 from openpilot.starpilot.conditional_mode.manual import Button, ButtonMap, ButtonTracker, TRAFFIC_MODE_ACTION, ioniq6_media_eligible, read_button_map
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
-
-
-def conditional_manual_candidate(CS: car.CarState, tracker: ButtonTracker, params: Params,
-                                 settings_owner: ConditionalSettingsOwner, CP: car.CarParams, sm, *,
-                                 now_ns: int, explicit_aol_latch: bool = False,
-                                 media: MediaObservation | None = None,
-                                 media_buttons: ButtonMap | None = None, media_map_captured: bool = False):
-  """Qualify one physical press after the Card's existing button arbitration."""
-  ioniq_media = ioniq6_media_eligible(CP)
-  gestures = tracker.observe(CS)
-  if not ioniq_media or media is None:
-    tracker.invalidate_media()
-  if type(now_ns) is not int or now_ns <= 0:
-    tracker.invalidate_media()
-    return None
-  if (not CP.openpilotLongitudinalControl or CP.passive or CP.dashcamOnly or CP.notCar or
-      not CS.canValid or CS.canTimeout):
-    tracker.invalidate_media()
-    return None
-  controls_ns = int(sm.logMonoTime.get('carControl', 0))
-  device_ns = int(sm.logMonoTime.get('deviceState', 0))
-  if (not sm.valid.get('carControl', False) or not sm.alive.get('carControl', False) or
-      not sm.valid.get('deviceState', False) or not sm.alive.get('deviceState', False) or
-      not 0 < controls_ns <= now_ns or now_ns - controls_ns > slc_physical.STATE_MAX_AGE_NS or
-      not 0 < device_ns <= now_ns or now_ns - device_ns > 1_000_000_000 or
-      not sm['carControl'].enabled or not sm['carControl'].longActive):
-    tracker.invalidate_media()
-    return None
-  drive_id = int(sm['deviceState'].startedMonoTime)
-  if not 0 < drive_id <= now_ns:
-    tracker.invalidate_media()
-    return None
-  snapshot = settings_owner.refresh(now_ns)
-  verdict = settings_owner.verdict(snapshot, now_mono_ns=now_ns, drive_id=drive_id)
-  if verdict.status != 'ready' or verdict.selection is None or verdict.safe_mode is not False:
-    tracker.invalidate_media()
-    return None
-  choice = verdict.selection.choice
-  if choice not in (ModeChoice.CEM, ModeChoice.CCM) or snapshot.preferences is None:
-    tracker.invalidate_media()
-    return None
-  fingerprint = settings_fingerprint(snapshot, owner=settings_owner)
-  if fingerprint is None:
-    tracker.invalidate_media()
-    return None
-  buttons = None
-  if ioniq_media and media is not None:
-    if not media.valid:
-      tracker.observe_media(media)
-    elif media.samples:
-      buttons = media_buttons if media_map_captured else read_button_map(params, include_ioniq_media=True, cp=CP)
-      if buttons is None:
-        tracker.invalidate_media()
-        return None
-      tracker.bind_media((drive_id, fingerprint, buttons))
-      gestures = (*gestures, *tracker.observe_media(media))
-  if len(gestures) != 1:
-    return None
-  gesture = gestures[0]
-  if explicit_aol_latch and gesture.button is Button.LKAS:
-    return None
-  if gesture.button in (Button.LKAS, Button.DISTANCE):
-    # Read the saved mapping on each physical gesture so live remaps apply without 0x448.
-    buttons = read_button_map(params, include_ioniq_media=ioniq_media, cp=CP)
-  elif buttons is None:
-    buttons = media_buttons if media_map_captured and ioniq_media else read_button_map(params, include_ioniq_media=ioniq_media, cp=CP)
-  if buttons is None or not buttons.assigned(gesture):
-    return None
-  return gesture, drive_id, fingerprint, choice, now_ns
 
 
 def conditional_traffic_candidate(CS: car.CarState, tracker: ButtonTracker, params: Params,

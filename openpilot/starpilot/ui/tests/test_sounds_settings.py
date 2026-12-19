@@ -94,15 +94,17 @@ class SoundsSettingsTests(unittest.TestCase):
       self.assertTrue(self.owner.apply(request))
       self.assertEqual(read_volume(self.params, key).value, 0)
 
-  def test_fixed_volume_slider_preserves_warning_floor_and_auto(self):
+  def test_fixed_volume_slider_accepts_zero_and_auto(self):
     self.params.put("WarningImmediateVolume", 40, block=True)
     row = self.row("WarningImmediateVolume")
-    self.assertEqual((row.value, row.minimum, row.maximum, row.step, row.unit, row.choices), ("40", 25.0, 100.0, 5.0, "%", ("Auto",)))
-    self.assertFalse(self.owner.apply(FeatureSettingsRequest(row.key, row.source, "20")))
+    self.assertEqual((row.value, row.minimum, row.maximum, row.step, row.unit, row.choices), ("40", 0.0, 100.0, 5.0, "%", ("Auto",)))
     request = row_change(row)
     assert request is not None
     self.assertTrue(self.owner.apply(request))
     self.assertEqual(read_volume(self.params, row.key).value, 45)
+    warning = self.row(row.key)
+    self.assertTrue(self.owner.apply(FeatureSettingsRequest(warning.key, warning.source, "0")))
+    self.assertEqual(read_volume(self.params, row.key).value, 0)
     auto = row_change(self.row("sounds:auto:WarningImmediateVolume"))
     assert auto is not None
     self.assertTrue(self.owner.apply(auto))
@@ -169,9 +171,9 @@ class SoundsSettingsTests(unittest.TestCase):
     self.assertEqual(sound.alert_volume_key(AudibleAlert.disengage), "DisengageVolume")
     Path(self.params.get_param_path("WarningImmediateVolume")).write_bytes(b"0")
     sound.refresh_saved_volumes(1.6)
-    self.assertIsNone(sound.saved_volumes["WarningImmediateVolume"])
+    self.assertEqual(sound.saved_volumes["WarningImmediateVolume"], 0)
     self.assertEqual(effective_volume("WarningImmediateVolume", sound.saved_volumes["WarningImmediateVolume"], 0.14,
-                                      immediate_ramp=0.14), 0.14)
+                                      immediate_ramp=0.14), 0.0)
 
   def test_large_tile_swipe_and_sound_row_request(self):
     actions = []

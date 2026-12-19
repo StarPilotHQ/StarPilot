@@ -4,12 +4,12 @@ import { bluetoothConnection } from "./bluetooth-notice.js"
 // One request at a time. The deadline starts before the request so slow replies
 // never obtain a fresh lease merely by arriving late.
 export class MonitorFeed {
-  constructor({ mode, publish, fetcher = (...args) => fetch(...args), clock = () => performance.now(),
+  constructor({ mode, publish, summary = false, fetcher = (...args) => fetch(...args), clock = () => performance.now(),
     schedule = (fn, delay) => setTimeout(fn, delay), cancel = (timer) => clearTimeout(timer), unauthorized = () => {},
     bluetooth = bluetoothConnection() }) {
     if (!["sample", "local"].includes(mode)) throw new Error("Unsupported monitor source")
     // Bluetooth replies take seconds, so each reading stays current longer.
-    Object.assign(this, { mode, publish, fetcher, clock, schedule, cancel, unauthorized,
+    Object.assign(this, { mode, publish, summary, fetcher, clock, schedule, cancel, unauthorized,
       lease: bluetooth ? 12000 : 4000, interval: bluetooth ? 3000 : 2000 })
     this.generation = 0
     this.stopped = true
@@ -44,7 +44,7 @@ export class MonitorFeed {
       if (this.mode === "local") this.timer = this.schedule(() => this.refresh(), this.interval)
     }, this.lease)
     try {
-      const url = this.mode === "local" ? "./api/system/monitor" : "./data/system-monitor.sample.json"
+      const url = this.mode === "local" ? (this.summary ? "./api/system/summary" : "./api/system/monitor") : "./data/system-monitor.sample.json"
       const response = await this.fetcher(url, { signal: request.signal, cache: "no-store" })
       if (this.stopped || this.generation !== generation || request.signal.aborted) return
       if (this.mode === "local" && response.status === 401) {

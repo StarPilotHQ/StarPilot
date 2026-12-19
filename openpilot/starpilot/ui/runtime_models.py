@@ -158,13 +158,47 @@ class ModelSettingsRuntime:
     self.input.cancel()
     gui_app.push_widget(dialog)
 
-  def _model_do(self, action: str, model_id: str = "", profile: str = "", confirmed: bool = False) -> None:
+  def _poll_model_download(self, mode: ShellMode) -> None:
+    pending = getattr(self, "_model_download_retry", None)
+    if pending is None:
+      return
+    page, deadline, args = pending
+    if (mode != ShellMode.SETTINGS or self.selected != Destination.DRIVING_MODEL or self.model_page != page or
+        self.adapter.ui_state.started):
+      self._model_download_retry = None
+    elif time.monotonic() >= deadline:
+      self._model_download_retry = None
+      self._unavailable("Model downloads require confirmed offroad status")
+    elif self.adapter.model_download_allowed():
+      self._model_do(*args, retry=False)
+
+  def _model_do(self, action: str, model_id: str = "", profile: str = "", confirmed: bool = False,
+                small_only: bool = False, *, retry: bool = True) -> None:
+    from openpilot.starpilot.models.manager import ModelDownloadOffroadError
     from openpilot.system.ui.lib.application import gui_app
     from openpilot.system.ui.widgets import DialogResult
     from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+    from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+    self._model_download_retry = None
     data = self.model_manager_snapshot(fresh=True)
     model = next((m for m in data.get("models", ()) if m.get("value") == model_id), None)
     needs_gpu = model_needs_gpu(data, action, model)
+    request = model_request(data, action, model_id, profile, allow_gpu=needs_gpu and confirmed and not small_only)
+    if request is None:
+      self._unavailable("model action; turn the vehicle off and try again")
+      return
+    if not confirmed and action == "download_all" and needs_gpu:
+      small, all_models = "Small models only", "Include Chestnut (external GPU)"
+      page = self.model_page
+
+      def pick(result):
+        if (result == DialogResult.CONFIRM and dialog.selection in (small, all_models) and
+            self._mode == ShellMode.SETTINGS and self.selected == Destination.DRIVING_MODEL and self.model_page == page):
+          self._model_do(action, confirmed=True, small_only=dialog.selection == small)
+
+      dialog = MultiOptionDialog("Download models", [small, all_models], callback=pick)
+      gui_app.push_widget(dialog)
+      return
     if not confirmed and (action == "delete" or needs_gpu):
       def done(result):
         if result == DialogResult.CONFIRM and self._mode == ShellMode.SETTINGS and self.selected == Destination.DRIVING_MODEL:
@@ -174,13 +208,17 @@ class ModelSettingsRuntime:
                   "Download Chestnut models? They need an external GPU to run.")
       gui_app.push_widget(ConfirmDialog(question, "Delete" if action == "delete" else "Download", callback=done))
       return
-    request = model_request(data, action, model_id, profile, allow_gpu=needs_gpu)
-    if request is None:
-      self._unavailable("model action; turn the vehicle off and try again")
-      return
+    if small_only:
+      request[1]["smallOnly"] = True
     try:
       result = self.model_manager_action(*request)
       self.notice, self.notice_until = result.get("message", "Saved"), time.monotonic() + 3.0
+    except ModelDownloadOffroadError as error:
+      if retry and not self.adapter.ui_state.started:
+        self._model_download_retry = (self.model_page, time.monotonic() + 0.75, (action, model_id, profile, confirmed, small_only))
+        self.notice, self.notice_until = "Waiting to confirm offroad status", time.monotonic() + 0.75
+      else:
+        self._unavailable(str(error))
     except (OSError, ValueError, RuntimeError) as error:
       self._unavailable(str(error))
     self._snapshot_cache = None

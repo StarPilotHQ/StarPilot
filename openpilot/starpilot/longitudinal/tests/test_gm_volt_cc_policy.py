@@ -245,6 +245,34 @@ class TestVoltCc(unittest.TestCase):
             self.assertFalse(any(msg[0] in (0x2cb, 0x315, 0x200, 0x3d1) for msg in sent[-1][0]))
 
 
+  def test_e2e_steady_cruise_does_not_step_below_max(self):
+    from opendbc.car.gm.cc_longitudinal import button_request
+    from opendbc.car.gm.values import CruiseButtons
+    controls, card, _, _, _, now, _ = fixture()
+    card.volt_cc_now_mono_ns = now
+    sm = controls.sm
+    sm.seen['longitudinalPlan'] = sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
+    sm.logMonoTime['longitudinalPlan'] = sm.logMonoTime['carControl'] = now - 2_000_000
+    sm.recv_time['longitudinalPlan'] = (now - 1_000_000) / 1e9
+    cs = structs.CarState(vCruise=60., vEgo=59.23 / 3.6)
+    for change in ({}, {'hasLead': True}, {'shouldStop': True}, {'fcw': True}, {'allowThrottle': False},
+                   {'aTarget': -.3}, {'longitudinalPlanSource': 'lead0'}):
+      plan = messaging.new_message('longitudinalPlan').longitudinalPlan
+      plan.longitudinalPlanSource, plan.aTarget, plan.allowThrottle = 'e2e', .01, True
+      plan.from_dict(change)
+      sm.data['longitudinalPlan'] = plan
+      for curve in (None, 14.):
+        adjusted = card.volt_cc_plan_adjustment(0, cs, curve)
+        for metric in (True, False):
+          button, _ = button_request(cs.vEgo, 60 / 3.6, -.846, cs.vCruise, adjusted, metric)
+          self.assertEqual(button, CruiseButtons.DECEL_SET if change or curve else CruiseButtons.INIT)
+        if not change and curve is None:
+          self.assertEqual(button_request(cs.vEgo, 59 / 3.6, .5, 60., adjusted, True)[0], CruiseButtons.RES_ACCEL)
+          self.assertEqual(button_request(cs.vEgo, 60 / 3.6, -.846, 50., adjusted, True)[0], CruiseButtons.DECEL_SET)
+          cs.vEgo = 62 / 3.6
+          self.assertTrue(card.volt_cc_plan_adjustment(0, cs, None))
+          cs.vEgo = 59.23 / 3.6
+
   def test_fresh_planner_and_speed_caps_reach_cruise_down_without_changing_driver_set(self):
     for metric in (False, True):
       for source in ('slc', 'curve', 'e2e'):

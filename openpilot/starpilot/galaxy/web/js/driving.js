@@ -3,7 +3,6 @@ import { GxState } from "./state.js"
 import { MenuTile } from "./menu-tile.js"
 export const DRIVING_PAGES = Object.freeze({
   aol: "aol",
-  conditional: "conditional",
   curve: "curve",
   slc: "slc",
   torque: "torque",
@@ -21,7 +20,6 @@ export const DRIVING_GROUPS = Object.freeze([
     { page: "torque", title: "Torque tuning", detail: "Saved steering tune and vehicle-source selection" },
   ] },
   { title: "Speed & longitudinal", items: [
-    { page: "conditional", title: "Driving Modes", detail: "Automatic, Chill and End to End" },
     { page: "curve", title: "Curve Speed Controller", detail: "Saved curve-speed choices" },
     { page: "slc", title: "Speed Limit Controller", detail: "Dashboard and qualified vision source choices" },
     { page: "profiles", title: "Longitudinal profiles", detail: "Saved acceleration, braking, and following profiles" },

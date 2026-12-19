@@ -12,7 +12,9 @@ from openpilot.starpilot.conditional_mode.stop import (
 )
 from openpilot.starpilot.lead_tracking import LeadDetector
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as always_hold_selected
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import (
+  MODEL_SIGN_FINISH_DISTANCE_M, EnhancedStop, StopFrame, StopPlan, vehicle_tune,
+)
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
@@ -55,6 +57,22 @@ def standstill_takeoff_light(model, car) -> bool | None:
   if horizon is None:
     return None
   return should_stop or horizon < FROZEN_RAW_STOP_DISTANCE_M + STOP_MODEL_RELEASE_MARGIN_M
+
+
+def model_slow_point(model, speed: float) -> float | None:
+  position, velocity = model.position.x, model.velocity.x
+  if len(position) != len(velocity) or not position or not math.isfinite(speed):
+    return None
+  if not all(math.isfinite(value) for values in (position, velocity) for value in values):
+    return None
+  for i in range(1, len(velocity)):
+    v = velocity[i]
+    distance = position[i] - position[0]
+    if not 0. < distance <= 55. or v > min(1.8, speed - .3) or v > velocity[i - 1]:
+      continue
+    if v <= 0. or i == len(velocity) - 1 or v <= velocity[i + 1]:
+      return distance
+  return None
 
 
 def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
@@ -234,6 +252,7 @@ class EnhancedStopRuntime:
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
+                        follow_model_stop=bool(state.experimentalMode and self.offset == 0),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
                                             math.isfinite(model.velocity.x[-1])))
@@ -241,6 +260,17 @@ class EnhancedStopRuntime:
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
+      if self.offset == 0 and (frame.sign or self.policy.waypoint_sign_ns):
+        slow_point = model_slow_point(model, frame.speed_mps)
+        model_accel = float(model.action.desiredAcceleration)
+        # A launch can put a shallow trough immediately in front of the car.
+        # Do not establish a new stop there while the model is asking to go.
+        if (self.policy.waypoint_distance is None and slow_point is not None and
+            slow_point <= MODEL_SIGN_FINISH_DISTANCE_M and not frame.model_should_stop and
+            not model_accel < 0.):
+          slow_point = None
+        frame = replace(frame, model_sign_waypoint=True, slow_point_m=slow_point,
+                        model_acceleration_mps2=model_accel if state.experimentalMode else 0.)
       offset_ft = self.offset
       model_stop = frame.light or (self.policy.forcing and self.policy.from_light)
       if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_ACC_2022_2023 and is_bolt_euv_longitudinal(cp) and

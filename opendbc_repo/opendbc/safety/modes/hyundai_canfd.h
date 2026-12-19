@@ -612,6 +612,7 @@ static void hyundai_canfd_ioniq6_optional_rx_hook(const CANPacket_t *msg) {
 
 #if defined(ALLOW_DEBUG) && !defined(STM32F4)
 static bool hyundai_kona_ccnc_feedback = false;
+static bool hyundai_sportage_standby_feedback = false;
 typedef struct {
   bool seen;
   uint8_t counter;
@@ -654,7 +655,10 @@ static void hyundai_kona_forward_output(const CANPacket_t *msg, CANPacket_t *out
     *replaced = true;
   }
 
-  if (hyundai_kona_ccnc_feedback && (msg->addr == 0xEAU) && (msg->bus == 0U) &&
+  const bool sportage_standby = hyundai_sportage_standby_feedback && (msg->addr == 0xEAU) &&
+                               (msg->bus == 0U) && (GET_LEN(msg) == 24U) && (msg->data[6] == 0U) &&
+                               ((msg->data[5] >> 6U) <= 1U) && !lateral_controls_allowed() && aol_rx_healthy();
+  if ((hyundai_kona_ccnc_feedback || sportage_standby) && (msg->addr == 0xEAU) && (msg->bus == 0U) &&
       msg->fd && !msg->extended && (GET_LEN(msg) == 24U) &&
       ((msg->data[3] & 7U) == 0U) && ((msg->data[6] & 0xFCU) == 0U) &&
       ((msg->data[6] & 3U) <= 1U) && (hyundai_canfd_get_checksum(msg) == hyundai_common_canfd_compute_checksum(msg))) {
@@ -2151,12 +2155,11 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     {0x7D0, 0, 8, .check_relay = false},  // tester present for radar ECU disable
   };
 
-  // ADRV_0x160 is checked for relay malfunction
+  // Camera SCC retains the factory ADRV_0x160 collision-assist message.
 #define HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(longitudinal) \
     HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2) \
     HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0) \
-    HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
-    {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
+    HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal))
 
 // Ordinary CCNC without an ADAS steering ECU substitutes its two stock camera
 // display frames for the older 0x160 warning frame. No camera/MDPS support
@@ -2596,6 +2599,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
 
       static const CanMsg hyundai_canfd_lfa_steering_camera_scc_tx_msgs[] = {
         HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(false)
+        {0x160, 0, 16, .check_relay = false},
       };
       static CanMsg hyundai_canfd_ccnc_camera_scc_tx_msgs[] = {
         HYUNDAI_CANFD_CCNC_CAMERA_SCC_TX_MSGS(false)
@@ -2920,6 +2924,9 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
 
 static safety_config hyundai_canfd_init(uint16_t supplied_param) {
   uint16_t raw_param = supplied_param;
+#if defined(ALLOW_DEBUG) && !defined(STM32F4)
+  hyundai_sportage_standby_feedback = false;
+#endif
   hyundai_interceptor_enabled = false;
   hyundai_interceptor_angle = false;
   hyundai_interceptor_stock_angle_seen = false;
@@ -3063,7 +3070,8 @@ static safety_config hyundai_canfd_init(uint16_t supplied_param) {
     hyundai_kona_camera.seen = false;
     hyundai_kona_host.seen = false;
     const bool kona_profile_valid = (raw_param != 0x1C0CU) || hyundai_kona_ccnc_feedback;
-    const uint16_t param = hyundai_kona_ccnc_feedback ? 0x0C0CU : raw_param;
+    hyundai_sportage_standby_feedback = (raw_param == 0x182EU) && (alternative_experience == 32);
+    const uint16_t param = hyundai_kona_ccnc_feedback ? 0x0C0CU : (hyundai_sportage_standby_feedback ? 0x082EU : raw_param);
     const bool valid = !GET_FLAG(param, 32768U) || (param == 0x8015U) || (param == 0x8095U) ||
                        (param == 0x8815U) || (param == 0x8895U) ||
                        hyundai_canfd_gv60_long_param(param);
@@ -3072,7 +3080,12 @@ static safety_config hyundai_canfd_init(uint16_t supplied_param) {
     const uint16_t param = raw_param;
     const bool valid = !GET_FLAG(param, 32768U);
 #endif
-    safety_config ret = {.disable_forwarding = !kona_profile_valid};
+#if defined(ALLOW_DEBUG) && !defined(STM32F4) && !defined(PANDA_BODY)
+    const bool sportage_profile_valid = (raw_param != 0x182EU) || hyundai_sportage_standby_feedback;
+#else
+    const bool sportage_profile_valid = raw_param != 0x182EU;
+#endif
+    safety_config ret = {.disable_forwarding = !kona_profile_valid || !sportage_profile_valid};
     const bool marker_valid = GET_FLAG(param, 16384U) || !GET_FLAG(param, 2048U) ||
                               hyundai_canfd_stock_torque_aol_param(param) ||
 #ifdef ALLOW_DEBUG
@@ -3084,7 +3097,7 @@ static safety_config hyundai_canfd_init(uint16_t supplied_param) {
                                     || (alternative_experience == 0)
 #endif
                                     ;
-    if (kona_profile_valid && valid && marker_valid && wind_profile_valid) {
+    if (kona_profile_valid && sportage_profile_valid && valid && marker_valid && wind_profile_valid) {
       ret = hyundai_canfd_init_validated(param);
       const bool daw_profile = (param == 0x0011U) || (param == 0x0091U) || (param == 0x0811U) || (param == 0x0891U) ||
                                (param == 0x8015U) || (param == 0x8095U) || (param == 0x8815U) || (param == 0x8895U);

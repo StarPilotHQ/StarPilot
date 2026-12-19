@@ -3,6 +3,7 @@
 import math
 import time
 
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
 from openpilot.starpilot.saved_source import read_saved
 
 KEYS = ('GreenLightAlert', 'LeadDepartingAlert')
@@ -13,6 +14,10 @@ TOGGLES = (
 DURATION_NS = 3_000_000_000
 EVENT_TYPE = 'departureNotice'
 ALERT_TYPES = ('greenLight/warning', 'leadDeparting/warning')
+
+
+def _stopped_in_forward_gear(cs):
+  return cs.standstill and not cs.gasPressed and cs.gearShifter in FORWARD_GEARS
 
 
 class DepartureEpisode:
@@ -30,7 +35,7 @@ class DepartureEpisode:
     self.notice = (0, 0)
 
   def step(self, *, drive, model_ns, now_ns, stationary, valid, light, model_stopped, tracked,
-           distance, lead_speed, lead_id, enabled, sign=False):
+           distance, lead_speed, lead_id, enabled, sign=False, vision_lead=False):
     if drive != self.drive:
       self.reset()
       self.drive = drive
@@ -59,6 +64,8 @@ class DepartureEpisode:
           self.lead_distance = None
         self.lead_id = lead_id
         if self.lead_distance is None and lead_speed < 1.:
+          self.lead_distance = distance
+        elif vision_lead and abs(lead_speed) < .2 and distance < self.lead_distance:
           self.lead_distance = distance
         if (enabled[1] and self.lead_distance is not None and distance - self.lead_distance >= 1. and lead_speed >= 1.):
           self.notice, self.fired = (2, model_ns), True
@@ -104,7 +111,7 @@ class DepartureNotifications:
       ConditionalOwnerContext, ObservedBool, ObservedFloat, SceneProjector, paired_clocks_ns,
     )
     from openpilot.starpilot.conditional_mode.preferences import CEMOptions
-    from openpilot.starpilot.conditional_mode.planner_host import selected_follow_time
+    from openpilot.starpilot.longitudinal.profile_runtime import selected_follow_time
     from openpilot.starpilot.longitudinal.enhanced_stop_runtime import dashboard_stop_sign
     pair = clocks if clocks is not None else paired_clocks_ns()
     if pair is None:
@@ -136,12 +143,17 @@ class DepartureNotifications:
         owner_context=context, signal_options=CEMOptions())
       lead, tracked = projected.raw_lead, projected.lead_observation.tracked
       light, stopped, action_stop = projected.scene.stop_light_detected, projected.raw_model_stopped, projected.current_model_should_stop
-      stationary = bool(car.standstill and not car.gasPressed and str(car.gearShifter) == 'drive')
-      radar_id = int(sm['radarState'].leadOne.radarTrackId)
-      # The control tracker only acquires while moving; a stopped physical lead
-      # can independently arm this advisory's continuous-track departure check.
-      if stationary and lead is not None and lead.present and lead.radar and radar_id >= 0:
-        tracked = True
+      stationary = _stopped_in_forward_gear(car)
+      radar_lead = sm['radarState'].leadOne
+      radar_id = int(radar_lead.radarTrackId)
+      vision_lead = False
+      if stationary and lead is not None and lead.present:
+        if lead.radar and radar_id >= 0:
+          tracked = True
+        elif (not lead.radar and getattr(cp, "radarUnavailable", False) and
+              lead.model_probability is not None and lead.model_probability >= .85 and
+              lead.distance_m is not None and 0. < lead.distance_m < 25. and abs(radar_lead.yRel) <= 1.6):
+          vision_lead = tracked = True
       eof = int(sm['modelV2'].timestampEof)
       # A qualified stop release need not qualify full curve/lead geometry.
       light_valid = (type(light) is bool and type(action_stop) is bool and
@@ -157,7 +169,7 @@ class DepartureNotifications:
       dashboard_sign = dashboard_stop_sign(sm, now_ns=now, drive_id=drive)
       return self.episode.step(drive=drive, model_ns=model_ns, now_ns=now, stationary=stationary, valid=bool(valid),
         light=light, model_stopped=bool(stopped or action_stop), tracked=tracked, distance=distance, lead_speed=lead_speed,
-        lead_id=(bool(sm['radarState'].leadOne.radar), radar_id), enabled=self.enabled, sign=dashboard_sign)
+        lead_id=(bool(radar_lead.radar), radar_id), enabled=self.enabled, sign=dashboard_sign, vision_lead=vision_lead)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
       self.projector = None
       self.episode.reset()
@@ -167,7 +179,7 @@ class DepartureNotifications:
 def departure_observation(sm, cs, *, now_ns, car_ns, car_valid):
   try:
     name = 'starpilotLongitudinalPlan'
-    if not car_valid or not cs.canValid or cs.canTimeout or not cs.standstill or cs.gasPressed or str(cs.gearShifter) != 'drive':
+    if not car_valid or not cs.canValid or cs.canTimeout or not _stopped_in_forward_gear(cs):
       return None
     if not 0 < car_ns <= now_ns or now_ns - car_ns > 150_000_000 or not sm.all_checks([name, 'deviceState']):
       return None

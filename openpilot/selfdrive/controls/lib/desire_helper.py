@@ -21,6 +21,7 @@ class DesireHelper:
     self.lane_change_performed = False
     self.desire = log.Desire.none
     self.pre_lane_change_timer = 0.0
+    self.width_dip_used = False
     self.auto_signal_blocked = False
     self.turn_signal_held = False
     self.last_signal_direction = LaneChangeDirection.none
@@ -56,7 +57,7 @@ class DesireHelper:
     return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
   def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
-             route_turn=False, nav_request=0, now_ns=0, turn_signal=False):
+             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False):
     v_ego = carstate.vEgo
     starting = self.lane_change_state == LaneChangeState.laneChangeStarting
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
@@ -116,17 +117,23 @@ class DesireHelper:
 
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
-        if not (automatic and engaged and auto_evidence and not blindspot_detected and
-                not self.auto_signal_blocked):
-          self.pre_lane_change_timer = 0.0
-        else:
+        auto_allowed = automatic and engaged and not blindspot_detected and not self.auto_signal_blocked
+        # One valid-width dip can pause a countdown. A qualifying frame is still required to start.
+        pause_for_width = auto_allowed and width_dip and self.pre_lane_change_timer > 0 and not self.width_dip_used
+        if auto_allowed and auto_evidence:
+          if self.pre_lane_change_timer == 0:
+            self.width_dip_used = False
           self.pre_lane_change_timer += DT_MDL
+        elif pause_for_width:
+          self.width_dip_used = True
+        else:
+          self.pre_lane_change_timer = 0.0
         delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
-        auto_ready = (automatic and engaged and auto_evidence and not self.auto_signal_blocked and self.pre_lane_change_timer >= delay)
+        auto_ready = auto_allowed and auto_evidence and self.pre_lane_change_timer >= delay
         if blindspot_detected:
           self.auto_status = "blindspotBlocked"
         elif automatic and engaged:
-          self.auto_status = "waitingForDelay" if auto_evidence and not self.auto_signal_blocked else "laneUnavailable"
+          self.auto_status = "waitingForDelay" if auto_allowed and (auto_evidence or pause_for_width) else "laneUnavailable"
 
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off

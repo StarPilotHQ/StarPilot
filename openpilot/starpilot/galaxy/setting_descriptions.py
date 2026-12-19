@@ -4,6 +4,7 @@ Rows and their availability still come from the canonical feature owners.
 This presentation catalog supplies the purpose before any genuine prerequisite.
 """
 from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HELP
+from openpilot.starpilot.galaxy.tesla_vehicle_text import WAKE_DESCRIPTION, alpha_long_description, is_tesla
 from openpilot.starpilot.ui.feature_settings_state import SLC_OFFSET_KEYS
 
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION
@@ -22,7 +23,8 @@ DESCRIPTIONS = {
   'DisengageOnAccelerator': 'When enabled, pressing the accelerator pedal will disengage openpilot.',
   'TurnByTurn:large': 'Shows the next maneuver on the comma screen without changing the StarPort layout.',
   'TurnByTurn:compact': 'Shows the next maneuver on the comma screen without changing the StarPort layout.',
-  'TurnByTurnAutoHide': 'Keeps turn-by-turn as a small nav icon on the comma screen until a turn, maneuver or lane change is coming up.',
+  'TurnByTurnAutoHide:large': 'Keeps turn-by-turn as the turn icon on the comma screen until a turn, maneuver or lane change is coming up.',
+  'TurnByTurnAutoHide:compact': 'Keeps turn-by-turn as the turn icon on the comma screen until a turn, maneuver or lane change is coming up.',
   'TurnByTurnPopout': 'Chooses what opens from the nav icon when a turn is coming up: the full card or a compact arrow and distance.',
   'ReduceMotion': 'Reduces interface animations for a steadier display.',
   'IsMetric': 'On displays speed and distance in kilometers; Off uses miles. Saved speed-limit offsets keep their physical values.',
@@ -78,9 +80,7 @@ DESCRIPTIONS = {
   'RelaxedPersonalityBoostStrength': ('Sets how strongly End to End accelerates on clear roads. 0% leaves normal boost off. ' +
                                      'Add Extra Boost can still help return to set speed.'),
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
-  'ConvergeToSetSpeed': ('Helps End to End reach set speed when the road is clear, even when normal boost would do little or nothing. ' +
-                         'Adjust the amount with your driving personality’s Boost Strength. ' +
-                         'Lead spacing, stops, speed limits, curves and driver overrides still take priority.'),
+  'ConvergeToSetSpeed': 'Encourages End to End to always reach the set speed.',
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
                         'Selected acceleration profiles, stop detection and vehicle limits still apply.'),
   'CustomPersonalities': 'Uses your following-time and jerk settings for the selected driving personality.',
@@ -129,7 +129,6 @@ DESCRIPTIONS = {
   'GMLongitudinalTune': 'Selects the supported vehicle speed-control response tune.',
   'TruckTuning': 'Softens small acceleration requests, reduces grade correction and smooths light braking on supported GM trucks.',
   'EVTuning': 'Selects EV acceleration curves for inherited acceleration presets.',
-  'TeslaAOLDisengageOnBrake': 'Disarms Tesla Always On Lateral when you press the brake, with either harness.',
   'RemoteStartBootsComma': 'Wakes comma during GM remote start.',
   'HKGRemoteStartBootsComma': 'Wakes comma during Hyundai, Kia or Genesis remote climate operation.',
   'IgnoreIgnitionLine': 'Uses GM CAN ignition instead of the harness ignition signal.',
@@ -142,7 +141,7 @@ DESCRIPTIONS = {
   'StarPortUsbPhone': 'Over USB, presents the comma as an Android phone until the car asks for Android Auto, for cars that never start it otherwise.',
   'StarPortHeadUnitExperiments': 'Shows experimental fixes for specific cars and dongles, each with its own switch. Off is the standard connection.',
   'StarPortDedicatedWifi': "Joins the car's Wi-Fi on a second interface so the comma stays on its home Wi-Fi or phone hotspot.",
-  'TeslaWakeOnCAN': 'Wakes comma when the Tesla wakes up, before you press the brake.',
+  'TeslaWakeOnCAN': WAKE_DESCRIPTION,
   'RadarRecoveryAlert': 'Play a chime and show a brief message when a radar fault clears. You must re-engage manually.',
   'CameraView': 'Chooses the camera view shown on the driving screen.',
   'DeveloperSidebar': 'Shows live developer metrics on the right of the Big driving screen. Off gives that space back to the road view.',
@@ -163,13 +162,13 @@ DESCRIPTIONS = {
   'RetainCameraSaturation': 'Keeps the road camera colors at the fully engaged grade in every on-road driving state.',
   'KeepScreenOnGpuLoading': 'Keeps the driving screen visible while an eGPU model loads. Manual Screen Off still works.',
   'TurnOffCommaScreen': 'Pauses comma UI rendering to reduce CPU and GPU use. Tap once to wake the screen.',
-  'LoudBlindspotAlert': 'Uses the soft-warning sound when a lane change is blocked by a detected blind-spot vehicle.',
+  'LoudBlindspotAlert': 'Chimes once for a vehicle in the blind spot on the side you’re signaling toward.',
   'LoudBlindspotAlertMuteAtStandstill': 'Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph.',
-  'LoudBlindspotAlertWhenDisengaged': ('Warns when signaling toward a detected blind-spot vehicle with steering assistance off or paused. ' +
-                                      'Independent of Loud Blindspot Alert. Hazards do not trigger it.'),
+  'LoudBlindspotAlertWhenDisengaged': ('Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. '
+                                      'Works independently of Loud Blindspot Alert.'),
   'SoundPack': 'Chooses the sounds used for driving alerts and chimes.',
-  'WarningImmediateVolume': 'Sets the starting volume of immediate warnings. These warnings still ramp to full volume.',
-  'WarningSoftVolume': 'Sets the starting volume of soft warnings. Warning volume keeps its required minimum.',
+  'WarningImmediateVolume': 'Sets the starting volume of immediate warnings. 0% mutes soft-disable sounds. Emergency warnings remain audible.',
+  'WarningSoftVolume': 'Sets the starting volume of soft warnings. 0% mutes soft-disable sounds. Emergency warnings remain audible.',
   'RefuseVolume': 'Sets the volume of the engagement-refused sound.',
   'PromptDistractedVolume': 'Sets the volume of distracted-driver prompts.',
   'AolEngageVolume': 'Sets the chime volume when Always On Lateral turns on or off.',
@@ -191,9 +190,9 @@ DESCRIPTIONS = {
   'sentry:sensitivity': 'Sets how large an acceleration change must be to count as parked motion. Lower values detect smaller changes.',
   'sentry:warning': 'Sets how long detected motion must persist before a warning is recorded.',
   'sentry:reset': 'Turns off parked motion monitoring and restores its sensitivity and warning persistence defaults.',
-  'conditional:mode': 'Chooses Chill, End to End or automatic switching based on the configured driving conditions.',
-  'conditional:reset': 'Restores the default conditional driving-mode settings.',
-  'conditional:manual_reset': 'Returns both remembered manual driving-mode choices to Automatic.',
+  'conditional:reset': 'Restores the saved stop settings to defaults.',
+  'conditional:cem:stop_lights': 'Lets Enhanced Stops use model-predicted stops at traffic lights.',
+  'conditional:cem:model_stop_s': 'Sets how far ahead in time to look for a stop predicted by the driving model.',
   'FordPrefLateralControl': ('Chooses BluePilot Curvature, BluePilot Angle or StarPilot Controller. Mach-E and classic Explorer' +
     ' default to StarPilot; other supported Fords default to BluePilot Curvature. Lane centering and offset use the global' +
     ' StarPilot settings. Change while parked.'),
@@ -234,32 +233,11 @@ INITIALIZATION = {
   'VoltOnePedalMode': ('First enable requires the next vehicle startup to configure the braking safety ' +
     'permission. An already admitted mode can be disabled live.'),
   'VoltSNG': 'Applies when the vehicle controller next starts: its fresh resume-plan input is created for the selected stop-and-go mode.',
-  'TeslaAOLDisengageOnBrake': 'Requires the next vehicle startup to configure the Tesla brake/disarm safety permission.',
   'RemoteStartBootsComma': 'Requires a device restart to load the matching Panda ignition firmware.',
   'HKGRemoteStartBootsComma': 'Requires a device restart to load the matching Panda ignition firmware.',
   'IgnoreIgnitionLine': 'Requires a device restart to load the matching Panda ignition firmware.',
-  'TeslaWakeOnCAN': 'Requires a device restart to load the matching Panda ignition firmware.',
+  'TeslaWakeOnCAN': 'Applies after the next comma restart.',
   'FordPrefSteerAngleCurvature': 'Requires the next vehicle startup to configure the pinion measurement in Panda safety.',
-}
-
-CONDITIONS = {
-  'speed_mps': 'Sets the speed threshold for automatic mode switching without a tracked lead vehicle.',
-  'speed_with_lead_mps': 'Sets the speed threshold for automatic mode switching while tracking a lead vehicle.',
-  'signal_speed_mps': 'Requests End to End below this speed while signaling, subject to the configured adjacent-lane check.',
-  'open_road': 'Requests End to End on an open road without a tracked lead vehicle.',
-  'curves': 'Requests End to End for curves without a tracked lead vehicle.',
-  'curves_with_lead': 'Requests End to End for curves while tracking a lead vehicle.',
-  'lead': 'Uses a tracked lead vehicle as a condition for automatic mode switching.',
-  'slower_lead': 'Requests End to End when approaching a slower lead vehicle.',
-  'stopped_lead': 'Requests End to End for a detected stopped lead vehicle.',
-  'stop_lights': 'Requests End to End for detected traffic lights and stop scenes.',
-  'model_stop_s': 'Sets how far ahead in time to look for a stop predicted by the driving model.',
-  'signal_lane_detection': ('Distinguishes a turn from a lane change using the space beside the car. A signal ' +
-    'requests End to End only when no adjacent lane is detected.'),
-  'signal_lane_width_m': 'Sets the minimum adjacent width that counts as a lane when distinguishing a turn from a lane change.',
-  'set_speed_margin_mps': 'Sets the margin below cruise speed required before Conditional Chill selects Chill.',
-  'launch_assist': 'Temporarily selects Chill when a tracked lead moves away from a stop and the launch conditions are met.',
-  'persist_manual': 'Remembers your manual driving-mode choice across drives. Changing this setting resets that choice to Automatic.',
 }
 
 
@@ -387,20 +365,12 @@ def purpose(row):
     from openpilot.starpilot.longitudinal.developer_tuning import FIELDS, PREFIX
     field = FIELDS.get(key.removeprefix(PREFIX).removesuffix(":reset"))
     return field[-1] if field is not None else None
+  if key == 'AlphaLongitudinalEnabled' and is_tesla((row.capability or ('',))[0]):
+    return alpha_long_description(row.capability[0])
   if key in DESCRIPTIONS:
     return DESCRIPTIONS[key]
   if key.startswith(('wheel:', 'conditional:button:')):
     return f'Assigns the action performed by {row.label.lower()}.'
-  if key.startswith('conditional:'):
-    section, field = key.split(':')[1:]
-    if field in ('speed_mps', 'speed_with_lead_mps'):
-      direction, mode = ('below', 'End to End') if section == 'cem' else ('at or above', 'Chill')
-      lead = 'while following a lead' if field == 'speed_with_lead_mps' else 'without a tracked lead'
-      return f'Requests {mode} {direction} this speed {lead}, when the remaining driving conditions qualify.'
-    if field == 'lead':
-      return ('Requests End to End when a qualified slower lead is detected.' if section == 'cem' else
-              'Allows Chill while following a qualified stable lead above the lead-speed threshold.')
-    return CONDITIONS.get(key.rsplit(':', 1)[-1])
   if key.startswith('profile:'):
     parts = key.split(':')
     category = parts[2] if len(parts) >= 3 else None

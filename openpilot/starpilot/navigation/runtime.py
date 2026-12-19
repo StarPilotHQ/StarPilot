@@ -179,7 +179,8 @@ class RouteRuntime:
       return result
     progress = self.route.progress(coordinates, speed, bearing)
     fresh = now_ns <= stamp + GPS_MAX_AGE_NS
-    off_route = fresh and progress.off_route and self._may_reroute(coordinates, progress, selected)
+    may_reroute = self._may_reroute(coordinates, progress, selected)
+    off_route = fresh and progress.off_route and may_reroute
     self.off_route_since = (self.off_route_since or now_ns) if off_route else 0
     arriving = progress.arrived or (speed is not None and speed < 2 and
                                     distance(coordinates, (selected['longitude'], selected['latitude'])) < STOPPED_RADIUS_M)

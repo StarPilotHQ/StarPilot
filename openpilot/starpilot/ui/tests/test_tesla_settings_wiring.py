@@ -29,6 +29,9 @@ OTHER_CARS = sorted({str(next(iter(brand))) for brand in BRANDS if str(next(iter
                     {'TESLA_MODEL_X', 'TESLA_MODEL_S_HW1', 'TESLA_MODEL_S_PREAP', 'HYUNDAI_IONIQ_5', 'TOYOTA_RAV4_TSS2'})
 PAGES = (FeaturePage.VEHICLE, FeaturePage.WHEEL, FeaturePage.SLC)
 CABLE_LABEL = 'Tesla CAN add-on cable'
+# The Tesla's Wheel Controls cards: each heading, then its controls.
+WHEEL_LABELS = ['Right Scroll Wheel', 'Nudge left', 'Nudge right', 'Hold left', 'Hold right', 'Right stalk', 'Half press',
+                'Full press', 'Tesla touchscreen', 'Three-finger tap']
 RULE_KEYS = (*ADVANCE_KEYS, PEDAL_OVERRIDE_KEY)
 
 
@@ -176,7 +179,7 @@ def test_galaxy_leaves_the_cruise_step_rows_out_for_a_model_3_or_y(tmp_path, mod
   rows = json.loads(galaxy_rows(Params(str(tmp_path)), tesla(model, cable=cable, selected=cable), 'wheel'))
   labels = [row['label'] for row in rows]
   assert not [label for label in labels if label in STEP_ROWS]
-  assert labels[0] == 'Right scroll wheel / Scroll up' and labels[-1] == 'Tesla screen / Three-finger tap'
+  assert labels[0] == WHEEL_LABELS[0] and labels[-len(WHEEL_LABELS):] == WHEEL_LABELS
   with patch.object(feature_settings_owner, 'TeslaWheelRows', WheelBefore):
     before = [row['label'] for row in json.loads(galaxy_rows(Params(str(tmp_path)), tesla(model, cable=cable, selected=cable), 'wheel'))]
   assert before[:2] == STEP_ROWS, 'they were the first two rows'

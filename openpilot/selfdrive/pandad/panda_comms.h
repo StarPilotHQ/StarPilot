@@ -24,6 +24,7 @@ public:
   virtual int bulk_write(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout=TIMEOUT) = 0;
   virtual int bulk_read(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout=TIMEOUT) = 0;
   virtual void cleanup() = 0;
+  virtual int read_debug(unsigned char *data, uint16_t length, double deadline_ms) { return -1; }
 };
 
 template <typename SpiFactory, typename UsbFactory>
@@ -47,6 +48,7 @@ public:
   int bulk_write(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout=TIMEOUT) override;
   int bulk_read(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout=TIMEOUT) override;
   void cleanup() override;
+  int read_debug(unsigned char *data, uint16_t length, double deadline_ms) override;
   static std::vector<std::string> list();
 private:
   libusb_context *ctx = nullptr;
@@ -66,6 +68,7 @@ public:
   int bulk_write(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout=TIMEOUT);
   int bulk_read(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout=TIMEOUT);
   void cleanup();
+  int read_debug(unsigned char *data, uint16_t length, double deadline_ms) override;
 
   static std::vector<std::string> list();
 
@@ -87,7 +90,7 @@ private:
     uint16_t len;
   };
 
-  int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline);
+  int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline, bool best_effort = false);
   int spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, unsigned int timeout);
   int lltransfer(struct spi_ioc_transfer &t);
 

@@ -230,7 +230,11 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   from openpilot.starpilot.galaxy.reverse_proxy import ReverseProxySettings
   proxy_settings = ReverseProxySettings(access.root)
   from openpilot.starpilot.galaxy.live_camera import LiveCamera, LiveRejected, LiveUnavailable
-  live = live_camera if live_camera is not None else LiveCamera(access.root)
+  if live_camera is None:
+    live = LiveCamera(access.root)
+    live.warm()
+  else:
+    live = live_camera
   from openpilot.starpilot.galaxy.replay_channel import ReplayChannels
   replay_channels = replay_channel if replay_channel is not None else ReplayChannels(replay_api, live.path.parent, footage=lambda: local_media())
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
@@ -246,6 +250,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     evidence_source = EvidenceSource()
 
   monitor_source = monitor if monitor is not None else SystemMonitor(messages=evidence_source)
+  monitor_summary = SystemMonitor(messages=evidence_source, include_processes=False) if monitor is None else None
   weather_source = None
   weather_lock = threading.Lock()
 
@@ -1083,13 +1088,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         result = weather_status()
         if self.require_session():
           self.json(200, result)
-      elif path == '/api/system/monitor':
+      elif path in ('/api/system/summary', '/api/system/monitor'):
         if not self.require_session():
           return
         try:
-          # CPU deltas and PID reuse tracking have one shared sample history.
-          with sample_lock:
-            result = monitor_source.sample()
+          if path.endswith('/summary') and monitor_summary is not None:
+            result = monitor_summary.sample()
+          else:
+            # CPU deltas and PID reuse tracking have one shared sample history.
+            with sample_lock:
+              result = monitor_source.sample()
         except OSError:
           self.json(503, {'error': 'System telemetry is unavailable'})
         else:
@@ -3075,7 +3083,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(401, {'error': 'Sign in to Galaxy'})
         return
       if path == '/api/starport/pairing':
-        if payload != {}:
+        if payload not in ({}, {'target': 'car'}):
           self.json(400, {'error': 'Invalid Android Auto pairing request'})
           return
         identity = self.settings_session()
@@ -3105,7 +3113,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           source = starport_source_registry().mint(identity)
           if self.settings_session() != identity or not configuration_allowed():
             raise ValueError('Galaxy session or Park state changed')
-          starport_client_owner().call('prepare_pairing', source=source)
+          starport_client_owner().call('prepare_pairing', source=source, **payload)
         except ValueError as error:
           if source is not None:
             starport_source_registry().revoke_source(source)
@@ -3654,6 +3662,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     server.pairing_authority = pairing_authority
   server.evidence_source = evidence_source
   server.replay_channel_source = replay_channels
+  server.live_camera_source = live
   server.map_source = map_source
   if recording_media_source is not None:
     server.recording_media_source = recording_media_source

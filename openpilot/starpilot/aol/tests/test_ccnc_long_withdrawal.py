@@ -6,7 +6,7 @@ import unittest
 import pytest
 
 from opendbc.car.hyundai.values import CAR
-from openpilot.cereal import log
+from openpilot.cereal import log, messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.common.params import Params
 from openpilot.starpilot.aol.intent import read_settings
@@ -118,3 +118,36 @@ def test_early_long_drop_never_bypasses_native_faults_or_lateral_denial(identity
     assert not axis.lateralActive and not command.latActive
     assert not axis.longitudinalActive and not command.longActive and not host.enabled
     assert log.OnroadEvent.EventName.controlsMismatch in sd.events.names
+
+
+@pytest.mark.parametrize('fresh_denial', [False, True])
+def test_pe_brake_at_standstill_resumes_lateral_only_with_fresh_grant(fresh_denial):
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    sd, _, step, card, receive = callers(case, CAR.HYUNDAI_IONIQ_5_PE, True)
+    stopped_wire = None
+    for tick in range(2, 64):
+      stopped = 10 <= tick < 60
+      cs = fixture.car_state(brake=30 <= tick < 50)
+      cs.standstill = stopped
+      cs.vEgoRaw = cs.vEgo = 0. if stopped else 2.
+      cs.cruiseState.enabled = tick < 36
+      axis, _, command = step(tick, observed_state=cs, allowed=tick < 10 or tick >= 62, native_request_long=tick < 36,
+                              long_allowed=tick < 36, panda_controls_allowed=tick < 36,
+                              safety_message=stopped_wire if not fresh_denial and tick in (60, 61) else None)
+      if tick == 59:
+        stopped_wire = messaging.new_message('aolSafetyWire', 0, valid=True, logMonoTime=sd.sm.logMonoTime['aolSafetyWire'])
+        stopped_wire.aolSafetyWire = sd.sm['aolSafetyWire']
+      retained = receive(BASE + tick * 10_000_000, state=cs, axis=sd.pm.messages['aolAxisState'],
+                         event=sd.pm.messages['onroadEvents'])
+      if fresh_denial and tick == 60:
+        assert not retained and not card.aol_card_intent.allowed_latch and not command.latActive
+        return
+      assert retained, (tick, card.aol_card_intent.latch_clear_reason)
+      assert card.aol_card_intent.allowed_latch
+      if 10 <= tick < 62:
+        assert not axis.lateralActive and not command.latActive
+      if tick >= 30:
+        assert not axis.longitudinalActive and not command.longActive
+    assert axis.lateralActive and command.latActive

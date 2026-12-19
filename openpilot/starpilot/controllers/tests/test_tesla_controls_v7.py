@@ -9,7 +9,7 @@ from opendbc.car.structs import car
 from opendbc.car.tesla.values import TeslaFlags
 from openpilot.starpilot.common.car_control_config import (DEFAULT_BINDINGS, FIXED_BINDINGS, NO_ACTION, PARAM, SPEED_DOWN, SPEED_RESUME, SPEED_SET,
                                                            SPEED_UP, STALK_HOLD, STALK_TAP, STALK_TAP_FULL, effective_bindings, parse_assignments)
-from openpilot.starpilot.favorites.actions import BOOKMARK, CYCLE_PERSONALITY
+from openpilot.starpilot.favorites.actions import BOOKMARK, CYCLE_PERSONALITY, NAVIGATE_TO
 from openpilot.starpilot.tests.port_settings_fixture import Saved, request
 from openpilot.starpilot.tests.tesla_set_speed_fixture import switch, tesla
 from openpilot.starpilot.ui.tesla_controls_feature import (AOL_ACTION, AOL_KEY, AOL_NOTE, AOL_PENDING, KEYS, OPTIONS, PREFIX,
@@ -221,6 +221,21 @@ def test_set_speed_to_adds_its_speed_in_the_device_units(rig):
   metric = rig.row(LEFT + ':speed')
   assert (metric.unit, metric.minimum, metric.maximum) == ('km/h', 8, 145)
   assert rig.feature.apply(request(metric, '110')) and rig.document()['bindings']['right_wheel_left']['value'] == 110.
+
+
+def test_saved_place_can_be_assigned_to_a_wheel_nudge_in_both_editors(rig, monkeypatch):
+  from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
+
+  label, key = 'Go to Library', NAVIGATE_TO + 'a' * 20
+  monkeypatch.setattr(TeslaControlsFeature, 'navigation_options', lambda _: {label: key})
+  assert label in rig.row(LEFT).choices
+  assert label not in rig.row(SCREEN).choices
+  assert rig.choose(LEFT, label)
+  assert parse_assignments(rig.saved(PARAM))['bindings']['right_wheel_left']['key'] == key
+  galaxy = GalaxyTeslaControls(rig.feature.owner)
+  right = next(row for row in galaxy.rows() if row.key == PREFIX + 'right_wheel_right')
+  assert label in right.choices and galaxy.apply(request(right, label))
+  assert rig.document()['bindings']['right_wheel_right']['key'] == key
 
 
 @pytest.mark.parametrize('selected,comma', [(True, True), (True, False), (False, True)])

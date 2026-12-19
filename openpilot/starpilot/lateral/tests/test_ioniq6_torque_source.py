@@ -207,6 +207,17 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
       self.assertTrue(read_settings(params, TorqueHost(params, cp).vehicle).valid)
       self.assertIsNotNone(params.get('TorqueOverrideDocument'))
 
+  def test_highway_centering_only_for_hda2_torque_with_alpha_long(self):
+    from openpilot.selfdrive.controls.controlsd import _ioniq6_highway_damping
+    from openpilot.starpilot.lateral.controller_selection import ControllerMode
+    for alternate in (False, True):
+      stock, tagged = ioniq_long_candidate(alternate=alternate)
+      self.assertFalse(_ioniq6_highway_damping(stock, ControllerMode.STARPILOT))
+      self.assertTrue(_ioniq6_highway_damping(tagged, ControllerMode.STARPILOT))
+      self.assertFalse(_ioniq6_highway_damping(tagged, ControllerMode.STANDARD))
+      tagged.steerControlType = 'angle'
+      self.assertFalse(_ioniq6_highway_damping(tagged, ControllerMode.STARPILOT))
+
 
 if __name__ == '__main__':
   unittest.main()

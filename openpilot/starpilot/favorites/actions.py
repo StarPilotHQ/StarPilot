@@ -17,6 +17,7 @@ SELFIE = "__starpilot_controller_action__:selfie"
 EXPERIMENTAL = "ExperimentalMode"
 SCREEN_OFF = "__starpilot_controller_action__:toggle_screen_off"
 END_NAVIGATION = "__starpilot_controller_action__:end_navigation"
+NAVIGATE_TO = "__starpilot_controller_action__:navigate_to:"
 TRAFFIC = "__starpilot_controller_action__:traffic_mode"
 SWITCHBACK = "__starpilot_controller_action__:switchback_mode"
 CYCLE_PERSONALITY = "__starpilot_controller_action__:cycle_driving_personality"
@@ -60,8 +61,6 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
         actions[row.key] = _row_action(row, appearance_apply, "Visual")
   actions[BOOKMARK] = FavoriteAction(BOOKMARK, "Bookmark", reason="Use this control on the device")
   actions[END_NAVIGATION] = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
-  actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle", state_label="On device",
-                                        reason="Use this control on the device")
   actions[CYCLE_PERSONALITY] = FavoriteAction(CYCLE_PERSONALITY, "Cycle Driving Personality", kind="enum", state_label="On device",
                                             reason="Use this control on the device")
   for key, label in ((INCREASE_SPEED, "Increase Set Speed"), (DECREASE_SPEED, "Decrease Set Speed"),
@@ -95,3 +94,32 @@ def end_navigation_action(owner, authorized):
 
   return FavoriteAction(END_NAVIGATION, action.label, available=True, reason="", token=revision,
                         invoke=end_navigation, section=action.section)
+
+
+def saved_navigation_actions(owner, authorized):
+  try:
+    settings = owner.read()
+  except (OSError, ValueError):
+    return {}
+  if not settings["favorites"]:
+    return {}
+  revision = settings["revision"]
+  available = bool(settings["enabled"] and settings["token"] and authorized())
+
+  def navigate(identity):
+    if not authorized():
+      return False
+    try:
+      owner.select_favorite(identity, revision, authorized)
+    except (OSError, ValueError):
+      return False
+    return True
+
+  actions = {}
+  for place in settings["favorites"]:
+    key = NAVIGATE_TO + place["id"]
+    name = ''.join(char if char.isprintable() else ' ' for char in place["name"]).strip()[:32]
+    prefix = place["label"].title() + ": " if "label" in place else ""
+    actions[key] = FavoriteAction(key, f"Go to {prefix}{name or 'Saved place'}", available=available, token=revision,
+                                  invoke=lambda identity=place["id"]: navigate(identity), section="Navigation")
+  return actions

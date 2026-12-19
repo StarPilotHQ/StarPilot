@@ -244,6 +244,17 @@ static uint32_t hyundai_compute_checksum(const CANPacket_t *msg) {
   return result;
 }
 
+static uint8_t hyundai_blended_fca_checksum(const CANPacket_t *msg) {
+  uint8_t crc = 0xFDU ^ 0xDFU;
+  for (unsigned int i = 1U; i < 8U; i++) {
+    crc ^= msg->data[i];
+    for (unsigned int bit = 0U; bit < 8U; bit++) {
+      crc = (uint8_t)((crc << 1U) ^ (((crc & 0x80U) != 0U) ? 0x1DU : 0U));
+    }
+  }
+  return crc ^ 0xDFU;
+}
+
 // A held cancel pair cannot survive an intervening inhibit or stale source.
 static void hyundai_blended_cancel_check(void) {
   if (hyundai_blended_alpha && (cruise_engaged_prev || brake_pressed || gas_pressed ||
@@ -565,10 +576,9 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
       }
     }
   }
-  // HDAI FCA remains closed: reached old host and native layouts conflict.
-  // HDAII preserves the old explicit request guard and exact source sentinels.
   if (hyundai_blended_alpha && (msg->addr == 0x38DU)) {
-    if (!hyundai_blended_hda2 || GET_BIT(msg, 16U) || GET_BIT(msg, 19U) ||
+    if ((!hyundai_blended_hda2 && (msg->data[0] != hyundai_blended_fca_checksum(msg))) ||
+        GET_BIT(msg, 16U) || GET_BIT(msg, 19U) ||
         ((msg->data[1] & 0xFU) != 0U) || ((msg->data[1] >> 4U) == 15U) ||
         (msg->data[2] != 0U) || (msg->data[3] != 0U) ||
         (msg->data[4] != 0xC0U) || (msg->data[5] != 0x3FU) ||
@@ -819,6 +829,7 @@ static safety_config hyundai_init(uint16_t safety_param) {
       {0x485, 0, 8, .check_relay = true, .disable_static_blocking = true},
       {0x364, 0, 8, .check_relay = true, .disable_static_blocking = true}, {0x420, 0, 8, .check_relay = true},
       {0x421, 0, 8, .check_relay = true}, {0x389, 0, 8, .check_relay = true},
+      {0x38D, 0, 8, .check_relay = true},
       {0x7D0, 0, 8, .check_relay = false}, {0x363, 0, 8, .check_relay = false},
       {0x398, 0, 8, .check_relay = false},
     };
@@ -1146,7 +1157,7 @@ static void hyundai_optional_rx_hook(const CANPacket_t *msg) {
     }
   }
   hyundai_daw_rx(msg);
-  if ((msg->addr == 0x391U) || (msg->addr == 0x50CU)) {
+  if ((msg->addr == 0x391U) || (msg->addr == 0x50CU) || (msg->addr == 0x2B0U)) {
     blended_aol_rx(msg);
   }
   // The unselected physical alternative does not renew mandatory RX health.

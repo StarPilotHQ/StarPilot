@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from unittest.mock import Mock, patch
 
 from openpilot.common.params import Params
@@ -163,7 +164,8 @@ def test_vasm_reserves_own_core_for_speed_or_stop_vision_requests(tmp_path):
       assert runtime.inference_cores == expected
       affinity.assert_called_once_with(list(expected))
 
-def test_enabled_fresh_drive_new_frames_and_stale_reset(tmp_path):
+@pytest.mark.parametrize("gear", ["drive", "low", "manumatic"])
+def test_enabled_fresh_forward_gear_new_frames_and_stale_reset(tmp_path, gear):
   from opendbc.car.structs import car
 
   annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[]}')
@@ -172,6 +174,7 @@ def test_enabled_fresh_drive_new_frames_and_stale_reset(tmp_path):
   path.write_bytes(encode(Preferences(True, annotation)))
   clock = [1_000_000_000]
   messages = Messages(clock)
+  messages.values["carState"].gearShifter = getattr(car.CarState.GearShifter, gear)
   client = Client()
   client.add(2_000_000_000, 0)
   events = []

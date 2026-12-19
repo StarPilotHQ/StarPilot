@@ -54,18 +54,17 @@ def test_actual_native_callbacks_recheck_safety_and_current_producer(monkeypatch
   session._mode = runtime_app.ShellMode.ONROAD
   session.snapshot = Mock(return_value=NS(onroad=state))
   session._favorite_authority = Mock(return_value=True)
-  session._conditional_favorite_active = Mock(return_value=False)
   session.mode_actions = Mock()
   session._quick_select_navigation = navigation = Mock()
   navigation.read_routing.return_value = {"destination": {"name": "Home"}, "revision": "shown"}
   session.mode_actions.dispatch.return_value = True
-  bookmark, personality, experimental, sender = Mock(return_value=True), Mock(), Mock(), Mock()
+  bookmark, personality, sender = Mock(return_value=True), Mock(), Mock()
   device = NS(awake=True, toggle_screen_off=Mock(return_value=True))
   with patch.object(runtime_app, 'ui_state', ui), patch.object(device_module, 'device', device), \
        patch.object(runtime_app, 'mode_action_authority', return_value=True), \
        patch.object(runtime_app, 'producer_available', return_value=True), \
        patch.object(runtime_app, '_slc_action_publisher', return_value=sender):
-    actions = session.native_favorite_actions(bookmark, personality, experimental)
+    actions = session.native_favorite_actions(bookmark, personality)
     assert actions[BOOKMARK].invoke()
     assert actions[SCREEN_OFF].invoke()
     assert actions[TRAFFIC].invoke()
@@ -84,6 +83,40 @@ def test_actual_native_callbacks_recheck_safety_and_current_producer(monkeypatch
     assert session.mode_actions.dispatch.call_count == 4
     bookmark.assert_called_once()
     device.toggle_screen_off.assert_called_once()
+
+
+def test_saved_destination_button_requires_home_parked_or_onroad_authority(monkeypatch):
+  from openpilot.starpilot.favorites.actions import NAVIGATE_TO
+  from openpilot.starpilot.ui import runtime_app
+
+  ui = NS(started=False, replay_clock=None, projection_read_only=False)
+  monkeypatch.setattr(runtime_app, 'ui_state', ui)
+  session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
+  session._favorite_actions = lambda: {}
+  session._favorite_authority = Mock(return_value=False)
+  session.confirmed_offroad = Mock(return_value=True)
+  navigation = session._quick_select_navigation = Mock()
+  navigation.read.return_value = {'enabled': True, 'token': 'pk.fixture', 'revision': 'shown',
+                                  'favorites': [{'name': 'Library', 'id': 'place'}]}
+  key = NAVIGATE_TO + 'place'
+
+  session._mode = runtime_app.ShellMode.SETTINGS
+  assert not session.controller_button_actions()[key].available
+  session._mode = runtime_app.ShellMode.HOME
+  parked = session.controller_button_actions()[key]
+  assert parked.available and parked.invoke()
+  assert navigation.select_favorite.call_args.args[:2] == ('place', 'shown')
+  ui.started = True
+  assert not parked.invoke()
+  session._mode = runtime_app.ShellMode.ONROAD
+  session._favorite_authority.return_value = True
+  assert session.controller_button_actions()[key].available
+  ui.replay_clock = object()
+  assert not session.controller_button_actions()[key].available
+  ui.replay_clock = None
+  ui.projection_read_only = True
+  assert not session.controller_button_actions()[key].available
+  navigation.select_favorite.assert_called_once()
 
 
 def test_alpha_off_wheel_editor_restricts_choices_and_rechecks_actual_cp():

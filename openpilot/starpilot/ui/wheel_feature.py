@@ -6,7 +6,8 @@ from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.wheel_actions import (
-  ACTIONS, ACTION_VALUES, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, SCREEN_OFF_ACTION, button_reported, eligible, paddle_bookmark_available,
+  ACTIONS, ACTION_VALUES, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, RETIRED_MODE_ACTION, SCREEN_OFF_ACTION,
+  button_reported, eligible, paddle_bookmark_available,
 )
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -85,7 +86,7 @@ class WheelFeature:
       return ()
     codes = {0, 8, 11, 12, 13, SCREEN_OFF_ACTION}
     if self.owner.longitudinal_available():
-      codes.update((1, 2, 5, 10, 14))
+      codes.update((1, 2, 10, 14))
       codes.add(6)
     if lateral_supported(cp):
       codes.add(7)
@@ -126,7 +127,7 @@ class WheelFeature:
         continue
       raw, readable = read_saved(self.owner.params, key, 8)
       number = DEFAULTS.get(key, 0) if raw is None else int(raw) if raw in ACTION_VALUES else -1
-      selected = next((name for name, code in ACTIONS.items() if code == number), None)
+      selected = "Off" if number == RETIRED_MODE_ACTION else next((name for name, code in ACTIONS.items() if code == number), None)
       factory_cruise_button = key in FACTORY_CRUISE_KEYS and number == 10 and slc_configurable(cp, self.owner.params)
       if factory_cruise_button:
         selected = "Factory cruise" if key == KEYS[1] else "Factory cancel"
@@ -135,7 +136,7 @@ class WheelFeature:
         from openpilot.starpilot.car.hyundai.aol import independent_cruise_buttons_supported
         sources = [read_saved(self.owner.params, name, 8) for name in KEYS[:2]]
         ordinary_actions = (None, *(str(code).encode() for code in ACTIONS.values() if code != 9))
-        implicit_toggle = independent_cruise_buttons_supported(cp) and all(ok and value in ordinary_actions
+        implicit_toggle = independent_cruise_buttons_supported(cp) and all(ok and (value in ordinary_actions or value == b"5")
                                                                           for value, ok in sources)
       lkas_default = (key == KEYS[0] and policy.explicit_latch and policy.runtime_supported and
                       (cp.brand in ('ford', 'tesla') or cp.brand == 'honda' and honda_default_lkas_toggle(cp)))

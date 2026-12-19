@@ -4,7 +4,7 @@ import { GxCollapse } from './disclosure.js'
 import { ONROAD_LAYOUT_TEMPLATE } from "./onroad-layout-template.js"
 import { GxState } from "./state.js"
 import { guardUnload } from "./unload-guard.js"
-import { PollTimer, connectionError } from "./polling.js"
+import { abortable, PollTimer, connectionError } from "./polling.js"
 import { nextTick, reactive, watch } from "../vendor/vue/vue.esm-browser.js"
 import { LayoutPreviewFeed, PREVIEW_SCENES, PreviewQueue, previewScene, sceneHidesWidget } from "./layout-preview.js"
 import { LEAD_INFO, PROJECTION_WORDMARK, editorSnapshot, projectionPayload } from "./projection-layout.js"
@@ -132,16 +132,16 @@ export class OnroadLayoutFeed {
       request.abort()
       this.generation++
       this.request = this.timer = null
-      fail(saving ? "Saving timed out. Your edits are kept here, but the saved result is unknown. Reload before saving again." :
-        "Reading colors and layouts timed out. Try reloading.")
+      fail(saving ? "Saving timed out. Your edits are kept here while Galaxy checks the saved layout." :
+        "Reading colors and layouts timed out. Reconnecting automatically…")
     }, 5000)
     try {
-      const response = await this.fetcher(this.projection ? "./api/starport/layout" : "./api/ui/layout", {
+      const response = await abortable(request.signal, () => this.fetcher(this.projection ? "./api/starport/layout" : "./api/ui/layout", {
         credentials: "same-origin", cache: "no-store", signal: request.signal,
         ...(saving ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(this.projection ? projectionPayload(body, this.data.metadata) : body) } : {})
-      })
+      }))
       if (!this.active || generation !== this.generation) return
-      let data = await response.json().catch(() => null)
+      let data = await abortable(request.signal, () => response.json().catch(() => null))
       if (!this.active || generation !== this.generation) return
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(data?.code)) {
         this.stop(); this.unauthorized(); return
@@ -205,6 +205,7 @@ export const LayoutWidgetPreview = {
     roadNameSize() { return Math.max(18, Math.min(this.widget.width, this.widget.height) * .075) },
     sheet() {
       if (this.art?.url || this.profile !== 'compact') return this.art
+      if (this.widget.kind === 'driving_mode_descriptions') return undefined
       return sheets[this.scene] || (this.scene === 'general' ? sheets.engaged : undefined)
     },
     sprite() { return this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id]) },
@@ -213,9 +214,8 @@ export const LayoutWidgetPreview = {
     unidenSignal: signalColor,
     withAlpha,
     modeLines(scene, profile) {
-      const { mode, experimental } = previewScene(scene), aol = scene === "aol"
-      if (profile === "compact" && (aol || experimental)) return aol ? ["Always On", "Lateral"] : ["ACC -", "End to End"]
-      return [mode]
+      const { mode } = previewScene(scene)
+      return profile === "compact" && mode === "Speed Control Only" ? ["Speed Control", "Only"] : [mode]
     },
     pending(scene) { return scene === "general" || scene === "slc_pending" },
   },
@@ -231,7 +231,7 @@ export const LayoutWidgetPreview = {
       <g v-else-if="!native" data-preview-source="sketch">
       <template v-if="widget.kind === 'driving_mode_descriptions'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
-          :font-size="profile === 'large' ? 48 : 21" font-weight="600" style="filter: drop-shadow(2px 2px 1px #000000aa)">
+          :font-size="profile === 'large' ? 64 : 18" font-weight="600" style="filter: drop-shadow(2px 2px 1px #000000aa)">
           <tspan v-for="(line, index) in modeLines(scene, profile)" :key="index" :x="widget.width / 2"
             :y="widget.height / 2 + (index - (modeLines(scene, profile).length - 1) / 2) * 25">{{ line }}</tspan>
         </text>
@@ -257,7 +257,7 @@ export const LayoutWidgetPreview = {
       </g>
       <template v-else-if="widget.kind === 'clock'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
-          :font-size="profile === 'large' ? 48 : 21" font-weight="600"
+          :font-size="profile === 'large' ? 64 : 18" font-weight="600"
           style="filter: drop-shadow(2px 2px 1px #000000aa)">{{ clock24Hour ? '18:00' : '12:00 PM' }}</text>
       </template>
       <g v-else-if="widget.kind === 'now_playing' && widget.size === 'big'">
@@ -1419,7 +1419,7 @@ export const OnroadLayoutPage = {
       showDraftChange()
     },
     setNavAutoHide(enabled) {
-      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)
       if (enabled) this.state.draft.navAutoHide = true
       else delete this.state.draft.navAutoHide

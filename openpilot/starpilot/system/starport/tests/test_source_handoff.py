@@ -47,8 +47,8 @@ def test_daemon_requires_galaxy_source_for_pairing_and_other_mutations(monkeypat
     def bind_source_session(self, session):
       self.calls.append(('bind', session))
 
-    def prepare_pairing(self):
-      self.calls.append(('pair',))
+    def prepare_pairing(self, target):
+      self.calls.append(('pair', target))
 
     def status(self):
       return {'state': 'idle'}
@@ -61,7 +61,8 @@ def test_daemon_requires_galaxy_source_for_pairing_and_other_mutations(monkeypat
     with pytest.raises(RuntimeError, match='Authenticated Galaxy'):
       daemon.handle(Mock(wraps=obj), {'command': command}, Mock(wraps=Verifier()))
   assert daemon.handle(Mock(wraps=obj), {'command': 'prepare_pairing', 'source': source}, Mock(wraps=Verifier())) == {}
-  assert obj.calls == [('bind', ('galaxy', source)), ('pair',)]
+  assert daemon.handle(Mock(wraps=obj), {'command': 'prepare_pairing', 'source': source, 'target': 'car'}, Mock(wraps=Verifier())) == {}
+  assert obj.calls == [('bind', ('galaxy', source)), ('pair', 'receiver'), ('bind', ('galaxy', source)), ('pair', 'car')]
   assert daemon.handle(Mock(wraps=obj), {'command': 'status'}) == {'status': {'state': 'idle'}}
   assert daemon.handle(Mock(wraps=obj), {'command': 'stop'}) == {}
 

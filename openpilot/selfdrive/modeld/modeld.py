@@ -46,6 +46,7 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence
 from openpilot.starpilot.lateral.lane_change_preferences import LiveLaneChangePolicy
 from openpilot.starpilot.lateral.auto_lane_change import (
   ClockEpochGuard, auto_evidence, auto_trigger_engaged, paired_clocks_ns, session_policy, steering_capable,
@@ -797,13 +798,15 @@ def main(demo=False):
       request = navigation_turn.lane_request if DH.nav_direction or direction == navigation_turn.lane_request else 0
       if request and not divided_road(sm, boot_now_ns):
         request = 0
-      auto_ready = ((request != 0 or (runtime_lane_policy.auto_lane_change and direction != 0)) and
-                    lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns) and
-                    auto_evidence(sm, modelv2_send.modelV2, request or direction, runtime_lane_policy.minimum_lane_width_m,
-                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable))
-      if request and auto_ready:
-        auto_ready = marked_lane(modelv2_send.modelV2, request, runtime_lane_policy.minimum_lane_width_m)
+      evidence = LaneEvidence.UNAVAILABLE
+      if ((request != 0 or (runtime_lane_policy.auto_lane_change and direction != 0)) and
+          lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
+        evidence = auto_evidence(sm, modelv2_send.modelV2, request or direction, runtime_lane_policy.minimum_lane_width_m,
+                                 now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
+                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
+      if request and evidence == LaneEvidence.AVAILABLE and not marked_lane(modelv2_send.modelV2, request,
+                                                                          runtime_lane_policy.minimum_lane_width_m):
+        evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and
@@ -813,7 +816,8 @@ def main(demo=False):
       following_route = navigation_turn.route_desire != log.Desire.none
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
                 nav_request=request, now_ns=mono_now_ns,
-                auto_evidence=auto_ready, engaged=auto_trigger_engaged(sm, runtime_lane_policy,
+                auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
+                engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route,
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,

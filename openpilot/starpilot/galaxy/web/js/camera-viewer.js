@@ -88,7 +88,7 @@ export const CameraViewer = {
       </template>
     </GxState>
     <GxState v-else class="gx-route-workspace__empty">{{ hidden ? 'Playback paused while Galaxy is in the background.' : 'This camera is not saved for this segment. Choose another camera or segment.' }}</GxState>
-    <span v-if="remote && pathLabel && (url || loading)" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path" role="status">{{ pathLabel }}</span>
+    <span v-if="remote && pathLabel && (url || loading)" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path gx-pill gx-pill--dot" role="status">{{ pathLabel }}</span>
     <GxNotice v-if="error && (!remote || url)" tone="danger">{{ error }}</GxNotice>
   </div>`,
 }

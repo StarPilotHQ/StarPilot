@@ -61,7 +61,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       self.ram_demand = None
       if (active and not safety_limited and not curvature_limited and
           not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)):
-        self.ram_demand = abs(curvature) * cs.vEgo ** 2
+        self.ram_demand = curvature * cs.vEgo ** 2
     if self.sportage_hda1:
       self.sportage_demand = curvature * cs.vEgo ** 2
       self.sportage_driver_steering = cs.steeringPressed or self.previous_pressed
@@ -100,14 +100,14 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.santa_fe_demand is not None:
       demand = max(abs(setpoint), self.santa_fe_demand)
       crawl = interp(speed, (.3, 1., 8., 13.), (0., 1., 1., 0.)) * interp(demand, (.15, .5), (1., 0.))
-      highway = interp(speed, (23., 28.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
-      self.feedback_scale = 1. - .55 * crawl - .28 * highway
-      return threshold, scale * (1. - .64 * crawl - .52 * highway)
+      road = interp(speed, (16., 26.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
+      self.feedback_scale = 1. - .55 * crawl - .38 * road
+      return threshold, scale * (1. - .64 * crawl - .52 * road)
     if self.prius_demand is not None:
       self.feedback_scale = 1. - .45 * self.prius_center_weight
       return threshold, scale * (1. - .55 * self.prius_center_weight)
     if self.ram_demand is not None:
-      demand = max(self.ram_demand, abs(setpoint))
+      demand = max(abs(self.ram_demand), abs(setpoint))
       center = interp(speed, (8., 12.), (0., 1.)) * interp(demand, (.20, .85), (1., 0.))
       center *= interp(abs(setpoint - measurement), (.25, .65), (1., 0.))
       self.feedback_scale = 1. - .60 * center
@@ -143,7 +143,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if demand * smoothed <= 0.:
       smoothed = 0.
     # Anticipate path changes and damp measured rack motion without further delaying the path.
-    motion_correction = clip_scalar(.25 * jerk - .32 * self.measurement_filter.x, -.12, .12)
+    motion_correction = clip_scalar(.50 * jerk - .62 * self.measurement_filter.x, -.12, .12)
     return float(value + weight * (clip_scalar(smoothed - demand, -.14, .14) + motion_correction))
 
   def feedforward(self, value, setpoint, jerk, speed):
@@ -166,6 +166,13 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def output_context(self, value, setpoint, jerk, measurement, speed):
     value = clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
+    if self.ram_demand is not None and self.ram_demand * value < 0. and measurement * value > 0.:
+      # Let go of the old correction while the wheel is still carrying it into the next one.
+      unwind = (interp(speed, (5., 7., 11., 14.), (0., 1., 1., 0.)) *
+                interp(abs(self.ram_demand), (.035, .10, .32, .50), (0., 1., 1., 0.)) *
+                interp(abs(measurement), (.015, .05), (0., 1.)) *
+                interp(copysign(1., self.ram_demand) * jerk, (.01, .11), (0., 1.)))
+      value = copysign(max(0., abs(value) - .06 * unwind), value)
     if self.sienna_ramp is not None:
       return self._sienna_output(value, setpoint, speed)
     excess_time, self.sportage_excess_time = self.sportage_excess_time, 0.0

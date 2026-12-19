@@ -605,6 +605,14 @@ def test_slow_off_route_waits_longer_once_joined(tmp_path, monkeypatch):
   assert len(executor.jobs) == 2
 
 
+def test_leaving_the_route_near_its_start_reroutes_once_joined(tmp_path, monkeypatch):
+  runtime, executor = garage_runtime(tmp_path, monkeypatch)
+  drive(runtime, 2, 2, (.001, 0.), 15., 90.)
+  assert runtime.joined
+  assert drive(runtime, 10_000_000_000, 3, (.001, .001), 12., 0.)['status'] == 'routing'
+  assert len(executor.jobs) == 2
+
+
 def test_no_reroute_in_the_destination_garage(tmp_path, monkeypatch):
   runtime, executor = garage_runtime(tmp_path, monkeypatch)
   drive(runtime, 2, 2, (.03, 0.), 15., 90.)

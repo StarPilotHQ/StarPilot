@@ -134,6 +134,8 @@ def capture_snapshot(controller, vm=None):
     _tree(values, 'tune.' + name, getattr(controller.torque_params, name))
   _object(values, 'pid', controller.pid)
   _tree(values, 'controller.lat_accel_request_buffer', controller.lat_accel_request_buffer)
+  if controller.mqb_speed_history is not None:
+    _tree(values, 'controller.mqb_speed_history', controller.mqb_speed_history)
   _object(values, 'controller.jerk_filter', controller.jerk_filter)
   if policy is not None:
     _object(values, 'policy', policy, ignored=('parent', 'surface', 'surface_math'))
@@ -226,6 +228,8 @@ def frame_input(cs, vm, params, *, active, safety_limited, desired_curvature, cu
     ('lat_delay', _numeric(lat_delay)),
   ]
   values += [('vm.' + name, _numeric(getattr(vm, name))) for name in _VM_FIELDS]
+  if getattr(cs, 'brakePressed', False):
+    values.append(('brakePressed', 1.))
   if capture_turn_signals:
     values.extend((('leftBlinker', bool(cs.leftBlinker)), ('rightBlinker', bool(cs.rightBlinker))))
   if len(values) > MAX_FRAME_VALUES:
@@ -438,6 +442,7 @@ def _car_state(values, *, first_segment_words=None):
   for name in _CS_FIELDS:
     setattr(cs, name, bool(values[name]) if name in ('steeringPressed', 'standstill', 'steerFaultTemporary', 'steerFaultPermanent') else values[name])
   cs.gearShifter = int(values['gearShifter'])
+  cs.brakePressed = bool(values.get('brakePressed', False))
   cs.leftBlinker = bool(values.get('leftBlinker', False))
   cs.rightBlinker = bool(values.get('rightBlinker', False))
   return cs

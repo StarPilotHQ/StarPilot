@@ -56,7 +56,7 @@ export function snapshot() {
   metadata.roadColorFields = [{ id: 'path', label: 'Path', default: '#30FF9CFF' },
     { id: 'pathEdge', label: 'Path edges', default: '#00FF40FF' }, { id: 'laneLines', label: 'Lane lines', default: '#FFFFFFFF' }]
   metadata.profiles.compact.widgets.speed_limit.visualInsetTop = 32
-  const document = { version: 21, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
+  const document = { version: 23, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
     layouts: Object.fromEntries(Object.entries(metadata.profiles).map(([id, profile]) => [id,
       Object.fromEntries(Object.entries(profile.widgets).map(([key, definition]) => [key,
         { ...definition.default, ...(definition.resizable ? { size: definition.resizable.default } : {}) }]))])) }
@@ -646,8 +646,8 @@ assert.equal(vm.selectedColors.text, "#ABCDEF80")
 // Driving scenes do not leave a CEM editing placeholder behind.
 assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 // The Small screen shows the tap-areas chip under the layout instead of over it.
-assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
-assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
+assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip gx-pill" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
+assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below gx-pill"/)
 // One scene dropdown, grouped, with every scene exactly once.
 assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Edit everything", "Preview driving scenario", "Preview Automatic End to End scenario", "Preview speed limit scenario"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
@@ -898,7 +898,7 @@ for (const status of [409, 503, 400]) {
 }
 const timeout = feedFixture(); timeout.feed.start(); await timeout.reply(0); timeout.feed.save(draft)
 const expire = timeout.timers.get(timeout.feed.timer); expire()
-assert.match(timeout.updates.at(-1).error, /result is unknown/)
+assert.match(timeout.updates.at(-1).error, /checks the saved layout/)
 assert.equal(timeout.requests[1].options.signal.aborted, true)
 await timeout.reply(1, { ...snapshot(), document: draft })
 assert.equal(timeout.feed.data.document.layouts.compact.max_speed.x, 0)
@@ -962,7 +962,7 @@ const appSource = readFileSync(new URL("../web/js/app.js", import.meta.url), "ut
 const editorSource = readFileSync(new URL("../web/js/onroad-layout.js", import.meta.url), "utf8")
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))
 assert.ok(appSource.includes("['/theme_maker', '/theme_maker/starport', '/appearance'].includes(route.path)"))
-assert.ok(appSource.includes(':key="route.path" :projection="route.path ==='))
+assert.ok(appSource.includes(`:key="'layout:' + route.path" :projection="route.path ===`))
 assert.ok(appSource.includes('@target="go($event ==='))
 assert.match(appSource, /goFromMenu\(path\)/)
 assert.match(appSource, /requestLeave\(proceed, presentation\)/)

@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 from openpilot.starpilot.ui.raylib import rl
 
 try:
-  from openpilot.starpilot.ui.native._ribbon import sample_plane
+  from openpilot.starpilot.ui.native._ribbon import sample_plane, shade_pip
 except ImportError:
-  sample_plane = None
+  sample_plane = shade_pip = None
 
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
@@ -178,6 +178,11 @@ def _sample_plane(plane, taps):
   return (plane[top, left]*(1-xf) + plane[top, right]*xf)*(1-yf) + (plane[bottom, left]*(1-xf) + plane[bottom, right]*xf)*yf
 
 
+@lru_cache(maxsize=1)
+def _pip_gamma():
+  return np.linspace(0, 1, 16385, dtype=np.float32) ** (1 / 1.28)
+
+
 def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation):
   stride, frame_height, uv_offset = frame.stride, frame.height, frame.uv_offset
   data = np.frombuffer(frame.data, dtype=np.uint8)
@@ -189,9 +194,14 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   uv = data[uv_offset:uv_offset+stride*(frame_height//2)].reshape(frame_height//2, stride//2, 2)
   _, _, shade, highlight, rim, opacity = _pip_grid(width, height, shape)
   luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
-  y_channel = _sample_plane(y_plane, luma_taps) / 255
-  cb = _sample_plane(uv[:, :, 0], chroma_taps) / 255 - .5
-  cr = _sample_plane(uv[:, :, 1], chroma_taps) / 255 - .5
+  y_channel = _sample_plane(y_plane, luma_taps)
+  cb = _sample_plane(uv[:, :, 0], chroma_taps)
+  cr = _sample_plane(uv[:, :, 1], chroma_taps)
+  if shade_pip is not None:
+    return shade_pip(y_channel, cb, cr, shade, np.broadcast_to(highlight, shade.shape), rim, opacity, _pip_gamma(), gain, saturation)
+  y_channel = y_channel / 255
+  cb = cb / 255 - .5
+  cr = cr / 255 - .5
   rgb = np.stack((y_channel + 1.402*cr, y_channel - .344*cb - .714*cr, y_channel + 1.772*cb), axis=-1)
   rgb = np.clip(rgb, 0, 1) ** (1 / 1.28)
   preserve = _smoothstep(.95, 1, rgb.max(axis=-1))[:, :, None]

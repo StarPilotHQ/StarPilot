@@ -74,6 +74,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.FACTOR_MULT = PROFILES[self.profile][1]
     self.canfd = bool(cp.flags & HyundaiFlags.CANFD)
     self.ioniq_5_hda2 = self.profile == 'ioniq_5' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
+    self.ioniq_5_low_speed_feedback = False
     self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     ev6_hda1 = self.profile == 'kia_ev6' and not self.ev6_hda2 and bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)
     self.ev6_hda1_path = FirstOrderFilter(0., .45, parent.dt, initialized=False) if ev6_hda1 else None
@@ -88,7 +89,11 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ioniq_5_hda1_ff = FirstOrderFilter(0.0, 0.20, self.dt, initialized=False) if hda1_camera else None
     self.ev6_ff = FirstOrderFilter(0., .16, self.dt, initialized=False) if self.ev6_hda2 else None
     self.ev6_ff_active = False
-    self.tucson_output = FirstOrderFilter(0., .23, self.dt, initialized=False) if self.profile == 'tucson_4th_gen' else None
+    self.tucson_stock_camera = (self.profile == 'tucson_4th_gen' and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+                                bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC) and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
+    tucson_time_constant = .34 if self.tucson_stock_camera else .23
+    self.tucson_output = (FirstOrderFilter(0., tucson_time_constant, self.dt, initialized=False)
+                          if self.profile == 'tucson_4th_gen' else None)
     self.tucson_output_active = False
 
   supported_cp = staticmethod(lambda cp: policy_for(cp) is not None)
@@ -97,6 +102,10 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.requested_curvature = curvature
     self.future_lateral_accel = curvature * cs.vEgo ** 2
     self.steering_pressed = bool(cs.steeringPressed)
+    self.ioniq_5_low_speed_feedback = (
+      self.ioniq_5_hda2 and active and 2.5 < cs.vEgo < 12. and not (curvature_limited or self.steering_pressed or
+                                                               self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
+    )
     if self.ioniq_5_hda1_ff is not None:
       if not active or self.steering_pressed or self.previous_pressed or cs.vEgo <= 12.0:
         self.ioniq_5_hda1_ff.initialized = False
@@ -147,12 +156,14 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       path = self.ev6_hda1_path
       if path is not None and self.ev6_hda1_weight:
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
-        self.ev6_hda1_weight = float(np.interp(speed, (19., 25.), (0., 1.)) * np.interp(demand, (.35, .85), (1., 0.)))
+        self.ev6_hda1_weight = float(np.interp(speed, (14.5, 21.), (0., 1.)) * np.interp(demand, (.35, .85), (1., 0.)))
         if self.ev6_hda1_weight > 0.:
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
           filtered = path.update(future)
-          correction = (filtered if filtered * future > 0. else 0.) - future
+          # Smooth buildup without carrying a larger correction through an unwind or reversal.
+          limited = min(max(filtered, 0.), future) if future >= 0. else max(min(filtered, 0.), future)
+          correction = limited - future
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
           path.initialized = False
@@ -228,7 +239,16 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         return threshold, 1.0
       road_speed = np.interp(speed, (4., 10.), (0., 1.))
       shallow_turn = np.interp(abs(setpoint), (.30, .85), (1., 0.))
-      return threshold, 1.0 - .45 * road_speed * shallow_turn
+      friction_scale = 1.0 - .45 * road_speed * shallow_turn
+      if self.tucson_stock_camera and self.tucson_output_active:
+        speed_weight = np.interp(speed, (13., 20., 28., 32.), (0., 1., 1., 0.))
+        demand = max(abs(setpoint), abs(self.future_lateral_accel))
+        arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
+        corrections = np.interp(abs(setpoint - measurement), (.08, .35), (0., 1.))
+        shallow = np.interp(demand, (.40, 1.15), (1., 0.))
+        shallow_damping = np.interp(speed, (18., 22.), (.68, .90))
+        friction_scale *= 1.0 - speed_weight * max(.55 * arc_weight * corrections, shallow_damping * shallow)
+      return threshold, friction_scale
     if self.profile == 'kona_non_scc':
       return shaping.get_kona_non_scc_friction_threshold(speed, setpoint, jerk), 1
     if self.profile == 'kona_ev_2022':
@@ -236,6 +256,11 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     return (base, 1.0)
 
   def pid_error_context(self, error, setpoint, speed):
+    if self.ioniq_5_low_speed_feedback:
+      speed_weight = np.interp(speed, (2.5, 5., 9.5, 12.), (0., 1., 1., 0.))
+      demand = max(abs(setpoint), abs(self.future_lateral_accel))
+      straight_weight = np.interp(demand, (.18, .45), (1., 0.))
+      return error * (1. - .55 * speed_weight * straight_weight)
     if self.ev6_hda1_weight:
       return error * (1. - .42 * self.ev6_hda1_weight)
     if self.profile == 'tucson_4th_gen' and not (self.steering_pressed or self.previous_pressed):
@@ -283,6 +308,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.profile == 'kia_ev6':
       scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
+      if self.ev6_hda1_weight:
+        # Ease shallow corrections without adding delay to steering reversals.
+        scale *= 1. - .30 * self.ev6_hda1_weight
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
@@ -316,11 +344,19 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
         gradual_curve = np.interp(speed, (12., 18.), (0., .85)) * np.interp(abs(jerk), (.7, 1.5), (1., 0.))
         blend = .92 * np.interp(speed, (3.5, 9.), (0., 1.)) * np.interp(demand, (.9, 1.75 + gradual_curve), (1., 0.))
+        road_weight = arc_weight = 0.
+        if self.tucson_stock_camera:
+          road_weight = np.interp(speed, (13., 20., 28., 32.), (0., 1., 1., 0.))
+          arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
+          blend += road_weight * arc_weight * (1.0 - blend)
         if blend > 0. and np.isfinite(value):
           adjustment = float(np.clip(blend * (self.tucson_output.update(value) - value), -.24, .24))
           if adjustment * value > 0.:
             adjustment *= np.interp(demand, (.55, 1.4), (1., 0.))
           output = value + adjustment
+          if road_weight and arc_weight:
+            small = np.interp(abs(output), (.13, .34), (1., 0.))
+            output *= 1. - .18 * road_weight * arc_weight * small
           return output if output * value > 0. else 0.
         self.tucson_output.initialized = False
       return value

@@ -235,7 +235,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     // gas cmd limits
     // Signal: AccPrpl_A_Rq & AccPrpl_A_Pred
     .max_gas = 850,          //  3.5 m/s^2
-    .min_gas = 450,          // -0.5 m/s^2
+    .min_gas = 300,          // -2.0 m/s^2, regen braking through the propulsion request
     .inactive_gas = 0,       // -5.0 m/s^2
   };
 

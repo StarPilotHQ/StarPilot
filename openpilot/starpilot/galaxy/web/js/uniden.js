@@ -1,3 +1,4 @@
+import { abortable } from "./polling.js"
 import { EdgePreview, PREVIEW_SCENARIOS, previewScenario } from './uniden-preview.js'
 import { GalaxySelect } from './galaxy-select.js'
 import { GxDialog } from './dialog.js'
@@ -91,9 +92,10 @@ export const UnidenPanel = {
   beforeUnmount() { this.resizer?.disconnect(); this.stopUnloadGuard?.(); this.alive = false; this.epoch++; clearTimeout(this.timer); document.removeEventListener('visibilitychange', this.visibility) },
   methods: {
     async request(payload) {
-      const response = await fetch('./api/bluetooth/uniden', { method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000) })
-      const value = await response.json()
+      const signal = AbortSignal.timeout(15000)
+      const response = await abortable(signal, () => fetch('./api/bluetooth/uniden', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal }))
+      const value = await abortable(signal, () => response.json())
       if (response.status === 401) this.unauthorized?.()
       if (!response.ok) throw new Error(value.error || 'Detector unavailable')
       return value
@@ -223,7 +225,7 @@ export const UnidenPanel = {
         <div class="gx-panel gx-stack">
           <div v-if="ready && !editing" class="gx-uniden__summary">
             <div class="gx-uniden__summary-text">
-              <div class="gx-uniden__summary-title"><h3>{{ savedName }}</h3><span class="gx-uniden__status" :class="'gx-uniden__status--' + connection.tone" role="status">{{ connection.label }}</span></div>
+              <div class="gx-uniden__summary-title"><h3>{{ savedName }}</h3><span class="gx-uniden__status gx-pill" :class="'gx-uniden__status--' + connection.tone" role="status">{{ connection.label }}</span></div>
               <p class="gx-note">{{ connection.detail }}</p>
             </div>
             <div class="gx-uniden__summary-actions">
@@ -234,7 +236,7 @@ export const UnidenPanel = {
           <template v-else>
             <div class="gx-uniden__heading">
               <div><span class="gx-uniden__eyebrow">DETECTOR</span><h3>{{ savedName }}</h3></div>
-              <span class="gx-uniden__status" :class="'gx-uniden__status--' + connection.tone" role="status">{{ connection.label }}</span>
+              <span class="gx-uniden__status gx-pill" :class="'gx-uniden__status--' + connection.tone" role="status">{{ connection.label }}</span>
             </div>
             <p class="gx-note">{{ connection.detail }}</p>
           </template>
@@ -264,7 +266,7 @@ export const UnidenPanel = {
             <button class="gx-btn gx-layout__save" type="button" :disabled="!parked || busy || !dirty" aria-label="Save changes" title="Save changes" @click="save"><svg class="gx-layout__action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></svg><span class="gx-layout__action-label gx-layout__save-label">{{ busy ? 'Saving…' : 'Save' }}<span class="gx-layout__long"> changes</span></span></button>
           </template>
         </div>
-        <nav class="gx-layout__segment gx-uniden__pages" aria-label="Uniden settings pages">
+        <nav class="gx-layout__segment gx-uniden__pages gx-segmented" aria-label="Uniden settings pages">
           <button v-for="(label, id) in sections" :key="id" class="gx-btn gx-btn--tonal" type="button" :aria-pressed="panel === id" @click="panel = id">{{ label }}</button>
         </nav>
         <div v-show="panel === 'warning'" class="gx-layout__workspace gx-uniden__workspace">
@@ -370,8 +372,8 @@ export const UnidenPanel = {
                     <span class="gx-uniden__learning-name">{{ lockLabel(item) }}</span>
                     <span class="gx-uniden__learning-count">{{ item.learnable ? item.stage : 'Band not learned' }}</span>
                   </div>
-                  <div v-if="item.learnable" class="gx-uniden__meter" role="progressbar" :aria-label="lockLabel(item) + ' learning progress'"
-                       aria-valuemin="0" :aria-valuemax="item.need" :aria-valuenow="item.count"><span :style="{ width: item.percent + '%' }"></span></div>
+                  <div v-if="item.learnable" class="gx-uniden__meter gx-progress" role="progressbar" :aria-label="lockLabel(item) + ' learning progress'"
+                       aria-valuemin="0" :aria-valuemax="item.need" :aria-valuenow="item.count"><span class="gx-progress__fill" :style="{ width: item.percent + '%' }"></span></div>
                 </li>
               </ul>
               <p v-if="learningOn && learning.length > learningRows.length" class="gx-note">+{{ learning.length - learningRows.length }} more being learned</p>
@@ -379,7 +381,7 @@ export const UnidenPanel = {
             <p class="gx-note">Hold an alert on the driving screen to lock it out where you are. Lockouts only apply near that place.</p>
             <div v-if="!locks.length" class="gx-uniden__empty"><strong>No saved lockouts</strong></div>
             <div v-for="lock in locks" :key="lock.id" class="gx-uniden__rule-footer">
-              <div><h4>{{ lockLabel(lock) }} <span class="gx-uniden__lock-source" :class="{ 'gx-uniden__lock-source--auto': lock.source === 'auto' }">{{ lock.source === 'auto' ? 'Learned' : 'Held on screen' }}</span></h4><p class="gx-note">{{ lockDetail(lock) }}</p></div>
+              <div><h4>{{ lockLabel(lock) }} <span class="gx-uniden__lock-source gx-pill" :class="{ 'gx-uniden__lock-source--auto': lock.source === 'auto' }">{{ lock.source === 'auto' ? 'Learned' : 'Held on screen' }}</span></h4><p class="gx-note">{{ lockDetail(lock) }}</p></div>
               <button class="gx-btn gx-btn--tonal" type="button" @click="unlock(lock.id)" :aria-label="'Remove lockout ' + lockLabel(lock)">Remove</button>
             </div>
           </div>
