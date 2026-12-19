@@ -100,12 +100,12 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     case 0xb7:
 #ifdef PAIRED_SAFETY
       {
-        mpu_safety_open();
+        safety_access_open();
         bool allowed = !is_car_safety_mode(current_safety_mode) && !controls_allowed && !heartbeat_engaged;
         bool secondary = dual_secondary.configure(req->param1, req->param2, allowed);
         bool primary = tesla_preap_pedal_config_word(req->param1, req->param2, allowed);
         (void)consistent(primary == secondary);
-        mpu_safety_close();
+        safety_access_close();
       }
 #else
       (void)tesla_preap_pedal_config_word(req->param1, req->param2,
@@ -119,8 +119,8 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     // Older firmware returns no matching packet, so the host fails closed.
     case 0xd5:
       {
-        #ifdef STM32H7
-        mpu_safety_open();
+        #if defined(STM32H7) || defined(PAIRED_SAFETY)
+        safety_access_open();
         #endif
         aol_safety_health_t status = {
           .magic = AOL_SAFETY_PROTOCOL_MAGIC,
@@ -136,8 +136,8 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
           .safety_param = current_safety_param,
           .capability_flags = (aol_policy != NULL) ? (0x1U | (aol_optional_release_capable ? 0x2U : 0U)) : 0U,
         };
-        #ifdef STM32H7
-        mpu_safety_close();
+        #if defined(STM32H7) || defined(PAIRED_SAFETY)
+        safety_access_close();
         #endif
         for (unsigned int i = 0U; i < sizeof(status); i++) {
           resp[i] = ((uint8_t *)&status)[i];
@@ -469,16 +469,16 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     // A separate short-lived axis request leaves the legacy heartbeat protocol
     // unchanged for every car without the exact Honda AOL safety parameter.
     case 0xf5:
-      #ifdef STM32H7
-      mpu_safety_open();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_open();
       #endif
 #ifdef PAIRED_SAFETY
       paired_request((uint8_t)req->param1);
 #else
       aol_set_host_request((uint8_t)req->param1);
 #endif
-      #ifdef STM32H7
-      mpu_safety_close();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_close();
       #endif
       break;
     // **** 0xf9: set CAN FD data bitrate

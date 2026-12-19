@@ -1,10 +1,13 @@
 from pathlib import Path
 import subprocess
 
+import pytest
 
-def test_paired_safety(tmp_path):
+
+@pytest.mark.parametrize("mcu", ["STM32F4", "STM32H7"])
+def test_paired_safety(tmp_path, mcu):
   panda = Path(__file__).resolve().parents[1]
-  flags = ["cc", "-DALLOW_DEBUG", "-DSTM32H7", "-I.", "-I../opendbc_repo", "-O2", "-fsingle-precision-constant", "-fno-builtin"]
+  flags = ["cc", "-DALLOW_DEBUG", f"-D{mcu}", "-I.", "-I../opendbc_repo", "-O2", "-fsingle-precision-constant", "-fno-builtin"]
   secondary = tmp_path / "secondary.o"
   test = tmp_path / "paired"
   subprocess.run([*flags, "-c", "board/secondary.c", "-o", secondary], cwd=panda, check=True)

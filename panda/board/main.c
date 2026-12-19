@@ -45,8 +45,8 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   if ((faults & PERMANENT_FAULTS) != 0U) {
     mode_copy = SAFETY_SILENT;
   }
-  #ifdef STM32H7
-  mpu_safety_open();
+  #if defined(STM32H7) || defined(PAIRED_SAFETY)
+  safety_access_open();
   #endif
 #ifdef PAIRED_SAFETY
   int err = paired_setup(mode_copy, param);
@@ -64,8 +64,8 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
     // TERMINAL ERROR: we can't continue if SILENT safety mode isn't succesfully set
     assert_fatal(err == 0, "Error: Failed setting SILENT mode. Hanging\n");
   }
-  #ifdef STM32H7
-  mpu_safety_close();
+  #if defined(STM32H7) || defined(PAIRED_SAFETY)
+  safety_access_close();
   #endif
   safety_tx_blocked = 0;
   safety_rx_invalid = 0;
@@ -155,18 +155,18 @@ static void tick_handler(void) {
     // sample at 8 Hz so a subsecond active interval is not missed at shutdown.
     bool warning_engaged = controls_allowed || heartbeat_engaged;
     if (aol_policy != NULL) {
-      #ifdef STM32H7
-      mpu_safety_open();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_open();
       #endif
 #ifdef PAIRED_SAFETY
-      mpu_safety_open();
+      safety_access_open();
       warning_engaged = paired_permissions() != 0U;
-      mpu_safety_close();
+      safety_access_close();
 #else
       warning_engaged = aol_get_permission_mask() != 0U;
 #endif
-      #ifdef STM32H7
-      mpu_safety_close();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_close();
       #endif
     }
     if (is_car_safety_mode(current_safety_mode) && warning_engaged) {
@@ -249,21 +249,21 @@ static void tick_handler(void) {
 
       // exit controls allowed if unused by openpilot for a few seconds
 #ifdef PAIRED_SAFETY
-      mpu_safety_open();
+      safety_access_open();
       dual_secondary.check_heartbeat();
       check_engaged();
       (void)consistent(true);
-      mpu_safety_close();
+      safety_access_close();
 #else
       if (controls_allowed && !heartbeat_engaged) {
         heartbeat_engaged_mismatches += 1U;
         if (heartbeat_engaged_mismatches >= 3U) {
-          #ifdef STM32H7
-          mpu_safety_open();
+          #if defined(STM32H7) || defined(PAIRED_SAFETY)
+          safety_access_open();
           #endif
           controls_allowed = false;
-          #ifdef STM32H7
-          mpu_safety_close();
+          #if defined(STM32H7) || defined(PAIRED_SAFETY)
+          safety_access_close();
           #endif
         }
       } else {
@@ -349,25 +349,25 @@ static void tick_handler(void) {
       #endif
 
       // synchronous safety check
-      #ifdef STM32H7
-      mpu_safety_open();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_open();
       #endif
 #ifdef PAIRED_SAFETY
       paired_tick();
 #else
       safety_tick();
 #endif
-      #ifdef STM32H7
-      mpu_safety_close();
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_close();
       #endif
       #ifdef STM32H7
       mpu_check();
+      #endif
 #ifdef PAIRED_SAFETY
       if (redundancy_fault) {
         fault_occurred(FAULT_SAFETY_REDUNDANCY);
       }
 #endif
-      #endif
     }
 
     #ifdef STM32H7

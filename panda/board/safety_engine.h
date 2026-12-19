@@ -42,7 +42,11 @@ static bool run_tx(CANPacket_t *msg, uint32_t now) {
 static int run_forward(const CANPacket_t *msg, CANPacket_t *output, bool *replaced, uint32_t now) {
   safety_event.now = now;
 #ifdef ALLOW_DEBUG
-  if (safety_uses_forward_transform(msg)) {
+  if (
+#ifdef STM32F4
+      (current_safety_mode == SAFETY_VOLKSWAGEN_MQB) &&
+#endif
+      safety_uses_forward_transform(msg)) {
     return safety_fwd_output_hook(msg, output, replaced);
   }
 #else

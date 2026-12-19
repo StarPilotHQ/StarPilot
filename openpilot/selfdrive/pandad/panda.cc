@@ -162,6 +162,9 @@ bool Panda::up_to_date() {
     const std::string key = "STARPILOT_PANDA_FIRMWARE_" + serial;
     const char *selected = getenv(key.c_str());
     if (!selected) return false;
+    if (hw_type == cereal::PandaState::PandaType::DOS && std::string(selected).rfind("panda_paired", 0) == 0) {
+      filename = "panda_paired.bin.signed";
+    }
     bool allowed = std::string(selected) == filename;
     // Match the wrapper's existing alternate-image hardware eligibility exactly.
     if (hw_type == cereal::PandaState::PandaType::DOS || hw_type == cereal::PandaState::PandaType::TRES ||

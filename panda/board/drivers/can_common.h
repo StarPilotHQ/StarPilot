@@ -4,6 +4,14 @@
 #include "board/drivers/drivers.h"
 #include "opendbc/safety/ignition.h"
 
+#ifdef STM32H7
+#define safety_access_open() mpu_safety_open()
+#define safety_access_close() mpu_safety_close()
+#elif defined(PAIRED_SAFETY)
+#define safety_access_open() ENTER_CRITICAL()
+#define safety_access_close() EXIT_CRITICAL()
+#endif
+
 uint32_t safety_tx_blocked = 0;
 uint32_t safety_rx_invalid = 0;
 uint32_t tx_buffer_overflow = 0;
@@ -189,16 +197,16 @@ bool can_check_checksum(CANPacket_t *packet) {
 void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
   bool tx_allowed = skip_tx_hook;
   if (!tx_allowed) {
-    #ifdef STM32H7
-    mpu_safety_open();
+    #if defined(STM32H7) || defined(PAIRED_SAFETY)
+    safety_access_open();
     #endif
 #ifdef PAIRED_SAFETY
     tx_allowed = paired_tx(to_push);
 #else
     tx_allowed = safety_tx_hook(to_push) != 0;
 #endif
-    #ifdef STM32H7
-    mpu_safety_close();
+    #if defined(STM32H7) || defined(PAIRED_SAFETY)
+    safety_access_close();
     #endif
   }
   #ifdef PAIRED_SAFETY
