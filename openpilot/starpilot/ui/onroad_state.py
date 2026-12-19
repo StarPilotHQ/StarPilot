@@ -237,6 +237,7 @@ class OnroadState:
   force_stop: bool = False  # Enhanced Stop is braking for, or holding at, a stop
   customization: dict = field(default_factory=default_document)
   wheel_acceleration: float | None = None
+  brake_lights: bool = False
   wheel_rotation: float = 0.0
   torque_source_available: bool = True
   torque_drive_frame: int | None = None

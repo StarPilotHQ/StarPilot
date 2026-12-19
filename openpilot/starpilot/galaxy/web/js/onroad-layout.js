@@ -1458,6 +1458,8 @@ export const OnroadLayoutPage = {
       if (!this.editable || this.state.drag || this.state.layerDrag || !this.displayAvailable(row) || !row.choices.includes(value)) return
       const before = clone(this.state.draft)
       this.state.draft.display[key] = value
+      const other = { ShowBrakeStatus: "WheelBrakeLights", WheelBrakeLights: "ShowBrakeStatus" }[key]
+      if (value === "On" && other && this.displayRow(other)) this.state.draft.display[other] = "Off"
       this.recordChange(before)
       this.state.notice = ""
     },

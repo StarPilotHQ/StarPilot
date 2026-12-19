@@ -386,6 +386,7 @@ GROUP_DESIGNS = {
     'manual steering tune': 'wheelhand',
     'bluepilot controller options': 'chip',
     'wheel brake and acceleration colors': 'palette',
+    'light wheel with brake lights': 'palette',
   },
   'signal': {'pause on signal': 'pause', 'pause only while signaling': 'wheel', 'c4 turn signal animation': 'forward', 'c4 red blind-spot border': 'shield'},
   'switch': {'driving mode': 'road', 'driving modes': 'layers', 'automatic conditions': 'sync', 'conditional/ccm': 'chip', 'safe mode': 'shield'},

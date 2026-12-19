@@ -12,6 +12,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.params import Params
 from openpilot.starpilot import saved_document
+from openpilot.starpilot.car import brake_lights
 from openpilot.starpilot.ui.appearance_owner import AppearanceOwner
 from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.feature_settings_state import row_change
@@ -75,6 +76,40 @@ class WheelFeedbackTests(unittest.TestCase):
     ui.sm.valid["carState"] = True
     ui.started = False
     self.assertIsNone(observed())
+
+  def test_lamp_mode_is_immediate_and_independent_of_acceleration(self):
+    ui = ui_fake()
+    vars(ui.sm.messages["carState"]).update(vars(car(aEgo=2.0)))
+    ui.sm.put("starpilotCarState", NS(brakeLights=True))
+    adapter = RuntimeSnapshotAdapter(ui)
+    feedback = WheelFeedbackFade()
+
+    def color():
+      state = adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad
+      return feedback.wheel_color(replace(state, appearance=OnroadAppearance(wheel_brake_lights=True)))
+
+    self.assertEqual(color(), BRAKE_RGB)
+    ui.sm.put("starpilotCarState", NS(brakeLights=False))
+    ui.sm.messages["carState"].aEgo = -3.0
+    self.assertEqual(color(), (255, 255, 255))
+    ui.sm.put("starpilotCarState", NS(brakeLights=True), age_ns=201_000_000)
+    self.assertEqual(color(), (255, 255, 255))
+    ui.sm.put("starpilotCarState", NS(brakeLights=True), frame=ui.started_frame)
+    self.assertEqual(color(), (255, 255, 255))
+
+  def test_lamp_tint_is_opaque_on_both_layouts(self):
+    state = OnroadState(True, True, 10, None, SpeedLimitObservation(), lateral_active=True,
+                        appearance=OnroadAppearance(wheel_brake_lights=True), brake_lights=True)
+    compact = CompactHudRenderer(Mock(), Path("/unused"))
+    compact._wheel = Mock()
+    large = SteeringWheelWidget(Path("/unused"))
+    large._texture = Mock()
+    with patch.object(rl, "draw_circle"), patch.object(rl, "draw_texture_pro") as draw:
+      compact.render_steering_wheel(state)
+      self.assertEqual(tuple(getattr(draw.call_args.args[-1], key) for key in "rgba"), (*BRAKE_RGB, 255))
+      draw.reset_mock()
+      large.render(rl.Rectangle(30, 30, 1800, 1020), state)
+      self.assertEqual(tuple(getattr(draw.call_args.args[-1], key) for key in "rgba"), (*BRAKE_RGB, 255))
 
   def test_both_renderers_preserve_placement_and_alpha(self):
     state = OnroadState(True, True, 10, None, SpeedLimitObservation(), lateral_active=True,
@@ -320,6 +355,34 @@ class WheelPreferenceTests(unittest.TestCase):
 
   def row(self, key="ShowBrakeStatus", profile=Profile.LARGE):
     return next(row for row in self.owner.snapshot(profile).rows if row.key == key)
+
+  def test_lamp_mode_requires_a_supported_port_and_excludes_pedal_colors(self):
+    cp = NS(brand="ford", carFingerprint="FORD_A")
+    self.owner = AppearanceOwner(self.params, lambda: self.parked, lambda: cp)
+    self.assertNotIn("WheelBrakeLights", [row.key for row in self.owner.snapshot(Profile.LARGE).rows])
+    update = brake_lights.pending_update(self.params, cp)
+    assert update is not None
+    self.path(brake_lights.KEY).write_bytes(update)
+    for profile in Profile:
+      keys = [row.key for row in self.owner.snapshot(profile).rows]
+      self.assertEqual(keys[keys.index("ShowBrakeStatus") + 1], "WheelBrakeLights")
+    self.path("PedalsOnUI").write_bytes(b"1")
+    stale = required_change(self.row())
+    self.assertTrue(self.owner.apply(required_change(self.row("WheelBrakeLights"))))
+    self.assertFalse(self.owner.apply(stale))
+    self.assertEqual(self.row().value, "Off")
+    self.assertTrue(onroad_appearance(self.params).wheel_brake_lights)
+    self.assertTrue(self.owner.apply(required_change(self.row())))
+    self.assertEqual(self.row("WheelBrakeLights").value, "Off")
+    request = required_change(self.row("WheelBrakeLights"))
+    cp.carFingerprint = "FORD_B"
+    self.assertFalse(self.owner.apply(request))
+    self.assertNotIn("WheelBrakeLights", [row.key for row in self.owner.snapshot(Profile.COMPACT).rows])
+    cp.carFingerprint = "FORD_A"
+    self.assertTrue(self.owner.apply(request))
+    cp.carFingerprint = "FORD_B"
+    self.assertTrue(self.owner.apply(required_change(self.row())))
+    self.assertFalse(onroad_appearance(self.params).wheel_brake_lights)
 
   def test_original_default_compatibility_and_single_effective_control(self):
     self.assertFalse(onroad_appearance(self.params).wheel_pedal_feedback)

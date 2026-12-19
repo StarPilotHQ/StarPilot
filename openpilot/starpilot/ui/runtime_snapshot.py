@@ -16,6 +16,7 @@ import time
 from typing import Any
 from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
+from openpilot.starpilot.car.brake_lights import detected_vehicle
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
 from openpilot.starpilot.conditional_mode.curve import CRUISING_SPEED_MPS
@@ -503,6 +504,8 @@ class RuntimeSnapshotAdapter:
       if rotation_readable and rotation_raw == b'1':
         self._customization_value['layouts']['large']['steering_wheel']['rotate'] = True
       self._appearance_value = onroad_appearance(self.ui_state.params)
+      if self._appearance_value.wheel_brake_lights and detected_vehicle(self.ui_state.params, self.ui_state.CP) is None:
+        self._appearance_value = replace(self._appearance_value, wheel_brake_lights=False)
       self._navigation_enabled = _flag(self.ui_state.params, "NavigationEnabled")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       try:
@@ -1031,6 +1034,7 @@ class RuntimeSnapshotAdapter:
                          torque_is_demand=torque.source == "lateral_acceleration_demand",
                          torque_drive_frame=after if started else None, drive_frame=after if started else None, observed_ns=now_ns,
                          wheel_acceleration=observe_wheel_acceleration(display_car),
+                         brake_lights=display_car_valid and getattr(drive_mode_source, 'brakeLights', False) is True,
                          wheel_rotation=observe_wheel_rotation(display_car),
                          aol_latched=aol_latched, aol_armed_at_stop=armed_at_stop,
                          lateral_active=display_lat_active, longitudinal_active=display_long_active,

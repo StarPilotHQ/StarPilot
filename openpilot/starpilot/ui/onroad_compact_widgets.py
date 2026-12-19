@@ -140,7 +140,7 @@ class CompactHudRenderer:
       self.fonts.draw("MAX", FontRole.SEMI_BOLD, 36, 25 + mx, 109 + my, color)
 
   def render_steering_wheel(self, state: OnroadState) -> None:
-    color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+    color = self._feedback.wheel_color(state)
     steer_warning = compact_wheel_warning(state)
     if steer_warning:
       color = (255, 115, 0)
@@ -160,7 +160,8 @@ class CompactHudRenderer:
       source = rl.Rectangle(0, 0, 50, 50)
       dest = rl.Rectangle(pos["x"] + size / 2, pos["y"] + size / 2 + wheel_y, size, size)
       origin = rl.Vector2(size / 2, size / 2)
-      rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, int(wheel_alpha)))
+      solid_red = state.appearance.wheel_brake_lights and state.brake_lights and not steer_warning
+      rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, 255 if solid_red else int(wheel_alpha)))
       highlight = int(wheel_alpha) if steer_warning else 0
       if self._wheel_highlight is not None and highlight:
         rl.draw_texture_pro(self._wheel_highlight, source, dest, origin, 0, rl.Color(255, 255, 255, highlight))
