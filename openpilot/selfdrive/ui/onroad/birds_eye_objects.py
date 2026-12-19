@@ -133,6 +133,9 @@ class ObjectLayer:
       mask = self.road_mask.latest() if self.road_mask is not None else None
       if not road_mask.fresh(mask, round(now * 1e9)):
         mask = None
+      elif self._motion[0]:
+        mask = mask._replace(xs=mask.xs - self._motion[0] * (now - mask.stamp_ns / 1e9))
+      self.lanes.saw_mask(mask, now)
       lanes = self.lanes.update(bodies, fit_road(scene, map_lanes, mask=mask), now)
       placed = []
       for alpha, (x, y, h), key in out:

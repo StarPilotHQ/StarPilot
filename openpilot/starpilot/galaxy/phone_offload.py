@@ -1,6 +1,7 @@
 import ipaddress
 
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 
 PORT = 5601
 
@@ -20,6 +21,7 @@ def _address(value):
 class PhoneOffloadSettings:
   def __init__(self, params=None):
     self._params = params
+    self.road_mask = None
 
   @property
   def params(self):
@@ -30,8 +32,12 @@ class PhoneOffloadSettings:
   def apply(self, payload, peer):
     if not isinstance(payload, dict) or type(payload.get("enabled")) is not bool:
       raise ValueError("Detector offload needs enabled true or false")
+    road = payload.get("roadMask")
+    road = road if type(road) is bool else None
+    self.road_mask = road
     params = self.params
     if not payload["enabled"]:
+      cloudlog.info(f"phone offload announce: enabled False roadMask {road}")
       if params.get_bool("PhoneOffload"):
         params.put_bool("PhoneOffload", False)
       return {"enabled": False, "host": (params.get("PhoneOffloadHost") or "").strip()}
@@ -42,4 +48,8 @@ class PhoneOffloadSettings:
       params.put("PhoneOffloadHost", host)
     if not params.get_bool("PhoneOffload"):
       params.put_bool("PhoneOffload", True)
-    return {"enabled": True, "host": host, "source": source}
+    cloudlog.info(f"phone offload announce: enabled True host {host} roadMask {road}")
+    out = {"enabled": True, "host": host, "source": source}
+    if road is not None:
+      out["roadMask"] = road
+    return out

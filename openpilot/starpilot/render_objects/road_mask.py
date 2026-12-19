@@ -2,12 +2,16 @@
 
 The mask is a grid of codes on flat ground in the camera's frame (x forward, y right): bit 0 drivable pavement,
 bit 1 painted line, UNSEEN outside the camera's view. Lane fusion uses its pavement span as the road edges when the
-driving model is unsure of them. Off unless STARPILOT_ROAD_MASK names a source. PhoneGrid turns the phone model's raw
-drive_area_seg and lane_line_seg outputs into the same grid.
+driving model is unsure of them. The phone's road model (Galaxy "Road mask (beta)") sends a 2-bit mask over the frame
+the comma sent it; render_objectsd projects it onto this grid with SentGrid and hands it to the render through a small
+file in RAM, like the detector's objects. No file means no mask. STARPILOT_ROAD_MASK=off turns it off, and
+recorded:<npz> replays prototype masks instead.
 """
 from __future__ import annotations
 
 import os
+import struct
+import tempfile
 import time
 from typing import NamedTuple
 
@@ -16,10 +20,13 @@ import numpy as np
 DRIVABLE = 1
 LINE = 2
 UNSEEN = 255
-MAX_AGE_NS = 300_000_000
+MAX_AGE_NS = 600_000_000   # the phone runs its road model on every third frame, after the detector reply
 MIN_SPAN_M = 2.5
 ROW_BAND_M = 0.8           # rows this close to the asked distance are pooled
 FILL = 0.5                 # share of pooled rows that must be pavement for a column to count
+LINE_BAND_M = 5.0          # m either side of the asked distance searched for paint
+LINE_ROWS = 2              # rows of paint that make a column part of a line
+LINE_EDGE_M = 0.6          # paint this close to a road edge is the edge line, not a lane divider
 
 
 class RoadMask(NamedTuple):
@@ -76,27 +83,114 @@ def _classes(output, size: int) -> np.ndarray | None:
   return a[1] > a[0]
 
 
+XS = np.linspace(30., 8., 111)
+YS = np.linspace(-10., 10., 401)
+
+
+def _ground_pixels(camera):
+  """Camera-frame pixel (u, v) of every ground cell and whether it is in view ahead of the camera."""
+  gx, gy = np.meshgrid(XS, YS, indexing='ij')
+  view = np.einsum('ij,rcj->rci', camera.rotation.T, np.stack((gx, gy, np.full_like(gx, camera.height_m)), -1))
+  ahead = view[..., 2] > 1e-3
+  z = np.where(ahead, view[..., 2], 1.)
+  u = camera.cx + camera.f * view[..., 0] / z
+  v = camera.cy + camera.f * view[..., 1] / z
+  return u, v, ahead & (u >= 0) & (u < camera.width) & (v >= 0) & (v < camera.height)
+
+
+class SentGrid:
+  """Looks up the phone's 2-bit mask over the frame the comma sent it (the camera frame resized to lb at the top left
+  of 640x384, sampled every `step` pixels) for every ground cell. Built once per camera and calibration."""
+
+  def __init__(self, camera, lb, mask_w: int, mask_h: int, step: int = 4):
+    u, v, seen = _ground_pixels(camera)
+    su, sv = u * lb.sx, v * lb.sy
+    self.seen = seen & (su < lb.width) & (sv < lb.height)
+    self.col = np.clip((su // step).astype(np.int64), 0, mask_w - 1)
+    self.row = np.clip((sv // step).astype(np.int64), 0, mask_h - 1)
+    self.shape = (mask_h, mask_w)
+
+  def mask(self, codes: np.ndarray, stamp_ns: int, confidence: float = 1.0) -> RoadMask | None:
+    if codes.shape != self.shape:
+      return None
+    out = codes[self.row, self.col] & (DRIVABLE | LINE)
+    out[~self.seen] = UNSEEN
+    return RoadMask(XS, YS, out.astype(np.uint8), stamp_ns, confidence)
+
+
+MAGIC = b"SRM1"
+HEADER = struct.Struct("<4sqHHfB")
+
+
+def default_path() -> str:
+  env = os.environ.get("STARPILOT_ROAD_MASK_PATH")
+  if env:
+    return env
+  root = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
+  return os.path.join(root, f"starpilot_road_mask{os.environ.get('OPENPILOT_PREFIX', '')}.bin")
+
+
+def publish(mask: RoadMask, wide: bool = False, path: str | None = None) -> None:
+  path = path or default_path()
+  codes = np.ascontiguousarray(mask.codes, np.uint8)
+  tmp = f"{path}.{os.getpid()}.tmp"
+  with open(tmp, "wb") as f:
+    f.write(HEADER.pack(MAGIC, int(mask.stamp_ns), codes.shape[0], codes.shape[1], float(mask.confidence), int(wide)))
+    f.write(codes.tobytes())
+  os.replace(tmp, path)
+
+
+def clear(path: str | None = None) -> None:
+  try:
+    os.unlink(path or default_path())
+  except OSError:
+    pass
+
+
+class PublishedMasks:
+  """The render's side: the latest mask render_objectsd wrote, parsed only when the file changes."""
+
+  def __init__(self, path: str | None = None):
+    self.path = path or default_path()
+    self._key = None
+    self._mask = None
+    self.wide = False
+
+  def latest(self) -> RoadMask | None:
+    try:
+      info = os.stat(self.path)
+    except OSError:
+      self._key = self._mask = None
+      return None
+    key = (info.st_mtime_ns, info.st_size, info.st_ino)
+    if key != self._key:
+      self._key, self._mask = key, None
+      try:
+        with open(self.path, "rb") as f:
+          data = f.read(HEADER.size + len(XS) * len(YS) + 1)
+        magic, stamp, rows, cols, confidence, wide = HEADER.unpack_from(data)
+        if magic == MAGIC and (rows, cols) == (len(XS), len(YS)) and len(data) == HEADER.size + rows * cols:
+          codes = np.frombuffer(data, np.uint8, offset=HEADER.size).reshape(rows, cols)
+          self._mask, self.wide = RoadMask(XS, YS, codes, stamp, confidence), bool(wide)
+      except (OSError, struct.error, ValueError):
+        pass
+    return self._mask
+
+
 class PhoneGrid:
   """Samples the phone's segmentation outputs (float32 [1, 2, S, S], ch1 > ch0 is road or line) onto the ground grid.
 
   The phone sees the camera frame letterboxed into S x S, so each ground cell is projected into the camera frame and
   then into the letterbox; cells outside the frame, in the padding or above the horizon are UNSEEN."""
 
-  XS = np.linspace(30., 8., 111)
-  YS = np.linspace(-10., 10., 401)
+  XS, YS = XS, YS
 
   def __init__(self, camera, size: int):
     if size not in PHONE_SIZES:
       raise ValueError(f'phone mask size {size}')
     self.size = size
-    gx, gy = np.meshgrid(self.XS, self.YS, indexing='ij')
-    view = np.einsum('ij,rcj->rci', camera.rotation.T, np.stack((gx, gy, np.full_like(gx, camera.height_m)), -1))
-    ahead = view[..., 2] > 1e-3
-    z = np.where(ahead, view[..., 2], 1.)
-    u = camera.cx + camera.f * view[..., 0] / z
-    v = camera.cy + camera.f * view[..., 1] / z
+    u, v, self.seen = _ground_pixels(camera)
     scale, pad_x, pad_y = phone_letterbox(camera.width, camera.height, size)
-    self.seen = ahead & (u >= 0) & (u < camera.width) & (v >= 0) & (v < camera.height)
     self.col = np.clip((u * scale + pad_x).astype(np.int64), 0, size - 1)
     self.row = np.clip((v * scale + pad_y).astype(np.int64), 0, size - 1)
 
@@ -112,8 +206,7 @@ class PhoneGrid:
 class RecordedMasks:
   """Prototype masks saved as an .npz ('a': (N, 111, 401) codes on x 30..8 m, y -10..10 m), played back at 10 Hz."""
 
-  XS = np.linspace(30., 8., 111)
-  YS = np.linspace(-10., 10., 401)
+  XS, YS = XS, YS
 
   def __init__(self, path: str, clock=time.monotonic_ns, period_ns: int = 100_000_000):
     with np.load(path, allow_pickle=False) as data:
@@ -130,11 +223,25 @@ class RecordedMasks:
 
 
 def source(env=os.environ):
-  """The configured mask source, or None (the default: no road mask)."""
+  """The phone's published masks (nothing until the phone sends one), recorded masks, or None when turned off."""
   value = env.get('STARPILOT_ROAD_MASK', '')
+  if value == 'off':
+    return None
   if value.startswith('recorded:'):
     try:
       return RecordedMasks(value[len('recorded:'):])
     except Exception:
       return None
-  return None
+  return PublishedMasks()
+
+
+def lines_at(mask: RoadMask, x: float, edges: tuple[float, float]) -> int | None:
+  """Painted lines between the road edges around x ahead, or None when that stretch is not clearly seen. The rows
+  span LINE_BAND_M either side so a dashed line still shows in its gap."""
+  rows = np.abs(mask.xs - x) <= LINE_BAND_M
+  inside = (mask.ys > edges[0] + LINE_EDGE_M) & (mask.ys < edges[1] - LINE_EDGE_M)
+  band = mask.codes[rows][:, inside]
+  if not band.size or (band == UNSEEN).mean() > 0.2:
+    return None
+  painted = ((band != UNSEEN) & (band & LINE).astype(bool)).sum(axis=0) >= LINE_ROWS
+  return int(np.count_nonzero(painted[1:] & ~painted[:-1]) + painted[0])

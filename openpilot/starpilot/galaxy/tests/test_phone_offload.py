@@ -101,3 +101,14 @@ def test_route_needs_a_local_session(tmp_path):
     server.shutdown()
     worker.join(timeout=2)
     server.server_close()
+
+
+def test_road_mask_flag_is_accepted_and_echoed():
+  params = FakeParams()
+  settings = PhoneOffloadSettings(params)
+  result = settings.apply({"enabled": True, "host": "192.168.10.50:5601", "roadMask": True}, "")
+  assert result == {"enabled": True, "host": "192.168.10.50:5601", "source": "app", "roadMask": True}
+  assert settings.road_mask is True
+  assert "roadMask" not in settings.apply({"enabled": True, "host": "192.168.10.50:5601", "roadMask": "yes"}, "")
+  assert settings.road_mask is None
+  assert settings.apply({"enabled": False, "roadMask": False}, "")["enabled"] is False

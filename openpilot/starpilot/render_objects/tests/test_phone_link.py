@@ -311,7 +311,7 @@ def test_health_hold_cancels_capture_exchange_and_handoff(monkeypatch):
   exchange.assert_not_called()
   permissions = []
 
-  def pause(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
+  def pause(address, seq, packed, send_by, expires, allowed, info=None, copies=1, **kwargs):
     permissions.append(allowed())
     link.update(0)
     link.update(end)
@@ -598,7 +598,7 @@ def test_exchange_survives_a_lapsed_deadline_without_a_hold(monkeypatch):
   link.update(end)
   permissions = []
 
-  def slow(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
+  def slow(address, seq, packed, send_by, expires, allowed, info=None, copies=1, **kwargs):
     clock[0] += 50_000_000
     permissions.append(allowed())
     return "head", clock[0], 50.
@@ -641,7 +641,7 @@ def test_a_lapsed_health_deadline_keeps_the_exchange_in_flight(monkeypatch):
   epoch = link.wait_ready()
   permissions = []
 
-  def lapse(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
+  def lapse(address, seq, packed, send_by, expires, allowed, info=None, copies=1, **kwargs):
     link.update(0, hold=False)
     permissions.append(allowed())
     return "head", clock[0], 5.

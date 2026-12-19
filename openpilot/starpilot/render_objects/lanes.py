@@ -9,6 +9,7 @@ traffic has just driven stay oncoming for the parked or queued cars in them.
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -80,6 +81,13 @@ def _mask_edges(mask, centre: float):
   return edges_at(mask, REF_X, centre)
 
 
+def _mask_lines(mask, edges):
+  if mask is None:
+    return None
+  from openpilot.starpilot.render_objects.road_mask import lines_at
+  return lines_at(mask, REF_X, edges)
+
+
 def _unpainted_road(scene, grid, map_lanes: int, mask=None) -> Road | None:
   """Without clear lane lines the car drives its own lane: the plan path is its centre, and the road edges, split into
   lanes of a plausible width (the map's count when it fits), give the width and the lanes either side."""
@@ -98,11 +106,15 @@ def _unpainted_road(scene, grid, map_lanes: int, mask=None) -> Road | None:
   if edges is None or not edges[0] < middle < edges[1]:
     return Road(grid, centre, DEFAULT_LANE, None, None, None, 'path', 0.4)
   span = edges[1] - edges[0]
-  counts = {max(1, round(span / DEFAULT_LANE))} | {n for n in (map_lanes, 2 * map_lanes) if n >= 1}
-  fits = [n for n in counts if LANE_MIN <= span / n <= LANE_MAX]
-  if not fits:
-    return Road(grid, centre, DEFAULT_LANE, None, None, edges, 'path', 0.4)
-  width = span / min(fits, key=lambda n: abs(span / n - DEFAULT_LANE))
+  painted = _mask_lines(mask, edges)
+  if painted is not None and LANE_MIN <= span / (painted + 1) <= LANE_MAX:
+    width, source = span / (painted + 1), source + '_lines'
+  else:
+    counts = {max(1, round(span / DEFAULT_LANE))} | {n for n in (map_lanes, 2 * map_lanes) if n >= 1}
+    fits = [n for n in counts if LANE_MIN <= span / n <= LANE_MAX]
+    if not fits:
+      return Road(grid, centre, DEFAULT_LANE, None, None, edges, 'path', 0.4)
+    width = span / min(fits, key=lambda n: abs(span / n - DEFAULT_LANE))
   left = min(MAX_LANES, max(0, int((middle - width / 2 - edges[0]) / width + 0.35)))
   right = min(MAX_LANES, max(0, int((edges[1] - middle - width / 2) / width + 0.35)))
   return Road(grid, centre, width, left, right, edges, source, 0.6)
@@ -163,6 +175,20 @@ class LaneFusion:
   road: Road | None = None
   road_at: float = -math.inf
   stats: dict = field(default_factory=lambda: {"switches": 0, "assigned": 0, "frames": 0})
+  masks: dict = field(default_factory=lambda: {"new": 0, "fresh": 0, "used": 0, "ages": [], "stamp": None, "since": None})
+
+  def saw_mask(self, mask, now: float) -> None:
+    """Counts the road masks offered to the fit; mask is None when there is none or it is stale."""
+    m = self.masks
+    m["since"] = now if m["since"] is None else m["since"]
+    if mask is None:
+      return
+    m["fresh"] += 1
+    if mask.stamp_ns != m["stamp"]:
+      m["stamp"] = mask.stamp_ns
+      m["new"] += 1
+      if len(m["ages"]) < 1000:
+        m["ages"].append((now * 1e9 - mask.stamp_ns) / 1e6)
 
   def clear(self) -> None:
     self.cars.clear()
@@ -181,6 +207,8 @@ class LaneFusion:
       self.road_at = now
     self.road = road
     self.stats["frames"] += 1
+    if road is not None and 'mask' in road.source:
+      self.masks["used"] += 1
     out = {}
     if road is None:
       self.cars = {k: c for k, c in self.cars.items() if now - c.seen < FORGET_S}
@@ -263,5 +291,11 @@ class LaneFusion:
            "map_lanes_disagree": bool(map_lanes and fused is not None and fused not in (map_lanes, 2 * map_lanes)),
            "lane_cars": sorted([[c.index, int(c.oncoming), road.confidence if road is not None else 0., int(c.offroad)]
                                 for c in self.cars.values()])[:12]}
+    m = self.masks
+    now = time.monotonic()
+    seconds = max(1e-3, now - m["since"]) if m["since"] is not None else None
+    out.update(road_mask_per_s=round(m["new"] / seconds, 2) if seconds else 0., road_mask_fresh_frames=m["fresh"],
+               road_mask_used_frames=m["used"], road_mask_age_ms_p50=round(float(np.median(m["ages"])), 1) if m["ages"] else None)
     self.stats = {"switches": 0, "assigned": 0, "frames": 0}
+    self.masks = {"new": 0, "fresh": 0, "used": 0, "ages": [], "stamp": m["stamp"], "since": now}
     return out

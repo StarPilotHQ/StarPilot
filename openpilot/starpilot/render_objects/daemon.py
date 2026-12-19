@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.starpilot.render_objects import channel, student
+from openpilot.starpilot.render_objects import channel, road_mask, student
 from openpilot.starpilot.render_objects.classes import VEHICLE
 from openpilot.starpilot.render_objects.telemetry import Telemetry
 from openpilot.starpilot.render_objects.timings import Pipeline, MonitorPairs
@@ -829,6 +829,36 @@ def _expired_pending(runner, stats, exposure, now):
   return True
 
 
+def _sent_letterbox(width, height):
+  scale = min(640 / width, 384 / height)
+  w, h = int(round(width * scale)) // 2 * 2, int(round(height * scale)) // 2 * 2
+  return student.detect.Letterbox(w, h, w / width, h / height)
+
+
+def _publish_mask(got, grids, cameras, rpy, wide_from_device):
+  """The phone's road mask, projected onto the ground with the geometry of the frame it was made from. Display only."""
+  if got is None:
+    return
+  mask, frame, _ = got
+  if not 0 <= time.monotonic_ns() - frame.eof_ns < road_mask.MAX_AGE_NS:
+    return
+  camera = cameras.get(frame.wide)
+  if camera is None or (camera.width, camera.height) != (frame.width, frame.height):
+    camera = Camera(frame.width, frame.height, rpy, wide=frame.wide, wide_from_device=wide_from_device)
+    cameras[frame.wide] = camera
+  grid = grids.get(frame.wide)
+  if grid is None or grid[0] is not camera:
+    h, w = mask.codes.shape
+    grid = camera, road_mask.SentGrid(camera, _sent_letterbox(frame.width, frame.height), w, h)
+    grids[frame.wide] = grid
+  out = grid[1].mask(mask.codes, frame.eof_ns)
+  if out is not None:
+    try:
+      road_mask.publish(out, frame.wide)
+    except OSError:
+      pass
+
+
 def _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, *, drive_deadline=None):
   if time.monotonic() - ego.start > channel.MAX_CAPTURE_AGE_S:
     return False
@@ -953,6 +983,8 @@ def _run_detector(pauses) -> None:
   was_paused = False
   last_loop = time.monotonic()
   channel.clear()
+  road_mask.clear()
+  mask_grids = {}
   while True:
     # Wait for the next monitor sample before selecting a new student input.
     wait_camera = pending is None and runner is not None and runner.student and not dm_done
@@ -1087,6 +1119,8 @@ def _run_detector(pauses) -> None:
       continue
     drive_deadline, hold = _health_deadline(sm, time.monotonic_ns())
     mode, result = phone.update(drive_deadline, hold=False) if phone is not None and runner is not None and runner.student else (None, None)
+    if phone is not None and drive_deadline:
+      _publish_mask(phone.take_mask(), mask_grids, phone_cameras, rpy, wide_from_device)
     if not drive_deadline:
       if phone is not None and active:
         shed_note = _shed(now, shed_note, cloudlog)

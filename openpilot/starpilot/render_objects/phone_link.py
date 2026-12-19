@@ -3,6 +3,7 @@ from io import BytesIO
 from collections import deque
 import os
 import select
+import math
 import socket
 import struct
 import threading
@@ -18,6 +19,11 @@ PART = 1200
 REQUEST = struct.Struct("<4sBBHHIQ")
 REPLY = struct.Struct("<4sBBIQffH")
 ROW = np.dtype([("index", "<u2"), ("values", "<f2", 16)])
+MASK = struct.Struct("<4sBBHHIQfHH")
+MASK_W, MASK_H, MASK_CHUNKS = 160, 96, 4
+MASK_BYTES = MASK_W * MASK_H // 4
+MASK_PENDING = 4
+SENT_KEEP = 16
 MAX_ROWS = 120
 FRESH_NS = 400_000_000
 INTERVAL_NS = 66_666_667
@@ -70,49 +76,124 @@ def _unpack(data, seq, sent_ns):
   return packed
 
 
-def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None, copies=1):
+class PhoneMask(NamedTuple):
+  seq: int
+  sent_ns: int
+  model_ms: float
+  codes: np.ndarray  # (MASK_H, MASK_W) uint8: bit 0 drivable road, bit 1 lane line, over the sent frame at 4x down
+
+
+def mask_codes(bits: bytes, width: int = MASK_W, height: int = MASK_H) -> np.ndarray:
+  """2 bits a pixel, 4 pixels a byte, first pixel in the low bits, rows first."""
+  b = np.frombuffer(bits, np.uint8)
+  return np.stack([(b >> shift) & 3 for shift in (0, 2, 4, 6)], -1).reshape(height, width)
+
+
+class MaskAssembler:
+  """Joins the phone's road mask chunks (SPO1 type 3) by seq; a mask missing a chunk is dropped once newer ones crowd it out."""
+
+  def __init__(self):
+    self.parts = {}
+    self.done = deque(maxlen=SENT_KEEP)
+    self.bad = self.incomplete = 0
+
+  def add(self, data) -> PhoneMask | None:
+    if len(data) < MASK.size:
+      self.bad += 1
+      return None
+    magic, kind, version, index, count, seq, sent, ms, width, height = MASK.unpack_from(data)
+    size = (MASK_BYTES + MASK_CHUNKS - 1) // MASK_CHUNKS
+    if (magic, kind, version, count, width, height) != (b"SPO1", 3, 1, MASK_CHUNKS, MASK_W, MASK_H) or index >= count or \
+       len(data) - MASK.size != min(size, MASK_BYTES - index * size) or not math.isfinite(ms):
+      self.bad += 1
+      return None
+    key = (seq, sent)
+    if key in self.done:
+      return None
+    part = self.parts.setdefault(key, {})
+    part[index] = bytes(data[MASK.size:])
+    if len(part) < count:
+      while len(self.parts) > MASK_PENDING:
+        del self.parts[next(iter(self.parts))]
+        self.incomplete += 1
+      return None
+    del self.parts[key]
+    self.done.append(key)
+    return PhoneMask(seq, sent, float(ms), mask_codes(b"".join(part[i] for i in range(count))))
+
+
+def _route(data, on_mask):
+  """True when the datagram is a road mask chunk, which never reaches the detector reply parser."""
+  if len(data) > 4 and data[4] == 3:
+    if on_mask is not None:
+      on_mask(data)
+    return True
+  return False
+
+
+def _drain(sock, on_mask):
+  while True:
+    try:
+      data = sock.recv(PART + MASK.size + 64)
+    except (BlockingIOError, InterruptedError):
+      return
+    _route(data, on_mask)
+
+
+def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None, copies=1, get_sock=None, on_mask=None):
   info = {} if info is None else info
   t0 = time.monotonic_ns()
   blob = _encode(packed)
   info["encode_ms"] = (time.monotonic_ns() - t0) / 1e6
   info["why"] = "timeout"
   count = (len(blob) + PART - 1) // PART
-  with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-    sock.setblocking(False)
-    sock.connect(address)
-    sent = time.monotonic_ns()
-    for copy in range(copies):
-      for n in range(count):
-        i = n if copy % 2 == 0 else count - 1 - n
-        header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
-        while True:
-          if allowed is not None and not allowed():
-            info["why"] = "hold"
-            return None
-          if time.monotonic_ns() >= send_by:
-            info["why"] = "stale"
-            return None
-          try:
-            sock.send(header + blob[i * PART:(i + 1) * PART])
-            break
-          except BlockingIOError:
-            if not select.select([], [sock], [], max(0, send_by - time.monotonic_ns()) / 1e9)[1]:
-              info["why"] = "stale"
-              return None
-        if n % BURST == BURST - 1:
-          select.select([], [], [], .0005)
-      select.select([], [], [], COPY_GAP_S)
-    while (left := expires - time.monotonic_ns()) > 0:
-      if not select.select([sock], [], [], min(left / 1e9, .02))[0]:
+  if get_sock is None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as own:
+      own.setblocking(False)
+      own.connect(address)
+      return _talk(own, seq, blob, count, send_by, expires, allowed, info, copies, on_mask)
+  sock = get_sock()
+  _drain(sock, on_mask)
+  return _talk(sock, seq, blob, count, send_by, expires, allowed, info, copies, on_mask)
+
+
+def _talk(sock, seq, blob, count, send_by, expires, allowed, info, copies, on_mask):
+  sent = time.monotonic_ns()
+  info["sent_ns"] = sent
+  for copy in range(copies):
+    for n in range(count):
+      i = n if copy % 2 == 0 else count - 1 - n
+      header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
+      while True:
         if allowed is not None and not allowed():
           info["why"] = "hold"
+          return None
+        if time.monotonic_ns() >= send_by:
+          info["why"] = "stale"
+          return None
+        try:
+          sock.send(header + blob[i * PART:(i + 1) * PART])
           break
-        continue
-      data = sock.recv(REPLY.size + MAX_ROWS * ROW.itemsize + 1)
-      received = time.monotonic_ns()
-      head = _unpack(data, seq, sent)
-      if head is not None:
-        return head, received, (received - sent) / 1e6
+        except BlockingIOError:
+          if not select.select([], [sock], [], max(0, send_by - time.monotonic_ns()) / 1e9)[1]:
+            info["why"] = "stale"
+            return None
+      if n % BURST == BURST - 1:
+        select.select([], [], [], .0005)
+    select.select([], [], [], COPY_GAP_S)
+  while (left := expires - time.monotonic_ns()) > 0:
+    if not select.select([sock], [], [], min(left / 1e9, .02))[0]:
+      if allowed is not None and not allowed():
+        info["why"] = "hold"
+        break
+      continue
+    data = sock.recv(REPLY.size + MAX_ROWS * ROW.itemsize + 1)
+    received = time.monotonic_ns()
+    if _route(data, on_mask):
+      continue
+    head = _unpack(data, seq, sent)
+    if head is not None:
+      return head, received, (received - sent) / 1e6
   return None
 
 
@@ -225,6 +306,11 @@ class PhoneLink:
     self.copies = 1
     self._outcomes = deque(maxlen=LOSS_WINDOW)
     self._cpu_mark = 0.
+    self._sock = None
+    self._masks = MaskAssembler()
+    self._sent = {}
+    self._mask = None
+    self._mask_total = 0
     self._window_reset()
 
     self.sender = PhoneSender(self, camera, wide_camera)
@@ -237,6 +323,46 @@ class PhoneLink:
       self._epoch += 1
       self._ready.notify()
     self.sender.join(timeout=.5)
+    self._drop_socket()
+
+  def _drop_socket(self):
+    if self._sock is not None:
+      try:
+        self._sock.close()
+      except OSError:
+        pass
+      self._sock = None
+
+  def _socket(self):
+    if self._sock is None:
+      sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+      sock.setblocking(False)
+      sock.connect(self.address)
+      self._sock = sock
+    return self._sock
+
+  def _on_mask(self, data):
+    """Sender thread only. A finished mask is kept with the frame it was made from, by seq."""
+    mask = self._masks.add(data)
+    if mask is None:
+      return
+    with self._ready:
+      frame = self._sent.get(mask.seq)
+      sent = None if frame is None else frame[0] if frame[0] is not None else frame[2].get("sent_ns")
+      if sent != mask.sent_ns:
+        self._win["mask_unmatched"] += 1
+        return
+      self._mask = mask, frame[1], time.monotonic_ns()
+      self._mask_total += 1
+      self._win["masks"] += 1
+      if len(self._win_mask_ms) < 1000:
+        self._win_mask_ms.append(mask.model_ms)
+
+  def take_mask(self):
+    """(PhoneMask, the PhoneFrame it came from, received ns) once per new mask, else None."""
+    with self._ready:
+      out, self._mask = self._mask, None
+      return out
 
   def update(self, deadline, hold=True):
     """Refresh permission to send and consume the latest reply. A hold also drops in-flight work; a lapsed health deadline only stops new sends."""
@@ -281,7 +407,7 @@ class PhoneLink:
       age = None if self._received is None else (time.monotonic_ns() - self._received) / 1e6
       return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies,
               "phone_replies_narrow": self._replies - self._wide_replies, "phone_replies_wide": self._wide_replies,
-              "phone_mode": self.mode, "phone_reason": self.reason}
+              "phone_mode": self.mode, "phone_reason": self.reason, "phone_masks": self._mask_total}
 
   def _switch(self, mode, reason):
     self.mode = mode
@@ -320,7 +446,11 @@ class PhoneLink:
       self._good = 0
 
   def _window_reset(self):
-    self._win = {"sent": 0, "sent_wide": 0, "replies": 0, "replies_wide": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0}
+    self._win = {"sent": 0, "sent_wide": 0, "replies": 0, "replies_wide": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0,
+                 "masks": 0, "mask_unmatched": 0}
+    self._win_mask_ms = []
+    if hasattr(self, "_masks"):
+      self._masks.bad = self._masks.incomplete = 0
     self._win_rtt = []
     self._win_encode = []
     self._win_rows = []
@@ -339,6 +469,9 @@ class PhoneLink:
       out["phone_win_logit_max"] = None if self._win_logit is None else round(self._win_logit, 2)
       out["phone_win_encode_ms_p50"] = round(float(np.median(self._win_encode)), 1) if self._win_encode else None
       out["phone_win_copies"] = self.copies
+      out["phone_win_masks_per_s"] = round(self._win["masks"] / seconds, 2)
+      out["phone_win_mask_model_ms_p50"] = round(float(np.median(self._win_mask_ms)), 1) if self._win_mask_ms else None
+      out["phone_win_mask_bad"], out["phone_win_mask_incomplete"] = self._masks.bad, self._masks.incomplete
       out["phone_sender_sched"] = _thread_sched(getattr(self.sender, "native_id", None))
       out["phone_sender_cpu_ms"] = round(self.thread_cpu_ms - self._cpu_mark, 1)
       self._cpu_mark = self.thread_cpu_ms
@@ -363,13 +496,22 @@ class PhoneLink:
       self._probe_next = now + PROBE_NS
       self._win["sent"] += 1
       self._win["sent_wide"] += frame.wide
-    info = {}
+      seq = self._seq
+      info = {}
+      self._sent[seq] = [None, frame, info]
+      while len(self._sent) > SENT_KEEP:
+        del self._sent[next(iter(self._sent))]
     try:
-      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed, info=info, copies=self.copies)
+      result = _exchange(self.address, seq, frame.packed, expires, expires, allowed, info=info, copies=self.copies,
+                         get_sock=self._socket, on_mask=self._on_mask)
     except Exception:
       result = None
       info["why"] = "send_error"
+      self._drop_socket()
     with self._ready:
+      if seq in self._sent:
+        self._sent[seq][0] = info.get("sent_ns", -1)
+        self._sent[seq][2] = {}
       if "encode_ms" in info and len(self._win_encode) < 1000:
         self._win_encode.append(info["encode_ms"])
       if epoch != self._epoch:

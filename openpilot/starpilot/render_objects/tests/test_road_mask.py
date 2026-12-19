@@ -38,7 +38,7 @@ def test_the_mask_bounds_an_unpainted_street_when_the_model_edges_are_unsure():
   assert road.source == 'mask_path' and (road.left, road.right) == (1, 1) and abs(road.width - 3.5) < 0.05
 
 
-def test_recorded_masks_play_back_and_the_source_is_off_by_default(tmp_path):
+def test_recorded_masks_play_back_and_the_phone_is_the_default_source(tmp_path):
   path = tmp_path / 'masks.npz'
   np.savez_compressed(path, a=np.stack([_mask(-3., 3.).codes, _mask(-6., 6.).codes]))
   now = [0]
@@ -47,8 +47,8 @@ def test_recorded_masks_play_back_and_the_source_is_off_by_default(tmp_path):
   now[0] = 100_000_000
   second = recorded.latest()
   assert edges_at(first, 12., 0.)[1] < edges_at(second, 12., 0.)[1] and second.stamp_ns == now[0]
-  assert road_mask.fresh(second, now[0] + 200_000_000) and not road_mask.fresh(second, now[0] + 400_000_000)
-  assert road_mask.source({}) is None
+  assert road_mask.fresh(second, now[0] + 500_000_000) and not road_mask.fresh(second, now[0] + 700_000_000)
+  assert isinstance(road_mask.source({}), road_mask.PublishedMasks)
   assert isinstance(road_mask.source({'STARPILOT_ROAD_MASK': f'recorded:{path}'}), RecordedMasks)
   assert road_mask.source({'STARPILOT_ROAD_MASK': 'recorded:/no/such/file.npz'}) is None
 
@@ -65,7 +65,8 @@ def _phone_output(camera, size, left, right, line_y):
   y = np.where(down, camera.height_m / np.where(down, rays[..., 2], 1.) * rays[..., 1], np.inf)
   road = np.where(inside, down & (y >= left) & (y <= right), True)
   line = np.where(inside, down & (np.abs(y - line_y) < 0.12), True)
-  as_output = lambda on: np.stack((np.where(on, -2., 3.), np.where(on, 1., -1.)))[None].astype(np.float32)
+  def as_output(on):
+    return np.stack((np.where(on, -2., 3.), np.where(on, 1., -1.)))[None].astype(np.float32)
   return as_output(road), as_output(line)
 
 
