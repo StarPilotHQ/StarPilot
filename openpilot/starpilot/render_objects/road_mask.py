@@ -2,8 +2,8 @@
 
 The mask is a grid of codes on flat ground in the camera's frame (x forward, y right): bit 0 drivable pavement,
 bit 1 painted line, UNSEEN outside the camera's view. Lane fusion uses its pavement span as the road edges when the
-driving model is unsure of them. Off unless STARPILOT_ROAD_MASK names a source; the only source so far replays
-recorded prototype masks, so the phone's output can drop in behind the same interface.
+driving model is unsure of them. Off unless STARPILOT_ROAD_MASK names a source. PhoneGrid turns the phone model's raw
+drive_area_seg and lane_line_seg outputs into the same grid.
 """
 from __future__ import annotations
 
@@ -56,6 +56,57 @@ def edges_at(mask: RoadMask, x: float, centre: float) -> tuple[float, float] | N
     return None  # the pavement runs off the mask: its edge is not seen
   left, right = float(mask.ys[lo]), float(mask.ys[hi])
   return (left, right) if right - left >= MIN_SPAN_M else None
+
+
+PHONE_SIZES = (320, 640)
+
+
+def phone_letterbox(frame_w: int, frame_h: int, size: int) -> tuple[float, float, float]:
+  """(scale, pad_x, pad_y) of a frame letterboxed into a size x size input: resized to fit, centred, gray 114 around."""
+  scale = min(size / frame_w, size / frame_h)
+  w, h = int(round(frame_w * scale)), int(round(frame_h * scale))
+  return scale, int(round((size - w) / 2 - 0.1)), int(round((size - h) / 2 - 0.1))
+
+
+def _classes(output, size: int) -> np.ndarray | None:
+  a = np.asarray(output, dtype=np.float32)
+  if a.size != 2 * size * size:
+    return None
+  a = a.reshape(2, size, size)
+  return a[1] > a[0]
+
+
+class PhoneGrid:
+  """Samples the phone's segmentation outputs (float32 [1, 2, S, S], ch1 > ch0 is road or line) onto the ground grid.
+
+  The phone sees the camera frame letterboxed into S x S, so each ground cell is projected into the camera frame and
+  then into the letterbox; cells outside the frame, in the padding or above the horizon are UNSEEN."""
+
+  XS = np.linspace(30., 8., 111)
+  YS = np.linspace(-10., 10., 401)
+
+  def __init__(self, camera, size: int):
+    if size not in PHONE_SIZES:
+      raise ValueError(f'phone mask size {size}')
+    self.size = size
+    gx, gy = np.meshgrid(self.XS, self.YS, indexing='ij')
+    view = np.einsum('ij,rcj->rci', camera.rotation.T, np.stack((gx, gy, np.full_like(gx, camera.height_m)), -1))
+    ahead = view[..., 2] > 1e-3
+    z = np.where(ahead, view[..., 2], 1.)
+    u = camera.cx + camera.f * view[..., 0] / z
+    v = camera.cy + camera.f * view[..., 1] / z
+    scale, pad_x, pad_y = phone_letterbox(camera.width, camera.height, size)
+    self.seen = ahead & (u >= 0) & (u < camera.width) & (v >= 0) & (v < camera.height)
+    self.col = np.clip((u * scale + pad_x).astype(np.int64), 0, size - 1)
+    self.row = np.clip((v * scale + pad_y).astype(np.int64), 0, size - 1)
+
+  def mask(self, drive_area, lane_line, stamp_ns: int, confidence: float = 1.0) -> RoadMask | None:
+    drive, line = _classes(drive_area, self.size), _classes(lane_line, self.size)
+    if drive is None or line is None:
+      return None
+    codes = drive[self.row, self.col].astype(np.uint8) * DRIVABLE | line[self.row, self.col].astype(np.uint8) * LINE
+    codes[~self.seen] = UNSEEN
+    return RoadMask(self.XS, self.YS, codes, stamp_ns, confidence)
 
 
 class RecordedMasks:
