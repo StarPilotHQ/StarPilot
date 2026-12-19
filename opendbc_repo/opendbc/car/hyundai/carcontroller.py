@@ -246,7 +246,7 @@ class CarController(CarControllerBase):
       lat_active = CC.latActive and not self.blended_stock_cancel_pending
 
     # steering torque
-    if self.CP.flags & HyundaiFlags.CANFD and self.angle_vm is None:
+    if self.CP.flags & HyundaiFlags.CANFD.value and self.angle_vm is None:
       self.params = CarControllerParams(self.CP, CS.out.vEgoRaw)
     new_torque = int(round(actuators.torque * self.params.STEER_MAX))
     if _projection is not None:
@@ -323,7 +323,7 @@ class CarController(CarControllerBase):
     self.cancel_counter = self.cancel_counter + 1 if CC.cruiseControl.cancel else 0
 
     # *** CAN/CAN FD specific ***
-    if self.CP.flags & HyundaiFlags.CANFD:
+    if self.CP.flags & HyundaiFlags.CANFD.value:
       can_sends.extend(self.create_canfd_msgs(apply_steer_req, apply_torque, set_speed_in_units, accel,
                                               stopping, hud_control, CS, CC, now_nanos))
     else:
@@ -630,9 +630,9 @@ class CarController(CarControllerBase):
     canfd_lfa_icon = (self.canfd_dash_icons.update(self.frame, CC.enabled, CC.latActive)
                        if self.canfd_dash_icons is not None else None)
 
-    lka_steering = self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+    lka_steering = self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value
     lka_steering_long = lka_steering and self.CP.openpilotLongitudinalControl
-    ccnc_non_lka = bool(self.CP.flags & HyundaiFlags.CCNC and not lka_steering)
+    ccnc_non_lka = bool(self.CP.flags & HyundaiFlags.CCNC.value and not lka_steering)
     if ccnc_non_lka:
       # A new controller instance or reversed clock must wait for a fresh pair.
       if not self.ccnc_baselined or now_nanos < self.last_ccnc_now_ns:
@@ -886,7 +886,7 @@ class CarController(CarControllerBase):
             can_sends.extend(hyundaicanfd.create_ioniq6_blindspot_status(self.ioniq6_bsm_counter, status, bus=self.CAN.ECAN))
             self.ioniq6_bsm_counter = (self.ioniq6_bsm_counter + 1) & 0xff
             self.ioniq6_bsm_last_can_ns = can_now_ns
-      elif not (ccnc_non_lka or ev9_long or self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC):
+      elif not (ccnc_non_lka or ev9_long or self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value):
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         acc_enabled = CC.enabled
@@ -955,7 +955,7 @@ class CarController(CarControllerBase):
         else:
           can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, acc_enabled, self.accel_last, accel, stop_request,
                                                            CC.cruiseControl.override, set_speed_in_units, hud_control,
-                                                           camera_scc=bool(self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC), **acc_options))
+                                                           camera_scc=bool(self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value), **acc_options))
         self.accel_last = accel
     else:
       # button presses

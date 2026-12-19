@@ -197,7 +197,8 @@ def get_radar_can_parser(CP):
     state = "STATE_ALT" if CP.hyundaiCameraRadarTracks == 1 else "STATE"
     names = [f"RADAR_TRACK_{addr:x}" for addr in range(start, start + count)]
     signals = tuple(slot + field for slot in slots for field in (state, "LONG_DIST", "LAT_DIST", "REL_SPEED"))
-    return CANParser(radar_dbc(CP), [(name, 20) for name in names], radar_bus(CP), signals=dict.fromkeys(names, signals))
+    return CANParser(radar_dbc(CP), [(name, 20) for name in names], radar_bus(CP), signals=dict.fromkeys(names, signals),
+                     store_history=False)
   mrr35 = radar_dbc(CP) == HYUNDAI_MRR35_RADAR_DBC
   g90 = radar_dbc(CP) == HYUNDAI_G90_RADAR_DBC
   gv70 = radar_dbc(CP) == HYUNDAI_GV70_RADAR_DBC
@@ -262,10 +263,12 @@ class RadarInterface(RadarInterfaceBase):
 
     checked_mrr35 = self.mrr35 and (self.CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 or self.CP.hyundaiCameraRadarTracks == 2)
     if (self.g90 or self.mrr30 or self.gv70 or checked_mrr35) and can_strings:
+      radar_bus = self.rcp.bus
+      end_addr = self.start_addr + self.msg_count
       expected_length = 8 if self.g90 else 32 if self.mrr30 or self.gv70 else 24
       entries = [can_strings] if not isinstance(can_strings[0], list | tuple) else can_strings
-      can_strings = [(timestamp, [(addr, data, bus) for addr, data, bus in frames
-                                  if not (bus == self.rcp.bus and self.start_addr <= addr < self.start_addr + self.msg_count and len(data) != expected_length)])
+      can_strings = [(timestamp, [frame for frame in frames if frame[2] == radar_bus and
+                                  (not self.start_addr <= frame[0] < end_addr or len(frame[1]) == expected_length)])
                      for timestamp, frames in entries]
 
     vls = self.rcp.update(can_strings)
@@ -348,21 +351,21 @@ class RadarInterface(RadarInterfaceBase):
         self.pts.clear()
         return ret
 
+    if self.mrr30 or self.gv70:
+      trigger_time = self.rcp.ts_nanos[self.trigger_msg]["1_LONG_DIST"]
+      camera_tracks = self.CP.hyundaiCameraRadarTracks == 1
+      cycle_ns = MRR35_RADAR_CYCLE_NS if camera_tracks else GV70_RADAR_CYCLE_NS if self.gv70 else MRR30_RADAR_CYCLE_NS
+      valid_states = (2, 3) if camera_tracks else (3, 4)
+      states = ("1_STATE_ALT", "2_STATE_ALT") if camera_tracks else ("1_STATE", "2_STATE")
+
     for addr in range(self.start_addr, self.start_addr + self.msg_count):
-      msg = self.rcp.vl[f"RADAR_TRACK_{addr:x}"]
+      msg = self.rcp.vl[addr]
 
       if self.mrr30 or self.gv70:
-        trigger_time = self.rcp.ts_nanos[self.trigger_msg]["1_LONG_DIST"]
         source_time = self.rcp.ts_nanos[addr]["1_LONG_DIST"]
-        cycle_ns = GV70_RADAR_CYCLE_NS if self.gv70 else MRR30_RADAR_CYCLE_NS
-        camera_tracks = self.CP.hyundaiCameraRadarTracks == 1
-        if camera_tracks:
-          cycle_ns = MRR35_RADAR_CYCLE_NS
         fresh = addr in updated_messages and 0 < source_time and 0 <= trigger_time - source_time <= cycle_ns
-        for index in (1, 2):
+        for index, state in enumerate(states, 1):
           track_key = addr * 2 + index - 1
-          state = f"{index}_STATE_ALT" if camera_tracks else f"{index}_STATE"
-          valid_states = (2, 3) if camera_tracks else (3, 4)
           if fresh and self.camera_radar_sign and msg[state] in valid_states:
             point = self.pts.get(track_key)
             if point is None:

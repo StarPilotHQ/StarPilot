@@ -380,22 +380,26 @@ def read_control(event):
 def write_applied(parent, evidence):
   if not isinstance(evidence, AppliedEvidence) or not finite(evidence.applied):
     raise ValueError('applied evidence')
-  parent.appliedEvidence = {
-    'version': VERSION,
-    'controlMonoTime': evidence.control_ns,
-    'sourceStateMonoTime': evidence.state_ns,
-    'appliedMonoTime': evidence.apply_ns,
-    'domain': _string(evidence.domain),
-    'applied': evidence.applied,
-    **{name: getattr(evidence, name) for name in ('valid', 'active', 'override', 'fault', 'limited')},
-    'nativeAllowed': evidence.native_allowed,
-    'carrierFrame': evidence.carrier_frame,
-    'carrierObservedMonoTime': evidence.carrier_observed_ns,
-  }
+  domain = _string(evidence.domain)
+  wire = parent.init('appliedEvidence')
+  wire.version = VERSION
+  wire.controlMonoTime = evidence.control_ns
+  wire.sourceStateMonoTime = evidence.state_ns
+  wire.appliedMonoTime = evidence.apply_ns
+  wire.domain = domain
+  wire.applied = evidence.applied
+  wire.valid = evidence.valid
+  wire.active = evidence.active
+  wire.override = evidence.override
+  wire.fault = evidence.fault
+  wire.limited = evidence.limited
+  wire.nativeAllowed = evidence.native_allowed
+  wire.carrierFrame = evidence.carrier_frame
+  wire.carrierObservedMonoTime = evidence.carrier_observed_ns
   if evidence.projection is not None:
     from openpilot.starpilot.flm.projection_wire import write_projection
 
-    parent.appliedEvidence.projection = write_projection(evidence.projection)
+    wire.projection = write_projection(evidence.projection)
 
 
 def _read_projection(value):
