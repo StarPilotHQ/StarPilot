@@ -8,12 +8,13 @@ import math
 
 import numpy as np
 
-from openpilot.starpilot.navigation.road_tiles import DATA_ZOOM, EXTENT, TileFormatError, decode_road_tile, meters_per_tile, tiles_in_radius, world_xy
+from openpilot.starpilot.navigation.road_tiles import DATA_ZOOM, EXTENT, MINOR, TileFormatError, decode_road_tile, meters_per_tile, tiles_in_radius, world_xy
 
-MAX_RADIUS_M = 2500
+MAX_RADIUS_M = 1500
 MIN_RADIUS_M = 200
-MAX_TILES = 25
-MAX_POINTS = 16000
+MAX_TILES = 16
+MAX_POINTS = 2500
+MINOR_REACH_M = 400.0
 MIN_STEP_M = {0: 8.0, 1: 6.0, 2: 4.0, 3: 4.0, 4: 6.0}
 
 
@@ -66,7 +67,8 @@ class DriveRoads:
         local[:, 1] = -(key.y + coords[:, 1] / EXTENT - cy) * per_tile
         for start, end in zip(offsets[:-1], offsets[1:], strict=True):
           line = local[start:end]
-          if len(line) < 2 or float(np.min(np.hypot(line[:, 0], line[:, 1]))) > reach:
+          # Service roads and alleys only matter close by; they are most of the lines in a city.
+          if len(line) < 2 or float(np.min(np.hypot(line[:, 0], line[:, 1]))) > (MINOR_REACH_M if road_class == MINOR else reach):
             continue
           line = _thin(line, MIN_STEP_M.get(int(road_class), 6.0))
           if points + len(line) > MAX_POINTS:

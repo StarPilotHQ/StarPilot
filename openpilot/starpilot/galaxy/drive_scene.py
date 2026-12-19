@@ -20,8 +20,8 @@ FRESH_NS = {'carState': 1_000_000_000, 'carControl': 1_000_000_000, 'selfdriveSt
 LINE_RANGE_M = 120.0
 LINE_POINTS = 17
 RADAR_TO_CAMERA_M = 1.52
-SIDE_MIN_Y, SIDE_MAX_Y, SIDE_MAX_D, SIDE_MAX = 1.8, 7.5, 120.0, 8
-MOVING_MS, MOVING_KEEP_S = 2.0, 30.0
+SIDE_MAX_D, SIDE_MAX = 120.0, 8
+LANE_WIDTH_M, CAR_GAP_M, MIN_GROUND_MS = 3.6, 5.0, 1.5
 
 
 def _finite(value, digits=2):
@@ -78,48 +78,70 @@ class DriveSceneSource:
   def __init__(self, messages=None, *, mono=time.monotonic_ns, wall=time.monotonic):
     self.messages, self.mono, self.wall = messages, mono, wall
     self.lock = threading.Lock()
-    self.moved_at = {}
     self.closed = False
 
   def _fresh(self, sm, name, now):
     stamp = int(sm.logMonoTime.get(name, 0) or 0)
     return bool(sm.seen.get(name)) and 0 < stamp <= now + 50_000_000 and now - stamp <= FRESH_NS[name]
 
-  def _side_cars(self, points, speed, leads, path):
-    now = self.wall()
-    keep = []
+  @staticmethod
+  def _lane_of(d, y, lanes, path):
+    """-1 for the lane to our left, +1 for the one to our right, else None.
+
+    Uses the model's own lane lines when it is confident about the two around us, and a standard lane width
+    from the planned path otherwise.
+    """
+    near = [ln for ln in lanes if ln.get('p', 0) >= 0.3 and ln.get('x')]
+    walls = sorted(path_y_at(ln, d) for ln in near)
+    centre = path_y_at(path, d) if path else 0.0
+    left = [w for w in walls if w < centre]
+    right = [w for w in walls if w > centre]
+    if left and right:
+      inner_l, inner_r = left[-1], right[0]
+      width = min(5.0, max(2.5, inner_r - inner_l))
+      outer_l = left[-2] if len(left) > 1 else inner_l - width
+      outer_r = right[1] if len(right) > 1 else inner_r + width
+      if outer_l <= y < inner_l:
+        return -1
+      if inner_r < y <= outer_r:
+        return 1
+      return None
+    offset = (y - centre) / LANE_WIDTH_M
+    return -1 if -1.5 <= offset <= -0.5 else 1 if 0.5 <= offset <= 1.5 else None
+
+  def _side_cars(self, points, speed, leads, lanes, path):
+    groups = {-1: [], 1: []}
     for point in points:
       try:
         if not getattr(point, 'measured', True):
           continue
-        tid, d, y, vrel = int(point.trackId), float(point.dRel), -float(point.yRel), float(point.vRel)
+        ident, ahead, right, closing = int(point.trackId), float(point.dRel), -float(point.yRel), float(point.vRel)
       except (AttributeError, TypeError, ValueError):
         continue
-      if not all(math.isfinite(v) for v in (d, y, vrel)):
+      if not (math.isfinite(ahead) and math.isfinite(right) and math.isfinite(closing)) or not 0 < ahead < SIDE_MAX_D:
         continue
-      if abs(speed + vrel) > MOVING_MS:
-        self.moved_at[tid] = now
-      if not 0 < d < SIDE_MAX_D or now - self.moved_at.get(tid, -1e9) > MOVING_KEEP_S:
+      # Something standing still while we move is the roadside, not traffic.
+      if speed > MIN_GROUND_MS and abs(speed + closing) < MIN_GROUND_MS:
         continue
-      if not SIDE_MIN_Y <= abs(y - path_y_at(path, d)) <= SIDE_MAX_Y:
+      if any(abs(ahead - ld['d']) < 5 and abs(right - ld['y']) < 1.5 for ld in leads):
         continue
-      if any(abs(d - ld['d']) < 5 and abs(y - ld['y']) < 1.5 for ld in leads):
-        continue
-      keep.append([tid, d, y, vrel, 1])
-    keep.sort(key=lambda p: p[1])
+      side = self._lane_of(ahead, right, lanes, path)
+      if side is not None:
+        groups[side].append((ahead, ident, right, closing))
     cars = []
-    for p in keep:  # a car returns one to three radar points; merge neighbours into one car
-      for car in cars:
-        if abs(p[1] - car[1]) < 4 and abs(p[2] - car[2] / car[4]) < 1.6:
-          car[2] += p[2]
-          car[3] += p[3]
-          car[4] += 1
-          break
-      else:
-        cars.append(list(p))
-    for tid in [t for t, at in self.moved_at.items() if now - at > 2 * MOVING_KEEP_S]:
-      del self.moved_at[tid]
-    return [{'id': c[0], 'd': round(c[1], 1), 'y': round(c[2] / c[4], 2), 'vRel': round(c[3] / c[4], 2)} for c in cars[:SIDE_MAX]]
+    for side in (-1, 1):
+      run = []
+      for item in sorted(groups[side]) + [None]:
+        # One vehicle reflects a few radar points a car length apart; a gap starts the next vehicle.
+        if run and (item is None or item[0] - run[-1][0] > CAR_GAP_M):
+          n = len(run)
+          cars.append({'id': run[0][1], 'd': round(sum(r[0] for r in run) / n, 1),
+                       'y': round(sum(r[2] for r in run) / n, 2), 'vRel': round(sum(r[3] for r in run) / n, 2)})
+          run = []
+        if item is not None:
+          run.append(item)
+    cars.sort(key=lambda car: car['d'])
+    return cars[:SIDE_MAX]
 
   def sample(self):
     with self.lock:
@@ -185,7 +207,7 @@ class DriveSceneSource:
       if fresh['radarTracks']:
         tracks = sm['radarTracks']
         points = getattr(tracks, 'points', tracks)
-        result['cars'] = self._side_cars(points, speed, result['leads'], result['path'] or {})
+        result['cars'] = self._side_cars(points, speed, result['leads'], result['lanes'], result['path'] or {})
       return result
 
   def close(self):
