@@ -80,9 +80,7 @@ DESCRIPTIONS = {
   'RelaxedPersonalityBoostStrength': ('Sets how strongly End to End accelerates on clear roads. 0% leaves normal boost off. ' +
                                      'Add Extra Boost can still help return to set speed.'),
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
-  'ConvergeToSetSpeed': ('Encourages the End to End model to accelerate toward set speed when the road is clear, even when it would otherwise hold a lower speed. ' +
-                         'Adjust the amount with your driving personality’s Boost Strength. ' +
-                         'Lead spacing, stops, speed limits, curves and driver overrides still take priority.'),
+  'ConvergeToSetSpeed': 'Helps End to End return to set speed when the road ahead is clear.',
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
                         'Selected acceleration profiles, stop detection and vehicle limits still apply.'),
   'CustomPersonalities': 'Uses your following-time and jerk settings for the selected driving personality.',
