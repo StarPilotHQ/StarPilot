@@ -125,6 +125,21 @@ class TestSubMaster(OpenpilotTestCase):
     sm.update(1)
     sm.poller.poll.assert_called_once_with(1)
 
+  def test_frequency_and_liveness_between_receipts(self):
+    sm = messaging.SubMaster(["modelV2"], poll="modelV2")
+    message = messaging.new_message("modelV2", valid=True).as_reader()
+    sm.update_msgs(1., [message])
+    assert not sm.freq_ok["modelV2"]
+    sm.update_msgs(1.05, [message])
+    assert sm.all_checks()
+    sm.update_msgs(1.6, [])
+    assert not sm.alive["modelV2"] and sm.freq_ok["modelV2"]
+    sm.update_msgs(1.65, [message])
+    assert sm.alive["modelV2"] and not sm.freq_ok["modelV2"]
+    for i in range(1, 21):
+      sm.update_msgs(1.65 + i * .05, [message])
+    assert sm.all_checks()
+
   def test_avg_frequency_checks(self):
     for poll in (True, False):
       sm = messaging.SubMaster(["modelV2", "carParams", "carState", "cameraOdometry", "extrinsicsCalibration"],

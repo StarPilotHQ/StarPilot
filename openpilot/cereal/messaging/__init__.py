@@ -153,6 +153,7 @@ class FrequencyTracker:
     self.avg_dt = MovingAverage(int(10 * freq))
     self.recent_avg_dt = MovingAverage(int(freq))
     self.prev_time = 0.0
+    self._valid: bool | None = None
 
   def record_recv_time(self, cur_time: float) -> None:
     # TODO: Handle case where cur_time is less than prev_time
@@ -161,11 +162,19 @@ class FrequencyTracker:
 
       self.avg_dt.add_value(dt)
       self.recent_avg_dt.add_value(dt)
+      self._valid = None
 
     self.prev_time = cur_time
 
   @property
   def valid(self) -> bool:
+    # Several subscribers poll faster than their producers. Only a new
+    # interval changes the frequency estimate. Liveness still runs every tick.
+    if self._valid is None:
+      self._valid = self._check_frequency()
+    return self._valid
+
+  def _check_frequency(self) -> bool:
     if self.avg_dt.count == 0:
       return False
 
@@ -234,9 +243,13 @@ class SubMaster:
   def update(self, timeout: int = 100) -> None:
     msgs = []
     # Empty native polls can yield even with a zero timeout.
-    socks = (self.sock[s] for s in self.services if s not in self.non_polled_services) if timeout == 0 else self.poller.poll(timeout)
-    for sock in socks:
-      msgs.append(recv_one_or_none(sock))
+    if timeout == 0:
+      for s in self.services:
+        if s not in self.non_polled_services:
+          msgs.append(recv_one_or_none(self.sock[s]))
+    else:
+      for sock in self.poller.poll(timeout):
+        msgs.append(recv_one_or_none(sock))
 
     # non-blocking receive for non-polled sockets
     for s in self.non_polled_services:
