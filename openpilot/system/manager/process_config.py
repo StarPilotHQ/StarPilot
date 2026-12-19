@@ -101,6 +101,10 @@ def render_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
   return saved(params)
 
 
+def starport_native(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return driverview(started, params, CP) and bool(params.get("StarPortNative"))
+
+
 def nav_head(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not started or not params.get_bool("ChestnutActive"):
     return False
@@ -196,6 +200,7 @@ procs = [
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("vision_slc", "openpilot.starpilot.speed_limits.vision.producer", vision_slc_development),
   PythonProcess("render_objectsd", "openpilot.starpilot.render_objects.daemon", render_objects, enabled=COMMA_HARDWARE),
+  PythonProcess("scene_lived", "openpilot.starpilot.render_objects.scene_live", starport_native, enabled=COMMA_HARDWARE),
   PythonProcess("navheadd", "openpilot.starpilot.navigation.navheadd", nav_head, enabled=COMMA_HARDWARE),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC, restart_on_exit=True),

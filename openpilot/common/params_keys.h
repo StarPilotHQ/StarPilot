@@ -452,6 +452,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"PhoneOffload", {PERSISTENT, BOOL, "0"}},
     {"PhoneOffloadHost", {PERSISTENT | DONT_LOG, STRING, ""}},
     {"PhoneOffloadFallback", {PERSISTENT, BOOL, "0"}},
+    {"StarPortNative", {PERSISTENT | DONT_LOG, STRING}},
     {"JetlinkMode", {PERSISTENT, INT, "0"}},
     {"JetlinkChargePhone", {PERSISTENT, BOOL, "0"}},
     {"JetlinkModel", {PERSISTENT, JSON}},

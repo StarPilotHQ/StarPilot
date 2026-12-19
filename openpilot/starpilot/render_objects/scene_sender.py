@@ -65,7 +65,9 @@ class DatagramChannel:
       return False
 
 
-class SceneSender:
+class _Sender:
+  MAGIC = b"SN04"
+
   def __init__(self, clock=time.monotonic_ns):
     self._clock = clock
     self._busy = False
@@ -155,7 +157,7 @@ class SceneSender:
       if not self._fits(count, len(data) + count * (HEADER.size + 16)):
         return False
       for i in range(count):
-        header = HEADER.pack(b"SN04", self._generation, self._calibration, seq, stream, i, count, 0)
+        header = HEADER.pack(self.MAGIC, self._generation, self._calibration, seq, stream, i, count, 0)
         fragment = data[i * PART:(i + 1) * PART]
         packet = header + self._cipher.encrypt(header[20:], fragment, header)
         if not self._check() or self._last - stamp > TTL[stream]:
@@ -171,16 +173,6 @@ class SceneSender:
       return False
     finally:
       self._busy = False
-
-  def camera(self, camera, frame, exposure_ns, eof_ns, calibration, planes, *, generation):
-    """Raw packed JPEG planes. Reject unknown exposure. No compensated pose."""
-    if type(camera) is not int or camera not in (0, 1) or type(frame) is not int or not 0 <= frame <= UINT32:
-      return False
-    if type(exposure_ns) is not int or not _stamp(eof_ns) or not 0 < exposure_ns <= eof_ns or not _planes(planes):
-      return False
-    if self._channel is None or type(calibration) is not int or calibration != self._calibration:
-      return False
-    return self._send(camera, eof_ns, eof_ns, lambda _: CAMERA.pack(frame, exposure_ns, eof_ns) + planes, generation, exposure_ns)
 
   def ego(self, publication_ns, speed, acceleration, yaw_rate, *, generation):
     if not all(type(v) in (int, float) and -3.4e38 <= v <= 3.4e38 for v in (speed, acceleration, yaw_rate)):
@@ -204,3 +196,29 @@ class SceneSender:
       return ROAD.pack(b"RD03", self._generation, seq, eof_ns, publication_ns, pose_ns, calibration, *confidence, *xyz_cm2)
 
     return self._send(2, eof_ns, publication_ns, pack, generation, pose_ns or eof_ns)
+
+
+class SceneSender(_Sender):
+  def camera(self, camera, frame, exposure_ns, eof_ns, calibration, planes, *, generation):
+    """Raw packed JPEG planes. Reject unknown exposure. No compensated pose."""
+    if type(camera) is not int or camera not in (0, 1) or type(frame) is not int or not 0 <= frame <= UINT32:
+      return False
+    if type(exposure_ns) is not int or not _stamp(eof_ns) or not 0 < exposure_ns <= eof_ns or not _planes(planes):
+      return False
+    if self._channel is None or type(calibration) is not int or calibration != self._calibration:
+      return False
+    return self._send(camera, eof_ns, eof_ns, lambda _: CAMERA.pack(frame, exposure_ns, eof_ns) + planes, generation, exposure_ns)
+
+
+class SofSceneSender(_Sender):
+  """SN05: the camera record carries the kernel SOF, never an exposure claim."""
+  MAGIC = b"SN05"
+
+  def camera_sof(self, camera, frame, sof_ns, eof_ns, calibration, planes, *, generation):
+    if type(camera) is not int or camera not in (0, 1) or type(frame) is not int or not 0 <= frame <= UINT32:
+      return False
+    if type(sof_ns) is not int or not _stamp(eof_ns) or not 0 < sof_ns < eof_ns or not _planes(planes):
+      return False
+    if self._channel is None or type(calibration) is not int or calibration != self._calibration:
+      return False
+    return self._send(camera, eof_ns, eof_ns, lambda _: CAMERA.pack(frame, sof_ns, eof_ns) + planes, generation, sof_ns)

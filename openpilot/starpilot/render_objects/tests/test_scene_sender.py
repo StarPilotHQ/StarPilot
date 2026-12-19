@@ -4,7 +4,7 @@ import unittest
 
 from unittest.mock import patch
 
-from openpilot.starpilot.render_objects.scene_sender import DatagramChannel, SceneSender
+from openpilot.starpilot.render_objects.scene_sender import DatagramChannel, SceneSender, SofSceneSender
 
 MS = 1_000_000
 START = 10**16
@@ -44,14 +44,14 @@ class Sink:
       self.packets.append(packet)
     return len(packet) if self.accept else 0
 
-  def decode(self, stream, seq=1):
+  def decode(self, stream, seq=1, magic=b"SN04"):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     parts = []
     for packet in self.packets:
       header = packet[:32]
       magic, generation, cid, number, k, index, count, reserved = struct.unpack("<4s16sIIBBBB", header)
       assert (magic, generation, cid, number, k, index, count, reserved) == (
-        b"SN04", self.generation, self.calibration, seq, stream, len(parts), len(self.packets), 0)
+        magic, self.generation, self.calibration, seq, stream, len(parts), len(self.packets), 0)
       assert len(packet) <= 1200
       parts.append(AESGCM(self.key).decrypt(header[20:], packet[32:], header))
     self.packets.clear()
@@ -257,3 +257,25 @@ class TestSceneSender(unittest.TestCase):
       self.assertEqual(receiver.recv(16), b"bench")
       channel.revoke()
       self.assertFalse(channel.try_send(b"late"))
+
+
+class TestSofSceneSender(unittest.TestCase):
+  def setUp(self):
+    self.sink = Sink()
+    self.sender = SofSceneSender(lambda: self.sink.now)
+    self.assertTrue(self.sender.open(opt_in=True, bind=self.sink.bind, calibration=9, start_ns=START, expires_ns=START+5000*MS))
+
+  def test_sof_layout(self):
+    self.sink.now += 30*MS
+    sof, eof = START + 1, START + 10*MS
+    self.assertFalse(hasattr(self.sender, "camera"))
+    self.assertTrue(self.sender.camera_sof(0, 7, sof, eof, 9, planes(), generation=self.sink.generation))
+    self.assertEqual(self.sink.decode(0, magic=b"SN05"), struct.pack("<IQQ", 7, sof, eof) + planes())
+    self.assertTrue(self.sender.ego(self.sink.now, 1, 2, 3, generation=self.sink.generation))
+    self.assertEqual(self.sink.decode(3, magic=b"SN05"), struct.pack("<Q3f", self.sink.now, 1, 2, 3))
+
+  def test_sof_rejects(self):
+    self.sink.now += 30*MS
+    for sof, eof, cid in ((START+10*MS, START+10*MS, 9), (0, START+10*MS, 9), (START-1, START+10*MS, 9), (START+1, START+10*MS, 8)):
+      self.assertFalse(self.sender.camera_sof(0, 7, sof, eof, cid, planes(), generation=self.sink.generation))
+    self.assertEqual(self.sink.packets, [])
