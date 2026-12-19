@@ -75,6 +75,10 @@ class CarController(CarControllerBase):
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
     lat_active = CC.latActive and not mqb_acc_fault
 
+    # Card finalizes the AOL safety configuration after constructing the controller.
+    # Panda forwards stock EPS and LDW whenever it does not own steering.
+    mqb_aol = self.mqb_hud and (stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True))
+
     # **** Steering Controls ************************************************ #
 
     if self.frame % self.CCP.STEER_STEP == 0:
@@ -127,7 +131,7 @@ class CarController(CarControllerBase):
         if _projection is not None:
           _projection.emit('volkswagen.HCA_TORQUE', apply_torque, hca_enabled, can_sends[-1])
 
-      if self.CP.flags & VolkswagenFlags.STOCK_HCA_PRESENT:
+      if self.CP.flags & VolkswagenFlags.STOCK_HCA_PRESENT and (not mqb_aol or (lat_active and apply_torque != 0)):
         # Pacify VW Emergency Assist driver inactivity detection by changing its view of driver steering input torque
         # to the greatest of actual driver input or 2x openpilot's output (1x openpilot output is not enough to
         # consistently reset inactivity detection on straight level roads). See commaai/openpilot#23274 for background.
@@ -179,9 +183,7 @@ class CarController(CarControllerBase):
     # **** HUD Controls ***************************************************** #
 
     if self.frame % self.CCP.LDW_STEP == 0:
-      # Card finalizes the AOL safety configuration after constructing the controller.
-      mqb_aol_hud = stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True)
-      if not mqb_aol_hud or (lat_active and self.apply_torque_last != 0):
+      if not mqb_aol or (lat_active and self.apply_torque_last != 0):
         hud_alert = 0
         if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
             not (self.mqb_hud and self.mute_cluster_takeover)):

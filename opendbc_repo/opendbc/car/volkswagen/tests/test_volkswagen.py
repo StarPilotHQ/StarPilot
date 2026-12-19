@@ -285,3 +285,31 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
 
                 expected_matches = {platform} if should_match else set()
                 assert expected_matches == matches, "Bad match"
+
+
+class TestMqbEpsForwarding(unittest.TestCase):
+  def test_gateway_eps_source_follows_steering_ownership(self):
+    for alpha in (False, True):
+      for aol in (False, True):
+        with self.subTest(alpha=alpha, aol=aol):
+          fingerprint = {bus: {} for bus in range(8)}
+          fingerprint[0][0xAD] = fingerprint[1][0xFD] = fingerprint[2][0x126] = 8
+          cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+          controller = CarController(DBC[CAR.SKODA_KODIAQ_MK1], cp)
+          if aol:
+            cp.safetyConfigs[-1].safetyParam |= 8
+            cp.alternativeExperience = 32
+          state = CarState(cp)
+          state.out = state.update(state.get_can_parsers(cp)).as_reader()
+          for active, torque, fault in ((False, 0., False), (True, 0., False), (True, .3, False),
+                                        (True, .3, True), (False, 0., False)):
+            cs = state.out.as_builder()
+            cs.accFaulted = fault
+            state.out = cs.as_reader()
+            control = structs.CarControl(latActive=active)
+            control.actuators.torque = torque
+            controller.frame = 0
+            _, sent = controller.update(control.as_reader(), state, 1_000_000_000)
+            owns = active and torque != 0 and not (alpha and fault)
+            self.assertEqual(sum(addr == 0x9F and bus == 2 for addr, _, bus in sent), int(not aol or owns))
+            self.assertEqual(sum(addr == 0x397 and bus == 0 for addr, _, bus in sent), int(not aol or owns))
