@@ -118,12 +118,35 @@ class LeadTrackAssociation:
   def __init__(self, low_speed_override: bool):
     self.low_speed_override = low_speed_override
     self.incumbent_track_id: int | None = None
+    self.confirmed: Track | None = None
+    self.confirmed_at = -math.inf
+
+  def _closing_match(self, v_ego, lead, tracks, now):
+    track = self.confirmed
+    if (track is None or tracks.get(track.identifier) is not track or not track.measured or
+        not 0 <= now - self.confirmed_at <= RADAR_MEASUREMENT_TIMEOUT or
+        not (lead.prob > 0.9 and track.vRel < 0 and track.vRel + v_ego < lead.v[0])):
+      return None
+
+    # Use the gates' uncertainty floors only for a recently confirmed closing lead.
+    d_rel = lead.x[0] - RADAR_TO_CAMERA
+    score = (laplacian_pdf(track.dRel, d_rel, max(lead.xStd[0], ASSOCIATION_MIN_DISTANCE_STD)) *
+             laplacian_pdf(track.yRel, -lead.y[0], max(lead.yStd[0], ASSOCIATION_MIN_LATERAL_STD)) *
+             laplacian_pdf(track.vRel + v_ego, lead.v[0], max(lead.vStd[0], ASSOCIATION_MIN_VELOCITY_STD)))
+    return track if is_association_candidate(v_ego, d_rel, lead, track, score) else None
 
   def update(self, v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg, model_v_ego: float,
-             vision_lead) -> dict[str, Any]:
+             vision_lead, now: float) -> dict[str, Any]:
     track = None
     if tracks and ready and lead_msg.prob > .5:
       track = match_vision_to_track(v_ego, lead_msg, tracks, self.incumbent_track_id)
+      if track is None:
+        track = self._closing_match(v_ego, lead_msg, tracks, now)
+      else:
+        self.confirmed = track if track.measured else None
+        self.confirmed_at = track.measured_at
+    else:
+      self.confirmed = None
     lead_dict: dict[str, Any] = {'present': False}
     if track is not None:
       lead_dict = track.get_RadarState(lead_msg.prob)
@@ -184,6 +207,7 @@ class PreAPRadarPolicy:
     return sm.all_checks()
 
   def leads(self, sm, radard, model_v_ego, vision_lead):
+    now = 1e-9 * max(sm.logMonoTime.values())
     leads_v3 = sm['modelV2'].leadsV3
-    return (self.lead_one.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[0], model_v_ego, vision_lead),
-            self.lead_two.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[1], model_v_ego, vision_lead))
+    return (self.lead_one.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[0], model_v_ego, vision_lead, now),
+            self.lead_two.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[1], model_v_ego, vision_lead, now))
