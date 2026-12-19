@@ -90,6 +90,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     cleanup.callback(case.doCleanups)
     # The harness marks its SD CP. Card must independently finalize the original normal factory CP.
     card_cp = structs.CarParams(**cp.to_dict())
+    if alpha and not pq and not forward_camera:
+      cp.safetyConfigs[-1].safetyParam |= 0x40
     sd, controls, step = case._authority_callers(False, cp=cp, genuine_events=True)
     card = card_module.Car(CI=CarInterface(card_cp), RI=CarInterface.RadarInterface(card_cp))
     assert card.CP.to_dict() == sd.CP.to_dict()
@@ -185,7 +187,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     cleanup.callback(native.init_tests)
     native.init_tests()
     native.set_alternative_experience(32)
-    native.set_safety_hooks(21 if pq else 15, (24 if gearbox == 'manual' else 40 if gearbox == 'direct' else 8) | int(alpha))
+    native.set_safety_hooks(21 if pq else 15, card.CP.safetyConfigs[-1].safetyParam)
     native.set_aol_test_heartbeat(not parked_boot)
     card.CI.update([])
     dbc = ParsedDBC('vw_pq' if pq else 'vw_mqb')

@@ -439,6 +439,9 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_sportage_standby(self.CP, self.sm['pandaStates'])
+    if self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl and not is_release:
+      from opendbc.car.volkswagen.long_aol import configure_gateway_long
+      configure_gateway_long(self.CP)
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)
