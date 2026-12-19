@@ -179,8 +179,8 @@ class DriveSceneTest(unittest.TestCase):
       json.dump(body, f)
     now = time.time()  # noqa: TID251
     self.assertEqual(detected_objects(self.objects, now), [
-      {'kind': 'person', 'd': 14.0, 'y': 3.2, 'lamp': None},
-      {'kind': 'light', 'd': 42.0, 'y': 4.5, 'lamp': 'red'},
+      {'kind': 'person', 'd': 12.5, 'y': 3.2, 'lamp': None},
+      {'kind': 'light', 'd': 40.5, 'y': 4.5, 'lamp': 'red'},
     ])
     self.assertEqual(detected_objects(self.objects, now + 5), [])
     self.assertEqual(detected_objects(self.objects + '.missing', now), [])

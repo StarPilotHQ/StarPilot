@@ -99,10 +99,10 @@ def detected_objects(path, now):
     if not isinstance(item, list) or len(item) != 4 or item[0] not in OBJECT_KINDS:
       continue
     score, d, y = (_finite(v) for v in item[1:])
-    if score is None or d is None or y is None or score < 0.5 or not 0 < d <= OBJECT_MAX_D or abs(y) > OBJECT_MAX_Y:
+    if score is None or d is None or y is None or score < 0.5 or not RADAR_TO_CAMERA_M < d <= OBJECT_MAX_D or abs(y) > OBJECT_MAX_Y:
       continue
     lamp = LAMPS.get(lamps[i]) if item[0] == 3 and i < len(lamps) else None
-    out.append({'kind': OBJECT_KINDS[item[0]], 'd': round(d, 1), 'y': round(y, 1), 'lamp': lamp})
+    out.append({'kind': OBJECT_KINDS[item[0]], 'd': round(d - RADAR_TO_CAMERA_M, 1), 'y': round(y, 1), 'lamp': lamp})
   out.sort(key=lambda o: o['d'])
   return out[:OBJECT_MAX]
 
