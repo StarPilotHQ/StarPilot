@@ -1,6 +1,8 @@
 """Bird's-eye driving scene for the Android Auto map, as geometry in a right-positive frame; never camera pixels."""
 
+import json
 import math
+import os
 import threading
 import time
 
@@ -15,6 +17,10 @@ RADAR_TO_CAMERA_M = 1.52
 SIDE_MAX_D, SIDE_MAX = 120.0, 8
 LANE_WIDTH_M, CAR_GAP_M, MIN_GROUND_MS, MOVED_RECENTLY_S = 3.6, 5.0, 1.5, 20.0
 IDLE_RELEASE_S = 30.0
+EGO_FRONT_M, STOP_RANGE_M, STOP_SAMPLES = 1.5, (8.0, 80.0), 2
+OBJECT_KINDS = {1: 'person', 2: 'cyclist', 3: 'light', 4: 'stop'}  # render_objects classes; radar covers vehicles
+OBJECT_MAX_AGE_S, OBJECT_MAX_D, OBJECT_MAX_Y, OBJECT_MAX, OBJECT_MAX_BYTES = 1.0, 80.0, 30.0, 16, 16384
+LAMPS = {1: 'red', 2: 'green'}
 
 
 def _finite(value, digits=2):
@@ -56,6 +62,51 @@ def lead(data, source='radar'):
   return {'d': values[0], 'y': values[1], 'v': values[2], 'vRel': values[3], 'source': source}
 
 
+def planned_stop(vx, px, stop_speed=1.0):
+  """Where the model's plan first drops below stop_speed, in meters ahead of the camera, or None."""
+  vx, px = list(vx), list(px)
+  if len(vx) != len(px):
+    return None
+  for i, v in enumerate(vx):
+    if v < stop_speed:
+      if i == 0:
+        return 0.0
+      k = (vx[i - 1] - stop_speed) / ((vx[i - 1] - v) or 1.0)
+      return px[i - 1] + (px[i] - px[i - 1]) * k
+  return None
+
+
+def objects_path():
+  return os.path.join('/dev/shm' if os.path.isdir('/dev/shm') else '/tmp',
+                      f"starpilot_render_objects{os.environ.get('OPENPILOT_PREFIX', '')}.json")
+
+
+def detected_objects(path, now):
+  """People, cyclists, traffic lights and stop signs from the optional road-object detector, as ground points."""
+  try:
+    info = os.stat(path)
+    if not 0 < info.st_size <= OBJECT_MAX_BYTES or not 0 <= now - info.st_mtime <= OBJECT_MAX_AGE_S:
+      return []
+    with open(path, 'rb') as f:
+      body = json.loads(f.read(OBJECT_MAX_BYTES))
+  except (OSError, ValueError):
+    return []
+  if not isinstance(body, dict) or body.get('v') != 1 or not isinstance(body.get('o'), list):
+    return []
+  lamps = body.get('lamps') if isinstance(body.get('lamps'), list) else []
+  out = []
+  for i, item in enumerate(body['o'][:40]):
+    if not isinstance(item, list) or len(item) != 4 or item[0] not in OBJECT_KINDS:
+      continue
+    score, d, y = (_finite(v) for v in item[1:])
+    if score is None or d is None or y is None or score < 0.5 or not 0 < d <= OBJECT_MAX_D or abs(y) > OBJECT_MAX_Y:
+      continue
+    lamp = LAMPS.get(lamps[i]) if item[0] == 3 and i < len(lamps) else None
+    out.append({'kind': OBJECT_KINDS[item[0]], 'd': round(d, 1), 'y': round(y, 1), 'lamp': lamp})
+  out.sort(key=lambda o: o['d'])
+  return out[:OBJECT_MAX]
+
+
 def model_lead(model):
   leads = list(getattr(model, 'leadsV3', []) or [])
   if not leads or float(leads[0].prob) < 0.5 or not len(leads[0].x):
@@ -68,12 +119,15 @@ def model_lead(model):
 
 
 class DriveSceneSource:
-  def __init__(self, messages=None, *, mono=time.monotonic_ns, wall=time.monotonic):
+  def __init__(self, messages=None, *, mono=time.monotonic_ns, wall=time.monotonic, objects=None):
     self.messages, self.mono, self.wall = messages, mono, wall
     self.owned = messages is None
     self.lock = threading.Lock()
     self.last_sample = wall()
     self.moved_at = {}  # radar track id -> when it was last seen moving over the ground
+    self.stop_hits = 0
+    self.objects_path = objects or objects_path()
+    self.view_touched = 0.0
     self.closed = False
 
   def _fresh(self, sm, name, now):
@@ -170,7 +224,7 @@ class DriveSceneSource:
         'blindspot': {'left': bool(cs.leftBlindspot), 'right': bool(cs.rightBlindspot)},
         'engaged': {'enabled': False, 'active': False, 'lat': False, 'long': False, 'experimental': False},
         'alert': None, 'speedLimit': None, 'advisory': None, 'road': None,
-        'lanes': [], 'edges': [], 'path': None, 'leads': [], 'cars': [],
+        'lanes': [], 'edges': [], 'path': None, 'leads': [], 'cars': [], 'stop': None, 'objects': [],
       }
       if fresh['selfdriveState']:
         ss = sm['selfdriveState']
@@ -209,7 +263,36 @@ class DriveSceneSource:
         tracks = sm['radarTracks']
         points = getattr(tracks, 'points', tracks)
         result['cars'] = self._side_cars(points, speed, result['leads'], result['lanes'], result['path'] or {})
+      result['stop'] = self._stop(model, result['leads'])
+      result['objects'] = self._objects()
       return result
+
+  def _stop(self, model, leads):
+    """A planned stop with no lead to stop behind (a red light or stop sign), once it holds for a few samples."""
+    d = None
+    if model is not None:
+      d = planned_stop(model.velocity.x, model.position.x)
+    if d is not None and any(ld['d'] + EGO_FRONT_M < d + 15.0 for ld in leads):
+      d = None  # the lead is what it is stopping for
+    if d is None or not STOP_RANGE_M[0] < d < STOP_RANGE_M[1]:
+      self.stop_hits = 0
+      return None
+    self.stop_hits += 1
+    if self.stop_hits < STOP_SAMPLES:
+      return None
+    return {'d': round(d - EGO_FRONT_M, 1), 'should': bool(model.action.shouldStop)}
+
+  def _objects(self):
+    # The detector only runs while a view holds its lease, so the car screen holds it too while it asks.
+    now = time.time()  # noqa: TID251 file mtimes use the realtime clock
+    if now - self.view_touched >= 1.0:
+      self.view_touched = now
+      try:
+        with open(self.objects_path + '.view', 'a'):
+          os.utime(self.objects_path + '.view')
+      except OSError:
+        pass
+    return detected_objects(self.objects_path, now)
 
   def _release_when_idle(self, poll_s=5.0):
     while True:

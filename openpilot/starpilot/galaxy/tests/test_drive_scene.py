@@ -1,7 +1,11 @@
+import json
+import os
+import tempfile
+import time
 import unittest
 from types import SimpleNamespace as NS
 
-from openpilot.starpilot.galaxy.drive_scene import SERVICES, DriveSceneSource, curve
+from openpilot.starpilot.galaxy.drive_scene import SERVICES, DriveSceneSource, curve, detected_objects, planned_stop
 
 
 def line(offset, bend=0.0):
@@ -43,9 +47,11 @@ def car_state(**overrides):
   return NS(**values)
 
 
-def model(lead_prob=0.0):
+def model(lead_prob=0.0, speeds=None, should_stop=False):
+  position = line(0.0)
   return NS(laneLines=[line(-5.4), line(-1.8), line(1.8), line(5.4)], laneLineProbs=[0.2, 0.9, 0.9, 0.3],
-            roadEdges=[line(-7.0), line(7.0)], roadEdgeStds=[0.5, 0.6], position=line(0.0),
+            roadEdges=[line(-7.0), line(7.0)], roadEdgeStds=[0.5, 0.6], position=position,
+            velocity=NS(x=speeds or [25.0] * len(position.x)), action=NS(shouldStop=should_stop),
             leadsV3=[NS(prob=lead_prob, x=[31.52], y=[0.4], v=[22.0])])
 
 
@@ -54,7 +60,10 @@ class DriveSceneTest(unittest.TestCase):
     self.now = 50_000_000_000
     self.wall = 100.0
     self.messages = Messages(self.now)
-    self.source = DriveSceneSource(self.messages, mono=lambda: self.now, wall=lambda: self.wall)
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.objects = os.path.join(folder.name, 'objects.json')
+    self.source = DriveSceneSource(self.messages, mono=lambda: self.now, wall=lambda: self.wall, objects=self.objects)
     self.addCleanup(self.source.close)
 
   def test_no_fresh_car_state_is_not_live_and_never_guesses(self):
@@ -144,6 +153,41 @@ class DriveSceneTest(unittest.TestCase):
   def test_closed_source_reports_not_live(self):
     self.source.close()
     self.assertEqual(self.source.sample(), {'version': 1, 'live': False})
+
+
+  def _drive(self, scene_model, leads=()):
+    self.messages.publish('carState', car_state())
+    self.messages.publish('modelV2', scene_model)
+    if leads:
+      self.messages.publish('radarState', NS(leadOne=leads[0], leadTwo=lead(0, 0, status=False)))
+    return self.source.sample()
+
+  def test_planned_stop_shows_once_it_holds_and_not_behind_a_lead(self):
+    xs = line(0.0).x
+    speeds = [max(0.0, 12.0 - x * 0.3) for x in xs]  # slows to a stop about 37 m ahead
+    self.assertAlmostEqual(planned_stop(speeds, xs), 36.67, places=1)
+    self.assertIsNone(self._drive(model(speeds=speeds, should_stop=True))['stop'])
+    stop = self._drive(model(speeds=speeds, should_stop=True))['stop']
+    self.assertEqual(stop, {'d': 35.2, 'should': True})
+    self.assertIsNone(self._drive(model(speeds=speeds), leads=[lead(20.0, 0.0)])['stop'])
+    self.assertIsNone(self._drive(model())['stop'])
+
+  def test_detector_objects_are_fresh_ground_points_without_vehicles(self):
+    body = {'v': 1, 't': 1, 'f': 1, 'shed': False, 'lamps': [0, 0, 1, 0],
+            'o': [[0, 0.9, 20.0, 0.0], [1, 0.8, 14.04, 3.2], [3, 0.7, 42.0, 4.5], [2, 0.3, 10.0, 2.0], [5, 0.9, 120.0, 4.0]]}
+    with open(self.objects, 'w') as f:
+      json.dump(body, f)
+    now = time.time()  # noqa: TID251
+    self.assertEqual(detected_objects(self.objects, now), [
+      {'kind': 'person', 'd': 14.0, 'y': 3.2, 'lamp': None},
+      {'kind': 'light', 'd': 42.0, 'y': 4.5, 'lamp': 'red'},
+    ])
+    self.assertEqual(detected_objects(self.objects, now + 5), [])
+    self.assertEqual(detected_objects(self.objects + '.missing', now), [])
+
+  def test_asking_for_the_scene_holds_the_detector_lease(self):
+    self._drive(model())
+    self.assertTrue(os.path.exists(self.objects + '.view'))
 
 
 if __name__ == '__main__':
