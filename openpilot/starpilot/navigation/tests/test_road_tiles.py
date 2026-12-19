@@ -1,12 +1,14 @@
 import gzip
 import math
+import zlib
 
 import numpy as np
 import pytest
 
 from openpilot.starpilot.navigation.road_tiles import (
-  DATA_ZOOM, EXTENT, LINK, MAJOR, MINOR, MOTORWAY, STREET, TileFormatError, TileKey, corridor_tiles, decode_mvt_roads,
-  decode_road_tile, encode_road_tile, lat_lon, meters_per_tile, tiles_in_radius, world_xy,
+  DATA_ZOOM, EXTENT, LINK, MAJOR, MINOR, MOTORWAY, STOP_SIGN, STREET, TRAFFIC_SIGNALS, YIELD_SIGN, TileFormatError, TileKey,
+  corridor_tiles, decode_mvt_roads, decode_mvt_tile, decode_road_tile, encode_road_tile, lat_lon, meters_per_tile,
+  tile_version, tiles_in_radius, world_xy,
 )
 
 
@@ -111,6 +113,33 @@ def test_empty_tile_and_corruption():
   for bad in (b"", b"XXXX" + raw[4:], raw[:-3], raw + b"\0"):
     with pytest.raises(TileFormatError):
       decode_road_tile(key, bad)
+
+
+def version_one(raw):
+  """The same tile as a version 1 file, written before tiles kept traffic controls."""
+  body = zlib.decompress(raw[6:])
+  assert body[-4:] == b"\0\0\0\0"
+  return b"SPRT" + bytes([1]) + raw[5:6] + zlib.compress(body[:-4])
+
+
+def test_decoder_keeps_stop_signs_lights_and_yields_from_road_points():
+  data = mvt([("traffic_signals", 1, [[(100, 200)]]), ("stop_sign", 1, [[(300, 400)]]), ("yield_sign", 1, [[(5, 6)]]),
+              ("turning_circle", 1, [[(7, 8)]]), ("stop_sign", 1, [[(-20, 50)]]), ("primary", 2, [[(0, 0), (9, 9)]])])
+  roads, controls = decode_mvt_tile(data)
+  assert set(roads) == {MAJOR}
+  assert sorted(controls) == [(STOP_SIGN, 300, 400), (TRAFFIC_SIGNALS, 100, 200), (YIELD_SIGN, 5, 6)]
+
+
+def test_controls_round_trip_and_version_one_tiles_still_read():
+  key = TileKey(14, 3, 4)
+  lines = {MAJOR: [np.array([[0, 0], [50, 60]])]}
+  raw = encode_road_tile(lines, [(TRAFFIC_SIGNALS, 10.4, 4000.0), (STOP_SIGN, 0.0, 1.0)])
+  assert tile_version(raw) == 2
+  assert decode_road_tile(key, raw).controls.tolist() == [[TRAFFIC_SIGNALS, 10, 4000], [STOP_SIGN, 0, 1]]
+  old = version_one(encode_road_tile(lines))
+  assert tile_version(old) == 1 and tile_version(b"XXXXXX") is None
+  tile = decode_road_tile(key, old)
+  assert tile.controls.shape == (0, 3) and tile.lines[MAJOR][0].tolist() == [[0, 0], [50, 60]]
 
 
 def test_mercator_round_trip_and_scale():

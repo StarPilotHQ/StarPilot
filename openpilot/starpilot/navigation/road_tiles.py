@@ -16,7 +16,7 @@ import math
 import struct
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 
 import numpy as np
 
@@ -37,10 +37,15 @@ _CLASS_OF = {
   "service": MINOR, "track": MINOR,
 }
 
+# Traffic controls are road-layer points: one per mapped stop sign, signal or yield sign.
+STOP_SIGN, TRAFFIC_SIGNALS, YIELD_SIGN = range(3)
+CONTROL_CLASSES = {"stop_sign": STOP_SIGN, "traffic_signals": TRAFFIC_SIGNALS, "yield_sign": YIELD_SIGN}
+
 MAGIC = b"SPRT"
-VERSION = 1
+VERSION = 2  # 2 adds the traffic controls after the road lines; 1 still reads, with none
 _HEADER = struct.Struct("<4sBB")
 _CLASS_HEADER = struct.Struct("<BII")
+_CONTROLS = struct.Struct("<I")
 _COORD_LIMIT = 32767
 
 
@@ -213,6 +218,11 @@ def _lines(geometry: list[int]) -> list[list[tuple[int, int]]]:
 
 def decode_mvt_roads(data: bytes) -> dict[int, list[np.ndarray]]:
   """Road lines by class from a Mapbox Streets vector tile, in 0..EXTENT tile units."""
+  return decode_mvt_tile(data)[0]
+
+
+def decode_mvt_tile(data: bytes) -> tuple[dict[int, list[np.ndarray]], list[tuple[int, float, float]]]:
+  """(road lines by class, traffic controls as (class, x, y)) from a Mapbox Streets vector tile, in tile units."""
   if data[:2] == b"\x1f\x8b":
     inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
@@ -222,6 +232,7 @@ def decode_mvt_roads(data: bytes) -> dict[int, list[np.ndarray]]:
     if inflater.unconsumed_tail:
       raise TileFormatError("vector tile too large")
   roads: dict[int, list[np.ndarray]] = {}
+  controls: list[tuple[int, float, float]] = []
   for field, wire, layer in _fields(data):
     if field != 3 or wire != 2:
       continue
@@ -257,13 +268,19 @@ def decode_mvt_roads(data: bytes) -> dict[int, list[np.ndarray]]:
           kind = value
         elif ff == 4 and fw == 2:
           geometry = _packed(value)
-      if kind != 2 or class_key < 0:
+      if kind not in (1, 2) or class_key < 0:
         continue
-      road_class = None
-      for k in range(0, len(tags) - 1, 2):
-        if tags[k] == class_key and tags[k + 1] < len(values):
-          road_class = _CLASS_OF.get(values[tags[k + 1]] or "")
-          break
+      label = next((values[tags[k + 1]] or "" for k in range(0, len(tags) - 1, 2)
+                    if tags[k] == class_key and tags[k + 1] < len(values)), "")
+      if kind == 1:
+        control = CONTROL_CLASSES.get(label)
+        if control is not None and len(geometry) >= 3 and geometry[0] & 7 == 1:
+          x = (geometry[1] >> 1) ^ -(geometry[1] & 1)
+          y = (geometry[2] >> 1) ^ -(geometry[2] & 1)
+          if 0 <= x < extent and 0 <= y < extent:  # the buffer's copies belong to the neighbor tile
+            controls.append((control, x * scale, y * scale))
+        continue
+      road_class = _CLASS_OF.get(label)
       if road_class is None:
         continue
       for line in _lines(geometry):
@@ -271,13 +288,13 @@ def decode_mvt_roads(data: bytes) -> dict[int, list[np.ndarray]]:
         if scale != 1.0:
           points *= scale
         roads.setdefault(road_class, []).append(points)
-  return roads
+  return roads, controls
 
 
 # ---------------------------------------------------------------- compact storage
 
-def encode_road_tile(roads: Mapping[int, Iterable[np.ndarray]]) -> bytes:
-  """Delta-coded int16 polylines per class, zlib-compressed."""
+def encode_road_tile(roads: Mapping[int, Iterable[np.ndarray]], controls: Iterable[tuple[int, float, float]] = ()) -> bytes:
+  """Delta-coded int16 polylines per class, then the controls (count, classes, int16 x, y); zlib-compressed."""
   body = bytearray()
   classes = 0
   for road_class in sorted(roads):
@@ -293,7 +310,18 @@ def encode_road_tile(roads: Mapping[int, Iterable[np.ndarray]]) -> bytes:
     body += lengths.tobytes()
     body += np.clip(deltas, -65535, 65535).astype(np.int32).astype("<i4").tobytes()
     classes += 1
+  table = np.array([(c, round(x), round(y)) for c, x, y in controls], dtype=np.int32).reshape(-1, 3)
+  body += _CONTROLS.pack(len(table)) + table[:, 0].astype("<u1").tobytes()
+  body += np.clip(table[:, 1:], -_COORD_LIMIT, _COORD_LIMIT).astype("<i2").tobytes()
   return _HEADER.pack(MAGIC, VERSION, classes) + zlib.compress(bytes(body), 6)
+
+
+def tile_version(head: bytes) -> int | None:
+  """The format version of a stored road tile from its first bytes, or None when it is not one."""
+  if len(head) < _HEADER.size:
+    return None
+  magic, version, _ = _HEADER.unpack_from(head)
+  return version if magic == MAGIC else None
 
 
 @dataclass(frozen=True)
@@ -301,6 +329,8 @@ class RoadTile:
   key: TileKey
   # class -> (points float32 (N, 2) in tile units, line start offsets int32 (L + 1,))
   lines: dict[int, tuple[np.ndarray, np.ndarray]]
+  # (C, 3) float32 rows of (STOP_SIGN / TRAFFIC_SIGNALS / YIELD_SIGN, x, y) in tile units
+  controls: np.ndarray = dataclass_field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
 
   @property
   def empty(self) -> bool:
@@ -311,7 +341,7 @@ def decode_road_tile(key: TileKey, raw: bytes) -> RoadTile:
   if len(raw) < _HEADER.size or len(raw) > MAX_STORED_BYTES:
     raise TileFormatError("bad road tile size")
   magic, version, classes = _HEADER.unpack_from(raw)
-  if magic != MAGIC or version != VERSION or classes > len(CLASS_NAMES):
+  if magic != MAGIC or version not in (1, VERSION) or classes > len(CLASS_NAMES):
     raise TileFormatError("not a road tile")
   inflater = zlib.decompressobj()
   try:
@@ -338,6 +368,20 @@ def decode_road_tile(key: TileKey, raw: bytes) -> RoadTile:
     offsets = np.zeros(count + 1, dtype=np.int32)
     np.cumsum(lengths, out=offsets[1:])
     lines[road_class] = (np.cumsum(deltas, axis=0).astype(np.float32), offsets)
+  controls = np.empty((0, 3), dtype=np.float32)
+  if version >= 2:
+    if pos + _CONTROLS.size > len(body):
+      raise TileFormatError("truncated road tile controls")
+    (count,) = _CONTROLS.unpack_from(body, pos)
+    pos += _CONTROLS.size
+    if pos + count * 5 > len(body):
+      raise TileFormatError("bad road tile controls")
+    classes_of = np.frombuffer(body, dtype="<u1", count=count, offset=pos)
+    points = np.frombuffer(body, dtype="<i2", count=count * 2, offset=pos + count).reshape(count, 2)
+    pos += count * 5
+    if count and int(classes_of.max()) > YIELD_SIGN:
+      raise TileFormatError("bad road tile control class")
+    controls = np.column_stack((classes_of, points)).astype(np.float32)
   if pos != len(body):
     raise TileFormatError("trailing road tile data")
-  return RoadTile(key, lines)
+  return RoadTile(key, lines, controls)

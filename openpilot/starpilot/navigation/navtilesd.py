@@ -30,8 +30,8 @@ from openpilot.starpilot.navigation.offline_roads import (
   AREA_REFRESH_SECONDS, CACHE_MAX_BYTES, DRIVEN_MAX_BYTES, SAVED_MAX_BYTES, OfflineState, TileStore, Usage, area_tiles,
 )
 from openpilot.starpilot.navigation.road_tiles import (
-  DATA_ZOOM, MAX_DOWNLOAD_BYTES, MVT_URL, TileFormatError, TileKey, corridor_tiles, decode_mvt_roads, encode_road_tile,
-  meters_per_tile, tiles_in_radius, world_xy,
+  DATA_ZOOM, MAX_DOWNLOAD_BYTES, MVT_URL, VERSION, TileFormatError, TileKey, corridor_tiles, decode_mvt_tile,
+  encode_road_tile, meters_per_tile, tile_version, tiles_in_radius, world_xy,
 )
 
 NEAR_RADIUS_M = 2500.0
@@ -145,11 +145,11 @@ class Fetcher:
     elif status != 200:
       return None
     try:
-      roads = decode_mvt_roads(data) if data else {}
+      roads, controls = decode_mvt_tile(data) if data else ({}, [])
     except (TileFormatError, OSError, EOFError, ValueError):
       return None
     self.failure = None
-    return encode_road_tile(roads)
+    return encode_road_tile(roads, controls)
 
 
 class AreaProgress:
@@ -291,15 +291,29 @@ class TileDaemon:
       self.sizes[name] = max(0, self.sizes[name] + self._tile_size(name, key) - sizes[name])
     return promoted
 
-  def _urgent_job(self) -> TileKey | None:
+  def _urgent_job(self) -> tuple[TileKey, str] | None:
+    """The next tile around the car to download and the store it goes in: a missing one, or one saved before tiles
+    kept traffic controls, fetched again in place once so the car screen can show the signs and lights."""
     while self.urgent:
       key = self.urgent.popleft()
-      if self.store.find(key) is None:
-        return key
+      path = self.store.find(key)
+      if path is None:
+        return key, self.urgent_kind
+      if self._outdated(path):
+        return key, path.parents[2].name
       if self.urgent_kind == "driven":
         self._promote("driven", key)
       self.store.touch(key)
     return None
+
+  @staticmethod
+  def _outdated(path: Path) -> bool:
+    try:
+      with open(path, "rb") as handle:
+        version = tile_version(handle.read(6))
+    except OSError:
+      return False
+    return version is not None and version < VERSION
 
   def _route_job(self) -> TileKey | None:
     while self.route_index < len(self.route_plan):
@@ -319,11 +333,12 @@ class TileDaemon:
       self.no_space = True
       return None
     self.no_space = False
-    key = self._urgent_job()
-    if key is not None:
+    job = self._urgent_job()
+    if job is not None:
+      key, kind = job
       data = self.fetcher.fetch(key, env.token)
       if data is not None:
-        if not self._store(self.urgent_kind, key, data):
+        if not self._store(kind, key, data):
           self.urgent.appendleft(key)
       elif self.fetcher.blocked:
         self.urgent.appendleft(key)

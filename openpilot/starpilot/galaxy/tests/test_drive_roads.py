@@ -3,7 +3,9 @@ import unittest
 import numpy as np
 
 from openpilot.starpilot.galaxy.drive_roads import DriveRoads, parse_query
-from openpilot.starpilot.navigation.road_tiles import DATA_ZOOM, EXTENT, MAJOR, MOTORWAY, TileKey, encode_road_tile, world_xy
+from openpilot.starpilot.navigation.road_tiles import (
+  DATA_ZOOM, EXTENT, MAJOR, MOTORWAY, STOP_SIGN, TRAFFIC_SIGNALS, TileKey, encode_road_tile, meters_per_tile, world_xy,
+)
 
 
 class Store:
@@ -25,7 +27,10 @@ class DriveRoadsTest(unittest.TestCase):
     # An east-west major road through the point and a motorway far outside the radius.
     major = np.array([[fx - 800, fy], [fx - 400, fy], [fx, fy], [fx + 400, fy], [fx + 800, fy]])
     far = np.array([[0, 0], [10, 0]]) + np.array([fx + 3000, fy + 3000])
-    self.store = Store({self.key: encode_road_tile({MAJOR: [major], MOTORWAY: [far]})})
+    # A light 100 m east of the car and a stop sign far outside the radius.
+    self.light_dx = 100 / meters_per_tile(self.lat, DATA_ZOOM) * EXTENT
+    controls = [(TRAFFIC_SIGNALS, fx + self.light_dx, fy), (STOP_SIGN, fx + 3000, fy + 3000)]
+    self.store = Store({self.key: encode_road_tile({MAJOR: [major], MOTORWAY: [far]}, controls)})
 
   def test_lines_are_local_meters_around_the_request(self):
     result = DriveRoads(self.store).nearby(self.lat, self.lon, 300)
@@ -37,10 +42,17 @@ class DriveRoadsTest(unittest.TestCase):
     self.assertLess(coords[:, 0].min(), -100)
     self.assertGreater(coords[:, 0].max(), 100)
 
+  def test_traffic_controls_near_the_car_are_local_meters(self):
+    controls = DriveRoads(self.store).nearby(self.lat, self.lon, 300)['controls']
+    self.assertEqual(len(controls), 1)
+    self.assertEqual(controls[0]['k'], 'light')
+    self.assertAlmostEqual(controls[0]['e'], 100.0, delta=1.0)
+    self.assertAlmostEqual(controls[0]['n'], 0.0, delta=1.0)
+
   def test_missing_and_corrupt_tiles_are_skipped(self):
     self.store.tiles[self.key] = b'not a tile'
     self.assertEqual(DriveRoads(self.store).nearby(self.lat, self.lon, 300), {
-      'origin': {'latitude': self.lat, 'longitude': self.lon}, 'roads': [], 'tiles': 0, 'truncated': False})
+      'origin': {'latitude': self.lat, 'longitude': self.lon}, 'roads': [], 'controls': [], 'tiles': 0, 'truncated': False})
     self.assertEqual(DriveRoads(Store({})).nearby(self.lat, self.lon, 300)['roads'], [])
 
   def test_query_is_strict(self):

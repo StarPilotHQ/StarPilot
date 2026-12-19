@@ -7,7 +7,8 @@ from openpilot.starpilot.navigation import navtilesd
 from openpilot.starpilot.navigation.navtilesd import Environment, Fetcher, TileDaemon, ahead_tiles
 from openpilot.starpilot.navigation.offline_roads import OfflineState, TileStore, Usage, estimate, validate_area, area_tiles
 from openpilot.starpilot.navigation.road_tiles import DATA_ZOOM, TileKey, decode_road_tile, world_xy
-from openpilot.starpilot.navigation.tests.test_road_tiles import mvt
+from openpilot.starpilot.navigation.road_tiles import encode_road_tile, tile_version
+from openpilot.starpilot.navigation.tests.test_road_tiles import mvt, version_one
 
 TILE = mvt([("primary", 2, [[(0, 0), (4096, 4096)]])])
 
@@ -104,6 +105,21 @@ def test_near_car_tiles_are_saved_as_you_drive(tmp_path):
   env.position = (36.30, -115.1728)
   run(d, env)
   assert any(d.store.has("cache", key) for key in ahead_tiles(36.30, -115.1728, 0.0))
+
+
+def test_tiles_saved_before_traffic_controls_are_fetched_again_in_place(tmp_path):
+  d = daemon(tmp_path)
+  env = Environment(token="pk.test", network="cellular", onroad=True, map_enabled=True,
+                    position=(36.1147, -115.1728), bearing=0.0)
+  x, y = world_xy(36.1147, -115.1728)
+  here = TileKey(DATA_ZOOM, int(x), int(y))
+  for key in ahead_tiles(36.1147, -115.1728, 0.0):
+    d.store.write("saved", key, encode_road_tile({}) if key != here else version_one(encode_road_tile({})))
+  run(d, env)
+  assert len(d.fetcher.session.urls) == 1
+  assert tile_version(d.store.read(here)) == 2 and d.store.has("saved", here)
+  run(d, env)
+  assert len(d.fetcher.session.urls) == 1
 
 
 def test_map_off_or_offroad_fetches_nothing_near_the_car(tmp_path):
