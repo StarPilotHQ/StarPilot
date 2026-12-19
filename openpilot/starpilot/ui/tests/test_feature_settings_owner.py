@@ -50,6 +50,20 @@ class FeatureSettingsOwnerFixture(unittest.TestCase):
 
 
 class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
+  def test_vehicle_guidance_until_identification(self):
+    def subtitle(page):
+      return self.owner.snapshot(page, parked=True, system_long=False, lateral_context=False, metric=False).subtitle
+
+    self.fingerprint = None
+    for page in ("wheel", "profiles/developer", "torque", "lane", "lane_change", "profiles", "personalities",
+                 "aggressive", "standard", "relaxed", "traffic", "curve", "slc", "aol"):
+      with self.subTest(page=page):
+        self.assertIn("Turn on the car", subtitle(page))
+    for page in ("hub", "vehicle", "data", "torque/developer"):
+      self.assertNotIn("Turn on the car", subtitle(page))
+    self.fingerprint = "TOYOTA COROLLA TSS2"
+    self.assertNotIn("Turn on the car", subtitle("wheel"))
+
   def test_setting_levels_follow_tuning_and_convenience_policy(self):
     from openpilot.starpilot.ui.feature_settings_state import SettingLevel
 

@@ -1375,6 +1375,11 @@ class FeatureSettingsOwner:
                     row.key.startswith('conditional:') and not row.key.startswith(BUTTON_PREFIX) else fingerprint)
             for row in rows]
     subtitle = (
+        "Turn on the car and wait for vehicle identification."
+        if not fingerprint and page.partition("/")[0] in (
+          FeaturePage.WHEEL, FeaturePage.AOL, FeaturePage.TORQUE, FeaturePage.LANE, FeaturePage.LANE_CHANGE,
+          FeaturePage.PROFILES, FeaturePage.PERSONALITIES, FeaturePage.CURVE, FeaturePage.SLC, *DOCUMENT_PROFILE_NAMES,
+        ) and page != FeaturePage.DEVELOPER_LATERAL else
         "Parked changes apply after the next drive starts. These are explicit manual overrides, separate from Auto Learn."
         if page == FeaturePage.TUNING else
         "Configure features supported by this vehicle. Restart requirements are shown with each setting."
