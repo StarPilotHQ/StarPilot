@@ -21,7 +21,8 @@ LINE_RANGE_M = 120.0
 LINE_POINTS = 17
 RADAR_TO_CAMERA_M = 1.52
 SIDE_MAX_D, SIDE_MAX = 120.0, 8
-LANE_WIDTH_M, CAR_GAP_M, MIN_GROUND_MS = 3.6, 5.0, 1.5
+LANE_WIDTH_M, CAR_GAP_M, MIN_GROUND_MS, MOVED_RECENTLY_S = 3.6, 5.0, 1.5, 20.0
+IDLE_RELEASE_S = 30.0
 
 
 def _finite(value, digits=2):
@@ -77,7 +78,10 @@ def model_lead(model):
 class DriveSceneSource:
   def __init__(self, messages=None, *, mono=time.monotonic_ns, wall=time.monotonic):
     self.messages, self.mono, self.wall = messages, mono, wall
+    self.owned = messages is None
     self.lock = threading.Lock()
+    self.last_sample = wall()
+    self.moved_at = {}  # radar track id -> when it was last seen moving over the ground
     self.closed = False
 
   def _fresh(self, sm, name, now):
@@ -120,8 +124,12 @@ class DriveSceneSource:
         continue
       if not (math.isfinite(ahead) and math.isfinite(right) and math.isfinite(closing)) or not 0 < ahead < SIDE_MAX_D:
         continue
-      # Something standing still while we move is the roadside, not traffic.
-      if speed > MIN_GROUND_MS and abs(speed + closing) < MIN_GROUND_MS:
+      # Traffic is whatever moves over the ground. Stopped at a light, a car beside us still counts if it was
+      # moving recently; poles, guardrails and parked cars never were.
+      now = self.wall()
+      if abs(speed + closing) >= MIN_GROUND_MS:
+        self.moved_at[ident] = now
+      elif now - self.moved_at.get(ident, -1e9) > MOVED_RECENTLY_S:
         continue
       if any(abs(ahead - ld['d']) < 5 and abs(right - ld['y']) < 1.5 for ld in leads):
         continue
@@ -140,6 +148,8 @@ class DriveSceneSource:
           run = []
         if item is not None:
           run.append(item)
+    stale = self.wall() - 3 * MOVED_RECENTLY_S
+    self.moved_at = {ident: at for ident, at in self.moved_at.items() if at > stale}
     cars.sort(key=lambda car: car['d'])
     return cars[:SIDE_MAX]
 
@@ -147,9 +157,12 @@ class DriveSceneSource:
     with self.lock:
       if self.closed:
         return {'version': VERSION, 'live': False}
+      self.last_sample = self.wall()
       if self.messages is None:
         from openpilot.cereal import messaging
         self.messages = messaging.SubMaster(list(SERVICES))
+        # Give the subscriber back to msgq once the phone stops asking, so it only exists while a car screen is open.
+        threading.Thread(target=self._release_when_idle, name='drive-scene-idle', daemon=True).start()
       sm = self.messages
       sm.update(0)
       now = self.mono()
@@ -210,12 +223,26 @@ class DriveSceneSource:
         result['cars'] = self._side_cars(points, speed, result['leads'], result['lanes'], result['path'] or {})
       return result
 
+  def _release_when_idle(self, poll_s=5.0):
+    while True:
+      time.sleep(poll_s)
+      with self.lock:
+        if self.closed or self.messages is None:
+          return
+        if self.wall() - self.last_sample > IDLE_RELEASE_S:
+          self._release()
+          return
+
+  def _release(self):
+    if self.messages is not None and self.owned:
+      for sock in getattr(self.messages, 'sock', {}).values():
+        close = getattr(sock, 'close', None)
+        if close is not None:
+          close()
+      self.messages = None
+      self.moved_at = {}
+
   def close(self):
     with self.lock:
       self.closed = True
-      if self.messages is not None:
-        for sock in getattr(self.messages, 'sock', {}).values():
-          close = getattr(sock, 'close', None)
-          if close is not None:
-            close()
-        self.messages = None
+      self._release()

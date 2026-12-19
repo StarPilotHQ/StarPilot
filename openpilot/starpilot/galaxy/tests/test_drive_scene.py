@@ -112,6 +112,22 @@ class DriveSceneTest(unittest.TestCase):
     self.assertEqual(cars[0]['id'], 1)
     self.assertAlmostEqual(cars[0]['y'], 3.7, places=2)
 
+  def test_stopped_traffic_needs_to_have_moved_recently(self):
+    stopped = car_state()
+    stopped.vEgo = 0.0
+    self.messages.publish('carState', stopped)
+    self.messages.publish('modelV2', model())
+    beside = NS(trackId=7, dRel=6.0, yRel=-3.6, vRel=0.0, measured=True)
+    self.messages.publish('radarTracks', NS(points=[beside]))
+    self.assertEqual(self.source.sample()['cars'], [])          # never seen moving: a pole or a parked car
+    self.messages.publish('radarTracks', NS(points=[NS(trackId=7, dRel=6.0, yRel=-3.6, vRel=3.0, measured=True)]))
+    self.assertEqual(len(self.source.sample()['cars']), 1)       # it moves
+    self.wall += 10
+    self.messages.publish('radarTracks', NS(points=[beside]))
+    self.assertEqual(len(self.source.sample()['cars']), 1)       # stopped beside us at the light
+    self.wall += 30
+    self.assertEqual(self.source.sample()['cars'], [])
+
   def test_speed_limit_prefers_valid_slc_then_map(self):
     self.messages.publish('carState', car_state())
     self.messages.publish('mapdOut', NS(roadName='Main St', speedLimit=20.0, advisorySpeed=0.0))

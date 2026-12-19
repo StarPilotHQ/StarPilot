@@ -51,7 +51,9 @@ class DriveRoads:
     per_tile = meters_per_tile(latitude, DATA_ZOOM)
     reach = radius * 1.15
     roads, points, found = [], 0, 0
-    for key in tiles_in_radius(latitude, longitude, radius, DATA_ZOOM)[:MAX_TILES]:
+    # Nearest tiles first, so the point budget always covers where the car is.
+    keys = sorted(tiles_in_radius(latitude, longitude, radius, DATA_ZOOM), key=lambda k: (k.x + 0.5 - cx) ** 2 + (k.y + 0.5 - cy) ** 2)
+    for key in keys[:MAX_TILES]:
       raw = self.store.read(key)
       if raw is None:
         continue
