@@ -33,7 +33,7 @@ from openpilot.starpilot.aol.tests.stock_lateral_test_helpers import authority_c
 def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, offset, fixed, engage_on_set,
                                                                stop_and_resume=False, candidate=CAR.VOLKSWAGEN_GOLF_MK7,
                                                                brake_held_engagement=False, creep_start=False, early_brake=False,
-                                                               parked_boot=False, cruise_cancel=False, main_cycle=False,
+                                                               parked_boot=False, cruise_cancel=False, main_cycle=False, main_off_tick=45,
                                                                pq_eps_pause=False, pq_real_fault=False, native_phase=0, delayed_heartbeat=False,
                                                                manual_speed_withdrawal=False, cold_creep=False, cancel_override=False, reverse_boot=False,
                                                                reverse_unbraked=False, cancel_axis_delay=0,
@@ -222,6 +222,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       reverse = 85 <= tick < 95 or (reverse_boot and tick < 35)
       if route2c_start:
         reverse = 20 <= tick < 35 or 85 <= tick < 95
+      main_off = main_cycle and main_off_tick <= tick < 50
       raw_selector = 6 if reverse else 8
       if selector_case is not None and tick >= 44:
         raw_selector = (0 if selector_case == 'unpreceded' else 7 if tick < 46 else 6 if tick < 51 else
@@ -237,7 +238,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         esc_case in ('active_override', 'active_override_fault', 'active') or eps_after_esc is not None) or stacked_eps_pause and 57 <= tick < 60
       overrides = {
         'ESP_21': {'ESP_Tastung_passiv': int(esc_disabled), 'ESP_Eingriff': int(traction_active)},
-        'TSK_06': {'TSK_Status': 0 if main_cycle and 45 <= tick < 50 else 3 if ordinary and not alpha else 2},
+        'TSK_06': {'TSK_Status': 0 if main_off else 3 if ordinary and not alpha else 2},
         'LH_EPS_03': {'EPS_HCA_Status': eps_after_esc if eps_after_esc is not None and 54 <= tick < 62 else 3, 'EPS_Lenkmoment':
           100 if startup_steering or traction_override or (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
         'Motor_20': {'MO_Fahrpedalrohwert_01': 20 if traction_override or cancel_override and 48 <= tick < 65 else 0},
@@ -251,7 +252,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
                                       0 if (stop_and_resume and 45 <= tick < 56) or (brake_held_engagement and tick < 30) else
                                       0 if parked_boot and tick < 30 else 2 if cold_creep else 16 if manual_speed_withdrawal and 45 <= tick < 65 else 72),
         'Airbag_02': {'AB_Gurtschloss_FA': 0 if 105 <= tick < 111 or selector_case == 'transition_belt' and 40 <= tick < 81 else 3},
-        'GRA_ACC_01': {'GRA_Abbrechen': int(cruise_cancel and tick == 55), 'GRA_Hauptschalter': int(not main_cycle or not 45 <= tick < 50),
+        'GRA_ACC_01': {'GRA_Abbrechen': int(cruise_cancel and tick == 55), 'GRA_Hauptschalter': int(not main_off),
                        'GRA_Tip_Setzen': int(esc_case == 'disabled' and tick == 48 or
                                             engage_on_set and (tick in (20, 50) if creep_start else tick == 20))},
         'ACC_02': {'ACC_Gesetzte_Zeitluecke': 1},
@@ -263,14 +264,14 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         overrides = {
           'Motor_2': {'MO2_Sta_GRA': int(ordinary and not alpha), 'MO2_BLS': int(brake)},
           'Motor_3': {'MO3_Pedalwert': 0},
-          'Motor_5': {'MO5_GRA_Hauptsch': int(not main_cycle or not 45 <= tick < 50)},
+          'Motor_5': {'MO5_GRA_Hauptsch': int(not main_off)},
           'Lenkhilfe_2': {'LH2_Sta_HCA': 2 if pq_real_fault and tick == 60 else 4 if pq_eps_pause and 45 <= tick < 50 else 3},
           'Lenkhilfe_3': {'LH3_LM': 100 if (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
           'Getriebe_1': {'GE1_Wahl_Pos': 7 if reverse else 5},
           'Bremse_1': {'BR1_Rad_kmh': 0 if (parked_boot or brake_held_engagement) and tick < 30 else 72},
           'Airbag_1': {'Gurtschalter_Fahrer': int(not 105 <= tick < 111)},
           'GRA_Neu': {'GRA_Abbrechen': int(cruise_cancel and tick == 55),
-                      'GRA_Hauptschalt': int(not main_cycle or not 45 <= tick < 50),
+                      'GRA_Hauptschalt': int(not main_off),
                       'GRA_Neu_Setzen': int(engage_on_set and tick == 20)},
         }
       incoming = []
@@ -629,7 +630,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           raw_accel = ((data[4] & 7) << 8 | data[3]) if addr == 0x122 else ((data[7] << 3) | (data[6] >> 5))
           accel = raw_accel * 5 - 7220
           assert accepted == (accel == 3010)
-        elif pq and main_cycle and alpha and 45 <= tick < 50 and addr == 0x368:
+        elif pq and main_off and alpha and addr == 0x368:
           # Physical MAIN withdrawal precedes the next 10 Hz host acknowledgment.
           assert not accepted and not native.get_controls_allowed() and not permission & 2
         else:
@@ -1406,3 +1407,15 @@ def test_manual_mqb_reverse_exit_waits_for_first_healthy_host_proof():
   owner.startup_ready = True  # observe_startup_readiness accepted the fresh Drive proof.
   owner.update(state, now_ns=11_500_000_000)
   assert owner.startup_arm_ns == 11_500_000_000 and owner.allowed_latch
+
+
+@pytest.mark.parametrize('gearbox', ('automatic', 'manual', 'direct'))
+@pytest.mark.parametrize('delayed', (False, True))
+def test_mqb_alpha_main_rearm_after_can(gearbox, delayed):
+  receipts = []
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    gearbox, True, 0, False, False, main_cycle=True, main_off_tick=45 if delayed else 39, heartbeat_after_can=True, delayed_heartbeat=delayed,
+    native_phase=1, receipt_sink=receipts)
+  assert any(row['host_request'] == 1 and row['permission_mask'] == 0 for row in receipts[50:62])
+  assert all(not row['control'].get('latActive') or row['permission_mask'] & 1 for row in receipts[50:65])
+  assert all(not row['control'].get('longActive') for row in receipts)
