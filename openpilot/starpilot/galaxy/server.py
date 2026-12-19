@@ -253,6 +253,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   scene_source = None
   scene_lock = threading.Lock()
 
+  roads_source = None
+
+  def nearby_roads(query):
+    nonlocal roads_source
+    from openpilot.starpilot.galaxy.drive_roads import DriveRoads, parse_query
+    latitude, longitude, radius = parse_query(query)
+    with scene_lock:
+      if roads_source is None:
+        roads_source = DriveRoads()
+    return roads_source.nearby(latitude, longitude, radius)
+
   def scene_status():
     nonlocal scene_source
     with scene_lock:
@@ -1083,6 +1094,19 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         result = weather_status()
         if self.require_session():
           self.json(200, result)
+      elif path == '/api/drive/roads':
+        # Stored road lines near the car for the Android Auto map; never downloads.
+        if not self.require_session():
+          return
+        try:
+          result = nearby_roads(parse_qs(urlsplit(self.path).query, max_num_fields=3))
+        except ValueError:
+          self.json(400, {'error': 'Invalid road request'})
+        except (OSError, RuntimeError):
+          self.json(503, {'error': 'Road lines are unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path == '/api/drive/scene':
         # Bird's-eye geometry for the Android Auto map. Display only; never camera pixels.
         if not self.require_session():

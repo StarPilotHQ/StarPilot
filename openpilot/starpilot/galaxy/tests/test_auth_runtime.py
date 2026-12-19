@@ -50,6 +50,20 @@ class AuthRuntimeTest(unittest.TestCase):
       self.assertEqual(self.request('/api/drive/scene', headers={'Cookie': cookie})[0], 401)
       factory.assert_called_once_with()
 
+  def test_drive_roads_requires_session_and_a_strict_query(self):
+    roads = mock.Mock()
+    roads.nearby.return_value = {'origin': {'latitude': 37.5, 'longitude': -122.1}, 'roads': [], 'tiles': 0, 'truncated': False}
+    with mock.patch('openpilot.starpilot.galaxy.drive_roads.DriveRoads', return_value=roads):
+      path = '/api/drive/roads?latitude=37.5&longitude=-122.1&radius=1500'
+      self.assertEqual(self.request(path)[0], 503)
+      self.assertTrue(self.owner.configure('password123', lambda: True))
+      _, _, cookie = self.login()
+      cookie = cookie.split(';', 1)[0]
+      self.assertEqual(self.request(path, headers={'Cookie': cookie})[0], 200)
+      roads.nearby.assert_called_once_with(37.5, -122.1, 1500)
+      self.assertEqual(self.request('/api/drive/roads?latitude=37.5&longitude=-122.1&radius=99999', headers={'Cookie': cookie})[0], 400)
+      self.assertEqual(self.request('/api/drive/roads?latitude=37.5', headers={'Cookie': cookie})[0], 400)
+
   def test_reverse_proxy_requires_password_even_without_forwarding_headers(self):
     self.stop()
     self.server = make_server(port=0, owner=self.owner, monitor=self.monitor,
