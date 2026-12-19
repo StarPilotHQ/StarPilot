@@ -590,7 +590,7 @@ class TestVoltAscmPedalProfiles(unittest.TestCase):
 
 
 class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
-  def test_ascm_legacy_brake_bus_requires_exact_profile_and_startup_layout(self):
+  def test_ascm_mirrored_pedal_does_not_move_friction_braking_off_powertrain(self):
     from opendbc.car.gm.aol import qualified_gm
     from opendbc.car.gm.values import is_volt_one_pedal
     from opendbc.car.gm.tests.test_ascm_intercept import params
@@ -619,19 +619,17 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       prefs.finalize(cp)
       prefs.configure_controller(ci)
       self.assertTrue(qualified_gm(cp))
-      legacy_brake_bus = pedal and radar
-      self.assertEqual(ci.CC.volt_ascm_camera_brake, legacy_brake_bus)
+      self.assertFalse(ci.CC.volt_ascm_camera_brake)
       self.assertEqual(ci.CC.gm_auto_hold, auto_hold)
       self.assertEqual(is_volt_one_pedal(cp), one_pedal)
-      expected = 0xEA01 + 2 * int(auto_hold) + 4 * int(one_pedal) if legacy_brake_bus else stock_cp.safetyConfigs[0].safetyParam
-      self.assertEqual(cp.safetyConfigs[0].safetyParam, expected)
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, stock_cp.safetyConfigs[0].safetyParam)
       command = structs.CarControl.new_message().as_reader()
       stock.update([(1_000_000_000, [])])
       ci.update([(1_000_000_000, [])])
       _, original = stock.apply(command, 1_000_000_000)
       _, candidate = ci.apply(command, 1_000_000_000)
-      self.assertEqual([(addr, data, 2 if addr == 0x315 and legacy_brake_bus else bus) for addr, data, bus in original], candidate)
-      self.assertTrue(any(addr == 0x315 for addr, _, _ in candidate))
+      self.assertEqual(original, candidate)
+      self.assertEqual([bus for addr, _, bus in candidate if addr == 0x315], [0])
 
   def test_ascm_reversed_pedal_tracks_do_not_fault_acc(self):
     from opendbc.car.gm.gmcan import pedal_crc
@@ -689,12 +687,25 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         ci.CC.frame = 0
         _, sends = ci.apply(command.as_reader(), now)
         frames = {a: data for a, data, _ in sends}
-        expected_acc = scenario in ('stale_plan', 'manual_resume') or (legacy and scenario in ('override', 'launch'))
+        expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch')
         self.assertEqual(bool(frames[0x2CB][0] & 1), expected_acc, scenario)
-        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'sng', 'stale_plan', 'manual_resume') or legacy and scenario == 'override')
+        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
         self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
         self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
         self.assertEqual(ci.CC.apply_brake, 0)
+
+      state.standstill = state.cruiseState.standstill = False
+      state.vEgo = 4.
+      cs.out = state.as_reader()
+      command.cruiseControl.resume = False
+      command.actuators.accel = -2.
+      command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+      ci.CC.frame = 0
+      _, sends = ci.apply(command.as_reader(), now)
+      brakes = [(bus, -int.from_bytes(data[:2], "big") & 0xfff) for addr, data, bus in sends if addr == 0x315]
+      self.assertGreater(ci.CC.apply_brake, 0)
+      self.assertEqual(brakes, [(2 if legacy else 0, ci.CC.apply_brake)])
+      self.assertIn(gmcan.create_pedal_command(ci.CC.packer_pt, 0, 0), sends)
 
   def test_ascm_pedal_resume_uses_the_controller_clock(self):
     from unittest.mock import patch
