@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.utils import atomic_write
@@ -16,6 +17,14 @@ CLOUDFLARE_ICE = 'https://rtc.live.cloudflare.com/v1/turn/keys/{}/credentials/ge
 STUN = ({'urls': ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']},)
 # long enough for a route replay
 CREDENTIAL_TTL = 4 * 3600
+# cached credentials are handed out only while a replay started now still fits
+REUSE_MIN = 2 * 3600
+# slow carriers can take ~15 s to answer
+HTTP_TIMEOUT = (10, 40)
+# the browser gives up on the ice request at 15 s
+ICE_WAIT = 10
+RETRY_DELAY = 300
+WARMING = 'Getting relay credentials from Cloudflare. Try again in a few seconds.'
 MAX_SDP = 30000
 CAMERAS = ('driver', 'road', 'wideRoad')
 SDP = re.compile(r'v=0\r?\n[\x20-\x7e\r\n]*')
@@ -94,15 +103,19 @@ def _ice_servers(payload):
 
 
 class LiveCamera:
-  def __init__(self, root, *, http=None, params=None, start_stream=None):
+  def __init__(self, root, *, http=None, params=None, start_stream=None, clock=time.monotonic):
     self.path = Path(root) / RELAY_FILE
     self.lock = threading.Lock()
-    self._http, self._params, self._start_stream = http, params, start_stream
+    self._http, self._params, self._start_stream, self._clock = http, params, start_stream, clock
+    self._cache_lock = threading.Lock()
+    self._cached = self._fetching = self._timer = None
 
   def http(self):
     if self._http is None:
       import requests
       self._http = requests.Session()
+      # every request byte is slow on those carriers
+      self._http.headers.clear()
     return self._http
 
   def params(self):
@@ -137,7 +150,7 @@ class LiveCamera:
 
   def _generate(self, key_id, token, ttl):
     try:
-      response = self.http().post(CLOUDFLARE_ICE.format(key_id), json={'ttl': ttl}, timeout=8,
+      response = self.http().post(CLOUDFLARE_ICE.format(key_id), json={'ttl': ttl}, timeout=HTTP_TIMEOUT,
                                   headers={'Authorization': f'Bearer {token}'})
     except OSError as error:
       raise LiveUnavailable("Couldn't reach Cloudflare. Check the comma's internet connection.") from error
@@ -151,6 +164,89 @@ class LiveCamera:
       return _ice_servers(response.json())
     except ValueError as error:
       raise LiveUnavailable('Cloudflare returned no relay servers') from error
+
+  def _fresh(self, key):
+    cached = self._cached
+    if cached is not None and cached[0] == key and cached[1] - self._clock() >= REUSE_MIN:
+      return [dict(server) for server in cached[2]]
+    return None
+
+  def _store(self, key, expires, servers, flight=None):
+    with self._cache_lock:
+      # a fetch that remove() or save() superseded is dropped
+      if flight is not None and self._fetching is not flight:
+        return
+      if flight is None:
+        self._fetching = None
+      self._cached = (key, expires, servers)
+      self._schedule(CREDENTIAL_TTL - REUSE_MIN - 600)
+
+  def _retry(self, flight):
+    with self._cache_lock:
+      if self._fetching is flight:
+        self._schedule(RETRY_DELAY)
+
+  def _schedule(self, delay):
+    if self._timer is not None:
+      self._timer.cancel()
+    self._timer = threading.Timer(delay, self.warm)
+    self._timer.daemon = True
+    self._timer.start()
+
+  def close(self):
+    with self._cache_lock:
+      self._cached = self._fetching = None
+      if self._timer is not None:
+        self._timer.cancel()
+        self._timer = None
+
+  def _refresh(self, key):
+    """One credential request per key at a time; callers share its result."""
+    with self._cache_lock:
+      if self._fetching is not None and self._fetching[0] == key:
+        return self._fetching
+      flight = self._fetching = (key, threading.Event(), [])
+    threading.Thread(target=self._run_refresh, args=(flight,), daemon=True).start()
+    return flight
+
+  def _run_refresh(self, flight):
+    key, done, errors = flight
+    now = self._clock()
+    try:
+      self._store(key, now + CREDENTIAL_TTL, self._generate(*key, CREDENTIAL_TTL), flight)
+    except (LiveRejected, LiveUnavailable) as error:
+      errors.append(error)
+      if isinstance(error, LiveUnavailable):
+        self._retry(flight)
+    finally:
+      with self._cache_lock:
+        if self._fetching is flight:
+          self._fetching = None
+      done.set()
+
+  def warm(self):
+    """Fetch relay credentials ahead of viewers."""
+    try:
+      record = self._read()
+    except (OSError, ValueError):
+      return None
+    if record is None:
+      return None
+    return self._refresh((record['keyId'], record['token']))
+
+  def _relay_servers(self, record):
+    key = (record['keyId'], record['token'])
+    servers = self._fresh(key)
+    if servers is None:
+      _, done, errors = self._refresh(key)
+      if not done.wait(ICE_WAIT):
+        raise LiveUnavailable(WARMING)
+      if errors:
+        raise errors[0]
+      servers = self._fresh(key)
+    if servers is None:
+      raise LiveUnavailable(WARMING)
+    return servers
 
   @staticmethod
   def _validated(key_id, token):
@@ -176,7 +272,8 @@ class LiveCamera:
 
   def save(self, key_id, token, authorized):
     key_id, token = self._validated(key_id, token)
-    self._generate(key_id, token, 60)
+    now = self._clock()
+    servers = self._generate(key_id, token, CREDENTIAL_TTL)
     with self.lock:
       if not authorized():
         raise PermissionError('Sign in to Galaxy')
@@ -185,6 +282,7 @@ class LiveCamera:
         stream.write(json.dumps({'keyId': key_id, 'token': token}).encode())
         stream.flush()
         os.fsync(stream.fileno())
+    self._store((key_id, token), now + CREDENTIAL_TTL, servers)
     return self.status()
 
   def remove(self, authorized):
@@ -195,6 +293,7 @@ class LiveCamera:
         self.path.unlink()
       except FileNotFoundError:
         pass
+    self.close()
     return self.status()
 
   def ice(self, direct_local, force_relay=False):
@@ -213,7 +312,7 @@ class LiveCamera:
         error = "This month's free relay allowance is used. Away from the comma's network, video is off until the 1st."
       else:
         try:
-          return {'iceServers': servers + self._generate(record['keyId'], record['token'], CREDENTIAL_TTL), 'relay': True}
+          return {'iceServers': servers + self._relay_servers(record), 'relay': True}
         except (LiveRejected, LiveUnavailable) as failure:
           error = str(failure)
     if direct_local:

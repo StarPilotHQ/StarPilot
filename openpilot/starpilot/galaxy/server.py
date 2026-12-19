@@ -226,7 +226,11 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   from openpilot.starpilot.galaxy.reverse_proxy import ReverseProxySettings
   proxy_settings = ReverseProxySettings(access.root)
   from openpilot.starpilot.galaxy.live_camera import LiveCamera, LiveRejected, LiveUnavailable
-  live = live_camera if live_camera is not None else LiveCamera(access.root)
+  if live_camera is None:
+    live = LiveCamera(access.root)
+    live.warm()
+  else:
+    live = live_camera
   from openpilot.starpilot.galaxy.replay_channel import ReplayChannels
   replay_channels = replay_channel if replay_channel is not None else ReplayChannels(replay_api, live.path.parent, footage=lambda: local_media())
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
@@ -3541,6 +3545,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     server.pairing_authority = pairing_authority
   server.evidence_source = evidence_source
   server.replay_channel_source = replay_channels
+  server.live_camera_source = live
   server.map_source = map_source
   if recording_media_source is not None:
     server.recording_media_source = recording_media_source
