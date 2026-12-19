@@ -31,6 +31,7 @@ ONCOMING_MPS = 2.5
 SAME_MPS = 2.5
 LANE_FLOW_S = 6.0         # a lane where traffic drove towards us stays oncoming this long
 FORGET_S = 2.0
+ROAD_HOLD_S = 0.5         # a frame or two without a fit keeps the last road
 
 
 @dataclass
@@ -160,6 +161,7 @@ class LaneFusion:
   cars: dict = field(default_factory=dict)        # display key -> Lane
   flow: dict = field(default_factory=dict)        # lane index -> (time, oncoming)
   road: Road | None = None
+  road_at: float = -math.inf
   stats: dict = field(default_factory=lambda: {"switches": 0, "assigned": 0, "frames": 0})
 
   def clear(self) -> None:
@@ -173,6 +175,10 @@ class LaneFusion:
   def update(self, bodies, road: Road | None, now: float):
     """bodies: [(key, x, y, heading, (vx, vy))] in the car frame, velocity m/s over the ground.
     Returns {key: Lane} for the cars placed in a lane this frame."""
+    if road is None and self.road is not None and 0. <= now - self.road_at < ROAD_HOLD_S:
+      road = self.road
+    elif road is not None:
+      self.road_at = now
     self.road = road
     self.stats["frames"] += 1
     out = {}

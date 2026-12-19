@@ -98,3 +98,10 @@ def test_a_car_alongside_keeps_its_lane_and_one_past_the_road_edge_is_left_alone
     lanes = fusion.update([(1, 12. - k, 3.6, 0., (0., 0.)), (2, 10., 9.5, 0.4, (0., 0.))], road, k * 0.05)
   assert lanes[1].index == 1 and not lanes[1].offroad, 'still in its lane as it draws alongside'
   assert lanes[2].offroad and fusion.place(10., 9.5, 0.4, lanes[2]) == (9.5, 0.4)
+
+
+def test_a_frame_without_a_road_fit_keeps_the_last_road_briefly():
+  fusion, road = LaneFusion(), fit_road(_scene())
+  fusion.update([(1, 20., 3.6, 0., (0., 0.))], road, 0.)
+  assert 1 in fusion.update([(1, 20., 3.6, 0., (0., 0.))], None, 0.3)
+  assert not fusion.update([(1, 20., 3.6, 0., (0., 0.))], None, 0.9)
