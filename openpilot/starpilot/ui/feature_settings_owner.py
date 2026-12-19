@@ -437,7 +437,7 @@ class FeatureSettingsOwner:
     def authorized():
       return (bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
               request.capability is not None and request.capability == self._honda_cluster_capability() and
-              self.authority("vehicle") and self.authority("parked_preferences"))
+              self.authority("parked_preferences"))
 
     return commit_exact(self.params, key=CLUSTER_KEY, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
                         expected=request.expected, authorized=authorized, temp_prefix=".honda-cluster-").verified
@@ -681,7 +681,7 @@ class FeatureSettingsOwner:
     if key == "HighwaySmoothingLevel":
       from openpilot.selfdrive.controls.lib.highway_correction_gain import default_strength, setting_for_strength
       return str(setting_for_strength(default_strength(self.vehicle_params())))
-    if key in ("KonaRadarTesting", "SLCCruiseAdjustments"):
+    if key in (CLUSTER_KEY, "KonaRadarTesting", "SLCCruiseAdjustments"):
       return "0"
     if key == "AlwaysOnLateral":
       from openpilot.starpilot.aol.defaults import default_enabled
@@ -955,6 +955,7 @@ class FeatureSettingsOwner:
           self._toyota_dash_gap_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
+          self._honda_cluster_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
           self.subaru_smoothing.capability() is not None or
           self._subaru_avh_capability() is not None or self._subaru_startup_capability() is not None or self._subaru_sng_capability() is not None or
