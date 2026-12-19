@@ -3,9 +3,11 @@ import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
+from opendbc.car.honda import lane_path
 from opendbc.car.honda.canfd_longitudinal import (HANDOVER_TIMEOUT_FRAMES, RELAY_TIMEOUT_FRAMES, HandoverFault,
-                                                  CanfdBoschLongitudinal, CanfdRadarTracker, RADAR_COM_CONT_DISABLE,
-                                                  RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, qualified)
+                                                  CanfdBoschLongitudinal, CanfdDashContent, CanfdRadarTracker,
+                                                  RADAR_COM_CONT_DISABLE, RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, qualified)
+from opendbc.car.honda.hud_objects import LAT_SCALE, HudObjectAuthor, ModelLead
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, DBC, CarControllerParams
 
@@ -473,3 +475,128 @@ def test_always_on_lateral_on_the_long_profile_follows_the_stock_11g_rules(alt_b
   finally:
     safety.set_alternative_experience(0)
     safety.init_tests()
+
+
+DASH_SIGNALS = (("LANE_PATH", 0), ("HUD_OBJECTS", 0), ("RADAR_LEAD", 0))
+
+
+class FixedDash:
+  def __init__(self, content):
+    self.content = content
+    self.calls = 0
+
+  def update(self, car_state, car_control, now_nanos):
+    self.calls += 1
+    return self.content
+
+
+def run_handed_over(car, frames, bus=0):
+  """Hand the radar over, then decode every LANE_PATH / HUD_OBJECTS / RADAR_LEAD the car sends on `bus`."""
+  car.camera_steering = False
+  for _ in range(20):
+    car.step()
+  car.stock_radar = False
+  parser = CANParser(DBC[CAR.HONDA_ACCORD_11G][Bus.pt], list(DASH_SIGNALS), bus)
+  lane, hud, lead = [], [], []
+  for _ in range(frames):
+    now = 1_000_000_000 + car.frame * 10_000_000
+    sends = car.step(enabled=True, accel=0.0, long_state=LongCtrlState.pid)
+    ours = [s for s in sends if s[2] == bus]
+    names = {addr for addr, _, _ in ours}
+    parser.update((now, ours))
+    if 0x6CD5558 in names:
+      v = parser.vl["LANE_PATH"]
+      lane.append((int(v["MUX"]), tuple(int(v[f"PATH_OFFSET_{i}"]) for i in range(1, 5))))
+    if 0x6CD5559 in names:
+      v = parser.vl["HUD_OBJECTS"]
+      hud.append({k: v[k] for k in ("MUX", "OBJECT_ID", "IS_LEAD_CAR", "CAR_TYPE", "ROTATION", "LONG_DIST", "LAT_DIST")})
+    if 0xF31AA5C in names:
+      v = parser.vl["RADAR_LEAD"]
+      lead.append({k: int(v[k]) for k in ("LANE_PATH_LENGTH", "LEFT_LANE", "RIGHT_LANE")})
+    assert (0x6CD5558 in names) == (0x6CD5559 in names)
+  assert parser.can_valid
+  return lane, hud, lead
+
+
+def sweep(lane):
+  """Rebuild the 40-point path from one full mux cycle (last frame of each mux wins)."""
+  offsets = [None] * lane_path.NUM_PTS
+  for mux, values in lane[-len(lane_path.MUX_CYCLE):]:
+    base = ((mux - 1) % 16) * lane_path.OFFSETS_PER_INDEX
+    offsets[base:base + 4] = values
+  return offsets
+
+
+IDLE_HUD = {"OBJECT_ID": 0, "IS_LEAD_CAR": 0, "CAR_TYPE": -1, "ROTATION": -128}
+
+
+def test_without_dash_content_the_look_alikes_stay_the_stock_idle_radar():
+  # no dash source (or one with nothing to show): exactly what the stock radar sends with nothing detected
+  for dash in (None, FixedDash(None)):
+    car = Car()
+    car.ci.CC.canfd_radar.dash = dash
+    lane, hud, lead = run_handed_over(car, 200)
+    assert sweep(lane) == lane_path.CANFD_IDLE_OFFSETS == [0] * 6 + [2047] * 34
+    assert all(h["MUX"] == m for h, (m, _) in zip(hud, lane, strict=True))
+    for h in hud:
+      assert {k: h[k] for k in IDLE_HUD} == IDLE_HUD
+      assert h["LONG_DIST"] == pytest.approx(196.9, abs=0.21) and h["LAT_DIST"] == pytest.approx(204.7, abs=0.1)
+    assert lead and all(item == {"LANE_PATH_LENGTH": 6, "LEFT_LANE": 0, "RIGHT_LANE": 0} for item in lead)
+    if dash is not None:
+      assert dash.calls == len(lane)  # asked once per 50 Hz radar tick
+
+
+@pytest.mark.parametrize("bus", (0, 2))
+def test_dash_content_rides_the_radar_look_alikes(bus):
+  v_ego = 20.0
+  dash_lane = lane_path.DashLane(lane_path.encode_lane_path_poly([0.5, 0.0, 1e-4, 0.0], canfd=True), 1.0, True, False,
+                                 v_ego=v_ego)
+  content = CanfdDashContent(lane=dash_lane, lead=ModelLead(True, 40.0, 0.3, 0.0))  # a steady lead
+  car = Car()
+  car.ci.CC.canfd_radar.dash = FixedDash(content)
+  lane, hud, lead = run_handed_over(car, 200, bus)
+
+  # the path in the stock CAN FD form: a speed-scaled valid prefix, then the terminator
+  n_valid = min(23, round(6.74 + 0.862 * v_ego))  # clamped to the stock maximum
+  expected = lane_path.canfd_lane_offsets(dash_lane)
+  assert sweep(lane) == expected
+  assert all(o != 2047 for o in expected[:n_valid]) and expected[n_valid:] == [2047] * (40 - n_valid)
+  assert expected[0] == round(-lane_path.GAIN_CANFD[0] * 0.5)
+  # RADAR_LEAD mirrors it: the valid-point count the dash cross-checks, and only the confident line
+  assert lead and lead[-1] == {"LANE_PATH_LENGTH": n_valid, "LEFT_LANE": 3, "RIGHT_LANE": 0}
+
+  # lane and objects always share the mux; the lead sits in slot 0 of every bank, the other slots stay empty
+  assert all(h["MUX"] == m for h, (m, _) in zip(hud, lane, strict=True))
+  slot0 = [h for h in hud if (h["MUX"] - 1) % 16 == 0]
+  assert slot0 and all(h["IS_LEAD_CAR"] == 1 and h["OBJECT_ID"] != 0 and h["CAR_TYPE"] == 7 for h in slot0)
+  assert len({h["OBJECT_ID"] for h in slot0}) == 1
+  assert slot0[-1]["LONG_DIST"] == pytest.approx(40.0, abs=0.21)
+  # the lateral is scaled for the CAN FD lane gain at the lead's distance
+  assert slot0[-1]["LAT_DIST"] == pytest.approx(LAT_SCALE * lane_path.curve_boost(40.0) * 0.3, abs=0.1)
+  assert all({k: h[k] for k in IDLE_HUD} == IDLE_HUD for h in hud if (h["MUX"] - 1) % 16 != 0)
+
+
+def test_canfd_lead_handoff_gets_a_new_object_id():
+  packer = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt])
+  for canfd, ids in ((True, [1, 2, 3]), (False, [1, 1, 1])):
+    author = HudObjectAuthor()
+    seen = []
+    t = 0.0
+    for d in (40.0, 15.0, 60.0):  # each jump is a different car (2 s apart, past the re-id refractory period)
+      for _ in range(100):
+        author.create(packer, 0, ModelLead(True, d, 0.0, 0.0), None, 1, t, canfd=canfd)
+        t += 0.02
+      seen.append(author._lead_id)
+    # CAN FD advances to a fresh id per car, as the stock radar does; the radarless cluster keeps its lowest-free id
+    assert seen == ids, canfd
+
+
+def test_canfd_lane_length_follows_speed_and_is_clamped():
+  for v_ego, n in ((0.0, 7), (10.0, 15), (19.0, 23), (40.0, 23)):
+    lane = lane_path.DashLane([0] * lane_path.NUM_PTS, 1.0, True, True, v_ego=v_ego)
+    assert lane_path.canfd_lane_length(lane) == n
+    assert lane_path.canfd_lane_offsets(lane) == [0] * n + [2047] * (40 - n)
+  blank = lane_path.DashLane([2047] * lane_path.NUM_PTS, 0.0, False, False, v_ego=30.0)
+  assert lane_path.canfd_lane_length(blank) == 6 and lane_path.canfd_lane_offsets(blank) == lane_path.CANFD_IDLE_OFFSETS
+  # the radarless encoding is unchanged
+  assert lane_path.encode_lane_path_poly([0.5, 0, 0, 0])[0] == round(-lane_path.GAIN[0] * 0.5)

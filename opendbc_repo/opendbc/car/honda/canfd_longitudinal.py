@@ -20,13 +20,15 @@ does) or is lost (the radar transmits again afterwards) latches a cruise fault f
 radar is left to the car: no more disable requests or tester present, so it returns to stock operation.
 """
 import math
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, structs
 from opendbc.car.carlog import carlog
 from opendbc.car.common.pid import PIDController
-from opendbc.car.honda import hondacan
+from opendbc.car.honda import hondacan, lane_path
+from opendbc.car.honda.hud_objects import HudObjectAuthor, ModelLead
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -45,10 +47,15 @@ RADAR_COM_CONT_DISABLE = b'\x03\x28\x83\x03\x00\x00\x00\x00'  # disableRxAndTx, 
 
 # Radar MUX banks: 1-10, 17-26, 33-42, 49-58. Each bank is a fresh sweep of path points.
 RADAR_MUX_BANK_STARTS = (1, 17, 33, 49)
-# "no detection" sentinel the stock radar uses for an empty path point / object slot
-PATH_OFFSET_INVALID = 2047
-# RADAR_LEAD LANE_PATH_LENGTH for the idle sweep below (4 + 2 valid points)
-IDLE_LANE_PATH_LENGTH = 6
+NO_LEAD = ModelLead(False, 0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class CanfdDashContent:
+  """What the radar look-alikes draw on the dash: openpilot's lane (None = the stock idle path) and lead (status False
+  = no lead). Supplied by CanfdRadarEmulator.dash, which StarPilot sets from modelV2 (starpilot/car/honda/canfd_dash)."""
+  lane: lane_path.DashLane | None = None
+  lead: ModelLead = field(default_factory=lambda: ModelLead(False, 0.0, 0.0, 0.0))
 
 # Handover deadlines, in CarState frames (100 Hz). The radar normally goes silent ~0.1 s after the relay opens (the
 # first disable attempt); 3 s is six attempts, and past the panda's own relay check (~2 s after the safety mode is
@@ -189,6 +196,14 @@ class CanfdRadarEmulator:
     # stock RADAR_HUD_CANFD raises its CMBS bit only for a short burst after ACC engages, in 10 Hz hud ticks
     self.radar_hud_pulse = 0
     self.last_acc_enabled = False
+    # dash content source: update(car_state, car_control, now_nanos) -> CanfdDashContent | None, or None for the
+    # stock idle path and no lead
+    self.dash = None
+    self.hud_author = HudObjectAuthor()
+    # RADAR_LEAD (5 Hz) mirrors the current path: valid-point count and the lane lines
+    self.lane_length = lane_path.CANFD_MIN_VALID_PTS
+    self.left_lane = 0
+    self.right_lane = 0
 
   def radar_disable(self, CAN, radar: CanfdRadarTracker, frame: int):
     if radar.handover_fault:
@@ -227,13 +242,14 @@ class CanfdRadarEmulator:
     else:
       self.radar_mux += 1
 
-  def look_alikes(self, packer, CAN, enabled: bool, radar: CanfdRadarTracker):
+  def look_alikes(self, packer, CAN, CC, car_state, radar: CanfdRadarTracker, now_nanos: int):
     """Radar messages the brake module, the camera (behind the relay) and the dash expect. Each is packed exactly
     once so the counter/checksum advance once per cycle, then mirrored onto the powertrain and camera buses
     (openpilot's own TX is not forwarded across the open relay). While the stock radar still transmits, it authors
     all of these itself."""
     if radar.stock_acc_alive:
       return []
+    enabled = CC.enabled
     if enabled and not self.last_acc_enabled:
       self.radar_hud_pulse = 30  # ~3 s at 10 Hz, matching the stock 2-6 s engage burst
     self.last_acc_enabled = enabled
@@ -246,9 +262,11 @@ class CanfdRadarEmulator:
       msgs.append(hondacan.create_canfd_supplemental(packer, CAN.pt))
     if radar.radar_50hz_tick:
       self._advance_mux()
-      msgs.extend(create_canfd_50hz_radar_messages(packer, CAN.pt, self.radar_mux))
+      content = self.dash.update(car_state, CC, now_nanos) if self.dash is not None else None
+      msgs.extend(self._dash_frames(packer, CAN.pt, content, now_nanos))
     if radar.radar_5hz_tick:
-      msgs.extend(hondacan.create_canfd_5hz_radar_messages(packer, CAN.pt, radar.radar_ref_counter, IDLE_LANE_PATH_LENGTH))
+      msgs.extend(hondacan.create_canfd_5hz_radar_messages(packer, CAN.pt, radar.radar_ref_counter, self.lane_length,
+                                                           self.left_lane, self.right_lane))
 
     sends = []
     for addr, dat, _ in msgs:
@@ -256,39 +274,23 @@ class CanfdRadarEmulator:
       sends.append((addr, dat, CAN.camera))
     return sends
 
-
-def _lane_path_offsets(radar_mux):
-  # The stock radar's empty path: within each MUX bank the first point has all four offsets valid (0), the second
-  # the first two, and the rest none, i.e. IDLE_LANE_PATH_LENGTH valid points.
-  pos = next((radar_mux - start for start in RADAR_MUX_BANK_STARTS if start <= radar_mux <= start + 9), 0)
-  if pos == 0:
-    return (0, 0, 0, 0)
-  if pos == 1:
-    return (0, 0, PATH_OFFSET_INVALID, PATH_OFFSET_INVALID)
-  return (PATH_OFFSET_INVALID,) * 4
-
-
-def create_canfd_50hz_radar_messages(packer, bus, radar_mux):
-  offsets = _lane_path_offsets(radar_mux)
-  lane_path_values = {
-    'MUX': radar_mux,
-    'PATH_OFFSET_1': offsets[0],
-    'PATH_OFFSET_2': offsets[1],
-    'PATH_OFFSET_3': offsets[2],
-    'PATH_OFFSET_4': offsets[3],
-  }
-  # Empty-object-slot sentinel the stock radar transmits (no lead/object): max distances, CAR_TYPE=-1.
-  hud_objects_values = {
-    'MUX': radar_mux,
-    'OBJECT_ID': 0,
-    'IS_LEAD_CAR': 0,
-    'CAR_TYPE': -1,
-    'ROTATION': -128,
-    'LONG_DIST': 196.9,
-    'LAT_DIST': 204.7,
-  }
-  return [packer.make_can_msg('LANE_PATH', bus, lane_path_values),
-          packer.make_can_msg('HUD_OBJECTS', bus, hud_objects_values)]
+  def _dash_frames(self, packer, bus, content, now_nanos):
+    """LANE_PATH and HUD_OBJECTS for this 50 Hz tick, on the same mux (the dash freezes the lanes if they differ).
+    Without content: the stock radar's idle path (6 valid points) and the empty-slot sentinel, as it sends with
+    nothing detected."""
+    lane = content.lane if content is not None else None
+    if lane is not None and lane.reach > 0.0 and lane.offsets[0] != lane_path.OFFSET_UNAVAILABLE:
+      offsets = lane_path.canfd_lane_offsets(lane)
+      self.lane_length = lane_path.canfd_lane_length(lane)
+      self.left_lane = lane_path.LANE_LINE_ON if lane.left_line else 0
+      self.right_lane = lane_path.LANE_LINE_ON if lane.right_line else 0
+    else:
+      offsets = lane_path.CANFD_IDLE_OFFSETS
+      self.lane_length = lane_path.CANFD_MIN_VALID_PTS
+      self.left_lane = self.right_lane = 0
+    lead = content.lead if content is not None else NO_LEAD
+    return [lane_path.create_lane_path(packer, bus, offsets, self.radar_mux),
+            self.hud_author.create(packer, bus, lead, None, self.radar_mux, now_nanos * 1e-9, canfd=True)]
 
 
 def get_wind_brake_mps2(v_ego: float) -> float:
