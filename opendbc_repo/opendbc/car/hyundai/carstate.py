@@ -114,6 +114,8 @@ class CarState(CarStateBase):
 
     self.cruise_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     self.main_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
+    self._gv60_button_config = None
+    self._gv60_button_samples = False
     self.lda_button = 0
     self.ev6_aol_samples = ()
     self.ev6_aol_sample_stamp_ns = 0
@@ -472,6 +474,25 @@ class CarState(CarStateBase):
 
     return ret
 
+  def _uses_aol_button_samples(self) -> bool:
+    from opendbc.car.hyundai.canfd_stock_aol import INDEPENDENT_LONG_BUTTON_CARS, qualified_long
+    cp = self.CP
+    if cp.carFingerprint == CAR.GENESIS_GV60_EV_1ST_GEN and len(cp.safetyConfigs) == 1:
+      # Reuse only the static button layout decision. Recheck live source health on every update.
+      config = cp.safetyConfigs[0]
+      key = (cp.brand, cp.flags, cp.passive, cp.dashcamOnly, cp.notCar, cp.steerControlType,
+             cp.openpilotLongitudinalControl, cp.pcmCruise, cp.alternativeExperience, config.safetyModel, config.safetyParam)
+      if key != self._gv60_button_config:
+        self._gv60_button_samples = qualified_long(cp, marked_only=True)
+        self._gv60_button_config = key
+      return self._gv60_button_samples
+
+    from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
+    from opendbc.car.hyundai.ev9_long_aol import qualified as ev9_long_aol_qualified
+    from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_aol_qualified
+    return (ev6_aol_qualified(cp) or ev9_long_aol_qualified(cp, marked_only=True) or pe_long_aol_qualified(cp, marked_only=True) or
+            (cp.carFingerprint in INDEPENDENT_LONG_BUTTON_CARS and qualified_long(cp, marked_only=True)))
+
   def update_canfd(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -611,14 +632,9 @@ class CarState(CarStateBase):
     if self.CP.flags & HyundaiFlags.EV.value:
       ret.cruiseState.nonAdaptive = cp.vl["MANUAL_SPEED_LIMIT_ASSIST"]["MSLA_ENABLED"] == 1
 
-    from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
     self.ev6_aol_samples = ()
     self.ev6_aol_source_healthy = False
-    from opendbc.car.hyundai.canfd_stock_aol import INDEPENDENT_LONG_BUTTON_CARS, qualified_long
-    from opendbc.car.hyundai.ev9_long_aol import qualified as ev9_long_aol_qualified
-    from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_aol_qualified
-    if ev6_aol_qualified(self.CP) or ev9_long_aol_qualified(self.CP, marked_only=True) or pe_long_aol_qualified(self.CP, marked_only=True) or (
-        self.CP.carFingerprint in INDEPENDENT_LONG_BUTTON_CARS and qualified_long(self.CP, marked_only=True)):
+    if self._uses_aol_button_samples():
       from opendbc.can.parser import MAX_BAD_COUNTER
       source = cp.message_states.get(cp.dbc.name_to_msg[self.cruise_btns_msg_canfd].address)
       self.ev6_aol_sample_stamp_ns = int(source.timestamps[-1]) if source is not None and source.timestamps else 0

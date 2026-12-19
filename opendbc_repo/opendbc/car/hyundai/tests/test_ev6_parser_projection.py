@@ -58,3 +58,26 @@ def test_alpha_projects_unused_signals_without_changing_state(monkeypatch, car):
     if tick == 25:
       assert state.canValid
   assert not state.canValid
+
+
+def test_gv60_button_layout_rechecks_configuration_and_live_timeout():
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x100: 32, 0x1CF: 8, 0x1BA: 24})
+  cp = CarInterface.get_params(CAR.GENESIS_GV60_EV_1ST_GEN, fp, [], True, False, False)
+  cp.alternativeExperience = 32
+  cp.safetyConfigs[0].safetyParam = 0x80D
+  ci = CarInterface(cp)
+  packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  for tick in range(5):
+    button = packer.make_can_msg('CRUISE_BUTTONS', 0, {'LDA_BTN': 1})
+    ci.update([(10_000_000_000 + tick * 20_000_000, [button])])
+    assert ci.CS.ev6_aol_source_healthy and ci.CS.ev6_aol_samples == ((0, 1, 0),)
+  ci.update([(12_000_000_000, [])])
+  assert not ci.CS.ev6_aol_source_healthy and not ci.CS.ev6_aol_samples
+  for obj, field, value in ((cp, 'passive', True), (cp, 'pcmCruise', True), (cp, 'alternativeExperience', 0),
+                            (cp.safetyConfigs[0], 'safetyParam', 0x0D), (cp.safetyConfigs[0], 'safetyModel', 'noOutput')):
+    previous = getattr(obj, field)
+    setattr(obj, field, value)
+    assert not ci.CS._uses_aol_button_samples()
+    setattr(obj, field, previous)
+    assert ci.CS._uses_aol_button_samples()
