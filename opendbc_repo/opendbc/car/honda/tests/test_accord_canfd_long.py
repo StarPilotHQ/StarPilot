@@ -387,3 +387,89 @@ def test_radar_already_silent_completes_once_the_relay_opens():
     car.step()
   assert car.ci.CS.canfd_radar.handover_complete
   assert car.out.cruiseState.available and not car.out.accFaulted
+
+
+@pytest.mark.parametrize("alt_brake", (False, True))
+def test_always_on_lateral_on_the_long_profile_follows_the_stock_11g_rules(alt_brake):
+  # Real CarInterface/CarState with word 114/115 (82/83 + AOL_BOSCH_LONG) against the real panda safety code
+  from opendbc.safety.tests.libsafety import libsafety_py
+  from openpilot.starpilot.aol.tests.honda_can import HondaCan
+  from openpilot.starpilot.car.honda.aol import policy_for
+
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[0][0x1A3] = 8
+  if alt_brake:
+    fingerprint[0][0x1BE] = 3
+  cp = CarInterface.get_params(CAR.HONDA_ACCORD_11G, fingerprint, [], True, False, False)
+  assert cp.safetyConfigs[0].safetyParam == 82 | int(alt_brake)
+  cp.safetyConfigs[0].safetyParam |= policy_for(cp).safety_param_addition
+  cp.alternativeExperience = 32
+  word = cp.safetyConfigs[0].safetyParam
+  assert word == 114 | int(alt_brake)
+  ci = CarInterface(cp)
+  assert ci.CC.canfd_long and ci.CS.canfd_radar is not None
+
+  safety = libsafety_py.libsafety
+  codec = HondaCan(ci)
+  # from tick 10 the radar has handed over: no stock ACC_CONTROL, and the camera's steering is behind the open relay
+  handed_over = ((Bus.pt, "ACC_CONTROL"), (Bus.pt, "STEERING_CONTROL"))
+  safety.init_tests()
+  safety.set_alternative_experience(32)
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.hondaBosch, word) == 0
+  safety.set_aol_test_heartbeat(True)
+
+  def observe(tick, **values):
+    now = 1_000_000 + tick * 10_000
+    safety.set_timer(now)
+    frames = codec.frames(omit=handed_over if tick >= 10 else (), **values)
+    for address, payload, bus in frames:
+      assert safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, payload))
+    safety.aol_set_host_request(3)
+    return ci.update([(now * 1000, frames)])
+
+  try:
+    for tick in range(40):
+      observed = observe(tick)
+      # no engagement before the handover
+      assert observed.cruiseState.available == ci.CS.canfd_radar.handover_complete
+    assert ci.CS.canfd_radar.handover_complete and observed.cruiseState.available
+    assert safety.aol_get_permission_mask() == 0
+    # openpilot long engages on the falling edge of Set: both axes
+    observe(40, cruise_button=3)
+    observe(41)
+    assert safety.get_controls_allowed() and safety.aol_get_permission_mask() == 3
+    # the brake ends longitudinal only; Always On Lateral keeps steering
+    observed = observe(42, brake=True)
+    assert observed.brakePressed and not safety.get_controls_allowed()
+    assert safety.aol_get_permission_mask() == 1
+    # a temporary EPS fault pauses steering, which comes back by itself
+    observe(43, eps=6)
+    assert safety.aol_get_permission_mask() == 0
+    observe(44)
+    assert safety.aol_get_permission_mask() == 1
+    # reverse pauses it, drive brings it back
+    reverse = [value for value, name in ci.CS.shifter_values.items() if name == 'R']
+    observed = observe(45, gear=reverse[0])
+    assert observed.gearShifter == structs.CarState.GearShifter.reverse and safety.aol_get_permission_mask() == 0
+    observe(46)
+    assert safety.aol_get_permission_mask() == 1
+    # re-engage long, then Cancel: longitudinal ends, steering stays
+    observe(47, cruise_button=3)
+    observe(48)
+    assert safety.aol_get_permission_mask() == 3
+    observe(49, cruise_button=2)
+    assert not safety.get_controls_allowed() and safety.aol_get_permission_mask() == 1
+    # cruise main off ends everything, and a permanent EPS fault needs a new gesture
+    observe(50, main=False)
+    assert safety.aol_get_permission_mask() == 0
+    observe(51)
+    observe(52, eps=7)
+    observe(53)
+    assert safety.aol_get_permission_mask() == 0
+    # the long profile's own messages stay limited by controls_allowed
+    packer = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt])
+    gas = packer.make_can_msg("ACC_CONTROL", 0, {"GAS_COMMAND": 500, "ACCEL_COMMAND": 0})
+    assert not safety.safety_tx_hook(libsafety_py.make_CANPacket(gas[0], 0, gas[1]))
+  finally:
+    safety.set_alternative_experience(0)
+    safety.init_tests()
