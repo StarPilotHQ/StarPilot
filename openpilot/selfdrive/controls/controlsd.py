@@ -710,6 +710,11 @@ class Controls:
       and not CS.steerFaultPermanent
       and CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
     )
+    if not assist and self.turn_unlock.departure:
+      new_desired_curvature = self.turn_unlock.departure_curvature(
+        CS, model_v2, new_desired_curvature,
+        admitted=bool(turn_admitted and automatic_turn and self.vehicle_startup_preferences.turn_assist and
+                      rolling and not self.sm.valid['lateralManeuverPlan']))
     if assist_ready and rolling and not CS.standstill:
       self.model_turn_assist.curvature = self.curvature
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(self.model_turn_assist.twitch_guard_armed, CS.vEgo, CS.standstill)
