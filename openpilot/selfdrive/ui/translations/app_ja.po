@@ -4361,7 +4361,7 @@ msgstr "開発プレビュー: このホーム画面の操作にはバックエ�
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Development — Dom"
-msgstr "開発版（Dom）"
+msgstr "Development（Dom）"
 
 #: openpilot/starpilot/galaxy/settings.py
 #: openpilot/starpilot/galaxy/web/js/settings.js
@@ -12458,7 +12458,7 @@ msgstr "安定版のリリースです。ほとんどのユーザーにおすす
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Stable — StarPilot"
-msgstr "安定版（StarPilot）"
+msgstr "Stable（StarPilot）"
 
 #: openpilot/starpilot/galaxy/web/js/plots.js
 msgid "Stale plot values"
@@ -20062,7 +20062,7 @@ msgstr "テスト"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 msgid "testing"
-msgstr "テスト中"
+msgstr "testing"
 
 #: openpilot/starpilot/galaxy/web/js/localization.js
 #: openpilot/starpilot/galaxy/web/js/navigation.js
@@ -35874,11 +35874,11 @@ msgstr "Spotify のダウンロード確認がリダイレクトされました"
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 #: openpilot/starpilot/ui/home.py
 msgid "Stable"
-msgstr "安定版"
+msgstr "Stable"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Stable — StarPilot (legacy name)"
-msgstr "安定版（StarPilot、旧名称）"
+msgstr "Stable（旧名称 StarPilot）"
 
 #: openpilot/starpilot/system/starport/setup_ladder.py
 msgid "Standard handshake"
@@ -36478,7 +36478,7 @@ msgstr "テスト中のボタン操作を検出"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Testing"
-msgstr "テスト版"
+msgstr "Testing"
 
 #: openpilot/starpilot/galaxy/web/js/flm-training-results.js
 msgid "Testing a small correction"
@@ -36486,7 +36486,7 @@ msgstr "小さな補正を試行中"
 
 #: openpilot/starpilot/galaxy/web/js/software-status.js
 msgid "Testing — Dom (legacy name)"
-msgstr "テスト版（Dom、旧名称）"
+msgstr "Testing（旧名称 Dom）"
 
 #: openpilot/starpilot/galaxy/web/js/sentry-notifications.js
 msgid "Testing…"
@@ -41211,3 +41211,3408 @@ msgstr "ターゲット"
 #: openpilot/starpilot/ui/translation_strings.py
 msgid "Age"
 msgstr "経過"
+
+msgid "(AAWireless or Motorola MA1): choose Wireless adapter above, put the adapter in pairing mode and pair it here. Adapter names often look like AndroidAuto-XXXX. If the car keeps its own screen, open the car’s Bluetooth pairing screen and tap"
+msgstr "（AAWireless または Motorola MA1）：上で「ワイヤレスアダプター」を選び、アダプターをペアリングモードにしてここでペアリングします。アダプター名は AndroidAuto-XXXX のような形式です。車側の画面が切り替わらない場合は、車の Bluetooth ペアリング画面を開いて、次をタップ："
+
+msgid ", or sign in if you already have one. No website or domain is needed."
+msgstr "。すでにアカウントがある場合はサインインします。ウェブサイトやドメインは不要です。"
+
+msgid ". Galaxy stops the relay before the free allowance runs out, so you won't be billed. Closing that window after it says"
+msgstr "。Galaxy は無料枠を使い切る前にリレーを停止するため、課金されることはありません。"
+
+msgid ". If Cloudflare asks which account to use, pick yours."
+msgstr "。使用するアカウントを Cloudflare に聞かれたら、自分のアカウントを選びます。"
+
+msgid ". It's a $0 plan: finish it, then press"
+msgstr "。$0 のプランなので、手続きを最後まで済ませてから次を押します:"
+
+msgid ". The card then shows"
+msgstr "。カードに次のように表示されます:"
+
+msgid ". They aren't separate layouts."
+msgstr "をプレビューするだけです。別々のレイアウトではありません。"
+
+msgid "0 min"
+msgstr "0分"
+
+msgid "1\">{} drives in your steering history ·"
+msgstr "1\">ステアリング履歴のドライブ {}件 ·"
+
+msgid "A compatible artifact has not been published for this model."
+msgstr "このモデルに対応するコンパイル済みファイルはまだ公開されていません。"
+
+msgid "A download is already running"
+msgstr "すでにダウンロードを実行中です"
+
+msgid "A model download is already running"
+msgstr "モデルのダウンロードはすでに実行中です"
+
+msgid "API token"
+msgstr "API トークン"
+
+msgid "APN settings"
+msgstr "APN 設定"
+
+msgid "About the relay and its cost"
+msgstr "リレーと料金について"
+
+msgid "About {} left"
+msgstr "残り約 {}"
+
+msgid "Acceleration"
+msgstr "加速"
+
+msgid "Accelerator"
+msgstr "アクセル"
+
+msgid "Accepted for next drive"
+msgstr "次のドライブから適用"
+
+msgid "Access"
+msgstr "アクセス"
+
+msgid "Activate Realtime if asked."
+msgstr "求められたら Realtime を有効にします。"
+
+msgid "Active Models"
+msgstr "使用中のモデル"
+
+msgid "Active models"
+msgstr "使用中のモデル"
+
+msgid "Actuator delay — automatic"
+msgstr "アクチュエーター遅延（自動）"
+
+msgid "Adapter is in pairing mode"
+msgstr "アダプターがペアリングモードになっている"
+
+msgid "Adaptive acceleration"
+msgstr "アダプティブ加速"
+
+msgid "Add profile"
+msgstr "プロファイルを追加"
+
+msgid "Adjust alert and chime volumes. Test alert plays on your comma while offroad; Auto previews a quiet-cabin starting level. 0% mutes soft-disable sounds. Emergency warnings remain audible."
+msgstr "アラートとチャイムの音量を調整します。「テストアラート」は停車中に comma で再生されます。「自動」では、静かな車内を想定した開始時の音量を試聴できます。0% にするとソフト解除の警告音が鳴らなくなります。重大な警告は引き続き鳴ります。"
+
+msgid "Advanced acceleration"
+msgstr "加速の詳細設定"
+
+msgid "Advanced steering"
+msgstr "ステアリングの詳細設定"
+
+msgid "Again"
+msgstr "もう一度"
+
+msgid "Aggressive Personality"
+msgstr "アグレッシブのパーソナリティ"
+
+msgid "Alert types"
+msgstr "アラートの種類"
+
+msgid "All dates"
+msgstr "すべての日付"
+
+msgid "Allow Always On Lateral to keep steering during braking from the next car start?"
+msgstr "次回の車の起動から、ブレーキ中も AOL がステアリング操作を続けられるようにしますか？"
+
+msgid "Allow data uploading"
+msgstr "データのアップロードを許可"
+
+msgid "Alpha Long Required"
+msgstr "Alpha Long が必要"
+
+msgid "Alpha Longitudinal is saved on but inactive. Check again at the next car start."
+msgstr "Alpha Longitudinal はオンで保存されていますが、作動していません。次回の車の起動時にもう一度確認してください。"
+
+msgid "Alpha longitudinal"
+msgstr "Alpha Longitudinal"
+
+msgid "Already on the latest build"
+msgstr "すでに最新のビルドです"
+
+msgid "Always use the relay"
+msgstr "常にリレーを使う"
+
+msgid "An optional cable that is not an official comma part. It lets you assign actions to the right scroll wheel, the right stalk and a three-finger tap on the Tesla's screen. With Alpha Longitudinal on, the comma can also set the speed on the Tesla's dashboard, so Speed Limit Controller can change your set speed."
+msgstr "comma の公式部品ではない、オプションのケーブルです。右スクロールホイール、右レバー、Tesla の画面の3本指タップに操作を割り当てられます。Alpha Longitudinal がオンのときは comma が Tesla の画面の設定速度も変更できるため、速度制限コントローラーで設定速度を変えられます。"
+
+msgid "Analyze segment {}"
+msgstr "セグメント {} を分析"
+
+msgid "Analyzing"
+msgstr "分析中"
+
+msgid "Analyzing your drive"
+msgstr "ドライブを分析中"
+
+msgid "And create a project."
+msgstr "。プロジェクトを作成します。"
+
+msgid "And turn on"
+msgstr "、次をオンにします:"
+
+msgid "Annotate at least one window area first"
+msgstr "先に窓の範囲を1つ以上指定してください"
+
+msgid "Annotate the window areas where the camera should look for vehicles."
+msgstr "カメラで車両を探す窓の範囲を指定します。"
+
+msgid "Another model manager is downloading"
+msgstr "別のモデルマネージャーがダウンロード中です"
+
+msgid "Apn settings"
+msgstr "APN 設定"
+
+msgid "Appeared on upstream openpilot master. This does not imply a stable release or endorsement."
+msgstr "本家 openpilot の master ブランチに登場したモデルです。安定版としてのリリースや推奨を意味するものではありません。"
+
+msgid "Applies after the next comma restart."
+msgstr "comma を次に再起動したあとに反映されます。"
+
+msgid "Applies at the next car start"
+msgstr "次回の車両始動時に反映"
+
+msgid "Apply the compatible saved toggles, layout and colors from this backup? Unavailable settings will be skipped. Keep the vehicle parked. Restoring a layout turns off Big UI steering wheel rotation."
+msgstr "このバックアップから、互換性のある保存済みの設定、レイアウト、色を適用しますか？利用できない設定はスキップされます。車両は駐車したままにしてください。レイアウトを復元すると、Big UI の「ステアリングに合わせて回転」はオフになります。"
+
+msgid "Applying"
+msgstr "適用中"
+
+msgid "Archive checksum mismatch"
+msgstr "アーカイブのチェックサムが一致しません"
+
+msgid "Archive length mismatch"
+msgstr "アーカイブのサイズが一致しません"
+
+msgid "Arrive at your destination"
+msgstr "目的地に到着します"
+
+msgid "Audio output closed"
+msgstr "音声出力が閉じられました"
+
+msgid "Auto hide the widget bar"
+msgstr "ウィジェットバーを自動で隠す"
+
+msgid "Automatic End-to-End"
+msgstr "End to End（自動）"
+
+msgid "Automatic Updates"
+msgstr "自動アップデート"
+
+msgid "Automatic turn initiation"
+msgstr "右左折の自動開始"
+
+msgid "Automatic updates"
+msgstr "自動アップデート"
+
+msgid "Available after the next car start."
+msgstr "次回の車の起動後に利用できます。"
+
+msgid "Awaiting status"
+msgstr "状態の応答待ち"
+
+msgid "Away from home, footage and replays use your Cloudflare relay · {} relayed this month, shared with Live Camera."
+msgstr "外出先では、映像とリプレイに Cloudflare リレーを使います · 今月のリレー量 {}（ライブカメラと共用）。"
+
+msgid "Away from the comma's network, video goes through your Cloudflare relay. Set it up on the Live Camera page."
+msgstr "comma のネットワーク外では、映像はご自身の Cloudflare リレーを経由します。「ライブカメラ」ページで設定してください。"
+
+msgid "Away from the comma's network, video needs your Cloudflare relay."
+msgstr "comma のネットワーク外では、映像の表示に Cloudflare リレーが必要です。"
+
+msgid "Best"
+msgstr "ベスト"
+
+msgid "Best score could not be saved"
+msgstr "ベストスコアを保存できませんでした"
+
+msgid "Best score unavailable"
+msgstr "ベストスコアを取得できません"
+
+msgid "Bizarro"
+msgstr "ビザロ"
+
+msgid "Bluetooth music"
+msgstr "Bluetooth 音楽"
+
+msgid "Boosting"
+msgstr "Boost 中"
+
+msgid "Border alerts"
+msgstr "枠のアラート"
+
+msgid "Bosch Radar"
+msgstr "Bosch レーダー"
+
+msgid "Brake Now"
+msgstr "今すぐブレーキを踏んでください"
+
+msgid "Branch not found in available branches, press Check for updates to refresh."
+msgstr "利用可能なブランチに見つかりません。「アップデートを確認」を押して更新してください。"
+
+msgid "Branch unavailable"
+msgstr "ブランチを利用できません"
+
+msgid "Brightness, screen sleep, and interaction timing."
+msgstr "明るさ、画面のスリープ、操作のタイミングを設定します。"
+
+msgid "Bundle ({})"
+msgstr "バンドル（{}）"
+
+msgid "Bus 0"
+msgstr "バス 0"
+
+msgid "Bus 2"
+msgstr "バス 2"
+
+msgid "C4 amber signal border on/off"
+msgstr "C4 ウインカーのオレンジ枠のオン/オフ"
+
+msgid "C4 red blind-spot border on/off"
+msgstr "C4 死角警告の赤枠のオン/オフ"
+
+msgid "CAN Cable Required"
+msgstr "CAN ケーブルが必要"
+
+msgid "COMMA CONNECT"
+msgstr "comma connect"
+
+msgid "Cabin camera data"
+msgstr "車内カメラのデータ"
+
+msgid "Calibrate Comma Pedal"
+msgstr "Comma Pedal のキャリブレーション"
+
+msgid "Calibrate Pedal"
+msgstr "ペダルのキャリブレーション"
+
+msgid "Calibrated"
+msgstr "キャリブレーション済み"
+
+msgid "Calibration is not available for this car."
+msgstr "この車ではキャリブレーションを利用できません。"
+
+msgid "Calibration saved"
+msgstr "キャリブレーションを保存しました"
+
+msgid "Calibration was cancelled for safety and nothing was changed. Put the car in Park and try again."
+msgstr "安全のためキャリブレーションを中止しました。何も変更していません。車を P レンジに入れて、もう一度お試しください。"
+
+msgid "Calibration was not saved"
+msgstr "キャリブレーションは保存されませんでした"
+
+msgid "Camera View: next choice"
+msgstr "カメラ表示: 次の選択肢"
+
+msgid "Camera switching"
+msgstr "カメラを切り替え中"
+
+msgid "Cancel, running out of time ({} seconds), the car moving, or leaving the screen all leave your current calibration exactly as it was. Pedal longitudinal needs a calibrated pedal."
+msgstr "キャンセルした場合、時間切れ（{}秒）になった場合、車が動いた場合、画面を離れた場合は、いずれも現在のキャリブレーションがそのまま残ります。ペダルによる縦方向制御には、キャリブレーション済みのペダルが必要です。"
+
+msgid "Cancelling..."
+msgstr "キャンセル中..."
+
+msgid "Cannot calibrate"
+msgstr "キャリブレーションできません"
+
+msgid "Car (optional)"
+msgstr "車（任意）"
+
+msgid "Car disconnected"
+msgstr "車が切断されました"
+
+msgid "Car’s pairing screen is open"
+msgstr "車のペアリング画面が開いている"
+
+msgid "Catalog updated"
+msgstr "カタログを更新しました"
+
+msgid "Cellular metered"
+msgstr "従量制のモバイル回線"
+
+msgid "Change the phone"
+msgstr "スマートフォンを変更する"
+
+msgid "Change this on the device screen. Pedal and radar hardware setup is device-only (as NAP)."
+msgstr "デバイスの画面で変更してください。ペダルとレーダーのハードウェア設定は、NAP と同様にデバイスでのみ行えます。"
+
+msgid "Change vehicle"
+msgstr "車両を変更"
+
+msgid "Change where music plays"
+msgstr "音楽の再生先を変更する"
+
+msgid "Change your Spotify account"
+msgstr "Spotify のアカウントを変更する"
+
+msgid "Channel open rejected"
+msgstr "チャンネルの開設が拒否されました"
+
+msgid "Check again"
+msgstr "もう一度確認"
+
+msgid "Check again before updating."
+msgstr "アップデートする前に、もう一度確認してください。"
+
+msgid "Check and save"
+msgstr "確認して保存"
+
+msgid "Check failed"
+msgstr "確認に失敗しました"
+
+msgid "Check for new models"
+msgstr "新しいモデルを確認"
+
+msgid "Check for new versions"
+msgstr "新しいバージョンを確認"
+
+msgid "Check for update"
+msgstr "アップデートを確認"
+
+msgid "Check steering in segment {} while parked. Suggestions appear here."
+msgstr "駐車中にセグメント {} のステアリングを確認します。提案はここに表示されます。"
+
+msgid "Check timed out"
+msgstr "確認がタイムアウトしました"
+
+msgid "Checking"
+msgstr "確認中"
+
+msgid "Checking artifact"
+msgstr "ファイルを確認中"
+
+msgid "Checking the downloaded Chestnut version."
+msgstr "ダウンロードした Chestnut 版を確認しています。"
+
+msgid "Checking version metadata. Return to the version list when the check finishes."
+msgstr "バージョン情報を確認しています。確認が終わったら、バージョン一覧に戻ってください。"
+
+msgid "Checking version metadata..."
+msgstr "バージョン情報を確認中..."
+
+msgid "Checking video connection…"
+msgstr "映像の接続を確認中…"
+
+msgid "Checking with Cloudflare…"
+msgstr "Cloudflare で確認中…"
+
+msgid "Chestnut is connected; Jetlink cannot run alongside it"
+msgstr "Chestnut が接続されているため、Jetlink は同時に実行できません"
+
+msgid "Chimes once for a vehicle in the blind spot on the side you’re signaling toward."
+msgstr "ウインカーを出した側の死角に車がいると、通知音を 1 回鳴らします。"
+
+msgid "Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. Works independently of Loud Blindspot Alert."
+msgstr "ステアリング支援がオフまたは一時停止中に、死角に車がいる側へウインカーを出すと、通知音を 1 回鳴らします。「大音量の死角警告」の設定とは独立して動作します。"
+
+msgid "Choose Off, USB, or iPhone"
+msgstr "オフ、USB、iPhone のいずれかを選んでください"
+
+msgid "Choose a StarPilot layout file."
+msgstr "StarPilot のレイアウトファイルを選んでください。"
+
+msgid "Choose a notification alert type"
+msgstr "通知するアラートの種類を選んでください"
+
+msgid "Choose layout file"
+msgstr "レイアウトファイルを選択"
+
+msgid "Choose one recording segment"
+msgstr "記録されたセグメントを 1 つ選んでください"
+
+msgid "Choose software"
+msgstr "ソフトウェアを選択"
+
+msgid "Choose supported models for the laboratory pair"
+msgstr "モデルラボのペアには対応しているモデルを選んでください"
+
+msgid "Choose the steering controller for your next drive. StarPilot's torque controller can provide higher low-speed steering accuracy, but may require additional tuning. Join the StarPilot Discord and open a tuning request: https://firestar.link/discord"
+msgstr "次のドライブで使うステアリングコントローラーを選びます。StarPilot のトルクコントローラーは低速での操舵精度を高められますが、追加のチューニングが必要になる場合があります。StarPilot Discord に参加して、チューニングを依頼してください: https://firestar.link/discord"
+
+msgid "Claim\nprime trial"
+msgstr "prime を\n無料で試す"
+
+msgid "Claim prime trial"
+msgstr "prime を無料で試す"
+
+msgid "Clear alert"
+msgstr "アラートを消去"
+
+msgid "Clear the cache"
+msgstr "キャッシュをクリアする"
+
+msgid "Cloudflare accepted the saved key."
+msgstr "保存済みのキーは Cloudflare で承認されました。"
+
+msgid "Cloudflare answered {}. Try again shortly."
+msgstr "Cloudflare から {} が返されました。しばらくしてからもう一度お試しください。"
+
+msgid "Cloudflare has no TURN key with that ID. Check the TURN key ID."
+msgstr "その ID の TURN キーは Cloudflare にありません。TURN キー ID を確認してください。"
+
+msgid "Cloudflare refused the API token. Copy it again from your TURN key."
+msgstr "Cloudflare が API トークンを拒否しました。TURN キーからもう一度コピーしてください。"
+
+msgid "Cloudflare relay"
+msgstr "Cloudflare リレー"
+
+msgid "Cloudflare returned no relay servers"
+msgstr "Cloudflare からリレーサーバーが返されませんでした"
+
+msgid "Comma Pedal"
+msgstr "comma pedal"
+
+msgid "Completed drive"
+msgstr "完了したドライブ"
+
+msgid "Confirm limit"
+msgstr "制限速度の確認"
+
+msgid "Confirm limits: next choice"
+msgstr "制限速度の確認: 次の選択肢"
+
+msgid "Confirm on your phone"
+msgstr "スマートフォンで確認してください"
+
+msgid "Connect Chestnut or choose to download for later"
+msgstr "Chestnut を接続するか、後で使うためのダウンロードを選んでください"
+
+msgid "Connect a firmware-ready Chestnut to enable this pair"
+msgstr "このペアを有効にするには、ファームウェア対応済みの Chestnut を接続してください"
+
+msgid "Connect lets you review recent driving footage and bookmark events."
+msgstr "connect では、最近の走行映像を確認したり、イベントをブックマークしたりできます。"
+
+msgid "Connect to\ninternet"
+msgstr "インターネットに\n接続"
+
+msgid "Copy both now."
+msgstr "両方をすぐにコピーします。"
+
+msgid "Copying..."
+msgstr "コピー中..."
+
+msgid "Could not export the layout."
+msgstr "レイアウトを書き出せませんでした。"
+
+msgid "Could not import the layout."
+msgstr "レイアウトを読み込めませんでした。"
+
+msgid "Could not open Advanced settings. Try again."
+msgstr "詳細設定を開けませんでした。もう一度お試しください。"
+
+msgid "Could not open Vehicle Settings. Try again."
+msgstr "車両設定を開けませんでした。もう一度お試しください。"
+
+msgid "Could not queue the segment review"
+msgstr "セグメントの確認を予約できませんでした"
+
+msgid "Could not queue this segment."
+msgstr "このセグメントをキューに追加できませんでした。"
+
+msgid "Couldn't check the video connection."
+msgstr "映像の接続を確認できませんでした。"
+
+msgid "Couldn't check the video connection. Try again."
+msgstr "映像の接続を確認できませんでした。もう一度お試しください。"
+
+msgid "Couldn't reach Cloudflare. Check the comma's internet connection."
+msgstr "Cloudflare に接続できませんでした。comma のインターネット接続を確認してください。"
+
+msgid "Couldn't reach the Cloudflare relay. Check your connection and try again."
+msgstr "Cloudflare リレーに接続できませんでした。接続を確認して、もう一度お試しください。"
+
+msgid "Covers an approximate rectangle ({}), {} groups. This can transfer up to {} and use up to {} of new disk space. Existing regions are kept; overlapping areas are refreshed. The combined map is selected for the next map service start."
+msgstr "は、おおよその矩形範囲（{}）、{}グループです。最大 {} を転送し、新たに最大 {} のディスク容量を使用します。既存の地域は残り、重なるエリアは更新されます。統合した地図は次回の地図サービス起動時に使用されます。"
+
+msgid "Crawling speeds"
+msgstr "微速域"
+
+msgid "Create a TURN key."
+msgstr "TURN キーを作成します。"
+
+msgid "Creating folder..."
+msgstr "フォルダを作成中..."
+
+msgid "Cruise requirement for automatic lane changes"
+msgstr "自動車線変更のクルーズ作動条件"
+
+msgid "Cruising"
+msgstr "走行中"
+
+msgid "Currently active"
+msgstr "現在使用中"
+
+msgid "Curve Speed Controller on/off"
+msgstr "カーブ速度コントローラーのオン/オフ"
+
+msgid "Curve Speed Controller pause while following on/off"
+msgstr "追従中のカーブ速度コントローラー一時停止のオン/オフ"
+
+msgid "Custom Following and Jerk on/off"
+msgstr "カスタム車間・ジャークのオン/オフ"
+
+msgid "Custom software URL..."
+msgstr "カスタムソフトウェアの URL..."
+
+msgid "DATE"
+msgstr "日付"
+
+msgid "Dashcam only"
+msgstr "ドライブレコーダーのみ"
+
+msgid "Decline &\nuninstall"
+msgstr "同意せずに\nアンインストール"
+
+msgid "Delete All ({})"
+msgstr "すべて削除（{}）"
+
+msgid "Delete permanently?"
+msgstr "完全に削除しますか？"
+
+msgid "Delete stopped. Some items may already have been removed."
+msgstr "削除を中止しました。一部の項目はすでに削除されている可能性があります。"
+
+msgid "Deleting..."
+msgstr "削除中..."
+
+msgid "Detected on bus {}"
+msgstr "バス {} で検出"
+
+msgid "Detected. Saving enables the integration."
+msgstr "を検出しました。保存すると連携が有効になります。"
+
+msgid "Device ID"
+msgstr "デバイス ID"
+
+msgid "Device info"
+msgstr "デバイス情報"
+
+msgid "Device tools"
+msgstr "デバイスツール"
+
+msgid "Device: offroad"
+msgstr "デバイス: 停車中"
+
+msgid "Device: onroad"
+msgstr "デバイス: 走行中"
+
+msgid "Device: unavailable"
+msgstr "デバイス: 利用不可"
+
+msgid "Diagnostics"
+msgstr "診断"
+
+msgid "Direct over the network"
+msgstr "ネットワーク経由で直接"
+
+msgid "Disable cellular"
+msgstr "モバイル回線を無効化"
+
+msgid "Disable the laboratory pair before deleting either eGPU variant"
+msgstr "eGPU 版を削除する前に、モデルラボのペアを無効にしてください"
+
+msgid "Disconnect wired Android Auto before enabling Jetlink"
+msgstr "Jetlink を有効にする前に、有線の Android Auto を切断してください"
+
+msgid "Disengage on accelerator"
+msgstr "アクセルで解除"
+
+msgid "Display unavailable ({})"
+msgstr "表示できません（{}）"
+
+msgid "Do you want to share video data for training?"
+msgstr "学習用に映像データを共有しますか？"
+
+msgid "Done."
+msgstr "完了しました。"
+
+msgid "Down — full press"
+msgstr "下（全押し）"
+
+msgid "Down — half press"
+msgstr "下（半押し）"
+
+msgid "Download and install while parked. Restarts automatically."
+msgstr "駐車中にダウンロードしてインストールします。自動的に再起動します。"
+
+msgid "Download and verify both model artifacts first"
+msgstr "先に両方のモデルファイルをダウンロードして検証してください"
+
+msgid "Download and verify this model first"
+msgstr "先にこのモデルをダウンロードして検証してください"
+
+msgid "Download cancellation requested"
+msgstr "ダウンロードのキャンセルを要求しました"
+
+msgid "Download cancelled"
+msgstr "ダウンロードをキャンセルしました"
+
+msgid "Download failed"
+msgstr "ダウンロード失敗"
+
+msgid "Download job state is unavailable"
+msgstr "ダウンロードジョブの状態を取得できません"
+
+msgid "Download models"
+msgstr "モデルをダウンロード"
+
+msgid "Download this model to prepare it for combining."
+msgstr "組み合わせに使うには、このモデルをダウンロードしてください。"
+
+msgid "Download update"
+msgstr "アップデートをダウンロード"
+
+msgid "Download verified. Choose another compatible model to form a pair."
+msgstr "ダウンロードを検証しました。ペアを組むには、対応する別のモデルを選んでください。"
+
+msgid "Download verified. Connect a ready Chestnut to use it."
+msgstr "ダウンロードを検証しました。使用するには、準備の整った Chestnut を接続してください。"
+
+msgid "Download verified. Running two models together is unavailable in this build."
+msgstr "ダウンロードを検証しました。このビルドでは、2つのモデルを同時に実行できません。"
+
+msgid "Downloaded model deleted"
+msgstr "ダウンロードしたモデルを削除しました"
+
+msgid "Downloaded!"
+msgstr "ダウンロード完了！"
+
+msgid "Downloads are unavailable"
+msgstr "ダウンロードを利用できません"
+
+msgid "Drive history change timed out. Checking saved status…"
+msgstr "ドライブ履歴の変更がタイムアウトしました。保存状態を確認しています…"
+
+msgid "Drive history could not be updated. Checking saved status…"
+msgstr "ドライブ履歴を更新できませんでした。保存状態を確認しています…"
+
+msgid "Drive history is unavailable. Reconnecting automatically…"
+msgstr "ドライブ履歴を利用できません。自動で再接続しています…"
+
+msgid "Drive journal"
+msgstr "ドライブ記録"
+
+msgid "Drive state"
+msgstr "走行状態"
+
+msgid "Driver\ncamera preview"
+msgstr "ドライバーカメラの\nプレビュー"
+
+msgid "Driver Camera on Reverse on/off"
+msgstr "後退時のドライバーカメラ表示のオン/オフ"
+
+msgid "Driver camera unavailable"
+msgstr "ドライバーカメラを利用できません"
+
+msgid "Driver detected"
+msgstr "ドライバーを検出"
+
+msgid "Driving model (external GPU)"
+msgstr "運転モデル（外部 GPU）"
+
+msgid "Driving route"
+msgstr "走行ルート"
+
+msgid "Duck music during alerts"
+msgstr "アラート中は音楽の音量を下げる"
+
+msgid "Duplicate key"
+msgstr "キーが重複しています"
+
+msgid "Duplicate or invalid original Dom identity"
+msgstr "Dom のオリジナルのモデル ID が重複しているか無効です"
+
+msgid "Duplicate route segment"
+msgstr "ルートのセグメントが重複しています"
+
+msgid "E.g. 8BitDo Micro, Xbox Wireless, PS5 DualSense"
+msgstr "例: 8BitDo Micro、Xbox Wireless、PS5 DualSense"
+
+msgid "E.g. Head unit"
+msgstr "例: ヘッドユニット"
+
+msgid "EGPU variant"
+msgstr "eGPU 版"
+
+msgid "Earlier analyzed drive"
+msgstr "以前に分析したドライブ"
+
+msgid "Edit everything"
+msgstr "すべて編集"
+
+msgid "Edit in General preview"
+msgstr "通常のプレビューで編集"
+
+msgid "Edit password"
+msgstr "パスワードを編集"
+
+msgid "Edits your whole layout"
+msgstr "編集はレイアウト全体に反映されます"
+
+msgid "Enable Always On Lateral setting on/off"
+msgstr "Always On Lateral（AOL）設定のオン/オフ"
+
+msgid "Enable alerts"
+msgstr "アラートを有効にする"
+
+msgid "Enable navigation before starting a route"
+msgstr "ルートを開始する前にナビゲーションを有効にしてください"
+
+msgid "Enable roaming"
+msgstr "ローミングを有効にする"
+
+msgid "Enable tethering"
+msgstr "テザリングを有効にする"
+
+msgid "Enabling alpha longitudinal"
+msgstr "Alpha Longitudinal の有効化"
+
+msgid "Encourages End to End to always reach the set speed."
+msgstr "End to End が常に設定速度まで加速するようにします。"
+
+msgid "End Navigation"
+msgstr "ナビゲーションを終了"
+
+msgid "End To End"
+msgstr "End to End"
+
+msgid "Enter APN..."
+msgstr "APN を入力..."
+
+msgid "Enter GitHub username..."
+msgstr "GitHub のユーザー名を入力..."
+
+msgid "Enter a nickname..."
+msgstr "ニックネームを入力..."
+
+msgid "Enter password..."
+msgstr "パスワードを入力..."
+
+msgid "Enter the TURN key ID and API token"
+msgstr "TURN キー ID と API トークンを入力してください"
+
+msgid "Equal limits"
+msgstr "制限速度が同じ"
+
+msgid "Esim error"
+msgstr "eSIM エラー"
+
+msgid "Events"
+msgstr "イベント"
+
+msgid "Everything you watch away from the comma's network goes through the relay: live video, route footage and replays. Cloudflare's Realtime plan costs $0 and includes 1,000 GB of relayed data each month. Only data past that is billed, at about $0.05 per GB."
+msgstr "comma のネットワークの外で視聴するものは、ライブ映像、ルートの映像、リプレイのすべてがリレーを経由します。Cloudflare の Realtime プランは $0 で、毎月1,000 GB のリレー通信が含まれます。課金されるのはそれを超えた分だけで、1 GB あたり約 $0.05 です。"
+
+msgid "Existing manual settings"
+msgstr "既存の手動設定"
+
+msgid "Exit code {}"
+msgstr "終了コード {}"
+
+msgid "Expand"
+msgstr "拡大"
+
+msgid "Expires on {}"
+msgstr "有効期限: {}"
+
+msgid "Expiry date unavailable"
+msgstr "有効期限は不明"
+
+msgid "Export layout"
+msgstr "レイアウトを書き出す"
+
+msgid "FLM segment review"
+msgstr "FLM のセグメント確認"
+
+msgid "Factor {} / zero {}"
+msgstr "係数 {} / ゼロ点 {}"
+
+msgid "Factory reset"
+msgstr "初期化"
+
+msgid "Failed"
+msgstr "失敗"
+
+msgid "Failed to update"
+msgstr "アップデート失敗"
+
+msgid "Fast update"
+msgstr "高速アップデート"
+
+msgid "Feather"
+msgstr "フェザー"
+
+msgid "Feather ready"
+msgstr "フェザー準備完了"
+
+msgid "Feet off both pedals"
+msgstr "両足をペダルから離してください"
+
+msgid "Files is available only while parked."
+msgstr "「ファイル」は駐車中のみ利用できます。"
+
+msgid "Find a model"
+msgstr "モデルを検索"
+
+msgid "Find model"
+msgstr "モデルを検索"
+
+msgid "FindingAccepted(idea))\">Accepted findings stay eligible for Auto Learn. Review the other suggested values below."
+msgstr "findingAccepted(idea))\">承認した検出結果も Auto Learn の対象のままです。そのほかの提案値は下で確認してください。"
+
+msgid "Finish setup"
+msgstr "セットアップを完了"
+
+msgid "Finishing"
+msgstr "最終処理中"
+
+msgid "First occurrence"
+msgstr "1 回目"
+
+msgid "Fitting the cable"
+msgstr "ケーブルの取り付け"
+
+msgid "Float"
+msgstr "浮上"
+
+msgid "Folder"
+msgstr "フォルダ"
+
+msgid "Following"
+msgstr "追従"
+
+msgid "Footage and replays work on the comma's network. Set up a Cloudflare relay to watch from elsewhere."
+msgstr "映像とリプレイは comma のネットワーク上で視聴できます。ほかの場所から見るには、Cloudflare リレーを設定してください。"
+
+msgid "Footage could not load. Try again."
+msgstr "映像を読み込めませんでした。もう一度お試しください。"
+
+msgid "Footage is unavailable. Try again."
+msgstr "映像を利用できません。もう一度お試しください。"
+
+msgid "Footage loads from the comma, directly or through your Cloudflare relay."
+msgstr "映像は comma から直接、または Cloudflare リレー経由で読み込まれます。"
+
+msgid "Footage offset is past the end"
+msgstr "映像の読み込み位置が末尾を超えています"
+
+msgid "Footage stopped arriving. Try again."
+msgstr "映像の受信が止まりました。もう一度お試しください。"
+
+msgid "For Custom Software"
+msgstr "カスタムソフトウェア用"
+
+msgid "For exports and downloads, open Galaxy on your comma’s local network."
+msgstr "エクスポートとダウンロードを行うには、comma のローカルネットワークで Galaxy を開いてください。"
+
+msgid "For place search."
+msgstr "（場所検索用）。"
+
+msgid "For routes and"
+msgstr "（ルート用）、"
+
+msgid "For testing the Cloudflare relay from home."
+msgstr "自宅で Cloudflare リレーをテストするときに使います。"
+
+msgid "For the map,"
+msgstr "（地図用）、"
+
+msgid "Ford wireless Bluetooth pairing"
+msgstr "Ford のワイヤレス Bluetooth ペアリング"
+
+msgid "Frames stopped for {} s"
+msgstr "フレームが{}秒間止まっています"
+
+msgid "Free allowance used. Viewing away from home is off until the 1st; the comma's network still works."
+msgstr "無料枠を使い切りました。翌月1日まで外出先からは視聴できませんが、comma のネットワーク上では引き続き視聴できます。"
+
+msgid "Frequency {}"
+msgstr "周波数 {}"
+
+msgid "Friction — Reset to Default"
+msgstr "摩擦 · デフォルトに戻す"
+
+msgid "From the next car start, braking also stops steering assistance.\nWith this off, Always On Lateral can keep steering when you brake."
+msgstr "次回の車の起動から、ブレーキを踏むとステアリング支援も停止します。\nオフにすると、ブレーキを踏んでも AOL がステアリング操作を続けられます。"
+
+msgid "Full press"
+msgstr "全押し"
+
+msgid "Galaxy counts what this comma sends through the relay, with a little extra for Cloudflare's overhead, and stops relaying at 998 GB until the 1st of next month (UTC). Live video, route footage and replays share this count. Viewing on the comma's network never counts. An hour of live video is roughly 1 GB; replays use a little more, and a minute of full-quality footage is about 37 MB."
+msgstr "Galaxy は、この comma がリレー経由で送信した量を、Cloudflare のオーバーヘッド分を少し上乗せして計測し、998 GB に達すると翌月1日（UTC）までリレーを停止します。ライブ映像、ルートの映像、リプレイはこの量を共有します。comma のネットワーク上での視聴は計測されません。ライブ映像は1時間で約1 GB、リプレイはそれより少し多く、最高画質の映像は1分あたり約37 MB です。"
+
+msgid "Galaxy keeps the API token on your comma and never shows it again. Each stream gets its own short-lived relay login."
+msgstr "Galaxy は API トークンを comma 内に保管し、二度と表示しません。配信ごとに、短時間だけ有効なリレーのログイン情報が発行されます。"
+
+msgid "Galaxy lost the connection. Check whether the comma is restarting before trying again."
+msgstr "Galaxy の接続が切れました。もう一度試す前に、comma が再起動中かどうかを確認してください。"
+
+msgid "Galaxy's remote link only carries the small setup message. The video itself is encrypted end to end between the comma and this browser."
+msgstr "Galaxy のリモート接続で送られるのは、接続設定用の小さなメッセージだけです。映像そのものは、comma とこのブラウザーの間でエンドツーエンドで暗号化されます。"
+
+msgid "General preview"
+msgstr "通常のプレビュー"
+
+msgid "General preview (all widgets)"
+msgstr "通常のプレビュー（すべてのウィジェット）"
+
+msgid "General preview shows samples of all enabled widgets together. Scenarios hide widgets that would be absent, and the eyes follow the scenario. Eye changes stay with that scenario; your General preview eyes are remembered."
+msgstr "「通常のプレビュー」では、有効なウィジェットのサンプルをすべてまとめて表示します。シナリオでは、その場面で出ないウィジェットが非表示になり、目のアイコンもシナリオに連動します。目のアイコンの変更はそのシナリオだけに適用され、「通常のプレビュー」での状態は保持されます。"
+
+msgid "General preview · Pick a scenario above to test {} on the road."
+msgstr "通常のプレビュー · 上でシナリオを選ぶと、{} を走行画面で確認できます。"
+
+msgid "Give it any name, such as comma. Cloudflare then shows the"
+msgstr "名前は comma など、何でもかまいません。続いて Cloudflare に次の2つが表示されます:"
+
+msgid "Go Offroad in Park"
+msgstr "P レンジで停車中に切り替え"
+
+msgid "Go to Alpha Longitudinal"
+msgstr "Alpha Longitudinal の設定へ移動"
+
+msgid "Go to the cable"
+msgstr "ケーブルの項目へ移動"
+
+msgid "Guided calibration. Put the car in Park with the ignition on. Keep your foot off the accelerator and brake pedals, then follow the screen. Cancel leaves the current calibration unchanged."
+msgstr "画面の案内に沿ってキャリブレーションします。イグニッションをオンにして、車を P レンジに入れてください。アクセルペダルとブレーキペダルから足を離し、画面の指示に従ってください。キャンセルしても、現在のキャリブレーションは変わりません。"
+
+msgid "Half press"
+msgstr "半押し"
+
+msgid "Hardware"
+msgstr "ハードウェア"
+
+msgid "Hardware encoder unavailable"
+msgstr "ハードウェアエンコーダーを利用できません"
+
+msgid "Head unit closed the RFCOMM connection"
+msgstr "ヘッドユニットが RFCOMM 接続を閉じました"
+
+msgid "Head unit did not answer in time"
+msgstr "ヘッドユニットが時間内に応答しませんでした"
+
+msgid "Head unit rejected the connection (reason {})"
+msgstr "ヘッドユニットが接続を拒否しました（理由 {}）"
+
+msgid "Heading Up"
+msgstr "ヘディングアップ"
+
+msgid "Hide Q-Ride alerts"
+msgstr "Q-Ride のアラートを非表示"
+
+msgid "Hide mute memory alerts"
+msgstr "ミュートメモリーのアラートを非表示"
+
+msgid "Hide when no alert"
+msgstr "アラートがないときは非表示"
+
+msgid "Higher values may reduce false warnings but can miss some vehicles."
+msgstr "値を大きくすると誤警告が減ることがありますが、車両を見落とす場合があります。"
+
+msgid "Higher values may reduce false warnings but can miss vehicles"
+msgstr "値を大きくすると誤警告が減ることがありますが、車両を見落とす場合があります"
+
+msgid "Higher values respond more strongly. Applies at restart. Only the proportional gain is fixed."
+msgstr "値を大きくするほど、応答が強くなります。再起動後に反映されます。固定されるのは比例ゲインだけです。"
+
+msgid "Highway speeds"
+msgstr "高速道路の速度域"
+
+msgid "Hold QR code to camera"
+msgstr "QR コードをカメラにかざす"
+
+msgid "Hold left"
+msgstr "左に長く倒す"
+
+msgid "Hold right"
+msgstr "右に長く倒す"
+
+msgid "Honda Instrument Cluster"
+msgstr "Honda のメーター表示"
+
+msgid "How long a vehicle must be detected before a warning appears"
+msgstr "警告を表示するまでに車両を検出し続ける時間"
+
+msgid "How to restore to a\nfactory state later"
+msgstr "あとで工場出荷時の\n状態に戻す方法"
+
+msgid "Ignore vision limits below"
+msgstr "この速度未満の画像認識の制限速度を無視"
+
+msgid "Import layout"
+msgstr "レイアウトを読み込む"
+
+msgid "In front"
+msgstr "を最前面に固定"
+
+msgid "In iPhone Settings."
+msgstr "（iPhone の設定で）。"
+
+msgid "In {} Day{}"
+msgstr "残り {} Day{}"
+
+msgid "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control."
+msgstr "純正クルーズでは動作しません。Enhanced Stops には StarPilot の縦方向制御が必要です。"
+
+msgid "Include Chestnut (external GPU)"
+msgstr "Chestnut も含める（外付け GPU）"
+
+msgid "Incorrect credentials"
+msgstr "認証情報が正しくありません"
+
+msgid "Index"
+msgstr "一覧"
+
+msgid "Initial max speed"
+msgstr "初期最高速度"
+
+msgid "Install Spotify"
+msgstr "Spotify をインストールする"
+
+msgid "Install openpilot"
+msgstr "openpilot をインストール"
+
+msgid "Install {} ({}) and restart?"
+msgstr "{} ({}) をインストールして再起動しますか？"
+
+msgid "Installing"
+msgstr "インストール中"
+
+msgid "Installing profile"
+msgstr "プロファイルをインストール中"
+
+msgid "Invalid GPU download preference"
+msgstr "GPU 版ダウンロードの設定が無効です"
+
+msgid "Invalid Jetlink settings"
+msgstr "Jetlink の設定が無効です"
+
+msgid "Invalid WAV duration"
+msgstr "WAV の長さが無効です"
+
+msgid "Invalid WAV file"
+msgstr "WAV ファイルが無効です"
+
+msgid "Invalid WAV format"
+msgstr "WAV の形式が無効です"
+
+msgid "Invalid bulk download request"
+msgstr "一括ダウンロードの要求が無効です"
+
+msgid "Invalid cancel request"
+msgstr "キャンセルの要求が無効です"
+
+msgid "Invalid compiled artifact metadata"
+msgstr "コンパイル済みファイルのメタデータが無効です"
+
+msgid "Invalid delete request"
+msgstr "削除の要求が無効です"
+
+msgid "Invalid download request"
+msgstr "ダウンロードの要求が無効です"
+
+msgid "Invalid laboratory artifact hardware or runtime"
+msgstr "モデルラボ用ファイルのハードウェアまたはランタイムが無効です"
+
+msgid "Invalid laboratory configuration"
+msgstr "モデルラボの設定が無効です"
+
+msgid "Invalid laboratory request"
+msgstr "モデルラボの要求が無効です"
+
+msgid "Invalid map orientation preference"
+msgstr "地図の向きの設定が無効です"
+
+msgid "Invalid model capability metadata"
+msgstr "モデルの機能メタデータが無効です"
+
+msgid "Invalid model display metadata"
+msgstr "モデルの表示用メタデータが無効です"
+
+msgid "Invalid model document"
+msgstr "モデルの情報ファイルが無効です"
+
+msgid "Invalid model entry"
+msgstr "カタログのモデル項目が無効です"
+
+msgid "Invalid model identity or behavior"
+msgstr "モデルの識別情報または動作の指定が無効です"
+
+msgid "Invalid model preferences"
+msgstr "モデルの設定が無効です"
+
+msgid "Invalid model request"
+msgstr "モデルの要求が無効です"
+
+msgid "Invalid model selection"
+msgstr "モデルの選択が無効です"
+
+msgid "Invalid original Dom AMD Small artifact"
+msgstr "Dom のオリジナルの AMD 用 Small ファイルが無効です"
+
+msgid "Invalid original Dom catalog"
+msgstr "Dom のオリジナルのカタログが無効です"
+
+msgid "Invalid original Dom row"
+msgstr "Dom のオリジナルのカタログの行が無効です"
+
+msgid "Invalid pairing target"
+msgstr "ペアリングの対象が無効です"
+
+msgid "Invalid phone charging setting"
+msgstr "スマートフォンの充電設定が無効です"
+
+msgid "Invalid randomizer preference"
+msgstr "ランダム選択の設定が無効です"
+
+msgid "Invalid runtime artifact variant"
+msgstr "ランタイム用ファイルのバリアントが無効です"
+
+msgid "Invalid runtime artifacts"
+msgstr "ランタイム用ファイルが無効です"
+
+msgid "Invalid saved document"
+msgstr "保存済みのデータが無効です"
+
+msgid "Invalid sort mode"
+msgstr "並べ替え方法が無効です"
+
+msgid "Invalid sound archive"
+msgstr "サウンドアーカイブが無効です"
+
+msgid "Invalid sound archive member"
+msgstr "サウンドアーカイブ内のファイルが無効です"
+
+msgid "Invalid sound archive metadata"
+msgstr "サウンドアーカイブのメタデータが無効です"
+
+msgid "Invalid speed card opacity"
+msgstr "速度カードの不透明度が無効です"
+
+msgid "Invalid speed scale"
+msgstr "速度表示の倍率が無効です"
+
+msgid "Invalid vehicle selection"
+msgstr "車両の選択が無効です"
+
+msgid "Invalid widget bar auto-hide preference"
+msgstr "ウィジェットバーの自動非表示の設定が無効です"
+
+msgid "Is locked in front"
+msgstr "は最前面に固定されています"
+
+msgid "Is the one you need. It starts with"
+msgstr "です。先頭は次の文字です:"
+
+msgid "Jetlink app's choice"
+msgstr "Jetlink アプリで選択したモデル"
+
+msgid "Jetlink cannot run this model yet: its catalog entry names no ONNX"
+msgstr "Jetlink ではこのモデルをまだ実行できません（カタログの項目に ONNX の指定がありません）"
+
+msgid "Jetlink is unavailable; the local model remains in use."
+msgstr "Jetlink を利用できません。ローカルのモデルを引き続き使用します。"
+
+msgid "Jetlink requires a comma 3, comma 3X or comma 4"
+msgstr "Jetlink には comma 3、comma 3X、または comma 4 が必要です"
+
+msgid "Jetlink settings saved. Check connection status before driving."
+msgstr "Jetlink の設定を保存しました。運転する前に接続状態を確認してください。"
+
+msgid "Jetlink status is unavailable; the local model remains in use."
+msgstr "Jetlink の状態を取得できません。ローカルのモデルを引き続き使用します。"
+
+msgid "Join your comma's network or set up a Cloudflare relay to watch remotely."
+msgstr "離れた場所から見るには、comma のネットワークに接続するか、Cloudflare リレーを設定してください。"
+
+msgid "Join your comma’s network or set up a Cloudflare relay below to watch remotely."
+msgstr "離れた場所から見るには、comma のネットワークに接続するか、下で Cloudflare リレーを設定してください。"
+
+msgid "Joining its Wi-Fi"
+msgstr "車の Wi-Fi に接続中"
+
+msgid "Joining {}"
+msgstr "接続中: {}"
+
+msgid "Joystick debug\nmode"
+msgstr "ジョイスティック\nデバッグモード"
+
+msgid "Keep your foot off the accelerator and brake pedals"
+msgstr "アクセルペダルとブレーキペダルから足を離してください"
+
+msgid "Keep your foot off the accelerator and brake pedals until the check mark appears. {} s left."
+msgstr "チェックマークが表示されるまで、アクセルペダルとブレーキペダルから足を離しておいてください。残り{}秒。"
+
+msgid "Keeps the road camera at full color even when disengaged."
+msgstr "解除中も、道路カメラの映像をフルカラーのまま表示します。"
+
+msgid "Keeps the road camera colors at the fully engaged grade in every on-road driving state."
+msgstr "走行中は作動状態にかかわらず、道路カメラの色を完全に作動しているときの色合いに保ちます。"
+
+msgid "Keeps turn-by-turn as the turn icon on the comma screen until a turn, maneuver or lane change is coming up."
+msgstr "右左折や進路変更、車線変更が近づくまで、comma の画面のルート案内を進路アイコンだけの表示にします。"
+
+msgid "LASER"
+msgstr "レーザー"
+
+msgid "Lane Centering on/off"
+msgstr "レーンセンタリングのオン/オフ"
+
+msgid "Lane Centering pause on signal on/off"
+msgstr "ウインカー時のレーンセンタリング一時停止のオン/オフ"
+
+msgid "Lane departure warnings"
+msgstr "車線逸脱警告"
+
+msgid "Last learned"
+msgstr "前回の学習値"
+
+msgid "Last seen on bus {}"
+msgstr "前回はバス {} で検出"
+
+msgid "Last used {} {}"
+msgstr "最終使用 {} {}"
+
+msgid "Lateral acceleration — Reset to Default"
+msgstr "横加速度 · デフォルトに戻す"
+
+msgid "Layout file checksum does not match."
+msgstr "レイアウトファイルのチェックサムが一致しません。"
+
+msgid "Layout file is not valid JSON."
+msgstr "レイアウトファイルが正しい JSON ではありません。"
+
+msgid "Layout file is too large or unreadable."
+msgstr "レイアウトファイルが大きすぎるか、読み取れません。"
+
+msgid "Layout file is too large."
+msgstr "レイアウトファイルが大きすぎます。"
+
+msgid "Lead Indicator on/off"
+msgstr "先行車インジケーターのオン/オフ"
+
+msgid "Lead Info: next choice"
+msgstr "先行車情報: 次の選択肢"
+
+msgid "Less than a minute left"
+msgstr "残り1分未満"
+
+msgid "Lets Enhanced Stops use model-predicted stops at traffic lights."
+msgstr "Enhanced Stops が、信号機での停止にモデルの停止予測を使えるようにします。"
+
+msgid "Library"
+msgstr "ライブラリ"
+
+msgid "Light steering input adjusts the assisted steering angle.\nA firm turn disengages StarPilot. Applies from the next car start."
+msgstr "軽くステアリングを操作すると、支援中のステアリング角度を調整できます。\nしっかり切ると StarPilot が解除されます。次回の車の起動から反映されます。"
+
+msgid "Limit unavailable"
+msgstr "制限速度が利用不可"
+
+msgid "Live Camera"
+msgstr "ライブカメラ"
+
+msgid "Live camera is unavailable"
+msgstr "ライブカメラを利用できません"
+
+msgid "Live learned"
+msgstr "ライブ学習値"
+
+msgid "Loading footage…"
+msgstr "映像を読み込み中…"
+
+msgid "Loading preview..."
+msgstr "プレビューを読み込み中..."
+
+msgid "Loading..."
+msgstr "読み込み中..."
+
+msgid "Local Galaxy"
+msgstr "ローカル Galaxy"
+
+msgid "Local driving recordings"
+msgstr "ローカルの走行録画"
+
+msgid "Local shell connection ended. Return to Desktop to try again."
+msgstr "ローカルシェルとの接続が終了しました。デスクトップに戻って、もう一度お試しください。"
+
+msgid "Local shell unavailable. Bash and tmux must be installed."
+msgstr "ローカルシェルを利用できません。Bash と tmux のインストールが必要です。"
+
+msgid "Lock doors"
+msgstr "ドアのロック"
+
+msgid "Log downloads and segment actions are on the comma's network."
+msgstr "ログのダウンロードとセグメントの操作は、comma のネットワーク上で利用できます。"
+
+msgid "Looking for driver"
+msgstr "ドライバーを探しています"
+
+msgid "Low battery notifications"
+msgstr "バッテリー低下の通知"
+
+msgid "Low speeds"
+msgstr "低速域"
+
+msgid "Lower makes it respond sooner. Auto Learn can refine an accepted finding."
+msgstr "値を小さくすると早く反応します。Auto Learn では、承認済みの検出結果をさらに調整できます。"
+
+msgid "M/s² · delay aligned"
+msgstr "m/s² · 遅延整合済み"
+
+msgid "Make sure comma\nfour can see your face"
+msgstr "comma four に顔が\n映るようにしてください"
+
+msgid "Manage prime"
+msgstr "prime を管理"
+
+msgid "Manage standard model downloads from the model catalog"
+msgstr "通常版モデルのダウンロードはモデルカタログで管理してください"
+
+msgid "Map orientation"
+msgstr "地図の向き"
+
+msgid "Medium speeds"
+msgstr "中速域"
+
+msgid "Message"
+msgstr "メッセージ"
+
+msgid "Mirror source is not installed"
+msgstr "ミラーのソースがインストールされていません"
+
+msgid "Missing original Dom laboratory catalog"
+msgstr "Dom のオリジナルのモデルラボ用カタログがありません"
+
+msgid "Model Laboratory configuration saved"
+msgstr "モデルラボの設定を保存しました"
+
+msgid "Model action; turn the vehicle off and try again"
+msgstr "モデルの操作（車両の電源を切ってから、もう一度お試しください）"
+
+msgid "Model behavior or hardware changed"
+msgstr "モデルの動作または対応ハードウェアが変更されています"
+
+msgid "Model catalog is too large"
+msgstr "モデルカタログが大きすぎます"
+
+msgid "Model checksum did not match; download discarded"
+msgstr "モデルのチェックサムが一致しないため、ダウンロードを破棄しました"
+
+msgid "Model document is too large"
+msgstr "モデルの情報ファイルが大きすぎます"
+
+msgid "Model does not match the selected hardware profile"
+msgstr "選択したハードウェアプロファイルに合わないモデルです"
+
+msgid "Model download could not start"
+msgstr "モデルのダウンロードを開始できませんでした"
+
+msgid "Model download failed"
+msgstr "モデルのダウンロードに失敗しました"
+
+msgid "Model downloads require confirmed offroad status"
+msgstr "モデルのダウンロードには、停車中であることの確認が必要です"
+
+msgid "Model exceeds its declared size"
+msgstr "モデルが申告されたサイズを超えています"
+
+msgid "Model library"
+msgstr "モデルライブラリ"
+
+msgid "Model list changed; try again"
+msgstr "モデル一覧が変更されました。もう一度お試しください"
+
+msgid "Model preferences saved"
+msgstr "モデルの設定を保存しました"
+
+msgid "Model selected for Jetlink"
+msgstr "Jetlink 用のモデルを選択しました"
+
+msgid "Model selected for the next drive"
+msgstr "次のドライブで使うモデルを選択しました"
+
+msgid "Model settings"
+msgstr "モデル設定"
+
+msgid "Model storage unavailable"
+msgstr "モデルの保存領域を利用できません"
+
+msgid "Modes & profiles"
+msgstr "モードとプロファイル"
+
+msgid "Motion & alarm notifications"
+msgstr "動体検知とアラームの通知"
+
+msgid "Moving..."
+msgstr "移動中..."
+
+msgid "Multiple recorded models"
+msgstr "複数のモデルが記録されています"
+
+msgid "Music level during alerts"
+msgstr "アラート中の音楽の音量"
+
+msgid "Navigation (alpha)"
+msgstr "ナビゲーション（アルファ版）"
+
+msgid "Navigation is unavailable"
+msgstr "ナビゲーションを利用できません"
+
+msgid "Needed away from home"
+msgstr "外出先で使うには必要"
+
+msgid "Needs calibration"
+msgstr "キャリブレーションが必要"
+
+msgid "Needs calibration (last try failed)"
+msgstr "キャリブレーションが必要（前回は失敗）"
+
+msgid "Network unavailable"
+msgstr "ネットワークを利用できません"
+
+msgid "Network usage"
+msgstr "従量制の設定"
+
+msgid "Network: the comma changed networks; Spotify is reconnecting"
+msgstr "network: comma のネットワークが切り替わったため、Spotify を再接続しています"
+
+msgid "New best!"
+msgstr "ベスト更新！"
+
+msgid "New folder"
+msgstr "新しいフォルダ"
+
+msgid "New limit"
+msgstr "新しい制限速度"
+
+msgid "New models require a compatible compiled artifact"
+msgstr "新しいモデルには、対応するコンパイル済みファイルが必要です"
+
+msgid "No active alerts"
+msgstr "現在のアラートはありません"
+
+msgid "No active navigation route"
+msgstr "案内中のルートがありません"
+
+msgid "No compatible version"
+msgstr "互換性のあるバージョンがありません"
+
+msgid "No complete calibration in {} seconds"
+msgstr "{}秒以内にキャリブレーションが完了しませんでした"
+
+msgid "No connected device"
+msgstr "接続中のデバイスなし"
+
+msgid "No events on this date"
+msgstr "この日のイベントはありません"
+
+msgid "No folders here."
+msgstr "フォルダがありません。"
+
+msgid "No frames after {} s"
+msgstr "{}秒経ってもフレームがありません"
+
+msgid "No matching events."
+msgstr "一致するイベントはありません。"
+
+msgid "No model download is running"
+msgstr "実行中のモデルのダウンロードはありません"
+
+msgid "No photo"
+msgstr "写真なし"
+
+msgid "No result"
+msgstr "結果なし"
+
+msgid "No sim"
+msgstr "SIM なし"
+
+msgid "No steering suggestions for this segment"
+msgstr "このセグメントにはステアリングの提案はありません"
+
+msgid "No visible items."
+msgstr "表示できる項目がありません。"
+
+msgid "No, don't upload"
+msgstr "アップロードしない"
+
+msgid "North Up"
+msgstr "ノースアップ"
+
+msgid "North Up keeps street names upright and turns only the car marker. Heading Up turns the map so travel is toward the top."
+msgstr "ノースアップでは通りの名前が正立したまま、自車マーカーだけが回転します。ヘディングアップでは、進行方向が上になるように地図が回転します。"
+
+msgid "Not an LPA code"
+msgstr "LPA コードではありません"
+
+msgid "Not calibrated"
+msgstr "未キャリブレーション"
+
+msgid "Not detected (calibrated)"
+msgstr "未検出（キャリブレーション済み）"
+
+msgid "Not detected: the car has not heard the pedal. Needs calibration: pedal heard, run Calibrate before longitudinal. Recalibrate: the saved pedal scale is out of range, calibrate again. Calibrated: detected and calibrated."
+msgstr "未検出: 車がペダルの信号を受信していません。要キャリブレーション: ペダルの信号は受信しています。縦方向制御を使う前に「キャリブレーション」を実行してください。再キャリブレーション: 保存されたペダルのスケールが範囲外です。もう一度キャリブレーションしてください。キャリブレーション済み: 検出済みで、キャリブレーションも完了しています。"
+
+msgid "Not enough storage for this model"
+msgstr "このモデルに必要な空き容量が足りません"
+
+msgid "Not in this StarPilot version, skipped: {}."
+msgstr "この StarPilot のバージョンにないため、スキップしました: {}。"
+
+msgid "Not in this file, left off: {}."
+msgstr "ファイルに含まれないため、非表示にしました: {}。"
+
+msgid "Not used yet"
+msgstr "未使用"
+
+msgid "Not yet started"
+msgstr "まだ開始していません"
+
+msgid "Nothing was changed. Your previous calibration is still in use."
+msgstr "何も変更していません。以前のキャリブレーションを引き続き使用します。"
+
+msgid "Notify before the car battery reaches the power cutoff. Low-battery events are still saved when off."
+msgstr "車のバッテリーが電源カットオフの電圧に達する前に通知します。オフでも、バッテリー低下のイベントは保存されます。"
+
+msgid "Notify when parked motion or an alarm is detected. Events and photos are still saved when off."
+msgstr "駐車中に動体またはアラームを検知したときに通知します。オフでも、イベントと写真は保存されます。"
+
+msgid "Nudge left — hold"
+msgstr "左に倒す（長押し）"
+
+msgid "Nudge right — hold"
+msgstr "右に倒す（長押し）"
+
+msgid "Obtaining IP..."
+msgstr "IP アドレスを取得中..."
+
+msgid "Of distance"
+msgstr "距離比"
+
+msgid "Off (calibrate the pedal first)"
+msgstr "オフ（先にペダルのキャリブレーションが必要）"
+
+msgid "Off clears the LKAS assignment. Axis pause and AOL assignments apply after restarting. Other actions can apply this drive. Long actions fire while held."
+msgstr "オフにすると、LKAS の割り当てを解除します。横方向・縦方向の一時停止と AOL の割り当ては、再起動後に反映されます。その他の動作は、現在のドライブ中から反映されます。長押しの動作は、押している間に実行されます。"
+
+msgid "Offline map tiles"
+msgstr "オフライン地図タイル"
+
+msgid "On the same network, video goes directly between your browser and the comma. Away from that network, video requires your Cloudflare relay."
+msgstr "同じネットワーク上では、映像はブラウザーと comma の間で直接やり取りされます。そのネットワークの外で見るには、Cloudflare リレーが必要です。"
+
+msgid "On your comma"
+msgstr "comma で"
+
+msgid "On-Road Screen Off Timer"
+msgstr "走行中の画面オフタイマー"
+
+msgid "One scenario"
+msgstr "1 つのシナリオ"
+
+msgid "Only if your car keeps its own screen: open its Bluetooth pairing screen, then tap Pair car."
+msgstr "車側の画面が切り替わらない場合だけ必要です。車の Bluetooth ペアリング画面を開いてから「車をペアリング」をタップしてください。"
+
+msgid "Open Galaxy link"
+msgstr "Galaxy のリンクを開く"
+
+msgid "Open StarPort setup"
+msgstr "StarPort のセットアップを開く"
+
+msgid "Open TURN Server in Cloudflare"
+msgstr "Cloudflare で TURN Server を開く"
+
+msgid "Open TURN Server."
+msgstr "TURN Server を開きます。"
+
+msgid "Open a place in Google Maps or Apple Maps, tap Share, then choose StarPilot. The first time, scroll the app row to More and turn on StarPilot."
+msgstr "Google Maps または Apple Maps で場所を開き、「共有」をタップして StarPilot を選びます。初回は、アプリの列を「その他」までスクロールして StarPilot をオンにします。"
+
+msgid "Open a place in Google Maps, tap Share, then choose StarPilot."
+msgstr "Google Maps で場所を開き、「共有」をタップして StarPilot を選びます。"
+
+msgid "Open link"
+msgstr "リンクを開く"
+
+msgid "Open this route online"
+msgstr "このルートをオンラインで開く"
+
+msgid "Open wiki guide"
+msgstr "Wiki のガイドを開く"
+
+msgid "Open your car’s Bluetooth pairing screen, then tap Pair car."
+msgstr "車の Bluetooth ペアリング画面を開いてから「車をペアリング」をタップしてください。"
+
+msgid "Open your tokens."
+msgstr "トークンのページを開きます。"
+
+msgid "Opening"
+msgstr "準備中"
+
+msgid "Opening local shell…"
+msgstr "ローカルシェルを開いています…"
+
+msgid "Openpilot adaptive cruise control"
+msgstr "openpilot のアダプティブクルーズコントロール"
+
+msgid "Openpilot can perform assisted lane changes."
+msgstr "openpilot は車線変更を支援できます。"
+
+msgid "Openpilot is a driver assistance system."
+msgstr "openpilot は運転支援システムです。"
+
+msgid "Openpilot is continuously calibrating, resetting is rarely required. Resetting calibration will restart openpilot if the car is powered on."
+msgstr "openpilot は常にキャリブレーションを行っているため、リセットが必要になることはほとんどありません。車の電源が入っている場合、キャリブレーションをリセットすると openpilot が再起動します。"
+
+msgid "Openpilot is not a self-driving car. You are fully responsible for driving the car."
+msgstr "openpilot は自動運転車ではありません。車の運転には、あなたが全責任を負います。"
+
+msgid "Openpilot learns to drive by watching humans, like you, drive.\n\nFirehose Mode allows you to maximize your training data uploads to improve openpilot's driving models. More data means bigger models, which means better End to End."
+msgstr "openpilot は、あなたのような人間の運転を見て運転を学習します。\n\nFirehose モードでは、学習データのアップロードを最大化して、openpilot の運転モデルの改善に協力できます。データが多いほどモデルを大きくでき、End to End の性能が向上します。"
+
+msgid "Openpilot uses the cabin camera to monitor driver attentiveness."
+msgstr "openpilot は車内カメラでドライバーの注意状態を監視します。"
+
+msgid "Openpilot uses your set speed as a maximum, not a target speed to drive."
+msgstr "openpilot は設定速度を、目標速度ではなく上限として使います。"
+
+msgid "Original Dom laboratory catalog changed"
+msgstr "Dom のオリジナルのモデルラボ用カタログが変更されています"
+
+msgid "Other branch name"
+msgstr "その他のブランチ名"
+
+msgid "Other…"
+msgstr "その他…"
+
+msgid "Pair GPU output identity unavailable"
+msgstr "ペアの GPU 出力を識別できません"
+
+msgid "Pair car"
+msgstr "車をペアリング"
+
+msgid "Pair inference is not available in this build yet."
+msgstr "このビルドでは、ペアでの推論にはまだ対応していません。"
+
+msgid "Pair to connect"
+msgstr "ペアリングして接続"
+
+msgid "Pair unavailable; using {}."
+msgstr "ペアを利用できません。{} を使用しています。"
+
+msgid "Pair your adapter first"
+msgstr "先にアダプターをペアリングしてください"
+
+msgid "Pair your car too: this adapter needs the car paired with the comma. Tap Pair car in StarPort setup"
+msgstr "車のペアリングも必要です。このアダプターでは、車と comma のペアリングが必要です。StarPort のセットアップで「車をペアリング」をタップしてください"
+
+msgid "Pair your car too: {} tried to connect, so tap Pair car in StarPort setup and choose it"
+msgstr "車のペアリングも必要です。{} が接続を試みました。StarPort のセットアップで「車をペアリング」をタップして選んでください"
+
+msgid "Pairable"
+msgstr "モデルペア対応"
+
+msgid "Pairing window closed."
+msgstr "ペアリングの受付を終了しました。"
+
+msgid "Park and switch the comma to Offroad to restart it."
+msgstr "再起動するには、駐車して comma を停車中に切り替えてください。"
+
+msgid "Park the car before downloading"
+msgstr "ダウンロードする前に駐車してください"
+
+msgid "Park the car before removing a sound pack"
+msgstr "サウンドパックを削除する前に駐車してください"
+
+msgid "Parked hardware setup. Applies after restart. At most 2 m either way."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。左右それぞれ最大 2 m です。"
+
+msgid "Parked hardware setup. Applies after restart. Measured from this pedal (Calibrate Pedal). \"Not set\" clears it and turns the pedal off."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。このペダルで測定した値です（「ペダルのキャリブレーション」）。「未設定」にすると値を消去し、ペダルをオフにします。"
+
+msgid "Parked hardware setup. Applies after restart. Mirrors radar left/right (NAP)."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。レーダーの左右を反転します（NAP）。"
+
+msgid "Parked hardware setup. Applies after restart. Openpilot drives the pedal; needs a usable calibration."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。openpilot がペダルを制御します。使用可能なキャリブレーションが必要です。"
+
+msgid "Parked hardware setup. Applies after restart. Pedal cruise only (NAP)."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。ペダルクルーズのみ（NAP）。"
+
+msgid "Parked hardware setup. Applies after restart. The interceptor's bus (normally 2)."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。インターセプターを接続したバスです（通常は 2）。"
+
+msgid "Parked hardware setup. Applies after restart. Turn on after calibrating the pedal."
+msgstr "駐車中に行うハードウェア設定です。再起動後に反映されます。ペダルのキャリブレーション後にオンにしてください。"
+
+msgid "Paste both below and press"
+msgstr "両方を下に貼り付けて、次を押します:"
+
+msgid "Pedal CAN bus"
+msgstr "ペダルの CAN バス"
+
+msgid "Pedal CAN bus, adaptive acceleration and the saved calibration."
+msgstr "ペダルの CAN バス、アダプティブ加速、保存済みのキャリブレーションを設定します。"
+
+msgid "Pedal Interceptor"
+msgstr "ペダルインターセプター"
+
+msgid "Pedal cruise"
+msgstr "ペダルクルーズ"
+
+msgid "Pedal setup"
+msgstr "ペダルの設定"
+
+msgid "Pedal-less ACC"
+msgstr "ペダルなし ACC"
+
+msgid "Pedal-less ACC canceled"
+msgstr "ペダルなし ACC が解除されました"
+
+msgid "Pedal-less Adaptive Cruise"
+msgstr "ペダルなしアダプティブクルーズ"
+
+msgid "Permission denied · Check model folder access"
+msgstr "アクセスが拒否されました · モデルフォルダーの権限を確認してください"
+
+msgid "Phone certificate"
+msgstr "スマートフォン用証明書"
+
+msgid "Phone: disconnected {} audio, car off"
+msgstr "phone: 車の電源オフのため、{} の音声を切断しました"
+
+msgid "Pick a scenario above to test {} on the road."
+msgstr "上でシナリオを選ぶと、{}を走行画面で確認できます。"
+
+msgid "Play footage"
+msgstr "映像を再生"
+
+msgid "Play test alert"
+msgstr "テストアラートを再生"
+
+msgid "Player exited ({})"
+msgstr "プレーヤーが終了しました（{}）"
+
+msgid "Please wait..."
+msgstr "お待ちください..."
+
+msgid "Please wait{}"
+msgstr "お待ちください{}"
+
+msgid "Position or size no longer fits, left off: {}."
+msgstr "位置またはサイズが合わないため、非表示にしました: {}。"
+
+msgid "Power off"
+msgstr "電源オフ"
+
+msgid "Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart."
+msgstr "Pre-AP 専用です。減速は回生のみで、ブレーキ操作はドライバーが行います。再起動後に反映されます。"
+
+msgid "Pre-AP status"
+msgstr "Pre-AP の状態"
+
+msgid "Preparing"
+msgstr "準備中"
+
+msgid "Press Watch live to start"
+msgstr "「ライブで見る」を押して開始"
+
+msgid "Press the accelerator fully"
+msgstr "アクセルペダルを奥まで踏み込んでください"
+
+msgid "Preview Automatic End to End scenario"
+msgstr "自動 End to End のシナリオをプレビュー"
+
+msgid "Preview driving scenario"
+msgstr "走行シナリオをプレビュー"
+
+msgid "Preview speed limit scenario"
+msgstr "制限速度のシナリオをプレビュー"
+
+msgid "Previous model download was interrupted"
+msgstr "前回のモデルのダウンロードは中断されました"
+
+msgid "Prime adds 24/7 LTE to device and 1 year of cloud storage in connect."
+msgstr "prime に加入すると、デバイスで24時間365日の LTE 接続と、connect での1年間のクラウドストレージを利用できます。"
+
+msgid "Prime also includes commacare extended device warranty."
+msgstr "prime には、デバイスの延長保証 commacare も含まれます。"
+
+msgid "Prime lets you view live video and GPS location remotely in connect."
+msgstr "prime に加入すると、connect でライブ映像と GPS の位置情報をリモートで確認できます。"
+
+msgid "Privacy & units"
+msgstr "プライバシーと単位"
+
+msgid "Projected, then failed: {}"
+msgstr "投影後に失敗: {}"
+
+msgid "Put the car in Park first. Calibration only runs while the car is stopped."
+msgstr "先に車を P レンジに入れてください。キャリブレーションは車が停止しているときにのみ実行されます。"
+
+msgid "Put the car in Park with the ignition on. Keep your foot off the accelerator and brake pedals. Keep the car stopped for the whole calibration."
+msgstr "イグニッションをオンにして、車を P レンジに入れてください。アクセルペダルとブレーキペダルから足を離してください。キャリブレーションが終わるまで、車を停止させたままにしてください。"
+
+msgid "Quick Select 1"
+msgstr "クイック選択 1"
+
+msgid "Quick Select 2"
+msgstr "クイック選択 2"
+
+msgid "Quick Select 3"
+msgstr "クイック選択 3"
+
+msgid "Quick Select are too large"
+msgstr "クイック選択のデータが大きすぎます"
+
+msgid "Quick Select changed. Try again."
+msgstr "クイック選択が変更されました。もう一度お試しください。"
+
+msgid "Quick Select is disabled"
+msgstr "クイック選択は無効です"
+
+msgid "Quick Select is unavailable"
+msgstr "クイック選択を利用できません"
+
+msgid "Quick Select require three slots"
+msgstr "クイック選択には 3 つのスロットが必要です"
+
+msgid "Quick Select unavailable"
+msgstr "クイック選択を利用できません"
+
+msgid "RESTART"
+msgstr "再起動"
+
+msgid "RESTORE"
+msgstr "復元"
+
+msgid "Radar Bus Fault"
+msgstr "レーダーバスの故障"
+
+msgid "Radar CAN Interrupt Rate Too High"
+msgstr "レーダー CAN の割り込み頻度が高すぎます"
+
+msgid "Radar Not Ready"
+msgstr "レーダーの準備未完了"
+
+msgid "Radar Silent"
+msgstr "レーダーの応答なし"
+
+msgid "Radar mounted upside down"
+msgstr "レーダーを上下逆に取り付け"
+
+msgid "Read more about openpilot limitations"
+msgstr "openpilot の制限について詳しく見る"
+
+msgid "Read-only location"
+msgstr "読み取り専用の場所"
+
+msgid "Reading Quick Select timed out. Reconnecting automatically…"
+msgstr "クイック選択の読み込みがタイムアウトしました。自動で再接続しています…"
+
+msgid "Reading a recorded drive"
+msgstr "記録したドライブを読み込み中"
+
+msgid "Reading catalog…"
+msgstr "カタログを読み込み中…"
+
+msgid "Reading colors and layouts timed out. Reconnecting automatically…"
+msgstr "色とレイアウトの読み込みがタイムアウトしました。自動で再接続しています…"
+
+msgid "Reading updater status…"
+msgstr "アップデーターの状態を読み込み中…"
+
+msgid "Reads the VIN stored in the radar and saves it as the donor VIN. Read only: nothing is written to the radar. Runs with the car on and parked, never while engaged; the first read after setting up the radar waits for the next car start."
+msgstr "レーダーに保存されている VIN を読み取り、ドナー VIN として保存します。読み取りのみで、レーダーには何も書き込みません。車の電源がオンで駐車中のときに実行し、作動中は実行しません。レーダーを設定した後の最初の読み取りは、次に車を始動するまで待ちます。"
+
+msgid "Ready to install"
+msgstr "インストールの準備完了"
+
+msgid "Rebecca, Adrift"
+msgstr "Rebecca, Adrift"
+
+msgid "Reboot to try again"
+msgstr "再起動してやり直してください"
+
+msgid "Recalibrate: scale out of range"
+msgstr "再キャリブレーションが必要: スケールが範囲外"
+
+msgid "Receive new locally recorded Sentry events. Notification settings never stop events from being saved."
+msgstr "ローカルで記録された新しい Sentry のイベントを受け取ります。通知の設定に関係なく、イベントは常に保存されます。"
+
+msgid "Reconnecting to drive history…"
+msgstr "ドライブ履歴に再接続しています…"
+
+msgid "Reconnecting to offline maps…"
+msgstr "オフライン地図に再接続しています…"
+
+msgid "Reconnecting to the updater…"
+msgstr "アップデーターに再接続中…"
+
+msgid "Record & upload cabin camera"
+msgstr "車内カメラを録画してアップロード"
+
+msgid "Record & upload mic audio"
+msgstr "マイク音声を録音してアップロード"
+
+msgid "Recorded camera unavailable"
+msgstr "録画されたカメラ映像を利用できません"
+
+msgid "Recorded drive"
+msgstr "記録したドライブ"
+
+msgid "Recorded model selection · {}"
+msgstr "記録時のモデル選択 · {}"
+
+msgid "Recorded routes"
+msgstr "記録済みルート"
+
+msgid "Recording drive"
+msgstr "録画用ドライブ"
+
+msgid "Refreshing catalog"
+msgstr "カタログを更新中"
+
+msgid "Regulatory info"
+msgstr "規制情報"
+
+msgid "Relaxed Personality"
+msgstr "リラックスのパーソナリティ"
+
+msgid "Relay removed."
+msgstr "リレーを削除しました。"
+
+msgid "Relay unavailable: {}"
+msgstr "リレーを利用できません: {}"
+
+msgid "Relayed this month"
+msgstr "今月のリレー量"
+
+msgid "Remote Galaxy"
+msgstr "リモート Galaxy"
+
+msgid "Removing…"
+msgstr "削除中…"
+
+msgid "Renaming..."
+msgstr "名前を変更中..."
+
+msgid "Renderer exited with {}"
+msgstr "レンダラーが終了しました（{}）"
+
+msgid "Renderer is unavailable"
+msgstr "レンダラーを利用できません"
+
+msgid "Repeated hour:"
+msgstr "重複する時刻:"
+
+msgid "Replace"
+msgstr "置き換え"
+
+msgid "Replace the invalid saved stop settings with defaults?"
+msgstr "無効な停止設定をデフォルトに置き換えますか？"
+
+msgid "Replay RGBA target unavailable"
+msgstr "リプレイの RGBA 描画先を利用できません"
+
+msgid "Replay changed; refresh first"
+msgstr "リプレイが変更されました。先に更新してください"
+
+msgid "Replay channel closed"
+msgstr "リプレイのチャンネルが閉じられました"
+
+msgid "Replay command pipe unavailable"
+msgstr "リプレイのコマンドパイプを利用できません"
+
+msgid "Replay connection closed"
+msgstr "リプレイの接続が閉じられました"
+
+msgid "Replay content target unavailable"
+msgstr "リプレイの描画先を利用できません"
+
+msgid "Replay endpoint unavailable"
+msgstr "リプレイのエンドポイントを利用できません"
+
+msgid "Replay engine exited unexpectedly"
+msgstr "リプレイのエンジンが予期せず終了しました"
+
+msgid "Replay export directory changed"
+msgstr "リプレイのエクスポート先フォルダーが変更されました"
+
+msgid "Replay export file changed"
+msgstr "リプレイのエクスポートファイルが変更されました"
+
+msgid "Replay export recovery needs attention"
+msgstr "リプレイのエクスポートの復旧に対応が必要です"
+
+msgid "Replay failed"
+msgstr "リプレイに失敗しました"
+
+msgid "Replay frame consumer stalled"
+msgstr "リプレイのフレーム処理が停止しました"
+
+msgid "Replay media output unavailable"
+msgstr "リプレイのメディア出力を利用できません"
+
+msgid "Replay owner is unavailable"
+msgstr "リプレイの管理プロセスを利用できません"
+
+msgid "Replay recovery needs attention"
+msgstr "リプレイの復旧に対応が必要です"
+
+msgid "Replay request unavailable"
+msgstr "リプレイのリクエストを利用できません"
+
+msgid "Replay response is invalid"
+msgstr "リプレイの応答が無効です"
+
+msgid "Replay response timed out"
+msgstr "リプレイの応答がタイムアウトしました"
+
+msgid "Replay status pipe unavailable"
+msgstr "リプレイの状態パイプを利用できません"
+
+msgid "Replay storage is unavailable"
+msgstr "リプレイの保存領域を利用できません"
+
+msgid "Replay timeline: green Chill; cyan AOL; orange End to End; red alerts; yellow bookmarks."
+msgstr "リプレイのタイムライン: 緑はチル、シアンは AOL、オレンジは End to End、赤はアラート、黄はブックマーク。"
+
+msgid "Replay video closed."
+msgstr "リプレイの映像が閉じられました。"
+
+msgid "Replay video could not connect. Try again."
+msgstr "リプレイの映像に接続できませんでした。もう一度お試しください。"
+
+msgid "Replay video disconnected. Retry the video."
+msgstr "リプレイの映像が切断されました。映像を再試行してください。"
+
+msgid "Replay video is unavailable. Try again."
+msgstr "リプレイ映像を利用できません。もう一度お試しください。"
+
+msgid "Replay video sent an invalid message."
+msgstr "リプレイの映像から無効なメッセージを受信しました。"
+
+msgid "Requesting restart…"
+msgstr "再起動を要求中…"
+
+msgid "Requires Turn Off Comma Screen. 0 min uses the existing Driving Interaction Timeout."
+msgstr "「comma の画面をオフ」が必要です。0分にすると、既存の「走行中の操作タイムアウト」を使います。"
+
+msgid "Reset &\nerase"
+msgstr "リセットして\n消去"
+
+msgid "Reset calibration"
+msgstr "キャリブレーションをリセット"
+
+msgid "Reset driver\nmonitoring"
+msgstr "ドライバーモニタリングを\nリセット"
+
+msgid "Reset driver monitoring"
+msgstr "ドライバーモニタリングをリセット"
+
+msgid "Reset failed"
+msgstr "リセット失敗"
+
+msgid "Reset speed-limit offsets to zero? {}. saved control may resume if its switch is on; its switch will not change"
+msgstr "制限速度オフセットをゼロに戻しますか？{}。スイッチがオンの場合、保存済みの制御が再開することがあります（スイッチ自体は変わりません）"
+
+msgid "Reset toggles to default"
+msgstr "設定をデフォルトに戻す"
+
+msgid "Reset triggered by\ntapping the screen"
+msgstr "画面のタップにより\nリセットが要求されました"
+
+msgid "Resets on the 1st. The relay stops before Cloudflare would bill."
+msgstr "毎月1日にリセットされます。Cloudflare で課金が発生する前にリレーを停止します。"
+
+msgid "Resetting device"
+msgstr "デバイスをリセット中"
+
+msgid "Resetting erases\nall user content & data"
+msgstr "リセットすると、ユーザーの\nコンテンツとデータがすべて消去されます"
+
+msgid "Resists changes in acceleration while slowing down. Higher values favor smoother changes; 100% is the base weight. Blends toward Aggressive as speed rises in Traffic mode."
+msgstr "減速中の加速度の変化を抑えます。値を大きくすると変化がなめらかになります。100% が基準の重みです。渋滞モードでは、速度が上がるにつれてアグレッシブに近づきます。"
+
+msgid "Resists changes in acceleration while speeding up. Higher values favor smoother changes; 100% is the base weight. Blends toward Aggressive as speed rises in Traffic mode."
+msgstr "加速中の加速度の変化を抑えます。値を大きくすると変化がなめらかになります。100% が基準の重みです。渋滞モードでは、速度が上がるにつれてアグレッシブに近づきます。"
+
+msgid "Restart and install the downloaded update?"
+msgstr "再起動して、ダウンロードしたアップデートをインストールしますか？"
+
+msgid "Restart car to apply settings:"
+msgstr "設定を反映するには車両を再始動してください:"
+
+msgid "Restart comma"
+msgstr "comma を再起動"
+
+msgid "Restart comma to apply settings:"
+msgstr "設定を反映するには comma を再起動してください:"
+
+msgid "Restart reminders are unavailable"
+msgstr "再起動のお知らせを利用できません"
+
+msgid "Restart requested. Galaxy will reconnect when the comma is back online."
+msgstr "再起動を要求しました。comma がオンラインに戻ると、Galaxy は再接続します。"
+
+msgid "Restart the comma?"
+msgstr "comma を再起動しますか？"
+
+msgid "Restart the device now?"
+msgstr "今すぐデバイスを再起動しますか？"
+
+msgid "Restarting"
+msgstr "再起動中"
+
+msgid "Restore automatic delay learning"
+msgstr "遅延の自動学習に戻す"
+
+msgid "Restore stop settings defaults"
+msgstr "停止設定をデフォルトに戻す"
+
+msgid "Restore this tune?"
+msgstr "このチューニングを復元しますか？"
+
+msgid "Restore toggles?"
+msgstr "設定を復元しますか？"
+
+msgid "Restores the saved stop settings to defaults."
+msgstr "保存済みの停止設定をデフォルトに戻します。"
+
+msgid "Retain color saturation through all engagement levels"
+msgstr "作動状態にかかわらず色の彩度を維持"
+
+msgid "Retrofit radar: on/off, donor car, mounting offset and orientation."
+msgstr "後付けレーダーのオン/オフ、ドナー車種、取り付けオフセット、向きを設定します。"
+
+msgid "Retry check"
+msgstr "もう一度確認"
+
+msgid "Retrying Galaxy…"
+msgstr "Galaxy の読み込みを再試行中…"
+
+msgid "Returns to driving view; also turns off the screen if no separate screen-off timer is set"
+msgstr "走行画面に戻り、画面オフタイマーを別に設定していない場合は画面も消します"
+
+msgid "Review a recording segment"
+msgstr "記録されたセグメントを確認"
+
+msgid "Review parked events, configure motion monitoring, and choose what sends notifications."
+msgstr "駐車中のイベントの確認、動体検知の設定、通知する内容の選択ができます。"
+
+msgid "Reviewed backup settings"
+msgstr "確認したバックアップの設定"
+
+msgid "Right Scroll Wheel"
+msgstr "右スクロールホイール"
+
+msgid "Right hand driving"
+msgstr "右ハンドル"
+
+msgid "Route video and files require a local Galaxy connection"
+msgstr "ルートの動画とファイルには、ローカルの Galaxy 接続が必要です"
+
+msgid "SLC skips camera limits below this speed, including real signs. Map and dashboard limits are unchanged."
+msgstr "この速度未満の制限速度は、実際の標識であってもカメラで読んだものを SLC が使いません。地図とメーターの制限速度は変わりません。"
+
+msgid "SSH keys"
+msgstr "SSH キー"
+
+msgid "Safe mode"
+msgstr "セーフモード"
+
+msgid "Save a TURN key first"
+msgstr "先に TURN キーを保存してください"
+
+msgid "Save a working Cloudflare relay first."
+msgstr "先に、動作する Cloudflare リレーを保存してください。"
+
+msgid "Saved Auto Learn values"
+msgstr "保存済みの Auto Learn の値"
+
+msgid "Saved Favorites are unavailable"
+msgstr "保存済みのお気に入りを利用できません"
+
+msgid "Saved Wi-Fi networks"
+msgstr "保存済みの Wi-Fi ネットワーク"
+
+msgid "Saved action no longer available"
+msgstr "保存した操作は利用できなくなりました"
+
+msgid "Saved baseline basis changed"
+msgstr "保存済みのベースラインの基準が変更されました"
+
+msgid "Saved calibration"
+msgstr "保存済みのキャリブレーション"
+
+msgid "Saved calibration not usable"
+msgstr "保存済みのキャリブレーションは使用できません"
+
+msgid "Saved change"
+msgstr "保存済みの変更"
+
+msgid "Saved choices can't be read"
+msgstr "保存済みの選択を読み込めません"
+
+msgid "Saved controller selection unavailable"
+msgstr "保存済みのコントローラーの選択を利用できません"
+
+msgid "Saved count not reported"
+msgstr "保存件数は未報告"
+
+msgid "Saved destination unavailable"
+msgstr "保存した目的地を利用できません"
+
+msgid "Saved devices"
+msgstr "保存済みのデバイス"
+
+msgid "Saved for this browser."
+msgstr "このブラウザーに保存済みです。"
+
+msgid "Saved friction-curve adjustments"
+msgstr "保存済みの摩擦カーブの調整"
+
+msgid "Saved layout is unavailable"
+msgstr "保存済みのレイアウトを利用できません"
+
+msgid "Saved lockouts"
+msgstr "保存済みのロックアウト"
+
+msgid "Saved on this comma · key {}"
+msgstr "この comma に保存済み · キー {}"
+
+msgid "Saved route adjustment count"
+msgstr "保存済みのルート調整の件数"
+
+msgid "Saved route configuration state"
+msgstr "保存済みのルート設定の状態"
+
+msgid "Saved settings are unreadable."
+msgstr "保存済みの設定を読み込めません。"
+
+msgid "Saved setup"
+msgstr "保存済みのセットアップ"
+
+msgid "Saved setup history"
+msgstr "保存済みのセットアップ履歴"
+
+msgid "Saved state not confirmed"
+msgstr "保存状態は未確認"
+
+msgid "Saved state not confirmed."
+msgstr "保存状態は未確認です。"
+
+msgid "Saved tune history undecodable"
+msgstr "保存済みのチューニング履歴を読み取れません"
+
+msgid "Saved tune not reported"
+msgstr "保存済みのチューニングは未報告"
+
+msgid "Saved. Cloudflare accepted the key and it's stored on your comma."
+msgstr "保存しました。キーは Cloudflare で承認され、comma に保存されています。"
+
+msgid "Saving timed out. Checking saved Quick Select automatically…"
+msgstr "保存がタイムアウトしました。保存されているクイック選択を自動で確認しています…"
+
+msgid "Saving timed out. Your edits are kept here while Galaxy checks the saved layout."
+msgstr "保存がタイムアウトしました。Galaxy が保存済みのレイアウトを確認する間、編集内容はここに残ります。"
+
+msgid "Scan QR code"
+msgstr "QR コードをスキャン"
+
+msgid "Scan QR code or visit {}"
+msgstr "QR コードをスキャンするか {} へ"
+
+msgid "Scan to claim trial"
+msgstr "スキャンして無料体験を開始"
+
+msgid "Scan to manage\nprime status"
+msgstr "スキャンして\nprime の状態を管理"
+
+msgid "Scan to open\ndevice prime settings"
+msgstr "スキャンして\nデバイスの prime 設定を開く"
+
+msgid "Scenarios only preview your one"
+msgstr "シナリオは、1 つの"
+
+msgid "Scroll for details"
+msgstr "スクロールして詳細を表示"
+
+msgid "Searching"
+msgstr "検索中"
+
+msgid "Searching for networks"
+msgstr "ネットワークを検索中"
+
+msgid "Second occurrence"
+msgstr "2 回目"
+
+msgid "Security key"
+msgstr "セキュリティキー"
+
+msgid "Segment review requires a local Galaxy connection"
+msgstr "セグメントの確認には、Galaxy へのローカル接続が必要です"
+
+msgid "Segment suggestions"
+msgstr "セグメントの提案"
+
+msgid "Select a different sound pack before removing this one"
+msgstr "このサウンドパックを削除する前に、別のサウンドパックを選んでください"
+
+msgid "Select a make"
+msgstr "メーカーを選択"
+
+msgid "Select another model before deleting this one"
+msgstr "このモデルを削除する前に、別のモデルを選択してください"
+
+msgid "Select version"
+msgstr "バージョンを選択"
+
+msgid "Selected model:"
+msgstr "選択中のモデル:"
+
+msgid "Selection applies at next start"
+msgstr "選択内容は次回の起動時に反映されます"
+
+msgid "Sending request…"
+msgstr "リクエストを送信中…"
+
+msgid "Session closed"
+msgstr "セッションが終了しました"
+
+msgid "Set Date & Time"
+msgstr "日付と時刻を設定"
+
+msgid "Set Manually"
+msgstr "手動で設定"
+
+msgid "Set Time"
+msgstr "時刻を設定"
+
+msgid "Set up relay"
+msgstr "リレーを設定"
+
+msgid "Set up remote access"
+msgstr "リモートアクセスを設定"
+
+msgid "Set up your Cloudflare relay"
+msgstr "Cloudflare リレーを設定"
+
+msgid "Set up your car"
+msgstr "車をセットアップ"
+
+msgid "Set up your free Cloudflare relay to watch footage and replays when you're away from the comma."
+msgstr "comma から離れた場所で映像やリプレイを見るには、無料の Cloudflare リレーを設定してください。"
+
+msgid "Sets how long a vehicle must be detected before a warning appears. Longer waits may reduce false warnings."
+msgstr "車両を検出し続けてから警告を表示するまでの時間です。長くすると誤警告が減ることがあります。"
+
+msgid "Sets the starting volume of immediate warnings. 0% mutes soft-disable sounds. Emergency warnings remain audible."
+msgstr "緊急警告音の鳴り始めの音量を設定します。0% にするとソフト解除の警告音が鳴らなくなります。重大な警告は引き続き鳴ります。"
+
+msgid "Sets the starting volume of soft warnings. 0% mutes soft-disable sounds. Emergency warnings remain audible."
+msgstr "警告音の鳴り始めの音量を設定します。0% にするとソフト解除の警告音が鳴らなくなります。重大な警告は引き続き鳴ります。"
+
+msgid "Setting time…"
+msgstr "時刻を設定しています…"
+
+msgid "Shell exited. Return to Desktop to open a new session."
+msgstr "シェルが終了しました。新しいセッションを開くには、デスクトップに戻ってください。"
+
+msgid "Shell input limit reached. Return to Desktop to open a new session."
+msgstr "シェルの入力上限に達しました。新しいセッションを開くには、デスクトップに戻ってください。"
+
+msgid "Shield ready"
+msgstr "シールド準備完了"
+
+msgid "Shift"
+msgstr "Shift"
+
+msgid "Show Curve status on/off"
+msgstr "カーブの状態表示のオン/オフ"
+
+msgid "Show StarPilot’s lane lines and lead car on the instrument cluster. Applies after restarting."
+msgstr "StarPilot のレーンラインと先行車をメーターに表示します。再起動後に反映されます。"
+
+msgid "Show all dates"
+msgstr "すべての日付を表示"
+
+msgid "Show all models"
+msgstr "すべてのモデルを表示"
+
+msgid "Show fewer models"
+msgstr "表示するモデルを減らす"
+
+msgid "Show only the turn icon between turns, and pop out when a turn, maneuver or lane change is coming up."
+msgstr "右左折の合間は案内アイコンだけを表示し、右左折、進路変更、車線変更が近づくと展開して表示します。"
+
+msgid "Show pairable models"
+msgstr "モデルペアに使えるモデルを表示"
+
+msgid "Show speed limit signs on/off"
+msgstr "制限速度標識の表示のオン/オフ"
+
+msgid "Show {} more models"
+msgstr "ほかのモデルを {} 件表示"
+
+msgid "Shows a warning when a vehicle is detected in the selected window areas."
+msgstr "選択した窓の範囲で車両を検出すると、警告を表示します。"
+
+msgid "Shows the radar live: its tracks on a plot and in a table, its fault lamps, and whether it refuses this car. Use it to check the radar is working and aligned. Read only; openpilot keeps running."
+msgstr "レーダーをライブ表示します。検出したトラックのグラフと表、故障ランプ、この車を拒否しているかどうかを確認できます。レーダーが動作し、向きが合っているかの確認に使います。読み取り専用で、openpilot は動作を続けます。"
+
+msgid "Shrinks to the turn icon until a turn, maneuver or lane change is coming up"
+msgstr "右左折や進路変更、車線変更が近づくまで、進路アイコンだけの表示に縮小します"
+
+msgid "Sign in to Galaxy again to restart the comma."
+msgstr "comma を再起動するには、Galaxy にもう一度サインインしてください。"
+
+msgid "Sim (...{})"
+msgstr "SIM (...{})"
+
+msgid "Slide left to confirm"
+msgstr "左にスライドして確定"
+
+msgid "Slide to\n{}"
+msgstr "スライドして\n{}"
+
+msgid "Slide to delete"
+msgstr "スライドして削除"
+
+msgid "Slide to forget"
+msgstr "スライドして登録解除"
+
+msgid "Slide to install\ncustom software"
+msgstr "スライドして\nカスタムソフトウェアをインストール"
+
+msgid "Slide to install\nopenpilot"
+msgstr "スライドして\nopenpilot をインストール"
+
+msgid "Slowing Down"
+msgstr "減速中"
+
+msgid "Small layout"
+msgstr "Small レイアウト"
+
+msgid "Small models only"
+msgstr "Small モデルのみ"
+
+msgid "Smooths acceleration changes while slowing down. Higher values favor gradual responses; 100% is the base weight. Blends toward Aggressive as speed rises in Traffic mode."
+msgstr "減速中の加速度変化をなめらかにします。値を大きくすると反応がゆるやかになります。100% が基準の重みです。渋滞モードでは、速度が上がるにつれてアグレッシブに近づきます。"
+
+msgid "Smooths acceleration changes while speeding up. Higher values favor gradual responses; 100% is the base weight. Blends toward Aggressive as speed rises in Traffic mode."
+msgstr "加速中の加速度変化をなめらかにします。値を大きくすると反応がゆるやかになります。100% が基準の重みです。渋滞モードでは、速度が上がるにつれてアグレッシブに近づきます。"
+
+msgid "Soft-disable sounds are muted. Emergency warnings remain audible."
+msgstr "ソフト解除の警告音は消音中です。重大な警告は引き続き鳴ります。"
+
+msgid "Software info"
+msgstr "ソフトウェア情報"
+
+msgid "Sort & filter"
+msgstr "並べ替えと絞り込み"
+
+msgid "Sort and filter models"
+msgstr "モデルの並べ替えと絞り込み"
+
+msgid "Sound archive contains no WAV files"
+msgstr "サウンドアーカイブに WAV ファイルが含まれていません"
+
+msgid "Sound archive too large"
+msgstr "サウンドアーカイブが大きすぎます"
+
+msgid "Sound catalog unavailable"
+msgstr "サウンドカタログを取得できません"
+
+msgid "Sound file length mismatch"
+msgstr "サウンドファイルのサイズが一致しません"
+
+msgid "Sound pack already exists"
+msgstr "サウンドパックはすでに存在します"
+
+msgid "Sound pack could not be removed"
+msgstr "サウンドパックを削除できませんでした"
+
+msgid "Sound storage unavailable"
+msgstr "サウンドの保存領域を利用できません"
+
+msgid "Source drive"
+msgstr "元のドライブ"
+
+msgid "Space"
+msgstr "Space"
+
+msgid "Space is rude. Try again."
+msgstr "宇宙は容赦ない。もう一度どうぞ。"
+
+msgid "Speed Control"
+msgstr "速度制御"
+
+msgid "Speed Control Only"
+msgstr "速度制御のみ"
+
+msgid "Speed Limit Controller on/off"
+msgstr "速度制限コントローラーのオン/オフ"
+
+msgid "Speed and MAX display"
+msgstr "速度と MAX の表示"
+
+msgid "Speed control"
+msgstr "速度制御"
+
+msgid "Speed override"
+msgstr "速度を上書き中"
+
+msgid "Ssh keys"
+msgstr "SSH キー"
+
+msgid "Standard Personality"
+msgstr "標準のパーソナリティ"
+
+msgid "StarPilot app"
+msgstr "StarPilot アプリ"
+
+msgid "StarPilot may accelerate or brake unexpectedly. It may brake too late for a bend or fail to stop for traffic, red lights or stop signs."
+msgstr "StarPilot が予期せず加速したりブレーキをかけたりすることがあります。カーブでのブレーキが遅れたり、前方の車両や赤信号、一時停止の標識で止まれなかったりする場合があります。"
+
+msgid "StarPilot sets the Tesla's cruise speed to match its own. The dashboard can take a second or two to catch up. Use the same speed units on the Tesla and the comma."
+msgstr "StarPilot が Tesla のクルーズ速度を StarPilot の設定速度に合わせます。画面の表示が追いつくまで1〜2秒かかることがあります。Tesla と comma で同じ速度の単位を使ってください。"
+
+msgid "StarPort layout"
+msgstr "StarPort レイアウト"
+
+msgid "Starburst!"
+msgstr "スターバースト！"
+
+msgid "Start floating"
+msgstr "浮上スタート"
+
+msgid "Start the car"
+msgstr "車を始動すると"
+
+msgid "Start the comma only when you press the brake, from the next comma restart?"
+msgstr "次回の comma の再起動から、ブレーキを踏んだときだけ comma を起動しますか？"
+
+msgid "Start the comma when the Tesla powers up, from the next comma restart?"
+msgstr "次回の comma の再起動から、Tesla の電源が入ったときに comma を起動しますか？"
+
+msgid "Starting download"
+msgstr "ダウンロードを開始中"
+
+msgid "Starting the camera…"
+msgstr "カメラを起動中…"
+
+msgid "Starting update"
+msgstr "アップデートを開始中"
+
+msgid "Starts the comma when the Tesla powers up, including for climate control or accessory power."
+msgstr "エアコンやアクセサリー電源での起動も含め、Tesla の電源が入ったときに comma を起動します。"
+
+msgid "Status {} ({})"
+msgstr "ステータス {}（{}）"
+
+msgid "Steering, stock cruise"
+msgstr "ステアリング、純正クルーズ"
+
+msgid "Step 1 of 2"
+msgstr "ステップ 1/2"
+
+msgid "Step 1: Keep your foot off the accelerator and brake pedals. openpilot waits until the pedal reading is steady and the car sees no input. This takes about two seconds."
+msgstr "ステップ 1: アクセルペダルとブレーキペダルから足を離してください。openpilot は、ペダルの読み取り値が安定し、車が入力を検出しなくなるまで待ちます。約2秒かかります。"
+
+msgid "Step 2 of 2"
+msgstr "ステップ 2/2"
+
+msgid "Still opening Galaxy…"
+msgstr "引き続き Galaxy を開いています…"
+
+msgid "Still unbothered."
+msgstr "まだまだ平気。"
+
+msgid "Stop Always On Lateral when braking from the next car start?"
+msgstr "次回の車の起動から、ブレーキを踏んだときに AOL を停止しますか？"
+
+msgid "Stop sharing in the old app before turning it on in the new one."
+msgstr "新しいスマホのアプリでオンにする前に、古いスマホのアプリで共有を停止してください。"
+
+msgid "Stopped at {}"
+msgstr "{} で停止"
+
+msgid "Stream ended"
+msgstr "配信終了"
+
+msgid "Streams stop after five minutes. The vehicle must be off."
+msgstr "配信は5分で停止します。車両の電源が切れている必要があります。"
+
+msgid "Suggested {} (from {}; change {})"
+msgstr "提案値 {}（元の値 {}、変化量 {}）"
+
+msgid "Swipe down to go\nback and try again"
+msgstr "下にスワイプして戻り、\nもう一度お試しください"
+
+msgid "Swipe down to go back"
+msgstr "下にスワイプして戻る"
+
+msgid "Swipe down to return"
+msgstr "下にスワイプして戻る"
+
+msgid "Swipe each wheel to select the local date and time."
+msgstr "各ホイールをスワイプして、現地の日付と時刻を選んでください。"
+
+msgid "Swipe for QR code"
+msgstr "スワイプで QR コードを表示"
+
+msgid "Symbolic link"
+msgstr "シンボリックリンク"
+
+msgid "Sync dashboard set speed"
+msgstr "Tesla の設定速度を同期"
+
+msgid "System Reset"
+msgstr "システムリセット"
+
+msgid "System booting"
+msgstr "システム起動中"
+
+msgid "THIS WEEK   ·   {} h"
+msgstr "今週   ·   {}時間"
+
+msgid "TIME"
+msgstr "時刻"
+
+msgid "TIME ZONE"
+msgstr "タイムゾーン"
+
+msgid "TURN key ID"
+msgstr "TURN キー ID"
+
+msgid "Takes effect"
+msgstr "反映タイミング"
+
+msgid "Tap Pair in the StarPilot app."
+msgstr "StarPilot アプリで「ペアリング」をタップしてください。"
+
+msgid "Tap the Tesla's touchscreen with three fingers."
+msgstr "Tesla のタッチスクリーンを3本指でタップします。"
+
+msgid "Tap to Float. Dodge everything."
+msgstr "タップで浮上。すべてをよけよう。"
+
+msgid "Tap to change"
+msgstr "タップして変更"
+
+msgid "Tap to pair"
+msgstr "タップしてペアリング"
+
+msgid "Target speed ({})"
+msgstr "目標速度（{}）"
+
+msgid "Terms &\nconditions"
+msgstr "利用規約を\n確認"
+
+msgid "Tesla touchscreen"
+msgstr "Tesla のタッチスクリーン"
+
+msgid "Tesla's automatic emergency braking should still work. Do not rely on it or other safety features to prevent a collision."
+msgstr "Tesla の自動緊急ブレーキは引き続き作動するはずです。衝突を防ぐために、この機能やほかの安全機能に頼らないでください。"
+
+msgid "Test alert"
+msgstr "テストアラート"
+
+msgid "Tethering password"
+msgstr "テザリングのパスワード"
+
+msgid "That API token looks wrong. Paste the whole token shown when you created the key."
+msgstr "入力した API トークンが正しくないようです。キーの作成時に表示されたトークンを、すべて貼り付けてください。"
+
+msgid "That TURN key ID looks wrong. It is the long ID shown for your TURN key."
+msgstr "入力した TURN キー ID が正しくないようです。TURN キー ID は、TURN キーに表示される長い ID です。"
+
+msgid "The API token is shown only once. If you lose it, create a new key."
+msgstr "API トークンは一度しか表示されません。なくした場合は、新しいキーを作成してください。"
+
+msgid "The Comma Pedal is not being heard. Turn the car on in Park with the pedal connected, then try again. Pedal CAN bus 2 is the usual install."
+msgstr "Comma Pedal からの信号を受信できません。ペダルを接続した状態で、P レンジで車の電源を入れてから、もう一度お試しください。通常、ペダルは CAN バス 2 に取り付けます。"
+
+msgid "The Comma Pedal is ready for openpilot to control your speed.\nPedal scale: {} (1.000 = no adjustment)"
+msgstr "Comma Pedal で openpilot が速度を制御できるようになりました。\nペダルスケール: {}（1.000 = 補正なし）"
+
+msgid "The Tesla uses these to set its following distance."
+msgstr "Tesla はこれらで車間距離を設定します。"
+
+msgid "The Tesla uses these to set its following distance. StarPilot sets its own following distance, so the 1 to 7 distance the Tesla's screen shows when you use them has no effect."
+msgstr "Tesla はこれらで車間距離を設定します。StarPilot は独自に車間距離を設定するため、操作したときに Tesla の画面に表示される1〜7の車間距離は反映されません。"
+
+msgid "The VIN of the car the radar came from, if the radar reports a VIN fault. The radar then sees that VIN instead of this car's. Leave it empty for a radar from this car. Typed with the car off; stored on the device only, never in the logs. Parked hardware setup. Applies after restart."
+msgstr "レーダーが VIN の故障を報告する場合に入力する、レーダーの取り外し元の車の VIN です。レーダーは、この車の VIN ではなく入力した VIN を受け取ります。この車のレーダーなら空欄のままにしてください。車の電源を切った状態で入力します。保存先はデバイスのみで、ログには記録されません。駐車中に行うハードウェア設定です。再起動後に反映されます。"
+
+msgid "The browser sent an invalid replay offer"
+msgstr "ブラウザーが無効なリプレイの接続要求を送信しました"
+
+msgid "The browser sent an invalid video offer"
+msgstr "ブラウザーが無効な映像の接続要求を送信しました"
+
+msgid "The calibration check failed. Your previous calibration was not changed."
+msgstr "キャリブレーションの確認に失敗しました。以前のキャリブレーションは変更していません。"
+
+msgid "The camera connection timed out. Check the comma’s network and try again."
+msgstr "カメラの接続がタイムアウトしました。comma のネットワークを確認して、もう一度お試しください。"
+
+msgid "The camera stream could not start. Try again."
+msgstr "カメラのストリームを開始できませんでした。もう一度お試しください。"
+
+msgid "The car moved"
+msgstr "車が動きました"
+
+msgid "The car the radar came from (BogPilot's Radar Donor Type, default pre-facelift). It is sent to the radar as its mounting position; if it does not match, the radar can refuse the car and openpilot then follows camera leads only. Parked hardware setup. Applies after restart."
+msgstr "レーダーの取り外し元の車です（BogPilot の Radar Donor Type、デフォルトはマイナーチェンジ前）。取り付け位置としてレーダーに送信されます。一致しないとレーダーがこの車を拒否することがあり、その場合 openpilot はカメラで検出した先行車だけに追従します。駐車中に行うハードウェア設定です。再起動後に反映されます。"
+
+msgid "The comma could not prepare the video connection. Try again."
+msgstr "comma で映像の接続を準備できませんでした。もう一度お試しください。"
+
+msgid "The comma didn't answer. Try again."
+msgstr "comma から応答がありませんでした。もう一度お試しください。"
+
+msgid "The comma has not restarted. Try again."
+msgstr "comma が再起動していません。もう一度お試しください。"
+
+msgid "The comma is preparing other footage. Try again."
+msgstr "comma は別の映像を準備中です。もう一度お試しください。"
+
+msgid "The comma stops at 99.8% of Cloudflare's free allowance."
+msgstr "Cloudflare の無料枠の99.8%に達すると、comma はリレーを停止します。"
+
+msgid "The comma took too long to answer. Try again."
+msgstr "comma の応答に時間がかかりすぎました。もう一度お試しください。"
+
+msgid "The count is for this comma only. If you use the same Cloudflare account for anything else, give this comma its own account or watch Cloudflare's usage page."
+msgstr "この計測はこの comma の分だけです。同じ Cloudflare アカウントをほかの用途にも使っている場合は、この comma 専用のアカウントを用意するか、Cloudflare の使用量ページを確認してください。"
+
+msgid "The download size\nis approximately 1 GB"
+msgstr "ダウンロードサイズは\n約1 GB です"
+
+msgid "The eyes follow the chosen scenario. Choose General preview to arrange every enabled widget. Hiding a widget with the eye affects only this scenario's preview."
+msgstr "目のアイコンは選択中のシナリオに連動します。有効なウィジェットをすべて配置するには「通常のプレビュー」を選んでください。目のアイコンで非表示にしても、影響するのはこのシナリオのプレビューだけです。"
+
+msgid "The first time, Cloudflare shows"
+msgstr "初回は、Cloudflare に次の表示が出ます:"
+
+msgid "The guided calibration is running."
+msgstr "ガイド付きキャリブレーションを実行中です。"
+
+msgid "The iPhone route does not reach the destination"
+msgstr "iPhone のルートが目的地に到達していません"
+
+msgid "The iPhone route is invalid"
+msgstr "iPhone のルートが正しくありません"
+
+msgid "The iPhone route is too long"
+msgstr "iPhone のルートが長すぎます"
+
+msgid "The live camera could not start."
+msgstr "ライブカメラを開始できませんでした。"
+
+msgid "The live camera is available on the connected device."
+msgstr "ライブカメラは、接続中のデバイスで利用できます。"
+
+msgid "The live camera is unavailable."
+msgstr "ライブカメラを利用できません。"
+
+msgid "The model catalog targets a different runtime"
+msgstr "モデルカタログが別のランタイム向けです"
+
+msgid "The pedal is detected when the car is on and its 0x552 feedback is heard."
+msgstr "車の電源がオンで 0x552 のフィードバックを受信すると、ペダルを検出します。"
+
+msgid "The pedal is not being heard right now. Check its connection. {} s left."
+msgstr "現在、ペダルからの信号を受信できません。接続を確認してください。残り{}秒。"
+
+msgid "The pedal is on but its saved calibration is not usable (see Comma Pedal). Calibrate it or turn the Pedal Interceptor off."
+msgstr "ペダルはオンですが、保存済みのキャリブレーションが使えません（Comma Pedal を参照）。キャリブレーションするか、ペダルインターセプターをオフにしてください。"
+
+msgid "The recording changed. Refresh the route."
+msgstr "録画が変更されました。ルートを更新してください。"
+
+msgid "The relay could not be saved."
+msgstr "リレーを保存できませんでした。"
+
+msgid "The relay is unavailable."
+msgstr "リレーを利用できません。"
+
+msgid "The relay runs on your own Cloudflare account, never through the Galaxy tunnel or a StarPilot server. Nobody else, including StarPilot, can watch or reach your cameras through it."
+msgstr "リレーはあなた自身の Cloudflare アカウントで動作し、Galaxy のトンネルや StarPilot のサーバーは経由しません。StarPilot を含め、ほかの誰もリレーを通じてカメラを見たり、カメラにアクセスしたりすることはできません。"
+
+msgid "The saved radar settings are invalid. Repair them in Bosch Radar below."
+msgstr "保存済みのレーダー設定が無効です。下の「Bosch レーダー」で修復してください。"
+
+msgid "The saved relay key is unreadable. Save it again."
+msgstr "保存済みのリレーキーを読み込めません。もう一度保存してください。"
+
+msgid "The seller supports left-hand-drive Model 3 and Model Y with HW3 or HW4 only. See the install guide for the harness and right A-pillar connections. Detection runs at car startup."
+msgstr "販売元のサポート対象は、HW3 または HW4 を搭載した左ハンドルの Model 3 と Model Y のみです。ハーネスと右 A ピラーの接続については、取り付けガイドを参照してください。検出は車の起動時に行われます。"
+
+msgid "The steering rack of the car the radar came from (NAP's Donor EPAS Type, default Bosch L538). It is sent to the radar with its position. Parked hardware setup. Applies after restart."
+msgstr "レーダーの取り外し元の車のステアリングラックです（NAP の Donor EPAS Type、デフォルトは Bosch L538）。取り付け位置と一緒にレーダーに送信されます。駐車中に行うハードウェア設定です。再起動後に反映されます。"
+
+msgid "The stopped timer appears in General preview and Stopped timer. Turn off editing aids to see the screen without outlines and guides."
+msgstr "停止タイマーは「通常のプレビュー」と「停止タイマー」に表示されます。編集補助をオフにすると、枠線やガイドのない画面を確認できます。"
+
+msgid "The video couldn't connect on the comma's network. Try again."
+msgstr "comma のネットワーク上で映像を接続できませんでした。もう一度お試しください。"
+
+msgid "The video couldn't connect through the relay. Check that the comma has internet and try again."
+msgstr "リレー経由で映像を接続できませんでした。comma がインターネットに接続されていることを確認して、もう一度お試しください。"
+
+msgid "These only work while cruise control is already on. With cruise off, a short pull starts cruise control instead. Holding the stalk down selects the dashboard speed limit."
+msgstr "これらはクルーズコントロールがすでにオンのときだけ使えます。クルーズがオフのときは、短く引くとクルーズコントロールが始まります。レバーを下に押し続けると、Tesla の画面に表示されている制限速度を選択します。"
+
+msgid "These only work while cruise control is already on. With cruise off, a short pull starts cruise control instead. Holding the stalk down sets the Tesla's cruise speed to the limit the Tesla detects. With Speed Limit Controller and Sync dashboard set speed on, StarPilot's limit plus offset replaces it."
+msgstr "これらはクルーズコントロールがすでにオンのときだけ使えます。クルーズがオフのときは、短く引くとクルーズコントロールが始まります。レバーを下に押し続けると、Tesla のクルーズ速度が Tesla の検出した制限速度に設定されます。速度制限コントローラーと「Tesla の設定速度を同期」がオンのときは、代わりに StarPilot の制限速度にオフセットを加えた値になります。"
+
+msgid "This Crosstrek uses factory EyeSight cruise. Subaru Alpha Longitudinal is disabled in this build. End to End, Enhanced Stops and Curve Speed Controller require StarPilot control of acceleration and braking."
+msgstr "この Crosstrek は純正の EyeSight クルーズを使用しています。このビルドでは Subaru の Alpha Longitudinal は無効です。End to End、Enhanced Stops、カーブ速度コントローラーを使うには、StarPilot が加速とブレーキを制御する必要があります。"
+
+msgid "This camera is not saved for this segment."
+msgstr "このセグメントには、このカメラの映像が保存されていません。"
+
+msgid "This camera recording format is unsupported."
+msgstr "このカメラ映像の形式には対応していません。"
+
+msgid "This comma's name"
+msgstr "この comma の名前"
+
+msgid "This download job is no longer running"
+msgstr "このダウンロードジョブはすでに終了しています"
+
+msgid "This enables {}."
+msgstr "{} が有効になります。"
+
+msgid "This folder is empty."
+msgstr "このフォルダは空です。"
+
+msgid "This is a {} layout. It can only be imported into that editor."
+msgstr "これは {} 用のレイアウトです。その画面の編集でのみ読み込めます。"
+
+msgid "This item and its contents cannot be restored."
+msgstr "この項目とその中身は元に戻せません。"
+
+msgid "This layout does not fit this screen."
+msgstr "このレイアウトはこの画面に合いません。"
+
+msgid "This layout file is damaged."
+msgstr "このレイアウトファイルは破損しています。"
+
+msgid "This layout was made for a {} × {} screen. This StarPort screen is {} × {}."
+msgstr "このレイアウトは {} × {} の画面用です。この StarPort の画面は {} × {} です。"
+
+msgid "This may take up to\na minute..."
+msgstr "最大1分ほど\nかかります..."
+
+msgid "This may take up to\na minute{}"
+msgstr "最大1分ほど\nかかります{}"
+
+msgid "This model has no eGPU variant for this software version yet"
+msgstr "このソフトウェアバージョンに対応する eGPU 版は、このモデルにはまだありません"
+
+msgid "This model is not available for combining."
+msgstr "このモデルは組み合わせに使用できません。"
+
+msgid "This model is not available for this software version yet"
+msgstr "このモデルは、このソフトウェアのバージョンではまだ利用できません"
+
+msgid "This month's free relay allowance is used. Away from the comma's network, video is off until the 1st."
+msgstr "今月のリレーの無料枠を使い切りました。comma と同じネットワークにいないときは、来月1日まで映像を利用できません。"
+
+msgid "This month's free relay allowance is used. Footage and replays work on the comma's network until the 1st."
+msgstr "今月のリレーの無料枠を使い切りました。翌月1日までは、映像とリプレイは comma のネットワーク上でのみ視聴できます。"
+
+msgid "This month's free relay allowance is used. Route video works again on the 1st, or on the comma's network."
+msgstr "今月のリレーの無料枠を使い切りました。ルートの映像は翌月1日から、または comma のネットワーク上で再び視聴できます。"
+
+msgid "This name already exists. Choose another name or folder."
+msgstr "この名前はすでに存在します。別の名前かフォルダを選んでください。"
+
+msgid "This setup was not accepted. The startup log record tesla_preap_pedal_calibration has details."
+msgstr "この設定は受け付けられませんでした。詳細は起動ログの tesla_preap_pedal_calibration レコードを確認してください。"
+
+msgid "This shortcut requires Alpha Longitudinal. Reload Quick Select."
+msgstr "このショートカットには Alpha Longitudinal が必要です。クイック選択を再読み込みしてください。"
+
+msgid "This widget is hidden in this scenario."
+msgstr "このウィジェットはこのシナリオでは表示されません。"
+
+msgid "Through your Cloudflare relay"
+msgstr "Cloudflare リレー経由"
+
+msgid "Timed out"
+msgstr "タイムアウト"
+
+msgid "Timestamps use the device clock and may be inaccurate."
+msgstr "タイムスタンプはデバイスの時計に基づくため、正確でない場合があります。"
+
+msgid "Tmux is not installed in this build. Install a complete StarPilot build to use the live console."
+msgstr "このビルドには tmux がインストールされていません。ライブコンソールを使うには、完全な StarPilot のビルドをインストールしてください。"
+
+msgid "To pair?"
+msgstr "とペアリング？"
+
+msgid "To use StarPilot"
+msgstr "StarPilot を使えます"
+
+msgid "Too many bootstrap frames"
+msgstr "ブートストラップのフレームが多すぎます"
+
+msgid "Too many entries in the recording folder to verify deletion safely"
+msgstr "録画フォルダーの項目が多すぎるため、安全に削除できるかを確認できません"
+
+msgid "Traffic Personality"
+msgstr "渋滞のパーソナリティ"
+
+msgid "Traffic light"
+msgstr "信号"
+
+msgid "Tries a different model each drive"
+msgstr "ドライブごとに別のモデルを試します"
+
+msgid "Truncated WAV"
+msgstr "WAV が不完全です"
+
+msgid "Try this if your Ford SYNC screen goes back to its own screen about 20 seconds after wireless projection starts."
+msgstr "ワイヤレス投影の開始から約20秒後に、Ford SYNC が元の画面に戻ってしまう場合に試してください。"
+
+msgid "Turn Model Randomizer off before choosing a model"
+msgstr "モデルを選ぶ前に「モデルのランダム選択」をオフにしてください"
+
+msgid "Turn off Alpha Longitudinal from the next car start? Traffic-Aware Cruise Control will control the speed again."
+msgstr "次回の車の起動から Alpha Longitudinal をオフにしますか？Traffic-Aware Cruise Control が再び速度を制御します。"
+
+msgid "Turn on Alpha Longitudinal before changing turn slowdown distance."
+msgstr "右左折前の減速距離を変更する前に、Alpha Longitudinal をオンにしてください。"
+
+msgid "Turn on Alpha Longitudinal from the next car start?"
+msgstr "次回の車の起動から Alpha Longitudinal をオンにしますか？"
+
+msgid "Turn on Sync dashboard set speed in Vehicle Settings to use this action."
+msgstr "この操作を使うには、車両設定で「Tesla の設定速度を同期」をオンにしてください。"
+
+msgid "Turn on ignition to use"
+msgstr "イグニッションをオンにしてください"
+
+msgid "Turn on only if a Tesla Bosch radar is fitted on the radar bus. Radar leads then feed openpilot. If the radar reports a fault or stops answering, openpilot will not engage and shows an alert. Parked hardware setup. Applies after restart."
+msgstr "Tesla の Bosch レーダーがレーダーバスに取り付けられている場合にのみオンにしてください。レーダーが検出した先行車が openpilot に入力されます。レーダーが故障を報告したり応答しなくなったりすると、openpilot は作動せず、アラートを表示します。駐車中に行うハードウェア設定です。再起動後に反映されます。"
+
+msgid "Turn on only if the radar keeps reporting a hardware fault while it works. openpilot can then engage, but radar points stay out of speed control: it follows camera leads and shows the radar-not-ready warning. Other radar faults are unchanged. Parked hardware setup. Applies after restart."
+msgstr "レーダーが正常に動作しているのにハードウェア故障を報告し続ける場合にのみオンにしてください。openpilot は作動できるようになりますが、レーダーの検出点は速度制御に使われません。カメラで検出した先行車に追従し、レーダー準備未完了の警告を表示します。ほかのレーダー故障の扱いは変わりません。駐車中に行うハードウェア設定です。再起動後に反映されます。"
+
+msgid "Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here."
+msgstr "車の電源を入れて、車両の識別が終わるまでお待ちください。終わると、車両固有の設定がここに表示されます。"
+
+msgid "Turn slowdown distance is unavailable. Reconnecting…"
+msgstr "右左折前の減速距離を利用できません。再接続中…"
+
+msgid "Turn the car off and on again"
+msgstr "車の電源を入れ直してください"
+
+msgid "Turn the vehicle off before changing driving models"
+msgstr "運転モデルを変更する前に、車の電源を切ってください"
+
+msgid "Turn the vehicle off to watch the cameras"
+msgstr "カメラを見るには、車両の電源を切ってください"
+
+msgid "Turn the vehicle off to watch the cameras."
+msgstr "カメラ映像を見るには、車両の電源を切ってください。"
+
+msgid "Turning Left"
+msgstr "左折中"
+
+msgid "Turning Right"
+msgstr "右折中"
+
+msgid "Turns off the screen after this many minutes without a touch, an engagement change, or a new alert."
+msgstr "画面のタッチ、作動状態の変化、新しいアラートがないまま、この分数が過ぎると画面をオフにします。"
+
+msgid "Turns off visual spot monitoring and clears the selected window areas."
+msgstr "カメラによる死角監視をオフにし、選択した窓の範囲を消去します。"
+
+msgid "UI debug mode"
+msgstr "UI デバッグモード"
+
+msgid "Ui debug mode"
+msgstr "UI デバッグモード"
+
+msgid "Under 1 min"
+msgstr "1分未満"
+
+msgid "Uniden alerts"
+msgstr "Uniden のアラート"
+
+msgid "Uninstall openpilot"
+msgstr "openpilot をアンインストール"
+
+msgid "Unknown action"
+msgstr "不明な操作です"
+
+msgid "Unknown date"
+msgstr "日付不明"
+
+msgid "Unknown downloadable model"
+msgstr "不明なダウンロード対象のモデルです"
+
+msgid "Unknown laboratory action"
+msgstr "不明なモデルラボの操作です"
+
+msgid "Unknown laboratory model"
+msgstr "モデルラボのモデルが不明です"
+
+msgid "Unknown model accelerator"
+msgstr "不明なモデルアクセラレーターです"
+
+msgid "Unknown model action"
+msgstr "不明なモデル操作です"
+
+msgid "Unknown model artifact variant"
+msgstr "不明なモデルファイルのバリアントです"
+
+msgid "Unknown model download"
+msgstr "ダウンロード対象のモデルが不明です"
+
+msgid "Unknown model preference"
+msgstr "設定に不明なモデルが含まれています"
+
+msgid "Unknown or duplicate model"
+msgstr "不明または重複したモデルです"
+
+msgid "Unknown sound pack"
+msgstr "不明なサウンドパックです"
+
+msgid "Unlock doors"
+msgstr "ドアのロック解除"
+
+msgid "Unplug the adapter for 10 seconds"
+msgstr "アダプターを10秒間抜いてください"
+
+msgid "Unreadable saved settings"
+msgstr "保存済みの設定を読み込めません"
+
+msgid "Unregistered vehicle"
+msgstr "登録されていない車両です"
+
+msgid "Up to date"
+msgstr "最新です"
+
+msgid "Up to date, last checked never"
+msgstr "最新です（最終確認：なし）"
+
+msgid "Up to date, last checked previously"
+msgstr "最新です（以前に確認済み）"
+
+msgid "Up — full press"
+msgstr "上（全押し）"
+
+msgid "Up — half press"
+msgstr "上（半押し）"
+
+msgid "Update accepted"
+msgstr "アップデートを受け付けました"
+
+msgid "Update required"
+msgstr "アップデートが必要"
+
+msgid "Update stopped"
+msgstr "アップデートが停止しました"
+
+msgid "Update unavailable"
+msgstr "アップデートを利用できません"
+
+msgid "Updater failed\nto respond"
+msgstr "アップデーターが\n応答しません"
+
+msgid "Updating system"
+msgstr "システムをアップデート中"
+
+msgid "Updating weather…"
+msgstr "天気を更新中…"
+
+msgid "Upgrade\nto prime"
+msgstr "prime に\nアップグレード"
+
+msgid "Upgrade to prime"
+msgstr "prime にアップグレード"
+
+msgid "Use Auto AOL Engage / Disengage"
+msgstr "AOL の作動／解除音を自動にする"
+
+msgid "Use Auto Cruise Engage / Disengage"
+msgstr "クルーズの作動／解除音を自動にする"
+
+msgid "Use Auto Distracted Driver"
+msgstr "よそ見の注意音を自動にする"
+
+msgid "Use Auto Engagement Refused"
+msgstr "作動拒否音を自動にする"
+
+msgid "Use Auto General Prompt"
+msgstr "通知音を自動にする"
+
+msgid "Use Auto Immediate Warning"
+msgstr "緊急警告音を自動にする"
+
+msgid "Use Auto Soft Warning"
+msgstr "警告音を自動にする"
+
+msgid "Use StarPilot Widgets on/off"
+msgstr "StarPilot のウィジェット使用のオン/オフ"
+
+msgid "Use StarPilot's set speed for Tesla cruise control?"
+msgstr "Tesla のクルーズコントロールに StarPilot の設定速度を使いますか？"
+
+msgid "Use after\nnext reboot"
+msgstr "次回の再起動後に\n使用"
+
+msgid "Use metric units"
+msgstr "メートル法を使用"
+
+msgid "Use small model"
+msgstr "Small モデルを使用"
+
+msgid "Use the Tesla's cruise speed as StarPilot's set speed?"
+msgstr "Tesla のクルーズ速度を StarPilot の設定速度として使いますか？"
+
+msgid "User data partition\ncould not be mounted"
+msgstr "ユーザーデータの\nパーティションをマウントできません"
+
+msgid "Using Camera Lead"
+msgstr "カメラで先行車を検出中"
+
+msgid "Using a wireless adapter? Choose Wireless adapter and pair the adapter first, then tap Pair car to pair this car."
+msgstr "ワイヤレスアダプターをお使いの場合は、「ワイヤレスアダプター」を選んで先にアダプターをペアリングし、そのあと「車をペアリング」をタップしてこの車をペアリングしてください。"
+
+msgid "Using the downloaded version available offline."
+msgstr "ダウンロード済みのバージョンをオフラインで使用します。"
+
+msgid "Vehicle Selection is set to a fixed car. Set it to Auto: this car must be identified from its CAN traffic."
+msgstr "車両の選択が特定の車種に固定されています。「自動」に設定してください。この車は CAN 通信から識別する必要があります。"
+
+msgid "Vehicle makes"
+msgstr "車両メーカー"
+
+msgid "Vehicle not identified yet."
+msgstr "車両はまだ識別されていません。"
+
+msgid "Vehicle-specific controls"
+msgstr "車種別の設定"
+
+msgid "Verifying build"
+msgstr "ビルドを検証中"
+
+msgid "Video couldn't connect. Join the comma's network or check your relay settings."
+msgstr "映像に接続できませんでした。comma のネットワークに接続するか、リレーの設定を確認してください。"
+
+msgid "Video is unavailable."
+msgstr "映像を利用できません。"
+
+msgid "Wait for the model download to finish"
+msgstr "モデルのダウンロードが終わるまでお待ちください"
+
+msgid "Wait for the model download to finish before deleting a model"
+msgstr "モデルのダウンロードが終わるのを待ってから削除してください"
+
+msgid "Wait for the model download to finish before selecting a model"
+msgstr "モデルを選ぶ前に、モデルのダウンロードが終わるまでお待ちください"
+
+msgid "Waiting for\ninternet..."
+msgstr "インターネット\n接続を待機中..."
+
+msgid "Waiting for fresh alerts"
+msgstr "新しいアラートを待機中"
+
+msgid "Waiting for fresh vehicle status. Update controls are paused."
+msgstr "最新の車両の状態を待っています。アップデートの操作は一時停止中です。"
+
+msgid "Waiting for restart"
+msgstr "再起動待ち"
+
+msgid "Waiting for the Comma Pedal"
+msgstr "Comma Pedal を待機中"
+
+msgid "Waiting for the comma to confirm Offroad status…"
+msgstr "comma の停車中状態の確認を待っています…"
+
+msgid "Waiting for the device to confirm the last action…"
+msgstr "デバイスが直前の操作を確認するのを待っています…"
+
+msgid "Waiting for the driving process to report its loaded model."
+msgstr "走行プロセスから読み込み済みモデルの報告を待っています。"
+
+msgid "Waiting for vehicle data · More settings appear when StarPilot recognizes a supported vehicle."
+msgstr "車両データを待っています · StarPilot が対応車両を認識すると、ほかの設定も表示されます。"
+
+msgid "Waiting to confirm offroad status"
+msgstr "停車中かどうかの確認を待っています"
+
+msgid "Waiting to confirm the offline map change…"
+msgstr "オフライン地図の変更の確定を待っています…"
+
+msgid "Wake comma with Tesla"
+msgstr "Tesla と連動して comma を起動"
+
+msgid "Warning color"
+msgstr "警告の色"
+
+msgid "Warning delay"
+msgstr "警告の遅延"
+
+msgid "Watch again"
+msgstr "もう一度見る"
+
+msgid "Watch live"
+msgstr "ライブで見る"
+
+msgid "Weights the planner's penalty for entering a lead vehicle's buffer. Higher values discourage smaller gaps; not a safety limit. Blends toward Aggressive as speed rises in Traffic mode."
+msgstr "先行車の緩衝距離に入ることに対する、プランナーのペナルティの重みです。値を大きくすると車間を詰めにくくなります。安全上の制限ではありません。渋滞モードでは、速度が上がるにつれてアグレッシブに近づきます。"
+
+msgid "Wheel & vehicle"
+msgstr "ハンドルと車両"
+
+msgid "Where the video goes"
+msgstr "映像の経路"
+
+msgid "Wi-Fi & cellular"
+msgstr "Wi-Fi とモバイル回線"
+
+msgid "Wired (USB) cars"
+msgstr "有線（USB）接続の車"
+
+msgid "Wireless adapters"
+msgstr "ワイヤレスアダプター"
+
+msgid "With Alpha Longitudinal enabled, StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control. In End to End, it can also slow for bends and try to stop at red lights and stop signs."
+msgstr "Alpha Longitudinal を有効にすると、StarPilot が Traffic-Aware Cruise Control に代わって加速とブレーキを制御します。End to End では、カーブで減速したり、赤信号や一時停止の標識で停止を試みたりすることもあります。"
+
+msgid "You can choose a vehicle manually below while offroad."
+msgstr "オフロード中は、下で車両を手動で選べます。"
+
+msgid "Your Bluetooth speaker"
+msgstr "お使いの Bluetooth スピーカー"
+
+msgid "Your car needs to be paired too"
+msgstr "車のペアリングも必要です"
+
+msgid "and the"
+msgstr "と"
+
+msgid "automatic updates"
+msgstr "自動アップデート"
+
+msgid "check alerts"
+msgstr "アラートを確認"
+
+msgid "check for updates"
+msgstr "アップデートを確認"
+
+msgid "eGPU variant deleted"
+msgstr "eGPU 版を削除しました"
+
+msgid "eSIM error"
+msgstr "eSIM エラー"
+
+msgid "findingAccepted(idea))\">Accepted findings stay eligible for Auto Learn. Review the other suggested values below."
+msgstr "findingAccepted(idea))\">承認した検出結果も Auto Learn の対象のままです。そのほかの提案値は下で確認してください。"
+
+msgid "for networks"
+msgstr "Wi-Fi ネットワーク"
+
+msgid "is fine."
+msgstr "と表示されたら、そのウィンドウを閉じてかまいません。"
+
+msgid "is saved for offline installation. Select it below to install."
+msgstr "はオフラインインストール用に保存されています。インストールするには、下で選択してください。"
+
+msgid "items"
+msgstr "件"
+
+msgid "just now"
+msgstr "たった今"
+
+msgid "openpilot saves the new calibration only if the reading is sensible. If it is not, nothing is changed and you can try again."
+msgstr "openpilot は、読み取り値が妥当な場合にのみ新しいキャリブレーションを保存します。妥当でない場合は何も変更されないので、もう一度やり直せます。"
+
+msgid "openpilot steers and drives the pedal interceptor."
+msgstr "openpilot がステアリングを操作し、ペダルインターセプターを制御します。"
+
+msgid "openpilot steers and slows with regen through the car's cruise; the driver brakes."
+msgstr "openpilot がステアリングを操作し、車のクルーズを通じて回生で減速します。ブレーキはドライバーが操作します。"
+
+msgid "openpilot steers; speed stays with the car's own cruise."
+msgstr "openpilot がステアリングを操作します。速度は車の純正クルーズが制御します。"
+
+msgid "restart device"
+msgstr "デバイスを再起動"
+
+msgid "segment {}"
+msgstr "セグメント {}"
+
+msgid "up to date, last checked previously"
+msgstr "最新です（以前に確認済み）"
+
+msgid "update and restart"
+msgstr "アップデートして再起動"
+
+msgid "update selected branch"
+msgstr "選択したブランチにアップデート"
+
+msgid "waiting for disengagement"
+msgstr "解除待ち"
+
+msgid "{} Go Offroad in Park?"
+msgstr "P レンジでのオフロード切り替えを「{}」にしますか？"
+
+msgid "{} Tesla Co-op Steering the next time the car starts?"
+msgstr "次回の車の起動から、Tesla 協調ステアリングを「{}」にしますか？"
+
+msgid "{} download not published"
+msgstr "{} 用のダウンロードは未公開"
+
+msgid "{} installed · {} in catalog"
+msgstr "インストール済み {} · カタログ {}"
+
+msgid "{} is hidden in this scenario. Choose General preview to arrange it."
+msgstr "{} はこのシナリオでは表示されません。配置するには「通常のプレビュー」を選んでください。"
+
+msgid "{} routes could not be deleted. Stop any recordings or replay and try again."
+msgstr "{}件のルートを削除できませんでした。録画やリプレイを停止してから、もう一度お試しください。"
+
+msgid "{} shown · {}{} stored"
+msgstr "{}件を表示 · 使用容量 {}{}"
+
+msgid "{} · Event {}"
+msgstr "{} · イベント {}"
+
+msgid "{} · from the Jetlink app"
+msgstr "{} · Jetlink アプリで選択"
+
+msgid "{}Downloaded {}"
+msgstr "{}ダウンロード {}"
+
+msgid "{}d ago"
+msgstr "{}日前"
+
+msgid "{}h ago"
+msgstr "{}時間前"
+
+msgid "{}m ago"
+msgstr "{}分前"
+
+msgid "{}–{} km/h offset"
+msgstr "{}〜{} km/h のオフセット"
+
+msgid "{}–{} mph offset"
+msgstr "{}〜{} mph のオフセット"
