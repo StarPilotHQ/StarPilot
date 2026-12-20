@@ -373,6 +373,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       return software_operations_source
 
   def software_snapshot(*, include_history=True):
+    if software_source is None:
+      status, operations = software_owner().snapshot_with_status(include_history=include_history)
+      return {**status, 'operations': operations}
     result = (software_source if software_source is not None else SoftwareStatus()).snapshot()
     if software_source is None or software_operations_source is not None:
       operations = software_owner().snapshot() if include_history else software_owner().snapshot(include_history=False)
@@ -2637,12 +2640,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             if self.settings_session() != identity:
               self.json(401, {'error': 'Sign in to Galaxy'})
               return
-            result = software_owner().action(payload['action'], payload,
-                                              authorized=lambda: self.settings_session() == identity)
+            owner = software_owner()
+            if software_source is None:
+              status, result = owner.action_with_status(payload['action'], payload,
+                                                       authorized=lambda: self.settings_session() == identity)
+            else:
+              result = owner.action(payload['action'], payload, authorized=lambda: self.settings_session() == identity)
           if payload['action'] in ('save-me', 'restart'):
             self.json(200, result)
             return
-          result = {**(software_source if software_source is not None else SoftwareStatus()).snapshot(), 'operations': result}
+          result = {**(software_source.snapshot() if software_source is not None else status), 'operations': result}
         except SoftwareOperationError as error:
           if self.settings_session() == identity:
             self.json(error.status, {'error': str(error)})
