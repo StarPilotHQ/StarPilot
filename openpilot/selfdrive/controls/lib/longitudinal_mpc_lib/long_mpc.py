@@ -86,7 +86,8 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
     return None
 
   try:
-    if not np.isfinite(float(model_lead.prob)) or float(model_lead.prob) <= 0.5:
+    prob = float(model_lead.prob)
+    if not math.isfinite(prob) or prob <= 0.5:
       return None
     trajectory = np.asarray((model_lead.x, model_lead.v, model_lead.y, model_lead.t, model_lead.a), dtype=np.float64)
   except (AttributeError, TypeError, ValueError):
@@ -100,7 +101,7 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
 
   raw_d_rel = float(getattr(radar_lead, "dRel", float("nan")))
   raw_v_lead = float(getattr(radar_lead, "vLead", float("nan")))
-  if not np.isfinite(raw_d_rel) or not np.isfinite(raw_v_lead):
+  if not math.isfinite(raw_d_rel) or not math.isfinite(raw_v_lead):
     return None
 
   # A predicted departure cannot override a radar lead still measured stopped.
@@ -108,7 +109,7 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
     return None
 
   raw_accel = float(getattr(radar_lead, "aLeadK", float("nan")))
-  if not np.isfinite(raw_accel) or not np.isfinite(v_ego):
+  if not math.isfinite(raw_accel) or not np.isfinite(v_ego):
     return None
   raw_lead_brake = max(0.0, -raw_accel)
   closing_speed = max(0.0, float(v_ego) - raw_v_lead)
@@ -126,8 +127,8 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
   a = clip_float64(raw_accel, -10.0, 5.0)
   radar_a = a * np.exp(-tau * T_IDXS_SQUARED / 2.0)
   radar_xv = integrate_lead(x, v, radar_a)
-  model_a = np.interp(T_IDXS, LEAD_T_IDXS_MODEL, np.clip(model_a, -10.0, CLIP_MODEL_LEAD_ACCEL))
-  fused_a = np.clip(model_a + (a - model_a[0]) * RADAR_RESIDUAL_W, -10.0, np.maximum(radar_a, CLIP_MODEL_LEAD_ACCEL))
+  model_a = np.interp(T_IDXS, LEAD_T_IDXS_MODEL, model_a.clip(-10.0, CLIP_MODEL_LEAD_ACCEL))
+  fused_a = (model_a + (a - model_a[0]) * RADAR_RESIDUAL_W).clip(-10.0, np.maximum(radar_a, CLIP_MODEL_LEAD_ACCEL))
   fused_xv = integrate_lead(x, v, fused_a)
 
   radar_obstacle = radar_xv[0, 0] + get_stopped_equivalence_factor(radar_xv[0, 1], brake=max(-ACCEL_MIN, -a))
@@ -227,15 +228,17 @@ class ModelLeadHistory:
       return
     self.latest_stamp = stamp
     self.frames = {key: value for key, value in self.frames.items() if stamp - key <= 150_000_000}
-    if len(model.leadsV3) < 2:
+    candidates = model.leadsV3
+    if len(candidates) < 2:
       return
     leads = []
     for index in range(2):
-      lead = model.leadsV3[index]
-      if any(len(getattr(lead, field)) != len(LEAD_T_IDXS_MODEL) for field in ('x', 'y', 'v', 't')):
+      lead = candidates[index]
+      x, y, v, t = lead.x, lead.y, lead.v, lead.t
+      if not len(x) == len(y) == len(v) == len(t) == len(LEAD_T_IDXS_MODEL):
         return
-      leads.append(LeadHorizon(prob=float(lead.prob), x=tuple(map(float, lead.x)), y=tuple(map(float, lead.y)),
-                               v=tuple(map(float, lead.v)), t=tuple(map(float, lead.t)), a=tuple(map(float, lead.a))))
+      leads.append(LeadHorizon(prob=float(lead.prob), x=tuple(map(float, x)), y=tuple(map(float, y)),
+                               v=tuple(map(float, v)), t=tuple(map(float, t)), a=tuple(map(float, lead.a))))
     self.frames[stamp] = ModelHorizon(stamp, receipt, int(model.timestampEof),
       HorizonVelocity((float(model.velocity.x[0]),)), tuple(leads))
     while len(self.frames) > 4:
