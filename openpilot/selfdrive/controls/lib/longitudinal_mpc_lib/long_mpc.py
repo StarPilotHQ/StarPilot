@@ -59,6 +59,8 @@ MAX_T = 10.0
 T_IDXS_LST = [index_function(idx, max_val=MAX_T, max_idx=N) for idx in range(N+1)]
 
 T_IDXS = np.array(T_IDXS_LST)
+T_IDXS_SQUARED = T_IDXS ** 2
+A_CHANGE_WEIGHTS = np.interp(T_IDXS, [0.0, 1.0, 2.0], [1.0, 1.0, 0.0])
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 MIN_X_LEAD_FACTOR = 0.5
@@ -124,10 +126,10 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
   if not math.isfinite(tau) or tau < 0.0:
     return None
   min_x = MIN_X_LEAD_FACTOR * (v_ego + raw_v_lead) * (v_ego - raw_v_lead) / (-ACCEL_MIN * 2.0)
-  x = np.clip(raw_d_rel, min_x, 1e8)
-  v = np.clip(raw_v_lead, 0.0, 1e8)
-  a = np.clip(raw_accel, -10.0, 5.0)
-  radar_a = a * np.exp(-tau * T_IDXS**2 / 2.0)
+  x = clip_float64(raw_d_rel, min_x, 1e8)
+  v = clip_float64(raw_v_lead, 0.0, 1e8)
+  a = clip_float64(raw_accel, -10.0, 5.0)
+  radar_a = a * np.exp(-tau * T_IDXS_SQUARED / 2.0)
   radar_xv = integrate_lead(x, v, radar_a)
   model_a = np.interp(T_IDXS, LEAD_T_IDXS_MODEL, np.clip(model_a, -10.0, CLIP_MODEL_LEAD_ACCEL))
   fused_a = np.clip(model_a + (a - model_a[0]) * RADAR_RESIDUAL_W, -10.0, np.maximum(radar_a, CLIP_MODEL_LEAD_ACCEL))
@@ -145,9 +147,12 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
 
 
 def integrate_lead(x, v, acceleration):
-  speed = np.clip(v + np.cumsum(T_DIFFS * acceleration), 0.0, 1e8)
-  distance = x + np.cumsum(T_DIFFS * speed)
-  return np.column_stack((distance, speed))
+  speed = (v + (T_DIFFS * acceleration).cumsum()).clip(0.0, 1e8)
+  distance = x + (T_DIFFS * speed).cumsum()
+  trajectory = np.empty((len(speed), 2), dtype=distance.dtype)
+  trajectory[:, 0] = distance
+  trajectory[:, 1] = speed
+  return trajectory
 
 
 def lead_horizon_matches(model_lead, lead, v_ego, model_v_ego):
@@ -489,7 +494,7 @@ class LongitudinalMpc:
     for i in range(N):
       # TODO don't hardcode A_CHANGE_COST idx
       # reduce the cost on (a-a_prev) later in the horizon.
-      W[4,4] = cost_weights[4] * np.interp(T_IDXS[i], [0.0, 1.0, 2.0], [1.0, 1.0, 0.0])
+      W[4,4] = cost_weights[4] * A_CHANGE_WEIGHTS[i]
       self.solver.cost_set(i, 'W', W)
     # Setting the slice without the copy make the array not contiguous,
     # causing issues with the C interface.
@@ -537,7 +542,7 @@ class LongitudinalMpc:
 
   @staticmethod
   def extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau):
-    a_lead_traj = a_lead * np.exp(-a_lead_tau * (T_IDXS**2)/2.)
+    a_lead_traj = a_lead * np.exp(-a_lead_tau * T_IDXS_SQUARED/2.)
     return integrate_lead(x_lead, v_lead, a_lead_traj)
 
   def process_lead(self, lead, model_lead=None, *, model_v_ego=None):
