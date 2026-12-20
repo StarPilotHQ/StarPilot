@@ -198,11 +198,18 @@ class TorqueEstimator(ParameterEstimator):
         t = msg.timestamp * 1e-9
         # Check the same lag-adjusted interval for engagement and driver override.
         window = np.arange(t - MIN_ENGAGE_BUFFER, t + self.lag, DT_MDL)
-        lat_active = np.interp(window, self.raw_points['carControl_t'], self.raw_points['lat_active']).astype(bool)
-        steer_override = np.interp(window, self.raw_points['carState_t'], self.raw_points['steer_override']).astype(bool)
-        vego = np.interp(t, self.raw_points['carState_t'], self.raw_points['vego'])
-        steer = np.interp(t, self.raw_points['carOutput_t'], self.raw_points['steer_torque']).item()
-        if all(lat_active) and not any(steer_override) and (vego > MIN_VEL) and (abs(steer) > STEER_MIN_THRESHOLD):
+        points = self.raw_points
+        active = np.interp(window, np.fromiter(points['carControl_t'], float), np.fromiter(points['lat_active'], float))
+        if not active.all():
+          return
+        state_t = np.fromiter(points['carState_t'], float)
+        if np.interp(window, state_t, np.fromiter(points['steer_override'], float)).any():
+          return
+        vego = np.interp(t, state_t, np.fromiter(points['vego'], float))
+        if not (vego > MIN_VEL):
+          return
+        steer = np.interp(t, np.fromiter(points['carOutput_t'], float), np.fromiter(points['steer_torque'], float)).item()
+        if abs(steer) > STEER_MIN_THRESHOLD:
           yaw_rate = self.calibrator.calibrated_angular_velocity(msg).yaw
           roll = np.float64(msg.orientationNED.x)
           lateral_acc = (vego * yaw_rate) - (np.sin(roll) * ACCELERATION_DUE_TO_GRAVITY).item()
