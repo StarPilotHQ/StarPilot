@@ -617,9 +617,12 @@ class Controls:
     actuators.longControlState = self.LoC.long_control_state
 
     # Enable blinkers while lane changing
-    if model_v2.meta.laneChangeState != LaneChangeState.off:
-      CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
-      CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
+    model_meta = model_v2.meta
+    lane_change_state = model_meta.laneChangeState
+    lane_change_active = lane_change_state != LaneChangeState.off
+    if lane_change_active:
+      CC.leftBlinker = model_meta.laneChangeDirection == LaneChangeDirection.left
+      CC.rightBlinker = model_meta.laneChangeDirection == LaneChangeDirection.right
 
     if not CC.latActive:
       self.LaC.reset()
@@ -672,13 +675,15 @@ class Controls:
     if cycle_timing is not None:
       cycle_timing.mark()
     # Steering PID loop and lateral MPC
+    model_action = model_v2.action
+    model_checks_ok = self.sm.all_checks(['modelV2'])
     # Reset desired curvature to current to avoid violating the limits on engage
     if self.sm.valid['lateralManeuverPlan']:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
-      new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      new_desired_curvature = model_action.desiredCurvature if CC.latActive else self.curvature
       if (CC.latActive and self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_PRIUS_TSS2 and
-          self.lateral_controller_selection.mode == ControllerMode.STARPILOT and self.sm.all_checks(['modelV2']) and
+          self.lateral_controller_selection.mode == ControllerMode.STARPILOT and model_checks_ok and
           CS.canValid and not (CS.canTimeout or CS.steeringPressed or CS.steeringDisengage or CS.steerFaultTemporary or
                                CS.steerFaultPermanent or CS.leftBlinker or CS.rightBlinker or CS.brakePressed)):
         new_desired_curvature = reconcile_prius_path(model_v2, new_desired_curvature, v_ego)
@@ -698,15 +703,15 @@ class Controls:
                             CS.steeringTorque * direction < 0 and self.curvature * direction > CURVATURE_HOLD_CONFIRM_MIN),
       lateral_active=CC.latActive, curvature=self.curvature)
     automatic_turn = self.turn_initiation_preferences.sample(lane_policy_now_ns,
-      signaling=bool(CS.leftBlinker or CS.rightBlinker), maneuver_active=model_v2.meta.laneChangeState != LaneChangeState.off)
+      signaling=bool(CS.leftBlinker or CS.rightBlinker), maneuver_active=lane_change_active)
     turn_admitted = self.turn_unlock.permits(unlocked=unlocked, automatic=automatic_turn,
       lateral_ready=CC.latActive and not CS.steeringPressed and self.sm.all_checks(['modelV2', 'longitudinalPlan']),
-      stopping=model_v2.action.shouldStop or long_plan.shouldStop, driver_braking=CS.brakePressed,
+      stopping=model_action.shouldStop or long_plan.shouldStop, driver_braking=CS.brakePressed,
       blindspot=CS.leftBlindspot if direction < 0 else CS.rightBlindspot)
     rolling = math.isfinite(v_ego) and v_ego > max(0.1 * CV.MPH_TO_MS, self.CP.minSteerSpeed)
     assist_ready = (
       assist
-      and self.sm.all_checks(['modelV2'])
+      and model_checks_ok
       and CC.latActive
       and not CS.steerFaultTemporary
       and not CS.steerFaultPermanent
@@ -731,7 +736,7 @@ class Controls:
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(False, v_ego, CS.standstill)
     if not assist_ready and legacy_2025:
       subaru_gear_ok = CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low, car.CarState.GearShifter.manumatic)
-      if self.sm.all_checks(['modelV2']) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
+      if model_checks_ok and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
         self.subaru_twitch_guard_armed = update_twitch_guard(self.subaru_twitch_guard_armed, v_ego, CS.standstill)
         if CC.latActive and not CS.leftBlinker and not CS.rightBlinker and self.subaru_twitch_guard_armed:
           new_desired_curvature = limit_curvature_to_plan(model_v2, new_desired_curvature, v_ego, min_reach=4.0)
@@ -746,7 +751,7 @@ class Controls:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
         self.LaC.chronos_active = (self.volkswagen_smoothing.chronos_active and not model_v2.big and
-                                           self.sm.all_checks(['modelV2']))
+                                           model_checks_ok)
 
     if self.highway_smoothing_supported:
       preferences = getattr(self, "live_steering_preferences", None)
@@ -755,7 +760,7 @@ class Controls:
       elif self.sm.frame % 100 == 0:
         self.highway_gain = read_gain(self.params, self.CP)
       predicted = None
-      if self.sm.all_checks(['modelV2']):
+      if model_checks_ok:
         predicted = self.highway_correction_gain.predict(model_v2)
       # before lane centering so its guard measures only its own correction against the smoothed base
       new_desired_curvature = self.highway_correction_gain.update(
@@ -767,7 +772,7 @@ class Controls:
           CS.leftBlinker
           or CS.rightBlinker
           or CS.steeringPressed
-          or model_v2.meta.laneChangeState != LaneChangeState.off
+          or lane_change_active
           or self.sm.valid['lateralManeuverPlan']
         ),
         predicted=predicted,
@@ -798,7 +803,7 @@ class Controls:
         LaneCenteringInput(
           model=model_v2,
           model_sample_id=self.sm.logMonoTime['modelV2'],
-          model_valid=bool(self.sm.all_checks(['modelV2'])),
+          model_valid=model_checks_ok,
           base_curvature=new_desired_curvature,
           speed_mps=v_ego,
           mode=lane_centering.mode,
@@ -819,10 +824,10 @@ class Controls:
     turn_now_ns, turn_boot_ns, turn_skew_ns = paired_clocks_ns()
     intersection_turn = self.lane_change_smoother.turn_evidence.observe(
       self.sm, model_v2, model_ns=int(self.sm.logMonoTime["modelV2"]), now_ns=turn_now_ns, now_boot_ns=turn_boot_ns,
-      valid=bool(self.sm.all_checks(["modelV2"])), enabled=assist_ready and turn_admitted, clock_skew_ns=turn_skew_ns)
+      valid=model_checks_ok, enabled=assist_ready and turn_admitted, clock_skew_ns=turn_skew_ns)
     factor = self.lane_change_smoother.factor(
-      active=bool(CC.latActive and CS.canValid and not CS.canTimeout and self.sm.all_checks(['modelV2']) and self.lane_change_policy.enabled),
-      lane_change_state=model_v2.meta.laneChangeState,
+      active=bool(CC.latActive and CS.canValid and not CS.canTimeout and model_checks_ok and self.lane_change_policy.enabled),
+      lane_change_state=lane_change_state,
       speed=v_ego,
       minimum_speed=self.lane_change_policy.minimum_speed_mps,
       duration=self.lane_change_policy.duration_s,
@@ -878,7 +883,7 @@ class Controls:
           desired_curvature=self.desired_curvature,
           curvature_limited=curvature_limited,
           lat_delay=lat_delay,
-          raw_model_curvature=model_v2.action.desiredCurvature,
+          raw_model_curvature=model_action.desiredCurvature,
           model_source_ns=int(self.sm.logMonoTime['modelV2']),
         )
       except Exception:
