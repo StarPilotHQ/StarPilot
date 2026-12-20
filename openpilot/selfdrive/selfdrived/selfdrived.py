@@ -30,6 +30,10 @@ from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import CalibratedDynamics, PoseCalibrator
 from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, EngagementAlert, Priority as AlertPriority
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
+from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
+from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
+from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
+from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
 from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState, EVENT_TYPE as FORCE_STOP_HOLD
 from openpilot.selfdrive.selfdrived.helpers import (ExcessiveActuationCheck, jetlink_in_control, jetlink_lost_alert,
@@ -73,6 +77,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import HARDWARE
 
 REPLAY = "REPLAY" in os.environ
+SUBARU_2025_ALERT_CARS = FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}
 SIMULATION = "SIMULATION" in os.environ
 TESTING_CLOSET = "TESTING_CLOSET" in os.environ
 
@@ -1126,7 +1131,7 @@ class SelfdriveD:
            qualified_gm(self.CP) and not sample.cruiseState.available or
            (sample.gearShifter not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.sport,
                                        car.CarState.GearShifter.low, car.CarState.GearShifter.brake) and
-            not (self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and
+            not (self.CP.carFingerprint in SUBARU_2025_ALERT_CARS and
                  sample.gearShifter == car.CarState.GearShifter.manumatic))
            for sample, valid in samples):
       return 0
@@ -1344,7 +1349,6 @@ class SelfdriveD:
       self.AM.alerts.pop(shift_alert_type, None)
     now_ns = time.monotonic_ns()
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
-    from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
     side_detector_only = False
     if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
@@ -1361,7 +1365,6 @@ class SelfdriveD:
       alerts.append(blindspot)
     else:
       self.AM.alerts.pop(BSM_ALERT, None)
-    from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery
     if not hasattr(self, 'departure_alert_delivery'):
       self.departure_alert_delivery = DepartureAlertDelivery()
     departure = self.departure_alert_delivery.sample(
@@ -1416,7 +1419,6 @@ class SelfdriveD:
       alerts.append(alert)
     else:
       clear_event_types.add(FORCE_STOP_HOLD)
-    from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
     if not hasattr(self, 'radar_recovery_notification'):
       self.radar_recovery_notification = RecoveryNotification()
     recovery = self.radar_recovery_notification
@@ -1452,7 +1454,7 @@ class SelfdriveD:
       # Saturation is already ignored during override; retire its held presentation too.
       alerts = [alert for alert in alerts if alert.alert_type != 'steerSaturated/warning']
       self.AM.alerts.pop('steerSaturated/warning', None)
-    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
+    if self.CP.carFingerprint in SUBARU_2025_ALERT_CARS:
       alerts = [alert for alert in alerts if alert.alert_type not in ("pcmEnable/enable", "pcmDisable/userDisable")]
       self.AM.alerts.pop("pcmEnable/enable", None)
       self.AM.alerts.pop("pcmDisable/userDisable", None)
@@ -1473,16 +1475,17 @@ class SelfdriveD:
           chime.event_type = "legacy2025AolChime"
           self.AM.alerts.pop("legacy2025AolDisengage/userDisable" if green_wheel_active else "legacy2025AolEngage/enable", None)
           alerts.append(chime)
-    from openpilot.starpilot.audio.departure_alert import protect_safety_alerts
     retained = ()
     if departure:
       retained = tuple(entry.alert for entry in self.AM.alerts.values()
                        if entry.alert is not None and entry.active(self.sm.frame) and entry.alert.event_type not in clear_event_types)
-    alerts = protect_safety_alerts(alerts, retained=retained)
-    retained_types = {alert.alert_type for alert in alerts}
-    for alert_type in DEPARTURE_ALERTS:
-      if alert_type not in retained_types:
-        self.AM.alerts.pop(alert_type, None)
+    if alerts:
+      alerts = protect_safety_alerts(alerts, retained=retained)
+    if departure:
+      retained_types = {alert.alert_type for alert in alerts}
+      for alert_type in DEPARTURE_ALERTS:
+        if alert_type not in retained_types:
+          self.AM.alerts.pop(alert_type, None)
     shutdown_popup = 'accFaulted/permanent'
     if any(alert.alert_type == shutdown_popup for alert in alerts):
       from openpilot.selfdrive.selfdrived.events import parked_cruise_shutdown
@@ -1498,7 +1501,6 @@ class SelfdriveD:
       from openpilot.starpilot.car.gm.events import current_regen_gear, regen_gear_alert_text
       if current_regen_gear(self.sm, self.aol_car_state_log_ns):
         self.AM.current_alert = regen_gear_alert_text(self.AM.current_alert)
-    from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
     if not hasattr(self, 'availability_warning_delivery'):
       self.availability_warning_delivery = AvailabilityWarningDelivery()
     selected = self.AM.current_alert
