@@ -134,7 +134,7 @@ class StopFrame:
   slow_point_m: float | None = None
   model_acceleration_mps2: float = 0.
   secondary_lead: bool = False
-  standstill_path_clear: bool = False
+  invalid_launch_path: bool = False
 
 
 @dataclass(frozen=True)
@@ -504,8 +504,8 @@ class EnhancedStop:
       elif not self.standstill_clear_ns:
         self.standstill_clear_ns = now
     hold_expired = self.standstill_reason not in (None, 'sign', 'manual') and (
-      # A missing path cannot clear a stationary hold just because the timer elapsed.
-      (not frame.standstill or available or frame.standstill_path_clear) and now - self.standstill_since_ns >= STANDSTILL_HOLD_NS or
+      # A malformed launch forecast cannot clear a stationary hold on timeout.
+      not frame.invalid_launch_path and now - self.standstill_since_ns >= STANDSTILL_HOLD_NS or
       self.standstill_clear_ns > 0 and now - self.standstill_clear_ns >= STANDSTILL_CLEAR_NS)
     if held_before and frame.standstill and frame.resume_requested:
       self.resume_until_ns = now + 6_000_000_000

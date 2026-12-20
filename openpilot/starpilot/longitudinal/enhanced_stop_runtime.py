@@ -210,10 +210,9 @@ class EnhancedStopRuntime:
         self.light.reset()
         self.lead.reset()
       takeoff_observed, takeoff_light = perception_available, bool(light_context)
-      fallback = None
-      if not perception_available and (takeoff_enabled or (car.standstill and self.policy.forcing)):
+      if takeoff_enabled and not perception_available:
         fallback = standstill_takeoff_light(model, car)
-        if takeoff_enabled and fallback is not None:
+        if fallback is not None:
           takeoff_observed, takeoff_light = True, fallback and not departed
       if takeoff_enabled and not self.enabled:
         # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
@@ -247,7 +246,10 @@ class EnhancedStopRuntime:
                         tracked is not None and tracked.tracked is True, bool(lead.present), float(lead.dRel), float(lead.vLead),
                         raw_curve[1] if raw_curve is not None else False, curvature[0] if curvature is not None else None,
                         bool(car.leftBlinker or car.rightBlinker), float(car.steeringAngleDeg), resume_requested=resume_requested,
-                        perception_available=perception_available, standstill_path_clear=fallback is False,
+                        perception_available=perception_available,
+                        invalid_launch_path=bool(car.standstill and self.policy.forcing and horizon is None and
+                                                 not model.action.shouldStop and len(model.position.x) and
+                                                 standstill_clear_horizon(model) is None),
                         sign=dashboard_sign or vision_fresh,
                         dashboard_sign=dashboard_sign, vision_distance_m=vision_distance, always_hold=self.always_hold,
                         acceleration_mps2=float(car.aEgo), actuator_delay_s=float(cp.longitudinalActuatorDelay),
