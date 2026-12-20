@@ -1448,7 +1448,7 @@ export const OnroadLayoutPage = {
     displaySettingRow(row) {
       const blocked = row.requires && this.displayValue(row.requires) !== "On"
       return {
-        label: row.key === "LeadInfo" ? "Lead readout" : row.label,
+        label: row.key === "HideLeadMarker" ? "Show Lead Indicator" : row.key === "LeadInfo" ? "Lead readout" : row.label,
         value: this.displayValue(row.key), choices: row.choices, available: this.displayAvailable(row),
         reason: blocked ? "Turn on Lead Indicator first" : row.reason, action: true
       }

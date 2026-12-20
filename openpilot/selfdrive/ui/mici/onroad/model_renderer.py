@@ -48,6 +48,7 @@ LANE_LINE_COLORS = {
 
 class ModelRenderer(PathMarkers, ModelGeometry, Widget):
   LINE_PX = (2, 4)
+  SPLIT_ORBIT = True
   LEAD_INFO_FONT = 32
 
   def __init__(self):
