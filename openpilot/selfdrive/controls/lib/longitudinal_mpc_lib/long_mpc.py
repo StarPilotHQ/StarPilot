@@ -10,6 +10,7 @@ from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE, STOP_DISTANCE
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.scalar_clip import clip_float64
 from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
@@ -559,9 +560,9 @@ class LongitudinalMpc:
     # MPC will not converge if immediate crash is expected
     # Clip lead distance to what is still possible to brake for
     min_x_lead = MIN_X_LEAD_FACTOR * (v_ego + v_lead) * (v_ego - v_lead) / (-ACCEL_MIN * 2)
-    x_lead = np.clip(x_lead, min_x_lead, 1e8)
-    v_lead = np.clip(v_lead, 0.0, 1e8)
-    a_lead = np.clip(a_lead, -10., 5.)
+    x_lead = clip_float64(x_lead, min_x_lead, 1e8)
+    v_lead = clip_float64(v_lead, 0.0, 1e8)
+    a_lead = clip_float64(a_lead, -10., 5.)
     lead_xv = self.extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau)
     return lead_xv
 
@@ -596,13 +597,14 @@ class LongitudinalMpc:
       if radarstate.leadTwo.present:
         lead_1_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_1[:, 1] / 5.0, 0.0, 1.0)
 
-    x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
-    self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
+    # Only the nearest obstacle at each horizon step enters the solver.
+    nearest = np.minimum(lead_0_obstacle, lead_1_obstacle)
+    self.source = MPC_SOURCES[np.argmin((lead_0_obstacle[0], lead_1_obstacle[0]))]
     if stop_line_m is not None and math.isfinite(stop_line_m) and 0.0 <= stop_line_m <= 500.0:
       stop_obstacle = stop_line_m + STOP_DISTANCE
-      if stop_obstacle < np.min(x_obstacles[0]):
+      if stop_obstacle < nearest[0]:
         self.source = LongitudinalPlanSource.cruise
-      x_obstacles = np.column_stack((x_obstacles, np.full(N + 1, stop_obstacle)))
+      nearest = np.minimum(nearest, stop_obstacle)
 
     self.yref[:,:] = 0.0
     for i in range(N):
@@ -614,8 +616,8 @@ class LongitudinalMpc:
     bounded_accel = (acceleration_max is not None and math.isfinite(acceleration_max) and
                      0.0 <= acceleration_max <= TAKEOFF_ACCEL_MAX)
     self.params[:,1] = min(ceiling, acceleration_max) if bounded_accel else ceiling
-    self.params[:,2] = np.min(x_obstacles, axis=1)
-    self.params[:,3] = np.copy(self.a_prev)
+    self.params[:,2] = nearest
+    self.params[:,3] = self.a_prev
     self.params[:,4] = t_follow
     self.params[:,5] = LEAD_DANGER_FACTOR
 
