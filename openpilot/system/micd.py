@@ -13,6 +13,7 @@ FFT_SAMPLES = 1600 # 100ms
 REFERENCE_SPL = 2e-5  # newtons/m^2
 SAMPLE_RATE = 16000
 SAMPLE_BUFFER = 800  # 50ms
+_FFT_WINDOW = np.hanning(FFT_SAMPLES)
 
 
 def patch_sounddevice(sd):
@@ -43,8 +44,8 @@ def calculate_spl(measurements):
 
 
 def apply_a_weighting(measurements: np.ndarray) -> np.ndarray:
-  # Generate a Hanning window of the same length as the audio measurements
-  measurements_windowed = measurements * np.hanning(len(measurements))
+  window = _FFT_WINDOW if len(measurements) == FFT_SAMPLES else np.hanning(len(measurements))
+  measurements_windowed = measurements * window
 
   # Apply the A-weighting filter to the signal
   return np.abs(np.fft.ifft(np.fft.fft(measurements_windowed) * get_a_weighting_filter()))
