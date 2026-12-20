@@ -50,6 +50,10 @@ SPEED_KNOWN_AFTER = 3       # sightings
 VIEW_SLOPE = 0.5           # |y| < 0.5 x: inside the road camera's view
 VIEW_RANGE = (6.0, 60.0)
 CONFIRM_SIGHTINGS = 2
+UNSURE_STILL_V = 8.0       # m/s: while we drive this fast ...
+UNSURE_STILL_X = 10.0      # ... a car this far ahead with no motion of its own established ...
+UNSURE_STILL_S = 0.3       # ... and unseen this long is not held in place: it would slide back at our speed
+UNSURE_STILL_FADE_S = 0.3
 CAR_COAST_S = 3.0
 REAR_BUMPER_M = -4.0
 MAX_PREDICTION_S = 0.75
@@ -716,6 +720,12 @@ class ObjectMemory:
           and p.fade_from is None and abs(p.x - o.x) < max(5.0, 0.18 * o.x)
           and abs(o.y - p.y * o.x / p.x) < 1.6 for p in self.objects):
           o.superseded = True
+          continue
+      unseen = now - o.last_seen
+      if (o.cls == VEHICLE and not o.moving and not o.crossing and self._v > UNSURE_STILL_V and o.x > UNSURE_STILL_X
+          and unseen > UNSURE_STILL_S and in_view(o.x, o.y)):
+        alpha = min(alpha, 1. - (unseen - UNSURE_STILL_S) / UNSURE_STILL_FADE_S)
+        if alpha <= 0.0:
           continue
       if o.short_coast or o.fade_on_miss:
         # Keep association through gaps, but fade weak guesses after a missed update.

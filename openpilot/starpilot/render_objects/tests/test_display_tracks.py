@@ -351,3 +351,16 @@ def test_a_car_that_drops_out_and_returns_keeps_one_body_without_a_gap():
            for k in range(50, 60)]
   assert all(outs)
   assert len({key for out in outs for _, _, key in out}) == 1
+
+
+def test_a_lost_car_with_no_known_motion_paces_us_on_the_highway_instead_of_sliding_back():
+  from openpilot.starpilot.render_objects.display_tracks import HOLD_SOLID_S
+  d = DisplayTracks()
+  v = 25.
+  for k in range(round(1. / DT)):
+    t = k * DT
+    d.update([(1., (40., 0.5, 0.), 7)], [_shown(7, 40., 0.5)], t, v, 0., (), [_track(7, t, 40., 0.5)])
+  lost = 1.
+  for k in range(round(lost / DT), round((lost + HOLD_SOLID_S) / DT)):
+    out = d.update([], [], k * DT, v, 0., (), [])
+    assert out and abs(out[0][1][0] - 40.) < 0.5, 'it does not close on us at our own speed'

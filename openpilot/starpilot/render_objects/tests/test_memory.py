@@ -728,3 +728,21 @@ def test_highway_drift_does_not_claim_an_adjacent_car(speed, vx, vy, y, crossing
                      sightings=6, rx=37., ry=side * 4.9, crossing=crossing)
   distance = m._distance(o, Seen(VEHICLE, .9, 34., y), 100., 0., 0.)
   assert math.isinf(distance) == reject
+
+
+def test_an_unseen_car_with_no_motion_of_its_own_fades_instead_of_sliding_back_at_our_speed():
+  d = Drive()
+  for k in range(2):
+    shown = d.step(20.0, [Seen(VEHICLE, 0.9, 45.0 - 20.0 * DT * k, 0.5)])
+  assert shown and not shown[0].moving
+  xs = []
+  for _ in range(int((mem.UNSURE_STILL_S + mem.UNSURE_STILL_FADE_S) / DT) + 2):
+    shown = d.step(20.0, None)
+    xs.append([(o.x, o.alpha) for o in shown])
+  assert xs[-1] == [], 'gone well before it could slide back into the car it was'
+  slow = Drive()
+  for k in range(2):
+    slow.step(5.0, [Seen(VEHICLE, 0.9, 45.0 - 5.0 * DT * k, 0.5)])
+  for _ in range(int((mem.UNSURE_STILL_S + mem.UNSURE_STILL_FADE_S) / DT) + 2):
+    shown = slow.step(5.0, None)
+  assert shown and shown[0].alpha == 1.0, 'in town a car standing ahead is held as before'

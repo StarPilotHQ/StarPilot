@@ -12,7 +12,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from openpilot.starpilot.render_objects.classes import VEHICLE
-from openpilot.starpilot.render_objects.memory import in_view
+from openpilot.starpilot.render_objects.memory import UNSURE_STILL_V, in_view
 
 HISTORY_S = 1.0          # camera sightings kept for the motion fit
 FIT_MIN_SPAN_S = 0.45
@@ -125,6 +125,19 @@ class DisplayTracks:
     self._pose[0] += v * dt * math.cos(h)
     self._pose[1] += v * dt * math.sin(h)
     self._pose[2] += r * dt
+
+  def _coasted(self, b: _Body, gone: float, v_ego: float | None, fitted: bool = False) -> tuple[float, float]:
+    """Where a body missing for `gone` s is drawn. Without motion of its own known, holding it in place on a fast road
+    would slide it back through the car it was, so it keeps pace with us instead."""
+    if b.cruise:
+      vx, vy = b.cruise[1:]
+    elif b.moving:
+      vx, vy = b.vx, b.vy
+    elif v_ego is not None and v_ego > UNSURE_STILL_V:
+      vx, vy = v_ego * math.cos(self._pose[2]), v_ego * math.sin(self._pose[2])
+    else:
+      vx, vy = (b.vx, b.vy) if fitted else (0.0, 0.0)
+    return b.wx + vx * gone, b.wy + vy * gone
 
   def _fit(self, b: _Body, now: float) -> None:
     pts = [p for p in b.history if now - p[0] <= HISTORY_S]
@@ -281,7 +294,7 @@ class DisplayTracks:
       for key, b in self.bodies.items():
         if key in live or now - b.seen > HANDOVER_S:
           continue
-        px, py = b.wx + b.vx * (now - b.seen), b.wy + b.vy * (now - b.seen)
+        px, py = self._coasted(b, now - b.seen, v_ego, fitted=True)
         d = math.hypot(wx - px, wy - py)
         # A large range uncertainty is not evidence of a lane change.
         across = abs((wy - py) * math.cos(ph + h) - (wx - px) * math.sin(ph + h))
@@ -449,9 +462,7 @@ class DisplayTracks:
             del self.bodies[key]
             self._by_track = {t: k for t, k in self._by_track.items() if k != key}
           continue
-        coast = gone if b.moving or b.cruise else 0.
-        vx, vy = b.cruise[1:] if b.cruise else (b.vx, b.vy)
-        x, y = self._to_car(b.wx + vx * coast, b.wy + vy * coast)
+        x, y = self._to_car(*self._coasted(b, gone, v_ego))
         if x < -5.0 or any(abs(x - lx) < LEAD_CLEAR[0] and abs(y - ly) < LEAD_CLEAR[1] for lx, ly, _ in leads):
           continue
         out.append((b.alpha * min(1.0, (HOLD_S - gone) / (HOLD_S - HOLD_SOLID_S)), (x, y, _wrap(b.heading - ph)), key))
