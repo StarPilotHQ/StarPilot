@@ -8,7 +8,7 @@ import numpy as np
 ENDPOINT = 'navModelInputs'
 PARAM = 'NavModelInputs'
 COMMAND_PARAM = 'NavModelTurnCommand'
-NAV_MODELS = frozenset(('n16', 'springbock_nav'))
+NAV_MODELS = frozenset(('n16', 'n16s', 'springbock_nav'))
 SIZE = 256
 COMMANDS = 46
 HEADER = struct.Struct('<Q??6x')  # monotonic ns, map valid, maneuver valid

@@ -1286,7 +1286,23 @@
     {
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
-      "artifact_sha256": "660e5719d8790a1718dd9640e43c39580459d3b8d7a65805edee7f74970784bd",
+      "artifact_sha256": "3ebc72838df313de42137d30ac967d0d137527a5e9bbdfa4f33e1eba97fb9381",
+      "artifact_size": 827796799,
+      "community_favorite": false,
+      "id": "n16s",
+      "name": "N16 Nav S",
+      "released": "2026-12-20",
+      "series": "OP Series",
+      "source_sha256": {
+        "n16s_final.onnx": "d1b372e91994928172f53386de64c6392a6cde33eb7834bcada1c7f99aa0b574"
+      },
+      "uses_external_gpu": true,
+      "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "17e7b77c6450cb9f0d060b5d3fe9e74f1f8570edc12263c72e3737c6e2b35ffd",
       "artifact_size": 801840347,
       "community_favorite": false,
       "id": "springbock_nav",
@@ -1294,7 +1310,7 @@
       "released": "2026-12-20",
       "series": "OP Series",
       "source_sha256": {
-        "springbock_nav_c1.onnx": "8d67e9bfbd00cf6dab79ce57d6084d9950fbc379124275f547c7a47c22a9e361"
+        "springbock_nav_c2.onnx": "768566dbd2b73e227c22189af6e21508c3b49a89d9caa9bcd3417ec21e4d0664"
       },
       "uses_external_gpu": true,
       "version": "v16"
