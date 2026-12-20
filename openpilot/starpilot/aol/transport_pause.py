@@ -871,6 +871,9 @@ class TransportPauseFeedback(HondaTransportPause):
         gas_lag = gas_source and paused
     held = bool((signature == self.signature or gas_source) and not self.retention_started_ns)
     output_missing = not (sm.seen['aolAxisState'] and sm.valid['aolAxisState'] and sm.alive['aolAxisState'])
+    # A current, available source needs no retention. Check this before rebuilding the car identity.
+    if not (stamp - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS or now_ns > axis.validUntilMonoTime or held and output_missing or gas_source):
+      return False
     matched_lag = gas_lag or bool((str(axis.faultReason) == 'critical' or
       str(axis.faultReason) == 'availabilityPause' and self.ordinary_warning_retained) and signature == self.signature and
       self.lateral_only_baseline and not self.failed and not self.pending_event and
@@ -889,7 +892,6 @@ class TransportPauseFeedback(HondaTransportPause):
       int(axis.observedMonoTime) != stamp or not 0 < axis.sourceCarStateMonoTime <= stamp <= now_ns or
       not 0 <= axis.validUntilMonoTime - stamp <= AXIS_MAX_AGE_NS or
       now_ns - axis.sourceCarStateMonoTime > SAFETY_MAX_AGE_NS or
-      not (stamp - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS or now_ns > axis.validUntilMonoTime or held and output_missing or gas_source) or
       not producer or getattr(axis, 'intentProducerSessionId', '') != producer or
       producer != self.availability_producer or
       int(getattr(axis, 'intentIntegrityEpoch', 0)) != self.availability_epoch):
