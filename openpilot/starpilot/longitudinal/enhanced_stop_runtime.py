@@ -264,7 +264,7 @@ class EnhancedStopRuntime:
       if self.offset == 0 and (frame.sign or self.policy.waypoint_sign_ns):
         slow_point = model_slow_point(model, frame.speed_mps)
         model_accel = float(model.action.desiredAcceleration)
-        # A launch can put a shallow trough immediately in front of the car.
+        # A launch can put a shallow speed dip immediately in front of the car.
         # Do not establish a new stop there while the model is asking to go.
         if (self.policy.waypoint_distance is None and slow_point is not None and
             slow_point <= MODEL_SIGN_FINISH_DISTANCE_M and not frame.model_should_stop and

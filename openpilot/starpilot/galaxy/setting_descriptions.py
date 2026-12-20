@@ -165,7 +165,7 @@ DESCRIPTIONS = {
   'TurnOffCommaScreen': 'Pauses comma UI rendering to reduce CPU and GPU use. Tap once to wake the screen.',
   'LoudBlindspotAlert': 'Chimes once for a vehicle in the blind spot on the side you’re signaling toward.',
   'LoudBlindspotAlertMuteAtStandstill': 'Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph.',
-  'LoudBlindspotAlertWhenDisengaged': ('Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. '
+  'LoudBlindspotAlertWhenDisengaged': ('Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. ' +
                                       'Works independently of Loud Blindspot Alert.'),
   'SoundPack': 'Chooses the sounds used for driving alerts and chimes.',
   'WarningImmediateVolume': 'Sets the starting volume of immediate warnings. 0% mutes soft-disable sounds. Emergency warnings remain audible.',

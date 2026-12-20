@@ -125,6 +125,7 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '', 'operation': old}, block=True)
     self.act('download', 'main')
     self.act('check')
+    assert self.owner.request is not None
     self.owner.request.update(state='complete')
     view = self.owner.snapshot(include_history=False)
     self.assertEqual(view['request']['action'], 'download')
@@ -136,6 +137,7 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '',
                     'check': {'state': 'checking', 'branch': 'main', 'detail': ''}}, block=True)
     self.owner._refresh_request(self.owner.status.snapshot(), (11, 2))
+    assert self.owner.request is not None
     self.assertEqual(self.owner.request['state'], 'failed')
 
   def test_canceled_install_does_not_remain_pending(self):

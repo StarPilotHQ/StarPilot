@@ -691,7 +691,8 @@ class SoftwareOperations:
         else:
           accepted_owner = self.process.send(action)
       shared = (status['updater'].get('fast') or {}).get('operation')
-      if metadata_action and self.request is not None and self.request.get('state') == 'pending' and self.request.get('action') in ('download', 'download-version'):
+      if (metadata_action and self.request is not None and self.request.get('state') == 'pending' and
+          self.request.get('action') in ('download', 'download-version')):
         self._saved_download = (self.request, self._baseline, self._request_owner, self._started, self._fast_commit, self._seen_shared_id)
       self._seen_shared_id = shared.get('id') if shared else None
       self.request = {"id": secrets.token_hex(8), "action": action,

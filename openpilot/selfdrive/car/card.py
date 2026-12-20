@@ -215,8 +215,14 @@ class Car(VehicleKeepalive):
         from openpilot.starpilot.car.hyundai import kona_radar_test
         self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
 
+      # Camera radar selection depends on the observed bus, not a persistent CarParams field.
+      camera_family = 0
+
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
-        nonlocal honda_cluster_camera
+        nonlocal honda_cluster_camera, camera_family
+        if cp.brand == 'hyundai':
+          from opendbc.car.hyundai.radar_interface import camera_radar_track_family
+          camera_family = camera_radar_track_family(cp, fingerprints, car_fw)
         if cp.brand == 'honda':
           honda_cluster_camera = fingerprints.get(2)
         if candidate == HYUNDAI_CAR.KIA_EV6_2025 and not is_release and not REPLAY:
@@ -321,7 +327,11 @@ class Car(VehicleKeepalive):
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
                         pre_create_hook=pre_create_hook,
                         forced_candidate=startup_candidate(self.params, developer_fingerprint=bool(os.getenv('FINGERPRINT'))))
-      self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
+      if camera_family:
+        from opendbc.car.hyundai.radar_interface import RadarInterface as HyundaiRadar
+        self.RI = HyundaiRadar(self.CI.CP, camera_family=camera_family)
+      else:
+        self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 
       self.params.put_bool("FirmwareQueryDone", True, block=True)
@@ -1973,7 +1983,7 @@ class Car(VehicleKeepalive):
 
   def _vw_lead_distance(self, CC, now_ns):
     radar = self.vw_lead_radar
-    if not CC.hudControl.leadVisible or not self.CI.CS.upscale_lead_car_signal:
+    if radar is None or not CC.hudControl.leadVisible or not self.CI.CS.upscale_lead_car_signal:
       return 0.
     radar.update(0)
     now_ns = now_ns if REPLAY else time.monotonic_ns()

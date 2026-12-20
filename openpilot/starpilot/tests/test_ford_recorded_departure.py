@@ -8,7 +8,7 @@ from openpilot.cereal import messaging
 from opendbc.car.ford import fordcan
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.starpilot.car.ford.stop_release import StoppedLeadRelease
-from openpilot.starpilot.longitudinal.tests import test_cem_green_release as green
+from openpilot.starpilot.longitudinal.tests import stop_caller as green
 from opendbc.car import structs
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
@@ -106,11 +106,11 @@ def _motion_payloads(payloads, sample):
 @pytest.mark.parametrize('alpha', [True])
 @pytest.mark.parametrize('hands_free', [False, True])
 @pytest.mark.parametrize('topology', ['automatic', 'manual-multi'])
-def test_recorded_departure_with_real_cem_stop_hold(ford_joined, monkeypatch, topology):
+def test_recorded_departure_with_enhanced_stop_hold(ford_joined, monkeypatch, topology):
   # Stop acquisition and clocks use the existing caller fixture. Departure
   # geometry, filtered speed and radar values are recorded; MCU timing is synthetic.
   samples = [sample for sample in _samples() if 334.29 <= sample['routeSeconds'] <= 334.95]
-  case = green.CemGreenCallerTests(methodName='runTest')
+  case = green.StopCaller(methodName='runTest')
   case.setUp()
   case.cp = ford_joined.host.CP
   case.planner = LongitudinalPlanner(case.cp, init_v=4.27)
@@ -135,7 +135,7 @@ def test_recorded_departure_with_real_cem_stop_hold(ford_joined, monkeypatch, to
     for sample in samples:
       current[0] = sample
       observation_count = len(observations)
-      _, _, held, plan = case.cycle(stopped=True, position=sample['model']['position']['x'],
+      held, plan = case.cycle(stopped=True, position=sample['model']['position']['x'],
         velocity=sample['model']['velocity']['x'], should_stop=sample['model']['action']['shouldStop'],
         desired_accel=sample['model']['action']['desiredAcceleration'], lead=True)
       report.append((bool(held), bool(plan.shouldStop), float(plan.aTarget)))

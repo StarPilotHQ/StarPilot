@@ -144,7 +144,8 @@ def test_generic_wheel_quick_select_starts_saved_navigation(native_session, tmp_
   saved = navigation.favorite({'name': 'Library', 'latitude': 39, 'longitude': -90}, initial['revision'], True)
   identity = saved['favorites'][0]['id']
   key = NAVIGATE_TO + identity
-  options = lambda: session._resolve_favorite_actions({key})
+  def options():
+    return session._resolve_favorite_actions({key})
   owner = session.favorites_owner = FavoritesOwner(ui.params, options, lambda: True)
   assert owner.configure_index(0, key, owner.snapshot().revision)
   ui.params.put('DistanceButtonControl', 11, block=True)

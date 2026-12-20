@@ -214,7 +214,7 @@ def test_large_traffic_display_requires_stable_recovery_after_profile_loss():
   from openpilot.starpilot.ui.traffic_status import TrafficDisplay
 
   view = OnroadView.__new__(OnroadView)
-  view.fonts = NS(profile=Profile.LARGE)
+  view.fonts = mock.Mock(profile=Profile.LARGE)
   view._large = mock.Mock()
   view._compact = mock.Mock()
   state = OnroadState(True, False, 0., 80., SpeedLimitObservation(), drive_frame=1, lead_detected=True,

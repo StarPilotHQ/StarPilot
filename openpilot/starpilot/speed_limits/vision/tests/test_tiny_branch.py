@@ -43,6 +43,7 @@ class TestTinyBranch(unittest.TestCase):
     verifier.capture_blob(blob)
     blob.fill(0)
     for captured in (detector.rgb256, verifier._blob):
+      assert captured is not None
       self.assertEqual(captured[1, 7, 19], 1.)
       self.assertFalse(captured.flags.writeable)
 

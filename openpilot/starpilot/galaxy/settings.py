@@ -1006,7 +1006,7 @@ class SettingsGateway:
     with self.lock:
       self._clean()
       held = self.views.get(known) if known else None
-      if (held is not None and held.digest == digest and held.session == session and held.generation == generation and
+      if (known is not None and held is not None and held.digest == digest and held.session == session and held.generation == generation and
           held.page == page and held.cp_raw == ctx.cp_raw and held.rows == state.rows):
         del self.views[known]
         self.views[known] = replace(held, expires=self.clock() + TTL)

@@ -519,7 +519,6 @@ struct CarParams {
   carFw @44 :List(CarFw);
 
   radarDelay @74 :Float32;
-  hyundaiCameraRadarTracks @78 :UInt8;  # 0 = existing parser, 1 = 0x210 bank, 2 = 0x3A5 bank
   fingerprintSource @49: FingerprintSource;
   networkLocation @50 :NetworkLocation;  # Where Panda/C2 is integrated into the car's CAN network
 

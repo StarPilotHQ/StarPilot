@@ -145,7 +145,9 @@ class AuthRuntimeTest(unittest.TestCase):
     status, index, index_headers = self.request('/')
     self.assertEqual(status, 200)
     self.assertEqual(index_headers['Cache-Control'], 'no-store')
-    revision = re.search(rb'\./(_assets/[a-f0-9]{24}/)', index)[1].decode()
+    match = re.search(rb'\./(_assets/[a-f0-9]{24}/)', index)
+    assert match is not None
+    revision = match[1].decode()
     status, versioned, versioned_headers = self.request('/' + revision + path.lstrip('/'))
     self.assertEqual((status, versioned), (200, plain))
     self.assertEqual(versioned_headers['Cache-Control'], 'private, max-age=31536000, immutable')

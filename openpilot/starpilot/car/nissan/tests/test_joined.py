@@ -91,7 +91,8 @@ def test_actual_card_intent_selfdrived_controls_and_native(identity):
           published[service] = messaging.log_from_bytes(event if isinstance(event, bytes) else event.to_bytes())
 
         def stamped(service=None, size=None, _stamp=now, **kw):
-          return real_new(service, size, **({'logMonoTime': _stamp} | kw))
+          kw.setdefault('logMonoTime', _stamp)
+          return real_new(service, size, **kw)
 
         with (
           patch.object(card_module, 'REPLAY', False),

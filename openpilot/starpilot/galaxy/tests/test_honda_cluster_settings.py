@@ -35,6 +35,7 @@ def test_honda_cluster_native_owner_uses_parked_authority(setup):
   assert row.available and row.value == "Off"
   assert any(row.page == FeaturePage.VEHICLE for row in snapshot(FeaturePage.HUB).rows)
   request = row_change(row)
+  assert request is not None
   parked = False
   assert not owner.apply(request)
   parked = True

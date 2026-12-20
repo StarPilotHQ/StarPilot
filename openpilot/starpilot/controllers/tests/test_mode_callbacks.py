@@ -92,7 +92,7 @@ def test_saved_destination_button_requires_home_parked_or_onroad_authority(monke
   ui = NS(started=False, replay_clock=None, projection_read_only=False)
   monkeypatch.setattr(runtime_app, 'ui_state', ui)
   session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
-  session._favorite_actions = lambda: {}
+  session._favorite_actions = dict
   session._favorite_authority = Mock(return_value=False)
   session.confirmed_offroad = Mock(return_value=True)
   navigation = session._quick_select_navigation = Mock()
