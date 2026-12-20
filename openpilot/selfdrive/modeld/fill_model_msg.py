@@ -17,7 +17,7 @@ class PublishState:
 
 def fill_xyzt(builder, t, x, y, z, x_std=None, y_std=None, z_std=None):
   builder.t = t
-  builder.x = x.tolist()
+  builder.x = x if isinstance(x, list) else x.tolist()
   builder.y = y.tolist()
   builder.z = z.tolist()
   if x_std is not None:
@@ -100,24 +100,24 @@ def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, 
   LINE_T_IDXS: list[float] = []
 
   # lane lines
-  modelV2.init('laneLines', 4)
+  lane_lines = modelV2.init('laneLines', 4)
   for i in range(4):
-    lane_line = modelV2.laneLines[i]
-    fill_xyzt(lane_line, LINE_T_IDXS, np.array(ModelConstants.X_IDXS), net_output_data['lane_lines'][0,i,:,0], net_output_data['lane_lines'][0,i,:,1])
+    lane_line = lane_lines[i]
+    fill_xyzt(lane_line, LINE_T_IDXS, ModelConstants.X_IDXS, net_output_data['lane_lines'][0,i,:,0], net_output_data['lane_lines'][0,i,:,1])
   modelV2.laneLineStds = net_output_data['lane_lines_stds'][0,:,0,0].tolist()
   modelV2.laneLineProbs = net_output_data['lane_lines_prob'][0,1::2].tolist()
 
   # road edges
-  modelV2.init('roadEdges', 2)
+  road_edges = modelV2.init('roadEdges', 2)
   for i in range(2):
-    road_edge = modelV2.roadEdges[i]
-    fill_xyzt(road_edge, LINE_T_IDXS, np.array(ModelConstants.X_IDXS), net_output_data['road_edges'][0,i,:,0], net_output_data['road_edges'][0,i,:,1])
+    road_edge = road_edges[i]
+    fill_xyzt(road_edge, LINE_T_IDXS, ModelConstants.X_IDXS, net_output_data['road_edges'][0,i,:,0], net_output_data['road_edges'][0,i,:,1])
   modelV2.roadEdgeStds = net_output_data['road_edges_stds'][0,:,0,0].tolist()
 
   # leads
-  modelV2.init('leadsV3', 3)
+  leads = modelV2.init('leadsV3', 3)
   for i in range(3):
-    lead = modelV2.leadsV3[i]
+    lead = leads[i]
     fill_xyvat(lead, ModelConstants.LEAD_T_IDXS, *net_output_data['lead'][0,i].T, *net_output_data['lead_stds'][0,i].T)
     lead.prob = net_output_data['lead_prob'][0,i].tolist()
     lead.probTime = ModelConstants.LEAD_T_OFFSETS[i]
@@ -128,8 +128,7 @@ def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, 
                       else [0.0] * ModelConstants.DESIRE_PRED_WIDTH)
   meta.desirePrediction = net_output_data['desire_pred'][0].reshape(-1).tolist()
   meta.engagedProb = net_output_data['meta'][0,Meta.ENGAGED].item()
-  meta.init('disengagePredictions')
-  disengage_predictions = meta.disengagePredictions
+  disengage_predictions = meta.init('disengagePredictions')
   disengage_predictions.t = ModelConstants.META_T_IDXS
   disengage_predictions.brakeDisengageProbs = net_output_data['meta'][0,Meta.BRAKE_DISENGAGE].tolist()
   disengage_predictions.gasDisengageProbs = net_output_data['meta'][0,Meta.GAS_DISENGAGE].tolist()
