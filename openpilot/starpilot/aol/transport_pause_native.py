@@ -19,23 +19,24 @@ def configured_transport_native(sm, cp, session, now_ns, native, *, require_long
       now_ns - native.observedMonoTime > SAFETY_MAX_AGE_NS or
       native.validUntilMonoTime - native.observedMonoTime > SAFETY_MAX_AGE_NS):
       return None
+    configs = cp.safetyConfigs
     if coherent and (not validated_here and not inventory_matches_cp(native, cp) or
       any(p.safetyRxChecksInvalid or p.heartbeatLost or blocking_fault_mask(p.faults, cp) or
           (require_longitudinal and native.requestedLongitudinal and str(config.safetyModel) not in ('silent', 'noOutput') and not p.controlsAllowed)
-          for p, config in zip(native.pandaInventory, cp.safetyConfigs, strict=True))):
+          for p, config in zip(native.pandaInventory, configs, strict=True))):
       return None
     stamp = int(sm.logMonoTime['pandaStates'])
     if not (sm.seen['pandaStates'] and sm.valid['pandaStates'] and sm.alive['pandaStates'] and
             stamp > 0 and (coherent or stamp <= now_ns and now_ns - stamp <= SAFETY_MAX_AGE_NS)):
       return None
     pandas = sm['pandaStates']
-    if not cp.safetyConfigs or len(pandas) != len(cp.safetyConfigs):
+    if not configs or len(pandas) != len(configs):
       return None
     return native if all(int(p.safetyModel.raw) == int(c.safetyModel.raw) and p.safetyParam == c.safetyParam and
       p.alternativeExperience == cp.alternativeExperience and not p.safetyRxChecksInvalid and
       not p.heartbeatLost and not blocking_fault_list(p.faults, cp) and
       (not require_longitudinal or not native.requestedLongitudinal or str(c.safetyModel) in ('silent', 'noOutput') or p.controlsAllowed)
-      for p, c in zip(pandas, cp.safetyConfigs, strict=True)) else None
+      for p, c in zip(pandas, configs, strict=True)) else None
   except (AttributeError, KeyError, IndexError, TypeError, ValueError):
     return None
 
