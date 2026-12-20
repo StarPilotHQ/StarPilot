@@ -83,32 +83,42 @@ class Track:
     return abs(self.yRel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
 
 
-def laplacian_pdf(x: float, mu: float, b: float):
-  return math.exp(-abs(x - mu) / max(b, 1e-4))
+def _association_scorer(v_ego: float, vision_d_rel: float, lead: capnp._DynamicStructReader, *, confirmed_closing: bool = False):
+  lateral, speed = lead.y[0], lead.v[0]
+  x_std, y_std, v_std = lead.xStd[0], lead.yStd[0], lead.vStd[0]
+  gate_x = max(x_std, ASSOCIATION_MIN_DISTANCE_STD)
+  gate_y = max(y_std, ASSOCIATION_MIN_LATERAL_STD)
+  gate_v = max(v_std, ASSOCIATION_MIN_VELOCITY_STD)
+  distance_limit = ASSOCIATION_DISTANCE_GATE * gate_x
+  lateral_limit = ASSOCIATION_LATERAL_GATE * gate_y
+  velocity_limit = ASSOCIATION_VELOCITY_GATE * gate_v
+  # Only a recently confirmed closing lead uses the gate floors for scoring.
+  if confirmed_closing:
+    x_std, y_std, v_std = gate_x, gate_y, gate_v
+  x_std, y_std, v_std = max(x_std, 1e-4), max(y_std, 1e-4), max(v_std, 1e-4)
 
+  def score(track: Track) -> float | None:
+    dx = abs(track.dRel - vision_d_rel)
+    dy = abs(track.yRel + lateral)
+    dv = abs(track.vRel + v_ego - speed)
+    if not (dx <= distance_limit and dy <= lateral_limit and dv <= velocity_limit):
+      return None
+    probability = math.exp(-dx / x_std) * math.exp(-dy / y_std) * math.exp(-dv / v_std)
+    return probability if probability >= ASSOCIATION_MIN_SCORE else None
 
-def association_score(v_ego: float, vision_d_rel: float, lead: capnp._DynamicStructReader, track: Track) -> float:
-  return (laplacian_pdf(track.dRel, vision_d_rel, lead.xStd[0]) * laplacian_pdf(track.yRel, -lead.y[0], lead.yStd[0]) *
-          laplacian_pdf(track.vRel + v_ego, lead.v[0], lead.vStd[0]))
-
-
-def is_association_candidate(v_ego: float, vision_d_rel: float, lead, track: Track, score: float) -> bool:
-  distance_limit = ASSOCIATION_DISTANCE_GATE * max(lead.xStd[0], ASSOCIATION_MIN_DISTANCE_STD)
-  lateral_limit = ASSOCIATION_LATERAL_GATE * max(lead.yStd[0], ASSOCIATION_MIN_LATERAL_STD)
-  velocity_limit = ASSOCIATION_VELOCITY_GATE * max(lead.vStd[0], ASSOCIATION_MIN_VELOCITY_STD)
-  return (abs(track.dRel - vision_d_rel) <= distance_limit and abs(track.yRel + lead.y[0]) <= lateral_limit and
-          abs(track.vRel + v_ego - lead.v[0]) <= velocity_limit and score >= ASSOCIATION_MIN_SCORE)
+  return score
 
 
 def match_vision_to_track(v_ego: float, lead, tracks: dict[int, Track], incumbent_track_id: int | None = None) -> Track | None:
   vision_d_rel = lead.x[0] - RADAR_TO_CAMERA
-  scores = {track_id: association_score(v_ego, vision_d_rel, lead, track) for track_id, track in tracks.items()}
-  eligible = [track_id for track_id, track in tracks.items()
-              if is_association_candidate(v_ego, vision_d_rel, lead, track, scores[track_id])]
-  if not eligible:
+  if not tracks:
     return None
-  challenger = max(eligible, key=scores.__getitem__)
-  if incumbent_track_id in eligible and challenger != incumbent_track_id:
+  score = _association_scorer(v_ego, vision_d_rel, lead)
+  scores = {key: value for key, track in tracks.items() if (value := score(track)) is not None}
+  if not scores:
+    return None
+  challenger = max(scores, key=scores.__getitem__)
+  if incumbent_track_id in scores and challenger != incumbent_track_id:
     if not scores[challenger] > scores[incumbent_track_id] * ASSOCIATION_SWITCH_MARGIN:
       return tracks[incumbent_track_id]
   return tracks[challenger]
@@ -128,12 +138,8 @@ class LeadTrackAssociation:
         not (lead.prob > 0.9 and track.vRel < 0 and track.vRel + v_ego < lead.v[0])):
       return None
 
-    # Use the gates' uncertainty floors only for a recently confirmed closing lead.
-    d_rel = lead.x[0] - RADAR_TO_CAMERA
-    score = (laplacian_pdf(track.dRel, d_rel, max(lead.xStd[0], ASSOCIATION_MIN_DISTANCE_STD)) *
-             laplacian_pdf(track.yRel, -lead.y[0], max(lead.yStd[0], ASSOCIATION_MIN_LATERAL_STD)) *
-             laplacian_pdf(track.vRel + v_ego, lead.v[0], max(lead.vStd[0], ASSOCIATION_MIN_VELOCITY_STD)))
-    return track if is_association_candidate(v_ego, d_rel, lead, track, score) else None
+    score = _association_scorer(v_ego, lead.x[0] - RADAR_TO_CAMERA, lead, confirmed_closing=True)
+    return track if score(track) is not None else None
 
   def update(self, v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg, model_v_ego: float,
              vision_lead, now: float) -> dict[str, Any]:
