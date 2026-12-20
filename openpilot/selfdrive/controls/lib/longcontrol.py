@@ -1,10 +1,10 @@
-import numpy as np
 import math
 from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
+from openpilot.common.scalar_clip import clip_float64
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.longitudinal.extension import LongitudinalContext, create_extension
 from openpilot.starpilot.longitudinal.takeoffs import TakeoffStart, eligible as takeoff_eligible
@@ -139,6 +139,6 @@ class LongControl:
 
     if self.takeoff_starting:
       output_accel = min(output_accel, planner_target)
-    self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
+    self.last_output_accel = clip_float64(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel
 

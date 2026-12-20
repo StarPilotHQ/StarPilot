@@ -538,8 +538,7 @@ class TestFirstStartMigration(unittest.TestCase):
 
   def test_initialized_vehicle_cache_upgrade_does_not_admit_other_invalid_state(self):
     self.start()
-    for key, raw in (('OldDomSetting', b'1'), ('IsMetric', b'true'), ('ForceStops', b'true'),
-                     ('LiveTorqueParameters', b'bad learner')):
+    for key, raw in (('IsMetric', b'true'), ('ForceStops', b'true'), ('LiveTorqueParameters', b'bad learner')):
       with self.subTest(key=key):
         original: dict = {'CarParamsPersistent': b'legacy car', key: raw}
         self.write(original)

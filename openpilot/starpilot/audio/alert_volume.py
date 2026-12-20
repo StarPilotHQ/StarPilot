@@ -11,11 +11,9 @@ MAX_RAW_BYTES = 16
 AOL_ENGAGE_VOLUME = "AolEngageVolume"
 ACC_ENGAGE_VOLUME = "AccEngageVolume"
 
-# The first two warnings retain an audible floor. The immediate warning still
-# ramps to full volume in soundd, including the selfdrive timeout warning.
 VOLUMES = (
-  ("WarningImmediateVolume", "Immediate Warning", 25),
-  ("WarningSoftVolume", "Soft Warning", 25),
+  ("WarningImmediateVolume", "Immediate Warning", 0),
+  ("WarningSoftVolume", "Soft Warning", 0),
   ("RefuseVolume", "Engagement Refused", 0),
   ("PromptDistractedVolume", "Distracted Driver", 0),
   (AOL_ENGAGE_VOLUME, "AOL Engage / Disengage", 0),
@@ -74,5 +72,7 @@ def effective_volume(key: str, saved: int | None, ambient: float, *, immediate_r
     raise KeyError(key)
   if saved is None or saved == AUTO:
     return ambient
+  if saved == 0:
+    return 0.0
   selected = saved / 100.0
   return max(selected, immediate_ramp) if immediate_ramp is not None else selected

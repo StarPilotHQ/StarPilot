@@ -139,14 +139,20 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
   ``points`` (N, 2) and ``offsets`` (L + 1) describe L polylines of at least two
   points. Lines entirely outside ``bounds`` (x0, y0, x1, y1) are skipped.
   """
+  return _line_strips(points, offsets, (half_width,), bounds, max_miter)[0]
+
+
+def _line_strips(points: np.ndarray, offsets: np.ndarray, half_widths: tuple[float, ...],
+                 bounds: tuple[float, float, float, float], max_miter: float = 2.5) -> list[np.ndarray]:
+  # Road casings and fills (and both route layers) share clipping and vertex normals.
   if len(offsets) < 2 or len(points) < 2:
-    return np.empty((0, 2), np.float32)
+    return [np.empty((0, 2), np.float32) for _ in half_widths]
   starts, ends = offsets[:-1], offsets[1:]
   x0, y0, x1, y1 = bounds
   lo, hi = np.minimum.reduceat(points, starts, axis=0), np.maximum.reduceat(points, starts, axis=0)
   keep = (hi[:, 0] >= x0) & (lo[:, 0] <= x1) & (hi[:, 1] >= y0) & (lo[:, 1] <= y1) & (ends - starts >= 2)
   if not keep.any():
-    return np.empty((0, 2), np.float32)
+    return [np.empty((0, 2), np.float32) for _ in half_widths]
   lengths = (ends - starts)[keep]
   line_offsets = np.concatenate(([0], np.cumsum(lengths)[:-1]))
   if keep.all():
@@ -156,7 +162,8 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
     p = points[index].astype(np.float32, copy=False)
   first = np.zeros(len(p), bool)
   first[line_offsets] = True
-  last = np.roll(first, -1)
+  last = np.empty_like(first)
+  last[:-1] = first[1:]
   last[-1] = True
 
   seg = np.diff(p, axis=0)
@@ -174,22 +181,24 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
   miter_len[flat] = 1.0
   miter /= miter_len[:, None]
   scale = 1.0 / np.clip(np.einsum("ij,ij->i", miter, n_next), 1.0 / max_miter, 1.0)
-  offset = miter * (scale * half_width)[:, None]
 
-  # Right of travel, then left: front-facing for raylib in y-down screen space,
-  # so backface culling never drops a road.
-  strip = np.empty((len(p) * 2, 2), np.float32)
-  strip[0::2] = p - offset
-  strip[1::2] = p + offset
-  # Repeat the last vertex of each line and the first of the next: two zero-area
-  # triangles bridge the gap and keep every real triangle's winding.
-  if len(line_offsets) == 1:
-    return strip
-  repeat = np.ones(len(strip), np.int64)
-  line_starts = line_offsets * 2
-  repeat[line_starts[1:]] += 1
-  repeat[line_starts[1:] - 1] += 1
-  return np.repeat(strip, repeat, axis=0)
+  repeat = None
+  if len(line_offsets) > 1:
+    # Repeat endpoints to join lines with zero-area triangles.
+    repeat = np.ones(len(p) * 2, np.int64)
+    line_starts = line_offsets[1:] * 2
+    repeat[line_starts] += 1
+    repeat[line_starts - 1] += 1
+
+  strips = []
+  for half_width in half_widths:
+    offset = miter * (scale * half_width)[:, None]
+    # Right then left for front-facing triangles in y-down screen space.
+    strip = np.empty((len(p) * 2, 2), np.float32)
+    strip[0::2] = p - offset
+    strip[1::2] = p + offset
+    strips.append(strip if repeat is None else np.repeat(strip, repeat, axis=0))
+  return strips
 
 
 @dataclass
@@ -244,16 +253,15 @@ def build_canvas(request: CanvasRequest, tiles: dict[TileKey, RoadTile], latitud
       base += len(part_points)
     merged[road_class] = (points, np.concatenate(offsets))
   order = [c for c in ROAD_STYLES if c in merged]
+  fills = []
   for road_class in order:
     style = ROAD_STYLES[road_class]
-    strip = line_strip(*merged[road_class], (style.width + CASING_EXTRA) * width_scale / 2, bounds)
-    if len(strip):
-      geometry.layers.append((premultiplied(CASING), strip))
-  for road_class in order:
-    style = ROAD_STYLES[road_class]
-    strip = line_strip(*merged[road_class], style.width * width_scale / 2, bounds)
-    if len(strip):
-      geometry.layers.append((premultiplied(style.fill), strip))
+    widths = ((style.width + CASING_EXTRA) * width_scale / 2, style.width * width_scale / 2)
+    casing, fill = _line_strips(*merged[road_class], widths, bounds)
+    if len(casing):
+      geometry.layers.append((premultiplied(CASING), casing))
+      fills.append((premultiplied(style.fill), fill))
+  geometry.layers.extend(fills)
 
   geometry.guidance = route_guidance(request.route, request, latitude)
   return geometry
@@ -264,18 +272,21 @@ def route_guidance(route, request: CanvasRequest, latitude: float):
   if route is None or len(route) < 2:
     return []
   scale = meters_per_tile(latitude) * request.supersample / request.m_per_px
-  points = ((route - request.center) * scale + request.side / 2).astype(np.float32)
+  if len(route) < 1024:
+    points = ((route - request.center) * scale + request.side / 2).astype(np.float32)
+  else:
+    # Avoid broadcasting a two-column temporary over long routes.
+    center = np.asarray(request.center)
+    points = np.empty(route.shape, np.float32)
+    points[:, 0] = (route[:, 0] - center[0]) * scale + request.side / 2
+    points[:, 1] = (route[:, 1] - center[1]) * scale + request.side / 2
   width_scale = request.supersample * min(1.35, max(0.7, math.sqrt(REFERENCE_M_PER_PX / request.m_per_px)))
   bounds = (-8.0, -8.0, request.side + 8.0, request.side + 8.0)
   # Every frame draws these strips: keep only the stretches that can reach the canvas, widest line included.
   reach = 8.0 + 17.0 * width_scale / 2
   points, offsets = visible_runs(points, (-reach, -reach, request.side + reach, request.side + reach))
-  layers = []
-  for color, width in ((ROUTE_GLOW, 17.0), (ROUTE_CORE, 7.0)):
-    strip = line_strip(points, offsets, width * width_scale / 2, bounds)
-    if len(strip):
-      layers.append((premultiplied(color), strip))
-  return layers
+  glow, core = _line_strips(points, offsets, (17.0 * width_scale / 2, 7.0 * width_scale / 2), bounds)
+  return [(premultiplied(ROUTE_GLOW), glow), (premultiplied(ROUTE_CORE), core)] if len(glow) else []
 
 
 def visible_runs(points: np.ndarray, bounds: tuple[float, float, float, float]) -> tuple[np.ndarray, np.ndarray]:
@@ -289,8 +300,15 @@ def visible_runs(points: np.ndarray, bounds: tuple[float, float, float, float]) 
   keep = (hi[:, 0] >= x0) & (lo[:, 0] <= x1) & (hi[:, 1] >= y0) & (lo[:, 1] <= y1)
   if keep.all():
     return points, np.array([0, len(points)], np.int32)
-  edges = np.diff(np.concatenate(([0], keep.astype(np.int8), [0])))
-  runs = [points[start:end + 1] for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True)]
+  # False padding pairs each entry with its exit, including runs at either end.
+  padded = np.empty(len(keep) + 2, bool)
+  padded[0] = padded[-1] = False
+  padded[1:-1] = keep
+  edges = np.flatnonzero(padded[1:] != padded[:-1])
+  if len(edges) == 2:
+    run = points[edges[0]:edges[1] + 1]
+    return run, np.array([0, len(run)], np.int32)
+  runs = [points[start:end + 1] for start, end in edges.reshape(-1, 2)]
   if not runs:
     return points[:0], np.zeros(1, np.int32)
   return np.concatenate(runs), np.concatenate(([0], np.cumsum([len(run) for run in runs]))).astype(np.int32)
@@ -354,12 +372,15 @@ def split_route(route: np.ndarray | None, position: tuple[float, float]) -> tupl
   """(driven, ahead) world polylines, split at the point on the route nearest the car."""
   if route is None or len(route) < 2:
     return None, None
-  a, b = route[:-1], route[1:]
-  ab = b - a
-  t = np.clip(np.einsum("ij,ij->i", np.asarray(position) - a, ab) / np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12), 0, 1)
-  nearest = a + ab * t[:, None]
-  index = int(np.argmin(np.hypot(*(nearest - position).T)))
-  split = nearest[index]
+  # Project each segment in separate columns to avoid broadcasting the
+  # position over two full route matrices on every guidance refresh.
+  x, y = route[:-1].T
+  dx, dy = (route[1:] - route[:-1]).T
+  px, py = np.asarray(position)
+  t = np.clip(((px - x) * dx + (py - y) * dy) / np.maximum(dx * dx + dy * dy, 1e-12), 0, 1)
+  nx, ny = x + dx * t, y + dy * t
+  index = int(np.argmin(np.hypot(nx - px, ny - py)))
+  split = (nx[index], ny[index])
   return np.vstack((route[:index + 1], split)), np.vstack((split, route[index + 1:]))
 
 
@@ -505,6 +526,18 @@ void main() {
 
 
 # ---------------------------------------------------------------- overlay
+
+def downsample_guidance(route: np.ndarray, height: int, width: int) -> np.ndarray:
+  factor = GUIDANCE_SUPERSAMPLE
+  blocks = route.reshape(height, factor, width, factor, 4)
+  if factor != 2:
+    return blocks.mean(axis=(1, 3), dtype=np.float32)
+  # Summing pairs of RGBA8 pixels in uint16 is exact, including fully opaque white.
+  rows = np.add(blocks[:, 0], blocks[:, 1], dtype=np.uint16)
+  result = np.add(rows[:, :, 0], rows[:, :, 1], dtype=np.float32)
+  result *= .25
+  return result
+
 
 class MapOverlay:
   """Owns two canvases (front/back), a widget texture and the mask shader."""
@@ -959,12 +992,16 @@ class MapOverlay:
 
     base, route = read(self._widget), read(self._guidance)
     assert base.shape[:2] == (height, width)
-    factor = GUIDANCE_SUPERSAMPLE
-    route = route.reshape(height, factor, width, factor, 4).mean(axis=(1, 3), dtype=np.float32)
+    route = downsample_guidance(route, height, width)
     transmitted = 1 - route[:, :, 3:4] / 255
     base_amount = max(0., min(1., opacity)) * top
-    composite = (route + base * base_amount * transmitted) * edge + 255 * rim * base_amount * transmitted
-    pixels = np.rint(np.clip(composite, 0, 255)).astype(np.uint8)
+    background = base * base_amount
+    background *= transmitted
+    route += background
+    route *= edge
+    route += 255 * rim * base_amount * transmitted
+    np.clip(route, 0, 255, out=route)
+    pixels = np.rint(route, out=route).astype(np.uint8)
     rl.cpu.target_raylib()
     rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0., rl.WHITE, True)
 

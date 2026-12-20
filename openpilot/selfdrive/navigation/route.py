@@ -18,11 +18,15 @@ def local_meters(points, origin) -> np.ndarray:
 
 def nearest_segment(starts: np.ndarray, ends: np.ndarray, point) -> tuple[int, float, float]:
   """(index, fraction along it, distance) of the closest spot on the segments, in the inputs' units."""
-  ab = ends - starts
-  t = np.clip(((point - starts) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0, 1)
-  d = np.linalg.norm(starts + t[:, None] * ab - point, axis=1)
+  x, y = starts.T
+  dx, dy = (ends - starts).T
+  px, py = np.asarray(point)
+  t = (((px - x) * dx + (py - y) * dy) / np.maximum(dx * dx + dy * dy, 1e-12)).clip(0, 1)
+  ex, ey = x + t * dx - px, y + t * dy - py
+  d = np.sqrt(ex * ex + ey * ey)
   i = int(d.argmin())
-  return i, float(t[i]), float(d[i])
+  # Match the positive zero of the original sum reduction at segment starts.
+  return i, float(t[i]) + 0.0, float(d[i])
 
 
 def cumulative_distance(route: np.ndarray) -> np.ndarray:

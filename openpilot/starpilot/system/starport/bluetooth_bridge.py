@@ -199,8 +199,10 @@ class SharedBluetoothOwner(BluetoothOwner):
       raise
     return stream
 
-  def _journal(self, path: str, sender: str, pairable: bool, discoverable: bool) -> None:
+  def _journal(self, path: str, sender: str, pairable: bool, discoverable: bool, device_class: int | None = None) -> None:
     payload = {'path': path, 'sender': sender, 'pairable': pairable, 'discoverable': discoverable}
+    if device_class is not None:
+      payload['device_class'] = device_class
     fd, temp_name = tempfile.mkstemp(prefix='.' + self.journal_path.name + '.', dir=self.journal_path.parent)
     temp = Path(temp_name)
     try:
@@ -214,11 +216,21 @@ class SharedBluetoothOwner(BluetoothOwner):
 
   def _read_journal(self) -> dict:
     data = json.loads(self.journal_path.read_text())
-    if set(data) != {'path', 'sender', 'pairable', 'discoverable'} or \
+    if set(data) - {'device_class'} != {'path', 'sender', 'pairable', 'discoverable'} or \
        not isinstance(data['path'], str) or not isinstance(data['sender'], str) or \
-       type(data['pairable']) is not bool or type(data['discoverable']) is not bool:
+       type(data['pairable']) is not bool or type(data['discoverable']) is not bool or \
+       type(data.get('device_class', 0)) is not int:
       raise BluetoothRejected('Invalid phone-role recovery journal')
     return data
+
+  def _recover_journal(self) -> None:
+    data = self._read_journal()
+    client = self._client()
+    self._restore_visibility(client, data['path'], data['sender'], data['pairable'], data['discoverable'])
+    original = data.get('device_class')
+    if original is not None and client.adapter_identity()[::2] == (data['path'], data['sender']):
+      client.set_class((original >> 8) & 0x1F, (original >> 2) & 0x3F)
+    self.journal_path.unlink()
 
   def recover_phone_role(self) -> bool:
     """Restore a crashed holder's visibility only on the same BlueZ instance."""
@@ -232,10 +244,7 @@ class SharedBluetoothOwner(BluetoothOwner):
       with process_lock:
         if not self.journal_path.exists():
           return False
-        data = self._read_journal()
-        self._restore_visibility(self._client(), data['path'], data['sender'],
-                                 data['pairable'], data['discoverable'])
-        self.journal_path.unlink()
+        self._recover_journal()
         return True
 
   def _admission_busy(self) -> bool:
@@ -262,7 +271,7 @@ class SharedBluetoothOwner(BluetoothOwner):
         raise
       return False
 
-  def acquire_phone_role(self, session: tuple, phone: PhoneProfile, *, seconds: float = 180.0) -> PhoneRoleLease:
+  def acquire_phone_role(self, session: tuple, phone: PhoneProfile, *, seconds: float = 180.0, phone_class: bool = False) -> PhoneRoleLease:
     if not session or not 0 < seconds <= 180:
       raise ValueError('Invalid phone-role session or duration')
     process_lock = self._process_lock()
@@ -275,10 +284,7 @@ class SharedBluetoothOwner(BluetoothOwner):
       if self.phone_lease is not None or self.pairing is not None and self.pairing.state == 'pairing':
         raise BluetoothRejected('Bluetooth pairing is busy')
       if self.journal_path.exists():
-        data = self._read_journal()
-        self._restore_visibility(self._client(), data['path'], data['sender'],
-                                 data['pairable'], data['discoverable'])
-        self.journal_path.unlink()
+        self._recover_journal()
       if self.scan_deadline:
         raise BluetoothRejected('Finish the current scan before Android Auto pairing')
       client = self._client()
@@ -294,14 +300,13 @@ class SharedBluetoothOwner(BluetoothOwner):
                                  live=lambda: self.parked() and self.session_valid(session),
                                  clock=self.clock, deadline=deadline)
       try:
-        self._journal(path, sender, pairable, discoverable)
+        self._journal(path, sender, pairable, discoverable, int(props.get('Class', 0)) if phone_class else None)
         changed = True
         close_agent = client.register_incoming_agent(incoming, sender)
         client.set_pairing_visibility(path, pairable=True, discoverable=True)
         if not self.parked() or not self.session_valid(session):
           raise BluetoothRejected('Phone-role pairing admission changed')
-        # Class-of-device requires a separate crash-recovery journal before enabling.
-        phone.acquire(phone_class=False)
+        phone.acquire(phone_class=phone_class)
         if not self.parked() or not self.session_valid(session):
           raise BluetoothRejected('Phone-role pairing admission changed')
         current_path, _, current_sender = client.adapter_identity()
@@ -525,7 +530,7 @@ class SharedBluetoothOwner(BluetoothOwner):
     return bool(lease.incoming is not None and lease.incoming.respond(session, prompt_id, accepted, value))
 
   def acquire_projection_role(self, receiver: str, phone: PhoneProfile, *, enabled: Callable[[], bool],
-                              selected_receiver: Callable[[], str]) -> PhoneRoleLease:
+                              selected_receiver: Callable[[], str], phone_class: bool = False) -> PhoneRoleLease:
     """Hold HFP only for the enabled, selected and bonded receiver; never open pairing visibility."""
     from openpilot.starpilot.bluetooth.owner import normalized_address
     receiver = normalized_address(receiver)
@@ -540,9 +545,7 @@ class SharedBluetoothOwner(BluetoothOwner):
         raise BluetoothRejected('Bluetooth pairing is busy')
       client = self._client()
       if self.journal_path.exists():
-        data = self._read_journal()
-        self._restore_visibility(client, data['path'], data['sender'], data['pairable'], data['discoverable'])
-        self.journal_path.unlink()
+        self._recover_journal()
       path, props, sender = client.adapter_identity()
       if props.get('Powered') is not True or props.get('Discovering') is True:
         raise BluetoothUnavailable('Bluetooth adapter is not ready for projection')
@@ -553,10 +556,10 @@ class SharedBluetoothOwner(BluetoothOwner):
       discoverable = props.get('Discoverable') is True
       journaled = False
       try:
-        self._journal(path, sender, pairable, discoverable)
+        self._journal(path, sender, pairable, discoverable, int(props.get('Class', 0)) if phone_class else None)
         journaled = True
         client.set_pairing_visibility(path, pairable=False, discoverable=False)
-        phone.acquire(phone_class=False)
+        phone.acquire(phone_class=phone_class)
         if not enabled() or selected_receiver().upper() != receiver:
           raise BluetoothRejected('Selected Android Auto receiver changed')
         current_path, _, current_sender = client.adapter_identity()
@@ -853,13 +856,13 @@ class LeaseAwarePhone:
     if self.lease is None:
       receiver = self.selected_receiver()
       self.lease = self.owner.acquire_projection_role(receiver, self.phone, enabled=self.enabled,
-                                                       selected_receiver=self.selected_receiver)
+                                                       selected_receiver=self.selected_receiver, phone_class=phone_class)
 
-  def acquire_pairing(self) -> None:
+  def acquire_pairing(self, phone_class: bool = False) -> None:
     if self.lease is None:
       if self.session is None:
         raise BluetoothAdmissionError('Current pairing authorization required')
-      self.lease = self.owner.acquire_phone_role(self.session, self.phone)
+      self.lease = self.owner.acquire_phone_role(self.session, self.phone, phone_class=phone_class)
 
   def _require_lease(self):
     self.owner.maintain_phone_role()
@@ -869,6 +872,10 @@ class LeaseAwarePhone:
   def register_hfp(self):
     self._require_lease()
     self.phone.register_hfp()
+
+  def set_phone_class(self):
+    self._require_lease()
+    self.phone.set_phone_class()
 
   def restore_class(self):
     self._require_lease()

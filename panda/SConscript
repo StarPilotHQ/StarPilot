@@ -84,6 +84,9 @@ def to_c_uint32(x):
 def build_project(project_name, project, main, extra_flags):
   project_dir = Dir(f'./board/obj/{project_name}/')
 
+  paired = project_name.startswith(("panda_h7", "panda_paired"))
+  if paired:
+    extra_flags = extra_flags + ["-DPAIRED_SAFETY"]
   flags = project["FLAGS"] + extra_flags + common_flags + [
     "-Wall",
     "-Wextra",
@@ -136,9 +139,15 @@ def build_project(project_name, project, main, extra_flags):
   bs_env.AddPostAction(bs_bin, Chmod("$TARGET", 0o644))
 
   # Build + sign main (aka app)
+  extra_objects = []
+  if paired:
+    secondary = env.Object("./board/secondary.c")
+    extra_objects = env.Command(f"{project_dir}/secondary.o", secondary,
+                                "$OBJCOPY --keep-global-symbol=dual_secondary $SOURCE $TARGET")
   main_elf = env.Program(f"{project_dir}/main.elf", [
     startup,
     *([env.Object("./board/stm32h7/self_test.s")] if "-DSTM32H7" in project["FLAGS"] else []),
+    *extra_objects,
     main
   ], LINKFLAGS=[f"-Wl,--section-start,.isr_vector={project['APP_START_ADDRESS']}"] + flags)
   main_bin = env.Objcopy(f"{project_dir}/main.bin", main_elf)
@@ -198,6 +207,7 @@ common_flags += [f"-DHEALTH_PACKET_VERSION=0x{hh:08X}U", f"-DCAN_PACKET_VERSION_
 
 # panda fw
 build_project("panda", base_project_f4, "./board/main.c", [])
+build_project("panda_paired", base_project_f4, "./board/main.c", [])
 build_project("panda_h7", base_project_h7, "./board/main.c", [])
 
 for variant, flags in (
@@ -210,6 +220,7 @@ for variant, flags in (
   ("tesla_wake_can_ignition_only", ["-DPANDA_TESLA_WAKE_ON_CAN", "-DPANDA_IGNORE_IGNITION_LINE"]),
 ):
   build_project(f"panda_{variant}", base_project_f4, "./board/main.c", flags)
+  build_project(f"panda_paired_{variant}", base_project_f4, "./board/main.c", flags)
   build_project(f"panda_h7_{variant}", base_project_h7, "./board/main.c", flags)
 
 # body fw

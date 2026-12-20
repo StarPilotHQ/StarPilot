@@ -3,7 +3,7 @@ from opendbc.car.crc import CRC8J1850, mk_crc8_fun
 from opendbc.car.hyundai.canfd_owner import STOCK_SLC_MARKER
 from opendbc.car.hyundai.canfd_stock_aol import stock_slc_owner
 from opendbc.car.hyundai.hyundaicanfd import create_buttons
-from opendbc.car.hyundai.values import Buttons, HyundaiFlags
+from opendbc.car.hyundai.values import Buttons, CAR, HyundaiFlags
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.starpilot.car.hyundai.redneck_cruise import current, get_minimum_set_speed, ready
@@ -24,16 +24,23 @@ button_crc = mk_crc8_fun(CRC8J1850, init_crc=0x97, xor_out=0x97)
 
 
 class Adjustment:
-  def __init__(self):
+  def __init__(self, *, retry_missed_step=False):
+    self.retry_missed_step = retry_missed_step
+    self.retried = False
     self.identity = None
     self.last_action = 0
     self.expected = 0
     self.previous = 0
     self.sent_at = 0
+    self.defer_set_until = 0
+    self.next_button_frame = 0
+    self.button_phase = 0
     self.awaiting = False
 
-  def step(self, now, identity, action, speed, target, *, send_window=True):
+  def step(self, now, identity, action, speed, target, *, send_window=True, shared_batch=False):
     fresh_action = self.last_action < action <= now <= action + ACTION_AGE_NS
+    if fresh_action or identity is None:
+      self.defer_set_until = 0
     if fresh_action:
       self.last_action = action
     if identity is None:
@@ -47,22 +54,40 @@ class Adjustment:
       self.expected = speed
       self.previous = speed
       self.awaiting = False
+      self.retried = False
     elif self.identity != identity:
       self.identity = None
       return None
-    if (now > self.last_action + ADJUSTMENT_NS or self.awaiting and now > self.sent_at + ACK_NS or
-        speed not in (self.expected, self.previous)):
+    if now > self.last_action + ADJUSTMENT_NS or speed not in (self.expected, self.previous):
+      self.identity = None
+      return None
+    expired = self.awaiting and now > self.sent_at + ACK_NS
+    # Leave room for both one-step responses if the original arrives late.
+    retry = (expired and now <= self.sent_at + ACK_NS + ACTION_AGE_NS and
+             self.retry_missed_step and not self.retried and
+             speed == self.previous and abs(target - speed) >= 2)
+    if expired and not retry:
       self.identity = None
       return None
     if speed == target:
       self.identity = None
       return None
-    if speed != self.expected:
+    if speed != self.expected and not retry:
       return None
-    self.awaiting = False
-    self.previous = speed
+    if not retry:
+      self.awaiting = False
+      self.previous = speed
     if not send_window or now - self.sent_at < STEP_NS:
       return None
+    # A wheel counter batched with SCC can be about to roll over before SET reaches Panda.
+    # Prefer a separate wheel sample, but bound the wait when both 50 Hz streams stay aligned.
+    if self.retry_missed_step and target < speed and shared_batch:
+      if not self.defer_set_until:
+        self.defer_set_until = now + 60_000_000
+      if now < self.defer_set_until:
+        return None
+    self.defer_set_until = 0
+    self.retried = retry
     self.expected = speed + (1 if target > speed else -1)
     self.sent_at = now
     self.awaiting = True
@@ -106,10 +131,16 @@ class Adjustment:
           max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
         identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
                     str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
-    button = self.step(now, identity, action, speed, target, send_window=now - button_ns <= BUTTON_SEND_AGE_NS)
+    send_window = now - button_ns <= BUTTON_SEND_AGE_NS
+    if self.retry_missed_step:
+      send_window = send_window and card.CI.CC.frame >= self.next_button_frame
+    button = self.step(now, identity, action, speed, target, send_window=send_window, shared_batch=button_ns == scc_ns)
     if button is None:
       return None
     controller = card.CI.CC
+    if self.retry_missed_step:
+      self.next_button_frame = controller.frame + (21, 22, 21)[self.button_phase]
+      self.button_phase = (self.button_phase + 1) % 3
     address, data, bus = create_buttons(controller.packer, card.CP, controller.CAN, (int(buttons['COUNTER']) + 1) % 15, button)
     return CanData(address, bytes((button_crc(data[1:]),)) + data[1:], bus)
 
@@ -121,4 +152,6 @@ def configure(card):
       read_saved(card.params, 'SafeMode', 8) not in ((None, True), (b'0', True))):
     return None
   card.CP.safetyConfigs[owner].safetyParam |= STOCK_SLC_MARKER
-  return Adjustment()
+  return Adjustment(retry_missed_step=(card.CP.carFingerprint == CAR.HYUNDAI_IONIQ_5 and
+                                      card.CP.alternativeExperience == 0 and
+                                      card.CP.safetyConfigs[owner].safetyParam == 0x1811))

@@ -78,7 +78,13 @@ class LatControlTorque(LatControl):
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
     self.chronos_active = False
     self.chronos_response = None
+    self.mqb_speed_history = None
     if CP.brand == 'volkswagen' and self.controller_mode == ControllerMode.STANDARD:
+      from opendbc.car.volkswagen.long_aol import qualified as mqb_long
+      from opendbc.car.volkswagen.stock_aol import qualified as mqb_stock
+      if mqb_stock(CP, marked_only=True) or mqb_long(CP, marked_only=True):
+        count = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
+        self.mqb_speed_history = deque([0.] * count, maxlen=count)
       from openpilot.starpilot.car.volkswagen.torque_response import ChronosTorqueResponse, supported as chronos_torque_supported
       if chronos_torque_supported(CP):
         self.chronos_response = ChronosTorqueResponse(self.dt)
@@ -169,8 +175,14 @@ class LatControlTorque(LatControl):
     )
 
     delay_frames = int(np.clip(lat_delay / self.dt + 1, 1, self.lat_accel_request_buffer_len))
-    expected_lateral_accel = self.lat_accel_request_buffer[-delay_frames]
-    setpoint = expected_lateral_accel
+    setpoint = self.lat_accel_request_buffer[-delay_frames]
+    if self.mqb_speed_history is not None:
+      self.mqb_speed_history.append(CS.vEgo)
+      delayed_speed = self.mqb_speed_history[-delay_frames]
+      if CS.brakePressed and 0. <= CS.vEgo < min(delayed_speed, 6.):
+        # Keep the curvature delay, but compare acceleration at the current speed as the car slows.
+        weight = float(np.interp(CS.vEgo, (3., 6.), (1., 0.)))
+        setpoint *= 1. - weight * (1. - (CS.vEgo / delayed_speed)**2)
     error = setpoint - measurement
 
     lookahead_idx = int(np.clip(-delay_frames + self.lookahead_frames, -self.lat_accel_request_buffer_len + 1, -2))

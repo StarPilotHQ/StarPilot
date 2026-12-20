@@ -4,11 +4,16 @@ from unittest import mock
 
 import pytest
 
+from opendbc.car.gm.tests.test_ascm_intercept import params
+from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
+from opendbc.car.gm.values import CAR, VOLT_ASCM_CAMERA_BRAKE_WORDS
 from openpilot.cereal import messaging
 from openpilot.starpilot.aol import runtime, transport_pause
 from openpilot.starpilot.aol.tests.test_panda_inventory import NOW, bound_state, configured_cp, sm_for
 from openpilot.starpilot.aol.tests.test_runtime import car_state
+from openpilot.starpilot.aol.vehicle import policy_for
 from openpilot.starpilot.aol.wire import encode_safety
+from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 
 
 def receive(sm, state, *, stamp=None, valid=True, raw=None):
@@ -20,6 +25,25 @@ def receive(sm, state, *, stamp=None, valid=True, raw=None):
 
 def current(sm, cp, now=NOW, session=None):
   return runtime.current_native(sm, cp, now_ns=now, axis_session_id=session)
+
+
+@pytest.mark.parametrize('pedal,hold,one_pedal', [
+  (pedal, hold, one_pedal)
+  for pedal in (False, True) for hold in (False, True) for one_pedal in (False, True)
+])
+def test_legacy_volt_native_acknowledges_exact_camera_brake_profile(pedal, hold, one_pedal):
+  base = volt_ascm_pedal_params(be=False) if pedal else params(
+    CAR.CHEVROLET_VOLT_ASCM, sascm=True, accelerator=False, radar=True, alpha=True)
+  prefs = VehicleStartupPreferences(gm_auto_hold=hold, volt_one_pedal=one_pedal)
+  base = prefs.prepare(base)
+  prefs.finalize(base)
+  base.alternativeExperience |= policy_for(base).alternative_experience_addition
+  cp = base.as_reader().as_builder()
+  cp.safetyConfigs[0].safetyParam = VOLT_ASCM_CAMERA_BRAKE_WORDS[base.safetyConfigs[0].safetyParam]
+  assert cp.safetyConfigs[0].safetyParam == 0xEA00 + pedal + 2 * hold + 4 * one_pedal
+  state = bound_state(cp)
+  assert current(sm_for(cp, state), cp, session=state.axisSessionId) == state
+  assert current(sm_for(cp, bound_state(base)), cp) is None
 
 
 def test_twenty_observations_per_two_hundred_live_checks_and_owner_isolation():

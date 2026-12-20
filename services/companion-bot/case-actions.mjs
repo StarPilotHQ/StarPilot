@@ -56,9 +56,13 @@ function reportTypeCard(base,channel){
   return privateCard('**Change report type**',[row({type:3,custom_id:base+'reportType:'+channel,placeholder:'Choose the new report type',options})]);
 }
 
-function drivingTypeCard(channel){
+export function companionTypePicker(custom_id){
   const options=Object.entries(reportTypes).filter(([value])=>value!=='driving').map(([value,[label]])=>({label,value}));
-  return privateCard('**Move to Companion support**\nChoose the report type. This copies the report into a new Companion ticket and closes this driving thread.',[row({type:3,custom_id:'refer:type:'+channel,placeholder:'Choose the new report type',options})]);
+  return row({type:3,custom_id,placeholder:'Choose the new report type',options});
+}
+
+function drivingTypeCard(channel){
+  return privateCard('**Move to Companion support**\nChoose the report type. This copies the report into a new Companion ticket and closes this driving thread.',[companionTypePicker('refer:type:'+channel)]);
 }
 
 function staffMenu(base,channel){

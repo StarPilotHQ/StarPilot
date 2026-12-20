@@ -10,6 +10,7 @@ from openpilot.starpilot.system.starport.identity import EXPIRY_WARNING_DAYS
 from openpilot.starpilot.system.starport.projection_exit import ProjectionExit
 from openpilot.starpilot.system.starport.projection_geometry import FALLBACK_VIEWPORT
 from openpilot.starpilot.system.starport.projection_map_lease import MapLeaseWriter
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
 
 CERTIFICATE_NOTICE_NS = 10_000_000_000  # how long the expiry heads-up stays at the start of a drive
 BOOKMARK_NOTICE_NS = 2_000_000_000  # how long "Bookmark Saved" stays after the drive is bookmarked
@@ -85,7 +86,6 @@ def native_dependencies():
   from openpilot.starpilot.ui.pip_warning import PiPWarningSource
   from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
   from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
-  from opendbc.car.structs import car as car_schema
   from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory, shared_gui_fonts
   from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message
   from openpilot.starpilot.ui.shell import ShellMode
@@ -150,7 +150,6 @@ def native_dependencies():
                          adapter=RuntimeSnapshotAdapter, current_message=current_message, display_message=display_message,
                          shell_mode=ShellMode, pip_renderer=PiPRenderer, read_pip=read_pip, pip_signals=Signals,
                          pip_warning=PiPWarningSource, read_vasm=read_vasm_preferences, clock_pair_ns=clock_pair_ns,
-                         car_schema=car_schema,
                          pip_rect=Rect, pip_widgets=CAMERA_WIDGETS, placement=placement, widget_size=widget_size,
                          alert=OnroadAlert, alert_size=AlertSize, map_overlay=live_overlay, map_feed=MapFeed,
                          favorites=ProjectionFavorites, standby_logo=standby_logo, now_playing_feed=ProjectionNowPlayingFeed,
@@ -423,7 +422,7 @@ class ProjectionOnroad:
     vasm = self._vasm_saved
     pair = native.clock_pair_ns() if car is not None and self.pip_warning is not None else None
     vasm_enabled = (self.pip_warning is not None and car is not None and car.canValid and
-                    car.gearShifter == native.car_schema.CarState.GearShifter.drive and
+                    car.gearShifter in FORWARD_GEARS and
                     pair is not None and vasm is not None and vasm.readable and vasm.valid and vasm.preferences.enabled)
     left_warning, right_warning = (False, False)
     if self.pip_warning is not None:

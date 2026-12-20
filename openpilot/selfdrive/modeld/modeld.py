@@ -46,6 +46,7 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence
 from openpilot.starpilot.lateral.lane_change_preferences import LiveLaneChangePolicy
 from openpilot.starpilot.lateral.auto_lane_change import (
   ClockEpochGuard, auto_evidence, auto_trigger_engaged, paired_clocks_ns, session_policy, steering_capable,
@@ -111,7 +112,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                 shouldStop=bool(stop))
 
 
-def creep_turn_correction(model, speed: float, previous: float) -> tuple[float, float]:
+def creep_turn_correction(model, speed: float, previous: float, *, departure_from: float | None = None) -> tuple[float, float]:
   current = model.action.desiredCurvature
   if not MIN_LAT_CONTROL_SPEED < speed < 2.5 or not math.isfinite(current) or current == 0.:
     return 0., 0.
@@ -132,10 +133,15 @@ def creep_turn_correction(model, speed: float, previous: float) -> tuple[float, 
   # Filter only the extra turn request, so fast corrections keep the stock attenuation.
   weight = min(1., max(0., (support - .015) / .025))
   gain = (2.5 / max(1., speed)) ** 2 - 1.
-  requested = min(abs(current) * gain, max(0., support - abs(current)), .016) * weight
   prior = max(0., previous * direction)
+  # On pull-away, build only on a sustained same-direction correction corroborated by the path.
+  building = (departure_from is not None and 0. < departure_from * direction <= abs(current) and
+              not model.action.shouldStop and prior >= .0006 and support >= .03 and .002 <= abs(current) < .01)
+  if building:
+    gain = max(gain, .75)
+  requested = min(abs(current) * gain, max(0., support - abs(current)), .016) * weight
   decay_limit = .0012 if straight else .0006
-  filtered = min(max(smooth_value(requested, prior, .12 if straight else .2), prior - decay_limit), prior + .0006)
+  filtered = min(max(smooth_value(requested, prior, .12 if straight else .2), prior - decay_limit), prior + (.0012 if building else .0006))
   speed_weight = min(1., (speed - MIN_LAT_CONTROL_SPEED) / .25, (2.5 - speed) / .35)
   return float(direction * filtered * speed_weight), float(direction * filtered)
 
@@ -564,6 +570,7 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
   creep_turn_state = 0.
+  creep_departure = False
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
   saved_lane_policy = lane_preferences.applied
@@ -740,6 +747,7 @@ def main(demo=False):
       else:
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, steering_smoothing)
+      previous_curvature = prev_action.desiredCurvature
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
@@ -755,12 +763,19 @@ def main(demo=False):
             cs.canValid and not (cs.canTimeout or cs.standstill or cs.steeringPressed or cs.steeringDisengage or
                                  cs.steerFaultTemporary or cs.steerFaultPermanent or cs.brakePressed) and
             cs.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)):
-          correction, creep_turn_state = creep_turn_correction(modelv2_send.modelV2, v_ego, creep_turn_state)
+          creep_departure |= v_ego <= 1.
+          direction = int(cs.rightBlinker) - int(cs.leftBlinker)
+          departing = (creep_departure and .5 < cs.aEgo and math.isfinite(cs.aEgo) and not (cs.leftBlinker and cs.rightBlinker) and
+                       direction * modelv2_send.modelV2.action.desiredCurvature >= 0.)
+          correction, creep_turn_state = creep_turn_correction(modelv2_send.modelV2, v_ego, creep_turn_state,
+                                                              departure_from=previous_curvature if departing else None)
           modelv2_send.modelV2.action.desiredCurvature += correction
         else:
           creep_turn_state = 0.
+          creep_departure = False
       else:
         creep_turn_state = 0.
+        creep_departure = False
 
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
@@ -770,11 +785,12 @@ def main(demo=False):
       direction = -1 if car_state.leftBlinker and not car_state.rightBlinker else (1 if car_state.rightBlinker and not car_state.leftBlinker else 0)
       mono_now_ns, boot_now_ns, clock_skew_ns = paired_clocks_ns()
       runtime_lane_policy = refresh_lane_change_policy(lane_preferences, DH, car_state, mono_now_ns, auto_vehicle_capable)
-      auto_ready = (runtime_lane_policy.auto_lane_change and direction != 0 and
-                    lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns) and
-                    auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
-                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable))
+      evidence = LaneEvidence.UNAVAILABLE
+      if (runtime_lane_policy.auto_lane_change and direction != 0 and
+          lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
+        evidence = auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
+                                 now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
+                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and
@@ -782,7 +798,8 @@ def main(demo=False):
         clock_skew_ns=clock_skew_ns, lane_change_state=DH.lane_change_state)
       engaged = bool(sm['carControl'].latActive)
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
-                auto_evidence=auto_ready, engaged=auto_trigger_engaged(sm, runtime_lane_policy,
+                auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
+                engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn, route_turn=matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
@@ -814,6 +831,7 @@ def main(demo=False):
       pm.send('cameraOdometry', posenet_send)
     else:
       creep_turn_state = 0.
+      creep_departure = False
     loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,
                         published, loop_started, received, mt1, mt2, time.perf_counter(), inference_cpu,
                         warmed_up=run_count > 10, catalog=catalog_sample)

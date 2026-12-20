@@ -51,7 +51,8 @@ class AlertManager:
       entry.added_frame = frame
 
   def process_alerts(self, frame: int, clear_event_types: set):
-    ae = AlertEntry()
+    best = None
+    current = EmptyAlert
     for v in self.alerts.values():
       if not v.alert:
         continue
@@ -59,9 +60,13 @@ class AlertManager:
       if v.alert.event_type in clear_event_types:
         v.end_frame = -1
 
-      # sort by priority first and then by start_frame
-      greater = ae.alert is None or (v.alert.priority, v.start_frame) > (ae.alert.priority, ae.start_frame)
-      if v.active(frame) and greater:
-        ae = v
+      if not v.active(frame):
+        continue
 
-    self.current_alert = ae.alert if ae.alert is not None else EmptyAlert
+      # Compare only active alerts. Exact ties keep the first entry.
+      key = (v.alert.priority, v.start_frame)
+      if best is None or key > best:
+        best = key
+        current = v.alert
+
+    self.current_alert = current

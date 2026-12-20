@@ -98,6 +98,9 @@ class CarEvents:
       if self.CP.minEnableSpeed > 0. and CS.vEgo < self.CP.minEnableSpeed and not (CS.standstill and CS.brakePressed and
                                                    self.CP.networkLocation == NetworkLocation.fwdCamera):
         events.add(EventName.belowEngageSpeed)
+        # Withdraw the enabled request too so the Volt CC controller sends CANCEL.
+        if self.volt_cc_profile and self.CP.openpilotLongitudinalControl and CC.enabled:
+          events.add(EventName.pcmDisable)
       if CS.cruiseState.standstill:
         events.add(EventName.resumeRequired)
 

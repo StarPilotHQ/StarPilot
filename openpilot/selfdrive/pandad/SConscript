@@ -36,5 +36,14 @@ if arch != "Darwin":
   if GetOption('extras') or any(target.startswith('openpilot/selfdrive/pandad/tests/test_preap_pedal_startup') for target in COMMAND_LINE_TARGETS):
     env.Program('tests/test_preap_pedal_startup', ['tests/test_preap_pedal_startup.cc', env.Object('tests/preap_panda_safety.o', 'panda_safety.cc')], LIBS=[panda] + libs + ['dl'])
 
+  if GetOption('extras') or 'openpilot/selfdrive/pandad/tests/test_panda_spi_debug' in COMMAND_LINE_TARGETS:
+    spi_test = env.Clone()
+    spi_test.Append(LINKFLAGS=[
+      '-Wl,--wrap=clock_gettime', '-Wl,--wrap=open', '-Wl,--wrap=flock',
+      '-Wl,--wrap=_ZN4util11file_existsERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE',
+      '-Wl,--wrap=_ZN4util10safe_ioctlEimPvPKc',
+    ])
+    spi_test.Program('tests/test_panda_spi_debug', ['tests/test_panda_spi_debug.cc'], LIBS=[panda] + libs)
+
   if GetOption('extras') or any(target.startswith('openpilot/selfdrive/pandad/tests/test_panda_debug') for target in COMMAND_LINE_TARGETS):
     env.Program('tests/test_panda_debug', ['tests/test_panda_debug.cc'], LIBS=[panda] + libs)

@@ -2,7 +2,7 @@
 # cython: language_level=3
 """Batch the compact road renderer's ribbon assembly and clipping."""
 import numpy as np
-from libc.math cimport fabsf, isfinite
+from libc.math cimport fabsf, isfinite, fminf, fmaxf, lrintf
 
 def project(lines, widths, Py_ssize_t max_idx, z_offsets, bint invert_last, transform, clip):
   cdef Py_ssize_t n = len(lines), i, j, k, end, total = 0, span, count, dest
@@ -266,4 +266,51 @@ def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const in
         upper = sp_pip_lerp(plane[y0, x0], plane[y0, x1], fx)
         lower = sp_pip_lerp(plane[y1, x0], plane[y1, x1], fx)
         out[row, col] = sp_pip_lerp(upper, lower, fy)
+  return pixels
+
+
+def shade_pip(const float[:, :] luma, const float[:, :] cb, const float[:, :] cr,
+              const float[:, :] shade, const float[:, :] highlight, const float[:, :] rim,
+              const float[:, :] opacity, const float[::1] gamma, gain, float saturation):
+  """Fuse NV12 color conversion, white balance and premultiplied PiP shading."""
+  cdef Py_ssize_t h = luma.shape[0], w = luma.shape[1], y, x, c
+  cdef float rgb[3]
+  cdef float tint[3]
+  cdef float gains[3]
+  cdef float lum, u, v, preserve, gray, a, value
+  cdef unsigned char[:, :, ::1] out
+  # Compare each plane by name: Cython cannot put memory views in a tuple it types as a C struct.
+  if (cb.shape[0] != h or cb.shape[1] != w or cr.shape[0] != h or cr.shape[1] != w or
+      shade.shape[0] != h or shade.shape[1] != w or highlight.shape[0] != h or highlight.shape[1] != w or
+      rim.shape[0] != h or rim.shape[1] != w or opacity.shape[0] != h or opacity.shape[1] != w):
+    raise ValueError("PiP planes must have matching dimensions")
+  if gamma.shape[0] != 16385:
+    raise ValueError("Invalid PiP gamma table")
+  tint[:] = [.48, .70, 1.]
+  for c in range(3):
+    gains[c] = gain[c] ** (1 / 1.28)
+  pixels = np.empty((h, w, 4), dtype=np.uint8)
+  out = pixels
+  with nogil:
+    for y in range(h):
+      for x in range(w):
+        lum = luma[y,x] / 255
+        u = cb[y,x] / 255 - .5
+        v = cr[y,x] / 255 - .5
+        rgb[0] = lum + 1.402*v
+        rgb[1] = lum - .344*u - .714*v
+        rgb[2] = lum + 1.772*u
+        for c in range(3):
+          rgb[c] = gamma[lrintf(16384 * fminf(1, fmaxf(0, rgb[c])))]
+        preserve = fminf(1, fmaxf(0, (fmaxf(rgb[0], fmaxf(rgb[1], rgb[2])) - .95) * 20))
+        preserve = preserve * preserve * (3 - 2 * preserve)
+        for c in range(3):
+          rgb[c] *= (1 - preserve) * gains[c] + preserve
+        gray = (.299*rgb[0] + .587*rgb[1] + .114*rgb[2]) * (1 - saturation)
+        a = 255 * opacity[y,x]
+        for c in range(3):
+          value = (rgb[c]*saturation + gray)*shade[y,x] + highlight[y,x]
+          value = value*(1-rim[y,x]) + tint[c]*rim[y,x]
+          out[y,x,c] = <unsigned char>lrintf(a * fminf(1, fmaxf(0, value)))
+        out[y,x,3] = <unsigned char>lrintf(a)
   return pixels

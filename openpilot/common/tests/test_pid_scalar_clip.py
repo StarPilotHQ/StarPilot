@@ -69,3 +69,17 @@ def test_actual_pid_trace_preserves_outputs_and_integrator_bits(monkeypatch, gai
       candidate.update(**args)
     assert state(candidate) == state(baseline)
     assert [(w.category, str(w.message)) for w in candidate_warnings] == [(w.category, str(w.message)) for w in original_warnings]
+
+
+@pytest.mark.parametrize('speed', [0., -1., 15., np.float64(12.), math.nan, math.inf, 0, np.float32(1.), np.array([1., 2.])])
+def test_live_gain_tables_match_numpy(speed):
+  controller = pid.PIDController(.25, .1)
+  controller.speed = speed
+  for points, values in (([0], [.25]), ([0.], [-0.]), ((10.,), (np.float64(.5),)), ([0.], [math.nan]),
+                         ([0., 10.], [.5, .1]), ([0., 1.], [.5]), ([], []), ([0], [2j])):
+    controller._k_p = [points, values]
+    assert outcome(lambda: controller.k_p) == outcome(np.interp, speed, points, values)
+  controller._k_p = [[0], [.5]]
+  _ = controller.k_p
+  controller._k_p[1][0] = .75
+  assert outcome(lambda: controller.k_p) == outcome(np.interp, speed, [0], [.75])

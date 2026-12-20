@@ -35,6 +35,7 @@ class TestVisionProducer(unittest.TestCase):
     self.sm.logMonoTime = {'drivingModelData': 0}
     self.sm.__getitem__ = Mock(return_value=self.model)
     for patcher in (patch.object(messaging, 'SubMaster', return_value=self.sm),
+                    patch.object(producer, 'vision_drive_ready', return_value=True),
                     patch.object(producer, '_requested_tasks', return_value=(True, True)),
                     patch.object(producer, '_configure_process'), patch.object(producer, '_place_inference', return_value=False)):
       patcher.start()
@@ -69,7 +70,7 @@ class TestVisionProducer(unittest.TestCase):
 
     return next_pair
 
-  def run_frame(self, streams, *, completion_age_ns=10_000_000, model_states=None, metric=False, number=55, speed_enabled=True, stops=()):
+  def run_frame(self, streams, *, completion_age_ns=10_000_000, model_states=None, metric=False, number=55, speed_enabled=True, stops=(), on_sleep=None):
     core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=stops)
     core.observe.return_value = (number, 0.9, 2, 1) if speed_enabled else None
     client = Mock()
@@ -92,7 +93,7 @@ class TestVisionProducer(unittest.TestCase):
          patch.object(producer, '_camera_buffer', return_value=(object(), 5_000_000_000, 12)), \
          patch.object(producer, '_convert_camera_buffer', return_value=(np.zeros((2, 2, 3)), 5_000_000_000, 12)) as convert, \
          patch.object(producer, 'clock_pair_ns', side_effect=self.clock_pairs(clocks, model_states)), \
-         patch.object(producer.time, 'sleep'), \
+         patch.object(producer.time, 'sleep', side_effect=on_sleep), \
          self.assertRaises(EndProducer):
       producer.main()
     if model_states is not None and len(model_states) == 1:
@@ -160,6 +161,19 @@ class TestVisionProducer(unittest.TestCase):
         self.assertEqual([str(message.status) for message in messages], ['unavailable'])
         self.assertEqual(messages[0].speedMps, 0)
         self.assertEqual(messages[0].validUntilMonoTime, 0)
+
+  def test_park_pauses_before_camera_and_resumes_in_forward_gear(self):
+    self.sm.logMonoTime['drivingModelData'] = 1_000_000_000
+    with patch.object(producer, 'vision_drive_ready', side_effect=[False], return_value=True) as ready:
+      def resume_after_park(_):
+        ready.side_effect = None
+
+      # Let the parked pause return to the main loop before the first road frame.
+      camera, core, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD},
+                                              on_sleep=resume_after_park)
+    camera.assert_called_once()
+    core.observe.assert_called_once()
+    self.assertEqual([str(message.status) for message in messages], ['unavailable', 'valid'])
 
   def test_model_loss_during_inference_cannot_renew_result(self):
     healthy = (True, True, 0, 0)

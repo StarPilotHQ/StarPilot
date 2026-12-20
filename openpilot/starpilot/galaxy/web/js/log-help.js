@@ -2,7 +2,7 @@ import { WikiHelp } from "./wiki-help.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
-import { StarPortLogsFeed, BUNDLE_URL, fileUrl, outcomeLabel } from "./starport-logs.js"
+import { StarPortLogsFeed, LogJobClient, BUNDLE_URL, fileUrl, outcomeLabel } from "./starport-logs.js"
 import { requestJson } from "./startup.js"
 import { connectionError } from "./polling.js"
 
@@ -49,55 +49,23 @@ export const LOG_TOPICS = [
   },
 ]
 
-export class LogStageClient {
-  constructor({
-    publish,
-    unauthorized = () => {},
-    fetcher = (...args) => fetch(...args),
-    schedule = (fn, ms) => setTimeout(fn, ms),
-    cancel = (id) => clearTimeout(id),
-    onReady = () => {},
-  }) {
-    Object.assign(this, { publish, unauthorized, fetcher, schedule, cancel, onReady })
-    this.active = false
-    this.timer = null
-    this.generation = 0
+export class LogStageClient extends LogJobClient {
+  constructor({ onReady = () => {}, ...options }) {
+    super(options, { url: STAGE_URL, interval: POLL_MS, unavailable: "Sending logs is unavailable", retryPollFailure: false })
+    this.onReady = onReady
     this.dismissedUrl = ""
     this.initiated = false
   }
 
   stop() {
-    this.generation++
-    this.active = false
     this.initiated = false
-    if (this.timer !== null) this.cancel(this.timer)
-    this.timer = null
-  }
-
-  start() {
-    this.stop()
-    this.active = true
-    return this.poll()
+    super.stop()
   }
 
   reset(currentUrl = "") {
     if (currentUrl) this.dismissedUrl = currentUrl
     this.initiated = false
     this.publish({ state: "idle", message: "", claimUrl: "", kind: "", error: "" })
-  }
-
-  async call(options, generation) {
-    const response = await this.fetcher(STAGE_URL, { cache: "no-store", credentials: "same-origin", ...options })
-    if (!this.active || generation !== this.generation) return null
-    if (response.status === 401) {
-      this.stop()
-      this.unauthorized()
-      return null
-    }
-    const body = await response.json().catch(() => null)
-    if (!this.active || generation !== this.generation) return null
-    if (!response.ok) throw new Error(body?.error || "Sending logs is unavailable")
-    return body
   }
 
   apply(body) {
@@ -124,24 +92,6 @@ export class LogStageClient {
       this.onReady(claimUrl)
     }
     this.queuePoll(nextState === "staging")
-  }
-
-  queuePoll(pending = true) {
-    if (this.timer !== null) this.cancel(this.timer)
-    this.timer = this.active && pending ? this.schedule(() => { this.timer = null; this.poll() }, POLL_MS) : null
-  }
-
-  async poll() {
-    if (!this.active) return
-    const generation = this.generation
-    try {
-      this.apply(await this.call({}, generation))
-    } catch (error) {
-      if (this.active && generation === this.generation) {
-        this.publish({ error: error?.message || "Sending logs is unavailable" })
-        this.queuePoll(false)
-      }
-    }
   }
 
   async stage(payload) {
@@ -386,7 +336,7 @@ export const LogHelp = {
         <WikiHelp path="/logs/help" />
       </header>
 
-      <div class="gx-log-help__tabs" role="tablist" aria-label="Log report type">
+      <div class="gx-log-help__tabs gx-segmented gx-segmented--cards" role="tablist" aria-label="Log report type">
         <button v-for="item in topics" :key="item.id" type="button" role="tab"
           class="gx-card gx-log-help__tab"
           :class="{ 'gx-log-help__tab--active': selected === item.id }"
@@ -493,7 +443,7 @@ export const LogHelp = {
             <GxNotice v-if="stage.state === 'failed' || stage.error || zipError" tone="danger">{{ stage.error || stage.message || zipError }}</GxNotice>
           </template>
 
-          <details v-if="selected === 'starport'" class="gx-log-help__sessions" @toggle="onSessionsToggle">
+          <details v-if="selected === 'starport'" class="gx-log-help__sessions gx-disclosure" @toggle="onSessionsToggle">
             <summary>Individual session files</summary>
             <div class="gx-stack gx-log-help__sessions-body">
               <div class="gx-actions">
@@ -503,7 +453,7 @@ export const LogHelp = {
               <GxNotice v-else-if="starportLogs.status === 'unavailable'" tone="danger">{{ starportLogs.error || 'StarPort logs are unavailable.' }}</GxNotice>
               <GxState v-else-if="starportLogs.status === 'ready' && !starportLogs.sessions.length">No StarPort sessions have been logged yet.</GxState>
               <div v-if="starportLogs.status === 'ready'" class="gx-starport-log-list">
-                <article v-for="log in starportLogs.sessions" :key="log.name" class="gx-card gx-starport-log">
+                <article v-for="log in starportLogs.sessions" :key="log.name" class="gx-card gx-starport-log gx-list-row">
                   <div class="gx-starport-log__body">
                     <strong>{{ outcomeLabel(log.outcome) }}</strong>
                     <span>{{ log.car || 'Car not identified' }}{{ log.transport ? ' · ' + log.transport : '' }}{{ log.trigger ? ' · ' + log.trigger : '' }}</span>
@@ -515,7 +465,7 @@ export const LogHelp = {
               <template v-if="starportLogs.status === 'ready' && starportLogs.others.length">
                 <h4 class="gx-starport-logs__section-title">Renderer logs</h4>
                 <div class="gx-starport-log-list">
-                  <article v-for="log in starportLogs.others" :key="log.name" class="gx-card gx-starport-log">
+                  <article v-for="log in starportLogs.others" :key="log.name" class="gx-card gx-starport-log gx-list-row">
                     <div class="gx-starport-log__body"><strong>{{ log.name }}</strong><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
                     <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
                   </article>

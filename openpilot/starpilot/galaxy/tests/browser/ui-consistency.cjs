@@ -124,13 +124,14 @@ const { resolve } = require('node:path')
   assert.equal(await page.getByRole('heading', { name: 'Toggles', exact: true }).count(), 0)
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await manage.waitFor()
-  assert.ok(await page.locator('.gx-settings-tabs button').first().evaluate(element => element.offsetHeight < 32), 'Toggles section chips remain compact')
-  const tabsTop = (await page.locator(".gx-settings-tabs").boundingBox()).y
+  assert.ok(await page.locator('.gx-settings-tabs button').first().evaluate(element => element.offsetHeight >= 36 && element.offsetHeight <= 40), 'Toggles section chips stay compact and easy to press')
+  const tabsTop = await page.locator('.gx-settings-tabs').evaluate(el => el.getBoundingClientRect().top + window.scrollY)
   const sectionNames = await page.locator('.gx-settings-tabs button').allTextContents()
   for (const name of sectionNames) {
     await page.locator('.gx-settings-tabs').getByRole('button', { name, exact: true }).click()
     await page.waitForTimeout(100)
-    assert.ok(Math.abs((await page.locator(".gx-settings-tabs").boundingBox()).y - tabsTop) < 1, `${name}: descriptions do not move tabs`)
+    const currentTop = await page.locator('.gx-settings-tabs').evaluate(el => el.getBoundingClientRect().top + window.scrollY)
+    assert.ok(Math.abs(currentTop - tabsTop) < 1, `${name}: descriptions do not move tabs (${tabsTop} → ${currentTop})`)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name}: no overflow`)
   }
   await page.locator('.gx-settings-tabs button').first().click()

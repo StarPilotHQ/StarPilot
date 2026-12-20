@@ -47,6 +47,8 @@ class ReverseProxy:
 class _LocalHTTPServer(ThreadingHTTPServer):
   """Bound idle browser connections without blocking other local requests."""
 
+  # Absorb bursts of page assets before the kernel drops incoming handshakes.
+  request_queue_size = 64
   MAX_CONNECTIONS = 32  # open sockets, one thread each
   MAX_ACTIVE_REQUESTS = 8  # requests being handled; idle keep-alive sockets don't count
   # comma's own services call back over loopback while a browser request waits on them.
@@ -158,7 +160,7 @@ class _LocalHTTPServer(ThreadingHTTPServer):
                    'bluetooth_authority', 'bluetooth_source', 'model_manager_source', 'model_authority', 'layout_authority', 'favorites_source',
                    'sound_authority', 'sound_source', 'software_operations_source', 'drive_stats_authority', 'drive_stats_source',
                    'pairing_authority', 'evidence_source', 'device_state_source', 'navigation_source', 'drive_physical_source', 'notification_source',
-                   'starport_setup_source', 'replay_channel_source'):
+                   'starport_setup_source', 'replay_channel_source', 'live_camera_source'):
         close = getattr(getattr(self, name, None), 'close', None)
         if callable(close):
           cleanup.callback(close)

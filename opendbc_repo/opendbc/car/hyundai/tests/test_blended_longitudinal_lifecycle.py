@@ -384,7 +384,7 @@ class TestBlendedStartupScope(unittest.TestCase):
       setattr(cp, field, value)
       self.assertFalse(hdai_startup_qualified(cp), field)
       self.assertFalse(eligible(cp), field)
-    for flag in (HyundaiFlags.USE_FCA, HyundaiFlags.CANFD_LKA_STEER_MSG, HyundaiFlags.LEGACY):
+    for flag in (HyundaiFlags.CANFD_LKA_STEER_MSG, HyundaiFlags.LEGACY):
       cp = active.as_reader().as_builder()
       cp.flags |= flag.value
       self.assertFalse(hdai_startup_qualified(cp))

@@ -18,6 +18,8 @@ class RadarScenario:
     self.radar = RadarD(0.0, radar_available=True, tesla_preap_radar=preap)
     self.v_ego = v_ego
     self.frame = 0
+    self.y_std = 1.0
+    self.prob = 0.9
 
   def step(self, time_s, vision_d_rel, radar_points=None, vision_v=None, measured=True):
     messages = [self._model_message(time_s, vision_d_rel, vision_v), self._car_state_message(time_s)]
@@ -35,11 +37,11 @@ class RadarScenario:
     message.modelV2.velocity.x = [self.v_ego]
     leads = message.modelV2.init("leadsV3", 2)
     for lead in leads:
-      lead.prob = 0.9
+      lead.prob = self.prob
       lead.x = [vision_d_rel + RADAR_TO_CAMERA]
       lead.xStd = [3.0]
       lead.y = [0.0]
-      lead.yStd = [1.0]
+      lead.yStd = [self.y_std]
       lead.v = [self.v_ego if vision_v is None else vision_v]
       lead.vStd = [2.0]
       lead.a = [0.0]
@@ -209,3 +211,47 @@ def test_low_speed_radar_only_lead_override_is_on_for_lead_one_only():
   fast = RadarScenario(v_ego=6.0)
   lead = fast.step(1.0, vision_d_rel=40.0, radar_points=[(5, 10.0, 0.5, 0.0)], vision_v=6.0)
   assert not lead.radar and lead.dRel == pytest.approx(40.0)
+
+
+def closing_scenario():
+  scenario = RadarScenario()
+  scenario.y_std = 0.2
+  scenario.prob = 0.99
+  assert scenario.step(1.0, 50., [(7, 50., 0., -4.)], vision_v=16.).radar
+  return scenario
+
+
+def test_recent_closing_match_uses_gate_uncertainty_without_renewing_itself():
+  scenario = closing_scenario()
+  for t in (1.1, 1.3, 1.49, 1.51):
+    d = 50 - (t - 1.) * 4
+    lead = scenario.step(t, d, [(7, d, 1.25, -4.)])
+    assert lead.radar == (t < 1.5)
+    assert lead.vRel == (-4. if t < 1.5 else 0.)
+
+
+@pytest.mark.parametrize("point,measured", [
+  ((8, 50., 1.25, -4.), True),   # new ID
+  ((7, 50., 1.25, -4.), False),  # held estimate
+  ((7, 50., 1.6, -4.), True),    # outside lateral gate
+  ((7, 60., 1.25, -4.), True),   # outside range gate
+  ((7, 50., 1.25, -7.), True),   # outside speed gate
+  ((7, 50., 1.25, 4.), True),    # opening
+  ((7, 58., 1.4, -5.), True),    # combined score too low
+])
+def test_closing_match_requires_same_measured_target_inside_all_gates(point, measured):
+  assert not closing_scenario().step(1.1, 50., [point], measured=measured).radar
+
+
+def test_closing_match_cannot_replace_better_match_or_reuse_deleted_track():
+  scenario = closing_scenario()
+  assert scenario.step(1.1, 50., [(7, 50., 1.25, -4.), (8, 50., 0., 0.)]).radarTrackId == 8
+  scenario = closing_scenario()
+  scenario.step(1.1, 50., [])
+  assert not scenario.step(1.2, 50., [(7, 50., 1.25, -4.)]).radar
+
+
+def test_closing_match_requires_confident_vision():
+  scenario = closing_scenario()
+  scenario.prob = 0.8
+  assert not scenario.step(1.1, 50., [(7, 50., 1.25, -4.)]).radar

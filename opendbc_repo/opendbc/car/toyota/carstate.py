@@ -432,10 +432,15 @@ class CarState(CarStateBase):
     if enhanced_bsm.configured(CP):
       pt_parser = enhanced_bsm.BsmCANParser
       pt_messages.append(("BSM", 0 if CP.flags & ToyotaFlags.HAS_BSM else math.nan))
+    pt_parser_options = ({"stock_word": CP.safetyConfigs[0].safetyParam} if stock else
+                         {"alternate_main": alternate_sdsu_main} if legacy_advert else {})
+    # The Sienna powertrain and camera only consume the latest decoded values.
+    sienna = CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN
+    if sienna and pt_parser is CANParser:
+      pt_parser_options["store_history"] = False
     parsers = {
-      Bus.pt: pt_parser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **({"stock_word": CP.safetyConfigs[0].safetyParam} if stock else
-        {"alternate_main": alternate_sdsu_main} if legacy_advert else {})),
-      Bus.cam: CANParser(dbc_name, cam_messages, 2),
+      Bus.pt: pt_parser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **pt_parser_options),
+      Bus.cam: CANParser(dbc_name, cam_messages, 2, store_history=not sienna),
     }
     if CP.flags & ToyotaFlags.ARS510_RADAR and CP.flags & ToyotaFlags.DISABLE_RADAR.value:
       # not required (nan), so a quiet radar bus never makes CAN invalid

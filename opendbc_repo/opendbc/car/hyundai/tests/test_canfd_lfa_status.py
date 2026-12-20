@@ -1280,3 +1280,22 @@ def test_sportage_standby_retry_requires_a_recent_identical_owned_warning(clock,
   if owned:
     assert observe(False, False, warning=15)
     assert not observe(False, False, warning=15, mode=1)
+
+
+@pytest.mark.parametrize('panda_type,faults,expected', [('cuatro', [], 0x182E), ('redPanda', [], 0x82E), ('cuatro', ['fault'], 0x82E)])
+def test_sportage_standby_profile_keeps_display_and_native_authority(panda_type, faults, expected):
+  from types import SimpleNamespace
+  from openpilot.starpilot.car.hyundai.aol import configure_sportage_standby, policy_for
+  from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
+
+  cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alpha=True, alternate=True)
+  cp.flags = 0x240a
+  cp.alternativeExperience = 32
+  cp.safetyConfigs[0].safetyParam = 0x82E
+  ci = CarInterface(cp)
+  panda = SimpleNamespace(pandaType=panda_type, faults=faults, ignitionCan=True, ignitionLine=False, controlsAllowed=False)
+  configure_sportage_standby(ci.CP, [panda])
+  assert ci.CP.safetyConfigs[0].safetyParam == expected
+  assert policy_for(ci.CP).full_axis_runtime_required
+  VehicleStartupOwner().finalize_aol_configuration(ci)
+  assert ci.CS.stock_lfa_status.sportage_hybrid_handoff

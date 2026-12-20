@@ -340,7 +340,11 @@ class CarInterface(CarInterfaceBase):
     # Common longitudinal control setup
 
     radar_start = KONA_NON_SCC_FCA_RADAR_ADDR if candidate == CAR.HYUNDAI_KONA_NON_SCC else RADAR_START_ADDR
-    if DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
+    from opendbc.car.hyundai.radar_interface import camera_radar_track_family
+    ret.hyundaiCameraRadarTracks = camera_radar_track_family(ret, fingerprint, car_fw)
+    if ret.hyundaiCameraRadarTracks:
+      ret.radarUnavailable = False
+    elif DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[1].get(addr) == 8 for addr in range(0x500, 0x520))
     elif blended_track_radar(ret) or DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_GV70_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[0].get(addr) == 32 for addr in range(0x210, 0x220))
@@ -429,7 +433,9 @@ class CarInterface(CarInterfaceBase):
       ret.pcmCruise = True
       ret.stopAccel = -0.85
       from opendbc.car.hyundai.blended_longitudinal import mixed_startup_qualified
-      ret.alphaLongitudinalAvailable = mixed_startup_qualified(ret, is_release=is_release)
+      hdai_fca = ret.flags & HyundaiFlags.USE_FCA and not ret.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+      radar_fca = all(fingerprint[0].get(address) == 8 for address in (0x38D, 0x420, 0x421)) and fingerprint[2].get(0x340) == 8
+      ret.alphaLongitudinalAvailable = mixed_startup_qualified(ret, is_release=is_release) and (not hdai_fca or radar_fca)
 
     if candidate == CAR.KIA_OPTIMA_G4_FL:
       ret.steerActuatorDelay = 0.2
@@ -524,6 +530,8 @@ class CarInterface(CarInterfaceBase):
       if self.CS.stock_lfa_status is not None:
         self.CS.stock_lfa_status.update(can_packets)
         self.CS.stock_cluster_status.update(can_packets)
+    if self.CP.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024:
+      self.CS.update_refresh_dashboard_limit(can_packets)
     ret = super().update(can_packets)
     self.CS.finalize_blended_cancel(ret)
     return ret

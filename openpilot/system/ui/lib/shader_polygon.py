@@ -181,15 +181,16 @@ def _configure_shader_color(state: ShaderState, color: Optional[rl.Color],  # no
     gradient = cast(Gradient, gradient)
     colors = tuple((c.r, c.g, c.b, c.a) for c in gradient.colors)
     state.color_count_ptr[0] = len(colors)
-    for i, (r, g, b, a) in enumerate(colors):
-      base = i * 4
-      state.gradient_colors_ptr[base:base + 4] = [r / 255.0, g / 255.0, b / 255.0, a / 255.0]
-    state.set_uniform('gradientColors', colors, state.gradient_colors_ptr, UNIFORM_VEC4, len(colors))
+    if state.uniform_values.get('gradientColors') != colors:
+      for i, (r, g, b, a) in enumerate(colors):
+        base = i * 4
+        state.gradient_colors_ptr[base:base + 4] = [r / 255.0, g / 255.0, b / 255.0, a / 255.0]
+      state.set_uniform('gradientColors', colors, state.gradient_colors_ptr, UNIFORM_VEC4, len(colors))
 
     stops = tuple(0.0 if s < 0.0 else 1.0 if s > 1.0 else s for s in map(float, gradient.stops))
-    for i, s in enumerate(stops):
-      state.gradient_stops_ptr[i] = s
-    state.set_uniform('gradientStops', stops, state.gradient_stops_ptr, UNIFORM_FLOAT, len(stops))
+    if state.uniform_values.get('gradientStops') != stops:
+      state.gradient_stops_ptr[:len(stops)] = stops
+      state.set_uniform('gradientStops', stops, state.gradient_stops_ptr, UNIFORM_FLOAT, len(stops))
     state.set_uniform('gradientColorCount', (len(colors),), state.color_count_ptr, UNIFORM_INT)
 
     # Map normalized start/end to screen pixels

@@ -64,7 +64,7 @@ def read_gain(params, cp=None) -> float:
 
 
 def predicted_lateral_accels(t, velocity_x, yaw_rate) -> tuple[float, ...] | None:
-  t, velocity_x, yaw_rate = (np.asarray(list(x), dtype=float) for x in (t, velocity_x, yaw_rate))
+  t, velocity_x, yaw_rate = (np.fromiter(x, dtype=float) for x in (t, velocity_x, yaw_rate))
   if len(t) < 2 or len(t) != len(velocity_x) or len(t) != len(yaw_rate) or t[-1] < PREDICTION_HORIZONS[-1]:
     return None
   return tuple(float(np.interp(h, t, velocity_x) * np.interp(h, t, yaw_rate)) for h in PREDICTION_HORIZONS)

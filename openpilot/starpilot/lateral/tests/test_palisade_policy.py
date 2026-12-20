@@ -305,3 +305,22 @@ def test_classic_palisade_damps_shallow_highway_friction(alpha):
     setattr(policy, attr, True)
     assert policy.friction_context(.25, .35, 0., 34.) == policy.friction(.25, .35, 34.)
     setattr(policy, attr, False)
+
+
+def test_palisade_hda2_shallow_feedback_damping_respects_driver_and_demand():
+  def policy_for(topology):
+    cp = topology_params(topology)
+    return LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
+
+  hda2 = policy_for('hdaii')
+  assert hda2.pid_error_context(.4, .1, 30.) == pytest.approx(.32)
+  assert hda2.pid_error_context(.4, .1, 5.) == .4
+  assert hda2.pid_error_context(.4, .8, 30.) == .4
+  hda2.feedforward_demand = -.8
+  assert hda2.pid_error_context(.4, .1, 30.) == .4
+  hda2.feedforward_demand = 0.
+  for field in ('signaling', 'driver_steering', 'previous_pressed'):
+    setattr(hda2, field, True)
+    assert hda2.pid_error_context(.4, .1, 30.) == .4
+    setattr(hda2, field, False)
+  assert policy_for('hdai').pid_error_context(.4, .1, 30.) == .4

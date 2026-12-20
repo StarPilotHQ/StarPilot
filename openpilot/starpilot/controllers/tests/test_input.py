@@ -212,6 +212,22 @@ def test_release_required_repeats_and_fresh_timestamps(kernel):
   reader.close()
 
 
+def test_bluetooth_input_observes_down_edges_even_when_filtered(kernel):
+  pad = kernel.device(0, bus=5, keys=(304,))
+  usb = kernel.device(1, bus=3, keys=(304,))
+  kernel.held_keys[pad].add(304)
+  seen = []
+  reader = source.InputReader(observe_button=lambda *args: seen.append(args))
+  reader.poll(NOW)
+  kernel.push(pad, event(1, 304, 1), event(1, 304, 2), event(1, 304, 0),
+              event(1, 304, 1, NOW - 300_000_000), event(1, 304, 1))
+  kernel.push(usb, event(1, 304, 1))
+  assert len(reader.poll(NOW)) == 2
+  assert [(code, outcome, age) for _, code, outcome, age in seen] == [
+    (304, "ignored: held since open", 0), (304, "stale", 300), (304, "press", 0)]
+  reader.close()
+
+
 def test_initial_neutral_key_accepts_first_press(kernel):
   path = kernel.device(0)
   reader = source.InputReader()

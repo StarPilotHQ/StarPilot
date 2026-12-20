@@ -29,14 +29,14 @@ class TestWebAssets(unittest.TestCase):
                                         '<link rel="stylesheet" href="./css/galaxy.css">\n' +
                                         '<script type="module" src="./js/boot.js"></script>')
     self.assets = WebAssets(self.root)
-    assets = self.assets
+    test = self
 
     class Handler(_LocalHTTPHandler):
       def do_GET(self):
         path = urlsplit(self.path).path
         if path.startswith('/ExistingGalaxy01/'):
           path = path[len('/ExistingGalaxy01'):]
-        assets.serve(self, path)
+        test.assets.serve(self, path)
 
       do_HEAD = do_GET
 
@@ -73,9 +73,10 @@ class TestWebAssets(unittest.TestCase):
   def test_changed_transitive_module_changes_all_asset_urls(self):
     first = self.assets.prefix
     (self.root / 'js/app.js').write_text('export const build = "new";\n')
+    self.assertEqual(self.request(first + 'js/app.js')[0], 404)
     fresh = WebAssets(self.root)
     self.assertNotEqual(first, fresh.prefix)
-    self.assets.prefix = fresh.prefix
+    self.assets = fresh
     self.assertEqual(self.request(first + 'js/app.js')[0], 404)
     self.assertEqual(self.request(fresh.prefix + 'js/app.js')[2], b'export const build = "new";\n')
     self.assertEqual(WebAssets(self.root).prefix, fresh.prefix)
@@ -85,7 +86,7 @@ class TestWebAssets(unittest.TestCase):
     status, headers, packed = self.request(path, {'Accept-Encoding': 'gzip'})
     self.assertEqual(status, 200)
     self.assertEqual(gzip.decompress(packed), (self.root / 'js/boot.js').read_bytes())
-    self.assertEqual(headers['Cache-Control'], 'private, max-age=0, must-revalidate')
+    self.assertEqual(headers['Cache-Control'], 'private, max-age=31536000, immutable')
     self.assertEqual(headers['Vary'], 'Accept-Encoding')
     status, _, body = self.request(path, {'Accept-Encoding': 'gzip', 'If-None-Match': headers['ETag']})
     self.assertEqual((status, body), (304, b''))
@@ -112,6 +113,9 @@ class TestWebAssets(unittest.TestCase):
     document = handler.body.decode()
     entries = re.findall(r'(?:src|href)="(\./_assets/[^" ]+)"', document)
     self.assertGreater(len(entries), 4)
+    stylesheets = ['vendor/bootstrap-icons/bootstrap-icons.min.css', 'css/galaxy.css']
+    self.assertEqual([path for path in entries if path.endswith('.css')], ['.' + assets.prefix + path for path in stylesheets])
+    self.assertEqual(sorted(path.relative_to(assets.root).as_posix() for path in assets.root.rglob('*.css')), sorted(stylesheets))
     pending = [urljoin('http://localhost/', path) for path in entries]
     visited = set()
     while pending:
@@ -126,6 +130,9 @@ class TestWebAssets(unittest.TestCase):
       if path.endswith('.js'):
         imports = re.findall(r"(?:from\s+|import\s*\(\s*|import\s+)[\"'](\.{1,2}/[^\"']+)[\"']", handler.body.decode())
         pending.extend(urljoin(url, value) for value in imports)
+      elif path.endswith('.css'):
+        resources = re.findall(r"""url\(["']((?:\.{1,2}/|fonts/)[^"']+)["']\)""", handler.body.decode())
+        pending.extend(urljoin(url, value) for value in resources)
     self.assertGreater(len(visited), 80)
     # Native companion apps verify every unversioned download against this manifest.
     for entry in web_manifest(assets.root)['files']:

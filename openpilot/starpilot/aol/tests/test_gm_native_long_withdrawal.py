@@ -14,6 +14,37 @@ from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.starpilot.aol.tests import test_ioniq_availability as fixture
 from openpilot.starpilot.aol.tests.test_gm_held_native import NOW, parse
+from openpilot.starpilot.aol.tests.test_runtime import car_state
+
+
+@pytest.mark.parametrize('long_allowed,lat_allowed', [(False, True), (False, False), (True, True)])
+def test_bolt_camera_long_withdrawal_while_driver_steers(long_allowed, lat_allowed):
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    cp = params(CAR.CHEVROLET_BOLT_ACC_2022_2023, alpha_long=True, camera=True)
+    assert cp.safetyConfigs[0].safetyParam == 7
+    sd, _, step = case._authority_callers(True, cp=cp, genuine_events=True)
+    for tick in range(10):
+      axis, state, command = step(tick)
+      assert state.enabled and axis.lateralActive and command.longActive
+
+    axis, _, command = step(10, steering=True, allowed=lat_allowed, long_allowed=long_allowed,
+                            native_request_lat=True, native_request_long=True, panda_controls_allowed=True)
+    assert (log.OnroadEvent.EventName.controlsMismatch in sd.events.names) == (not lat_allowed)
+    assert command.longActive == long_allowed
+    assert axis.lateralActive == lat_allowed
+    if lat_allowed and not long_allowed:
+      observed = car_state()
+      observed.regenBraking = True
+      observed.gearShifter = 'manumatic'
+      _, state, command = step(11, observed_state=observed, steering=True, long_allowed=False,
+                               native_request_lat=True, native_request_long=True, panda_controls_allowed=False)
+      assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names
+      assert not state.enabled and not command.longActive
+      axis, state, command = step(12, long_allowed=False, native_request_lat=True, native_request_long=False)
+      assert axis.lateralActive and command.latActive and not state.enabled and not command.longActive
 
 
 @pytest.mark.parametrize('candidate', [CAR.CHEVROLET_BOLT_CC_2018_2021, CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL])

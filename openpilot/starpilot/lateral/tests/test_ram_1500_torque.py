@@ -68,3 +68,22 @@ def test_ram_1500_restores_feedback_on_large_tracking_error():
   state.steeringAngleDeg = 15.
   control.update(True, state, vm, params, False, .1 / state.vEgo ** 2, False, .2)
   assert policy.feedback_scale == 1.
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_ram_1500_unwinds_residual_torque_at_low_speed_reversal(direction):
+  cp = CarInterface.get_non_essential_params(CAR.RAM_1500_5TH_GEN).as_reader()
+  control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = selected_policy(control)
+  state = CarState(vEgo=10.)
+  vm = VehicleModel(cp)
+  params = log.VehicleParameters.new_message()
+  curvature = direction * .20 / state.vEgo**2
+  control.update(True, state, vm, params, False, curvature, False, .45)
+  assert policy.output_context(-.12 * direction, .20 * direction, .15 * direction, -.08 * direction, 10.) == pytest.approx(-.06 * direction)
+  assert policy.output_context(-.04 * direction, .20 * direction, .15 * direction, -.08 * direction, 10.) == 0.
+  assert policy.output_context(.12 * direction, .20 * direction, .15 * direction, -.08 * direction, 10.) == .12 * direction
+  assert policy.output_context(-.12 * direction, .20 * direction, -.15 * direction, -.08 * direction, 10.) == -.12 * direction
+  assert policy.output_context(-.12 * direction, .20 * direction, .15 * direction, -.08 * direction, 22.) == -.12 * direction
+  control.update(True, state, vm, params, True, curvature, False, .45)
+  assert policy.output_context(-.12 * direction, .20 * direction, .15 * direction, -.08 * direction, 10.) == -.12 * direction

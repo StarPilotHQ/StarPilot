@@ -177,7 +177,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
     self.assertTrue(volkswagen.alphaLongitudinalAvailable)
     self.assertTrue(volkswagen.openpilotLongitudinalControl)
     for cp, options in ((nissan, ('Bookmark', 'Switchback Mode')),
-                        (volkswagen, ('Bookmark', 'Cycle personality', 'Experimental override', 'Traffic mode', 'Switchback Mode'))):
+                        (volkswagen, ('Bookmark', 'Cycle personality', 'Traffic mode', 'Switchback Mode'))):
       with self.subTest(candidate=cp.carFingerprint):
         actual_policy = policy_for(cp)
         self.assertTrue(actual_policy.settings_supported)

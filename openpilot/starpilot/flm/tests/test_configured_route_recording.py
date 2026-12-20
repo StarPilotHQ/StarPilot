@@ -102,3 +102,17 @@ def test_normal_masking_keeps_continuous_setup_but_real_changes_and_gaps_split_i
   assert not continuous_control_window(window, changed, context, expected)
   assert not continuous_control_window(window, timeline[:100] + timeline[110:], context, expected)
   assert not continuous_control_window(window, [(t, replace(row, native_allowed=False)) for t, row in timeline], context, expected)
+
+
+def test_static_route_encoding_preserves_scope_and_signed_zero():
+  zeros = recording._ZERO_COORDINATES
+  row = replace(control(), route_applied_coordinates=zeros, route_configured_coordinates=zeros)
+  expected = recording.encode(row)
+  other = replace(row, route_configuration_scope='f' * 64)
+  assert recording.encode(other)[-8:] != expected[-8:]
+  assert recording.encode(row) == expected
+  changed = ((zeros[0][0], -0.0), *zeros[1:])
+  signed = replace(row, route_applied_coordinates=changed, route_configured_coordinates=changed)
+  assert wire(row).as_builder().to_bytes() != wire(signed).as_builder().to_bytes()
+  with pytest.raises(ValueError):
+    recording.encode(replace(row, route_configuration_scope='x' * 64))

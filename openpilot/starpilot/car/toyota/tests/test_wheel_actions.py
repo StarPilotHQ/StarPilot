@@ -1,5 +1,4 @@
 """Factory Toyota CAN evidence reaches existing auxiliary action owners."""
-import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -14,11 +13,6 @@ from openpilot.common.params import Params
 from openpilot.starpilot.aol.intent import AolSettings
 from openpilot.starpilot.aol.vehicle import policy_for
 from openpilot.starpilot.car.toyota.aol import ToyotaCardIntent
-from openpilot.starpilot.conditional_mode.card_input import conditional_manual_candidate
-from openpilot.starpilot.conditional_mode.manual import ButtonTracker
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
-from openpilot.starpilot.conditional_mode.preferences import SavedPreferences, encode_preferences
-from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner
 from openpilot.starpilot.controllers.coast import CoastRuntime
 from openpilot.starpilot.controllers.tests import test_native_wheel_callbacks as native_callbacks
 from openpilot.starpilot.controllers.tests.test_wheel_actions import Publisher, services, state, candidate, DRIVE, NOW
@@ -165,22 +159,6 @@ def test_factory_lkas_traffic_reaches_existing_controller_owner(native_session):
   assert runtime.traffic_toggles == 1
   assert not runtime.receive(event, ui.params, ui.CP, ui.sm, now_ns=NOW)
   assert runtime.traffic_toggles == 1
-
-
-def test_factory_lkas_cem_assignment_uses_existing_card_arbitration(tmp_path):
-  params, cp = Params(str(tmp_path)), factory()
-  params.put(KEY, 5, block=True)
-  params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.CEM))), block=True)
-  settings, tracker, parser = ConditionalSettingsOwner(params), ButtonTracker(), ToyotaButtons(cp)
-  sm = services(cp)
-  conditional_manual_candidate(parser.sample(), tracker, params, settings, cp, sm, now_ns=NOW - 10_000_000)
-  physical = parser.sample(1)
-  receipt = conditional_manual_candidate(physical, tracker, params, settings, cp, sm, now_ns=NOW)
-  assert receipt is not None and receipt[3] == ModeChoice.CEM
-  source = WheelPublisher(params)
-  source.observe(params, cp, state(), now_ns=NOW - 10_000_000, drive_id=DRIVE)
-  assert not any(action for _, action in source.observe(params, cp, physical, now_ns=NOW,
-                                                       drive_id=DRIVE, blocked_keys={KEY}))
 
 
 def test_factory_lkas_personality_reaches_native_saved_personality_callback(native_session, monkeypatch):

@@ -40,6 +40,13 @@ def letterbox_hw(image: np.ndarray, target_hw: tuple[int, int] = DETECTOR_INPUT_
 def preprocess_nchw(image_bgr: np.ndarray, target_hw: tuple[int, int]) -> tuple[np.ndarray, float, int, int]:
   bordered, ratio, pad_x, pad_y = letterbox_hw(image_bgr, target_hw)
   cv2 = require_cv2()
+  if bordered.dtype == np.uint8 and bordered.ndim == 3 and bordered.shape[2] == 3:
+    # The DSP input table already contains the exact float32 normalization for each byte.
+    tensor = np.empty((1, 3, *bordered.shape[:2]), dtype=np.float32)
+    for channel, plane in enumerate(reversed(cv2.split(bordered))):
+      cv2.LUT(plane, BGR_INPUT_LUT[:, channel], dst=tensor[0, channel])
+    return tensor, ratio, pad_x, pad_y
+
   rgb = cv2.cvtColor(bordered, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
   norm = ((rgb - np.asarray(IMAGENET_MEAN, np.float32)) / np.asarray(IMAGENET_STD, np.float32)).transpose(2, 0, 1)[None, ...]
   return (np.ascontiguousarray(norm, dtype=np.float32), ratio, pad_x, pad_y)
@@ -83,7 +90,15 @@ def decode_detector_outputs(
   for lvl_idx, stride in enumerate(DETECTOR_STRIDES):
     cls_map = outputs[2 * lvl_idx][0]
     box_map = outputs[2 * lvl_idx + 1][0]
-    ys, xs = np.where(cls_map.max(axis=0) >= logit_thresh)
+    # DSP heads arrive as interleaved channels. Skip empty levels before
+    # reducing the four class scores separately at every pixel.
+    if cls_map.size and cls_map.max(keepdims=True) < logit_thresh:
+      continue
+    if len(cls_map) == 4:
+      peak = np.maximum(np.maximum(cls_map[0], cls_map[1]), np.maximum(cls_map[2], cls_map[3]))
+    else:
+      peak = cls_map.max(axis=0)
+    ys, xs = np.where(peak >= logit_thresh)
     if ys.size == 0:
       continue
     sel_logits = cls_map[:, ys, xs]
@@ -106,11 +121,12 @@ def decode_detector_outputs(
   results = []
   for cls_id in np.unique(classes):
     mask = classes == cls_id
-    for idx in _nms_boxes(boxes[mask], scores[mask], iou_thresh=stop_nms_iou if cls_id == 3 and stop_nms_iou is not None else nms_iou):
-      b = boxes[mask][idx]
+    class_boxes, class_scores = boxes[mask], scores[mask]
+    for idx in _nms_boxes(class_boxes, class_scores, iou_thresh=stop_nms_iou if cls_id == 3 and stop_nms_iou is not None else nms_iou):
+      b = class_boxes[idx]
       if cls_id == 3 and stop_aspect_filter and (not 0.55 <= (b[2] - b[0]) / max(b[3] - b[1], 1e-06) <= 1.55):
         continue
-      results.append(SignBox(int(cls_id), float(scores[mask][idx]), (int(round(b[0])), int(round(b[1])), int(round(b[2])), int(round(b[3])))))
+      results.append(SignBox(int(cls_id), float(class_scores[idx]), (int(round(b[0])), int(round(b[1])), int(round(b[2])), int(round(b[3])))))
   results.sort(key=lambda item: item.confidence, reverse=True)
   if cross_class_iou is not None and results:
     arr = np.asarray([r.bbox for r in results], dtype=np.float32)

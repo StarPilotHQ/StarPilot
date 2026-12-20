@@ -1,3 +1,4 @@
+import math
 import random
 import time
 from typing import cast
@@ -34,6 +35,16 @@ class TestSubMaster(OpenpilotTestCase):
     for p in [sm.updated, sm.recv_time, sm.recv_frame, sm.alive,
               sm.sock, sm.data, sm.logMonoTime, sm.valid]:
       assert len(cast(Sized, p)) == len(socks)
+
+  def test_alive_at_service_timeout(self):
+    sm = messaging.SubMaster(["carState", "modelV2"], frequency=10)
+    sm.simulation = False
+    for service in sm.services:
+      deadline = 10. / SERVICE_LIST[service].frequency
+      sm.update_msgs(math.nextafter(deadline, 0.), [])
+      assert sm.alive[service]
+      sm.update_msgs(deadline, [])
+      assert not sm.alive[service]
 
   def test_getitem(self):
     sock = "carState"
@@ -124,6 +135,21 @@ class TestSubMaster(OpenpilotTestCase):
     sm.poller.poll.return_value = []
     sm.update(1)
     sm.poller.poll.assert_called_once_with(1)
+
+  def test_frequency_and_liveness_between_receipts(self):
+    sm = messaging.SubMaster(["modelV2"], poll="modelV2")
+    message = messaging.new_message("modelV2", valid=True).as_reader()
+    sm.update_msgs(1., [message])
+    assert not sm.freq_ok["modelV2"]
+    sm.update_msgs(1.05, [message])
+    assert sm.all_checks()
+    sm.update_msgs(1.6, [])
+    assert not sm.alive["modelV2"] and sm.freq_ok["modelV2"]
+    sm.update_msgs(1.65, [message])
+    assert sm.alive["modelV2"] and not sm.freq_ok["modelV2"]
+    for i in range(1, 21):
+      sm.update_msgs(1.65 + i * .05, [message])
+    assert sm.all_checks()
 
   def test_avg_frequency_checks(self):
     for poll in (True, False):

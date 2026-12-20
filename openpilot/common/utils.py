@@ -70,7 +70,8 @@ class MovingAverage:
     self.index = (self.index + 1) % self.window_size
 
     # Track the number of added values (for partial windows)
-    self.count = min(self.count + 1, self.window_size)
+    if self.count < self.window_size:
+      self.count += 1
 
   def get_average(self) -> float:
     if self.count == 0:

@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 import math
 
+from openpilot.starpilot.car.brake_lights import detected_vehicle
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_customization import MAX_BYTES, PARAM_KEY, decode_document, default_document
@@ -21,6 +22,7 @@ LABELS = {
   "DeveloperSidebar": "Developer Sidebar",
   "HidePersonalityAlerts": "Hide Personality Alerts",
   "ShowBrakeStatus": "Wheel brake and acceleration colors",
+  "WheelBrakeLights": "Light wheel with brake lights",
   "DriverCamera": "Driver Camera on Reverse",
   "StockConfidenceBallWidget": "Use StarPilot Widgets",
   "HideLeadMarker": "Lead Indicator",
@@ -31,15 +33,21 @@ LABELS = {
 
 
 class AppearanceOwner:
-  def __init__(self, params, parked: Callable[[], bool]):
+  def __init__(self, params, parked: Callable[[], bool], vehicle_params=lambda: None):
     self.params = params
     self.parked = parked
+    self.vehicle_params = vehicle_params
+
+  def _wheel_settings(self):
+    # A lamp preference can survive a vehicle change. Include it in the source
+    # check even when hidden so turning on pedal colors still clears it.
+    return {key: read_visibility(self.params, key) for key in ("ShowBrakeStatus", "PedalsOnUI", "WheelBrakeLights")}
 
   def snapshot(self, profile: Profile, *, include_large: bool = False) -> FeatureSettingsState:
     parked = self.parked()
     compact_only = ("StockConfidenceBallWidget", "DriverCamera")
     keys = tuple(key for key in DEFAULTS if key not in compact_only and key in LABELS) if profile == Profile.LARGE else \
-      ("DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
+      ("DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus", "WheelBrakeLights",
        "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics")
     if profile == Profile.COMPACT and include_large:
       keys = ("DeveloperSidebar", *keys)
@@ -52,14 +60,20 @@ class AppearanceOwner:
                              source=saved_camera.raw, choices=CAMERA_LABELS, available=parked and saved_camera.readable,
                              reason="" if camera_valid else "Saved choice cannot be read" if not saved_camera.readable else "Choose Standard to repair",
                              repair_value="Standard" if saved_camera.readable and not camera_valid else ""))
+    wheel = self._wheel_settings()
     for key in keys:
-      if key == "ShowBrakeStatus":
-        saved, pedals = read_visibility(self.params, key), read_visibility(self.params, "PedalsOnUI")
-        readable = saved.readable and pedals.readable
-        valid = readable and saved.value is not None and pedals.value is not None
-        value = ("On" if saved.value or pedals.value else "Off") if valid else "Invalid saved choice"
+      if key in ("ShowBrakeStatus", "WheelBrakeLights"):
+        vehicle = detected_vehicle(self.params, self.vehicle_params()) if key == "WheelBrakeLights" else None
+        if key == "WheelBrakeLights" and vehicle is None:
+          continue
+        saved = wheel[key]
+        readable = all(item.readable for item in wheel.values())
+        alias = wheel["PedalsOnUI"] if key == "ShowBrakeStatus" else None
+        valid = readable and saved.value is not None and (alias is None or alias.value is not None)
+        value = ("On" if saved.value or (alias and alias.value) else "Off") if valid else "Invalid saved choice"
+        dependencies = tuple((k, item.raw) for k, item in wheel.items() if k != key)
         rows.append(FeatureRow(key, LABELS[key], value, source=saved.raw, choices=("Off", "On"),
-                               available=parked and readable, dependencies=(("PedalsOnUI", pedals.raw),),
+                               available=parked and readable, dependencies=dependencies, related_source=vehicle,
                                reason="" if valid else "Saved choice cannot be read" if not readable else "Choose Off to repair",
                                repair_value="Off" if readable and not valid else ""))
         continue
@@ -98,14 +112,14 @@ class AppearanceOwner:
                           source=raw, choices=("Off", "On"), available=parked and document is not None, default_value="On",
                           reason="On the comma screen only; StarPort has its own layout" if document is not None else
                                  "Repair the saved layout in Colors & Layout"),)
+      shown = document is not None and document["layouts"][str(profile)]["nav_card"]["enabled"]
+      rows += (FeatureRow(f"TurnByTurnAutoHide:{profile}", "Turn-by-turn only when needed",
+                          ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
+                          source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
+                          reason="Shrinks to the turn icon until a turn, maneuver or lane change is coming up" if shown else
+                                 "Turn on Turn-by-turn first" if document is not None else
+                                 "Repair the saved layout in Colors & Layout"),)
       if profile == Profile.COMPACT:
-        shown = document is not None and document["layouts"]["compact"]["nav_card"]["enabled"]
-        rows += (FeatureRow("TurnByTurnAutoHide", "Turn-by-turn only when needed",
-                            ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
-                            source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
-                            reason="Shrinks to a small nav icon until a turn, maneuver or lane change is coming up" if shown else
-                                   "Turn on Turn-by-turn first" if document is not None else
-                                   "Repair the saved layout in Colors & Layout"),)
         auto = shown and document.get("navAutoHide") is True
         rows += (FeatureRow("TurnByTurnPopout", "Turn-by-turn pop-out",
                             POPOUT_LABELS[document.get("navPopout", "card")] if document is not None else "Unavailable",
@@ -165,10 +179,10 @@ class AppearanceOwner:
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
       return result.committed and result.verified
-    if request.key == 'TurnByTurnAutoHide':
+    if request.key in ('TurnByTurnAutoHide:large', 'TurnByTurnAutoHide:compact'):
       raw, document = self._motion_source()
       if (document is None or request.expected != raw or request.value not in ('Off', 'On') or
-          not document['layouts']['compact']['nav_card']['enabled']):
+          not document['layouts'][request.key.split(':')[1]]['nav_card']['enabled']):
         return False
       if request.value == 'On':
         document['navAutoHide'] = True
@@ -201,7 +215,7 @@ class AppearanceOwner:
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
       return result.committed and result.verified
-    if request.key == "ShowBrakeStatus":
+    if request.key in ("ShowBrakeStatus", "WheelBrakeLights"):
       return self._save_wheel_feedback(request)
     if request.key == "LeadInfo":
       return self._save_lead_info(request)
@@ -228,29 +242,37 @@ class AppearanceOwner:
       return raw, None
 
   def _save_wheel_feedback(self, request: FeatureSettingsRequest) -> bool:
-    saved = {key: read_visibility(self.params, key) for key in ("ShowBrakeStatus", "PedalsOnUI")}
-    if (request.value not in ("Off", "On") or any(not value.readable for value in saved.values()) or
-        request.expected != saved["ShowBrakeStatus"].raw or
-        request.dependencies != (("PedalsOnUI", saved["PedalsOnUI"].raw),) or
-        any(value.value is None for value in saved.values()) and request.value != "Off"):
+    saved = self._wheel_settings()
+    selected = request.key
+    dependencies = tuple((k, item.raw) for k, item in saved.items() if k != selected)
+    if (request.value not in ("Off", "On") or any(not item.readable for item in saved.values()) or
+        request.expected != saved[selected].raw or request.dependencies != dependencies):
       return False
-    expected = {key: value.raw for key, value in saved.items()}
+    expected = {k: item.raw for k, item in saved.items()}
 
     def authorized():
-      current = {key: read_visibility(self.params, key) for key in expected}
-      return self.parked() and all(value.readable and value.raw == expected[key] for key, value in current.items())
+      current = self._wheel_settings()
+      if selected == "WheelBrakeLights":
+        vehicle = detected_vehicle(self.params, self.vehicle_params())
+        if vehicle is None or vehicle != request.related_source:
+          return False
+      return (self.parked() and
+              all(item.readable and item.raw == expected[k] for k, item in current.items()))
 
-    # Enable the canonical flag before clearing its old alias; disable the alias first.
-    desired = {"ShowBrakeStatus": b"1" if request.value == "On" else b"0", "PedalsOnUI": b"0"}
-    order = ("ShowBrakeStatus", "PedalsOnUI") if request.value == "On" else ("PedalsOnUI", "ShowBrakeStatus")
+    # Clear the competing mode (including the legacy pedal alias) before enabling.
+    if request.value == "On":
+      order = [k for k in saved if k != selected and saved[k].value is not False] + [selected]
+    else:
+      order = ["PedalsOnUI", selected] if selected == "ShowBrakeStatus" else [selected]
     for key in order:
-      if expected[key] == desired[key]:
+      desired = b"1" if key == selected and request.value == "On" else b"0"
+      if expected[key] == desired:
         continue
-      result = commit_exact(self.params, key=key, max_bytes=MAX_RAW_BYTES, raw=desired[key],
+      result = commit_exact(self.params, key=key, max_bytes=MAX_RAW_BYTES, raw=desired,
                             expected=expected[key], authorized=authorized, temp_prefix=".wheel-feedback-")
       if not result.committed or not result.verified:
         return False
-      expected[key] = desired[key]
+      expected[key] = desired
     return authorized()
 
   def _save_lead_info(self, request: FeatureSettingsRequest) -> bool:

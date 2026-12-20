@@ -36,6 +36,9 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
         self.feedforward_filter.initialized = False
       self.feedforward_demand = curvature * cs.vEgo**2
       if active:
+        demand = max(abs(self.feedforward_demand), abs(self.feedforward_filter.x))
+        shallow = 0. if self.signaling else np.interp(demand, (.25, .65), (1., 0.))
+        self.feedforward_filter.update_alpha(.27 + .18 * shallow)
         self.feedforward_filter.update(self.feedforward_demand)
     return super().update(active, cs, vm, params, safety_limited, curvature, curvature_limited, delay)
 
@@ -79,6 +82,13 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
         shallow = np.interp(max(abs(setpoint), abs(self.feedforward_demand)), (.25, .80), (1., 0.))
         scale *= 1.0 - .65 * city * shallow
     return threshold, scale
+
+  def pid_error_context(self, error, setpoint, speed):
+    if not self.hda2 or self.driver_steering or self.previous_pressed or self.signaling:
+      return error
+    speed_weight = np.interp(speed, (5., 13.), (0., 1.))
+    shallow = np.interp(max(abs(setpoint), abs(self.feedforward_demand)), (.25, .75), (1., 0.))
+    return error * (1.0 - .20 * speed_weight * shallow)
 
   def output(self, value, setpoint, speed):
     return value * shaping.get_palisade_center_output_scale(setpoint, speed, taper_max=self.center_output_taper)

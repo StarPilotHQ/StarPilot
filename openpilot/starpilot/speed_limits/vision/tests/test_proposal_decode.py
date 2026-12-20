@@ -4,10 +4,42 @@ from unittest.mock import patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import model
+from openpilot.starpilot.speed_limits.vision import model, pan96
+from openpilot.starpilot.vision_dsp import interleaved_input
 
 
 class TestProposalDecode(unittest.TestCase):
+  def test_dsp_input_order_for_planar_and_interleaved_images(self):
+    rng = np.random.default_rng(7)
+    for size in (128, 256):
+      image = rng.standard_normal((1, 3, size, size), dtype=np.float32)
+      packed = image.transpose(0, 2, 3, 1).copy()
+      for source in (image, packed.transpose(0, 3, 1, 2), image[:, :, ::-1]):
+        actual = interleaved_input(source)
+        self.assertTrue(actual.flags.c_contiguous)
+        self.assertEqual(actual.tobytes(), source.transpose(0, 2, 3, 1).tobytes())
+
+  @unittest.skipIf(model.cv2 is None, "OpenCV is required for PAN96 preprocessing")
+  def test_pan96_normalizes_every_byte_in_rgb_order(self):
+    ramp = np.arange(256, dtype=np.uint8).reshape(16, 16)
+    image = np.stack((ramp, ramp.T, 255 - ramp), axis=-1)
+    tensor, ratio, px, py = pan96.preprocess_nchw(image, (16, 16))
+    rgb = image[:, :, ::-1].astype(np.float32) / 255.0
+    normalized = (rgb - np.asarray(pan96.IMAGENET_MEAN, np.float32)) / np.asarray(pan96.IMAGENET_STD, np.float32)
+    self.assertEqual((ratio, px, py), (1.0, 0, 0))
+    self.assertTrue(tensor.flags.c_contiguous)
+    np.testing.assert_array_equal(tensor, normalized.transpose(2, 0, 1)[None])
+
+  def test_pan96_interleaved_empty_levels_and_threshold_tie(self):
+    heads = []
+    for stride in pan96.DETECTOR_STRIDES:
+      shape = (1, 256 // stride, 416 // stride, 4)
+      heads.extend([np.full(shape, value, np.float32).transpose(0, 3, 1, 2) for value in (-6, 2)])
+    self.assertEqual(pan96.decode_detector_outputs(heads, (256, 416), 1, 0, 0, score_thresh=.5), [])
+    heads[0][0, 1:3, 10, 20] = 0
+    boxes = pan96.decode_detector_outputs(heads, (256, 416), 1, 0, 0, score_thresh=.5)
+    self.assertEqual(boxes, [pan96.SignBox(1, .5, (76, 36, 88, 48))])
+
   @staticmethod
   def decode(predictions, threshold=0.06):
     core = model.VisionModelCore.__new__(model.VisionModelCore)

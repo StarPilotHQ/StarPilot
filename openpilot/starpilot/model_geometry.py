@@ -22,6 +22,8 @@ def standstill_release_speed(standstill: object, v_ego: object, v_ego_raw: objec
 
 
 def _finite(value: object, *, low: float, high: float) -> float | None:
+  if type(value) is float:
+    return value if math.isfinite(value) and low <= value <= high else None
   if isinstance(value, bool) or not isinstance(value, (int, float)):
     return None
   try:
@@ -41,22 +43,25 @@ def road_curvature(model: object, speed_mps: float) -> tuple[float, float] | Non
   if speed is None:
     return None
   try:
-    rates = tuple(model.orientationRate.z)
-    times = tuple(model.orientationRate.t)
+    orientation_rate = model.orientationRate
+    rates = tuple(orientation_rate.z)
+    times = tuple(orientation_rate.t)
     velocities = tuple(model.velocity.x)
   except (AttributeError, TypeError, ValueError, OverflowError):
     return None
   if not len(rates) == len(times) == len(velocities) == 33:
     return None
-  triples = []
-  for rate, timestamp, velocity in zip(rates, times, velocities, strict=True):
+  acceleration, timestamp, peak = 0.0, 0.0, -1.0
+  for rate, sample_time, velocity in zip(rates, times, velocities, strict=True):
     r = _finite(rate, low=-10.0, high=10.0)
-    t = _finite(timestamp, low=0.0, high=20.0)
+    t = _finite(sample_time, low=0.0, high=20.0)
     v = _finite(velocity, low=0.0, high=100.0)
     if r is None or t is None or v is None:
       return None
-    triples.append((r * v, t))
-  acceleration, timestamp = max(triples, key=lambda pair: abs(pair[0]))
+    candidate = r * v
+    magnitude = abs(candidate)
+    if magnitude > peak:  # Keep the first sample on a tie.
+      acceleration, timestamp, peak = candidate, t, magnitude
   return acceleration / max(speed, 1.0) ** 2, max(timestamp, 1.0)
 
 

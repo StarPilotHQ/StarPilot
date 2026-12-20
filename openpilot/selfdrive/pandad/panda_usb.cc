@@ -1,3 +1,4 @@
+#include "common/timing.h"
 #include "selfdrive/pandad/panda_comms.h"
 
 #include <libusb-1.0/libusb.h>
@@ -119,6 +120,17 @@ int PandaUsbHandle::control_read(uint8_t request, uint16_t param1, uint16_t para
   if (!connected) return LIBUSB_ERROR_NO_DEVICE;
   int count = libusb_control_transfer(dev_handle, 0xc0, request, param1, param2, data, length, usb_timeout(timeout));
   if (count < 0) handle_usb_issue(count);
+  return count;
+}
+
+int PandaUsbHandle::read_debug(unsigned char *data, uint16_t length, double deadline_ms) {
+  std::unique_lock guard(hw_lock, std::try_to_lock);
+  if (!guard || !connected) return -1;
+  const double remaining = deadline_ms - millis_since_boot();
+  if (remaining < 1.) return -1;
+  const int count = libusb_control_transfer(dev_handle, 0xc0, 0xb6, 0, 0, data, length,
+                                            static_cast<unsigned int>(remaining));
+  if (count == LIBUSB_ERROR_NO_DEVICE) handle_usb_issue(count);
   return count;
 }
 

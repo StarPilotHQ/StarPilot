@@ -8,21 +8,19 @@ import numpy as np
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR
 from openpilot.selfdrive.controls.lib import longitudinal_planner as planner_module
-from openpilot.starpilot.longitudinal.experimental_release import SOURCES
 from openpilot.starpilot.longitudinal.profile_runtime import ProfileTuning
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages, message_bytes
 from openpilot.starpilot.longitudinal.tests.test_throttle_gate import Frame
 
 NOW = 10_000_000_000
 DRIVE = NOW - 1_000_000_000
-KEY = ('cruise-delay-test', 1, DRIVE, 'conditional_experimental')
 
 
 class NativeCruiseDelayTests(unittest.TestCase):
   def test_lower_set_speed_uses_actual_previous_output_with_native_mpc(self):
     # The old lower jerk bound takes many frames to unwind positive cruise state
     # even when lead/model arbitration already commanded deceleration.
-    for case in ('ordinary', 'profile', 'cem', 'experimental', 'stock'):
+    for case in ('ordinary', 'profile', 'experimental', 'stock'):
       with self.subTest(case=case):
         cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
         cp.openpilotLongitudinalControl = case != 'stock'
@@ -35,9 +33,9 @@ class NativeCruiseDelayTests(unittest.TestCase):
           planner.output_a_target = -.2
         sm, envelopes = messages(e2e=case == 'experimental')
         sm = Frame(sm)
-        sm.logMonoTime = dict.fromkeys(SOURCES, NOW - 5_000_000)
-        sm.valid = dict.fromkeys(SOURCES, True)
-        sm.alive = dict.fromkeys(SOURCES, True)
+        sm.logMonoTime = dict.fromkeys(sm, NOW - 5_000_000)
+        sm.valid = dict.fromkeys(sm, True)
+        sm.alive = dict.fromkeys(sm, True)
         sm['carControl'].longActive = case != 'stock'
         sm['carState'].canValid = True
         sm['carState'].aEgo = -.35
@@ -49,8 +47,6 @@ class NativeCruiseDelayTests(unittest.TestCase):
         if case == 'profile':
           kwargs['profile_tuning'] = ProfileTuning('standard', 1.8, 1., 1., 1., 1., 1.,
                                                    acceleration_max=.7, cruise_brake_magnitude=.6)
-        if case in ('cem', 'experimental'):
-          kwargs['conditional_handoff'] = KEY
         # SubMaster supplies immutable payload readers; reading an absent struct
         # on a fixture builder otherwise allocates wire storage.
         for service, payload in sm.items():
@@ -106,9 +102,6 @@ class NativeCruiseDelayTests(unittest.TestCase):
           # A valid ordinary profile fades from native 1.45 by dt=.05.
           self.assertAlmostEqual(current.last_profile.follow_seconds, 1.5)
           self.assertAlmostEqual(float(current.mpc.params[0, 4]), current.last_profile.follow_seconds)
-        if case in ('cem', 'experimental'):
-          # This single-cycle fixture proves handoff admission, not a transition hold.
-          self.assertEqual(current.experimental_release.key, KEY)
         if case == 'experimental':
           self.assertLessEqual(current.output_a_target, -2.)
 

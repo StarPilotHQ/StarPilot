@@ -69,6 +69,7 @@ class JetlinkSettings:
             "activeArtifactSha256": status.running_sha256 if active else None,
             "activeCheckpoint": status.running_checkpoint if active else None,
             "state": state, "reason": reason, "progress": str(progress.get("msg", "")),
+            "progressDetail": {k: progress[k] for k in ("code", "frac", "msg", "args") if k in progress} or None,
             "model": status.model if status is not None else None,
             "transport": status.transport if status is not None else "USB",
             "chargePhone": params.get_bool("JetlinkChargePhone")}
@@ -80,14 +81,22 @@ class JetlinkSettings:
     value = self.params().get("JetlinkModel")
     return value if isinstance(value, dict) and isinstance(value.get("sha256"), str) and SHA.fullmatch(value["sha256"]) else None
 
-  def choose(self, sha256, name=""):
+  def built_sha256(self):
+    """The ONNX of the engine the Jetson built last, or None."""
+    try:
+      spec = self.params().get("JetlinkSpec")
+    except (OSError, RuntimeError, ValueError, ImportError):
+      return None
+    return spec.get("sha256") if isinstance(spec, dict) and isinstance(spec.get("sha256"), str) else None
+
+  def choose(self, sha256, name="", ref=None):
     """Choose Jetlink's big model by its ONNX's hash, or None to leave it to the Jetlink app. Only on a user's
     choice: jetlink dates the choice by this write, and the newer of it and the app's drives."""
     params = self.params()
     if sha256 is None:
       params.remove("JetlinkModel")
     else:
-      params.put("JetlinkModel", {"sha256": sha256, "displayName": name}, block=True)
+      params.put("JetlinkModel", {"sha256": sha256, "displayName": name, **({"ref": ref} if ref else {})}, block=True)
 
   @staticmethod
   def _wired_session_running():

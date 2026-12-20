@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 SUPPORTED_VERSIONS = frozenset(f"v{version}" for version in range(8, 17))
 REQUIRED_OUTPUTS = frozenset(("plan", "lane_lines", "lane_lines_prob", "road_edges", "lead", "lead_prob",
                               "meta", "desire_pred", "pose", "wide_from_device_euler", "road_transform"))
+BEHAVIOR_COND = float(os.getenv("BEHAVIOR_COND", "1.0"))
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,8 @@ class CatalogModelState:
     else:
       self.input_queues, self.npy = make_split_input_queues(self.metadata["vision"]["input_shapes"], self.policy_input_shapes,
                                                          self.frame_skip, self.queue_device)
+    if "behavior_cond" in self.npy:
+      self.npy["behavior_cond"][:] = BEHAVIOR_COND
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self._blob_cache: dict[tuple[str, int], Tensor] = {}
     self.last_warp: SharedCameraWarp | None = None
@@ -380,7 +383,7 @@ class CatalogModelState:
       if not all(np.isfinite(output).all() for output in outputs):
         raise ValueError("catalog model output not finite")
       parsed = self._parse(outputs)
-      if not REQUIRED_OUTPUTS <= parsed.keys() or not all(np.isfinite(value).all() for value in parsed.values()):
+      if not REQUIRED_OUTPUTS <= parsed.keys() or not np.isfinite(np.concatenate(tuple(parsed.values()), axis=None)).all():
         raise ValueError("catalog model parsed outputs invalid")
       if os.getenv("SEND_RAW_PRED"):
         parsed["raw_pred"] = np.concatenate(outputs)

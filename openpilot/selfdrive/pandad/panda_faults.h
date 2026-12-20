@@ -7,8 +7,8 @@
 
 inline void fill_panda_faults(cereal::PandaState::Builder &state, uint32_t mask) {
   std::bitset<32> bits(mask);
-  static_assert(static_cast<size_t>(cereal::PandaState::FaultType::TIMER) < 32);
-  for (size_t bit = static_cast<size_t>(cereal::PandaState::FaultType::TIMER) + 1; bit < bits.size(); ++bit) {
+  static_assert(static_cast<size_t>(cereal::PandaState::FaultType::SAFETY_REDUNDANCY) < 32);
+  for (size_t bit = static_cast<size_t>(cereal::PandaState::FaultType::SAFETY_REDUNDANCY) + 1; bit < bits.size(); ++bit) {
     bits.reset(bit);
   }
   auto faults = state.initFaults(bits.count());

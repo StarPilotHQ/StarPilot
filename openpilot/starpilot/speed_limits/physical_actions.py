@@ -153,6 +153,12 @@ def engagement_target(sm, observation, producer_session: str, now_ns: int, *, af
   state = current if current is not None else _state(sm, now_ns)
   if state is None or int(state.frameMonoTime) <= after_ns:
     return None, None
+  # During lateral-only driving an automatic map update can still be waiting for LONG.
+  # Match a fresh SET to that exact presentation, never to a preview or a confirmation.
+  if (current is not None and current.source == 'map' and not current.upcomingBoundaryId and
+      current.hasPending and current.automaticAdoptionPending and current.decisionId > 0 and
+      current.pendingSource == current.source and current.pendingSpeedLimit == current.speedLimit):
+    return float(current.presentationAdjustedLimit), current
   # Offset bands can make a lower posted limit raise SET.
   lower_match = (current is not None and current.speedLimit < state.acceptedSpeedLimit and
                  current.presentationAdjustedLimit < state.acceptedAdjustedLimit)

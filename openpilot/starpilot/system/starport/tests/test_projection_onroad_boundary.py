@@ -378,17 +378,17 @@ class TestProjectionOnroad(unittest.TestCase):
         return True, False
       def close(self): pass
 
-    drive = object()
+    from opendbc.car.structs import car as car_schema
+
     saved = SimpleNamespace(enabled=True, mask='mask', invert=False, on_blinker=False, on_bsm=True)
     vasm = SimpleNamespace(readable=True, valid=True, fingerprint='fp', preferences=SimpleNamespace(enabled=True))
     car = SimpleNamespace(leftBlinker=False, rightBlinker=False, leftBlindspot=False, rightBlindspot=False,
-                          canValid=True, gearShifter=drive)
+                          canValid=True, gearShifter=car_schema.CarState.GearShifter.manumatic)
     native.ui_state.params = object()
     native.display_message = lambda _sm, name, *_a, **_k: car if name == 'carState' else None
     native.pip_renderer, native.pip_warning = Renderer, FakeWarning
     native.read_pip, native.read_vasm = (lambda _p: saved), (lambda _p: vasm)
     native.clock_pair_ns = lambda: (1, 2)
-    native.car_schema = SimpleNamespace(CarState=SimpleNamespace(GearShifter=SimpleNamespace(drive=drive)))
     native.pip_signals = lambda *values: values
     native.pip_rect = lambda *values: values
     native.pip_widgets = ('pip_left', 'pip_right')

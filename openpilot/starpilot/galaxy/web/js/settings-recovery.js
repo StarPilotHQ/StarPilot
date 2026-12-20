@@ -1,3 +1,4 @@
+import { requestJson } from "./startup.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxDialog } from "./dialog.js"
 import { GxNotice } from "./notice.js"
@@ -11,9 +12,8 @@ export const SettingsRecoveryPage = {
   beforeUnmount() { clearInterval(this.timer) },
   methods: {
     async request(path, body) {
-      const response = await fetch(path, { method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store",
-        headers: body ? { "Content-Type": "application/json" } : {}, ...(body ? { body: JSON.stringify(body) } : {}) })
-      const value = await response.json()
+      const { response, data: value } = await requestJson(path, { withResponse: true, request: { method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : {}, ...(body ? { body: JSON.stringify(body) } : {}) } })
       if (response.status === 401 && this.unauthorized) this.unauthorized()
       if (!response.ok) throw new Error(value.error || "Settings are unavailable")
       return value

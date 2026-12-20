@@ -1,18 +1,23 @@
 """Versioned conditional-mode proposals carried by the sole planner publisher."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 import hashlib
 import re
 import secrets
 
 from openpilot.cereal import messaging
-from openpilot.starpilot.conditional_mode.host import HostProposal
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.runtime_settings import (
   DocumentState,
   SafeModeState,
   SettingsSnapshot,
 )
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.conditional_mode.host import HostProposal
 
 
 # Proposals reach selfdrived 30-70 ms after observation; 100 ms expired most before their successor arrived.

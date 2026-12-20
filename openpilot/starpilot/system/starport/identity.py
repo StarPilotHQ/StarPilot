@@ -160,6 +160,7 @@ DEFAULT_CONFIG = {
   "receiver_name": "",
   "companion_address": "",    # explicitly selected bonded car used before a separate wireless adapter
   "companion_name": "",
+  "companion_learned": False,  # the companion was learned from a car that kept its own screen, not chosen
   "rfcomm_channel": 0,         # 0 = discover through SDP (normal); set only to work around a broken SDP record
   "verify_head_unit": False,   # verify the car's certificate against root-cert.pem when present
   "connection": "wireless",    # "wireless": Bluetooth + the car's Wi-Fi; "wired": USB cable from the car to the comma's USB-C port;

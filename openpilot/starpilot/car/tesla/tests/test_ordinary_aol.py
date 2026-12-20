@@ -93,7 +93,7 @@ def test_actual_ui_master_and_brake_toggle_with_either_harness(tmp_path, harness
   page = gateway.page('vehicle', 'session', b'generation')
   labels = {row['label'] for row in page['rows']}
   assert 'Disengage AOL on Brake' in labels and 'Three-Finger AOL Tap' not in labels
-  tap = next(row for row in gateway.page('wheel', 'session', b'generation')['rows'] if row['label'] == 'Tesla screen / Three-finger tap')
+  tap = next(row for row in gateway.page('wheel', 'session', b'generation')['rows'] if row['label'] == 'Three-finger tap')
   assert ('Always On Lateral on/off' in tap['choices']) is harness, 'the tap is chosen in Wheel Controls, and needs the harness'
   aol = gateway.page('aol', 'session', b'generation')
   assert next(row for row in aol['rows'] if row['label'] == 'Enable Always On Lateral')['available']

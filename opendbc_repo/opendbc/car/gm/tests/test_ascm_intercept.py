@@ -68,8 +68,29 @@ class TestAscmIntercept(unittest.TestCase):
     _, sends = ci.apply(cc.as_reader(), now)
     steering = [data for address, data, bus in sends if address == 0x180 and bus == 0]
     if steering:
-      self.assertEqual(bool((steering[-1][0] >> 3) & 1), active and not ci.CS.steering_authority.latched, tick)
+      authority = ci.CS.steering_authority
+      self.assertEqual(bool((steering[-1][0] >> 3) & 1), active and not authority.latched and not authority.cancel_pause_ns, tick)
     return cs
+
+  def test_volt_ascm_cancel_waits_for_inactive_eps_before_reacquiring(self):
+    cp = params(CAR.CHEVROLET_VOLT_ASCM, accelerator=False, sascm=True, radar=True, alpha=True)
+    self.assertEqual(cp.safetyConfigs[0].safetyParam, 0x4E07)
+    ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+    authority = ci.CS.steering_authority
+    for tick in range(30):
+      self.authority_frame(ci, packer, tick)
+    self.assertTrue(authority.seen_active)
+    for tick in range(30, 50):
+      cs = self.authority_frame(ci, packer, tick, button=CruiseButtons.CANCEL if tick < 34 else CruiseButtons.UNPRESS)
+      self.assertTrue(authority.cancel_pause_ns)
+      self.assertFalse(cs.steerFaultTemporary)
+    cs = self.authority_frame(ci, packer, 50, status=0)
+    self.assertFalse(authority.cancel_pause_ns)
+    self.assertFalse(cs.steerFaultTemporary)
+    for tick in range(51, 85):
+      cs = self.authority_frame(ci, packer, tick, status=0)
+    self.assertTrue(cs.steerFaultTemporary)
+    self.assertTrue(authority.latched)
 
   def test_volt_steering_loss_requires_driver_rearm(self):
     for reset in ('regen', 'brake', 'cancel', 'set', 'main'):

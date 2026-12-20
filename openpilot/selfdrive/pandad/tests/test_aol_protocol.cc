@@ -149,7 +149,8 @@ int main() {
 
   for (uint32_t word = 0U; word <= 65535U; ++word) {
     const bool stock = (word == 8U) || (word == 24U) || (word == 40U);
-    const bool longitudinal = (word == 9U) || (word == 25U) || (word == 41U);
+    const bool longitudinal = (word == 9U) || (word == 25U) || (word == 41U) ||
+                              (word == 0x49U) || (word == 0x59U) || (word == 0x69U);
     const bool expected = stock || longitudinal;
     auto vw = status();
     vw.safety_mode = 15U;
@@ -380,7 +381,7 @@ int main() {
     assert(aol_capable(legacy, HYUNDAI_LEGACY_AOL_PROFILE.mode, VEHICLE_REGISTRY) ==
            (word == 0xE902U || word == 0xE903U || word == 0xE912U || word == 0xE913U ||
             (scc_expected && ((word & 8U) == 0U))));
-    bool long_expected = false;
+    bool long_expected = word == 0x840CU || word == 0x840EU || word == 0x8C0CU || word == 0x8C0EU;
     for (const uint16_t gas : {0U, 1U, 2U}) {
       for (const uint16_t limits : {0U, 64U}) {
         for (const uint16_t lda : {0U, 2048U}) {
@@ -453,7 +454,8 @@ int main() {
                             0xD100U, 0xD101U, 0xD102U, 0xD103U, 0xD104U, 0xD105U,
                             0xD106U, 0xD107U, 0xD108U, 0xD109U, 0xD10AU,
                             0xD110U, 0xD111U, 0xD112U, 0xD113U, 0xD114U, 0xD115U,
-                            0xD116U, 0xD117U, 0xD118U, 0xD119U, 0xD11AU}) {
+                            0xD116U, 0xD117U, 0xD118U, 0xD119U, 0xD11AU,
+                            0xEA00U, 0xEA01U, 0xEA02U, 0xEA03U, 0xEA04U, 0xEA05U, 0xEA06U, 0xEA07U}) {
     AolAxisNegotiator negotiator(VEHICLE_REGISTRY);
     FakeTransport transport;
     auto gateway = status();
@@ -473,7 +475,7 @@ int main() {
     assert(second.plan.capable && second.plan.request_mask == 3U && second.outcome.compatible);
     assert(second.outcome.status && second.outcome.status->permission_mask == 1U && second.outcome.status->safety_param == word);
   }
-  for (const uint16_t word : {0x40U, 0x81U, 0x82U, 0x84U, 0x180U, 0xD0FFU, 0xD10BU, 0xD10FU, 0xD11BU, 0xD11FU, 0xD120U,
+  for (const uint16_t word : {0x40U, 0x81U, 0x82U, 0x84U, 0x180U, 0xD0FFU, 0xD10BU, 0xD10FU, 0xD11BU, 0xD11FU, 0xD120U, 0xEA08U,
                             0xE0FFU, 0xE104U, 0xE10FU, 0xE114U, 0xE11FU,
                             0xE1FFU, 0xE204U, 0xE214U, 0xE224U, 0xE230U, 0xE244U, 0xE250U, 0xE264U, 0xE270U,
                             0xE2FFU, 0xE304U, 0xE314U, 0xE324U, 0xE330U, 0xE344U, 0xE350U, 0xE364U, 0xE370U,
@@ -562,7 +564,7 @@ int main() {
   constexpr uint16_t sportage_long_words[] = {0x0804U, 0x0806U, 0x080CU, 0x080EU, 0x0814U, 0x0816U,
                                               0x0894U, 0x0896U, 0x0824U, 0x0826U, 0x082CU, 0x082EU};
   for (uint32_t word = 0U; word <= 0xFFFFU; ++word) {
-    bool expected = word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x28B6U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    bool expected = word == 0x182EU || word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x28B6U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
     expected = expected || word == 0xD491U || word == 0xD495U || word == 0xDC91U || word == 0xDC95U;
     for (uint16_t stock_word : stock_canfd_words) {
       expected = expected || word == stock_word;

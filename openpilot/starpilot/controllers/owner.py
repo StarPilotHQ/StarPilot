@@ -6,6 +6,8 @@ import time
 from collections.abc import Callable, Mapping
 from threading import RLock
 
+from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.favorites.actions import NAVIGATE_TO, SET_SPEED, TOGGLE_AOL
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSnapshot
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -43,13 +45,26 @@ def _text(value, limit=256):
   return type(value) is str and 0 < len(value) <= limit and all(char.isprintable() for char in value)
 
 
+def _validate_speed_values(values, slots):
+  allowed = {str(index) for index, key in enumerate(slots) if key == SET_SPEED}
+  if type(values) is not dict or not values.keys() <= allowed or any(type(speed) is not int or not 5 <= speed <= 145 for speed in values.values()):
+    raise ValueError("Invalid controller target speed")
+
+
+def _can_invoke(action, speed):
+  return bool(action and action.available and (speed is not None and action.invoke_value is not None
+               if action.key == SET_SPEED else action.invoke is not None))
+
+
 def _validate_document(value):
-  if type(value) is not dict or set(value) != {"version", "enabled", "slots", "bindings"} or value["version"] != 1 or type(value["version"]) is not int:
+  fields = {"version", "enabled", "slots", "bindings"}
+  if type(value) is not dict or not fields <= value.keys() <= fields | {"speedValues"} or value["version"] != 1 or type(value["version"]) is not int:
     raise ValueError("Invalid controller document")
   if type(value["enabled"]) is not bool or type(value["slots"]) is not list or len(value["slots"]) != OWN_SLOT_COUNT:
     raise ValueError("Invalid controller slots")
   if any(key is not None and not _text(key, 128) for key in value["slots"]):
     raise ValueError("Invalid controller action")
+  _validate_speed_values(value.get("speedValues", {}), value["slots"])
   bindings = value["bindings"]
   if type(bindings) is not list or len(bindings) > MAX_BINDINGS:
     raise ValueError("Invalid controller bindings")
@@ -135,6 +150,7 @@ class ControllerOwner:
     document, raw, readable, valid = _read_document(self.params)
     catalog = self.actions()
     favorite = self.favorites()
+    metric, _ = read_saved(self.params, "IsMetric", 8)
     slots = []
     for index in range(SLOT_COUNT):
       if index < 3:
@@ -143,8 +159,10 @@ class ControllerOwner:
       else:
         key = document["slots"][index - 3]
         action = catalog.get(key) if key else None
-        slots.append({"index": index, "label": action.label if action else key or f"Button {index - 2}",
-                      "key": key, "available": bool(action and action.available and action.invoke is not None)})
+        speed = document.get("speedValues", {}).get(str(index - 3))
+        label = action.label if action else "Saved destination unavailable" if key and key.startswith(NAVIGATE_TO) else key
+        slots.append({"index": index, "label": label or f"Button {index - 2}",
+                      "key": key, "available": _can_invoke(action, speed), **({"value": speed} if speed is not None else {})})
     options = [{"key": action.key, "label": action.label, "section": action.section} for action in
                sorted(catalog.values(), key=lambda item: (item.section.casefold(), item.label.casefold(), item.key))]
     with self._lock:
@@ -156,7 +174,7 @@ class ControllerOwner:
     return {"version": 1, "available": True, "editable": bool(readable and self.parked()),
             "enabled": document["enabled"] if valid else False, "revision": _revision(raw), "valid": valid,
             "devices": devices_out, "slots": slots, "options": options, "bindings": document["bindings"] if valid else [],
-            "learning": learning, "testing": testing, "lastPress": last_press}
+            "learning": learning, "testing": testing, "lastPress": last_press, "speedUnit": "km/h" if metric == b"1" else "mph"}
 
   def _save(self, document, raw):
     encoded = json.dumps(_validate_document(document), separators=(",", ":"), allow_nan=False).encode()
@@ -174,7 +192,7 @@ class ControllerOwner:
     fields = {"save": {"operation", "revision", "enabled", "slots"},
               "learn": {"operation", "revision", "slot"}, "cancel": {"operation"},
               "test": {"operation", "enabled"}, "remove": {"operation", "revision", "deviceId", "code"}}
-    if operation not in fields or set(payload) != fields[operation]:
+    if operation not in fields or set(payload) - ({"speedValues"} if operation == "save" else set()) != fields[operation]:
       raise ValueError("Invalid controller request")
     if not self.parked():
       raise PermissionError("Turn off the vehicle to edit Controller Buttons")
@@ -216,8 +234,11 @@ class ControllerOwner:
           for index, key in enumerate(slots):
             if key is not None and key not in catalog and key != previous[index]:
               raise ValueError("Unsupported controller action")
-          self._save({"version": 1, "enabled": enabled, "slots": slots,
-                      "bindings": document["bindings"] if valid else []}, raw)
+          speeds = payload.get("speedValues", {index: speed for index, speed in document.get("speedValues", {}).items()
+                                               if slots[int(index)] == SET_SPEED})
+          _validate_speed_values(speeds, slots)
+          self._save({"version": 1, "enabled": enabled, "slots": slots, "bindings": document["bindings"] if valid else [],
+                      **({"speedValues": speeds} if speeds else {})}, raw)
           self._blocked_before = max(self._blocked_before, self.clock())
           self._learning = None
           self._testing_until = 0
@@ -235,9 +256,23 @@ class ControllerOwner:
           self._learning = None
     return self.snapshot()
 
-  def _press_status(self, device_id, code, slot, executed, message):
+  def observe_bluetooth_button(self, device_id, code, outcome, age_ms):
+    document, _, readable, valid = _read_document(self.params)
+    if not readable or not valid:
+      return
+    binding = next((item for item in document["bindings"] if (item["deviceId"], item["code"]) == (device_id, code)), None)
+    if binding is not None:
+      # Do not include the device identity or raw input code in route logs.
+      try:
+        cloudlog.event("bluetooth_wheel_button", slot=binding["slot"], outcome=outcome, age_ms=age_ms)
+      except (OSError, RuntimeError, ValueError):
+        pass
+
+  def _press_status(self, device_id, code, slot, executed, message, *, action=None):
     with self._lock:
       self._last_press = {"deviceId": device_id, "code": code, "slot": slot, "executed": executed, "message": message}
+    if action == TOGGLE_AOL:
+      cloudlog.event("controller_aol_press", dispatched=executed, result=message)
 
   def feed(self, press, *, capture: Callable[[str | None, int], None] | None = None):
     device_id, code = _field(press, "device_id"), _field(press, "code")
@@ -306,7 +341,7 @@ class ControllerOwner:
       favorite = self.favorites().slots[slot]
       request = favorite.request
       if not favorite.available or request is None:
-        self._press_status(device_id, code, slot, False, "Quick Select unavailable")
+        self._press_status(device_id, code, slot, False, "Quick Select unavailable", action=favorite.key)
         return
       with self._lock:
         if self._learning is not None or self._testing_until:
@@ -314,27 +349,28 @@ class ControllerOwner:
         current, fresh = read_saved(self.params, CONTROLLER_BINDINGS_PARAM, MAX_BYTES)
         renewed = self.favorites().slots[slot]
         if not fresh or current != raw or not renewed.available or renewed.request != request:
-          self._press_status(device_id, code, slot, False, "Control changed")
+          self._press_status(device_id, code, slot, False, "Control changed", action=favorite.key)
           return
         result = self.invoke_favorite(request)
-      self._press_status(device_id, code, slot, result.success, result.message)
+      self._press_status(device_id, code, slot, result.success, result.message, action=favorite.key)
       return
     key = document["slots"][slot - 3]
+    speed = document.get("speedValues", {}).get(str(slot - 3))
     first = self.actions().get(key) if key else None
-    if first is None or not first.available or first.invoke is None:
-      self._press_status(device_id, code, slot, False, "Control unavailable")
+    if not _can_invoke(first, speed):
+      self._press_status(device_id, code, slot, False, "Control unavailable", action=key)
       return
     with self._lock:
       if self._learning is not None or self._testing_until:
         return
       current, fresh = read_saved(self.params, CONTROLLER_BINDINGS_PARAM, MAX_BYTES)
       second = self.actions().get(key)
-      if (not fresh or current != raw or second is None or not second.available or second.invoke is None or
+      if (not fresh or current != raw or not _can_invoke(second, speed) or
           second.key != first.key or second.token != first.token):
-        self._press_status(device_id, code, slot, False, "Control changed")
+        self._press_status(device_id, code, slot, False, "Control changed", action=key)
         return
       try:
-        success = bool(second.invoke())
+        success = bool(second.invoke_value(speed) if key == SET_SPEED else second.invoke())
       except (OSError, RuntimeError, ValueError, TypeError):
         success = False
-    self._press_status(device_id, code, slot, success, second.label if success else "Control unavailable")
+    self._press_status(device_id, code, slot, success, second.label if success else "Control unavailable", action=key)

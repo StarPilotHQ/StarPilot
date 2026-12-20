@@ -28,6 +28,7 @@ def run_publish(*, measured, blocked=''):
                       driverMonitoringState=NS(noResponseForceDecel=False))
   owner.curvature = owner.desired_curvature = .001
   owner.calibrated_pose = None
+  owner.LaC = NS(torque_params=NS(latAccelFactor=2.5, friction=0.1))
   owner.LoC = NS(extension=None, long_control_state='off', pid=NS(p=0., i=0., f=0.))
   owner.longitudinal_inputs = NS(lead_visible=lambda value: value)
   owner.steer_limited_by_safety = False

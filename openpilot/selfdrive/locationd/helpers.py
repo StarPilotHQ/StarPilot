@@ -1,6 +1,6 @@
 import numpy as np
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 from functools import cache
 
 from openpilot.cereal import log
@@ -55,14 +55,19 @@ def rotate_std(rot_matrix, std_in):
 class NPQueue:
   def __init__(self, maxlen: int, rowsize: int) -> None:
     self.maxlen = maxlen
-    self.arr = np.empty((0, rowsize))
+    self._storage = np.empty((maxlen, rowsize))
+    self.arr = self._storage[:0]
 
   def __len__(self) -> int:
     return len(self.arr)
 
   def append(self, pt: list[float]) -> None:
     if len(self.arr) < self.maxlen:
-      self.arr = np.append(self.arr, [pt], axis=0)
+      if len(pt) != self._storage.shape[1]:
+        raise ValueError("Point does not match queue row size")
+      n = len(self.arr)
+      self._storage[n] = pt
+      self.arr = self._storage[:n + 1]
     else:
       self.arr[:-1] = self.arr[1:]
       self.arr[-1] = pt
@@ -154,6 +159,16 @@ class Pose:
     )
 
 
+class CalibratedAttitude(NamedTuple):
+  orientation: Measurement
+  angular_velocity: Measurement
+
+
+class CalibratedDynamics(NamedTuple):
+  acceleration: Measurement
+  angular_velocity: Measurement
+
+
 class PoseCalibrator:
   def __init__(self):
     self.calib_valid = False
@@ -169,6 +184,17 @@ class PoseCalibrator:
     ned_from_calib = ned_from_device @ self.calib_from_device.T
     ned_from_calib_euler_meas = Measurement(euler_from_rot(ned_from_calib), np.full(3, np.nan))
     return ned_from_calib_euler_meas
+
+  def calibrated_angular_velocity(self, msg: log.DeviceMotion) -> Measurement:
+    return self._transform_calib_from_device(Measurement.from_measurement_xyz(msg.angularVelocityDevice))
+
+  def calibrated_attitude(self, msg: log.DeviceMotion) -> CalibratedAttitude:
+    orientation = self._ned_from_calib(Measurement.from_measurement_xyz(msg.orientationNED))
+    return CalibratedAttitude(orientation, self.calibrated_angular_velocity(msg))
+
+  def calibrated_dynamics(self, msg: log.DeviceMotion) -> CalibratedDynamics:
+    acceleration = self._transform_calib_from_device(Measurement.from_measurement_xyz(msg.accelerationDevice))
+    return CalibratedDynamics(acceleration, self.calibrated_angular_velocity(msg))
 
   def build_calibrated_pose(self, pose: Pose) -> Pose:
     ned_from_calib_euler = self._ned_from_calib(pose.orientation)

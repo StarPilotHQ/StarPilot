@@ -23,7 +23,6 @@ HONDA_BOSCH_A_GROSS_DISTANCE_M = 25.0
 POST_STANDSTILL_RADAR_LEAD_PERSISTENCE_FRAMES = 3
 POST_STANDSTILL_RADAR_LEAD_URGENT_TTC = 1.5
 POST_STANDSTILL_RADAR_LEAD_URGENT_DISTANCE = 1.5
-SPEED, ACCEL = (0, 1)
 
 
 class Track:
@@ -45,9 +44,11 @@ class Track:
     if measurement_update is None:
       measurement_update = True
     if measurement_update and self.cnt > 0:
-      self.kf.update(self.vLead)
-    self.vLeadK = float(self.kf.x[SPEED][0])
-    self.aLeadK = float(self.kf.x[ACCEL][0])
+      speed, accel = self.kf.update(self.vLead)
+    else:
+      (speed,), (accel,) = self.kf.x
+    self.vLeadK = float(speed)
+    self.aLeadK = float(accel)
     if measurement_update:
       if abs(self.aLeadK) < 0.5:
         self.aLeadTau.x = min(max(self.aLeadTau.x, 0.01) * 1.1, _LEAD_ACCEL_TAU)
@@ -82,17 +83,18 @@ class Track:
     return ret
 
 
-def laplacian_pdf(x: float, mu: float, b: float):
-  b = max(b, 0.0001)
-  return math.exp(-abs(x - mu) / b)
+def _vision_scorer(lead: capnp._DynamicStructReader, v_ego: float):
+  distance = lead.x[0] - RADAR_TO_CAMERA
+  lateral, speed = -lead.y[0], lead.v[0]
+  x_std, y_std, v_std = max(lead.xStd[0], 1e-4), max(lead.yStd[0], 1e-4), max(lead.vStd[0], 1e-4)
 
+  def score(track: Track) -> float:
+    prob_d = math.exp(-abs(track.dRel - distance) / x_std)
+    prob_y = math.exp(-abs(track.yRel - lateral) / y_std)
+    prob_v = math.exp(-abs(track.vRel + v_ego - speed) / v_std)
+    return prob_d * prob_y * prob_v
 
-def vision_track_probability(track: Track, lead: capnp._DynamicStructReader, v_ego: float) -> float:
-  offset_vision_dist = lead.x[0] - RADAR_TO_CAMERA
-  prob_d = laplacian_pdf(track.dRel, offset_vision_dist, lead.xStd[0])
-  prob_y = laplacian_pdf(track.yRel, -lead.y[0], lead.yStd[0])
-  prob_v = laplacian_pdf(track.vRel + v_ego, lead.v[0], lead.vStd[0])
-  return prob_d * prob_y * prob_v
+  return score
 
 
 def honda_bosch_a_low_speed_radar_lead_sane(track: Track, v_ego: float) -> bool:
@@ -131,7 +133,7 @@ def match_vision_to_track(
 ):
   if not tracks:
     return None
-  track = max(tracks.values(), key=lambda candidate: vision_track_probability(candidate, lead, v_ego))
+  track = max(tracks.values(), key=_vision_scorer(lead, v_ego))
   if track_matches_vision(track, lead, v_ego, dist_scale=0.25, dist_floor=5.0, vel_limit=10.0, y_std_scale=1.0, y_floor=1.0):
     return track
   preferred_track = tracks.get(preferred_track_id)
@@ -245,9 +247,10 @@ class BoschALeadPolicy:
     if relaxed_match:
       self.preferred_challenger_stale_counts[lead_index] = 0
     else:
-      best_track = max(self.tracks.values(), key=lambda candidate: vision_track_probability(candidate, lead, self.v_ego))
-      preferred_score = vision_track_probability(preferred_track, lead, self.v_ego)
-      best_score = vision_track_probability(best_track, lead, self.v_ego)
+      score = _vision_scorer(lead, self.v_ego)
+      best_track = max(self.tracks.values(), key=score)
+      preferred_score = score(preferred_track)
+      best_score = score(best_track)
       if best_track.identifier != preferred_id and best_score > preferred_score:
         self.preferred_challenger_stale_counts[lead_index] += 1
       else:

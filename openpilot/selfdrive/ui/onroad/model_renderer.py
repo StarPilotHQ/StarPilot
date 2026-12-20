@@ -283,11 +283,15 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       lin_grad_point = 1 - (track_y - self._rect.y) / self._rect.height
 
       # speed up: 120, slow down: 0
-      path_hue = np.clip(60 + self._acceleration_x[i] * 35, 0, 120)
-
-      saturation = min(abs(self._acceleration_x[i] * 1.5), 1)
-      lightness = np.interp(saturation, [0.0, 1.0], [0.95, 0.62])
-      alpha = np.interp(lin_grad_point, [0.75 / 2.0, 0.75], [0.4, 0.0])
+      accel = self._acceleration_x[i]
+      path_hue = 60 + accel * 35
+      if path_hue < 0 or path_hue > 120:
+        path_hue = type(path_hue)(0 if path_hue < 0 else 120)
+      saturation = min(abs(accel * 1.5), 1)
+      # Evaluate the two linear color ramps directly for each visible point.
+      lightness = 0.95 + (0.62 - 0.95) * np.float64(saturation)
+      position = float(lin_grad_point)
+      alpha = 0.4 if position <= 0.375 else 0.0 if position >= 0.75 else 0.4 - (0.4 / 0.375) * (position - 0.375)
 
       # Use HSL to RGB conversion
       color = self._hsla_to_color(path_hue / 360.0, saturation, lightness, alpha)
@@ -421,11 +425,13 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if not total:
       return [np.empty((0, 2), dtype=np.float32) for _ in lines]
 
+    single = len(lines) == 1
     offsets = np.zeros((2, total, 3), dtype=np.float32)
-    offsets[0, :, 1] = -np.repeat(widths, counts)
+    offsets[0, :, 1] = -widths[0] if single else -np.repeat(widths, counts)
     offsets[1, :, 1] = -offsets[0, :, 1]
     offsets[:, :, 2] = z_off
-    points_3d = np.concatenate(prepared)[None, :, :] + offsets
+    points = prepared[0] if single else np.concatenate(prepared)
+    points_3d = points[None, :, :] + offsets
     proj = (self._car_space_transform @ points_3d.reshape(2 * total, 3).T).reshape(3, 2, total)
     valid = (np.abs(proj[2, 0]) >= 1e-6) & (np.abs(proj[2, 1]) >= 1e-6)
     left = np.zeros((2, total), dtype=np.float32)
@@ -441,21 +447,17 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
                (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
                (right[0] >= clip.x) & (right[0] <= clip.x + clip.width) &
                (right[1] >= clip.y) & (right[1] <= clip.y + clip.height))
+    # Compact visible points once, then split at each line's retained end.
+    left, right = left[:, visible].T, right[:, visible].T
+    retained = (len(left),) if single else np.searchsorted(np.flatnonzero(visible), np.cumsum(counts))
     polygons = []
     start = 0
-    for count in counts:
-      end = start + count
-      mask = visible[start:end]
-      if not np.any(mask):
-        polygons.append(np.empty((0, 2), dtype=np.float32))
-      else:
-        left_line = left[:, start:end][:, mask]
-        right_line = right[:, start:end][:, mask]
-        if not allow_invert and left_line.shape[1] > 1:
-          keep = left_line[1] == np.minimum.accumulate(left_line[1])
-          left_line = left_line[:, keep]
-          right_line = right_line[:, keep]
-        polygons.append(np.vstack((left_line.T, right_line[:, ::-1].T)).astype(np.float32))
+    for end in retained:
+      l, r = left[start:end], right[start:end]
+      if not allow_invert and len(l) > 1:
+        keep = l[:, 1] == np.minimum.accumulate(l[:, 1])
+        l, r = l[keep], r[keep]
+      polygons.append(np.concatenate((l, r[::-1])))
       start = end
     return polygons
 

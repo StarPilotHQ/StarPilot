@@ -31,6 +31,9 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL * 3  # m/s^2 / frame
 ACCEL_WINDDOWN_LIMIT = -4.0 * DT_CTRL * 3  # m/s^2 / frame
 AVALON_PEDAL_RISE_PER_FRAME = 0.12 * DT_CTRL * 2
+AVALON_PEDAL_LAUNCH_RISE_PER_FRAME = 0.36 * DT_CTRL * 2
+AVALON_PEDAL_LAUNCH_LIMIT = 0.045
+AVALON_PEDAL_MAX = 0.25
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
@@ -485,8 +488,12 @@ class CarController(CarControllerBase):
           self.permit_braking, net_acceleration_request_min, stopping, long_active, CS.out.vEgo, lead)
         if pedal_owner:
           pcm_accel_cmd = dom_defaults.limit_interceptor_pcm_accel(pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo)
-          pcm_accel_cmd = dom_defaults.limit_interceptor_stopping_accel(
+          stop_accel_cmd = dom_defaults.limit_interceptor_stopping_accel(
             pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, hud_control.leadVisible)
+          if self.avalon_pedal_ramp and long_active and stopping and not CS.out.standstill and actuators.accel < -1.2:
+            # Keep an active low-speed stop request when the comfort floor would release braking early.
+            stop_accel_cmd = min(stop_accel_cmd, max(pcm_accel_cmd, actuators.accel))
+          pcm_accel_cmd = stop_accel_cmd
         else:
           pcm_accel_cmd = prius_longitudinal.limit_no_lead_cruise_sign_flip(
             pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible)
@@ -594,7 +601,18 @@ class CarController(CarControllerBase):
       pedal_value = pedal.amount(self.CP, CC, CS, self.accel) if filter_allowed and not self.brake_hold_active else 0.
       if self.avalon_pedal_ramp:
         # Ease into throttle and keep pedal withdrawal immediate on braking or source loss.
-        pedal_value = min(pedal_value, self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME)
+        rise_limit = self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME
+        if (long_active and CS.out.standstill and not (self.standstill_req or pcm_cancel_cmd or fcw_alert) and
+            actuators.longControlState == LongCtrlState.pid and min(actuators.accel, self.accel) >= .15):
+          # Take up the initial pedal travel only after ACC requests release and positive acceleration.
+          launch_limit = min(AVALON_PEDAL_LAUNCH_LIMIT, self.last_pedal_value + AVALON_PEDAL_LAUNCH_RISE_PER_FRAME)
+          rise_limit = max(rise_limit, launch_limit)
+        if long_active and not stopping and not CS.out.standstill and pedal_value > 0.:
+          # Wheel acceleration can overshoot well before the PCM handoff.
+          overshoot = max(0., self.aego.x - actuators.accel - .10)
+          pedal_value = max(0., pedal_value - .10 * overshoot)
+        # Sustained launch demand can outrun acceleration feedback even with the rise limit.
+        pedal_value = min(pedal_value, rise_limit, AVALON_PEDAL_MAX)
         self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
     self.frame += 1

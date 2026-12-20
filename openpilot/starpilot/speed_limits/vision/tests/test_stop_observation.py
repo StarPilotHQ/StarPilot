@@ -2,9 +2,10 @@ from dataclasses import replace
 from types import SimpleNamespace as NS
 import unittest
 
+from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.starpilot.speed_limits.vision.observation import MODEL_ID
-from openpilot.starpilot.speed_limits.vision.producer import _send
+from openpilot.starpilot.speed_limits.vision.producer import _inference_ready, _send
 from openpilot.starpilot.speed_limits.vision.stop_observation import (
   StopBox, StopConfirmation, StopEvidence, STOP_HISTORY_MAX_AGE_NS, STOP_MAX_AGE_NS, read_stop_evidence,
 )
@@ -45,6 +46,23 @@ class Input(dict):
 class TestStopObservation(unittest.TestCase):
   def read(self, sm, now=BASE + 400_000_000):
     return read_stop_evidence(sm, now_ns=now, now_boot_ns=now + OFFSET, drive_id=DRIVE)
+
+  def test_inference_requires_fresh_forward_drive_even_with_healthy_model(self):
+    sm = Input(message(evidence()), now=BASE)
+    sm.update(deviceState=NS(started=True), carState=car.CarState.new_message(canValid=True, gearShifter='drive'),
+              drivingModelData=NS(frameDropPerc=0.0))
+    for service in ('deviceState', 'carState', 'drivingModelData'):
+      sm.seen[service] = sm.valid[service] = sm.alive[service] = True
+      sm.logMonoTime[service], sm.recv_time[service] = BASE, BASE / 1e9
+
+    for gear in ('drive', 'low', 'manumatic', 'park', 'neutral', 'reverse', 'unknown'):
+      with self.subTest(gear=gear):
+        sm['carState'].gearShifter = gear
+        self.assertEqual(_inference_ready(sm, BASE), gear in ('drive', 'low', 'manumatic'))
+
+    sm['carState'].gearShifter = 'drive'
+    sm.logMonoTime['carState'] = BASE - 600_000_000
+    self.assertFalse(_inference_ready(sm, BASE))
 
   def test_real_wire_roundtrip_independent_of_speed_and_heartbeat_clock(self):
     sample = evidence()

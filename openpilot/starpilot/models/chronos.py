@@ -113,7 +113,7 @@ class ChronosModelState(CatalogModelState):
     if not np.isfinite(raw).all():
       raise ValueError("Chronos output not finite")
     parsed = self.parser.parse_outputs({key: raw[:, section].copy() for key, section in self.output_slices.items()})
-    if not all(np.isfinite(v).all() for v in parsed.values()):
+    if parsed and not np.isfinite(np.concatenate(tuple(parsed.values()), axis=None)).all():
       raise ValueError("Chronos parsed output not finite")
     return parsed
 

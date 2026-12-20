@@ -28,6 +28,24 @@ def outputs():
 
 
 class TestTinyBranch(unittest.TestCase):
+  def test_detector_capture_requires_finite_unit_pixels(self):
+    detector = CapturedSignDetectorOutputs(Net(outputs()))
+    verifier = object.__new__(SpeedFaceVerifier)
+    verifier._regions = 0
+    blob = np.zeros((1, 3, 256, 256), np.float32)
+    for value in (np.nan, np.inf, -np.inf, -0.01, 1.01):
+      blob[0, 1, 7, 19] = value
+      for capture in (detector.setInput, verifier.capture_blob):
+        with self.assertRaises(ValueError):
+          capture(blob)
+    blob[0, 1, 7, 19] = 1.
+    detector.setInput(blob)
+    verifier.capture_blob(blob)
+    blob.fill(0)
+    for captured in (detector.rgb256, verifier._blob):
+      self.assertEqual(captured[1, 7, 19], 1.)
+      self.assertFalse(captured.flags.writeable)
+
   def test_three_valid_outputs_share_one_forward_and_clear_on_input(self):
     values = outputs()
     net = Net(values)

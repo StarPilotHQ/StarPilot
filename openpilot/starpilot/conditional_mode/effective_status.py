@@ -4,13 +4,18 @@ The plannerd proposal is never an applied-mode receipt. Only selfdrived emits
 this event after it has chosen and published selfdriveState.experimentalMode.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 import re
 
 from openpilot.cereal import messaging
-from openpilot.starpilot.conditional_mode.consumer import ConsumerResult
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.status import CHOICES, ModeObservation
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.conditional_mode.consumer import ConsumerResult
 
 
 VERSION = 1

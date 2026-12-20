@@ -1,3 +1,4 @@
+import { abortable } from "./polling.js"
 import { GxNotice } from "./notice.js"
 import { beginSave, finishSave } from "./save-feedback.js"
 export const validDriveState = (value) => !!value && ["auto", "offroad", "onroad"].includes(value.mode) &&
@@ -29,8 +30,8 @@ export const DriveStatePanel = {
       const controller = this.controller
       const deadline = setTimeout(() => controller.abort(), 3000)
       try {
-        const response = await fetch("./api/drive-state/status", { credentials: "same-origin", cache: "no-store", signal: this.controller.signal })
-        const value = await response.json()
+        const response = await abortable(controller.signal, () => fetch("./api/drive-state/status", { credentials: "same-origin", cache: "no-store", signal: controller.signal }))
+        const value = await abortable(controller.signal, () => response.json())
         if (!response.ok || !validDriveState(value)) throw new Error(value.error || "Drive state unavailable")
         if (this.active && generation === this.generation) { this.state = value; this.statusError = "" }
       } catch (error) { if (this.active && generation === this.generation) { this.state = null; this.statusError = "Drive state unavailable" } }
@@ -57,9 +58,9 @@ export const DriveStatePanel = {
       const controller = this.controller
       const deadline = setTimeout(() => controller.abort(), 3000)
       try {
-        const response = await fetch("./api/drive-state/action", { method: "POST", credentials: "same-origin", cache: "no-store",
-          signal: this.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, revision }) })
-        const value = await response.json()
+        const response = await abortable(controller.signal, () => fetch("./api/drive-state/action", { method: "POST", credentials: "same-origin", cache: "no-store",
+          signal: controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, revision }) }))
+        const value = await abortable(controller.signal, () => response.json())
         if (!response.ok || !validDriveState(value)) throw new Error(value.error || "Drive state unavailable")
         if (this.active && generation === this.generation) { this.state = value; this.error = ""; finishSave(feedback, true) }
       } catch (error) { if (this.active && generation === this.generation) this.error = error.message; finishSave(feedback, false) }

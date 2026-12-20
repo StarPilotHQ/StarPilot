@@ -30,11 +30,12 @@ def record(cp, source="vehicle"):
 
 
 def frame(controller, vm, *, active=True, curvature=0.0, speed=20.0, steering_angle=0.0,
-          steer_limited=False, steering_pressed=False):
+          steer_limited=False, steering_pressed=False, brake=False):
   cs = car.CarState.new_message()
   cs.vEgo = speed
   cs.steeringAngleDeg = steering_angle
   cs.steeringPressed = steering_pressed
+  cs.brakePressed = brake
   return controller.update(active, cs, vm, log.VehicleParameters.new_message(),
                            steer_limited, curvature, False, 0.2)
 
@@ -122,6 +123,31 @@ class TestTorqueTuning(unittest.TestCase):
       from_record(source | {"source": "unrecognized"})
     with self.assertRaises(ValueError):
       TorqueTuning(TorqueSource.VEHICLE, "", 2.0, 0.0, 0.1)
+
+
+  def test_mqb_braking_uses_the_delayed_path_at_current_speed(self):
+    from opendbc.car.volkswagen.interface import CarInterface
+    from opendbc.car.volkswagen.values import CAR
+    from openpilot.starpilot.flm.controller_replay import capture_snapshot, restore_snapshot
+    from openpilot.starpilot.lateral.controller_selection import ControllerMode
+
+    fp = {bus: {0xFD: 8} if bus == 1 else {} for bus in range(8)}
+    for alpha in (False, True):
+      cp = CarInterface.get_params(CAR.VOLKSWAGEN_GOLF_MK7, fp, [], alpha, False, False)
+      cp.alternativeExperience = 32
+      cp.safetyConfigs[-1].safetyParam |= 24
+      CarInterface.configure_torque_tune(cp.carFingerprint, cp.lateralTuning)
+      controller = LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL, controller_mode=ControllerMode.STANDARD)
+      vm = VehicleModel(cp)
+      curvature, approach_speed, stop_speed = .004, 4., 1.5
+      for _ in range(controller.lat_accel_request_buffer_len):
+        frame(controller, vm, speed=approach_speed, curvature=curvature)
+      snapshot = capture_snapshot(controller, vm)
+      _, _, braking = frame(controller, vm, speed=stop_speed, curvature=curvature, brake=True)
+      self.assertAlmostEqual(braking.desiredLateralAccel, curvature * stop_speed**2)
+      restore_snapshot(controller, vm, snapshot)
+      _, _, coasting = frame(controller, vm, speed=stop_speed, curvature=curvature)
+      self.assertAlmostEqual(coasting.desiredLateralAccel, curvature * approach_speed**2)
 
 
 if __name__ == "__main__":

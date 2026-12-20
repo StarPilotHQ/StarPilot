@@ -26,6 +26,12 @@ class WheelFeedbackFade:
     self._last_ns = 0
     self._drive_frame: int | None = None
 
+  def wheel_color(self, state) -> tuple[int, int, int]:
+    lamps = state.appearance.wheel_brake_lights
+    color = self.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback and not lamps,
+                        state.observed_ns, state.drive_frame)
+    return BRAKE_RGB if lamps and state.brake_lights else color
+
   def update(self, acceleration: float | None, enabled: bool, now_ns: int, drive_frame: int | None) -> tuple[int, int, int]:
     if now_ns and (not self._last_ns or not enabled or acceleration is None or
                    drive_frame != self._drive_frame or now_ns < self._last_ns):

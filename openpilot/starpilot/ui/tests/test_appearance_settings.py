@@ -53,11 +53,11 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
                      ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker", "LeadInfo",
-                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion"))
+                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "TurnByTurnAutoHide:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
                       "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
-                      "TurnByTurnAutoHide", "TurnByTurnPopout"))
+                      "TurnByTurnAutoHide:compact", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})
@@ -743,13 +743,15 @@ def _change(row):
   return request
 
 
-def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path):
+def test_native_turn_card_auto_hide_on_both_screens_and_needs_the_card(tmp_path):
   from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
   params = Params(str(tmp_path))
   parked = [True]
   owner = AppearanceOwner(params, lambda: parked[0])
-  assert not any(row.key == 'TurnByTurnAutoHide' for row in owner.snapshot(Profile.LARGE).rows)
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  large = next(row for row in owner.snapshot(Profile.LARGE).rows if row.key == 'TurnByTurnAutoHide:large')
+  assert (large.value, large.available) == ('Off', True)
+  assert not any(row.key == 'TurnByTurnPopout' for row in owner.snapshot(Profile.LARGE).rows)
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert (row.value, row.default_value, row.available) == ('Off', 'Off', True)
   request = _change(row)
   parked[0] = False
@@ -758,13 +760,13 @@ def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path)
   assert owner.apply(request)
   assert not owner.apply(request), 'stale native edits must not overwrite Galaxy edits'
   assert params.get(PARAM_KEY)['navAutoHide'] is True
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert row.value == 'On'
   assert owner.apply(_change(row))
   assert 'navAutoHide' not in params.get(PARAM_KEY)
   card = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurn:compact')
   assert owner.apply(_change(card))
-  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert not row.available and row.reason == 'Turn on Turn-by-turn first'
   assert not owner.apply(replace(_change(replace(row, available=True)), expected=row.source))
 
@@ -777,7 +779,7 @@ def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
   def popout():
     return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
   assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
-  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide:compact')
   assert owner.apply(_change(auto))
   row = popout()
   assert row.available

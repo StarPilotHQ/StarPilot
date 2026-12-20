@@ -16,3 +16,21 @@ export const GxDialog = {
     :role="alert ? 'alertdialog' : 'dialog'" :aria-labelledby="labelledby" :aria-describedby="describedby"
     @cancel.prevent="$emit('close')" @click="backdrop"><slot></slot></dialog></Teleport>`,
 }
+
+export const GxSaveDialog = {
+  components: { GxDialog },
+  props: {
+    labelledby: { type: String, required: true },
+    title: { type: String, required: true },
+    question: { type: String, required: true },
+  },
+  emits: ["cancel", "save"],
+  template: `<GxDialog :labelledby="labelledby" @close="$emit('cancel')">
+    <h3 :id="labelledby">{{ title }}</h3><p>{{ question }}</p>
+    <slot />
+    <div class="gx-settings__controls gx-actions">
+      <button type="button" class="gx-btn gx-btn--tonal" @click="$emit('cancel')">Cancel</button>
+      <button type="button" class="gx-btn" @click="$emit('save')">Save</button>
+    </div>
+  </GxDialog>`,
+}

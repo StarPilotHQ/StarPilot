@@ -28,15 +28,24 @@ release still needs a successful compatible handshake and device validation.
 
 ### Jetson and Linux PC
 
-On a supported NVIDIA host, review and run the [upstream installer](https://github.com/zoompilot/jetlink/blob/v0.9.0/install.sh).
-The upstream Jetson guide specifies an Orin Nano Super 8 GB and JetPack 7.2.1;
-the Linux guide specifies an RTX 20-series or newer GPU with driver 580 or newer.
-Keep the computer powered, cool, and awake. Connect its USB-A port to the comma's USB-C port.
-Use `jetlink status` to check the host and `jetlink logs` to inspect problems.
-Host power, sleep, and driver setup details remain in the credited
-[Jetson](https://github.com/zoompilot/jetlink/blob/v0.9.0/docs/jetson.md) and
-[Linux](https://github.com/zoompilot/jetlink/blob/v0.9.0/docs/linux-pc.md) references;
-their comma-side ZoomPilot instructions are replaced by **Set up StarPilot** above.
+On a supported NVIDIA host, use the [Jetlink installer](https://github.com/zoompilot/jetlink/blob/v0.11.2/install.sh).
+Jetlink v0.11.2 supports JetPack 7.2.1 and 7.2.2 on the Orin Nano Super 8 GB.
+The installer selects the TensorRT 11 server on JetPack 7.2.2. If an earlier
+installer reported that no server was available, run the current installer
+on the Jetson. The Linux PC guide specifies an RTX 20-series or newer GPU
+with driver 580 or newer.
+
+For an existing Jetlink installation with the host web page enabled, open
+**System → Check for updates → Update** while parked. This updates the host
+server and retains its settings. JetPack 7.2.1 remains supported. Moving to
+7.2.2 is an optional Jetson OS upgrade. Follow the upstream Jetson guide for
+the OS packages, reboot, and Jetlink update. The first connection after the
+upgrade can take longer while Jetlink prepares the model again.
+
+Keep the host powered, cool, and awake. Connect its USB-A port to the comma's USB-C port.
+See the upstream [Jetson guide](https://github.com/zoompilot/jetlink/blob/v0.11.2/docs/jetson.md)
+and [Linux PC guide](https://github.com/zoompilot/jetlink/blob/v0.11.2/docs/linux-pc.md)
+for host setup. Use the StarPilot setup above for the comma.
 
 ### Mac
 

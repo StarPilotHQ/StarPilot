@@ -330,9 +330,14 @@ class TestHyundaiCanfdLKASteeringAltLongEV(TestHyundaiCanfdLKASteeringLongEV):
 # Tests longitudinal for ICE, hybrid, EV cars with LFA steering
 class TestHyundaiCanfdLFASteeringLongBase(HyundaiCanfdLongitudinalMixin, HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
 
-  FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0, 0x160]}
-
-  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x1a0, 0x160)}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL, ADRV_0x160
+  def setUp(self):
+    if not self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CCNC:
+      addresses = (0x12A, 0x1E0, 0x1A0)
+      if not self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC:
+        addresses += (0x160,)
+      self.FWD_BLACKLISTED_ADDRS = {2: list(addresses)}
+      self.RELAY_MALFUNCTION_ADDRS = {0: addresses}
+    super().setUp()
 
   DISABLED_ECU_UDS_MSG = (0x7D0, 0)
   DISABLED_ECU_ACTUATION_MSG = (0x1a0, 0)

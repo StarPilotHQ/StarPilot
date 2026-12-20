@@ -7,6 +7,7 @@ from numpy import interp
 
 from opendbc.car.interfaces import ACCEL_MAX
 from opendbc.car.toyota.pedal import supports_standstill_resume
+from opendbc.car.toyota.values import CAR as TOYOTA
 
 from openpilot.starpilot.longitudinal.extension import LongitudinalContext
 from opendbc.car.hyundai.blended_stopping import eligible as blended_longitudinal_eligible
@@ -90,6 +91,8 @@ class LongitudinalInputs:
     toyota_production = toyota_production_enabled(self.CP)
     self.toyota_corolla_stop = toyota_production and str(self.CP.carFingerprint) == COROLLA
     self.toyota_pedal_resume = supports_standstill_resume(self.CP)
+    self.avalon_pedal = self.toyota_pedal_resume and cp.carFingerprint == TOYOTA.TOYOTA_AVALON
+    self.avalon_stop_ns = 0
     self.toyota_sienna_production = toyota_production and str(self.CP.carFingerprint) == SIENNA_4G
     self.ioniq6_start_enabled = ioniq6_start_eligible(self.CP)
     self.force_stop_distance_braking = distance_braking_eligible(self.CP)
@@ -185,7 +188,24 @@ class LongitudinalInputs:
       can_release_brake = (resume_fresh and self.sm['longitudinalPlan'].allowThrottle and
                            not self.sm['longitudinalPlan'].fcw)
       return LongitudinalContext(leads=leads, toyota_resume_fresh=resume_fresh, toyota_brake_release=can_release_brake)
-    if self.toyota_pedal_resume and active:
+    if self.toyota_pedal_resume and self.avalon_pedal:
+      cs = self.sm['carState']
+      # The PCM can stay in standstill as the wheels start rolling off the brake.
+      if cs.cruiseState.standstill and cs.cruiseState.enabled and cs.canValid and not cs.canTimeout and not cs.gasPressed:
+        fresh = self.resume_sources_current()
+        stamp = self.sm.logMonoTime['carState']
+        if active and fresh and cs.standstill and not cs.brakePressed:
+          self.avalon_stop_ns = stamp
+        elif (not active or not fresh or cs.brakePressed or not 0 <= cs.vEgoRaw < 1. or
+              not 0 <= stamp - self.avalon_stop_ns <= 1_000_000_000):
+          self.avalon_stop_ns = 0
+        if self.avalon_stop_ns:
+          plan = self.sm['longitudinalPlan']
+          return LongitudinalContext(toyota_brake_release=plan.allowThrottle and not plan.fcw,
+                                     avalon_creeping=not cs.standstill)
+      else:
+        self.avalon_stop_ns = 0
+    elif self.toyota_pedal_resume and active:
       cs = self.sm['carState']
       plan = self.sm['longitudinalPlan']
       if cs.standstill and cs.cruiseState.standstill:

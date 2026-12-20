@@ -41,11 +41,13 @@ changed.layouts.large[firstLarge].enabled = !changed.layouts.large[firstLarge].e
 changed.palette.text = "#123456FF"
 changed.centerSpeedDisplay = true
 changed.navAutoHide = true
+changed.navPopout = "pill"
 changed.display = { DeveloperSidebar: "On" }
 const largeFile = exportLayout(changed, "large", data.metadata)
 assert.deepEqual(Object.keys(largeFile.layouts), ["large"])
 assert.equal(Object.hasOwn(largeFile, "display"), false, "Display rows are device Params")
-assert.equal(Object.hasOwn(largeFile, "navAutoHide"), false, "Small-only options stay out of a Big file")
+assert.equal(Object.hasOwn(largeFile, "navPopout"), false, "Small-only options stay out of a Big file")
+assert.equal(largeFile.navAutoHide, true, "Only when needed applies to both screens")
 const round = await decodeLayoutBackup(await encodeLayoutBackup("large", largeFile, webcrypto), webcrypto)
 const target = copy(data.document)
 target.layouts.compact[Object.keys(target.layouts.compact)[0]].enabled = false
@@ -55,7 +57,8 @@ assert.deepEqual(imported.layouts.large, changed.layouts.large)
 assert.deepEqual(imported.layouts.compact, target.layouts.compact)
 assert.equal(imported.palette.text, "#123456FF")
 assert.equal(imported.centerSpeedDisplay, true)
-assert.equal(Object.hasOwn(imported, "navAutoHide"), false)
+assert.equal(Object.hasOwn(imported, "navPopout"), false)
+assert.equal(imported.navAutoHide, true)
 assert.deepEqual(imported.display, target.display)
 assert.equal(JSON.stringify(importLayout(data.document, data.defaults, "large", data.metadata,
   { screen: "large", document: exportLayout(data.document, "large", data.metadata) }).document), JSON.stringify(data.document),

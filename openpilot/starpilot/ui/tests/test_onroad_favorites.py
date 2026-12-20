@@ -345,7 +345,7 @@ class TestOnroadFavorites(unittest.TestCase):
     emit.assert_not_called()
 
 
-  def test_native_actions_recheck_context_and_preserve_conditional_semantics(self):
+  def test_native_actions_recheck_context_with_retired_experimental_shortcut(self):
     from unittest.mock import patch
     from openpilot.starpilot.ui import runtime_app
     from openpilot.starpilot.favorites.actions import BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL
@@ -356,46 +356,21 @@ class TestOnroadFavorites(unittest.TestCase):
     session.snapshot = Mock(return_value=NS(onroad=state))
     session._favorite_authority = Mock(return_value=True)
     session._bookmark_authority = Mock(return_value=True)
-    session._conditional_favorite_active = Mock(return_value=False)
-    self.enterContext(patch.object(session, 'conditional_actions', NS(context=Mock(return_value=None)), create=True))
-    bookmark, personality, experimental = Mock(return_value=True), Mock(return_value=True), Mock(return_value=True)
+    bookmark, personality = Mock(return_value=True), Mock(return_value=True)
     native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started=True, started_frame=42, personality=1,
                 sm={"deviceState": NS(startedMonoTime=42)},
                 params=NS(get_bool=lambda key: False))
     with patch.object(runtime_app, 'ui_state', native), patch.object(runtime_app, 'read_saved', return_value=(b'1', True)):
-      actions = session.native_favorite_actions(bookmark, personality, experimental)
+      actions = session.native_favorite_actions(bookmark, personality)
       assert actions[BOOKMARK].invoke()
       assert actions[CYCLE_PERSONALITY].invoke()
       personality.assert_called_once_with(2)
-      assert actions[EXPERIMENTAL].invoke()
-      experimental.assert_called_once()
-      session._conditional_favorite_active.return_value = True
-      assert not actions[EXPERIMENTAL].invoke()
-      current = session.native_favorite_actions(bookmark, personality, experimental)
-      assert not current[EXPERIMENTAL].available
-      assert 'conditional status' in current[EXPERIMENTAL].reason
+      assert EXPERIMENTAL not in actions
       session._favorite_authority.return_value = False
       session._bookmark_authority.return_value = False
       assert not actions[BOOKMARK].invoke()
       assert not actions[CYCLE_PERSONALITY].invoke()
-      assert bookmark.call_count == personality.call_count == experimental.call_count == 1
-
-
-  def test_plain_stock_selection_does_not_use_conditional_shortcut(self):
-    from unittest.mock import patch
-    from openpilot.starpilot.ui import runtime_app
-    from openpilot.starpilot.conditional_mode.preferences import SavedPreferences, encode_preferences
-    from openpilot.starpilot.conditional_mode.policy import ModeChoice
-    session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
-    params = NS(get=Mock(return_value=encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))))
-    with patch.object(runtime_app, 'ui_state', NS(params=params, CP=object())), patch.object(runtime_app, 'feature_enabled', return_value=True):
-      assert not session._conditional_favorite_active()
-      params.get.return_value = None
-      assert not session._conditional_favorite_active()
-      params.get.return_value = encode_preferences(SavedPreferences(mode=ModeChoice.CEM))
-      assert session._conditional_favorite_active()
-      params.get.return_value = b'{'
-      assert session._conditional_favorite_active()
+      assert bookmark.call_count == personality.call_count == 1
 
 
   def test_collapsed_favorites_yield_to_existing_controls_0(self):
@@ -484,76 +459,3 @@ class TestOnroadFavorites(unittest.TestCase):
       assert serialize.call_count == session.favorites_owner.snapshot.call_count == 1
       session._update_favorites(object(), 11)
       assert serialize.call_count == session.favorites_owner.snapshot.call_count == 2
-
-
-  def test_conditional_shortcut_uses_qualified_owner_and_rechecks_authority(self):
-    from unittest.mock import patch
-    from openpilot.starpilot.ui import runtime_app
-    from openpilot.starpilot.favorites.actions import EXPERIMENTAL
-    session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
-    self.enterContext(patch.object(session, 'selected', 'star', create=True))
-    state = OnroadState(True, True, 15, 80, SpeedLimitObservation())
-    self.enterContext(patch.object(session, 'adapter', NS(build=Mock(return_value=NS(onroad=state))), create=True))
-    session.snapshot = Mock(return_value=NS(onroad=state))
-    session._favorite_authority = Mock(return_value=True)
-    session._bookmark_authority = Mock(return_value=True)
-    session._conditional_favorite_active = Mock(return_value=True)
-    context = NS(token='drive-settings-planner-effective-manual')
-    self.enterContext(patch.object(session, 'conditional_actions', NS(context=Mock(return_value=context), dispatch=Mock(return_value=True)), create=True))
-    experimental = Mock(return_value=True)
-    native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started=True, started_frame=42,
-                personality=1, sm={"deviceState": NS(startedMonoTime=42)}, params=NS(get_bool=lambda key: False))
-    with patch.object(runtime_app, 'ui_state', native), patch.object(runtime_app, '_slc_action_publisher') as publisher:
-      action = session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL]
-      assert action.available and action.invoke()
-      assert session.conditional_actions is not None
-      args = session.conditional_actions.dispatch.call_args.args
-      assert args == (context, native.sm, native.CP, publisher.return_value)
-      experimental.assert_not_called()
-      assert action.token == session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL].token
-      assert session.conditional_actions is not None
-      session.conditional_actions.context.return_value = NS(token='changed-settings')
-      assert action.token != session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL].token
-      session._favorite_authority.return_value = False
-      assert not action.invoke()
-      session._favorite_authority.return_value = True
-      native.params.get_bool = lambda key: key == 'SafeMode'
-      assert not action.invoke()
-      native.params.get_bool = lambda key: False
-      session._conditional_favorite_active.return_value = False
-      assert not action.invoke()
-      assert session.conditional_actions is not None
-      assert session.conditional_actions.dispatch.call_count == 1
-      experimental.assert_not_called()
-
-
-  def test_wheel_request_rechecks_binding_token_without_raw_toggle(self):
-    from openpilot.starpilot.ui import runtime_app
-    from openpilot.starpilot.favorites.actions import EXPERIMENTAL
-    from openpilot.starpilot.favorites.state import FavoriteAction
-    from openpilot.starpilot.ui.onroad_state import OnroadRequest
-    from openpilot.starpilot.ui.shell import ShellMode, ShellRequest, ShellSnapshot
-    session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
-    self.enterContext(patch.object(session, 'selected', 'star', create=True))
-    session.profile = Profile.LARGE
-    state = OnroadState(True, True, 15, 80, SpeedLimitObservation())
-    snapshot = ShellSnapshot(ShellMode.ONROAD, Mock(), Mock(), state)
-    session.snapshot = Mock(return_value=snapshot)
-    invoke = Mock(return_value=True)
-    action = FavoriteAction(EXPERIMENTAL, 'End to End', available=True, token='current', invoke=invoke)
-    session._native_favorite_actions = Mock(return_value={EXPERIMENTAL: action})
-    session._unavailable = Mock()
-    projected = session._input_snapshot(ShellMode.ONROAD)
-    assert projected.onroad.experimental_available
-    assert projected.onroad.experimental_action_token == 'current'
-    assert snapshot.onroad.experimental_action_token == ''
-    session._emit(ShellRequest('onroad', OnroadRequest('set_experimental', True, 'stale')))
-    invoke.assert_not_called()
-    session._emit(ShellRequest('onroad', OnroadRequest('set_experimental', True, 'current')))
-    invoke.assert_called_once()
-    session._native_favorite_actions.return_value = {EXPERIMENTAL: replace(action, available=False)}
-    assert not session._input_snapshot(ShellMode.ONROAD).onroad.experimental_available
-    session._emit(ShellRequest('onroad', OnroadRequest('set_experimental', True, 'current')))
-    assert invoke.call_count == 1
-    session.profile = Profile.COMPACT
-    assert session._input_snapshot(ShellMode.ONROAD) is snapshot

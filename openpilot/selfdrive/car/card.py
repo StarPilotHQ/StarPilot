@@ -12,7 +12,8 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.structs import car
 
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
+from openpilot.starpilot.car import brake_lights as lamp_detection
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 
@@ -67,11 +68,9 @@ from opendbc.car.gm.values import is_volt_cc_longitudinal
 from openpilot.starpilot.curve_speed.status import observation as curve_observation
 from openpilot.starpilot.longitudinal.toyota_output_policy import CLOCK_PAIR_MAX_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.longitudinal.cruise_intervals import read_cruise_intervals
-from openpilot.starpilot.conditional_mode.card_input import conditional_manual_candidate, conditional_traffic_candidate
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
+from openpilot.starpilot.conditional_mode.card_input import conditional_traffic_candidate
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner
 from openpilot.starpilot.conditional_mode.card_settings import CardSettingsWorker
-from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.feature_runtime import (requested as feature_requested, enabled as feature_enabled,
                                                slc_runtime_settings, slc_transport_capable)
 from openpilot.starpilot.saved_source import read_saved
@@ -134,8 +133,6 @@ class Car(VehicleKeepalive):
     self.slc_cruise_event_id = 0
     self.slc_producer_session = uuid.uuid4().hex
     self.slc_receipts: list[tuple[str, object, float, float, int]] = []
-    self.manual_receipt = None
-    self.manual_event_sequence = 0
     self.traffic_receipt = None
     self.traffic_event_sequence = 0
     self.switchback_receipt = None
@@ -160,7 +157,6 @@ class Car(VehicleKeepalive):
 
     self.last_actuators_output = structs.CarControl.Actuators()
 
-    self.manual_button_tracker = ButtonTracker() if self.conditional_replay else None
     self.traffic_button_tracker = ButtonTracker() if self.conditional_replay else None
     self.ioniq_media_map = IoniqMediaMapCache() if self.conditional_replay else None
     self.manual_settings_owner = ConditionalSettingsOwner(self.params) if self.conditional_replay else None
@@ -334,6 +330,7 @@ class Car(VehicleKeepalive):
         raise ValueError('explicit car interface requires a radar interface')
       self.RI = RI
 
+    self.pending_lamp_update = None if REPLAY else lamp_detection.pending_update(self.params, self.CP)
     self.volt_cc_selected = gm_cc_transport_required(self.CP)
     self.volt_cc_boot_offset_ns = None
     self.volt_cc_source_floor_ns = 0
@@ -439,6 +436,14 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_kona_factory_handoff(self.CP, self.sm['pandaStates'])
+      if self.CP.carFingerprint == HYUNDAI_CAR.KIA_SPORTAGE_5TH_GEN and config.safetyParam == 0x82E and not is_release:
+        from openpilot.starpilot.car.hyundai.aol import configure_sportage_standby
+        self.sm.update(0)
+        if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
+          configure_sportage_standby(self.CP, self.sm['pandaStates'])
+    if self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl and not is_release:
+      from opendbc.car.volkswagen.long_aol import configure_gateway_long
+      configure_gateway_long(self.CP)
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)
@@ -467,7 +472,7 @@ class Car(VehicleKeepalive):
       aol_configuration(self)
     self.aol_transport_feedback = TransportPauseFeedback(self.CP) if self.aol_replay else None
     if isinstance(self.CI, GMInterface) and self.CI.CC is not None and self.CI.CC.volt_sng_plan_input is not None:
-      self.CI.CC.volt_sng_plan_input.boottime = self.volt_startup_keepalive()
+      self.CI.CC.volt_sng_plan_input.boottime = self.volt_startup_keepalive() or self.CI.CS.steering_authority.enabled
 
     # Reserve optional transport from finalized capability, not saved admission.
     self.slc_transport_available = slc_transport_capable(self.CP, os.environ)
@@ -563,8 +568,12 @@ class Car(VehicleKeepalive):
 
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_received_ns = time.monotonic_ns()
-    if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_SONATA_HYBRID and self.CP.pcmCruise and
-        not self.CP.openpilotLongitudinalControl):
+    sonata_stock = (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_SONATA_HYBRID and self.CP.pcmCruise and
+                    not self.CP.openpilotLongitudinalControl)
+    tucson_hybrid_long = (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_TUCSON_HEV_2025 and
+                          self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and
+                          len(self.CP.safetyConfigs) == 1 and self.CP.safetyConfigs[0].safetyParam == 0x0C0E)
+    if sonata_stock or tucson_hybrid_long:
       can_list = can_capnp_to_list(can_strs, include_tx_receipts=False)
     else:
       can_list = can_capnp_to_list(can_strs)
@@ -592,9 +601,9 @@ class Car(VehicleKeepalive):
                       if (getattr(self.CI.CS, 'ev6_aol_source_healthy', False) or
                           qualified_honda_stock_aol(self.CP, marked_only=True) or
                           self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl or
-                          qualified_gm(self.CP) and (is_bolt_present_no_acc_pedal_profile(self.CP) or
-                                                     f1_conventional_lateral_owner(self.CP)) and
-                          int(self.CP.alternativeExperience) in (32, 96)) else 0)
+                          self.CP.brand == 'gm' and int(self.CP.alternativeExperience) in (32, 96) and
+                          (is_bolt_present_no_acc_pedal_profile(self.CP) and qualified_gm(self.CP) or
+                           f1_conventional_lateral_owner(self.CP))) else 0)
     self.observe_ioniq6_long_authority(can_list, CS)
     media_owner = getattr(self, 'ioniq6_media', None)
     media_observation = media_owner.update(can_list) if media_owner is not None else None
@@ -805,7 +814,10 @@ class Car(VehicleKeepalive):
         getattr(self.aol_transport_feedback, 'mazda_restriction_native_ns', 0) == int(native.observedMonoTime))
       tesla_brake_pending = bool(not transport_reset and native is not None and
         getattr(feedback, 'tesla_brake_native_ns', 0) == int(native.observedMonoTime))
-      rejected = native_reset or (not tesla_brake_pending and not angle_arm_pending and not subaru_braked_main_pending and not subaru_paddle_pending and
+      pe_stop_pending = bool(not transport_reset and native is not None and
+        getattr(feedback, 'pe_stop_pending', False) and feedback.pe_stopped_native == native)
+      rejected = native_reset or (not pe_stop_pending and not tesla_brake_pending and not angle_arm_pending and
+        not subaru_braked_main_pending and not subaru_paddle_pending and
         not volkswagen_initial_wait and not volkswagen_reverse_pending and not honda_eps_pending and not mazda_restriction_pending and
         native_latch_rejected(self.CP, native, state=CS if angle_panda_ready else None))
       rejection_ns = now_ns if native_reset else int(native.observedMonoTime) if rejected and native is not None else 0
@@ -849,8 +861,9 @@ class Car(VehicleKeepalive):
       self.observe_aol_calibration(CS, now_ns,
         host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False) else host_control_enabled)
       if controller_aol_toggle:
-        self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
-                                                        fault_active=fault_active, native_rejection_ns=rejection_ns)
+        applied = self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
+                                                                  fault_active=fault_active, native_rejection_ns=rejection_ns)
+        cloudlog.event('controller_aol_intent', applied=applied)
       if preap_aol:
         self.CI.CS.preap_lateral_authorized = bool(
           native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
@@ -864,30 +877,12 @@ class Car(VehicleKeepalive):
     gm_claim = getattr(self, 'gm_distance_claim_tracker', None)
     if gm_claim is not None:
       gm_claim.observe(CS)
-    self.manual_receipt = None
     self.traffic_receipt = None
     if (self.conditional_replay and (not REPLAY or hasattr(self, 'can_log_mono_time')) and
-        self.manual_button_tracker is not None and self.manual_settings_owner is not None):
-      # Live Card uses its worker-verified, frame-local view; replay retains
-      # the source-clock owner. Held gestures lose claims on unavailable settings.
-      manual_snapshot = self.manual_settings_owner.refresh(now_ns)
-      manual_drive_id = int(self.sm['deviceState'].startedMonoTime)
-      manual_verdict = self.manual_settings_owner.verdict(manual_snapshot, now_mono_ns=now_ns, drive_id=manual_drive_id)
-      manual_fingerprint = (settings_fingerprint(manual_snapshot, owner=self.manual_settings_owner)
-                            if manual_verdict.status == 'ready' and manual_verdict.safe_mode is False and
-                            manual_verdict.selection is not None and manual_verdict.selection.choice in (ModeChoice.CEM, ModeChoice.CCM)
-                            else None)
-      self.manual_button_tracker.keep_claim(manual_drive_id, manual_fingerprint)
+        self.manual_settings_owner is not None):
       shared_media_map = (self.ioniq_media_map.sample(self.params, media_observation, now_ns)
                           if self.ioniq_media_map is not None and ioniq6_media_eligible(self.CP) else None)
       shared_media_captured = self.ioniq_media_map is not None and ioniq6_media_eligible(self.CP)
-      self.manual_receipt = conditional_manual_candidate(
-        CS, self.manual_button_tracker, self.params, self.manual_settings_owner, self.CP, self.sm,
-        now_ns=now_ns, explicit_aol_latch=bool(self.aol_card_intent is not None and self.aol_card_intent.explicit_latch),
-        media=media_observation, media_buttons=shared_media_map, media_map_captured=shared_media_captured)
-      if self.manual_receipt is not None:
-        gesture, drive_id, fingerprint, _, _ = self.manual_receipt
-        self.manual_button_tracker.claim(gesture, drive_id, fingerprint)
       gm_buttons = (self.gm_distance_map.sample(self.params, distance_observation, now_ns)
                     if distance_owner is not None and self.gm_distance_map is not None else None)
       if self.traffic_button_tracker is not None:
@@ -915,8 +910,6 @@ class Car(VehicleKeepalive):
       self.slc_receipts.append(curve_receipt)
     tesla_set_speed_card.apply_commands(self, CS, observation, now_ns, long_active=slc_long_active, after_ns=floor_ns)
     blocked_keys = set()
-    if self.manual_receipt is not None:
-      blocked_keys.add(key_for(self.manual_receipt[0]))
     for receipt in (self.traffic_receipt, self.switchback_receipt):
       if receipt is not None and receipt[0] and receipt[1] is not None:
         blocked_keys.add(key_for(receipt[1]))
@@ -1196,11 +1189,9 @@ class Car(VehicleKeepalive):
       cs_send.logMonoTime = int(self.can_log_mono_time)
     cs_send.valid = CS.canValid
     cs_send.carState = CS
-    manual_tracker = getattr(self, 'manual_button_tracker', None)
     personality_tracker = getattr(self, 'distance_personality_tracker', None)
     gm_claim = getattr(self, 'gm_distance_claim_tracker', None)
-    if ((getattr(self, 'conditional_replay', False) and manual_tracker is not None and manual_tracker.suppress_distance_release) or
-        (personality_tracker is not None and personality_tracker.suppress_distance_release) or
+    if ((personality_tracker is not None and personality_tracker.suppress_distance_release) or
         (gm_claim is not None and gm_claim.suppress_distance_release) or
         (getattr(self, 'wheel_publisher', None) is not None and self.wheel_publisher.suppress_distance_release)):
       # This is the serialized carState copy. Keep the original parsed state
@@ -1209,10 +1200,12 @@ class Car(VehicleKeepalive):
                                        (event.type == car.CarState.ButtonEvent.Type.gapAdjustCruise and not event.pressed)]
     cs_send.carState.canErrorCounter = self.can_rcv_cum_timeout_counter
     cs_send.carState.cumLagMs = -self.rk.remaining * 1000.
+    car_state_ns = int(cs_send.logMonoTime)
+    brand = self.CP.brand
     if self.aol_replay:
       self.aol_sequence += 1
       intent_msg = messaging.new_message('aolIntentWire', 0)
-      intent_msg.logMonoTime = int(cs_send.logMonoTime)
+      intent_msg.logMonoTime = car_state_ns
       intent_msg.valid = bool(cs_send.valid and self.aol_qualified)
       allowed_latch = pause_lateral = pause_longitudinal = False
       lateral_armed = False
@@ -1222,60 +1215,58 @@ class Car(VehicleKeepalive):
         paddle_denial = getattr(getattr(self, 'aol_transport_feedback', None), 'subaru_paddle_denial', None)
         if paddle_denial and not paddle_denial[3]:
           allowed_latch = False
-      intent_deadline_ns = int(cs_send.logMonoTime) + 200_000_000
-      publication = (getattr(self.aol_card_intent, 'intent_publication', None) if self.CP.brand == 'volkswagen' else None)
+      intent_deadline_ns = car_state_ns + 200_000_000
+      publication = (getattr(self.aol_card_intent, 'intent_publication', None) if brand == 'volkswagen' else None)
       if publication is not None:
-        allowed_latch, pause_lateral, pause_longitudinal, lateral_armed, intent_deadline_ns = publication(CS, int(cs_send.logMonoTime))
+        allowed_latch, pause_lateral, pause_longitudinal, lateral_armed, intent_deadline_ns = publication(CS, car_state_ns)
       intent_msg.aolIntentWire = encode_intent(IntentState(
-        self.slc_producer_session, self.aol_sequence, int(cs_send.logMonoTime), int(cs_send.logMonoTime),
+        self.slc_producer_session, self.aol_sequence, car_state_ns, car_state_ns,
         intent_deadline_ns, allowed_latch, pause_lateral, pause_longitudinal, self.aol_qualified, lateral_armed,
         bool(getattr(self.aol_card_intent, "optional_set_release_policy", lambda: False)())))
       self.pm.send('aolIntentWire', intent_msg)
 
     # carState wakes selfdrived. Commit its companion intent first, so a
     # consumer scheduled at the wakeup cannot sample the preceding intent.
-    if self.CP.brand == 'tesla':
+    if brand == 'tesla':
       from openpilot.starpilot.car.tesla.stock_events import publish_stock_status
       internal = getattr(self.CI.CS, 'preap', None)
       if internal is not None:
         self.slc_cruise_event_id += 1
         publish_stock_status(self.pm, self.CP, internal, session=self.slc_producer_session,
-                             sequence=self.slc_cruise_event_id, car_state_stamp=int(cs_send.logMonoTime),
+                             sequence=self.slc_cruise_event_id, car_state_stamp=car_state_ns,
                              valid=bool(cs_send.valid and not CS.canTimeout))
     companion = None
     if getattr(self, 'toyota_dashboard_gap', False) and (gap := observed_gap(self.CI, CS)):
-      stamp = int(cs_send.logMonoTime)
-      companion = messaging.new_message('starpilotCarState', valid=True, logMonoTime=stamp)
-      companion.starpilotCarState.sourceCarStateMonoTime = stamp
+      companion = messaging.new_message('starpilotCarState', valid=True, logMonoTime=car_state_ns)
+      companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
       companion.starpilotCarState.toyotaDashGap = gap
-    if self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and qualified_tesla_preap(self.CP):
+    if brand == 'tesla' and self.CP.openpilotLongitudinalControl and qualified_tesla_preap(self.CP):
       from openpilot.starpilot.car.tesla.pedal_events import pedal_companion
       companion = pedal_companion(self.CI.CS.preap, getattr(self, 'RI', None), cs_send)
-    elif self.CP.brand == 'tesla':
+    elif brand == 'tesla':
       from openpilot.starpilot.car.tesla.pedal_events import stock_radar_companion
       companion = stock_radar_companion(self.CP, getattr(self, 'RI', None), cs_send)
     if getattr(self, 'prius_radar_stop', None) is not None:
-      stamp = int(cs_send.logMonoTime)
       if companion is None:
-        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=stamp)
-      companion.starpilotCarState.sourceCarStateMonoTime = stamp
+        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns)
+      companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
       companion.starpilotCarState.toyotaRadarBrakeHold = self.prius_radar_stop_active
     steering_authority = getattr(self.CI.CS, 'steering_authority', None)
-    if self.CP.brand == 'gm' and steering_authority is not None and steering_authority.enabled:
-      companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
+    if brand == 'gm' and steering_authority is not None and steering_authority.enabled:
+      companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns)
       companion.starpilotCarState.lateralAuthorityUnavailable = bool(steering_authority.latched)
-      companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
-    if self.CP.brand == 'gm' and getattr(self.CI.CS, 'gm_regen_gear', False) and CS.canValid and not CS.canTimeout:
+      companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
+    if brand == 'gm' and getattr(self.CI.CS, 'gm_regen_gear', False) and CS.canValid and not CS.canTimeout:
       if companion is None:
-        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
-      companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
+        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns)
+      companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
       companion.starpilotCarState.gmRegenGear = True
-    if self.CP.brand == 'tesla':
+    if brand == 'tesla':
       info = getattr(self.CI.CC, 'steering_limit_info', None)
       if info:
         if companion is None:
-          companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
-        companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
+          companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns)
+        companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
         companion.starpilotCarState.steeringLimitInfo = info
     if getattr(self, 'learning_applied_evidence', None) is not None:
       try:
@@ -1283,7 +1274,7 @@ class Car(VehicleKeepalive):
         # Commit the optional child only after it is complete. A failed writer
         # must not publish partial trust or discard existing GM authority/GPS.
         learning_companion = (companion.as_reader().as_builder() if companion is not None else
-          messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime)))
+          messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns))
         if applied_message(learning_companion, self.learning_applied_evidence) is not True:
           raise ValueError('optional applied evidence write failed')
         companion = learning_companion
@@ -1293,38 +1284,50 @@ class Car(VehicleKeepalive):
     if publication is not None:
       try:
         feedback_companion = (companion.as_reader().as_builder() if companion is not None else
-          messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime)))
+          messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns))
         self.learning_feedback_writer(feedback_companion.starpilotCarState, publication)
         companion = feedback_companion
       except Exception:
         self.learning_feedback_publication = None
-    if self.CP.brand == 'mazda':
+    if brand == 'mazda':
       from openpilot.starpilot.car.mazda.dashboard import compose
-      companion = compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
-    elif self.CP.brand == 'hyundai':
+      companion = compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=car_state_ns)
+    elif brand == 'hyundai':
       from openpilot.starpilot.car.hyundai.dashboard import compose as hyundai_compose
-      companion = hyundai_compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=int(cs_send.logMonoTime))
+      companion = hyundai_compose(self.CP, self.CI.CS, CS, companion, car_state_stamp=car_state_ns)
+    brake_lights = getattr(self.CI.CS, 'brake_lights', None)
+    if type(brake_lights) is bool and CS.canValid and not CS.canTimeout:
+      if companion is None:
+        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=car_state_ns)
+      companion.starpilotCarState.sourceCarStateMonoTime = car_state_ns
+      companion.starpilotCarState.brakeLights = brake_lights
+      if self.pending_lamp_update is not None:
+        try:
+          self.params.put(lamp_detection.KEY, self.pending_lamp_update, block=False)
+        except (UnknownKeyName, OSError):
+          cloudlog.warning("Could not save brake light detection")
+        self.pending_lamp_update = None
     self.car_gps_publisher.update(self.CI.CS, self.pm, companion)
     self.pm.send('carState', cs_send)
     if getattr(self, 'learning_stamp_observer', None) is not None:
-      self.learning_car_state_source_ns = int(cs_send.logMonoTime)
+      self.learning_car_state_source_ns = car_state_ns
 
     wheel = getattr(self, 'wheel_publisher', None)
     if wheel is not None:
       if (getattr(self, 'slc_control_enabled', False) and self.CC_prev.enabled and self.sm['carControl'].enabled and
           any(action == 10 for _, action in self.wheel_commands)):
-        self.slc_wheel_adopt = (int(cs_send.logMonoTime), self.v_cruise_helper.v_cruise_kph)
-      wheel.publish(self.wheel_commands, self.CP, self.pm, now_ns=int(cs_send.logMonoTime),
-                    drive_id=int(self.sm['deviceState'].startedMonoTime), source_car_ns=int(cs_send.logMonoTime),
+        self.slc_wheel_adopt = (car_state_ns, self.v_cruise_helper.v_cruise_kph)
+      wheel.publish(self.wheel_commands, self.CP, self.pm, now_ns=car_state_ns,
+                    drive_id=int(self.sm['deviceState'].startedMonoTime), source_car_ns=car_state_ns,
                     source_control_ns=int(self.sm.logMonoTime['carControl']))
 
     if self.slc_replay:
       source = messaging.new_message('slcDashboardObservation')
-      source.logMonoTime = int(cs_send.logMonoTime)
+      source.logMonoTime = car_state_ns
       source.valid = bool(cs_send.valid)
       evidence = getattr(self.CI.CS, 'dashboard_limit', None)
       source.slcDashboardObservation.producerSessionId = self.slc_producer_session
-      source.slcDashboardObservation.carStateLogMonoTime = int(cs_send.logMonoTime)
+      source.slcDashboardObservation.carStateLogMonoTime = car_state_ns
       if evidence is not None:
         observation = evidence.observation
         source.slcDashboardObservation.status = observation.status.value
@@ -1337,11 +1340,11 @@ class Car(VehicleKeepalive):
     change = self.v_cruise_helper.slc_cruise_change
     if self.slc_replay or self.curve_replay:
       if change is not None:
-        self.slc_receipts.append(('driverChange', change, change[0], change[1], int(cs_send.logMonoTime)))
+        self.slc_receipts.append(('driverChange', change, change[0], change[1], car_state_ns))
       for kind, detail, previous_mps, selected_mps, observed_ns in self.slc_receipts:
         self.slc_cruise_event_id += 1
         event = messaging.new_message('slcCruiseEvent')
-        event.logMonoTime = int(cs_send.logMonoTime)
+        event.logMonoTime = car_state_ns
         event.valid = bool(cs_send.valid)
         record = event.slcCruiseEvent
         record.eventId = self.slc_cruise_event_id
@@ -1370,29 +1373,6 @@ class Car(VehicleKeepalive):
         else:
           tesla_set_speed_card.write_receipt(record, kind, detail)
         self.pm.send('slcCruiseEvent', event)
-
-    if getattr(self, 'conditional_replay', False) and self.manual_receipt is not None:
-      gesture, drive_id, fingerprint, choice, observed_ns = self.manual_receipt
-      self.slc_cruise_event_id += 1
-      self.manual_event_sequence += 1
-      event = messaging.new_message('slcCruiseEvent')
-      event.logMonoTime = int(cs_send.logMonoTime)
-      event.valid = bool(cs_send.valid)
-      record = event.slcCruiseEvent
-      record.eventId = self.slc_cruise_event_id
-      record.producerSessionId = self.slc_producer_session
-      record.observedMonoTime = observed_ns
-      record.kind = 'conditionalMode'
-      record.manualMode = {
-        'version': 1, 'sessionId': self.slc_producer_session, 'sequence': self.manual_event_sequence,
-        'observedMonoTime': observed_ns, 'driveStartMonoTime': drive_id,
-        'settingsFingerprint': fingerprint,
-        'choice': 'conditionalExperimental' if choice is ModeChoice.CEM else 'conditionalChill',
-        'button': gesture.button.value, 'press': gesture.press.value,
-        'sourceCarStateMonoTime': int(cs_send.logMonoTime),
-        'validUntilMonoTime': int(cs_send.logMonoTime) + 100_000_000,
-      }
-      self.pm.send('slcCruiseEvent', event)
 
     self.publish_traffic_receipt(cs_send)
 
@@ -1573,7 +1553,7 @@ class Car(VehicleKeepalive):
     self.volt_cc_now_mono_ns = now_ns
     return True
 
-  def volt_cc_plan_adjustment(self, after_ns: int) -> bool:
+  def volt_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
     sm = self.sm
     name = 'longitudinalPlan'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
@@ -1585,7 +1565,14 @@ class Car(VehicleKeepalive):
     if now_ns - source_ns > 150_000_000:
       return False
     plan = sm[name]
-    return bool(plan.shouldStop or str(plan.longitudinalPlanSource) in ('lead0', 'lead1', 'lead2', 'e2e'))
+    source = str(plan.longitudinalPlanSource)
+    if source == 'e2e' and not (plan.hasLead or plan.shouldStop or plan.fcw) and plan.allowThrottle and curve_ceiling is None:
+      # E2E can own a steady cruise. Don't let a negative controller correction
+      # step SET below MAX when the plan loses less than 1 km/h over 2.5 s.
+      if (0. < CS.vCruise < 255. and 0. <= CS.vCruise - CS.vEgo * CV.MS_TO_KPH <= 2. * CV.MPH_TO_KPH and
+          plan.aTarget > -CV.KPH_TO_MS / 2.5):
+        return False
+    return bool(plan.shouldStop or source in ('lead0', 'lead1', 'lead2', 'e2e'))
 
   def volt_cc_curve_ceiling(self, after_ns: int):
     sm = self.sm
@@ -1656,8 +1643,8 @@ class Car(VehicleKeepalive):
         if getattr(self, 'slc_control_enabled', False) else None)
       if getattr(self.CI.CC, 'volt_cc_long', False):
         controller = self.CI.CC
-        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns)
         curve_ceiling = self.volt_cc_curve_ceiling(after_ns)
+        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns, CS, curve_ceiling)
         if curve_ceiling is not None:
           slc_ceiling = controller.volt_cc_speed_ceiling_mps
           controller.volt_cc_speed_ceiling_mps = curve_ceiling if slc_ceiling is None else min(slc_ceiling, curve_ceiling)
@@ -1810,15 +1797,21 @@ class Car(VehicleKeepalive):
 
     self.vehicle_startup.check()
     now_ns = time.monotonic_ns()
-    control_current = bool(self.sm.seen['carControl'] and self.sm.alive['carControl'] and self.sm.valid['carControl'] and
+    control_fresh = bool(self.sm.seen['carControl'] and self.sm.alive['carControl'] and
                            0 < int(self.sm.logMonoTime['carControl']) <= now_ns and
                            now_ns - int(self.sm.logMonoTime['carControl']) <= 150_000_000 and
                            0 < int(self.sm.recv_time['carControl'] * 1e9) <= now_ns and
                            now_ns - int(self.sm.recv_time['carControl'] * 1e9) <= 150_000_000)
+    control_current = control_fresh and self.sm.valid['carControl']
     if self.vehicle_startup.owner is not None and not self.vehicle_startup.before_control(
         configured=self.startup_panda_configured(), ci=self.CI,
         now_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME), control_current=control_current):
-      self.publish_sendcan([], valid=False)
+      from opendbc.car.hyundai.g90_startup import G90Startup
+      from openpilot.selfdrive.car.startup_panda import panda_identity_current
+      frames = []
+      if isinstance(startup_owner, G90Startup) and control_fresh and panda_identity_current(self):
+        frames = startup_owner.cluster_loss_frames(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME), self.sm['pandaStates'][0])
+      self.publish_sendcan(frames, valid=False)
       return
 
     if getattr(self, 'ioniq6_long_selected', False) and not self.ioniq6_long_prearmed:

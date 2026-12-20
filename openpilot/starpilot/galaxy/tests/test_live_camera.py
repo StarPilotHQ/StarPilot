@@ -4,12 +4,13 @@ from pathlib import Path
 import stat
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
-from openpilot.starpilot.galaxy import relay_usage
+from openpilot.starpilot.galaxy import live_camera, relay_usage
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
-from openpilot.starpilot.galaxy.live_camera import CREDENTIAL_TTL, LiveCamera, LiveRejected, LiveUnavailable
+from openpilot.starpilot.galaxy.live_camera import CREDENTIAL_TTL, HTTP_TIMEOUT, REUSE_MIN, RETRY_DELAY, LiveCamera, LiveRejected, LiveUnavailable
 from openpilot.starpilot.galaxy.server import make_server
 
 KEY_ID = 'a' * 32
@@ -79,13 +80,96 @@ class LiveCameraTest(unittest.TestCase):
     self.assertIn(KEY_ID, url)
     self.assertEqual(kwargs['headers'], {'Authorization': f'Bearer {TOKEN}'})
     self.assertEqual(kwargs['json'], {'ttl': CREDENTIAL_TTL})
+    self.assertEqual(kwargs['timeout'], HTTP_TIMEOUT)
+
+  def test_relay_credentials_are_cached_until_near_expiry(self):
+    now = [1000.]
+    http = Http()
+    live = LiveCamera(self.root, http=http, clock=lambda: now[0])
+    live.save(KEY_ID, TOKEN, lambda: True)
+    live.ice(direct_local=False)['iceServers'][-1]['username'] = 'mutated'
+    self.assertEqual(live.ice(direct_local=False)['iceServers'][-1]['username'], 'user', 'callers get copies')
+    now[0] += CREDENTIAL_TTL - REUSE_MIN
+    live.ice(direct_local=False)
+    self.assertEqual(len(http.calls), 1, 'saving fetched the credentials viewers use')
+    now[0] += 1
+    live.ice(direct_local=False)
+    self.assertEqual(len(http.calls), 2, 'refreshed once less than REUSE_MIN is left')
+    live.remove(lambda: True)
+    with self.assertRaisesRegex(LiveRejected, 'Set it up'):
+      live.ice(direct_local=False)
+
+  def test_slow_cloudflare_does_not_hold_viewers(self):
+    release = threading.Event()
+    class SlowHttp(Http):
+      def post(self, url, **kwargs):
+        release.wait(5)
+        return super().post(url, **kwargs)
+    http = SlowHttp()
+    live = LiveCamera(self.root, http=http)
+    live.path.write_text(json.dumps({'keyId': KEY_ID, 'token': TOKEN}))
+    with mock.patch.object(live_camera, 'ICE_WAIT', .05):
+      for _ in range(3):
+        with self.assertRaisesRegex(LiveRejected, 'Try again in a few seconds'):
+          live.ice(direct_local=False)
+    release.set()
+    deadline = time.monotonic() + 2
+    while live._cached is None and time.monotonic() < deadline:
+      time.sleep(.01)
+    self.assertEqual(len(http.calls), 1, 'waiting viewers share one request')
+    self.assertTrue(live.ice(direct_local=False)['relay'])
+    self.assertEqual(len(http.calls), 1)
+
+  def test_warm_fetches_ahead_and_retries_only_when_unreachable(self):
+    http = Http(None)
+    live = LiveCamera(self.root, http=http)
+    self.assertIsNone(live.warm())
+    live.path.write_text(json.dumps({'keyId': KEY_ID, 'token': TOKEN}))
+    with mock.patch.object(LiveCamera, '_schedule') as schedule:
+      self.assertTrue(live.warm()[1].wait(2))
+      schedule.assert_called_once_with(RETRY_DELAY)
+      http.status = 201
+      self.assertTrue(live.warm()[1].wait(2))
+      schedule.assert_called_with(CREDENTIAL_TTL - REUSE_MIN - 600)
+      self.assertTrue(live.ice(direct_local=False)['relay'])
+      self.assertEqual(len(http.calls), 2)
+      live._cached, http.status = None, 401
+      self.assertTrue(live.warm()[1].wait(2))
+      self.assertEqual(schedule.call_count, 2, 'a refused token is not retried')
+      with self.assertRaisesRegex(LiveRejected, 'refused'):
+        live.ice(direct_local=False)
+
+  def test_remove_drops_a_fetch_still_running(self):
+    release = threading.Event()
+    class SlowHttp(Http):
+      def post(self, url, **kwargs):
+        release.wait(5)
+        return super().post(url, **kwargs)
+    live = LiveCamera(self.root, http=SlowHttp())
+    live.path.write_text(json.dumps({'keyId': KEY_ID, 'token': TOKEN}))
+    _, done, _ = live.warm()
+    live.remove(lambda: True)
+    release.set()
+    self.assertTrue(done.wait(2))
+    self.assertIsNone(live._cached)
+    self.assertIsNone(live._timer)
+
+  def test_close_stops_the_refresh_timer(self):
+    live = LiveCamera(self.root, http=Http())
+    live.save(KEY_ID, TOKEN, lambda: True)
+    timer = live._timer
+    self.assertTrue(timer.is_alive())
+    live.close()
+    timer.join(2)
+    self.assertFalse(timer.is_alive())
+    self.assertIsNone(live._cached)
 
   def test_remote_viewers_never_fall_back_to_direct(self):
     http = Http()
     live = LiveCamera(self.root, http=http)
     with self.assertRaisesRegex(LiveRejected, 'Set it up'):
       live.ice(direct_local=False)
-    live.save(KEY_ID, TOKEN, lambda: True)
+    live.path.write_text(json.dumps({'keyId': KEY_ID, 'token': TOKEN}))
     http.status = None
     with self.assertRaisesRegex(LiveRejected, 'Cloudflare'):
       live.ice(direct_local=False)

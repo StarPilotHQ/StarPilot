@@ -46,7 +46,6 @@ from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.onroad_navigation import NavigationCard
 from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorites
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
 
 
 CameraLayer = Callable[[rl.Rectangle, OnroadState], None]
@@ -68,22 +67,22 @@ def _load_fade(path: Path) -> rl.Texture:
 
 
 def driving_mode_description(state: OnroadState) -> str:
+  lateral = state.lateral_active and state.aol_latched is not False
   if state.longitudinal_overridden:
     return "ACC - Override"
-  if state.lateral_active and state.switchback_mode:
+  if lateral and state.switchback_mode:
     return "Switchback Mode"
   if state.longitudinal_active:
+    if state.e2e_slowdown is not None or stop_active(state) or active_curve_curvature(state) is not None:
+      return "Slowing Down"
     if state.traffic_mode:
       return "Traffic Mode"
-    mode = state.conditional_effective
-    experimental = (mode.effective_experimental if mode is not None else
-                    state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
-    if experimental and state.e2e_slowdown is not None:
-      return f"E2E · {state.e2e_slowdown}"
     if boost_displayed(state):
-      return "E2E · Boost"
-    return "ACC - End to End" if experimental else "ACC - Chill"
-  if state.lateral_active:
+      return "Boosting"
+    if state.conditional_effective is not None and state.conditional_effective.effective_experimental:
+      return "Slowing Down"
+    return "Cruising" if lateral else "Speed Control Only"
+  if lateral:
     return "Always On Lateral"
   if state.aol_latched and state.aol_armed_at_stop:
     return "AOL Armed"
@@ -223,7 +222,7 @@ class OnroadView:
     if state.camera_available and self.camera_layer is None:
       raise ValueError("Camera observation requires a camera renderer")
     if self.fonts.profile == Profile.LARGE:
-      self._large(state)
+      self._large(self._traffic_presentation(state))
       if uniden := getattr(self, "uniden", None):
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
@@ -254,6 +253,23 @@ class OnroadView:
     self.fonts.draw(' + '.join(flags), FontRole.SEMI_BOLD,
                     18 if large else 11, panel.x + 12, panel.y + (39 if large else 23))
 
+  _traffic_loss = None
+
+  def _traffic_presentation(self, state: OnroadState) -> OnroadState:
+    # Show profile loss immediately. Keep the badge, mode text and edge together
+    # while waiting for a second of recovery. Never hold an active indication.
+    display = state.traffic_display
+    if display is not None and display.state == 'unavailable_profile':
+      self._traffic_loss = (state.drive_frame, state.observed_ns, display)
+    elif display is not None and display.state == 'active' and self._traffic_loss is not None:
+      drive, lost_at, warning = self._traffic_loss
+      if drive == state.drive_frame and 0 <= state.observed_ns - lost_at < 1_000_000_000:
+        return replace(state, traffic_display=warning, traffic_mode=False)
+      self._traffic_loss = None
+    else:
+      self._traffic_loss = None
+    return state
+
   def _traffic_badge(self, state: OnroadState, y: int) -> None:
     if state.traffic_display is None or state.alert.size == AlertSize.FULL:
       return
@@ -271,9 +287,16 @@ class OnroadView:
       return
     width, height = widget_size(state.customization, profile, MODE_WIDGET)
     x, y = position["x"] + center_shift, position["y"]
+    if profile == Profile.LARGE and (position["x"], y) == (640, 74):
+      if state.customization.get("centerSpeedDisplay") or not state.horizon_layout:
+        y = 344
+    elif profile == Profile.COMPACT and (x, y) == (154, 6) and self.rail_motion and self.rail_motion.floating:
+      # Follow the sign's eased motion without the sidebar overshoot.
+      x += 30 * self.rail_motion.pair / 64
+    left = x
     if slc_action_occludes(profile, state, (x, y, x + width, y + height)):
       return
-    size = 40 if profile == Profile.LARGE else 18
+    size = 64 if profile == Profile.LARGE else 18
     role = FontRole.SEMI_BOLD
     lines = [""]
     for word in driving_mode_description(state).split():
@@ -283,12 +306,12 @@ class OnroadView:
       else:
         lines[-1] = candidate
     line_height = self.fonts.measure(lines[0], role, size).height * 1.2
-    top = position["y"] + (height - len(lines) * line_height) / 2
+    top = y + (height - len(lines) * line_height) / 2
     color = rl.Color(*rgba(state.customization, "text", profile, MODE_WIDGET))
     shadow = rl.Color(0, 0, 0, min(color.a, 170))
     shadow_offset = 2 if profile == Profile.LARGE else 1
     for index, text in enumerate(lines):
-      x = position["x"] + center_shift + (width - self.fonts.measure(text, role, size).width) / 2
+      x = left + (width - self.fonts.measure(text, role, size).width) / 2
       ink_top, ink_bottom = self.fonts.vertical_ink(text, role, size)
       y = top + index * line_height + (line_height - ink_bottom + ink_top) / 2 - ink_top
       self.fonts.draw(text, role, size, x + shadow_offset, y + shadow_offset, shadow)

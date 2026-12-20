@@ -58,7 +58,12 @@ extern uint8_t global_critical_depth;
 
 // permanent faults put panda in the safe state until reset
 // TODO: enable faults one by one once their fleet rate is checked
+#ifdef PAIRED_SAFETY
+#define FAULT_SAFETY_REDUNDANCY (1UL << 30)
+#define PERMANENT_FAULTS FAULT_SAFETY_REDUNDANCY
+#else
 #define PERMANENT_FAULTS 0U
+#endif
 
 extern uint8_t fault_status;
 extern uint32_t faults;

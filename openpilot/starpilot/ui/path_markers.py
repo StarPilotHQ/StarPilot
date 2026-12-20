@@ -150,16 +150,18 @@ class StopPoint:
 
   @staticmethod
   def _get_planned_stop(model) -> float | None:
-    vx, px = np.array(model.velocity.x), np.array(model.position.x)
-    stopped = np.flatnonzero(vx < STOP_SPEED)
-    if not stopped.size or len(vx) != len(px):
+    vx, px = model.velocity.x, model.position.x
+    if len(vx) != len(px):
       return None
-    i = stopped[0]
-    return 0.0 if i == 0 else float(np.interp(STOP_SPEED, vx[[i, i - 1]], px[[i, i - 1]]))
+    for i, speed in enumerate(vx):
+      if speed < STOP_SPEED:
+        return 0.0 if i == 0 else float(np.interp(STOP_SPEED, (speed, vx[i - 1]), (px[i], px[i - 1])))
+    return None
 
 
 class PathMarkers:
   """Mixed into both model renderers, which supply the path, lane lines, transform and screen rect."""
+  LEAD_LINE_PX: tuple[int, int] | None = None
   LINE_PX = (4, 16)  # on-screen depth range of a painted strip; the max is also the text gap and the screen margin
   LEAD_INFO_FONT = 40  # the HUD's secondary label size
   LEAD_INFO_MIN = 0  # the text shrinks to fit the path, but not below this
@@ -227,7 +229,7 @@ class PathMarkers:
       # centered on the path, so the line never follows the car's drift within its lane
       d = lead.d_filter.x
       y = float(np.interp(d, path[:, 0], path[:, 1]))
-      box = self._road_strip(d, y - LEAD_HALF_WIDTH, y + LEAD_HALF_WIDTH, cap=True, hold=True)
+      box = self._road_strip(d, y - LEAD_HALF_WIDTH, y + LEAD_HALF_WIDTH, cap=True, hold=True, line_px=self.LEAD_LINE_PX)
     if box is None:
       lead.lose()
     else:
@@ -263,7 +265,8 @@ class PathMarkers:
     if stop.fade_filter.x < 0.01:
       stop.strip = stop.box = None
 
-  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool, hold: bool) -> np.ndarray | None:
+  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool, hold: bool,
+                  line_px: tuple[int, int] | None = None) -> np.ndarray | None:
     """Screen corners of a STRIP_DEPTH-deep strip lying on the road from distance d back toward the car, painted
     like the path; its on-screen depth stays within LINE_PX so it never thins out or grows into a block."""
     path = self._path.raw_points
@@ -272,20 +275,21 @@ class PathMarkers:
     # same corner order as the path ribbon (near a, far a, far b, near b): raylib culls a strip wound the other way
     corners = np.array([[near, y_a, z[1]], [d, y_a, z[0]], [d, y_b, z[0]], [near, y_b, z[1]]], dtype=np.float32)
     pts = self._car_space_transform @ corners.T
-    if not np.isfinite(pts).all() or np.any(np.abs(pts[2]) < 1e-6):
+    if not np.isfinite(pts).all() or (np.abs(pts[2]) < 1e-6).any():
       return None
     strip = (pts[:2] / pts[2]).T + np.array(self._draw_offset(), dtype=np.float32)
-    far, near_edge = [1, 2], [0, 3]
-    depth = float(np.linalg.norm(strip[near_edge].mean(axis=0) - strip[far].mean(axis=0)))
+    near_edge, far = strip[::3], strip[1:3]
+    depth = float(np.linalg.norm((near_edge[0] + near_edge[1]) * 0.5 - (far[0] + far[1]) * 0.5))
     if not np.isfinite(strip).all() or depth < 1e-6 or abs(strip[2, 0] - strip[1, 0]) < 1:
       return None
-    strip[near_edge] = strip[far] + (strip[near_edge] - strip[far]) * (np.clip(depth, *self.LINE_PX) / depth)
+    line_px = line_px or self.LINE_PX
+    near_edge[:] = far + (near_edge - far) * (np.clip(depth, *line_px) / depth)
     rect, width = self._rect, float(strip[:, 0].max() - strip[:, 0].min())
     if cap and width > WIDTH_CAP * rect.width:
       mid = float(strip[:, 0].mean())
       strip[:, 0] = mid + (strip[:, 0] - mid) * (WIDTH_CAP * rect.width / width)
     if hold:
-      strip[:, 1] -= max(0.0, float(strip[:, 1].max()) - (rect.y + rect.height - self.LINE_PX[1]))
+      strip[:, 1] -= max(0.0, float(strip[:, 1].max()) - (rect.y + rect.height - line_px[1]))
     return strip.astype(np.float32)
 
   def _draw_markers(self):

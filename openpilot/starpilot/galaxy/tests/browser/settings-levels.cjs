@@ -31,7 +31,7 @@ const web = path.resolve(__dirname, '../../web')
           ...(name === 'hub' ? { pageLevels: { aol: [], lane: [], torque: [], 'torque/developer': ['advanced'], lane_change: ['simple', 'advanced'], wheel: ['advanced'] } } : {}) } })
       }
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head>
-        <link rel="stylesheet" href="/css/galaxy.css"><link rel="stylesheet" href="/css/settings.css"></head>
+        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"></head>
         <body><main id="fixture"></main><script type="module">
         import { createApp } from '/vendor/vue/vue.esm-browser.js'
         import { SettingsPage } from '/js/settings.js'

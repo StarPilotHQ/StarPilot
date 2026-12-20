@@ -29,18 +29,7 @@ class Subscriptions(dict):
     self.valid = self.alive = self.seen = dict.fromkeys(self, True)
 
 
-@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
-  ('map', 'automatic', True, Buttons.RES_ACCEL),
-  ('map', 'old', True, None),
-  ('map', 'restored', True, None),
-  ('map', 'accepted_while_off', True, None),
-  ('map', 'wheel', True, Buttons.RES_ACCEL),
-  ('map', 'wheel', False, None),
-  ('map', 'wheel_wrong_target', True, None),
-  ('online', 'automatic', True, None),
-))
-@pytest.mark.parametrize("below", (False, True))
-def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
+def stock_slc_inputs(source, action, factory_active, below):
   now = 10_000_000_000
   target = 20. if below else 26.
   accepted = 0 if action == 'restored' else now - 50_000_000 if action == 'old' else now
@@ -68,6 +57,22 @@ def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action,
                          slc_producer_session='card', sm=Subscriptions(now, limit),
                          CI=SimpleNamespace(CS=SimpleNamespace(is_metric=True), can_parsers={Bus.pt: parser},
                                             CC=SimpleNamespace(packer=packer, CAN=CanBus(cp))))
+  return card, cs, cc, now
+
+
+@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
+  ('map', 'automatic', True, Buttons.RES_ACCEL),
+  ('map', 'old', True, None),
+  ('map', 'restored', True, None),
+  ('map', 'accepted_while_off', True, None),
+  ('map', 'wheel', True, Buttons.RES_ACCEL),
+  ('map', 'wheel', False, None),
+  ('map', 'wheel_wrong_target', True, None),
+  ('online', 'automatic', True, None),
+))
+@pytest.mark.parametrize("below", (False, True))
+def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
+  card, cs, cc, now = stock_slc_inputs(source, action, factory_active, below)
   controller = Adjustment()
   body = bytes.fromhex("7b80022000000000" if below else "b180012000000000")
   expected_frame = (0x1CF, body, 1) if expected is not None else None
@@ -141,3 +146,90 @@ def test_cancel_adoption_receipt_respects_stock_acc_mode(tmp_path, marked):
   event = messaging.log_from_bytes(sink.events[0][1])
   accepted = wheel_actions.WheelConsumer().accept(event, params, cp, services(cp), now_ns=NOW)
   assert (accepted is not None) == (not marked)
+
+
+@pytest.mark.parametrize(('target', 'button'), ((64, Buttons.RES_ACCEL), (56, Buttons.SET_DECEL)))
+def test_ioniq_5_retries_one_missed_step_with_fresh_evidence(target, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  identity = ('accepted', target)
+  assert adjustment.step(start, identity, start, 60, target) == button
+  assert adjustment.step(start + 450_000_000, identity, 0, 60, target) is None
+  assert adjustment.step(start + 460_000_000, identity, 0, 60, target, send_window=False) is None
+  assert adjustment.step(start + 470_000_000, identity, 0, 60, target) == button
+  assert adjustment.step(start + 930_000_000, identity, 0, 60, target) is None
+
+
+@pytest.mark.parametrize(('identity', 'target', 'speed'), ((None, 64, 60), (('accepted',), 61, 60),
+                                                         (('accepted',), 64, 61)))
+def test_ioniq_5_missed_step_does_not_retry_after_ownership_loss_or_near_target(identity, target, speed):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  assert adjustment.step(start, ('accepted',), start, 60, target) == Buttons.RES_ACCEL
+  assert adjustment.step(start + 460_000_000, identity, 0, speed, target) is None
+  assert adjustment.step(start + 500_000_000, ('accepted',), 0, 60, target) is None
+
+
+@pytest.mark.parametrize('direction, button', [(1, Buttons.RES_ACCEL), (-1, Buttons.SET_DECEL)])
+def test_ioniq_5_retry_is_per_confirmed_speed_step(direction, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  target = 80 + direction * 3
+  identity = ('accepted', target)
+
+  def step(ms, speed):
+    return adjustment.step(start + ms * 1_000_000, identity, start, speed, target)
+
+  assert step(0, 80) == button
+  assert step(460, 80) == button
+  assert step(530, 80 + direction) is None
+  assert step(670, 80 + direction) == button
+  assert step(1130, 80 + direction) == button
+  assert step(1590, 80 + direction) is None
+  assert step(1800, 80 + direction) is None
+
+
+@pytest.mark.parametrize('direction', (1, -1))
+@pytest.mark.parametrize('ioniq_5', (True, False))
+@pytest.mark.parametrize('shared_batch', (True, False))
+def test_stock_slc_button_cadence(direction, ioniq_5, shared_batch):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, direction < 0)
+  controller = Adjustment(retry_missed_step=ioniq_5)
+  parser = card.CI.can_parsers[Bus.pt]
+  packer = card.CI.CC.packer
+  sent = []
+  for frame in range(101, 260):
+    card.CI.CC.frame = frame
+    now = start + (frame - 101) * 10_000_000
+    limit = card.sm['slcState']
+    limit.frameMonoTime = now
+    card.sm = Subscriptions(now, limit)
+    parser.update([(now if shared_batch else now - 10_000_000, [
+      packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': 80 + direction * len(sent)}),
+    ]), (now, [
+      packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': frame % 15}),
+      packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0}),
+    ])])
+    if controller.update(card, cs, cc, now) is not None:
+      sent.append(frame)
+  if shared_batch and ioniq_5 and direction < 0:
+    assert sent == [107, 134, 162, 189, 216, 244]
+    return
+  assert sent == ([101, 122, 144, 165, 186, 208, 229, 250] if ioniq_5 else list(range(101, 260, 20)))
+
+
+@pytest.mark.parametrize('split_after, expected', [(1, 1), (2, 2), (None, 3)])
+def test_ioniq_5_set_prefers_separate_button_sample(split_after, expected):
+  controller = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  for i in range(expected + 1):
+    result = controller.step(start + i * 20_000_000, 'limit', start, 91, 50, shared_batch=i != split_after)
+    assert result == (Buttons.SET_DECEL if i == expected else None)
+
+
+def test_ioniq_5_deferred_set_stops_on_lost_authority():
+  controller = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  assert controller.step(start, 'limit', start, 91, 50, shared_batch=True) is None
+  assert controller.step(start + 10_000_000, None, 0, 91, 50) is None
+  assert controller.step(start + 20_000_000, 'limit', 0, 91, 50) is None

@@ -1,5 +1,3 @@
-from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
-from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
 from openpilot.cereal import log
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.system.ui.widgets import Widget
@@ -53,12 +51,6 @@ class TogglesLayout(Widget):
         DESCRIPTIONS["OpenpilotEnabledToggle"],
         "chffr_wheel.png",
         True,
-      ),
-      "ExperimentalMode": (
-        lambda: tr("End to End"),
-        "",
-        "experimental_white.png",
-        False,
       ),
       "DisengageOnAccelerator": (
         lambda: tr("Disengage on Accelerator Pedal"),
@@ -157,7 +149,6 @@ class TogglesLayout(Widget):
         self._toggles["LongitudinalPersonality"] = self._long_personality_setting
         self._toggles["InitialCruiseSpeedKph"] = self._initial_cruise_speed
 
-    self._update_experimental_mode_icon()
     self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)
 
     ui_state.add_engaged_transition_callback(self._update_toggles)
@@ -178,37 +169,8 @@ class TogglesLayout(Widget):
     ui_state.update_params()
     self._initial_cruise_speed.action_item.refresh()
 
-    e2e_description = tr(
-      "<h4>End-to-End Longitudinal Control</h4><br>" +
-      "Let the driving model control the gas and brakes. openpilot will drive as it thinks a human would, including stopping for red lights and stop signs. " +
-      "Since the driving model decides the speed to drive, the set speed will only act as an upper bound. Mistakes should be expected.<br>"
-    )
-
     if ui_state.CP is not None:
-      if ui_state.has_longitudinal_control:
-        self._toggles["ExperimentalMode"].action_item.set_enabled(True)
-        self._toggles["ExperimentalMode"].set_description(e2e_description)
-        self._long_personality_setting.action_item.set_enabled(True)
-      else:
-        # Unavailable now, but retain the saved choice for a qualified drive.
-        self._toggles["ExperimentalMode"].action_item.set_enabled(False)
-        self._long_personality_setting.action_item.set_enabled(False)
-
-        unavailable = tr("End to End is currently unavailable on this car since the car's stock ACC is used for longitudinal control.")
-
-        long_desc = unavailable + " " + tr("openpilot longitudinal control may come in a future update.")
-        if ui_state.CP.alphaLongitudinalAvailable or ioniq6_alpha_long_available(ui_state.CP):
-          if self._is_release and not ford_release_long_available(ui_state.CP):
-            long_desc = unavailable + " " + tr("An alpha version of openpilot longitudinal control can be tested, along with " +
-                                               "End to End, on non-release branches.")
-          else:
-            long_desc = tr("Enable the openpilot longitudinal control (alpha) toggle to allow End to End.")
-
-        self._toggles["ExperimentalMode"].set_description("<b>" + long_desc + "</b><br><br>" + e2e_description)
-    else:
-      self._toggles["ExperimentalMode"].set_description(e2e_description)
-
-    self._update_experimental_mode_icon()
+      self._long_personality_setting.action_item.set_enabled(ui_state.has_longitudinal_control)
 
     # TODO: make a param control list item so we don't need to manage internal state as much here
     # refresh toggles from params to mirror external changes
@@ -232,11 +194,6 @@ class TogglesLayout(Widget):
     assert isinstance(action, ToggleAction)
     return action
 
-  def _update_experimental_mode_icon(self):
-    icon = "experimental.png" if self._toggle_action("ExperimentalMode").get_state() else "experimental_white.png"
-    self._toggles["ExperimentalMode"].set_icon(icon)
-
-
   def _toggle_callback(self, state: bool, param: str):
     if param == "IsRhdDetected":
       ok = self._localization.apply(FeatureSettingsRequest(param, self._rhd_source, "On" if state else "Off"))
@@ -250,8 +207,6 @@ class TogglesLayout(Widget):
       return ok
     self._params.put_bool(param, state, block=True)
     self._toggle_action(param).set_state(state)
-    if param == "ExperimentalMode":
-      self._update_experimental_mode_icon()
     if self._toggle_defs[param][3]:
       self._params.put_bool("OnroadCycleRequested", True, block=True)
     return True

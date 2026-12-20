@@ -301,18 +301,24 @@ class ButtonTracker:
       self.clear_claim()
       self.invalidate_media()
       return ()
-    gap_events = [event for event in state.buttonEvents if event.type == ButtonType.gapAdjustCruise]
-    lkas_events = [event for event in state.buttonEvents if event.type == ButtonType.lkas]
+    gap_pressed = gap_released = lkas_pressed = False
+    for event in state.buttonEvents:
+      kind = event.type
+      if kind == ButtonType.gapAdjustCruise:
+        if event.pressed:
+          gap_pressed = True
+        else:
+          gap_released = True
+      elif kind == ButtonType.lkas and event.pressed:
+        lkas_pressed = True
     if not self.neutral_seen:
-      if not any(event.pressed for event in (*gap_events, *lkas_events)):
+      if not (gap_pressed or lkas_pressed):
         self.neutral_seen = True
       return self._observe_media(media)
 
     gestures = []
-    if any(event.pressed for event in lkas_events):
+    if lkas_pressed:
       gestures.append(Gesture(Button.LKAS, Press.SHORT))
-    gap_pressed = any(event.pressed for event in gap_events)
-    gap_released = any(not event.pressed for event in gap_events)
     if gap_pressed:
       self.clear_claim()  # A new physical press cannot inherit an older claim.
       self.distance_held = True

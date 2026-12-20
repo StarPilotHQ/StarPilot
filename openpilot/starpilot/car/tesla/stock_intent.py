@@ -26,7 +26,6 @@ class TeslaPreapCardIntent(AolCardIntent):
     pass
 
   def update(self, CS, **kwargs):
-    state = structs.CarState(**CS.to_dict())
     pull = False
     cancel = False
     events = []
@@ -42,8 +41,7 @@ class TeslaPreapCardIntent(AolCardIntent):
       else:
         cancel |= event.type == ButtonType.cancel and event.pressed
         events.append(structs.CarState.ButtonEvent(**event.to_dict()))
-    state.buttonEvents = events
-    super().update(state.as_reader(), **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
     healthy = bool(CS.canValid and not CS.canTimeout)
     fault = bool(kwargs.get('fault_active') or CS.accFaulted or CS.steerFaultPermanent or CS.steeringDisengage or
                  CS.doorOpen or CS.gearShifter not in (structs.CarState.GearShifter.drive,

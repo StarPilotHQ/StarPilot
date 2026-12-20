@@ -183,12 +183,13 @@ def render_nightfall(view: HomeView, state: HomeState) -> None:
   if state.model_label:
     _chevron(107 + measured.width, model_rect.y + model_rect.height / 2)
   _text(view, "Driving model", FontRole.MEDIUM, 34, 89, 480, MUTED)
-  label = {HomeMode.CONDITIONAL_EXPERIMENTAL: "Automatic End-to-End",
-           HomeMode.CONDITIONAL_CHILL: "Conditional Chill",
-           HomeMode.EXPERIMENTAL: "End-to-End on",
-           HomeMode.CHILL: "Chill mode on"}[state.mode]
-  rl.draw_line(391, 484, 391, 523, LINE)
-  _text(view, label, FontRole.SEMI_BOLD, 34, 428, 480, TEAL if state.experimental_enabled else LILAC, width=524)
+  if state.mode is not None:
+    label = {HomeMode.CONDITIONAL_EXPERIMENTAL: "Automatic End-to-End",
+             HomeMode.CONDITIONAL_CHILL: "Conditional Chill",
+             HomeMode.EXPERIMENTAL: "End To End",
+             HomeMode.CHILL: "Chill"}[state.mode]
+    rl.draw_line(391, 484, 391, 523, LINE)
+    _text(view, label, FontRole.SEMI_BOLD, 34, 428, 480, TEAL if state.experimental_enabled else LILAC, width=524)
   if state.recording_audio:
     target = _rect(Action.OPEN_PRIVACY)
     _asset(view, "icons/microphone.png", target.x + 12, target.y + 10, 36, 36, ALERT)
