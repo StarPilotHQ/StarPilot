@@ -1,6 +1,6 @@
 import math
 import time
-from functools import wraps
+from functools import lru_cache, wraps
 from collections import OrderedDict
 
 import numpy as np
@@ -45,6 +45,16 @@ def quantized_lru_cache(maxsize=128):
   return decorator
 
 
+@lru_cache(maxsize=8)
+def _cap_trig(left: bool, segments: int):
+  # The local quarter circles are identical for every bar angle and radius.
+  start = 180 if left else 90
+  top = np.deg2rad(np.linspace(start, start - 90, segments + 2))[1:-1]
+  start = -90 if left else 0
+  bottom = np.deg2rad(np.linspace(start, start - 90, segments + 1))[:-1]
+  return np.cos(top), np.sin(top), np.cos(bottom), np.sin(bottom)
+
+
 @quantized_lru_cache(maxsize=256)
 def arc_bar_pts(r_mid: float, thickness: float,
                 a0_deg: float, a1_deg: float,
@@ -70,12 +80,9 @@ def arc_bar_pts(r_mid: float, thickness: float,
       rl.draw_circle(int(ex), int(ey), 2, rl.WHITE)
 
     # sweep 90° in the local (t,n) frame: from outer edge toward inside
-    if not left:
-      alpha = np.deg2rad(np.linspace(90, 0, cap_segs + 2))[1:-1]
-    else:
-      alpha = np.deg2rad(np.linspace(180, 90, cap_segs + 2))[1:-1]
-    cap_end = np.c_[ex + np.cos(alpha) * cap_radius * tx + np.sin(alpha) * cap_radius * nx,
-                    ey + np.cos(alpha) * cap_radius * ty + np.sin(alpha) * cap_radius * ny]
+    cos_top, sin_top, cos_bottom, sin_bottom = _cap_trig(left, cap_segs)
+    cap_end = np.column_stack((ex + cos_top * cap_radius * tx + sin_top * cap_radius * nx,
+                               ey + cos_top * cap_radius * ty + sin_top * cap_radius * ny))
 
     # bottom quarter (inner corner) at a1
     ex2 = mx + nx * (-half + cap_radius)
@@ -83,20 +90,9 @@ def arc_bar_pts(r_mid: float, thickness: float,
     if DEBUG:
       rl.draw_circle(int(ex2), int(ey2), 2, rl.WHITE)
 
-    if not left:
-      alpha2 = np.deg2rad(np.linspace(0, -90, cap_segs + 1))[:-1]  # include 0 once, exclude -90
-    else:
-      alpha2 = np.deg2rad(np.linspace(90 - 90 - 90, 0 - 90 - 90, cap_segs + 1))[:-1]
-    cap_end_bot = np.c_[ex2 + np.cos(alpha2) * cap_radius * tx + np.sin(alpha2) * cap_radius * nx,
-                        ey2 + np.cos(alpha2) * cap_radius * ty + np.sin(alpha2) * cap_radius * ny]
-
-    # append to the top quarter
-    if not left:
-      cap_end = np.vstack((cap_end, cap_end_bot))
-    else:
-      cap_end = np.vstack((cap_end_bot, cap_end))
-
-    return cap_end
+    cap_end_bot = np.column_stack((ex2 + cos_bottom * cap_radius * tx + sin_bottom * cap_radius * nx,
+                                   ey2 + cos_bottom * cap_radius * ty + sin_bottom * cap_radius * ny))
+    return np.concatenate((cap_end_bot, cap_end) if left else (cap_end, cap_end_bot))
 
   if a1_deg < a0_deg:
     a0_deg, a1_deg = a1_deg, a0_deg
@@ -114,21 +110,19 @@ def arc_bar_pts(r_mid: float, thickness: float,
 
   # outer arc a0→a1
   ang_o = np.deg2rad(np.linspace(a0_deg, a1_deg, arc_segs + 1))
-  outer = np.c_[np.cos(ang_o) * (r_mid + half),
-                np.sin(ang_o) * (r_mid + half)]
+  outer = np.column_stack((np.cos(ang_o) * (r_mid + half), np.sin(ang_o) * (r_mid + half)))
 
   # end cap at a1
   cap_end = get_cap(False, a1_deg)
 
   # inner arc a1→a0
   ang_i = np.deg2rad(np.linspace(a1_deg, a0_deg, arc_segs + 1))
-  inner = np.c_[np.cos(ang_i) * (r_mid - half),
-                np.sin(ang_i) * (r_mid - half)]
+  inner = np.column_stack((np.cos(ang_i) * (r_mid - half), np.sin(ang_i) * (r_mid - half)))
 
   # start cap at a0
   cap_start = get_cap(True, a0_deg)
 
-  pts = np.vstack((outer, cap_end, inner, cap_start, outer[:1])).astype(np.float32)
+  pts = np.concatenate((outer, cap_end, inner, cap_start, outer[:1]), dtype=np.float32)
 
   # Rotate to start from middle of cap for proper triangulation
   pts = np.roll(pts, cap_segs, axis=0)
