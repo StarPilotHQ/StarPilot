@@ -335,7 +335,7 @@ class AolCardIntent:
     # Idle frames have neither physical nor synthesized events to replace.
     if not events and not len(CS.buttonEvents):
       return CS
-    state = car.CarState(**CS.to_dict())
+    state = CS.as_builder() if hasattr(CS, 'as_builder') else CS.copy()
     state.buttonEvents = events
     return state.as_reader()
 

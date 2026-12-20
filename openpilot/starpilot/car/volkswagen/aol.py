@@ -198,10 +198,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     else:
       self.main_neutral = False
       self.main_pulse = False
-    if CS.buttonEvents or events:
-      state = structs.CarState(**CS.to_dict())
-      state.buttonEvents = events
-      state = state.as_reader()
+    state = self._with_button_events(CS, events)
     super().update(state, **kwargs)
     if (self.startup_deferred and not self.startup_granted and
         (now_ns > self.startup_arm_ns + SAFETY_MAX_AGE_NS or kwargs.get('fault_active') or
