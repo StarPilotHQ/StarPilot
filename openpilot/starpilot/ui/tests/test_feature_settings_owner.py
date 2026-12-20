@@ -79,13 +79,13 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
       ("lane", "LaneCenteringStrength", "LaneCentering"),
       ("profiles", "profile:stopped_gap", "profile:global_acceleration"),
       ("lane_change", "lane_change:width", "lane_change:delay"),
-      ("lane_change", "conditional:cem:signal_lane_width_m", "lane_change:auto"),
-      ("conditional/cem", "conditional:cem:speed_mps", "conditional:cem:lead"),
+      ("lane_change", "lane_change:width", "lane_change:auto"),
     ):
       state = snapshot(page)
       rows = {row.key: row for row in state.rows}
       self.assertEqual(state.row_level(rows[advanced]), SettingLevel.ADVANCED)
       self.assertEqual(state.row_level(rows[simple]), SettingLevel.SIMPLE)
+    self.assertFalse(any(row.key.startswith("conditional:") for row in snapshot("lane_change").rows))
     state = snapshot("aol")
     rows = {row.key: row for row in state.rows}
     for key in ("PauseLateralSpeed", "AolBrakePauseSpeedMps", "LateralResumeDelay"):

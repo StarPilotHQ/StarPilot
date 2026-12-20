@@ -75,7 +75,8 @@ def test_factory_settings_allow_auxiliary_lkas_hide_unreported_cancel_and_keep_c
   wheel = feature(params, cp)
   rows = {row.key: row for row in wheel.rows()}
   row = rows['wheel:' + KEY]
-  assert {'Off', 'Bookmark', 'Traffic mode', 'Cycle personality', 'Experimental override'} <= set(row.choices)
+  assert {'Off', 'Bookmark', 'Traffic mode', 'Cycle personality'} <= set(row.choices)
+  assert 'Experimental override' not in row.choices
   assert not {'Pause steering', 'Pause longitudinal', 'Toggle AOL'} & set(row.choices)
   assert not any('Cancel' in key for key in rows)
   main = rows['wheel:MainCruiseButtonControl']
@@ -87,7 +88,7 @@ def test_factory_settings_allow_auxiliary_lkas_hide_unreported_cancel_and_keep_c
   assert not wheel.apply(FeatureSettingsRequest('wheel:CancelButtonControl', None, 'Bookmark', capability=row.capability))
 
 
-@pytest.mark.parametrize('code', (1, 5, 6, 8))
+@pytest.mark.parametrize('code', (1, 6, 8))
 def test_factory_can_parser_to_publisher_to_consumer(tmp_path, code):
   params, cp = Params(str(tmp_path)), factory()
   event = emit(params, cp, code)
@@ -97,7 +98,7 @@ def test_factory_can_parser_to_publisher_to_consumer(tmp_path, code):
   assert consumer.accept(event, params, cp, services(cp), now_ns=NOW) is None
 
 
-@pytest.mark.parametrize('code', (3, 4, 9))
+@pytest.mark.parametrize('code', (3, 4, 5, 9))
 def test_axis_assignments_cannot_take_native_lkas_or_ccmain_ownership(tmp_path, code):
   params, cp = Params(str(tmp_path)), factory()
   params.put(KEY, code, block=True)
@@ -135,19 +136,19 @@ def test_non_toyota_cancel_contract_preserved(tmp_path):
   assert source.observe(params, cp, state(False, button=TYPE.cancel), now_ns=NOW, drive_id=DRIVE) == (('CancelButtonControl', 8),)
 
 
-@pytest.mark.parametrize('code', (5, 8))
-def test_factory_lkas_reaches_actual_native_action_callback(native_session, monkeypatch, code):
+def test_factory_lkas_reaches_actual_native_action_callback(native_session, monkeypatch):
+  code = 8
   runtime, session, ui, _, _ = native_session
   ui.CP = factory()
   ui.has_longitudinal_control = ui.CP.openpilotLongitudinalControl
   calls = []
   session._native_favorite_actions = lambda: session.native_favorite_actions(
-    lambda: calls.append('bookmark') or True, lambda _: True, lambda: calls.append('experimental') or True)
+    lambda: calls.append('bookmark') or True, lambda _: True)
   queue = [emit(ui.params, ui.CP, code)]
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   session._poll_wheel(NOW)
   session._poll_wheel(NOW)
-  assert calls == ['bookmark' if code == 8 else 'experimental']
+  assert calls == ['bookmark']
 
 
 def test_factory_lkas_traffic_reaches_existing_controller_owner(native_session):
@@ -169,7 +170,7 @@ def test_factory_lkas_personality_reaches_native_saved_personality_callback(nati
   def save(value):
     ui.params.put('LongitudinalPersonality', value, block=True)
     return True
-  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save, lambda: True)
+  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save)
   queue = [emit(ui.params, ui.CP, 1)]
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   session._poll_wheel(NOW)
@@ -301,7 +302,7 @@ def test_aol_unsupported_toyota_bookmark_reaches_real_native_callback(native_ses
   assert policy_for(ui.CP).intent_supported == (vehicle == CAR.TOYOTA_RAV4_TSS2_2023)
   calls = []
   session._native_favorite_actions = lambda: session.native_favorite_actions(
-    lambda: calls.append('bookmark') or True, lambda _: True, lambda: True)
+    lambda: calls.append('bookmark') or True, lambda _: True)
   queue = [emit(ui.params, ui.CP, 8)]
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   session._poll_wheel(NOW)

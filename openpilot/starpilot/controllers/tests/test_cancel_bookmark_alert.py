@@ -45,7 +45,7 @@ def test_cancel_bookmark_reaches_native_callback_during_alert_once(native_sessio
   assert not session._favorite_authority()
   actions = session._native_favorite_actions()
   assert actions[BOOKMARK].available
-  assert not actions[EXPERIMENTAL].available
+  assert EXPERIMENTAL not in actions
   queue = deque((event, event))
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.popleft() if queue else None)
   session._poll_wheel(NOW)

@@ -332,8 +332,8 @@ def test_rapid_personality_cycles_accept_own_notice_and_reject_safety_alert(pers
   actions = session._native_favorite_actions()
   assert actions[CYCLE_PERSONALITY].available and actions[CYCLE_PERSONALITY].invoke()
   assert ui.params.get('LongitudinalPersonality') == 2
-  assert actions[BOOKMARK].available and not actions[EXPERIMENTAL].available
-  assert actions[BOOKMARK].invoke() and not actions[EXPERIMENTAL].invoke()
+  assert actions[BOOKMARK].available and EXPERIMENTAL not in actions
+  assert actions[BOOKMARK].invoke()
 
   queue = []
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)

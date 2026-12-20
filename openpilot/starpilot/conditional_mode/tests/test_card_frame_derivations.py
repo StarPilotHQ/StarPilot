@@ -223,8 +223,12 @@ def test_actual_card_adoption_and_multiple_consumers_keep_live_authority(full_op
         with patch.object(runtime_settings, 'saved_selection_for_drive', wraps=runtime_settings.saved_selection_for_drive) as selection, \
              patch.object(worker.view, 'affirm', wraps=worker.view.affirm) as affirm:
           assert receive(now, axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
+          # Check the same snapshot with two independent consumers, including
+          # frames on which no wheel gesture requests a settings verdict.
+          for _ in range(2):
+            worker.view.verdict(worker.view.current, now_mono_ns=now, drive_id=NOW - 1_000_000_000)
         assert selection.call_count == 1
-        assert affirm.call_count >= (2 if full_op else 1)
+        assert affirm.call_count >= 2
         assert axis.lateralActive and command.latActive
         assert bool(axis.longitudinalActive) is full_op and bool(command.longActive) is full_op
       # A fresh restrictive worker publication must revoke optional proposals.

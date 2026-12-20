@@ -172,9 +172,10 @@ class FeatureVisualTests(unittest.TestCase):
           saved = next(call for call in calls if call.args[0] == value)
           self.assertIs(label.args[-1], geometry.TEXT_PRIMARY if available else geometry.TEXT_MUTED)
           self.assertIs(saved.args[-1], geometry.TEXT_SECONDARY if available else geometry.TEXT_MUTED)
-          target = FeatureInput.target(800, feature_row_top(state) + (index + .5) * FEATURE_ROW_HEIGHT, state)
+          target = FeatureInput.target(800, feature_row_top(state) + (index + .5) * FEATURE_ROW_HEIGHT, state, feedback=True)
           assert target is not None
-          self.assertEqual(target.kind, "open" if available else "details")
+          self.assertEqual(target.kind, "open" if available else "disabled")
+          self.assertEqual(target.row, state.rows[index])
           if not available:
             self.assertLess(label.args[4] + 33, explanations[index].args[4] + 6)
 

@@ -367,7 +367,7 @@ int safety_fwd_packet_hook(const CANPacket_t *msg) {
   return destination_bus;
 }
 
-#if defined(ALLOW_DEBUG) || !defined(STM32H7)
+#if defined(ALLOW_DEBUG) || (!defined(STM32H7) && !defined(STM32F4))
 bool safety_uses_forward_transform(const CANPacket_t *msg) {
   bool transform = false;
 #ifdef ALLOW_DEBUG

@@ -13,8 +13,8 @@ test("global search reads every current settings section and nested page, then r
     if (["ui_layout", "favorites"].includes(page)) continue
     pages.set(page, response(page, [{ label: `Saved ${page} setting`, value: "Off", available: true }]))
   }
-  pages.set("conditional", response("conditional", [{ label: "CEM options", page: "conditional/cem" }], "Conditional modes"))
-  pages.set("conditional/cem", response("conditional/cem", [{ label: "Remember manual choice", reason: "Saved choice", unit: "drives" }], "CEM"))
+  pages.set("profiles", response("profiles", [{ label: "Custom settings", page: "profiles/custom" }], "Profiles"))
+  pages.set("profiles/custom", response("profiles/custom", [{ label: "Remember manual choice", reason: "Saved choice", unit: "drives" }], "Custom"))
   const requested = []
   let state
   const index = new SettingsSearchIndex({
@@ -32,13 +32,13 @@ test("global search reads every current settings section and nested page, then r
   assert.equal(state.status, "ready")
   assert.deepEqual(new Set(requested), new Set(pages.keys()))
   assert.deepEqual(searchSettings(state.entries, "manual choice").map(({ page, label, section }) => ({ page, label, section })),
-    [{ page: "conditional/cem", label: "Remember manual choice", section: "Longitudinal (Speed & Following)" }])
-  assert.equal(searchSettings(state.entries, "saved drives")[0].page, "conditional/cem")
+    [{ page: "profiles/custom", label: "Remember manual choice", section: "Longitudinal (Speed & Following)" }])
+  assert.equal(searchSettings(state.entries, "saved drives")[0].page, "profiles/custom")
   assert.equal(searchSettings(state.entries, "torque")[0].page, "torque")
   const opened = []
   ToggleSearch.methods.choose.call({ state: { query: "manual", open: true }, openPage: (hit) => opened.push(hit.page) },
     searchSettings(state.entries, "manual")[0])
-  assert.deepEqual(opened, ["conditional/cem"])
+  assert.deepEqual(opened, ["profiles/custom"])
   index.stop()
   assert.deepEqual(state.entries, [])
 })

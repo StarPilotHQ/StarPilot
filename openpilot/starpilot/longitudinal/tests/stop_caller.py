@@ -85,4 +85,4 @@ class StopCaller(unittest.TestCase):
       held, plan = self.cycle(stopped=True, position=RED_97_X, velocity=RED_97_V)
       self.assertTrue(held and plan.shouldStop)
       self.assertLessEqual(plan.aTarget, 0.)
-    self.assertTrue(self.owner.light.standstill_committed)
+    self.assertTrue(self.owner.policy.forcing and self.owner.policy.stop_requested)

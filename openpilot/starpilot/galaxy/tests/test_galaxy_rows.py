@@ -109,7 +109,7 @@ def test_offroad_speed_limit_control_needs_an_independent_cruise_path(independen
   ("relaxed", "long_reset:relaxed", True), ("curve", "curve_reset", False),
   ("slc", "ShowSpeedLimits", False), ("slc", "SLCPriority1", False),
   ("lane_change", "lane_change:close_gap", True), ("lane_change", "lane_change:auto", False),
-  ("developer", "UseVOACC", True), ("conditional", "conditional:mode", True),
+  ("developer", "UseVOACC", True),
   ("traffic", "profile:traffic", True), ("vehicle", "TeslaCoopSteering", False),
 ])
 @pytest.mark.parametrize("enabled", (True, False))
