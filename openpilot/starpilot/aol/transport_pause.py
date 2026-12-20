@@ -84,6 +84,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.subaru_braked_main = None
     self.subaru_lateral_grant_ns = 0
     self.subaru_main_retained_native_ns = 0
+    self.volkswagen_shift_brake = None
     self.volkswagen_reverse_retained_native_ns = 0
     self.honda_eps_retained_native_ns = 0
     self.mazda_restriction_native_ns = 0
@@ -1549,8 +1550,16 @@ class TransportPauseFeedback(HondaTransportPause):
       if brand == 'volkswagen':
         from opendbc.car.volkswagen.long_aol import qualified as volkswagen_long_qualified
         from openpilot.starpilot.car.volkswagen.aol import manual_mqb_cancel_join
-      vw_reverse_brake = (brand == 'volkswagen' and cs.gearShifter == structs.CarState.GearShifter.reverse and
-                          cs.brakePressed and manual_mqb_cancel_join(cp))
+      vw_reverse_brake = False
+      if brand == 'volkswagen' and intent_paused and manual_mqb_cancel_join(cp):
+        # A braked Reverse event can arrive one sample after brake release or a shift to Drive.
+        brake = self.volkswagen_shift_brake
+        event_ns = int(sm.logMonoTime['onroadEvents'])
+        vw_reverse_brake = (cs.gearShifter == structs.CarState.GearShifter.reverse and cs.brakePressed) or bool(
+          brake and not cs.gasPressed and 0 <= now_ns - brake[0] <= AXIS_MAX_AGE_NS and
+          brake[1:] == (session, intent_producer_session, signature[15]) and
+          0 < event_ns == axis.faultEventMonoTime <= brake[0] and
+          any(e.name == log.OnroadEvent.EventName.reverseGear for e in sm['onroadEvents']))
       inactive = bool(not self.failed and self.session and previous is not None and
         previous[5] == 'none' and previous[14:16] == signature[14:16] and
         intent_producer_session and signature[14] == intent_producer_session and
@@ -1574,6 +1583,12 @@ class TransportPauseFeedback(HondaTransportPause):
           (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)) and
         not native.requestedLateral and not native.lateralAllowed and
         not native.requestedLongitudinal and not native.longitudinalAllowed)
+      if brand == 'volkswagen':
+        self.volkswagen_shift_brake = (
+          (now_ns, session, intent_producer_session, signature[15])
+          if inactive and current and continuity and vw_reverse_brake and cs.brakePressed and not cs.gasPressed and
+          cs.gearShifter == structs.CarState.GearShifter.reverse else
+          self.volkswagen_shift_brake if inactive and current and continuity and vw_reverse_brake else None)
       main_off = False
       if (not latched and current and continuity and not cs.cruiseState.available and
         sm.seen['onroadEvents'] and sm.valid['onroadEvents'] and sm.alive['onroadEvents'] and
