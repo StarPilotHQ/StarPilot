@@ -11,6 +11,7 @@ export const ControlsCategorySelector = {
   data: () => ({ open: false, highlighted: 0, position: 0, velocity: 0, target: 0, frame: null,
     frameTime: null, mode: 'idle', gesture: null, suppressClick: false, focusOnCommit: false, stepSize: 86 }),
   computed: {
+    chromium() { return /Chrome|Chromium|Edg\//.test(globalThis.navigator?.userAgent || '') },
     selectedIndex() { return Math.max(0, this.categories.findIndex(category => category.id === this.selected)) },
     current() { return this.categories[this.selectedIndex] },
     centerIndex() { return Math.round(this.position) },
@@ -186,7 +187,7 @@ export const ControlsCategorySelector = {
     },
     pick(index) { this.focusOnCommit = true; this.choose(index) },
   },
-  template: `<Teleport to="body"><div ref="picker" class="gx-category-picker" :inert="disabled">
+  template: `<Teleport to="body"><div ref="picker" class="gx-category-picker" :class="{ 'gx-category-picker--chromium': chromium }" :inert="disabled">
     <div ref="wheel" class="gx-category-picker__wheel" role="group" aria-label="Controls categories"
       @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel" @click.capture="suppressDraggedClick">
       <span class="gx-category-picker__indicator" aria-hidden="true"></span>

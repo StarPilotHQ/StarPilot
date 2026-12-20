@@ -70,6 +70,7 @@ const state = reactive({
   pageError: "",
   monitorMode: "sample",
   drawerOpen: false,
+  barsHidden: false,
   navPinned: stored(PIN_KEY) === "true",
   theme: stored(THEME_KEY) === "light" ? "light" : "dark",
   searchPage: "",
@@ -125,6 +126,8 @@ createApp({
     return false
   },
   watch: { 'route.path'(path, previous) {
+    state.barsHidden = false
+    this.scrollAnchor = window.scrollY
     state.pageError = ""
     if (path !== "/settings") state.searchPage = ""
     else if (route.view.searchPage !== undefined) state.searchPage = route.view.searchPage
@@ -171,6 +174,19 @@ createApp({
     sessionExpired() { if (initializing) return; auth.expired(); initialize() },
   },
   mounted() {
+    this.scrollAnchor = window.scrollY
+    this.onPageScroll = () => {
+      const y = Math.max(0, window.scrollY)
+      if (y <= 24) { state.barsHidden = false; this.scrollAnchor = y; return }
+      if (state.drawerOpen || document.querySelector('.gx-appbar:focus-within, .blur-nav:focus-within, .gx-category-picker:focus-within, .gx-category-picker__list')) { this.scrollAnchor = y; return }
+      const distance = y - this.scrollAnchor
+      if (Math.abs(distance) < 12) return
+      state.barsHidden = distance > 0
+      this.scrollAnchor = y
+    }
+    this.onPageFocus = () => { state.barsHidden = false; this.scrollAnchor = window.scrollY }
+    window.addEventListener('scroll', this.onPageScroll, { passive: true })
+    window.addEventListener('focusin', this.onPageFocus)
     this.stopLocalization = startLocalization()
     document.documentElement.dataset.theme = state.theme
     document.documentElement.classList.toggle("gx-ios-safari", appDownloadPlatform() === "ios" && navigator.standalone !== true)
@@ -195,6 +211,8 @@ createApp({
     })
   },
   beforeUnmount() {
+    window.removeEventListener('scroll', this.onPageScroll)
+    window.removeEventListener('focusin', this.onPageFocus)
     this.stopLocalization?.()
     reconnectEnabled = false
     clearTimeout(reconnectTimer)
@@ -204,7 +222,7 @@ createApp({
     deviceRestart.stop()
   },
   template: `
-    <div class="gx-app" :class="{'gx-nav-pinned':state.navPinned}" :inert="state.updateRestarting" @change.capture="toggleHaptic">
+    <div class="gx-app" :class="{'gx-nav-pinned':state.navPinned, 'gx-bars-hidden':state.barsHidden}" :inert="state.updateRestarting" @change.capture="toggleHaptic">
       <AppDownloadReminder v-if="route.path === '/' && !state.loading && !state.updateRestarting && (state.monitorMode !== 'local' || authState.status === 'authenticated')" />
       <header class="gx-appbar">
         <button type="button" class="gx-icon-btn gx-appbar__back gx-back-btn" aria-label="Back" @click="routeBack"><i class="bi bi-arrow-left"></i></button>

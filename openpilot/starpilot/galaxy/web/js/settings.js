@@ -475,7 +475,7 @@ export const SettingsPage = {
     },
     expandedControlSection() {
       const selected = this.state.openControlSection
-      if (selected === null) return this.controlSectionIds[0] || null
+      if (selected === null) return this.controlCategory.id === "driving" ? null : (this.controlSectionIds[0] || null)
       return this.controlSectionIds.includes(selected) ? selected : null
     },
     visibleSections() {

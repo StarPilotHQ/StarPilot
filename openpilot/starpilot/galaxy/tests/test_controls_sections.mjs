@@ -16,7 +16,9 @@ for (const name of ['controlGroups', 'controlSectionIds', 'expandedControlSectio
 }
 const select = id => SettingsPage.methods.toggleControlSection.call(context, id)
 assert.deepEqual(context.controlSectionIds, ['lateral', 'wheel', 'tools'], 'empty and Advanced-only sections are hidden')
-assert.equal(context.expandedControlSection, 'lateral', 'the first visible settings section opens by default')
+assert.equal(context.expandedControlSection, null, 'Driving sections start collapsed')
+select('lateral')
+assert.equal(context.expandedControlSection, 'lateral', 'a Driving section can be opened')
 select('wheel')
 assert.equal(context.expandedControlSection, 'wheel')
 select('tools')
