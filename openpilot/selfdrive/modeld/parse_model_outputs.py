@@ -4,7 +4,8 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 def safe_exp(x, out=None):
   # exp(11) still fits in float16. Floating arrays already have a lower bound of -inf.
   if type(x) is np.ndarray and x.dtype.kind == 'f':
-    return np.exp(np.minimum(x, 11), out=out)
+    bounded = np.minimum(x, 11)
+    return np.exp(bounded, out=bounded if out is None and x.ndim else out)
   return np.exp(np.clip(x, -np.inf, 11), out=out)
 
 def sigmoid(x):
