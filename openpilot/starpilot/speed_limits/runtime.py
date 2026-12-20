@@ -592,6 +592,10 @@ class Runtime:
     result = comp.step(self.state, frame)
     self.state = result.state
     self.advance.observe(result)
+    # A preview can supply a different limit for adoption than the one on the current road.
+    current_selection = result.selection
+    if current_selection is None or frame.adoption_observations is not None:
+      current_selection = sel.select_limit(frame.observations, frame.selection_policy)
     if not result.errors and result.acceptance is not None:
       accepted = self.state.acceptance.accepted
       encounter = self.advance.encounter
@@ -599,11 +603,11 @@ class Runtime:
       if result.acceptance.history_write is not None and not provisional:
         self.history_limit = accepted
       elif accepted is not None and accepted != self.history_limit and result.selection is not None:
-        current = sel.select_limit(frame.observations, frame.selection_policy).observation.candidate
+        current = current_selection.observation.candidate
         if current is not None and current == result.selection.observation.candidate and current.speed_mps == accepted.candidate.speed_mps:
           self.history_limit = accepted
     if self.state.acceptance.presentation is None and self.advance.encounter is not None:
-      current = sel.select_limit(frame.observations, frame.selection_policy).observation.candidate
+      current = current_selection.observation.candidate
       if current is not None and (self.current_presentation is None or self.current_presentation.candidate != current):
         identity = self.state.acceptance.next_presentation_id
         self.current_presentation = acc.Presentation(identity, current)
@@ -617,7 +621,7 @@ class Runtime:
       self.ledger = completed.state
     command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None
     result = replace(result, state=self.state)
-    message = self._message(now_ns, result, sm, frame)
+    message = self._message(now_ns, result, sm, frame, current_selection)
     if action_result is not None and action_result.status == 'resolved':
       self._ui_receipt = (request.sequence_id, str(message.slcState.actionStatus)) if request is not None else None
       state = message.slcState
@@ -712,12 +716,11 @@ class Runtime:
     record.targetMps = target
     return command
 
-  def _message(self, now_ns: int, result: comp.Result, sm, frame: comp.Frame):
+  def _message(self, now_ns: int, result: comp.Result, sm, frame: comp.Frame, current_selection: sel.Selection):
     message = messaging.new_message("slcState")
     message.logMonoTime = now_ns
     message.valid = not result.errors
     state = message.slcState
-    current_selection = sel.select_limit(frame.observations, frame.selection_policy)
     state.sessionId = self.session_id
     # Display metadata is copied from the same qualified inputs used by selection.
     enabled_sources = (set(self.settings.selection.slots) if self.settings.selection.mode == sel.SelectionMode.ORDERED
