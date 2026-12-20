@@ -5,10 +5,11 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.lateral.model_turn_assist import (
-  CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_SWEPT_EXIT, _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
+  CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_RELEASE_SPEED, CURVATURE_HOLD_SWEPT_EXIT,
+  _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
 )
 
-UNLOCK_SPEED = 2 * CV.MPH_TO_MS
+CRAWL_SPEED = 2 * CV.MPH_TO_MS
 
 
 class TurnUnlock:
@@ -18,6 +19,10 @@ class TurnUnlock:
   def reset(self):
     self.direction = 0
     self.unlocked = False
+    self.rolling_turn = False
+    self.rolling_used = False
+    self.last_frame = None
+    self.confirmations = 0
     self.driver_initiated = False
     self.ended = False
     self.swept = 0.0
@@ -36,24 +41,33 @@ class TurnUnlock:
       self.unlocked = self.driver_initiated = False
     if not valid or self.ended or not math.isfinite(cs.vEgo) or cs.vEgo < 0:
       return False
-    if self.unlocked and math.isfinite(curvature):
+    if (self.unlocked or self.rolling_turn) and math.isfinite(curvature):
       self.swept += max(cs.vEgo * curvature * direction, 0.0) * DT_CTRL
       if self.swept > CURVATURE_HOLD_SWEPT_EXIT and abs(curvature) < CURVATURE_HOLD_CONFIRM_MIN:
         self.ended = True
         self.unlocked = self.driver_initiated = False
         return False
-    if cs.vEgo <= UNLOCK_SPEED:
+    # A rolling turn needs measured steering into the signal. Speed alone only arms a crawl.
+    self.rolling_turn = bool(not self.unlocked and lateral_active and
+                             (not self.rolling_used or self.departure_demand > 0.) and
+                             1.5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED and math.isfinite(curvature) and
+                             curvature * direction > CURVATURE_HOLD_CONFIRM_MIN)
+    if self.rolling_turn:
+      self.departure = True
+    elif cs.vEgo <= CRAWL_SPEED:
+      self.rolling_used = False
       self.departure_demand = 0.
       self.unlocked = True
       self.departure = lateral_active
-    elif not lateral_active or cs.vEgo >= 3.:
+    elif not self.unlocked or not lateral_active or cs.vEgo >= 3.:
+      self.confirmations = 0
       self.departure = False
       self.departure_demand = 0.
     if not lateral_active:
       self.driver_initiated = False
     elif driver_confirmed:
       self.driver_initiated = True
-    return self.unlocked
+    return self.unlocked or self.rolling_turn
 
   def permits(self, *, unlocked, automatic, lateral_ready, stopping, driver_braking, blindspot):
     return bool(unlocked and lateral_ready and (self.driver_initiated or automatic) and
@@ -66,13 +80,18 @@ class TurnUnlock:
     self.departure_demand = 0.
     # A broken sequence must return to a crawl before it can build again.
     eligible = self.departure
-    if prior or (not admitted and cs.vEgo > UNLOCK_SPEED):
+    rolling = self.rolling_turn
+    confirmations = self.confirmations
+    self.confirmations = 0
+    limit = CURVATURE_HOLD_RELEASE_SPEED if rolling else 3.
+    if prior or (not admitted and cs.vEgo > CRAWL_SPEED):
       self.departure = False
     if (not admitted or not eligible or not direction or cs.standstill or cs.steeringDisengage or
-        not 1.5 < cs.vEgo < 3. or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
+        not 1.5 < cs.vEgo < limit or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
         model.meta.laneChangeState != log.LaneChangeState.off or not 0. < demand < .017 or
-        (not prior and demand >= CURVATURE_HOLD_CONFIRM_MIN) or
-        not _plan_positions_are_finite(model) or get_plan_reach(model) < 3.):
+        (rolling and demand < CURVATURE_HOLD_CONFIRM_MIN) or
+        (not rolling and not prior and demand >= CURVATURE_HOLD_CONFIRM_MIN) or
+        not _plan_positions_are_finite(model) or get_plan_reach(model) < (7. if rolling else 3.)):
       return requested
 
     # Check the forecast rather than the injected turn desire.
@@ -87,13 +106,24 @@ class TurnUnlock:
           frame[log.Desire.laneChangeLeft] + frame[log.Desire.laneChangeRight] > .2):
         return requested
       confidence += frame[turn]
-    support = _plan_dual_probe(model, 1.5, 3.) * direction
+    support = (_plan_dual_probe(model, 4., 7.) if rolling else _plan_dual_probe(model, 1.5, 3.)) * direction
     if confidence < 1.5 or not math.isfinite(support) or support < .03 or support <= demand:
       return requested
 
+    if rolling:
+      # Only start while the request has room for the bounded ramp.
+      if not prior and (demand > .011 or confidence < 2.4 or cs.aEgo < .2):
+        return requested
+      # Count distinct model frames, not repeated controls ticks.
+      self.confirmations = confirmations + int(model.frameId != self.last_frame)
+      self.last_frame = model.frameId
+      if self.confirmations < 3:
+        return requested
+      self.rolling_used = True
+
     # Ramp the combined request so each model update takes over the extra curvature as it catches up.
     ramp = (prior or demand) + .025 * DT_CTRL
-    cap = .006 * min(1., (3. - cs.vEgo) * 2.)
+    cap = .006 * min(1., (limit - cs.vEgo) * 2.)
     extra = max(0., min(cap, demand, (support - demand) * .5, min(.017, ramp) - demand))
     self.departure = True
     self.departure_demand = demand + extra

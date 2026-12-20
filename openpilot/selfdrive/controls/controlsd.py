@@ -717,11 +717,13 @@ class Controls:
       and not CS.steerFaultPermanent
       and CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
     )
-    if not assist and self.turn_unlock.departure:
+    if self.turn_unlock.departure and (not assist or self.turn_unlock.rolling_turn):
       new_desired_curvature = self.turn_unlock.departure_curvature(
         CS, model_v2, new_desired_curvature,
         admitted=bool(turn_admitted and automatic_turn and self.vehicle_startup_preferences.turn_assist and
                       rolling and not self.sm.valid['lateralManeuverPlan']))
+    # Keep the dedicated crawl hold separate from the shared rolling ramp.
+    turn_admitted = turn_admitted and not self.turn_unlock.rolling_turn
     if assist_ready and rolling and not CS.standstill:
       self.model_turn_assist.curvature = self.curvature
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(self.model_turn_assist.twitch_guard_armed, v_ego, CS.standstill)
