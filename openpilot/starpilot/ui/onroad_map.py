@@ -358,12 +358,15 @@ def split_route(route: np.ndarray | None, position: tuple[float, float]) -> tupl
   """(driven, ahead) world polylines, split at the point on the route nearest the car."""
   if route is None or len(route) < 2:
     return None, None
-  a, b = route[:-1], route[1:]
-  ab = b - a
-  t = np.clip(np.einsum("ij,ij->i", np.asarray(position) - a, ab) / np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12), 0, 1)
-  nearest = a + ab * t[:, None]
-  index = int(np.argmin(np.hypot(*(nearest - position).T)))
-  split = nearest[index]
+  # Project each segment in separate columns to avoid broadcasting the
+  # position over two full route matrices on every guidance refresh.
+  x, y = route[:-1].T
+  dx, dy = (route[1:] - route[:-1]).T
+  px, py = np.asarray(position)
+  t = np.clip(((px - x) * dx + (py - y) * dy) / np.maximum(dx * dx + dy * dy, 1e-12), 0, 1)
+  nx, ny = x + dx * t, y + dy * t
+  index = int(np.argmin(np.hypot(nx - px, ny - py)))
+  split = (nx[index], ny[index])
   return np.vstack((route[:index + 1], split)), np.vstack((split, route[index + 1:]))
 
 
