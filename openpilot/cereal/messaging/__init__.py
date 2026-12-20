@@ -69,13 +69,12 @@ def log_from_bytes(dat: bytes, struct: capnp.lib.capnp._StructModule = log.Event
     return msg
 
 
-def new_message(service: str | None, size: int | None = None, **kwargs) -> capnp.lib.capnp._DynamicStructBuilder:
-  args = {
-    'valid': False,
-    'logMonoTime': int(time.monotonic() * 1e9),
-    **kwargs
-  }
-  dat = log.Event.new_message(**args)
+def new_message(service: str | None, size: int | None = None, *, valid: bool = False, **kwargs) -> capnp.lib.capnp._DynamicStructBuilder:
+  now = int(time.monotonic() * 1e9)
+  if kwargs:
+    dat = log.Event.new_message(**{'valid': valid, 'logMonoTime': now, **kwargs})
+  else:
+    dat = log.Event.new_message(valid=valid, logMonoTime=now)
   if service is not None:
     if size is None:
       dat.init(service)
