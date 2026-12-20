@@ -122,10 +122,13 @@ def arc_bar_pts(r_mid: float, thickness: float,
   # start cap at a0
   cap_start = get_cap(True, a0_deg)
 
-  pts = np.concatenate((outer, cap_end, inner, cap_start, outer[:1]), dtype=np.float32)
-
-  # Rotate to start from middle of cap for proper triangulation
-  pts = np.roll(pts, cap_segs, axis=0)
+  # Start in the middle of the cap for triangulation. The closing point counts toward the rotation.
+  if cap_segs:
+    split = len(cap_start) - cap_segs + 1
+    parts = (cap_start[split:], outer[:1], outer, cap_end, inner, cap_start[:split])
+  else:
+    parts = (outer, cap_end, inner, outer[:1])
+  pts = np.concatenate(parts, dtype=np.float32)
 
   if DEBUG:
     n = len(pts)
@@ -190,7 +193,7 @@ class TorqueBar(Widget):
       torque = (lateral_acceleration + accel_diff) / max_lateral_acceleration if car_control.latActive else 0.0
     else:
       torque = -ui_state.sm['carOutput'].actuatorsOutput.torque
-    self._torque_filter.update(float(np.clip(np.nan_to_num(torque), -1, 1)))
+    self._torque_filter.update(0.0 if math.isnan(torque) else max(-1.0, min(1.0, float(torque))))
 
   def _render(self, rect: rl.Rectangle) -> None:
     # adjust y pos with torque
