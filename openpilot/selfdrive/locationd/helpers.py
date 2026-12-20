@@ -159,6 +159,11 @@ class CalibratedAttitude(NamedTuple):
   angular_velocity: Measurement
 
 
+class CalibratedDynamics(NamedTuple):
+  acceleration: Measurement
+  angular_velocity: Measurement
+
+
 class PoseCalibrator:
   def __init__(self):
     self.calib_valid = False
@@ -181,6 +186,10 @@ class PoseCalibrator:
   def calibrated_attitude(self, msg: log.DeviceMotion) -> CalibratedAttitude:
     orientation = self._ned_from_calib(Measurement.from_measurement_xyz(msg.orientationNED))
     return CalibratedAttitude(orientation, self.calibrated_angular_velocity(msg))
+
+  def calibrated_dynamics(self, msg: log.DeviceMotion) -> CalibratedDynamics:
+    acceleration = self._transform_calib_from_device(Measurement.from_measurement_xyz(msg.accelerationDevice))
+    return CalibratedDynamics(acceleration, self.calibrated_angular_velocity(msg))
 
   def build_calibrated_pose(self, pose: Pose) -> Pose:
     ned_from_calib_euler = self._ned_from_calib(pose.orientation)

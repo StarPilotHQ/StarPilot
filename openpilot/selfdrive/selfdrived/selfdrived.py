@@ -27,7 +27,7 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.starpilot.gps.source import observation as gps_observation
 
 from openpilot.selfdrive.car.car_events import CarEvents
-from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+from openpilot.selfdrive.locationd.helpers import CalibratedDynamics, PoseCalibrator
 from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, EngagementAlert, Priority as AlertPriority
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
@@ -158,7 +158,7 @@ class SelfdriveD:
     self.preap_bus1_tripped = False
 
     self.pose_calibrator = PoseCalibrator()
-    self.calibrated_pose: Pose | None = None
+    self.calibrated_pose: CalibratedDynamics | None = None
     self.excessive_actuation_check = ExcessiveActuationCheck()
     self.excessive_actuation = self.params.get("Offroad_ExcessiveActuation") is not None
     self._refresh_chestnut_status()
@@ -573,8 +573,7 @@ class SelfdriveD:
     if self.sm.updated['extrinsicsCalibration']:
       self.pose_calibrator.feed_extrinsics_calibration(self.sm['extrinsicsCalibration'])
     if self.sm.updated['deviceMotion']:
-      device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
-      self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
+      self.calibrated_pose = self.pose_calibrator.calibrated_dynamics(self.sm['deviceMotion'])
 
     for i, pandaState in enumerate(self.sm['pandaStates']):
       # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
