@@ -17,7 +17,7 @@ VECTOR_BYTES = (COMMANDS + 1) * 4
 PACKET_SIZE = HEADER.size + VECTOR_BYTES + SIZE * SIZE
 MAP_AGE_NS = 500_000_000
 APPLIED = 'navModelApplied'
-APPLIED_HEADER = struct.Struct('<Q?')  # monotonic ns of the model frame, map given to it
+APPLIED_HEADER = struct.Struct('<Q?H')  # monotonic ns of the model frame, map given to it, age of that map in ms
 APPLIED_AGE_NS = 200_000_000
 MANEUVER_AGE_NS = 2_000_000_000
 NAV_AGE_NS = MANEUVER_AGE_NS - MAP_AGE_NS  # what goes into a packet stays under the limit while the packet is held
@@ -133,7 +133,8 @@ class ModelFeed:
       desire[list(TURN_DESIRES)] = 0.
     if self.applied is not None:
       try:
-        self.applied.send(APPLIED_HEADER.pack(now_ns, image is not None))
+        age = (now_ns - HEADER.unpack_from(self.packet)[0]) // 1_000_000 if image is not None else 0
+        self.applied.send(APPLIED_HEADER.pack(now_ns, image is not None, min(max(age, 0), 65535)))
       except Exception:
         pass
 
@@ -159,7 +160,7 @@ class PlanFeed:
     try:
       note = self.sock.receive(non_blocking=True)
       if note is not None:
-        self.stamp, self.valid = APPLIED_HEADER.unpack(note) if len(note) == APPLIED_HEADER.size else (0, False)
+        self.stamp, self.valid = APPLIED_HEADER.unpack(note)[:2] if len(note) == APPLIED_HEADER.size else (0, False)
     except Exception:
       self.valid = False
     now_ns = time.monotonic_ns() if now_ns is None else now_ns

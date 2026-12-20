@@ -76,7 +76,7 @@ class StarPortLogsReaderTest(unittest.TestCase):
 
   def test_missing_directory_is_an_empty_listing(self):
     reader = StarPortLogs(self.root / "absent")
-    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": [], "view3d": []})
+    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": [], "view3d": [], "navModel": []})
 
   def test_3d_live_view_logs_are_listed_on_their_own_newest_first_served_and_bundled(self):
     names = ["view3d.1.jsonl", "view3d-2026-12-12-180000.jsonl", "view3d-2026-12-13-171004.jsonl", "view3d-2026-12-14-093512.jsonl"]
@@ -93,6 +93,23 @@ class StarPortLogsReaderTest(unittest.TestCase):
     with zipfile.ZipFile(io.BytesIO(self.reader.bundle()[1])) as archive:
       bundled = [name.removeprefix("logs/") for name in archive.namelist() if name.startswith("logs/view3d")]
     self.assertEqual(sorted(bundled), sorted(names[1:]))
+
+
+  def test_nav_model_logs_are_listed_on_their_own_newest_first_and_served_but_not_bundled(self):
+    names = ["navmodel-2026-12-19-120000.jsonl", "navmodel-2026-12-20-123600.jsonl", "navmodel-2026-12-20-163800-2.jsonl"]
+    for age, name in enumerate(reversed(names)):
+      (self.logs / name).write_text('{"event":"tick"}\n')
+      os.utime(self.logs / name, (1_800_000_000 - age * 3600,) * 2)
+    (self.logs / "navmodel-notes.jsonl").write_text("x\n")
+    listing = self.reader.list()
+    self.assertEqual([item["name"] for item in listing["navModel"]], list(reversed(names)))
+    self.assertEqual(listing["view3d"], [])
+    self.assertNotIn("navmodel-notes.jsonl", [item["name"] for item in listing["others"] + listing["navModel"]])
+    self.assertEqual(self.reader.file(names[-1]), (names[-1], b'{"event":"tick"}\n'))
+    with self.assertRaises(LogMissing):
+      self.reader.file("navmodel-notes.jsonl")
+    with zipfile.ZipFile(io.BytesIO(self.reader.bundle()[1])) as archive:
+      self.assertEqual([name for name in archive.namelist() if "navmodel" in name], [])
 
 
 class StarPortLogsHTTPTest(unittest.TestCase):
