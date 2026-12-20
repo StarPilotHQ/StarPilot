@@ -100,19 +100,19 @@ def draw_segments(image: np.ndarray, starts: np.ndarray, ends: np.ndarray, radii
   high = np.minimum(np.ceil(np.maximum(starts, ends) + reach), [image.shape[1] - 1, image.shape[0] - 1]).astype(int)
   # Cull offscreen segments in one pass, then loop over plain Python floats.
   visible = np.flatnonzero((high >= low).all(axis=1))
-  round_caps = np.ones((len(starts), 2), dtype=bool) if caps is None else caps
+  pixels = np.arange(max(image.shape[:2]), dtype=np.float64)
   for i, (sx, sy), (ex, ey), (x0, y0), (x1, y1), radius in zip(visible.tolist(), starts[visible].tolist(), ends[visible].tolist(),
                                                                low[visible].tolist(), high[visible].tolist(), radii[visible].tolist(),
                                                                strict=True):
     dx, dy = ex - sx, ey - sy
-    px = np.arange(x0, x1 + 1) + (0.5 - sx)
-    py = (np.arange(y0, y1 + 1) + (0.5 - sy))[:, None]
+    px = pixels[x0:x1 + 1] + (0.5 - sx)
+    py = (pixels[y0:y1 + 1] + (0.5 - sy))[:, None]
     along = (px * dx + py * dy) / max(dx * dx + dy * dy, 1e-12)
-    t = np.clip(along, 0, 1)
-    alpha = np.clip(radius + 0.5 - np.hypot(px - t * dx, py - t * dy), 0, 1)
-    if not round_caps[i, 0]:
+    t = along.clip(0, 1)
+    alpha = (radius + 0.5 - np.hypot(px - t * dx, py - t * dy)).clip(0, 1)
+    if caps is not None and not caps[i, 0]:
       alpha = alpha * (along >= 0)
-    if not round_caps[i, 1]:
+    if caps is not None and not caps[i, 1]:
       alpha = alpha * (along <= 1)
     view = image[y0:y1 + 1, x0:x1 + 1]
     if overlay:
