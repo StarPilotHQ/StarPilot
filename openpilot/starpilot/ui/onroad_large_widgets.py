@@ -278,11 +278,12 @@ class SteeringWheelWidget:
       cx, cy = horizon_wheel_center(state)
       size = widget_size(state.customization, 'large', 'steering_wheel')[0] * 104 / 192
       texture = gui_app.texture('icons_mici/wheel.png')
-      color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+      color = self._feedback.wheel_color(state)
       rotate = placement(state.customization, 'large', 'steering_wheel').get('rotate', False)
       angle = state.wheel_rotation if rotate and math.isfinite(state.wheel_rotation) else 0.
+      alpha = 255 if state.appearance.wheel_brake_lights and state.brake_lights else 245
       rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(cx, cy, size, size),
-                          rl.Vector2(size / 2, size / 2), angle, rl.Color(*color, 245))
+                          rl.Vector2(size / 2, size / 2), angle, rl.Color(*color, alpha))
       return
     if self._texture is None:
       self.prepare()
@@ -295,7 +296,7 @@ class SteeringWheelWidget:
     border = rl.Color(*rgba(state.customization, "cardBorder", "large", "steering_wheel"))
     if border.a:
       rl.draw_ring(rl.Vector2(x + radius, y + radius), radius - 3, radius, 0, 360, 64, border)
-    feedback = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+    feedback = self._feedback.wheel_color(state)
     color = rl.Color(*feedback, 255)
     rotation = state.wheel_rotation if placement(state.customization, 'large', 'steering_wheel').get('rotate', False) else 0.0
     rotation = rotation if math.isfinite(rotation) else 0.0

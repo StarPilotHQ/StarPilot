@@ -190,6 +190,8 @@ class Keyboard(Widget):
         key_rect = rl.Rectangle(start_x, row_y_start + row * (key_height + v_space), new_width, key_height)
         start_x += new_width
 
+        if key == ENTER_KEY:
+          self._all_keys[key].disabled_reason = f"Enter at least {self._min_text_size} characters to continue."
         is_enabled = key != ENTER_KEY or len(self._input_box.text) >= self._min_text_size
 
         if key == BACKSPACE_KEY and self._all_keys[BACKSPACE_KEY].is_pressed and not self._backspace_pressed:

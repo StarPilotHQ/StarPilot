@@ -195,6 +195,8 @@ def test_params_thread_keeps_button_personality_until_saved_value_changes():
   drive = fixture(None)
   drive.aol_replay = False
   drive.refresh_saved_driving_mode = Mock()
+  drive.switchback_setting_ns = 0
+  drive.toyota_dashboard_gap = False
   drive._personality_param, drive.personality = 0, 1
   for saved, expected in ((0, 1), (2, 2)):
     with (

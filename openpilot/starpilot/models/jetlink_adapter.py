@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import os
+from pathlib import Path
 import time
 
 API = 4  # the jetlink.openpilot API this adapter is written to
@@ -47,6 +48,18 @@ def aol_in_control(intent, alive, axes, waiting=False) -> bool:
 
 
 @functools.cache
+def drop_comma_copy(root, sha256) -> bool:
+  """Delete the comma's downloaded ONNX for this model, if it has one."""
+  from openpilot.starpilot.models.jetlink_catalog import SHA
+  if not isinstance(sha256, str) or not SHA.fullmatch(sha256):
+    return False
+  path = Path(root) / "jetlink" / f"{sha256[:16]}.onnx"
+  if path.is_symlink() or not path.is_file():
+    return False
+  path.unlink()
+  return True
+
+
 def _adapter_class():
   from jetlink.openpilot.interface import Keys
   from jetlink.openpilot.stock import Stock
@@ -64,6 +77,15 @@ def _adapter_class():
     def model_root(self):
       from openpilot.starpilot.models.manager import ROOT
       return ROOT
+
+    def put(self, key, value, *, block=False):
+      super().put(key, value, block=block)
+      # the Jetson has built this model's engine, so the comma's copy of its ONNX is no longer needed
+      if key == self.KEYS.spec and isinstance(value, dict) and value.get("ready") is True:
+        try:
+          drop_comma_copy(self.model_root(), value.get("sha256"))
+        except OSError:
+          self.log.exception("jetlink: could not remove the comma's copy of the built model")
 
     def engaged(self, sm) -> bool:
       # openpilot, or aol_in_control(); Stock.in_control() answers True if this raises. AOL's reader is built and

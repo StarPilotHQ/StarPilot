@@ -33,7 +33,7 @@ from openpilot.starpilot.aol.tests.stock_lateral_test_helpers import authority_c
 def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, offset, fixed, engage_on_set,
                                                                stop_and_resume=False, candidate=CAR.VOLKSWAGEN_GOLF_MK7,
                                                                brake_held_engagement=False, creep_start=False, early_brake=False,
-                                                               parked_boot=False, cruise_cancel=False, main_cycle=False,
+                                                               parked_boot=False, cruise_cancel=False, main_cycle=False, main_off_tick=45,
                                                                pq_eps_pause=False, pq_real_fault=False, native_phase=0, delayed_heartbeat=False,
                                                                manual_speed_withdrawal=False, cold_creep=False, cancel_override=False, reverse_boot=False,
                                                                reverse_unbraked=False, cancel_axis_delay=0,
@@ -52,7 +52,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     params = Params()
     params.put_bool('AlwaysOnLateral', True, block=True)
     params.put('MainCruiseButtonControl', 0, block=True)
-    params.put('AolBrakePauseSpeedMps', 0. if route2c_start else 5., block=True)
+    params.put('AolBrakePauseSpeedMps', 0. if route2c_start or selector_case == 'braked_early' else 5., block=True)
     params.put_bool('AlphaLongitudinalEnabled', alpha, block=True)
     fp = {bus: {} for bus in range(8)}
     if gearbox != 'manual':
@@ -90,6 +90,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     cleanup.callback(case.doCleanups)
     # The harness marks its SD CP. Card must independently finalize the original normal factory CP.
     card_cp = structs.CarParams(**cp.to_dict())
+    if alpha and not pq and not forward_camera:
+      cp.safetyConfigs[-1].safetyParam |= 0x40
     sd, controls, step = case._authority_callers(False, cp=cp, genuine_events=True)
     card = card_module.Car(CI=CarInterface(card_cp), RI=CarInterface.RadarInterface(card_cp))
     assert card.CP.to_dict() == sd.CP.to_dict()
@@ -185,7 +187,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     cleanup.callback(native.init_tests)
     native.init_tests()
     native.set_alternative_experience(32)
-    native.set_safety_hooks(21 if pq else 15, (24 if gearbox == 'manual' else 40 if gearbox == 'direct' else 8) | int(alpha))
+    native.set_safety_hooks(21 if pq else 15, card.CP.safetyConfigs[-1].safetyParam)
     native.set_aol_test_heartbeat(not parked_boot)
     card.CI.update([])
     dbc = ParsedDBC('vw_pq' if pq else 'vw_mqb')
@@ -216,17 +218,24 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if startup_brake and startup_brake_tick is None and require_value(card.aol_card_intent).startup_release_ns:
         startup_brake_tick = tick
       startup_braking = startup_brake_tick is not None and tick < startup_brake_tick + startup_brake_ticks
-      brake = (startup_braking or ((60 if early_brake else 65) <= tick < 75 and not (startup_floor_dip or startup_brake or eps_after_esc is not None)) or
+      braked_shift = selector_case in ('braked', 'braked_early')
+      brake = ((braked_shift and (38 <= tick < 59 or 68 <= tick < 84)) or
+               startup_braking or ((60 if early_brake else 65) <= tick < 75 and not (startup_floor_dip or startup_brake or eps_after_esc is not None)) or
                (brake_held_engagement and tick < 29) or (reverse_boot and not reverse_unbraked and tick < 40) or
                (brake_in_reverse and 91 <= tick < 94) or (selector_case == 'transition_belt' and 44 <= tick < 81))
       reverse = 85 <= tick < 95 or (reverse_boot and tick < 35)
       if route2c_start:
         reverse = 20 <= tick < 35 or 85 <= tick < 95
+      main_off = main_cycle and main_off_tick <= tick < 50
       raw_selector = 6 if reverse else 8
       if selector_case is not None and tick >= 44:
         raw_selector = (0 if selector_case == 'unpreceded' else 7 if tick < 46 else 6 if tick < 51 else
                         15 if selector_case == 'fault' else 0 if selector_case == 'persistent' or tick < 55 else
                         5 if tick < 70 else 6 if tick < 81 else 8)
+
+      if braked_shift:
+        reverse = 44 <= tick < 81
+        raw_selector = 7 if 44 <= tick < 56 or 73 <= tick < 81 else 6 if 56 <= tick < 73 else 8
 
       ordinary = engage_on_set and 21 <= tick < (55 if cruise_cancel else 65)
       startup_steering = (route2c_start and 30 <= tick < 40) or (startup_pcm_refresh and 33 <= tick < 39)
@@ -237,7 +246,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         esc_case in ('active_override', 'active_override_fault', 'active') or eps_after_esc is not None) or stacked_eps_pause and 57 <= tick < 60
       overrides = {
         'ESP_21': {'ESP_Tastung_passiv': int(esc_disabled), 'ESP_Eingriff': int(traction_active)},
-        'TSK_06': {'TSK_Status': 0 if main_cycle and 45 <= tick < 50 else 3 if ordinary and not alpha else 2},
+        'TSK_06': {'TSK_Status': 0 if main_off else 3 if ordinary and not alpha else 2},
         'LH_EPS_03': {'EPS_HCA_Status': eps_after_esc if eps_after_esc is not None and 54 <= tick < 62 else 3, 'EPS_Lenkmoment':
           100 if startup_steering or traction_override or (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
         'Motor_20': {'MO_Fahrpedalrohwert_01': 20 if traction_override or cancel_override and 48 <= tick < 65 else 0},
@@ -247,11 +256,12 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         'Gateway_72': {'BCM1_Rueckfahrlicht_Schalter': int(reverse)},
         'Motor_EV_01': {'MO_Waehlpos': 3 if reverse else 5},
         'ESP_19': dict.fromkeys(('ESP_VL_Radgeschw_02', 'ESP_VR_Radgeschw_02', 'ESP_HL_Radgeschw_02', 'ESP_HR_Radgeschw_02'),
+                                      3.6 if selector_case == 'braked_early' else
                                       (72 if tick < 12 else 0 if tick < 20 else 1 if tick < 24 else 2 if tick < 46 else 72) if creep_start else
                                       0 if (stop_and_resume and 45 <= tick < 56) or (brake_held_engagement and tick < 30) else
                                       0 if parked_boot and tick < 30 else 2 if cold_creep else 16 if manual_speed_withdrawal and 45 <= tick < 65 else 72),
         'Airbag_02': {'AB_Gurtschloss_FA': 0 if 105 <= tick < 111 or selector_case == 'transition_belt' and 40 <= tick < 81 else 3},
-        'GRA_ACC_01': {'GRA_Abbrechen': int(cruise_cancel and tick == 55), 'GRA_Hauptschalter': int(not main_cycle or not 45 <= tick < 50),
+        'GRA_ACC_01': {'GRA_Abbrechen': int(cruise_cancel and tick == 55), 'GRA_Hauptschalter': int(not main_off),
                        'GRA_Tip_Setzen': int(esc_case == 'disabled' and tick == 48 or
                                             engage_on_set and (tick in (20, 50) if creep_start else tick == 20))},
         'ACC_02': {'ACC_Gesetzte_Zeitluecke': 1},
@@ -263,14 +273,14 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         overrides = {
           'Motor_2': {'MO2_Sta_GRA': int(ordinary and not alpha), 'MO2_BLS': int(brake)},
           'Motor_3': {'MO3_Pedalwert': 0},
-          'Motor_5': {'MO5_GRA_Hauptsch': int(not main_cycle or not 45 <= tick < 50)},
+          'Motor_5': {'MO5_GRA_Hauptsch': int(not main_off)},
           'Lenkhilfe_2': {'LH2_Sta_HCA': 2 if pq_real_fault and tick == 60 else 4 if pq_eps_pause and 45 <= tick < 50 else 3},
           'Lenkhilfe_3': {'LH3_LM': 100 if (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
           'Getriebe_1': {'GE1_Wahl_Pos': 7 if reverse else 5},
           'Bremse_1': {'BR1_Rad_kmh': 0 if (parked_boot or brake_held_engagement) and tick < 30 else 72},
           'Airbag_1': {'Gurtschalter_Fahrer': int(not 105 <= tick < 111)},
           'GRA_Neu': {'GRA_Abbrechen': int(cruise_cancel and tick == 55),
-                      'GRA_Hauptschalt': int(not main_cycle or not 45 <= tick < 50),
+                      'GRA_Hauptschalt': int(not main_off),
                       'GRA_Neu_Setzen': int(engage_on_set and tick == 20)},
         }
       incoming = []
@@ -290,6 +300,17 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         native.set_aol_test_heartbeat(bool((require_value(card.aol_card_intent).allowed_latch or request) and tick >= startup_block_until))
       native.aol_set_host_request(request)
       permission = native.aol_get_permission_mask()
+      if selector_case == 'braked_early' and tick == 44:
+        # Panda can see Neutral before Card publishes the first non-drive sample.
+        from dataclasses import replace
+        from openpilot.starpilot.aol.wire import decode_safety, encode_safety
+        previous = require_value(decode_safety(card.sm['aolSafetyWire']))
+        assert request == 1 and not permission and previous.lateralAllowed
+        stamp = now - 7_000_000
+        snapshot = messaging.new_message('aolSafetyWire', 0, valid=True, logMonoTime=stamp)
+        snapshot.aolSafetyWire = encode_safety(replace(previous, observedMonoTime=stamp, validUntilMonoTime=stamp + 200_000_000,
+                                                     lateralAllowed=bool(permission & 1), requestedLateral=bool(request & 1)))
+        card.sm.update_msgs(stamp / 1e9, [snapshot.as_reader()])
       if early_brake and tick == 60:
         incoming = [(address, data, bus) for address, data, bus in incoming if address not in ((0x288,) if pq else (0x106, 0x3BE))]
         if pq_real_fault:
@@ -411,8 +432,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           assert command.latActive and permission == 1
         if 44 <= tick < 81:
           assert not command.latActive and not command.longActive and not axis.desiredLateral and not axis.desiredLongitudinal
-        if selector_case in ('transition', 'transition_belt'):
-          if 51 <= tick < 55:
+        if braked_shift or selector_case in ('transition', 'transition_belt'):
+          if not braked_shift and 51 <= tick < 55:
             assert state.gearShifter == structs.CarState.GearShifter.neutral
           if 44 <= tick <= 80:
             assert require_value(card.aol_card_intent).allowed_latch, (tick, state.gearShifter, getattr(card.aol_card_intent, 'latch_clear_reason', None))
@@ -629,7 +650,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           raw_accel = ((data[4] & 7) << 8 | data[3]) if addr == 0x122 else ((data[7] << 3) | (data[6] >> 5))
           accel = raw_accel * 5 - 7220
           assert accepted == (accel == 3010)
-        elif pq and main_cycle and alpha and 45 <= tick < 50 and addr == 0x368:
+        elif pq and main_off and alpha and addr == 0x368:
           # Physical MAIN withdrawal precedes the next 10 Hz host acknowledgment.
           assert not accepted and not native.get_controls_allowed() and not permission & 2
         else:
@@ -727,6 +748,14 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       assert any(long_commands[50:65] if creep_start else long_commands[35:60])
     else:
       assert not any(long_commands)
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('gearbox', ('automatic', 'manual', 'direct'))
+@pytest.mark.parametrize('phase,shift', [(phase, 'braked') for phase in range(10)] + [(4, 'braked_early')])
+def test_mqb_braked_selector_retains_arm_across_neutral_and_reverse(alpha, gearbox, phase, shift):
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    gearbox, alpha, 0, False, False, selector_case=shift, native_phase=phase)
 
 
 @pytest.mark.parametrize('alpha,offset,selector_case', (
@@ -1406,3 +1435,15 @@ def test_manual_mqb_reverse_exit_waits_for_first_healthy_host_proof():
   owner.startup_ready = True  # observe_startup_readiness accepted the fresh Drive proof.
   owner.update(state, now_ns=11_500_000_000)
   assert owner.startup_arm_ns == 11_500_000_000 and owner.allowed_latch
+
+
+@pytest.mark.parametrize('gearbox', ('automatic', 'manual', 'direct'))
+@pytest.mark.parametrize('delayed', (False, True))
+def test_mqb_alpha_main_rearm_after_can(gearbox, delayed):
+  receipts = []
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    gearbox, True, 0, False, False, main_cycle=True, main_off_tick=45 if delayed else 39, heartbeat_after_can=True, delayed_heartbeat=delayed,
+    native_phase=1, receipt_sink=receipts)
+  assert any(row['host_request'] == 1 and row['permission_mask'] == 0 for row in receipts[50:62])
+  assert all(not row['control'].get('latActive') or row['permission_mask'] & 1 for row in receipts[50:65])
+  assert all(not row['control'].get('longActive') for row in receipts)

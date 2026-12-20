@@ -48,6 +48,7 @@ LANE_LINE_COLORS = {
 
 class ModelRenderer(PathMarkers, ModelGeometry, Widget):
   LINE_PX = (2, 4)
+  LEAD_LINE_PX = (3, 6)  # Large UI lead stroke scaled from 1080 to 240 px.
   LEAD_INFO_FONT = 32
 
   def __init__(self):

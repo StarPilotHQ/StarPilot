@@ -4,7 +4,8 @@ inline bool volkswagen_stock_aol_param(uint16_t param) {
   return (param == 8U) || (param == 24U) || (param == 40U);
 }
 inline bool volkswagen_long_aol_param(uint16_t param) {
-  return (param == 9U) || (param == 25U) || (param == 41U);
+  return (param == 9U) || (param == 25U) || (param == 41U) ||
+         (param == 0x49U) || (param == 0x59U) || (param == 0x69U);
 }
 inline constexpr AolSafetyProfile VOLKSWAGEN_LONG_AOL_PROFILE{15U, volkswagen_long_aol_param, true};
 inline constexpr AolSafetyProfile VOLKSWAGEN_STOCK_AOL_PROFILE{15U, volkswagen_stock_aol_param, true};
@@ -34,7 +35,7 @@ public:
       observed_first_request_ = scheduled_ = false;
     } else if (!observed_first_request_ && outcome.compatible && !outcome.session.empty() &&
                outcome.status && outcome.status->safety_mode == VOLKSWAGEN_LONG_AOL_PROFILE.mode &&
-               outcome.status->safety_param == 25U && plan.request_mask != 0U) {
+               (outcome.status->safety_param == 25U || outcome.status->safety_param == 0x59U) && plan.request_mask != 0U) {
       observed_first_request_ = true;
       scheduled_ = healthy && !ordinary_engaged && plan.request_mask == 1U && plan.retain_lateral_arm &&
                    outcome.status->request_mask == 1U && outcome.status->permission_mask == 0U;

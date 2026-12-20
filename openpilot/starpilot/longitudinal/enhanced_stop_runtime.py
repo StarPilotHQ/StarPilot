@@ -252,6 +252,7 @@ class EnhancedStopRuntime:
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
+                        secondary_lead=bool(sm['radarState'].leadTwo.present),
                         follow_model_stop=bool(state.experimentalMode and self.offset == 0),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
@@ -278,7 +279,7 @@ class EnhancedStopRuntime:
                               self.policy.queue_line is not None)):
         offset_ft = 4
       if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_CC_2018_2021 and is_bolt_pedal_profile(cp) and
-          perception_available and not (frame.lead_present or frame.tracking_lead or sm['radarState'].leadTwo.present or
+          perception_available and not (frame.lead_present or frame.tracking_lead or frame.secondary_lead or
                                         self.policy.queue_line is not None or self.policy.stop_requested or
                                         frame.model_should_stop or frame.standstill or frame.pedal_override or frame.resume_requested)):
         if (self.policy.sign_confirmed and not frame.dashboard_sign and vision_distance is not None and

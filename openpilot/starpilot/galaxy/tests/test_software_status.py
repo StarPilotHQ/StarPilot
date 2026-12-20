@@ -81,10 +81,9 @@ class SoftwareReaderTest(unittest.TestCase):
     self.params.put("UpdaterFastState", {"version": 1, "stage": "fetching", "detail": detail, "branch": "a" * 128}, block=True)
     self.assertEqual(self.reader.snapshot()["updater"]["fast"], {"stage": "fetching", "detail": detail})
     self.raw("UpdaterFastState", b"x" * 8193)
-    with self.assertRaises(SoftwareUnavailable):
-      self.reader.snapshot()
+    self.assertIsNone(self.reader.snapshot()["updater"]["fast"])
 
-  def test_oversized_symlink_and_replacement_fail_closed(self):
+  def test_oversized_and_symlink_fail_closed_but_atomic_replacement_is_readable(self):
     path = Path(self.params.get_param_path("Version"))
     path.write_bytes(b"x" * (MAX_FIELD_BYTES + 1))
     with self.assertRaises(SoftwareUnavailable):
@@ -105,8 +104,12 @@ class SoftwareReaderTest(unittest.TestCase):
         path.write_text("after")
       return value
     with mock.patch.object(SoftwareStatus, "_read", side_effect=replaced):
-      with self.assertRaises(SoftwareUnavailable):
-        self.reader.snapshot()
+      self.assertEqual(self.reader.snapshot()['installed']['version'], 'before')
+    self.assertEqual(self.reader.snapshot()['installed']['version'], 'after')
+
+  def test_utc_z_timestamp_is_accepted(self):
+    self.raw('LastUpdateTime', b'2026-11-01T12:00:00Z')
+    self.assertEqual(self.reader.snapshot()['updater']['lastSuccessAt'], '2026-11-01T12:00:00Z')
 
   def test_missing_default_store_is_not_created(self):
     with tempfile.TemporaryDirectory() as empty, mock.patch.dict("os.environ", {"PARAMS_ROOT": str(Path(empty) / "absent"),

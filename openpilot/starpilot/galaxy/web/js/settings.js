@@ -155,6 +155,8 @@ export function sentryMonitorStatus(data, error = "") {
   return { label: "Disarmed", tone: "disarmed", detail: subtitle }
 }
 
+const refreshDelay = page => page === "hub" ? 10000 : page === "sentry" ? 1500 : globalThis.__galaxyBluetooth ? 15000 : 5000
+
 export class SettingsFeed {
   constructor({ publish, unauthorized = () => { }, fetcher = (...args) => fetch(...args),
     later = (fn, ms) => setTimeout(fn, ms), cancelTimer = (id) => clearTimeout(id), cache = null }) {
@@ -168,12 +170,18 @@ export class SettingsFeed {
     this.saving = false
     this.page = "hub"
     this.data = null
+    this.served = null
     this.pending = null
     this.error = ""
+    this.visibility = () => {
+      if (!globalThis.document?.hidden && this.active && this.page !== "browser_preferences" && !this.pending && !this.request && !this.saving)
+        this.load(this.page, { keepData: true, quiet: true })
+    }
   }
 
   stop() {
     activeSettings.delete(this)
+    globalThis.document?.removeEventListener?.("visibilitychange", this.visibility)
     this.active = false
     this.generation++
     this.request?.abort()
@@ -192,6 +200,7 @@ export class SettingsFeed {
     this.stop()
     this.active = true
     activeSettings.add(this)
+    globalThis.document?.addEventListener?.("visibilitychange", this.visibility)
     this.page = page
     return this.load(page)
   }
@@ -273,9 +282,10 @@ export class SettingsFeed {
     const generation = this.generation
     this.pollTimer = this.later(() => {
       this.pollTimer = null
-      if (this.active && this.generation === generation && !this.pending && !this.request && !this.saving)
-        this.load(this.page, { keepData: true, quiet: true })
-    }, this.error ? 3000 : this.page === "hub" ? 10000 : 1500)
+      if (!this.active || this.generation !== generation || this.pending || this.request || this.saving) return
+      if (globalThis.document?.hidden) this.scheduleParkedRefresh()
+      else this.load(this.page, { keepData: true, quiet: true })
+    }, this.error ? 3000 : refreshDelay(this.page))
   }
 
   async load(page = this.page, { keepData = page === this.page && this.data !== null, quiet = keepData } = {}) {
@@ -285,6 +295,7 @@ export class SettingsFeed {
       this.stop()
       this.active = true
       activeSettings.add(this)
+      globalThis.document?.addEventListener?.("visibilitychange", this.visibility)
       this.page = page
       this.data = { page, title: "Browser preferences", rows: [], settingsMode: settingsPreference.mode }
       this.publish({ status: "ready", data: this.data, pending: null, error: "" })
@@ -300,13 +311,15 @@ export class SettingsFeed {
     else if (!keepData) this.data = null
     if (!quiet) this.publish({ status: cached ? "refreshing" : keepData ? "saving" : this.error ? "unavailable" : "loading", data: this.data, pending: null, error: this.error })
     const preferenceRevision = settingsPreference.revision
-    const operation = this.run((signal) => this.fetcher(`./api/settings/pages/${encodeURIComponent(page)}`,
+    const held = keepData && this.data === this.served && this.data?.page === page && this.data.view ? this.data : null
+    const operation = this.run((signal) => this.fetcher(`./api/settings/pages/${encodeURIComponent(page)}${held ? `?view=${encodeURIComponent(held.view)}` : ""}`,
       { credentials: "same-origin", cache: "no-store", signal }), { background: quiet })
     const attempt = this.generation
-    const data = await operation
+    const reply = await operation
+    const data = reply?.unchanged === true ? (reply.view === held?.view && this.data === held ? held : null) : reply
     if (data && this.active && this.generation === attempt && this.page === page) {
       if (preferenceRevision === settingsPreference.revision && !settingsPreference.saving && ['simple', 'advanced'].includes(data.settingsMode)) settingsPreference.mode = data.settingsMode
-      this.data = data
+      this.data = this.served = data
       this.cache?.set(page, data)
       this.error = ""
       this.publish({ status: "ready", data, pending: null, error: "" })
@@ -374,7 +387,7 @@ export class SettingsFeed {
     }
     if (this.active && this.generation === attempt) {
       if (result?.saved === true && result.page?.page === page && result.page?.view) {
-        this.data = result.page
+        this.data = this.served = result.page
         this.cache?.set(page, result.page)
         this.error = ""
         this.publish({ status: "ready", data: this.data, pending: null, error: "" })

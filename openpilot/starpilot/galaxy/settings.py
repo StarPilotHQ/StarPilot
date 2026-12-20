@@ -56,6 +56,8 @@ MAX_VIEWS = 64
 MAX_INTENTS = 64
 TTL = 60.0
 ALPHA_STATUS_TTL = 5.0
+READ_CONTEXT_TTL = 0.5
+CHILD_PAGES_TTL = 5.0
 
 # Android Auto lists binary controls only.
 CAR_CONTROL_SECTIONS = (
@@ -400,6 +402,7 @@ class _View:
   rows: tuple[FeatureRow, ...]
   cp_raw: bytes | None
   expires: float
+  digest: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -612,8 +615,9 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
 
 
 class SettingsGateway:
-  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None):
+  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None, share_reads=False):
     self.params = params
+    self.share_reads = share_reads
     self.context = context if context is not None else LiveContextSource(params)
     self.clock = clock
     self.starport = starport
@@ -623,6 +627,9 @@ class SettingsGateway:
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
     self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
+    self._cache_lock = threading.RLock()
+    self._read = (None, float("-inf"))
+    self._children = (None, float("-inf"), {})
 
   def restart_needs(self) -> dict:
     return self.restarts.status()
@@ -655,6 +662,42 @@ class SettingsGateway:
 
   def _context(self, page: str) -> AuthorityContext:
     return self.context.sample()
+
+  def _read_context(self) -> AuthorityContext:
+    """Page reads in one burst share a sample. A save always takes its own."""
+    if not self.share_reads:
+      return self.context.sample()
+    with self._cache_lock:
+      ctx, until = self._read
+      if ctx is None or self.clock() >= until:
+        ctx = self.context.sample()
+        self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
+      return ctx
+
+  def _child_pages(self, ctx: AuthorityContext) -> dict:
+    """Sub-menu pages built for badges and visibility, kept briefly for the same vehicle state."""
+    if not self.share_reads:
+      return {}
+    scope = (ctx.parked, ctx.cp_raw, ctx.metric, ctx.editing_saved_vehicle, ctx.configuration_longitudinal,
+             ctx.configuration_vehicle, ctx.configuration_only, getattr(self._plain, "on", False))
+    known, until, pages = self._children
+    if known != scope or self.clock() >= until:
+      pages = {}
+      self._children = (scope, self.clock() + CHILD_PAGES_TTL, pages)
+    return pages
+
+  def warm(self) -> None:
+    ctx = self._read_context()
+    for page in PAGES:
+      try:
+        self._state(page, ctx)
+      except (SettingsUnavailable, OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError):
+        pass
+
+  def forget_reads(self) -> None:
+    with self._cache_lock:
+      self._read = (None, float("-inf"))
+      self._children = (None, float("-inf"), {})
 
   def _owner(self, ctx: AuthorityContext, *, live: bool = False,
              session_valid: Callable[[], bool] = lambda: True) -> FeatureSettingsOwner:
@@ -698,7 +741,7 @@ class SettingsGateway:
   def _appearance_owner(self, ctx: AuthorityContext, *, live: bool = False,
                         session_valid: Callable[[], bool] = lambda: True) -> AppearanceOwner:
     authorized = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
-    return AppearanceOwner(self.params, authorized)
+    return AppearanceOwner(self.params, authorized, vehicle_params=lambda: ctx.cp)
 
   def _sounds_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SoundsOwner:
@@ -868,10 +911,14 @@ class SettingsGateway:
     self.views = {key: value for key, value in self.views.items() if value.expires > now}
     self.intents = {key: value for key, value in self.intents.items() if value.expires > now}
 
-  def page(self, page: str, token: str, generation: bytes) -> dict:
+  def page(self, page: str, token: str, generation: bytes, known: str | None = None) -> dict:
+    with self._cache_lock:
+      return self._render_page(page, token, generation, known)
+
+  def _render_page(self, page: str, token: str, generation: bytes, known: str | None = None) -> dict:
     if page not in PAGES:
       raise SettingsUnavailable("Unknown page")
-    ctx = self._context(page)
+    ctx = self._read_context()
     state, alpha_locked, alpha_choices, _, cable_locked = self._state_marks(page, ctx)
     editor = None
     if page == "vasm":
@@ -884,12 +931,6 @@ class SettingsGateway:
       row_dependencies = state.rows[0].dependencies if state.rows else None
       if row_dependencies is not None and editor_dependencies != row_dependencies:
         raise SettingsChanged("Saved camera crop changed")
-    with self.lock:
-      self._clean()
-      if len(self.views) >= MAX_VIEWS:
-        self.views.pop(next(iter(self.views)))
-      view_id = secrets.token_urlsafe(24)
-      self.views[view_id] = _View(_session_key(token), generation, page, state.rows, ctx.cp_raw, self.clock() + TTL)
     scope = hashlib.sha256(_session_key(token) + generation + (ctx.cp_raw or b"")).digest()
     result = {"page": page, "title": state.title, "subtitle": state.subtitle, "parked": state.parked, "level": state.level,
               "levels": sorted({state.row_level(row) for row in state.rows if not is_heading(row.key)}),
@@ -899,14 +940,17 @@ class SettingsGateway:
                         **({"alphaLong": True} if row.key in alpha_locked else {}),
                         **({"cableRequired": True} if row.key in cable_locked else {}),
                         **({"alphaLongChoices": alpha_choices[row.key]} if row.key in alpha_choices else {})}
-                       for row in state.rows], "view": view_id}
+                       for row in state.rows]}
     if page == "hub" or any(row.page for row in state.rows):
       rows_by_page = {page: state}
       visible: dict[str, bool] = {}
+      children = self._child_pages(ctx)
 
       def page_state(name: str):
         if name not in rows_by_page:
-          rows_by_page[name] = self._state(name, ctx)
+          if name not in children:
+            children[name] = self._state(name, ctx)
+          rows_by_page[name] = children[name]
         return rows_by_page[name]
 
       def presentation_page(name: str):
@@ -957,6 +1001,21 @@ class SettingsGateway:
       result["editor"] = editor
       result["editorRow"] = next((index for index, row in enumerate(state.rows)
                                   if row.key == PIP_EDITOR and row.available), -1)
+    digest = hashlib.sha256(repr(result).encode()).digest()
+    session = _session_key(token)
+    with self.lock:
+      self._clean()
+      held = self.views.get(known) if known else None
+      if (held is not None and held.digest == digest and held.session == session and held.generation == generation and
+          held.page == page and held.cp_raw == ctx.cp_raw and held.rows == state.rows):
+        del self.views[known]
+        self.views[known] = replace(held, expires=self.clock() + TTL)
+        return {"page": page, "unchanged": True, "view": known}
+      if len(self.views) >= MAX_VIEWS:
+        self.views.pop(next(iter(self.views)))
+      view_id = secrets.token_urlsafe(24)
+      self.views[view_id] = _View(session, generation, page, state.rows, ctx.cp_raw, self.clock() + TTL, digest)
+    result["view"] = view_id
     return result
 
   def preview(self, view_id: str, index: int, direction: int, token: str, generation: bytes,
@@ -1069,7 +1128,10 @@ class SettingsGateway:
               *, session_valid: Callable[[], bool] = lambda: True) -> bool:
     with self.lock:
       intent = self.intents.get(intent_id)
-    saved = self._confirm(intent_id, token, generation, session_valid=session_valid)
+    try:
+      saved = self._confirm(intent_id, token, generation, session_valid=session_valid)
+    finally:
+      self.forget_reads()
     if saved is True and intent is not None:
       try:
         key = intent.row_key if restart_tracked(intent.row_key) else intent.request.key

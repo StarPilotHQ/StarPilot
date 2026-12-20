@@ -2109,6 +2109,17 @@ class UiProcessIntentTests(unittest.TestCase):
                          for name in ('ui', 'modeld', 'controlsd', 'card', 'pandad', 'unknown_service')]
     card.aol_process_fault_context.observe(card.sm, stamp + 1)
 
+  def test_manager_reorders_and_removes_ui(self):
+    from openpilot.starpilot.aol.intent import AolProcessFaultContext
+    ctx = AolProcessFaultContext()
+    sm = messaging.SubMaster(['managerState'], poll='managerState')
+    for stamp, names in enumerate((['card', 'ui'], ['ui', 'card'], ['card'], ['ui'], []), 1):
+      event = messaging.new_message('managerState', valid=True, logMonoTime=stamp)
+      event.managerState.processes = [{'name': n, 'running': n != 'ui', 'shouldBeRunning': True} for n in names]
+      sm.update_msgs(stamp * .01, [event.as_reader()])
+      ctx.observe(sm, stamp)
+      self.assertEqual(ctx.temporary_ui_failure(stamp, stamp), 'ui' in names)
+
   def test_actual_card_ui_fault_pause_recovery_and_ordinary_cancel_handoff(self):
     from openpilot.starpilot.aol.tests.test_ioniq6_stock_repair import stock
     from openpilot.starpilot.car.hyundai.aol import create_intent, native_latch_rejected

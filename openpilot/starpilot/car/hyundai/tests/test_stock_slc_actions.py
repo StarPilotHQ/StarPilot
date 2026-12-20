@@ -191,7 +191,8 @@ def test_ioniq_5_retry_is_per_confirmed_speed_step(direction, button):
 
 @pytest.mark.parametrize('direction', (1, -1))
 @pytest.mark.parametrize('ioniq_5', (True, False))
-def test_stock_slc_button_cadence(direction, ioniq_5):
+@pytest.mark.parametrize('shared_batch', (True, False))
+def test_stock_slc_button_cadence(direction, ioniq_5, shared_batch):
   card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, direction < 0)
   controller = Adjustment(retry_missed_step=ioniq_5)
   parser = card.CI.can_parsers[Bus.pt]
@@ -203,11 +204,32 @@ def test_stock_slc_button_cadence(direction, ioniq_5):
     limit = card.sm['slcState']
     limit.frameMonoTime = now
     card.sm = Subscriptions(now, limit)
-    parser.update([(now, [
+    parser.update([(now if shared_batch else now - 10_000_000, [
       packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': 80 + direction * len(sent)}),
+    ]), (now, [
       packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': frame % 15}),
       packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0}),
     ])])
     if controller.update(card, cs, cc, now) is not None:
       sent.append(frame)
+  if shared_batch and ioniq_5 and direction < 0:
+    assert sent == [107, 134, 162, 189, 216, 244]
+    return
   assert sent == ([101, 122, 144, 165, 186, 208, 229, 250] if ioniq_5 else list(range(101, 260, 20)))
+
+
+@pytest.mark.parametrize('split_after, expected', [(1, 1), (2, 2), (None, 3)])
+def test_ioniq_5_set_prefers_separate_button_sample(split_after, expected):
+  controller = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  for i in range(expected + 1):
+    result = controller.step(start + i * 20_000_000, 'limit', start, 91, 50, shared_batch=i != split_after)
+    assert result == (Buttons.SET_DECEL if i == expected else None)
+
+
+def test_ioniq_5_deferred_set_stops_on_lost_authority():
+  controller = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  assert controller.step(start, 'limit', start, 91, 50, shared_batch=True) is None
+  assert controller.step(start + 10_000_000, None, 0, 91, 50) is None
+  assert controller.step(start + 20_000_000, 'limit', 0, 91, 50) is None

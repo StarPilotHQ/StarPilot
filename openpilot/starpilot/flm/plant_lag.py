@@ -8,6 +8,7 @@ Clock-budget helper only; no file I/O, controllers, executable callbacks or opti
 against heldout data. Protocol constants cannot be passed as tuning arguments.
 """
 from bisect import bisect_right
+from collections import Counter, defaultdict
 from openpilot.starpilot.flm.producer_clock_equivalence import clock_uncertainty_limit
 from dataclasses import asdict, dataclass
 import hashlib
@@ -35,7 +36,7 @@ def digest(value):
 
 
 def _hash(value):
-  return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 64 and not value.strip('0123456789abcdef')
 
 
 def _integer(value, *, zero=False):
@@ -413,17 +414,19 @@ def _ols(rows):
 
 def _score(rows, model):
   slope, intercept, _, _ = model
-  ids = tuple(dict.fromkeys(r.block_id for r in rows))
-  return sum(sum((r.response - (slope * r.command + intercept))**2 for r in rows if r.block_id == bid) /
-             sum(r.block_id == bid for r in rows) for bid in ids) / len(ids)
+  # Preserve first-seen block order and the order of terms in each sum.
+  blocks = defaultdict(list)
+  for row in rows:
+    blocks[row.block_id].append(row)
+  return sum(sum((r.response - (slope * r.command + intercept))**2 for r in block) / len(block)
+             for block in blocks.values()) / len(blocks)
 
 
 def _direction_supported(rows):
   for left in (True, False):
-    selected = [r for r in rows if (r.command > 0 if left else r.command < 0)]
-    if len(selected) < 80:
+    counts = Counter(r.block_id for r in rows if (r.command > 0 if left else r.command < 0))
+    if counts.total() < 80:
       return False
-    counts = {bid: sum(r.block_id == bid for r in selected) for bid in {r.block_id for r in selected}}
     if sum(n >= 20 for n in counts.values()) < 2:
       return False
   return True
@@ -533,9 +536,10 @@ def _identify_validated(binding, tape, poses, windows, bound, *, protocol, suppo
   # Bind ONLY the training command data actually visible at/before training end.
   # Heldout witness/response changes cannot alter the locked decision digest.
   train_end = max(r.response_ns for r in train_rows)
+  train_pose_set = set(train_pose_ids)
   train_source = digest({'binding': asdict(binding),
     'commands': [asdict(c) for c in tape.commands if c.apply_ns <= train_end],
-    'poses': [asdict(p) for p in poses if p.pose_id in set(train_pose_ids)],
+    'poses': [asdict(p) for p in poses if p.pose_id in train_pose_set],
     'windows': [asdict(w) for w in windows[:TRAIN_WINDOWS]],
     'verifier_source': tape.verifier_source_sha256})
   slope, intercept, low, high = model

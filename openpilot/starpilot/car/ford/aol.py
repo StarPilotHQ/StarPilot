@@ -207,10 +207,9 @@ class FordCardIntent(AolCardIntent):
     remove_cancel = cancelled and not any(self.settings.cancel_actions)
     if remove_cancel or len(events) != original_count:
       # Only this intent consumer sees synthesized MAIN and unassigned Cancel filtering.
-      state = structs.CarState(**CS.to_dict())
-      state.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in events
-                            if not remove_cancel or event.type != structs.CarState.ButtonEvent.Type.cancel]
-      CS = state.as_reader()
+      filtered = [structs.CarState.ButtonEvent(**event.to_dict()) for event in events
+                  if not remove_cancel or event.type != structs.CarState.ButtonEvent.Type.cancel]
+      CS = self._with_button_events(CS, filtered)
     if self.auto_main and self.main_pulse:
       # Automatic MAIN-on arms AOL even if ordinary cruise engaged first.
       kwargs['standard_enabled'] = False

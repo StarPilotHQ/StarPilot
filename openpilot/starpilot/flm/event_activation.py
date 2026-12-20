@@ -22,7 +22,7 @@ CALIBRATION_EVENTS = 8
 
 
 def _hex64(value):
-  return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 64 and not value.strip('0123456789abcdef')
 
 
 @dataclass(frozen=True)

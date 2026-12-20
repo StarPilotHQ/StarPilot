@@ -10,6 +10,7 @@ from functools import cache
 
 from opendbc.car import DT_CTRL, apply_hysteresis, gen_empty_fingerprint, scale_rot_inertia, scale_tire_stiffness, STD_CARGO_KG
 from opendbc.car import structs, ACCEL_MAX_TAKEOFF
+from opendbc.car.brake_lights import BrakeLightReader
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
 from opendbc.car.common.basedir import BASEDIR
 from opendbc.car.common.conversions import Conversions as CV
@@ -107,6 +108,7 @@ class CarInterfaceBase(ABC):
 
     self.CS: CarStateBase = self.CarState(CP)
     self.can_parsers: dict[StrEnum, CANParser] = self.CS.get_can_parsers(CP)
+    self.brake_light_reader = BrakeLightReader.for_parsers(self.can_parsers)
 
     dbc_names = {bus: cp.dbc_name for bus, cp in self.can_parsers.items()}
     self.CC: CarControllerBase = self.CarController(dbc_names, CP)
@@ -235,6 +237,8 @@ class CarInterfaceBase(ABC):
 
     # get CarState
     ret = self.CS.update(self.can_parsers)
+    if self.brake_light_reader is not None:
+      self.CS.brake_lights = self.brake_light_reader.update(can_packets)
 
     ret.canValid = all(cp.can_valid for cp in self.can_parsers.values())
     ret.canTimeout = any(cp.bus_timeout for cp in self.can_parsers.values())
@@ -264,6 +268,7 @@ class CarStateBase(ABC):
   def __init__(self, CP: structs.CarParams):
     self.CP = CP
     self.car_fingerprint = CP.carFingerprint
+    self.brake_lights: bool | None = None
     self.out = structs.CarState()
 
     self.cruise_buttons = 0

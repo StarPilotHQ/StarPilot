@@ -53,6 +53,14 @@ def inputs(radar=True):
 
 
 class TestModelLeadTrajectory(unittest.TestCase):
+  def test_absent_leads_keep_zero_acceleration_trajectory(self):
+    mpc = m.LongitudinalMpc()
+    for speed in (0., .01, 3.99, 12.345, 27.8, 55.):
+      mpc.set_cur_state(speed, 0.)
+      expected = m.integrate_lead(50., speed + 10., np.zeros_like(m.T_DIFFS))
+      for missing in (None, NS(present=False)):
+        np.testing.assert_array_equal(mpc.process_lead(missing), expected)
+
   def setUp(self):
     clock = patch.object(m, '_model_lead_clock_pair_ns', return_value=(NOW, NOW + BOOT_OFFSET))
     clock.start()

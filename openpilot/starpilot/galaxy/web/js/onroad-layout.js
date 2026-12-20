@@ -1448,7 +1448,7 @@ export const OnroadLayoutPage = {
     displaySettingRow(row) {
       const blocked = row.requires && this.displayValue(row.requires) !== "On"
       return {
-        label: row.key === "LeadInfo" ? "Lead readout" : row.label,
+        label: row.key === "HideLeadMarker" ? "Show Lead Indicator" : row.key === "LeadInfo" ? "Lead readout" : row.label,
         value: this.displayValue(row.key), choices: row.choices, available: this.displayAvailable(row),
         reason: blocked ? "Turn on Lead Indicator first" : row.reason, action: true
       }
@@ -1458,6 +1458,8 @@ export const OnroadLayoutPage = {
       if (!this.editable || this.state.drag || this.state.layerDrag || !this.displayAvailable(row) || !row.choices.includes(value)) return
       const before = clone(this.state.draft)
       this.state.draft.display[key] = value
+      const other = { ShowBrakeStatus: "WheelBrakeLights", WheelBrakeLights: "ShowBrakeStatus" }[key]
+      if (value === "On" && other && this.displayRow(other)) this.state.draft.display[other] = "Off"
       this.recordChange(before)
       this.state.notice = ""
     },

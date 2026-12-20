@@ -138,7 +138,7 @@ class Calibrator:
     after_current = list(range(min(self.valid_blocks, self.block_idx + 1), self.valid_blocks))
     return before_current + after_current
 
-  def update_status(self) -> None:
+  def _update_block_statistics(self) -> None:
     valid_idxs = self.get_valid_idxs()
     if valid_idxs:
       self.wide_from_device_euler = np.mean(self.wide_from_device_eulers[valid_idxs], axis=0)
@@ -150,6 +150,10 @@ class Calibrator:
       self.calib_spread = np.abs(max_rpy_calib - min_rpy_calib)
     else:
       self.calib_spread = np.zeros(3)
+
+  def update_status(self, *, refresh_blocks: bool = True) -> None:
+    if refresh_blocks:
+      self._update_block_statistics()
 
     if self.valid_blocks < INPUTS_NEEDED:
       if self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating:
@@ -235,7 +239,9 @@ class Calibrator:
       self.valid_blocks = max(self.block_idx, self.valid_blocks)
       self.block_idx = self.block_idx % INPUTS_WANTED
 
-    self.update_status()
+    # The active block is excluded from the statistics. Refresh on rollover
+    # and on the first sample after a reset, including a spread-triggered reset.
+    self.update_status(refresh_blocks=self.idx in (0, 1))
 
     return new_rpy
 

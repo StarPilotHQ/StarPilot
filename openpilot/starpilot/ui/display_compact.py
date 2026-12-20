@@ -41,7 +41,9 @@ class DisplayCompact:
     for row in state.rows:
       description = row.value + (" " + row.unit if row.unit and row.value != "Auto" else "") + (". " + row.reason if row.reason else "")
       if not row.available:
-        button=GreyBigButton(row.label.lower(), description.lower())
+        button = BigButton(row.label.lower(), description.lower())
+        button.set_enabled(False)
+        button.disabled_reason = row.reason
         button.umbra_binary=boolean_value(row)
         cards.append(button)
         continue
@@ -52,6 +54,7 @@ class DisplayCompact:
         button = BigButton(label, description.lower())
         button.umbra_binary=boolean_value(row)
         button.set_enabled(row_change(row, direction) is not None)
+        button.disabled_reason = "Already at the limit."
         def clicked(source=row, step=direction) -> None:
           request = row_change(source, step)
           if request is not None and self.session.display_request(request):

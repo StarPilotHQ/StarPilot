@@ -18,7 +18,7 @@ from openpilot.starpilot.galaxy.setting_descriptions import description
 # Display preferences edited with the layout but saved in their own params. Groups order the editor.
 DISPLAY_GROUPS = {
   "DeveloperSidebar": "Big layout",
-  "ShowBrakeStatus": "widget", "StockConfidenceBallWidget": "widget",
+  "ShowBrakeStatus": "widget", "WheelBrakeLights": "widget", "StockConfidenceBallWidget": "widget",
   "HideLeadMarker": "Lead car", "LeadInfo": "Lead car",
   "CameraView": "Camera (Small layout)", "DriverCamera": "Camera (Small layout)",
   "HidePersonalityAlerts": "Alerts and borders", "SignalMetrics": "Alerts and borders", "BlindSpotMetrics": "Alerts and borders",
@@ -44,7 +44,7 @@ class OnroadLayoutOwner:
     self.vehicle_params = vehicle_params
 
   def _display_rows(self):
-    rows = AppearanceOwner(self.params, self.parked).snapshot(Profile.COMPACT, include_large=True).rows
+    rows = AppearanceOwner(self.params, self.parked, self.vehicle_params).snapshot(Profile.COMPACT, include_large=True).rows
     order = list(DISPLAY_GROUPS)
     return tuple(sorted((row for row in rows if row.key in DISPLAY_GROUPS), key=lambda row: order.index(row.key)))
 
@@ -89,6 +89,7 @@ class OnroadLayoutOwner:
     display = document.pop("display", {})
     rows = {row.key: row for row in self._display_rows()}
     if (type(display) is not dict or not display.keys() <= rows.keys() or
+        display.get("ShowBrakeStatus") == display.get("WheelBrakeLights") == "On" or
         any(type(value) is not str or value != rows[key].value and value not in rows[key].choices
             for key, value in display.items())):
       raise ValueError("Invalid display preferences")
@@ -156,7 +157,7 @@ class OnroadLayoutOwner:
     if "HideLeadMarker" in changes and "LeadInfo" in changes:
       changes.remove("LeadInfo")
       changes.insert(changes.index("HideLeadMarker") + (display["HideLeadMarker"] == "On"), "LeadInfo")
-    owner = AppearanceOwner(self.params, lambda: session_valid() and self.parked())
+    owner = AppearanceOwner(self.params, lambda: session_valid() and self.parked(), self.vehicle_params)
     failed = []
     for key in changes:
       row = {row.key: row for row in self._display_rows()}[key]

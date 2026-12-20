@@ -28,13 +28,13 @@ class CANPacker:
       if sig.type == SignalType.COUNTER or sig.name == "COUNTER":
         self.counters[address] = int(value)
         counter_set = True
-    sig_counter = next((s for s in msg.sigs.values() if s.type == SignalType.COUNTER or s.name == "COUNTER"), None)
+    sig_counter = msg.counter
     if sig_counter and not counter_set:
       if address not in self.counters:
         self.counters[address] = 0
       set_value(dat, sig_counter, self.counters[address])
       self.counters[address] = (self.counters[address] + 1) % (sig_counter.max_counter + 1)
-    sig_checksum = next((s for s in msg.sigs.values() if s.type > SignalType.COUNTER), None)
+    sig_checksum = msg.checksum
     if sig_checksum and sig_checksum.calc_checksum:
       checksum = sig_checksum.calc_checksum(address, sig_checksum, dat)
       set_value(dat, sig_checksum, checksum)
@@ -67,6 +67,14 @@ def set_value(msg: bytearray, sig: Signal, ival: int) -> None:
         mask = field_mask << shift
         msg[i] = (msg[i] & ~mask) | ((ival & field_mask) << shift)
         return
+      if 8 < size + shift <= 16 and 0 <= i < len(msg):
+        j = i + 1 if little_endian else i - 1
+        if 0 <= j < len(msg):
+          mask = ((1 << size) - 1) << shift
+          value = (ival << shift) & mask
+          msg[i] = (msg[i] & ~mask) | (value & 0xff)
+          msg[j] = (msg[j] & ~(mask >> 8)) | (value >> 8)
+          return
 
   i = sig.lsb // 8
   bits = sig.size

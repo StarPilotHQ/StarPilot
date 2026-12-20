@@ -118,6 +118,7 @@ PROCESS_FAULT_MAX_AGE_NS = 1_500_000_000
 class AolProcessFaultContext:
   def __init__(self):
     self.history = deque(maxlen=4)
+    self.ui_index = 0
 
   def observe(self, sm, now_ns: int) -> None:
     stamp = int(sm.logMonoTime.get('managerState', 0))
@@ -127,8 +128,17 @@ class AolProcessFaultContext:
       self.history.clear()
       return
     processes = sm['managerState'].processes
-    ui_requested = any(p.name == 'ui' and p.shouldBeRunning for p in processes)
-    if not ui_requested or (self.history and stamp < self.history[-1][0]):
+    # Manager usually keeps the same order. Recheck the slot on every tick.
+    ui = processes[self.ui_index] if self.ui_index < len(processes) else None
+    if ui is None or ui.name != 'ui' or not ui.shouldBeRunning:
+      for i, process in enumerate(processes):
+        if process.name == 'ui' and process.shouldBeRunning:
+          self.ui_index = i
+          break
+      else:
+        self.history.clear()
+        return
+    if self.history and stamp < self.history[-1][0]:
       self.history.clear()
       return
     if not self.history or stamp > self.history[-1][0]:
@@ -319,6 +329,15 @@ class AolCardIntent:
     self.allowed_latch = True
     self.pause_lateral = False
     self._last_latch_edge_ns = source_ns
+
+  @staticmethod
+  def _with_button_events(CS, events):
+    # Idle frames have neither physical nor synthesized events to replace.
+    if not events and not len(CS.buttonEvents):
+      return CS
+    state = CS.as_builder() if hasattr(CS, 'as_builder') else CS.copy()
+    state.buttonEvents = events
+    return state.as_reader()
 
   def update(self, CS, *, consumed_buttons: frozenset[int] = frozenset(), fault_active: bool | None = None,
              now_ns: int = 0, native_rejection_ns: int = 0, standard_enabled: bool = False) -> None:

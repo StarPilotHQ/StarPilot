@@ -1,8 +1,10 @@
 """Passive Tesla query-wiring selection; live firmware still owns vehicle identity."""
 
 # The Pre-AP retrofit radar occupies bus 1. Keep diagnostics on normal bus 0.
-PREAP_RADAR_LAYOUT = {(0, 0x108): 8, (0, 0x118): 6, (0, 0x155): 8, (0, 0x20A): 8,
-                      (0, 0x370): 8, (1, 0x300): 8, (1, 0x301): 6}
+PREAP_BUS0 = {(0, 0x108): 8, (0, 0x118): 6, (0, 0x155): 8, (0, 0x20A): 8, (0, 0x370): 8}
+PREAP_RADAR_LAYOUT = {**PREAP_BUS0, (1, 0x300): 8, (1, 0x301): 6}
+# The bus 2 pedal can be awake before the radar starts sending tracks.
+PREAP_PEDAL_LAYOUT = {**PREAP_BUS0, (2, 0x552): 6}
 
 HW1_NORMAL_BUS0_LAYOUT = {(0, 0x108): 8, (0, 0x155): 8, (0, 0x20A): 8,
                          (0, 0x368): 8, (0, 0x370): 8, (2, 0x488): 4, (2, 0x2B9): 8}
@@ -26,6 +28,6 @@ def normal_bus0_topology(fingerprint):
     return True
   try:
     return any(all(fingerprint.get(bus, {}).get(address) == length for (bus, address), length in layout.items())
-               for layout in (MODERN_NORMAL_BUS0_LAYOUT, PREAP_RADAR_LAYOUT))
+               for layout in (MODERN_NORMAL_BUS0_LAYOUT, PREAP_RADAR_LAYOUT, PREAP_PEDAL_LAYOUT))
   except (AttributeError, TypeError, ValueError):
     return False

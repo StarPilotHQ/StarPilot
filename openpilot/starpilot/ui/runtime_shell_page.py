@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.mici.layouts.home import HOME_PADDING
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.shell import ShellMode
-from openpilot.system.ui.lib.application import MouseEvent, MousePos
+from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
 from openpilot.system.ui.widgets import Widget
 
 if TYPE_CHECKING:
@@ -40,6 +40,8 @@ class StarShellPage(Widget):
       self._ignition_off_time = time.monotonic()
 
   def _render(self, rect: rl.Rectangle) -> None:
+    if getattr(gui_app, "disabled_notice", None) is not None and self.mode == ShellMode.ONROAD:
+      gui_app.disabled_notice = None
     compact_home = self.mode == ShellMode.HOME and self.session.profile == Profile.COMPACT
     if compact_home:
       from openpilot.starpilot.ui.umbra.umbra_motion import END

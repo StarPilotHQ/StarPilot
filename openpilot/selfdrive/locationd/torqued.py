@@ -14,7 +14,7 @@ from openpilot.starpilot.lateral.controller_selection import learning_allowed
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.locationd.helpers import PointBuckets, ParameterEstimator, PoseCalibrator, Pose
+from openpilot.selfdrive.locationd.helpers import PointBuckets, ParameterEstimator, PoseCalibrator
 
 HISTORY = 5  # secs
 POINTS_PER_BUCKET = 1500
@@ -196,21 +196,23 @@ class TorqueEstimator(ParameterEstimator):
       is_valid = msg.angularVelocityDevice.valid and msg.orientationNED.valid and msg.inputsOK and msg.sensorsOK and msg.posenetOK
       if len(self.raw_points['steer_torque']) == self.hist_len and is_valid:
         t = msg.timestamp * 1e-9
-        device_motion = Pose.from_device_motion(msg)
-        calibrated_pose = self.calibrator.build_calibrated_pose(device_motion)
-        angular_velocity_calibrated = calibrated_pose.angular_velocity
-
-        yaw_rate = angular_velocity_calibrated.yaw
-        roll = device_motion.orientation.roll
-        # check lat active up to now (without lag compensation)
-        lat_active = np.interp(np.arange(t - MIN_ENGAGE_BUFFER, t + self.lag, DT_MDL),
-                               self.raw_points['carControl_t'], self.raw_points['lat_active']).astype(bool)
-        steer_override = np.interp(np.arange(t - MIN_ENGAGE_BUFFER, t + self.lag, DT_MDL),
-                                   self.raw_points['carState_t'], self.raw_points['steer_override']).astype(bool)
-        vego = np.interp(t, self.raw_points['carState_t'], self.raw_points['vego'])
-        steer = np.interp(t, self.raw_points['carOutput_t'], self.raw_points['steer_torque']).item()
-        lateral_acc = (vego * yaw_rate) - (np.sin(roll) * ACCELERATION_DUE_TO_GRAVITY).item()
-        if all(lat_active) and not any(steer_override) and (vego > MIN_VEL) and (abs(steer) > STEER_MIN_THRESHOLD):
+        # Check the same lag-adjusted interval for engagement and driver override.
+        window = np.arange(t - MIN_ENGAGE_BUFFER, t + self.lag, DT_MDL)
+        points = self.raw_points
+        active = np.interp(window, np.fromiter(points['carControl_t'], float), np.fromiter(points['lat_active'], float))
+        if not active.all():
+          return
+        state_t = np.fromiter(points['carState_t'], float)
+        if np.interp(window, state_t, np.fromiter(points['steer_override'], float)).any():
+          return
+        vego = np.interp(t, state_t, np.fromiter(points['vego'], float))
+        if not (vego > MIN_VEL):
+          return
+        steer = np.interp(t, np.fromiter(points['carOutput_t'], float), np.fromiter(points['steer_torque'], float)).item()
+        if abs(steer) > STEER_MIN_THRESHOLD:
+          yaw_rate = self.calibrator.calibrated_angular_velocity(msg).yaw
+          roll = np.float64(msg.orientationNED.x)
+          lateral_acc = (vego * yaw_rate) - (np.sin(roll) * ACCELERATION_DUE_TO_GRAVITY).item()
           if abs(lateral_acc) <= LAT_ACC_THRESHOLD:
             self.filtered_points.add_point(steer, lateral_acc)
 

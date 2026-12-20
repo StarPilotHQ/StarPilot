@@ -108,7 +108,11 @@ void process_can(uint8_t can_number) {
         CANx->TSR |= CAN_TSR_RQCP0;
       }
 
+#ifdef PAIRED_SAFETY
+      if (!redundancy_fault && can_pop(can_queues[bus_number], &to_send)) {
+#else
       if (can_pop(can_queues[bus_number], &to_send)) {
+#endif
         if ((to_send.fd != 0U) || (to_send.data_len_code > 8U)) {
           can_health[can_number].total_tx_lost_cnt += 1U;
         } else if (can_check_checksum(&to_send)) {
@@ -161,25 +165,44 @@ void can_rx(uint8_t can_number) {
     can_set_checksum(&to_push);
 
     // forwarding (panda only)
-    int bus_fwd_num = safety_fwd_packet_hook(&to_push);
+    CANPacket_t to_send;
+    int bus_fwd_num;
+    bool replaced = false;
+#ifdef PAIRED_SAFETY
+    ENTER_CRITICAL();
+    bus_fwd_num = paired_forward(&to_push, &to_send, &replaced);
+    EXIT_CRITICAL();
+#else
+    if ((current_safety_mode == SAFETY_VOLKSWAGEN_MQB) && safety_uses_forward_transform(&to_push)) {
+      bus_fwd_num = safety_fwd_output_hook(&to_push, &to_send, &replaced);
+    } else {
+      bus_fwd_num = safety_fwd_packet_hook(&to_push);
+    }
+#endif
     if (bus_fwd_num != -1) {
-      CANPacket_t to_send;
-
-      to_send.fd = 0U;
-      to_send.returned = 0U;
-      to_send.rejected = 0U;
-      to_send.extended = to_push.extended; // TXRQ
-      to_send.addr = to_push.addr;
-      to_send.bus = to_push.bus;
-      to_send.data_len_code = to_push.data_len_code;
-      (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+      if (!replaced) {
+        to_send.fd = 0U;
+        to_send.returned = 0U;
+        to_send.rejected = 0U;
+        to_send.extended = to_push.extended; // TXRQ
+        to_send.addr = to_push.addr;
+        to_send.bus = to_push.bus;
+        to_send.data_len_code = to_push.data_len_code;
+        (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+      }
       can_set_checksum(&to_send);
 
       can_send(&to_send, bus_fwd_num, true);
       can_health[can_number].total_fwd_cnt += 1U;
     }
 
+#ifdef PAIRED_SAFETY
+    ENTER_CRITICAL();
+    safety_rx_invalid += paired_rx(&to_push) ? 0U : 1U;
+    EXIT_CRITICAL();
+#else
     safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
+#endif
     ignition_can_hook(&to_push);
 
     led_set(LED_BLUE, true);

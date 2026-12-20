@@ -17,18 +17,20 @@ def pack_road_context(limit_F, distance_FN, lateral_FN, speed_FN, accel_FN) -> n
   limit_known_F = np.isfinite(limit_F) & (limit_F > 0.) & (limit_F < HIGHEST_PLAUSIBLE_LIMIT)
   packed_FW[:, 0] = np.where(limit_known_F, limit_F, 0.) / LIMIT_SCALE
   packed_FW[:, 1] = limit_known_F
+  if distance_FN.size == lateral_FN.size == speed_FN.size == accel_FN.size == 0:
+    return packed_FW
   with np.errstate(invalid='ignore'):
     finite_FN = np.isfinite(distance_FN) & np.isfinite(lateral_FN) & np.isfinite(speed_FN)
     usable_FN = finite_FN & (distance_FN > 0.) & (distance_FN < TRACK_FARTHEST_METERS) & (np.abs(lateral_FN) < TRACK_LATERAL_METERS)
   order_FK = np.argsort(np.where(usable_FN, distance_FN, np.inf), axis=1, kind='stable')[:, :MAX_TRACKS]
-  kept_FK = np.take_along_axis(usable_FN, order_FK, 1)
-
-  def sorted_field(values_FN, scale):
-    return np.where(kept_FK, np.nan_to_num(np.take_along_axis(values_FN, order_FK, 1), nan=0., posinf=0., neginf=0.) / scale, 0.)
-
-  tracks_FKC = np.stack([sorted_field(distance_FN, DISTANCE_SCALE), sorted_field(lateral_FN, LATERAL_SCALE), sorted_field(speed_FN, SPEED_SCALE),
-                         sorted_field(accel_FN, 1.), kept_FK.astype(np.float32)], axis=-1)
-  packed_FW[:, 2:2 + tracks_FKC.shape[1] * TRACK_FIELDS] = tracks_FKC.reshape(frames, -1)
+  rows = np.arange(frames)[:, None]
+  kept_FK = usable_FN[rows, order_FK]
+  tracks = packed_FW[:, 2:].reshape(frames, MAX_TRACKS, TRACK_FIELDS)[:, :order_FK.shape[1]]
+  for channel, (values, scale) in enumerate(((distance_FN, DISTANCE_SCALE), (lateral_FN, LATERAL_SCALE),
+                                             (speed_FN, SPEED_SCALE), (accel_FN, 1.))):
+    selected = values[rows, order_FK]
+    tracks[:, :, channel] = np.where(kept_FK & np.isfinite(selected), selected, 0.) / scale
+  tracks[:, :, 4] = kept_FK
   return packed_FW
 
 
@@ -52,5 +54,10 @@ def model_road_context(sm, now_ns, services):
         (expiry == 0 or now_ns <= expiry)):
       limit = float(state.speedLimit)
   points = sm["radarTracks"].points if _fresh(sm, "radarTracks", now_ns, services) else ()
-  return pack_road_context([limit], [[p.dRel for p in points]], [[p.yRel for p in points]],
-                           [[p.vRel for p in points]], [[p.deprecated.aRel for p in points]])
+  distance, lateral, speed, accel = [], [], [], []
+  for point in points:
+    distance.append(point.dRel)
+    lateral.append(point.yRel)
+    speed.append(point.vRel)
+    accel.append(point.deprecated.aRel)
+  return pack_road_context([limit], distance, lateral, speed, accel)

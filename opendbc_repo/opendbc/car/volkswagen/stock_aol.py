@@ -2,6 +2,7 @@
 from opendbc.car import Bus, structs
 from opendbc.car.volkswagen.values import CAR, DBC, VolkswagenFlags
 
+GATEWAY_LONG = 0x40
 AOL_WORD = 8
 MANUAL_WORD = 16
 DIRECT_WORD = 32
@@ -42,9 +43,11 @@ def _qualified(cp, *, marked_only=False, longitudinal=False):
   word |= DIRECT_WORD if transmission == structs.CarParams.TransmissionType.direct else 0
   word |= int(longitudinal)
   safety = safety_config(cp)
+  if longitudinal and safety is not None and safety.safetyParam & GATEWAY_LONG:
+    word |= GATEWAY_LONG
   return (safety is not None and safety.safetyModel == structs.CarParams.SafetyModel.volkswagen and
           (cp.alternativeExperience == 32 and safety.safetyParam == word or
-           not marked_only and cp.alternativeExperience == 0 and safety.safetyParam == int(longitudinal)))
+           not marked_only and cp.alternativeExperience == 0 and safety.safetyParam == (int(longitudinal) | (word & GATEWAY_LONG))))
 
 
 def temporary_restriction(cp, state):

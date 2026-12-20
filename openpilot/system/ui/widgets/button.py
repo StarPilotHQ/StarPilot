@@ -85,6 +85,8 @@ BUTTON_DISABLED_BACKGROUND_COLORS = {
 
 
 class Button(Widget):
+  disabled_reason = ""
+
   def __init__(self,
                text: str | Callable[[], str],
                click_callback: Callable[[], None] | None = None,

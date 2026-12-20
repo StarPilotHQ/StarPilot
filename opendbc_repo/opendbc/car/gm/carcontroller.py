@@ -1,7 +1,7 @@
 from opendbc.car.gm.one_pedal import VoltOnePedal
 from opendbc.car.gm.steering_authority import EPS_STATUS_TIMEOUT_NS
 from opendbc.car.gm.values import (gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, volt_cc_pedal_profile,
-                                   VOLT_ASCM_CAMERA_BRAKE_BASE)
+                                   VOLT_ASCM_CAMERA_BRAKE_BASE, volt_ascm_camera_brake_supported)
 from opendbc.car.gm.longitudinal import volt_sng_release
 from opendbc.car.gm.auto_hold import AutoHold, config_for as auto_hold_config_for, hold_brake as estimate_hold_brake
 from opendbc.car.gm.values import is_gm_auto_hold
@@ -1117,7 +1117,8 @@ class CarController(CarControllerBase):
 
         camera_pedal = 0.
         launch_requested = False
-        interceptor_resume = self.camera_pedal_profile is not None and self.volt_ascm_camera_brake
+        # The F1 ASCM pedal owns resume independently of the friction brake bus.
+        interceptor_resume = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(self.CP)
         if self.camera_pedal_profile is not None:
           sources = CS.camera_pedal_sources
           runtime_allowed = not startup_keepalive and self.camera_pedal_input is not None and self.camera_pedal_input.update(now_nanos)

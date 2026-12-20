@@ -14,6 +14,21 @@ import numpy as np
 BUNDLED_DIRECTORY = Path(__file__).resolve().parents[2] / "starpilot/assets/vision_models"
 
 
+def interleaved_input(image: np.ndarray) -> np.ndarray:
+  """Pack a planar detector or digit-reader input in the worker's NHWC byte order."""
+  view = image.transpose(0, 2, 3, 1)
+  if view.flags.c_contiguous:
+    return view
+  if image.shape[:2] == (1, 3) and image.flags.c_contiguous and image.dtype == np.float32:
+    try:
+      import cv2
+    except ImportError:
+      pass
+    else:
+      return cv2.merge(image[0])[None]
+  return np.ascontiguousarray(view)
+
+
 class ReplayNet:
   def __init__(self, runner: Path, model: Path, digest: str, image_shape: tuple, outputs: dict, *, decoder=None, driving=False,
                bgr_lut: np.ndarray | None = None):
@@ -97,7 +112,7 @@ class ReplayNet:
     try:
       deadline = monotonic() + 1
       self._set_remaining_timeout(deadline)
-      self.socket.sendall(np.ascontiguousarray(image if self.bgr_input else image.transpose(0, 2, 3, 1)))
+      self.socket.sendall(np.ascontiguousarray(image) if self.bgr_input else interleaved_input(image))
       result = {}
       for name, shape in self.outputs.items():
         data = np.empty(math.prod(shape), dtype=np.float32)

@@ -33,6 +33,7 @@ ACCEL_WINDDOWN_LIMIT = -4.0 * DT_CTRL * 3  # m/s^2 / frame
 AVALON_PEDAL_RISE_PER_FRAME = 0.12 * DT_CTRL * 2
 AVALON_PEDAL_LAUNCH_RISE_PER_FRAME = 0.36 * DT_CTRL * 2
 AVALON_PEDAL_LAUNCH_LIMIT = 0.045
+AVALON_PEDAL_MAX = 0.25
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
@@ -610,7 +611,8 @@ class CarController(CarControllerBase):
           # Wheel acceleration can overshoot well before the PCM handoff.
           overshoot = max(0., self.aego.x - actuators.accel - .10)
           pedal_value = max(0., pedal_value - .10 * overshoot)
-        pedal_value = min(pedal_value, rise_limit)
+        # Sustained launch demand can outrun acceleration feedback even with the rise limit.
+        pedal_value = min(pedal_value, rise_limit, AVALON_PEDAL_MAX)
         self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
     self.frame += 1

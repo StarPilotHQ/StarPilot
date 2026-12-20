@@ -5,6 +5,7 @@ import { DriveStatePanel } from "./drive-state.js"
 import { GxDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
+import { GxCollapse } from "./disclosure.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { requestJson } from "./startup.js"
@@ -12,6 +13,18 @@ import { requestJson } from "./startup.js"
 const ACTIONS = new Set(["check", "download", "select", "install", "preferences", "update-anyway", "update", "fast", "rollback", "versions", "version", "download-version"])
 const REQUEST_STATES = new Set(["pending", "complete", "failed"])
 const UPDATER_ACTIVE = new Set(["checking...", "downloading...", "finalizing update...", "updating..."])
+const UPDATE_STEPS = ['Prepare', 'Fetch', 'Verify', 'Apply', 'Finalize']
+const UPDATE_STAGE_STEP = { preparing: 0, fetching: 1, validating: 2, applying: 3, submodules: 3, agnos: 3, finalizing: 4, rebooting: 4 }
+
+export function estimateUpdateProgress(previous, stage, percent, now) {
+  if (!Object.hasOwn(UPDATE_STAGE_STEP, stage) || !Number.isFinite(percent)) return null
+  if (!previous || previous.stage !== stage || percent < previous.percent) {
+    return { stage, percent, started: now, first: percent, lastChange: now, sampled: now, rate: null }
+  }
+  const delta = percent - previous.percent, elapsed = (now - previous.sampled) / 1000
+  const rate = delta > 0 && elapsed > 0 ? (previous.rate === null ? delta / elapsed : .3 * delta / elapsed + .7 * previous.rate) : previous.rate
+  return { ...previous, percent, sampled: now, rate, lastChange: delta > 0 ? now : previous.lastChange }
+}
 const PRIMARY_BRANCH_LABELS = { stable: "Stable", testing: "Testing", StarPilot: "Stable — StarPilot (legacy name)", Dom: "Testing — Dom (legacy name)" }
 const PRIMARY_BRANCH_HELP = {
   stable: "Stable releases. Recommended for most users.",
@@ -294,10 +307,13 @@ export class SoftwareStatusFeed {
           payload.operations.selectedTarget === this.uncertainAction.branch
         const preferenceObserved = this.uncertainAction?.action === "preferences" &&
           payload.operations.automaticDownloads === this.uncertainAction.automaticDownloads
-        if (this.uncertain && (requestObserved || selectionObserved || preferenceObserved)) {
+        const checkUnobserved = this.uncertainAction?.action === "check" && !requestObserved &&
+          payload.operations.request?.state !== "pending" && payload.operations.canCheck === true
+        if (this.uncertain && (requestObserved || selectionObserved || preferenceObserved || checkUnobserved)) {
           this.uncertain = false
           this.uncertainAction = null
           this.actionPriorRequestId = null
+          if (checkUnobserved) this.notice = "The last update check could not be confirmed. Check for updates again."
         }
         if (["download", "update-anyway", "update", "fast", "version"].includes(this.installBaseline?.action) && observed?.action === this.installBaseline.action && observed.target === this.installBaseline.target &&
             (!this.installBaseline.selectedCommit || observed.selectedCommit === this.installBaseline.selectedCommit) &&
@@ -405,16 +421,18 @@ export class SoftwareStatusFeed {
 }
 
 export const SoftwarePage = {
-  components: { WikiHelp, DriveStatePanel, GxDialog, GxState, GxNotice, GalaxySelect, GalaxySettingRow, SystemMaintenance },
+  components: { WikiHelp, DriveStatePanel, GxDialog, GxState, GxNotice, GxCollapse, GalaxySelect, GalaxySettingRow, SystemMaintenance },
   name: "SoftwarePage",
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true }, restarting: { type: Function, default: () => {} },
     preparing: { type: Function, default: () => {} }, cancelPreparation: { type: Function, default: () => {} } },
   data: () => ({ status: "idle", data: null, busy: false, uncertain: false, notice: "", error: "", refreshingStatus: false, submittingAction: null,
     restartState: "", restartError: "",
-    initialChecking: true, draftBranch: "", primaryChoice: "", draftTouched: false, dialog: null, newerVersionLimit: 2, olderVersionLimit: 1, collapsedOlderLimit: 0, version: "" }),
+    initialChecking: true, draftBranch: "", primaryChoice: "", draftTouched: false, dialog: null, newerVersionLimit: 2, olderVersionLimit: 1, collapsedOlderLimit: 0, version: "", progressEstimate: null }),
   created() {
     this.feed = new SoftwareStatusFeed({ includeHistory: false, publish: (update) => {
       Object.assign(this.$data, update)
+      const progress = update.data?.operations?.progress
+      this.progressEstimate = estimateUpdateProgress(this.progressEstimate, progress?.stage, progress?.percent, Date.now())
       if (update.data && !this.draftTouched) this.syncDraftBranch(update.data.operations.selectedTarget)
     }, unauthorized: this.unauthorized, restarting: this.restarting,
     preparing: this.preparing, cancelPreparation: this.cancelPreparation })
@@ -439,10 +457,24 @@ export const SoftwarePage = {
   computed: {
     operations() { return this.data?.operations },
     reportedProgress() { return softwareProgress(this.data?.updater, this.operations) },
+    progressStep() {
+      if (this.metadataProgress || !this.reportedProgress?.active || this.backgroundProgress) return null
+      const stage = this.operations?.progress?.stage
+      return Object.hasOwn(UPDATE_STAGE_STEP, stage) ? UPDATE_STAGE_STEP[stage] : null
+    },
+    progressSteps() { return UPDATE_STEPS },
+    progressTiming() {
+      const sample = this.progressEstimate
+      if (!sample || sample.percent >= 100) return ''
+      if (sample.sampled - sample.lastChange > 15000) return 'Stalled — still working'
+      if (sample.sampled - sample.started < 5000 || sample.percent - sample.first < 10 || !sample.rate) return ''
+      const seconds = Math.max(1, Math.round((100 - sample.percent) / sample.rate))
+      return seconds < 60 ? `~${seconds}s left` : `~${Math.floor(seconds / 60)}m${seconds % 60 ? ` ${seconds % 60}s` : ''} left`
+    },
     metadataProgress() {
       const check = this.data?.updater.fast?.check
       if (['check', 'versions'].includes(this.submittingAction) || check?.state === 'checking' || this.pending && ['check', 'versions'].includes(this.operations?.request?.action))
-        return { active: true, percent: null, label: 'Checking for new versions', detail: check?.state === 'checking' ? check.detail : '' }
+        return { active: true, percent: null, label: 'Checking for new versions', detail: check?.state === 'checking' && check.detail || 'Fetching version metadata…' }
       return null
     },
     backgroundProgress() {
@@ -490,6 +522,7 @@ export const SoftwarePage = {
       if (error) return { tone: "danger", message: error }
       if (this.updateProgress) return null
       if (this.operations?.reason && !(this.backgroundProgress && this.operations.reason === 'Updater is busy')) return { tone: "warn", message: this.operations.reason }
+      if (!this.operations?.parked) return { tone: "warn", message: "Update controls are unavailable until the device confirms it is parked." }
       if (this.updateAvailable && this.osUpdateRequired) return { tone: "warn",
         message: this.data.updater.finalizedUpdateReady ? "Update ready — includes an operating system update. Restart to install." :
           "Update available — operating system update required. This is a large download and may take a while. Keep the device powered and connected to Wi-Fi." }
@@ -765,25 +798,28 @@ export const SoftwarePage = {
             </dd></div>
           </dl>
           <GxNotice v-if="updateBanner" :tone="updateBanner.tone">{{ updateBanner.message }}</GxNotice>
-          <div v-if="updateProgress" class="gx-update-progress" role="status">
-            <div class="gx-update-progress__heading"><span>{{ updateProgress.label }}</span><span v-if="updateProgress.percent !== null">{{ Math.round(updateProgress.percent) }}%</span></div>
-            <div v-if="updateProgress.active || updateProgress.percent !== null" class="gx-update-progress__track gx-progress" role="progressbar" :aria-label="updateProgress.label"
+          <GxCollapse><div v-if="updateProgress" class="gx-update-progress" role="status">
+            <div class="gx-update-progress__heading"><div class="gx-update-progress__title"><span class="gx-update-progress__icon"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></span><strong>{{ updateProgress.label }}</strong></div></div>
+            <div v-if="progressStep !== null && updateProgress.active" class="gx-update-progress__steps" role="progressbar" :aria-label="updateProgress.label" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="updateProgress.percent ?? undefined">
+              <div v-for="(step, index) in progressSteps" :key="step" class="gx-progress gx-update-progress__segment"><div class="gx-progress__fill" :class="{'gx-update-progress__fill--indeterminate': index === progressStep && updateProgress.percent === null}" :style="{ backgroundPosition: (index * 25) + '% 0', ...(index === progressStep && updateProgress.percent === null ? {} : { width: '100%', clipPath: 'inset(0 ' + (index < progressStep ? 0 : index === progressStep ? 100 - updateProgress.percent : 100) + '% 0 0)' }) }"></div></div>
+            </div>
+            <div v-else-if="updateProgress.active || updateProgress.percent !== null" class="gx-update-progress__track gx-progress" role="progressbar" :aria-label="updateProgress.label"
               aria-valuemin="0" aria-valuemax="100" :aria-valuenow="updateProgress.percent ?? undefined">
               <div class="gx-update-progress__fill gx-progress__fill" :class="{'gx-update-progress__fill--indeterminate': updateProgress.active && updateProgress.percent === null}"
                 :style="updateProgress.percent !== null ? {width: updateProgress.percent + '%'} : {}"></div>
-            </div><p v-if="updateProgress.detail" class="gx-note">{{ updateProgress.detail }}</p>
-          </div>
+            </div><div class="gx-update-progress__footer gx-note"><span>{{ updateProgress.detail }}</span><span v-if="progressStep !== null">{{ progressSteps[progressStep] }} · Step {{ progressStep + 1 }} of {{ progressSteps.length }}</span><span v-if="updateProgress.percent !== null">{{ Math.round(updateProgress.percent) }}%<template v-if="progressStep !== null && progressTiming"> · {{ progressTiming }}</template></span></div>
+          </div></GxCollapse>
           <div v-if="data && (!updateProgress || initialChecking || metadataProgress)" class="gx-actions">
             <button type="button" class="gx-btn gx-btn--tonal" :disabled="metadataActionDisabled || !operations?.canCheck" @click="feed.action('check')">Check for updates</button>
             <button v-if="operations?.canUpdateAnyway && operations.request.target === draftBranch" type="button" class="gx-btn" :disabled="actionDisabled" @click="feed.action('update-anyway', operations.request.target)">Update anyway</button>
             <button v-else type="button" class="gx-btn" :disabled="actionDisabled || !canUpdate" @click="askUpdate">{{ branchChanging ? 'Switch to ' + branchLabel(draftBranch) : 'Update' }}</button>
           </div>
-          <div v-if="backgroundProgress" class="gx-update-progress" role="status" aria-live="polite">
+          <GxCollapse><div v-if="backgroundProgress" class="gx-update-progress" role="status" aria-live="polite">
             <div class="gx-update-progress__heading"><span>Background download · {{ backgroundProgress.label }}</span><span v-if="backgroundProgress.percent !== null">{{ Math.round(backgroundProgress.percent) }}%</span></div>
             <div class="gx-update-progress__track gx-progress" role="progressbar" aria-label="Background update download" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="backgroundProgress.percent ?? undefined">
               <div class="gx-update-progress__fill gx-progress__fill" :class="{'gx-update-progress__fill--indeterminate': backgroundProgress.percent === null}" :style="backgroundProgress.percent !== null ? {width: backgroundProgress.percent + '%'} : {}"></div>
             </div><p v-if="backgroundProgress.detail" class="gx-note">{{ backgroundProgress.detail }}</p>
-          </div>
+          </div></GxCollapse>
           <p v-if="data?.updater.lastCheckedAt || stagedDownloadAt" class="gx-note">
             <span v-if="data.updater.lastCheckedAt">Checked {{ reported(data.updater.lastCheckedAt) }}</span>
             <span v-if="stagedDownloadAt">{{ data.updater.lastCheckedAt ? ' · ' : '' }}Downloaded {{ reported(stagedDownloadAt) }}</span>

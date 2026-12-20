@@ -86,12 +86,13 @@ class SingleLineTracker:
           raise ValueError
         valid_lines = [line for line in lines if line is not None]
         samples = (lookahead * 0.25, lookahead * 0.5, lookahead)
+        gradients = [(x, np.gradient(y, x)) for x, y in valid_lines]
         widths = []
         for distance in samples:
           left, right = (self._at(line, distance) for line in lines)
           if left is None or right is None or not 2.6 <= right - left <= 4.8:
             raise ValueError
-          slope = sum(float(np.interp(distance, x, np.gradient(y, x))) for x, y in valid_lines) * 0.5
+          slope = sum(float(np.interp(distance, x, gradient)) for x, gradient in gradients) * 0.5
           widths.append((right - left) / math.hypot(1.0, slope))
         if not all(math.isfinite(value) for value in widths):
           raise ValueError

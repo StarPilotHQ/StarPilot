@@ -1,3 +1,4 @@
+from functools import cached_property
 from openpilot.starpilot.ui.raylib import rl
 import numpy as np
 import math
@@ -32,9 +33,7 @@ class DriverStateRenderer(Widget):
     self._lines = lines
     self._inset = inset
 
-    # In line mode, track smoothed angles
     assert 360 % self.LINES_ANGLE_INCREMENT == 0
-    self._head_angles = {i * self.LINES_ANGLE_INCREMENT: FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps) for i in range(360 // self.LINES_ANGLE_INCREMENT)}
 
     self._is_active = False
     self._is_rhd = False
@@ -55,6 +54,12 @@ class DriverStateRenderer(Widget):
 
     # Load the driver face icons
     self.load_icons()
+
+  @cached_property
+  def _head_angles(self):
+    # Only the line renderer needs a filter per angle.
+    return {angle: FirstOrderFilter(0.0, 0.1, self._looking_center_filter.dt)
+            for angle in range(0, 360, self.LINES_ANGLE_INCREMENT)}
 
   def load_icons(self):
     """Load or reload the driver face icon texture"""
@@ -167,10 +172,12 @@ class DriverStateRenderer(Widget):
     dm_state = sm["driverMonitoringState"]
     self._is_active = sm.valid["driverMonitoringState"] and dm_state.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
     self._is_rhd = dm_state.isRHD
-    self._face_detected = dm_state.visionPolicyState.faceDetected
-    self._awareness_unfull = self.effective_active and dm_state.visionPolicyState.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
-    self._face_pitch = dm_state.visionPolicyState.pose.pitch + math.radians(6)  # calib or DM pose is not accurate, add a fake upward pitch to bias forward
-    self._face_yaw = dm_state.visionPolicyState.pose.yaw * (1 if self._is_rhd else -1)  # undo sign flip in face_orientation_from_model to match UI convention
+    vision = dm_state.visionPolicyState
+    pose = vision.pose
+    self._face_detected = vision.faceDetected
+    self._awareness_unfull = self.effective_active and vision.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
+    self._face_pitch = pose.pitch + math.radians(6)  # calib or DM pose is not accurate, add a fake upward pitch to bias forward
+    self._face_yaw = pose.yaw * (1 if self._is_rhd else -1)  # undo sign flip in face_orientation_from_model to match UI convention
 
     driverstate = sm["driverStateV2"]
     driver_data = driverstate.rightDriverData if self._is_rhd else driverstate.leftDriverData

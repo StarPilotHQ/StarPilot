@@ -5,7 +5,7 @@ import time
 from typing import Protocol
 
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsState
-from openpilot.starpilot.ui.models_state import (big_none_label, model_action_allowed, model_catalog_rows, model_needs_gpu, model_request,
+from openpilot.starpilot.ui.models_state import (big_none_label, model_block_reason, model_action_allowed, model_catalog_rows, model_needs_gpu, model_request,
                                                 model_display_text as _display_text)
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
@@ -90,10 +90,12 @@ class ModelsCompact:
       self._populate(page, state, data)
 
   @staticmethod
-  def _button(title: str, value: str, callback: Callable, enabled: bool = True) -> BigButton:
+  def _button(title: str, value: str, callback: Callable, enabled: bool = True, reason=None) -> BigButton:
     button = BigButton(_display_text(title).lower(), _display_text(value).lower(), scroll=True)
     button.trial_title=_display_text(title)
     button.set_click_callback(callback)
+    if not enabled:
+      button.disabled_reason = reason
     button.set_enabled(enabled)
     return button
 
@@ -117,15 +119,19 @@ class ModelsCompact:
       label = next((m.get("label", mid) for m in data["models"] if m["value"] == mid),
                    mid or (big_none_label(data).lower() if profile == "big" else "none — always use small"))
       cards.append(self._button(f"active {profile}", label, lambda p=profile: self.open("catalog", p),
-                                data.get("capabilities", {}).get("select") is True and not data.get("randomizer")))
+                                data.get("capabilities", {}).get("select") is True and not data.get("randomizer"),
+                                lambda p=profile: model_block_reason(data, "active", profile=p)))
     cards.append(self._button("model randomizer", "on · choose at each start" if data.get("randomizer") else "off",
-                              lambda: self._action(page, "randomizer"), model_action_allowed(data, "randomizer")))
+                              lambda: self._action(page, "randomizer"), model_action_allowed(data, "randomizer"),
+                              lambda: model_block_reason(data, "randomizer")))
     cards.append(self._button("all models", "browse, favorites and downloads", lambda: self.open("catalog")))
     action = "cancel" if data.get("downloading") else "download_all"
     cards.append(self._button("cancel download" if action == "cancel" else "download all missing", data.get("progress", "entire catalog"),
-                              lambda: self._action(page, action), model_action_allowed(data, action)))
+                              lambda: self._action(page, action), model_action_allowed(data, action),
+                              lambda: model_block_reason(data, action)))
     cards.append(self._button("refresh catalog", "check for model downloads", lambda: self._action(page, "refresh_manifest"),
-                              model_action_allowed(data, "refresh_manifest")))
+                              model_action_allowed(data, "refresh_manifest"),
+                              lambda: model_block_reason(data, "refresh_manifest")))
     if data.get("progress"):
       cards.append(_grey_card("download status", data["progress"].lower()))
     cards.extend(_grey_card(row.label.lower(), f"{row.value}. {row.reason}".lower()) for row in state.rows)
@@ -138,7 +144,8 @@ class ModelsCompact:
     jetlink = profile == "big" and data.get("jetlinkBig") is True
     if profile == "big":
       cards.append(self._button("none", big_none_label(data).lower() if jetlink else "always use active small",
-                                lambda: self._action(page, "active", profile="big"), model_action_allowed(data, "active", profile="big")))
+                                lambda: self._action(page, "active", profile="big"), model_action_allowed(data, "active", profile="big"),
+                                lambda: model_block_reason(data, "active", profile="big")))
     rows = model_catalog_rows(data, page.sort_mode, profile, installed_only=bool(profile))
     def make_card(model):
       mid = model["value"]
@@ -153,7 +160,8 @@ class ModelsCompact:
         tags.append("community pick")
       callback = (lambda m=mid: self._action(page, "active", m, profile)) if profile else lambda m=mid: self.open("details", model_id=m)
       return self._button(model.get("label", mid), " · ".join(tags), callback,
-                                not profile or model_action_allowed(data, "active", model, profile))
+                                not profile or model_action_allowed(data, "active", model, profile),
+                                lambda: model_block_reason(data, "active", model, profile))
     prepare_catalog = getattr(page, 'prepare_catalog', None)
     if callable(prepare_catalog) and rows:
       prepare_catalog(rows, make_card)
@@ -176,19 +184,23 @@ class ModelsCompact:
       cards.append(_grey_card("community favorite", "from the model catalog"))
     favorite = bool(model.get("userFavorite"))
     cards.append(self._button("remove favorite" if favorite else "add favorite", "your favorites", lambda: self._action(page, "preferences", mid),
-                              model_action_allowed(data, "preferences", model)))
+                              model_action_allowed(data, "preferences", model),
+                              lambda: model_block_reason(data, "preferences", model)))
     cards.append(self._button("include in randomizer" if model.get("blacklisted") else "exclude from randomizer", "random selection only",
-                              lambda: self._action(page, "exclusion", mid), model_action_allowed(data, "exclusion", model)))
+                              lambda: self._action(page, "exclusion", mid), model_action_allowed(data, "exclusion", model),
+                              lambda: model_block_reason(data, "exclusion", model)))
     if model.get("installed"):
       for profile in ("small", "big"):
         if model_action_allowed(data, "active", model, profile):
           cards.append(self._button(f"set active {profile}", "next start", lambda p=profile: self._action(page, "active", mid, p)))
       if not model.get("builtin"):
         cards.append(self._button("delete model", "remove local files", lambda: self._action(page, "delete", mid),
-                                  model_action_allowed(data, "delete", model)))
+                                  model_action_allowed(data, "delete", model),
+                                  lambda: model_block_reason(data, "delete", model)))
     else:
       cards.append(self._button("download model", "download does not activate", lambda: self._action(page, "download", mid),
-                                model_action_allowed(data, "download", model)))
+                                model_action_allowed(data, "download", model),
+                                lambda: model_block_reason(data, "download", model)))
     return cards
 
   def _next_sort(self, page: _ModelsPage) -> None:

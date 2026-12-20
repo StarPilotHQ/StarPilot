@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { SoftwareStatusFeed, SoftwarePage, validSoftwareSnapshot, softwareProgress } from "../web/js/software-status.js"
+import { SoftwareStatusFeed, SoftwarePage, validSoftwareSnapshot, softwareProgress, estimateUpdateProgress } from "../web/js/software-status.js"
 
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve() }
 const installed = { version: "fixture", branch: "Dom", commit: "a".repeat(40) }
@@ -10,6 +10,21 @@ const operations = { parked: true, availableBranches: ["Dom", "beta"], selectedT
 const snapshot = (changes = {}) => ({ schemaVersion: 1, installed, updater, operations, ...changes })
 const request = (action, state = "pending", target = null, error = null) => ({ id: "one", action, target, state, error })
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+
+let estimate = estimateUpdateProgress(null, 'fetching', 10, 0)
+estimate = estimateUpdateProgress(estimate, 'fetching', 30, 10000)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), '~35s left')
+estimate = estimateUpdateProgress(estimate, 'fetching', 30, 26001)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), 'Stalled — still working')
+assert.equal(estimateUpdateProgress(estimate, 'validating', 5, 27000).rate, null)
+assert.equal(estimateUpdateProgress(estimate, 'unknown', 5, 27000), null)
+estimate = estimateUpdateProgress(null, 'fetching', 100, 0)
+estimate = estimateUpdateProgress(estimate, 'fetching', 100, 16000)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), '')
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: {}, reportedProgress: { active: true },
+  operations: { progress: { stage: 'fetching' } } }), null)
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: null, reportedProgress: { active: true },
+  backgroundProgress: null, operations: { progress: { stage: 'agnos' } } }), 3)
 
 function fixture(includeHistory = true, restarting = () => {}, preparing = () => {}, cancelPreparation = () => {}) {
   const requests = [], states = [], timers = new Map()
@@ -365,12 +380,11 @@ uncertain.feed.action("check")
 assert.equal(uncertain.requests.length, 2)
 uncertain.fire(2000)
 await uncertain.reply(2, snapshot({ operations: { ...operations, request: { ...request("check", "complete", "Dom"), id: "old" } } }))
-assert.equal(uncertain.states.at(-1).uncertain, true) // A retained older request does not resolve the new one.
-uncertain.feed.action("check")
-assert.equal(uncertain.requests.length, 3)
-uncertain.fire(1000)
-await uncertain.reply(3, snapshot({ operations: { ...operations, request: request("check", "pending", "Dom") } }))
 assert.equal(uncertain.states.at(-1).uncertain, false)
+assert.match(uncertain.states.at(-1).notice, /could not be confirmed/)
+uncertain.feed.action("check")
+assert.equal(uncertain.requests.length, 4)
+await uncertain.reply(3, snapshot({ operations: { ...operations, request: request("check", "pending", "Dom") } }))
 assert.equal(uncertain.timers.size, 1)
 uncertain.feed.stop()
 assert.equal(uncertain.timers.size, 0)

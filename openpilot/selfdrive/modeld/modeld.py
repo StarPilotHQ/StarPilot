@@ -112,7 +112,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                 shouldStop=bool(stop))
 
 
-def creep_turn_correction(model, speed: float, previous: float) -> tuple[float, float]:
+def creep_turn_correction(model, speed: float, previous: float, *, departure_from: float | None = None) -> tuple[float, float]:
   current = model.action.desiredCurvature
   if not MIN_LAT_CONTROL_SPEED < speed < 2.5 or not math.isfinite(current) or current == 0.:
     return 0., 0.
@@ -133,10 +133,15 @@ def creep_turn_correction(model, speed: float, previous: float) -> tuple[float, 
   # Filter only the extra turn request, so fast corrections keep the stock attenuation.
   weight = min(1., max(0., (support - .015) / .025))
   gain = (2.5 / max(1., speed)) ** 2 - 1.
-  requested = min(abs(current) * gain, max(0., support - abs(current)), .016) * weight
   prior = max(0., previous * direction)
+  # On pull-away, build only on a sustained same-direction correction corroborated by the path.
+  building = (departure_from is not None and 0. < departure_from * direction <= abs(current) and
+              not model.action.shouldStop and prior >= .0006 and support >= .03 and .002 <= abs(current) < .01)
+  if building:
+    gain = max(gain, .75)
+  requested = min(abs(current) * gain, max(0., support - abs(current)), .016) * weight
   decay_limit = .0012 if straight else .0006
-  filtered = min(max(smooth_value(requested, prior, .12 if straight else .2), prior - decay_limit), prior + .0006)
+  filtered = min(max(smooth_value(requested, prior, .12 if straight else .2), prior - decay_limit), prior + (.0012 if building else .0006))
   speed_weight = min(1., (speed - MIN_LAT_CONTROL_SPEED) / .25, (2.5 - speed) / .35)
   return float(direction * filtered * speed_weight), float(direction * filtered)
 
@@ -565,6 +570,7 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
   creep_turn_state = 0.
+  creep_departure = False
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
   saved_lane_policy = lane_preferences.applied
@@ -741,6 +747,7 @@ def main(demo=False):
       else:
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, steering_smoothing)
+      previous_curvature = prev_action.desiredCurvature
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
@@ -756,12 +763,19 @@ def main(demo=False):
             cs.canValid and not (cs.canTimeout or cs.standstill or cs.steeringPressed or cs.steeringDisengage or
                                  cs.steerFaultTemporary or cs.steerFaultPermanent or cs.brakePressed) and
             cs.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)):
-          correction, creep_turn_state = creep_turn_correction(modelv2_send.modelV2, v_ego, creep_turn_state)
+          creep_departure |= v_ego <= 1.
+          direction = int(cs.rightBlinker) - int(cs.leftBlinker)
+          departing = (creep_departure and .5 < cs.aEgo and math.isfinite(cs.aEgo) and not (cs.leftBlinker and cs.rightBlinker) and
+                       direction * modelv2_send.modelV2.action.desiredCurvature >= 0.)
+          correction, creep_turn_state = creep_turn_correction(modelv2_send.modelV2, v_ego, creep_turn_state,
+                                                              departure_from=previous_curvature if departing else None)
           modelv2_send.modelV2.action.desiredCurvature += correction
         else:
           creep_turn_state = 0.
+          creep_departure = False
       else:
         creep_turn_state = 0.
+        creep_departure = False
 
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
@@ -817,6 +831,7 @@ def main(demo=False):
       pm.send('cameraOdometry', posenet_send)
     else:
       creep_turn_state = 0.
+      creep_departure = False
     loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,
                         published, loop_started, received, mt1, mt2, time.perf_counter(), inference_cpu,
                         warmed_up=run_count > 10, catalog=catalog_sample)

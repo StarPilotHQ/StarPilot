@@ -90,9 +90,7 @@ class ChryslerCardIntent(AolCardIntent):
     else:
       self._physical_neutral = dict.fromkeys(self._physical_neutral, False)
     self._engagement_manual_withdrawal = any(self._physical_held.values())
-    filtered = structs.CarState(**CS.to_dict())
-    filtered.buttonEvents = events
-    super().update(filtered.as_reader(), **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
     main_follow = self.settings.lkas_action != AOL_TOGGLE and self.settings.main_action != AOL_TOGGLE
     if main_follow and not self._requires_set and self.settings.enabled and self._driver_eligible and not self._main_cycle_required and not self._fault_inhibit:
       self.allowed_latch = True

@@ -5,7 +5,7 @@ from enum import StrEnum, auto
 from openpilot.cereal import log, messaging
 from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
-from openpilot.selfdrive.locationd.helpers import Pose
+from openpilot.selfdrive.locationd.helpers import CalibratedDynamics, Pose
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 from opendbc.car.lateral import ISO_LATERAL_ACCEL
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
@@ -25,7 +25,7 @@ class ExcessiveActuationCheck:
     self._excessive_counter = 0
     self._engaged_counter = 0
 
-  def update(self, sm: messaging.SubMaster, CS: car.CarState, calibrated_pose: Pose) -> ExcessiveActuationType | None:
+  def update(self, sm: messaging.SubMaster, CS: car.CarState, calibrated_pose: CalibratedDynamics | Pose) -> ExcessiveActuationType | None:
     # CS.aEgo can be noisy to bumps in the road, transitioning from standstill, losing traction, etc.
     # longitudinal
     accel_calibrated = calibrated_pose.acceleration.x

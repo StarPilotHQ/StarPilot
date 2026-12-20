@@ -60,6 +60,8 @@ class CarController(CarControllerBase):
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
+    self.lead_icon = mqbcan.LeadIcon(self.CCP.ACC_HUD_STEP * DT_CTRL) if self.mqb_hud and CP.openpilotLongitudinalControl else None
+    self.hud_lead_distance_m = 0.
     self.lead_distance_bars_last = None
     self.distance_bar_frame = 0
     self.gra_acc_counter_last = None
@@ -74,6 +76,10 @@ class CarController(CarControllerBase):
     can_sends = []
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
     lat_active = CC.latActive and not mqb_acc_fault
+
+    # Card finalizes the AOL safety configuration after constructing the controller.
+    # Panda forwards stock EPS and LDW whenever it does not own steering.
+    mqb_aol = self.mqb_hud and (stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True))
 
     # **** Steering Controls ************************************************ #
 
@@ -127,7 +133,7 @@ class CarController(CarControllerBase):
         if _projection is not None:
           _projection.emit('volkswagen.HCA_TORQUE', apply_torque, hca_enabled, can_sends[-1])
 
-      if self.CP.flags & VolkswagenFlags.STOCK_HCA_PRESENT:
+      if self.CP.flags & VolkswagenFlags.STOCK_HCA_PRESENT and (not mqb_aol or (lat_active and apply_torque != 0)):
         # Pacify VW Emergency Assist driver inactivity detection by changing its view of driver steering input torque
         # to the greatest of actual driver input or 2x openpilot's output (1x openpilot output is not enough to
         # consistently reset inactivity detection on straight level roads). See commaai/openpilot#23274 for background.
@@ -179,9 +185,7 @@ class CarController(CarControllerBase):
     # **** HUD Controls ***************************************************** #
 
     if self.frame % self.CCP.LDW_STEP == 0:
-      # Card finalizes the AOL safety configuration after constructing the controller.
-      mqb_aol_hud = stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True)
-      if not mqb_aol_hud or (lat_active and self.apply_torque_last != 0):
+      if not mqb_aol or (lat_active and self.apply_torque_last != 0):
         hud_alert = 0
         if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
             not (self.mqb_hud and self.mute_cluster_takeover)):
@@ -205,8 +209,12 @@ class CarController(CarControllerBase):
 
       else:
         lead_distance = 0
-        if hud_control.leadVisible and self.frame * DT_CTRL > 1.0:  # Don't display lead until we know the scaling factor
-          lead_distance = 512 if CS.upscale_lead_car_signal else 8
+        lead_visible = hud_control.leadVisible and self.frame * DT_CTRL > 1.0
+        icon_position = 0
+        if self.lead_icon is not None and CS.upscale_lead_car_signal:
+          icon_position = self.lead_icon.update(self.hud_lead_distance_m if lead_visible else 0., CS.out.vEgo)
+        if lead_visible:
+          lead_distance = icon_position if CS.upscale_lead_car_signal and icon_position > 0 else (512 if CS.upscale_lead_car_signal else 8)
         acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive)
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset

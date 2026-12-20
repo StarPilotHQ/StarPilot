@@ -54,17 +54,21 @@ def current_delay(sm, now_ns: int) -> float | None:
   return value if math.isfinite(value) and 0. <= value <= 1. else None
 
 
+_MIDPOINTS = np.arange(16, dtype=float) + 0.5
+
+
 def _center_motion(curvature: float, measured: float, speed: float, delay: float):
   horizon = min(35.0, max(8.0, speed * 1.5))
   ds = horizon / 16.0
-  distances = (np.arange(16, dtype=float) + 0.5) * ds
+  distances = _MIDPOINTS * ds
   # Test the measured-to-command handoff rather than substituting the auxiliary
   # model position path for the commanded motion.
   blend = np.clip((distances / speed - delay) / 0.2, 0.0, 1.0)
   ks = measured + (curvature - measured) * blend
-  headings = np.cumsum(ks * ds)
-  midpoint = headings - ks * ds * 0.5
-  x, y = np.cumsum(np.cos(midpoint) * ds), np.cumsum(np.sin(midpoint) * ds)
+  increments = ks * ds
+  headings = increments.cumsum()
+  midpoint = headings - increments * 0.5
+  x, y = (np.cos(midpoint) * ds).cumsum(), (np.sin(midpoint) * ds).cumsum()
   return x, y, headings
 
 
@@ -88,11 +92,12 @@ def _interval_body_bounds(curvature: float, measured: float, speed: float, delay
   """
   assert body.height is not None
   x, y, heading = _center_motion(curvature, measured, speed, delay)
-  x0, y0, h0 = np.r_[0., x[:-1]], np.r_[0., y[:-1]], np.r_[0., heading[:-1]]
+  x0, y0, h0 = (np.concatenate(([0.], values[:-1])) for values in (x, y, heading))
   low, high = np.minimum(h0, heading), np.maximum(h0, heading)
   sin_abs = np.maximum(np.abs(np.sin(low)), np.abs(np.sin(high)))
-  cos_low = np.minimum(np.cos(low), np.cos(high))
-  cos_abs = np.maximum(np.abs(np.cos(low)), np.abs(np.cos(high)))
+  cos_start, cos_end = np.cos(low), np.cos(high)
+  cos_low = np.minimum(cos_start, cos_end)
+  cos_abs = np.maximum(np.abs(cos_start), np.abs(cos_end))
   sin_abs = np.where(np.ceil((low - math.pi / 2) / math.pi) <= np.floor((high - math.pi / 2) / math.pi), 1., sin_abs)
   cos_abs = np.where(np.ceil(low / math.pi) <= np.floor(high / math.pi), 1., cos_abs)
   cos_low = np.where(np.ceil((low - math.pi) / (2 * math.pi)) <= np.floor((high - math.pi) / (2 * math.pi)), -1., cos_low)
@@ -144,11 +149,11 @@ def limit_tracking(path, base: float, correction: float, measured: float, speed:
   selected = (x >= max(2.0, path[0][0])) & (x <= path[0][-1])
   if np.count_nonzero(selected) < 4:
     return 0.0
-  original = float(np.mean((y[selected] - np.interp(x[selected], *path)) ** 2))
+  error = y[selected] - np.interp(x[selected], *path)
+  original = float((error ** 2).mean())
   cx, cy, _ = _center_motion(base + correction, measured, speed, delay)
   if not np.all((cx[selected] >= path[0][0]) & (cx[selected] <= path[0][-1])):
     return 0.0
-  error = y[selected] - np.interp(x[selected], *path)
   delta = cy[selected] - np.interp(cx[selected], *path) - error
   sensitivity = float(delta @ delta)
   if sensitivity <= 1e-24:

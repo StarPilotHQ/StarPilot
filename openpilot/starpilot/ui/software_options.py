@@ -15,6 +15,7 @@ class SoftwareChoicePage(NavScroller):
     super().__init__()
     for label, value, enabled in rows:
       button = BigButton(label, '', scroll=True) if value == 'other:' else BigToggle(label, initial_state=value == current)
+      button.disabled_reason = "Already selected. Choose another option." if value == current else "This version is unavailable. Choose another version."
       button.set_enabled(enabled and value != current)
       button.set_click_callback(lambda value=value: self.dismiss(lambda: callback(value)))
       self._scroller.add_widgets([button])
@@ -37,6 +38,7 @@ class SoftwareOptions:
         callback(labels[dialog.selection])
     dialog = MultiOptionDialog(title, [label for label, _, _ in rows], current_label, callback=confirmed)
     for button, (_, _, enabled) in zip(dialog.option_buttons, rows, strict=True):
+      button.disabled_reason = "This version is unavailable. Choose another version."
       button.set_enabled(enabled)
     gui_app.push_widget(dialog)
 

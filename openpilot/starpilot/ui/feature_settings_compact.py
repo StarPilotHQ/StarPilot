@@ -93,6 +93,7 @@ class FeatureSettingsCompact:
       elif row.key in FEATURE_CONFIRM_ACTIONS or is_long_confirm_action(row.key):
         button = BigButton("reset invalid profiles" if row.key == "reset_profiles" else row.label.lower(), "")
         button.set_enabled(row.available)
+        button.disabled_reason = row.reason
         button.set_click_callback(lambda selected=row: self._confirm_reset(selected, refresh, page))
         cards.append(button)
       elif row.available:
@@ -101,11 +102,12 @@ class FeatureSettingsCompact:
         detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
         if value_reason(row):
           detail += " · " + value_reason(row)
-        button = GreyBigButton(row.label.lower(), detail.lower())
+        button = (BigButton if row.key or row.page else GreyBigButton)(row.label.lower(), detail.lower())
+        if row.key or row.page:
+          button.set_enabled(False)
+          button.disabled_reason = value_reason(row) or row.reason
         button.umbra_binary = boolean_value(row) if not row.page else None
         cards.append(button)
-    if page_name == FeaturePage.TORQUE and len(state.rows) == 1 and not state.rows[0].vehicle_fingerprint and state.rows[0].capability is None:
-      cards.append(GreyBigButton("Vehicle-specific controls", "Waiting for vehicle data · More settings appear when StarPilot recognizes a supported vehicle."))
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 
@@ -125,6 +127,8 @@ class FeatureSettingsCompact:
       def clicked(source=row, direction=direction) -> None:
         request = row_change(source, direction)
         if request is None:
+          from openpilot.starpilot.ui.disabled_feedback import show
+          show("Already at the limit.")
           return
         if request.key in VEHICLE_BOOL_KEYS:
           self._confirm(request, vehicle_question(request), refresh, page)

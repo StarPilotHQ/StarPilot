@@ -391,7 +391,9 @@ class CarController(CarControllerBase):
                                                                                       hud_control)
 
     hdai_fca = (self.blended_hdai_stock and bool(self.CP.flags & HyundaiFlags.USE_FCA)) or self.blended_hdai_alpha_fca
-    factory_blended_standby = hdai_fca and not CC.enabled and not CC.latActive
+    # With independent steering, Panda forwards the camera again on neutral LKAS even while ACC holds a stop.
+    independent_alpha = self.blended_hdai_alpha_fca and self.CP.alternativeExperience == 32
+    factory_blended_standby = hdai_fca and not CC.latActive and (not CC.enabled or independent_alpha)
     # Release Panda's active LKAS forwarding lease before leaving standby to the camera.
     release_lkas = factory_blended_standby and self.CP.alternativeExperience == 32 and self.blended_previous_lateral
     if is_blended(self.CP):

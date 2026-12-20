@@ -1195,6 +1195,19 @@ const displayRows = [
 const withDisplayData = () => ({ ...snapshot(), display: { rows: copy(displayRows),
   values: { DeveloperSidebar: "On", ShowBrakeStatus: "Off", HideLeadMarker: "Off", LeadInfo: "Off", SignalMetrics: "Off" },
   defaults: { DeveloperSidebar: "Off", ShowBrakeStatus: "Off", HideLeadMarker: "Off", LeadInfo: "Off", SignalMetrics: "Off" } } })
+const fordData = withDisplayData()
+fordData.display.rows.push({ ...displayRows[1], key: "WheelBrakeLights", label: "Light wheel with brake lights" })
+fordData.display.values.WheelBrakeLights = fordData.display.defaults.WheelBrakeLights = "Off"
+const fordEditor = editor().vm
+fordEditor.state.data = withDisplay(fordData)
+fordEditor.state.draft = copy(fordEditor.state.data.document)
+fordEditor.setDisplay("ShowBrakeStatus", "On")
+fordEditor.setDisplay("WheelBrakeLights", "On")
+assert.equal(fordEditor.displayValue("ShowBrakeStatus"), "Off")
+assert.equal(fordEditor.displayValue("WheelBrakeLights"), "On")
+fordEditor.setDisplay("ShowBrakeStatus", "On")
+assert.equal(fordEditor.displayValue("WheelBrakeLights"), "Off")
+
 const merged = withDisplay(withDisplayData())
 assert.equal(validSnapshot(merged), true)
 assert.deepEqual(merged.document.display, { ...merged.defaults.display, DeveloperSidebar: "On" })

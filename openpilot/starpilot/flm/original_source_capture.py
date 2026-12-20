@@ -100,7 +100,7 @@ def _positive_int(value):
 
 
 def _hex(value):
-  return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 64 and not value.strip('0123456789abcdef')
 
 
 def validate_pose(row, now_ns):

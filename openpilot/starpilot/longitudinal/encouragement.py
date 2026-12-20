@@ -117,6 +117,7 @@ class Encouragement:
     model_ns = 0
     steady_road = False
     recovery_road = False
+    grade_scale = 1.
     try:
       car = sm['carState']
       model = sm['modelV2']
@@ -160,6 +161,7 @@ class Encouragement:
                        ((speed_gap >= MIN_STEADY_HESITATION_GAP or self.boost > 0.) and
                         abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
                         steady_road_forecast(model, car.vEgo, speed_drop=MAX_DRIFT_SPEED_DROP))))
+      active_grade = grade_recovery and uncapped and not leads and self.boost > 0.
       gentle_bend = not leads and (slc_limited or deeper_coast or
                                   uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
       steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
@@ -168,9 +170,15 @@ class Encouragement:
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
           abs(lateral_accel) < steering_limit and unimpeded):
         try:
-          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_LATERAL_ACCEL
-          steady_road = steady_road_forecast(model, car.vEgo, lateral_limit,
-                                            speed_drop=MAX_STEADY_SPEED_DROP if deeper_coast else forecast_speed_drop)
+          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend or active_grade else MAX_STEADY_LATERAL_ACCEL
+          if deeper_coast and not (active_grade and orientation[1] > 0.):
+            forecast_speed_drop = MAX_STEADY_SPEED_DROP
+          steady_road = steady_road_forecast(model, car.vEgo, lateral_limit, speed_drop=forecast_speed_drop)
+          if active_grade and steady_road:
+            yaw = model.orientationRate.z
+            bend = max(abs(lateral_accel), max(abs(yaw[i]) for i in range(STEADY_FORECAST_SAMPLES)) * car.vEgo)
+            grade_scale = min(1., (GENTLE_BEND_LATERAL_ACCEL - bend) / (GENTLE_BEND_LATERAL_ACCEL - .5),
+                              (model_accel - MIN_CLEAR_ROAD_COAST_ACCEL) / (-MIN_CLEAR_ROAD_COAST_ACCEL))
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
@@ -222,7 +230,7 @@ class Encouragement:
     if (self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel and
         (not steady_road or speed_gap >= MIN_STEADY_HESITATION_GAP)):
       self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
-    self.boost = min(self.boost, boost_limit)
+    self.boost = min(self.boost, boost_limit * grade_scale)
     taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
     gap_scale = min(1., max(0., (speed_gap - .2) / taper_range))
     turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.

@@ -90,7 +90,10 @@ class Events:
     self.events = self.static_events.copy()
 
   def contains(self, event_type: str) -> bool:
-    return any(event_type in self.event_rules.get(e, {}) for e in self.events)
+    for name in self.events:
+      if event_type in self.event_rules.get(name, ()):
+        return True
+    return False
 
   def create_alerts(self, event_types: list[str], callback_args=None):
     if callback_args is None:

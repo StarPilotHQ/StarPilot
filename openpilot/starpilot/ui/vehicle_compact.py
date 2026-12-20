@@ -55,6 +55,7 @@ class VehicleCompact(NavScroller):
       button = BigButton("change vehicle", "auto or manual")
       button.set_click_callback(self._open_makes)
       button.set_enabled(self.owner.authorized)
+      button.disabled_reason = "Turn off the car and wait for Offroad to select a vehicle."
       cards.append(button)
     if self.feature_session is not None:
       from openpilot.starpilot.ui.feature_settings_compact import FeatureSettingsCompact
@@ -65,7 +66,10 @@ class VehicleCompact(NavScroller):
         if row.available:
           cards.extend(adapter._editable(row, self._populate, self))
         else:
-          cards.append(GreyBigButton(row.label.lower(), (row.value + " " + row.reason).strip().lower()))
+          button = BigButton(row.label.lower(), (row.value + " " + row.reason).strip().lower())
+          button.set_enabled(False)
+          button.disabled_reason = row.reason
+          cards.append(button)
     self._scroller.items.clear()
     self._scroller.add_widgets(cards)
 
@@ -77,6 +81,7 @@ class VehicleCompact(NavScroller):
     auto = BigButton("auto detection", "detect car")
     auto.set_click_callback(lambda: self._choose(None))
     auto.set_enabled(self.owner.authorized)
+    auto.disabled_reason = "Turn off the car and wait for Offroad to select a vehicle."
     cards = [auto]
     for make, models in groups.items():
       button = BigButton(make, f"{len(models)} models")
@@ -95,6 +100,7 @@ class VehicleCompact(NavScroller):
       button.vehicle_mark=next((w[:3] for w in words if w.casefold()!=make.casefold()),make[:2].upper())
       button.set_click_callback(lambda platform=model.platform: self._choose(platform))
       button.set_enabled(self.owner.authorized)
+      button.disabled_reason = "Turn off the car and wait for Offroad to select a vehicle."
       cards.append(button)
     page._scroller.add_widgets(cards)
     gui_app.push_widget(page)

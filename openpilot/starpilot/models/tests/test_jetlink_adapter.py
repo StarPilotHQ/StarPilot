@@ -273,3 +273,20 @@ def test_small_reset_refuses_unusable_mapped_history(mapping):
       adapter.adapter().small_reset(small)
     assert np.all(small.prev_desire == 1)
     assert np.all(q.numpy() == 1)
+
+
+def test_a_built_engine_removes_the_commas_copy(tmp_path):
+  sha, other = "a" * 64, "b" * 64
+  (tmp_path / "jetlink").mkdir()
+  for s in (sha, other):
+    (tmp_path / "jetlink" / f"{s[:16]}.onnx").write_bytes(b"x")
+  op, stored = adapter.adapter(), []
+  with patch.object(type(op), "model_root", lambda self: tmp_path), \
+       patch.object(Stock, "put", lambda self, key, value, block=False: stored.append((key, value))):
+    op.put(op.keys.spec, {"sha256": sha, "ready": False})
+    assert (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
+    op.put(op.keys.spec, {"sha256": sha, "ready": True})
+  assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
+  assert (tmp_path / "jetlink" / f"{other[:16]}.onnx").exists()
+  assert stored[-1] == ("JetlinkSpec", {"sha256": sha, "ready": True})
+  assert adapter.drop_comma_copy(tmp_path, "not-a-sha") is False

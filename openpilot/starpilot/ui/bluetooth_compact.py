@@ -8,6 +8,7 @@ import uuid
 
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog, BigInputDialog
+from openpilot.starpilot.ui.disabled_feedback import bluetooth_reason, OFFROAD
 from openpilot.starpilot.bluetooth.owner import BluetoothRejected, BluetoothUnavailable
 from openpilot.starpilot.bluetooth.native_owner import NativeBluetoothOwner as BluetoothOwner
 from openpilot.system.ui.lib.application import gui_app
@@ -221,6 +222,7 @@ class BluetoothCompact(NavScroller):
         f"Match Bluetooth code {code}?" if code else "Allow Bluetooth pairing?", self.icon,
         lambda: self._request("pairing_response", prompt_id=p["id"], accepted=True))))
       accept.set_enabled(self._pairing_ready)
+      accept.disabled_reason = lambda: bluetooth_reason(self)
       cards.append(accept)
     elif prompt.get("kind") in ("pin", "passkey"):
       kind = prompt["kind"]
@@ -231,15 +233,18 @@ class BluetoothCompact(NavScroller):
         "PIN" if k == "pin" else "passkey", minimum_length=1, text_validator=valid, password_mode=True,
         confirm_callback=lambda text: self._request("pairing_response", prompt_id=p["id"], accepted=True, value=text))))
       entry.set_enabled(self._pairing_ready)
+      entry.disabled_reason = lambda: bluetooth_reason(self)
       cards.append(entry)
     if prompt is not None and not prompt.get("displayOnly"):
       reject = BigButton("reject pairing", "do not pair")
       reject.set_click_callback(lambda p=prompt: self._request("pairing_response", prompt_id=p["id"], accepted=False))
       reject.set_enabled(self._pairing_ready)
+      reject.disabled_reason = lambda: bluetooth_reason(self)
       cards.append(reject)
     cancel = BigButton("cancel pairing", "stop this request")
     cancel.set_click_callback(lambda: self._request("cancel_pair"))
     cancel.set_enabled(self._pairing_ready)
+    cancel.disabled_reason = lambda: bluetooth_reason(self)
     cards.append(cancel)
     return cards
 
@@ -254,6 +259,7 @@ class BluetoothCompact(NavScroller):
       power = BigButton("bluetooth", value, self.icon)
       power.set_click_callback(lambda: self._request("power", enabled=not bool(self.status and self.status.get("powered"))))
       power.set_enabled(lambda: self._ready() and bool(self.status and self.status.get("parked")))
+      power.disabled_reason = lambda: bluetooth_reason(self, True)
       cards = [power]
       if status.get("errorCode") in ("adapter_unavailable", "service_unavailable", "radio_preference_unavailable"):
         label = {"adapter_unavailable": "adapter", "service_unavailable": "service", "radio_preference_unavailable": "power setting"}
@@ -261,6 +267,7 @@ class BluetoothCompact(NavScroller):
       pairing = BigButton("pair a device", "phone app, music and other devices")
       pairing.set_click_callback(self._open_pairing)
       pairing.set_enabled(lambda: self._ready() or self._pairing_ready())
+      pairing.disabled_reason = lambda: bluetooth_reason(self)
       cards.append(pairing)
       if status.get("powered"):
         from openpilot.starpilot.galaxy_bluetooth.phone_ui import is_app_link
@@ -272,6 +279,7 @@ class BluetoothCompact(NavScroller):
           button = BigButton(device_label(device), value, scroll=True)
           button.set_click_callback(lambda addr=device["address"]: self._open_device(addr))
           button.set_enabled(self._ready)
+          button.disabled_reason = lambda: bluetooth_reason(self)
           cards.append(button)
         if not devices:
           cards.append(GreyBigButton("saved devices", "no saved pairings"))
@@ -283,10 +291,12 @@ class BluetoothCompact(NavScroller):
             button = BigButton(device_label(device), "app connected", scroll=True)
             button.set_click_callback(lambda addr=device["address"]: self._open_device(addr))
             button.set_enabled(self._ready)
+            button.disabled_reason = lambda: bluetooth_reason(self)
             cards.append(button)
           for phone in phones:
             tile = BigButton(app_pairing_title(phone, phones).replace("·", "-"), app_pairing_subtitle(phone), scroll=True)
             tile.set_enabled(lambda: self.phone_pairing_allowed())
+            tile.disabled_reason = lambda: OFFROAD if not self.phone_pairing_allowed() else bluetooth_reason(self)
             tile.set_click_callback(lambda phone_id=phone["id"]: gui_app.push_widget(BigConfirmationDialog(
               "forget this app pairing", self.icon, lambda: self._forget_app_phone(phone_id), red=True)))
             cards.append(tile)
@@ -317,6 +327,7 @@ class BluetoothCompact(NavScroller):
   def _rebuild_pairing(self):
     pair = BigButton("pair phone", "StarPilot app + Bluetooth music")
     pair.set_enabled(lambda: self.phone_pairing_allowed() and bool(self.status and self.status.get("powered")))
+    pair.disabled_reason = lambda: OFFROAD if not self.phone_pairing_allowed() else bluetooth_reason(self)
     from openpilot.starpilot.galaxy_bluetooth.phone_ui import open_pairing
     pair.set_click_callback(lambda: open_pairing(self.phone_pairing_allowed))
     cards = [pair]
@@ -325,16 +336,19 @@ class BluetoothCompact(NavScroller):
     scan = BigButton("stop search" if status.get("discovering") else "find other devices", "Bluetooth accessories")
     scan.set_click_callback(lambda: self._request("stop_scan" if (self.status or {}).get("discovering") else "scan"))
     scan.set_enabled(lambda: self._ready() and bool(self.status and self.status.get("powered")))
+    scan.disabled_reason = lambda: bluetooth_reason(self)
     cards.append(scan)
     for device in status.get("devices", ()):
       if not device.get("paired") and not device.get("connected"):
         button = BigButton(device_label(device), "tap to pair", scroll=True)
         button.set_click_callback(lambda addr=device["address"]: self._open_device(addr))
         button.set_enabled(self._ready)
+        button.disabled_reason = lambda: bluetooth_reason(self)
         cards.append(button)
     if self._app_only():
       cleanup = BigButton("forget all app pairings", "app-only phones")
       cleanup.set_enabled(lambda: self.phone_pairing_allowed())
+      cleanup.disabled_reason = lambda: OFFROAD if not self.phone_pairing_allowed() else bluetooth_reason(self)
       cleanup.set_click_callback(lambda: gui_app.push_widget(BigConfirmationDialog(
         "Remove phones paired for the StarPilot app only?", self.icon,
         lambda: self._forget_app_only(), red=True)))
@@ -375,11 +389,13 @@ class BluetoothCompact(NavScroller):
     action.set_click_callback(lambda: self._request("disconnect" if connected else "connect", address=address,
                                                     return_to_root=True))
     action.set_enabled(self._ready)
+    action.disabled_reason = lambda: bluetooth_reason(self)
     cards.append(action)
     forget = BigButton("forget device", "remove saved device")
     forget.set_click_callback(lambda: gui_app.push_widget(BigConfirmationDialog(
       "forget device", self.icon, lambda: self._forget(address), red=True)))
     forget.set_enabled(self._ready)
+    forget.disabled_reason = lambda: bluetooth_reason(self)
     cards.append(forget)
     page._scroller.add_widgets(cards)
     gui_app.push_widget(page)
