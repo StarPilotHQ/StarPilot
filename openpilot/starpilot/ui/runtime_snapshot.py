@@ -579,12 +579,12 @@ class RuntimeSnapshotAdapter:
     from openpilot.starpilot.navigation.wire import navigation_state
     navigation = navigation_state(_message_at_age(sm, "starpilotNavigation", now_ns, after, 3_000_000_000)) if started else None
     displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id)
-    if displayed_navigation is None and started and self._navigation_enabled:
-      displayed_navigation = official_navigation_display(
-        _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000),
-        _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000),
-        destination=params.get("NavDestination"), drive_id=drive_id)
-
+    if displayed_navigation is None and started and self._navigation_enabled and drive_id > 0:
+      instruction = _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000)
+      if instruction is not None:
+        route = _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000)
+        if route is not None:
+          displayed_navigation = official_navigation_display(instruction, route, destination=params.get("NavDestination"), drive_id=drive_id)
 
     long_active = bool(control.longActive) if control is not None else False
     system_long = bool(long_active and controls is not None and str(controls.longControlState) != "off" and
