@@ -57,16 +57,22 @@ def crop(np, cv2, rgb256, box):
   return np.ascontiguousarray(np.clip(result, 0, 1).transpose(2, 0, 1))
 
 
-def warning_context_box(rgb256, box):
+def _context_image(rgb256):
   if cv2 is None:
     raise RuntimeError('OpenCV is required for vision inference')
+  return cv2.merge(np.rint(rgb256 * np.float32(255)).astype(np.uint8))
+
+
+def warning_context_box(rgb256, box):
+  return _warning_context_box(_context_image(rgb256), box)
+
+
+def _warning_context_box(image, box):
   from openpilot.starpilot.speed_limits.vision import model
 
-  image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
   hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
-  hue, saturation, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-  mask = ((hue >= model.REGULATORY_YELLOW_HUE_MIN) & (hue <= model.REGULATORY_YELLOW_HUE_MAX) &
-          (saturation >= model.REGULATORY_YELLOW_SAT_MIN) & (value >= model.REGULATORY_YELLOW_VALUE_MIN)).astype(np.uint8)
+  mask = cv2.inRange(hsv, (model.REGULATORY_YELLOW_HUE_MIN, model.REGULATORY_YELLOW_SAT_MIN, model.REGULATORY_YELLOW_VALUE_MIN),
+                     (model.REGULATORY_YELLOW_HUE_MAX, 255, 255))
   contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
   center = (float((box[0] + box[2]) / 2), float((box[1] + box[3]) / 2))
   matches = []
@@ -95,9 +101,10 @@ def warning_context_box(rgb256, box):
 
 
 def inset_context_box(rgb256, box):
-  if cv2 is None:
-    raise RuntimeError('OpenCV is required for vision inference')
-  image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
+  return _inset_context_box(_context_image(rgb256), box)
+
+
+def _inset_context_box(image, box):
   edges = cv2.Canny(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 30, 90)
   edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
   contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
@@ -203,10 +210,11 @@ class SpeedFaceVerifier:
     patch = crop(np, cv2, blob, box)
     if patch is None:
       return False
-    context_box = warning_context_box(blob, box)
+    image = _context_image(blob)
+    context_box = _warning_context_box(image, box)
     inset = None
     if context_box is None:
-      inset = inset_context_box(blob, box)
+      inset = _inset_context_box(image, box)
       context_box = inset
     if context_box is not None:
       patch = crop(np, cv2, blob, context_box)
