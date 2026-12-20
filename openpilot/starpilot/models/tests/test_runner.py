@@ -104,6 +104,17 @@ class TestCatalogRunner(unittest.TestCase):
     with self.assertRaises(ValueError):
       validate_artifact(changed, "v15", (8, 8))
 
+  def test_lead_selection_is_independent_per_frame_and_horizon(self):
+    raw = np.zeros((2, 2, 51), dtype=np.float32)
+    raw[:, :, 0] = [[1, 2], [3, 4]]
+    raw[:, :, 24] = [[0, 1], [1, 0]]
+    raw[:, 0, -3:] = [[1, -1, 0], [-1, 1, 0]]
+    outputs = {"lead": raw.reshape(2, -1)}
+    Parser().split_outputs(outputs)
+    # Equal scores at the last horizon select the last hypothesis.
+    np.testing.assert_array_equal(outputs["lead"][:, :, 0, 0], [[1, 2, 2], [4, 3, 4]])
+    np.testing.assert_allclose(outputs["lead_stds"][:, :, 0, 0], np.exp(np.array([[0, 1, 1], [0, 1, 0]], dtype=np.float32)))
+
   def test_both_plan_and_lead_generations_normalize_for_current_messages(self):
     for mixture in (False, True):
       raw, sections = output_fixture(mixture)
