@@ -27,18 +27,6 @@ def ev6(lka_steering: bool):
 
 
 class TestEV6DefaultLateral(unittest.TestCase):
-  def test_curve_centering_requires_stock_camera_scc(self):
-    from openpilot.selfdrive.controls.controlsd import _ev6_curve_centering
-
-    cp = ev6(False)
-    self.assertTrue(_ev6_curve_centering(cp))
-    self.assertFalse(_ev6_curve_centering(ev6(True)))
-    cp.openpilotLongitudinalControl = True
-    self.assertFalse(_ev6_curve_centering(cp))
-    cp.openpilotLongitudinalControl = False
-    cp.carFingerprint = CAR.HYUNDAI_IONIQ_5
-    self.assertFalse(_ev6_curve_centering(cp))
-
   def test_hda_topologies_keep_vehicle_tune_and_vehicle_policy(self):
     for lka_steering in (False, True):
       with self.subTest(lka_steering=lka_steering), OpenpilotPrefix():

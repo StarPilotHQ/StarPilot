@@ -129,12 +129,6 @@ def tesla_pedal_sources_current(sm, now_ns: int) -> bool:
              0 < sm.logMonoTime[name] <= now_ns <= sm.logMonoTime[name] + age for name, age in limits)
 
 
-def _ev6_curve_centering(cp) -> bool:
-  return (cp.carFingerprint == HYUNDAI_CAR.KIA_EV6 and cp.pcmCruise and not cp.openpilotLongitudinalControl and
-          cp.steerControlType == car.CarParams.SteerControlType.torque and bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC) and
-          not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
-
-
 def _ioniq6_highway_damping(cp, mode: ControllerMode) -> bool:
   return (cp.carFingerprint == HYUNDAI_CAR.HYUNDAI_IONIQ_6 and mode == ControllerMode.STARPILOT and
           cp.openpilotLongitudinalControl and not cp.pcmCruise and cp.steerControlType == car.CarParams.SteerControlType.torque and
@@ -230,7 +224,6 @@ class Controls:
     self.lane_centering_controller = LaneCenteringController(
       body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
       body_required=predict_lane_clearance,
-      ev6_curve_centering=_ev6_curve_centering(self.CP),
       damp_centered_highway=camry_highway_damping or _ioniq6_highway_damping(self.CP, self.lateral_controller_selection.mode),
     )
     self.highway_correction_gain = HighwayCorrectionGain()
