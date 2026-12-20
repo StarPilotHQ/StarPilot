@@ -56,6 +56,8 @@ MAX_VIEWS = 64
 MAX_INTENTS = 64
 TTL = 60.0
 ALPHA_STATUS_TTL = 5.0
+READ_CONTEXT_TTL = 0.5
+CHILD_PAGES_TTL = 5.0
 
 # Android Auto lists binary controls only.
 CAR_CONTROL_SECTIONS = (
@@ -612,8 +614,9 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
 
 
 class SettingsGateway:
-  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None):
+  def __init__(self, params, context: ContextSource | None = None, *, clock=time.monotonic, starport=None, share_reads=False):
     self.params = params
+    self.share_reads = share_reads
     self.context = context if context is not None else LiveContextSource(params)
     self.clock = clock
     self.starport = starport
@@ -623,6 +626,8 @@ class SettingsGateway:
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
     self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
+    self._read = (None, float("-inf"))
+    self._children = (None, float("-inf"), {})
 
   def restart_needs(self) -> dict:
     return self.restarts.status()
@@ -655,6 +660,32 @@ class SettingsGateway:
 
   def _context(self, page: str) -> AuthorityContext:
     return self.context.sample()
+
+  def _read_context(self) -> AuthorityContext:
+    """Page reads in one burst share a sample. A save always takes its own."""
+    if not self.share_reads:
+      return self.context.sample()
+    ctx, until = self._read
+    if ctx is None or self.clock() >= until:
+      ctx = self.context.sample()
+      self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
+    return ctx
+
+  def _child_pages(self, ctx: AuthorityContext) -> dict:
+    """Sub-menu pages built for badges and visibility, kept briefly for the same vehicle state."""
+    if not self.share_reads:
+      return {}
+    scope = (ctx.parked, ctx.cp_raw, ctx.metric, ctx.editing_saved_vehicle, ctx.configuration_longitudinal,
+             ctx.configuration_vehicle, ctx.configuration_only, getattr(self._plain, "on", False))
+    known, until, pages = self._children
+    if known != scope or self.clock() >= until:
+      pages = {}
+      self._children = (scope, self.clock() + CHILD_PAGES_TTL, pages)
+    return pages
+
+  def forget_reads(self) -> None:
+    self._read = (None, float("-inf"))
+    self._children = (None, float("-inf"), {})
 
   def _owner(self, ctx: AuthorityContext, *, live: bool = False,
              session_valid: Callable[[], bool] = lambda: True) -> FeatureSettingsOwner:
@@ -871,7 +902,7 @@ class SettingsGateway:
   def page(self, page: str, token: str, generation: bytes) -> dict:
     if page not in PAGES:
       raise SettingsUnavailable("Unknown page")
-    ctx = self._context(page)
+    ctx = self._read_context()
     state, alpha_locked, alpha_choices, _, cable_locked = self._state_marks(page, ctx)
     editor = None
     if page == "vasm":
@@ -903,10 +934,13 @@ class SettingsGateway:
     if page == "hub" or any(row.page for row in state.rows):
       rows_by_page = {page: state}
       visible: dict[str, bool] = {}
+      children = self._child_pages(ctx)
 
       def page_state(name: str):
         if name not in rows_by_page:
-          rows_by_page[name] = self._state(name, ctx)
+          if name not in children:
+            children[name] = self._state(name, ctx)
+          rows_by_page[name] = children[name]
         return rows_by_page[name]
 
       def presentation_page(name: str):
@@ -1069,7 +1103,10 @@ class SettingsGateway:
               *, session_valid: Callable[[], bool] = lambda: True) -> bool:
     with self.lock:
       intent = self.intents.get(intent_id)
-    saved = self._confirm(intent_id, token, generation, session_valid=session_valid)
+    try:
+      saved = self._confirm(intent_id, token, generation, session_valid=session_valid)
+    finally:
+      self.forget_reads()
     if saved is True and intent is not None:
       try:
         key = intent.row_key if restart_tracked(intent.row_key) else intent.request.key
