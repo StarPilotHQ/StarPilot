@@ -283,11 +283,15 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       lin_grad_point = 1 - (track_y - self._rect.y) / self._rect.height
 
       # speed up: 120, slow down: 0
-      path_hue = np.clip(60 + self._acceleration_x[i] * 35, 0, 120)
-
-      saturation = min(abs(self._acceleration_x[i] * 1.5), 1)
-      lightness = np.interp(saturation, [0.0, 1.0], [0.95, 0.62])
-      alpha = np.interp(lin_grad_point, [0.75 / 2.0, 0.75], [0.4, 0.0])
+      accel = self._acceleration_x[i]
+      path_hue = 60 + accel * 35
+      if path_hue < 0 or path_hue > 120:
+        path_hue = type(path_hue)(0 if path_hue < 0 else 120)
+      saturation = min(abs(accel * 1.5), 1)
+      # Evaluate the two linear color ramps directly for each visible point.
+      lightness = 0.95 + (0.62 - 0.95) * np.float64(saturation)
+      position = float(lin_grad_point)
+      alpha = 0.4 if position <= 0.375 else 0.0 if position >= 0.75 else 0.4 - (0.4 / 0.375) * (position - 0.375)
 
       # Use HSL to RGB conversion
       color = self._hsla_to_color(path_hue / 360.0, saturation, lightness, alpha)
