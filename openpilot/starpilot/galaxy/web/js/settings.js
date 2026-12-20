@@ -113,6 +113,8 @@ export function sentryMonitorStatus(data, error = "") {
   return { label: "Disarmed", tone: "disarmed", detail: subtitle }
 }
 
+const refreshDelay = page => page === "hub" ? 10000 : page === "sentry" ? 1500 : globalThis.__galaxyBluetooth ? 15000 : 5000
+
 export class SettingsFeed {
   constructor({ publish, unauthorized = () => { }, fetcher = (...args) => fetch(...args),
     later = (fn, ms) => setTimeout(fn, ms), cancelTimer = (id) => clearTimeout(id), cache = null }) {
@@ -231,9 +233,10 @@ export class SettingsFeed {
     const generation = this.generation
     this.pollTimer = this.later(() => {
       this.pollTimer = null
-      if (this.active && this.generation === generation && !this.pending && !this.request && !this.saving)
-        this.load(this.page, { keepData: true, quiet: true })
-    }, this.error ? 3000 : this.page === "hub" ? 10000 : 1500)
+      if (!this.active || this.generation !== generation || this.pending || this.request || this.saving) return
+      if (globalThis.document?.hidden) this.scheduleParkedRefresh()
+      else this.load(this.page, { keepData: true, quiet: true })
+    }, this.error ? 3000 : refreshDelay(this.page))
   }
 
   async load(page = this.page, { keepData = page === this.page && this.data !== null, quiet = keepData } = {}) {

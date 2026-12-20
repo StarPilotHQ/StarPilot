@@ -1398,6 +1398,22 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertTrue(self.params.get("ForceStops"))
 
+  def test_shared_reads_reuse_one_sample_until_expiry_or_reset(self):
+    now = [100.0]
+    self.gateway = SettingsGateway(self.params, self.context, clock=lambda: now[0], share_reads=True)
+    self.assertEqual(self.page("lane")["page"], "lane")
+    self.gateway.forget_reads()
+    with mock.patch.object(self.context, "sample", wraps=self.context.sample) as sample:
+      self.gateway._read_context()
+      self.gateway._read_context()
+      self.assertEqual(sample.call_count, 1)
+      now[0] += 0.5
+      self.gateway._read_context()
+      self.assertEqual(sample.call_count, 2)
+      self.gateway.forget_reads()
+      self.gateway._read_context()
+      self.assertEqual(sample.call_count, 3)
+
 
 class SettingsHttpTest(SettingsHttpFixture):
   def test_settings_mode_is_authenticated_and_saved_on_the_device(self):

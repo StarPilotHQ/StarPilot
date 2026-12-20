@@ -11,7 +11,7 @@ function fixture() {
   let nextTimer = 0
   let unauthorized = 0
   const feed = new SettingsFeed({ publish: (state) => states.push(state), unauthorized: () => { unauthorized++ },
-    later: (fn, ms) => { assert.ok([1500, 3000, 4000, 10000].includes(ms)); const id = ++nextTimer; timers.set(id, { fn, ms }); return id },
+    later: (fn, ms) => { assert.ok([1500, 3000, 4000, 5000, 10000, 15000].includes(ms)); const id = ++nextTimer; timers.set(id, { fn, ms }); return id },
     cancelTimer: (id) => timers.delete(id),
     fetcher: (url, options) => new Promise((resolve) => requests.push({ url, options, resolve })) })
   async function reply(index, body, status = 200) { requests[index].resolve(response(body, status)); await flush() }
@@ -23,7 +23,7 @@ function fixture() {
     fn()
   }
   function firePoll() {
-    const entry = [...timers.entries()].find(([, timer]) => [1500, 10000].includes(timer.ms))
+    const entry = [...timers.entries()].find(([, timer]) => [1500, 5000, 10000, 15000].includes(timer.ms))
     assert.ok(entry)
     timers.delete(entry[0]); entry[1].fn()
   }
@@ -552,4 +552,37 @@ for (const page of ["aggressive", "standard", "relaxed"]) {
     assert.equal(SettingsPage.methods.navigateBack.call(view), true)
     assert.equal(view.state.jerkOpen, false)
   }
+}
+
+// A settings page other than the hub refreshes every 5 s, the motion monitor every 1.5 s, and a hidden page waits.
+{
+  const { feed, requests, timers, reply, firePoll } = fixture()
+  const delays = () => [...timers.values()].map(timer => timer.ms)
+  const loading = feed.start('lane')
+  await reply(0, { page: 'lane', title: 'Lane', rows: [], view: 'a' })
+  await loading
+  assert.deepEqual(delays(), [5000])
+  globalThis.document = { hidden: true }
+  firePoll()
+  assert.equal(requests.length, 1)
+  assert.deepEqual(delays(), [5000])
+  globalThis.document = { hidden: false }
+  firePoll()
+  assert.equal(requests.length, 2)
+  delete globalThis.document
+  feed.stop()
+  globalThis.__galaxyBluetooth = true
+  const second = fixture()
+  const slow = second.feed.start('lane')
+  await second.reply(0, { page: 'lane', title: 'Lane', rows: [], view: 'b' })
+  await slow
+  assert.deepEqual([...second.timers.values()].map(timer => timer.ms), [15000])
+  second.feed.stop()
+  delete globalThis.__galaxyBluetooth
+  const third = fixture()
+  const sentry = third.feed.start('sentry')
+  await third.reply(0, { page: 'sentry', title: 'Sentry', subtitle: 'Monitoring motion', rows: [], view: 'c' })
+  await sentry
+  assert.deepEqual([...third.timers.values()].map(timer => timer.ms), [1500])
+  third.feed.stop()
 }
