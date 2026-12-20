@@ -105,7 +105,7 @@ class TestOffroadConfigurationPages(unittest.TestCase):
       'aol': ('Enable Always On Lateral', 'Brake pause below'),
       'conditional': ('Driving Mode',),
       'conditional/cem': ('Speed threshold', 'Speed with lead', 'Stop lights'),
-      'lane_change': ('Allow lane changes', 'Minimum lane-change speed', 'Automatic Lane Changes', 'Lane Change Speed'),
+      'lane_change': ('Automatic Lane Changes', 'Minimum lane-change speed', 'Start Without a Steering Nudge', 'Lane Change Speed'),
       'slc': ('Speed Limit Controller', 'Confirm limits'),
       'profiles': ('Enhanced Stops', 'Selected Acceleration Profile', 'Selected Deceleration Profile'),
       'torque': ('Steering Controller', 'Turn Assist'),

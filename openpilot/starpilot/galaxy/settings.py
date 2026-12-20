@@ -887,6 +887,9 @@ class SettingsGateway:
                                       metric=ctx.metric, configure_while_driving=True)
     if page == "vehicle":
       state = replace(state, rows=tuple(tesla_vehicle_text.vehicle_rows(state.rows, self.params)))
+    if page == "lane_change":
+      labels = {"lane_change:enabled": "Automatic Lane Changes", "lane_change:auto": "Start Without a Steering Nudge"}
+      state = replace(state, rows=tuple(replace(row, label=labels[row.key]) if row.key in labels else row for row in state.rows))
     if page == "data":
       state = replace(state, title="Data & Connections")
     if page == "hub":
