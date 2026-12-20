@@ -90,6 +90,40 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertFalse(self.state(False, False).aol_latched)
     self.assertEqual(rgba(axis_status_color(self.state(False, False))), (18, 40, 57, 255))
 
+  def test_ev6_hda1_alpha_brake_hold_shows_armed_only_with_fresh_latch(self):
+    from opendbc.car.hyundai.tests.test_ev6_hda1_long_aol import camera_params
+    self.ui.aol_runtime = True
+    cp = camera_params(alpha=True)
+    cp.safetyConfigs[-1].safetyParam |= 0x800
+    cp.alternativeExperience = 32
+    self.ui.CP = cp
+    self.ui.sm['selfdriveState'].enabled = False
+    car = self.ui.sm['carState']
+    car.brakePressed = car.standstill = True
+    car.vEgo, car.gearShifter = 0., 'drive'
+    car.steerFaultTemporary = car.steerFaultPermanent = car.accFaulted = False
+    self.publish_latch()
+    stopped = self.state(False, False)
+    self.assertTrue(stopped.aol_armed_at_stop)
+    self.assertFalse(stopped.engaged or stopped.lateral_active or stopped.longitudinal_active)
+    self.assertEqual(rgba(onroad.displayed_edge_color(onroad.compact_edge_state(stopped))), (10, 100, 98, 255))
+    self.assertEqual(driving_mode_description(stopped), 'AOL Armed')
+    for field, value in (('standstill', False), ('gearShifter', 'park'), ('canValid', False), ('canTimeout', True),
+                         ('steerFaultTemporary', True), ('steerFaultPermanent', True), ('accFaulted', True)):
+      old = getattr(car, field)
+      setattr(car, field, value)
+      with self.subTest(field=field):
+        self.assertFalse(self.state(False, False).aol_armed_at_stop)
+      setattr(car, field, old)
+    self.publish_latch(False)
+    self.assertFalse(self.state(False, False).aol_armed_at_stop)
+    self.publish_latch()
+    self.ui.sm.logMonoTime['aolIntentWire'] -= 300_000_000
+    self.assertFalse(self.state(False, False).aol_armed_at_stop)
+    self.ui.CP = camera_params(alpha=False)
+    self.publish_latch()
+    self.assertFalse(self.state(False, False).aol_armed_at_stop)
+
   def test_subaru_armed_stop_has_distinct_standby_border_without_active_axes(self):
     self.ui.aol_runtime = True
     self.ui.CP.brand = 'subaru'

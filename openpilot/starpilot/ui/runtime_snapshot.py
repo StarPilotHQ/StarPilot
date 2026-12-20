@@ -44,6 +44,8 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES
 from opendbc.car.gm.values import bolt_pedal_in_drive_requires_low
+from opendbc.car.hyundai.canfd_stock_aol import qualified_long as qualified_hyundai_long_aol
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.structs import car as car_schema
 from openpilot.starpilot.ui.device_state import DeviceRequest, DeviceState
@@ -885,7 +887,11 @@ class RuntimeSnapshotAdapter:
           (car_speed is not None and car_speed <= min_steer_speed)
         )
     else:
-      armed_at_stop = bool(aol_latched and cp is not None and getattr(cp, 'brand', '') == 'subaru' and display_car_valid and
+      ev6_standby = (aol_latched and known_axes and display_car.standstill and
+                     getattr(cp, 'carFingerprint', '') == HYUNDAI_CAR.KIA_EV6 and
+                     getattr(cp, 'flags', 0) & HyundaiFlags.CANFD_CAMERA_SCC and
+                     qualified_hyundai_long_aol(cp, marked_only=True))
+      armed_at_stop = bool(aol_latched and (getattr(cp, 'brand', '') == 'subaru' or ev6_standby) and display_car_valid and
                            display_car.standstill and str(display_car.gearShifter) == 'drive' and
                            not display_car.steerFaultTemporary and not display_car.steerFaultPermanent and not display_car.accFaulted)
     drive_mode_source = display_message(sm, 'starpilotCarState', now_ns, after_frame=after) if started else None
