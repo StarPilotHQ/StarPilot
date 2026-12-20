@@ -30,6 +30,9 @@ class AccTunePreference:
     self.enabled = False
 
   def update(self, now_ns):
+    # A disabled preference cannot turn on until the next settings read.
+    if not self.enabled and self.read_ns and type(now_ns) is int and 0 <= now_ns - self.read_ns < 500_000_000:
+      return False
     if type(now_ns) is not int or now_ns <= 0 or 1 not in tune_options(self.cp):
       self.enabled = False
       return False
