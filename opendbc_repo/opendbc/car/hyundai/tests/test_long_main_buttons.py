@@ -3,7 +3,7 @@ import pytest
 from opendbc.can import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.hyundai.ev9_longitudinal import candidate as ev9_candidate
-from opendbc.car.hyundai.ioniq5pe_long_profile import candidate as pe_candidate
+from opendbc.car.hyundai.ioniq5pe_long_profile import candidate as pe_candidate, wind_long
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.long_buttons import qualified
 from opendbc.car.hyundai.tests.test_ioniq5pe_stock import params
@@ -16,6 +16,9 @@ from openpilot.selfdrive.selfdrived.state import StateMachine
 
 
 def profile(name):
+  if name == 'wind':
+    from opendbc.car.hyundai.tests.test_wind_voacc_integration import stock
+    return pe_candidate(stock(), enabled=True, is_release=False)
   if name == 'elantra':
     return CarInterface.get_params(CAR.HYUNDAI_ELANTRA_HEV_2024, gen_empty_fingerprint(), [], True, False, False)
   identity = CAR.KIA_EV9 if name == 'ev9' else CAR.HYUNDAI_IONIQ_5_PE
@@ -174,3 +177,58 @@ def test_main_state_helper_requires_exact_profile_experience(name, experience):
   cp = profile(name)
   cp.alternativeExperience = experience
   assert qualified(cp) == (experience == 0 or (name in ('pe', 'ev9') and experience == 32))
+
+
+def test_wind_driving_assist_press_engages_on_release():
+  driver = Driver('wind')
+  assert wind_long(driver.cp) and driver.ci.CS.long_buttons.engage_main
+  driver.send(adaptive=True)
+  assert not driver.state.buttonEnable
+  driver.send(adaptive=True)
+  driver.send()
+  assert driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.enabled
+  assert not any(str(event.type) in ('accelCruise', 'resumeCruise') for event in driver.state.buttonEvents)
+  driver.send(adaptive=True)
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+  driver.send()
+  assert not driver.state.buttonEnable
+  assert not driver.state.cruiseState.available
+
+
+def test_wind_same_batch_press_release_engages():
+  driver = Driver('wind')
+  driver.send(pulse=[(1, 0, 0), (0, 0, 0)])
+  assert driver.state.buttonEnable
+
+
+@pytest.mark.parametrize('values', [{'button': 1}, {'button': 2}, {'button': 4}, {'normal': True}])
+def test_wind_driving_assist_with_other_input_does_not_engage(values):
+  driver = Driver('wind')
+  driver.send(adaptive=True)
+  driver.send(adaptive=True, **values)
+  driver.send()
+  assert not driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+
+
+@pytest.mark.parametrize('button', [1, 2])
+def test_wind_set_resume_still_engage(button):
+  driver = Driver('wind')
+  driver.engage(button)
+  driver.send(4)
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+  driver.send()
+  driver.send(button)
+  driver.send()
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.enabled
+
+
+@pytest.mark.parametrize('name', ['pe', 'ev9', 'elantra'])
+def test_other_profiles_do_not_engage_on_main_release(name):
+  driver = Driver(name)
+  assert not driver.ci.CS.long_buttons.engage_main
+  driver.send(adaptive=True)
+  driver.send()
+  assert not driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled

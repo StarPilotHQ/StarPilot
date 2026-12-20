@@ -20,7 +20,8 @@ class Sources:
       self.packer = self.classic.packer
     else:
       self.classic = None
-      word, model = (0x5495 if profile == 'pe' else 0x5C95), CarParams.SafetyModel.hyundaiCanfd
+      word = {'pe': 0x5495, 'wind': 0x7895}.get(profile, 0x5C95)
+      model = CarParams.SafetyModel.hyundaiCanfd
       self.packer = CANPacker('hyundai_canfd_generated')
     self.safety.init_tests()
     self.safety.set_alternative_experience(0)
@@ -80,6 +81,17 @@ class Sources:
                                     'ADAS_StrAnglReqVal': .1, 'ADAS_ACIAnglTqRedcGainVal': 0})
 
 
+def warm(profile):
+  source = Sources(profile)
+  for _ in range(6):
+    source.frame()
+  return source
+
+
+def allowed(source):
+  return bool(source.safety.get_controls_allowed())
+
+
 class TestHkgMainDebug:
   @pytest.mark.parametrize('profile,main', [('pe', 'adaptive'), ('pe', 'normal'), ('ev9', 'adaptive'),
                                          ('ev9', 'normal'), ('elantra', 'adaptive')])
@@ -129,6 +141,68 @@ class TestHkgMainDebug:
     source.frame(button)
     source.frame()
     assert source.safety.get_controls_allowed()
+
+  def test_main_release_that_turns_main_on_enters_controls(self):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame(adaptive=True)
+    assert not allowed(source)
+    source.frame()
+    assert allowed(source)
+    assert source.safety.safety_tx_hook(source.active_command())
+
+  @pytest.mark.parametrize('profile', ['pe', 'ev9', 'elantra'])
+  def test_other_profiles_do_not_enter_on_main_release(self, profile):
+    source = warm(profile)
+    source.frame(adaptive=True)
+    source.frame()
+    assert not allowed(source)
+
+  @pytest.mark.parametrize('button', [1, 2, 4])
+  def test_main_with_other_button_held_does_not_enter(self, button):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame(button, adaptive=True)
+    source.frame()
+    assert not allowed(source)
+
+  def test_main_with_normal_main_does_not_enter(self):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame(adaptive=True, normal=True)
+    source.frame()
+    assert not allowed(source)
+
+  def test_second_press_turns_main_off_and_disallows(self):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame()
+    assert allowed(source)
+    source.frame(adaptive=True)
+    assert not allowed(source)
+    source.frame()
+    assert not allowed(source)
+    source.frame(adaptive=True)
+    source.frame()
+    assert allowed(source)
+
+  def test_cancel_and_set_still_work(self):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame()
+    source.frame(4)
+    assert not allowed(source)
+    source.frame()
+    assert not allowed(source)
+    source.frame(2)
+    source.frame()
+    assert allowed(source)
+
+  def test_set_without_main_still_follows_withdraw_policy(self):
+    source = warm('wind')
+    source.frame(2)
+    source.frame()
+    assert allowed(source)
 
 
 class TestHkgMainRelease:

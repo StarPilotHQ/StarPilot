@@ -89,7 +89,7 @@ class CarState(CarStateBase):
       self.forte_lkas_sources = ClassicSccLkasSources(CP.carFingerprint)
     if qualified_blended_stock(CP) or qualified_blended_alpha(CP):
       self.forte_lkas_sources = MixedStockLkasSources(CP)
-    self.long_buttons = (LongCruiseButtons(track_main=CP.carFingerprint != CAR.HYUNDAI_IONIQ_5_PE)
+    self.long_buttons = (LongCruiseButtons(track_main=CP.carFingerprint != CAR.HYUNDAI_IONIQ_5_PE, engage_main=wind_long(CP))
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
     self.wind_long = wind_long(CP)
