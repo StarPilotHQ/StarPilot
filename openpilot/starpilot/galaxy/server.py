@@ -551,7 +551,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       if settings_gateway is None:
         from openpilot.common.params import Params
         params = Params()
-        settings_gateway = SettingsGateway(params, context_source(params), starport=starport_client_owner)
+        settings_gateway = SettingsGateway(params, context_source(params), starport=starport_client_owner, share_reads=True)
         server.settings_source = settings_gateway
       return settings_gateway
 
@@ -1751,7 +1751,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(401, {'error': 'Sign in to Galaxy'})
           return
         try:
-          result = feature_settings().page(unquote(path.removeprefix('/api/settings/pages/')), *identity)
+          try:
+            known = parse_qs(urlsplit(self.path).query, max_num_fields=16).get('view', [''])[0]
+          except ValueError:
+            known = ''
+          held = {'known': known} if 0 < len(known) <= 64 else {}
+          result = feature_settings().page(unquote(path.removeprefix('/api/settings/pages/')), *identity, **held)
         except SettingsUnavailable:
           self.json(404, {'error': 'Settings page unavailable'})
         except SettingsChanged:
@@ -3581,6 +3586,14 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       remove_legacy_google_files()
   server.maintain_starport = maintain_starport
   server.start_drive_history = lambda: statistics_owner().start()
+  def warm_settings():
+    def run():
+      try:
+        feature_settings().warm()
+      except Exception:
+        cloudlog.exception('Galaxy settings warmup failed')
+    threading.Thread(target=run, name='galaxy-settings-warm', daemon=True).start()
+  server.warm_settings = warm_settings
   return server
 
 
@@ -3598,6 +3611,7 @@ def main():
   args = parser.parse_args()
   with make_server(port=args.port, host=args.host) as server:
     server.start_drive_history()
+    server.warm_settings()
     print(f'Galaxy listening on {args.host}:{server.server_port}', flush=True)
     try:
       server.serve_forever()

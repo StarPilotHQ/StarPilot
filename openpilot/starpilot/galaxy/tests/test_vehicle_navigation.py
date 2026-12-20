@@ -36,6 +36,8 @@ class TestVehicleNavigation(unittest.TestCase):
     states['hub'].rows = tuple(row(page=name) for name in pages)
     owner = SimpleNamespace(params=None, views={}, lock=threading.Lock(), clock=lambda: 100., _clean=lambda: None,
                             _context=lambda page: SimpleNamespace(cp=SimpleNamespace(carFingerprint='TESLA_MODEL_Y'), cp_raw=b'cp'),
+                            _read_context=lambda: SimpleNamespace(cp=SimpleNamespace(carFingerprint='TESLA_MODEL_Y'), cp_raw=b'cp'),
+                            _child_pages=lambda ctx: {},
                             _state=lambda page, ctx: states[page],
                             _state_marks=lambda page, ctx: (states[page], frozenset(), {}, False, frozenset()))
     return lambda: namespace['page'](owner, 'hub', 'session', b'generation')

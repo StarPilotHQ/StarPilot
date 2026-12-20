@@ -163,7 +163,7 @@ await settingReply(1, { intent: "hold-on", question: "Save automatic brake hold 
 assert.equal(settingRequests[2].url, "./api/settings/confirm")
 assert.deepEqual(JSON.parse(settingRequests[2].options.body), { intent: "hold-on", confirmed: true, page: "vehicle" })
 await settingReply(2, { saved: true })
-assert.equal(settingRequests[3].url, "./api/settings/pages/vehicle")
+assert.equal(settingRequests[3].url, "./api/settings/pages/vehicle?view=vehicle-source")
 await settingReply(3, { page: "vehicle", view: "fresh-vehicle", rows: [{ ...toggle, value: "On" }], parked: true })
 assert.equal(settings.data.rows[0].value, "On")
 settings.previewValue(0, "Off")

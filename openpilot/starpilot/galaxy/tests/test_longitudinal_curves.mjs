@@ -34,7 +34,7 @@ await feed.previewValue(1, 1.05)
 assert.deepEqual(calls[1][1], { view: "exact-view", row: 1, value: 1.05 })
 assert.equal(feed.pending, null)
 assert.equal(calls.at(-2)[1].intent, "one-use")
-assert.equal(calls.at(-1)[0], "./api/settings/pages/standard%2Facceleration")
+assert.equal(calls.at(-1)[0], "./api/settings/pages/standard%2Facceleration?view=exact-view")
 assert.equal(savedCurve(feed.data.page, feed.data.rows)[0].value, 1.05)
 feed.stop()
 
