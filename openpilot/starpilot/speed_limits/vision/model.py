@@ -616,10 +616,10 @@ class VisionModelCore:
 
   @staticmethod
   def _softmax(scores):
-    scores = scores.astype(np.float32)
-    scores = scores - np.max(scores)
+    scores = scores.astype(np.float32, copy=False)
+    scores = scores - scores.max()
     exp_scores = np.exp(scores)
-    denominator = np.sum(exp_scores)
+    denominator = exp_scores.sum()
     if denominator <= 0:
       return exp_scores
     return exp_scores / denominator
@@ -632,8 +632,8 @@ class VisionModelCore:
       return scores
 
     # Ultralytics classifier ONNX exports may already emit normalized probabilities.
-    if np.all(scores >= 0.0) and np.all(scores <= 1.0):
-      total = float(np.sum(scores))
+    if (scores >= 0.0).all() and (scores <= 1.0).all():
+      total = float(scores.sum())
       if 0.99 <= total <= 1.01:
         return scores
 
@@ -650,6 +650,9 @@ class VisionModelCore:
     resized_height = max(int(round(image_height * ratio)), 1)
     image = cv2.resize(image, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
 
+    # A scalar fill avoids broadcasting a three-element array over every pixel.
+    if image.shape[2] == 3 and isinstance(color, tuple) and color == (114, 114, 114):
+      color = 114
     canvas = np.full((size, size, image.shape[2]), color, dtype=image.dtype)
     offset_x = (size - resized_width) // 2
     offset_y = (size - resized_height) // 2
