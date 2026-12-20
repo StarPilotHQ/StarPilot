@@ -5,14 +5,15 @@ KEY = "AutomaticTurnInitiation"
 REFRESH_NS = 1_000_000_000
 
 
-def saved(params):
-  raw, readable = read_saved(params, KEY, 8)
+def saved(params, key=KEY):
+  raw, readable = read_saved(params, key, 8)
   return raw, readable and raw in (None, b"0", b"1")
 
 
 class TurnInitiationPreference:
-  def __init__(self, params):
+  def __init__(self, params, key=KEY):
     self.params = params
+    self.key = key
     self.last_read_ns = None
     self.requested = self.applied = False
 
@@ -22,7 +23,7 @@ class TurnInitiationPreference:
       self.requested = self.applied = False
       return False
     if self.last_read_ns is None or now_ns - self.last_read_ns >= REFRESH_NS:
-      raw, valid = saved(self.params)
+      raw, valid = saved(self.params, self.key)
       self.requested = bool(valid and raw == b"1")
       self.last_read_ns = now_ns
     if not self.requested:

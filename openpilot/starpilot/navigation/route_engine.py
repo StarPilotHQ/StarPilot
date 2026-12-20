@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from openpilot.starpilot.navigation.owner import ValidationError, response_json
+from openpilot.starpilot.navigation.wire import maneuver_kind
 
 EARTH_RADIUS = 6371007.2
 MAX_POINTS = 20000
@@ -126,6 +127,7 @@ class Progress:
   off_route: bool
   arrived: bool
   separation: float = 0.
+  step: int = 0
 
 
 class NavigationRoute:
@@ -150,7 +152,7 @@ class NavigationRoute:
         primary = banners[0].get('primary', {}) if banners else {}
         text = str(primary.get('text') or maneuver.get('instruction', ''))[:256]
         self.steps.append(Step(offset, end, number(step['duration']), text,
-                               str(primary.get('type') or maneuver['type'])[:40],
+                               maneuver_kind(str(primary.get('type') or maneuver['type'])[:40], text, str(maneuver.get('instruction', ''))),
                                modifier(primary.get('modifier') or maneuver.get('modifier', 'none'))[:40],
                                lane_guidance(banners)))
         offset = end
@@ -204,7 +206,7 @@ class NavigationRoute:
                               math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(delta)))
       misaligned = abs((direction - bearing + 180) % 360 - 180) > 75
     arrived = known_speed and speed < 2 and distance(position, self.points[-1]) < 40 and instruction['remainingDistanceMeters'] < 40
-    return Progress(instruction, next_maneuver, separation > threshold or misaligned, arrived, separation)
+    return Progress(instruction, next_maneuver, separation > threshold or misaligned, arrived, separation, index)
 
 
 class MapboxRouteEngine:

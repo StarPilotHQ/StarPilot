@@ -58,7 +58,7 @@ from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
-from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -576,15 +576,33 @@ class RuntimeSnapshotAdapter:
     conditional_envelope = (display_message(sm, 'starpilotSelfdriveState', now_ns, after_frame=after)
                             if started and replay is not None else None)
 
-    from openpilot.starpilot.navigation.wire import navigation_state
+    from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
     navigation = navigation_state(_message_at_age(sm, "starpilotNavigation", now_ns, after, 3_000_000_000)) if started else None
-    displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id)
-    if displayed_navigation is None and started and self._navigation_enabled and drive_id > 0:
+    displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id,
+                                              v_ego=display_car.vEgo if display_car is not None else None)
+    if (displayed_navigation is None or is_phone_navigation(navigation)) and started and self._navigation_enabled and drive_id > 0:
+      official_navigation = None
       instruction = _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000)
       if instruction is not None:
         route = _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000)
         if route is not None:
-          displayed_navigation = official_navigation_display(instruction, route, destination=params.get("NavDestination"), drive_id=drive_id)
+          official_navigation = official_navigation_display(instruction, route, destination=params.get("NavDestination"), drive_id=drive_id)
+      if displayed_navigation is None or params.get('NavDestination'):
+        displayed_navigation = official_navigation
+    if displayed_navigation is not None and not displayed_navigation.key[0].startswith('comma:'):
+      from openpilot.starpilot.navigation.intent import instruction_distance, maneuver_key, turn_cue
+      try:
+        auto_drive = bool(params.get_bool('NavAutoDrive'))
+      except Exception:
+        auto_drive = False
+      cue = turn_cue(sm, ui.CP, now_ns, auto_drive=auto_drive, model=display_model) if ui.CP is not None else ''
+      displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
+      if displayed_navigation.signal_side:
+        # Use the same fix and speed as turn_cue, including between route updates.
+        speed = sm['carState'].vEgo
+        distance = instruction_distance(navigation, navigation.instruction, speed, now_ns, advance=True)
+        displayed_navigation = replace(displayed_navigation, distance_m=distance, maneuver_key=maneuver_key(navigation),
+                                       turn_imminent=cue in AUTO_TURNS and 0 < distance <= 2 * speed)
 
     long_active = bool(control.longActive) if control is not None else False
     system_long = bool(long_active and controls is not None and str(controls.longControlState) != "off" and
