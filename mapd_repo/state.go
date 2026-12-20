@@ -47,12 +47,15 @@ type State struct {
 	ProducerSession           uint64
 	MatchedLimitMps           float32
 	LimitPreview              LimitPreview
+	NavigationBranches        []navigationBranch
 	lastMapLoadAttempt        time.Time
 	bootNow                   func() uint64
 	// The fix the current road result was computed from. The loop runs at
 	// 20 Hz and GPS arrives at 1-10 Hz; a repeated fix has the same answer.
 	roadFixMonoTime   uint64
 	roadFixGeneration uint64
+	// Road the navigation junctions came from; held through near ties and stops.
+	navigationHold navigationHold
 }
 
 func (s *State) Init() {
@@ -92,6 +95,7 @@ func (s *State) clearRoadDerived() {
 	s.MapCurveSpeed = 0
 	s.MatchedLimitMps = 0
 	s.LimitPreview = LimitPreview{}
+	s.NavigationBranches = nil
 	s.NextHazard.Reset()
 	s.NextAdvisorySpeed.Reset()
 	s.clearSpeedLimitEvidence()
@@ -99,6 +103,7 @@ func (s *State) clearRoadDerived() {
 
 func (s *State) ResetRoadEvidence() {
 	s.clearRoadDerived()
+	s.navigationHold = navigationHold{}
 	s.roadFixMonoTime = 0
 	s.Data = maps.Offline{}
 	s.Position = m.Position{}
@@ -221,9 +226,18 @@ func (s *State) ProcessGps(sample cereal.GpsSample, success bool, load MapLoader
 		} else {
 			s.RoadStatus = custom.MapdOut_SampleStatus_noMatch
 		}
+		switch pick, reason := navigationPick(&s.Data, location, s.navigationHold); reason {
+		case navigationPicked:
+			s.navigationHold = holdOf(&pick.Way)
+			s.NavigationBranches = s.navigationBranchesFrom(pick)
+		case navigationNoCandidates:
+			s.NavigationBranches = navigationApproach(&s.Data, location)
+		}
 		return
 	}
 	s.CurrentWay = way
+	s.navigationHold = holdOf(&way.Way)
+	s.NavigationBranches = s.localNavigationBranches()
 	if !s.ShadowOnly {
 		s.NextWays, err = NextWays(location, way, &s.Data, way.OnWay.IsForward)
 		if err != nil {
@@ -349,6 +363,9 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 	output.SetComputedMonoTime(s.ComputedMonoTime)
 	output.SetSourceGeneration(s.SourceGeneration)
 	output.SetProducerSession(s.ProducerSession)
+	if err := s.setNavigationBranches(output); err != nil {
+		return nil, err
+	}
 	if !s.RoadMatched() {
 		return msg, nil
 	}
@@ -400,6 +417,9 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 
 	lanes := s.CurrentWay.Way.Lanes()
 	output.SetLanes(uint8(lanes))
+	if err := s.setLaneHints(output); err != nil {
+		return nil, err
+	}
 
 	output.SetTileLoaded(s.Data.Loaded)
 
@@ -423,4 +443,58 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 		output.SetSpeedLimitAccepted(false)
 	}
 	return msg, nil
+}
+
+func (s *State) setLaneHints(out custom.MapdOut) error {
+	current := &s.CurrentWay
+	w := current.Way.Way
+	forward := current.OnWay.IsForward
+	total := int(w.Lanes())
+	shared := int(w.LanesBothWays())
+	count, opposite := int(w.LanesForward()), int(w.LanesBackward())
+	if !forward {
+		count, opposite = opposite, count
+	}
+	if w.Id() <= 0 || total == 0 {
+		return nil
+	}
+	if w.OneWay() {
+		if !forward || opposite != 0 || shared != 0 || (count != 0 && count != total) {
+			return nil
+		}
+	} else if count == 0 || opposite == 0 || count+opposite+shared != total {
+		return nil
+	}
+	out.SetDirectionalLanes(uint8(count))
+	if !w.HasTurnLanes() {
+		return nil
+	}
+	turns, ok := maps.ReadTurnLanes(w)
+	if !ok {
+		return nil
+	}
+	tag := turns.Forward
+	if !forward {
+		tag = turns.Backward
+	}
+	if w.OneWay() {
+		if turns.Backward != "" || (turns.Generic != "" && tag != "" && turns.Generic != tag) {
+			return nil
+		}
+		if tag == "" {
+			tag = turns.Generic
+		}
+	}
+	if tag == "" {
+		return nil
+	}
+	size, err := out.Message().TotalSize()
+	if err != nil || !cereal.FitsQueue(int64(size)+int64(len(tag))+1, ms.QUEUE_SIZE_SMALL) {
+		return nil
+	}
+	if err := out.SetTurnLanes(tag); err != nil {
+		return err
+	}
+	out.SetTurnLanesAtNextJunction(len(s.NavigationBranches) > 0 && current.EndPosition.Equals(s.NavigationBranches[0].junction))
+	return nil
 }

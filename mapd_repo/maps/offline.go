@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"strings"
 	"unicode/utf8"
 
 	"pfeifer.dev/mapd/cereal/offline"
@@ -22,6 +23,8 @@ import (
 const maxOfflineMessageBytes = 64 << 20
 const maxOfflinePackedBytes = 73 << 20
 const maxOfflineValidationTraversalBytes = 256 << 20
+const maxTurnTagBytes = 256
+const maxTurnSlotBytes = 64
 
 func ReadOffline(data []uint8) Offline {
 	if len(data) > maxOfflinePackedBytes {
@@ -67,6 +70,15 @@ func ReadOffline(data []uint8) Offline {
 		slog.Warn("could not read offline message", "reason", "invalid nested way data")
 		return Offline{}
 	}
+	for i := 0; i < ways.Len(); i++ {
+		way := ways.At(i)
+		if !way.HasTurnLanes() {
+			continue
+		}
+		if _, ok := ReadTurnLanes(way); !ok {
+			_ = way.SetTurnLanes(offline.TurnLanes{})
+		}
+	}
 	// All reachable pointers and values have been traversed under the
 	// bounded budget above. Curry-backed map operations revisit this same
 	// immutable message indefinitely, so only this validated graph can
@@ -87,6 +99,92 @@ func validSpeed(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= math.MaxFloat32
 }
 
+func validTextFields(s capnp.Struct, indices ...uint16) bool {
+	for _, index := range indices {
+		ptr, err := s.Ptr(index)
+		if err != nil {
+			return false
+		}
+		if !ptr.IsValid() {
+			continue
+		}
+		list := ptr.List()
+		if !list.IsValid() || list.Len() == 0 || ptr.TextBytes() == nil ||
+			capnp.UInt8List(list).At(list.Len()-1) != 0 || !utf8.Valid(ptr.TextBytes()) {
+			return false
+		}
+	}
+	return true
+}
+
+func validTurnTags(way offline.Way, generic, forward, backward string) bool {
+	var total uint8
+	fwd := way.LanesForward()
+	if way.OneWay() {
+		total = way.Lanes()
+		if fwd == 0 {
+			fwd = total
+		}
+	}
+	return validTurnTag(generic, total) && validTurnTag(forward, fwd) && validTurnTag(backward, way.LanesBackward())
+}
+
+func validTurnTag(tag string, count uint8) bool {
+	if tag == "" {
+		return true
+	}
+	if len(tag) > maxTurnTagBytes || (count != 0 && strings.Count(tag, "|")+1 != int(count)) {
+		return false
+	}
+	for slot := range strings.SplitSeq(tag, "|") {
+		if len(slot) > maxTurnSlotBytes {
+			return false
+		}
+		if strings.Trim(slot, " ") == "" {
+			continue
+		}
+		for token := range strings.SplitSeq(slot, ";") {
+			switch strings.Trim(token, " ") {
+			case "none", "through", "left", "right", "slight_left", "slight_right", "sharp_left", "sharp_right",
+				"reverse", "merge_to_left", "merge_to_right":
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type TurnLaneTags struct {
+	Generic, Forward, Backward string
+}
+
+func ReadTurnLanes(way offline.Way) (TurnLaneTags, bool) {
+	turns, err := way.TurnLanes()
+	s := capnp.Struct(turns)
+	if err != nil || !turns.IsValid() || s.Size().DataSize != 0 || s.Size().PointerCount < 3 {
+		return TurnLaneTags{}, false
+	}
+	var tags TurnLaneTags
+	for i, dest := range []*string{&tags.Generic, &tags.Forward, &tags.Backward} {
+		ptr, err := s.Ptr(uint16(i))
+		if err != nil {
+			return TurnLaneTags{}, false
+		}
+		if ptr.IsValid() {
+			raw := ptr.TextBytes()
+			if raw == nil || len(raw) > maxTurnTagBytes {
+				return TurnLaneTags{}, false
+			}
+			*dest = string(raw)
+		}
+	}
+	if !validTurnTags(way, tags.Generic, tags.Forward, tags.Backward) {
+		return TurnLaneTags{}, false
+	}
+	return tags, true
+}
+
 func validOfflineWays(ways offline.Way_List) bool {
 	for i := 0; i < ways.Len(); i++ {
 		way := ways.At(i)
@@ -104,19 +202,8 @@ func validOfflineWays(ways offline.Way_List) bool {
 		if !validCoordinate(minLat, minLon) || !validCoordinate(maxLat, maxLon) || minLat > maxLat || minLon > maxLon {
 			return false
 		}
-		for _, index := range []uint16{0, 1, 3, 4, 5, 6} {
-			ptr, err := capnp.Struct(way).Ptr(index)
-			if err != nil {
-				return false
-			}
-			if !ptr.IsValid() { // Optional missing text is the generator default.
-				continue
-			}
-			list := ptr.List()
-			if !list.IsValid() || list.Len() == 0 || ptr.TextBytes() == nil ||
-				capnp.UInt8List(list).At(list.Len()-1) != 0 || !utf8.Valid(ptr.TextBytes()) {
-				return false
-			}
+		if !validTextFields(capnp.Struct(way), 0, 1, 3, 4, 5, 6, 7) {
+			return false
 		}
 		nodes, err := way.Nodes()
 		if err != nil || !nodes.IsValid() || nodes.Len() < 2 {

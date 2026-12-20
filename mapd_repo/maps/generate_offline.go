@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,11 +28,15 @@ import (
 	"pfeifer.dev/mapd/utils"
 )
 
+var exitNumberPattern = regexp.MustCompile(`^[0-9]{1,4}([A-Z]|-[A-Z])?$`)
+
 type TmpNode struct {
 	Latitude  float64
 	Longitude float64
 }
 type TmpWay struct {
+	ExitNumber       string
+	EntryNode        osm.NodeID
 	Name             string
 	Ref              string
 	Hazard           string
@@ -40,6 +45,12 @@ type TmpWay struct {
 	MaxSpeedBackward float64
 	MaxSpeedAdvisory float64
 	Lanes            uint8
+	LanesForward     uint8
+	LanesBackward    uint8
+	LanesBothWays    uint8
+	TurnLanes        string
+	TurnForward      string
+	TurnBackward     string
 	Box              m.Box
 	OneWay           bool
 	HighwayClass     offline.HighwayClass
@@ -49,6 +60,51 @@ type TmpWay struct {
 	MaxSpeedConditional         string
 	MaxSpeedForwardConditional  string
 	MaxSpeedBackwardConditional string
+}
+
+func (way *TmpWay) readLaneHints(tags map[string]string) {
+	lanes, err := strconv.ParseUint(tags["lanes"], 10, 8)
+	if err == nil {
+		way.Lanes = uint8(lanes)
+	}
+	var counts [3]uint8
+	for i, key := range []string{"lanes:forward", "lanes:backward", "lanes:both_ways"} {
+		if tag, ok := tags[key]; ok {
+			n, err := strconv.ParseUint(tag, 10, 8)
+			if err != nil {
+				return
+			}
+			counts[i] = uint8(n)
+		}
+	}
+	way.LanesForward, way.LanesBackward, way.LanesBothWays = counts[0], counts[1], counts[2]
+	generic, forward, backward := tags["turn:lanes"], tags["turn:lanes:forward"], tags["turn:lanes:backward"]
+	if len(generic) <= maxTurnTagBytes && len(forward) <= maxTurnTagBytes && len(backward) <= maxTurnTagBytes {
+		way.TurnLanes, way.TurnForward, way.TurnBackward = generic, forward, backward
+	}
+}
+
+func (way *TmpWay) writeLaneHints(w offline.Way) error {
+	w.SetLanesForward(way.LanesForward)
+	w.SetLanesBackward(way.LanesBackward)
+	w.SetLanesBothWays(way.LanesBothWays)
+	if way.TurnLanes == "" && way.TurnForward == "" && way.TurnBackward == "" {
+		return nil
+	}
+	if !validTurnTags(w, way.TurnLanes, way.TurnForward, way.TurnBackward) {
+		return nil
+	}
+	turns, err := w.NewTurnLanes()
+	if err != nil {
+		return err
+	}
+	if err := turns.SetGeneric(way.TurnLanes); err != nil {
+		return err
+	}
+	if err := turns.SetForward(way.TurnForward); err != nil {
+		return err
+	}
+	return turns.SetBackward(way.TurnBackward)
 }
 
 type Area struct {
@@ -137,6 +193,7 @@ func GenerateOffline(s OfflineSettings) error {
 	defer scanner.Close()
 
 	scannedWays := []TmpWay{}
+	junctionRefs := make(map[osm.NodeID]string)
 
 	slog.Info("Scanning Ways")
 	for scanner.Scan() {
@@ -145,6 +202,12 @@ func GenerateOffline(s OfflineSettings) error {
 		}
 		var way *osm.Way
 		switch o := scanner.Object(); o.(type) {
+		case *osm.Node:
+			node := o.(*osm.Node)
+			if node.Tags.Find("highway") == "motorway_junction" {
+				junctionRefs[node.ID] = strings.ToUpper(strings.TrimSpace(node.Tags.Find("ref")))
+			}
+			continue
 		case *osm.Way:
 			way = o.(*osm.Way)
 		default:
@@ -152,7 +215,6 @@ func GenerateOffline(s OfflineSettings) error {
 		}
 		if way != nil && len(way.Nodes) > 1 {
 			tags := way.TagMap()
-			lanes, _ := strconv.ParseUint(tags["lanes"], 10, 8)
 			tmpWay := TmpWay{
 				Nodes:            make([]TmpNode, len(way.Nodes)),
 				Name:             tags["name"],
@@ -162,7 +224,6 @@ func GenerateOffline(s OfflineSettings) error {
 				MaxSpeedForward:  ParseMaxSpeed(tags["maxspeed:forward"]),
 				MaxSpeedBackward: ParseMaxSpeed(tags["maxspeed:backward"]),
 				MaxSpeedAdvisory: ParseMaxSpeed(tags["maxspeed:advisory"]),
-				Lanes:            uint8(lanes),
 				Id:               int64(way.ID),
 				HighwayClass:     HighwayClassFromTag(tags["highway"]),
 
@@ -171,6 +232,7 @@ func GenerateOffline(s OfflineSettings) error {
 				MaxSpeedBackwardConditional: tags["maxspeed:backward:conditional"],
 			}
 
+			tmpWay.readLaneHints(tags)
 			minLat := float64(90)
 			minLon := float64(180)
 			maxLat := float64(-90)
@@ -197,10 +259,22 @@ func GenerateOffline(s OfflineSettings) error {
 			case "-1":
 				tmpWay.OneWay = true
 				slices.Reverse(tmpWay.Nodes)
+				tmpWay.LanesForward, tmpWay.LanesBackward = tmpWay.LanesBackward, tmpWay.LanesForward
+				tmpWay.TurnForward, tmpWay.TurnBackward = tmpWay.TurnBackward, tmpWay.TurnForward
 				tmpWay.MaxSpeedForward, tmpWay.MaxSpeedBackward = tmpWay.MaxSpeedBackward, tmpWay.MaxSpeedForward
 				tmpWay.MaxSpeedForwardConditional, tmpWay.MaxSpeedBackwardConditional = tmpWay.MaxSpeedBackwardConditional, tmpWay.MaxSpeedForwardConditional
 			case "":
 				tmpWay.OneWay = tags["junction"] == "roundabout" || tags["highway"] == "motorway"
+			}
+			if tags["highway"] == "motorway_link" || tags["highway"] == "trunk_link" {
+				tmpWay.ExitNumber = strings.ToUpper(strings.TrimSpace(tags["junction:ref"]))
+				if tmpWay.OneWay {
+					entry := 0
+					if tags["oneway"] == "-1" {
+						entry = len(way.Nodes) - 1
+					}
+					tmpWay.EntryNode = way.Nodes[entry].ID
+				}
 			}
 			tmpWay.Box.MinPos = m.NewPosition(minLat, minLon)
 			tmpWay.Box.MaxPos = m.NewPosition(maxLat, maxLon)
@@ -269,6 +343,17 @@ func GenerateOffline(s OfflineSettings) error {
 				if err != nil {
 					return err
 				}
+				number := way.ExitNumber
+				if signed := junctionRefs[way.EntryNode]; number == "" {
+					number = signed
+				} else if signed != "" && signed != number {
+					number = ""
+				}
+				if exitNumberPattern.MatchString(number) {
+					if err := w.SetExitNumber(number); err != nil {
+						return err
+					}
+				}
 				err = w.SetRef(way.Ref)
 				if err != nil {
 					return err
@@ -295,6 +380,9 @@ func GenerateOffline(s OfflineSettings) error {
 				w.SetAdvisorySpeed(way.MaxSpeedAdvisory)
 				w.SetLanes(way.Lanes)
 				w.SetOneWay(way.OneWay)
+				if err := way.writeLaneHints(w); err != nil {
+					return err
+				}
 				w.SetHighwayClass(way.HighwayClass)
 				nodes, err := w.NewNodes(int32(len(way.Nodes)))
 				if err != nil {
