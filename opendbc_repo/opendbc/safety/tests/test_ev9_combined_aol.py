@@ -6,6 +6,7 @@ from opendbc.safety.tests.test_hyundai_ev9_long import Ev9LongFixture
 
 class CombinedFixture(Ev9LongFixture, unittest.TestCase):
   NONZERO_ANGLE = 1.1
+  MAIN_ARMS_LATERAL = True
 
   def setUp(self):
     super().setUp()
@@ -84,12 +85,14 @@ class TestEV9CombinedDebug(CombinedFixture, unittest.TestCase):
             self.assertEqual(self.safety.aol_get_permission_mask(), 0)
           self.safety.set_aol_test_heartbeat(True)
           self.safety.aol_set_host_request(3)
-          self.assertEqual(self.safety.aol_get_permission_mask(), 3)
+          # PE MAIN withdraws cruise. Only EV9 can arm lateral here without an LKAS edge.
+          lateral = int(self.MAIN_ARMS_LATERAL)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 2 | lateral)
           self.tick(brake=True)
-          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+          self.assertEqual(self.safety.aol_get_permission_mask(), lateral)
           self.assertFalse(self.safety.safety_tx_hook(self.scc(1.)))
           self.tick(gas=True)
-          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+          self.assertEqual(self.safety.aol_get_permission_mask(), lateral)
 
   def test_fresh_host_request_needs_physical_latch_and_never_grants_longitudinal(self):
     self.warm()

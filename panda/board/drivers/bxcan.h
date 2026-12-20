@@ -167,20 +167,26 @@ void can_rx(uint8_t can_number) {
     // forwarding (panda only)
     CANPacket_t to_send;
     int bus_fwd_num;
+#if defined(PAIRED_SAFETY) || defined(ALLOW_DEBUG)
     bool replaced = false;
+#endif
 #ifdef PAIRED_SAFETY
     ENTER_CRITICAL();
     bus_fwd_num = paired_forward(&to_push, &to_send, &replaced);
     EXIT_CRITICAL();
-#else
+#elif defined(ALLOW_DEBUG)
     if ((current_safety_mode == SAFETY_VOLKSWAGEN_MQB) && safety_uses_forward_transform(&to_push)) {
       bus_fwd_num = safety_fwd_output_hook(&to_push, &to_send, &replaced);
     } else {
       bus_fwd_num = safety_fwd_packet_hook(&to_push);
     }
+#else
+    bus_fwd_num = safety_fwd_packet_hook(&to_push);
 #endif
     if (bus_fwd_num != -1) {
+#if defined(PAIRED_SAFETY) || defined(ALLOW_DEBUG)
       if (!replaced) {
+#endif
         to_send.fd = 0U;
         to_send.returned = 0U;
         to_send.rejected = 0U;
@@ -189,7 +195,9 @@ void can_rx(uint8_t can_number) {
         to_send.bus = to_push.bus;
         to_send.data_len_code = to_push.data_len_code;
         (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+#if defined(PAIRED_SAFETY) || defined(ALLOW_DEBUG)
       }
+#endif
       can_set_checksum(&to_send);
 
       board_can_send(&to_send, bus_fwd_num, true);
