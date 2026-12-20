@@ -133,6 +133,7 @@ class StopFrame:
   model_sign_waypoint: bool = False
   slow_point_m: float | None = None
   model_acceleration_mps2: float = 0.
+  secondary_lead: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,6 +181,7 @@ class EnhancedStop:
     self.previously_enabled = False
     self.distance = 0.0
     self.distance_cap = 0.0
+    self.light_range_m: float | None = None
     self.ceiling_out = None
     self.episode_ns = 0
     self.stop_requested = False
@@ -405,6 +407,7 @@ class EnhancedStop:
     if frame.model_sign_waypoint:
       plan = self._waypoint_stop(frame, now, dt)
       if plan is not None:
+        self.light_range_m = None
         return plan
     elif self.waypoint_sign_ns:
       self.reset()
@@ -542,6 +545,7 @@ class EnhancedStop:
     approach = 0.0
     ceiling = None
     native_stop = False
+    cap_limited = False
     was_model_approach = self.forcing and self.from_light
     if force and not overridden:
       if self.entry_speed is None and not frame.standstill:
@@ -563,7 +567,9 @@ class EnhancedStop:
         elif available:
           self.distance = min(self.distance, horizon)
         self.distance_cap = max(0.0, self.distance_cap - speed * dt)
-        cap = self.distance_cap + 15 * min(self.distance_cap / 60, 1)
+        margin = 15 * min(self.distance_cap / 60, 1)
+        cap = self.distance_cap + margin
+        cap_limited = margin < 15 and self.distance > cap
         self.distance = min(self.distance, cap)
         if available and (not frame.moving_preview or frame.model_should_stop or self.sign_confirmed):
           self.preview_tracking = False
@@ -635,10 +641,24 @@ class EnhancedStop:
     elif not self.forcing:
       self.episode_ns = 0
     stop_length = self.distance if self.forcing else approach
+    has_obstacle = stop_length > 0 and stop_length + max(0.0, offset) > tune.handoff_m
+    # The shrinking reanchor allowance can move the MPC obstacle toward us faster
+    # than we travel. Keep the last accepted light range by odometry only while
+    # the live model still supports it. Leave the original handoff and hold intact.
+    if (has_obstacle and self.forcing and self.from_light and frame.follow_model_stop and available and frame.moving_preview and
+        not (frame.model_should_stop or self.stop_requested or frame.standstill or held or frame.lead_present or
+             frame.tracking_lead or frame.secondary_lead or frame.sign or self.sign_confirmed or self.waypoint_sign_ns) and
+        sign_estimate is None and self.queue_line is None and
+        not tune.distance_control and not tune.distance_handoff and tune.approach_profile is None and
+        tune.distance_bias_m == 0.):
+      if cap_limited and self.light_range_m is not None:
+        stop_length = max(stop_length, min(horizon, self.light_range_m - max(speed, 0.) * dt))
+      self.light_range_m = stop_length
+    else:
+      self.light_range_m = None
     # The MPC obstacle includes its standing-distance term; adding it at the
     # native boundary avoids moving the actual stop line by that buffer.
-    obstacle = (stop_length * .93 + offset + tune.distance_bias_m
-                if stop_length > 0 and stop_length + max(0.0, offset) > tune.handoff_m else None)
+    obstacle = stop_length * .93 + offset + tune.distance_bias_m if has_obstacle else None
     if tune.distance_control and self.forcing:
       obstacle = max(0.0,min(self.distance * .93 + offset + tune.distance_bias_m,
                              (self.distance + offset + tune.distance_bias_m) * .93))

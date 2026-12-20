@@ -1,3 +1,4 @@
+import copy
 from dataclasses import replace
 import math
 from types import SimpleNamespace
@@ -737,6 +738,40 @@ def preview_frame(tick, **changes):
 
 
 class MovingPreviewTests(unittest.TestCase):
+  def test_model_light_obstacle_does_not_consume_reanchor_margin_as_travel(self):
+    tune = vehicle_tune('OTHER')
+    for offset in (0, 4):
+      owner = EnhancedStop()
+      owner.last_model_ns = BASE
+      owner.distance, owner.distance_cap = 25., 20.
+      owner.forcing, owner.timer = True, 1.
+
+      def sample(tick, owner=owner, offset=offset, **changes):
+        return owner.step(preview_frame(tick, follow_model_stop=True, moving_preview=True, **changes), tune, offset)
+
+      first = sample(1)
+      second = sample(2)
+      self.assertAlmostEqual(first.obstacle_m - second.obstacle_m, .93 * 4. * TICK / 1e9)
+      self.assertLess(second.tracked_distance_m, first.tracked_distance_m - .2)
+      self.assertAlmostEqual(sample(3, horizon_m=18.).obstacle_m, .93 * 18. + offset * .3048)
+      self.assertIsNone(sample(4, horizon_m=4.).obstacle_m)
+
+  def test_light_range_never_carries_into_sign_lead_or_fixed_stop(self):
+    tune = vehicle_tune('OTHER')
+    for guard in ({'sign': True}, {'lead_present': True, 'lead_distance_m': 8.}, {'secondary_lead': True},
+                  {'model_should_stop': True}, {'moving_preview': False}, {'follow_model_stop': False},
+                  {'perception_available': False}, {'standstill': True}, {'pedal_override': True}):
+      with self.subTest(guard=guard):
+        owner = EnhancedStop()
+        for tick in range(20):
+          owner.step(preview_frame(tick, moving_preview=True, follow_model_stop=True), tune)
+        self.assertIsNotNone(owner.light_range_m)
+        reference = copy.copy(owner)
+        reference.light_range_m = None
+        transition = replace(preview_frame(20, moving_preview=True, follow_model_stop=True), **guard)
+        self.assertEqual(owner.step(transition, tune), reference.step(transition, tune))
+        self.assertIsNone(owner.light_range_m)
+
   def test_moving_preview_does_not_become_an_odometry_countdown(self):
     owner = EnhancedStop()
     for tick in range(180):
