@@ -23,7 +23,6 @@ HONDA_BOSCH_A_GROSS_DISTANCE_M = 25.0
 POST_STANDSTILL_RADAR_LEAD_PERSISTENCE_FRAMES = 3
 POST_STANDSTILL_RADAR_LEAD_URGENT_TTC = 1.5
 POST_STANDSTILL_RADAR_LEAD_URGENT_DISTANCE = 1.5
-SPEED, ACCEL = (0, 1)
 
 
 class Track:
@@ -45,9 +44,11 @@ class Track:
     if measurement_update is None:
       measurement_update = True
     if measurement_update and self.cnt > 0:
-      self.kf.update(self.vLead)
-    self.vLeadK = float(self.kf.x[SPEED][0])
-    self.aLeadK = float(self.kf.x[ACCEL][0])
+      speed, accel = self.kf.update(self.vLead)
+    else:
+      (speed,), (accel,) = self.kf.x
+    self.vLeadK = float(speed)
+    self.aLeadK = float(accel)
     if measurement_update:
       if abs(self.aLeadK) < 0.5:
         self.aLeadTau.x = min(max(self.aLeadTau.x, 0.01) * 1.1, _LEAD_ACCEL_TAU)

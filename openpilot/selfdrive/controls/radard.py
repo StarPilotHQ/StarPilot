@@ -29,7 +29,6 @@ from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 _LEAD_ACCEL_TAU = 1.5
 
 # radar tracks
-SPEED, ACCEL = 0, 1     # Kalman filter states enum
 
 # stationary qualification parameters
 V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
@@ -100,10 +99,11 @@ class Track:
 
     # computed velocity and accelerations
     if self.cnt > 0:
-      self.kf.update(self.vLead)
-
-    self.vLeadK = float(self.kf.x[SPEED][0])
-    self.aLeadK = float(self.kf.x[ACCEL][0])
+      speed, accel = self.kf.update(self.vLead)
+    else:
+      (speed,), (accel,) = self.kf.x
+    self.vLeadK = float(speed)
+    self.aLeadK = float(accel)
 
     # Learn if constant acceleration
     if abs(self.aLeadK) < 0.5:

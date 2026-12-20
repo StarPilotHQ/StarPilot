@@ -21,7 +21,6 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.simple_kalman import KF1D
 
 _LEAD_ACCEL_TAU = 1.5
-SPEED, ACCEL = 0, 1
 V_EGO_STATIONARY = 4.
 RADAR_TO_CAMERA = 1.52
 
@@ -63,9 +62,11 @@ class Track:
       self.K_A, self.K_C, self.K_K = kalman_params.A, kalman_params.C, kalman_params.K
       self.kf = KF1D(state, self.K_A, self.K_C, self.K_K)
     if self.cnt > 0 and measured:
-      self.kf.update(self.vLead)
-    self.vLeadK = float(self.kf.x[SPEED][0])
-    self.aLeadK = float(self.kf.x[ACCEL][0])
+      speed, accel = self.kf.update(self.vLead)
+    else:
+      (speed,), (accel,) = self.kf.x
+    self.vLeadK = float(speed)
+    self.aLeadK = float(accel)
     if abs(self.aLeadK) < 0.5:
       self.aLeadTau.x = _LEAD_ACCEL_TAU
     else:
