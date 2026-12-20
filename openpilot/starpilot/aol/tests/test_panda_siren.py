@@ -46,6 +46,7 @@ def native_template(tmp_path_factory, request):
   faults += fault_impl[fault_impl.index('uint8_t fault_status'):fault_impl.index('#endif  // BOARD_SYS_FAULTS_H')]
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
+uint32_t board_microsecond_timer_get(void) { return microsecond_timer_get(); }
 uint32_t heartbeat_counter, heartbeat_tick_counter, uptime_cnt, ignition_can_cnt, wake_on_can_cnt;
 uint32_t voltage = 12000U;
 bool heartbeat_lost, heartbeat_disabled, siren_enabled, ignition_can, wake_on_can, power_save_enabled;

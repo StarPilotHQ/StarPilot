@@ -359,6 +359,7 @@ def test_small_lead_line_scales_without_changing_stop_lines(distance, expected):
   renderer.LINE_PX = small_model.ModelRenderer.LINE_PX
   renderer.LEAD_LINE_PX = small_model.ModelRenderer.LEAD_LINE_PX
   run(renderer, messages(lead(distance)))
+  assert renderer._lead.box is not None
   assert renderer._lead.box.height == pytest.approx(expected)
   assert renderer.LINE_PX == (2, 4)
   assert large_model.ModelRenderer.LEAD_LINE_PX is None

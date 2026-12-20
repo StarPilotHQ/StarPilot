@@ -246,7 +246,11 @@ class EnhancedStopRuntime:
                         tracked is not None and tracked.tracked is True, bool(lead.present), float(lead.dRel), float(lead.vLead),
                         raw_curve[1] if raw_curve is not None else False, curvature[0] if curvature is not None else None,
                         bool(car.leftBlinker or car.rightBlinker), float(car.steeringAngleDeg), resume_requested=resume_requested,
-                        perception_available=perception_available, sign=dashboard_sign or vision_fresh,
+                        perception_available=perception_available,
+                        invalid_launch_path=bool(car.standstill and self.policy.forcing and horizon is None and
+                                                 not model.action.shouldStop and len(model.position.x) and
+                                                 standstill_clear_horizon(model) is None),
+                        sign=dashboard_sign or vision_fresh,
                         dashboard_sign=dashboard_sign, vision_distance_m=vision_distance, always_hold=self.always_hold,
                         acceleration_mps2=float(car.aEgo), actuator_delay_s=float(cp.longitudinalActuatorDelay),
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
@@ -264,7 +268,7 @@ class EnhancedStopRuntime:
       if self.offset == 0 and (frame.sign or self.policy.waypoint_sign_ns):
         slow_point = model_slow_point(model, frame.speed_mps)
         model_accel = float(model.action.desiredAcceleration)
-        # A launch can put a shallow trough immediately in front of the car.
+        # A launch can put a shallow speed dip immediately in front of the car.
         # Do not establish a new stop there while the model is asking to go.
         if (self.policy.waypoint_distance is None and slow_point is not None and
             slow_point <= MODEL_SIGN_FINISH_DISTANCE_M and not frame.model_should_stop and

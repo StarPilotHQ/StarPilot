@@ -73,6 +73,7 @@ def exercise_bolt_cancel_recovery(self, identity, removed, *, critical=None, com
     if inventory_publish:
       self.assertEqual(sd.CP.to_dict(), cp.to_dict(), msg=ctx)
     sd.CP, sd.initialized, sd.aol_replay = cp, True, True
+    sd.requested_experimental_mode = False
     sd.enabled = sd.active = False
     sd.aol_session_id, sd.aol_axis_decision = 'bolt-cancel', AxisDecision()
     sd.aol_authority_lost = False
@@ -411,7 +412,7 @@ def exercise_bolt_cancel_recovery(self, identity, removed, *, critical=None, com
                patch('openpilot.selfdrive.selfdrived.selfdrived.time.monotonic', return_value=now / 1e9), \
                patch('openpilot.selfdrive.selfdrived.selfdrived.messaging.recv_one', return_value=state_sample.as_reader()), \
                patch.object(sd.sm, 'update'), patch.object(sd, 'update_alerts'), \
-               patch.object(sd, 'update_conditional_mode'), patch.object(sd, 'publish_selfdriveState'):
+               patch.object(sd, 'publish_selfdriveState'):
             sd.step()  # Genuine data_sample, update_events, state machine and axis decisions.
           actual_onroad = messaging.new_message('onroadEvents', 0, valid=True, logMonoTime=now)
           actual_onroad.onroadEvents = sd.events.to_msg()
@@ -427,7 +428,7 @@ def exercise_bolt_cancel_recovery(self, identity, removed, *, critical=None, com
         else:
           with patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True), \
                patch.object(sd, 'data_sample', return_value=cs), patch.object(sd, 'update_events'), \
-               patch.object(sd, 'update_alerts'), patch.object(sd, 'update_conditional_mode'), \
+               patch.object(sd, 'update_alerts'), \
                patch.object(sd, 'publish_selfdriveState'):
             sd.step()
         ctx.update(sd_enabled=sd.enabled, sd_active=sd.active, actual_lat=sd.aol_axis_decision.lateral_active,

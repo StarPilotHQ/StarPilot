@@ -109,8 +109,9 @@ class TestCreepCompensation(unittest.TestCase):
           parser.update([(20_000_000, [msg for msg in messages if msg[0] == 0x186])])
           decoded = parser.vl['ACCDATA']
           self.assertEqual(decoded['AccBrkPrchg_B_Rq'], int(expected))
-          self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(expected))
-          if not expected:
+          ev_coast = candidate in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and case in ('brake', 'hold')
+          self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(expected and not ev_coast))
+          if not expected or ev_coast:
             self.assertAlmostEqual(decoded['AccPrpl_A_Rq'], accel, delta=.01)
 
 

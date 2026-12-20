@@ -854,9 +854,9 @@ def test_c4_shell_passes_full_panel_placements_and_saved_triggers():
 
 def test_software_pip_native_matches_reference():
   import numpy as np
-  import pytest
+  from unittest import SkipTest
   if pip_render.shade_pip is None:
-    pytest.skip("Native PiP shading unavailable on this host")
+    raise SkipTest("Native PiP shading unavailable on this host")
   frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100,
                           data=np.random.default_rng(42).bytes(144*148))
   for shape, width, invert in (("curved", 119, True), ("bubble", 60, False)):

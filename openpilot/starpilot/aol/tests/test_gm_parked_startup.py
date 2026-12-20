@@ -104,7 +104,7 @@ def _exercise_parked_main(index, main_action, *, below_engage=False, cp=None):
     clocked = messaging.new_message
     with patch(
       'openpilot.selfdrive.controls.controlsd.messaging.new_message',
-      side_effect=lambda *args, **kwargs: clocked(*args, **dict(kwargs, logMonoTime=10_010_000_000)),
+      side_effect=lambda *args, **kwargs: clocked(*args, logMonoTime=10_010_000_000, **{k: v for k, v in kwargs.items() if k != 'logMonoTime'}),
     ):
       neutral, neutral_log = controls.state_control()
       assert not neutral.latActive and not neutral.longActive
@@ -249,7 +249,8 @@ def _exercise_parked_main(index, main_action, *, below_engage=False, cp=None):
       message = messaging.new_message
       with patch(
         'openpilot.selfdrive.car.card.messaging.new_message',
-        side_effect=lambda *args, _clock=message, _now=now, **kwargs: _clock(*args, **dict(kwargs, logMonoTime=_now)),
+        side_effect=lambda *args, _clock=message, _now=now, **kwargs: _clock(
+          *args, logMonoTime=_now, **{k: v for k, v in kwargs.items() if k != 'logMonoTime'}),
       ):
         card.state_publish(cs, None)
       axis, _, cc = step(

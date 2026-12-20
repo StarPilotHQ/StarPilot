@@ -284,7 +284,7 @@ def _damp_centering_reinforcement(correction: float, base: float, speed: float, 
 
 class LaneCenteringController:
   def __init__(self, *, body: BodyDimensions | None = None, body_required: bool = False,
-               damp_centered_highway: bool = False) -> None:
+               damp_centered_highway: bool = False, ev6_curve_centering: bool = False) -> None:
     self._correction = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
@@ -295,6 +295,7 @@ class LaneCenteringController:
     self._body = body
     self._body_required = body_required
     self._damp_centered_highway = damp_centered_highway
+    self._ev6_curve_centering = ev6_curve_centering
     self._clearance_observation = None
 
   def reset(self) -> None:
@@ -479,6 +480,13 @@ class LaneCenteringController:
             target *= 1.0 - 0.75 * highway * centered
           if self._tracker.side is None:
             target = _damp_centering_reinforcement(target, base, speed, position_error)
+            # Only reinforce an outward correction when near and lookahead positions agree.
+            if (self._ev6_curve_centering and not observation.turn_signal_active and base * position_error < 0. and
+                target * position_error > 0. and abs(position_error) > .25 and speed > 18.):
+              bend = clip_scalar((abs(base) * speed * speed - 1.2) / .8, 0., 1.)
+              inside = clip_scalar((abs(position_error) - .25) / .35, 0., 1.)
+              gain = .5 * bend * inside * min(1., (speed - 18.) / 4.)
+              target += clip_scalar(target * gain, -.15 / speed ** 2, .15 / speed ** 2)
           target = clip_scalar(target + self._position_trim / speed / speed, -MAX_CORRECTION, MAX_CORRECTION)
         else:
           self._position_trim = 0.

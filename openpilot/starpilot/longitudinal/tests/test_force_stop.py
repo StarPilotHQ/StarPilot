@@ -388,6 +388,17 @@ class ForceStopTests(unittest.TestCase):
       self.assertFalse(plan.should_stop)
       self.assertFalse(plan.manual_hold)
 
+  def test_malformed_launch_cannot_expire_a_stop_but_resume_still_works(self):
+    stopped = frame(0, speed_mps=0., horizon_m=30., raw_model_stopped=True, standstill=True)
+    self.assertTrue(self.owner.step(stopped, self.tune).should_stop)
+    for tick in range(1, 61):
+      invalid = frame(tick, speed_mps=0., horizon_m=None, light=False, standstill=True,
+                      perception_available=False, invalid_launch_path=True)
+      self.assertTrue(self.owner.step(invalid, self.tune).should_stop)
+    resume = frame(61, speed_mps=0., horizon_m=None, light=False, standstill=True,
+                   perception_available=False, invalid_launch_path=True, resume_requested=True)
+    self.assertFalse(self.owner.step(resume, self.tune).should_stop)
+
   def test_moving_stop_hold_expires_after_two_seconds(self):
     for tick in range(15):
       self.owner.step(frame(tick, horizon_m=30.), self.tune)

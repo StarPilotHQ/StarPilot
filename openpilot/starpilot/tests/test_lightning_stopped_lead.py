@@ -6,8 +6,8 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR
 from openpilot.starpilot.car.ford.stopped_lead import (APPROACH_MAX_DECEL, APPROACH_MAX_GAP, APPROACH_RAMP_END, FINISH_DECEL, FINISH_RELEASE_JERK,
-                                                       FINISH_SPEED, FINISH_START, HANDOVER_APPLY_JERK, HANDOVER_BAND_DECEL, HANDOVER_GAP, HANDOVER_HOLD_SPEED, HANDOVER_MAX_DECEL,
-                                                       HANDOVER_MIN_DECEL, HANDOVER_RELEASE_JERK, HANDOVER_SPEED, HOLD_MARGIN,
+                                                       FINISH_SPEED, FINISH_START, HANDOVER_APPLY_JERK, HANDOVER_BAND_DECEL, HANDOVER_GAP, HANDOVER_HOLD_SPEED,
+                                                       HANDOVER_MAX_DECEL, HANDOVER_RELEASE_JERK, HANDOVER_SPEED, HOLD_MARGIN,
                                                        HOLD_RELEASE_LEAD_SPEED,
                                                        NUDGE_GAP, NUDGE_MAX_SPEED, NUDGE_MIN_BRAKE, NUDGE_WINDOW_NS, SOURCES,
                                                        RollingStoppedLead, StandstillStoppedLead, approach_decel, owner_for)

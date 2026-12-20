@@ -341,8 +341,7 @@ class CarInterface(CarInterfaceBase):
 
     radar_start = KONA_NON_SCC_FCA_RADAR_ADDR if candidate == CAR.HYUNDAI_KONA_NON_SCC else RADAR_START_ADDR
     from opendbc.car.hyundai.radar_interface import camera_radar_track_family
-    ret.hyundaiCameraRadarTracks = camera_radar_track_family(ret, fingerprint, car_fw)
-    if ret.hyundaiCameraRadarTracks:
+    if camera_radar_track_family(ret, fingerprint, car_fw):
       ret.radarUnavailable = False
     elif DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[1].get(addr) == 8 for addr in range(0x500, 0x520))

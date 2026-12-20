@@ -23,7 +23,7 @@ static bool can_set_speed(uint8_t can_number) {
 
 void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
   static uint32_t last_reset = 0U;
-  uint32_t time = microsecond_timer_get();
+  uint32_t time = board_microsecond_timer_get();
 
   // Resetting CAN core is a slow blocking operation, limit frequency
   if (get_ts_elapsed(time, last_reset) > 100000U) {  // 10 Hz
@@ -249,7 +249,7 @@ static void can_rx(uint8_t can_number) {
       }
       #endif
       can_set_checksum(&to_send);
-      can_send(&to_send, bus_fwd_num, true);
+      board_can_send(&to_send, bus_fwd_num, true);
       can_health[can_number].total_fwd_cnt += 1U;
     }
 

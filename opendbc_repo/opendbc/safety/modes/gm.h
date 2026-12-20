@@ -940,6 +940,31 @@ static bool gm_fwd_hook(int bus_num, int addr) {
           gm_pedal_brake_producer_current());
 }
 
+static void gm_configure_ascm_brake(safety_config *config, bool requested, bool admitted) {
+  if (requested && !admitted) {
+    gm_volt_invalid = true;
+    config->disable_forwarding = true;
+  }
+#ifdef ALLOW_DEBUG
+  if (admitted) {
+    // Keep the PT relay check and stock brake forwarding block. The TX hook
+    // admits only camera-bus brake commands for the matched ASCM harness.
+    enum { VOLT_ASCM_TX_CAPACITY = 8 };
+    static CanMsg volt_ascm_camera_brake_tx[VOLT_ASCM_TX_CAPACITY];
+    if (config->tx_msgs_len < VOLT_ASCM_TX_CAPACITY) {
+      for (int i = 0; i < config->tx_msgs_len; i++) {
+        volt_ascm_camera_brake_tx[i] = config->tx_msgs[i];
+      }
+      volt_ascm_camera_brake_tx[config->tx_msgs_len] = (CanMsg){0x315, 2, 5, .check_relay = false};
+      config->tx_msgs_len++;
+      config->tx_msgs = volt_ascm_camera_brake_tx;
+    } else {
+      gm_volt_invalid = true;
+    }
+  }
+#endif
+}
+
 static safety_config gm_init(uint16_t safety_param) {
   const bool envision_sdgm = safety_param == 0xE900U;
   const uint16_t brake_base_word = gm_volt_ascm_brake_base_word(safety_param);
@@ -1973,27 +1998,7 @@ static safety_config gm_init(uint16_t safety_param) {
   if ((gm_hw == GM_ASCM) && !gm_camera_gateway) {
     ret.disable_forwarding = true;
   }
-  if (volt_ascm_camera_brake_word && !gm_volt_ascm_camera_brake) {
-    gm_volt_invalid = true;
-    ret.disable_forwarding = true;
-  }
-#ifdef ALLOW_DEBUG
-  if (gm_volt_ascm_camera_brake) {
-    // Keep the PT relay check and stock brake forwarding block. The TX hook
-    // admits only camera-bus brake commands for the matched ASCM harness.
-    static CanMsg volt_ascm_camera_brake_tx[8];
-    if (ret.tx_msgs_len < (int)(sizeof(volt_ascm_camera_brake_tx) / sizeof(volt_ascm_camera_brake_tx[0]))) {
-      for (int i = 0; i < ret.tx_msgs_len; i++) {
-        volt_ascm_camera_brake_tx[i] = ret.tx_msgs[i];
-      }
-      volt_ascm_camera_brake_tx[ret.tx_msgs_len] = (CanMsg){0x315, 2, 5, .check_relay = false};
-      ret.tx_msgs_len++;
-      ret.tx_msgs = volt_ascm_camera_brake_tx;
-    } else {
-      gm_volt_invalid = true;
-    }
-  }
-#endif
+  gm_configure_ascm_brake(&ret, volt_ascm_camera_brake_word, gm_volt_ascm_camera_brake);
   return ret;
 }
 

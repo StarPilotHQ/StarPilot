@@ -215,8 +215,14 @@ class Car(VehicleKeepalive):
         from openpilot.starpilot.car.hyundai import kona_radar_test
         self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
 
+      # Camera radar selection depends on the observed bus, not a persistent CarParams field.
+      camera_family = 0
+
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
-        nonlocal honda_cluster_camera
+        nonlocal honda_cluster_camera, camera_family
+        if cp.brand == 'hyundai':
+          from opendbc.car.hyundai.radar_interface import camera_radar_track_family
+          camera_family = camera_radar_track_family(cp, fingerprints, car_fw)
         if cp.brand == 'honda':
           honda_cluster_camera = fingerprints.get(2)
         if candidate == HYUNDAI_CAR.KIA_EV6_2025 and not is_release and not REPLAY:
@@ -321,7 +327,11 @@ class Car(VehicleKeepalive):
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
                         pre_create_hook=pre_create_hook,
                         forced_candidate=startup_candidate(self.params, developer_fingerprint=bool(os.getenv('FINGERPRINT'))))
-      self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
+      if camera_family:
+        from opendbc.car.hyundai.radar_interface import RadarInterface as HyundaiRadar
+        self.RI = HyundaiRadar(self.CI.CP, camera_family=camera_family)
+      else:
+        self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 
       self.params.put_bool("FirmwareQueryDone", True, block=True)
@@ -1393,37 +1403,7 @@ class Car(VehicleKeepalive):
       tracks_msg.radarTracks = RD
       self.pm.send('radarTracks', tracks_msg)
 
-  def publish_traffic_receipt(self, cs_send):
-    for kind, enabled_attr, receipt_attr, sequence_attr in (
-      ('trafficMode', 'conditional_replay', 'traffic_receipt', 'traffic_event_sequence'),
-      ('switchbackMode', 'switchback_capable', 'switchback_receipt', 'switchback_event_sequence'),
-    ):
-      receipt = getattr(self, receipt_attr, None)
-      if not getattr(self, enabled_attr, False) or receipt is None:
-        continue
-      toggle, gesture, drive_id, fingerprint, map_fingerprint, source_epoch, source_boot_ns, observed_ns = receipt
-      self.slc_cruise_event_id += 1
-      sequence = getattr(self, sequence_attr) + 1
-      setattr(self, sequence_attr, sequence)
-      event = messaging.new_message('slcCruiseEvent')
-      event.logMonoTime = int(cs_send.logMonoTime)
-      event.valid = bool(cs_send.valid)
-      record = event.slcCruiseEvent
-      record.eventId = self.slc_cruise_event_id
-      record.producerSessionId = self.slc_producer_session
-      record.observedMonoTime = observed_ns
-      record.kind = kind
-      record.trafficMode = {
-        'version': 1, 'sessionId': self.slc_producer_session, 'sequence': sequence,
-        'observedMonoTime': observed_ns, 'driveStartMonoTime': drive_id,
-        'settingsFingerprint': fingerprint, 'buttonMapFingerprint': map_fingerprint,
-        'sourceEpoch': source_epoch, 'sourceBootTime': source_boot_ns,
-        'sourceCarStateMonoTime': int(cs_send.logMonoTime),
-        'validUntilMonoTime': int(cs_send.logMonoTime) + 100_000_000,
-        'toggle': toggle, 'button': gesture.button.value if gesture is not None else 'unknown',
-        'press': gesture.press.value if gesture is not None else 'unknown',
-      }
-      self.pm.send('slcCruiseEvent', event)
+  from openpilot.starpilot.traffic_receipt import publish_traffic_receipt as publish_traffic_receipt
 
   ioniq6_panda_diagnostic_ready = ioniq6_panda_diagnostic_ready
 
@@ -1661,6 +1641,9 @@ class Car(VehicleKeepalive):
     pending_hda2 = (isinstance(self.vehicle_startup.owner, GenericHDA2Startup) and
                         self.vehicle_startup.owner.outcome is Outcome.PENDING)
     startup_owner = self.vehicle_startup.owner
+    if isinstance(startup_owner, GenericHDA2Startup) and startup_owner.outcome is Outcome.STOCK_RESTART_PENDING:
+      self.publish_sendcan([], valid=False)
+      return
     if initialize_only and (pending_hda2 or
                             (self.mixed_startup_keepalive() and (startup_owner is None or startup_owner.pending_target))):
       # Fresh disabled controls alone are insufficient: finish the host's
@@ -1692,6 +1675,10 @@ class Car(VehicleKeepalive):
           self.publish_sendcan([], valid=False)
           return
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
+        if classic.outcome is Outcome.STOCK_RESTART_PENDING:
+          cloudlog.error("Carnival ADAS rejected Alpha Long (0x22), waiting for factory cruise in Park")
+          self.publish_sendcan([], valid=False)
+          return
       elif mixed is not None and mixed.pending_target:
         now = time.monotonic_ns()
         current = (self.sm.seen['carControl'] and self.sm.alive['carControl'] and self.sm.valid['carControl'] and
@@ -1930,6 +1917,15 @@ class Car(VehicleKeepalive):
 
     if self.vehicle_startup.owner is not None:
       self.vehicle_startup.maintain(configured=self.startup_panda_configured())
+      owner = self.vehicle_startup.owner
+      if not self.ci_initialized and getattr(owner, 'stock_monitor', None) is not None:
+        if (owner.stock_restart_ready(self._deferred_radar_can, time.clock_gettime_ns(time.CLOCK_BOOTTIME)) and
+            self.startup_diagnostic_admission()):
+          # Restart all consumers together. Never rewrite the published CP in place.
+          self.params.put_bool("AlphaLongitudinalEnabled", False, block=True)
+          if not self.params.get_bool("AlphaLongitudinalEnabled"):
+            self.params.put_bool("OnroadCycleRequested", True, block=True)
+            owner.stock_monitor = None
     self.state_publish(CS, RD)
 
     if (self.ioniq6_startup_keepalive() and not self.ci_initialized and
@@ -1973,7 +1969,7 @@ class Car(VehicleKeepalive):
 
   def _vw_lead_distance(self, CC, now_ns):
     radar = self.vw_lead_radar
-    if not CC.hudControl.leadVisible or not self.CI.CS.upscale_lead_car_signal:
+    if radar is None or not CC.hudControl.leadVisible or not self.CI.CS.upscale_lead_car_signal:
       return 0.
     radar.update(0)
     now_ns = now_ns if REPLAY else time.monotonic_ns()

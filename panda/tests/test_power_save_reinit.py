@@ -92,7 +92,7 @@ unsigned process_before_restore(void) { return bad_process; }
 #define UNUSED(value) ((void)(value))
 static uint32_t clock_us;
 static struct { unsigned can_core_reset_cnt; unsigned total_tx_lost_cnt; } can_health[3];
-static uint32_t microsecond_timer_get(void) { return clock_us; }
+static uint32_t board_microsecond_timer_get(void) { return clock_us; }
 static uint32_t get_ts_elapsed(uint32_t now, uint32_t then) { return now - then; }
 """
           source += function((ROOT / 'panda/board/stm32h7/llfdcan.h').read_text(),

@@ -398,8 +398,16 @@ static uint8_t aol_ioniq6_request_mask(void) {
     (safety_get_ts_elapsed(now, aol_ioniq6_gesture_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool request_expired = aol_ioniq6_request_seen &&
     (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+  // An EV9 SET/RES press can straddle expiry of an unclaimed MAIN gesture.
+  // Expire the gesture alone. The independent release still needs a fresh
+  // counter sequence, controls, heartbeat and both host axes before its deadline.
+  const bool ev9_enable_in_progress = hyundai_ev9_long_aol && !hyundai_canfd_pe_long && !hyundai_canfd_wind_long &&
+    (aol_ioniq6_enable_pending || aol_ioniq6_enable_release);
+  if (ev9_enable_in_progress && pre_session_expired) {
+    aol_ioniq6_lateral_latch = false;
+  }
   if (relay_malfunction || safety_rx_checks_invalid ||
-      (aol_ioniq6_session_started && !heartbeat_engaged) || pre_session_expired || request_expired) {
+      (aol_ioniq6_session_started && !heartbeat_engaged) || (pre_session_expired && !ev9_enable_in_progress) || request_expired) {
     aol_ioniq6_lateral_latch = false;
     aol_ioniq6_enable_reset();
     aol_optional_release_policy = false;

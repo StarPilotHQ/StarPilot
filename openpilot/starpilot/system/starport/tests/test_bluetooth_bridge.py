@@ -9,7 +9,7 @@ class FakeBlueZ:
   def __init__(self):
     self.path = '/org/bluez/hci0'
     self.sender = ':1.20'
-    self.props = {'Powered': True, 'Discovering': False, 'Pairable': False, 'Discoverable': False}
+    self.props: dict[str, bool | int] = {'Powered': True, 'Discovering': False, 'Pairable': False, 'Discoverable': False}
     self.paired = [{'path': '/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF', 'address': 'AA:BB:CC:DD:EE:FF', 'paired': True, 'connected': False, 'name': 'Car'}]
     self.writes = []
     self.closed = False

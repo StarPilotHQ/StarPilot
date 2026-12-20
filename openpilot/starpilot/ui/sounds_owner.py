@@ -68,7 +68,7 @@ class SoundsOwner:
       (BLINDSPOT_KEYS[0], "Loud Blindspot Alert",
        "Chimes once for a vehicle in the blind spot on the side you’re signaling toward."),
       (BLINDSPOT_KEYS[1], "Blindspot Alert While Lateral Is Off",
-       "Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. "
+       "Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. " +
        "Works independently of Loud Blindspot Alert."),
       (BLINDSPOT_KEYS[2], "Mute Blindspot Alert at Standstill",
        "Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph."),

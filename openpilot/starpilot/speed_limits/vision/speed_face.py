@@ -68,6 +68,8 @@ def warning_context_box(rgb256, box):
 
 
 def _warning_context_box(image, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   from openpilot.starpilot.speed_limits.vision import model
 
   hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
@@ -105,6 +107,8 @@ def inset_context_box(rgb256, box):
 
 
 def _inset_context_box(image, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   edges = cv2.Canny(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 30, 90)
   edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
   contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)

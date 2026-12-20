@@ -357,7 +357,7 @@ class ControllerOwner:
     key = document["slots"][slot - 3]
     speed = document.get("speedValues", {}).get(str(slot - 3))
     first = self.actions().get(key) if key else None
-    if not _can_invoke(first, speed):
+    if first is None or not _can_invoke(first, speed):
       self._press_status(device_id, code, slot, False, "Control unavailable", action=key)
       return
     with self._lock:
@@ -365,12 +365,15 @@ class ControllerOwner:
         return
       current, fresh = read_saved(self.params, CONTROLLER_BINDINGS_PARAM, MAX_BYTES)
       second = self.actions().get(key)
-      if (not fresh or current != raw or not _can_invoke(second, speed) or
+      if (not fresh or current != raw or second is None or not _can_invoke(second, speed) or
           second.key != first.key or second.token != first.token):
         self._press_status(device_id, code, slot, False, "Control changed", action=key)
         return
       try:
-        success = bool(second.invoke_value(speed) if key == SET_SPEED else second.invoke())
+        if key == SET_SPEED:
+          success = second.invoke_value is not None and speed is not None and bool(second.invoke_value(speed))
+        else:
+          success = second.invoke is not None and bool(second.invoke())
       except (OSError, RuntimeError, ValueError, TypeError):
         success = False
     self._press_status(device_id, code, slot, success, second.label if success else "Control unavailable", action=key)

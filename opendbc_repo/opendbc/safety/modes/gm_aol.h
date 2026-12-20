@@ -102,17 +102,19 @@ static void gm_aol_initialize(bool profile_supported) {
 }
 
 static uint16_t gm_volt_ascm_brake_base_word(uint16_t word) {
+  uint16_t base_word = word;
   switch (word) {
-    case 0xEA00U: return 0x4E07U;
-    case 0xEA01U: return 0xE403U;
-    case 0xEA02U: return 0x4E87U;
-    case 0xEA03U: return 0xE423U;
-    case 0xEA04U: return 0xD105U;
-    case 0xEA05U: return 0xE443U;
-    case 0xEA06U: return 0xD115U;
-    case 0xEA07U: return 0xE463U;
-    default: return word;
+    case 0xEA00U: base_word = 0x4E07U; break;
+    case 0xEA01U: base_word = 0xE403U; break;
+    case 0xEA02U: base_word = 0x4E87U; break;
+    case 0xEA03U: base_word = 0xE423U; break;
+    case 0xEA04U: base_word = 0xD105U; break;
+    case 0xEA05U: base_word = 0xE443U; break;
+    case 0xEA06U: base_word = 0xD115U; break;
+    case 0xEA07U: base_word = 0xE463U; break;
+    default: break;
   }
+  return base_word;
 }
 
 static bool gm_aol_profile_word(uint16_t word) {

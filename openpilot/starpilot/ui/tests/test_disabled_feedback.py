@@ -48,6 +48,7 @@ def test_widget_tap_only_when_disabled_and_still_on_top(page, monkeypatch, width
   frame(down)
   frame()
   frame(up)
+  assert gui_app.disabled_notice is not None
   assert gui_app.disabled_notice[2] == "Wait for the download."
   gui_app.disabled_notice = None
   frame(down, down._replace(left_pressed=False, pos=MousePos(100, 20)), up)
@@ -77,6 +78,7 @@ def test_large_disabled_rows(page, controller, state, x, y, reason):
   assert gui_app.disabled_notice is None
   handler.press(x, y, state)
   handler.release(x, y, state)
+  assert gui_app.disabled_notice is not None
   assert reason in gui_app.disabled_notice[2]
   emit.assert_not_called()
 
@@ -91,6 +93,7 @@ def test_feature_feedback_revalidates_without_emitting(page):
   assert gui_app.disabled_notice is None
   handler.press(1900, 189, state)
   handler.release(1900, 189, state)
+  assert gui_app.disabled_notice is not None
   assert gui_app.disabled_notice[2] == row.disabled_reason
   emit.assert_not_called()
 
@@ -102,6 +105,7 @@ def test_reason_follows_restriction_and_notice_expires(page, monkeypatch):
   assert "adapter" in feedback.bluetooth_reason(panel, True)
   assert "Randomizer" in model_block_reason({"randomizer": True}, "active")
   feedback.show("Busy")
+  assert gui_app.disabled_notice is not None
   stamp = gui_app.disabled_notice[1]
   monkeypatch.setattr(feedback, "monotonic", lambda: stamp + 4)
   feedback.draw(gui_app)

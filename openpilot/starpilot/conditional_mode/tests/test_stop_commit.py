@@ -154,8 +154,8 @@ def test_actual_mache_clear_launch_keeps_hold_released(monkeypatch):
   from opendbc.car.ford.values import CAR
   from openpilot.cereal import messaging
   from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-  from openpilot.starpilot.longitudinal.tests import test_cem_green_release as green
-  case = green.CemGreenCallerTests(methodName='runTest')
+  from openpilot.starpilot.longitudinal.tests import stop_caller as green
+  case = green.StopCaller(methodName='runTest')
   case.setUp()
   case.cp = interfaces[CAR.FORD_MUSTANG_MACH_E_MK1].get_non_essential_params(CAR.FORD_MUSTANG_MACH_E_MK1)
   case.cp.openpilotLongitudinalControl = True
@@ -176,12 +176,12 @@ def test_actual_mache_clear_launch_keeps_hold_released(monkeypatch):
     monkeypatch.setattr(green, 'serialized_scene', departing)
     cleared = moving = False
     for _ in range(40):
-      _, _, held, plan = case.cycle(stopped=True, starting=True, horizon=62.4,
+      held, plan = case.cycle(stopped=True, starting=True, horizon=62.4,
         velocity=[float(i) / 4 for i in range(33)], should_stop=False, desired_accel=.8, lead=True)
-      if not case.owner.mode.projector.stop_detector.committed:
+      if not case.owner.light.committed:
         cleared = True
       if cleared:
-        assert not held and not case.owner.mode.projector.stop_detector.committed
+        assert not held and not case.owner.light.committed
         moving |= not plan.shouldStop and plan.aTarget > .1
     assert cleared and moving
   finally:
@@ -222,8 +222,8 @@ def test_mache_following_launch_reaches_native_planner_without_extra_light_hold(
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.ford.values import CAR
   from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-  from openpilot.starpilot.longitudinal.tests import test_cem_green_release as green
-  case = green.CemGreenCallerTests(methodName='runTest')
+  from openpilot.starpilot.longitudinal.tests import stop_caller as green
+  case = green.StopCaller(methodName='runTest')
   case.setUp()
   case.cp = interfaces[CAR.FORD_MUSTANG_MACH_E_MK1].get_non_essential_params(CAR.FORD_MUSTANG_MACH_E_MK1)
   case.cp.openpilotLongitudinalControl = True
@@ -239,12 +239,12 @@ def test_mache_following_launch_reaches_native_planner_without_extra_light_hold(
   xs[1:3] = [.0005, .0002]
   try:
     for _ in range(30):
-      _, _, held, _ = case.cycle(stopped=True, position=xs, velocity=[0.] * 33, should_stop=True, desired_accel=0., lead=True)
+      held, _ = case.cycle(stopped=True, position=xs, velocity=[0.] * 33, should_stop=True, desired_accel=0., lead=True)
       assert not held
     departing = True
     moving = False
     for _ in range(40):
-      _, _, held, plan = case.cycle(stopped=True, position=xs, velocity=[float(i) / 4 for i in range(33)],
+      held, plan = case.cycle(stopped=True, position=xs, velocity=[float(i) / 4 for i in range(33)],
                                    should_stop=False, desired_accel=.8, lead=True)
       assert not held
       moving |= not plan.shouldStop and plan.aTarget > .1

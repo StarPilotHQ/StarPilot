@@ -911,6 +911,7 @@ class TestGmAol(unittest.TestCase):
         selected = self.card(factory_params(alpha=False), settings)
         controls = Controls()
         sd = SelfdriveD.__new__(SelfdriveD)
+        sd.requested_experimental_mode = False
         sd.CP, sd.initialized, sd.aol_replay = selected.CP, True, True
         sd.aol_session_id, sd.aol_axis_decision = 'calibration-test', AxisDecision()
         sd.aol_authority_lost = False
@@ -973,7 +974,7 @@ class TestGmAol(unittest.TestCase):
             self.assertTrue(sd.events.contains(ET.SOFT_DISABLE))
           with patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True), \
                patch.object(sd, 'data_sample', side_effect=lambda sd=sd, cs=cs, now=now: sample_car_state(sd, cs, now)), patch.object(sd, 'update_events'), \
-               patch.object(sd, 'update_alerts'), patch.object(sd, 'update_conditional_mode'), \
+               patch.object(sd, 'update_alerts'), \
                patch.object(sd, 'publish_selfdriveState'):
             sd.step()
           self.assertEqual(sd.aol_axis_decision.lateral_active, expected, phase)
@@ -1014,6 +1015,7 @@ class TestGmAol(unittest.TestCase):
       cs = structs.CarState(canValid=True, vEgo=20., gearShifter='drive', gasPressed=True)
       cs.cruiseState.available = cs.cruiseState.enabled = True
       sd = SelfdriveD.__new__(SelfdriveD)
+      sd.requested_experimental_mode = False
       sd.CP, sd.initialized, sd.aol_replay = cp, True, True
       sd.enabled = sd.active = True
       sd.aol_car_state_log_ns = now
@@ -1069,7 +1071,7 @@ class TestGmAol(unittest.TestCase):
                                      calibration.as_reader(), monitoring.as_reader()])
         with patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True), \
              patch.object(sd, 'data_sample', side_effect=lambda sd=sd, cs=cs, now=now: sample_car_state(sd, cs, now)), patch.object(sd, 'update_events'), \
-             patch.object(sd, 'update_alerts'), patch.object(sd, 'update_conditional_mode'), \
+             patch.object(sd, 'update_alerts'), \
              patch.object(sd, 'publish_selfdriveState'):
           sd.step()
         self.assertTrue(sd.aol_axis_decision.lateral_active)
@@ -1202,6 +1204,7 @@ class TestGmAol(unittest.TestCase):
       controls = Controls()
       self.assertEqual(controls.CP.to_dict(), cp.to_dict())
       sd = SelfdriveD.__new__(SelfdriveD)
+      sd.requested_experimental_mode = False
       sd.CP, sd.initialized, sd.aol_replay = cp, True, True
       sd.enabled = sd.active = False
       sd.aol_session_id, sd.aol_axis_decision = 'volt-brake', AxisDecision()
@@ -1320,7 +1323,7 @@ class TestGmAol(unittest.TestCase):
           sd.events = events
           with patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True), \
                patch.object(sd, 'data_sample', return_value=cs), patch.object(sd, 'update_events'), \
-               patch.object(sd, 'update_alerts'), patch.object(sd, 'update_conditional_mode'), \
+               patch.object(sd, 'update_alerts'), \
                patch.object(sd, 'publish_selfdriveState'):
             sd.step()
           actual_lat = expected_lat and tick != 135
@@ -1423,6 +1426,7 @@ class TestGmAol(unittest.TestCase):
       controls = Controls()
       self.assertEqual(controls.CP.to_dict(), cp.to_dict())
       sd = SelfdriveD.__new__(SelfdriveD)
+      sd.requested_experimental_mode = False
       sd.CP, sd.initialized, sd.aol_replay = cp, True, True
       sd.enabled = sd.active = False
       sd.aol_session_id, sd.aol_axis_decision = 'ascm-acc-fault', AxisDecision()
@@ -1524,7 +1528,7 @@ class TestGmAol(unittest.TestCase):
           sd.events = events
           with patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True), \
                patch.object(sd, 'data_sample', return_value=cs), patch.object(sd, 'update_events'), \
-               patch.object(sd, 'update_alerts'), patch.object(sd, 'update_conditional_mode'), \
+               patch.object(sd, 'update_alerts'), \
                patch.object(sd, 'publish_selfdriveState'):
             sd.step()
           expected_lat = expected_latch and not fault and tick != 20

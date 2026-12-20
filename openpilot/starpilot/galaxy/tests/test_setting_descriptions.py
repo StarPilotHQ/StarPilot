@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HELP
 from openpilot.starpilot.longitudinal.profile_preferences import SCALARS
 from openpilot.starpilot.controllers.wheel_actions import KEYS as WHEEL_KEYS
-from openpilot.starpilot.conditional_mode.actions import BOOLEAN_FIELDS, NUMBER_FIELDS
+from openpilot.starpilot.conditional_mode.actions import PREFIX, RESET
 
 
 def inventory():
@@ -36,9 +36,9 @@ def test_generated_inventory_matches_actual_canonical_field_and_button_sources()
     assert set(scalars) <= keys
     assert {'long_repair:' + key for key in scalars} <= keys
   assert {'wheel:' + key for key in WHEEL_KEYS} <= keys
-  for section in ('cem', 'ccm'):
-    assert {'conditional:' + section + ':' + field for field in
-            BOOLEAN_FIELDS[section] | NUMBER_FIELDS[section] | {'persist_manual'}} <= keys
+  assert {key for key in keys if key.startswith(PREFIX) and not key.startswith('conditional:button:')} == {
+    RESET, PREFIX + 'cem:stop_lights', PREFIX + 'cem:model_stop_s',
+  }
   for name in ('traffic', 'aggressive', 'standard', 'relaxed'):
     for category in CATEGORY_HELP:
       assert 'profile:' + name + ':' + category in keys

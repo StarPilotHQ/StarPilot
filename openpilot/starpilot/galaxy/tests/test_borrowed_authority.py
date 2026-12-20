@@ -110,12 +110,14 @@ def test_actual_ui_constructor_borrows_one_collector_for_both_runtimes():
   tree = ast.parse(source.read_text())
   main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main')
   messages = Messages()
-  layout = SimpleNamespace(star=SimpleNamespace(_favorite_actions=(),
+  layout = SimpleNamespace(star=SimpleNamespace(_favorite_actions=(), controller_button_actions=Mock(),
                            favorites_owner=SimpleNamespace(snapshot=Mock(), invoke=Mock())), close=Mock(),
                            poll_arabesque=Mock(), poll_home_ignition=Mock())
   created = []
 
   def runtime(*args, **kwargs):
+    if 'actions' in kwargs:
+      assert kwargs['button_actions'] is layout.star.controller_button_actions
     authority = kwargs['authority']
     created.append(authority)
     assert authority.messages is messages and authority.borrowed_messages

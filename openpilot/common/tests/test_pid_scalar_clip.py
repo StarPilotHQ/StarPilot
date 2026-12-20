@@ -77,7 +77,7 @@ def test_live_gain_tables_match_numpy(speed):
   controller.speed = speed
   for points, values in (([0], [.25]), ([0.], [-0.]), ((10.,), (np.float64(.5),)), ([0.], [math.nan]),
                          ([0., 10.], [.5, .1]), ([0., 1.], [.5]), ([], []), ([0], [2j])):
-    controller._k_p = [points, values]
+    vars(controller)["_k_p"] = [points, values]  # Include deliberately invalid gain tables.
     assert outcome(lambda: controller.k_p) == outcome(np.interp, speed, points, values)
   controller._k_p = [[0], [.5]]
   _ = controller.k_p
