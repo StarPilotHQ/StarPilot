@@ -46,6 +46,7 @@ const NetworksPage = page(() => import("./networks.js").then((module) => module.
 import { DevicePicker } from "./device-picker.js"
 import { DeviceState } from "./device-state.js"
 import { spawnAmbientStars, pauseStarsOnSlowFirefoxScroll } from "./ambient-stars.js"
+import { createScrollBars, scrollBarsBlocked } from "./scroll-bars.js"
 
 function page(loader) {
   return defineAsyncComponent({
@@ -127,7 +128,7 @@ createApp({
   },
   watch: { 'route.path'(path, previous) {
     state.barsHidden = false
-    this.scrollAnchor = window.scrollY
+    this.scrollBars?.reset(window.scrollY)
     state.pageError = ""
     if (path !== "/settings") state.searchPage = ""
     else if (route.view.searchPage !== undefined) state.searchPage = route.view.searchPage
@@ -174,17 +175,16 @@ createApp({
     sessionExpired() { if (initializing) return; auth.expired(); initialize() },
   },
   mounted() {
-    this.scrollAnchor = window.scrollY
+    this.scrollBars = createScrollBars(window.scrollY)
     this.onPageScroll = () => {
-      const y = Math.max(0, window.scrollY)
-      if (y <= 24) { state.barsHidden = false; this.scrollAnchor = y; return }
-      if (state.drawerOpen || document.querySelector('.gx-appbar:focus-within, .blur-nav:focus-within, .gx-category-picker:focus-within, .gx-category-picker__list')) { this.scrollAnchor = y; return }
-      const distance = y - this.scrollAnchor
-      if (Math.abs(distance) < 12) return
-      state.barsHidden = distance > 0
-      this.scrollAnchor = y
+      const blocked = scrollBarsBlocked(state, document)
+      state.barsHidden = this.scrollBars.scroll(window.scrollY, blocked, state.barsHidden)
     }
-    this.onPageFocus = () => { state.barsHidden = false; this.scrollAnchor = window.scrollY }
+    this.onPageFocus = event => {
+      if (!event.target.closest?.('.gx-appbar, .blur-nav, .gx-category-picker')) return
+      state.barsHidden = false
+      this.scrollBars.reset(window.scrollY)
+    }
     window.addEventListener('scroll', this.onPageScroll, { passive: true })
     window.addEventListener('focusin', this.onPageFocus)
     this.stopLocalization = startLocalization()
