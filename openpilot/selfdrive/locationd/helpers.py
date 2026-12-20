@@ -55,14 +55,19 @@ def rotate_std(rot_matrix, std_in):
 class NPQueue:
   def __init__(self, maxlen: int, rowsize: int) -> None:
     self.maxlen = maxlen
-    self.arr = np.empty((0, rowsize))
+    self._storage = np.empty((maxlen, rowsize))
+    self.arr = self._storage[:0]
 
   def __len__(self) -> int:
     return len(self.arr)
 
   def append(self, pt: list[float]) -> None:
     if len(self.arr) < self.maxlen:
-      self.arr = np.append(self.arr, [pt], axis=0)
+      if len(pt) != self._storage.shape[1]:
+        raise ValueError("Point does not match queue row size")
+      n = len(self.arr)
+      self._storage[n] = pt
+      self.arr = self._storage[:n + 1]
     else:
       self.arr[:-1] = self.arr[1:]
       self.arr[-1] = pt

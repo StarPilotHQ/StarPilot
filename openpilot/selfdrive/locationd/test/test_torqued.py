@@ -1,12 +1,20 @@
 import numpy as np
 from openpilot.cereal import log
-from openpilot.selfdrive.locationd.helpers import Pose, PoseCalibrator
+from openpilot.selfdrive.locationd.helpers import NPQueue, Pose, PoseCalibrator
 from opendbc.car.structs import car
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.locationd.torqued import TorqueEstimator
 
 
 class TestTorqued(OpenpilotTestCase):
+  def test_queue_exposes_only_latest_complete_points(self):
+    queue = NPQueue(maxlen=3, rowsize=2)
+    assert queue.arr.shape == (0, 2)
+    points = [[float(i), -i / 3] for i in range(8)]
+    for i, point in enumerate(points):
+      queue.append(point)
+      np.testing.assert_array_equal(queue.arr, points[:i + 1][-3:])
+
   def test_calibrated_measurements_match_full_pose(self):
     calibrator = PoseCalibrator()
     msg = log.DeviceMotion.new_message()
