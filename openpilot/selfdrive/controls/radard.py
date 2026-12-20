@@ -411,14 +411,12 @@ class RadarD:
 
   def _update_tracks(self, tracks: dict[int, Track], ar_pts: dict[int, list[float]]) -> None:
     # *** remove missing points from meta data ***
-    for ids in list(tracks.keys()):
+    for ids in list(tracks):
       if ids not in ar_pts:
         tracks.pop(ids, None)
 
     # *** compute the tracks ***
-    for ids in ar_pts:
-      rpt = ar_pts[ids]
-
+    for ids, rpt in ar_pts.items():
       # align v_ego by a fixed time to align it with the radar measurement
       v_lead = rpt[2] + self.v_ego_hist[0]
 
@@ -453,41 +451,41 @@ class RadarD:
     self.radar_state.mdMonoTime = sm.logMonoTime['modelV2']
     self.radar_state.radarErrors = rr.errors
 
-    if len(sm['modelV2'].velocity.x):
-      model_v_ego = sm['modelV2'].velocity.x[0]
-    else:
-      model_v_ego = self.v_ego
-    leads_v3 = sm['modelV2'].leadsV3
+    model = sm['modelV2']
+    velocity_x = model.velocity.x
+    model_v_ego = velocity_x[0] if len(velocity_x) else self.v_ego
+    leads_v3 = model.leadsV3
     if len(leads_v3) > 1:
-      for i in range(2):
+      leads = (leads_v3[0], leads_v3[1])
+      for i, lead in enumerate(leads):
         # Asymmetric filter on lead prob to keep lead when uncertain
-        lead_prob = leads_v3[i].prob
+        lead_prob = lead.prob
         if lead_prob > self.lead_prob_filters[i].x:
           self.lead_prob_filters[i].x = lead_prob
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
       if self.use_voacc:
-        self.radar_state.leadOne = get_lead(self.v_ego, self.ready, {}, leads_v3[0], model_v_ego,
+        self.radar_state.leadOne = get_lead(self.v_ego, self.ready, {}, leads[0], model_v_ego,
                                           self.lead_prob_filters[0].x, low_speed_override=False)
-        self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, {}, leads_v3[1], model_v_ego,
+        self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, {}, leads[1], model_v_ego,
                                           self.lead_prob_filters[1].x, low_speed_override=False)
       elif self.honda_bosch_a is not None:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.honda_bosch_a.leads(sm, self, model_v_ego)
       elif self.tesla_preap is not None:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
-        lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
+        lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads[0], model_v_ego, self.lead_prob_filters[0].x,
                             low_speed_override=True,
-                            path=model_path(sm['modelV2']) if self.path_aware_low_speed else None)
-        lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
+                            path=model_path(model) if self.path_aware_low_speed else None)
+        lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads[1], model_v_ego,
                             self.lead_prob_filters[1].x, low_speed_override=False)
         if self.ford_raw_lead:
           self.ford_lead_memory[0].update(lead_one)
           self.ford_lead_memory[1].update(lead_two)
-          lead_one = raw_radar_lead(lead_one, self.v_ego, leads_v3[0], self.lead_prob_filters[0].x,
+          lead_one = raw_radar_lead(lead_one, self.v_ego, leads[0], self.lead_prob_filters[0].x,
                                     self.raw_tracks, self.tracks, self.raw_lead_holds[0], self.ford_lead_memory[0])
-          lead_two = raw_radar_lead(lead_two, self.v_ego, leads_v3[1], self.lead_prob_filters[1].x,
+          lead_two = raw_radar_lead(lead_two, self.v_ego, leads[1], self.lead_prob_filters[1].x,
                                     self.raw_tracks, self.tracks, self.raw_lead_holds[1], self.ford_lead_memory[1])
         self.radar_state.leadOne = lead_one
         self.radar_state.leadTwo = lead_two
