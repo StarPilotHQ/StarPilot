@@ -77,6 +77,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ioniq_5_low_speed_feedback = False
     self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     ev6_hda1 = self.profile == 'kia_ev6' and not self.ev6_hda2 and bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)
+    self.ev6_curve_active = False
+    self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
+    self.ev6_curve_relief = 0.
     self.ev6_hda1_path = FirstOrderFilter(0., .45, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
@@ -116,12 +119,15 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
                                             self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
       if not self.ev6_ff_active:
         self.ev6_ff.initialized = False
+    self.ev6_curve_active = False
     self.ev6_hda1_weight = 0.
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
       self.ev6_hda1_path.initialized = False
+      self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
+      self.ev6_curve_active = True
     if self.tucson_output is not None:
       self.tucson_output_active = (active and not (curvature_limited or self.steering_pressed or
                                                     self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
@@ -311,6 +317,21 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       if self.ev6_hda1_weight:
         # Ease shallow corrections without adding delay to steering reversals.
         scale *= 1. - .30 * self.ev6_hda1_weight
+      if self.ev6_stock_curve:
+        # Ease into the turn less when measured acceleration already exceeds
+        # both the delayed target and the upcoming request. Never add torque.
+        future = self.future_lateral_accel
+        if (self.ev6_curve_active and speed > 18. and value * setpoint > 0. and setpoint * future > 0. and
+            min(abs(future), abs(setpoint)) > 1.2):
+          excess = np.sign(setpoint) * measurement - max(abs(setpoint), abs(future))
+          weight = min(1., (speed - 18.) / 4., (min(abs(future), abs(setpoint)) - 1.2) / .6)
+          relief = .10 * weight * min(1., max(0., (excess - .08) / .32))
+          # Smooth small tracking fluctuations but release completely at the target.
+          limit = .10 * weight * min(1., max(0., excess / .14))
+          self.ev6_curve_relief = min(limit, self.ev6_curve_relief + np.clip(relief - self.ev6_curve_relief, -.4 * self.dt, .4 * self.dt))
+          scale *= 1. - self.ev6_curve_relief
+        else:
+          self.ev6_curve_relief = 0.
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))

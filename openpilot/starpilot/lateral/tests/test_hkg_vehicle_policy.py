@@ -331,6 +331,36 @@ def test_ev6_mid_speed_curve_feedforward_reduces_phase_swing(alpha, direction):
     setattr(policy, state, False)
 
 
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
+def test_ev6_stock_curve_taper_only_eases_excess_inward_torque(direction, hda2, alpha):
+  from opendbc.car.hyundai.values import HyundaiFlags
+
+  cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG if hda2 else HyundaiFlags.CANFD_CAMERA_SCC)
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  policy.ev6_curve_active = True
+  policy.future_lateral_accel = direction * 2.
+
+  def output(measured, torque=.45, speed=25.):
+    return policy.output_context(direction * torque, direction * 2., 0., direction * measured, speed)
+
+  nominal = output(2.)
+  for _ in range(30):
+    reduced = output(2.5)
+  assert reduced == pytest.approx(nominal * (.90 if not (alpha or hda2) else 1.))
+  assert output(1.9) == nominal
+  assert output(2.5, torque=-.45) == -nominal
+  assert output(2.5, speed=15.) == output(2., speed=15.)
+  policy.future_lateral_accel = direction * 2.6
+  assert output(2.5) == output(2.)
+  policy.future_lateral_accel = direction * 2.
+  policy.ev6_curve_active = False
+  assert output(2.5) == nominal
+
+
 @pytest.mark.parametrize('alpha', (False, True))
 @pytest.mark.parametrize('direction', (-1., 1.))
 def test_ev6_hda2_damps_small_neighborhood_speed_corrections(alpha, direction):

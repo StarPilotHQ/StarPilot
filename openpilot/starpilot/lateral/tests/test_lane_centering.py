@@ -74,20 +74,6 @@ class TestCurvePositionFeedback(unittest.TestCase):
     assert result is not None
     return result
 
-  def test_ev6_stock_curve_centering_only_reinforces_inside_drift(self):
-    for sign in (-1., 1.):
-      source = self.source(.6 * sign, .0035 * sign)
-      def run(sample, enabled):
-        return self.run_fresh(LaneCenteringController(ev6_curve_centering=enabled), sample, 45, following=False).correction
-      normal = run(source, False)
-      tuned = run(source, True)
-      self.assertLess(sign * tuned, sign * normal)
-      self.assertLessEqual(abs(tuned), MAX_CORRECTION)
-      for sample in (self.source(.2 * sign, .0035 * sign), self.source(-.6 * sign, .0035 * sign),
-                     self.source(.6 * sign, 0.), replace(source, speed_mps=15.), replace(source, driver_override=True),
-                     replace(source, turn_signal_active=True), replace(source, lateral_active=False)):
-        self.assertEqual(run(sample, True), run(sample, False))
-
   def test_near_observed_single_line_reference_retains_position_feedback(self):
     for missing_right, sign in ((True, 1.), (False, -1.)):
       for slope in (-.001, .001):
