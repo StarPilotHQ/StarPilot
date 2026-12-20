@@ -1162,7 +1162,7 @@ class RuntimeSnapshotAdapter:
                                offroad=confirmed_offroad,
                                available_actions=frozenset(device_actions))
     software = SoftwareState(current_version=home_description(_text(params, 'UpdaterCurrentDescription')),
-                             automatic_updates=None, download_status='Updater status unavailable',
+                             automatic_updates=None, offroad=confirmed_offroad, download_status='Updater status unavailable',
                              available_actions=frozenset((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
                              if confirmed_offroad else frozenset())
     if mode == ShellMode.SETTINGS and selected == Destination.SOFTWARE and self.software_update is not None:

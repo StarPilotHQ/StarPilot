@@ -35,6 +35,8 @@ class SoftwareState:
   download_label: DownloadLabel = DownloadLabel.CHECK
   target_branch: str = ""
   available_actions: frozenset[SoftwareRequest] = frozenset(SoftwareRequest)
+  offroad: bool = True
+  disabled_reason: str = ""
 
 
 BUTTON_ROWS = (
@@ -61,32 +63,43 @@ class SoftwareInput:
 
   def __init__(self, emit: Callable[[SoftwareAction], None]):
     self.emit = emit
+    self._blocked: tuple[float, float, SoftwareRequest] | None = None
     self._pressed: tuple[float, float, SoftwareRequest, bool | None] | None = None
 
   @staticmethod
-  def _target(x: float, y: float, state: SoftwareState) -> SoftwareRequest | None:
+  def _hit(x: float, y: float, state: SoftwareState) -> SoftwareRequest | None:
     if not (550 <= x < 2110 and 50 <= y < 1030):
       return None
     tx, ty, tw, th = TOGGLE_RECT
     if tx <= x < tx + tw and ty <= y < ty + th:
-      return SoftwareRequest.SET_AUTOMATIC_UPDATES if SoftwareRequest.SET_AUTOMATIC_UPDATES in state.available_actions else None
+      return SoftwareRequest.SET_AUTOMATIC_UPDATES
     for request, (bx, by, bw, bh) in DIRECT_BUTTONS:
       if bx <= x < bx + bw and by <= y < by + bh:
-        return request if request in state.available_actions else None
+        return request
     for request, row in BUTTON_ROWS:
       bx, by, bw, bh = button_rect(row)
       if bx <= x < bx + bw and by <= y < by + bh:
         if request == SoftwareRequest.CHECK_FOR_UPDATES and state.download_label == DownloadLabel.DOWNLOAD:
           request = SoftwareRequest.DOWNLOAD_UPDATE
-        return request if request in state.available_actions else None
+        return request
     return None
+
+  def _target(self, x: float, y: float, state: SoftwareState) -> SoftwareRequest | None:
+    hit = self._hit(x, y, state)
+    return hit if hit is not None and hit in state.available_actions else None
 
   def press(self, x: float, y: float, state: SoftwareState) -> None:
     target = self._target(x, y, state)
+    hit = self._hit(x, y, state) if target is None else None
+    self._blocked = (x, y, hit) if hit is not None else None
     displayed_toggle = state.automatic_updates if target == SoftwareRequest.SET_AUTOMATIC_UPDATES else None
     self._pressed = (x, y, target, displayed_toggle) if target is not None else None
 
   def move(self, x: float, y: float, state: SoftwareState) -> None:
+    if self._blocked is not None:
+      px, py, hit = self._blocked
+      if max(abs(x - px), abs(y - py)) > 30 or self._hit(x, y, state) != hit or self._target(x, y, state) is not None:
+        self._blocked = None
     if self._pressed is not None:
       _, _, target, displayed_toggle = self._pressed
       if (self._target(x, y, state) != target or
@@ -95,6 +108,9 @@ class SoftwareInput:
 
   def release(self, x: float, y: float, state: SoftwareState) -> None:
     self.move(x, y, state)
+    if self._blocked is not None:
+      from openpilot.starpilot.ui.disabled_feedback import OFFROAD, show
+      show(OFFROAD if not state.offroad else state.disabled_reason or state.download_status)
     if self._pressed is not None:
       _, _, request, displayed_toggle = self._pressed
       desired = not displayed_toggle if displayed_toggle is not None else None
@@ -102,4 +118,5 @@ class SoftwareInput:
     self.cancel()
 
   def cancel(self) -> None:
+    self._blocked = None
     self._pressed = None

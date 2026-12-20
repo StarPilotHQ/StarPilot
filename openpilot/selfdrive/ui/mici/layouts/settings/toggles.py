@@ -26,6 +26,7 @@ class TogglesLayoutMici(PagedActions):
     self._rhd_toggle = BigToggle("right hand driving", initial_state=ui_state.params.get_bool("IsRhdDetected"),
                                  toggle_callback=self._on_rhd,
                                  description="On selects right-hand; Off selects left-hand for the next drive. Automatic side detection continues.")
+    self._rhd_toggle.disabled_reason = lambda: self._localization.snapshot().rows[1].reason
     self._rhd_toggle.set_enabled(lambda: self._localization.snapshot().rows[1].available)
 
     self._personality_toggle = BigMultiParamToggle("driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
@@ -83,9 +84,14 @@ class TogglesLayoutMici(PagedActions):
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
+    enable_openpilot.disabled_reason = "Disengage before changing this setting."
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
+    always_on_dm_toggle.disabled_reason = "Driver monitoring is locked on this device."
     always_on_dm_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))
+    record_front.disabled_reason = lambda: ("Driver camera recording is locked by policy." if ui_state.params.get_bool("RecordFrontLock") else
+        "Disengage to change recording.")
     record_front.set_enabled(False if ui_state.params.get_bool("RecordFrontLock") else (lambda: not ui_state.engaged))
+    record_mic.disabled_reason = "Disengage before changing this setting."
     record_mic.set_enabled(lambda: not ui_state.engaged)
 
     if ui_state.params.get_bool("ShowDebugInfo"):
@@ -112,6 +118,7 @@ class TogglesLayoutMici(PagedActions):
     self._initial_cruise_speed.refresh()
 
     safe_mode = ui_state.params.get_bool("SafeMode")
+    self._personality_toggle.disabled_reason = "Personality selection is unavailable in Safe Mode."
     self._personality_toggle.set_enabled(not safe_mode)
     if safe_mode:
       if ui_state.params.get("LongitudinalPersonality", return_default=True) != int(log.LongitudinalPersonality.relaxed):

@@ -87,6 +87,13 @@ class NativeSoftwareUpdate:
 
     threading.Thread(target=work, daemon=True).start()
 
+  def disabled_reason(self):
+    if not self.permitted():
+      return "Turn off the car and wait for Offroad to manage updates."
+    if self.busy or self.status is None:
+      return self.error or "Wait for the updater to finish and try again."
+    return self.operations.get("reason") or self.operation_detail or "Check for an available update first."
+
   def available(self, action):
     if not self.permitted() or self.busy or self.status is None:
       return False
@@ -232,7 +239,8 @@ class NativeSoftwareUpdate:
           actions.add(request)
       if not branch_locked and self.available('select'):
         actions.add(SoftwareRequest.OPEN_BRANCH_CHOOSER)
-    return SoftwareState(current_version=current_version, automatic_updates=self.operations.get('automaticDownloads'),
+    return SoftwareState(offroad=offroad, disabled_reason=self.disabled_reason() if offroad else "",
+                         current_version=current_version, automatic_updates=self.operations.get('automaticDownloads'),
                          download_status=self.detail() or self.operations.get('reason') or 'Check for new versions',
                          download_label=DownloadLabel.DOWNLOAD if self.download_action == 'download' else DownloadLabel.CHECK,
                          target_branch=self.operations.get('selectedTarget') or '', available_actions=frozenset(actions))

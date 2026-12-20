@@ -289,6 +289,8 @@ class GuiApplication:
     self._last_fps_log_time: float = time.monotonic()
     self._frame = 0
     self._window_close_requested = False
+    self.disabled_notice: tuple[object, float, str, bool] | None = None
+    self._rendering_widget: object | None = None
     self._nav_stack: list[object] = []
     self._nav_stack_ticks: list[Callable[[], None]] = []
     self._nav_stack_widgets_to_render = 1 if self.big_ui() else 2
@@ -771,7 +773,12 @@ class GuiApplication:
         if widgets and widgets[-1].covers_screen:
           widgets = widgets[-1:]
         for widget in widgets:
+          self._rendering_widget = widget
           widget.render(rl.Rectangle(0, 0, self.width, self.height))
+        self._rendering_widget = None
+        if getattr(self, "disabled_notice", None) is not None:
+          from openpilot.starpilot.ui.disabled_feedback import draw
+          draw(self)
 
         frame_time = rl.get_frame_time()
         cpu_time = time.monotonic() - frame_start

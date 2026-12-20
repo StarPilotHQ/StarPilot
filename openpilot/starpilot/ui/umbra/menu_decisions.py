@@ -16,6 +16,7 @@ class Decision(ReadingPage):
     cancel = BigButton('Cancel', '')
     ok = BigButton(label, '')
     cancel.set_click_callback(lambda: self.finish(DialogResult.CANCEL))
+    ok.disabled_reason = "Already selected. Choose another option."
     ok.set_enabled(enabled)
     ok.set_click_callback(lambda: self.finish(DialogResult.CONFIRM))
     return ModelPair((cancel, ok), ('Cancel', label))

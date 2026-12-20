@@ -209,6 +209,11 @@ class WifiButton(BigButton):
 
     if any((self._network_missing, self._is_connecting, self._is_connected, self._network_forgetting,
             self._network.security_type == SecurityType.UNSUPPORTED)):
+      self.disabled_reason = ("Network out of range. Move closer or choose a different network." if self._network_missing else
+                              "Wait for Wi-Fi to finish connecting." if self._is_connecting else
+                              "Wait for Wi-Fi to forget this network." if self._network_forgetting else
+                              "Already connected to this network." if self._is_connected else
+                              "Unsupported security. Choose a different network.")
       self.set_enabled(False)
       self._sub_label.set_color(rl.Color(255, 255, 255, int(255 * 0.585)))
       self._sub_label.set_font_weight(FontWeight.ROMAN)
@@ -262,6 +267,7 @@ class ForgetButton(Widget):
 class ScanningButton(BigButton):
   def __init__(self):
     super().__init__("", "searching for networks")
+    self.disabled_reason = "Searching for Wi-Fi. Wait for networks to appear."
     self.set_enabled(False)
     self._loading_animation = LoadingAnimation()
 

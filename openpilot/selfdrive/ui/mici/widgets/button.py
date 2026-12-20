@@ -30,6 +30,8 @@ class ScrollState(Enum):
 
 
 class BaseButton(Widget):
+  disabled_reason = ""
+
   def __init__(self, description: str, title: str, icon: Union[rl.Texture, None] = None):
     super().__init__()
     self._shake_start: float | None = None

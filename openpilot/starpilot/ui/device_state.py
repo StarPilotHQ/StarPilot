@@ -53,23 +53,34 @@ class DeviceInput:
 
   def __init__(self, emit: Callable[[DeviceAction], None]):
     self.emit = emit
+    self._blocked: tuple[float, float, DeviceRequest] | None = None
     self._pressed: tuple[float, float, DeviceRequest, AccessStatus | None] | None = None
 
   @staticmethod
-  def _target(x: float, y: float, state: DeviceState) -> DeviceRequest | None:
+  def _hit(x: float, y: float, state: DeviceState) -> DeviceRequest | None:
     if not (550 <= x < 2110 and 50 <= y < 1030):
       return None
     for request, _ in BUTTON_ROWS:
       rx, ry, width, height = button_rect(request)
-      if rx <= x < rx + width and ry <= y < ry + height and request_enabled(request, state):
+      if rx <= x < rx + width and ry <= y < ry + height:
         return request
     return None
 
+  def _target(self, x: float, y: float, state: DeviceState) -> DeviceRequest | None:
+    hit = self._hit(x, y, state)
+    return hit if hit is not None and request_enabled(hit, state) else None
+
   def press(self, x: float, y: float, state: DeviceState) -> None:
     target = self._target(x, y, state)
+    hit = self._hit(x, y, state) if target is None else None
+    self._blocked = (x, y, hit) if hit is not None else None
     self._pressed = (x, y, target, state.galaxy_status if target == DeviceRequest.OPEN_GALAXY else None) if target is not None else None
 
   def move(self, x: float, y: float, state: DeviceState) -> None:
+    if self._blocked is not None:
+      px, py, hit = self._blocked
+      if max(abs(x - px), abs(y - py)) > 30 or self._hit(x, y, state) != hit or self._target(x, y, state) is not None:
+        self._blocked = None
     if self._pressed is not None:
       _, _, target, status = self._pressed
       if (self._target(x, y, state) != target or
@@ -78,9 +89,13 @@ class DeviceInput:
 
   def release(self, x: float, y: float, state: DeviceState) -> None:
     self.move(x, y, state)
+    if self._blocked is not None:
+      from openpilot.starpilot.ui.disabled_feedback import OFFROAD, show
+      show(OFFROAD if not state.offroad else "Device service unavailable. Reopen Device settings.")
     if self._pressed is not None:
       self.emit(DeviceAction(self._pressed[2]))
     self.cancel()
 
   def cancel(self) -> None:
+    self._blocked = None
     self._pressed = None

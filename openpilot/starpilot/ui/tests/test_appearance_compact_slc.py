@@ -16,6 +16,9 @@ class Button:
   def __init__(self, label, value):
     self.label, self.value, self.click = label, value, None
 
+  def set_enabled(self, enabled):
+    self.enabled = enabled
+
   def set_click_callback(self, callback):
     self.click = callback
 

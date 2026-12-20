@@ -15,6 +15,8 @@ ANIMATION_SPEED = 8.0
 
 
 class Toggle(Widget):
+  disabled_reason = ""
+
   def __init__(self, initial_state: bool = False, callback: Callable[[bool], None] | None = None):
     super().__init__()
     self._state = initial_state
