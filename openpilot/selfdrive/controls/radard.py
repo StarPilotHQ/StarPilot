@@ -131,10 +131,12 @@ class Track:
   def potential_low_speed_lead(self, v_ego: float, path: tuple[np.ndarray, np.ndarray] | None = None):
     # stop for stuff in front of you and low speed, even without model confirmation
     # Radar points closer than 0.75, are almost always glitches on toyota radars
+    if not (v_ego < V_EGO_STATIONARY and 0.75 < self.dRel < 25):
+      return False
     y_rel = self.yRel
     if path is not None and len(path[0]) and path[0][-1] >= self.dRel + RADAR_TO_CAMERA:
       y_rel += float(np.interp(self.dRel + RADAR_TO_CAMERA, path[0], path[1]))
-    return abs(y_rel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
+    return abs(y_rel) < 1.0
 
   def __str__(self):
     ret = f"x: {self.dRel:4.1f}  y: {self.yRel:4.1f}  v: {self.vRel:4.1f}  a: {self.aLeadK:4.1f}"
@@ -290,7 +292,7 @@ def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
   if not _has(position, 'x') or not _has(position, 'y'):
     return None
   x, y = np.asarray(position.x, dtype=float), np.asarray(position.y, dtype=float)
-  if len(x) < 2 or len(x) != len(y) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)) or np.any(np.diff(x) < 0):
+  if len(x) < 2 or len(x) != len(y) or not np.isfinite(x).all() or not np.isfinite(y).all() or (x[1:] < x[:-1]).any():
     return None
   return x, y
 
@@ -475,9 +477,10 @@ class RadarD:
       elif self.tesla_preap is not None:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
+        low_speed = self.v_ego < V_EGO_STATIONARY and bool(self.tracks)
         lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads[0], model_v_ego, self.lead_prob_filters[0].x,
-                            low_speed_override=True,
-                            path=model_path(model) if self.path_aware_low_speed else None)
+                            low_speed_override=low_speed,
+                            path=model_path(model) if low_speed and self.path_aware_low_speed else None)
         lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads[1], model_v_ego,
                             self.lead_prob_filters[1].x, low_speed_override=False)
         if self.ford_raw_lead:
