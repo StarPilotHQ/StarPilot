@@ -5,9 +5,20 @@ from unittest.mock import patch
 import numpy as np
 
 from openpilot.starpilot.speed_limits.vision import model, pan96
+from openpilot.starpilot.vision_dsp import interleaved_input
 
 
 class TestProposalDecode(unittest.TestCase):
+  def test_dsp_input_order_for_planar_and_interleaved_images(self):
+    rng = np.random.default_rng(7)
+    for size in (128, 256):
+      image = rng.standard_normal((1, 3, size, size), dtype=np.float32)
+      packed = image.transpose(0, 2, 3, 1).copy()
+      for source in (image, packed.transpose(0, 3, 1, 2), image[:, :, ::-1]):
+        actual = interleaved_input(source)
+        self.assertTrue(actual.flags.c_contiguous)
+        self.assertEqual(actual.tobytes(), source.transpose(0, 2, 3, 1).tobytes())
+
   @unittest.skipIf(model.cv2 is None, "OpenCV is required for PAN96 preprocessing")
   def test_pan96_normalizes_every_byte_in_rgb_order(self):
     ramp = np.arange(256, dtype=np.uint8).reshape(16, 16)

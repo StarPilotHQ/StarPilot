@@ -7,6 +7,8 @@ from time import monotonic
 
 import numpy as np
 
+from openpilot.starpilot.vision_dsp import interleaved_input
+
 
 def _anchors(sizes: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
   coords, strides = [], []
@@ -112,7 +114,7 @@ class NativeDigitReaders:
       deadline = monotonic() + 1.
       self.connection.settimeout(1.)
       self.connection.sendall(bytes((index,)))
-      self.connection.sendall(np.ascontiguousarray(image.transpose(0, 2, 3, 1)))
+      self.connection.sendall(interleaved_input(image))
       result = np.empty((1, 20), dtype=np.float32)
       self._read(result, deadline)
       return result[:, :19], result[:, 19:]
