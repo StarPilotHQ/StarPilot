@@ -88,19 +88,14 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
   try:
     if not np.isfinite(float(model_lead.prob)) or float(model_lead.prob) <= 0.5:
       return None
-    model_x = np.asarray(model_lead.x, dtype=np.float64)
-    model_v = np.asarray(model_lead.v, dtype=np.float64)
-    model_y = np.asarray(model_lead.y, dtype=np.float64)
-    model_t = np.asarray(model_lead.t, dtype=np.float64)
-    model_a = np.asarray(model_lead.a, dtype=np.float64)
+    trajectory = np.asarray((model_lead.x, model_lead.v, model_lead.y, model_lead.t, model_lead.a), dtype=np.float64)
   except (AttributeError, TypeError, ValueError):
     return None
 
-  expected_len = len(LEAD_T_IDXS_MODEL)
-  if any(value.shape != (expected_len,) for value in (model_x, model_v, model_y, model_t, model_a)):
+  if trajectory.shape != (5, len(LEAD_T_IDXS_MODEL)) or not np.isfinite(trajectory).all():
     return None
-  if (any(not np.all(np.isfinite(value)) for value in (model_x, model_v, model_y, model_t, model_a)) or
-      not np.array_equal(model_t, LEAD_T_IDXS_MODEL) or not lead_horizon_matches(model_lead, radar_lead, v_ego, model_v_ego)):
+  model_t, model_a = trajectory[3], trajectory[4]
+  if not np.array_equal(model_t, LEAD_T_IDXS_MODEL) or not lead_horizon_matches(model_lead, radar_lead, v_ego, model_v_ego):
     return None
 
   raw_d_rel = float(getattr(radar_lead, "dRel", float("nan")))
