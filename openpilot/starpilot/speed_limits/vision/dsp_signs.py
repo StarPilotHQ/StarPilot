@@ -128,6 +128,14 @@ class FrameNetworkCache:
     return self.results[key]
 
 
+def _row_center(row):
+  # Glyphs are appended in ascending vertical order.
+  middle = len(row) // 2
+  if len(row) % 2:
+    return row[middle][1]
+  return (row[middle - 1][1] + row[middle][1]) / 2
+
+
 class SelectiveSignals:
   def __init__(self, directory: Path = BUNDLED_DIRECTORY):
     self._workers: list[ReplayNet | NativeDigitReaders] = []
@@ -486,7 +494,7 @@ class SelectiveSignals:
     ]
     lines = []
     for glyph in sorted(glyphs, key=lambda item: item[1]):
-      row = next((items for items in lines if abs(glyph[1] - np.median([g[1] for g in items])) < 8), None)
+      row = next((items for items in lines if abs(glyph[1] - _row_center(items)) < 8), None)
       if row is None:
         lines.append([glyph])
       else:
@@ -498,26 +506,23 @@ class SelectiveSignals:
     if len(lines) not in (2, 3):
       return False
     upper, middle = lines[:2]
-    y_top, y_middle = (np.median([g[1] for g in row]) for row in (upper, middle))
+    y_top, y_middle = (_row_center(row) for row in (upper, middle))
     if not (7 <= y_top <= 24 and 28 <= y_middle <= 49 and y_middle - y_top >= 18) or not all(
       3 <= len(row) <= 6 and max(g[3] for g in row) <= 24 for row in (upper, middle)
     ):
       return False
-    return len(lines) == 2 or (1 <= len(lines[2]) <= 3 and np.median([g[1] for g in lines[2]]) >= 60 and max(g[3] for g in lines[2]) >= 25)
+    return len(lines) == 2 or (1 <= len(lines[2]) <= 3 and _row_center(lines[2]) >= 60 and max(g[3] for g in lines[2]) >= 25)
 
   def _has_non_speed_layout(self, crop):
     lines = self._panel_ink_rows(crop)
     if len(lines) < 2:
       return False
 
-    def center(row):
-      return np.median([glyph[1] for glyph in row])
-
-    large_digits = [row for row in lines if center(row) >= 59 and 1 <= len(row) <= 3 and max(glyph[3] for glyph in row) >= 25]
+    large_digits = [row for row in lines if _row_center(row) >= 59 and 1 <= len(row) <= 3 and max(glyph[3] for glyph in row) >= 25]
     if large_digits:
       return False
     words = [row for row in lines if len(row) >= 3 and max(glyph[3] for glyph in row) <= 22]
-    return any(center(row) <= 45 for row in words) and any(center(row) >= 49 for row in words)
+    return any(_row_center(row) <= 45 for row in words) and any(_row_center(row) >= 49 for row in words)
 
   def _has_route_separator(self, crop):
     height, width = crop.shape[:2]
