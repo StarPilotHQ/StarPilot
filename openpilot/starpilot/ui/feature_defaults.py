@@ -21,6 +21,7 @@ BOOL_DEFAULTS = {
   "SubaruStopStartOff": False,
   "ToyotaDashDistanceSync": False,
   "NavHeadDisplay": False,
+  "NavModelInputs": False,
   "ToyotaEnhancedBsm": False,
   "SubaruSNG": False,
   "SubaruRedneckCruise": False,

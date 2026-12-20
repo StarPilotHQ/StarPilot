@@ -229,6 +229,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutomaticTurnInitiation", {PERSISTENT, BOOL, "0"}},
     {"NavAutoDrive", {PERSISTENT, BOOL, "0"}},
     {"NavHeadDisplay", {PERSISTENT, BOOL, "0"}},
+    {"NavModelInputs", {PERSISTENT, BOOL, "0"}},
     {"HighwaySmoothingDefaultApplied", {PERSISTENT, BOOL}},
     {"HighwaySmoothingZeroDefaultApplied", {PERSISTENT, BOOL}},
     {"HighwaySmoothingLevel", {PERSISTENT, FLOAT, "10.0"}},

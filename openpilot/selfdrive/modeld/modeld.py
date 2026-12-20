@@ -64,6 +64,7 @@ from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation import nav_head_channel
+from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
@@ -552,6 +553,7 @@ def main(demo=False):
   publish_state = PublishState()
   params = Params()
   nav_features = nav_head_channel.feature_socket(params)
+  nav_inputs = ModelFeed.open(params, model)
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
   # setup filter to track dropped frames
@@ -686,6 +688,9 @@ def main(demo=False):
       'traffic_convention': traffic_convention,
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
+
+    if nav_inputs is not None:
+      nav_inputs.fill(model, inputs, vec_desire)
 
     if not sm['carControl'].latActive:
       prev_action.desiredCurvature = sm['controlsState'].curvature
