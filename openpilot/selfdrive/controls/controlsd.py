@@ -80,6 +80,7 @@ State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
 
+SUBARU_2025_LINE_CARS = FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
 
@@ -215,7 +216,7 @@ class Controls:
     self._prev_cruise_available = False
     self._prev_aol_enabled: bool | None = None
     self._prev_lkas_button_pressed = False
-    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
+    if self.CP.carFingerprint in SUBARU_2025_LINE_CARS:
       self._refresh_subaru_aol_setting(0, force=True)
     camry_highway_damping = (self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_CAMRY and bool(self.CP.flags & ToyotaFlags.HYBRID) and
                              self.CP.openpilotLongitudinalControl and radar_filter.configured(self.CP) and
@@ -585,7 +586,7 @@ class Controls:
 
     if cycle_timing is not None:
       cycle_timing.mark()
-    legacy_2025 = self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}
+    legacy_2025 = self.CP.carFingerprint in SUBARU_2025_LINE_CARS
     if legacy_2025:
       mode_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       self._refresh_subaru_aol_setting(mode_now_ns)
@@ -726,7 +727,7 @@ class Controls:
     elif getattr(self, 'model_turn_assist', None) is not None:
       self.model_turn_assist.reset()
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(False, CS.vEgo, CS.standstill)
-    if not assist_ready and self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
+    if not assist_ready and legacy_2025:
       subaru_gear_ok = CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low, car.CarState.GearShifter.manumatic)
       if self.sm.all_checks(['modelV2']) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
         self.subaru_twitch_guard_armed = update_twitch_guard(self.subaru_twitch_guard_armed, CS.vEgo, CS.standstill)
@@ -978,26 +979,27 @@ class Controls:
       CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
 
-    CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
-    CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
-    CC.cruiseControl.resume = CC.enabled and CS.cruiseState.standstill and not self.sm['longitudinalPlan'].shouldStop
+    cruise = CC.cruiseControl
+    cruise_state = CS.cruiseState
+    cruise.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
+    cruise.cancel = cruise_state.enabled and (not CC.enabled or not self.CP.pcmCruise)
+    cruise.resume = CC.enabled and cruise_state.standstill and not self.sm['longitudinalPlan'].shouldStop
     if self.LoC.extension is not None:
-      CC.cruiseControl.resume = self.LoC.extension.qualify_resume(
-        CC.cruiseControl.resume, preferences=self.vehicle_startup_preferences, inputs=self.longitudinal_inputs
+      cruise.resume = self.LoC.extension.qualify_resume(
+        cruise.resume, preferences=self.vehicle_startup_preferences, inputs=self.longitudinal_inputs
       )
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)
     hudControl.speedVisible = CC.enabled
     hudControl.lanesVisible = CC.enabled
-    hudControl.leadVisible = self.sm['longitudinalPlan'].hasLead
-    hudControl.leadVisible = self.longitudinal_inputs.lead_visible(hudControl.leadVisible)
+    hudControl.leadVisible = self.longitudinal_inputs.lead_visible(self.sm['longitudinalPlan'].hasLead)
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
 
-    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
+    if self.CP.carFingerprint in SUBARU_2025_LINE_CARS:
       lines_allowed = bool(
-        CS.cruiseState.available and (
+        cruise_state.available and (
           (self.aol_enabled_setting and not self.lateral_off) or
           (not self.aol_enabled_setting and CC.enabled)
         )
