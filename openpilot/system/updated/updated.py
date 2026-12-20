@@ -215,6 +215,13 @@ def metadata_history_count(metadata: Path, commit: str) -> int:
   return int(run(['git', 'rev-list', '--count', '--first-parent', f'-n{MAX_COMMITS}', commit], str(metadata)).strip())
 
 
+def metadata_check_error(error: Exception) -> str:
+  if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and isinstance(error.cmd, (list, tuple)) and \
+      list(error.cmd[:3]) == ['git', 'ls-remote', '--heads']:
+    return 'Could not check the update servers. Check your connection and try again.'
+  return str(error)[:512]
+
+
 def metadata_cache_hit(metadata: Path, receipts: dict, source: str, branch: str, commit: str) -> bool:
   entry = receipts.get(branch)
   if not isinstance(entry, dict) or entry.get('source') != source or entry.get('commit') != commit or entry.get('depth') != MAX_COMMITS or \
@@ -571,7 +578,7 @@ class Updater:
             download_permitted(self.params, manual=False) and self.update_available and not self.latest_update_ready):
           self.wake_automatic()
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
 
   def close(self):
     self._closed.set()
@@ -708,7 +715,8 @@ class Updater:
         self._write_progress(check={'state': 'complete', 'branch': branch, 'detail': 'Version metadata refreshed.',
                                     'completedAt': time.monotonic()})
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        cloudlog.exception('Update metadata check failed')
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
         raise
 
   def _check_for_update(self, branch) -> None:
