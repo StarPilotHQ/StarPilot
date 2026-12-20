@@ -57,9 +57,8 @@ class RivianStockCardIntent(AolCardIntent):
   def update(self, CS, **kwargs):
     # The stalk UP_1 producer owns these actions. No availability/Main edge
     # is converted into a button, and no received cancel echo can arm a session.
-    state = structs.CarState(**CS.to_dict())
-    state.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
-                          if event.type != ButtonType.cancel]
+    events = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
+              if event.type != ButtonType.cancel]
     for event in CS.buttonEvents:
       if event.type == ButtonType.cancel:
         if event.pressed:
@@ -74,7 +73,7 @@ class RivianStockCardIntent(AolCardIntent):
           self.cancel_held, self.cancel_ticks = False, 0
     if not CS.canValid or CS.canTimeout:
       self.cancel_held, self.cancel_ticks = False, 0
-    super().update(state.as_reader(), **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
     if self.cancel_held:
       self.cancel_ticks += 1
       if self.cancel_ticks == CRUISE_LONG_PRESS:

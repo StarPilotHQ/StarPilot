@@ -330,6 +330,15 @@ class AolCardIntent:
     self.pause_lateral = False
     self._last_latch_edge_ns = source_ns
 
+  @staticmethod
+  def _with_button_events(CS, events):
+    # Idle frames have neither physical nor synthesized events to replace.
+    if not events and not len(CS.buttonEvents):
+      return CS
+    state = car.CarState(**CS.to_dict())
+    state.buttonEvents = events
+    return state.as_reader()
+
   def update(self, CS, *, consumed_buttons: frozenset[int] = frozenset(), fault_active: bool | None = None,
              now_ns: int = 0, native_rejection_ns: int = 0, standard_enabled: bool = False) -> None:
     if self.explicit_latch and self._native_rejection_ns < native_rejection_ns <= now_ns:

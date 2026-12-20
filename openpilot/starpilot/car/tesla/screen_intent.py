@@ -22,10 +22,9 @@ class TeslaScreenCardIntent(AolCardIntent):
 
   def update(self, CS, **kwargs):
     was_armed = self.allowed_latch
-    filtered = structs.CarState(**CS.to_dict())
-    filtered.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
-                             if event.type != ButtonType.lkas]
-    super().update(filtered.as_reader(), **kwargs)
+    events = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
+              if event.type != ButtonType.lkas]
+    super().update(self._with_button_events(CS, events), **kwargs)
     engaged = bool(CS.cruiseState.enabled)
     now_ns = kwargs.get('now_ns', 0)
     retained_main = False

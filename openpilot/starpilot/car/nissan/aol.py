@@ -122,7 +122,6 @@ class NissanCardIntent(AolCardIntent):
   def update(self, CS, **kwargs):
     saved = self.settings
     automatic_main = saved.main_action == 0 and saved.lkas_action == 0
-    state = structs.CarState(**CS.to_dict())
     healthy = bool(
       CS.canValid
       and not CS.canTimeout
@@ -158,8 +157,7 @@ class NissanCardIntent(AolCardIntent):
       self.main_available = available
     else:
       self.main_seen = False
-    state.buttonEvents = events
-    super().update(state.as_reader(), **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
     if was_latched and not self.allowed_latch:
       self.needs_rearm = True
     if not available:

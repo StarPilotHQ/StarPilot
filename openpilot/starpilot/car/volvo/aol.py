@@ -106,7 +106,6 @@ class VolvoEucdCardIntent(AolCardIntent):
       and kwargs.get('fault_active') is not True
       and not kwargs.get('native_rejection_ns', 0)
     )
-    state = structs.CarState(**CS.to_dict())
     events = []
     for event in CS.buttonEvents:
       if event.type != ButtonType.lkas:
@@ -119,12 +118,11 @@ class VolvoEucdCardIntent(AolCardIntent):
             self._withdraw_full_engagement()
       elif not lka_mode and event.pressed and healthy:
         self._perform(saved.lkas_action)
-    state.buttonEvents = events
     # A pause by the LKA ends with the next ACC engage
     if lka_mode and CS.cruiseState.enabled and not self.cruise_enabled:
       self.pause_lateral = False
     self.cruise_enabled = bool(CS.cruiseState.enabled)
-    super().update(state.as_reader(), **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
 
     # Latch follows the car's LKA, or an ACC engage until the LKA pauses it (route 00000007, 296 s)
     engaged_steering = lka_mode and CS.cruiseState.enabled and not self.pause_lateral

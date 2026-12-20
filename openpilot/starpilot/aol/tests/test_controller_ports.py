@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from opendbc.car import structs
 from opendbc.car.chrysler.values import CAR
-from openpilot.starpilot.aol.intent import AOL_TOGGLE, AolSettings
+from openpilot.starpilot.aol.intent import AOL_TOGGLE, AolCardIntent, AolSettings
 from openpilot.starpilot.car.chrysler.intent import ChryslerCardIntent
 from openpilot.starpilot.car.honda.stock_intent import HondaStockCardIntent
 from openpilot.starpilot.car.hyundai.ev6_intent import Ev6CardIntent
@@ -18,6 +18,18 @@ def settings():
 
 def state(*, available=True):
   return structs.CarState(canValid=True, gearShifter='drive', cruiseState={'available': available}).as_reader()
+
+
+def test_only_idle_button_frames_reuse_the_input():
+  idle = state()
+  assert AolCardIntent._with_button_events(idle, []) is idle
+  main = structs.CarState.ButtonEvent(type='mainCruise', pressed=True)
+  synthetic = AolCardIntent._with_button_events(idle, [main])
+  assert not idle.buttonEvents
+  assert synthetic.buttonEvents[0].type == 'mainCruise' and synthetic.buttonEvents[0].pressed
+  suppressed = AolCardIntent._with_button_events(synthetic, [])
+  assert not suppressed.buttonEvents and len(synthetic.buttonEvents) == 1
+  assert suppressed.canValid and suppressed.cruiseState.available
 
 
 def press(owner, cs, now_ns, *, fault_active=False):
