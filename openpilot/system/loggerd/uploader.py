@@ -174,17 +174,18 @@ class Uploader:
         self.settled[logdir] = dir_mtime
 
   def next_file_to_upload(self, metered: bool) -> tuple[str, str, str] | None:
-    upload_files = list(self.list_upload_files(metered))
-
-    for name, key, fn in upload_files:
-      if any(f in fn for f in self.immediate_folders):
-        return name, key, fn
-
-    for name, key, fn in upload_files:
-      if name in self.immediate_priority:
-        return name, key, fn
-
-    return None
+    # Finish the scan so the generator can settle completed routes.
+    priority = immediate = None
+    for candidate in self.list_upload_files(metered):
+      if immediate is not None:
+        continue
+      for folder in self.immediate_folders:
+        if folder in candidate[2]:
+          immediate = candidate
+          break
+      if priority is None and candidate[0] in self.immediate_priority:
+        priority = candidate
+    return immediate or priority
 
   def do_upload(self, key: str, fn: str):
     def guard(*_):
