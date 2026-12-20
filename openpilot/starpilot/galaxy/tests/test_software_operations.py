@@ -119,6 +119,25 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.assertEqual(view['request']['action'], 'download')
     self.assertEqual(view['request']['state'], 'pending')
 
+  def test_metadata_check_restores_download_without_reviving_stale_operation(self):
+    from openpilot.starpilot.software.operation import new_operation
+    old = dict(new_operation('update', 'main'), state='complete', error=None, outcome='up_to_date')
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '', 'operation': old}, block=True)
+    self.act('download', 'main')
+    self.act('check')
+    self.owner.request.update(state='complete')
+    view = self.owner.snapshot(include_history=False)
+    self.assertEqual(view['request']['action'], 'download')
+    self.assertEqual(view['request']['state'], 'pending')
+
+  def test_check_still_marked_checking_fails_after_updater_restart(self):
+    self.act('check')
+    self.owner._request_owner = (10, 1)
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '',
+                    'check': {'state': 'checking', 'branch': 'main', 'detail': ''}}, block=True)
+    self.owner._refresh_request(self.owner.status.snapshot(), (11, 2))
+    self.assertEqual(self.owner.request['state'], 'failed')
+
   def test_canceled_install_does_not_remain_pending(self):
     self.owner.request = {'id': 'install', 'action': 'install', 'target': 'main', 'state': 'pending', 'error': None}
     self.params.put_bool('DoReboot', False, block=True)

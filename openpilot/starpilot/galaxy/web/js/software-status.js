@@ -456,11 +456,15 @@ export const SoftwarePage = {
   computed: {
     operations() { return this.data?.operations },
     reportedProgress() { return softwareProgress(this.data?.updater, this.operations) },
-    progressStep() { const stage = this.operations?.progress?.stage; return Object.hasOwn(UPDATE_STAGE_STEP, stage) ? UPDATE_STAGE_STEP[stage] : null },
+    progressStep() {
+      if (this.metadataProgress || !this.reportedProgress?.active || this.backgroundProgress) return null
+      const stage = this.operations?.progress?.stage
+      return Object.hasOwn(UPDATE_STAGE_STEP, stage) ? UPDATE_STAGE_STEP[stage] : null
+    },
     progressSteps() { return UPDATE_STEPS },
     progressTiming() {
       const sample = this.progressEstimate
-      if (!sample) return ''
+      if (!sample || sample.percent >= 100) return ''
       if (sample.sampled - sample.lastChange > 15000) return 'Stalled — still working'
       if (sample.sampled - sample.started < 5000 || sample.percent - sample.first < 10 || !sample.rate) return ''
       const seconds = Math.max(1, Math.round((100 - sample.percent) / sample.rate))
@@ -794,15 +798,12 @@ export const SoftwarePage = {
           </dl>
           <GxNotice v-if="updateBanner" :tone="updateBanner.tone">{{ updateBanner.message }}</GxNotice>
           <div v-if="updateProgress" class="gx-update-progress" role="status">
-            <div class="gx-update-progress__heading"><span>{{ progressStep !== null ? progressSteps[progressStep] : updateProgress.label }}</span><span v-if="updateProgress.percent !== null">{{ Math.round(updateProgress.percent) }}%<template v-if="progressTiming"> · {{ progressTiming }}</template></span></div>
-            <div v-if="progressStep !== null && updateProgress.active" class="gx-update-progress__steps" role="progressbar" :aria-label="updateProgress.label" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="updateProgress.percent ?? undefined">
-              <div v-for="(step, index) in progressSteps" :key="step" class="gx-progress gx-update-progress__segment"><div class="gx-progress__fill" :class="{'gx-update-progress__fill--indeterminate': index === progressStep && updateProgress.percent === null}" :style="{width: index < progressStep ? '100%' : index === progressStep && updateProgress.percent !== null ? updateProgress.percent + '%' : '0%'}"></div></div>
-            </div>
-            <div v-else-if="updateProgress.active || updateProgress.percent !== null" class="gx-update-progress__track gx-progress" role="progressbar" :aria-label="updateProgress.label"
+            <div class="gx-update-progress__heading"><div class="gx-update-progress__title"><span class="gx-update-progress__icon"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></span><strong>{{ updateProgress.label }}</strong></div></div>
+            <div v-if="updateProgress.active || updateProgress.percent !== null" class="gx-update-progress__track gx-progress" role="progressbar" :aria-label="updateProgress.label"
               aria-valuemin="0" aria-valuemax="100" :aria-valuenow="updateProgress.percent ?? undefined">
               <div class="gx-update-progress__fill gx-progress__fill" :class="{'gx-update-progress__fill--indeterminate': updateProgress.active && updateProgress.percent === null}"
                 :style="updateProgress.percent !== null ? {width: updateProgress.percent + '%'} : {}"></div>
-            </div><p v-if="updateProgress.detail" class="gx-note">{{ updateProgress.detail }}</p>
+            </div><div class="gx-update-progress__footer gx-note"><span>{{ updateProgress.detail }}</span><span v-if="progressStep !== null">{{ progressSteps[progressStep] }} · Step {{ progressStep + 1 }} of {{ progressSteps.length }}</span><span v-if="updateProgress.percent !== null">{{ Math.round(updateProgress.percent) }}%<template v-if="progressStep !== null && progressTiming"> · {{ progressTiming }}</template></span></div>
           </div>
           <div v-if="data && (!updateProgress || initialChecking || metadataProgress)" class="gx-actions">
             <button type="button" class="gx-btn gx-btn--tonal" :disabled="metadataActionDisabled || !operations?.canCheck" @click="feed.action('check')">Check for updates</button>
