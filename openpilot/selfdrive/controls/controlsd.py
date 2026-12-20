@@ -189,7 +189,7 @@ class Controls:
     ] + (['aolAxisState', 'aolSafetyWire'] if self.aol_replay or self.ordinary_axis_ack_required else [])
     optional = list(
       dict.fromkeys(
-        self.longitudinal_inputs.optional_services + ['starpilotCarState', 'deviceState', 'autoSteeringLearning', 'starpilotSteeringTracking', 'pandaStates']
+        self.longitudinal_inputs.optional_services + (['radarState'] if self.CP.brand == 'volkswagen' else []) + ['starpilotCarState', 'deviceState', 'autoSteeringLearning', 'starpilotSteeringTracking', 'pandaStates']
       )
     )
     if optional:
@@ -1004,6 +1004,10 @@ class Controls:
     hudControl.lanesVisible = CC.enabled
     hudControl.leadVisible = self.longitudinal_inputs.lead_visible(self.sm['longitudinalPlan'].hasLead)
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
+    if self.CP.brand == 'volkswagen' and hudControl.leadVisible and self.sm.valid['radarState']:
+      lead = self.sm['radarState'].leadOne
+      if lead.present:
+        hudControl.leadDistance = float(lead.dRel)
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
 
     if self.CP.carFingerprint in SUBARU_2025_LINE_CARS:

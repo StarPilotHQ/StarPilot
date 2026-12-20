@@ -407,6 +407,7 @@ struct CarControl {
     leftLaneVisible @7: Bool;
     rightLaneDepart @8: Bool;
     leftLaneDepart @9: Bool;
+    leadDistance @11: Float32;  # Display-only lead distance in meters; 0 means unavailable.
     leadDistanceBars @10: Int8;  # 1-3: 1 is closest, 3 is farthest. some ports may utilize 2-4 bars instead
 
     # not used with the dash, TODO: separate structs for dash UI and device UI
