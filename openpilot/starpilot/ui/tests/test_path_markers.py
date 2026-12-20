@@ -353,21 +353,12 @@ def test_text_shrinks_to_fit_the_path_and_fades_out_below_the_minimum(monkeypatc
   assert draw_text(monkeypatch, rl.Rectangle(1000, 500, 12, 16), alpha=1.) == [], 'unreadably small: not drawn'
 
 
-def test_split_orbit_only_for_enabled_compact_marker(monkeypatch):
-  assert small_model.ModelRenderer.SPLIT_ORBIT and not large_model.ModelRenderer.SPLIT_ORBIT
+@pytest.mark.parametrize("distance,expected", [(7., 6.), (60., 3.)])
+def test_small_lead_line_scales_without_changing_stop_lines(distance, expected):
   renderer = Renderer()
-  renderer.SPLIT_ORBIT = True
-  renderer._draw_split_orbit = Mock()
-  line = Mock()
-  monkeypatch.setattr(pm, 'draw_polygon', line)
-  sm = messages(lead(24.))
-  run(renderer, sm, 10)
-  renderer._draw_markers()
-  renderer._draw_split_orbit.assert_called_once()
-  run(renderer, sm, markers=pm.PathMarkerInput())
-  renderer._draw_markers()
-  renderer._draw_split_orbit.assert_called_once()
-  line.assert_not_called()
-  renderer._markers = None
-  renderer._draw_markers()
-  line.assert_called_once()
+  renderer.LINE_PX = small_model.ModelRenderer.LINE_PX
+  renderer.LEAD_LINE_PX = small_model.ModelRenderer.LEAD_LINE_PX
+  run(renderer, messages(lead(distance)))
+  assert renderer._lead.box.height == pytest.approx(expected)
+  assert renderer.LINE_PX == (2, 4)
+  assert large_model.ModelRenderer.LEAD_LINE_PX is None

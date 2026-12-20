@@ -174,12 +174,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :transform="'translate(' + (roadBounds.x + roadBounds.width * .48) + ' ' + (roadBounds.y + roadBounds.height * .53) + ') scale(' + (state.profile === 'compact' ? 1 : 3) + ')'"
                   @pointerdown.stop @click="openLeadEditor" @keydown.enter.prevent="openLeadEditor" @keydown.space.prevent="openLeadEditor">
                   <rect x="-32" y="-29" width="64" height="53" fill="transparent" />
-                  <g v-if="state.profile === 'compact'" fill="none" stroke-linecap="round"
-                    :opacity="displayValue('HideLeadMarker') === 'On' ? 1 : .45">
-                    <path d="M-25 3 Q-22 6 -6 7 M25 3 Q22 6 6 7" stroke="#101014" stroke-width="5" />
-                    <path d="M-25 3 Q-22 6 -6 7 M25 3 Q22 6 6 7" :stroke="leadColor" stroke-width="3.25" />
-                  </g>
-                  <rect v-else x="-25" y="4" width="50" height="4" rx="2" :fill="leadColor"
+                  <rect x="-25" y="4" width="50" height="4" rx="2" :fill="leadColor"
                     :opacity="displayValue('HideLeadMarker') === 'On' ? 1 : .45" />
                   <text v-if="leadPreviewLabel" y="20" text-anchor="middle" font-size="12" font-weight="600" fill="white"
                     stroke="#101014" stroke-width="2" paint-order="stroke">{{ leadPreviewLabel }}</text>

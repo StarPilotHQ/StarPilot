@@ -161,9 +161,7 @@ class StopPoint:
 
 class PathMarkers:
   """Mixed into both model renderers, which supply the path, lane lines, transform and screen rect."""
-  _orbit_texture = None
-  _orbit_exit_alpha = 0.
-  SPLIT_ORBIT = False
+  LEAD_LINE_PX: tuple[int, int] | None = None
   LINE_PX = (4, 16)  # on-screen depth range of a painted strip; the max is also the text gap and the screen margin
   LEAD_INFO_FONT = 40  # the HUD's secondary label size
   LEAD_INFO_MIN = 0  # the text shrinks to fit the path, but not below this
@@ -230,14 +228,9 @@ class PathMarkers:
       lead.follow(*source)
       # centered on the path, so the line never follows the car's drift within its lane
       d = lead.d_filter.x
-      if self.SPLIT_ORBIT and self._markers is not None and not lead.gliding:
-        # Stay close to the accepted contact point without bypassing lead changes or holds.
-        d += .75 * (lead.d_raw - d)
       y = float(np.interp(d, path[:, 0], path[:, 1]))
-      box = self._road_strip(d, y - LEAD_HALF_WIDTH, y + LEAD_HALF_WIDTH, cap=True, hold=True)
+      box = self._road_strip(d, y - LEAD_HALF_WIDTH, y + LEAD_HALF_WIDTH, cap=True, hold=True, line_px=self.LEAD_LINE_PX)
     if box is None:
-      if self.SPLIT_ORBIT and lead.info is not None:
-        self._orbit_exit_alpha = lead.fade_filter.x
       lead.lose()
     else:
       lead.strip, lead.box = box, bounds(box)
@@ -272,7 +265,8 @@ class PathMarkers:
     if stop.fade_filter.x < 0.01:
       stop.strip = stop.box = None
 
-  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool, hold: bool) -> np.ndarray | None:
+  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool, hold: bool,
+                  line_px: tuple[int, int] | None = None) -> np.ndarray | None:
     """Screen corners of a STRIP_DEPTH-deep strip lying on the road from distance d back toward the car, painted
     like the path; its on-screen depth stays within LINE_PX so it never thins out or grows into a block."""
     path = self._path.raw_points
@@ -288,13 +282,14 @@ class PathMarkers:
     depth = float(np.linalg.norm((near_edge[0] + near_edge[1]) * 0.5 - (far[0] + far[1]) * 0.5))
     if not np.isfinite(strip).all() or depth < 1e-6 or abs(strip[2, 0] - strip[1, 0]) < 1:
       return None
-    near_edge[:] = far + (near_edge - far) * (np.clip(depth, *self.LINE_PX) / depth)
+    line_px = line_px or self.LINE_PX
+    near_edge[:] = far + (near_edge - far) * (np.clip(depth, *line_px) / depth)
     rect, width = self._rect, float(strip[:, 0].max() - strip[:, 0].min())
     if cap and width > WIDTH_CAP * rect.width:
       mid = float(strip[:, 0].mean())
       strip[:, 0] = mid + (strip[:, 0] - mid) * (WIDTH_CAP * rect.width / width)
     if hold:
-      strip[:, 1] -= max(0.0, float(strip[:, 1].max()) - (rect.y + rect.height - self.LINE_PX[1]))
+      strip[:, 1] -= max(0.0, float(strip[:, 1].max()) - (rect.y + rect.height - line_px[1]))
     return strip.astype(np.float32)
 
   def _draw_markers(self):
@@ -310,45 +305,11 @@ class PathMarkers:
       return
     alpha = lead.fade_filter.x
     color = lead_marker_color(self.road_style, alpha)
-    ink = color if color is not None else rl.Color(255, 255, 255, int(255 * alpha))
+    draw_polygon(self._rect, lead.strip, color if color is not None else rl.Color(255, 255, 255, int(255 * alpha)))
     markers = self._marker_input()
-    info_box = lead.box
-    if self.SPLIT_ORBIT and self._markers is not None:
-      if not markers.indicator:
-        return
-      if color is None:
-        ink = rl.Color(255, 255, 255, int(255 * min(1., alpha / LEAD_OPACITY[False][0])))
-      info_box = self._draw_split_orbit(lead.strip, ink)
-    else:
-      draw_polygon(self._rect, lead.strip, ink)
     text = format_lead_info(lead.info, markers.info_mode, markers.metric) if lead.info is not None else ""
     if text:
-      self._draw_lead_info(info_box, text, min(1.0, alpha / LEAD_OPACITY[True][0]), stop.box)
-
-  def _draw_split_orbit(self, strip: np.ndarray, ink: rl.Color) -> rl.Rectangle:
-    # The far edge joins the two tire contacts. Rotate with the road and extend toward us.
-    a, b = strip[1], strip[2]
-    dx, dy = float(a[0] - b[0]), float(a[1] - b[1])
-    width = math.hypot(dx, dy)
-    ux, uy = dx / width, dy / width
-    rx = min(104., max(20., width * (58 / 93)))
-    radius = round(rx)
-    if self._orbit_texture is None:
-      # Pre-rasterized antialiased pairs, radii 20..104 in 216 x 18 cells.
-      self._orbit_texture = gui_app.texture("icons_mici/onroad/split_orbit.png")
-    cx = float(a[0] + b[0]) * .5 - uy * 2
-    cy = float(a[1] + b[1]) * .5 + ux * 2
-    extent = min(8., rx * (12 / 58)) + 4 + abs(uy) * rx
-    cy = min(cy, self._rect.y + self._rect.height - extent)
-    # Shrink around the road anchor during the existing lost-lead fade.
-    shrink = 1.
-    if self._lead.info is None and self._orbit_exit_alpha > 0:
-      shrink = math.sqrt(min(1., self._lead.fade_filter.x / self._orbit_exit_alpha))
-    scale = rx / radius * shrink
-    rl.draw_texture_pro(self._orbit_texture, rl.Rectangle(0, 18 * (radius - 20), 216, 18),
-                        rl.Rectangle(cx, cy, 216 * scale, 18 * shrink), rl.Vector2(108 * scale, 4 * shrink),
-                        math.degrees(math.atan2(uy, ux)), ink)
-    return rl.Rectangle(cx - width / 2, cy - abs(uy) * rx, width, extent + abs(uy) * rx)
+      self._draw_lead_info(lead.box, text, min(1.0, alpha / LEAD_OPACITY[True][0]), stop.box)
 
   def _draw_lead_info(self, line: rl.Rectangle, text: str, alpha: float, avoid: rl.Rectangle | None):
     """The number over a smaller unit, as large as fits the path under the lead line (LEAD_INFO_MIN to LEAD_INFO_FONT); centered
