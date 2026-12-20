@@ -58,6 +58,17 @@ class TestCalibrationd(OpenpilotTestCase):
     assert msg.extrinsicsCalibration.validBlocks == c.valid_blocks
 
 
+  def test_partial_block_preserves_completed_calibration(self):
+    c = Calibrator()
+    process_messages(c, [0., 0., 0.], BLOCK_SIZE * (INPUTS_NEEDED + 1))
+    for pitch in (.001, MAX_ALLOWED_PITCH_SPREAD * 2, 0.):
+      for _ in range(BLOCK_SIZE):
+        process_messages(c, [0., pitch, 0.], 1)
+        actual = c.get_msg(True).extrinsicsCalibration.to_dict()
+        if c.idx > 1:
+          c.update_status()
+          assert actual == c.get_msg(True).extrinsicsCalibration.to_dict()
+
   def test_calibration_basics(self):
     c = Calibrator(param_put=False)
     process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_WANTED + 1))
