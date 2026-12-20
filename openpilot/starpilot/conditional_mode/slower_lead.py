@@ -12,6 +12,7 @@ import numpy as np
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.scalar_clip import clip_scalar
 from openpilot.starpilot.conditional_mode.policy import LeadEvidence
 from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE
 
@@ -62,8 +63,12 @@ def _bool(value: object) -> bool | None:
   return value if type(value) is bool else None
 
 
+_THRESHOLD_SPEEDS = np.array([0.0, 17.9, 26.8, 35.8, 44.7])
+_THRESHOLDS = np.array([0.58, 0.60, 0.62, 0.75, 0.90])
+
+
 def _threshold(speed_mps: float) -> float:
-  return float(np.interp(speed_mps, [0.0, 17.9, 26.8, 35.8, 44.7], [0.58, 0.60, 0.62, 0.75, 0.90]))
+  return float(np.interp(speed_mps, _THRESHOLD_SPEEDS, _THRESHOLDS))
 
 
 def following_slow_lead(
@@ -73,7 +78,7 @@ def following_slow_lead(
   if not long_active or not tracking or not option or lead_speed_mps >= speed_mps:
     return False
   distance_factor = max(lead_distance_m - lead_speed_mps * selected_follow_s, 1.0)
-  braking_offset = float(np.clip(min(speed_mps - lead_speed_mps, lead_speed_mps) - COMFORT_BRAKE, 1.0, distance_factor))
+  braking_offset = clip_scalar(min(speed_mps - lead_speed_mps, lead_speed_mps) - COMFORT_BRAKE, 1.0, distance_factor)
   return braking_offset > 1.0
 
 
@@ -103,7 +108,12 @@ class SlowerLeadDetector:
     # Stop detection runs afterward and sets alpha for the next model tick.
     if not frame.traffic_mode and not frame.stop_sign_confirmed and not frame.committed_turn_scene:
       speed_mph = speed * MPS_TO_MPH
-      rc = float(np.interp(speed_mph, [0.0, 35.0, 45.0], [0.0, 0.0, 0.8]))
+      if speed_mph <= 35.0:
+        rc = 0.0
+      elif speed_mph >= 45.0:
+        rc = 0.8
+      else:
+        rc = float(np.interp(speed_mph, [35.0, 45.0], [0.0, 0.8]))
       self.filter.update_alpha(rc)
 
   def step(self, frame: SlowerLeadFrame) -> SlowerLeadObservation:
