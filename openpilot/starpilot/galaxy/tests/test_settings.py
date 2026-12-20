@@ -883,10 +883,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     assert read_saved(self.params, "LongitudinalPersonalityProfiles", 65536)[0] is not None
     page = self.page("lane_change")
-    labels = {row["id"]: row["label"] for row in page["rows"]}
-    self.assertEqual(labels["lane_change:enabled"], "Automatic Lane Changes")
-    self.assertEqual(labels["lane_change:auto"], "Start Without a Steering Nudge")
-    auto = next(i for i, row in enumerate(page["rows"]) if row["id"] == "lane_change:auto")
+    auto = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Automatic Lane Changes")
     intent = self.gateway.preview(page["view"], auto, 1, self.session, self.generation)
     self.assertIn("after the current signal and maneuver end", intent["question"].lower())
     self.assertNotIn("next drive", intent["question"].lower())
