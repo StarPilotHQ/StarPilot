@@ -2029,6 +2029,8 @@
   .gx-update-progress { margin: var(--sp-4) 0; }
   .gx-update-progress__heading { display: flex; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
   .gx-update-progress__track { height: 10px; }
+  .gx-update-progress__steps { display: flex; gap: 4px; }
+  .gx-update-progress__segment { flex: 1; height: 6px; }
   .gx-connection-logs.gx-panel > .gx-section__header { margin-bottom: 0; }
   @media (max-width: 640px) {
     .gx-connection-logs details > summary.gx-btn { width: 100%; box-sizing: border-box; }

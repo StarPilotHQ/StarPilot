@@ -106,6 +106,43 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.assertTrue(view['progress']['detail'].startswith('AGNOS download failed: '))
     self.assertEqual(len(view['progress']['detail']), 512)
 
+  def test_multiline_failure_does_not_make_status_unavailable(self):
+    self.params.put('UpdateFailedCount', 1, block=True)
+    self.params.put('LastUpdateException', 'first line\nsecond\tline', block=True)
+    self.assertEqual(self.owner.snapshot(include_history=False)['progress']['detail'], 'first line second line')
+
+  def test_new_request_is_not_replaced_by_old_shared_operation(self):
+    from openpilot.starpilot.software.operation import new_operation
+    old = dict(new_operation('update', 'main'), state='complete', error=None, outcome='up_to_date')
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '', 'operation': old}, block=True)
+    view = self.act('download', 'main')
+    self.assertEqual(view['request']['action'], 'download')
+    self.assertEqual(view['request']['state'], 'pending')
+
+  def test_canceled_install_does_not_remain_pending(self):
+    self.owner.request = {'id': 'install', 'action': 'install', 'target': 'main', 'state': 'pending', 'error': None}
+    self.params.put_bool('DoReboot', False, block=True)
+    view = self.owner.snapshot(include_history=False)
+    self.assertEqual(view['request']['state'], 'failed')
+
+  def test_accepted_action_survives_followup_status_failure(self):
+    from openpilot.starpilot.galaxy.software_status import SoftwareUnavailable
+    snapshot = self.owner.status.snapshot
+    with mock.patch.object(self.owner.status, 'snapshot', side_effect=[snapshot(), snapshot(), SoftwareUnavailable()]):
+      status, view = self.owner.action_with_status('check', {'action': 'check'}, authorized=lambda: True)
+    self.assertEqual(self.process.sent, ['check'])
+    self.assertEqual(view['request']['state'], 'pending')
+    self.assertEqual(status['installed']['branch'], 'main')
+
+  def test_stale_metadata_check_does_not_hide_legacy_failure(self):
+    self.owner.clock = lambda: 100.0
+    self.act('check')
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'complete', 'detail': '',
+                    'check': {'state': 'complete', 'branch': 'main', 'detail': '', 'completedAt': 1}}, block=True)
+    self.params.put('UpdateFailedCount', 1, block=True)
+    self.params.put('LastUpdateException', 'network error', block=True)
+    self.assertEqual(self.owner.snapshot(include_history=False)['request']['state'], 'failed')
+
   def test_conflict_retry_source_identity_is_shared_between_clients(self):
     from openpilot.starpilot.software.operation import new_operation
     from openpilot.starpilot.software.fast_update import CONFLICT_WARNING
