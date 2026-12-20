@@ -212,3 +212,19 @@ def test_lines_need_a_clear_view_and_skip_the_edge_paint():
   assert lines_at(road_mask.RoadMask(xs, ys, dashed, 0), 12., (-5., 5.)) == 1, 'a dash gap at 12 m is bridged'
   codes[:, :] = UNSEEN
   assert lines_at(mask, 12., (-5., 5.)) is None
+
+
+def test_send_errors_are_counted_by_kind(monkeypatch):
+  monkeypatch.setattr(phone_link, "PhoneSender", Mock())
+  def refused(*args, **kwargs):
+    raise ConnectionRefusedError(111, "Connection refused")
+  monkeypatch.setattr(phone_link, "_exchange", refused)
+  link = phone_link.PhoneLink("127.0.0.1", Mock())
+  now = time.monotonic_ns()
+  for _ in range(2):
+    link.update(now + 10**9)
+    link._next = 0
+    link.send(phone_link.PhoneFrame(None, 1344, 760, 1, time.monotonic_ns(), False), link._epoch)
+  stats = link.window()
+  assert stats["phone_win_send_error"] == 2 and stats["phone_win_send_errors"] == {"ConnectionRefusedError:111": 2}
+  assert link.window()["phone_win_send_errors"] == {}

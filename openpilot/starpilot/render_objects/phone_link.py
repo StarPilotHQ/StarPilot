@@ -449,6 +449,7 @@ class PhoneLink:
     self._win = {"sent": 0, "sent_wide": 0, "replies": 0, "replies_wide": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0,
                  "masks": 0, "mask_unmatched": 0}
     self._win_mask_ms = []
+    self._win_errors = {}
     if hasattr(self, "_masks"):
       self._masks.bad = self._masks.incomplete = 0
     self._win_rtt = []
@@ -469,6 +470,7 @@ class PhoneLink:
       out["phone_win_logit_max"] = None if self._win_logit is None else round(self._win_logit, 2)
       out["phone_win_encode_ms_p50"] = round(float(np.median(self._win_encode)), 1) if self._win_encode else None
       out["phone_win_copies"] = self.copies
+      out["phone_win_send_errors"] = dict(self._win_errors)
       out["phone_win_masks_per_s"] = round(self._win["masks"] / seconds, 2)
       out["phone_win_mask_model_ms_p50"] = round(float(np.median(self._win_mask_ms)), 1) if self._win_mask_ms else None
       out["phone_win_mask_bad"], out["phone_win_mask_incomplete"] = self._masks.bad, self._masks.incomplete
@@ -504,14 +506,17 @@ class PhoneLink:
     try:
       result = _exchange(self.address, seq, frame.packed, expires, expires, allowed, info=info, copies=self.copies,
                          get_sock=self._socket, on_mask=self._on_mask)
-    except Exception:
+    except Exception as error:
       result = None
       info["why"] = "send_error"
+      info["error"] = getattr(error, "errno", None) and f"{type(error).__name__}:{error.errno}" or type(error).__name__
       self._drop_socket()
     with self._ready:
       if seq in self._sent:
         self._sent[seq][0] = info.get("sent_ns", -1)
         self._sent[seq][2] = {}
+      if "error" in info:
+        self._win_errors[info["error"]] = self._win_errors.get(info["error"], 0) + 1
       if "encode_ms" in info and len(self._win_encode) < 1000:
         self._win_encode.append(info["encode_ms"])
       if epoch != self._epoch:
