@@ -123,7 +123,7 @@ class Points:
 
   @property
   def num_okay(self):
-    return np.count_nonzero(self.okay)
+    return np.count_nonzero(np.fromiter(self.okay, bool))
 
   def update(self, t: float, desired: float, actual: float, okay: bool):
     self.times.append(t)
@@ -132,7 +132,7 @@ class Points:
     self.actual.append(actual)
 
   def get(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    return np.array(self.times), np.array(self.desired), np.array(self.actual), np.array(self.okay)
+    return np.fromiter(self.times, float), np.fromiter(self.desired, float), np.fromiter(self.actual, float), np.fromiter(self.okay, bool)
 
 
 class BlockAverage:
@@ -154,20 +154,20 @@ class BlockAverage:
 
   def get(self) -> tuple[float, float, float, float]:
     valid_block_idx = [i for i in range(self.valid_blocks) if i != self.block_idx]
-    valid_and_current_idx = valid_block_idx + ([self.block_idx] if self.idx > 0 else [])
 
     if len(valid_block_idx) > 0:
-      valid_mean = float(np.mean(self.values[valid_block_idx], axis=0).item())
-      valid_std = float(np.std(self.values[valid_block_idx], axis=0).item())
+      valid = self.values[valid_block_idx]
+      valid_mean = float(np.mean(valid, axis=0).item())
+      valid_std = float(np.std(valid, axis=0).item())
     else:
       valid_mean, valid_std = float('nan'), float('nan')
 
-    if len(valid_and_current_idx) > 0:
-      current_mean = float(np.mean(self.values[valid_and_current_idx], axis=0).item())
-      current_std = float(np.std(self.values[valid_and_current_idx], axis=0).item())
-    else:
-      current_mean, current_std = float('nan'), float('nan')
+    if self.idx == 0:
+      return valid_mean, valid_std, valid_mean, valid_std
 
+    current = self.values[valid_block_idx + [self.block_idx]]
+    current_mean = float(np.mean(current, axis=0).item())
+    current_std = float(np.std(current, axis=0).item())
     return valid_mean, valid_std, current_mean, current_std
 
 
