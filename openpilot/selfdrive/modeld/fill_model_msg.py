@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 import capnp
 import numpy as np
 from openpilot.cereal import log
@@ -42,9 +43,27 @@ def fill_xyvat(builder, t, x, y, v, a, x_std=None, y_std=None, v_std=None, a_std
   if a_std is not None:
     builder.aStd = a_std.tolist()
 
+@lru_cache(maxsize=1)
+def _path_fit_basis(times, degree):
+  # Match polynomial.polyfit's column normalization and rank cutoff on the fixed model horizon.
+  basis = np.polynomial.polynomial.polyvander(times, degree)
+  scale = np.sqrt(np.square(basis.T).sum(axis=1))
+  scale[scale == 0] = 1
+  return basis / scale, scale, len(times) * np.finfo(basis.dtype).eps
+
+
+def _path_coefficients(degree, xyz):
+  if type(degree) is int and degree == ModelConstants.POLY_PATH_DEGREE and xyz.shape == (len(ModelConstants.T_IDXS), 3):
+    basis, scale, cutoff = _path_fit_basis(tuple(ModelConstants.T_IDXS), degree)
+    coeffs, _, rank, _ = np.linalg.lstsq(basis, xyz, rcond=cutoff)
+    if rank == degree + 1:
+      return (coeffs.T / scale).T
+  # Keep polyfit's validation and warnings for unexpected inputs or rank loss.
+  return np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, xyz, deg=degree)
+
+
 def fill_xyz_poly(builder, degree, x, y, z):
-  xyz = np.stack([x, y, z], axis=1)
-  coeffs = np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, xyz, deg=degree)
+  coeffs = _path_coefficients(degree, np.stack([x, y, z], axis=1))
   builder.xCoefficients = coeffs[:, 0].tolist()
   builder.yCoefficients = coeffs[:, 1].tolist()
   builder.zCoefficients = coeffs[:, 2].tolist()

@@ -104,6 +104,19 @@ class TestCatalogRunner(unittest.TestCase):
     with self.assertRaises(ValueError):
       validate_artifact(changed, "v15", (8, 8))
 
+  def test_path_coefficients_match_polyfit(self):
+    from openpilot.selfdrive.modeld.constants import ModelConstants
+    from openpilot.selfdrive.modeld.fill_model_msg import fill_xyz_poly
+
+    times, degree = ModelConstants.T_IDXS, ModelConstants.POLY_PATH_DEGREE
+    rng = np.random.default_rng(7)
+    for dtype in (np.float32, np.float64):
+      xyz = rng.normal(size=(len(times), 3)).astype(dtype)
+      path = Mock()
+      fill_xyz_poly(path, degree, *xyz.T)
+      expected = np.polynomial.polynomial.polyfit(times, xyz, deg=degree)
+      np.testing.assert_array_equal([path.xCoefficients, path.yCoefficients, path.zCoefficients], expected.T)
+
   def test_lead_selection_is_independent_per_frame_and_horizon(self):
     raw = np.zeros((2, 2, 51), dtype=np.float32)
     raw[:, :, 0] = [[1, 2], [3, 4]]
