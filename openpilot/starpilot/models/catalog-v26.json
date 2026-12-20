@@ -1265,6 +1265,55 @@
       },
       "source_url": "https://github.com/commaai/openpilot/commit/8892f177ea11a9e20e5afba4cb88802b161eaf49",
       "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "5f0525d85d9ddaf73a96d1d737202a0333f9cea54b122cda55ebc40af59a9007",
+      "artifact_size": 827796799,
+      "community_favorite": false,
+      "id": "n16",
+      "name": "N16 Nav",
+      "released": "2026-10-15",
+      "series": "OP Series",
+      "source_sha256": {
+        "big_driving_supercombo.onnx": "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"
+      },
+      "source_url": "https://huggingface.co/commaai/openpilot_driving_models/tree/main/96244b1f-6c4e-4adc-848d-eccd0b44b182/12800",
+      "uses_external_gpu": true,
+      "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "3ebc72838df313de42137d30ac967d0d137527a5e9bbdfa4f33e1eba97fb9381",
+      "artifact_size": 827796799,
+      "community_favorite": false,
+      "id": "n16s",
+      "name": "N16 Nav S",
+      "released": "2026-12-20",
+      "series": "OP Series",
+      "source_sha256": {
+        "n16s_final.onnx": "d1b372e91994928172f53386de64c6392a6cde33eb7834bcada1c7f99aa0b574"
+      },
+      "uses_external_gpu": true,
+      "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "17e7b77c6450cb9f0d060b5d3fe9e74f1f8570edc12263c72e3737c6e2b35ffd",
+      "artifact_size": 801840347,
+      "community_favorite": false,
+      "id": "springbock_nav",
+      "name": "Springbock Nav",
+      "released": "2026-12-20",
+      "series": "OP Series",
+      "source_sha256": {
+        "springbock_nav_c2.onnx": "768566dbd2b73e227c22189af6e21508c3b49a89d9caa9bcd3417ec21e4d0664"
+      },
+      "uses_external_gpu": true,
+      "version": "v16"
     }
   ]
 }
