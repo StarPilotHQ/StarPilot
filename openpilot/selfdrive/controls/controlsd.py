@@ -704,7 +704,7 @@ class Controls:
       lateral_active=CC.latActive, curvature=self.curvature)
     automatic_turn = self.turn_initiation_preferences.sample(lane_policy_now_ns,
       signaling=bool(CS.leftBlinker or CS.rightBlinker), maneuver_active=lane_change_active)
-    turn_admitted = self.turn_unlock.permits(unlocked=unlocked, automatic=automatic_turn,
+    turn_ready = self.turn_unlock.permits(unlocked=unlocked or self.turn_unlock.slow_turn, automatic=automatic_turn,
       lateral_ready=CC.latActive and not CS.steeringPressed and self.sm.all_checks(['modelV2', 'longitudinalPlan']),
       stopping=model_action.shouldStop or long_plan.shouldStop, driver_braking=CS.brakePressed,
       blindspot=CS.leftBlindspot if direction < 0 else CS.rightBlindspot)
@@ -717,6 +717,7 @@ class Controls:
       and not CS.steerFaultPermanent
       and CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
     )
+    turn_admitted = turn_ready and unlocked
     if self.turn_unlock.departure and (not assist or self.turn_unlock.rolling_turn):
       new_desired_curvature = self.turn_unlock.departure_curvature(
         CS, model_v2, new_desired_curvature,
@@ -724,6 +725,12 @@ class Controls:
                       rolling and not self.sm.valid['lateralManeuverPlan']))
     # Keep the dedicated crawl hold separate from the shared rolling ramp.
     turn_admitted = turn_admitted and not self.turn_unlock.rolling_turn
+    if self.turn_unlock.slow_turn or self.turn_unlock.resume_count:
+      new_desired_curvature = self.turn_unlock.resume_curvature(
+        CS, model_v2, new_desired_curvature,
+        admitted=bool(turn_ready and automatic_turn and self.vehicle_startup_preferences.turn_assist and
+                      rolling and not self.sm.valid['lateralManeuverPlan'] and not (assist and turn_admitted) and
+                      new_desired_curvature == model_action.desiredCurvature))
     if assist_ready and rolling and not CS.standstill:
       self.model_turn_assist.curvature = self.curvature
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(self.model_turn_assist.twitch_guard_armed, v_ego, CS.standstill)

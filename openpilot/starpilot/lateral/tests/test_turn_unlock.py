@@ -194,3 +194,60 @@ def test_rolling_turn_rejects_weak_forecast_lane_change_and_unwind():
       admitted = turn.sample(cs, valid=True, curvature=.006, lateral_active=reason != 'inactive')
       request = -.009 if reason == 'unwind' else .009
       assert turn.departure_curvature(cs, model, request, admitted=admitted) == request
+
+
+def test_pause_rechecks_the_live_turn_after_stopping_or_rolling():
+  for direction in (-1, 1):
+    for speed in (0., 1.6):
+      turn, cs, model = rolling_fixture(direction)
+      cs.vEgo = speed
+      cs.standstill = speed == 0.
+      request = direction * .025
+      for _ in range(500):
+        turn.sample(cs, valid=True)
+        assert turn.resume_curvature(cs, model, request, admitted=False) == request
+      cs.vEgo = 3.
+      cs.standstill = False
+      for frame in (1, 1, 2, 2, 3):
+        model.frameId = frame
+        turn.sample(cs, valid=True)
+        result = turn.resume_curvature(cs, model, request, admitted=True)
+        if frame < 3:
+          assert result == request
+        else:
+          assert 0. < direction * (result - request) < .00026
+      for frame in range(4, 40):
+        model.frameId = frame
+        assert 0. < direction * (turn.resume_curvature(cs, model, request, admitted=True) - request) <= .006001
+      assert turn.resume_curvature(cs, model, -request, admitted=True) == -request
+      assert turn.resume_curvature(cs, model, request, admitted=True) == request
+
+
+def test_pause_never_replays_old_steering_when_evidence_disappears():
+  for reason in ('authority', 'override', 'straight', 'nonfinite', 'signal', 'lane', 'forecast', 'stopped', 'speed'):
+    turn, cs, model = rolling_fixture(1)
+    cs.vEgo = 1.8
+    for frame in range(6):
+      model.frameId = frame
+      turn.sample(cs, valid=True)
+      target = turn.resume_curvature(cs, model, .024, admitted=True)
+    assert target > .024
+    if reason == 'override':
+      cs.steeringDisengage = True
+    elif reason == 'straight':
+      model.position.y = [0.] * len(model.position.x)
+    elif reason == 'nonfinite':
+      model.position.x[1] = float('nan')
+    elif reason == 'signal':
+      cs.rightBlinker = False
+    elif reason == 'lane':
+      model.meta.laneChangeState = 1
+    elif reason == 'forecast':
+      model.meta.desirePrediction = []
+    elif reason == 'stopped':
+      cs.standstill = True
+    elif reason == 'speed':
+      cs.vEgo = 4.5
+    turn.sample(cs, valid=True)
+    assert turn.resume_curvature(cs, model, .024, admitted=reason != 'authority') == .024
+    assert not turn.resume_demand

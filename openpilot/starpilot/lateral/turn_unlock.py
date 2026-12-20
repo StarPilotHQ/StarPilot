@@ -5,7 +5,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.lateral.model_turn_assist import (
-  CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_RELEASE_SPEED, CURVATURE_HOLD_SWEPT_EXIT,
+  CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_HARD_SPEED, CURVATURE_HOLD_RELEASE_SPEED, CURVATURE_HOLD_SWEPT_EXIT,
   _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
 )
 
@@ -26,6 +26,10 @@ class TurnUnlock:
     self.driver_initiated = False
     self.ended = False
     self.swept = 0.0
+    self.slow_turn = False
+    self.resume_demand = 0.
+    self.resume_frame = None
+    self.resume_count = 0
     self.departure = False
     self.departure_demand = 0.
 
@@ -41,6 +45,10 @@ class TurnUnlock:
       self.unlocked = self.driver_initiated = False
     if not valid or self.ended or not math.isfinite(cs.vEgo) or cs.vEgo < 0:
       return False
+    if not lateral_active or cs.vEgo >= CURVATURE_HOLD_RELEASE_SPEED:
+      self.slow_turn = False
+    elif cs.vEgo <= CURVATURE_HOLD_HARD_SPEED:
+      self.slow_turn = True
     if (self.unlocked or self.rolling_turn) and math.isfinite(curvature):
       self.swept += max(cs.vEgo * curvature * direction, 0.0) * DT_CTRL
       if self.swept > CURVATURE_HOLD_SWEPT_EXIT and abs(curvature) < CURVATURE_HOLD_CONFIRM_MIN:
@@ -94,18 +102,7 @@ class TurnUnlock:
         not _plan_positions_are_finite(model) or get_plan_reach(model) < (7. if rolling else 3.)):
       return requested
 
-    # Check the forecast rather than the injected turn desire.
-    forecast = tuple(model.meta.desirePrediction)
-    if len(forecast) != 32 or not all(0. <= p <= 1. for p in forecast):
-      return requested
-    turn, opposite = (log.Desire.turnRight, log.Desire.turnLeft) if direction > 0 else (log.Desire.turnLeft, log.Desire.turnRight)
-    confidence = 0.
-    for start in (0, 8, 16):
-      frame = forecast[start:start + 8]
-      if (abs(sum(frame) - 1.) > .01 or frame[turn] < .4 or frame[opposite] > .2 or
-          frame[log.Desire.laneChangeLeft] + frame[log.Desire.laneChangeRight] > .2):
-        return requested
-      confidence += frame[turn]
+    confidence = self.turn_confidence(model)
     support = (_plan_dual_probe(model, 4., 7.) if rolling else _plan_dual_probe(model, 1.5, 3.)) * direction
     if confidence < 1.5 or not math.isfinite(support) or support < .03 or support <= demand:
       return requested
@@ -121,10 +118,51 @@ class TurnUnlock:
         return requested
       self.rolling_used = True
 
+    self.departure = True
+    self.departure_demand = self.ramp(demand, prior, support, limit - cs.vEgo, .017)
+    return direction * self.departure_demand
+
+  def turn_confidence(self, model):
+    direction = self.direction
+    # Check the forecast rather than the injected turn desire.
+    forecast = tuple(model.meta.desirePrediction)
+    if len(forecast) != 32 or not all(0. <= p <= 1. for p in forecast):
+      return 0.
+    turn, opposite = (log.Desire.turnRight, log.Desire.turnLeft) if direction > 0 else (log.Desire.turnLeft, log.Desire.turnRight)
+    confidence = 0.
+    for start in (0, 8, 16):
+      frame = forecast[start:start + 8]
+      if (abs(sum(frame) - 1.) > .01 or frame[turn] < .4 or frame[opposite] > .2 or
+          frame[log.Desire.laneChangeLeft] + frame[log.Desire.laneChangeRight] > .2):
+        return 0.
+      confidence += frame[turn]
+    return confidence
+
+  def resume_curvature(self, cs, model, requested, *, admitted):
+    # Remember the slowdown, never a steering angle or a previous path.
+    prior, count = self.resume_demand, self.resume_count
+    self.resume_demand = self.resume_count = 0
+    demand = requested * self.direction
+    if (not admitted or not self.slow_turn or self.ended or cs.standstill or cs.steeringDisengage or
+        not .5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
+        model.meta.laneChangeState != log.LaneChangeState.off or not .017 <= demand < .06 or
+        not _plan_positions_are_finite(model) or get_plan_reach(model) < 7.):
+      return requested
+    support = _plan_dual_probe(model, 4., 7.) * self.direction
+    if not math.isfinite(support) or support < .07 or support <= demand or self.turn_confidence(model) < 1.8:
+      return requested
+    self.resume_count = count + int(model.frameId != self.resume_frame)
+    self.resume_frame = model.frameId
+    if self.resume_count < 3:
+      return requested
+
+    self.resume_demand = self.ramp(demand, prior, support, CURVATURE_HOLD_RELEASE_SPEED - cs.vEgo, .06)
+    return self.direction * self.resume_demand
+
+  @staticmethod
+  def ramp(demand, prior, support, speed_margin, ceiling):
     # Ramp the combined request so each model update takes over the extra curvature as it catches up.
     ramp = (prior or demand) + .025 * DT_CTRL
-    cap = .006 * min(1., (limit - cs.vEgo) * 2.)
-    extra = max(0., min(cap, demand, (support - demand) * .5, min(.017, ramp) - demand))
-    self.departure = True
-    self.departure_demand = demand + extra
-    return direction * self.departure_demand
+    cap = .006 * min(1., speed_margin * 2.)
+    extra = max(0., min(cap, demand, (support - demand) * .5, min(ceiling, ramp) - demand))
+    return demand + extra
