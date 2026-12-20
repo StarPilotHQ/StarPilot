@@ -14,7 +14,7 @@ from openpilot.common.scalar_clip import clip_float64
 from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
-from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU, RADAR_TO_CAMERA
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 
 if __name__ == '__main__':  # generating code
   from acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
@@ -545,26 +545,28 @@ class LongitudinalMpc:
     model_path = build_model_lead_trajectory(model_lead, lead, v_ego, model_v_ego)
     if model_path is not None:
       return model_path
-    if lead is not None and lead.present:
+    present = lead is not None and lead.present
+    if present:
       x_lead = lead.dRel
       v_lead = lead.vLead
-      a_lead = lead.aLeadK
-      a_lead_tau = lead.aLeadTau
     else:
       # Fake a fast lead car, so mpc can keep running in the same mode
       x_lead = 50.0
       v_lead = v_ego + 10.0
-      a_lead = 0.0
-      a_lead_tau = _LEAD_ACCEL_TAU
 
     # MPC will not converge if immediate crash is expected
     # Clip lead distance to what is still possible to brake for
     min_x_lead = MIN_X_LEAD_FACTOR * (v_ego + v_lead) * (v_ego - v_lead) / (-ACCEL_MIN * 2)
     x_lead = clip_float64(x_lead, min_x_lead, 1e8)
     v_lead = clip_float64(v_lead, 0.0, 1e8)
-    a_lead = clip_float64(a_lead, -10., 5.)
-    lead_xv = self.extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau)
-    return lead_xv
+    if present:
+      return self.extrapolate_lead(x_lead, v_lead, clip_float64(lead.aLeadK, -10., 5.), lead.aLeadTau)
+
+    # The placeholder has zero acceleration. Preserve the same cumulative distance steps.
+    trajectory = np.empty((len(T_DIFFS), 2))
+    trajectory[:, 0] = x_lead + (T_DIFFS * v_lead).cumsum()
+    trajectory[:, 1] = v_lead
+    return trajectory
 
   def update(self, radarstate, personality=log.LongitudinalPersonality.standard,
              *, follow_seconds: float | None = None, acceleration_max: float | None = None, stop_line_m: float | None = None, faster_takeoffs: bool = False,
@@ -622,8 +624,7 @@ class LongitudinalMpc:
     self.params[:,5] = LEAD_DANGER_FACTOR
 
     self.run()
-    if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
-            radarstate.leadOne.modelProb > 0.9):
+    if radarstate.leadOne.modelProb > 0.9 and (lead_xv_0[FCW_IDXS, 0] - self.x_sol[FCW_IDXS, 0] < CRASH_DISTANCE).any():
       self.crash_cnt += 1
     else:
       self.crash_cnt = 0
