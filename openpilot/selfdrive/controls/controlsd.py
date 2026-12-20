@@ -30,7 +30,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.lateral_controller_factory import create_lateral_controller
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
-from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+from openpilot.selfdrive.locationd.helpers import CalibratedAttitude, PoseCalibrator
 from openpilot.starpilot.car.hyundai.lateral_fault import LateralFaultLatch
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
@@ -257,7 +257,7 @@ class Controls:
     if self.CP.carFingerprint == SUBARU_CAR.SUBARU_CROSSTREK_2018 and self.CP.openpilotLongitudinalControl:
       from openpilot.starpilot.car.subaru.crosstrek_grade import CrosstrekGrade
       self.crosstrek_grade = CrosstrekGrade(DT_CTRL)
-    self.calibrated_pose: Pose | None = None
+    self.calibrated_pose: CalibratedAttitude | None = None
 
     from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
     self.LoC = LongControl(self.CP, startup_preferences=self.vehicle_startup_preferences,
@@ -352,8 +352,7 @@ class Controls:
     if self.sm.updated["extrinsicsCalibration"]:
       self.pose_calibrator.feed_extrinsics_calibration(self.sm['extrinsicsCalibration'])
     if self.sm.updated["deviceMotion"]:
-      device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
-      self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
+      self.calibrated_pose = self.pose_calibrator.calibrated_attitude(self.sm['deviceMotion'])
 
   def refresh_lane_change_policy(self, carstate, model_v2, now_ns):
     self.lane_change_policy = self.lane_change_preferences.sample(

@@ -7,16 +7,18 @@ from openpilot.selfdrive.locationd.torqued import TorqueEstimator
 
 
 class TestTorqued(OpenpilotTestCase):
-  def test_angular_velocity_matches_full_pose(self):
+  def test_calibrated_attitude_matches_full_pose(self):
     calibrator = PoseCalibrator()
     msg = log.DeviceMotion.new_message()
+    msg.orientationNED = {'x': -.15, 'y': .06, 'z': .7}
     msg.angularVelocityDevice = {'x': .1, 'y': -.3, 'z': .02, 'xStd': .001, 'yStd': .002, 'zStd': .004}
     for rpy in ([0., 0., 0.], [.1, -.15, .03]):
       calibrator.feed_extrinsics_calibration(log.ExtrinsicsCalibration.new_message(rpyCalib=rpy))
-      expected = calibrator.build_calibrated_pose(Pose.from_device_motion(msg)).angular_velocity
-      actual = calibrator.calibrated_angular_velocity(msg)
-      np.testing.assert_array_equal(actual.xyz, expected.xyz)
-      np.testing.assert_array_equal(actual.xyz_std, expected.xyz_std)
+      expected = calibrator.build_calibrated_pose(Pose.from_device_motion(msg))
+      actual = calibrator.calibrated_attitude(msg)
+      for measurement in ('orientation', 'angular_velocity'):
+        np.testing.assert_array_equal(getattr(actual, measurement).xyz, getattr(expected, measurement).xyz)
+        np.testing.assert_array_equal(getattr(actual, measurement).xyz_std, getattr(expected, measurement).xyz_std)
 
   def test_cal_percent(self):
     est = TorqueEstimator(car.CarParams())
