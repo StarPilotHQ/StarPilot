@@ -1319,6 +1319,23 @@
       "version": "v16"
     },
     {
+      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/main/models/v26/n16u",
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "4641999d75fb85dd1aadda085eb0dfdc599bf1dffe219c720021e2f1d4e33c82",
+      "artifact_size": 829902310,
+      "community_favorite": false,
+      "id": "n16u",
+      "name": "N16 Nav T2",
+      "released": "2026-12-20",
+      "series": "OP Series",
+      "source_sha256": {
+        "n16u.onnx": "e5559c7984bb4489f564b3fb519b620c4fd9f1ba7fa013975275b46e34812732"
+      },
+      "uses_external_gpu": true,
+      "version": "v16"
+    },
+    {
       "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/3763928688fe282ed4aaa1f3d01d0467a72ff266/models/v26/springbock_nav",
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",

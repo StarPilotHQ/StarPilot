@@ -112,7 +112,7 @@ class ModelManagerTest(unittest.TestCase):
   def test_nav_aware_flag_follows_the_nav_model_list(self):
     from openpilot.starpilot.models.nav_models import NAV_MODELS
     self.assertFalse(self.model_status()['navAware'])
-    self.assertEqual(NAV_MODELS, {'n16', 'n16s', 'n16t', 'springbock_nav'})
+    self.assertEqual(NAV_MODELS, {'n16', 'n16s', 'n16t', 'n16u', 'springbock_nav'})
     flags = {x['value']: x['navAware'] for x in self.manager.snapshot()['models']}
     self.assertTrue(all(flag is (mid in NAV_MODELS) for mid, flag in flags.items()))
     from openpilot.starpilot.models.nav_models import NAV_RECOMMENDED
