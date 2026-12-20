@@ -13,7 +13,7 @@ from openpilot.selfdrive.navigation.renderer import MapRenderer
 from openpilot.selfdrive.navigation.route import RouteTracker, local_meters, nearest_segment
 from openpilot.starpilot.gps.source import GPS_SERVICES
 from openpilot.starpilot.models.receipt import read_receipt
-from openpilot.starpilot.navigation import nav_model_feed as feed
+from openpilot.starpilot.navigation import nav_log, nav_model_feed as feed
 from openpilot.starpilot.navigation.navheadd import TILES, SQLiteArchive
 from openpilot.starpilot.navigation.runtime import location
 from openpilot.starpilot.navigation.wire import navigation_state
@@ -21,6 +21,7 @@ from openpilot.starpilot.navigation.wire import navigation_state
 RATE_HZ = 10.  # a map takes about 60 ms to draw on a comma four
 MODEL_CHECK_NS = 2_000_000_000
 OFF_ROUTE_M = 30.  # a fix this far from the line is not on the route the map would show
+LOG_SERVICES = ('carState', 'carControl', 'modelV2', 'longitudinalPlan', 'selfdriveState', 'deviceState')
 
 
 class MapFeed:
@@ -69,6 +70,30 @@ def nav_model_loaded() -> bool:
   return load is not None and load.model_id in feed.NAV_MODELS
 
 
+def turn_ceilings(params):
+  """For the log: the nav turn ceiling the planner would use, as it is and as it would be with the map reaching the model."""
+  try:
+    from opendbc.car.structs import car
+    from openpilot.cereal import messaging
+    from openpilot.common.constants import CV
+    from openpilot.starpilot.navigation.intent import cruise_ceiling
+    from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
+    CP = messaging.log_from_bytes(params.get('CarParams'), car.CarParams)
+    auto = params.get_bool('NavAutoDrive')
+  except Exception:
+    return None
+  percent = DEFAULT_SLOWDOWN_PERCENT
+  with suppress(Exception):
+    from openpilot.starpilot.navigation.owner import NavigationOwner
+    percent = NavigationOwner().read()['turnSlowdownPercent']
+
+  def ceilings(sm, now_ns):
+    cruise = sm['carState'].vCruise * CV.KPH_TO_MS
+    rule, guided = (cruise_ceiling(sm, CP, now_ns, cruise, slowdown_percent=percent, auto_drive=auto, model_guided=flag) for flag in (False, True))
+    return {'rule_mps': None if rule is None else round(rule, 2), 'rule_guided_mps': None if guided is None else round(guided, 2)}
+  return ceilings
+
+
 def main():
   from openpilot.cereal import messaging
   from openpilot.common.params import Params
@@ -87,6 +112,11 @@ def main():
     maps = MapFeed(MapRenderer(archive), feed.command_enabled(Params()))
     sock = messaging.pub_sock(feed.ENDPOINT)
     sm = messaging.SubMaster(list(GPS_SERVICES))
+    seen = notes = recorder = None
+    with suppress(Exception):
+      seen = messaging.SubMaster(['starpilotNavigation', *LOG_SERVICES])
+      notes = messaging.sub_sock(feed.APPLIED)
+      recorder = nav_log.Recorder(ceiling=turn_ceilings(Params()))
     rate = Ratekeeper(RATE_HZ, print_delay_threshold=None)
     nav, wanted, checked, state = None, False, 0, None
     while True:
@@ -99,9 +129,12 @@ def main():
         if now_ns - checked >= MODEL_CHECK_NS:
           wanted, checked = nav_model_loaded(), now_ns
         if wanted and nav is not None and sm.valid['starpilotNavigation'] and sm.alive['starpilotNavigation']:
+          began = time.monotonic()
           packet = maps.packet(nav, location(sm, now_ns), now_ns)
           sock.send(packet)
           sent = feed.HEADER.unpack_from(packet)[1:]
+          if recorder is not None:
+            recorder.packet(*sent, (time.monotonic() - began) * 1e3)
         else:
           maps.update_route(None)
       except Exception:
@@ -109,6 +142,17 @@ def main():
       if (wanted, *sent) != state:
         state = (wanted, *sent)
         cloudlog.event('nav model inputs', model=wanted, map=sent[0], maneuver=sent[1], command=maps.command)
+      if wanted and recorder is not None:
+        with suppress(Exception):
+          seen.update(0)
+          for _ in range(64):
+            note = notes.receive(non_blocking=True)
+            if note is None:
+              break
+            if len(note) == feed.APPLIED_HEADER.size:
+              recorder.model_frame(*feed.APPLIED_HEADER.unpack(note)[1:])
+          load = None if recorder.started else read_receipt()
+          recorder.tick(seen, nav, now_ns, load.model_id if load is not None else '')
       rate.keep_time()
 
 

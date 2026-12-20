@@ -17,6 +17,7 @@ from openpilot.starpilot.aol.wire import INTENT_SERVICE
 from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AOL_ENGAGE_VOLUME, AUTO, VOLUMES, effective_volume, read_volume
 from openpilot.starpilot.audio.axis_alerts import AxisAlerts
 from openpilot.starpilot.audio.navigation_chime import NavigationChimes
+from openpilot.starpilot.navigation import nav_log
 from openpilot.starpilot.audio.sound_pack import PACK_ROOT, SoundPackLoader, migrate_removed_selection
 
 SAMPLE_RATE = 48000
@@ -291,6 +292,7 @@ class Soundd:
         chime = self.navigation_chimes.poll(now_ns)
         if chime != AudibleAlert.none:
           self.update_alert(chime, chime_volume="PromptVolume")
+          nav_log.post("soundd", "chime", gated=True, sound=str(chime))
     elif check_selfdrive_timeout_alert(sm):
       self.warning_mute_allowed = False
       self.update_alert(AudibleAlert.warningImmediate)

@@ -3,6 +3,7 @@
 import http.client
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -75,7 +76,23 @@ class StarPortLogsReaderTest(unittest.TestCase):
 
   def test_missing_directory_is_an_empty_listing(self):
     reader = StarPortLogs(self.root / "absent")
-    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": []})
+    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": [], "navModel": []})
+
+
+  def test_nav_model_logs_are_listed_on_their_own_newest_first_and_served_but_not_bundled(self):
+    names = ["navmodel-2026-12-19-120000.jsonl", "navmodel-2026-12-20-123600.jsonl", "navmodel-2026-12-20-163800-2.jsonl"]
+    for age, name in enumerate(reversed(names)):
+      (self.logs / name).write_text('{"event":"tick"}\n')
+      os.utime(self.logs / name, (1_800_000_000 - age * 3600,) * 2)
+    (self.logs / "navmodel-notes.jsonl").write_text("x\n")
+    listing = self.reader.list()
+    self.assertEqual([item["name"] for item in listing["navModel"]], list(reversed(names)))
+    self.assertNotIn("navmodel-notes.jsonl", [item["name"] for item in listing["others"] + listing["navModel"]])
+    self.assertEqual(self.reader.file(names[-1]), (names[-1], b'{"event":"tick"}\n'))
+    with self.assertRaises(LogMissing):
+      self.reader.file("navmodel-notes.jsonl")
+    with zipfile.ZipFile(io.BytesIO(self.reader.bundle()[1])) as archive:
+      self.assertEqual([name for name in archive.namelist() if "navmodel" in name], [])
 
 
 class StarPortLogsHTTPTest(unittest.TestCase):

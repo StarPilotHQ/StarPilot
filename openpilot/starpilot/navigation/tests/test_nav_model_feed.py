@@ -164,9 +164,10 @@ def test_model_feed_reports_each_frame_to_the_planner():
   inputs = feed.ModelFeed(Sock(feed.encode(NOW, image, vector)), notes)
   assert not plan.live(NOW)
 
-  inputs.fill(model, {}, np.ones(8, np.float32), NOW + 1)
-  assert plan.live(NOW + 1) and plan.live(NOW + 1 + feed.APPLIED_AGE_NS)
-  assert not plan.live(NOW + 2 + feed.APPLIED_AGE_NS) and not plan.live(NOW)
+  inputs.fill(model, {}, np.ones(8, np.float32), NOW + 40_000_001)
+  assert feed.APPLIED_HEADER.unpack(notes.sent[0]) == (NOW + 40_000_001, True, 40)
+  assert plan.live(NOW + 40_000_001) and plan.live(NOW + 40_000_001 + feed.APPLIED_AGE_NS)
+  assert not plan.live(NOW + 40_000_002 + feed.APPLIED_AGE_NS) and not plan.live(NOW)
 
   inputs.fill(model, {}, np.ones(8, np.float32), NOW + feed.MAP_AGE_NS)
   assert plan.live(NOW + feed.MAP_AGE_NS)
@@ -201,7 +202,7 @@ def test_plan_feed_drops_guidance_on_bad_input():
         raise note
       return note
 
-  good = feed.APPLIED_HEADER.pack(NOW, True)
+  good = feed.APPLIED_HEADER.pack(NOW, True, 40)
   plan = feed.PlanFeed(Failing(good, OSError(), None, good, b'short', None))
   assert plan.live(NOW)
   assert not plan.live(NOW)
@@ -209,6 +210,13 @@ def test_plan_feed_drops_guidance_on_bad_input():
   assert plan.live(NOW)
   assert not plan.live(NOW)
   assert not plan.live(NOW)
+
+
+def test_plan_feed_rejects_a_note_of_another_format():
+  import struct
+  current, legacy = feed.APPLIED_HEADER.pack(NOW, True, 40), struct.pack('<Q?', NOW, True)
+  plan = feed.PlanFeed(Sock(current, legacy))
+  assert plan.live(NOW) and not plan.live(NOW) and not plan.live(NOW)
 
 
 def test_plan_feed_open(monkeypatch):

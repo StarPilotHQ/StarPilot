@@ -6,6 +6,15 @@ export const fileUrl = (name) => `${LOGS_URL}/file/${encodeURIComponent(name)}`
 // compat_report's outcome is a short phrase: "projected", "failed: <error>", "stopped at rfcomm", "no session".
 export const outcomeLabel = (outcome) => (outcome ? outcome[0].toUpperCase() + outcome.slice(1) : "Unknown")
 
+// navmodel-YYYY-MM-DD-HHMMSS.jsonl is named for its UTC start; shown in the browser's own time.
+export function navLogTitle(name, locale) {
+  const match = /^navmodel-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d)?\.jsonl$/.exec(name)
+  if (!match) return name
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number)
+  const started = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+  return `Started ${started.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}`
+}
+
 export class StarPortLogsFeed {
   constructor({ publish, unauthorized = () => {}, fetcher = (...args) => fetch(...args) }) {
     Object.assign(this, { publish, unauthorized, fetcher })
@@ -15,7 +24,7 @@ export class StarPortLogsFeed {
   }
 
   clear() {
-    this.publish({ sessions: [], others: [], status: "idle", error: "" })
+    this.publish({ sessions: [], others: [], navModel: [], status: "idle", error: "" })
   }
 
   stop() {
@@ -61,10 +70,10 @@ export class StarPortLogsFeed {
       if (!response.ok) throw new Error("StarPort logs are unavailable")
       const body = await response.json()
       if (!current()) return
-      this.publish({ sessions: body.sessions ?? [], others: body.others ?? [], status: "ready", error: "" })
+      this.publish({ sessions: body.sessions ?? [], others: body.others ?? [], navModel: body.navModel ?? [], status: "ready", error: "" })
     } catch (error) {
       if (!current() || error?.name === "AbortError") return
-      this.publish({ sessions: [], others: [], status: "unavailable", error: error?.message || "StarPort logs are unavailable" })
+      this.publish({ sessions: [], others: [], navModel: [], status: "unavailable", error: error?.message || "StarPort logs are unavailable" })
     }
   }
 }

@@ -53,6 +53,7 @@ const assert = require('node:assert/strict')
             },
           ],
           others: [{ name: 'car_ui.log', size: 4096, modifiedAt: 1791354093 }],
+          navModel: [{ name: 'navmodel-2026-12-20-123600.jsonl', size: 51200, modifiedAt: 1797770160 }],
         },
       })
     }
@@ -127,7 +128,8 @@ const assert = require('node:assert/strict')
     return { width: r.width, height: r.height, dl: l.getAttribute('download') }
   }))
   assert.ok(dlBoxes.every(b => b.width === 44 && b.height === 44), 'Session download links are 44x44px')
-  assert.deepEqual(dlBoxes.map(b => b.dl), ['session-000003.jsonl', 'car_ui.log'])
+  assert.deepEqual(dlBoxes.map(b => b.dl), ['session-000003.jsonl', 'car_ui.log', 'navmodel-2026-12-20-123600.jsonl'])
+  assert.match(await page.locator('.gx-starport-log').last().locator('strong').textContent(), /^Started /)
 
   // 5. Switch to Phone App on 390px, check chip targets, submit, claimUrl card, and reset
   await page.setViewportSize({ width: 390, height: 900 })
