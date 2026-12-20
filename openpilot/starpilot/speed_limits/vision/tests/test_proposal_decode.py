@@ -19,6 +19,16 @@ class TestProposalDecode(unittest.TestCase):
     self.assertTrue(tensor.flags.c_contiguous)
     np.testing.assert_array_equal(tensor, normalized.transpose(2, 0, 1)[None])
 
+  def test_pan96_interleaved_empty_levels_and_threshold_tie(self):
+    heads = []
+    for stride in pan96.DETECTOR_STRIDES:
+      shape = (1, 256 // stride, 416 // stride, 4)
+      heads.extend([np.full(shape, value, np.float32).transpose(0, 3, 1, 2) for value in (-6, 2)])
+    self.assertEqual(pan96.decode_detector_outputs(heads, (256, 416), 1, 0, 0, score_thresh=.5), [])
+    heads[0][0, 1:3, 10, 20] = 0
+    boxes = pan96.decode_detector_outputs(heads, (256, 416), 1, 0, 0, score_thresh=.5)
+    self.assertEqual(boxes, [pan96.SignBox(1, .5, (76, 36, 88, 48))])
+
   @staticmethod
   def decode(predictions, threshold=0.06):
     core = model.VisionModelCore.__new__(model.VisionModelCore)

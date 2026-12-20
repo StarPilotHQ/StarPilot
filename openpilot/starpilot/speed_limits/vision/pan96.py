@@ -90,7 +90,15 @@ def decode_detector_outputs(
   for lvl_idx, stride in enumerate(DETECTOR_STRIDES):
     cls_map = outputs[2 * lvl_idx][0]
     box_map = outputs[2 * lvl_idx + 1][0]
-    ys, xs = np.where(cls_map.max(axis=0) >= logit_thresh)
+    # DSP heads arrive as interleaved channels. Skip empty levels before
+    # reducing the four class scores separately at every pixel.
+    if cls_map.size and cls_map.max(keepdims=True) < logit_thresh:
+      continue
+    if len(cls_map) == 4:
+      peak = np.maximum(np.maximum(cls_map[0], cls_map[1]), np.maximum(cls_map[2], cls_map[3]))
+    else:
+      peak = cls_map.max(axis=0)
+    ys, xs = np.where(peak >= logit_thresh)
     if ys.size == 0:
       continue
     sel_logits = cls_map[:, ys, xs]
@@ -113,11 +121,12 @@ def decode_detector_outputs(
   results = []
   for cls_id in np.unique(classes):
     mask = classes == cls_id
-    for idx in _nms_boxes(boxes[mask], scores[mask], iou_thresh=stop_nms_iou if cls_id == 3 and stop_nms_iou is not None else nms_iou):
-      b = boxes[mask][idx]
+    class_boxes, class_scores = boxes[mask], scores[mask]
+    for idx in _nms_boxes(class_boxes, class_scores, iou_thresh=stop_nms_iou if cls_id == 3 and stop_nms_iou is not None else nms_iou):
+      b = class_boxes[idx]
       if cls_id == 3 and stop_aspect_filter and (not 0.55 <= (b[2] - b[0]) / max(b[3] - b[1], 1e-06) <= 1.55):
         continue
-      results.append(SignBox(int(cls_id), float(scores[mask][idx]), (int(round(b[0])), int(round(b[1])), int(round(b[2])), int(round(b[3])))))
+      results.append(SignBox(int(cls_id), float(class_scores[idx]), (int(round(b[0])), int(round(b[1])), int(round(b[2])), int(round(b[3])))))
   results.sort(key=lambda item: item.confidence, reverse=True)
   if cross_class_iou is not None and results:
     arr = np.asarray([r.bbox for r in results], dtype=np.float32)
