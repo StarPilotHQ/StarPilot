@@ -601,17 +601,23 @@ def test_auto_drive_route_turn_slows_to_holdable_speed(sm, corolla, monkeypatch)
   assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)
 
 
-@pytest.mark.parametrize('distance,side,corolla_car,expected', [
-  (150., 'right', True, True), (60., 'right', True, True), (151., 'right', True, False),
-  (100., 'left', True, False), (100., 'right', False, False), (100., 'end of road', True, True),
+@pytest.mark.parametrize('distance,turn,signal,corolla_car,guided,expected', [
+  (150., 'left', 'left', True, False, True), (60., 'left', 'left', True, False, True), (151., 'left', 'left', True, False, False),
+  (100., 'left', 'left', True, True, True), (100., 'slightLeft', 'left', True, False, True), (100., 'sharpLeft', 'left', True, True, True),
+  (100., 'left', 'left', False, False, False), (100., 'left', 'right', True, False, False), (100., 'uturn', 'left', True, False, False),
+  (150., 'right', 'right', True, False, False), (36., 'right', 'right', True, False, False), (35., 'right', 'right', True, False, True),
+  (20., 'right', 'right', True, False, True), (20., 'right', 'right', True, True, False), (20., 'right', 'left', True, False, False),
+  (100., 'end of road left', 'left', True, False, True), (30., 'end of road right', 'right', True, False, True),
+  (100., 'end of road right', 'right', True, False, False),
 ])
-def test_signal_for_the_routed_turn_ahead_is_a_turn_signal(sm, distance, side, corolla_car, expected):
+def test_signal_for_the_routed_turn_ahead_is_held_only_where_a_lane_move_is_unsafe(sm, distance, turn, signal, corolla_car, guided, expected):
   from openpilot.starpilot.navigation.intent import route_turn_signal
-  if side == 'end of road':
-    sm['starpilotNavigation'].navigation.instruction.maneuverType, side = side, 'right'
-  sm['starpilotNavigation'].navigation.instruction.distanceMeters = distance
-  sm['carState'].leftBlinker, sm['carState'].rightBlinker = side == 'left', side == 'right'
-  assert route_turn_signal(sm, NOW, corolla=corolla_car) == expected
+  step = sm['starpilotNavigation'].navigation.instruction
+  if turn.startswith('end of road'):
+    step.maneuverType, turn = 'end of road', turn.split()[-1]
+  step.maneuverModifier, step.distanceMeters = turn, distance
+  sm['carState'].leftBlinker, sm['carState'].rightBlinker = signal == 'left', signal == 'right'
+  assert route_turn_signal(sm, NOW, corolla=corolla_car, model_guided=guided) == expected
 
 
 @pytest.mark.parametrize('turn_signal', [False, True])

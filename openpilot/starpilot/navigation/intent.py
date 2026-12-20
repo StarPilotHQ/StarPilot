@@ -29,6 +29,7 @@ ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
 TURN_BRAKE_RANGE_M = 90.
 ROUTE_SIGNAL_RANGE_M = 150.
+ONCOMING_SIDE = -1  # left, where traffic keeps right
 NO_SPEEDUP_RANGE_M = 100.
 LANE_OVERRIDE_RANGE_M = 1500.
 _corolla_cache: tuple = (None, False)
@@ -263,16 +264,25 @@ def matching_turn_signal(sm, now_ns: int, *, supported: bool, corolla: bool = Fa
   return bool(turn_side(nav, instruction, cs) and within_turn_window(cs.vEgo, distance))
 
 
-def route_turn_signal(sm, now_ns: int, *, corolla: bool) -> bool:
-  """The driver's signal matches the routed turn just ahead, so it is a turn signal, not a lane change request."""
+def route_turn_signal(sm, now_ns: int, *, corolla: bool, model_guided: bool = False) -> bool:
+  """The driver's signal for the routed turn just ahead is only a turn signal where a lane move on it is unsafe.
+
+  Left: the lane on that side may be oncoming. Right: only inside the turn window, where a lane change would take the
+  place of the route turn, and not while a model that has the route map is steering. Elsewhere it asks for the lane.
+  """
   nav = current_instruction(sm, now_ns, corolla=True) if corolla else None
   if nav is None:
     return False
   cs, instruction = sm['carState'], nav.instruction
-  direction = route_direction(instruction) if kind_of(instruction) in TURN_KINDS else 0
+  modifier = str(instruction.maneuverModifier).lower() if kind_of(instruction) in TURN_KINDS else ''
+  direction = -1 if 'left' in modifier else (1 if 'right' in modifier else 0)
   signal = -1 if cs.leftBlinker and not cs.rightBlinker else (1 if cs.rightBlinker and not cs.leftBlinker else 0)
   distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
-  return bool(direction and signal == direction and math.isfinite(distance) and 0 <= distance <= ROUTE_SIGNAL_RANGE_M)
+  if not direction or signal != direction or not math.isfinite(distance):
+    return False
+  if direction == ONCOMING_SIDE:
+    return 0 <= distance <= ROUTE_SIGNAL_RANGE_M
+  return not model_guided and within_turn_window(cs.vEgo, distance)
 
 
 def in_signal_range(distance: float, v_ego: float) -> bool:

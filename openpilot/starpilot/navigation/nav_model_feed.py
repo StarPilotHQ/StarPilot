@@ -104,6 +104,7 @@ class ModelFeed:
     self.sock = sock
     self.applied = applied
     self.packet = None
+    self.map_given = False
 
   @classmethod
   def open(cls, params, model):
@@ -117,6 +118,7 @@ class ModelFeed:
     return None
 
   def fill(self, model, inputs: dict, desire: np.ndarray, now_ns: int | None = None) -> None:
+    self.map_given = False
     if 'nav_map' not in getattr(model, 'npy', ()):
       return
     try:
@@ -131,6 +133,7 @@ class ModelFeed:
     inputs['navigation'] = 0. if vector is None else vector
     if image is not None:
       desire[list(TURN_DESIRES)] = 0.
+      self.map_given = True
     if self.applied is not None:
       try:
         age = (now_ns - HEADER.unpack_from(self.packet)[0]) // 1_000_000 if image is not None else 0

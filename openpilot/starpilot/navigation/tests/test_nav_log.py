@@ -129,6 +129,7 @@ def test_only_listed_navigation_words_are_kept():
   assert nav_log.side_word('sharpLeft') == 'sharpleft' and nav_log.side_word('slight right') == 'slightright' and nav_log.side_word('') == ''
   assert nav_log.side_word('toward 12 Private Rd') == 'other'
   assert nav_log.status_word('guiding') == 'guiding' and nav_log.status_word('at 12 Private Rd') == '' and nav_log.status_word(None) == ''
+  assert nav_log.nav_word('guiding') == 'guiding' and nav_log.nav_word('Mainstreet') == 'other' and nav_log.nav_word('') == ''
 
 
 def test_prompt_log_writes_changes_only():
