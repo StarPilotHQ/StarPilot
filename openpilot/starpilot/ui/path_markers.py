@@ -150,12 +150,13 @@ class StopPoint:
 
   @staticmethod
   def _get_planned_stop(model) -> float | None:
-    vx, px = np.array(model.velocity.x), np.array(model.position.x)
-    stopped = np.flatnonzero(vx < STOP_SPEED)
-    if not stopped.size or len(vx) != len(px):
+    vx, px = model.velocity.x, model.position.x
+    if len(vx) != len(px):
       return None
-    i = stopped[0]
-    return 0.0 if i == 0 else float(np.interp(STOP_SPEED, vx[[i, i - 1]], px[[i, i - 1]]))
+    for i, speed in enumerate(vx):
+      if speed < STOP_SPEED:
+        return 0.0 if i == 0 else float(np.interp(STOP_SPEED, (speed, vx[i - 1]), (px[i], px[i - 1])))
+    return None
 
 
 class PathMarkers:
