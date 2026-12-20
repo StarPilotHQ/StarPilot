@@ -14,7 +14,7 @@ from openpilot.common.params import Params
 from openpilot.starpilot.schema_cache import get_cache, prewarm_cache_contracts, put_cache
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose, fft_next_good_size, parabolic_peak_interp
+from openpilot.selfdrive.locationd.helpers import PoseCalibrator, fft_next_good_size, parabolic_peak_interp
 
 BLOCK_SIZE = 100
 BLOCK_NUM = 50
@@ -268,10 +268,9 @@ class LateralLagEstimator:
     elif which == "extrinsicsCalibration":
       self.calibrator.feed_extrinsics_calibration(msg)
     elif which == "deviceMotion":
-      device_motion = Pose.from_device_motion(msg)
-      calibrated_pose = self.calibrator.build_calibrated_pose(device_motion)
-      self.yaw_rate = calibrated_pose.angular_velocity.yaw
-      self.yaw_rate_std = calibrated_pose.angular_velocity.yaw_std
+      angular_velocity = self.calibrator.calibrated_angular_velocity(msg)
+      self.yaw_rate = angular_velocity.yaw
+      self.yaw_rate_std = angular_velocity.yaw_std
       self.pose_valid = msg.angularVelocityDevice.valid and msg.posenetOK and msg.inputsOK
     self.t = t
 
