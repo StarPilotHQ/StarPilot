@@ -124,6 +124,8 @@ def model_catalog_rows(data: dict, sort_mode: str = "date", profile: str = "", i
   rows.sort(key=lambda m: str(m.get("label", m["value"])).casefold())
   if sort_mode in ("date", "date_oldest"):
     rows.sort(key=lambda m: str(m.get("released", "")), reverse=sort_mode == "date")
+    if profile == "big":
+      rows.sort(key=lambda m: (m.get("navAware") is not True, m.get("navRecommended") is not True))
   return rows
 
 
@@ -194,7 +196,8 @@ def _model_row(data: dict, model: dict, profile: str = "") -> FeatureRow:
             "" if not mid else "Installed" if model.get("installed") else model.get("unavailableReason") or "Download required")
   size = model.get("artifactSize", 0)
   tags = ("Chestnut" if model.get("requiresGpu") else "Small", model.get("version", ""), model.get("released", ""),
-          f"{size / 1e6:.0f} MB" if size and not model.get("installed") else "", "Community pick" if model.get("communityFavorite") else "")
+          f"{size / 1e6:.0f} MB" if size and not model.get("installed") else "", "Community pick" if model.get("communityFavorite") else "",
+          "Recommended" if model.get("navRecommended") is True else "")
   return FeatureRow(f"model:{mid}", _name(model), status, reason=", ".join(_plain(t) for t in tags if t),
                     available=bool(buttons), actions=tuple(
                       (label, bool(action) and model_action_allowed(data, action, model if mid else None, p)) for label, action, p in buttons))

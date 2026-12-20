@@ -3102,7 +3102,7 @@
   .gx-section__header > i { flex: none; }
   .gx-section__header > .gx-chip, .gx-section__count { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   .gx-select__description { display: block; margin-top: var(--sp-1); white-space: normal; line-height: 1.4; }
-  :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title {
+  :is(.gx-model-card--polaris, .gx-model-card--chronos, .gx-model-card--nav) .gx-model-card__title {
     color: #bca0ff;
     background: linear-gradient(110deg, #b77aff 0%, #a494ff 25%, #38cfff 45%, #f0eaff 50%, #38cfff 55%, #a494ff 75%, #b77aff 100%);
     background-size: 200% 100%;
@@ -3115,6 +3115,21 @@
     color: #ffd28e;
     background-image: linear-gradient(110deg, #ffc977 0%, #ff9e52 25%, #ffce71 45%, #fff4bc 50%, #ffce71 55%, #ff9e52 75%, #ffc977 100%);
   }
+  .gx-model-card--nav .gx-model-card__title {
+    color: #7df0d0;
+    background-image: linear-gradient(110deg, #2be3a4 0%, #3fe0d0 25%, #7df0ff 45%, #eafffb 50%, #7df0ff 55%, #3fe0d0 75%, #2be3a4 100%);
+  }
+  [data-theme="light"] .gx-model-card--nav .gx-model-card__title {
+    color: #0f766e;
+    background-image: linear-gradient(110deg, #047857 0%, #0f766e 25%, #0e7490 45%, #14b8a6 50%, #0e7490 55%, #0f766e 75%, #047857 100%);
+  }
+  .gx-nav-badge { --pill-accent: #2dd4bf; color: var(--pill-accent); }
+  .gx-nav-recommended { --pill-accent: var(--gold); color: var(--pill-accent); }
+  .gx-nav-info { all: unset; display: inline-grid; place-items: center; cursor: pointer; margin-left: var(--sp-1); padding: 2px; border-radius: 50%; line-height: 1; }
+  .gx-nav-info:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+  .gx-nav-about__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
+  .gx-nav-about__head h3 { margin: 0; }
+  [data-theme="light"] .gx-nav-badge { --pill-accent: #0f766e; }
   .gx-chronos-badge { --pill-accent: var(--gold); color: var(--pill-accent); }
   [data-theme="light"] .gx-model-card--chronos .gx-model-card__title {
     color: #9a450d;
@@ -3134,7 +3149,7 @@
     50% { transform: rotate(75deg) scale(1.3); opacity: 1; }
   }
   @media (forced-colors: active) {
-    :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
+    :is(.gx-model-card--polaris, .gx-model-card--chronos, .gx-model-card--nav) .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
   }
   .gx-sentry-status { flex: 1 1 100%; order: 1; display: grid; gap: var(--sp-1); color: var(--on-surface-variant); font-size: var(--fs-sm); }
   .gx-sentry-status__label { display: inline-flex; align-items: center; gap: var(--sp-2); width: fit-content; font-weight: var(--fw-medium); }

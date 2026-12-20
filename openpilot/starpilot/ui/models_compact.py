@@ -147,6 +147,8 @@ class ModelsCompact:
       if model.get("blacklisted"):
         tags.append("excluded from randomizer")
       tags.append("chestnut" if model.get("requiresGpu") else "small")
+      if model.get("navRecommended") is True:
+        tags.insert(1, "recommended")
       if model.get("userFavorite"):
         tags.append("your favorite")
       if model.get("communityFavorite"):

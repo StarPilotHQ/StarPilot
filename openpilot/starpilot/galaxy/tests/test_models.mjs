@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { ModelStatusFeed, ModelManagerFeed, ModelsPage, modelActionAllowed, fitsModelProfile, formatRate, formatEta, describeProgress, hardwareText, hardwareIcon, jetsonStatus, jetsonButtonText, jetsonProgress } from "../web/js/models.js"
+import { ModelStatusFeed, ModelManagerFeed, ModelsPage, MODEL_SORTS, modelActionAllowed, fitsModelProfile, formatRate, formatEta, describeProgress, hardwareText, hardwareIcon, jetsonStatus, jetsonButtonText, jetsonProgress } from "../web/js/models.js"
 
 assert.equal((ModelsPage.template.match(/v-if="m\.upstreamMaster === true"[^>]*>Upstream Master</g) || []).length, 2)
 
@@ -297,8 +297,23 @@ assert.equal(ModelsPage.data().tab, 'both')
 assert.equal(ModelsPage.computed.libraryTab.call({ tab: 'gpu' }), 'gpu')
 assert.equal(ModelsPage.computed.libraryTab.call({ tab: 'bogus' }), 'both')
 const tabsFor = models => ModelsPage.computed.tabs.call({ models }).map(tab => [tab.id, tab.count])
-assert.deepEqual(tabsFor([{ requiresGpu: false }, { requiresGpu: false }, { requiresGpu: true }]), [['comma', 2], ['gpu', 1], ['both', 3]])
-assert.deepEqual(tabsFor([]), [['comma', 0], ['gpu', 0], ['both', 0]])
+assert.deepEqual(tabsFor([{ requiresGpu: false }, { requiresGpu: false }, { requiresGpu: true }]), [['comma', 2], ['gpu', 1], ['nav', 0], ['both', 3]])
+assert.deepEqual(tabsFor([]), [['comma', 0], ['gpu', 0], ['nav', 0], ['both', 0]])
+assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: true }, { requiresGpu: false }]), [['comma', 1], ['gpu', 2], ['nav', 1], ['both', 3]])
+{
+  const nav = { value: "n16", requiresGpu: true, navAware: true, released: "2026-10-15" }
+  const newer = { value: "newer", requiresGpu: true, released: "2026-12-01" }
+  const small = { value: "small", requiresGpu: false, navAware: true, released: "2026-01-01" }
+  const list = [newer, small, nav].sort(MODEL_SORTS.release_date)
+  assert.deepEqual(list.map(m => m.value), ["n16", "newer", "small"])
+  assert.equal(ModelsPage.methods.isNavAware(nav), true)
+  assert.equal(ModelsPage.methods.isNavAware(newer), false)
+  assert.match(ModelsPage.template, /gx-model-card--nav.*isNavAware\(m\)/)
+  const best = { value: "n16t", requiresGpu: true, navAware: true, navRecommended: true, released: "2026-12-01" }
+  assert.deepEqual([nav, best].sort(MODEL_SORTS.release_date).map(m => m.value), ["n16t", "n16"])
+  assert.equal((ModelsPage.template.match(/v-if="m\.navRecommended === true" class="gx-chip gx-nav-recommended"/g) || []).length, 2)
+  assert.equal((ModelsPage.template.match(/v-if="isNavAware\(m\)" class="gx-chip gx-nav-badge"/g) || []).length, 2)
+}
 const view = { models: [{ value: 'a', label: 'A', requiresGpu: false }, { value: 'b', label: 'B', requiresGpu: true }], libraryTab: 'gpu', userFilter: 'all', communityFilter: 'all', sortMode: 'alphabetical' }
 assert.deepEqual(ModelsPage.computed.sorted.call(view).map(m => m.value), ['b'])
 assert.deepEqual(ModelsPage.computed.sorted.call({ ...view, libraryTab: 'comma' }).map(m => m.value), ['a'])
