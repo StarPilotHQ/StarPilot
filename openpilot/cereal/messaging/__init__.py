@@ -78,9 +78,13 @@ def new_message(service: str | None, size: int | None = None, *, valid: bool = F
   if kwargs:
     dat = log.Event.new_message(**{'valid': valid, 'logMonoTime': now, **kwargs})
   else:
-    dat = log.Event.new_message(valid=valid, logMonoTime=now)
+    dat = log.Event.new_message()
+    dat._set_by_field(_VALID, valid)
+    dat._set_by_field(_LOG_TIME, now)
   if service is not None:
-    if size is None:
+    if type(service) is str and service in _EVENT_FIELDS:
+      dat._init_by_field(_EVENT_FIELDS[service], size)
+    elif size is None:
       dat.init(service)
     else:
       dat.init(service, size)
