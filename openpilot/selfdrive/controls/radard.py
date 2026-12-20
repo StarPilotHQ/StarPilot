@@ -149,10 +149,15 @@ def laplacian_pdf(x: float, mu: float, b: float):
 def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track]):
   offset_vision_dist = lead.x[0] - RADAR_TO_CAMERA
 
+  # Decode each vision field once for the entire set of radar tracks.
+  x_std = lead.xStd[0]
+  vision_y, y_std = -lead.y[0], lead.yStd[0]
+  vision_v, v_std = lead.v[0], lead.vStd[0]
+
   def prob(c):
-    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, lead.xStd[0])
-    prob_y = laplacian_pdf(c.yRel, -lead.y[0], lead.yStd[0])
-    prob_v = laplacian_pdf(c.vRel + v_ego, lead.v[0], lead.vStd[0])
+    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, x_std)
+    prob_y = laplacian_pdf(c.yRel, vision_y, y_std)
+    prob_v = laplacian_pdf(c.vRel + v_ego, vision_v, v_std)
 
     # This isn't exactly right, but it's a good heuristic
     return prob_d * prob_y * prob_v
@@ -161,8 +166,8 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
 
   # if no 'sane' match is found return -1
   # stationary radar points can be false positives
-  dist_sane = abs(track.dRel - offset_vision_dist) < max([(offset_vision_dist)*.25, 5.0])
-  vel_sane = (abs(track.vRel + v_ego - lead.v[0]) < 10) or (v_ego + track.vRel > 3)
+  dist_sane = abs(track.dRel - offset_vision_dist) < max(offset_vision_dist * .25, 5.0)
+  vel_sane = (abs(track.vRel + v_ego - vision_v) < 10) or (v_ego + track.vRel > 3)
   if dist_sane and vel_sane:
     return track
   else:
