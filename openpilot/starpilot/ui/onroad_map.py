@@ -517,7 +517,9 @@ def downsample_guidance(route: np.ndarray, height: int, width: int) -> np.ndarra
     return blocks.mean(axis=(1, 3), dtype=np.float32)
   # Summing pairs of RGBA8 pixels in uint16 is exact, including fully opaque white.
   rows = np.add(blocks[:, 0], blocks[:, 1], dtype=np.uint16)
-  return np.add(rows[:, :, 0], rows[:, :, 1], dtype=np.float32) * .25
+  result = np.add(rows[:, :, 0], rows[:, :, 1], dtype=np.float32)
+  result *= .25
+  return result
 
 
 class MapOverlay:
@@ -976,8 +978,13 @@ class MapOverlay:
     route = downsample_guidance(route, height, width)
     transmitted = 1 - route[:, :, 3:4] / 255
     base_amount = max(0., min(1., opacity)) * top
-    composite = (route + base * base_amount * transmitted) * edge + 255 * rim * base_amount * transmitted
-    pixels = np.rint(np.clip(composite, 0, 255)).astype(np.uint8)
+    background = base * base_amount
+    background *= transmitted
+    route += background
+    route *= edge
+    route += 255 * rim * base_amount * transmitted
+    np.clip(route, 0, 255, out=route)
+    pixels = np.rint(route, out=route).astype(np.uint8)
     rl.cpu.target_raylib()
     rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0., rl.WHITE, True)
 
