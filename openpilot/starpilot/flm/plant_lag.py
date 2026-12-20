@@ -35,7 +35,7 @@ def digest(value):
 
 
 def _hash(value):
-  return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 64 and not value.strip('0123456789abcdef')
 
 
 def _integer(value, *, zero=False):
