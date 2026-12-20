@@ -684,6 +684,14 @@ class SettingsGateway:
       self._children = (scope, self.clock() + CHILD_PAGES_TTL, pages)
     return pages
 
+  def warm(self) -> None:
+    ctx = self._read_context()
+    for page in PAGES:
+      try:
+        self._state(page, ctx)
+      except (SettingsUnavailable, OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError):
+        pass
+
   def forget_reads(self) -> None:
     self._read = (None, float("-inf"))
     self._children = (None, float("-inf"), {})
