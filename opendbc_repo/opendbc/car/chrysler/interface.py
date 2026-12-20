@@ -19,7 +19,8 @@ class CarInterface(CarInterfaceBase):
     ret.brand = "chrysler"
 
     # TODO: Chrysler CUSW in dashcam pending comma safety validation and a fix for LKAS fault on disengage
-    ret.dashcamOnly = candidate in (RAM_HD | CUSW_CARS)
+    # The RAM HD safety profile is compiled only in ALLOW_DEBUG Panda builds.
+    ret.dashcamOnly = candidate in CUSW_CARS or (candidate in RAM_HD and is_release)
 
     # radar parsing needs some work, see https://github.com/commaai/openpilot/issues/26842
     ret.radarUnavailable = True # Bus.radar not in DBC[candidate][Bus.radar]
