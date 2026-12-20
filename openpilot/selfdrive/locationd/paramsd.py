@@ -7,6 +7,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.common.params import Params
+from openpilot.common.scalar_clip import clip_float64
 from openpilot.starpilot.schema_cache import get_cache, prewarm_cache_contracts, put_cache
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.selfdrive.locationd.models.car_kf import CarKalman, ObservationKind, States
@@ -91,7 +92,7 @@ class VehicleParamsLearner:
         # This is done to bound the road roll estimate when localizer values are invalid
         roll = 0.0
         roll_std = np.radians(10.0)
-      self.observed_roll = np.clip(roll, self.observed_roll - ROLL_MAX_DELTA, self.observed_roll + ROLL_MAX_DELTA)
+      self.observed_roll = clip_float64(roll, self.observed_roll - ROLL_MAX_DELTA, self.observed_roll + ROLL_MAX_DELTA)
 
       if self.active:
         if msg.posenetOK:
@@ -137,16 +138,17 @@ class VehicleParamsLearner:
   def get_msg(self, valid: bool, debug: bool = False) -> capnp._DynamicStructBuilder:
     x = self.kf.x
     P = np.sqrt(self.kf.P.diagonal())
-    if not np.all(np.isfinite(x)):
+    if not np.isfinite(x).all():
       cloudlog.error("NaN in vehicleParameters estimate. Resetting to default values")
       self.reset(self.kf.t)
       x = self.kf.x
 
-    self.avg_angle_offset = np.clip(np.degrees(x[States.ANGLE_OFFSET].item()),
-                                self.avg_angle_offset - MAX_ANGLE_OFFSET_DELTA, self.avg_angle_offset + MAX_ANGLE_OFFSET_DELTA)
-    self.angle_offset = np.clip(np.degrees(x[States.ANGLE_OFFSET].item() + x[States.ANGLE_OFFSET_FAST].item()),
-                        self.angle_offset - MAX_ANGLE_OFFSET_DELTA, self.angle_offset + MAX_ANGLE_OFFSET_DELTA)
-    self.roll = np.clip(float(x[States.ROAD_ROLL].item()), self.roll - ROLL_MAX_DELTA, self.roll + ROLL_MAX_DELTA)
+    offset = x[States.ANGLE_OFFSET].item()
+    self.avg_angle_offset = clip_float64(np.degrees(offset), self.avg_angle_offset - MAX_ANGLE_OFFSET_DELTA,
+                                         self.avg_angle_offset + MAX_ANGLE_OFFSET_DELTA)
+    self.angle_offset = clip_float64(np.degrees(offset + x[States.ANGLE_OFFSET_FAST].item()),
+                                     self.angle_offset - MAX_ANGLE_OFFSET_DELTA, self.angle_offset + MAX_ANGLE_OFFSET_DELTA)
+    self.roll = clip_float64(float(x[States.ROAD_ROLL].item()), self.roll - ROLL_MAX_DELTA, self.roll + ROLL_MAX_DELTA)
     roll_std = float(P[States.ROAD_ROLL].item())
     if self.active and self.observed_speed > LOW_ACTIVE_SPEED:
       # Account for the opposite signs of the yaw rates
