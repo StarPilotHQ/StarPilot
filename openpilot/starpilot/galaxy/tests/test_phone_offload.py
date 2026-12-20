@@ -5,6 +5,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _announce_in_tmp(tmp_path, monkeypatch):
+  monkeypatch.setenv("STARPILOT_PHONE_ANNOUNCE_PATH", str(tmp_path / "announce.json"))
+
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.companion import CompanionRegistry
 from openpilot.starpilot.galaxy.phone_offload import PhoneOffloadSettings
@@ -103,12 +108,26 @@ def test_route_needs_a_local_session(tmp_path):
     server.server_close()
 
 
-def test_road_mask_flag_is_accepted_and_echoed():
+def test_road_mask_flag_is_accepted_and_echoed(tmp_path):
   params = FakeParams()
-  settings = PhoneOffloadSettings(params)
+  settings = PhoneOffloadSettings(params, announce=str(tmp_path / "a.json"))
   result = settings.apply({"enabled": True, "host": "192.168.10.50:5601", "roadMask": True}, "")
   assert result == {"enabled": True, "host": "192.168.10.50:5601", "source": "app", "roadMask": True}
   assert settings.road_mask is True
   assert "roadMask" not in settings.apply({"enabled": True, "host": "192.168.10.50:5601", "roadMask": "yes"}, "")
   assert settings.road_mask is None
   assert settings.apply({"enabled": False, "roadMask": False}, "")["enabled"] is False
+
+
+def test_the_phone_model_name_is_optional_stored_and_readable(tmp_path):
+  from openpilot.starpilot.galaxy.phone_offload import read_announce
+  path = str(tmp_path / "announce.json")
+  settings = PhoneOffloadSettings(FakeParams(), announce=path)
+  result = settings.apply({"enabled": True, "host": "192.168.10.50:5601", "roadMask": True, "model": " Lookout Teacher S "}, "")
+  assert result["model"] == "Lookout Teacher S" and settings.model == "Lookout Teacher S"
+  assert read_announce(path) == {"enabled": True, "roadMask": True, "model": "Lookout Teacher S"}
+  assert "model" not in settings.apply({"enabled": True, "host": "192.168.10.50:5601", "model": 7}, "")
+  assert read_announce(path)["model"] is None
+  assert "model" not in settings.apply({"enabled": True, "host": "192.168.10.50:5601", "model": "bad\nname"}, "")
+  assert len(settings.apply({"enabled": True, "host": "192.168.10.50:5601", "model": "m" * 200}, "")["model"]) == 64
+  assert read_announce(str(tmp_path / "missing.json")) == {}

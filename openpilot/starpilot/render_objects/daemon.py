@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from openpilot.starpilot.galaxy.phone_offload import read_announce
 from openpilot.starpilot.render_objects import channel, road_mask, student
 from openpilot.starpilot.render_objects.classes import VEHICLE
 from openpilot.starpilot.render_objects.telemetry import Telemetry
@@ -998,6 +999,8 @@ def _run_detector(pauses) -> None:
       report.update(pauses.take())
       if phone is not None:
         report.update(phone.health())
+        announced = read_announce()
+        report.update(phone_model=announced.get("model"), phone_road_mask=announced.get("roadMask"))
         report.update(phone.window(), phone_main_sched=_thread_sched(threading.get_native_id()))
       report.update(cores=list(_pin_threads(phone)))
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(

@@ -1,9 +1,38 @@
 import ipaddress
+import json
+import os
+import tempfile
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
 PORT = 5601
+MODEL_MAX = 64
+
+
+def announce_path() -> str:
+  """What the phone last said it runs, for the display detector's logs. A small file in RAM, never read by driving code."""
+  env = os.environ.get("STARPILOT_PHONE_ANNOUNCE_PATH")
+  if env:
+    return env
+  root = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
+  return os.path.join(root, f"starpilot_phone_offload{os.environ.get('OPENPILOT_PREFIX', '')}.json")
+
+
+def read_announce(path: str | None = None) -> dict:
+  try:
+    with open(path or announce_path()) as f:
+      body = json.load(f)
+    return body if isinstance(body, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def _model(value):
+  if not isinstance(value, str):
+    return None
+  value = value.strip()[:MODEL_MAX]
+  return value if value and value.isprintable() else None
 
 
 def _address(value):
@@ -19,9 +48,21 @@ def _address(value):
 
 
 class PhoneOffloadSettings:
-  def __init__(self, params=None):
+  def __init__(self, params=None, announce=None):
     self._params = params
+    self._announce = announce
     self.road_mask = None
+    self.model = None
+
+  def _remember(self, enabled, road, model):
+    path = self._announce or announce_path()
+    try:
+      tmp = f"{path}.{os.getpid()}.tmp"
+      with open(tmp, "w") as f:
+        json.dump({"enabled": enabled, "roadMask": road, "model": model}, f)
+      os.replace(tmp, path)
+    except OSError:
+      pass
 
   @property
   def params(self):
@@ -35,9 +76,11 @@ class PhoneOffloadSettings:
     road = payload.get("roadMask")
     road = road if type(road) is bool else None
     self.road_mask = road
+    model = self.model = _model(payload.get("model"))
     params = self.params
     if not payload["enabled"]:
-      cloudlog.info(f"phone offload announce: enabled False roadMask {road}")
+      cloudlog.info(f"phone offload announce: enabled False roadMask {road} model {model}")
+      self._remember(False, road, model)
       if params.get_bool("PhoneOffload"):
         params.put_bool("PhoneOffload", False)
       return {"enabled": False, "host": (params.get("PhoneOffloadHost") or "").strip()}
@@ -48,8 +91,11 @@ class PhoneOffloadSettings:
       params.put("PhoneOffloadHost", host)
     if not params.get_bool("PhoneOffload"):
       params.put_bool("PhoneOffload", True)
-    cloudlog.info(f"phone offload announce: enabled True host {host} roadMask {road}")
+    cloudlog.info(f"phone offload announce: enabled True host {host} roadMask {road} model {model}")
+    self._remember(True, road, model)
     out = {"enabled": True, "host": host, "source": source}
     if road is not None:
       out["roadMask"] = road
+    if model is not None:
+      out["model"] = model
     return out
