@@ -281,14 +281,14 @@ class PathMarkers:
     # same corner order as the path ribbon (near a, far a, far b, near b): raylib culls a strip wound the other way
     corners = np.array([[near, y_a, z[1]], [d, y_a, z[0]], [d, y_b, z[0]], [near, y_b, z[1]]], dtype=np.float32)
     pts = self._car_space_transform @ corners.T
-    if not np.isfinite(pts).all() or np.any(np.abs(pts[2]) < 1e-6):
+    if not np.isfinite(pts).all() or (np.abs(pts[2]) < 1e-6).any():
       return None
     strip = (pts[:2] / pts[2]).T + np.array(self._draw_offset(), dtype=np.float32)
-    far, near_edge = [1, 2], [0, 3]
-    depth = float(np.linalg.norm(strip[near_edge].mean(axis=0) - strip[far].mean(axis=0)))
+    near_edge, far = strip[::3], strip[1:3]
+    depth = float(np.linalg.norm((near_edge[0] + near_edge[1]) * 0.5 - (far[0] + far[1]) * 0.5))
     if not np.isfinite(strip).all() or depth < 1e-6 or abs(strip[2, 0] - strip[1, 0]) < 1:
       return None
-    strip[near_edge] = strip[far] + (strip[near_edge] - strip[far]) * (np.clip(depth, *self.LINE_PX) / depth)
+    near_edge[:] = far + (near_edge - far) * (np.clip(depth, *self.LINE_PX) / depth)
     rect, width = self._rect, float(strip[:, 0].max() - strip[:, 0].min())
     if cap and width > WIDTH_CAP * rect.width:
       mid = float(strip[:, 0].mean())
