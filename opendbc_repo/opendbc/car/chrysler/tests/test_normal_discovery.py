@@ -113,3 +113,24 @@ class TestRamNormalDiscovery(unittest.TestCase):
       self.assertEqual(switches, [True, False])
       present.assert_called_once()
       query.assert_called_once()
+
+
+def test_2022_ram_2500_exact_firmware():
+  ecu = CarParams.Ecu
+  recorded = (
+    (ecu.combinationMeter, 0x742, b'68525485AB'),
+    (ecu.srs, 0x744, b'68428503AA'),
+    (ecu.abs, 0x747, b'68530686AD'),
+    (ecu.fwdRadar, 0x753, b'04672895AB'),
+    (ecu.eps, 0x761, b'68507906AB'),
+    (ecu.engine, 0x7e0, b'68527612AD '),
+    (ecu.transmission, 0x7e1, b'68538041AB'),
+  )
+  firmware = [CarParams.CarFw(ecu=kind, address=addr, fwVersion=version, brand='chrysler', bus=0)
+              for kind, addr, version in recorded]
+  assert fw_versions.match_fw_to_car(firmware, '', allow_fuzzy=False) == (True, {CAR.RAM_HD_5TH_GEN})
+  # Some HD trucks have a combined ECM/TCM. A separate transmission response is optional.
+  firmware.pop()
+  assert fw_versions.match_fw_to_car(firmware, '', allow_fuzzy=False) == (True, {CAR.RAM_HD_5TH_GEN})
+  firmware[-1].fwVersion = b'UNKNOWN'
+  assert fw_versions.match_fw_to_car(firmware, '', allow_fuzzy=False) == (True, set())
