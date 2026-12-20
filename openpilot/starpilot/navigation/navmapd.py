@@ -14,12 +14,14 @@ from openpilot.selfdrive.navigation.route import RouteTracker, local_meters, nea
 from openpilot.starpilot.gps.source import GPS_SERVICES
 from openpilot.starpilot.models.receipt import read_receipt
 from openpilot.starpilot.navigation import nav_log, nav_model_feed as feed
+from openpilot.starpilot.navigation.drawn_route import DrawnRoute, move
 from openpilot.starpilot.navigation.navheadd import TILES, SQLiteArchive
 from openpilot.starpilot.navigation.runtime import location
-from openpilot.starpilot.navigation.wire import navigation_state
+from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
 
 RATE_HZ = 10.  # a map takes about 60 ms to draw on a comma four
 MODEL_CHECK_NS = 2_000_000_000
+MAP_AGE_NS = 1_500_000_000  # the road map publishes several times a second
 OFF_ROUTE_M = 30.  # a fix this far from the line is not on the route the map would show
 LOG_SERVICES = ('carState', 'carControl', 'modelV2', 'longitudinalPlan', 'selfdriveState', 'deviceState')
 
@@ -31,6 +33,7 @@ class MapFeed:
     self.tracker = None
     self.route = None
     self.nav = None
+    self.drawn = DrawnRoute()
 
   def update_route(self, nav):
     if nav is not None and nav is self.nav:
@@ -57,12 +60,45 @@ class MapFeed:
     image, valid = self.renderer.render(*tracker.pose(progress), tracker.route)
     return image if valid else None
 
-  def packet(self, nav, fix, now_ns: int) -> bytes:
+  def drawn_picture(self, nav, fix, branches, now_ns: int) -> np.ndarray | None:
+    """The map for a turn instruction from a phone app: a line drawn through the junction the road map has for it."""
+    stamp, gps, speed, heading = fix
+    if speed is None or branches is None or not 0 <= now_ns - stamp <= feed.NAV_AGE_NS:
+      return None
+    try:
+      here = move(gps, heading, speed * (now_ns - stamp) * 1e-9) if heading is not None else (float(gps[0]), float(gps[1]))
+      drawn = self.drawn.update(nav, here, speed, heading, branches, now_ns)
+      if drawn is None:
+        return None
+      image, valid = self.renderer.render(*drawn)
+    except Exception:
+      self.drawn.reset()
+      return None
+    return image if valid else None
+
+  def packet(self, nav, fix, now_ns: int, branches=None) -> bytes:
     self.update_route(nav)
+    # Only turn-by-turn guidance from a phone app, which has no route of its own, gets a drawn one.
+    turn_only = (self.tracker is None and nav.controlValid and fix is not None and fix[2] is not None and is_phone_navigation(nav) and
+                 nav.enabled and nav.status == 'guiding' and len(nav.route) < 2)
+    if not turn_only:
+      self.drawn.reset()
     if self.tracker is None or not nav.controlValid or fix is None or fix[2] is None:
+      if turn_only:
+        vector = feed.maneuver_vector(nav, fix[2], now_ns)
+        image = None if vector is None else self.drawn_picture(nav, fix, branches, now_ns)
+        if image is not None:
+          return feed.encode(now_ns, image, vector if self.command else None)
       return feed.encode(now_ns, None, None)
     vector = feed.maneuver_vector(nav, fix[2], now_ns)
     return feed.encode(now_ns, None if vector is None else self.picture(fix, now_ns), vector if self.command else None)
+
+
+def junctions_ahead(sm, now_ns: int):
+  """The road map's junctions ahead, or None when it is not current."""
+  if not (sm.alive['mapdOut'] and sm.valid['mapdOut'] and 0 <= now_ns - sm.logMonoTime['mapdOut'] <= MAP_AGE_NS):
+    return None
+  return sm['mapdOut'].navigationBranches
 
 
 def nav_model_loaded() -> bool:
@@ -111,7 +147,7 @@ def main():
   with closing(SQLiteArchive(TILES)) as archive:
     maps = MapFeed(MapRenderer(archive), feed.command_enabled(Params()))
     sock = messaging.pub_sock(feed.ENDPOINT)
-    sm = messaging.SubMaster(list(GPS_SERVICES))
+    sm = messaging.SubMaster([*GPS_SERVICES, 'mapdOut'])
     seen = notes = recorder = None
     with suppress(Exception):
       seen = messaging.SubMaster(['starpilotNavigation', *LOG_SERVICES])
@@ -130,11 +166,11 @@ def main():
           wanted, checked = nav_model_loaded(), now_ns
         if wanted and nav is not None and sm.valid['starpilotNavigation'] and sm.alive['starpilotNavigation']:
           began = time.monotonic()
-          packet = maps.packet(nav, location(sm, now_ns), now_ns)
+          packet = maps.packet(nav, location(sm, now_ns), now_ns, junctions_ahead(sm, now_ns))
           sock.send(packet)
           sent = feed.HEADER.unpack_from(packet)[1:]
           if recorder is not None:
-            recorder.packet(*sent, (time.monotonic() - began) * 1e3)
+            recorder.packet(*sent, (time.monotonic() - began) * 1e3, maps.tracker is None)
         else:
           maps.update_route(None)
       except Exception:

@@ -239,12 +239,13 @@ class Recorder:
     self.reset()
 
   def reset(self) -> None:
-    self.sent = self.maps = self.maneuvers = self.frames = self.applied = self.age_ms = 0
+    self.sent = self.maps = self.maneuvers = self.drawn = self.frames = self.applied = self.age_ms = 0
     self.draw_sum = self.draw_max = 0.
 
-  def packet(self, map_valid: bool, maneuver_valid: bool, draw_ms: float) -> None:
+  def packet(self, map_valid: bool, maneuver_valid: bool, draw_ms: float, drawn: bool = False) -> None:
     self.sent += 1
     self.maps += map_valid
+    self.drawn += bool(map_valid and drawn)
     self.maneuvers += maneuver_valid
     self.draw_sum += draw_ms
     self.draw_max = max(self.draw_max, draw_ms)
@@ -275,7 +276,7 @@ class Recorder:
       cc, model, plan = sm["carControl"], sm["modelV2"], sm["longitudinalPlan"]
       lines = [_number(model.laneLines[i].y[0]) for i in (1, 2)] + [_number(model.laneLineProbs[i]) for i in (1, 2)] if len(model.laneLines) == 4 else None
       values = dict(
-        sent=self.sent, maps=self.maps, maneuvers=self.maneuvers,
+        sent=self.sent, maps=self.maps, drawn_maps=self.drawn, maneuvers=self.maneuvers,
         draw_ms=_number(self.draw_sum / self.sent, 1) if self.sent else None, draw_max_ms=_number(self.draw_max, 1) if self.sent else None,
         model_frames=self.frames, model_maps=self.applied, map_age_max_ms=self.age_ms,
         nav=nav_word(nav.status) if nav is not None else "", kind=kind_word(step.maneuverType) if guiding else "",
