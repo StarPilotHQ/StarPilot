@@ -1531,7 +1531,7 @@ class FeatureSettingsOwner:
       return self._apply_toyota_sng(request)
     if key == "ToyotaDashDistanceSync":
       return self._apply_toyota_dash_gap(request)
-    if key in ("NavHeadDisplay", "NavModelInputs"):
+    if key in ("NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand"):
       return self._apply_nav_head(request, key)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)

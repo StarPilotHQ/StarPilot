@@ -44,6 +44,10 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
                          "Give the route map and next turn to driving models that accept them. " +
                          "Changes steering and speed with those models only. Applies next drive.")
     rows.append(replace(row, available=row.available and self._readable("NavModelInputs"), capability=nav_head))
+    row = self._bool_row("NavModelTurnCommand", "Navigation Model Turn Command", parked and self.authority("parked_preferences"),
+                         "With Navigation Model Inputs on, also give the model the next turn and its distance. " +
+                         "It slows more for turns with it. Off gives the route map only. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable("NavModelTurnCommand"), capability=nav_head))
   gap_capability = self._toyota_dash_gap_capability()
   if gap_capability is not None:
     row = self._bool_row("ToyotaDashDistanceSync", "Match Toyota Dash Distance", configurable and parked and self.authority("parked_preferences"),

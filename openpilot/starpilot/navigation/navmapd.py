@@ -24,8 +24,9 @@ OFF_ROUTE_M = 30.  # a fix this far from the line is not on the route the map wo
 
 
 class MapFeed:
-  def __init__(self, renderer):
+  def __init__(self, renderer, command: bool = True):
     self.renderer = renderer
+    self.command = command
     self.tracker = None
     self.route = None
     self.nav = None
@@ -60,7 +61,7 @@ class MapFeed:
     if self.tracker is None or not nav.controlValid or fix is None or fix[2] is None:
       return feed.encode(now_ns, None, None)
     vector = feed.maneuver_vector(nav, fix[2], now_ns)
-    return feed.encode(now_ns, None if vector is None else self.picture(fix, now_ns), vector)
+    return feed.encode(now_ns, None if vector is None else self.picture(fix, now_ns), vector if self.command else None)
 
 
 def nav_model_loaded() -> bool:
@@ -70,6 +71,7 @@ def nav_model_loaded() -> bool:
 
 def main():
   from openpilot.cereal import messaging
+  from openpilot.common.params import Params
   from openpilot.common.realtime import Ratekeeper, drop_realtime, set_core_affinity
   from openpilot.common.swaglog import cloudlog
 
@@ -82,7 +84,7 @@ def main():
     time.sleep(30)
 
   with closing(SQLiteArchive(TILES)) as archive:
-    maps = MapFeed(MapRenderer(archive))
+    maps = MapFeed(MapRenderer(archive), feed.command_enabled(Params()))
     sock = messaging.pub_sock(feed.ENDPOINT)
     sm = messaging.SubMaster(list(GPS_SERVICES))
     rate = Ratekeeper(RATE_HZ, print_delay_threshold=None)
@@ -106,7 +108,7 @@ def main():
         time.sleep(1)
       if (wanted, *sent) != state:
         state = (wanted, *sent)
-        cloudlog.event('nav model inputs', model=wanted, map=sent[0], maneuver=sent[1])
+        cloudlog.event('nav model inputs', model=wanted, map=sent[0], maneuver=sent[1], command=maps.command)
       rate.keep_time()
 
 

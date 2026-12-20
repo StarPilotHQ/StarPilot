@@ -7,7 +7,8 @@ import numpy as np
 
 ENDPOINT = 'navModelInputs'
 PARAM = 'NavModelInputs'
-NAV_MODELS = frozenset(('n16',))
+COMMAND_PARAM = 'NavModelTurnCommand'
+NAV_MODELS = frozenset(('n16', 'springbock_nav'))
 SIZE = 256
 COMMANDS = 46
 HEADER = struct.Struct('<Q??6x')  # monotonic ns, map valid, maneuver valid
@@ -62,6 +63,14 @@ def enabled(params) -> bool:
     return params.get_bool(PARAM)
   except (UnknownKeyName, OSError, RuntimeError):
     return False
+
+
+def command_enabled(params) -> bool:
+  from openpilot.common.params import UnknownKeyName
+  try:
+    return params.get(COMMAND_PARAM, return_default=True) is not False
+  except (UnknownKeyName, OSError, RuntimeError):
+    return True
 
 
 def encode(stamp_ns: int, image: np.ndarray | None, vector: np.ndarray | None) -> bytes:

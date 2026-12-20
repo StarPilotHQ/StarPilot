@@ -22,6 +22,7 @@ BOOL_DEFAULTS = {
   "ToyotaDashDistanceSync": False,
   "NavHeadDisplay": False,
   "NavModelInputs": False,
+  "NavModelTurnCommand": True,
   "ToyotaEnhancedBsm": False,
   "SubaruSNG": False,
   "SubaruRedneckCruise": False,

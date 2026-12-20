@@ -189,6 +189,8 @@ def test_packet_gates_maneuver(renderer):
   image, vector = feed.decode(maps.packet(nav_state(), fix, NOW), NOW)
   assert image is not None and vector[10] == 1
   assert feed.decode(maps.packet(nav_state(control=False), fix, NOW), NOW) == (None, None)
+  image, vector = feed.decode(MapFeed(renderer, command=False).packet(nav_state(), fix, NOW), NOW)
+  assert image is not None and vector is None
   assert feed.decode(maps.packet(nav_state(), fix, NOW + feed.NAV_AGE_NS + 1), NOW + feed.NAV_AGE_NS + 1) == (None, None)
   held = maps.packet(nav_state(), fix, NOW + feed.NAV_AGE_NS)
   assert feed.decode(held, NOW + feed.MANEUVER_AGE_NS)[0] is not None and feed.decode(held, NOW + feed.MANEUVER_AGE_NS + 1) == (None, None)
@@ -227,6 +229,11 @@ def test_parked_corolla_setting_and_process(tmp_path, monkeypatch):
   params.put_bool('ChestnutActive', False, block=True)
   assert not run(True, params, cp)
   params.put_bool('ChestnutActive', True, block=True)
+  command = next(r for r in owner.snapshot('vehicle', parked=True, system_long=True, lateral_context=True, metric=True).rows
+                 if r.key == feed.COMMAND_PARAM)
+  assert params.get_default_value(feed.COMMAND_PARAM) is True and feed.command_enabled(params)
+  off = row_change(command)
+  assert off.value == 'Off' and owner.apply(replace(off, confirmation=True)) and not feed.command_enabled(params)
   request = replace(row_change(row(True)), confirmation=True)
   cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
   assert row(True) is None and not owner.apply(request) and not run(True, params, cp)
