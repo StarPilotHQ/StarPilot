@@ -188,8 +188,9 @@ class CarController(CarControllerBase):
         if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
             not (self.mqb_hud and self.mute_cluster_takeover)):
           hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
+        lka_kwargs = {"hcca_lane_display": True} if self.CCS is mqbcan and not self.CP.flags & VolkswagenFlags.MEB else {}
         can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
-                                                         CS.out.steeringPressed, hud_alert, hud_control))
+                                                         CS.out.steeringPressed, hud_alert, hud_control, **lka_kwargs))
 
     if hud_control.leadDistanceBars != self.lead_distance_bars_last:
       self.distance_bar_frame = self.frame
