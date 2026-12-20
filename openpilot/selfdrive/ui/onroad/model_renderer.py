@@ -425,11 +425,13 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if not total:
       return [np.empty((0, 2), dtype=np.float32) for _ in lines]
 
+    single = len(lines) == 1
     offsets = np.zeros((2, total, 3), dtype=np.float32)
-    offsets[0, :, 1] = -np.repeat(widths, counts)
+    offsets[0, :, 1] = -widths[0] if single else -np.repeat(widths, counts)
     offsets[1, :, 1] = -offsets[0, :, 1]
     offsets[:, :, 2] = z_off
-    points_3d = np.concatenate(prepared)[None, :, :] + offsets
+    points = prepared[0] if single else np.concatenate(prepared)
+    points_3d = points[None, :, :] + offsets
     proj = (self._car_space_transform @ points_3d.reshape(2 * total, 3).T).reshape(3, 2, total)
     valid = (np.abs(proj[2, 0]) >= 1e-6) & (np.abs(proj[2, 1]) >= 1e-6)
     left = np.zeros((2, total), dtype=np.float32)
@@ -447,7 +449,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
                (right[1] >= clip.y) & (right[1] <= clip.y + clip.height))
     # Compact visible points once, then split at each line's retained end.
     left, right = left[:, visible].T, right[:, visible].T
-    retained = np.searchsorted(np.flatnonzero(visible), np.cumsum(counts))
+    retained = (len(left),) if single else np.searchsorted(np.flatnonzero(visible), np.cumsum(counts))
     polygons = []
     start = 0
     for end in retained:
