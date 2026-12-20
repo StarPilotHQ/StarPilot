@@ -5,10 +5,11 @@ import time
 
 import numpy as np
 
+from openpilot.starpilot.models.nav_models import NAV_MODELS
+
 ENDPOINT = 'navModelInputs'
 PARAM = 'NavModelInputs'
 COMMAND_PARAM = 'NavModelTurnCommand'
-NAV_MODELS = frozenset(('n16', 'n16s', 'springbock_nav'))
 SIZE = 256
 COMMANDS = 46
 HEADER = struct.Struct('<Q??6x')  # monotonic ns, map valid, maneuver valid

@@ -8,6 +8,13 @@ from .menu_theme import rl, skin
 STOPS = (0, 0.25, 0.45, 0.5, 0.55, 0.75, 1)
 POLARIS = ('b77aff', 'a494ff', '38cfff', 'f0eaff', '38cfff', 'a494ff', 'b77aff')
 CHRONOS = ('ffc977', 'ff9e52', 'ffce71', 'fff4bc', 'ffce71', 'ff9e52', 'ffc977')
+NAV = ('2be3a4', '3fe0d0', '7df0ff', 'eafffb', '7df0ff', '3fe0d0', '2be3a4')
+PALETTES = {'polaris': POLARIS, 'chronos': CHRONOS, 'nav': NAV}
+BADGES = {
+  'polaris': ('StarPilot Custom', 'c4b5fd', 154, (139, 92, 246, 24), (167, 139, 250, 112)),
+  'chronos': ('Chubbs Custom', 'ffd28e', 152, (247, 130, 24, 28), (255, 174, 91, 119)),
+  'nav': ('Navigation Aware', '8ff0d0', 168, (20, 184, 166, 28), (45, 212, 191, 117)),
+}
 
 
 def family(model):
@@ -16,6 +23,8 @@ def family(model):
     return 'polaris'
   if model.get('value') in ('chronos', 'chronos-1-1'):
     return 'chronos'
+  if model.get('navAware') is True:
+    return 'nav'
 
 
 def configure(button, model):
@@ -30,11 +39,11 @@ def title_font(size):
   return ImageFont.truetype(str(FONT_DIR / 'Inter-Bold.ttf'), size)
 
 
-@lru_cache(2)
+@lru_cache(3)
 def title_palette(kind):
   import numpy as np
 
-  stops = [tuple(bytes.fromhex(x)) for x in (POLARIS if kind == 'polaris' else CHRONOS)]
+  stops = [tuple(bytes.fromhex(x)) for x in PALETTES[kind]]
   palette = []
   for byte in range(256):
     t = byte / 255
@@ -77,9 +86,9 @@ def paint(item, x, y):
   atlas = title(item.family_label, kind)
   phase = int(rl.get_time() * 30 / 1.8) % 30
   rl.draw_texture_pro(atlas, rl.Rectangle(0, phase * 38, atlas.width, 38), rl.Rectangle(x + 16, y + 9, atlas.width, 38), rl.Vector2(0, 0), 0, rl.WHITE)
-  color = rl.Color(*(tuple(bytes.fromhex('c4b5fd' if kind == 'polaris' else 'ffd28e')) + (255,)))
-  text = 'StarPilot Custom' if kind == 'polaris' else 'Chubbs Custom'
-  badge = rl.Rectangle(x + 15, y + 66, 154 if kind == 'polaris' else 152, 26)
-  rl.draw_rectangle_rounded(badge, 0.65, 8, rl.Color(139, 92, 246, 24) if kind == 'polaris' else rl.Color(247, 130, 24, 28))
-  rl.draw_rectangle_rounded_lines_ex(badge, 0.65, 8, 1, rl.Color(167, 139, 250, 112) if kind == 'polaris' else rl.Color(255, 174, 91, 119))
+  text, tint, width, fill, edge = BADGES[kind]
+  color = rl.Color(*(tuple(bytes.fromhex(tint)) + (255,)))
+  badge = rl.Rectangle(x + 15, y + 66, width, 26)
+  rl.draw_rectangle_rounded(badge, 0.65, 8, rl.Color(*fill))
+  rl.draw_rectangle_rounded_lines_ex(badge, 0.65, 8, 1, rl.Color(*edge))
   rl.draw_text_ex(gui_app.font(FontWeight.MEDIUM), text, rl.Vector2(x + 23, y + 69), 18, 0, color)

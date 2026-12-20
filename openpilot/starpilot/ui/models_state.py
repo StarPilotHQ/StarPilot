@@ -141,6 +141,8 @@ def model_catalog_rows(data: dict, sort_mode: str = "date", profile: str = "", i
   rows.sort(key=lambda m: str(m.get("label", m["value"])).casefold())
   if sort_mode in ("date", "date_oldest"):
     rows.sort(key=lambda m: str(m.get("released", "")), reverse=sort_mode == "date")
+    if profile == "big":
+      rows.sort(key=lambda m: m.get("navAware") is not True)
   return rows
 
 

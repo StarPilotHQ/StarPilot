@@ -107,6 +107,13 @@ class ModelManagerTest(unittest.TestCase):
         self.assertIs(status['upstreamMaster'], expected)
         self.assertTrue(status['downloadAvailable'])
 
+  def test_nav_aware_flag_follows_the_nav_model_list(self):
+    from openpilot.starpilot.models.nav_models import NAV_MODELS
+    self.assertFalse(self.model_status()['navAware'])
+    self.assertEqual(NAV_MODELS, {'n16', 'n16s', 'springbock_nav'})
+    flags = {x['value']: x['navAware'] for x in self.manager.snapshot()['models']}
+    self.assertTrue(all(flag is (mid in NAV_MODELS) for mid, flag in flags.items()))
+
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
     self.manager.download_allowed = lambda: True
