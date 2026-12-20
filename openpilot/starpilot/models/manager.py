@@ -294,6 +294,21 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
     return None
 
 
+BASE_URL = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~/-]*)?\Z")
+
+
+def download_base(model_id: str, generation: str = GENERATION) -> str:
+  """Where a model's files are fetched from: a base named by its bundled catalog row, or the shared bucket."""
+  try:
+    rows = read_json(CATALOG_PATH)["models"]
+    base = next((row.get("artifact_base_url") for row in rows if row.get("id") == model_id), None)
+  except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    base = None
+  if isinstance(base, str) and len(base) <= 512 and BASE_URL.fullmatch(base):
+    return base.rstrip("/")
+  return f"{RESOURCE_URL}/models/{generation}/{model_id}"
+
+
 def jetlink_active_big(listed: list[dict], pick: dict | None) -> tuple[str, str]:
   """Active Big while Jetlink runs the big model: the Jetlink model it was told to run, and what none means,
   the Jetlink app's choice, named when it is one the comma's Jetlink list does not have."""
@@ -950,7 +965,7 @@ class ModelManager:
       with os.fdopen(fd, "wb") as out:
         for piece in pieces:
           generation = 'v25' if entry.get('_source_contract') == 'dom_v25_protocol5' else GENERATION
-          with self.opener(f"{RESOURCE_URL}/models/{generation}/{mid}/{piece}", timeout=30) as response:
+          with self.opener(f"{download_base(mid, generation)}/{piece}", timeout=30) as response:
             while data := response.read(1024 * 1024):
               self._check_cancelled()
               received += len(data)
