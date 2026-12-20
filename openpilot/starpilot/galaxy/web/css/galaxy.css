@@ -3133,6 +3133,7 @@
     background-image: linear-gradient(110deg, #047857 0%, #0f766e 25%, #0e7490 45%, #14b8a6 50%, #0e7490 55%, #0f766e 75%, #047857 100%);
   }
   .gx-nav-badge { --pill-accent: #2dd4bf; color: var(--pill-accent); }
+  .gx-nav-recommended { --pill-accent: var(--gold); color: var(--pill-accent); }
   .gx-nav-info { all: unset; display: inline-grid; place-items: center; cursor: pointer; margin-left: var(--sp-1); padding: 2px; border-radius: 50%; line-height: 1; }
   .gx-nav-info:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
   .gx-nav-about__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }

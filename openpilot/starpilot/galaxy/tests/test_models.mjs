@@ -309,6 +309,9 @@ assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: 
   assert.equal(ModelsPage.methods.isNavAware(nav), true)
   assert.equal(ModelsPage.methods.isNavAware(newer), false)
   assert.match(ModelsPage.template, /gx-model-card--nav.*isNavAware\(m\)/)
+  const best = { value: "n16t", requiresGpu: true, navAware: true, navRecommended: true, released: "2026-12-01" }
+  assert.deepEqual([nav, best].sort(MODEL_SORTS.release_date).map(m => m.value), ["n16t", "n16"])
+  assert.equal((ModelsPage.template.match(/v-if="m\.navRecommended === true" class="gx-chip gx-nav-recommended"/g) || []).length, 2)
   assert.equal((ModelsPage.template.match(/v-if="isNavAware\(m\)" class="gx-chip gx-nav-badge"/g) || []).length, 2)
 }
 const view = { models: [{ value: 'a', label: 'A', requiresGpu: false }, { value: 'b', label: 'B', requiresGpu: true }], libraryTab: 'gpu', userFilter: 'all', communityFilter: 'all', sortMode: 'alphabetical' }

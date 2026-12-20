@@ -575,6 +575,7 @@ export function matchesSearch(model, query) {
 const modelBytes = model => bytes(model?.fileSizeBytes) || bytes(model?.declaredSizeBytes || model?.artifactSize) || 0
 export const MODEL_SORTS = Object.freeze({
   release_date: (a, b) => (b.requiresGpu === true && b.navAware === true) - (a.requiresGpu === true && a.navAware === true) ||
+    (b.navRecommended === true) - (a.navRecommended === true) ||
     (Date.parse(b.released) || 0) - (Date.parse(a.released) || 0),
   alphabetical: () => 0,
   size: (a, b) => modelBytes(b) - modelBytes(a),
@@ -1199,6 +1200,7 @@ export const ModelsPage = {
                       <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
                       <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="isNavAware(m)" class="gx-chip gx-nav-badge"><i class="bi bi-sign-turn-right" aria-hidden="true"></i> Navigation Aware<button type="button" class="gx-nav-info" aria-label="About navigation aware models" title="About navigation aware models" @click="navAbout = m"><i class="bi bi-info-circle" aria-hidden="true"></i></button></span>
+                      <span v-if="m.navRecommended === true" class="gx-chip gx-nav-recommended"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
                       <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     </div>
@@ -1282,6 +1284,7 @@ export const ModelsPage = {
                     <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
                     <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="isNavAware(m)" class="gx-chip gx-nav-badge"><i class="bi bi-sign-turn-right" aria-hidden="true"></i> Navigation Aware<button type="button" class="gx-nav-info" aria-label="About navigation aware models" title="About navigation aware models" @click="navAbout = m"><i class="bi bi-info-circle" aria-hidden="true"></i></button></span>
+                      <span v-if="m.navRecommended === true" class="gx-chip gx-nav-recommended"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
                     <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     <span v-if="pairableFilter && isPairable(m)" class="gx-model-tag gx-model-tag--pair gx-pill" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>

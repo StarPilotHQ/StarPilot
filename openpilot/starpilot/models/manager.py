@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.nav_models import NAV_INFO, NAV_MODELS
+from openpilot.starpilot.models.nav_models import NAV_INFO, NAV_MODELS, NAV_RECOMMENDED
 from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog, catalog_versions, name_key
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
@@ -693,7 +693,7 @@ class ModelManager:
         published = "artifact_sha256" in row
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
-                       "upstreamMaster": row.get("op_master") is True, "navAware": mid in NAV_MODELS, "navInfo": NAV_INFO.get(mid, ""),
+                       "upstreamMaster": row.get("op_master") is True, "navAware": mid in NAV_MODELS, "navInfo": NAV_INFO.get(mid, ""), "navRecommended": mid == NAV_RECOMMENDED,
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,

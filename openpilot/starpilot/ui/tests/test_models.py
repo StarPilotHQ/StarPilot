@@ -129,6 +129,8 @@ class TestNavAwareFamily(unittest.TestCase):
     data = {"models": [newer, small, nav]}
     self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "big")], ["n16", "newer"])
     self.assertEqual([m["value"] for m in model_catalog_rows(data, "date_oldest", "big")], ["n16", "newer"])
+    best = nav | {"value": "n16t", "label": "N16 Nav T", "navRecommended": True, "released": "2026-12-20"}
+    self.assertEqual([m["value"] for m in model_catalog_rows({"models": [newer, nav, best]}, "date_oldest", "big")], ["n16t", "n16", "newer"])
     self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "")], ["small", "newer", "n16"])
 
 
