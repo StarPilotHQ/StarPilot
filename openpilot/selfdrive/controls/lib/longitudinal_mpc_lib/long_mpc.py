@@ -462,6 +462,8 @@ class LongitudinalMpc:
     self.a_solution = np.zeros(N+1)
     self.j_solution = np.zeros(N)
     self.a_prev = np.array(self.a_solution)
+
+    # References stay zero for the lifetime of this solve sequence. Restore them on every reset.
     self.yref = np.zeros((N+1, COST_DIM))
 
     for i in range(N):
@@ -607,11 +609,6 @@ class LongitudinalMpc:
       if stop_obstacle < nearest[0]:
         self.source = LongitudinalPlanSource.cruise
       nearest = np.minimum(nearest, stop_obstacle)
-
-    self.yref[:,:] = 0.0
-    for i in range(N):
-      self.solver.set(i, "yref", self.yref[i])
-    self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
 
     self.params[:,0] = ACCEL_MIN
     ceiling = TAKEOFF_ACCEL_MAX if faster_takeoffs else ACCEL_MAX
