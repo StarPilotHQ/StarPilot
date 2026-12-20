@@ -238,6 +238,8 @@ def starpilot_main():
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
                                              navigation_slowdown_percent=navigation_slowdown_percent,
                                              navigation_auto_drive=auto_drive)
+  from openpilot.starpilot.navigation.nav_model_feed import PlanFeed
+  nav_model = PlanFeed.open(params) if CP.openpilotLongitudinalControl and 'REPLAY' not in os.environ else None
   downhill_request_ns = -1_000_000_000
   if downhill_available and 'REPLAY' in os.environ:
     longitudinal_planner.downhill_surplus_mps = read_surplus(params)
@@ -447,6 +449,7 @@ def starpilot_main():
                                               traffic_mode=traffic_mode, takeoff_enabled=faster_lead_takeoff)
         speed_nudge = nudge_preferences.sample(now_ns)
         longitudinal_planner.gentle_curve_slowdown = nudge_preferences.gentle_curve_slowdown
+        longitudinal_planner.navigation_model_guided = nav_model is not None and nav_model.live()
         personality = "traffic" if traffic_mode is True else str(sm["selfdriveState"].personality)
         longitudinal_planner.personality_boost_scale = nudge_preferences.boost_scales.get(personality, 1.0)
         curve_result = update_curve_frame(longitudinal_planner, sm, CP, now_ns, host=curve_host,

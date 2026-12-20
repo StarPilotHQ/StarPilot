@@ -136,10 +136,107 @@ def test_model_feed_open(monkeypatch):
   params = NS(get_bool=lambda key: key == feed.PARAM)
   from openpilot.cereal import messaging
   monkeypatch.setattr(messaging, 'sub_sock', lambda endpoint, conflate: (endpoint, conflate))
-  assert feed.ModelFeed.open(params, model).sock == (feed.ENDPOINT, True)
+  monkeypatch.setattr(messaging, 'pub_sock', lambda endpoint: endpoint)
+  opened = feed.ModelFeed.open(params, model)
+  assert opened.sock == (feed.ENDPOINT, True) and opened.applied == feed.APPLIED
   assert feed.ModelFeed.open(NS(get_bool=lambda key: False), model) is None
   assert feed.ModelFeed.open(params, NS(npy={'desire': None})) is None
   assert feed.ModelFeed.open(params, NS()) is None
+
+
+class Notes:
+  def __init__(self):
+    self.sent = []
+
+  def send(self, data):
+    self.sent.append(data)
+
+  def receive(self, non_blocking=False):
+    return self.sent.pop(0) if self.sent else None
+
+
+def test_model_feed_reports_each_frame_to_the_planner():
+  image = np.full((feed.SIZE, feed.SIZE), 128, dtype=np.uint8)
+  vector = feed.maneuver_vector(nav_state(), 0., NOW)
+  model = NS(npy={'nav_map': None, 'navigation': None})
+  notes = Notes()
+  plan = feed.PlanFeed(notes)
+  inputs = feed.ModelFeed(Sock(feed.encode(NOW, image, vector)), notes)
+  assert not plan.live(NOW)
+
+  inputs.fill(model, {}, np.ones(8, np.float32), NOW + 1)
+  assert plan.live(NOW + 1) and plan.live(NOW + 1 + feed.APPLIED_AGE_NS)
+  assert not plan.live(NOW + 2 + feed.APPLIED_AGE_NS) and not plan.live(NOW)
+
+  inputs.fill(model, {}, np.ones(8, np.float32), NOW + feed.MAP_AGE_NS)
+  assert plan.live(NOW + feed.MAP_AGE_NS)
+  inputs.fill(model, {}, np.ones(8, np.float32), NOW + feed.MAP_AGE_NS + 1)
+  assert not plan.live(NOW + feed.MAP_AGE_NS + 1)
+
+  feed.ModelFeed(Sock(feed.encode(NOW, image, None)), notes).fill(model, {}, np.ones(8, np.float32), NOW)
+  assert plan.live(NOW)
+  feed.ModelFeed(Sock(feed.encode(NOW, None, vector)), notes).fill(model, {}, np.ones(8, np.float32), NOW)
+  assert not plan.live(NOW)
+
+  feed.ModelFeed(Sock(feed.encode(NOW, image, vector)), notes).fill(NS(npy={'desire': None}), {}, np.ones(8, np.float32), NOW)
+  assert notes.sent == []
+
+  class Broken:
+    def send(self, data):
+      raise OSError
+
+  filled = {}
+  feed.ModelFeed(Sock(feed.encode(NOW, image, vector)), Broken()).fill(model, filled, np.ones(8, np.float32), NOW)
+  assert filled['nav_map'] is image or (filled['nav_map'] == 128).all()
+
+
+def test_plan_feed_drops_guidance_on_bad_input():
+  class Failing:
+    def __init__(self, *notes):
+      self.notes = list(notes)
+
+    def receive(self, non_blocking=False):
+      note = self.notes.pop(0)
+      if isinstance(note, Exception):
+        raise note
+      return note
+
+  good = feed.APPLIED_HEADER.pack(NOW, True)
+  plan = feed.PlanFeed(Failing(good, OSError(), None, good, b'short', None))
+  assert plan.live(NOW)
+  assert not plan.live(NOW)
+  assert not plan.live(NOW)
+  assert plan.live(NOW)
+  assert not plan.live(NOW)
+  assert not plan.live(NOW)
+
+
+def test_plan_feed_open(monkeypatch):
+  from openpilot.cereal import messaging
+  monkeypatch.setattr(messaging, 'sub_sock', lambda endpoint, conflate: (endpoint, conflate))
+  assert feed.PlanFeed.open(NS(get_bool=lambda key: key == feed.PARAM)).sock == (feed.APPLIED, True)
+  assert feed.PlanFeed.open(NS(get_bool=lambda key: False)) is None
+
+
+@pytest.mark.parametrize('live,experimental,expected', [(True, True, True), (True, False, False), (False, True, False)])
+def test_planner_passes_guidance_only_in_experimental_mode(monkeypatch, live, experimental, expected):
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.values import CAR
+  from openpilot.common.constants import CV
+  from openpilot.selfdrive.controls.lib import longitudinal_planner
+  from openpilot.starpilot.longitudinal.tests.test_downhill_coast import DRIVE, Frame
+  from openpilot.starpilot.longitudinal.tests.test_downhill_coast import NOW as PLAN_NOW
+  seen = []
+  monkeypatch.setattr(longitudinal_planner, 'navigation_ceiling', lambda *args, **kwargs: seen.append(kwargs['model_guided']))
+  frame = Frame()
+  frame['selfdriveState'].experimentalMode = experimental
+  planner = longitudinal_planner.LongitudinalPlanner(CarInterface.get_non_essential_params(CAR.HONDA_CIVIC),
+                                                     init_v=float(frame['carState'].vEgo), init_a=.7,
+                                                     downhill_surplus_mps=5 * CV.MPH_TO_MS)
+  assert planner.navigation_model_guided is False
+  planner.navigation_model_guided = live
+  planner.update(frame, now_ns=PLAN_NOW, drive_id=DRIVE)
+  assert seen == [expected, expected]
 
 
 def test_map_picture(renderer):

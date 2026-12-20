@@ -155,6 +155,7 @@ class LongitudinalPlanner:
     tuning = developer_tuning or {}
     self.navigation_slowdown_percent = navigation_slowdown_percent
     self.navigation_auto_drive = navigation_auto_drive
+    self.navigation_model_guided = False
     self.downhill_surplus_mps = downhill_surplus_mps
     self.action_delay_override = tuning.get("delay")
     self.stop_speed = tuning.get("stop_speed", .3)
@@ -423,8 +424,9 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = False
     if curve.effective_mps is not None:
       v_cruise = curve.effective_mps
+    model_guided = self.navigation_model_guided and sm['selfdriveState'].experimentalMode
     navigation_target = (navigation_ceiling(sm, self.CP, sample_now_ns, v_cruise, slowdown_percent=self.navigation_slowdown_percent,
-                                         auto_drive=self.navigation_auto_drive)
+                                         auto_drive=self.navigation_auto_drive, model_guided=model_guided)
                          if profile_eligible else None)
     if navigation_target is not None:
       v_cruise = min(v_cruise, navigation_target)
@@ -542,7 +544,7 @@ class LongitudinalPlanner:
         downhill_error = downhill_speed_error(v_cruise, v_ego, cs.aEgo, orientation[1], limit=limit, delay=action_t)
         if downhill_error is not None and navigation_ceiling(
             sm, self.CP, sample_now_ns, limit + .25, slowdown_percent=self.navigation_slowdown_percent,
-            auto_drive=self.navigation_auto_drive) is not None:
+            auto_drive=self.navigation_auto_drive, model_guided=model_guided) is not None:
           downhill_error = None
     cruise_seed = self.a_cruise
     speed_step = False

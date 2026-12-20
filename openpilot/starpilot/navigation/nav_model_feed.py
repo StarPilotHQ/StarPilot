@@ -16,6 +16,9 @@ HEADER = struct.Struct('<Q??6x')  # monotonic ns, map valid, maneuver valid
 VECTOR_BYTES = (COMMANDS + 1) * 4
 PACKET_SIZE = HEADER.size + VECTOR_BYTES + SIZE * SIZE
 MAP_AGE_NS = 500_000_000
+APPLIED = 'navModelApplied'
+APPLIED_HEADER = struct.Struct('<Q?')  # monotonic ns of the model frame, map given to it
+APPLIED_AGE_NS = 200_000_000
 MANEUVER_AGE_NS = 2_000_000_000
 NAV_AGE_NS = MANEUVER_AGE_NS - MAP_AGE_NS  # what goes into a packet stays under the limit while the packet is held
 TURN_DESIRES = (1, 2, 5, 6)  # turn left/right and keep left/right: the map gives these instead
@@ -97,8 +100,9 @@ def decode(packet: bytes | None, now_ns: int) -> tuple[np.ndarray | None, np.nda
 class ModelFeed:
   """modeld's side: the latest packet, applied to a model's nav inputs every frame."""
 
-  def __init__(self, sock):
+  def __init__(self, sock, applied=None):
     self.sock = sock
+    self.applied = applied
     self.packet = None
 
   @classmethod
@@ -107,7 +111,7 @@ class ModelFeed:
       npy = getattr(model, 'npy', {})
       if enabled(params) and 'nav_map' in npy and 'navigation' in npy:
         from openpilot.cereal import messaging
-        return cls(messaging.sub_sock(ENDPOINT, conflate=True))
+        return cls(messaging.sub_sock(ENDPOINT, conflate=True), messaging.pub_sock(APPLIED))
     except Exception:
       pass
     return None
@@ -121,8 +125,42 @@ class ModelFeed:
       packet = None
     if packet is not None:
       self.packet = packet
-    image, vector = decode(self.packet, time.monotonic_ns() if now_ns is None else now_ns)
+    now_ns = time.monotonic_ns() if now_ns is None else now_ns
+    image, vector = decode(self.packet, now_ns)
     inputs['nav_map'] = 0. if image is None else image
     inputs['navigation'] = 0. if vector is None else vector
     if image is not None:
       desire[list(TURN_DESIRES)] = 0.
+    if self.applied is not None:
+      try:
+        self.applied.send(APPLIED_HEADER.pack(now_ns, image is not None))
+      except Exception:
+        pass
+
+
+class PlanFeed:
+  """plannerd's side: whether the model was given a route map on its latest frame."""
+
+  def __init__(self, sock):
+    self.sock = sock
+    self.stamp, self.valid = 0, False
+
+  @classmethod
+  def open(cls, params):
+    try:
+      if enabled(params):
+        from openpilot.cereal import messaging
+        return cls(messaging.sub_sock(APPLIED, conflate=True))
+    except Exception:
+      pass
+    return None
+
+  def live(self, now_ns: int | None = None) -> bool:
+    try:
+      note = self.sock.receive(non_blocking=True)
+      if note is not None:
+        self.stamp, self.valid = APPLIED_HEADER.unpack(note) if len(note) == APPLIED_HEADER.size else (0, False)
+    except Exception:
+      self.valid = False
+    now_ns = time.monotonic_ns() if now_ns is None else now_ns
+    return bool(self.valid and 0 <= now_ns - self.stamp <= APPLIED_AGE_NS)
