@@ -182,8 +182,16 @@ def test_raw_projection_owner_only_monitors_exact_ascm_pedal_profile(topology, a
   expected = topology == 'ascm' and not be and not release
   assert steering_raw_projection_owner(cp) == expected
   if expected:
+    from opendbc.car.gm.aol import lateral_request
+    command = car.CarControl.new_message(latActive=True)
+    assert lateral_request(cp, command)
     cp.alternativeExperience = 0
+    # The monitor still detects steering refusal with independent lateral disabled.
+    assert steering_raw_projection_owner(cp)
+    assert not lateral_request(cp, command)
+    cp.alternativeExperience = 0xFF
     assert not steering_raw_projection_owner(cp)
+    assert not lateral_request(cp, command)
 
 
 @pytest.mark.parametrize('sdgm', [False, True])

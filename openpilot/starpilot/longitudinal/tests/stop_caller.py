@@ -28,6 +28,7 @@ class StopCaller(unittest.TestCase):
     self.params.put_bool('ForceStops', True, block=True)
     self.owner = EnhancedStopRuntime(self.params)
     self.tick = 0
+    self.releases = 0
     self.drive = MONO - 1_000_000_000
 
   def cycle(self, *, stopped=False, position=None, velocity=None, should_stop=True,
@@ -68,14 +69,24 @@ class StopCaller(unittest.TestCase):
     sm = CallerFrame(payloads, stamp)
 
     def provider(follow):
-      return self.owner.sample(sm, self.cp, now_ns=now, now_boot_ns=boot, drive_id=self.drive, follow_seconds=follow, traffic_mode=False)
+      before = self.planner.output_a_target, self.planner.output_should_stop
+      held = self.owner.plan.should_stop
+      result = self.owner.sample(sm, self.cp, now_ns=now, now_boot_ns=boot, drive_id=self.drive, follow_seconds=follow, traffic_mode=False)
+      self.assertEqual(before, (self.planner.output_a_target, self.planner.output_should_stop))
+      if held and not result.should_stop:
+        self.assertEqual(result.model_ns, stamp)
+        self.releases += 1
+      return result
 
     self.planner.update(sm, now_ns=now, drive_id=self.drive, force_stop_provider=provider)
     self.assertEqual(self.planner.mpc.solution_status, 0)
     published = []
     self.planner.publish(sm, SimpleNamespace(send=lambda service, value: published.append(value)
                                              if service == 'longitudinalPlan' else None))
-    return self.planner.force_stop_plan.should_stop, published[-1].longitudinalPlan
+    plan = published[-1].longitudinalPlan
+    self.assertAlmostEqual(plan.aTarget, self.planner.output_a_target, delta=1e-6)
+    self.assertEqual(plan.shouldStop, self.planner.output_should_stop)
+    return self.planner.force_stop_plan.should_stop, plan
 
   def prime(self):
     for _ in range(45):

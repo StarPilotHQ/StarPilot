@@ -121,7 +121,7 @@ def test_vision_release_requires_continuous_corroboration_and_native_go(defect):
 
 
 @pytest.mark.parametrize('vision', [False, True])
-def test_niro_actual_cem_hold_releases_only_after_native_go(monkeypatch, vision):
+def test_niro_moving_lead_handoff_preserves_native_go(monkeypatch, vision):
   from opendbc.car.hyundai.values import CAR
   from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
   case = green.StopCaller(methodName='runTest')
@@ -145,22 +145,14 @@ def test_niro_actual_cem_hold_releases_only_after_native_go(monkeypatch, vision)
             lead.from_dict(get_RadarState_from_vision(raw, payloads['carState'].vEgo, model.velocity.x[0], raw.prob))
       return payloads
     monkeypatch.setattr(green, 'serialized_scene', moving_lead)
-    observations = []
-    original_sample = StoppedLeadRelease.sample
-    def observed(owner, sm, cp, planner, detector, **kwargs):
-      before = float(planner.output_a_target), bool(planner.output_should_stop)
-      released = original_sample(owner, sm, cp, planner, detector, **kwargs)
-      observations.append((released, before, float(planner.output_a_target), bool(planner.output_should_stop)))
-      return released
-    monkeypatch.setattr(StoppedLeadRelease, 'sample', observed)
+    releases = case.releases
     results = []
     for motion in samples:
       held, plan = case.cycle(stopped=True, position=motion['model']['position']['x'],
         velocity=motion['model']['velocity']['x'], should_stop=False,
         desired_accel=motion['model']['action']['desiredAcceleration'], lead=True)
       results.append((held, plan.shouldStop, plan.aTarget))
-    assert any(released for released, _, _, _ in observations), (observations, results)
-    assert all(before == (target, stop) for _, before, target, stop in observations)
+    assert case.releases > releases, results
     assert any(not held and not stop and target > .1 for held, stop, target in results)
     assert not case.owner.light.committed
   finally:

@@ -43,7 +43,7 @@ test("global search reads every current settings section and nested page, then r
   assert.deepEqual(state.entries, [])
 })
 
-test("changing driving mode refreshes an open search and clears a closed search", (t) => {
+test("search clears on access loss and removes viewport listeners on unmount", (t) => {
   const listeners = new EventTarget()
   t.mock.method(listeners, "addEventListener")
   t.mock.method(listeners, "removeEventListener")
@@ -58,18 +58,24 @@ test("changing driving mode refreshes an open search and clears a closed search"
     t.after(() => original ? Object.defineProperty(globalThis, property, original) : delete globalThis[property])
   }
   const index = { stop: t.mock.fn(), load: t.mock.fn() }
-  const search = { state: { open: false }, onOutsidePointer() {}, index, settingsEnabled: true, showResults: true }
+  const search = { state: { open: true }, measure: t.mock.fn(), close: t.mock.fn(), onOutsidePointer() {}, index }
   ToggleSearch.mounted.call(search)
-  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  listeners.dispatchEvent(new Event("resize"))
+  assert.equal(search.measure.mock.callCount(), 1)
+  ToggleSearch.watch.settingsEnabled.call(search, false)
   assert.equal(index.stop.mock.callCount(), 1)
-  assert.equal(index.load.mock.callCount(), 1)
-  search.showResults = false
-  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  ToggleSearch.watch.enabled.call(search, false)
   assert.equal(index.stop.mock.callCount(), 2)
-  assert.equal(index.load.mock.callCount(), 1)
+  assert.equal(search.close.mock.callCount(), 1)
+  search.state.open = false
+  listeners.dispatchEvent(new Event("scroll"))
+  assert.equal(search.measure.mock.callCount(), 1)
   ToggleSearch.beforeUnmount.call(search)
-  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  search.state.open = true
+  listeners.dispatchEvent(new Event("resize"))
+  assert.equal(search.measure.mock.callCount(), 1)
   assert.equal(index.stop.mock.callCount(), 3)
+  assert.equal(index.load.mock.callCount(), 0)
 })
 
 test("search revokes cached labels on unauthorized response and ignores late reads", async () => {

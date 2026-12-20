@@ -92,7 +92,11 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
       self.assertEqual(state.row_level(rows[key]), SettingLevel.SIMPLE)
     for page in ("slc", "curve", "wheel", "data", "power"):
       state = snapshot(page)
-      self.assertTrue(all(state.row_level(row) == SettingLevel.SIMPLE for row in state.rows))
+      advanced_keys = {"SLCVisionMinimumMPH"} if page == "slc" else set()
+      self.assertEqual({row.key for row in state.rows if state.row_level(row) != SettingLevel.SIMPLE}, advanced_keys)
+      for row in state.rows:
+        if row.key in advanced_keys:
+          self.assertEqual(state.row_level(row), SettingLevel.ADVANCED)
 
   def test_bolt_wheel_menu_exposes_only_received_buttons(self):
     from opendbc.car.gm.tests.test_bolt_pedal import params

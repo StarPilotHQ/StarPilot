@@ -15,6 +15,8 @@ ROOT = os.path.join(HERE, "../../")
 IGNORED_PATHS = (
   'board/obj',
   'board/body',
+  # test_misra.sh excludes vendor inc/ diagnostics for both MCU families.
+  'board/stm32f4/inc',
   'board/stm32h7/inc',
   'board/fake_stm.h',
 
@@ -64,6 +66,10 @@ for p in patterns:
 
 # sample to keep CI fast, but always include the no-mutation case
 mutations = [mutations[0]] + rng.sample(mutations[1:], min(2, len(mutations) - 1))
+
+# Exercise rule 14.4 in F4 code that is compiled into the main firmware.
+mutations.append(("board/stm32f4/llbxcan.h", "$a void test(int len) { if (len - 8) {;} }", True))
+
 
 def run_mutation(fn, patch, should_fail):
   with tempfile.TemporaryDirectory() as tmp:

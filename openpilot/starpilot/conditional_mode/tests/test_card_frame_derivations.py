@@ -238,7 +238,7 @@ def test_actual_card_adoption_and_multiple_consumers_keep_live_authority(full_op
       axis, _, command = drive(4)
       assert receive(now, axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
       assert worker.view.verdict(worker.view.current, now_mono_ns=now, drive_id=NOW - 1_000_000_000).status == 'unavailable_document'
-      assert card.manual_receipt is None and card.traffic_receipt is None and card.switchback_receipt is None
+      assert not hasattr(card, "manual_receipt") and card.traffic_receipt is None and card.switchback_receipt is None
       assert axis.lateralActive and command.latActive
       assert bool(axis.longitudinalActive) is full_op and bool(command.longActive) is full_op
   finally:

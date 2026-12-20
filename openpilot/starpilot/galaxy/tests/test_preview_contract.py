@@ -45,7 +45,7 @@ class PreviewContractTest(unittest.TestCase):
     self.assertIn('./api/plots/live', scripts)
     self.assertFalse(re.search(r"\bWebSocket\b", scripts))
     xhr_sources = [path.name for path in (WEB / "js").glob("*.js") if re.search(r"\bXMLHttpRequest\b", path.read_text())]
-    self.assertEqual(xhr_sources, ["starport.js"])
+    self.assertEqual(xhr_sources, ["package-install.js"])
     self.assertFalse(re.search(r"[\"']/embed", scripts))
     self.assertFalse(re.search(r"<iframe|createElement\s*\(\s*[\"']iframe", scripts))
     self.assertIn("No operation was attempted.", scripts)

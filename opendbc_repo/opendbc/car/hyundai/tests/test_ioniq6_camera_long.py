@@ -57,7 +57,7 @@ def test_camera_scc_factory_offers_long_without_hda2_takeover(offset):
 
 @pytest.mark.parametrize('offset', (0, 4))
 def test_external_hda2_settings_require_opt_in_without_claiming_stock_acc_authority(offset):
-  _, stock, _ = ioniq6_profiles(bus_offset=offset, alternate=True)
+  _, stock, candidate = ioniq6_profiles(bus_offset=offset, alternate=True)
   with TemporaryDirectory() as root:
     params = Params(root)
     params.put_bool('ExperimentalMode', True, block=True)
@@ -85,7 +85,8 @@ def test_external_hda2_settings_require_opt_in_without_claiming_stock_acc_author
     ui = SimpleNamespace(CP=stock, has_longitudinal_control=False, update_params=lambda: None)
     with patch.object(toggles, 'ui_state', ui):
       panel._update_toggles()
-    assert stock.alphaLongitudinalAvailable and not stock.openpilotLongitudinalControl
+    assert candidate.alphaLongitudinalAvailable and candidate.openpilotLongitudinalControl and not candidate.pcmCruise
+    assert not stock.alphaLongitudinalAvailable and not stock.openpilotLongitudinalControl and stock.pcmCruise
     assert not panel._long_personality_setting.action_item.enabled
     assert not params.get_bool('AlphaLongitudinalEnabled')
     assert params.get_bool('ExperimentalMode')
