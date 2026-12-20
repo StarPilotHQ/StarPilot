@@ -197,12 +197,13 @@ class WheelPublisher:
     return changed or bool(media.samples and held)
 
   def observe(self, params, cp, state, *, now_ns, drive_id, media=None, blocked_keys=frozenset()):
+    buttons = state.buttonEvents
     self.suppress_distance_release = any(event.type == structs.CarState.ButtonEvent.Type.gapAdjustCruise and not event.pressed
-                                         for event in state.buttonEvents)
+                                         for event in buttons)
     # Repeated neutral packets are not button edges. Keep held-input audits,
     # periodic held-input audits, and the final read before emitted commands below.
     media_edge = self.media_audit_needed(media)
-    edge = bool(state.buttonEvents) or media_edge
+    edge = bool(buttons) or media_edge
     held = self.paddle_held or any(tracker.distance_held or tracker.media_held is not None
                                     for tracker in (self.tracker, self.cancel_tracker, self.main_tracker))
     audit = self.mapping is None or drive_id != self.drive or edge or held and now_ns - self.checked_ns >= 1_000_000_000
@@ -228,7 +229,7 @@ class WheelPublisher:
       self.paddle_held = self.paddle_armed = False
       self.drive, self.mapping = drive_id, mapping
     gestures = [(key_for(gesture), gesture) for gesture in self.tracker.observe(
-      state, media if ioniq6_media_eligible(cp) else None)]
+      state, media if media is not None and ioniq6_media_eligible(cp) else None)]
     for tracker, source, keys in ((self.cancel_tracker, structs.CarState.ButtonEvent.Type.cancel, KEYS[5:8]),
                                    (self.main_tracker, structs.CarState.ButtonEvent.Type.mainCruise, KEYS[1:2])):
       if source == structs.CarState.ButtonEvent.Type.cancel and cp.brand == 'gm':
@@ -238,21 +239,25 @@ class WheelPublisher:
           continue
       if not any(mapping[key] in DELIVERED_ACTIONS for key in keys):
         continue
-      copy = structs.CarState(canValid=state.canValid, canTimeout=state.canTimeout)
-      copy.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.gapAdjustCruise,
-                                                      pressed=event.pressed)
-                           for event in state.buttonEvents if event.type == source]
-      for gesture in tracker.observe(copy.as_reader()):
+      # Even without edges the tracker must count held frames and observe neutral.
+      sample = state
+      if buttons:
+        copy = structs.CarState(canValid=state.canValid, canTimeout=state.canTimeout)
+        copy.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.gapAdjustCruise,
+                                                         pressed=event.pressed)
+                             for event in buttons if event.type == source]
+        sample = copy.as_reader()
+      for gesture in tracker.observe(sample):
         index = (Press.SHORT, Press.LONG, Press.VERY_LONG).index(gesture.press)
         if index < len(keys):
           gestures.append((keys[index], gesture))
     paddle_commands = []
-    paddle_edge = any(event.type == structs.CarState.ButtonEvent.Type.altButton2 for event in state.buttonEvents)
+    paddle_edge = any(event.type == structs.CarState.ButtonEvent.Type.altButton2 for event in buttons)
     paddle_allowed = ((self.paddle_held or paddle_edge) and mapping[PADDLE_KEY] == 8 and PADDLE_KEY not in blocked_keys and
                       paddle_bookmark_available(params, cp) and read_saved(params, PADDLE_KEY, 8) == (b"8", True))
     # Audit every held sample, so enabling pause even briefly cancels this press.
     self.paddle_armed &= paddle_allowed
-    for event in state.buttonEvents:
+    for event in buttons:
       if event.type != structs.CarState.ButtonEvent.Type.altButton2:
         continue
       if event.pressed:
