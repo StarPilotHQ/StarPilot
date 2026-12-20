@@ -842,7 +842,8 @@ def main(demo=False):
                 navigation_turn=signal_turn or following_route,
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
                                                                        corolla=navigation_turn.corolla),
-                turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla))
+                turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla,
+                                              model_guided=nav_inputs is not None and nav_inputs.map_given))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 

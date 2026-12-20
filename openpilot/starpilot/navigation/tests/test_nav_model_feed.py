@@ -110,6 +110,7 @@ def test_model_feed_fill():
   model.npy['nav_map'][:] = filled['nav_map']
   model.npy['navigation'][:] = filled['navigation']
   assert (model.npy['nav_map'] == 128).all() and model.npy['navigation'][0, 10] == 1
+  assert inputs.map_given
   np.testing.assert_array_equal(desire, [1, 0, 0, 1, 1, 0, 0, 1])
 
   held, desire = {}, np.ones(8, np.float32)
@@ -118,6 +119,7 @@ def test_model_feed_fill():
   stale, desire = {}, np.ones(8, np.float32)
   inputs.fill(model, stale, desire, NOW + feed.MAP_AGE_NS + 1)
   assert stale == {'nav_map': 0., 'navigation': 0.} and desire.all()
+  assert not inputs.map_given
 
   no_map, desire = {}, np.ones(8, np.float32)
   feed.ModelFeed(Sock(feed.encode(NOW, None, vector))).fill(model, no_map, desire, NOW)

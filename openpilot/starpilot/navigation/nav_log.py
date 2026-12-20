@@ -39,6 +39,7 @@ KINDS = frozenset(('turn', 'end of road', 'fork', 'merge', 'on ramp', 'off ramp'
                    'exit roundabout', 'exit rotary', 'arrive', 'depart', 'continue', 'new name', 'notification'))
 SIDES = frozenset(('straight', 'slightright', 'right', 'sharpright', 'uturn', 'sharpleft', 'left', 'slightleft'))
 STATUS = re.compile(r"[A-Za-z0-9]{1,24}")
+NAV_STATUS = frozenset(('guiding', 'routing', 'noDestination', 'waitingForLocation', 'waitingForPhone', 'arrived', 'needsKey'))
 _test_writes = False
 
 
@@ -189,7 +190,12 @@ def side_word(value) -> str:
 
 
 def status_word(value) -> str:
+  """A name from one of our own enums."""
   return value if isinstance(value, str) and STATUS.fullmatch(value) else ""
+
+
+def nav_word(value) -> str:
+  return value if value in NAV_STATUS else "other" if value else ""
 
 
 def _number(value, digits: int = 2):
@@ -272,7 +278,7 @@ class Recorder:
         sent=self.sent, maps=self.maps, maneuvers=self.maneuvers,
         draw_ms=_number(self.draw_sum / self.sent, 1) if self.sent else None, draw_max_ms=_number(self.draw_max, 1) if self.sent else None,
         model_frames=self.frames, model_maps=self.applied, map_age_max_ms=self.age_ms,
-        nav=status_word(nav.status) if nav is not None else "", kind=kind_word(step.maneuverType) if guiding else "",
+        nav=nav_word(nav.status) if nav is not None else "", kind=kind_word(step.maneuverType) if guiding else "",
         side=side_word(step.maneuverModifier) if guiding else "", dist_m=distance,
         v=_number(cs.vEgo), a=_number(cs.aEgo), blinker="L" if cs.leftBlinker else "R" if cs.rightBlinker else "", gas=bool(cs.gasPressed), brake=bool(cs.brakePressed),
         wheel_deg=_number(cs.steeringAngleDeg, 1), torque=_number(cs.steeringTorque, 0), hands=bool(cs.steeringPressed),
