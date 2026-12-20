@@ -40,6 +40,13 @@ def letterbox_hw(image: np.ndarray, target_hw: tuple[int, int] = DETECTOR_INPUT_
 def preprocess_nchw(image_bgr: np.ndarray, target_hw: tuple[int, int]) -> tuple[np.ndarray, float, int, int]:
   bordered, ratio, pad_x, pad_y = letterbox_hw(image_bgr, target_hw)
   cv2 = require_cv2()
+  if bordered.dtype == np.uint8 and bordered.ndim == 3 and bordered.shape[2] == 3:
+    # The DSP input table already contains the exact float32 normalization for each byte.
+    tensor = np.empty((1, 3, *bordered.shape[:2]), dtype=np.float32)
+    for channel, plane in enumerate(reversed(cv2.split(bordered))):
+      cv2.LUT(plane, BGR_INPUT_LUT[:, channel], dst=tensor[0, channel])
+    return tensor, ratio, pad_x, pad_y
+
   rgb = cv2.cvtColor(bordered, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
   norm = ((rgb - np.asarray(IMAGENET_MEAN, np.float32)) / np.asarray(IMAGENET_STD, np.float32)).transpose(2, 0, 1)[None, ...]
   return (np.ascontiguousarray(norm, dtype=np.float32), ratio, pad_x, pad_y)

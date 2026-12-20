@@ -4,10 +4,21 @@ from unittest.mock import patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import model
+from openpilot.starpilot.speed_limits.vision import model, pan96
 
 
 class TestProposalDecode(unittest.TestCase):
+  @unittest.skipIf(model.cv2 is None, "OpenCV is required for PAN96 preprocessing")
+  def test_pan96_normalizes_every_byte_in_rgb_order(self):
+    ramp = np.arange(256, dtype=np.uint8).reshape(16, 16)
+    image = np.stack((ramp, ramp.T, 255 - ramp), axis=-1)
+    tensor, ratio, px, py = pan96.preprocess_nchw(image, (16, 16))
+    rgb = image[:, :, ::-1].astype(np.float32) / 255.0
+    normalized = (rgb - np.asarray(pan96.IMAGENET_MEAN, np.float32)) / np.asarray(pan96.IMAGENET_STD, np.float32)
+    self.assertEqual((ratio, px, py), (1.0, 0, 0))
+    self.assertTrue(tensor.flags.c_contiguous)
+    np.testing.assert_array_equal(tensor, normalized.transpose(2, 0, 1)[None])
+
   @staticmethod
   def decode(predictions, threshold=0.06):
     core = model.VisionModelCore.__new__(model.VisionModelCore)
