@@ -55,9 +55,9 @@ from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApp
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
 from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 
-A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
-A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
-J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
+A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
+A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
+J_CRUISE_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2
 CRUISE_ACCEL_RESPONSE_TIME = 2.0
@@ -73,10 +73,10 @@ NATIVE_PLAN_INPUTS = ('carControl', 'carState', 'controlsState', 'vehicleParamet
                       'radarState', 'modelV2', 'selfdriveState')
 
 # Lookup table for turns
-_A_TOTAL_MAX_V = [1.7, 3.2]
-_A_TOTAL_MAX_BP = [20., 40.]
-_TAKEOFF_TOTAL_BP = [0., 5., 10., 20., 40.]
-_TAKEOFF_TOTAL_MAX = [3.5, 3.5, 3.5, 1.7, 3.2]
+_A_TOTAL_MAX_V = np.array([1.7, 3.2])
+_A_TOTAL_MAX_BP = np.array([20., 40.])
+_TAKEOFF_TOTAL_BP = np.array([0., 5., 10., 20., 40.])
+_TAKEOFF_TOTAL_MAX = np.array([3.5, 3.5, 3.5, 1.7, 3.2])
 
 def get_max_accel(v_ego, faster_takeoffs=False):
   max_accel = np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS)
@@ -741,7 +741,7 @@ class LongitudinalPlanner:
         stopping=self.output_should_stop, accel_min=ACCEL_MIN, active=profile_eligible and not reset_state)
     if model_y_no_lead_takeoff and not reset_state and not self.output_should_stop and abs(v_ego) <= MIN_ALLOW_THROTTLE_SPEED:
       # Cruise can be preloaded while CEM holds the brakes. Ramp from the published target when it releases.
-      output_a_target = min(output_a_target, max(0., a_prev) + J_CRUISE_VALS[0] * self.dt)
+      output_a_target = min(output_a_target, max(0., a_prev) + float(J_CRUISE_VALS[0]) * self.dt)
     self.output_a_target = clip_float64(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
 
     self.extra_boost_mps2 = 0.
