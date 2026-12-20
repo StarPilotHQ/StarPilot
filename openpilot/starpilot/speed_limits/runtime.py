@@ -387,7 +387,7 @@ class Runtime:
     considered = sel.select_limit(observations, policy).considered
     if self._offered not in considered:
       self._seen.clear()  # nothing offered yet, or its source was switched off: every current number is new
-    fresh = dict.fromkeys(sel.Source, acc.Observation(acc.ObservationKind.ABSENT))
+    fresh = None
     for source in considered:
       observation = observations[source]
       candidate = observation.candidate
@@ -395,11 +395,14 @@ class Runtime:
         self._seen.pop(source, None)  # only the dashboard reports "no sign"; its next number is new
       elif observation.kind is acc.ObservationKind.VALID and candidate is not None and candidate.speed_mps != self._seen.get(source):
         self._seen[source] = candidate.speed_mps
+        if fresh is None:
+          fresh = dict.fromkeys(sel.Source, acc.Observation(acc.ObservationKind.ABSENT))
         fresh[source] = observation
     # Saved source order only breaks ties between numbers that arrive together.
-    newest = sel.select_limit(fresh, policy).selected_source
-    if newest is not None:
-      self._offered = newest
+    if fresh is not None:
+      newest = sel.select_limit(fresh, policy).selected_source
+      if newest is not None:
+        self._offered = newest
     if self._offered in considered:
       return replace(policy, mode=sel.SelectionMode.ORDERED, slots=(self._offered, None))
     return policy
