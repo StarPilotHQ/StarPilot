@@ -14,6 +14,8 @@ SERVICE = 'starpilotNavigation'
 MAX_AGE_NS = 2_500_000_000
 NAVIGATION_BRAKE_MAGNITUDE = 1.0
 TARGET_MPH = {'uturn': 5., 'sharpLeft': 10., 'sharpRight': 10., 'left': 14., 'right': 14.}
+# A model that is being fed the route slows for the turn itself; these only catch a turn it missed.
+MODEL_GUIDED_MPH = TARGET_MPH | {'sharpLeft': 14., 'sharpRight': 14., 'left': 20., 'right': 20.}
 LEFT, RIGHT = ('left', 'sharpLeft'), ('right', 'sharpRight')
 BRANCHES = ('fork', 'off ramp', 'on ramp', 'ramp', 'exit')
 KEEP_DISTANCE_M = 300.
@@ -136,10 +138,12 @@ def turn_desire(sm, now_ns: int, current_desire, *, supported: bool, corolla: bo
   return current_desire
 
 
-def turn_target(maneuver, min_steer_speed: float, *, blank_side: bool = False, auto_drive: bool = False) -> float | None:
+def turn_target(maneuver, min_steer_speed: float, *, blank_side: bool = False, auto_drive: bool = False,
+                model_guided: bool = False) -> float | None:
   kind, modifier = kind_of(maneuver), maneuver.maneuverModifier
   turn = kind in TURN_KINDS if auto_drive else kind == 'turn'
-  target = TARGET_MPH.get(modifier or ('left' if blank_side else '')) if turn else None
+  speeds = MODEL_GUIDED_MPH if model_guided and modifier else TARGET_MPH
+  target = speeds.get(modifier or ('left' if blank_side else '')) if turn else None
   if modifier == 'uturn' or 'uturn' in kind or 'u-turn' in kind:
     target = 5.
   elif 'roundabout' in kind or 'rotary' in kind:
@@ -180,8 +184,8 @@ def route_side_curvature(model, direction: int) -> float | None:
 
 def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, *,
                traveled: float = 0., distance: float | None = None, blank_side: bool = False,
-               auto_drive: bool = False, model=None) -> float | None:
-  target = turn_target(maneuver, min_steer_speed, blank_side=blank_side, auto_drive=auto_drive)
+               auto_drive: bool = False, model=None, model_guided: bool = False) -> float | None:
+  target = turn_target(maneuver, min_steer_speed, blank_side=blank_side, auto_drive=auto_drive, model_guided=model_guided)
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
     return None
@@ -201,7 +205,7 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
 
 
 def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT,
-                   auto_drive: bool = False) -> float | None:
+                   auto_drive: bool = False, model_guided: bool = False) -> float | None:
   corolla = corolla_routing(CP)
   auto_drive = auto_drive and corolla
   nav = current_instruction(sm, now_ns, corolla=corolla)
@@ -227,12 +231,12 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
   for instruction, turn_model in ((nav.instruction, model), (nav.nextManeuver, None)):
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
-                        blank_side=corolla, auto_drive=auto_drive, model=turn_model)
+                        blank_side=corolla, auto_drive=auto_drive, model=turn_model, model_guided=model_guided)
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
       if not corolla:
         break
-  hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive else None
+  hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided else None
   if hold is not None and hold + .25 < cruise_mps and (ceiling is None or hold < ceiling):
     ceiling = hold
   return ceiling

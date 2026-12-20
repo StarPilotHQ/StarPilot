@@ -636,6 +636,43 @@ def test_turn_signal_needs_a_nudge_to_change_lanes(turn_signal):
     assert helper.lane_change_state == log.LaneChangeState.laneChangeStarting
 
 
+@pytest.mark.parametrize('kind,modifier,mph,guided', [('turn', 'right', 14., 20.), ('turn', 'left', 14., 20.), ('end of road', 'left', 14., 20.),
+                                                      ('turn', 'sharpRight', 10., 14.), ('turn', 'uturn', 5., 5.),
+                                                      ('arrive', 'straight', 10., 10.)])
+def test_model_guided_turn_keeps_a_looser_ceiling(sm, corolla, kind, modifier, mph, guided):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=5.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(mph * CV.MPH_TO_MS)
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True, model_guided=True) == pytest.approx(guided * CV.MPH_TO_MS)
+
+
+def test_model_guided_turn_of_unknown_side_keeps_the_rule(sm, corolla):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='', distanceMeters=5.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True, model_guided=True) == pytest.approx(14 * CV.MPH_TO_MS)
+
+
+def test_model_guided_turn_without_auto_drive(sm):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction.distanceMeters = 5.
+  assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(14 * CV.MPH_TO_MS)
+  assert cruise_ceiling(sm, CP, NOW, 30., model_guided=True) == pytest.approx(20 * CV.MPH_TO_MS)
+
+
+def test_model_guided_turn_may_speed_up_close_to_the_turn(sm, corolla):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=60.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  sm['carState'].vEgo = 9.
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(9.)
+  profile = turn_speed(nav.instruction, 0., auto_drive=True, model_guided=True)
+  assert profile > turn_speed(nav.instruction, 0., auto_drive=True) > 9.
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True, model_guided=True) == pytest.approx(profile)
+
+
 @pytest.mark.parametrize('distance,v,expected', [(100., 8., 8.), (60., 10., 10.), (101., 8., None), (60., 5., None)])
 def test_auto_drive_does_not_speed_up_close_to_the_turn(sm, corolla, distance, v, expected):
   nav = sm['starpilotNavigation'].navigation
