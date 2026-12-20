@@ -747,7 +747,8 @@ class SelectiveSignals:
     gray = cv2.cvtColor(window, cv2.COLOR_BGR2GRAY)
     enlarged = cv2.resize(gray, (0, 0), fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
     blurred = cv2.GaussianBlur(enlarged, (3, 3), 0)
-    scale = float(np.percentile(blurred, 95.0) - np.percentile(blurred, 5.0))
+    low, high = np.percentile(blurred, (5., 95.))
+    scale = float(high - low)
     if scale < 14:
       return box
     edges = cv2.Canny(blurred, max(6.0, 0.15 * scale), max(18.0, 0.42 * scale))
