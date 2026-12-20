@@ -1282,6 +1282,22 @@
       "source_url": "https://huggingface.co/commaai/openpilot_driving_models/tree/main/96244b1f-6c4e-4adc-848d-eccd0b44b182/12800",
       "uses_external_gpu": true,
       "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "660e5719d8790a1718dd9640e43c39580459d3b8d7a65805edee7f74970784bd",
+      "artifact_size": 801840347,
+      "community_favorite": false,
+      "id": "springbock_nav",
+      "name": "Springbock Nav",
+      "released": "2026-12-20",
+      "series": "OP Series",
+      "source_sha256": {
+        "springbock_nav_c1.onnx": "8d67e9bfbd00cf6dab79ce57d6084d9950fbc379124275f547c7a47c22a9e361"
+      },
+      "uses_external_gpu": true,
+      "version": "v16"
     }
   ]
 }
