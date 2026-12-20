@@ -1641,6 +1641,9 @@ class Car(VehicleKeepalive):
     pending_hda2 = (isinstance(self.vehicle_startup.owner, GenericHDA2Startup) and
                         self.vehicle_startup.owner.outcome is Outcome.PENDING)
     startup_owner = self.vehicle_startup.owner
+    if isinstance(startup_owner, GenericHDA2Startup) and startup_owner.outcome is Outcome.STOCK_RESTART_PENDING:
+      self.publish_sendcan([], valid=False)
+      return
     if initialize_only and (pending_hda2 or
                             (self.mixed_startup_keepalive() and (startup_owner is None or startup_owner.pending_target))):
       # Fresh disabled controls alone are insufficient: finish the host's
@@ -1672,6 +1675,10 @@ class Car(VehicleKeepalive):
           self.publish_sendcan([], valid=False)
           return
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
+        if classic.outcome is Outcome.STOCK_RESTART_PENDING:
+          cloudlog.error("Carnival ADAS rejected Alpha Long (0x22), waiting for factory cruise in Park")
+          self.publish_sendcan([], valid=False)
+          return
       elif mixed is not None and mixed.pending_target:
         now = time.monotonic_ns()
         current = (self.sm.seen['carControl'] and self.sm.alive['carControl'] and self.sm.valid['carControl'] and
@@ -1910,6 +1917,15 @@ class Car(VehicleKeepalive):
 
     if self.vehicle_startup.owner is not None:
       self.vehicle_startup.maintain(configured=self.startup_panda_configured())
+      owner = self.vehicle_startup.owner
+      if not self.ci_initialized and getattr(owner, 'stock_monitor', None) is not None:
+        if (owner.stock_restart_ready(self._deferred_radar_can, time.clock_gettime_ns(time.CLOCK_BOOTTIME)) and
+            self.startup_diagnostic_admission()):
+          # Restart all consumers together. Never rewrite the published CP in place.
+          self.params.put_bool("AlphaLongitudinalEnabled", False, block=True)
+          if not self.params.get_bool("AlphaLongitudinalEnabled"):
+            self.params.put_bool("OnroadCycleRequested", True, block=True)
+            owner.stock_monitor = None
     self.state_publish(CS, RD)
 
     if (self.ioniq6_startup_keepalive() and not self.ci_initialized and
