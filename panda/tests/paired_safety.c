@@ -4,12 +4,12 @@
 #include <stdbool.h>
 #include <string.h>
 static uint32_t now_us;
-uint32_t microsecond_timer_get(void) { return now_us; }
+uint32_t board_microsecond_timer_get(void) { return now_us; }
 #include "board/paired_safety.h"
 static unsigned emitted;
 static CANPacket_t frames[2];
 void can_set_checksum(CANPacket_t *packet) { packet->checksum = 0U; }
-void can_send(CANPacket_t *msg, uint8_t bus, bool checked) {
+void board_can_send(CANPacket_t *msg, uint8_t bus, bool checked) {
   assert(checked && bus == msg->bus && emitted < 2);
   frames[emitted++] = *msg;
 }

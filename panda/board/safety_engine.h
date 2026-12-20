@@ -3,15 +3,17 @@
 #include "opendbc/safety/can_tx.h"
 
 static SafetyEvent safety_event;
-static void stage_internal_send(CANPacket_t *packet, uint8_t bus, bool skip);
-#define microsecond_timer_get() (safety_event.now)
-#define can_send stage_internal_send
+// Each safety engine reads the same sampled time and stages its own emissions.
+// Only the paired driver may commit matching emissions to hardware.
+uint32_t microsecond_timer_get(void);
+uint32_t microsecond_timer_get(void) {
+  return safety_event.now;
+}
+
 #include "opendbc/safety/safety.h"
 #include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
-#undef can_send
-#undef microsecond_timer_get
 
-static void stage_internal_send(CANPacket_t *packet, uint8_t bus, bool skip) {
+void can_send(CANPacket_t *packet, uint8_t bus, bool skip) {
   SafetyEmissions *out = &safety_event.emissions;
   if (skip || (bus != packet->bus) || (out->count >= 2U)) {
     out->overflow = true;

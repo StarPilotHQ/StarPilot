@@ -147,7 +147,7 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       break;
     // **** 0xa8: get microsecond timer
     case 0xa8:
-      time = microsecond_timer_get();
+      time = board_microsecond_timer_get();
       resp[0] = (time & 0x000000FFU);
       resp[1] = ((time & 0x0000FF00U) >> 8U);
       resp[2] = ((time & 0x00FF0000U) >> 16U);

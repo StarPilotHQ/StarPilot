@@ -9,7 +9,8 @@
 static bool vw_mqb_isolate_engagement = false;
 #endif
 
-static safety_config volkswagen_mqb_init(uint16_t param) {
+static safety_config volkswagen_mqb_init(uint16_t requested_param) {
+  uint16_t param = requested_param;
 #ifdef ALLOW_DEBUG
   // Only the gateway flag changes forwarding. Use the original authority checks for each transmission.
   vw_mqb_isolate_engagement = (((unsigned int)alternative_experience == 0U) && (param == 0x41U)) ||

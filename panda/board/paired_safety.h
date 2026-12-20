@@ -1,6 +1,8 @@
 #pragma once
 #include "board/safety_engine.h"
 
+void board_can_send(CANPacket_t *packet, uint8_t bus, bool skip);
+
 static volatile bool redundancy_fault = false;
 
 static bool consistent(bool agree) {
@@ -26,7 +28,7 @@ static bool frames_match(const CANPacket_t *a, const CANPacket_t *b) {
 }
 
 static bool paired_rx(const CANPacket_t *msg) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   SafetyEmissions a;
   SafetyEmissions b;
   bool secondary = dual_secondary.rx(msg, now, &b);
@@ -38,14 +40,14 @@ static bool paired_rx(const CANPacket_t *msg) {
   bool agreed = consistent(same);
   if (agreed && primary) {
     for (uint8_t i = 0U; i < a.count; i++) {
-      can_send(&a.frames[i], a.frames[i].bus, true);
+      board_can_send(&a.frames[i], a.frames[i].bus, true);
     }
   }
   return agreed && primary;
 }
 
 static bool paired_tx(CANPacket_t *msg) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   CANPacket_t other = *msg;
   bool secondary = dual_secondary.tx(&other, now);
   bool primary = run_tx(msg, now);
@@ -53,7 +55,7 @@ static bool paired_tx(CANPacket_t *msg) {
 }
 
 static int paired_forward(const CANPacket_t *msg, CANPacket_t *out, bool *replaced) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   CANPacket_t other = {0};
   bool changed = false;
   *out = (CANPacket_t){0};
@@ -64,7 +66,7 @@ static int paired_forward(const CANPacket_t *msg, CANPacket_t *out, bool *replac
 }
 
 static int paired_setup(uint16_t mode, uint16_t param) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   int secondary = dual_secondary.setup(mode, param, now);
   int primary = run_setup(mode, param, now);
   bool matched = consistent(primary == secondary);
@@ -72,21 +74,21 @@ static int paired_setup(uint16_t mode, uint16_t param) {
 }
 
 static uint8_t paired_permissions(void) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   uint8_t secondary = dual_secondary.permissions(now);
   uint8_t primary = read_permissions(now);
   return consistent(primary == secondary) ? primary : 0U;
 }
 
 static uint8_t paired_requests(void) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   uint8_t secondary = dual_secondary.requests(now);
   uint8_t primary = read_requests(now);
   return consistent(primary == secondary) ? primary : 0U;
 }
 
 static void paired_request(uint8_t mask) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   dual_secondary.request(mask, now);
   run_request(mask, now);
   (void)consistent(true);
@@ -110,7 +112,7 @@ static bool safety_state_matches(void) {
 }
 
 static void paired_tick(void) {
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   dual_secondary.tick(now);
   run_tick(now);
   (void)consistent(safety_state_matches());

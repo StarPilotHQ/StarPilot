@@ -192,7 +192,7 @@ void can_rx(uint8_t can_number) {
       }
       can_set_checksum(&to_send);
 
-      can_send(&to_send, bus_fwd_num, true);
+      board_can_send(&to_send, bus_fwd_num, true);
       can_health[can_number].total_fwd_cnt += 1U;
     }
 

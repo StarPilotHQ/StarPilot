@@ -194,7 +194,15 @@ bool can_check_checksum(CANPacket_t *packet) {
   return (calculate_checksum((uint8_t *) packet, CANPACKET_HEAD_SIZE + GET_LEN(packet)) == 0U);
 }
 
+void board_can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook);
+
+#ifndef PAIRED_SAFETY
 void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
+  board_can_send(to_push, bus_number, skip_tx_hook);
+}
+#endif
+
+void board_can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
   bool tx_allowed = skip_tx_hook;
   if (!tx_allowed) {
     #if defined(STM32H7) || defined(PAIRED_SAFETY)

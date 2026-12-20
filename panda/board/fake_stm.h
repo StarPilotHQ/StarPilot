@@ -25,9 +25,15 @@ typedef struct {
 TIM_TypeDef timer;
 TIM_TypeDef *MICROSECOND_TIMER = &timer;
 
-uint32_t microsecond_timer_get(void) {
+uint32_t board_microsecond_timer_get(void) {
   return MICROSECOND_TIMER->CNT;
 }
+
+#ifndef PAIRED_SAFETY
+uint32_t microsecond_timer_get(void) {
+  return board_microsecond_timer_get();
+}
+#endif
 
 typedef uint32_t GPIO_TypeDef;
 typedef uint32_t ADC_TypeDef;
