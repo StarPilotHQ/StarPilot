@@ -272,7 +272,14 @@ def route_guidance(route, request: CanvasRequest, latitude: float):
   if route is None or len(route) < 2:
     return []
   scale = meters_per_tile(latitude) * request.supersample / request.m_per_px
-  points = ((route - request.center) * scale + request.side / 2).astype(np.float32)
+  if len(route) < 1024:
+    points = ((route - request.center) * scale + request.side / 2).astype(np.float32)
+  else:
+    # Avoid broadcasting a two-column temporary over long routes.
+    center = np.asarray(request.center)
+    points = np.empty(route.shape, np.float32)
+    points[:, 0] = (route[:, 0] - center[0]) * scale + request.side / 2
+    points[:, 1] = (route[:, 1] - center[1]) * scale + request.side / 2
   width_scale = request.supersample * min(1.35, max(0.7, math.sqrt(REFERENCE_M_PER_PX / request.m_per_px)))
   bounds = (-8.0, -8.0, request.side + 8.0, request.side + 8.0)
   # Every frame draws these strips: keep only the stretches that can reach the canvas, widest line included.
@@ -293,8 +300,15 @@ def visible_runs(points: np.ndarray, bounds: tuple[float, float, float, float]) 
   keep = (hi[:, 0] >= x0) & (lo[:, 0] <= x1) & (hi[:, 1] >= y0) & (lo[:, 1] <= y1)
   if keep.all():
     return points, np.array([0, len(points)], np.int32)
-  edges = np.diff(np.concatenate(([0], keep.astype(np.int8), [0])))
-  runs = [points[start:end + 1] for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True)]
+  # False padding pairs each entry with its exit, including runs at either end.
+  padded = np.empty(len(keep) + 2, bool)
+  padded[0] = padded[-1] = False
+  padded[1:-1] = keep
+  edges = np.flatnonzero(padded[1:] != padded[:-1])
+  if len(edges) == 2:
+    run = points[edges[0]:edges[1] + 1]
+    return run, np.array([0, len(run)], np.int32)
+  runs = [points[start:end + 1] for start, end in edges.reshape(-1, 2)]
   if not runs:
     return points[:0], np.zeros(1, np.int32)
   return np.concatenate(runs), np.concatenate(([0], np.cumsum([len(run) for run in runs]))).astype(np.int32)
