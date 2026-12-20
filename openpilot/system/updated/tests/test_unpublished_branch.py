@@ -176,6 +176,14 @@ class TestUnpublishedBranch(unittest.TestCase):
     self.assertFalse(self.updater.update_available)
     self.updated.set_consistent_flag.assert_not_called()
 
+  def test_remote_check_failure_is_readable_and_preserves_the_error(self):
+    command = ['git', 'ls-remote', '--heads', 'https://gitlab.com/StarPilotHQ/starpilot.git']
+    self.updated.run = Mock(side_effect=subprocess.CalledProcessError(128, command, output='network unavailable'))
+    with self.assertRaises(subprocess.CalledProcessError):
+      self.updater.check_for_update()
+    self.assertEqual(self.updater.params.values['UpdaterFastState']['check']['detail'],
+                     'Could not check the update servers. Check your connection and try again.')
+
 
 if __name__ == "__main__":
   unittest.main()
