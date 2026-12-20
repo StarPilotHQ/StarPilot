@@ -2,7 +2,7 @@ import re
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 
 from opendbc import DBC_PATH, get_generated_dbcs
 
@@ -113,6 +113,16 @@ class Msg:
   address: int
   size: int
   sigs: dict[str, Signal]
+
+  # Signal roles are fixed when DBC parsing finishes. Resolve them only for
+  # messages we actually transmit, keeping counters local to each packer.
+  @cached_property
+  def counter(self) -> Signal | None:
+    return next((s for s in self.sigs.values() if s.type == SignalType.COUNTER or s.name == "COUNTER"), None)
+
+  @cached_property
+  def checksum(self) -> Signal | None:
+    return next((s for s in self.sigs.values() if s.type > SignalType.COUNTER), None)
 
 
 @dataclass
