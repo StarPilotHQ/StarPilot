@@ -1,3 +1,4 @@
+import math
 import random
 import time
 from typing import cast
@@ -34,6 +35,16 @@ class TestSubMaster(OpenpilotTestCase):
     for p in [sm.updated, sm.recv_time, sm.recv_frame, sm.alive,
               sm.sock, sm.data, sm.logMonoTime, sm.valid]:
       assert len(cast(Sized, p)) == len(socks)
+
+  def test_alive_at_service_timeout(self):
+    sm = messaging.SubMaster(["carState", "modelV2"], frequency=10)
+    sm.simulation = False
+    for service in sm.services:
+      deadline = 10. / SERVICE_LIST[service].frequency
+      sm.update_msgs(math.nextafter(deadline, 0.), [])
+      assert sm.alive[service]
+      sm.update_msgs(deadline, [])
+      assert not sm.alive[service]
 
   def test_getitem(self):
     sock = "carState"

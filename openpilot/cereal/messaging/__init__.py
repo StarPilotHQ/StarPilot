@@ -148,6 +148,7 @@ class FrequencyTracker:
       else:
         min_freq = min(freq, freq / 2.)
 
+    self.alive_timeout = 10. / service_freq if service_freq > 0 else float('inf')
     self.min_freq = min_freq * 0.8
     self.max_freq = max_freq * 1.2
     self.avg_dt = MovingAverage(int(10 * freq))
@@ -276,8 +277,9 @@ class SubMaster:
 
     for s in self.static_freq_services:
       # alive if delay is within 10x the expected frequency; checks relaxed in simulator
-      self.alive[s] = (cur_time - self.recv_time[s]) < (10. / SERVICE_LIST[s].frequency) or (self.seen[s] and self.simulation)
-      self.freq_ok[s] = self.freq_tracker[s].valid or self.simulation
+      tracker = self.freq_tracker[s]
+      self.alive[s] = (cur_time - self.recv_time[s]) < tracker.alive_timeout or (self.seen[s] and self.simulation)
+      self.freq_ok[s] = tracker.valid or self.simulation
 
   def all_alive(self, service_list: list[str] | None = None) -> bool:
     for s in (service_list or self.services):
