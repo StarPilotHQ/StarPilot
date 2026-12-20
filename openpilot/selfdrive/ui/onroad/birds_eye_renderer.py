@@ -388,6 +388,7 @@ MAP_DOUBT_POSE_M = 6.0        # m: GPS this far from wheel odometry puts the map
 MAP_DOUBT_FIX_S = 1.0         # s: and so does a GPS fix this old
 GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with the car within a few frames
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
+MAP_BOUNDS_KEEP = 8           # tiles whose segment boxes are kept before the ones no longer placed are dropped
 MAP_NEAR, MAP_NEAR_STEP = 80.0, 20.0  # m: segments considered when lining the map up, and how often they're re-picked
 MAP_BEHIND = 25.0             # m of map kept behind the camera
 # Lines narrower than this many pixels are widened to it: what the far end of the view shows. Near the car the
@@ -1648,6 +1649,7 @@ class BirdsEyeRenderer(Widget):
     self._acquiring = False
     self._road_shown = None  # the model road last drawn, so the map is matched to what is on screen
     self._map_near: dict = {}
+    self._map_bounds: dict = {}  # id(tile) -> (tile, lo north, lo east, hi north, hi east) of each segment's box
     self._map_locked = False      # the map has been lined up with the model's road: only then is it shown
     self._map_segments = np.empty((0, 2, 2))
     self._map_lane_count = 0  # this frame's map segments near the car, car frame before alignment
@@ -2625,11 +2627,8 @@ class BirdsEyeRenderer(Widget):
     held = self._map_reach.get(id(anchor))
     if (held is None or held[0] is not anchor or held[3] < reach or
         abs(held[1] - pose[0]) + abs(held[2] - pose[1]) > MAP_NEAR_STEP):
-      segments = anchor.segments
       span = max(reach, 20.0) + 2 * MAP_NEAR_STEP + MAP_MATCH_Y
-      lo, hi = segments.min(axis=1), segments.max(axis=1)
-      car = np.array(pose[:2])
-      held = (anchor, pose[0], pose[1], span - MAP_NEAR_STEP - MAP_MATCH_Y, segments[np.all((lo - span < car) & (car < hi + span), axis=1)])
+      held = (anchor, pose[0], pose[1], span - MAP_NEAR_STEP - MAP_MATCH_Y, self._boxed_segments(anchor, pose, span))
       self._map_reach = {k: v for k, v in self._map_reach.items() if any(v[0] is a for a, _ in self._map_placed)}
       self._map_reach[id(anchor)] = held
     return held[4]
@@ -5508,15 +5507,30 @@ class BirdsEyeRenderer(Widget):
     self._route_approximate = bool(ops) and not aligned
     return ops
 
+  def _boxed_segments(self, anchor, pose, span: float) -> np.ndarray:
+    """A tile's segments whose box comes within span of the car. The boxes are worked out once per tile, since a
+    min/max over a whole dense tile each time the car moves on was a large share of the render thread."""
+    bounds = self._map_bounds.get(id(anchor))
+    if bounds is None or bounds[0] is not anchor:
+      segments = anchor.segments
+      lo, hi = segments.min(axis=1), segments.max(axis=1)
+      bounds = anchor, *(np.ascontiguousarray(a) for a in (lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
+      if len(self._map_bounds) >= MAP_BOUNDS_KEEP:
+        self._map_bounds = {k: v for k, v in self._map_bounds.items() if any(v[0] is a for a, _ in self._map_placed)}
+      self._map_bounds[id(anchor)] = bounds
+    _, lo_n, lo_e, hi_n, hi_e = bounds
+    north, east = float(pose[0]), float(pose[1])
+    keep = lo_n < north + span
+    keep &= hi_n > north - span
+    keep &= lo_e < east + span
+    keep &= hi_e > east - span
+    return anchor.segments[keep]
+
   def _near_segments(self, anchor, pose) -> np.ndarray:
     """A tile's segments within MAP_NEAR of the car, re-selected only after it moves MAP_NEAR_STEP."""
     held = self._map_near.get(id(anchor))
     if held is None or held[0] is not anchor or abs(held[1] - pose[0]) + abs(held[2] - pose[1]) > MAP_NEAR_STEP:
-      segments = anchor.segments
-      reach = MAP_NEAR + MAP_NEAR_STEP
-      lo, hi = segments.min(axis=1), segments.max(axis=1)  # a long straight segment counts when its box is near
-      car = np.array(pose[:2])
-      near = segments[np.all((lo - reach < car) & (car < hi + reach), axis=1)]
+      near = self._boxed_segments(anchor, pose, MAP_NEAR + MAP_NEAR_STEP)  # a long straight segment counts when its box is near
       held = self._map_near[id(anchor)] = (anchor, pose[0], pose[1], near)
     return held[3]
 

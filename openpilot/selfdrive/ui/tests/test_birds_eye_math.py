@@ -988,6 +988,23 @@ def test_fusion_road_segments_only_transform_the_tile_lines_near_the_car():
   assert view._map_reach[id(anchor)][4] is held, 'a 5 m move keeps the selection'
 
 
+def test_tile_segment_boxes_are_worked_out_once_and_pick_what_the_full_scan_did():
+  view, _ = _renderer_with_scene()
+  rng = np.random.default_rng(3)
+  start = rng.uniform(-3000., 3000., (5000, 2))
+  segments = np.stack([start, start + rng.uniform(-400., 400., (5000, 2))], axis=1)
+  anchor = SimpleNamespace(segments=segments)
+  view._map_placed = [(anchor, (0.0, 0.0, 0.0))]
+  lo, hi = segments.min(axis=1), segments.max(axis=1)
+  for pose, span in (((10., -40.), 100.), ((900., 250.), 200.), ((-2500., 2900.), 85.)):
+    got = view._boxed_segments(anchor, pose, span)
+    car = np.array(pose)
+    np.testing.assert_array_equal(got, segments[np.all((lo - span < car) & (car < hi + span), axis=1)])
+  bounds = view._map_bounds[id(anchor)]
+  view._near_segments(anchor, (500., 500., 0.))
+  assert view._map_bounds[id(anchor)] is bounds, 'the boxes are not recomputed as the car moves'
+
+
 def test_op_triangles_match_the_strips_and_fans_they_replace():
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   strip = np.array([[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]], dtype=np.float32)
