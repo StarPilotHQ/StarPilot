@@ -1,4 +1,5 @@
 import random
+from copy import copy
 from types import SimpleNamespace
 from typing import cast
 
@@ -22,6 +23,7 @@ class TestAlertManager(OpenpilotTestCase):
         event = random.choice([e for e in EVENTS.values() if len(e)])
         alert = random.choice(list(event.values()))
 
+      alert = copy(alert)
       alert.duration = duration
 
       # check two cases:
