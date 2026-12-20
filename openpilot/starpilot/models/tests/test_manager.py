@@ -1096,3 +1096,21 @@ class ModelManagerTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+def test_download_base_comes_from_the_bundled_row_or_the_shared_bucket(tmp_path):
+  from openpilot.starpilot.models import manager
+  bundled = tmp_path / 'catalog.json'
+  rows = [{'id': 'own', 'artifact_base_url': 'https://example.org/models/v26/own/'},
+          {'id': 'plain'}, {'id': 'http', 'artifact_base_url': 'http://example.org/x'},
+          {'id': 'creds', 'artifact_base_url': 'https://user:pw@example.org/x'}, {'id': 'query', 'artifact_base_url': 'https://example.org/x?y=1'}]
+  bundled.write_text(json.dumps({'models': rows}))
+  shared = f'{manager.RESOURCE_URL}/models/v26'
+  with patch('openpilot.starpilot.models.manager.CATALOG_PATH', bundled):
+    assert manager.download_base('own') == 'https://example.org/models/v26/own'
+    for mid in ('plain', 'http', 'creds', 'query', 'missing'):
+      assert manager.download_base(mid) == f'{shared}/{mid}'
+    assert manager.download_base('plain', 'v25') == f'{manager.RESOURCE_URL}/models/v25/plain'
+  bundled.write_text('not json')
+  with patch('openpilot.starpilot.models.manager.CATALOG_PATH', bundled):
+    assert manager.download_base('own') == f'{shared}/own'
