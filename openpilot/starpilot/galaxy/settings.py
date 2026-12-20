@@ -627,6 +627,7 @@ class SettingsGateway:
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
     self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
+    self._cache_lock = threading.RLock()
     self._read = (None, float("-inf"))
     self._children = (None, float("-inf"), {})
 
@@ -666,11 +667,12 @@ class SettingsGateway:
     """Page reads in one burst share a sample. A save always takes its own."""
     if not self.share_reads:
       return self.context.sample()
-    ctx, until = self._read
-    if ctx is None or self.clock() >= until:
-      ctx = self.context.sample()
-      self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
-    return ctx
+    with self._cache_lock:
+      ctx, until = self._read
+      if ctx is None or self.clock() >= until:
+        ctx = self.context.sample()
+        self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
+      return ctx
 
   def _child_pages(self, ctx: AuthorityContext) -> dict:
     """Sub-menu pages built for badges and visibility, kept briefly for the same vehicle state."""
@@ -693,8 +695,9 @@ class SettingsGateway:
         pass
 
   def forget_reads(self) -> None:
-    self._read = (None, float("-inf"))
-    self._children = (None, float("-inf"), {})
+    with self._cache_lock:
+      self._read = (None, float("-inf"))
+      self._children = (None, float("-inf"), {})
 
   def _owner(self, ctx: AuthorityContext, *, live: bool = False,
              session_valid: Callable[[], bool] = lambda: True) -> FeatureSettingsOwner:
@@ -909,6 +912,10 @@ class SettingsGateway:
     self.intents = {key: value for key, value in self.intents.items() if value.expires > now}
 
   def page(self, page: str, token: str, generation: bytes, known: str | None = None) -> dict:
+    with self._cache_lock:
+      return self._render_page(page, token, generation, known)
+
+  def _render_page(self, page: str, token: str, generation: bytes, known: str | None = None) -> dict:
     if page not in PAGES:
       raise SettingsUnavailable("Unknown page")
     ctx = self._read_context()

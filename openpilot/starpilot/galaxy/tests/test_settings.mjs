@@ -554,6 +554,26 @@ for (const page of ["aggressive", "standard", "relaxed"]) {
   }
 }
 
+// Returning to the settings tab refreshes immediately and removes the listener on stop.
+{
+  const listeners = new Map()
+  globalThis.document = { hidden: false, addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name) }
+  const { feed, requests, reply } = fixture()
+  const loading = feed.start('lane')
+  await reply(0, { page: 'lane', rows: [], view: 'a' })
+  await loading
+  document.hidden = true
+  listeners.get('visibilitychange')()
+  assert.equal(requests.length, 1)
+  document.hidden = false
+  listeners.get('visibilitychange')()
+  assert.equal(requests.length, 2)
+  feed.stop()
+  assert.equal(listeners.has('visibilitychange'), false)
+  delete globalThis.document
+}
+
 // A settings page other than the hub refreshes every 5 s, the motion monitor every 1.5 s, and a hidden page waits.
 {
   const { feed, requests, timers, reply, firePoll } = fixture()

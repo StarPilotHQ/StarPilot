@@ -1414,6 +1414,29 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.gateway._read_context()
       self.assertEqual(sample.call_count, 3)
 
+  def test_invalidation_waits_for_inflight_sample(self):
+    self.gateway = SettingsGateway(self.params, self.context, share_reads=True)
+    started, release, invalidated = threading.Event(), threading.Event(), threading.Event()
+    original = self.context.sample
+    def slow_sample():
+      value = original()
+      started.set()
+      self.assertTrue(release.wait(5))
+      return value
+    with mock.patch.object(self.context, "sample", side_effect=slow_sample):
+      with ThreadPoolExecutor(max_workers=2) as pool:
+        reading = pool.submit(self.gateway._read_context)
+        self.assertTrue(started.wait(5))
+        def invalidate():
+          self.gateway.forget_reads()
+          invalidated.set()
+        clearing = pool.submit(invalidate)
+        self.assertFalse(invalidated.wait(0.05))
+        release.set()
+        reading.result(timeout=5)
+        clearing.result(timeout=5)
+    self.assertIsNone(self.gateway._read[0])
+
   def test_held_view_gets_a_short_reply_until_the_page_changes(self):
     first = self.page("profiles")
     held = self.gateway.page("profiles", self.session, self.generation, known=first["view"])
@@ -1468,11 +1491,21 @@ class SettingsHttpTest(SettingsHttpFixture):
     reply = connection.getresponse()
     body = reply.read()
     self.assertEqual((reply.status, reply.getheader("Content-Encoding"), reply.getheader("Cache-Control")), (200, "gzip", "no-store"))
+    connection.request("GET", "/api/settings/pages/hub", headers={"Cookie": cookie, "Accept-Encoding": "gzip;q=1.0"})
+    weighted = connection.getresponse()
+    self.assertEqual(weighted.getheader("Content-Encoding"), "gzip")
+    weighted.read()
+    connection.request("GET", "/api/settings/pages/hub", headers={"Cookie": cookie, "Accept-Encoding": "gzip;q=0"})
+    rejected = connection.getresponse()
+    self.assertIsNone(rejected.getheader("Content-Encoding"))
+    rejected.read()
     page = json.loads(gzip.decompress(body))
     self.assertEqual([row["label"] for row in page["rows"]], [row["label"] for row in plain[1]["rows"]])
     self.assertEqual(self.request(f"/api/settings/pages/hub?view={page['view']}", cookie=cookie)[1],
                      {"page": "hub", "unchanged": True, "view": page["view"]})
     self.assertIn("rows", self.request("/api/settings/pages/hub?view=" + "x" * 65, cookie=cookie)[1])
+    self.assertEqual(self.request(f"/api/settings/pages/hub?view={page['view']}&t=123", cookie=cookie)[0], 200)
+    self.assertIn("rows", self.request("/api/settings/pages/hub?" + "&".join(f"x{i}=1" for i in range(17)), cookie=cookie)[1])
 
   def test_settings_mode_is_authenticated_and_saved_on_the_device(self):
     from openpilot.starpilot.galaxy.settings_mode import KEY

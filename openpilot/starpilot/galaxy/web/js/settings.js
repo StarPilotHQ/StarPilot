@@ -131,10 +131,15 @@ export class SettingsFeed {
     this.served = null
     this.pending = null
     this.error = ""
+    this.visibility = () => {
+      if (!globalThis.document?.hidden && this.active && this.page !== "browser_preferences" && !this.pending && !this.request && !this.saving)
+        this.load(this.page, { keepData: true, quiet: true })
+    }
   }
 
   stop() {
     activeSettings.delete(this)
+    globalThis.document?.removeEventListener?.("visibilitychange", this.visibility)
     this.active = false
     this.generation++
     this.request?.abort()
@@ -153,6 +158,7 @@ export class SettingsFeed {
     this.stop()
     this.active = true
     activeSettings.add(this)
+    globalThis.document?.addEventListener?.("visibilitychange", this.visibility)
     this.page = page
     return this.load(page)
   }
@@ -247,6 +253,7 @@ export class SettingsFeed {
       this.stop()
       this.active = true
       activeSettings.add(this)
+      globalThis.document?.addEventListener?.("visibilitychange", this.visibility)
       this.page = page
       this.data = { page, title: "Browser preferences", rows: [], settingsMode: settingsPreference.mode }
       this.publish({ status: "ready", data: this.data, pending: null, error: "" })
