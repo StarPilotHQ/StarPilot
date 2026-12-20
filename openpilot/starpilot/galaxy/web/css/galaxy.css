@@ -4921,7 +4921,6 @@
 .gx-ios-safari .gx-category-picker { bottom: calc(87px + env(safe-area-inset-bottom, 0px)); }
 #galaxy-app:has(> .gx-app:not(.gx-nav-pinned) .gx-drawer.open) ~ .gx-category-picker, #galaxy-app:has(> .gx-app[inert]) ~ .gx-category-picker { visibility: hidden; }
 @media (min-width: 768px) {
-  .gx-nav-section--controls { display: none; }
   .gx-category-picker { bottom: 16px; }
   #galaxy-app:has(> .gx-app.gx-nav-pinned) ~ .gx-category-picker { left: calc(50% + 160px); width: min(480px, calc(100vw - 344px)); }
 }

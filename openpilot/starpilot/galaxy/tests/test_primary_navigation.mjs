@@ -11,5 +11,7 @@ assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
 assert.match(app, /class="gx-nav-section gx-nav-section--controls"/)
-assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\.gx-nav-section--controls\s*\{\s*display:\s*none/)
+assert.match(app, /NAV\.filter\(item => item\.path !== '\/settings'\)/)
+assert.match(app, /v-for="category in CONTROL_CATEGORIES"[^\n]*active:controlsCategory === category\.id/)
+assert.doesNotMatch(css, /\.gx-nav-section--controls\s*\{[^}]*display:\s*none/)
 console.log('Destination and settings navigation use their respective primary tabs')
