@@ -13,6 +13,7 @@ from opendbc.car.gm.values import NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bol
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.common.scalar_clip import clip_float64, clip_scalar
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
@@ -125,7 +126,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
   if (predicted_speed is None and e2e and speed_error > 0. and
       not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None)):
     speed_error = smooth_value(speed_error, a_cruise_prev, tau=1.0, dt=dt)
-  target_accel = np.clip(speed_error, cruise_min, max_accel)
+  target_accel = clip_float64(speed_error, cruise_min, max_accel)
   j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
   if speed_step and (v_cruise > v_ego or a_cruise_prev <= MODEL_Y_SPEED_STEP_LIFT_ACCEL):
     j_cruise = min(j_cruise, MODEL_Y_SPEED_STEP_JERK)
@@ -134,7 +135,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
   if ease_slc_braking and decel_start > SLC_BRAKE_ONSET_ACCEL:
     # Ease braking in from zero so friction brakes engage without a jolt; lifting off the throttle keeps normal jerk.
     lower = max(lower, min(decel_start, 0.) - SLC_BRAKE_ONSET_JERK * dt)
-  target_accel = float(np.clip(target_accel, lower, a_cruise_prev + j_cruise * dt))
+  target_accel = clip_scalar(target_accel, lower, a_cruise_prev + j_cruise * dt)
 
   return float(min(target_accel, max_accel)) if speed_step or downhill_error is not None else target_accel
 
@@ -291,7 +292,7 @@ class LongitudinalPlanner:
 
     if reset_state:
       self.v_desired_filter.x = v_ego
-      self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
+      self.output_a_target = clip_float64(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
 
     # Prevent divergence, smooth in current v_ego
@@ -741,7 +742,7 @@ class LongitudinalPlanner:
     if model_y_no_lead_takeoff and not reset_state and not self.output_should_stop and abs(v_ego) <= MIN_ALLOW_THROTTLE_SPEED:
       # Cruise can be preloaded while CEM holds the brakes. Ramp from the published target when it releases.
       output_a_target = min(output_a_target, max(0., a_prev) + J_CRUISE_VALS[0] * self.dt)
-    self.output_a_target = np.clip(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
+    self.output_a_target = clip_float64(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
 
     self.extra_boost_mps2 = 0.
     if (converge and traffic_mode is False and not boost_blocked and not self.output_should_stop and self.output_a_target > 0.):
