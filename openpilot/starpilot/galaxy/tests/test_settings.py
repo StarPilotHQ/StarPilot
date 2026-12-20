@@ -1414,8 +1414,53 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.gateway._read_context()
       self.assertEqual(sample.call_count, 3)
 
+  def test_held_view_gets_a_short_reply_until_the_page_changes(self):
+    first = self.page("profiles")
+    held = self.gateway.page("profiles", self.session, self.generation, known=first["view"])
+    self.assertEqual(held, {"page": "profiles", "unchanged": True, "view": first["view"]})
+    self.assertIn("rows", self.gateway.page("profiles", "other-session", self.generation, known=first["view"]))
+    self.assertIn("rows", self.gateway.page("profiles", self.session, b"other-generation", known=first["view"]))
+    self.assertIn("rows", self.gateway.page("lane", self.session, self.generation, known=first["view"]))
+    self.assertIn("rows", self.gateway.page("profiles", self.session, self.generation, known="unknown"))
+    index = next(i for i, row in enumerate(first["rows"]) if row["available"] and row["value"] in ("On", "Off"))
+    intent = self.gateway.preview(first["view"], index, 0, self.session, self.generation,
+                                  value="Off" if first["rows"][index]["value"] == "On" else "On")
+    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    changed = self.gateway.page("profiles", self.session, self.generation, known=first["view"])
+    self.assertNotEqual(changed["view"], first["view"])
+    self.assertNotEqual(changed["rows"][index]["value"], first["rows"][index]["value"])
+
+  def test_held_view_stays_usable_past_its_first_lifetime(self):
+    now = [100.0]
+    self.gateway = SettingsGateway(self.params, self.context, clock=lambda: now[0])
+    first = self.page("lane")
+    now[0] += 45
+    self.assertTrue(self.gateway.page("lane", self.session, self.generation, known=first["view"])["unchanged"])
+    now[0] += 45
+    self.assertTrue(self.gateway.page("lane", self.session, self.generation, known=first["view"])["unchanged"])
+    now[0] += 61
+    self.assertIn("rows", self.gateway.page("lane", self.session, self.generation, known=first["view"]))
+
 
 class SettingsHttpTest(SettingsHttpFixture):
+  def test_page_reply_is_compressed_on_request_and_short_for_a_held_view(self):
+    import gzip
+    import http.client
+    cookie = self.login()
+    plain = self.request("/api/settings/pages/hub", cookie=cookie)
+    self.assertNotIn("Content-Encoding", plain[2])
+    connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+    self.addCleanup(connection.close)
+    connection.request("GET", "/api/settings/pages/hub", headers={"Cookie": cookie, "Accept-Encoding": "br, gzip"})
+    reply = connection.getresponse()
+    body = reply.read()
+    self.assertEqual((reply.status, reply.getheader("Content-Encoding"), reply.getheader("Cache-Control")), (200, "gzip", "no-store"))
+    page = json.loads(gzip.decompress(body))
+    self.assertEqual([row["label"] for row in page["rows"]], [row["label"] for row in plain[1]["rows"]])
+    self.assertEqual(self.request(f"/api/settings/pages/hub?view={page['view']}", cookie=cookie)[1],
+                     {"page": "hub", "unchanged": True, "view": page["view"]})
+    self.assertIn("rows", self.request("/api/settings/pages/hub?view=" + "x" * 65, cookie=cookie)[1])
+
   def test_settings_mode_is_authenticated_and_saved_on_the_device(self):
     from openpilot.starpilot.galaxy.settings_mode import KEY
 

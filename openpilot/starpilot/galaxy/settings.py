@@ -403,6 +403,7 @@ class _View:
   rows: tuple[FeatureRow, ...]
   cp_raw: bytes | None
   expires: float
+  digest: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -916,7 +917,7 @@ class SettingsGateway:
     self.views = {key: value for key, value in self.views.items() if value.expires > now}
     self.intents = {key: value for key, value in self.intents.items() if value.expires > now}
 
-  def page(self, page: str, token: str, generation: bytes) -> dict:
+  def page(self, page: str, token: str, generation: bytes, known: str | None = None) -> dict:
     if page not in PAGES:
       raise SettingsUnavailable("Unknown page")
     ctx = self._read_context()
@@ -932,12 +933,6 @@ class SettingsGateway:
       row_dependencies = state.rows[0].dependencies if state.rows else None
       if row_dependencies is not None and editor_dependencies != row_dependencies:
         raise SettingsChanged("Saved camera crop changed")
-    with self.lock:
-      self._clean()
-      if len(self.views) >= MAX_VIEWS:
-        self.views.pop(next(iter(self.views)))
-      view_id = secrets.token_urlsafe(24)
-      self.views[view_id] = _View(_session_key(token), generation, page, state.rows, ctx.cp_raw, self.clock() + TTL)
     scope = hashlib.sha256(_session_key(token) + generation + (ctx.cp_raw or b"")).digest()
     result = {"page": page, "title": state.title, "subtitle": state.subtitle, "parked": state.parked, "level": state.level,
               "levels": sorted({state.row_level(row) for row in state.rows if not is_heading(row.key)}),
@@ -947,7 +942,7 @@ class SettingsGateway:
                         **({"alphaLong": True} if row.key in alpha_locked else {}),
                         **({"cableRequired": True} if row.key in cable_locked else {}),
                         **({"alphaLongChoices": alpha_choices[row.key]} if row.key in alpha_choices else {})}
-                       for row in state.rows], "view": view_id}
+                       for row in state.rows]}
     if page == "hub" or any(row.page for row in state.rows):
       rows_by_page = {page: state}
       visible: dict[str, bool] = {}
@@ -1008,6 +1003,21 @@ class SettingsGateway:
       result["editor"] = editor
       result["editorRow"] = next((index for index, row in enumerate(state.rows)
                                   if row.key == PIP_EDITOR and row.available), -1)
+    digest = hashlib.sha256(repr(result).encode()).digest()
+    session = _session_key(token)
+    with self.lock:
+      self._clean()
+      held = self.views.get(known) if known else None
+      if (held is not None and held.digest == digest and held.session == session and held.generation == generation and
+          held.page == page and held.cp_raw == ctx.cp_raw and held.rows == state.rows):
+        del self.views[known]
+        self.views[known] = replace(held, expires=self.clock() + TTL)
+        return {"page": page, "unchanged": True, "view": known}
+      if len(self.views) >= MAX_VIEWS:
+        self.views.pop(next(iter(self.views)))
+      view_id = secrets.token_urlsafe(24)
+      self.views[view_id] = _View(session, generation, page, state.rows, ctx.cp_raw, self.clock() + TTL, digest)
+    result["view"] = view_id
     return result
 
   def preview(self, view_id: str, index: int, direction: int, token: str, generation: bytes,

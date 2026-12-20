@@ -1781,7 +1781,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(401, {'error': 'Sign in to Galaxy'})
           return
         try:
-          result = feature_settings().page(unquote(path.removeprefix('/api/settings/pages/')), *identity)
+          known = parse_qs(urlsplit(self.path).query, max_num_fields=1).get('view', [''])[0]
+          held = {'known': known} if 0 < len(known) <= 64 else {}
+          result = feature_settings().page(unquote(path.removeprefix('/api/settings/pages/')), *identity, **held)
         except SettingsUnavailable:
           self.json(404, {'error': 'Settings page unavailable'})
         except SettingsChanged:
