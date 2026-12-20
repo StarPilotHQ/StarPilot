@@ -268,6 +268,11 @@ class TestCatalogRunner(unittest.TestCase):
       runner.warmup()
       np.testing.assert_array_equal(runner.prev_desire, np.zeros(8))
       np.testing.assert_array_equal(runner.npy["prev_action"], [[0, 0]])
+      raw, sections = output_fixture(mixture=True)
+      parsed = Parser().parse_outputs(CatalogModelState.slice_outputs(raw, sections))
+      parsed["lead_stds_hypotheses"].flat[-1] = np.inf
+      with patch.object(runner, "_parse", return_value=parsed), self.assertRaisesRegex(ValueError, "parsed outputs invalid"):
+        runner.run(frames, transforms, inputs)
       artifact["run_policy"].return_value = (Mock(numpy=lambda: np.array([np.nan])),)
       with self.assertRaisesRegex(ValueError, "not finite"):
         runner.run(frames, transforms, inputs)
