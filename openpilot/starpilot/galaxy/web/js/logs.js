@@ -7,14 +7,13 @@ import { navigate } from "./router.js"
 import { SystemMonitor } from "./system-monitor.js"
 import { CrashReportsFeed } from "./crash-reports.js"
 import { storedSize } from "./record-deletion.js"
-import { MenuTile } from "./menu-tile.js"
 
 export const Logs = {
   name: "Logs",
-  components: { LogHelp, WikiHelp, GxState, GxNotice, SystemMonitor, TroubleshootPage, TmuxPage, MenuTile },
+  components: { LogHelp, WikiHelp, GxState, GxNotice, SystemMonitor, TroubleshootPage, TmuxPage },
   props: {
     path: { type: String, required: true }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
-    tools: { type: Array, required: true }, localRoutes: Boolean
+    localRoutes: Boolean
   },
   data: () => ({
     crashes: { reports: [], scanIncomplete: false, listLimited: false, status: "idle", error: "", selected: null, preview: null, previewStatus: "idle", deleting: false, storageBytes: 0, reportCount: 0 }, search: "",
@@ -56,15 +55,7 @@ export const Logs = {
   },
   template: `
     <div class="gx-view">
-      <header v-if="path === '/logs'" class="gx-settings__header gx-page-header"><div><h2>Logs & Diagnostics</h2></div><WikiHelp /></header>
-      <p v-if="path === '/logs'" class="gx-note">Logs, diagnostics, drive state, and help.</p>
-      <div v-if="path === '/logs'" class="gx-grid">
-        <MenuTile v-for="tool in tools" :key="tool.path" :icon="tool.icon" :title="tool.name"
-          :description="mode === 'sample' && tool.sampleDescription || tool.description"
-          :availability="mode !== 'local' && tool.availability === 'local-only' ? 'Unavailable in preview' : ''"
-          :disabled="mode !== 'local' && tool.availability === 'local-only'" @select="go(tool.path)" />
-      </div>
-      <LogHelp v-else-if="helpRoute" :mode="mode" :unauthorized="unauthorized" :topic="helpTopic" />
+      <LogHelp v-if="helpRoute" :mode="mode" :unauthorized="unauthorized" :topic="helpTopic" />
       <TroubleshootPage v-else-if="path === '/logs/troubleshoot'" :mode="mode" :unauthorized="unauthorized" @navigate="go" />
       <TmuxPage v-else-if="path === '/logs/tmux'" :mode="mode" :unauthorized="unauthorized" @navigate="go" />
       <template v-else-if="path === '/logs/monitor'"><SystemMonitor :mode="mode" :unauthorized="unauthorized" /></template>

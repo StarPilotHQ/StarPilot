@@ -16,7 +16,7 @@
           "availability": "local-only"
         },
         {
-          "name": "Blind Spot Camera & Preview",
+          "name": "Adj Spot Camera Crop Editor",
           "path": "/cameras/pip",
           "icon": "bi-camera-video",
           "description": "Adjust the camera crop with a live cabin preview.",
@@ -39,10 +39,10 @@
       ]
     },
     {
-      "name": "Galaxy Access & Connections",
+      "name": "Galaxy Access & App",
       "path": "/galaxy",
       "icon": "bi-globe2",
-      "description": "Remote access, app setup, networks, Bluetooth, and support",
+      "description": "Set up remote access and install the app",
       "availability": "local-only",
       "children": [
         {
@@ -172,7 +172,7 @@
       "availability": "local-only"
     },
     {
-      "name": "Colors & Layout",
+      "name": "Driving Screen Widgets, Colors & Layout",
       "path": "/theme_maker",
       "icon": "bi-palette-fill",
       "description": "Widgets, colors, road and display options for Big and Small layouts",

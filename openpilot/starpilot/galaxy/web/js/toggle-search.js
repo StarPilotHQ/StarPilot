@@ -1,10 +1,19 @@
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
-import { SETTINGS_SECTIONS, isPipCropRow } from "./settings.js"
+import { CONTROL_CATEGORIES, SETTINGS_SECTIONS, advancedSettingsShown, controlToolsForCategory, isPipCropRow } from "./settings.js"
+import { settingVisible } from "./settings-levels.js"
 
-const SPECIAL_PAGES = new Set(["ui_layout", "favorites"])
-const PAGE_SECTIONS = new Map(SETTINGS_SECTIONS.flatMap((section) =>
-  section.pages.filter((page) => !SPECIAL_PAGES.has(page)).map((page) => [page, section.label])))
+const SPECIAL_PAGES = new Set(["ui_layout", "favorites", "browser_preferences"])
+const PAGE_SECTIONS = new Map(CONTROL_CATEGORIES.flatMap(category => category.groups.flatMap(id =>
+  (SETTINGS_SECTIONS.find(section => section.id === id)?.pages || []).filter(page => !SPECIAL_PAGES.has(page))
+    .map(page => [page, category.label]))))
+for (const category of CONTROL_CATEGORIES) for (const path of category.tools) {
+  if (!path.startsWith("/controls/page/")) continue
+  const page = path.slice("/controls/page/".length)
+  if (!SPECIAL_PAGES.has(page)) PAGE_SECTIONS.set(page, category.label)
+}
+PAGE_SECTIONS.set("tuning", "Driving")
 const INITIAL_PAGES = [...PAGE_SECTIONS.keys()]
+const settingsPath = page => page === "vasm" ? "/cameras/vasm" : `/controls/page/${page}`
 const normalize = (value) => value.toLocaleLowerCase().replace(/&/g, " and ")
 
 const searchable = (row, title, section) => normalize([row.label, row.value, row.reason, row.unit, title, section]
@@ -28,6 +37,26 @@ export function toolSearchEntries(tools) {
     for (const child of tool.children || []) visit(child, [...parents, tool.name], next)
   }
   for (const tool of tools) visit(tool)
+  return entries
+}
+
+// Use the same category assignments and catalog visibility as the Controls hub.
+export function controlSearchEntries(tools) {
+  const entries = CONTROL_CATEGORIES.flatMap(category => controlToolsForCategory(category, tools).map(tool => ({
+    path: tool.path, label: tool.name, kind: "Tool", context: category.label,
+    search: normalize([tool.name, tool.description, category.label, "Tools"].filter(Boolean).join(" ")),
+  })))
+  for (const [label, path, category, description] of [
+    ["Models", "/controls/category/models", "Models", "Models, downloads, Jetlink and Model Laboratory"],
+    ["Camera Snapshot", "/controls/category/cameras", "Cameras", "Take a camera snapshot"],
+    ["Vehicle Settings", "/settings/vehicle", "Vehicle", "Vehicle selection and preferences"],
+    ["Destination", "/navigation", "Navigation", "Search destinations and plan a route"],
+  ]) entries.push({ path, label, kind: "Tool", context: category, search: normalize([label, category, description].join(" ")) })
+  for (const [label, page, category, description] of [
+    ["Sounds & Alerts", "sounds", "Sounds", "Alert volume chimes sound packs"],
+    ["Browser Preferences", "browser_preferences", "System", "App download reminder"],
+  ]) entries.push({ path: settingsPath(page), label, kind: "Setting", context: category,
+    search: normalize([label, category, description].join(" ")) })
   return entries
 }
 
@@ -94,7 +123,7 @@ export class SettingsSearchIndex {
             const data = await response.json()
             if (this.generation !== generation) return
             if (data?.page !== page || !Array.isArray(data.rows) || typeof data.title !== "string") throw new Error("Invalid settings page")
-            const section = PAGE_SECTIONS.get(page.split("/")[0]) || "Toggles"
+            const section = PAGE_SECTIONS.get(page) || PAGE_SECTIONS.get(page.split("/")[0]) || "Controls"
             for (const row of data.rows) {
               if (typeof row?.label !== "string" || !row.label) continue
               if (typeof row.page === "string" && row.page && !seen.has(row.page) && seen.size < 64) {
@@ -102,7 +131,7 @@ export class SettingsSearchIndex {
                 queue.push(row.page)
               }
               if (row.page || isPipCropRow(row)) continue
-              this.entries.push({ page, label: row.label, title: data.title, section, kind: "Toggle", context: `${section} · ${data.title}`,
+              this.entries.push({ page, path: settingsPath(page), label: row.label, title: data.title, section, level: row.level, levels: row.levels, kind: "Setting", context: `${section} · ${data.title}`,
                 search: searchable(row, data.title, section) })
             }
           } catch {
@@ -131,7 +160,7 @@ export const ToggleSearch = {
     return { state, index }
   },
   computed: {
-    results() { return searchSettings([...toolSearchEntries(this.tools), ...this.state.entries], this.state.query) },
+    results() { return searchSettings([...controlSearchEntries(this.tools), ...this.state.entries.filter(entry => settingVisible(entry, advancedSettingsShown()))], this.state.query) },
     showResults() { return this.enabled && this.state.open && !!this.state.query.trim() },
     resultsStyle() {
       const rect = this.state.rect
@@ -155,7 +184,7 @@ export const ToggleSearch = {
     document.removeEventListener("pointerdown", this.onOutsidePointer, true)
   },
   methods: {
-    close() { this.state.query = ""; this.state.open = false; this.state.active = 0; this.state.rect = null },
+    close() { this.index.stop(); this.state.query = ""; this.state.open = false; this.state.active = 0; this.state.rect = null },
     openSearch() {
       this.state.open = true
       this.$nextTick(() => { this.$refs.input?.focus(); this.measure() })
@@ -184,7 +213,7 @@ export const ToggleSearch = {
     onFocus() { this.openSearch() },
     onKey(event) {
       if (event.key === "Escape") {
-        this.state.query = ""; this.state.open = false; event.preventDefault()
+        this.index?.stop(); this.state.query = ""; this.state.open = false; this.state.rect = null; event.preventDefault()
         this.$nextTick(() => { if (this.$refs.toggle?.getClientRects().length) this.$refs.toggle.focus() })
         return
       }
@@ -194,7 +223,7 @@ export const ToggleSearch = {
         this.state.active = (this.state.active + (event.key === "ArrowDown" ? 1 : -1) + this.results.length) % Math.max(1, this.results.length)
       } else if (event.key === "Enter" && this.results.length) { event.preventDefault(); this.choose(this.results[this.state.active] || this.results[0]) }
     },
-    choose(hit) { this.state.query = ""; this.state.open = false; this.state.rect = null; this.openPage(hit) },
+    choose(hit) { this.index.stop(); this.state.query = ""; this.state.open = false; this.state.rect = null; this.openPage(hit) },
   },
   template: `
     <div class="gx-searchbox" :class="{ open: state.open }">

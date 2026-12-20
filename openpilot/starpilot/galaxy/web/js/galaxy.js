@@ -1,4 +1,3 @@
-import { BluetoothTabs } from './bluetooth-tabs.js'
 import { WikiHelp } from './wiki-help.js'
 import { AppStoreLinks } from './app-downloads.js'
 import { InstallApp } from './install-app.js'
@@ -7,7 +6,7 @@ import { CompanionUpdates } from './companion-updates.js'
 
 export const GalaxyPage = {
   name: 'GalaxyPage',
-  components: { WikiHelp, AppStoreLinks, InstallApp, RemoteAccess, CompanionUpdates, BluetoothTabs },
+  components: { WikiHelp, AppStoreLinks, InstallApp, RemoteAccess, CompanionUpdates },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     go: { type: Function, default: path => { location.hash = path } },
@@ -15,13 +14,13 @@ export const GalaxyPage = {
   data: () => ({ url: '' }),
   template: `<div class="gx-settings gx-tunnel">
     <header class="gx-settings__header gx-page-header">
-      <div><h2>Galaxy Access &amp; Connections</h2><p>Remote access, app setup, networks, Bluetooth, and peripherals.</p></div>
+      <div><h2>Galaxy Access &amp; App</h2><p>Set up remote access and install the app.</p></div>
       <div class="gx-actions">
         <button type="button" class="gx-btn gx-btn--tonal" @click="go('/logs/help')">Get help</button>
         <WikiHelp />
       </div>
     </header>
-    <BluetoothTabs active="access" :go="go" />
+
     <ol class="gx-steps">
       <RemoteAccess title="Set up remote access" :mode="mode" :unauthorized="unauthorized" @link="url = $event" />
       <li class="gx-card gx-step" aria-label="Get the app">

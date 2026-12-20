@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from openpilot.starpilot.parked_evidence import host_parked
+
 CAR, COMMA = "car", "comma"
 QUIET = "quiet"  # remembers the value this drive started with; never shown
 KINDS = (CAR, COMMA, QUIET)
@@ -181,6 +183,8 @@ def cooling_matches(params) -> bool | None:
 
 def with_cloud_restart(status: dict, cloud_status) -> dict:
   """The provider owns the pending choice, including changes outside Galaxy."""
+  if host_parked():
+    return status
   try:
     waiting = cloud_status().get("restartRequired") is True
   except (OSError, ValueError, RuntimeError, AttributeError, TypeError, KeyError):
@@ -269,6 +273,8 @@ class PendingRestarts:
 
   def record(self, key: str, label: str, before, after) -> str | None:
     """Remember a saved change that needs a restart; saving the running value again clears it."""
+    if host_parked():
+      return None
     rule = _rule(key)
     if rule is None:
       return None
@@ -314,6 +320,8 @@ class PendingRestarts:
       return None
 
   def status(self) -> dict:
+    if host_parked():
+      return {"items": [], "carOn": None}
     with self.lock:
       items = self._load()
       boot, routes = self.boot_id(), self.routes(self.params)

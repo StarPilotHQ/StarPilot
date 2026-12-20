@@ -941,7 +941,7 @@ assert.equal([...boundedRetry.timers.values()].some((fn) => fn.delay === 5000), 
 const visual = SETTINGS_SECTIONS.find(({ id }) => id === "visual")
 const rows = SettingsPage.computed.visibleRows.call({ initialPage: "hub", activeSection: visual,
   state: { data: { page: "hub" }, query: "" } })
-assert.equal(rows.filter(({ row }) => row.page === "ui_layout").length, 1)
+assert.equal(rows.filter(({ row }) => row.page === "ui_layout").length, 0)
 const navigated = [], host = { initialPage: "hub", state: {}, feed: { stop: () => navigated.push("stop"), load: () => assert.fail("Layout is not a generic settings endpoint"), start: (page) => navigated.push(page) } }
 SettingsPage.methods.open.call(host, "ui_layout")
 assert.equal(host.state.layoutOpen, true)

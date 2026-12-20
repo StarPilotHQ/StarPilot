@@ -135,7 +135,7 @@ const PAIR_UI = `
               </ul>
               <p><strong>Start fresh:</strong></p>
               <ol>
-                <li>Forget the car on the comma: Bluetooth under Tools → Forget.</li>
+                <li>Forget the car on the comma: Bluetooth under Controls → Connections → Forget.</li>
                 <li>Delete the comma from the car’s Bluetooth list.</li>
                 <li>Turn the car off and on (or unplug the adapter for 5 seconds).</li>
                 <li>Pair again here.</li>
@@ -869,7 +869,7 @@ export const StarPortPage = {
               </div>
               <GalaxySettingRow :row="switchRow('StarPort', setup.enabled, 'Turn off StarPort to stop connecting to your car. Your setup and paired car stay saved.')"
                 :index="0" :busy="busy" :disabled="enableOpen" :save-value="(index, value) => setEnabled(value === 'On')" />
-              <div v-if="!setup.bluetoothEnabled"><p class="gx-note">Bluetooth is off. Turn on StarPort to enable it when prompted, or use Bluetooth under Tools.</p>
+              <div v-if="!setup.bluetoothEnabled"><p class="gx-note">Bluetooth is off. Turn on StarPort to enable it when prompted, or use Bluetooth under Controls → Connections.</p>
                 <a class="gx-btn gx-btn--tonal" href="#/bluetooth">Open Bluetooth</a></div>
               <p v-if="setup.import?.state === 'running' && !installOpen" class="gx-note" role="status">Checking your package…</p>
             </template>

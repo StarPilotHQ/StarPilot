@@ -153,7 +153,9 @@ assert.equal(racing.updates.at(-1).data.slots[0].enabled, false, "failed saves r
 assert.equal(racing.updates.at(-1).needsReload, true)
 const visual = SETTINGS_SECTIONS.find(({ id }) => id === "visual")
 const rows = SettingsPage.computed.visibleRows.call({ initialPage: "hub", activeSection: visual, state: { data: { page: "hub" }, query: "" } })
-assert.equal(rows.filter(({ row }) => row.page === "favorites").length, 1)
+assert.equal(rows.filter(({ row }) => row.page === "favorites").length, 0)
+assert(SettingsPage.computed.controlTools.call({ controlCategory: { tools: ['/controls/page/favorites'] }, tools: [],
+  state: { pageLevels: {} }, advancedMode: false }).some(tool => tool.path === '/controls/page/favorites'))
 const host = { state: {}, feed: { stop() {}, load() { assert.fail("Favorites is not a generic settings page") }, start() {} } }
 SettingsPage.methods.open.call(host, "favorites"); assert.equal(host.state.favoritesOpen, true)
 SettingsPage.methods.closeFavorites.call(host); assert.equal(host.state.section, "visual")

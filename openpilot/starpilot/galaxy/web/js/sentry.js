@@ -82,7 +82,7 @@ export const SentryEventsPage = {
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     go: { type: Function, required: true }, initialTab: { type: String, default: "events" } },
   data() {
-    return { bluetooth: bluetoothConnection(), status: "idle", data: null, error: "", deleting: false, tab: this.initialTab,
+    return { bluetooth: bluetoothConnection(), status: "idle", data: null, error: "", deleting: false,
       day: null, filter: "all", cameras: {}, highlighted: "", expanded: null, calendar: false, month: null, now: Date.now() }
   },
   created() { this.feed = new SentryEventsFeed({ publish: (update) => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
@@ -90,9 +90,10 @@ export const SentryEventsPage = {
     this.visibility = () => { if (document.hidden) this.feed.stop(); else if (this.mode === "local") this.feed.start() }
     document.addEventListener("visibilitychange", this.visibility)
     if (this.mode === "local" && !document.hidden) this.feed.start()
+    if (this.initialTab && this.initialTab !== "events") this.scrollSection(this.initialTab)
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.feed.stop() },
-  watch: { initialTab(tab) { this.tab = tab }, data() { this.now = Date.now() } },
+  watch: { initialTab(tab) { this.scrollSection(tab) }, data() { this.now = Date.now() } },
   computed: {
     kinds: () => KINDS,
     events() { return timeline(this.data?.events || []) },
@@ -142,12 +143,8 @@ export const SentryEventsPage = {
       this.highlighted = event.eventId
       this.$nextTick(() => document.getElementById("sentry-event-" + event.eventId)?.scrollIntoView({ behavior: "smooth", block: "center" }))
     },
-    tabKey(event) {
-      const tabs = ["events", "settings", "alerts"]
-      const delta = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
-      if (!delta) return
-      this.tab = tabs[(tabs.indexOf(this.tab) + delta + tabs.length) % tabs.length]
-      this.$nextTick(() => document.getElementById("sentry-tab-" + this.tab)?.focus())
+    scrollSection(section) {
+      this.$nextTick(() => document.getElementById("sentry-panel-" + section)?.scrollIntoView({ block: "start" }))
     },
   },
   template: `
@@ -155,18 +152,8 @@ export const SentryEventsPage = {
       <header class="gx-settings__header gx-page-header"><div><h2>Sentry</h2>
         <p>Review parked events, configure motion monitoring, and choose what sends notifications.</p></div><WikiHelp /></header>
 
-      <div class="gx-tabs gx-model-mode gx-sentry__tabs gx-segmented" role="tablist" aria-label="Sentry views">
-        <button v-for="item in ['events', 'settings', 'alerts']" :key="item" type="button" role="tab" :id="'sentry-tab-' + item" :aria-controls="'sentry-panel-' + item"
-          :aria-selected="tab === item" :tabindex="tab === item ? 0 : -1" @click="tab = item" @keydown="tabKey">
-          {{ item === 'events' ? 'Events' + (data ? ' (' + data.events.length + ')' : '') : item === 'settings' ? 'Settings' : 'Alerts' }}</button>
-      </div>
-
-      <section v-show="tab === 'settings'" id="sentry-panel-settings" role="tabpanel" aria-labelledby="sentry-tab-settings">
-        <SettingsPage :mode="mode" :unauthorized="unauthorized" initial-page="sentry" title="" /></section>
-      <section v-if="tab === 'alerts'" id="sentry-panel-alerts" role="tabpanel" aria-labelledby="sentry-tab-alerts">
-        <SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
-
-      <section v-show="tab === 'events'" id="sentry-panel-events" role="tabpanel" aria-labelledby="sentry-tab-events" class="gx-sentry__events">
+      <section id="sentry-panel-events" aria-label="Sentry events" class="gx-sentry__events">
+        <h3>Events</h3>
         <GxState v-if="mode !== 'local'">Local motion records are unavailable in preview.</GxState>
         <template v-else>
           <GxState v-if="status === 'loading'" loading>Reading local motion events…</GxState>
@@ -250,6 +237,11 @@ export const SentryEventsPage = {
           </template>
         </template>
       </section>
+
+      <section id="sentry-panel-settings" aria-label="Sentry settings">
+        <SettingsPage :mode="mode" :unauthorized="unauthorized" initial-page="sentry" title="" /></section>
+      <section id="sentry-panel-alerts" aria-label="Sentry alerts">
+        <SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
 
       <GxDialog v-if="expanded" labelledby="sentry-photo-title" class="gx-sentry-photo" @close="expanded = null">
         <h3 id="sentry-photo-title">{{ kinds[expanded.event.kind].label }} · {{ systemTime(expanded.event.systemTimeMs) }}</h3>

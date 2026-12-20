@@ -54,7 +54,7 @@ VENDORS = ('msgq_repo', 'opendbc_repo', 'rednose_repo', 'teleoprtc_repo', 'tinyg
 # Never inherit a device/cross compiler or another project's editable imports.
 REMOVE_ENV = ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS',
               'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'PKG_CONFIG_PATH', 'CPATH', 'LIBRARY_PATH',
-              'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'SP_HOST_PARKED')
+              'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'SP_HOST_PARKED', 'SP_HOST_GALAXY_LIVE')
 EXCLUDE_DIRS = {'.git', '.venv', '.venv-linux-arm64', '.host_runtime', '.comma_sysroot', '.cache', '__pycache__'}
 NATIVE_SUFFIXES = {'.a', '.so', '.dylib', '.o', '.os'}
 GALAXY = Path('openpilot/starpilot/galaxy')
@@ -442,7 +442,7 @@ class HostRuntime:
 
   def _live_galaxy(self, arguments, *, autoreload, interval):
     argv = [str(self.venv / 'bin/python'), '-B', '-m', 'openpilot.starpilot.galaxy.server', *arguments]
-    env = self.environment() | {'SP_HOST_PARKED': '1'}
+    env = self.environment() | {'SP_HOST_PARKED': '1', 'SP_HOST_GALAXY_LIVE': '1'}
     self.private_ipc()
     # Without autoreload the cached page is left exactly as synced.
     publish = self.live_reload if autoreload else lambda version=None: None
