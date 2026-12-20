@@ -20,13 +20,20 @@ from openpilot.starpilot.navigation.road_tiles import (
 from openpilot.starpilot.ui.render_target import load_render_target
 from openpilot.starpilot.ui.onroad_map import (
   CAR_ANCHOR, HEADING_DEADBAND_DEG, MAX_TURN_DEG_S, ZOOM_FAST_M_PER_PX, ZOOM_SLOW_M_PER_PX, CanvasRequest, MapFix, MapInput, MapOverlay, TileReader,
-  build_canvas, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
+  build_canvas, downsample_guidance, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
 )
 from openpilot.starpilot.system.starport.tests import test_gpu_nv12
 
 gl = test_gpu_nv12.gpu  # the shared GL context fixture, under this module's name
 
 CENTER = (36.1147, -115.1728)
+
+
+def test_downsample_guidance_matches_flipped_rgba_box_filter():
+  pixels = np.random.default_rng(1).integers(0, 256, size=(14, 22, 4), dtype=np.uint8)[::-1]
+  pixels[:2, :2] = 255
+  expected = pixels.reshape(7, 2, 11, 2, 4).mean(axis=(1, 3), dtype=np.float32)
+  np.testing.assert_array_equal(downsample_guidance(pixels, 7, 11), expected, strict=True)
 
 
 def test_line_strip_joins_lines_with_degenerate_triangles():
