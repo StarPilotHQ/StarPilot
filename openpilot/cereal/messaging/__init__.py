@@ -44,6 +44,10 @@ __all__ = (
 )
 
 NO_TRAVERSAL_LIMIT = 2**64-1
+_EVENT_SCHEMA = log.Event.schema
+_EVENT_FIELDS = _EVENT_SCHEMA.fields
+_LOG_TIME = _EVENT_FIELDS["logMonoTime"]
+_VALID = _EVENT_FIELDS["valid"]
 
 
 def pub_sock(endpoint: str) -> PubSocket:
@@ -270,9 +274,15 @@ class SubMaster:
       self.freq_tracker[s].record_recv_time(cur_time)
       self.recv_time[s] = cur_time
       self.recv_frame[s] = self.frame
-      self.data[s] = getattr(msg, s)
-      self.logMonoTime[s] = msg.logMonoTime
-      self.valid[s] = msg.valid
+      # Resolve the schema fields once for native events. Replay also supplies builders and proxies.
+      if type(msg) is capnp.lib.capnp._DynamicStructReader and msg.schema == _EVENT_SCHEMA:
+        self.data[s] = msg._get_by_field(_EVENT_FIELDS[s])
+        self.logMonoTime[s] = msg._get_by_field(_LOG_TIME)
+        self.valid[s] = msg._get_by_field(_VALID)
+      else:
+        self.data[s] = getattr(msg, s)
+        self.logMonoTime[s] = msg.logMonoTime
+        self.valid[s] = msg.valid
 
     for s in self.static_freq_services:
       # alive if delay is within 10x the expected frequency; checks relaxed in simulator
