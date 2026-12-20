@@ -1,4 +1,5 @@
 """Reason-qualified intent retention; this module never grants an axis."""
+from opendbc.car import structs
 from openpilot.cereal import log
 from openpilot.starpilot.aol.transport_pause_conditions import (
   AVAILABILITY_EVENTS as AVAILABILITY_EVENTS, HOST_SOURCE_AVAILABILITY_EVENTS as HOST_SOURCE_AVAILABILITY_EVENTS,
@@ -1216,7 +1217,6 @@ class TransportPauseFeedback(HondaTransportPause):
         self.tesla_brake_pause_ns = 0
         self.tesla_brake_eps_ns = 0
       if brand == 'ford' and latched and current and continuity and cs.buttonEvents and self.ford_cancel is None:
-        from opendbc.car import structs
         from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
         if (cp.openpilotLongitudinalControl and ford_qualified(cp, marked_only=True) and
             cs.canValid and not cs.canTimeout and cs.cruiseState.enabled and axis.longitudinalActive and
@@ -1243,11 +1243,12 @@ class TransportPauseFeedback(HondaTransportPause):
         self.retention_qualified = int(sm.logMonoTime['onroadEvents']) == axis.faultEventMonoTime
         self.retention_pending = not self.retention_qualified
         return False
-      from openpilot.starpilot.car.gm.aol import sdgm_alpha_lateral_owner
       if (latched and current and continuity and self.signature is not None and
-          signature[14:16] != self.signature[14:16] and sdgm_alpha_lateral_owner(cp)):
-        self.failed = True
-        return True
+          signature[14:16] != self.signature[14:16]):
+        from openpilot.starpilot.car.gm.aol import sdgm_alpha_lateral_owner
+        if sdgm_alpha_lateral_owner(cp):
+          self.failed = True
+          return True
       if ((self.cold_main_wait_ns or self.cold_park_waiting) and current and continuity and self.signature is not None and
           signature[14:16] != self.signature[14:16]):
         self.failed = True
@@ -1544,9 +1545,10 @@ class TransportPauseFeedback(HondaTransportPause):
           not cs.steerFaultPermanent and not any(signature[9:13])):
         native = _configured_transport_native(sm, cp, str(axis.sessionId), now_ns,
           require_longitudinal=not (brand == 'ford' and cs.brakePressed))
-      from opendbc.car import structs
       previous = self.signature
-      from openpilot.starpilot.car.volkswagen.aol import manual_mqb_cancel_join
+      if brand == 'volkswagen':
+        from opendbc.car.volkswagen.long_aol import qualified as volkswagen_long_qualified
+        from openpilot.starpilot.car.volkswagen.aol import manual_mqb_cancel_join
       vw_reverse_brake = (brand == 'volkswagen' and cs.gearShifter == structs.CarState.GearShifter.reverse and
                           cs.brakePressed and manual_mqb_cancel_join(cp))
       inactive = bool(not self.failed and self.session and previous is not None and
@@ -1572,13 +1574,13 @@ class TransportPauseFeedback(HondaTransportPause):
           (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)) and
         not native.requestedLateral and not native.lateralAllowed and
         not native.requestedLongitudinal and not native.longitudinalAllowed)
-      from openpilot.starpilot.car.gm.aol import main_off_idle_native_baseline
       main_off = False
       if (not latched and current and continuity and not cs.cruiseState.available and
         sm.seen['onroadEvents'] and sm.valid['onroadEvents'] and sm.alive['onroadEvents'] and
         0 < int(sm.logMonoTime['onroadEvents']) <= now_ns and
         now_ns - int(sm.logMonoTime['onroadEvents']) <= 1_500_000_000 and
         axis.faultEventMonoTime == int(sm.logMonoTime['onroadEvents'])):
+        from openpilot.starpilot.car.gm.aol import main_off_idle_native_baseline
         main_off = main_off_idle_native_baseline(cp, cs, axis, native, sm['onroadEvents'], producer=intent_producer_session)
         if brand == 'hyundai':
           from openpilot.starpilot.car.hyundai.aol import _mixed_hda2_stock
@@ -1599,8 +1601,7 @@ class TransportPauseFeedback(HondaTransportPause):
         stamp - axis.sourceCarStateMonoTime <= AXIS_MAX_AGE_NS)
       if native is None and latched and current and continuity and baseline:
         native = _newer_combined_intent_native(sm, cp, cs, axis, now_ns)
-      from opendbc.car.volkswagen.long_aol import qualified as volkswagen_long_qualified
-      if (current and continuity and baseline and volkswagen_long_qualified(cp, marked_only=True) and
+      if (brand == 'volkswagen' and current and continuity and baseline and volkswagen_long_qualified(cp, marked_only=True) and
           self._longitudinal_cancel_current(sm, cp, cs, axis, now_ns, latched=latched,
             cancel_source_ns=cancel_source_ns, withdrawal_required=False) is not None):
         self.longitudinal_cancel_ns = self.last_cancel_source_ns = int(cancel_source_ns)
