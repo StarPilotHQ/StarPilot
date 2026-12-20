@@ -178,7 +178,7 @@ class LocationEstimator:
       if np.linalg.norm(rot_calib_std) > 10 * ROTATION_SANITY_CHECK or np.linalg.norm(trans_calib_std) > 10 * TRANS_SANITY_CHECK:
         return HandleLogResult.INPUT_INVALID
 
-      self.posenet_stds = np.roll(self.posenet_stds, -1)
+      self.posenet_stds[:-1] = self.posenet_stds[1:]
       self.posenet_stds[-1] = trans_calib_std[0]
 
       # Multiply by N to avoid to high certainty in kalman filter because of temporally correlated noise
@@ -209,7 +209,8 @@ class LocationEstimator:
   def get_msg(self, sensors_valid: bool, inputs_valid: bool, filter_initialized: bool):
     state, cov = self.kf.x, self.kf.P
     std = np.sqrt(np.diag(cov))
-    filter_time_valid = bool(np.isfinite(self.kf.t))
+    filter_time = self.kf.t
+    filter_time_valid = bool(np.isfinite(filter_time))
     filter_valid = filter_initialized and filter_time_valid
 
     orientation_ned, orientation_ned_std = state[States.NED_ORIENTATION], std[States.NED_ORIENTATION]
@@ -234,14 +235,14 @@ class LocationEstimator:
         for k in self.observations.keys()
       ]
 
-    old_mean = np.mean(self.posenet_stds[:POSENET_STD_HIST_HALF])
-    new_mean = np.mean(self.posenet_stds[POSENET_STD_HIST_HALF:])
+    old_mean = self.posenet_stds[:POSENET_STD_HIST_HALF].mean()
+    new_mean = self.posenet_stds[POSENET_STD_HIST_HALF:].mean()
     std_spike = (new_mean / old_mean) > 4.0 and new_mean > 7.0
 
     deviceMotion.inputsOK = inputs_valid
     deviceMotion.posenetOK = not std_spike or self.car_speed <= 5.0
     deviceMotion.sensorsOK = sensors_valid
-    deviceMotion.timestamp = int(np.nan_to_num(self.kf.t) * 1e9)
+    deviceMotion.timestamp = int((filter_time if filter_time_valid else np.nan_to_num(filter_time)) * 1e9)
 
     return msg
 
