@@ -313,6 +313,10 @@ class EnhancedStop:
     if not self.waypoint_sign_ns:
       return None
     if not was_holding and now - self.waypoint_sign_ns > QUEUE_SIGN_RECENT_NS:
+      # Expiring an unused waypoint must not release a confirmed fallback sign hold.
+      if frame.standstill and self.standstill_reason == 'sign' and self.waypoint_distance is None:
+        self.waypoint_sign_ns = 0
+        return None
       self.reset()
       self.last_model_ns = now
       return None
