@@ -895,3 +895,34 @@ def test_extra_boost_recovers_verified_clear_road_drift(restriction):
                           blocked=False, converge=restriction != 'off', uncapped=restriction != 'navigation')
     assert output <= .18
   assert output == pytest.approx(.18 if restriction is None else coast)
+
+
+@pytest.mark.parametrize('interrupt', ['brake', 'stop', 'radar', 'lead', 'curve', 'slowing', 'override', 'mpc'])
+def test_active_grade_recovery_tapers_and_yields(interrupt):
+  owner = Encouragement()
+  params = cp()
+
+  def update(tick, bend=.1, accel=0., drop=.1, block=None):
+    sm, now = frame(tick)
+    sm['carControl'].orientationNED = [0., .06, 0.]
+    sm['carControl'].longActive = block != 'override'
+    sm['carState'].brakePressed = block == 'brake'
+    sm.valid['radarState'] = block != 'radar'
+    sm['radarState'].leadOne.present = block == 'lead'
+    model = sm['modelV2']
+    model.action.shouldStop = block == 'stop'
+    model.velocity.x = [20.] + [20. - (1. if block == 'slowing' else drop)] * 32
+    model.orientationRate.z = [(.07 if block == 'curve' else bend / 20.)] * 33
+    return owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=26., model_accel=accel,
+                        mpc_accel=0. if block == 'mpc' else 1.5, cruise_accel=1.5, lateral_accel=.1,
+                        blocked=False, converge=True, uncapped=True)
+
+  for tick in range(80):
+    full = update(tick)
+  before = update(80, .79, -.03)
+  after = update(81, .81, -.03)
+  uphill = update(82, .1, -.16, .5)
+  assert full > before > after > uphill > 0.
+  assert before - after < .05
+  assert update(83, .81, -.08, block=interrupt) == -.08
+  assert owner.boost == 0.
