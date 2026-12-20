@@ -79,7 +79,7 @@ assert.equal(normal.requests.length, 4)
 assert.equal(normal.feed.page, "lane")
 assert.deepEqual(JSON.parse(normal.requests[3].options.body), { intent: "opaque-intent", confirmed: true, page: "lane" })
 await normal.reply(3, { saved: true })
-assert.equal(normal.requests[4].url, "./api/settings/pages/lane")
+assert.equal(normal.requests[4].url, "./api/settings/pages/lane?view=opaque-view")
 await normal.reply(4, { ...lane, view: "refreshed-view", rows: [{ ...lane.rows[0], value: "On" }] })
 assert.equal(normal.states.at(-1).data.rows[0].value, "On")
 
@@ -247,7 +247,7 @@ await manual.reply(2, { intent: "persist-once", question: "Clear old choice and 
 assert.equal(manual.states.at(-1).pending.proposed, "On")
 manual.feed.confirm()
 await manual.reply(3, { saved: true })
-assert.equal(manual.requests[4].url, "./api/settings/pages/conditional%2Fcem")
+assert.equal(manual.requests[4].url, "./api/settings/pages/conditional%2Fcem?view=opaque-view")
 await manual.reply(4, { ...lane, page: "conditional/cem", rows: [{ ...lane.rows[0],
   label: "Remember manual choice", value: "On" }] })
 assert.equal(manual.states.at(-1).data.rows[0].value, "On")
@@ -374,7 +374,7 @@ parkedRecovery.feed.start("lane")
 await parkedRecovery.reply(0, { ...lane, parked: false })
 assert.equal(parkedRecovery.timers.size, 1)
 parkedRecovery.firePoll()
-assert.equal(parkedRecovery.requests[1].url, "./api/settings/pages/lane")
+assert.equal(parkedRecovery.requests[1].url, "./api/settings/pages/lane?view=opaque-view")
 assert.equal(parkedRecovery.states.at(-1).status, "ready")
 assert.equal(parkedRecovery.states.at(-1).data.view, lane.view)
 await parkedRecovery.reply(1, { ...lane, view: "fresh-parked" })
@@ -585,4 +585,27 @@ for (const page of ["aggressive", "standard", "relaxed"]) {
   await sentry
   assert.deepEqual([...third.timers.values()].map(timer => timer.ms), [1500])
   third.feed.stop()
+}
+
+// A refresh names the held view, and an unchanged reply keeps the page already shown.
+{
+  const { feed, requests, states, reply, firePoll } = fixture()
+  const loading = feed.start('lane')
+  assert.equal(requests[0].url, './api/settings/pages/lane')
+  await reply(0, { page: 'lane', title: 'Lane', rows: [], view: 'a' })
+  await loading
+  const shown = feed.data
+  firePoll()
+  assert.equal(requests[1].url, './api/settings/pages/lane?view=a')
+  await reply(1, { page: 'lane', unchanged: true, view: 'a' })
+  assert.equal(feed.data, shown)
+  assert.equal(states.at(-1).status, 'ready')
+  assert.equal(states.at(-1).data, shown)
+  firePoll()
+  await reply(2, { page: 'lane', unchanged: true, view: 'other' })
+  assert.equal(feed.data, shown)
+  firePoll()
+  await reply(3, { page: 'lane', title: 'Lane', rows: [], view: 'b' })
+  assert.equal(feed.data.view, 'b')
+  feed.stop()
 }

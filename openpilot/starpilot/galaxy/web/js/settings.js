@@ -128,6 +128,7 @@ export class SettingsFeed {
     this.saving = false
     this.page = "hub"
     this.data = null
+    this.served = null
     this.pending = null
     this.error = ""
   }
@@ -261,13 +262,15 @@ export class SettingsFeed {
     else if (!keepData) this.data = null
     if (!quiet) this.publish({ status: cached ? "refreshing" : keepData ? "saving" : this.error ? "unavailable" : "loading", data: this.data, pending: null, error: this.error })
     const preferenceRevision = settingsPreference.revision
-    const operation = this.run((signal) => this.fetcher(`./api/settings/pages/${encodeURIComponent(page)}`,
+    const held = keepData && this.data === this.served && this.data?.page === page && this.data.view ? this.data : null
+    const operation = this.run((signal) => this.fetcher(`./api/settings/pages/${encodeURIComponent(page)}${held ? `?view=${encodeURIComponent(held.view)}` : ""}`,
       { credentials: "same-origin", cache: "no-store", signal }), { background: quiet })
     const attempt = this.generation
-    const data = await operation
+    const reply = await operation
+    const data = reply?.unchanged === true ? (reply.view === held?.view && this.data === held ? held : null) : reply
     if (data && this.active && this.generation === attempt && this.page === page) {
       if (preferenceRevision === settingsPreference.revision && !settingsPreference.saving && ['simple', 'advanced'].includes(data.settingsMode)) settingsPreference.mode = data.settingsMode
-      this.data = data
+      this.data = this.served = data
       this.cache?.set(page, data)
       this.error = ""
       this.publish({ status: "ready", data, pending: null, error: "" })
@@ -335,7 +338,7 @@ export class SettingsFeed {
     }
     if (this.active && this.generation === attempt) {
       if (result?.saved === true && result.page?.page === page && result.page?.view) {
-        this.data = result.page
+        this.data = this.served = result.page
         this.cache?.set(page, result.page)
         this.error = ""
         this.publish({ status: "ready", data: this.data, pending: null, error: "" })
