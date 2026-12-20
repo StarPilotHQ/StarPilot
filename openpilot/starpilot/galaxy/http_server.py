@@ -224,6 +224,9 @@ def allowed_authority(host: str, local_address: str, port: int, *, local_hostnam
   return isinstance(address, IPv4Address) and not address.is_unspecified
 
 
+JSON_GZIP_MIN = 1024
+
+
 @lru_cache(maxsize=128)
 def static_asset(path: str, identity: tuple[int, int, int]):
   body = Path(path).read_bytes()
@@ -239,6 +242,7 @@ def static_asset(path: str, identity: tuple[int, int, int]):
 
 class _LocalHTTPHandler(BaseHTTPRequestHandler):
   protocol_version = 'HTTP/1.1'
+  disable_nagle_algorithm = True
 
   def parse_request(self):
     parsed = super().parse_request()
@@ -299,7 +303,14 @@ class _LocalHTTPHandler(BaseHTTPRequestHandler):
       self.wfile.write(body)
 
   def json(self, status, value):
-    self.respond(status, json.dumps(value, allow_nan=False).encode())
+    body = json.dumps(value, allow_nan=False).encode()
+    headers = None
+    if len(body) > JSON_GZIP_MIN:
+      encodings = [entry.strip() for entry in self.headers.get('Accept-Encoding', '').lower().split(',')]
+      if 'gzip' in encodings:
+        body = gzip.compress(body, compresslevel=1, mtime=0)
+        headers = {'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}
+    self.respond(status, body, asset_headers=headers, cache_control='no-store')
 
   def attachment(self, filename, body, content_type):
     """A download the browser saves as ``filename`` rather than displays."""
