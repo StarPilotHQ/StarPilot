@@ -2026,11 +2026,15 @@
     .gx-starport-status__actions .gx-btn { flex: 1 1 auto; }
     .gx-starport-row { flex-wrap: wrap; }
   }
-  .gx-update-progress { margin: var(--sp-4) 0; }
-  .gx-update-progress__heading { display: flex; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-  .gx-update-progress__track { height: 10px; }
-  .gx-update-progress__steps { display: flex; gap: 4px; }
-  .gx-update-progress__segment { flex: 1; height: 6px; }
+  .gx-update-progress { margin: var(--sp-4) 0; padding: var(--sp-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface-container); }
+  .gx-update-progress__heading, .gx-update-progress__title, .gx-update-progress__footer { display: flex; align-items: center; gap: var(--sp-2); }
+  .gx-update-progress__heading, .gx-update-progress__footer { justify-content: space-between; }
+  .gx-update-progress__heading { margin-bottom: var(--sp-3); }
+  .gx-update-progress__icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: var(--radius-md); background: var(--surface-container-high); color: var(--primary); flex: none; }
+  .gx-update-progress__icon i { animation: gx-spin 2s linear infinite; }
+  .gx-update-progress__track { height: 6px; }
+  .gx-update-progress__footer { flex-wrap: wrap; margin-top: var(--sp-3); }
+  @media (prefers-reduced-motion: reduce) { .gx-update-progress__icon i { animation: none; } }
   .gx-connection-logs.gx-panel > .gx-section__header { margin-bottom: 0; }
   @media (max-width: 640px) {
     .gx-connection-logs details > summary.gx-btn { width: 100%; box-sizing: border-box; }

@@ -59,6 +59,10 @@ class TestUnpublishedBranch(unittest.TestCase):
         return ""
       if command in (["git", "update-ref", f"refs/starpilot/recent/{TARGET}", commit] for commit in (CURRENT, REMOTE)):
         return ""
+      if command[:4] == ['git', 'rev-list', '--count', '--first-parent']:
+        return '1'
+      if command[:3] == ['git', 'rev-parse', '--verify']:
+        raise subprocess.CalledProcessError(1, command)
       raise AssertionError(f"Unexpected command: {command}")
 
     self.updated.run = run

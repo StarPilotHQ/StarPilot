@@ -18,6 +18,13 @@ estimate = estimateUpdateProgress(estimate, 'fetching', 30, 26001)
 assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), 'Stalled — still working')
 assert.equal(estimateUpdateProgress(estimate, 'validating', 5, 27000).rate, null)
 assert.equal(estimateUpdateProgress(estimate, 'unknown', 5, 27000), null)
+estimate = estimateUpdateProgress(null, 'fetching', 100, 0)
+estimate = estimateUpdateProgress(estimate, 'fetching', 100, 16000)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), '')
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: {}, reportedProgress: { active: true },
+  operations: { progress: { stage: 'fetching' } } }), null)
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: null, reportedProgress: { active: true },
+  backgroundProgress: null, operations: { progress: { stage: 'agnos' } } }), 3)
 
 function fixture(includeHistory = true, restarting = () => {}, preparing = () => {}, cancelPreparation = () => {}) {
   const requests = [], states = [], timers = new Map()

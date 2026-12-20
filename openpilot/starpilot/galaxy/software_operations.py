@@ -270,9 +270,8 @@ class SoftwareOperations:
 
   def _refresh_request(self, status: dict, current_owner=None, *, parked=False) -> None:
     if self._saved_download is not None and self.request is not None and self.request['state'] != 'pending':
-      self.request, self._baseline, self._request_owner, self._started, self._fast_commit = self._saved_download
+      self.request, self._baseline, self._request_owner, self._started, self._fast_commit, self._seen_shared_id = self._saved_download
       self._saved_download = None
-      self._seen_shared_id = None
     shared = (status['updater'].get('fast') or {}).get('operation')
     if self._seen_shared_id is not None:
       if shared is not None and shared.get('id') == self._seen_shared_id:
@@ -304,7 +303,9 @@ class SoftwareOperations:
           request.update(state='failed', error=check['detail'])
         return
       elif matching and check['state'] == 'checking':
-        if self.clock() - self._started > 90:
+        if current_owner is not None and self._request_owner is not None and current_owner != self._request_owner:
+          request.update(state='failed', error='Metadata check was interrupted when the updater restarted. Retry the check.')
+        elif self.clock() - self._started > 90:
           request.update(state='failed', error='Metadata check did not report completion. Retry the check.')
         return
       elif current_owner is not None and self._request_owner is not None and current_owner != self._request_owner:
@@ -690,9 +691,9 @@ class SoftwareOperations:
         else:
           accepted_owner = self.process.send(action)
       shared = (status['updater'].get('fast') or {}).get('operation')
-      self._seen_shared_id = shared.get('id') if shared else None
       if metadata_action and self.request is not None and self.request.get('state') == 'pending' and self.request.get('action') in ('download', 'download-version'):
-        self._saved_download = (self.request, self._baseline, self._request_owner, self._started, self._fast_commit)
+        self._saved_download = (self.request, self._baseline, self._request_owner, self._started, self._fast_commit, self._seen_shared_id)
+      self._seen_shared_id = shared.get('id') if shared else None
       self.request = {"id": secrets.token_hex(8), "action": action,
                       "target": branch if branch is not None else status["updater"]["targetBranch"],
                       "state": "pending", "error": None}
@@ -707,7 +708,8 @@ class SoftwareOperations:
       except (SoftwareOperationError, SoftwareUnavailable):
         self._last_status = status
         return {**view, 'request': dict(self.request), 'canCheck': False, 'canFastUpdate': False,
-                'canDownload': False, 'canSelect': False, 'canInstall': False, 'reason': 'Updater is busy'}
+                'canDownload': False, 'canSelect': False, 'canInstall': False, 'canRollback': False,
+                'canUpdateAnyway': False, 'reason': 'Updater is busy'}
 
   def _current_owner(self):
     reader = getattr(self.process, 'current_identity', None)
