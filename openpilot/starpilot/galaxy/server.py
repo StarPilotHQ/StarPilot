@@ -3693,6 +3693,14 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       remove_legacy_google_files()
   server.maintain_starport = maintain_starport
   server.start_drive_history = lambda: statistics_owner().start()
+  def warm_settings():
+    def run():
+      try:
+        feature_settings().warm()
+      except Exception:
+        pass
+    threading.Thread(target=run, name='galaxy-settings-warm', daemon=True).start()
+  server.warm_settings = warm_settings
   return server
 
 
@@ -3710,6 +3718,7 @@ def main():
   args = parser.parse_args()
   with make_server(port=args.port, host=args.host) as server:
     server.start_drive_history()
+    server.warm_settings()
     print(f'Galaxy listening on {args.host}:{server.server_port}', flush=True)
     try:
       server.serve_forever()

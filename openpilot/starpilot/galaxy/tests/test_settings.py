@@ -1430,6 +1430,19 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertNotEqual(changed["view"], first["view"])
     self.assertNotEqual(changed["rows"][index]["value"], first["rows"][index]["value"])
 
+  def test_warm_builds_every_page_without_issuing_views(self):
+    built = []
+    state = self.gateway._state
+    def record(page, ctx):
+      built.append(page)
+      if page == "lane":
+        raise RuntimeError("unreadable")
+      return state(page, ctx)
+    with mock.patch.object(self.gateway, "_state", side_effect=record):
+      self.gateway.warm()
+    self.assertEqual(sorted(built), sorted(PAGES))
+    self.assertEqual(self.gateway.views, {})
+
   def test_held_view_stays_usable_past_its_first_lifetime(self):
     now = [100.0]
     self.gateway = SettingsGateway(self.params, self.context, clock=lambda: now[0])
