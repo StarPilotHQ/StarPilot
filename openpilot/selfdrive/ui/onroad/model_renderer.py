@@ -441,21 +441,17 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
                (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
                (right[0] >= clip.x) & (right[0] <= clip.x + clip.width) &
                (right[1] >= clip.y) & (right[1] <= clip.y + clip.height))
+    # Compact visible points once, then split at each line's retained end.
+    left, right = left[:, visible].T, right[:, visible].T
+    retained = np.searchsorted(np.flatnonzero(visible), np.cumsum(counts))
     polygons = []
     start = 0
-    for count in counts:
-      end = start + count
-      mask = visible[start:end]
-      if not np.any(mask):
-        polygons.append(np.empty((0, 2), dtype=np.float32))
-      else:
-        left_line = left[:, start:end][:, mask]
-        right_line = right[:, start:end][:, mask]
-        if not allow_invert and left_line.shape[1] > 1:
-          keep = left_line[1] == np.minimum.accumulate(left_line[1])
-          left_line = left_line[:, keep]
-          right_line = right_line[:, keep]
-        polygons.append(np.vstack((left_line.T, right_line[:, ::-1].T)).astype(np.float32))
+    for end in retained:
+      l, r = left[start:end], right[start:end]
+      if not allow_invert and len(l) > 1:
+        keep = l[:, 1] == np.minimum.accumulate(l[:, 1])
+        l, r = l[keep], r[keep]
+      polygons.append(np.concatenate((l, r[::-1])))
       start = end
     return polygons
 
