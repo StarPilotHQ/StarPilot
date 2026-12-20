@@ -1267,6 +1267,7 @@
       "version": "v16"
     },
     {
+      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/main/models/v26/n16",
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
       "artifact_sha256": "5f0525d85d9ddaf73a96d1d737202a0333f9cea54b122cda55ebc40af59a9007",
@@ -1284,6 +1285,7 @@
       "version": "v16"
     },
     {
+      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/main/models/v26/n16s",
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
       "artifact_sha256": "3ebc72838df313de42137d30ac967d0d137527a5e9bbdfa4f33e1eba97fb9381",
@@ -1300,6 +1302,7 @@
       "version": "v16"
     },
     {
+      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/main/models/v26/springbock_nav",
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
       "artifact_sha256": "17e7b77c6450cb9f0d060b5d3fe9e74f1f8570edc12263c72e3737c6e2b35ffd",

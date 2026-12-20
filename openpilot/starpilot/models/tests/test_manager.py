@@ -73,8 +73,10 @@ class ModelManagerTest(unittest.TestCase):
     self.urls = []
     self.bad = False
 
+    own = tuple(row['artifact_base_url'] + '/' for row in self.manifest['models'] if 'artifact_base_url' in row)
+
     def request(url, timeout):
-      self.assertTrue(url.startswith('https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/'))
+      self.assertTrue(url.startswith(('https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/', *own)))
       self.urls.append(url)
       if '/manifests/' in url:
         return io.BytesIO(json.dumps(self.manifest).encode())
