@@ -1319,10 +1319,10 @@
       "version": "v16"
     },
     {
-      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/main/models/v26/springbock_nav",
+      "artifact_base_url": "https://huggingface.co/Natehuby76/starpilot-nav-models/resolve/3763928688fe282ed4aaa1f3d01d0467a72ff266/models/v26/springbock_nav",
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
-      "artifact_sha256": "17e7b77c6450cb9f0d060b5d3fe9e74f1f8570edc12263c72e3737c6e2b35ffd",
+      "artifact_sha256": "2776e3a12d178b95c40f934abcf6cf5c5952195faab43267e6cd68e2e59f663e",
       "artifact_size": 801840347,
       "community_favorite": false,
       "id": "springbock_nav",
@@ -1330,7 +1330,7 @@
       "released": "2026-12-20",
       "series": "OP Series",
       "source_sha256": {
-        "springbock_nav_c2.onnx": "768566dbd2b73e227c22189af6e21508c3b49a89d9caa9bcd3417ec21e4d0664"
+        "springbock_nav_c3.onnx": "0d227a2231b8985e2f068a16f80a99d6255181eb9ecbcb38b8f99543e03eba66"
       },
       "uses_external_gpu": true,
       "version": "v16"
