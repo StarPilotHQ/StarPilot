@@ -3,7 +3,8 @@
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 
 VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
-                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
+                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync", "NavHeadDisplay",
+                              "NavModelInputs", "NavModelTurnCommand",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
@@ -46,6 +47,12 @@ def confirmation_question(request):
     return f"{verb} software cruise after the next startup? Stock ACC keeps pedal control."
   if request.key == "ToyotaDashDistanceSync":
     return f"{verb} matching StarPilot personality to the Toyota dash distance after the next startup?"
+  if request.key == "NavHeadDisplay":
+    return f"{verb} the cyan navigation path next drive? Steering and speed control stay unchanged."
+  if request.key == "NavModelTurnCommand":
+    return f"{verb} telling navigation driving models the next turn and its distance next drive? They slow more for turns with it."
+  if request.key == "NavModelInputs":
+    return f"{verb} feeding the route map and next turn to navigation driving models next drive? Other models are unchanged."
   if request.key == "ToyotaEnhancedBsm":
     return f"{verb} Enhanced Blind Spot Monitoring after the next startup?"
   if request.key == "SNGHack":

@@ -63,7 +63,13 @@ from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
-from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
+from openpilot.starpilot.navigation import nav_head_channel
+from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
+from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, route_turn_signal
+from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
+from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
+from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
+from openpilot.starpilot.navigation.turn_reminder import TurnReminder, supported as turn_reminder_supported
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
 from openpilot.starpilot.models.runner import CatalogModelState, load_verified_model
 from openpilot.starpilot.models.chronos import ChronosModelState, light_warp_matrix
@@ -545,11 +551,16 @@ def main(demo=False):
   road_context_services = ["slcState", "radarTracks"] if any(
     isinstance(running, ChronosModelState) and running.has_road_context for running in (model, small_model)
   ) else []
+  navigation_turn = TurnIntent(params, CP)
+  if navigation_turn.has_bsm and navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns()):
+    road_context_services.append('mapdOut')
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
                   "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", *road_context_services])
 
   publish_state = PublishState()
   params = Params()
+  nav_features = nav_head_channel.feature_socket(params)
+  nav_inputs = ModelFeed.open(params, model)
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
   # setup filter to track dropped frames
@@ -581,7 +592,12 @@ def main(demo=False):
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
   DH = DesireHelper(runtime_lane_policy)
-  navigation_turn = TurnIntent(params, CP)
+  signal_stop = StopAhead() if signal_stop_supported(CP) else None
+  stop_ahead = False
+  signal_side = SideTurn() if side_turn_supported(CP) else None
+  side_turn = False
+  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if turn_reminder_supported(CP) else None
+  turn_probs = (0.0, 0.0)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   loop_timing = ModelLoopTiming(cloudlog.event)
@@ -625,9 +641,12 @@ def main(demo=False):
     sm.update(0)
     turn_models = (model.lateral, model.longitudinal) if isinstance(model, LaboratoryPair) else (model,)
     turn_supported = all(state.npy.get('desire') is not None and state.npy['desire'].shape[-1] == 8 for state in turn_models)
-    desire = navigation_turn.select(sm, time.monotonic_ns(), DH.desire,
-                                     supported=turn_supported, model_stop=bool(prev_action.shouldStop),
-                                     waiting_for_lane=DH.waiting_for_lane(sm["carState"]))
+    desire = select_desire(sm, navigation_turn, DH, time.monotonic_ns(), supported=turn_supported,
+                           model_stop=bool(prev_action.shouldStop), stop_ahead=stop_ahead, side_turn=side_turn)
+    if turn_reminder is not None:
+      cs = sm['carState']
+      turn_dir = -1 if cs.leftBlinker and not cs.rightBlinker else (1 if cs.rightBlinker and not cs.leftBlinker else 0)
+      desire = turn_reminder.update(desire, turn_dir, turn_probs[0 if turn_dir < 0 else 1], float(cs.vEgo), float(cs.steeringAngleDeg))
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
@@ -676,6 +695,9 @@ def main(demo=False):
       'traffic_convention': traffic_convention,
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
+
+    if nav_inputs is not None:
+      nav_inputs.fill(model, inputs, vec_desire)
 
     if not sm['carControl'].latActive:
       prev_action.desiredCurvature = sm['controlsState'].curvature
@@ -753,6 +775,12 @@ def main(demo=False):
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
                      frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, extrinsics_calibration_seen)
       modelv2_send.modelV2.big = model.chestnut
+      if signal_side is not None:
+        cs = sm['carState']
+        side_turn = signal_side.update(modelv2_send.modelV2, v_ego, float(cs.aEgo), cs.leftBlinker, cs.rightBlinker, cs.standstill)
+      if signal_stop is not None and len(modelv2_send.modelV2.velocity.x):
+        stop_ahead = signal_stop.update(float(modelv2_send.modelV2.velocity.x[-1]), v_ego,
+                                        float(sm['carState'].steeringAngleDeg))
 
       if MIN_LAT_CONTROL_SPEED < v_ego < 2.5:
         cs = sm['carState']
@@ -778,6 +806,8 @@ def main(demo=False):
         creep_departure = False
 
       desire_state = modelv2_send.modelV2.meta.desireState
+      if len(desire_state) > log.Desire.turnRight:
+        turn_probs = (float(desire_state[log.Desire.turnLeft]), float(desire_state[log.Desire.turnRight]))
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
@@ -785,23 +815,34 @@ def main(demo=False):
       direction = -1 if car_state.leftBlinker and not car_state.rightBlinker else (1 if car_state.rightBlinker and not car_state.leftBlinker else 0)
       mono_now_ns, boot_now_ns, clock_skew_ns = paired_clocks_ns()
       runtime_lane_policy = refresh_lane_change_policy(lane_preferences, DH, car_state, mono_now_ns, auto_vehicle_capable)
+      request = navigation_turn.lane_request if DH.nav_direction or direction == navigation_turn.lane_request else 0
+      if request and not divided_road(sm, boot_now_ns):
+        request = 0
       evidence = LaneEvidence.UNAVAILABLE
-      if (runtime_lane_policy.auto_lane_change and direction != 0 and
+      if ((request != 0 or (runtime_lane_policy.auto_lane_change and direction != 0)) and
           lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
-        evidence = auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
+        evidence = auto_evidence(sm, modelv2_send.modelV2, request or direction, runtime_lane_policy.minimum_lane_width_m,
                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
+      if request and evidence == LaneEvidence.AVAILABLE and not marked_lane(modelv2_send.modelV2, request,
+                                                                          runtime_lane_policy.minimum_lane_width_m):
+        evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and
                                                   navigation_turn.automatic_turn_enabled),
         clock_skew_ns=clock_skew_ns, lane_change_state=DH.lane_change_state)
       engaged = bool(sm['carControl'].latActive)
+      following_route = navigation_turn.route_desire != log.Desire.none
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
+                nav_request=request, now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
-                navigation_turn=signal_turn, route_turn=matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled))
+                navigation_turn=signal_turn or following_route,
+                route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
+                                                                       corolla=navigation_turn.corolla),
+                turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
@@ -812,7 +853,7 @@ def main(demo=False):
       lane_status = LaneChangeStatus(lane_status_session, lane_status_sequence,
                                      int(modelv2_send.modelV2.frameId), int(modelv2_send.modelV2.timestampEof),
                                      mono_now_ns, mono_now_ns + 150_000_000, phase, status_direction,
-                                     runtime_lane_policy.auto_lane_change, engaged)
+                                     runtime_lane_policy.auto_lane_change or bool(DH.nav_direction), engaged)
       lane_status_sequence += 1
       lane_status_msg = None
       status_bytes = encode_lane_status(lane_status)
@@ -829,6 +870,8 @@ def main(demo=False):
         pm.send('laneChangeAssistWire', lane_status_msg)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      if nav_features is not None and run_count % 5 == 0:
+        nav_head_channel.send_features(nav_features, model_output, meta_main, v_ego)
     else:
       creep_turn_state = 0.
       creep_departure = False

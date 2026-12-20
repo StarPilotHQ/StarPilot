@@ -92,6 +92,24 @@ def vision_slc_development(started: bool, params: Params, CP: car.CarParams) -> 
   return started and (feature_enabled(params, CP, 'vision', os.environ) or feature_enabled(params, CP, 'vision_stop', os.environ))
 
 
+def nav_head(started: bool, params: Params, CP: car.CarParams) -> bool:
+  if not started or not params.get_bool("ChestnutActive"):
+    return False
+  from openpilot.starpilot.navigation.nav_head_channel import enabled
+  from openpilot.starpilot.navigation.intent import corolla_routing
+
+  return enabled(params) and corolla_routing(CP)
+
+
+def nav_model(started: bool, params: Params, CP: car.CarParams) -> bool:
+  if not started or not params.get_bool("ChestnutActive"):
+    return False
+  from openpilot.starpilot.navigation.intent import corolla_routing
+  from openpilot.starpilot.navigation.nav_model_feed import enabled
+
+  return enabled(params) and corolla_routing(CP)
+
+
 def galaxy_local(started: bool, params: Params, CP: car.CarParams) -> bool:
   return os.getenv("STARPILOT_GALAXY_DISABLE") != "1"
 
@@ -169,6 +187,8 @@ procs = [
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("vision_slc", "openpilot.starpilot.speed_limits.vision.producer", vision_slc_development),
+  PythonProcess("navheadd", "openpilot.starpilot.navigation.navheadd", nav_head, enabled=COMMA_HARDWARE),
+  PythonProcess("navmapd", "openpilot.starpilot.navigation.navmapd", nav_model, enabled=COMMA_HARDWARE),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC, restart_on_exit=True),
   PythonProcess("sentry_motion", "openpilot.starpilot.sentry_mode.runtime", sentry_motion, enabled=not PC),
