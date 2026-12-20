@@ -166,7 +166,7 @@ def test_recorder_logs_twice_a_second_near_a_turn_and_rarely_elsewhere():
   sm, nav = frame()
   second = 1_000_000_000
   for step in range(20):
-    recorder.packet(True, True, 60.)
+    recorder.packet(True, True, 60., step % 2 == 0)
     recorder.model_frame(True, 40 + step)
     recorder.model_frame(False, 0)
     recorder.tick(sm, nav, 10 * second + step * 100_000_000, 'n16t')
@@ -174,6 +174,7 @@ def test_recorder_logs_twice_a_second_near_a_turn_and_rarely_elsewhere():
   assert seen[0][1] == {'model': 'n16t'}
   tick = seen[2][1]
   assert (tick['sent'], tick['maps'], tick['maneuvers'], tick['model_frames'], tick['model_maps']) == (5, 5, 5, 10, 5)
+  assert tick['drawn_maps'] in (2, 3)
   assert (tick['draw_ms'], tick['draw_max_ms'], tick['map_age_max_ms']) == (60., 60., 45)
   assert (tick['kind'], tick['side'], tick['dist_m'], tick['plan_src'], tick['lines']) == ('turn', 'left', 120., 'e2e', [-1.7, 1.6, .9, .8])
   assert (tick['rule_mps'], tick['rule_guided_mps'], tick['model_a'], tick['sent_a'], tick['exp']) == (6.26, 8.94, -.4, -.45, True)
