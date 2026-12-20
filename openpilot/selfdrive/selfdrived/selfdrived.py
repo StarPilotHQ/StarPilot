@@ -2422,7 +2422,8 @@ class SelfdriveD:
       from openpilot.starpilot.aol.dm import dm_clear, observe_owner
       observe_owner(self, intent, previous_intent)
       from openpilot.starpilot.car.volkswagen.aol import lateral_immediate_disable
-      aol_immediate_disable = lateral_immediate_disable(self.CP, CS, intent, self.events.to_msg())
+      axis_events = self.events.to_msg()
+      aol_immediate_disable = lateral_immediate_disable(self.CP, CS, intent, axis_events)
       previous = self.aol_axis_decision
       requested = self._decide_aol_axes(CS, intent, native, now_ns=now_ns)
       source_current = bool(intent is not None and getattr(self, 'conditional_car_state_valid', False) and
@@ -2467,7 +2468,7 @@ class SelfdriveD:
         previously_active=previous.lateral_active, hard_fault=bool(
           self.aol_selected_pair_future or self.aol_authority_lost or lost_active_aol or lost_permission or aol_immediate_disable or
           any(event.softDisable and event.name not in LONGITUDINAL_ONLY_EVENTS and
-              not (esc_off_lateral_only and event.name == EventName.espDisabled) for event in self.events.to_msg())),
+              not (esc_off_lateral_only and event.name == EventName.espDisabled) for event in axis_events)),
         model_ready=model_ready,
         user_disable=self.events.contains(ET.USER_DISABLE))
       if source_current:
@@ -2482,11 +2483,11 @@ class SelfdriveD:
         healthy_native.pandaInventory and retained_intent is not None and not source_current and
         0 < retained_intent.carStateLogMonoTime <= now_ns and
         now_ns - retained_intent.carStateLogMonoTime <= SAFETY_MAX_AGE_NS)
-      availability_events = self.events.to_msg()
+      availability_events = axis_events
       if publication_expiry and EventName.commIssue not in self.events.names:
         source_expiry_events = Events()
         source_expiry_events.add(EventName.commIssue)
-        availability_events += source_expiry_events.to_msg()
+        availability_events = axis_events + source_expiry_events.to_msg()
       availability = self.aol_availability_pause.observe(
         current_cp_identity=current_cp_identity,
         cp=self.CP, session=self.aol_session_id, sm=self.sm, cs=CS, native=native, now_ns=now_ns,
