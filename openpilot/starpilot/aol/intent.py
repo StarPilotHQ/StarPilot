@@ -118,6 +118,7 @@ PROCESS_FAULT_MAX_AGE_NS = 1_500_000_000
 class AolProcessFaultContext:
   def __init__(self):
     self.history = deque(maxlen=4)
+    self.ui_index = 0
 
   def observe(self, sm, now_ns: int) -> None:
     stamp = int(sm.logMonoTime.get('managerState', 0))
@@ -127,8 +128,17 @@ class AolProcessFaultContext:
       self.history.clear()
       return
     processes = sm['managerState'].processes
-    ui_requested = any(p.name == 'ui' and p.shouldBeRunning for p in processes)
-    if not ui_requested or (self.history and stamp < self.history[-1][0]):
+    # Manager usually keeps the same order. Recheck the slot on every tick.
+    ui = processes[self.ui_index] if self.ui_index < len(processes) else None
+    if ui is None or ui.name != 'ui' or not ui.shouldBeRunning:
+      for i, process in enumerate(processes):
+        if process.name == 'ui' and process.shouldBeRunning:
+          self.ui_index = i
+          break
+      else:
+        self.history.clear()
+        return
+    if self.history and stamp < self.history[-1][0]:
       self.history.clear()
       return
     if not self.history or stamp > self.history[-1][0]:
