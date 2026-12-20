@@ -50,6 +50,47 @@ class CombinedFixture(Ev9LongFixture, unittest.TestCase):
 
 
 class TestEV9CombinedDebug(CombinedFixture, unittest.TestCase):
+  def test_expired_main_cannot_replace_missing_cancelled_or_stale_enable(self):
+    for mode in ('missing', 'cancelled', 'stale', 'broken_counter'):
+      with self.subTest(mode=mode):
+        self.setUp()
+        self.warm()
+        for i in range(35):
+          button = 2 if mode != 'missing' and 10 <= i < 16 else 0
+          if mode == 'cancelled' and i == 17:
+            button = 4
+          if mode == 'broken_counter' and i == 14:
+            self.packet('CRUISE_BUTTONS', 1, {})
+          self.tick(main=i < 6, button=button, gas=True)
+          self.now += 10_000
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          if mode != 'stale' and i == 20:
+            break
+        self.safety.set_aol_test_heartbeat(True)
+        self.safety.aol_set_host_request(3)
+        self.assertEqual(self.safety.aol_get_permission_mask() & 1, 0)
+        self.assertFalse(self.safety.safety_tx_hook(self.angle()))
+
+  def test_main_expiring_during_fresh_enable_does_not_erase_ev9_pedal_latch(self):
+    for button in (2, 1):
+      for held in (5, 6):
+        with self.subTest(button=button, held=held):
+          self.setUp()
+          self.warm()
+          # 50 Hz buttons. MAIN expires 300 ms after its edge, near SET/RES release.
+          for i in range(15 + held):
+            self.tick(main=i < 6, button=button if 10 <= i < 10 + held else 0, gas=True)
+            self.now += 10_000
+            self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.safety.set_aol_test_heartbeat(True)
+          self.safety.aol_set_host_request(3)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 3)
+          self.tick(brake=True)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+          self.assertFalse(self.safety.safety_tx_hook(self.scc(1.)))
+          self.tick(gas=True)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
   def test_fresh_host_request_needs_physical_latch_and_never_grants_longitudinal(self):
     self.warm()
     self.safety.set_aol_test_heartbeat(True)
