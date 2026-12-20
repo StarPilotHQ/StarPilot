@@ -60,6 +60,8 @@ class CarController(CarControllerBase):
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
+    self.lead_icon = mqbcan.LeadIcon(self.CCP.ACC_HUD_STEP * DT_CTRL) if self.mqb_hud and CP.openpilotLongitudinalControl else None
+    self.hud_lead_distance_m = 0.
     self.lead_distance_bars_last = None
     self.distance_bar_frame = 0
     self.gra_acc_counter_last = None
@@ -207,8 +209,12 @@ class CarController(CarControllerBase):
 
       else:
         lead_distance = 0
-        if hud_control.leadVisible and self.frame * DT_CTRL > 1.0:  # Don't display lead until we know the scaling factor
-          lead_distance = 512 if CS.upscale_lead_car_signal else 8
+        lead_visible = hud_control.leadVisible and self.frame * DT_CTRL > 1.0
+        icon_position = 0
+        if self.lead_icon is not None and CS.upscale_lead_car_signal:
+          icon_position = self.lead_icon.update(self.hud_lead_distance_m if lead_visible else 0., CS.out.vEgo)
+        if lead_visible:
+          lead_distance = icon_position if CS.upscale_lead_car_signal and icon_position > 0 else (512 if CS.upscale_lead_car_signal else 8)
         acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive)
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset

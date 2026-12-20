@@ -16,6 +16,7 @@ from openpilot.common.params import Params, UnknownKeyName
 from openpilot.starpilot.car import brake_lights as lamp_detection
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
+from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 
 from opendbc.car import DT_CTRL, structs
 from openpilot.starpilot.car.toyota.gap_personality import enabled as dashboard_gap_enabled, observed_gap
@@ -493,6 +494,9 @@ class Car(VehicleKeepalive):
     self.slc_control_enabled = self.slc_replay and self.slc_configuration[1].enabled
     self.slc_match_on_engage = self.slc_transport_available and self.read_slc_match_on_engage()
     self.slc_source_floor_ns = 0
+    # Separate display subscriber so radar loss cannot affect Card's control health checks.
+    self.vw_lead_radar = (messaging.SubMaster(['radarState'])
+                          if getattr(self.CI.CC, 'lead_icon', None) is not None else None)
 
     if not self.ioniq6_previous_cp_saved:
       self.save_previous_car_params()
@@ -1880,6 +1884,9 @@ class Car(VehicleKeepalive):
             limited.longActive = False
             limited.cruiseControl.cancel = CS.cruiseState.enabled
           CC = limited.as_reader()
+      if (getattr(self, 'vw_lead_radar', None) is not None and
+          self.CI.CC.frame % self.CI.CC.CCP.ACC_HUD_STEP == 0):
+        self.CI.CC.hud_lead_distance_m = self._vw_lead_distance(CC, now_nanos)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
@@ -1963,6 +1970,18 @@ class Car(VehicleKeepalive):
         self.manual_settings_owner = worker.view
       if getattr(self, 'switchback_settings_owner', None) is not None:
         self.switchback_settings_owner = worker.view
+
+  def _vw_lead_distance(self, CC, now_ns):
+    radar = self.vw_lead_radar
+    if not CC.hudControl.leadVisible or not self.CI.CS.upscale_lead_car_signal:
+      return 0.
+    radar.update(0)
+    now_ns = now_ns if REPLAY else time.monotonic_ns()
+    if fresh_service(radar, 'radarState', 0, now_ns, max_age_ns=250_000_000):
+      lead = radar['radarState'].leadOne
+      if lead.present:
+        return lead.dRel
+    return 0.
 
   def params_thread(self, evt):
     next_cruise_read = 0.0
