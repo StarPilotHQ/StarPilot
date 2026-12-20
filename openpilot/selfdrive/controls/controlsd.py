@@ -651,9 +651,9 @@ class Controls:
     longitudinal_context = self.longitudinal_inputs.context(CC.longActive)
     pid_accel_limits = self.CI.get_pid_accel_limits(
       self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS, faster_takeoffs=longitudinal_context.faster_takeoffs)
-    from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits
-
-    pid_accel_limits = preap_pedal_limits(self.CP, CS.vEgo, getattr(self.sm['selfdriveState'].personality, 'raw', 1), pid_accel_limits)
+    if self.CP.brand == 'tesla':
+      from opendbc.car.tesla.preap.pedal_profile import accel_limits as preap_pedal_limits
+      pid_accel_limits = preap_pedal_limits(self.CP, CS.vEgo, getattr(self.sm['selfdriveState'].personality, 'raw', 1), pid_accel_limits)
     longitudinal_output = self.LoC.update(
       CC.longActive or software_cruise_active or tesla_pedal_long, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits,
       context=longitudinal_context, freeze_integrator=tesla_pedal_long
