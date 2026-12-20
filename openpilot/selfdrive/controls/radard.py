@@ -143,23 +143,18 @@ class Track:
     return ret
 
 
-def laplacian_pdf(x: float, mu: float, b: float):
-  b = max(b, 1e-4)
-  return math.exp(-abs(x-mu)/b)
-
-
 def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks: dict[int, Track]):
   offset_vision_dist = lead.x[0] - RADAR_TO_CAMERA
 
-  # Decode each vision field once for the entire set of radar tracks.
-  x_std = lead.xStd[0]
-  vision_y, y_std = -lead.y[0], lead.yStd[0]
-  vision_v, v_std = lead.v[0], lead.vStd[0]
+  # Each Laplacian scale is shared by every track for this vision lead.
+  x_std = max(lead.xStd[0], 1e-4)
+  vision_y, y_std = -lead.y[0], max(lead.yStd[0], 1e-4)
+  vision_v, v_std = lead.v[0], max(lead.vStd[0], 1e-4)
 
   def prob(c):
-    prob_d = laplacian_pdf(c.dRel, offset_vision_dist, x_std)
-    prob_y = laplacian_pdf(c.yRel, vision_y, y_std)
-    prob_v = laplacian_pdf(c.vRel + v_ego, vision_v, v_std)
+    prob_d = math.exp(-abs(c.dRel - offset_vision_dist) / x_std)
+    prob_y = math.exp(-abs(c.yRel - vision_y) / y_std)
+    prob_v = math.exp(-abs(c.vRel + v_ego - vision_v) / v_std)
 
     # This isn't exactly right, but it's a good heuristic
     return prob_d * prob_y * prob_v
