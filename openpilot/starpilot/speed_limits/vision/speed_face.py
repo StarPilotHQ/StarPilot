@@ -39,8 +39,8 @@ def bounds(np, box):
 
 
 def crop(np, cv2, rgb256, box):
-  if (rgb256.shape != (3, 256, 256) or rgb256.dtype != np.float32 or not np.isfinite(rgb256).all() or
-      rgb256.min() < 0 or rgb256.max() > 1):
+  # Require both bounds since NumPy min/max propagate NaN.
+  if (rgb256.shape != (3, 256, 256) or rgb256.dtype != np.float32 or not (0 <= rgb256.min() and rgb256.max() <= 1)):
     raise ValueError('Expected owned detector RGB256 float32 unit tensor')
   region = bounds(np, box)
   if region is None:
@@ -169,11 +169,10 @@ class SpeedFaceVerifier:
     self.net = None
 
   def capture_blob(self, blob):
-    if (blob.shape != (1, 3, 256, 256) or blob.dtype != np.float32 or not np.isfinite(blob).all() or
-        blob.min() < 0 or blob.max() > 1 or self._regions >= 2):
+    if (blob.shape != (1, 3, 256, 256) or blob.dtype != np.float32 or not (0 <= blob.min() and blob.max() <= 1) or self._regions >= 2):
       raise ValueError('Invalid current detector region')
     self._regions += 1
-    self._blob = np.ascontiguousarray(blob[0]).copy()
+    self._blob = blob[0].copy(order="C")
     self._blob.flags.writeable = False
 
   def remember(self, candidate, raw_xywh, dense_id):
