@@ -67,6 +67,14 @@ def set_value(msg: bytearray, sig: Signal, ival: int) -> None:
         mask = field_mask << shift
         msg[i] = (msg[i] & ~mask) | ((ival & field_mask) << shift)
         return
+      if 8 < size + shift <= 16 and 0 <= i < len(msg):
+        j = i + 1 if little_endian else i - 1
+        if 0 <= j < len(msg):
+          mask = ((1 << size) - 1) << shift
+          value = (ival << shift) & mask
+          msg[i] = (msg[i] & ~mask) | (value & 0xff)
+          msg[j] = (msg[j] & ~(mask >> 8)) | (value >> 8)
+          return
 
   i = sig.lsb // 8
   bits = sig.size

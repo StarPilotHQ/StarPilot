@@ -54,6 +54,18 @@ class TestPackerSingleByte(unittest.TestCase):
                 self.assertIsNone(set_value(msg, signal(8 + shift, size, little), value))
                 self.assertEqual(msg, bytearray((0x3C, (initial & ~mask) | ((value << shift) & mask), 0xC3)))
 
+  def test_two_byte_fields_match_reference(self):
+    for little in (False, True):
+      for shift in range(8):
+        for size in range(9 - shift, 17 - shift):
+          sig = signal(8 + shift, size, little)
+          for value in (0, 1, -1, -1234, 0x5AA5, 1 << 96):
+            msg = bytearray((0x3C, 0xA5, 0xC3))
+            expected = msg.copy()
+            reference_set_value(expected, sig, value)
+            set_value(msg, sig, value)
+            self.assertEqual(msg, expected)
+
   def test_cross_byte_wide_zero_negative_and_clipped_geometry(self):
     geometry = ((0, 0), (0, -1), (-1, 1), (-8, 8), (8, 1), (24, 8),
                 (0, 9), (7, 2), (4, 16), (0, 63), (0, 64), (7, 65), (16, 128))
