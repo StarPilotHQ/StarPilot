@@ -311,6 +311,13 @@ assert.match(NavigationPage.template, /patch: \{phoneNavigation: !data.phoneNavi
 assert.ok(NavigationPage.components.CarPlayKey)
 console.log("Follow Waze / CarPlay toggle and key setup passed")
 
+for (const arrivalSpots of [true, false, undefined]) assert(validNavigation({ ...snapshot(), arrivalSpots }))
+for (const arrivalSpots of ["true", 1, null]) assert(!validNavigation({ ...snapshot(), arrivalSpots }))
+assert.match(NavigationPage.template, /Remember where I park/)
+assert.match(NavigationPage.template, /patch: \{arrivalSpots: !data.arrivalSpots\}/)
+assert.match(NavigationPage.template, /v-if="data\?\.arrivalSpots !== undefined"/)
+console.log("Remember where I park toggle passed")
+
 for (const phoneTurnHelp of [true, false]) assert(validNavigation({ ...snapshot(), phoneTurnHelp }))
 assert(!validNavigation({ ...snapshot(), phoneTurnHelp: "false" }))
 assert.match(NavigationPage.template, /v-if="data.phoneTurnHelp === false">On this car it only shows the turns/)
