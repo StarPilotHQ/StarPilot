@@ -57,9 +57,19 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
     not cs.doorOpen and str(cs.gearShifter) == 'drive' and
     all(e.name in (log.OnroadEvent.EventName.gasPressedOverride, log.OnroadEvent.EventName.pcmDisable)
         for e in sm['onroadEvents']))
-  event_successor = bool((g70_release or volkswagen_eps and mqb_esc_state_current(cp, cs)) and self.lateral_only_baseline and
+  # SelfdriveD republishes unchanged events once a second. A refresh during
+  # driver override can reach Card one cycle before the temporary EPS withdrawal.
+  lateral_successor = bool(self.lateral_only_baseline and
     not axis.desiredLongitudinal and not axis.longitudinalActive and previous is not None and
     not previous[10] and not previous[12] and 0 < previous[6] < axis.faultEventMonoTime == event_ns <= stamp)
+  refreshed_override = bool(lateral_successor and cs.steeringPressed and not cs.steeringDisengage and
+    not cs.buttonEvents and not cs.accFaulted and not cs.vehicleSensorsInvalid and not cs.doorOpen and
+    not cs.seatbeltUnlatched and str(cs.gearShifter) == 'drive' and
+    previous[6] == self.lateral_events_ns and event_ns - previous[6] <= 1_500_000_000 and
+    any(e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in sm['onroadEvents']) and
+    len(self.lateral_events) == len(sm['onroadEvents']) and
+    all(a.to_dict() == b.to_dict() for a, b in zip(self.lateral_events, sm['onroadEvents'], strict=True)))
+  event_successor = lateral_successor and (refreshed_override or g70_release or volkswagen_eps and mqb_esc_state_current(cp, cs))
   # Prior ACTIVE identity in first temporary-EPS Card cycle: original source/output lease only;
   # No permission-deadline/baseline renewal.
   fresh_active_successor = bool(previous is not None and axis.sequence > self.sequence and

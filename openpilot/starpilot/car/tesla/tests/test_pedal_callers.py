@@ -134,7 +134,8 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
         factory = messaging.new_message
 
         def stamped(service, size=None, factory=factory, now=now, **kwargs):
-          return factory(service, size, **({'logMonoTime': now} | kwargs))
+          kwargs.setdefault('logMonoTime', now)
+          return factory(service, size, **kwargs)
 
         with patch('openpilot.selfdrive.car.card.messaging.new_message', side_effect=stamped), \
              patch.object(card.pm, 'send', side_effect=lambda service, msg, published=published: published.update({service: msg.as_reader()})):

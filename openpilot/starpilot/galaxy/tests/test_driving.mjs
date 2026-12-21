@@ -10,7 +10,7 @@ for (const item of items) {
   assert.equal(drivingPage(`/driving/${item.page}`), item.page)
   assert.match(DrivingPage.template, /go\('\/driving\/' \+ item\.page\)/)
 }
-for (const path of ["/driving", "/driving/unknown", "/driving/aol/extra", "/driving/../aol", "/settings/aol"]) {
+for (const path of ["/driving", "/driving/conditional", "/driving/unknown", "/driving/aol/extra", "/driving/../aol", "/settings/aol"]) {
   assert.equal(drivingPage(path), null)
 }
 
@@ -21,7 +21,7 @@ assert.match(app, /<DrivingPage[^>]* v-else-if="route\.path === '\/driving'"/)
 assert(app.includes("<FlmPage v-else-if=\"['/tuning', '/tuning/flm', '/tuning/plots'].includes(route.path)\""))
 assert(app.includes(':initial-view="route.path === \'/tuning/plots\' ? \'plots\' : \'overview\'"'))
 
-for (const page of ["aol", "conditional", "curve", "slc", "torque", "profiles", "traffic"]) {
+for (const page of ["aol", "lane", "lane_change", "curve", "slc", "torque", "profiles", "traffic"]) {
   const requests = []
   const feed = new SettingsFeed({ publish: () => {}, fetcher: (url) => {
     requests.push(url)

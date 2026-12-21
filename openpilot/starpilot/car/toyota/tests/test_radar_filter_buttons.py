@@ -95,7 +95,7 @@ def test_recorded_camry_button_shape_reaches_saved_personality_once(native_sessi
   def save(value):
     ui.params.put('LongitudinalPersonality', value, block=True)
     return True
-  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save, lambda: True)
+  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save)
   queue = [messaging.log_from_bytes(sender.events[-1][1])]
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   session._poll_wheel(NOW)

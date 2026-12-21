@@ -48,6 +48,7 @@ class TestPECombinedReleaseDenied(PEFixture, unittest.TestCase):
 
 class TestPECombinedDebug(ev9_combined.TestEV9CombinedDebug):
   NONZERO_ANGLE = .1
+  MAIN_ARMS_LATERAL = False
 
   def setUp(self):
     Ev9LongFixture.setUp(self)

@@ -55,16 +55,31 @@ class TestRamSteering(unittest.TestCase):
           self.assertEqual(parser.vl["LKAS_COMMAND"]["STEERING_TORQUE"], 0)
 
   def test_full_host_torque_ramp_passes_existing_native_limits(self):
+    self.check_torque_ramp(params(), 1, 14.75, 350)
+
+  def test_ram_hd_testing_profile(self):
+    for release in (False, True):
+      cp = CarInterface.get_params(CAR.RAM_HD_5TH_GEN, gen_empty_fingerprint(), [], False, release, False)
+      self.assertEqual(cp.dashcamOnly, release)
+      self.assertEqual(cp.safetyConfigs[0].safetyModel, structs.CarParams.SafetyModel.chrysler)
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, 2)
+      self.assertTrue(cp.pcmCruise)
+      self.assertFalse(cp.openpilotLongitudinalControl)
+      self.assertEqual(cp.minSteerSpeed, 16.)
+      if not release:
+        self.check_torque_ramp(cp, 2, 20., 361)
+
+  def check_torque_ramp(self, cp, safety_param, speed, max_torque):
     from opendbc.safety.tests.libsafety import libsafety_py
     from opendbc.safety.tests.libsafety.libsafety_py import make_CANPacket
 
     native = libsafety_py.libsafety
-    self.assertEqual(native.set_safety_hooks(9, 1), 0)
+    self.assertEqual(native.set_safety_hooks(9, safety_param), 0)
     native.init_tests()
     native.set_controls_allowed(True)
-    ci = CarInterface(params())
+    ci = CarInterface(cp)
     ci.update([])
-    ci.CS.out.vEgo = 14.75
+    ci.CS.out.vEgo = speed
     ci.CS.out.gearShifter = structs.CarState.GearShifter.drive
     command = structs.CarControl(latActive=True)
     command.actuators.torque = 1
@@ -76,7 +91,7 @@ class TestRamSteering(unittest.TestCase):
       actuators, messages = ci.CC.update(command.as_reader(), ci.CS, frame * 10_000_000)
       for address, data, bus in messages:
         self.assertTrue(native.safety_tx_hook(make_CANPacket(address, bus, data)), (frame, address, data))
-    self.assertEqual(actuators.torqueOutputCan, 350)
+    self.assertEqual(actuators.torqueOutputCan, max_torque)
     self.assertEqual(actuators.torque, 1)
     command.latActive = False
     ci.CC.frame = 344

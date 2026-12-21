@@ -27,7 +27,7 @@ def params(alternate):
 class StockParserTests(unittest.TestCase):
   def host(self, cp):
     cs = CarState(cp)
-    ci = SimpleNamespace(CS=cs, CP=cp, can_parsers=cs.get_can_parsers(cp), v_ego_cluster_seen=False)
+    ci = SimpleNamespace(CS=cs, CP=cp, can_parsers=cs.get_can_parsers(cp), v_ego_cluster_seen=False, brake_light_reader=None)
     ci.update = lambda frames: CarInterfaceBase.update(ci, frames)
     ci.update([])  # register every lazy field the real CarState consumes
     return ci

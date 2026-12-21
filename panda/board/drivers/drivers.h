@@ -177,6 +177,7 @@ typedef struct {
 } timer_check_t;
 bool timer_check(timer_check_t *check, uint32_t *dt_out);
 void interrupt_timer_init(void);
+uint32_t board_microsecond_timer_get(void);
 uint32_t microsecond_timer_get(void);
 
 extern interrupt interrupts[NUM_INTERRUPTS];

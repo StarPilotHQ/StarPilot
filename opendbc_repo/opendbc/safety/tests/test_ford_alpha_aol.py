@@ -106,7 +106,24 @@ def test_long_only_full_activation_does_not_depend_on_a_lateral_command(ford_nat
 
 
 @pytest.mark.parametrize('word', LONG_WORDS)
-@pytest.mark.parametrize('gas,accel', ((3.6, 0.5), (-0.6, 0.5), (0.5, 3.6), (0.5, -3.6)))
+@pytest.mark.parametrize('gas', (-2.0, -0.6))
+def test_regen_requires_longitudinal_authority(ford_native, word, gas):
+  n = ford_native
+  select(n, word)
+  n.pump(40, main=3)
+  frame = create_acc_msg(n.packer, CanBus(fingerprint=gen_empty_fingerprint()), True, gas, 0.0, False, False, v_ego_kph=60.0)
+  packet = libsafety_py.make_CANPacket(frame[0], frame[2], frame[1])
+  assert not n.safety.safety_tx_hook(packet)
+  n.pump(10, main=4, mask=3)
+  assert n.safety.aol_get_permission_mask() == 3
+  assert n.safety.safety_tx_hook(packet)
+  n.rx('EngBrakeData', {'BpedDrvAppl_D_Actl': 2, 'CcStat_D_Actl': 3})
+  n.safety.aol_set_host_request(3)
+  assert not n.safety.safety_tx_hook(packet)
+
+
+@pytest.mark.parametrize('word', LONG_WORDS)
+@pytest.mark.parametrize('gas,accel', ((3.6, 0.5), (-2.01, 0.5), (0.5, 3.6), (0.5, -3.6)))
 def test_new_long_permission_preserves_existing_accel_gas_and_bus_limits(ford_native, word, gas, accel):
   n = ford_native
   select(n, word)

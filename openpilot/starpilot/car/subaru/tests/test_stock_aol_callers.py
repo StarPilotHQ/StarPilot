@@ -275,7 +275,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         real_new = messaging.new_message
 
         def stamped(service=None, size=None, *, _real_new=real_new, _now=now, **kwargs):
-          return _real_new(service, size, **({'logMonoTime': _now} | kwargs))
+          kwargs.setdefault('logMonoTime', _now)
+          return _real_new(service, size, **kwargs)
 
         def capture(service, msg, _published=published):
           wire = msg if isinstance(msg, bytes) else msg.to_bytes()

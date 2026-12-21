@@ -53,7 +53,7 @@ def observe(widget, reason: str | Callable[[], str]):
       if owner is not page or not 0 <= event.t - when <= 1 or max(abs(x - px), abs(y - py)) > (36 if gui_app.width > 600 else 14):
         start = None
       elif event.left_released:
-        show(reason() if callable(reason) else reason)
+        show(reason if isinstance(reason, str) else reason())
         start = None
   widget._disabled_start = start
 

@@ -33,6 +33,7 @@ class CarState(CarStateBase):
     self.mqb_non_drive_selector_ns = 0
     self.mqb_selector_transition_ns = 0
     self.mqb_radar_acc_fault = False
+    self.mqb_radar_standby_ns = 0
 
   def update_button_enable(self, buttonEvents: list[structs.CarState.ButtonEvent]):
     if not self.CP.pcmCruise:
@@ -151,14 +152,21 @@ class CarState(CarStateBase):
     ret.accFaulted = pt_cp.vl["TSK_06"]["TSK_Status"] in (6, 7)
     if self.CP.openpilotLongitudinalControl and self.CP.networkLocation == NetworkLocation.gateway:
       # The engine can keep reporting regulation after the isolated factory radar
-      # faults. Require its separate cluster message to corroborate status 7.
+      # faults. The radar can confirm status 7 via either cluster message.
       unavailable = ext_cp.vl["ACC_04"]["ACC_Texte"] in (1, 2)
       status = ext_cp.vl["ACC_06"]["ACC_Status_ACC"]
       acc_ns = ext_cp.ts_nanos["ACC_06"]["ACC_Status_ACC"]
       text_ns = ext_cp.ts_nanos["ACC_04"]["ACC_Texte"]
+      display_ns = ext_cp.ts_nanos["ACC_02"]["ACC_Status_Anzeige"]
       now = max(pt_cp.last_nonempty_nanos, ext_cp.last_nonempty_nanos)
       if 0 < acc_ns <= now <= acc_ns + MQB_ACC_FAULT_MAX_AGE_NS:
-        self.mqb_radar_acc_fault = status == 7 and (self.mqb_radar_acc_fault or
+        # A radar that was regulating can show 7 on the primary display during
+        # takeover. Only use that display alone for a direct standby-to-fault transition.
+        if status != 7:
+          self.mqb_radar_standby_ns = acc_ns if status == 2 else 0
+        standby_fault = (0 < self.mqb_radar_standby_ns < display_ns <= now <= self.mqb_radar_standby_ns + MQB_ACC_FAULT_MAX_AGE_NS and
+                         ext_cp.vl["ACC_02"]["ACC_Status_Anzeige"] == 7)
+        self.mqb_radar_acc_fault = status == 7 and (self.mqb_radar_acc_fault or standby_fault or
           unavailable and 0 < text_ns <= now <= text_ns + MQB_ACC_FAULT_MAX_AGE_NS)
       ret.accFaulted |= self.mqb_radar_acc_fault
 

@@ -437,7 +437,7 @@ def test_onroad_view_draws_the_border_after_the_rest_of_the_frame():
   view.uniden.render_border.side_effect = lambda *args: order.append(('border', args))
   view.fonts, view.camera_layer, view.projection_viewport = NS(profile=Profile.LARGE), None, (1500, 1000)
   view._large = lambda state: order.append('large')
-  view.render(NS(camera_available=False, viewport_width=1860))
+  view.render(NS(camera_available=False, viewport_width=1860, traffic_display=None))
   assert order[0] == 'large' and order[1][0] == 'border' and order[1][1][1:] == (1500, 1000)
 
 

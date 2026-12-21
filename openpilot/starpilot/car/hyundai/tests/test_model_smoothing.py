@@ -133,7 +133,7 @@ def test_common_model_join_keeps_filter_and_lookahead_matched(alpha):
 def test_controls_and_lane_centering_use_matching_cached_delay(delay):
   tree, filename = source('openpilot.selfdrive.controls.controlsd')
   env = {'self': SimpleNamespace(kona_smoothing=.1, sm={'lateralDelay': SimpleNamespace(lateralDelay=.3)}),
-         'CS': SimpleNamespace(vEgo=18.), 'LAT_SMOOTH_SECONDS': 0., 'subaru_smooth_seconds': lambda *args: 0.,
+         'CS': SimpleNamespace(vEgo=18.), 'v_ego': 18., 'LAT_SMOOTH_SECONDS': 0., 'subaru_smooth_seconds': lambda *args: 0.,
          'control_maximum': lambda *args: 0., 'current_delay': lambda *args: delay, 'lane_now_ns': 1}
   nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
            any(isinstance(t, ast.Name) and t.id in ('kona_tau', 'lat_delay') for t in n.targets)]

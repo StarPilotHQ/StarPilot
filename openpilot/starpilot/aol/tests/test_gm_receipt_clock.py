@@ -28,10 +28,12 @@ def test_cold_never_active_sdgm_source_expiry_is_not_take_control(c9, native_rea
     cs = fixture.car_state()
     cs.vEgo = 5.36448  #12mph: startup report, not a low-speed steering exemption.
     now = [BASE + 29_900_000]
+    update_alerts = sd.update_alerts
     def finish_environment(_cs):
+      update_alerts(_cs)
       now[0] = BASE + 32_985_260
     with patch('openpilot.selfdrive.selfdrived.selfdrived.time.monotonic_ns', side_effect=lambda: now[0]), \
-         patch.object(sd, 'update_conditional_mode', side_effect=finish_environment):
+         patch.object(sd, 'update_alerts', side_effect=finish_environment):
       axis, _, command = step(2, observed_state=cs, state_stamp=BASE,
         intent_message=intent(BASE,3), native_request_long=False, native_valid=native_ready)
     assert not sd.initialized and not getattr(sd, 'aol_ever_active', False)

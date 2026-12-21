@@ -158,6 +158,7 @@ class LiveCameraTest(unittest.TestCase):
     live = LiveCamera(self.root, http=Http())
     live.save(KEY_ID, TOKEN, lambda: True)
     timer = live._timer
+    assert timer is not None
     self.assertTrue(timer.is_alive())
     live.close()
     timer.join(2)

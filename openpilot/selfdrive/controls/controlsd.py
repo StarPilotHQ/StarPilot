@@ -539,8 +539,9 @@ class Controls:
       diagnostic_onset = bool(CC.latActive)
 
     pause_now_ns = int(self.sm.logMonoTime['carState']) if replay else time.monotonic_ns()
-    if getattr(self, "live_steering_preferences", None) is not None:
-      self.lateral_pause.apply_settings(self.live_steering_preferences.current.pause)
+    preferences = getattr(self, "live_steering_preferences", None)
+    if preferences is not None:
+      self.lateral_pause.apply_settings(preferences.current.pause)
     else:
       self.lateral_pause.refresh(pause_now_ns)
     pause_allowed = True

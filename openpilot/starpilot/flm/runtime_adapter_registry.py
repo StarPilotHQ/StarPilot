@@ -906,7 +906,7 @@ def original_source_pose_observer(sm, cp, collector, now_ns, *, distinguish_pend
               bool(panda.controlsAllowed),
               bool(panda.safetyRxChecksInvalid),
               bool(panda.heartbeatLost),
-              tuple(str(fault) for fault in panda.faults),
+              tuple('safetyRedundancy' if getattr(fault, 'raw', None) == 30 else str(fault) for fault in panda.faults),
             )
             for index, panda in enumerate(sm['pandaStates'])
           ),

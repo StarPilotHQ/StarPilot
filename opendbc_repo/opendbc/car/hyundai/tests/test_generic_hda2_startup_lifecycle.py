@@ -62,7 +62,7 @@ class Keeper:
     self.running = False
 
 
-def physical_frames(ci, tick):
+def physical_frames(ci, tick, *, parked=False):
   frames = []
   for parser in ci.can_parsers.values():
     packer = CANPacker(parser.dbc.name)
@@ -77,12 +77,12 @@ def physical_frames(ci, tick):
       if "COUNTER" in message.sigs:
         values["COUNTER"] = tick // period % (1 << message.sigs["COUNTER"].size)
       if name == ci.CS.gear_msg_canfd:
-        values["GEAR"] = next(code for code, label in ci.CS.shifter_values.items() if label == "D")
+        values["GEAR"] = next(code for code, label in ci.CS.shifter_values.items() if label == ("P" if parked else "D"))
       if name == "DOORS_SEATBELTS":
         values["DRIVER_SEATBELT"] = 1
       if name == "TCS":
         values.update(ACCEnable=0, ACC_REQ=0, DriverBraking=0)
-      if name == "WHEEL_SPEEDS":
+      if name == "WHEEL_SPEEDS" and not parked:
         values.update(dict.fromkeys(("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"), 36))
       frames.append(packer.make_can_msg(name, parser.bus, values))
   return frames

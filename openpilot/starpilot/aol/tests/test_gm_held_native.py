@@ -461,7 +461,8 @@ def test_real_card_published_cancel_intent_preserves_producer_lease_and_freshnes
     real_new_message = messaging.new_message
 
     def stamped_message(service=None, size=None, **kwargs):
-      return real_new_message(service, size, **({'logMonoTime': now} | kwargs))
+      kwargs.setdefault('logMonoTime', now)
+      return real_new_message(service, size, **kwargs)
 
     def capture(service, message):
       wire = message if isinstance(message, bytes) else message.to_bytes()

@@ -281,7 +281,7 @@ def test_v10_default_migration_preserves_unrelated_customization_and_optional_wi
   assert migrated['layouts']['large']['current_speed'] == old['layouts']['large']['current_speed']
   clock = migrated['layouts']['compact']['clock']
   mode = migrated['layouts']['compact']['driving_mode_descriptions']
-  assert clock['enabled'] and mode['enabled'] and mode['y'] + 44 <= 44
+  assert clock['enabled'] and mode['enabled'] and (mode['x'], mode['y']) == (154, 6)
   assert clock['x'] >= mode['x'] + 168 and clock['y'] < 20
   assert validate_document(migrated) == migrated
 

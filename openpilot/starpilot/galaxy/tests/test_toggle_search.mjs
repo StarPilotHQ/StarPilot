@@ -16,6 +16,8 @@ test("global search reads every current settings section and nested page, then r
   pages.set("tuning", response("tuning", [{ label: "Saved tuning setting", value: "Off", available: true }]))
   pages.set("vehicle", response("vehicle", [{ label: "Pedal", page: "vehicle/pedal" }]))
   pages.set("vehicle/pedal", response("vehicle/pedal", [{ label: "Remember manual choice", reason: "Saved choice", unit: "drives" }], "Pedal"))
+  pages.set("profiles", response("profiles", [{ label: "Custom settings", page: "profiles/custom" }], "Profiles"))
+  pages.set("profiles/custom", response("profiles/custom", [{ label: "Custom profile preference", reason: "Saved choice" }], "Custom"))
   const requested = []
   let state
   const index = new SettingsSearchIndex({
@@ -35,6 +37,7 @@ test("global search reads every current settings section and nested page, then r
   assert.deepEqual(searchSettings(state.entries, "manual choice").map(({ page, label, section }) => ({ page, label, section })),
     [{ page: "vehicle/pedal", label: "Remember manual choice", section: "Vehicle" }])
   assert.equal(searchSettings(state.entries, "saved drives")[0].page, "vehicle/pedal")
+  assert.equal(searchSettings(state.entries, "custom profile preference")[0].page, "profiles/custom")
   assert.equal(searchSettings(state.entries, "torque")[0].page, "torque")
   const opened = []
   ToggleSearch.methods.choose.call({ index: { stop() {} }, state: { query: "manual", open: true }, openPage: (hit) => opened.push(hit.page) },
@@ -51,6 +54,41 @@ test("closing search clears cached settings so the next search reflects the curr
   assert.equal(stopped, 1)
   assert.equal(search.state.query, '')
   assert.equal(search.state.open, false)
+})
+
+test("search clears on access loss and removes viewport listeners on unmount", (t) => {
+  const listeners = new EventTarget()
+  t.mock.method(listeners, "addEventListener")
+  t.mock.method(listeners, "removeEventListener")
+  for (const [property, value] of Object.entries({
+    window: listeners,
+    document: listeners,
+    addEventListener: listeners.addEventListener.bind(listeners),
+    removeEventListener: listeners.removeEventListener.bind(listeners),
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, property)
+    Object.defineProperty(globalThis, property, { configurable: true, value })
+    t.after(() => original ? Object.defineProperty(globalThis, property, original) : delete globalThis[property])
+  }
+  const index = { stop: t.mock.fn(), load: t.mock.fn() }
+  const search = { state: { open: true }, measure: t.mock.fn(), close: t.mock.fn(), onOutsidePointer() {}, index }
+  ToggleSearch.mounted.call(search)
+  listeners.dispatchEvent(new Event("resize"))
+  assert.equal(search.measure.mock.callCount(), 1)
+  ToggleSearch.watch.settingsEnabled.call(search, false)
+  assert.equal(index.stop.mock.callCount(), 1)
+  ToggleSearch.watch.enabled.call(search, false)
+  assert.equal(index.stop.mock.callCount(), 2)
+  assert.equal(search.close.mock.callCount(), 1)
+  search.state.open = false
+  listeners.dispatchEvent(new Event("scroll"))
+  assert.equal(search.measure.mock.callCount(), 1)
+  ToggleSearch.beforeUnmount.call(search)
+  search.state.open = true
+  listeners.dispatchEvent(new Event("resize"))
+  assert.equal(search.measure.mock.callCount(), 1)
+  assert.equal(index.stop.mock.callCount(), 3)
+  assert.equal(index.load.mock.callCount(), 0)
 })
 
 test("search revokes cached labels on unauthorized response and ignores late reads", async () => {

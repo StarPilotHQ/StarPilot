@@ -6,7 +6,7 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.lateral.model_turn_assist import (
   CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_HARD_SPEED, CURVATURE_HOLD_RELEASE_SPEED, CURVATURE_HOLD_SWEPT_EXIT,
-  _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
+  _plan_circle_curvature, _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
 )
 
 CRAWL_SPEED = 2 * CV.MPH_TO_MS
@@ -21,6 +21,7 @@ class TurnUnlock:
     self.unlocked = False
     self.rolling_turn = False
     self.rolling_used = False
+    self.coasting = False
     self.last_frame = None
     self.confirmations = 0
     self.driver_initiated = False
@@ -95,16 +96,22 @@ class TurnUnlock:
     if prior or (not admitted and cs.vEgo > CRAWL_SPEED):
       self.departure = False
     if (not admitted or not eligible or not direction or cs.standstill or cs.steeringDisengage or
-        not 1.5 < cs.vEgo < limit or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
+        not 1.5 < cs.vEgo < limit or not math.isfinite(cs.aEgo) or cs.aEgo <= -.02 or
         model.meta.laneChangeState != log.LaneChangeState.off or not 0. < demand < .017 or
-        (rolling and demand < CURVATURE_HOLD_CONFIRM_MIN) or
         (not rolling and not prior and demand >= CURVATURE_HOLD_CONFIRM_MIN) or
         not _plan_positions_are_finite(model) or get_plan_reach(model) < (7. if rolling else 3.)):
       return requested
 
     confidence = self.turn_confidence(model)
     support = (_plan_dual_probe(model, 4., 7.) if rolling else _plan_dual_probe(model, 1.5, 3.)) * direction
-    if confidence < 1.5 or not math.isfinite(support) or support < .03 or support <= demand:
+    # A tightening turn can start shallow at four meters. Require a strong forecast and a tighter far arc.
+    tightening = (rolling and confidence >= (1.8 if prior else 2.4) and .012 <= support < .03 and support >= 2. * demand and
+                  _plan_circle_curvature(model.position.x, model.position.y, 7.) * direction >= .07)
+    if cs.aEgo <= 0. and not (prior and tightening and not self.coasting):
+      return requested
+    if rolling and demand < CURVATURE_HOLD_CONFIRM_MIN and not (prior and tightening):
+      return requested
+    if confidence < 1.5 or not math.isfinite(support) or (support < .03 and not tightening) or support <= demand:
       return requested
 
     if rolling:
@@ -119,7 +126,10 @@ class TurnUnlock:
       self.rolling_used = True
 
     self.departure = True
+    self.coasting = cs.aEgo <= 0.
     self.departure_demand = self.ramp(demand, prior, support, limit - cs.vEgo, .017)
+    if self.coasting:
+      self.departure_demand = max(demand, min(prior, self.departure_demand))
     return direction * self.departure_demand
 
   def turn_confidence(self, model):

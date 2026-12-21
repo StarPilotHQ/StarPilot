@@ -7,12 +7,11 @@ from opendbc.car.hyundai.radar_interface import CAMERA_RADAR_DBC, CAMERA_RADAR_P
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
 
-def params(car=CAR.KIA_EV6, family=1, fw=b'\xf1\x00CV1_ RDR 1.0'):
+def params(car=CAR.KIA_EV6, fw=b'\xf1\x00CV1_ RDR 1.0'):
   cp = structs.CarParams()
   cp.carFingerprint = car
   cp.safetyConfigs = [{"safetyModel": "hyundaiCanfd"}]
   cp.flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC)
-  cp.hyundaiCameraRadarTracks = family
   cp.carFw = [{'ecu': 'fwdRadar', 'fwVersion': fw}]
   return cp
 
@@ -35,8 +34,11 @@ def test_admit_only_complete_bank_on_its_bus(car, family, start, count, width):
 @pytest.mark.parametrize('family,start,count,slot,state', [(1, 0x210, 16, '1_', 2), (2, 0x3A5, 32, '', 3)])
 @pytest.mark.parametrize('fw,sign', [(b'\xf1\x00CV1_ RDR 1.0', 1), (b'\xf1\x00NX4__ 1.0', -1)])
 def test_actual_parser(family, start, count, slot, state, fw, sign):
-  cp = params(family=family, fw=fw)
-  radar = RadarInterface(cp.as_reader())
+  cp = params(fw=fw)
+  bank = dict.fromkeys(range(start, start + count), 32 if family == 1 else 24)
+  selected = camera_radar_track_family(cp, {0: {}, 1: bank, 2: {}}, cp.carFw)
+  assert selected == family
+  radar = RadarInterface(cp.as_reader(), camera_family=selected)
   assert radar.rcp.bus == 1
   packer = CANPacker(CAMERA_RADAR_DBC[family])
   signal = 'STATE_ALT' if family == 1 else 'STATE'
@@ -73,7 +75,7 @@ def test_camera_scc_brake_fields_unchanged():
 
 def test_camera_radar_rejects_corrupt_track():
   cp = params()
-  radar = RadarInterface(cp.as_reader())
+  radar = RadarInterface(cp.as_reader(), camera_family=1)
   packer = CANPacker(CAMERA_RADAR_DBC[1])
   for count in range(10):
     frames = [packer.make_can_msg(addr, 1, {'COUNTER': count}) for addr in range(0x210, 0x220)]

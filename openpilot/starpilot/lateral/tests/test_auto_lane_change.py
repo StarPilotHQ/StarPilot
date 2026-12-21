@@ -197,7 +197,8 @@ class TestAutoLaneChange(unittest.TestCase):
     frame.laneLines[0] = line(-4.5)
     kwargs = {"now_mono_ns": now, "now_boot_ns": 10_050_000_000, "model_valid": True, "vehicle_capable": True}
     self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.WIDTH_DIP)
-    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **(kwargs | {"model_valid": False})),
+    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, now_mono_ns=now, now_boot_ns=10_050_000_000,
+                                                  model_valid=False, vehicle_capable=True),
                      LaneEvidence.UNAVAILABLE)
     frame.roadEdges[0] = line(-4.4)
     self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.UNAVAILABLE)

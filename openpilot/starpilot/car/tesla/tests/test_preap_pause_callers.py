@@ -80,7 +80,8 @@ def test_preap_actual_physical_arm_pause_return_and_cancel(pause, monkeypatch):
         factory = messaging.new_message
 
         def stamped(service, size=None, factory=factory, now=now, **kwargs):
-          return factory(service, size, **({'logMonoTime': now} | kwargs))
+          kwargs.setdefault('logMonoTime', now)
+          return factory(service, size, **kwargs)
 
         with patch('openpilot.selfdrive.car.card.messaging.new_message', side_effect=stamped), \
              patch.object(card.pm, 'send', side_effect=lambda service, msg, published=published: published.update({service: msg.as_reader()})):
