@@ -1,3 +1,4 @@
+import subprocess
 import hashlib
 import json
 import os
@@ -113,6 +114,19 @@ def test_automatic_standalone_connected_and_back():
     now[0] += STANDALONE_SETTLE_S + 1
   assert backend.start.call_count == 3
   assert controller.tick({**CONFIG, 'enabled': False})['state'] == 'disabled'
+
+
+def test_radio_not_ready_does_not_back_off():
+  now = [100.]
+  backend = backend_mock()
+  controller = HotspotController(backend, clock=lambda: now[0])
+  backend.channel.side_effect = subprocess.CalledProcessError(255, 'wpa_cli')
+  for _ in range(10):
+    assert controller.tick(CONFIG)['state'] == 'waiting'
+    now[0] += 2
+  backend.channel.side_effect = None
+  backend.channel.return_value = radio_channel('wpa_state=DISCONNECTED')
+  assert controller.tick(CONFIG)['state'] == 'starting'
 
 
 @pytest.mark.parametrize('results,expected', [

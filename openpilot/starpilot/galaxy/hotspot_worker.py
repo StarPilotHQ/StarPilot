@@ -266,7 +266,10 @@ class HotspotController:
       self.applied = None
       return {'active': False, 'state': 'disabled', 'reason': ''}
     try:
-      channel = self.backend.channel()
+      try:
+        channel = self.backend.channel()
+      except (OSError, subprocess.SubprocessError):
+        channel = None
       running = self.applied is not None and self.backend.alive()
       status = self.backend.ap_status() if running else {'ready': False, 'channel': None}
       if running and isinstance(channel, tuple) and self.applied[0] == config:
