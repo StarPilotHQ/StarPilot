@@ -1,9 +1,11 @@
+import math
 import unittest
 
 from opendbc.can import CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.chrysler.interface import CarInterface
 from opendbc.car.chrysler.values import CAR, DBC
+from opendbc.car.vehicle_model import VehicleModel
 
 
 def params(alpha=False, release=False, firmware=b"68410000"):
@@ -56,6 +58,14 @@ class TestRamSteering(unittest.TestCase):
 
   def test_full_host_torque_ramp_passes_existing_native_limits(self):
     self.check_torque_ramp(params(), 1, 14.75, 350)
+
+  def test_ram_hd_highway_bend_yaw_response(self):
+    # One-second averages on the 2500 bend, with the replayed offset and steer ratio.
+    vm = VehicleModel(CarInterface.get_non_essential_params(CAR.RAM_HD_5TH_GEN))
+    vm.update_params(1., 16.53)
+    yaw_rate = vm.yaw_rate(math.radians(-17.4 - (-7.25)), 26.06, 0.01)
+    self.assertAlmostEqual(yaw_rate, -0.033, delta=0.01)
+    self.assertEqual(params().tireStiffnessFactor, 1.)
 
   def test_ram_hd_testing_profile(self):
     for release in (False, True):
