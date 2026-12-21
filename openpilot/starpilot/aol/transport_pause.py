@@ -446,7 +446,18 @@ class TransportPauseFeedback(HondaTransportPause):
       all(not event.immediateDisable and
           (not event.softDisable or event.name == log.OnroadEvent.EventName.steerTempUnavailable) for event in events))
     users = [event for event in events if event.userDisable]
-    if not (temporary or eps_recovery or users or cp.brand in ('mazda', 'tesla') and getattr(self, 'temporary_eps_event_ns', 0)):
+    # A periodic warning refresh can coincide with the first healthy EPS sample.
+    # Keep the original fault deadline and require the preceding withdrawn axis.
+    eps_event = getattr(self, 'temporary_eps_event_ns', 0)
+    ioniq6_refresh = False
+    if cp.brand == 'hyundai' and eps_event and not cs.steerFaultTemporary and not cs.brakePressed:
+      from openpilot.starpilot.car.hyundai.aol import qualified_ioniq6
+      ioniq6_refresh = bool(qualified_ioniq6(cp) and not cs.cruiseState.enabled and not users and
+        not axis.desiredLateral and self.signature and self.signature[6] in (eps_event, axis.faultEventMonoTime) and not self.signature[11] and
+        eps_event < axis.faultEventMonoTime == int(sm.logMonoTime['onroadEvents']) and
+        len(faults) == 1 and faults[0].name == log.OnroadEvent.EventName.steerTempUnavailable and
+        faults[0].softDisable and not faults[0].immediateDisable)
+    if not (temporary or eps_recovery or ioniq6_refresh or users or cp.brand in ('mazda', 'tesla') and getattr(self, 'temporary_eps_event_ns', 0)):
       return False
     from opendbc.car.chrysler.aol_contract import qualified as chrysler_qualified
     from openpilot.starpilot.car.nissan.aol import qualified as nissan_qualified
@@ -460,12 +471,11 @@ class TransportPauseFeedback(HondaTransportPause):
     from opendbc.car.hyundai.classic_scc_aol import qualified as stock_classic_qualified
 
     previous = self.signature
-    eps_event = getattr(self, 'temporary_eps_event_ns', 0)
     from opendbc.car.tesla.screen_button import modern_aol_qualified
     # Cruise can already be back in standby when EPS recovers before its axis and warning updates.
     tesla_standby = bool(cp.brand == 'tesla' and eps_event and modern_aol_qualified(cp, marked_only=True) and
       not cs.cruiseState.enabled and not cs.gasPressed and not cs.brakePressed and not cs.steeringDisengage)
-    lateral_eps_recovery = bool((mazda_qualified(cp, marked_only=True) or tesla_standby) and self.lateral_only_baseline and
+    lateral_eps_recovery = bool((mazda_qualified(cp, marked_only=True) or tesla_standby or ioniq6_refresh) and self.lateral_only_baseline and
       not cs.steerFaultTemporary and not cs.doorOpen and not cs.seatbeltUnlatched and not cs.vehicleSensorsInvalid and
       not cs.regenBraking and not cs.buttonEvents and cs.cruiseState.available and
       cs.gearShifter == 'drive' and str(axis.faultReason) == 'none' and str(axis.mode) == 'off' and
@@ -550,11 +560,11 @@ class TransportPauseFeedback(HondaTransportPause):
       axis.nativeAcknowledged and axis.faultEventMonoTime == event_ns):
       return False
     native = _configured_transport_native(sm, cp, self.session, now_ns, require_longitudinal=not pedal,
-                                          allow_restricted_lateral=lateral_eps_recovery)
+                                          allow_restricted_lateral=lateral_eps_recovery and not ioniq6_refresh)
     if (native is None or not native.pandaInventory or native.observedMonoTime < self.lateral_native_ns or
         (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) != self.lateral_inventory or
         lateral_eps_recovery and (native.requestedLongitudinal or native.longitudinalAllowed) or
-        native.requestedLateral and not native.lateralAllowed and not lateral_eps_recovery or
+        native.requestedLateral and not native.lateralAllowed and (not lateral_eps_recovery or ioniq6_refresh) or
         pedal and not (native.requestedLateral and native.lateralAllowed) or
         axis.lateralActive and not (native.requestedLateral and native.lateralAllowed) or
         axis.longitudinalActive and not (native.requestedLongitudinal and native.longitudinalAllowed)):
