@@ -178,6 +178,21 @@ def test_wind_stop_request_keeps_braking_until_held():
   assert all(((data[17] & 7) << 8 | data[16]) - 1023 < 0 for data in stop_req)
 
 
+@pytest.mark.parametrize("gas,brake,active", [(False, False, True), (True, False, True), (False, True, False)])
+def test_wind_keeps_steering_under_gas(gas, brake, active):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=15., vEgo=15., gearShifter="drive", gasPressed=gas, brakePressed=brake,
+                               cruiseState={"available": True}).as_reader()
+  control = structs.CarControl(enabled=True, latActive=True, longActive=not gas)
+  control.actuators.steeringAngleDeg = 1.
+  for frame in range(20):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+  lfa = [data for address, data, _ in sends if address == 0xcb]
+  assert lfa and ((lfa[-1][3] >> 4) == 2) == active
+
+
 class Batch(list):
   log_mono_time_ns = 3_000_000
 

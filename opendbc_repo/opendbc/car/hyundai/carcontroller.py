@@ -679,7 +679,8 @@ class CarController(CarControllerBase):
         bound = min(bound, target_max)
       ev9_lateral_allowed = lateral_request_allowed(CC, CS.out, CS.angle_steering_fault,
                                                    independent=(ev9_long_aol_qualified(self.CP, marked_only=True) or
-                                                                pe_long_aol_qualified(self.CP, marked_only=True)))
+                                                                pe_long_aol_qualified(self.CP, marked_only=True)),
+                                                   gas_ok=self.CP.carFingerprint == CAR.KIA_EV6_2025)
       active = bool(ev9_lateral_allowed and CC.latActive and not self.angle_fault_driver_override and
                     abs(measured) <= bound and abs(self.apply_angle_last) <= bound)
       self.ev9_angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5.0, 10.0, 20.0], [0.2, 0.1, 0.0])))
