@@ -10048,6 +10048,8 @@ public:
   inline bool hasPandaInventory() const;
   inline  ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>::Reader getPandaInventory() const;
 
+  inline bool getTeslaCoopTakeover() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -10135,6 +10137,9 @@ public:
   inline  ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>::Builder initPandaInventory(unsigned int size);
   inline void adoptPandaInventory(::capnp::Orphan< ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>>&& value);
   inline ::capnp::Orphan< ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>> disownPandaInventory();
+
+  inline bool getTeslaCoopTakeover();
+  inline void setTeslaCoopTakeover(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -28684,6 +28689,20 @@ inline void AolAxisState::SafetyWire::Builder::adoptPandaInventory(
 inline ::capnp::Orphan< ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>> AolAxisState::SafetyWire::Builder::disownPandaInventory() {
   return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::AolAxisState::SafetyWire::PandaSlot,  ::capnp::Kind::STRUCT>>::disown(_builder.getPointerField(
       ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+
+inline bool AolAxisState::SafetyWire::Reader::getTeslaCoopTakeover() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+
+inline bool AolAxisState::SafetyWire::Builder::getTeslaCoopTakeover() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+inline void AolAxisState::SafetyWire::Builder::setTeslaCoopTakeover(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, value);
 }
 
 inline  ::uint16_t AolAxisState::SafetyWire::PandaSlot::Reader::getSlotIndex() const {
