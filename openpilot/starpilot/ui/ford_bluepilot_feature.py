@@ -11,7 +11,7 @@ from opendbc.bluepilot_lateral.core.values_ext import FORD_PINION_GEOMETRY_INDEX
 from opendbc.bluepilot_lateral.hosts.starpilot.safety_param import lateral_inputs_required
 from opendbc.bluepilot_lateral.params.manifest import SETTINGS
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.car.ford.controller_selection import (KEY as MODE, CHOICES as CONTROLLERS,
+from openpilot.starpilot.car.ford.controller_selection import (KEY as MODE, CHOICES as CONTROLLERS, FordController,
                                                            default_controller, read_controller, encoded_choice)
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.ui.feature_settings_state import SettingLevel, FeaturePage, FeatureRow
@@ -120,7 +120,8 @@ class FordBluePilotFeature:
                         reason="Safe Mode must be off" if not safe_off else "" if parked else "Change while parked", level=SettingLevel.ADVANCED)
 
     tuning = TUNING_BY_KEY[key]
-    if tuning.mode != self.mode():
+    current_mode = self.mode()
+    if tuning.mode != current_mode and not (tuning.mode == ANGLE and current_mode == int(FordController.STRATOSPHERE)):
       return None
     needs = next((TUNING_BY_KEY[need].label for need in tuning.needs if self.read(need)[0] != 1.0), None)
     reason = ("Safe Mode must be off" if not safe_off else f"Turn on {needs} first" if needs else "")
