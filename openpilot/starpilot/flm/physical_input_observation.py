@@ -43,7 +43,11 @@ _BODY_ENCODER = json.JSONEncoder(separators=(',', ':'), allow_nan=False, check_c
 
 def _body_digest_original(value):
   """Bit/type exact original primitives, including CAN bytes and signed zero."""
-  return hashlib.sha256(_BODY_ENCODER.encode(_typed_body(value)).encode()).hexdigest()
+  return _digest_typed(_typed_body(value))
+
+
+def _digest_typed(typed):
+  return hashlib.sha256(_BODY_ENCODER.encode(typed).encode()).hexdigest()
 
 
 def _exact_primitive_body(value):

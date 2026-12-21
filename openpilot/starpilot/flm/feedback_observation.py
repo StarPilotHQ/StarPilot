@@ -66,13 +66,17 @@ def co_body(header_ns, valid, actuators):
   return _digest({'header_ns':header_ns, 'valid':valid, 'actuators':actuators})
 
 
-def applied_digest(applied):
+def applied_digest(applied, *, capture=None):
   from openpilot.starpilot.flm.fullrate_collector import AppliedEvidence
   from opendbc.car.steering_projection import TorqueProjection, projection_to_dict
   if type(applied) is not AppliedEvidence or type(applied.projection) is not TorqueProjection:
     raise ValueError('exact typed held applied evidence')
   witness = applied.projection
-  projection = projection_to_dict(witness)
+  # A held command advances the carrier every tick but keeps the same immutable
+  # projection. Only the publishing owner can reuse its previous typed subtree.
+  cached = capture._typed_projection if capture is not None else None
+  held = cached is not None and cached[0] is witness
+  projection = cached[1] if held else projection_to_dict(witness)
   if projection is None:
     raise ValueError('bounded actual projection body')
   body = {field.name: getattr(applied, field.name) for field in fields(applied) if field.name != 'projection'}
@@ -81,6 +85,16 @@ def applied_digest(applied):
   if (applied.projection is not witness or any(type(row[0]) is not str for row in witness.limits) or
       any(value is not None and type(value) not in (bool, int, float, str, bytes) for value in body.values())):
     body = asdict(applied)
+  elif capture is not None:
+    from openpilot.starpilot.flm.physical_input_observation import _typed_body, _digest_typed
+    typed = cached[2] if held else _typed_body(projection)
+    # Validation accepts lists for replay. Never reuse mutable containers.
+    if not held and all(type(rows) is tuple for rows in (witness.lookup_x, witness.lookup_y, witness.limits, witness.shape)) and all(
+      type(row) is tuple for row in witness.limits
+    ):
+      capture._typed_projection = (witness, projection, typed)
+    body['projection'] = projection
+    return _digest_typed(['dict', [[key, typed if key == 'projection' else _typed_body(body[key])] for key in sorted(body)]])
   body['projection'] = projection
   return _digest(body)
 
@@ -176,6 +190,7 @@ class CardFeedbackCapture:
     self.source_epoch,self.cp_sha256 = source_epoch,cp_sha256
     self.session = uuid.uuid4().hex
     self.sequence = self.last_header = 0
+    self._typed_projection = None
     self.output = self.applied = None
     self.assignment_serial = self.associated_serial = 0
 
@@ -219,7 +234,7 @@ class CardFeedbackCapture:
       0 if not known else applied.control_ns,0 if not known else applied.state_ns,
       0 if not known else applied.apply_ns,0 if not known else applied.carrier_frame,
       f32(float(actual.torque)),bool(event.valid),co_body(header,bool(event.valid),actual_body),
-      '' if not known else applied_digest(applied),'',0 if not known else applied.carrier_observed_ns)
+      '' if not known else applied_digest(applied, capture=self),'',0 if not known else applied.carrier_observed_ns)
     return validate_publication(row)
 
 
