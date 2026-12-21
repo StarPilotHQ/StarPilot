@@ -1195,7 +1195,9 @@ class Car(VehicleKeepalive):
     capture = self._feedback_capture(int(co_send.logMonoTime))
     if capture is not None:
       try:
-        self.learning_feedback_publication = capture.publication(co_send)
+        # Parked readers cannot recover a command from invalid or unpaired applied evidence.
+        paired = capture.applied is None or capture.applied is self.learning_applied_evidence
+        self.learning_feedback_publication = capture.publication(co_send, defer_hashes=bool(CS.canValid and paired))
       except Exception:
         capture.invalidate()  # Optional observation cannot affect the original CO.
     self.pm.send('carOutput', co_send)
