@@ -372,7 +372,7 @@ class OnroadView:
     if pip is not None and (large or not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE):
       pip(content, state, submit=submit)
     if large:
-      submit('following_distance', lambda: (getattr(self, 'dock', None) or self.personality).render(state))
+      submit('following_distance', lambda: dock.render_dock(state) if (dock := getattr(self, 'dock', None)) else self.personality.render(state))
       if "nav_map" in state.customization["layouts"]["large"] and state.alert.size != AlertSize.FULL:
         if map_layer := getattr(self, "map_layer", None):
           submit("nav_map", lambda: map_layer(content, state))
@@ -503,7 +503,10 @@ class OnroadView:
             self._stopped_timer(state, state.stopped_duration_s)
         if self.extra_overlays is not None:
           self.extra_overlays(content, state)
-        (getattr(self, 'dock', None) or self.personality).render(state)
+        if dock := getattr(self, 'dock', None):
+          dock.render_dock(state)
+        else:
+          self.personality.render(state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
           monitor_layer(content, state)
       if self.projection_viewport and "nav_card" not in state.customization["layouts"]["large"]:

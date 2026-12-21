@@ -196,7 +196,7 @@ def test_deferred_feedback_roundtrip(codec, monkeypatch):
     write_applied(companion.starpilotCarState, value)
 
   def unexpected(*args, **kwargs):
-    pytest.fail('hashing on Card')
+    raise AssertionError('hashing on Card')
 
   with monkeypatch.context() as patch:
     patch.setattr(f, 'co_body', unexpected)
