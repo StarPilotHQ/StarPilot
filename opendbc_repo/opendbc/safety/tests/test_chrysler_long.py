@@ -1,8 +1,8 @@
 """Chrysler WK2 alpha-long DAS_3 TX envelopes and button engage (safetyParam LONG_CONTROL=32).
 
-Wk2Das3TxMode (CAP-F2 / P2): the shipped firmware yields DAS_3 to stock always (`TestChryslerLongYieldDefault`, default
-libsafety). The envelope/FCW/health tests below exercise the pre-P2 dual-TX code and therefore run against a libsafety built
-with the bench-only WK2_DAS3_TX_LEGACY_BENCH define, exactly as BENCH_BUILD_WK2_DAS3_LEGACY=1 builds panda.
+Shipped firmware lets StarPilot transmit DAS_3 on a healthy bus. Stock owns DAS_3 only for OEM FCW/AEB, an ACC fault,
+or a degraded bus 0. The envelope tests also run against a libsafety built with WK2_DAS3_TX_LEGACY_BENCH, which is now
+the same TX permission as the default firmware.
 """
 
 import unittest
@@ -73,6 +73,8 @@ class ChryslerLongHarness:
     ]:
       self.assertTrue(self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg(name, 0, values))))
     self.safety.safety_tick()
+    # Host TX is gap-timed: 3 ms after the stock DAS_3, still inside the 20 ms stock period.
+    self.safety.set_timer(tick * 10_000 + 3_000)
 
   def warm(self, ticks=20):
     for tick in range(ticks):
@@ -109,35 +111,50 @@ class ChryslerLongHarness:
 
 
 
-class TestChryslerLongYieldDefault(ChryslerLongHarness, unittest.TestCase):
-  """Default firmware: stock owns DAS_3 always. We are never a second 0x1F4 transmitter, even on a healthy bus."""
+class TestChryslerLongDefaultControl(ChryslerLongHarness, unittest.TestCase):
+  """Default firmware: StarPilot owns DAS_3 on a healthy bus. Stock takes over only on FCW/fault/CAN errors."""
 
-  def test_never_transmits_das_3_on_a_healthy_bus(self):
+  def test_transmits_das_3_on_a_healthy_bus(self):
     tick = self.engage()
     self.feed_stock(tick)
     self.assertTrue(self.safety.get_controls_allowed())
-    # Torque frames, braking frames, the whole stock-measured envelope, and the disengaged standstill hold.
     for accel in (0.5, 0.0, -0.5, -1.0, -3.5):
-      self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(accel))), accel)
-    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'standstill hold')
-    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5, offset=3))), 'counter offset 3')
-    self.safety.set_controls_allowed(False)
-    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'disengaged hold')
-
-  def test_never_transmits_das_3_across_ticks_and_wrong_modes(self):
-    tick = self.engage()
-    sent = 0
-    for _ in range(200):
       self.feed_stock(tick)
       tick += 1
-      for offset in (2, 3):
-        sent += self.safety.safety_tx_hook(self.packet(self.long_cmd(0.3, offset=offset)))
-    self.assertEqual(sent, 0)
+      self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(accel))), accel)
+    self.feed_stock(tick)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'standstill hold')
+    tick += 1
+    self.feed_stock(tick)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5, offset=3))), 'counter offset 3')
 
-  def test_stock_das_3_and_camera_path_are_never_blocked(self):
+  def test_rejects_tx_on_the_stock_slot_and_a_second_frame_for_the_same_counter(self):
+    tick = self.engage()
+    self.safety.set_timer(tick * 10_000)
+    self.stock['COUNTER'] = tick % 16
+    for name, values in [
+      ('EPS_2', {}),
+      ('ESP_1', {'Brake_Pedal_State': 0}),
+      ('SPEED_1', {'SPEED_LEFT': 1.0, 'SPEED_RIGHT': 1.0}),
+      ('ECM_5', {'Accelerator_Position': 0.0}),
+      ('DAS_3', self.stock),
+    ]:
+      self.assertTrue(self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg(name, 0, values))))
+    self.safety.safety_tick()
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))), 'same slot as stock')
+    self.safety.set_timer(tick * 10_000 + 3_000)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))), 'second TX same counter')
+
+  def test_resume_engages_when_acc_main_is_on(self):
+    self.warm()
+    self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Resume': 1})))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_camera_das_3_is_blocked_while_starpilot_owns_long(self):
     tick = self.engage()
     self.feed_stock(tick)
-    self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), 0)
+    self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), -1)
 
   def test_lateral_and_buttons_are_unchanged(self):
     tick = self.engage()
@@ -155,21 +172,23 @@ class TestChryslerLongYieldDefault(ChryslerLongHarness, unittest.TestCase):
     self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Cancel': 1})))
     self.assertFalse(self.safety.get_controls_allowed())
 
-  def test_bus_health_latch_composes_with_yield(self):
+  def test_bus_health_latch_hands_das_3_back_to_stock(self):
     tick = self.engage()
-    self.safety.safety_can_health_update(0, 200, True, True)
     self.feed_stock(tick)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.safety.safety_can_health_update(0, 200, True, True)
+    self.feed_stock(tick + 1)
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
-    # Re-setting the safety mode clears the latch, and the default stays yield.
+    # Re-setting the safety mode clears the latch, and a healthy bus allows TX again.
     self.safety.init_tests()
     self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.chrysler, self.SAFETY_PARAM), 0)
     tick = self.engage()
     self.feed_stock(tick)
-    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
 
 
 class TestChryslerLongSafety(ChryslerLongHarness, unittest.TestCase):
-  """Pre-P2 dual-TX envelope, bench-only build (WK2_DAS3_TX_LEGACY_BENCH)."""
+  """Envelope, yield, and hold checks. The historical bench define is a no-op on this firmware."""
 
   @staticmethod
   def library():
@@ -238,6 +257,8 @@ class TestChryslerLongSafety(ChryslerLongHarness, unittest.TestCase):
     self.send_fcw(True)
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-1.0))))
     self.send_fcw(False)
+    tick += 1
+    self.feed_stock(tick)
     self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(-1.0))))
     for name, stock in (('collision prep', {'COLLISION_BRK_PREP': 1}),
                         ('acc fault', {'ACC_FAULTED': 1}),
@@ -261,6 +282,8 @@ class TestChryslerLongSafety(ChryslerLongHarness, unittest.TestCase):
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.1, torque=130.0))), 'torque frame')
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-0.3))), 'lighter braking')
     self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(-0.55))), 'matching braking')
+    tick += 1
+    self.feed_stock(tick, speed=16.5)
     self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(-1.5))), 'harder braking')
     # Stock ACC engaged but not braking: OP torque frames stay allowed.
     self.stock.update(ACC_DECEL_REQ=0, ACC_DECEL=4.0)
@@ -352,6 +375,8 @@ class TestChryslerLongSafety(ChryslerLongHarness, unittest.TestCase):
     trip_error = bus_off_error = None
     for error in range(1, 64):
       tec += 8
+      tick += 1
+      self.feed_stock(tick)
       self.safety.safety_can_health_update(0, min(tec, 255), tec > 127, tec > 255)
       if trip_error is None and not self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))):
         trip_error = error

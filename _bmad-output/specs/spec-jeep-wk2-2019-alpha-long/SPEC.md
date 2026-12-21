@@ -71,4 +71,22 @@ Device with alpha long on engages OP long in a controlled area using vision+rada
    - Residual: while engaged, our DAS_3 follows each stock radar frame on bus 0 (the radar cannot be blocked there), so DAS_3 has two senders by design.
 5. **Out of scope — auto high beam.** No high-beam use in any route (DAS_6 `AUTO_HIGH_BEAM_ON`, BCM high-beam bits constant).
 
-PR stays **draft** until (4) is done.
+## 7.1.3 status (2026-12-21)
+
+This branch is rebased onto **StarPilot 7.1.3** (`stable` `fe2b7d289`, `DISPLAY_VERSION=7.1.3`). Pacifica Hybrid Eco, Camry highway damping, and 7.1 Chrysler AOL / brake-hold plumbing stay as 7.1.3 shipped them. WK2-only flags remain `LONG_CONTROL=32` and `ALPHA_LONG_AVAILABLE=128`.
+
+Shipped DAS_3 path:
+- StarPilot owns DAS_3 while bus 0 is healthy. One `0x1F4` per stock radar counter, sent on the next 10 ms cycle (inter-frame gap). Panda rejects a TX inside 2 ms of the stock frame, a second TX for the same counter, and any counter other than stock+2.
+- Stock ACC takes DAS_3 back only for OEM FCW / `COLLISION_BRK_PREP`, an ACC fault, or the bus-0 CAN health latch (`wk2CanLongYield` / `wk2CanBusLost`).
+- SET+, SET−, and RES engage. Stock DAS_4 is the SET source of truth: HUD/`speedCluster` mirror the cluster set, and SLC may only lower a planner ceiling.
+- EU cluster speed comes from `UNKNOWN_340` `SPEED_DIGITAL` as kph. The planner converts the cluster set into wheel-speed space with the observed cluster/wheel ratio.
+- After a full stop StarPilot holds −2.0 m/s² and resumes when the lead moves. ExperimentalMode stays on the 7.1.3 default; this port no longer forces it off.
+- P5 CEM debounce stays gated. 7.1.3 no longer lets CEM override `experimentalMode`, so the Dec 13 `cem_stop` path is gone.
+- P6 follow-policy pack is written once at WK2 fingerprint while saved profiles are still the generic native/eco document. Named Close/Medium/Far now rise with speed; `legacy_*` keeps the old flat gaps. Reset to Native restores StarPilot Default following and Comfort deceleration.
+- Comma four uses the 7.1.3 paired H7 panda. Bus-0 error IRQs latch CAN health on both safety engines so the next DAS_3 decision cannot disagree and trip the redundancy fault.
+
+Off-car comma four come-up on 2026-12-21 reached 7.1.3, fingerprinted `JEEP_GRAND_CHEROKEE_2019_EU_CRD`, and stayed offroad with ignition off. Live fingerprint, onroad, and control-when-commanded still need the next ignition-on smoke. Wave 0 (`wave0-bench-gate.md`) is still open.
+
+CI gap: `log.capnp` adds core `EventName` values `wk2CanLongYield @107` and `wk2CanBusLost @108`. Schema policy pins `log.capnp` and forbids those core additions. Runtime alerts work. The policy-compliant fix is to drop the core `EventName` additions, carry WK2 health on an existing custom carrier, and keep driver alerts on existing EventNames with WK2 wording. Do not relax `schema-policy.json`.
+
+PR stays **draft** until (4) and the Wave 0 road gate are done.

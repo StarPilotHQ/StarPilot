@@ -111,13 +111,14 @@ class TestWk2CanHealthEvents(unittest.TestCase):
       state = SimpleNamespace(transmitErrorCnt=sample.tec, errorPassive=sample.error_passive, busOff=sample.bus_off,
                               busOffCnt=sample.bus_off_cnt, canCoreResetCnt=sample.core_reset_cnt)
       pandas[:] = [SimpleNamespace(canState0=state)]
-      return SelfdriveD.update_wk2_can_health(this, SimpleNamespace(**{**vars(cs), **cs_overrides}))
+      return SelfdriveD.update_wk2_can_health(this, SimpleNamespace(**{**vars(cs), **cs_overrides}))  # ty: ignore[invalid-argument-type]  # test double
 
     self.assertEqual(feed(CanSample()), CanHealth.OK)
     self.assertEqual(feed(CanSample(tec=140, error_passive=True)), CanHealth.LONG_YIELD)
     self.assertEqual(feed(CanSample(tec=140, error_passive=True), canTimeout=True), CanHealth.BUS_LOST)
     self.assertEqual(feed(CanSample()), CanHealth.LONG_YIELD)
-    self.assertEqual(SelfdriveD.update_wk2_can_health(SimpleNamespace(sm={'pandaStates': pandas}), cs), CanHealth.OK)
+    missing = SimpleNamespace(sm={'pandaStates': pandas})
+    self.assertEqual(SelfdriveD.update_wk2_can_health(missing, cs), CanHealth.OK)  # ty: ignore[invalid-argument-type]  # test double
 
   def test_card_latches_the_controller_yield_and_never_clears_it(self):
     from openpilot.selfdrive.car.card import Car
@@ -130,7 +131,7 @@ class TestWk2CanHealthEvents(unittest.TestCase):
     def feed(tec):
       state = SimpleNamespace(transmitErrorCnt=tec, errorPassive=False, busOff=False, busOffCnt=0, canCoreResetCnt=0)
       pandas[:] = [SimpleNamespace(canState0=state)]
-      Car.update_wk2_can_health(this, cs)
+      Car.update_wk2_can_health(this, cs)  # ty: ignore[invalid-argument-type]  # test double
 
     feed(0)
     self.assertFalse(controller.can_health_yield)
@@ -140,7 +141,7 @@ class TestWk2CanHealthEvents(unittest.TestCase):
     self.assertTrue(controller.can_health_yield)
     # Other cars: no watchdog, nothing happens.
     other = SimpleNamespace(wk2_can_health=None, sm={'pandaStates': pandas}, CI=SimpleNamespace(CC=SimpleNamespace()))
-    Car.update_wk2_can_health(other, cs)
+    Car.update_wk2_can_health(other, cs)  # ty: ignore[invalid-argument-type]  # test double
 
 
 if __name__ == "__main__":

@@ -93,9 +93,11 @@ class VCruiseHelper:
   def update_v_cruise(self, CS, enabled, is_metric, slc_pending: SlcPendingConfirmation | None = None, *,
                       slc_enabled: bool = False, wheel_context: SlcWheelContext | None = None):
     from opendbc.car.subaru.software_cruise import selected as subaru_software_selected
+    from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
     stock_software = subaru_software_selected(self.CP) or self.hyundai_software_cruise or self.tesla_set_speed
     pcm_cruise = self.CP.pcmCruise
-    software_cruise = not pcm_cruise or stock_software
+    chrysler_stock_set = chrysler_stock_set_selected(self.CP)
+    software_cruise = (not pcm_cruise or stock_software) and not chrysler_stock_set
     self.slc_pcm = bool(slc_enabled and self.tesla_set_speed)
     self.slc_cruise_change = None
     self.slc_consumed_button = None
@@ -139,7 +141,8 @@ class VCruiseHelper:
       else:
         speed = cruise.speed
         self.v_cruise_kph = speed * CV.MS_TO_KPH
-        self.v_cruise_cluster_kph = cruise.speedCluster * CV.MS_TO_KPH
+        cluster_speed = cruise.speedCluster if (not chrysler_stock_set or cruise.speedCluster > 0) else speed
+        self.v_cruise_cluster_kph = cluster_speed * CV.MS_TO_KPH
         self._update_toyota_pcm_slc_change(CS, enabled, now_ns)
         if speed == 0:
           self.v_cruise_kph = V_CRUISE_UNSET
@@ -252,7 +255,10 @@ class VCruiseHelper:
   def adjust_v_cruise(self, button_type, CS, is_metric: bool, *, long_press: bool = False) -> bool:
     """Apply the normal software cruise step without synthesizing button events."""
     from opendbc.car.subaru.software_cruise import selected as subaru_software_selected
+    from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
     stock_software = subaru_software_selected(self.CP) or self.hyundai_software_cruise or self.tesla_set_speed
+    if chrysler_stock_set_selected(self.CP):
+      return False
     if ((self.CP.pcmCruise and not stock_software) or button_type not in (ButtonType.accelCruise, ButtonType.decelCruise) or
         not 0 < self.v_cruise_kph < V_CRUISE_UNSET or
         (button_type == ButtonType.accelCruise and CS.cruiseState.standstill)):
@@ -298,6 +304,10 @@ class VCruiseHelper:
 
   def apply_slc_target(self, target_mps: float, is_metric: bool) -> None:
     """Set the software cruise ceiling for engagement or a qualified driver request."""
+    from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
+    # WK2 SET is the cluster/stock ACC value. SLC may only lower a planner ceiling, never rewrite SET.
+    if chrysler_stock_set_selected(self.CP):
+      return
     # Match ordinary button precision so stepping away and back restores this target.
     self.v_cruise_kph = slc_target_kph(target_mps, is_metric)
     self.v_cruise_cluster_kph = self.v_cruise_kph
@@ -309,8 +319,9 @@ class VCruiseHelper:
         not math.isfinite(slc_target_mps) or not V_CRUISE_MIN / 3.6 - 1e-5 <= slc_target_mps <= V_CRUISE_MAX / 3.6 + 1e-5):
       slc_target_mps = None
     # Native cruise owns PCM SET, including when SLC supplies a planner cap. On a Tesla where SLC writes SET (slc_pcm),
-    # engaging starts SET at the current limit.
-    if self.CP.pcmCruise and (not self.slc_pcm or slc_target_mps is None):
+    # engaging starts SET at the current limit. WK2 alpha long mirrors stock DAS_4 the same way.
+    from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
+    if (self.CP.pcmCruise or chrysler_stock_set_selected(self.CP)) and (not self.slc_pcm or slc_target_mps is None):
       return False
     # A car-owned acknowledgment can outlive the physical button event.
     if resume is None:

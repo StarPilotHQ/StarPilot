@@ -13,5 +13,5 @@ def test_paired_safety(tmp_path, mcu):
   subprocess.run([*flags, "-c", "board/secondary.c", "-o", secondary], cwd=panda, check=True)
   subprocess.run(["objcopy", "--keep-global-symbol=dual_secondary", secondary], check=True)
   subprocess.run([*flags, "tests/paired_safety.c", secondary, "-o", test], cwd=panda, check=True)
-  for case in ("ordinary", "radar", "bolt", "state"):
+  for case in ("ordinary", "radar", "bolt", "state", "health"):
     subprocess.run([test, case], check=True)

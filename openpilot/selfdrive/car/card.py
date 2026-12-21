@@ -976,7 +976,9 @@ class Car(VehicleKeepalive):
       target, initial = None, None
       now_ns = int(self.can_log_mono_time) if REPLAY and hasattr(self, 'can_log_mono_time') else time.monotonic_ns()
       rule = tesla_set_speed_card.rule(self)
-      if ((rule or getattr(self, 'slc_match_on_engage', False) and not self.CP.pcmCruise) and
+      from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
+      wk2_stock_set = chrysler_stock_set_selected(self.CP)
+      if ((rule or getattr(self, 'slc_match_on_engage', False) and not self.CP.pcmCruise and not wk2_stock_set) and
           getattr(self, 'slc_control_enabled', False) and self.CP.openpilotLongitudinalControl and
           CS.canValid and not CS.canTimeout and CS.cruiseState.available and
           self.sm.valid['carControl'] and self.sm.alive['carControl'] and

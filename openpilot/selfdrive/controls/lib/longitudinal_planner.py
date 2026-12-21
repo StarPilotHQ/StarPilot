@@ -256,6 +256,11 @@ class LongitudinalPlanner:
       if car_state.vCruise != V_CRUISE_UNSET:
         # Only the selected speed; curve, navigation and the other ceilings below stay in true speed
         v_cruise = self.dash_speed.planner_target(v_cruise)
+    else:
+      from opendbc.car.chrysler.software_cruise import planner_target_mps, selected as chrysler_stock_set_selected
+      if chrysler_stock_set_selected(self.CP) and sm['carState'].vCruise != V_CRUISE_UNSET:
+        car_state = sm['carState']
+        v_cruise = planner_target_mps(v_cruise, car_state.vEgo, car_state.vEgoCluster)
     # The selected speed before any ceiling (on a Tesla, the dash-corrected one): the checks below that ask "is the
     # target the driver's own speed?" compare against this, so the dash correction doesn't switch them off
     selected_mps = v_cruise

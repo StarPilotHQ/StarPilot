@@ -13,6 +13,7 @@ from opendbc.car.chrysler.carstate import CarState
 from opendbc.car.chrysler.interface import CarInterface
 from opendbc.car.chrysler.wk2_das3_tx import Das3TxMode
 from opendbc.car.chrysler.values import CAR, DBC, ChryslerFlags, ChryslerSafetyFlags
+from opendbc.car.common.conversions import Conversions as CV
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 NOW_NS = 100_000_000_000
@@ -127,8 +128,12 @@ class TestJeepWk2AlphaLong(unittest.TestCase):
       # Same bit the panda requires to engage; DAS_4 state or a held main button alone is not enough.
       pt.vl['DAS_3']['ACC_AVAILABLE'] = 0
       pt.vl['DAS_4']['ACC_STATE'] = 3
+      pt.vl['DAS_4']['ACC_SET_SPEED_KPH'] = 60
       pt.vl['CRUISE_BUTTONS']['ACC_OnOff'] = 1
-      self.assertFalse(CS.update({Bus.pt: pt, Bus.cam: cam}).cruiseState.available, car)
+      unavailable = CS.update({Bus.pt: pt, Bus.cam: cam})
+      self.assertFalse(unavailable.cruiseState.available, car)
+      self.assertAlmostEqual(unavailable.cruiseState.speed, 60 * CV.KPH_TO_MS, places=5)
+      self.assertAlmostEqual(unavailable.cruiseState.speedCluster, unavailable.cruiseState.speed, places=5)
 
 
 class TestJeepWk2LongController(unittest.TestCase):
@@ -138,8 +143,7 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.CP = CarInterface.get_params(CAR.JEEP_GRAND_CHEROKEE_2019, gen_empty_fingerprint(), [], True, False, False)
     self.controller = CarController(DBC[self.CP.carFingerprint], self.CP)
     self.controller.jeep_hold_replay = True  # use the passed clock; CLOCK_BOOTTIME is Linux-only
-    # Shipped default is yield (no DAS_3 TX at all). These cases decode our DAS_3, so they run the bench-only legacy mode.
-    self.controller.das3_tx_mode = Das3TxMode.LEGACY
+    self.assertEqual(self.controller.das3_tx_mode, Das3TxMode.LEGACY)
     self.parser = CANParser(DBC[self.CP.carFingerprint][Bus.pt], [('DAS_3', math.nan), ('CRUISE_BUTTONS', math.nan)], 0)
     self.stock = {
       'ACC_AVAILABLE': 1, 'ACC_ACTIVE': 1, 'ACC_DECEL_REQ': 0, 'ACC_DECEL': 4.0,
@@ -158,8 +162,13 @@ class TestJeepWk2LongController(unittest.TestCase):
     CC.actuators.accel = accel
     CC.actuators.longControlState = state
     sends = []
+    # New stock counter arms TX; the next 10 ms cycle sends it in the inter-frame gap.
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.controller.frame += 1
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.controller.frame += 1
+    self.stock['COUNTER'] = (int(self.stock['COUNTER']) + 1) % 16
     das_3 = [s for s in sends if s[0] == 0x1F4]
     if not das_3:
       return None, sends
@@ -173,7 +182,7 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.assertEqual(out['ENGINE_TORQUE_REQUEST_MAX'], 1)
     # base 55..71 Nm and gain 100..130 Nm/(m/s^2) interpolated at 5 m/s
     self.assertAlmostEqual(out['ENGINE_TORQUE_REQUEST'], 62.27 + 113.64, delta=0.5)
-    self.assertEqual(out['COUNTER'], (self.stock['COUNTER'] + 2) % 16)
+    self.assertEqual(out['COUNTER'], 7)  # stock started at 5, TX uses stock+2
 
   def test_torque_is_capped_at_oem_peak(self):
     # Gasoline default on this CP (no EU CRD flag): 353 Nm. CRD Overland uses 570.
@@ -209,15 +218,29 @@ class TestJeepWk2LongController(unittest.TestCase):
     out, _ = self.step(-0.5, accel_last=-2.0, v_ego=0.0, state=LongCtrlState.stopping)
     self.assertEqual((out['ACC_STANDSTILL'], out['ACC_DECEL_REQ']), (1, 1))
     self.assertAlmostEqual(out['ACC_DECEL'], -2.0, delta=0.01)
-    self.controller.frame = 10
+    self.controller.frame = 9  # gap cycle lands on frame 10, when the resume pulse is sent
     out, sends = self.step(0.5, accel_last=0.5, v_ego=0.0, state=LongCtrlState.starting)
     self.assertEqual((out['ACC_GO'], out['ACC_STANDSTILL']), (1, 0))
     self.assertTrue(any(s[0] == 0x23B for s in sends), "resume pulse while starting")
 
-  def test_runs_at_100hz(self):
-    for _ in range(3):
-      out, _ = self.step(0.5, accel_last=0.5)
-      self.assertIsNotNone(out)
+  def test_sends_once_per_stock_frame_in_the_gap(self):
+    CS = SimpleNamespace(
+      das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0,
+      out=structs.CarState(canValid=True, vEgo=5.0, standstill=False),
+    )
+    CC = structs.CarControl(enabled=True, longActive=True)
+    CC.actuators.accel = 0.5
+    CC.actuators.longControlState = LongCtrlState.pid
+    self.controller.accel_last = 0.5
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "do not TX on the stock slot")
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "no second TX for the same counter")
 
   def test_yields_to_oem_collision_handling(self):
     self.assertIsNone(self.step(0.5, accel_last=0.5, stock_fcw=True)[0])
@@ -257,7 +280,7 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.assertEqual(self.controller.accel_last, 0.0)
     out, _ = self.step(1.8, v_ego=16.5)
     self.assertLessEqual(out['ACC_DECEL'], 4.0)
-    self.assertAlmostEqual(self.controller.accel_last, 0.1, delta=1e-6)  # ramps from zero after hand-back
+    self.assertAlmostEqual(self.controller.accel_last, 0.2, delta=1e-6)  # two 10 ms ramp steps after hand-back
 
   def test_long_state_transitions_are_logged_once(self):
     with self.assertLogs('carlog', 'WARNING') as logs:
@@ -332,18 +355,21 @@ class TestJeepWk2LongController(unittest.TestCase):
     CS.das_3 = dict(self.stock, ACC_ACTIVE=0, COUNTER=6)
     sends = []
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
     self.assertTrue(CS.brake_hold)
 
-  def test_default_mode_is_yield_and_never_sends_das_3(self):
+  def test_default_mode_sends_das_3_when_engaged(self):
     controller = CarController(DBC[self.CP.carFingerprint], self.CP)
     controller.jeep_hold_replay = True
-    self.assertEqual(controller.das3_tx_mode, Das3TxMode.YIELD)
-    # Healthy bus, fresh stock frames, engaged, every long state: stock keeps 0x1F4, we send no DAS_3 and no resume pulse.
+    self.assertEqual(controller.das3_tx_mode, Das3TxMode.LEGACY)
     for state, v_ego, accel in ((LongCtrlState.pid, 5.0, 0.5), (LongCtrlState.pid, 5.0, -1.5),
                                 (LongCtrlState.stopping, 0.0, -0.5), (LongCtrlState.starting, 0.0, 0.5)):
+      stock = dict(self.stock, COUNTER=int(self.stock['COUNTER']))
       CS = SimpleNamespace(
-        das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False,
+        das_3=stock, das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False,
         out=structs.CarState(canValid=True, vEgo=v_ego, standstill=v_ego < 1e-3),
       )
       CC = structs.CarControl(enabled=True, longActive=True)
@@ -351,14 +377,15 @@ class TestJeepWk2LongController(unittest.TestCase):
       CC.actuators.longControlState = state
       controller.accel_last = accel
       sends = []
-      for frame in range(10):
-        controller.frame = frame
-        controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
-      self.assertEqual(sends, [], state)
-      self.assertEqual(controller.accel_last, 0.0)
-    self.assertEqual(controller.jeep_long_state, "yield to stock (DAS_3 TX mode)")
+      controller.frame = 0
+      controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+      self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), state)
+      sends = []
+      controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+      self.assertTrue(any(frame[0] == 0x1F4 for frame in sends), state)
+      self.stock['COUNTER'] = (int(self.stock['COUNTER']) + 1) % 16
 
-  def test_default_mode_also_stops_the_disengaged_standstill_hold(self):
+  def test_default_mode_bridges_the_factory_standstill_timeout(self):
     controller = CarController(DBC[self.CP.carFingerprint], self.CP)
     controller.jeep_hold_replay = True
     self.stock.update(ACC_ACTIVE=1, ACC_DECEL_REQ=1, ACC_DECEL=-2.0)
@@ -367,12 +394,17 @@ class TestJeepWk2LongController(unittest.TestCase):
       das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False, out=out,
     )
     CC = structs.CarControl(enabled=False, longActive=False)
+    sends = []
+    controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertTrue(controller.jeep_long_standstill_hold)
     CS.das_3 = dict(self.stock, ACC_ACTIVE=0, COUNTER=6)
     sends = []
     controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
-    self.assertEqual(sends, [])
-    self.assertFalse(CS.brake_hold)
-    self.assertFalse(controller.jeep_long_standstill_hold)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
+    sends = []
+    controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
+    self.assertTrue(CS.brake_hold)
 
   def test_can_health_yield_stops_das_3_and_never_resumes(self):
     # 2026-12-13 15:06:02: our second 0x1F4 transmitter drove bus 0 into bus-off. Stock owns DAS_3 from the trip on.
@@ -422,11 +454,18 @@ class TestWk2EngageButtons(unittest.TestCase):
     for kind in (button.accelCruise, button.decelCruise, button.resumeCruise):
       self.assertTrue(interface.update_button_enable([structs.CarState.ButtonEvent(type=kind, pressed=False)]))
     self.assertFalse(interface.update_button_enable([structs.CarState.ButtonEvent(type=button.resumeCruise, pressed=True)]))
+    # Live path: CarInterface.update_carstate uses CarState.update_button_enable.
+    cs = CarState(interface.CP)
+    for kind in (button.accelCruise, button.decelCruise, button.resumeCruise):
+      self.assertTrue(cs.update_button_enable([structs.CarState.ButtonEvent(type=kind, pressed=False)]))
+    self.assertFalse(cs.update_button_enable([structs.CarState.ButtonEvent(type=button.resumeCruise, pressed=True)]))
 
   def test_stock_acc_does_not_use_the_alpha_long_buttons(self):
     interface = self._interface(False)
     button = structs.CarState.ButtonEvent.Type
     self.assertFalse(interface.update_button_enable([structs.CarState.ButtonEvent(type=button.resumeCruise, pressed=False)]))
+    cs = CarState(interface.CP)
+    self.assertFalse(cs.update_button_enable([structs.CarState.ButtonEvent(type=button.resumeCruise, pressed=False)]))
 
 
 if __name__ == '__main__':

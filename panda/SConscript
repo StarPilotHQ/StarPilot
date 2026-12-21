@@ -30,7 +30,8 @@ if fault_injection == "1":
   common_flags += ["-DPANDA_FAULT_INJECTION"]
   BUILD_TYPE += "-FAULTTEST"
 
-# Bench-only: restores the pre-P2 WK2 dual DAS_3 transmitter (the bus-0 error storm). Never in a release.
+# Historical bench flag. Shipped panda already allows WK2 DAS_3 TX on a healthy bus; the define is a no-op kept
+# so existing safety tests that compile with WK2_DAS3_TX_LEGACY_BENCH still build.
 if os.getenv("BENCH_BUILD_WK2_DAS3_LEGACY", "0") not in ("0", "1"):
   raise ValueError("BENCH_BUILD_WK2_DAS3_LEGACY must be 0 or 1")
 if os.getenv("BENCH_BUILD_WK2_DAS3_LEGACY", "0") == "1":

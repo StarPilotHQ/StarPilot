@@ -78,6 +78,11 @@ class CarState(CarStateBase):
       ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(cp.vl["GEAR"]["PRNDL"], None))
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
     ret.standstill = not ret.vEgoRaw > 0.001
+    # EU WK2 speedometer: UNKNOWN_340 byte 7 is cluster kph despite the DBC "mph" label.
+    if self.CP.carFingerprint in WK2_2019:
+      cluster_kph = float(cp.vl["UNKNOWN_340"]["SPEED_DIGITAL"])
+      if cluster_kph > 0.0:
+        ret.vEgoCluster = cluster_kph * CV.KPH_TO_MS
 
     # button presses
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_stalk(200, cp.vl["STEERING_LEVERS"]["TURN_SIGNALS"] == 1,
@@ -102,6 +107,8 @@ class CarState(CarStateBase):
     ret.cruiseState.available = cp_das3.vl["DAS_3"]["ACC_AVAILABLE"] == 1
     ret.cruiseState.enabled = cp_das3.vl["DAS_3"]["ACC_ACTIVE"] == 1
     ret.cruiseState.speed = cp_cruise.vl["DAS_4"]["ACC_SET_SPEED_KPH"] * CV.KPH_TO_MS
+    # DAS_4 is already the cluster/stock ACC set. HUD reads speedCluster; leaving it at 0 shows 0 max.
+    ret.cruiseState.speedCluster = ret.cruiseState.speed
     ret.cruiseState.nonAdaptive = cp_cruise.vl["DAS_4"]["ACC_STATE"] in (1, 2)  # 1 NormalCCOn and 2 NormalCCSet
     ret.cruiseState.standstill = cp_das3.vl["DAS_3"]["ACC_STANDSTILL"] == 1
     ret.accFaulted = cp_das3.vl["DAS_3"]["ACC_FAULTED"] != 0
@@ -167,6 +174,16 @@ class CarState(CarStateBase):
     ret.buttonEvents = button_events
 
     return ret
+
+  def update_button_enable(self, buttonEvents):
+    # Live CarInterface path uses CarState, not CarInterface.update_button_enable.
+    # SET+, SET−, and RES all engage this Jeep, matching stock ACC.
+    if self.CP.carFingerprint in WK2_2019 and self.CP.openpilotLongitudinalControl:
+      for b in buttonEvents:
+        if b.type in (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.resumeCruise) and not b.pressed:
+          return True
+      return False
+    return super().update_button_enable(buttonEvents)
 
   def update_cusw(self, cp, cp_cam):
     ret = structs.CarState()

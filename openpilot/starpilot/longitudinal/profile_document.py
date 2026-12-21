@@ -124,21 +124,43 @@ _BRAKING_PRESET_CURVES = {
   "standard": (1.0,) * len(BRAKING_SPEEDS_MPH),
   "sport": (2.0,) * len(BRAKING_SPEEDS_MPH),
 }
-# Named following presets use Dom's native speed breakpoints. Custom retains
-# its editable 10 mph grid; sampling named presets onto that grid is only for
-# first-use Custom conversion and graph previews, not runtime interpolation.
+# Follow-policy pack (T07 base, T06 accel/brake). Times are seconds on the 0–90 mph grid.
+FOLLOW_POLICY_FOLLOWING = {
+  "aggressive": (0.85, 0.85, 0.95, 1.05, 1.10, 1.15, 1.25, 1.30, 1.35, 1.40),
+  "standard": (1.05, 1.05, 1.15, 1.25, 1.30, 1.35, 1.45, 1.50, 1.55, 1.60),
+  "relaxed": (1.25, 1.25, 1.35, 1.45, 1.50, 1.55, 1.65, 1.70, 1.75, 1.75),
+  "traffic": (0.65, 0.65, 0.70, 0.80, 0.85, 0.90, 1.00, 1.05, 1.10, 1.15),
+}
+FOLLOW_POLICY_ACCELERATION = {
+  "aggressive": (1.60, 1.42, 1.24, 1.11, 0.99, 0.87, 0.78, 0.72, 0.66, 0.60),
+  "standard": (1.44, 1.28, 1.12, 1.00, 0.89, 0.78, 0.70, 0.64, 0.59, 0.54),
+  "relaxed": (1.28, 1.14, 0.99, 0.89, 0.79, 0.70, 0.62, 0.57, 0.53, 0.48),
+  "traffic": (1.30, 1.10, 0.85, 0.65, 0.50, 0.40, 0.34, 0.30, 0.25, 0.23),
+}
+FOLLOW_POLICY_BRAKING = {
+  "aggressive": None,  # StarPilot Default 1.2
+  "standard": (1.1,) * 10,
+  "relaxed": (1.0,) * 10,
+  "traffic": None,  # native Traffic floor-adjacent 0.42
+}
+# Named Close/Medium/Far now rise with speed. Legacy_* keeps the old flat gaps.
 FOLLOWING_PRESET_CURVES = {
-  "close": (1.25, 1.0),
-  "medium": (1.45, 1.2),
-  "far": (1.6, 1.4),
+  "close": FOLLOW_POLICY_FOLLOWING["aggressive"],
+  "medium": FOLLOW_POLICY_FOLLOWING["standard"],
+  "far": FOLLOW_POLICY_FOLLOWING["relaxed"],
   "traffic": (0.75, 1.6),
   "legacy_close": (1.25, 1.25),
   "legacy_medium": (1.45, 1.45),
   "legacy_far": (1.75, 1.75),
 }
 _FOLLOWING_PRESET_SPEEDS_MPH = {
-  preset: (0.0, 25.0 / 0.44704) if preset == "traffic" else (45.0, 70.0)
-  for preset in FOLLOWING_PRESET_CURVES
+  "close": FOLLOWING_SPEEDS_MPH,
+  "medium": FOLLOWING_SPEEDS_MPH,
+  "far": FOLLOWING_SPEEDS_MPH,
+  "traffic": (0.0, 25.0 / 0.44704),
+  "legacy_close": (45.0, 70.0),
+  "legacy_medium": (45.0, 70.0),
+  "legacy_far": (45.0, 70.0),
 }
 PROFILE_AXES = {
   "acceleration": {
@@ -208,6 +230,53 @@ def default_personality_profiles(ev_tuning: bool, truck_tuning: bool = False) ->
     }
     for personality in PERSONALITY_IDS
   }
+
+
+def follow_policy_pack_profiles() -> dict[str, dict]:
+  profiles = {}
+  for personality in PERSONALITY_IDS:
+    braking = FOLLOW_POLICY_BRAKING[personality]
+    profiles[personality] = {
+      "acceleration": {"preset": "custom", "curve": list(FOLLOW_POLICY_ACCELERATION[personality])},
+      "braking": ({"preset": "custom", "curve": list(braking)} if braking is not None
+                  else {"preset": "dom_default", "curve": []}),
+      "following": {"preset": "custom", "curve": list(FOLLOW_POLICY_FOLLOWING[personality])},
+    }
+  return profiles
+
+
+def follow_policy_pack_document() -> dict:
+  return profile_document(
+    follow_policy_pack_profiles(), enabled=True,
+    selected_acceleration_profile="dom_default", selected_deceleration_profile="dom_default",
+  )
+
+
+def native_profile_document() -> dict:
+  return profile_document(
+    default_personality_profiles(False), enabled=False,
+    selected_acceleration_profile="dom_default", selected_deceleration_profile=DEFAULT_DECELERATION_PROFILE,
+  )
+
+
+def follow_policy_pack_needed(raw_document) -> bool:
+  """True while saved profiles still have the generic native/eco follow behavior."""
+  if is_unconfigured_profile_document(raw_document):
+    return True
+  document = migrate_profile_document(raw_document)
+  if document is None:
+    return False
+  if document["selectedDecelerationProfile"] != DEFAULT_DECELERATION_PROFILE:
+    return False
+  for personality in PERSONALITY_IDS:
+    profile = document["profiles"][personality]
+    if profile["following"]["preset"] != "dom_default":
+      return False
+    if profile["acceleration"]["preset"] not in ("dom_default", "selected_profile"):
+      return False
+    if profile["braking"]["preset"] not in ("dom_default", "selected_profile"):
+      return False
+  return True
 
 
 def profile_document(profiles: dict[str, dict], *, enabled: bool, global_braking_response: str = DEFAULT_DECELERATION_PROFILE,

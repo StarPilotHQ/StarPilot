@@ -117,3 +117,8 @@ static void paired_tick(void) {
   run_tick(now);
   (void)consistent(safety_state_matches());
 }
+
+static void paired_can_health_update(uint8_t bus, uint8_t tec, bool error_passive, bool bus_off) {
+  dual_secondary.health(bus, tec, error_passive, bus_off);
+  safety_can_health_update(bus, tec, error_passive, bus_off);
+}
