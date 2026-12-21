@@ -159,6 +159,25 @@ def test_wind_echoed_acc_request_cancel_keeps_acc_active():
   assert ((frames[-1][17] & 7) << 8 | frames[-1][16]) - 1023 > 0
 
 
+def test_wind_stop_request_keeps_braking_until_held():
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=.2, vEgo=.2, gearShifter="drive",
+                               cruiseState={"available": True, "enabled": True}).as_reader()
+  control = structs.CarControl(enabled=True, longActive=True)
+  control.cruiseControl.cancel = True
+  control.actuators.accel = -1.
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.stopping
+  frames = []
+  for frame in range(300):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    frames += [data for address, data, _ in sends if address == 0x1a0]
+  stop_req = [data for data in frames if (data[8] >> 4) & 7 == 1 and data[23] & 1]
+  assert len(stop_req) > len(frames) // 2
+  assert all(((data[17] & 7) << 8 | data[16]) - 1023 < 0 for data in stop_req)
+
+
 class Batch(list):
   log_mono_time_ns = 3_000_000
 

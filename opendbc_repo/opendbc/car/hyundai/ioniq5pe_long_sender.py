@@ -184,9 +184,9 @@ def _create_ccnc_adrv_message_with_signals(packer, CP, CAN, address: int, counte
 def create_ccnc_acc_control(packer, CAN, enabled: bool, accel: float,
                             stop_request: bool, cruise_standstill: bool, gas_override: bool, set_speed: float,
                             main_mode_acc: int, lead_distance: float, lead_rel_speed: float, lead_visible: bool,
-                            v_ego: float, jerk_lower: float = 0.7, jerk_upper: float = 0.7):
+                            v_ego: float, jerk_lower: float = 0.7, jerk_upper: float = 0.7, stop_hold: bool = False):
   accel = float(np.clip(accel, -3.5, 2.0))
-  if not enabled or gas_override or stop_request:
+  if not enabled or gas_override or (stop_request and not (stop_hold and accel < 0.0)):
     accel = 0.0
 
   lead_visible = bool(enabled and lead_visible)
