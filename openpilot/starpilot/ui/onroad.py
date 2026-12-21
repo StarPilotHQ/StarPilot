@@ -187,7 +187,11 @@ class OnroadView:
     self.torque_bar = TorqueBarWidget()
     gui_app.add_render_prepare(self.torque_bar.prepare, self.torque_bar.close)
     if fonts.profile == Profile.LARGE:
-      self.personality = PersonalityWidget(fonts)
+      from openpilot.starpilot.ui.onroad_horizon_dock import HorizonDock
+      self.dock = HorizonDock(fonts) if projection_viewport is None else None
+      if self.dock:
+        gui_app.add_render_prepare(self.dock.prepare, self.dock.close)
+      self.personality = self.dock.personality if self.dock else PersonalityWidget(fonts)
       self.unified_speed = UnifiedSpeedWidget(fonts)
       self.current_speed = CurrentSpeedHud(fonts)
       self.cem_gauge = AetherGauge(fonts)
@@ -368,7 +372,7 @@ class OnroadView:
     if pip is not None and (large or not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE):
       pip(content, state, submit=submit)
     if large:
-      submit('following_distance', lambda: self.personality.render(state))
+      submit('following_distance', lambda: (getattr(self, 'dock', None) or self.personality).render(state))
       if "nav_map" in state.customization["layouts"]["large"] and state.alert.size != AlertSize.FULL:
         if map_layer := getattr(self, "map_layer", None):
           submit("nav_map", lambda: map_layer(content, state))
@@ -395,7 +399,7 @@ class OnroadView:
       if state.alert.size != AlertSize.FULL:
         if placement(state.customization, profile, "cruise_limits")["enabled"]:
           submit("cruise_limits", lambda: self.unified_speed.render(content, state))
-        if gauge := getattr(self, "cem_gauge", None):
+        if (gauge := getattr(self, "cem_gauge", None)) and not getattr(getattr(self, "dock", None), "enabled", False):
           submit("cem_gauge", lambda: gauge.render(state))
       if placement(state.customization, profile, "current_speed")["enabled"]:
         speed_content = rl.Rectangle(content.x + (width - 1860) / 2, content.y, content.width, content.height)
@@ -460,6 +464,8 @@ class OnroadView:
     # Current CameraView's no-frame placeholder stays at the disengaged blue.
     color = rl.Color(18, 40, 57, 255)
     edge = displayed_edge_color(state)
+    if dock := getattr(self, 'dock', None):
+      dock.update(state, edge, time.monotonic())
     rl.draw_rectangle_rec(road, color)
     clip.begin_scissor_mode(stroke, stroke, int(road.width), int(road.height))
     try:
@@ -483,7 +489,7 @@ class OnroadView:
         if state.alert.size != AlertSize.FULL:
           if placement(state.customization, "large", "cruise_limits")["enabled"]:
             self.unified_speed.render(content, state)
-          if gauge := getattr(self, "cem_gauge", None):
+          if (gauge := getattr(self, "cem_gauge", None)) and not getattr(getattr(self, "dock", None), "enabled", False):
             gauge.render(state)
         if placement(state.customization, "large", "current_speed")["enabled"]:
           speed_content = rl.Rectangle(content.x + right_shift / 2, content.y, content.width, content.height)
@@ -497,7 +503,7 @@ class OnroadView:
             self._stopped_timer(state, state.stopped_duration_s)
         if self.extra_overlays is not None:
           self.extra_overlays(content, state)
-        self.personality.render(state)
+        (getattr(self, 'dock', None) or self.personality).render(state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
           monitor_layer(content, state)
       if self.projection_viewport and "nav_card" not in state.customization["layouts"]["large"]:
@@ -739,6 +745,9 @@ class OnroadView:
     if signal := getattr(self, "network_signal", None):
       signal.close()
     if self.fonts.profile == Profile.LARGE:
+      if dock := getattr(self, 'dock', None):
+        gui_app.remove_render_prepare(dock.prepare)
+        dock.close()
       self.unified_speed.close()
       self.steering_wheel.close()
     else:
