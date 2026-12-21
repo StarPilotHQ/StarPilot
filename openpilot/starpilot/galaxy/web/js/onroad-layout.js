@@ -1418,6 +1418,16 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setBorderMotion(key, enabled) {
+      if (!['reduceBorderAnimations', 'disableBorderAnimations'].includes(key) || typeof enabled !== 'boolean') return
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft[key] = true
+      else delete this.state.draft[key]
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBlindSpotLaneShading(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)

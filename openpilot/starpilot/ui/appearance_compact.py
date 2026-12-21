@@ -66,7 +66,7 @@ class AppearanceCompact:
       def section(key):
         if key in ("CameraView", "DriverCamera"):
           return "Camera"
-        if key in ("SignalMetrics", "BlindSpotMetrics"):
+        if key in ("SignalMetrics", "BlindSpotMetrics", "ReduceBorderAnimations", "DisableBorderAnimations"):
           return "Border alerts"
         if key.startswith("TurnByTurn") or key in SLC_VISUAL_LABELS:
           return "Navigation"

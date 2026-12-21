@@ -513,6 +513,13 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               <section v-if="!projection && displayGroups.length" v-show="state.inspectorPanel === 'display'" class="gx-layout__colors gx-layout__display" aria-label="Comma screen options">
                 <div class="gx-layout__subhead"><h4>Comma screen options</h4></div>
                 <p class="gx-note">Only the comma screen uses these, in both the Big and Small layouts unless marked. StarPort has its own options on the StarPort tab. Save to apply.</p>
+                <h5 class="gx-layout__display-group">Border animations</h5>
+                <GalaxySettingRow feedback="draft" :row="switchRow('Reduce border animations', state.draft.reduceBorderAnimations === true)" :index="0"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBorderMotion('reduceBorderAnimations', value === 'On')" />
+                <p class="gx-note">One sweep per state change. Boost and curve glows still play.</p>
+                <GalaxySettingRow feedback="draft" :row="switchRow('Turn off border animations', state.draft.disableBorderAnimations === true)" :index="1"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBorderMotion('disableBorderAnimations', value === 'On')" />
+                <p class="gx-note">Overrides Reduce. Keeps the gradient, side indicators and widget bar movement without sweeps or glow.</p>
                 <template v-for="group in displayGroups" :key="group.name">
                   <h5 class="gx-layout__display-group">{{ group.name }}</h5>
                   <GalaxySettingRow feedback="draft" v-for="(row, index) in group.rows" :key="row.key" :row="displaySettingRow(row)" :index="index"
