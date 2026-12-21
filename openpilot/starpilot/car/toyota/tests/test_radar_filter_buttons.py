@@ -13,7 +13,7 @@ from openpilot.starpilot.car.toyota.tests.test_pedal_parent_configurations impor
 from openpilot.starpilot.car.toyota.tests.test_wheel_actions import feature, native_session as native_session
 from openpilot.starpilot.controllers.tests.test_wheel_actions import Publisher, DRIVE, NOW
 
-CARS = (CAR.TOYOTA_CAMRY, CAR.TOYOTA_CHR, CAR.TOYOTA_CHR_TSS2, CAR.TOYOTA_RAV4_TSS2_2022)
+CARS = (CAR.TOYOTA_CAMRY, CAR.TOYOTA_CHR, CAR.TOYOTA_CHR_TSS2, CAR.TOYOTA_RAV4_TSS2_2022, CAR.TOYOTA_RAV4_TSS2_2023)
 
 
 def factory(identity=CAR.TOYOTA_CAMRY, *, stock=False, topology='2FF4'):
@@ -50,7 +50,7 @@ def test_factory_exposes_only_discovered_four_byte_buttons(tmp_path, identity, s
   cp = factory(identity, stock=stock)
   assert cp.flags & ToyotaFlags.FILTER_BUTTONS
   assert radar_filter.configured(cp) and policy_for(cp).runtime_supported
-  assert cp.safetyConfigs[0].safetyParam == (0x1249 if stock else 0x1049)
+  assert cp.safetyConfigs[0].safetyParam == radar_filter.PROFILES[identity][2 if stock else 1]
   rows = {r.key: r for r in feature(Params(str(tmp_path)), cp).rows()}
   assert {'wheel:DistanceButtonControl', 'wheel:LongDistanceButtonControl',
           'wheel:VeryLongDistanceButtonControl'} <= rows.keys()
@@ -80,9 +80,10 @@ def test_foreign_bus_echo_and_eight_byte_stream_do_not_press_distance(bus, data)
   assert not bench.sample(now=NOW + 10_000_000, bus=bus, data=data).buttonEvents
 
 
-def test_recorded_camry_button_shape_reaches_saved_personality_once(native_session, monkeypatch):
+@pytest.mark.parametrize('identity', (CAR.TOYOTA_CAMRY, CAR.TOYOTA_RAV4_TSS2_2023))
+def test_filter_button_reaches_saved_personality_once(native_session, monkeypatch, identity):
   runtime, session, ui, _, _ = native_session
-  cp = ui.CP = factory()
+  cp = ui.CP = factory(identity)
   ui.has_longitudinal_control = True
   ui.params.put('LongitudinalPersonality', 1, block=True)
   bench, source = Buttons(cp), WheelPublisher(ui.params)
