@@ -1,13 +1,13 @@
 """Frozen Model 3/Y cooperative steering selection."""
-from opendbc.car.tesla.screen_button import SPEED_SYNC, speed_sync_allowed
-from opendbc.car.tesla.values import CAR, TeslaSafetyFlags, TeslaFlags
+from opendbc.car.tesla.screen_button import KNOWN_FLAGS, SPEED_SYNC, speed_sync_allowed
+from opendbc.car.tesla.values import CAR, TeslaSafetyFlags
 
 
 def supported(cp):
   try:
     if (cp.brand != 'tesla' or cp.carFingerprint not in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) or cp.passive or cp.dashcamOnly or cp.notCar or
         cp.alternativeExperience not in (0, 32) or len(cp.safetyConfigs) != 1 or int(cp.safetyConfigs[0].safetyModel.raw) != 10 or
-        cp.flags & ~int(TeslaFlags.MISSING_DAS_SETTINGS | TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.AOL_SCREEN_BUTTON)):
+        cp.flags & ~KNOWN_FLAGS):
       return False
     word = int(cp.safetyConfigs[0].safetyParam)
     # Scroll speed sync rides on top of the cooperative word (e.g. 4353 = 4096 | 256 | 1); it is stripped before the check.

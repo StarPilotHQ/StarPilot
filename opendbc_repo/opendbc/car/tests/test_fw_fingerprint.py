@@ -337,7 +337,7 @@ class TestFwFingerprintTiming(unittest.TestCase):
     assert first.whitelist_ecus == second.whitelist_ecus
 
   def test_fw_query_timing(self):
-    total_ref_time = 8.6
+    total_ref_time = 8.7  # Tesla +0.1 s: a second EPS query (DID 0xF181) for the 2026+ Model Y
     brand_ref_times = {
       'gm': 1.0,
       'body': 0.1,
@@ -349,7 +349,7 @@ class TestFwFingerprintTiming(unittest.TestCase):
       'mazda': 0.1,
       'nissan': 1.6,
       'subaru': 0.65,
-      'tesla': 0.1,
+      'tesla': 0.2,
       'toyota': 0.7,
       'volkswagen': 0.65,
       'rivian': 0.3,

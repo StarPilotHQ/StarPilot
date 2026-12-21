@@ -29,6 +29,8 @@ def addon_cable(cp) -> bool | None:
     from opendbc.car.tesla.values import TeslaFlags
     if cp is None or cp.brand != 'tesla' or cp.carFingerprint not in MODELS:
       return None
+    if cp.flags & TeslaFlags.HW4_GEN2:  # 2026+ Model Y: speed sync is not offered on it yet
+      return None
     return bool(cp.flags & TeslaFlags.HAS_VEHICLE_BUS)
   except (AttributeError, TypeError, ImportError):
     return None
