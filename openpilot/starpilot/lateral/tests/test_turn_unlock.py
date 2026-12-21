@@ -251,3 +251,30 @@ def test_pause_never_replays_old_steering_when_evidence_disappears():
     turn.sample(cs, valid=True)
     assert turn.resume_curvature(cs, model, .024, admitted=reason != 'authority') == .024
     assert not turn.resume_demand
+
+
+def test_rolling_turn_with_shallow_entry_requires_a_tightening_path():
+  for direction in (-1, 1):
+    for near, far, expected in ((.016, .08, True), (.016, .04, False), (.008, .08, False), (-.016, .08, False)):
+      turn, cs, model = rolling_fixture(direction)
+      model.position.y = [0., direction * .02, direction * near * 8., direction * far * 24.5, direction * 2.]
+      request = .005 * direction
+      for frame in range(3):
+        model.frameId = frame
+        assert turn.sample(cs, valid=True, curvature=request)
+        result = turn.departure_curvature(cs, model, request, admitted=True)
+        assert ((result - request) * direction > 0.) == (expected and frame == 2)
+      assert turn.departure_curvature(cs, model, -request, admitted=True) == -request
+
+
+def test_tightening_turn_allows_one_near_zero_acceleration_tick_without_growing():
+  turn, cs, model = rolling_fixture(1)
+  model.position.y[2] = .13
+  for frame in range(6):
+    model.frameId = frame
+    assert turn.sample(cs, valid=True, curvature=.005)
+    result = turn.departure_curvature(cs, model, .005, admitted=True)
+  assert result > .005
+  cs.aEgo = -.01
+  assert turn.departure_curvature(cs, model, .005, admitted=True) == result
+  assert turn.departure_curvature(cs, model, .005, admitted=True) == .005
