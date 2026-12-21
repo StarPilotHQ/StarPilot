@@ -327,3 +327,18 @@ def test_hdai_stock_neutral_angle_pause_preserves_request_cut_and_real_faults():
     steer = next(data for address, data, bus in messages if address == 0x340 and bus == 0)
     assert not steer[3] & 8
     assert bool(steer[3] & 0x10) == bool(camera_fault or eps_fault or torque)
+
+
+def test_hdai_stock_eps_fault_blocks_stale_lateral_request():
+  ci = CarInterface(params(release=True))
+  command = structs.CarControl(enabled=True, latActive=True)
+  command.actuators.torque = 0.5
+  for tick in range(12):
+    feed(ci, tick)
+  for tick, fault in enumerate((False, True, False), 12):
+    feed(ci, tick)
+    ci.CS.out.steerFaultTemporary = fault
+    _, messages = ci.apply(command.as_reader(), 1_000_000_000 + tick * 10_000_000)
+    steer = next(data for address, data, bus in messages if address == 0x340 and bus == 0)
+    assert bool(steer[3] & 8) == (not fault)
+    assert (int.from_bytes(steer[2:4], 'little') & 0x7ff) - 1024 == (0 if fault else ci.CC.params.STEER_DELTA_UP)

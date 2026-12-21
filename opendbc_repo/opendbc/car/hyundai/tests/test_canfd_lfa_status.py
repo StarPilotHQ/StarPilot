@@ -1083,7 +1083,10 @@ def test_sportage_recovers_display_after_camera_yields_steering(alpha, case, clo
       if src != bus.ECAN:
         continue
       if addr == 0x12A:
-        assert data[6] >> 4 & 3 == int(command.latActive)
+        eps_fault = warning and case == "eps_fault"
+        assert data[6] >> 4 & 3 == int(command.latActive and not eps_fault)
+        if eps_fault:
+          assert (int.from_bytes(data, "little") >> 41 & 0x7ff) == 1024
         if warning and tick < release:
           assert data[7] >> 4 == 15
       if addr in (0x12A, 0x1E0):

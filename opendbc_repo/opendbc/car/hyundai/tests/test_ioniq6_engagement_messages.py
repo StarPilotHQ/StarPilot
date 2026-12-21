@@ -134,3 +134,22 @@ class TestIoniq6EngagementMessages(unittest.TestCase):
       angle.flags |= int(HyundaiFlags.CANFD_ANGLE_STEERING)
       packets = create_steering_messages(CANPacker(DBC[cp.carFingerprint][Bus.pt]), angle, CanBus(angle), True, True, 20)
       self.assertEqual(packets[-1][1][8], 100)
+
+
+def test_eps_fault_stops_both_torque_requests_before_controls_catches_up():
+  command = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  command.actuators.torque = 0.5
+  for alternate in (False, True):
+    _, cs, controller = controller_fixture(alternate, aol=True)
+    cs.out.steeringTorque = 0.
+    for frame, (temporary, permanent) in enumerate(((False, False), (True, False), (False, False), (False, True))):
+      cs.out.steerFaultTemporary = temporary
+      cs.out.steerFaultPermanent = permanent
+      result, messages = controller.update(command.as_reader(), cs, 1_000_000_000 + frame * 10_000_000)
+      packets = {addr: int.from_bytes(data, 'little') for addr, data, _ in messages if addr in (0x12A, 0x50, 0x110)}
+      assert set(packets) == {0x12A, 0x110 if alternate else 0x50}
+      expected = 0 if temporary or permanent else min(controller.params.STEER_DELTA_UP, controller.params.STEER_DELTA_DOWN)
+      for bits in packets.values():
+        assert (bits >> 52 & 3) == int(expected != 0)
+        assert (bits >> 41 & 0x7ff) - 1024 == expected
+      assert result.torqueOutputCan == controller.apply_torque_last == expected

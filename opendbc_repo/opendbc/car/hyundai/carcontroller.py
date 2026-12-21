@@ -261,7 +261,14 @@ class CarController(CarControllerBase):
                                                                        self.angle_limit_counter, MAX_ANGLE_FRAMES,
                                                                        MAX_ANGLE_CONSECUTIVE_FRAMES)
 
-    if not lat_active:
+    # Preserve the classic high-angle cut indicator independently of rack faults.
+    torque_fault = lat_active and not apply_steer_req
+    # The latest EPS sample can precede the controls loop's disengagement.
+    if self.angle_vm is None and (CS.out.steerFaultTemporary or CS.out.steerFaultPermanent):
+      self.angle_limit_counter = 0
+      apply_steer_req = False
+      apply_torque = 0
+    elif not lat_active:
       apply_torque = 0
 
     self.apply_torque_last = apply_torque
@@ -329,10 +336,6 @@ class CarController(CarControllerBase):
       can_sends.extend(self.create_canfd_msgs(apply_steer_req, apply_torque, set_speed_in_units, accel,
                                               stopping, hud_control, CS, CC, now_nanos))
     else:
-      # Hold torque with induced temporary fault when cutting the actuation bit
-      # FIXME: we don't use this with CAN FD?
-      torque_fault = lat_active and not apply_steer_req
-
       can_sends.extend(self.create_can_msgs(apply_steer_req, apply_torque, torque_fault, set_speed_in_units, accel,
                                             stopping, hud_control, actuators, CS, CC, lead_data=lead_data))
 
