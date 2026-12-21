@@ -1,6 +1,6 @@
 from types import SimpleNamespace as NS
 
-from openpilot.starpilot.car.brake_lights import KEY, detected_vehicle, pending_update
+from openpilot.starpilot.car.brake_lights import KEY, MAX_VEHICLES, detected_vehicle, pending_update, valid_saved
 
 
 def test_detection_is_persistent_and_vehicle_specific(tmp_path):
@@ -33,3 +33,14 @@ def test_fingerprint_fallback_and_missing_vehicle(tmp_path):
   for unknown in (None, NS(carFingerprint=""), NS(carFingerprint="MODEL_A", notCar=True)):
     assert pending_update(params, unknown) is None
     assert detected_vehicle(params, unknown) is None
+
+
+def test_valid_saved_accepts_only_written_identity_lists(tmp_path):
+  params = NS(get_param_path=lambda key: tmp_path / key)
+  first = pending_update(params, NS(carFingerprint="MODEL_A", carVin="1" * 17))
+  (tmp_path / KEY).write_bytes(first)
+  both = pending_update(params, NS(carFingerprint="MODEL_B", carVin="1" * 17))
+  assert valid_saved(first) and valid_saved(both)
+  line = first.split(b"\n")[0]
+  for bad in (b"", first + b"\n", line.upper(), line[:-1], b"\n".join([line] * (MAX_VEHICLES + 1)), line + b"\nnot-hex"):
+    assert not valid_saved(bad)

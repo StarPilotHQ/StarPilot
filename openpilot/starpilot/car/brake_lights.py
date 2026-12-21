@@ -1,11 +1,13 @@
 """Remember vehicles whose port has supplied a real stop-lamp observation."""
 
 from hashlib import sha256
+import re
 
 from openpilot.starpilot.saved_source import read_saved
 
 KEY = "BrakeLightVehicles"
 MAX_VEHICLES = 32
+IDENTITY = re.compile(rb"[0-9a-f]{64}")
 
 
 def _identity(cp) -> bytes | None:
@@ -22,6 +24,11 @@ def _identity(cp) -> bytes | None:
 def _known(params) -> list[bytes] | None:
   raw, readable = read_saved(params, KEY, 65 * MAX_VEHICLES)
   return (raw or b"").splitlines() if readable else None
+
+
+def valid_saved(raw: bytes) -> bool:
+  lines = raw.split(b"\n")
+  return 0 < len(lines) <= MAX_VEHICLES and all(IDENTITY.fullmatch(line) for line in lines)
 
 
 def detected_vehicle(params, cp) -> bytes | None:
