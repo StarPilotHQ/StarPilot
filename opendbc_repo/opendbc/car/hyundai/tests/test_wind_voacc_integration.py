@@ -122,6 +122,25 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
       assert bool((acc[8] >> 4) & 7) == (not brake and not cancel)
 
 
+@pytest.mark.parametrize("gas,long_active,mode", [(True, False, 2), (False, False, 0), (False, True, 1), (True, True, 2)])
+def test_wind_gas_override_keeps_acc_mode(gas, long_active, mode):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=15., vEgo=15., gearShifter="drive", gasPressed=gas,
+                               cruiseState={"available": True}).as_reader()
+  control = structs.CarControl(enabled=True, longActive=long_active)
+  control.cruiseControl.override = not long_active
+  control.actuators.accel = .5
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  for frame in range(100):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    for data in (data for address, data, _ in sends if address == 0x1a0):
+      assert (data[8] >> 4) & 7 == mode
+      if mode != 1:
+        assert ((data[17] & 7) << 8 | data[16]) == 1023 and ((data[18] << 4) | (data[17] >> 4)) == 1023
+
+
 class Batch(list):
   log_mono_time_ns = 3_000_000
 

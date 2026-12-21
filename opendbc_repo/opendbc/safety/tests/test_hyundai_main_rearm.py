@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from opendbc.can import CANPacker
@@ -32,7 +34,7 @@ class Sources:
     address, data, _ = self.packer.make_can_msg(name, bus, values)
     return libsafety_py.make_CANPacket(address, bus, data)
 
-  def frame(self, button=0, *, adaptive=False, normal=False, require_admission=True):
+  def frame(self, button=0, *, adaptive=False, normal=False, gas=0, require_admission=True):
     if self.classic is not None:
       assert not normal
       self.classic.feed(word=0x800E, button=button, main=adaptive)
@@ -41,7 +43,7 @@ class Sources:
       self.counter += 1
       self.safety.set_timer(self.now)
       entries = (
-        ('ACCELERATOR', {'GEAR': 5}),
+        ('ACCELERATOR', {'GEAR': 5, 'ACCELERATOR_PEDAL': gas}),
         ('TCS', {'DriverBraking': 0}),
         ('WHEEL_SPEEDS', dict.fromkeys(('WHL_SpdFLVal', 'WHL_SpdFRVal', 'WHL_SpdRLVal', 'WHL_SpdRRVal'), 40.)),
         ('MDPS', {'MDPS_EstStrAnglVal': 0., 'MDPS_ADAS_AciFltSig_Lv2': 0,
@@ -203,6 +205,22 @@ class TestHkgMainDebug:
     source.frame(2)
     source.frame()
     assert allowed(source)
+
+  @pytest.mark.parametrize('override', [True, False])
+  def test_wind_gas_override_keeps_controls(self, override):
+    from opendbc.car.hyundai.ioniq5pe_long_sender import create_ccnc_acc_control
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame()
+    assert allowed(source)
+    can = SimpleNamespace(ECAN=1)
+    for i in range(50):
+      source.frame(gas=50)
+      assert source.safety.get_gas_pressed_prev()
+      address, data, bus = create_ccnc_acc_control(source.packer, can, override, 0., False, False, override, 20., 1,
+                                                   0., 0., False, 10.)
+      assert source.safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
+      assert allowed(source) == (override or i < 9)
 
 
 class TestHkgMainRelease:
