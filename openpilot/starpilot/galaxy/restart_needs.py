@@ -45,6 +45,7 @@ NEEDS: dict[str, tuple[str, str]] = {
   "torque_reset": (CAR, ALWAYS),
   "torque_reset_profile": (CAR, ALWAYS),
   "LatSmoothSeconds": (CAR, ALWAYS),          # Subaru smoothing snapshot, frozen by card
+  "SafeMode": (CAR, ALWAYS),
   "DeveloperUI": (CAR, ALWAYS),               # Subaru smoothing controls switch, same snapshot
   "AlwaysOnLateral": (CAR, TURNING_ON),
   "tesla_input:screen_three_finger_tap": (CAR, STARTUP_ACTIONS),

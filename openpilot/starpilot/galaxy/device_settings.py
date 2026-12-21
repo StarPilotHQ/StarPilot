@@ -12,6 +12,7 @@ from openpilot.starpilot.ui.feature_settings_state import HEADING_PREFIX, Featur
 STARPORT_WIFI_KEY = "StarPortDedicatedWifi"
 STARPORT_WIFI_DESCRIPTION = ("Experimental. Join the car's Wi-Fi on a second interface so the comma stays on home Wi-Fi or your " +
                        "phone hotspot during wireless StarPort. Applies from the next StarPort connection.")
+SAFE_MODE = "SafeMode"
 CALIBRATION_RESET = "reset_calibration"
 CALIBRATION_RESET_DESCRIPTION = "Clear camera and steering calibration. The device recalibrates on the next drive."
 STARPORT_HEVC_KEY = "StarPortAllowHevc"
@@ -129,7 +130,13 @@ class DeviceSettingsOwner:
                           hold_raw, ("Off", "On") if hold_valid else (), available=parked and hold_valid,
                           reason=(HOLD_DESCRIPTION if parked else "Park the vehicle to change this setting.") if hold_valid else
                                  "Invalid saved value", default_value="Off", level=SettingLevel.ADVANCED)
-    return row, hold_row
+    safe, readable = read_saved(self.params, SAFE_MODE, 8)
+    valid = readable and safe in (None, b"0", b"1")
+    reason = ("For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive."
+              if parked else "Park the vehicle to change this setting.")
+    safe_row = FeatureRow(SAFE_MODE, "Safe Mode", ("On" if safe == b"1" else "Off") if valid else "Unavailable",
+                          safe, available=parked and valid, reason=reason if valid else "Invalid saved value", level=SettingLevel.ADVANCED)
+    return row, hold_row, safe_row
 
   def _reset_rows(self):
     rhd_raw, rhd_readable = read_saved(self.params, "IsRhdDetected", 8)
@@ -198,7 +205,9 @@ class DeviceSettingsOwner:
       return self._apply_starport(request, "head_unit_experiments", "set_head_unit_experiments")
     if request.key.startswith(STARPORT_EXPERIMENT_PREFIX):
       return self._apply_experiment_rule(request)
-    if request.key not in (KEY, HOLD_KEY) or request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
+    if request.key == SAFE_MODE and not request.confirmation:
+      return False
+    if request.key not in (KEY, HOLD_KEY, SAFE_MODE) or request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
       return False
     result = commit_exact(self.params, key=request.key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
                           expected=request.expected, authorized=self.authorized, temp_prefix=".device-settings-")
