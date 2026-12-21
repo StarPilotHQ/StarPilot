@@ -203,7 +203,7 @@ class TestInnerPID:
     assert settle_time < 3.0, f"Settled at {settle_time:.2f}s, expected < 3.0s"
 
   def test_inner_feedback_holds_cruise_against_sustained_road_load(self, monkeypatch):
-    accel_per_di_mps2 = 0.063
+    accel_per_di_mps2 = 0.11  # this car near coast: about 9 DI per m/s^2 at 20-30 m/s (ff_table_default)
     road_load_accel_mps2 = -0.40
     steady_error_bound_mps2 = 0.105
     settling_time_bound_s = 7.0
@@ -419,7 +419,7 @@ class TestFeedforwardTable:
         )
 
   def test_lookup_is_bilinear_between_breakpoints_and_clamped_outside(self):
-    assert feedforward_di(0.25, 8.5) == pytest.approx((8.0 + 12.0 + 13.0 + 17.5) / 4)
+    assert feedforward_di(0.25, 8.5) == pytest.approx((10.8 + 17.0 + 16.0 + 22.0) / 4)
     assert feedforward_di(ACCEL_MAX + 1.0, 60.0) == DEFAULT_TABLE[-1][-1]
     assert feedforward_di(REGEN_MAX - 1.0, -3.0) == DEFAULT_TABLE[0][0]
 
