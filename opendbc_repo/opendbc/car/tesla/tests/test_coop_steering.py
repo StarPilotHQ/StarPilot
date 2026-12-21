@@ -251,3 +251,24 @@ def test_model_y_releases_only_residual_opposing_offset(direction):
   for _ in range(50):
     controller._turn_target(direction * 140., state, True)
   assert controller.coop_steer.angle_override == 0.
+
+
+@pytest.mark.parametrize('direction', (-1, 1))
+def test_model_y_signaled_turn_response_requires_neutral_driver_and_clear_path(direction):
+  def response(**changes):
+    controller = CarController(DBC[CAR.TESLA_MODEL_Y], get_safety_CP())
+    state = make_car_state(speed=5., angle=30. * direction).out
+    state.canValid = True
+    state.leftBlinker, state.rightBlinker = direction > 0, direction < 0
+    state.steeringPressed = state.canTimeout = state.steerFaultTemporary = state.steerFaultPermanent = False
+    state.brakePressed = state.leftBlindspot = state.rightBlindspot = False
+    vars(state).update(changes)
+    controller._turn_target(direction * 30., state, True)
+    return direction * controller._turn_target(direction * 60., state, True)
+
+  assert response() == pytest.approx(61.2)
+  assert response(leftBlinker=False, rightBlinker=False) == pytest.approx(60.6)
+  assert response(brakePressed=True) == pytest.approx(60.6)
+  assert response(leftBlindspot=True) == pytest.approx(60.6)
+  assert response(steeringTorque=.6) == pytest.approx(60.6)
+  assert response(steeringPressed=True) == 60.

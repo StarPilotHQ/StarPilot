@@ -278,3 +278,24 @@ def test_tightening_turn_allows_one_near_zero_acceleration_tick_without_growing(
   cs.aEgo = -.01
   assert turn.departure_curvature(cs, model, .005, admitted=True) == result
   assert turn.departure_curvature(cs, model, .005, admitted=True) == .005
+
+
+def test_measured_rolling_turn_requires_matching_motion_and_a_stronger_live_path():
+  for direction in (-1, 1):
+    for reason in ('valid', 'straight', 'opposite', 'weak', 'speed', 'stop', 'decel'):
+      owner, cs, model = rolling_fixture(direction)
+      request = direction * .025
+      measured = {'straight': 0., 'opposite': -request}.get(reason, request)
+      if reason == 'weak':
+        model.position.y = [direction * .02 * x * x for x in model.position.x]
+      if reason == 'speed':
+        cs.vEgo = 4.5
+      if reason == 'decel':
+        cs.aEgo = -.1
+      for frame in (1, 1, 2, 3):
+        model.frameId = frame
+        owner.sample(cs, valid=True, curvature=measured)
+        result = owner.resume_curvature(cs, model, request, admitted=reason != 'stop')
+        assert (result != request) == (reason == 'valid' and frame == 3)
+      owner.sample(cs, valid=True, curvature=0.)
+      assert owner.resume_curvature(cs, model, request, admitted=True) == request

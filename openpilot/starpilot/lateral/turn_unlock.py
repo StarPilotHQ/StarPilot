@@ -28,6 +28,7 @@ class TurnUnlock:
     self.ended = False
     self.swept = 0.0
     self.slow_turn = False
+    self.measured_turn = False
     self.resume_demand = 0.
     self.resume_frame = None
     self.resume_count = 0
@@ -35,6 +36,7 @@ class TurnUnlock:
     self.departure_demand = 0.
 
   def sample(self, cs, *, valid, driver_confirmed=False, lateral_active=True, curvature=0.0, ended=False):
+    self.measured_turn = False
     direction = int(cs.rightBlinker) - int(cs.leftBlinker)
     if direction != self.direction or direction == 0:
       self.reset()
@@ -57,10 +59,9 @@ class TurnUnlock:
         self.unlocked = self.driver_initiated = False
         return False
     # A rolling turn needs measured steering into the signal. Speed alone only arms a crawl.
-    self.rolling_turn = bool(not self.unlocked and lateral_active and
-                             (not self.rolling_used or self.departure_demand > 0.) and
-                             1.5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED and math.isfinite(curvature) and
-                             curvature * direction > CURVATURE_HOLD_CONFIRM_MIN)
+    self.measured_turn = (lateral_active and 1.5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED and
+                          math.isfinite(curvature) and curvature * direction > CURVATURE_HOLD_CONFIRM_MIN)
+    self.rolling_turn = bool(not self.unlocked and self.measured_turn and (not self.rolling_used or self.departure_demand > 0.))
     if self.rolling_turn:
       self.departure = True
     elif cs.vEgo <= CRAWL_SPEED:
@@ -153,13 +154,16 @@ class TurnUnlock:
     prior, count = self.resume_demand, self.resume_count
     self.resume_demand = self.resume_count = 0
     demand = requested * self.direction
-    if (not admitted or not self.slow_turn or self.ended or cs.standstill or cs.steeringDisengage or
+    if (not admitted or not (self.slow_turn or self.measured_turn) or self.ended or cs.standstill or cs.steeringDisengage or
         not .5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
         model.meta.laneChangeState != log.LaneChangeState.off or not .017 <= demand < .06 or
         not _plan_positions_are_finite(model) or get_plan_reach(model) < 7.):
       return requested
     support = _plan_dual_probe(model, 4., 7.) * self.direction
-    if not math.isfinite(support) or support < .07 or support <= demand or self.turn_confidence(model) < 1.8:
+    confidence = self.turn_confidence(model)
+    paused = self.slow_turn and support >= .07 and confidence >= 1.8
+    rolling = self.measured_turn and support >= max(.05, 2. * demand) and confidence >= 2.4
+    if not math.isfinite(support) or support <= demand or not (paused or rolling):
       return requested
     self.resume_count = count + int(model.frameId != self.resume_frame)
     self.resume_frame = model.frameId
