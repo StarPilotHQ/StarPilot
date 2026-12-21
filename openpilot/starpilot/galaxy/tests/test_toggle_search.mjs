@@ -10,7 +10,7 @@ const catalogTools = JSON.parse(readFileSync(new URL("../web/data/catalog.json",
 test("global search reads every current settings section and nested page, then routes to its owner", async () => {
   const pages = new Map()
   for (const section of SETTINGS_SECTIONS) for (const page of section.pages) {
-    if (["ui_layout", "favorites", "browser_preferences"].includes(page)) continue
+    if (["ui_layout", "appearance", "favorites", "browser_preferences"].includes(page)) continue
     pages.set(page, response(page, [{ label: `Saved ${page} setting`, value: "Off", available: true }]))
   }
   pages.set("tuning", response("tuning", [{ label: "Saved tuning setting", value: "Off", available: true }]))
@@ -171,7 +171,7 @@ test("camera and sound settings are indexed and route to their visible Controls 
     assert.equal(hit?.section, 'Cameras', label)
   }
   for (const [label, path, section] of [['Sentry monitoring', '/controls/page/sentry', 'Cameras'],
-    ['V-ASM warning', '/cameras/vasm', 'Cameras'], ['Alert volume', '/controls/page/sounds', 'Sounds']]) {
+    ['V-ASM warning', '/controls/page/vasm', 'Cameras'], ['Alert volume', '/controls/page/sounds', 'Sounds']]) {
     const hit = searchSettings(last.entries, label).find(entry => entry.label === label)
     assert.equal(hit?.path, path, label)
     assert.equal(hit?.section, section, label)

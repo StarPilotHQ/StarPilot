@@ -179,7 +179,7 @@ assert.match(SettingsPage.template, /Configure lane-change assistance, signal ti
 assert.match(SettingsPage.template, /Adjust acceleration, braking and following for each driving personality\./)
 assert.match(SettingsPage.template, /Tune low-speed following and jerk, blending toward Aggressive at higher speeds\./)
 const app = (await import('node:fs')).readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
-assert.match(app, /:initial-panel="route\.path === '\/appearance' \? 'display' : 'widgets'"/)
+assert.match(app, /route\.path === '\/appearance'"[^\n]*initial-page="display"/)
 const pageRows = SettingsPage.computed.visibleRows.call({ state: { data: { rows: [
   { label: "SLC", value: "Off", reason: "" }, { label: "Lane Centering", value: "On", reason: "" },
 ] } } })

@@ -2,7 +2,8 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { CONTROL_CATEGORIES, SETTINGS_SECTIONS, advancedSettingsShown, controlToolsForCategory, isPipCropRow } from "./settings.js"
 import { settingVisible } from "./settings-levels.js"
 
-const SPECIAL_PAGES = new Set(["ui_layout", "favorites", "browser_preferences"])
+// Appearance rows are indexed through Display, their Controls home.
+const SPECIAL_PAGES = new Set(["ui_layout", "appearance", "favorites", "browser_preferences"])
 const PAGE_SECTIONS = new Map(CONTROL_CATEGORIES.flatMap(category => category.groups.flatMap(id =>
   (SETTINGS_SECTIONS.find(section => section.id === id)?.pages || []).filter(page => !SPECIAL_PAGES.has(page))
     .map(page => [page, category.label]))))
@@ -13,7 +14,7 @@ for (const category of CONTROL_CATEGORIES) for (const path of category.tools) {
 }
 PAGE_SECTIONS.set("tuning", "Driving")
 const INITIAL_PAGES = [...PAGE_SECTIONS.keys()]
-const settingsPath = page => page === "vasm" ? "/cameras/vasm" : `/controls/page/${page}`
+const settingsPath = page => `/controls/page/${page}`
 const normalize = (value) => value.toLocaleLowerCase().replace(/&/g, " and ")
 
 const searchable = (row, title, section) => normalize([row.label, row.value, row.reason, row.unit, title, section]

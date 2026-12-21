@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { SentryEventsFeed, SentryEventsPage, validSentryEvents, timeline, ago } from '../web/js/sentry.js'
 import { CamerasPage } from '../web/js/cameras.js'
+import { SettingsPage } from '../web/js/settings.js'
 const cameraTools = JSON.parse(readFileSync(new URL('../web/data/catalog.json', import.meta.url), 'utf8'))
   .tools.find(tool => tool.path === '/cameras').children
 
@@ -33,7 +34,9 @@ assert.equal(SentryEventsPage.methods.imageUrl({ eventId }, 'cabin'), './api/sen
 assert.doesNotMatch(SentryEventsPage.template, /v-html|deleteEvent|Download/)
 assert.doesNotMatch(CamerasPage.template, /MenuTile v-for="tool in tools"/)
 assert.doesNotMatch(SentryEventsPage.template, /aria-label="Sentry views"/)
-for (const section of ["events", "settings", "alerts"]) assert.match(SentryEventsPage.template, new RegExp(`id="sentry-panel-${section}"`))
+for (const section of ["events", "settings"]) assert.match(SentryEventsPage.template, new RegExp(`id="sentry-panel-${section}"`))
+assert.match(SettingsPage.template, /id="sentry-panel-alerts"/)
+assert.match(SettingsPage.template, /<SentryNotifications/)
 assert.match(cameraTools.find(tool => tool.path === "/cameras/events").description, /View motion events/)
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 assert.match(app, /SentryEventsPage[^>]*\/cameras\/events[^>]*\/cameras\/sentry-settings/)

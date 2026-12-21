@@ -874,7 +874,9 @@ class SettingsGateway:
                                           metric=ctx.metric, configure_while_driving=True)
       return replace(state, title="Power & Cooling", rows=rows + tuple(cooling.rows))
     if page == "display":
-      return self._display_owner(ctx).snapshot(Profile.COMPACT if HARDWARE.get_device_type() == "mici" else Profile.LARGE)
+      state = self._display_owner(ctx).snapshot(Profile.COMPACT if HARDWARE.get_device_type() == "mici" else Profile.LARGE)
+      appearance = self._appearance_owner(ctx).snapshot(Profile.COMPACT, include_large=True)
+      return replace(state, rows=state.rows + appearance.rows)
     if page == "pip":
       return self._pip_owner(ctx).snapshot(include_editor=True)
     if page == "sentry":
@@ -1172,6 +1174,8 @@ class SettingsGateway:
     if intent.page == "power" and intent.request.key != AGGRESSIVE_COOLING_KEY:
       return self._power_owner(ctx, live=True, session_valid=session_valid).apply(_power_request(intent.request))
     if intent.page == "display":
+      if intent.request.key in APPEARANCE_LABELS or intent.request.key == "CameraView":
+        return self._appearance_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
       return self._display_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "sentry":
       return self._sentry_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)

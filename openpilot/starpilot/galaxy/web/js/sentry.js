@@ -3,7 +3,6 @@ import { GxState } from "./state.js"
 import { SettingsPage } from "./settings.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
-import { SentryNotifications } from "./sentry-notifications.js"
 import { SnapshotFeed } from "./snapshot-feed.js"
 import { BalancedImage } from "./white-balance.js"
 import { deleteRecords, storedSize } from "./record-deletion.js"
@@ -78,7 +77,7 @@ export function timeline(events) {
 
 export const SentryEventsPage = {
   name: "SentryEventsPage",
-  components: { WikiHelp, GxState, GxNotice, GxDialog, BluetoothNotice, SentryNotifications, SettingsPage, BalancedImage },
+  components: { WikiHelp, GxState, GxNotice, GxDialog, BluetoothNotice, SettingsPage, BalancedImage },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     go: { type: Function, required: true }, initialTab: { type: String, default: "events" } },
   data() {
@@ -240,8 +239,6 @@ export const SentryEventsPage = {
 
       <section id="sentry-panel-settings" aria-label="Sentry settings">
         <SettingsPage :mode="mode" :unauthorized="unauthorized" initial-page="sentry" title="" /></section>
-      <section id="sentry-panel-alerts" aria-label="Sentry alerts">
-        <SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
 
       <GxDialog v-if="expanded" labelledby="sentry-photo-title" class="gx-sentry-photo" @close="expanded = null">
         <h3 id="sentry-photo-title">{{ kinds[expanded.event.kind].label }} · {{ systemTime(expanded.event.systemTimeMs) }}</h3>

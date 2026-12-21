@@ -19,6 +19,7 @@ import { GxNotice } from "./notice.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
 import { route } from "./route-state.js"
 import { settingLevel, settingVisible, saveSettingsMode } from "./settings-levels.js"
+import { SentryNotifications } from "./sentry-notifications.js"
 
 const CamerasPage = defineAsyncComponent(() => import("./cameras.js").then(module => module.CamerasPage))
 const ModelsPage = defineAsyncComponent(() => import("./models.js").then(module => module.ModelsPage))
@@ -87,6 +88,7 @@ const SECTION_LINKS = {
   cameras: [
     { label: "Adj Spot Camera & Preview", page: "pip", value: "Choose when the camera preview appears" },
     { label: "Sentry Settings", page: "sentry", value: "Configure parked motion monitoring" },
+    { label: "V-ASM Settings", page: "vasm", value: "Configure adjacent spot monitoring" },
   ],
   device: [
     { label: "Power & Cooling", page: "power", value: "Adjust parked shutdown limits and supported fan cooling" },
@@ -433,7 +435,7 @@ export const ControlsSection = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { CamerasPage, ModelsPage, MenuTile, ControlsCategorySelector, ControlsSection, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
+  components: { CamerasPage, ModelsPage, MenuTile, ControlsCategorySelector, ControlsSection, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Controls" },
@@ -516,7 +518,7 @@ export const SettingsPage = {
       }
       return entries.map(entry => ({ ...entry, row: { ...entry.row, level: settingLevel(entry.row) },
         visible: settingVisible(entry.row, this.state.settingsPreference?.mode === "advanced") }))
-      .filter(({ row }) => !isPipCropRow(row)).filter(({ row, index }) => {
+      .filter(({ row, index }) => !isPipCropRow(row) && !(this.state.data?.page === 'vasm' && index === this.state.data.editorRow)).filter(({ row, index }) => {
         const previous = rows[index - 1]
         return !(["sounds", "display"].includes(this.state.data?.page) && row.repairValue === "Auto" &&
           previous?.choices?.includes("Auto") && settingControl(previous) === "slider" && row.label === `Use Auto ${previous.label}`)
@@ -687,6 +689,7 @@ export const SettingsPage = {
       else open.splice(at, 1)
     },
     async openCropEditor() { (await import("./router.js")).navigate("/cameras/pip") },
+    async openVasmEditor() { (await import("./router.js")).navigate("/cameras/vasm") },
     // The embedded editor switches targets through the routed editor, which keeps the leave guard.
     async openLayoutTarget(target) { (await import("./router.js")).navigate(target === "projection" ? "/theme_maker/starport" : "/theme_maker") },
     rowKey(row, index) { return `${this.state.data.page}:${row.id || row.key || row.page || index}` },
@@ -803,6 +806,9 @@ export const SettingsPage = {
             <div v-if="state.data.page === 'pip'" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="openCropEditor"><i class="bi bi-crop" aria-hidden="true"></i> Crop editor</button>
             </div>
+            <div v-if="state.data.page === 'vasm'" class="gx-settings__actions gx-actions">
+              <button type="button" class="gx-btn gx-btn--tonal" @click="openVasmEditor"><i class="bi bi-crop" aria-hidden="true"></i> Camera region editor</button>
+            </div>
             <div v-if="state.jerkOpen" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = false"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ state.data.title }}</button>
             </div>
@@ -829,6 +835,7 @@ export const SettingsPage = {
               <div v-if="!cardIndex && !visibleRows.length" class="gx-empty"><template v-if="state.data.page === 'starport_options'">Turn on StarPort to manage connection options. <a class="gx-link" href="#/starport">Open StarPort setup</a></template><template v-else>No matching settings.</template></div>
             </section></GxCollapse>
             <GxCollapse><div v-if="state.data.page === 'sounds'" v-show="categoryVisible" :inert="!categoryVisible"><SoundPacks :unauthorized="unauthorized" :busy="busy" @installed="refreshSoundChoices" @removed="refreshSoundChoices" /></div></GxCollapse>
+            <section v-if="state.data.page === 'sentry'" id="sentry-panel-alerts" aria-label="Sentry alerts"><SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
             </template>
             <div v-if="initialPage === 'hub' && atSectionRoot && controlTools.length === 1" class="gx-controls-grid">
               <MenuTile :icon="controlTools[0].icon" :title="controlTools[0].name" :description="controlTools[0].description" @select="openTool(controlTools[0].path)" />
