@@ -12,7 +12,7 @@ from openpilot.starpilot.aol.tests.test_native_observation_admission import rece
 from openpilot.starpilot.aol.tests.test_panda_inventory import NOW, bound_state, sm_for
 from openpilot.starpilot.aol.tests.test_runtime import car_state
 
-BRANDS = ('honda', 'hyundai', 'gm', 'ford', 'mazda', 'tesla', 'toyota', 'subaru', 'nissan', 'chrysler', 'rivian', 'volkswagen', 'volvo')
+BRANDS = ('honda', 'hyundai', 'gm', 'ford', 'mazda', 'tesla', 'toyota', 'subaru', 'nissan', 'chrysler', 'rivian', 'volkswagen', 'volvo', 'gwm')
 
 
 def profile(brand):
@@ -38,11 +38,14 @@ def profile(brand):
     elif brand == 'volvo':
       from opendbc.car.volvo.values import CAR
       identity = CAR.VOLVO_V60
+    elif brand == 'gwm':
+      from opendbc.car.gwm.values import CAR
+      identity = CAR.GWM_HAVAL_H6
     else:
       from opendbc.car.rivian.values import CAR
       identity = CAR.RIVIAN_R1
       fp[0][0x321] = 7
-    cp = interfaces[identity].get_params(identity, fp, [], False, False, False)
+    cp = interfaces[identity].get_params(identity, fp, [], brand == 'gwm', False, False)
   policy = vehicle.policy_for(cp)
   assert policy.intent_supported, brand
   config = (vehicle.hyundai.aol_safety_config(cp) if brand == 'hyundai' else

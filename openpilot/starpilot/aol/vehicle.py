@@ -10,6 +10,7 @@ from openpilot.starpilot.aol.intent import AolCardIntent
 from openpilot.starpilot.car.honda import aol as honda
 from openpilot.starpilot.car.hyundai import aol as hyundai
 from openpilot.starpilot.car.gm import aol as gm
+from openpilot.starpilot.car.gwm import aol as gwm
 from openpilot.starpilot.car.ford import aol as ford
 from openpilot.starpilot.car.mazda import aol as mazda
 from openpilot.starpilot.car.chrysler import aol as chrysler
@@ -21,7 +22,7 @@ from openpilot.starpilot.car.volkswagen import aol as volkswagen
 from openpilot.starpilot.car.nissan import aol as nissan
 from openpilot.starpilot.car.volvo import aol as volvo
 
-_PORTS = {'honda': honda, 'hyundai': hyundai, 'gm': gm, 'ford': ford, 'mazda': mazda,
+_PORTS = {'honda': honda, 'hyundai': hyundai, 'gm': gm, 'gwm': gwm, 'ford': ford, 'mazda': mazda,
           'tesla': tesla, 'toyota': toyota, 'chrysler': chrysler, 'nissan': nissan, 'volkswagen': volkswagen, 'subaru': subaru, 'rivian': rivian,
           'volvo': volvo}
 _POLICY_CACHE_SIZE = 8
