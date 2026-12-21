@@ -670,8 +670,9 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       state.cruiseState.available = True
       command = structs.CarControl(enabled=True, longActive=True)
       command.actuators.accel = .5
-      for scenario in ('override', 'launch', 'brake', 'regen', 'fault', 'stale', 'disabled', 'sng', 'stale_plan', 'manual_resume'):
-        cs.volt_ascm_pedal_reversed = scenario in ('sng', 'stale_plan', 'manual_resume')
+      for scenario in ('override', 'launch', 'volt_launch', 'brake', 'regen', 'fault', 'stale', 'disabled', 'sng', 'stale_plan', 'manual_resume'):
+        cs.volt_ascm_rest_samples = 3 if scenario in ('volt_launch', 'stale_plan', 'manual_resume') else 0
+        cs.volt_ascm_pedal_reversed = scenario in ('volt_launch', 'sng', 'stale_plan', 'manual_resume')
         ci.CC.volt_sng = scenario != 'manual_resume'
         ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now, current=scenario != 'stale_plan': current)
         state.gasPressed = scenario == 'override'
@@ -687,10 +688,13 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         ci.CC.frame = 0
         _, sends = ci.apply(command.as_reader(), now)
         frames = {a: data for a, data, _ in sends}
-        expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch')
+        expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch', 'volt_launch')
         self.assertEqual(bool(frames[0x2CB][0] & 1), expected_acc, scenario)
-        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
-        self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
+        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
+        if scenario == 'volt_launch':
+          self.assertEqual(frames[0x200], bytes.fromhex('019b03248076'))
+        else:
+          self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
         self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
         self.assertEqual(ci.CC.apply_brake, 0)
 

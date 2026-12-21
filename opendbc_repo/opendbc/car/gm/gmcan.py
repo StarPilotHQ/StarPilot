@@ -33,6 +33,14 @@ def create_pedal_command(packer, gas_fraction, idx):
   return CanData(0x200, bytes(data), 0)
 
 
+def create_volt_ascm_launch(idx):
+  # StarPilot 6 gm_global_a_powertrain_volt, GAS_COMMAND and GAS_COMMAND2
+  # at the fixed 18/255 launch point. These are not swapped generic tracks.
+  data = bytearray((0x01, 0x9B, 0x03, 0x24, 0x80 | (idx & 3), 0))
+  data[5] = pedal_crc(data)
+  return CanData(0x200, bytes(data), 0)
+
+
 def pedal_crc(data):
   crc = 0xFF
   for byte in reversed(data[:5]):

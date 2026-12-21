@@ -83,6 +83,8 @@ class CarState(CarStateBase):
     self.bolt_acc_dashboard_paddle = (0, False)
     self.bolt_pedal_main_ts_nanos = 0
     self.volt_ascm_pedal_reversed = False
+    self.volt_ascm_high_first = False
+    self.volt_ascm_rest_samples = 0
     self.pedal_sensor_counter = None
     self.pedal_packer = CANPacker(DBC[CP.carFingerprint][Bus.pt]) if CP.flags & GMFlags.PEDAL_LONG.value else None
     self.stock_acc_status_ts_nanos = 0
@@ -540,12 +542,18 @@ class CarState(CarStateBase):
         state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
                                   self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
         self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
-        # ASCM resume commands drive the higher-voltage track first. Never try
-        # to learn or swap outputs from a reversed sensor pair during a drive.
-        if (self.pedal_sensor_healthy and self.CP.carFingerprint == CAR.CHEVROLET_VOLT_ASCM and
-            self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal and first < second):
-          self.volt_ascm_pedal_reversed = True
+        # Only qualify the fixed Volt calibration on a consistent low-first
+        # pedal at rest. Never infer a new calibration from a channel crossover.
+        if (self.CP.carFingerprint == CAR.CHEVROLET_VOLT_ASCM and self.camera_pedal_profile is not None and
+            self.camera_pedal_profile.longitudinal):
+          if self.pedal_sensor_healthy:
+            self.volt_ascm_pedal_reversed |= first < second
+            self.volt_ascm_high_first |= first >= second
+          volt_rest = (self.pedal_sensor_healthy and not self.volt_ascm_high_first and
+                       290 <= first <= 346 and 570 <= second <= 655 and -60 <= second - 2 * first <= 16)
+          self.volt_ascm_rest_samples = min(3, self.volt_ascm_rest_samples + 1) if volt_rest else 0
       elif sensor_ts < self.pedal_sensor_ts_nanos:
+        self.volt_ascm_rest_samples = 0
         self.pedal_sensor_healthy = False
         self.pedal_sensor_ts_nanos = 0
         self.pedal_sensor_counter = None
