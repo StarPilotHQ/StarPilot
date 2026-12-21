@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -198,6 +199,35 @@ class TestRouteFaultIsolation(unittest.TestCase):
         self.assertEqual(report.current['completed_route'], bad)
         self.assertEqual(report.current['analysis_counts']['recorded_lateral_request_rows'], 100)
         self.assertIsNone(params.get(KEY))
+
+  def test_finished_parked_work_stops_reopening_assessments_and_wakes_on_changes(self):
+    from openpilot.starpilot.flm.offroad_worker import IDLE_RESCAN_SECONDS
+
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory) / 'logs'
+      name, _, _ = recording(root, 18)
+      params, worker = self.setup_worker(directory, name)
+      worker.run_once()
+      with patch.object(worker.cache, 'retire', side_effect=AssertionError('Idle report must not retire cache files')):
+        first = worker.run_once()
+      self.assertEqual(first['completed_route'], name)
+      self.assertEqual(first['analysis_counts']['recorded_lateral_request_rows'], 50)
+
+      with patch.object(worker.cache, '_read', side_effect=AssertionError('Idle poll must not open cached assessments')):
+        for _ in range(20):
+          self.assertFalse(worker.parked_analysis_due())
+
+      params.put('RouteCount', 20, block=True)
+      self.assertTrue(worker.parked_analysis_due())
+      params.put('RouteCount', 19, block=True)
+      self.assertFalse(worker.parked_analysis_due())
+      with patch('openpilot.starpilot.flm.offroad_worker.time.monotonic', return_value=time.monotonic() + IDLE_RESCAN_SECONDS):
+        self.assertTrue(worker.parked_analysis_due())
+
+      next_name, _, _ = recording(root, 19)
+      params.put('CurrentRoute', next_name, block=True)
+      self.assertTrue(worker.parked_analysis_due())
+      self.assertEqual(worker.run_once()['completed_route'], next_name)
 
   def test_unexpected_analysis_failure_keeps_diagnostics_and_normal_retry_delay(self):
     from openpilot.starpilot.flm import offroad_daemon as daemon
