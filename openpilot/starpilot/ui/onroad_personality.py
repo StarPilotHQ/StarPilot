@@ -45,7 +45,7 @@ class PersonalityWidget:
     self._distance = [(art(f'distance_{i}', w, h), art(f'distance_{i}_green', w + 28, h + 28))
                       for i, w, h in ((1, 32, 7), (2, 40, 9), (3, 48, 11))]
 
-  def render(self, state: OnroadState) -> None:
+  def render(self, state: OnroadState, *, art_scale: float = 1.) -> None:
     profile = self.fonts.profile if self.fonts is not None else Profile.COMPACT
     bounds = personality_bounds(profile, state)
     routine = state.alert.size == AlertSize.NONE or is_lane_change_notice(state.alert)
@@ -61,6 +61,10 @@ class PersonalityWidget:
         texture = gui_app.texture('icons_mici/longitudinal/speed_dial.png')
         self._draw_centered((texture, 56, 48), rect, 126, 0.9 if state.stock_cruise_active else 0.32)
       return
+    if art_scale != 1.:
+      # Only scale the artwork. Keep the gesture bounds and widget frame fixed.
+      rect = rl.Rectangle(left + width * (1 - art_scale) / 2, top + height * (1 - art_scale) / 2,
+                          width * art_scale, height * art_scale)
     driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
     self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
