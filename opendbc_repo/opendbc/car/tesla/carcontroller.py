@@ -59,10 +59,15 @@ class CarController(CarControllerBase):
     self.filtered_turn_angle += (target - self.filtered_turn_angle) / 6.0
     lead = target - self.filtered_turn_angle
     error = target - state.steeringAngleDeg
+    tracking = (abs(state.steeringTorque) <= STEER_OVERRIDE_MIN_TORQUE and not state.steeringDisengage and
+                lead * target > 0.0 and lead * error > 0.0 and target * state.steeringAngleDeg > 0.0 and
+                (int(getattr(state, 'leftBlinker', False)) - int(getattr(state, 'rightBlinker', False))) * target > 0.0 and
+                not state.brakePressed and not (state.leftBlindspot or state.rightBlindspot))
     # Release residual offset only after the driver's torque returns to neutral.
     if (abs(state.steeringTorque) <= STEER_OVERRIDE_MIN_TORQUE and not state.steeringDisengage and
         self.coop_steer.angle_override * error < 0.0 and abs(error) > 5.0):
-      self.coop_steer.unwind_override_angle(float(np.clip(-error * .05, -.6, .6)))
+      release = 1.2 if tracking else .6
+      self.coop_steer.unwind_override_angle(float(np.clip(-error * .05, -release, release)))
     if lead * target <= 0.0 or lead * error <= 0.0:
       self.turn_lead = 0.0
       return target
@@ -71,7 +76,8 @@ class CarController(CarControllerBase):
     speed = min(1.0, state.vEgo - 2.0, (10.0 - state.vEgo) / 3.0)
     correction = min(abs(lead), abs(error) * 0.65, 12.0)
     desired = float(np.copysign(correction * turn * speed, lead))
-    self.turn_lead += float(np.clip(desired - self.turn_lead, -0.6, 0.6))
+    step = 1.2 if tracking else .6
+    self.turn_lead += float(np.clip(desired - self.turn_lead, -step, step))
     if self.turn_lead * lead < 0.0:
       self.turn_lead = 0.0
     return target + self.turn_lead

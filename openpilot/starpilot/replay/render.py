@@ -463,7 +463,8 @@ class Compositor:
       def submit(_key, draw):
         submit_widget('pip_left', draw)
     status = self.pip.render(rect, saved.mask, signals, enabled=self.cabin, on_blinker=saved.on_blinker,
-                             on_bsm=saved.on_bsm, invert=saved.invert, now=now / 1e9, placements=positions, submit=submit)
+                             on_bsm=saved.on_bsm, invert=saved.invert, highlight=state.customization.get('pipHighlight') is True,
+                             now=now / 1e9, placements=positions, submit=submit)
     if not self.cabin or status not in ('rendered', 'inactive'):
       self.fonts.draw('RECORDED ADJ SPOT CAMERA UNAVAILABLE', FontRole.MEDIUM, 18 if self.profile == 'compact' else 25,
                       18 if self.profile == 'compact' else rect.x + 30,

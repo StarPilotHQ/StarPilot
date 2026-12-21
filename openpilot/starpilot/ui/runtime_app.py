@@ -906,6 +906,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         return submit("pip_left", draw)
     status = self.pip_renderer.render(rect, saved.mask, signals, enabled=True,
                                       on_blinker=saved.on_blinker, on_bsm=saved.on_bsm, invert=saved.invert,
+                                      highlight=state.customization.get("pipHighlight") is True,
                                       placements=camera_positions, submit=draw_submit)
     if status not in ("rendered", "inactive") and state.alert.size == AlertSize.NONE:
       self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,

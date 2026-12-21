@@ -24,22 +24,41 @@ def _revision(files):
 
 
 class WebAssets:
-  def __init__(self, root):
+  def __init__(self, root, *, live=False):
     self.root = Path(root).resolve()
+    self.live = live
+    self._snapshot = self._scan()
+
+  def _scan(self):
     files = []
     for path in sorted(self.root.rglob('*')):
       if path.is_file() and path.resolve().is_relative_to(self.root):
         files.append((path.relative_to(self.root).as_posix(), str(path), _identity(path.stat())))
-    self.identities = {relative: identity for relative, _, identity in files}
-    self.prefix = '/_assets/' + _revision(tuple(files)) + '/'
+    return ({relative: identity for relative, _, identity in files}, '/_assets/' + _revision(tuple(files)) + '/')
+
+  @property
+  def identities(self):
+    return self._snapshot[0]
+
+  @property
+  def prefix(self):
+    return self._snapshot[1]
 
   def serve(self, handler, path):
+    # Host live mode mirrors edits without restarting for frontend files. Refresh the
+    # whole snapshot on navigation, while each individual graph remains versioned.
+    if self.live and path == '/':
+      try:
+        self._snapshot = self._scan()
+      except OSError:
+        pass  # A concurrent edit can disappear during scanning; retain the last snapshot.
+    identities, prefix = self._snapshot
     versioned = path.startswith('/_assets/')
     if versioned:
-      if not path.startswith(self.prefix):
+      if not path.startswith(prefix):
         handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
         return
-      relative = path[len(self.prefix):]
+      relative = path[len(prefix):]
       if not relative.startswith(('js/', 'css/', 'vendor/', 'assets/')):
         handler.json(404, {'error': 'Page unavailable'})
         return
@@ -54,7 +73,7 @@ class WebAssets:
       if not stat.S_ISREG(info.st_mode):
         raise FileNotFoundError
       identity = _identity(info)
-      if versioned and self.identities.get(unquote(relative)) != identity:
+      if versioned and identities.get(unquote(relative)) != identity:
         handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
         return
       body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), identity)
@@ -65,7 +84,7 @@ class WebAssets:
         # Companion manifest downloads /index.html verbatim. Only browser navigation is rewritten.
         # Manifest and worker URLs stay stable so installed apps and push keep their identity.
         body = re.sub(rb'((?:src|href)="\./)(?=(?:js|css|vendor|assets)/)',
-                      lambda match: match[1] + self.prefix.lstrip('/').encode(), body)
+                      lambda match: match[1] + prefix.lstrip('/').encode(), body)
         handler.respond(200, body, content_type, cache_control='no-store')
         return
     except (OSError, ValueError):

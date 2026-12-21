@@ -136,6 +136,10 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
           .safety_param = current_safety_param,
           .capability_flags = (aol_policy != NULL) ? (0x1U | (aol_optional_release_capable ? 0x2U : 0U)) : 0U,
         };
+        if ((status.safety_mode == SAFETY_TESLA) && (status.request_mask == 3U) && (status.permission_mask == 0U) &&
+            tesla_coop_takeover && steering_disengage && !controls_allowed) {
+          status.capability_flags |= 0x4U;
+        }
         #if defined(STM32H7) || defined(PAIRED_SAFETY)
         safety_access_close();
         #endif

@@ -6,7 +6,6 @@ import { GxState } from "./state.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { GalaxyHotspot } from "./hotspot.js"
 import { GxDialog } from "./dialog.js"
-import { BluetoothTabs } from "./bluetooth-tabs.js"
 
 const METERED = ['Auto', 'Metered', 'Unmetered']
 const SECURITY = ['open', 'wpa', 'unsupported']
@@ -30,7 +29,7 @@ export const choiceRow = (label, value, choices, reason = '') => ({ label, value
 
 export const NetworksPage = {
   name: "NetworksPage",
-  components: { WikiHelp, GxNotice, GxState, GalaxySettingRow, GalaxyHotspot, GxDialog, ConnectionLogs, BluetoothTabs },
+  components: { WikiHelp, GxNotice, GxState, GalaxySettingRow, GalaxyHotspot, GxDialog, ConnectionLogs },
   props: { go: { type: Function, required: true }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   data: () => ({ snapshot: null, busy: false, error: '', openUuid: null, adding: false, joiningSsid: '', joinPassword: '',
     hiddenOpen: false, hiddenSsid: '', showJoinPassword: false, forgetUuid: null, timer: null, controller: null, generation: 0, active: false, phone: null }),
@@ -186,7 +185,7 @@ export const NetworksPage = {
   },
   template: `<section class="gx-driving gx-networks" aria-label="Networks">
     <header class="gx-settings__header gx-page-header"><div><h2>Networks</h2><p>Wi-Fi priority, cellular data, and local hotspot access.</p></div><WikiHelp /></header>
-    <BluetoothTabs active="networks" :go="go" />
+
     <GxState v-if="mode !== 'local'">Connect to your comma to manage its networks.</GxState>
     <GxState v-else-if="!snapshot && !error" loading>Loading network settings…</GxState>
     <template v-if="snapshot">

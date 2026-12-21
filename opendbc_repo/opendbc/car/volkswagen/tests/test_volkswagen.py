@@ -55,11 +55,14 @@ class TestMqbRadarAccFault(unittest.TestCase):
     state.update(parsers)
     packer = CANPacker(dbc[Bus.pt])
 
-    def update(seconds, status, text=None, corrupt=False):
+    def update(seconds, status, text=None, corrupt=False, display=None, bus=2):
       frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": 3}),
                 packer.make_can_msg("ACC_06", 2, {"ACC_Status_ACC": status, "ACC_Typ": 2})]
       if text is not None:
         address, payload, bus = packer.make_can_msg("ACC_04", 2, {"ACC_Texte": text})
+        frames.append((address, bytes([payload[0] ^ 1]) + payload[1:] if corrupt else payload, bus))
+      if display is not None:
+        address, payload, bus = packer.make_can_msg("ACC_02", bus, {"ACC_Status_Anzeige": display})
         frames.append((address, bytes([payload[0] ^ 1]) + payload[1:] if corrupt else payload, bus))
       now = round(seconds * 1e9)
       for parser in parsers.values():
@@ -95,6 +98,28 @@ class TestMqbRadarAccFault(unittest.TestCase):
         self.assertEqual(observed.vl["HCA_01"]["HCA_01_LM_Offset"], 0)
 
     update(1.30, 2, 0)
+    self.assertFalse(state.out.accFaulted)
+
+    # Some radars report a permanent fault on the primary display only.
+    update(2.00, 2, 0, display=7)
+    self.assertFalse(state.out.accFaulted)
+    update(2.20, 7, 0)
+    self.assertFalse(state.out.accFaulted)
+    update(2.21, 2, display=2)
+    update(2.22, 7, display=7, bus=0)
+    self.assertFalse(state.out.accFaulted)
+    update(2.24, 7, display=7, corrupt=True)
+    self.assertFalse(state.out.accFaulted)
+    update(2.26, 7, display=6)
+    self.assertFalse(state.out.accFaulted)
+    update(2.28, 7, 0, display=7)
+    self.assertEqual(state.out.accFaulted, alpha)
+    update(2.40, 7, 0, display=0)
+    self.assertEqual(state.out.accFaulted, alpha)
+    update(2.42, 2, 0, display=2)
+    self.assertFalse(state.out.accFaulted)
+    update(2.44, 3, 0, display=3)
+    update(2.46, 7, 0, display=7)
     self.assertFalse(state.out.accFaulted)
 
 

@@ -55,21 +55,14 @@ try {
   const stepList = nodes.find(item => item.type === 'ol' && item.props.class === 'gx-steps')
   assert.equal(stepList.children.filter(item => item.type === 'li' && item.props.class?.includes('gx-step')).length, 2)
   assert.equal(nodes.filter(item => item.props.class === 'gx-step__head').length, 2)
-  assert.match(text(host), /Galaxy Access & Connections/)
+  assert.match(text(host), /Galaxy Access & App/)
   assert.doesNotMatch(text(host), /MB today|Status:|offline app version/)
   assert.ok(tools.some(tool => tool.path === '/starport'), 'StarPort remains a standalone tool')
   assert.equal(nodes.filter(item => item.props.class === 'gx-menu-tile').length, 0)
   const nav = nodes.find(item => item.type === 'nav' && item.props.class?.split(' ').includes('gx-settings-tabs'))
-  const chips = nav.children.filter(item => item.type === 'button' && item.props.class?.includes('gx-chip'))
-  assert.deepEqual(chips.map(item => item.text), [
-    'Access & App', 'Networks', 'Bluetooth', 'Spotify & Phone Audio', 'Uniden', 'Controllers',
-  ])
-  assert.equal(chips[0].props['aria-pressed'], true)
-  for (const chip of chips.slice(1)) chip.props.onClick()
+  assert.equal(nav, undefined, 'Connection navigation lives in Controls')
   nodes.find(item => item.type === 'button' && item.text === 'Get help').props.onClick()
-  assert.deepEqual(visits, [
-    '/networks', '/bluetooth', '/spotify', '/bluetooth/uniden', '/bluetooth/controllers', '/logs/help',
-  ])
+  assert.deepEqual(visits, ['/logs/help'])
   assert.deepEqual(requests.map(([path]) => path).sort(), ['./api/galaxy/qr.svg', './api/galaxy/status'],
     'A browser reads the pairing status and QR code without polling Android internet-sharing status')
   assert.equal(vm.url, link, 'Remote link reaches the web installer')

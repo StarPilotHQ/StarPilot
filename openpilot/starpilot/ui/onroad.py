@@ -555,12 +555,12 @@ class OnroadView:
                       curve_color)
     self._traffic_badge(state, 56 + 45 * int(label is not None))
     curvature = active_curve_curvature(state)
-    if curvature is None and not state.alert.critical and state.alert.size == AlertSize.NONE:
+    if curvature is None and not state.alert.critical and state.alert.size == AlertSize.NONE and not state.customization.get("disableBorderAnimations"):
       render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
                   phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
-                          curvature=curvature, longitudinal_active=state.longitudinal_active, boost=state.extra_boost_active,
+                          customization=state.customization, curvature=curvature, longitudinal_active=state.longitudinal_active, boost=state.extra_boost_active,
                           boost_allowed=boost_display_allowed(state),
                           halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     self._preview_badge(state)
@@ -692,7 +692,7 @@ class OnroadView:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, edge_state.alert.size != AlertSize.NONE or edge_state.alert.critical,
-                            curvature=active_curve_curvature(edge_state), longitudinal_active=state.longitudinal_active,
+                            customization=state.customization, curvature=active_curve_curvature(edge_state), longitudinal_active=state.longitudinal_active,
                             boost=edge_state.extra_boost_active, boost_allowed=boost_display_allowed(edge_state),
                             roundness=compact_roundness(stroke),
                             halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))

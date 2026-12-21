@@ -1390,6 +1390,15 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setPipHighlight(enabled) {
+      if (typeof enabled !== 'boolean' || this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.pipHighlight = true
+      else delete this.state.draft.pipHighlight
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setNavAutoHide(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)
@@ -1414,6 +1423,16 @@ export const OnroadLayoutPage = {
       const before = clone(this.state.draft)
       if (enabled) this.state.draft.mapNorthUp = true
       else delete this.state.draft.mapNorthUp
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
+    setBorderMotion(key, enabled) {
+      if (!['reduceBorderAnimations', 'disableBorderAnimations'].includes(key) || typeof enabled !== 'boolean') return
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft[key] = true
+      else delete this.state.draft[key]
       this.recordChange(before)
       this.state.notice = ''
       showDraftChange()

@@ -123,3 +123,54 @@ def test_custom_operand_mutation_preserves_original_field_copy_order():
     object.__setattr__(item, 'applied', Number())
     return item
   assert f.applied_digest(make()) == old_digest(make())
+
+
+@pytest.mark.parametrize('state', ['off', 'pid', 'stopping', 'starting'])
+def test_live_actuator_body_matches_capnp_and_preserves_signed_zero(state):
+  event = messaging.new_message('carOutput')
+  output = event.carOutput.actuatorsOutput
+  output.gas, output.brake, output.torque = -0.0, 0.25, -0.375
+  output.steeringAngleDeg, output.accel, output.curvature = 42.125, -1.5, 0.001
+  output.torqueOutputCan, output.speed, output.longControlState = -54., 11.5, state
+  for row in (output, output.as_reader()):
+    expected = row.to_dict()
+    actual = f._actuator_body(row)
+    assert actual == expected
+    assert f.co_body(100, True, actual) == f.co_body(100, True, expected)
+
+
+def test_live_actuator_body_rejects_unknown_enum_like_capnp():
+  output = messaging.new_message('carOutput').carOutput.actuatorsOutput
+  output.longControlState = 42
+  with pytest.raises(RuntimeError):
+    output.to_dict()
+  with pytest.raises(RuntimeError):
+    f._actuator_body(output)
+
+
+@pytest.mark.parametrize('codec', sorted(CODECS))
+def test_held_projection_only_reuses_immutable_command(codec):
+  capture = f.CardFeedbackCapture('a' * 64, 'b' * 64)
+  first = applied(projection(codec))
+  held = replace(first, carrier_frame=2, carrier_observed_ns=90)
+  # Equal numeric values with different sign bits must remain distinct.
+  changed = replace(held, projection=held.projection._replace(previous_torque=0.0))
+  assert changed == held
+  digests = [f.applied_digest(row, capture=capture) for row in (first, held, changed)]
+  assert digests == [old_digest(row) for row in (first, held, changed)]
+  assert len(set(digests)) == 3
+  with pytest.raises(ValueError, match='bounded actual projection body'):
+    f.applied_digest(replace(held, projection=held.projection._replace(frame=-1)), capture=capture)
+
+
+def test_mutable_projection_checked_again_on_every_carrier():
+  capture = f.CardFeedbackCapture('a' * 64, 'b' * 64)
+  witness = projection('gm.ASCMLKASteeringCmd')
+  limit = list(witness.limits[0])
+  row = applied(witness._replace(limits=(limit, *witness.limits[1:])))
+  before = f.applied_digest(row, capture=capture)
+  limit[1] = 2.0
+  assert f.applied_digest(row, capture=capture) == old_digest(row) != before
+  limit[1] = -1.0
+  with pytest.raises(ValueError, match='bounded actual projection body'):
+    f.applied_digest(row, capture=capture)

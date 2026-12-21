@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from openpilot.common.params import Params
 from openpilot.tools.replay.onroad import _block_alert_service, _ipc_root, owned_ipc_namespace, parse_onroad_args, run, seed_replay_params, supervise
-from openpilot.tools.replay.onroad_config import first_log_identifier, parse_replay_args, seed_preview, select_ui_target, replay_device_type
+from openpilot.tools.replay.onroad_config import first_log_identifier, parse_replay_args, seed_param, seed_preview, select_ui_target, replay_device_type
 
 
 class TestOnroadHost(unittest.TestCase):
@@ -327,6 +327,29 @@ class TestOnroadHost(unittest.TestCase):
         self.assertEqual(restored.carFingerprint, cp.carFingerprint)
         self.assertTrue(restored.openpilotLongitudinalControl)
       self.assertEqual(Path(target.get_param_path("CarParamsPersistent")).read_bytes(), raw)
+
+  def test_seed_brake_light_vehicles_only_when_well_formed(self):
+    identity = b"a" * 64
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, OPENPILOT_PREFIX="replay-test-brake"):
+      params = Params(directory)
+      self.assertTrue(seed_param(params, "BrakeLightVehicles", identity + b"\n" + b"b" * 64))
+      self.assertEqual(Path(params.get_param_path("BrakeLightVehicles")).read_bytes(), identity + b"\n" + b"b" * 64)
+      for bad in (b"not-hex", identity + b"\n", identity.upper()):
+        self.assertFalse(seed_param(params, "BrakeLightVehicles", bad))
+
+  def test_every_replay_display_bytes_key_has_a_seed_check(self):
+    from openpilot.common.params import ParamKeyType, UnknownKeyName
+    from openpilot.starpilot.replay.owner import DISPLAY_KEYS
+    from openpilot.starpilot.car.brake_lights import KEY
+    from openpilot.starpilot.schema_cache import CACHE_KEYS
+    params = Params()
+    for key in DISPLAY_KEYS:
+      try:
+        kind = params.get_type(key)
+      except UnknownKeyName:
+        continue
+      if kind == ParamKeyType.BYTES:
+        self.assertIn(key, {*CACHE_KEYS, KEY})
 
   def test_seed_uses_replay_namespace_not_runner_namespace(self):
     with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, OPENPILOT_PREFIX="starpilot-dev-original"):

@@ -104,7 +104,7 @@ class DeviceSettingsTest(unittest.TestCase):
     service = SimpleNamespace(call=Mock(side_effect=RuntimeError("off")))
     owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
     self.assertEqual([row.key for row in owner.snapshot("developer").rows],
-                     [KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET])
+                     [KEY, HOLD_KEY, "SafeMode", DRIVER_MONITORING_RESET, CALIBRATION_RESET])
     self.assertNotIn("resets", PAGES)
     service.call.assert_not_called()
     self.assertEqual(owner.snapshot("starport_options").rows, ())
@@ -243,6 +243,41 @@ class DeviceSettingsTest(unittest.TestCase):
         self.assertTrue(gateway.confirm(intent, token, generation))
         self.assertEqual(Path(self.params.get_param_path(key)).read_bytes(), b"0")
     self.assertEqual([row["label"] for row in gateway.page("developer", token, generation)["rows"]].count("Speed display adjustment"), 1)
+
+  def test_safe_mode_requires_parked_confirmation(self):
+    context = SimpleNamespace(value=AuthorityContext(True, None, None))
+    context.sample = lambda: context.value
+    gateway = SettingsGateway(self.params, cast(ContextSource, context))
+    self.addCleanup(gateway.close)
+    session = ("session", b"generation")
+    path = Path(self.params.get_param_path("SafeMode"))
+
+    def preview():
+      page = gateway.page("developer", *session)
+      index, row = next((i, row) for i, row in enumerate(page["rows"]) if row["id"] == "SafeMode")
+      self.assertEqual(row["level"], "advanced")
+      self.assertTrue(row["confirm"])
+      self.assertFalse(row["resetAvailable"])
+      with self.assertRaises(SettingsChanged):
+        gateway.preview(page["view"], index, 0, *session, value="On")
+      return gateway.preview(page["view"], index, 0, *session)
+
+    intent = preview()
+    self.assertIn("factory cruise", intent["question"])
+    self.assertFalse(path.exists())
+    context.value = replace(context.value, parked=False)
+    with self.assertRaises(SettingsChanged):
+      gateway.confirm(intent["intent"], *session)
+    context.value = replace(context.value, parked=True)
+    self.assertTrue(gateway.confirm(preview()["intent"], *session))
+    self.assertEqual(path.read_bytes(), b"1")
+    self.assertTrue(gateway.confirm(preview()["intent"], *session))
+    self.assertEqual(path.read_bytes(), b"0")
+    intent = preview()
+    path.write_bytes(b"invalid")
+    self.assertFalse(gateway.confirm(intent["intent"], *session))
+    self.assertEqual(path.read_bytes(), b"invalid")
+    self.assertFalse(next(row for row in self.owner.snapshot("developer").rows if row.key == "SafeMode").available)
 
   def test_starport_stay_on_wifi_toggle(self):
     self.assertNotIn(STARPORT_WIFI_KEY, [row.key for row in self.owner.snapshot("starport_options").rows])

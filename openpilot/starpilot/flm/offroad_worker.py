@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ POLICY = 'bounded_provisional_next_drive_v1'
 RECORDED_ASSESSOR = analyze_latest
 MAX_TRIAL_SEGMENTS = 4096
 MAX_REFRESH_POINTS = 150_000
+IDLE_RESCAN_SECONDS = 60
 ZERO = dict.fromkeys(NAMES, 0.0)
 from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, LEGACY_KEYS
 
@@ -809,6 +811,7 @@ class OffroadWorker:
     self.permitted, self.assessor, self.checker, self.scope_for = permitted, assessor, checker, scope_for
     self.source_revision = _assessment_source_revision()
     self.pending_input = None
+    self._idle_recording = None
     self._refresh_recording = None
     self.pending_latest = None
     self.pending_logger = None
@@ -845,7 +848,7 @@ class OffroadWorker:
     from openpilot.starpilot.flm.review_settings import review_settings
     return review_settings(cp, self.params)
 
-  def _snapshot(self, route):
+  def _settings_snapshot(self):
     values = []
     for key in SETTINGS:
       raw, okay = read_saved(self.params, key, MAX_BYTES)
@@ -856,7 +859,32 @@ class OffroadWorker:
     # without turning an unreadable optional identity into a corrupt recording.
     device, readable = read_saved(self.params, 'DongleId', 128)
     values.append(('device_registration', (readable, None if device is None else hashlib.sha256(device).hexdigest())))
-    return _digest((POLICY, self.source_revision, route, source_revisions(self.root, route), values))
+    return values
+
+  def _snapshot(self, route):
+    return _digest((POLICY, self.source_revision, route, source_revisions(self.root, route), self._settings_snapshot()))
+
+  def _parked_marker(self):
+    # Logger changes and atomic cache writes wake the worker without reading assessments.
+    # A full rescan catches repairs within existing segment directories.
+    def revision(path):
+      info = Path(path).lstat()
+      return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns
+
+    paths = [self.root, self.cache.directory]
+    if self.evidence_bank is not None:
+      paths.append(self.evidence_bank.cache.directory)
+    try:
+      return logger_marker(self.params), self._settings_snapshot(), tuple(revision(path) for path in paths)
+    except (OSError, ValueError):
+      return None
+
+  def parked_analysis_due(self):
+    idle = self._idle_recording
+    return idle is None or time.monotonic() >= idle[0] or self._parked_marker() != idle[1]
+
+  def invalidate_parked_idle(self):
+    self._idle_recording = None
 
   def _skip_route(self, route_id, reason):
     fault = [route_id or 'Last local recording', str(reason)[:160]]
@@ -915,16 +943,13 @@ class OffroadWorker:
     return result
 
   def run_once(self):
+    self.invalidate_parked_idle()
     self.pending_failure_data = None
     self.pending_input = None
     self.skipped_routes = []
     if not self.permitted():
       raise ValueError('Offroad analysis not permitted')
-    saved, readable = read_saved(self.params, KEY, MAX_BYTES)
-    if not readable:
-      raise ValueError('Unreadable automatic tuning history')
-    protected = [row['analysis_sha256'] for row in decode(saved).get(NAMESPACE, {}).values()]
-    self.cache.retire(protected, authorized=lambda: self.permitted() and read_saved(self.params, KEY, MAX_BYTES) == (saved, True))
+    marker = self._parked_marker()
     self.pending_logger = logger_marker(self.params)
     latest = latest_route(self.params, self.root, permitted=self.permitted, inventory_only=True, on_skip=self._skip_route)
     if logger_marker(self.params) != self.pending_logger:
@@ -951,7 +976,14 @@ class OffroadWorker:
         self._refresh_recording = None
         result = reported_checkpoint(self.cache, [checkpoints[key] for key in fingerprints])
         source_is_latest = result['completed_route'] == latest['routeId'] if 'completed_route' in result else result.get('source_is_latest', True)
+        if marker is not None and marker == self._parked_marker():
+          self._idle_recording = (time.monotonic() + IDLE_RESCAN_SECONDS, marker)
         return dict(result, source_is_latest=source_is_latest, skipped_routes=[*result.get('skipped_routes', ()), *self.skipped_routes][:16])
+    saved, readable = read_saved(self.params, KEY, MAX_BYTES)
+    if not readable:
+      raise ValueError('Unreadable automatic tuning history')
+    protected = [row['analysis_sha256'] for row in decode(saved).get(NAMESPACE, {}).values()]
+    self.cache.retire(protected, authorized=lambda: self.permitted() and read_saved(self.params, KEY, MAX_BYTES) == (saved, True))
     if self._refresh_recording is not None and self._refresh_recording[0] != fingerprints[0]:
       self._refresh_recording = None
     retained_input = None

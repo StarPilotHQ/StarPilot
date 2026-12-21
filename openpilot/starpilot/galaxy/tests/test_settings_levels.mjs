@@ -56,7 +56,11 @@ let selected
 const selection = { state: { data: { page: 'hub' } }, busy: false, activeSection: section,
   visibleSections: [{ id: 'wheel' }], selectSection: section => { selected = section.id } }
 SettingsPage.methods.ensureVisibleSelection.call(selection)
-assert.equal(selected, 'wheel')
+assert.equal(selected, undefined, 'changing mode keeps the selected Controls category')
+let returned = 0
+const advancedPage = { state: { data: { page: 'developer', levels: ['advanced'] } }, busy: false, initialPage: 'developer', advancedMode: false, returnTo() { returned++ } }
+SettingsPage.methods.ensureVisibleSelection.call(advancedPage)
+assert.equal(returned, 1, 'Simple mode leaves an Advanced-only routed page')
 
 // A page read dispatched before a mode save must not restore the stale device preference.
 const { SettingsFeed } = await import('../web/js/settings.js')
@@ -73,3 +77,13 @@ try {
   await stalePage
   assert.equal(modeState.settingsPreference.mode, 'advanced')
 } finally { feed.stop(); globalThis.fetch = restoreFetch }
+
+// Each history entry owns its selected category; a later visit must not overwrite it.
+const { route } = await import('../web/js/route-state.js')
+const originalView = route.view
+try {
+  route.view = { settings: { key: 'hub:', page: 'hub', section: 'lateral', category: 'driving', parents: [] } }
+  const restored = SettingsPage.setup({ initialPage: 'hub', initialSection: null, unauthorized() {} })
+  assert.equal(restored.state.category, 'driving')
+  assert.equal(restored.state.section, 'lateral')
+} finally { route.view = originalView }

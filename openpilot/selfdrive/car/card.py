@@ -305,6 +305,9 @@ class Car(VehicleKeepalive):
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
         startup_requested = alpha_long_allowed
+        if candidate == HYUNDAI_CAR.KIA_CARNIVAL_2025 and not REPLAY:
+          from openpilot.starpilot.car.hyundai import carnival_startup
+          cp, startup_requested = carnival_startup(cp, startup_requested)
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
           from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
           wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
@@ -1922,8 +1925,13 @@ class Car(VehicleKeepalive):
         if (owner.stock_restart_ready(self._deferred_radar_can, time.clock_gettime_ns(time.CLOCK_BOOTTIME)) and
             self.startup_diagnostic_admission()):
           # Restart all consumers together. Never rewrite the published CP in place.
-          self.params.put_bool("AlphaLongitudinalEnabled", False, block=True)
-          if not self.params.get_bool("AlphaLongitudinalEnabled"):
+          from openpilot.starpilot.car.hyundai import carnival_stock_hold
+          try:
+            carnival_stock_hold().touch(mode=0o600)
+          except OSError:
+            cloudlog.exception("Cannot hold Carnival on stock cruise for this ignition")
+            owner.stock_monitor = None
+          else:
             self.params.put_bool("OnroadCycleRequested", True, block=True)
             owner.stock_monitor = None
     self.state_publish(CS, RD)

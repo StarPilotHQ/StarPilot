@@ -100,6 +100,12 @@ assert 'opendbc.car.car_helpers' not in sys.modules
       sm = SimpleNamespace(sock=sockets)
 
       class Worker:
+        def parked_analysis_due(self):
+          return True
+
+        def invalidate_parked_idle(self):
+          pass
+
         def __init__(self, *args, permitted, **kwargs):
           events.append('parked-worker')
           self.permitted = permitted
@@ -201,6 +207,12 @@ assert 'opendbc.car.car_helpers' not in sys.modules
       sm = Status()
 
       class Worker:
+        def parked_analysis_due(self):
+          return True
+
+        def invalidate_parked_idle(self):
+          pass
+
         cache = None
 
         def __init__(self, *args, permitted, **kwargs):
@@ -348,6 +360,10 @@ sys.argv.append(daemon._CLEAN_IMAGE)  # The declared heap belongs to an already-
 class Worker:
  def __init__(self,*args,**kwargs):
   self.cache=object(); self.heap=bytearray(160*1024*1024)
+ def parked_analysis_due(self):
+  return True
+ def invalidate_parked_idle(self):
+  pass
  def run_once(self):
   rss=int(next(s for s in open('/proc/self/status') if s.startswith('VmRSS:')).split()[1])
   print(json.dumps({'before_kib':rss}),flush=True)

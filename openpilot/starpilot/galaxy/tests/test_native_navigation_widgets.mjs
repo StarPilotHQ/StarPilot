@@ -112,6 +112,17 @@ vm.setSpeedDisplay('max')
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
 vm.state.profile = 'large'
 const savedLayouts = JSON.parse(JSON.stringify(vm.state.draft.layouts))
+for (const [profile, key] of [['large', 'reduceBorderAnimations'], ['compact', 'disableBorderAnimations']]) {
+  vm.state.profile = profile
+  assert.equal(vm.state.draft[key] ?? false, false)
+  vm.setBorderMotion(key, true)
+  assert.equal(vm.state.draft[key], true)
+  assert.equal(validDocument(vm.state.draft, data.metadata), true)
+  assert.equal(validDocument({ ...vm.state.draft, [key]: 1 }, data.metadata), false)
+  vm.undo()
+  assert.equal(vm.state.draft[key] ?? false, false)
+}
+vm.state.profile = 'large'
 vm.setBigDisplayPreference('reduceMotion', true)
 vm.setBigDisplayPreference('centerSpeedDisplay', true)
 assert.equal(vm.state.draft.centerSpeedDisplay, true)

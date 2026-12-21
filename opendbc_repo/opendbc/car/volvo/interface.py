@@ -48,6 +48,8 @@ class CarInterface(CarInterfaceBase):
     ret.safetyConfigs = [get_safety_config(SAFETY_VOLVO, safety_param)]
     ret.dashcamOnly = False
     ret.steerActuatorDelay = 0.2 if (c1 or eucd) else 0.3
+    if candidate == CAR.POLESTAR_2:
+      ret.steerActuatorDelay = 0.1  # lagd adds 0.2 s until it has a valid estimate.
     ret.steerLimitTimer = 0.8 if eucd else 0.1
     ret.steerAtStandstill = not c1
     ret.steerControlType = structs.CarParams.SteerControlType.angle

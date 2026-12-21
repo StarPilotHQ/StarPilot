@@ -1,3 +1,5 @@
+import { ControlsCategorySelector } from "./controls-category-selector.js"
+import { MenuTile } from "./menu-tile.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { requestJson } from "./startup.js"
@@ -17,7 +19,10 @@ import { GxNotice } from "./notice.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
 import { route } from "./route-state.js"
 import { settingLevel, settingVisible, saveSettingsMode } from "./settings-levels.js"
+import { SentryNotifications } from "./sentry-notifications.js"
 
+const CamerasPage = defineAsyncComponent(() => import("./cameras.js").then(module => module.CamerasPage))
+const ModelsPage = defineAsyncComponent(() => import("./models.js").then(module => module.ModelsPage))
 const VehicleControlsPage = defineAsyncComponent(() => import("./vehicle-controls.js").then(module => module.VehicleControlsPage))
 
 const post = (fetcher, path, body, signal) => fetcher(path, {
@@ -29,11 +34,48 @@ export const SETTINGS_SECTIONS = Object.freeze([
   { id: "lateral", label: "Lateral (Steering)", icon: "bi-arrows-move", pages: ["aol", "lane_change", "lane", "torque", "torque/developer"] },
   { id: "longitudinal", label: "Longitudinal (Speed & Following)", icon: "bi-speedometer2", pages: ["profiles", "curve", "slc", "personalities", "aggressive", "standard", "relaxed", "traffic", "profiles/developer"] },
   { id: "wheel", label: "Wheel Controls", icon: "bi-controller", pages: ["wheel"] },
-  { id: "visual", label: "Visual (Display & UI)", icon: "bi-eye", pages: ["display", "appearance", "ui_layout", "favorites", "pip"] },
+  { id: "visual", label: "Visual (Display & UI)", icon: "bi-eye", pages: ["display", "appearance", "ui_layout", "favorites"] },
+  { id: "cameras", label: "Camera Settings", icon: "bi-camera-video", pages: ["pip", "sentry", "vasm"] },
   { id: "sounds", label: "Sounds & Alerts", icon: "bi-volume-up", pages: ["sounds"] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", pages: ["vehicle"] },
-  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "data", "starport_options", "browser_preferences", "localization", "developer"] },
+  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "browser_preferences", "localization", "developer"] },
+  { id: "connections", label: "Connections", icon: "bi-wifi", pages: ["data", "starport_options"] },
 ])
+
+export const CONTROL_CATEGORIES = Object.freeze([
+  { id: "driving", label: "Driving", icon: "bi-car-front", groups: ["lateral", "longitudinal", "wheel"], tools: ["/driving/longitudinal-curves", "/tuning", "/tuning/plots", "/bluetooth/controllers"] },
+  { id: "visual", label: "Visual", icon: "bi-eye", groups: ["visual"], tools: ["/theme_maker", "/controls/page/favorites"] },
+  { id: "cameras", label: "Cameras", icon: "bi-camera-video", groups: ["cameras"], tools: ["/cameras/live", "/cameras/pip", "/cameras/events", "/cameras/vasm"] },
+  { id: "sounds", label: "Sounds", icon: "bi-volume-up", groups: ["sounds"], tools: ["/starport/audio"] },
+  { id: "models", label: "Models", icon: "bi-cpu", groups: [], tools: [] },
+  { id: "navigation", label: "Navigation", icon: "bi-map", groups: [], tools: ["/navigation/maps", "/navigation/setup"] },
+  { id: "vehicle", label: "Vehicle", icon: "bi-car-front", groups: ["vehicle"], tools: ["/device-preferences", "/bluetooth/uniden"] },
+  { id: "connections", label: "Connections", icon: "bi-wifi", groups: ["connections"], tools: ["/galaxy", "/networks", "/bluetooth", "/starport", "/controls/page/data"] },
+  { id: "system", label: "System", icon: "bi-hdd", groups: ["device"], tools: ["/logs/monitor", "/logs/crashes", "/logs/tmux", "/logs/troubleshoot", "/logs/help", "/settings/recovery"] },
+])
+const EXTRA_TOOLS = {
+  "/driving/longitudinal-curves": ["Longitudinal Curves", "Edit speed and following curves", "bi-graph-up"],
+  "/tuning/plots": ["Live Plots", "View live driving data", "bi-graph-up"],
+  "/device-preferences": ["Force Drive State", "Select a temporary drive state", "bi-car-front"],
+  "/settings/recovery": ["Settings Backup & Restore", "Back up or restore settings", "bi-arrow-counterclockwise"],
+  "/controls/page/favorites": ["Quick Select", "Choose shortcuts for your driving screen", "bi-star"],
+  "/controls/page/data": ["Data & Connections", "Configure cloud services and remote access", "bi-cloud"],
+}
+export function controlToolsForCategory(category, tools, pageLevels = {}, advanced = true) {
+  const all = tools.flatMap(tool => [tool, ...(tool.children || [])])
+  return category.tools.map(path => {
+    const tool = all.find(item => item.path === path)
+    const extra = EXTRA_TOOLS[path]
+    return tool || (extra ? { path, name: extra[0], description: extra[1], icon: extra[2] } : null)
+  }).filter(tool => {
+    if (!tool) return false
+    const page = tool.path.startsWith("/controls/page/") ? tool.path.slice("/controls/page/".length) : null
+    return !page || settingVisible({ levels: pageLevels[page] }, advanced)
+  })
+}
+
+const readControlPreference = (key, fallback) => { try { return localStorage.getItem(key) || fallback } catch { return fallback } }
+const saveControlPreference = (key, value) => { try { localStorage.setItem(key, value) } catch {} }
 
 // Crop numeric rows and the inline editor row are controlled from the dedicated
 // Adj Spot Camera page; they stay writable through the settings API for the
@@ -42,19 +84,21 @@ export const isPipCropRow = (row) => ["Visual camera crop editor", "Camera crop 
   /^Vehicle (left|right) crop/.test(row.label || "")
 
 const SECTION_LINKS = {
+  sounds: [{ label: "Sounds & Alerts", page: "sounds", value: "Adjust alert volumes and manage sound packs" }],
+  cameras: [
+    { label: "Adj Spot Camera & Preview", page: "pip", value: "Choose when the camera preview appears" },
+    { label: "Sentry Settings", page: "sentry", value: "Configure parked motion monitoring" },
+    { label: "V-ASM Settings", page: "vasm", value: "Configure adjacent spot monitoring" },
+  ],
   device: [
     { label: "Power & Cooling", page: "power", value: "Adjust parked shutdown limits and supported fan cooling" },
-    { label: "Data & Connections", page: "data", value: "Cloud services, remote access, mobile-data uploads and usage-statistics sharing" },
-    { label: "StarPort", page: "starport_options", value: "Manage Android Auto connection options" },
-    { label: "Browser preferences", page: "browser_preferences", value: "Choose preferences saved for this browser" },
+    { label: "Browser Preferences", page: "browser_preferences", value: "Manage preferences for this browser" },
     { label: "Localization", page: "localization", value: "Choose language, units and regional preferences" },
     { label: "Developer", page: "developer", value: "Advanced driving and display settings" },
   ],
+  connections: [{ label: "StarPort Options", page: "starport_options", value: "Manage Android Auto connection options" }],
   visual: [
     { label: "Display", page: "display", value: "Adjust screen brightness and display timing" },
-    { label: "Driving Screen Widgets, Colors & Layout", page: "ui_layout" },
-    { label: "Quick Select", page: "favorites" },
-    { label: "Adj Spot Camera & Preview", page: "pip" },
   ],
 }
 
@@ -374,24 +418,68 @@ const SettingsMode = {
   </button>`,
 }
 
+// A single disclosure is shared by settings groups, embedded editors and tools.
+export const ControlsSection = {
+  components: { GxCollapse },
+  props: { id: { type: String, required: true }, title: { type: String, required: true },
+    icon: { type: String, required: true }, open: Boolean, inset: Boolean },
+  emits: ["toggle"],
+  template: `<section class="gx-card gx-controls-group">
+    <h3><button type="button" class="gx-controls-group__toggle" :aria-expanded="open" :aria-controls="'gx-controls-section-' + id" @click="$emit('toggle', id)">
+      <i class="bi" :class="icon" aria-hidden="true"></i><span>{{ title }}</span>
+      <i class="bi" :class="open ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+    </button></h3>
+    <GxCollapse><div v-show="open" :id="'gx-controls-section-' + id" class="gx-controls-group__body" :class="{ 'gx-controls-group__body--inset': inset }" :inert="!open"><slot /></div></GxCollapse>
+  </section>`,
+}
+
 export const SettingsPage = {
   emits: ["nested"],
-  components: { SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
+  components: { CamerasPage, ModelsPage, MenuTile, ControlsCategorySelector, ControlsSection, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
-    initialPage: { type: String, default: "hub" }, title: { type: String, default: "Toggles" },
-    initialSection: { type: String, default: null }, showPreferences: { type: Boolean, default: true }, returnTo: { type: Function, default: null }
+    initialPage: { type: String, default: "hub" }, title: { type: String, default: "Controls" },
+    initialSection: { type: String, default: null }, tools: { type: Array, default: () => [] }, showPreferences: { type: Boolean, default: true }, returnTo: { type: Function, default: null }
   },
   setup(props) {
     const navigation = route.view
     const navigationKey = `${props.initialPage}:${props.initialSection || ""}`
     const saved = navigation.settings?.key === navigationKey ? navigation.settings : null
-    const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", showLoading: false, section: props.initialSection || "lateral", layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: [], jerkOpen: false, parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
-    if (saved) Object.assign(state, { section: saved.section, parents: saved.parents.slice() })
+    const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", showLoading: false, section: props.initialSection || "lateral", category: props.initialSection || readControlPreference("gx-controls-category", "driving"), layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: [], openControlSection: null, jerkOpen: false, parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
+    const initialCategory = CONTROL_CATEGORIES.find(item => item.id === state.category)
+    if (initialCategory) state.section = initialCategory.id === "vehicle" ? "vehicle" : (initialCategory.groups[0] || "lateral")
+    if (saved) Object.assign(state, { section: saved.section, category: saved.category || state.category, openControlSection: saved.openControlSection ?? null, parents: saved.parents.slice() })
     const feed = new SettingsFeed({ publish: (update) => Object.assign(state, update), unauthorized: props.unauthorized, cache: settingsPages })
-    return { state, feed, sections: SETTINGS_SECTIONS, navigation, navigationKey, restoredPage: saved?.page }
+    return { state, feed, sections: SETTINGS_SECTIONS, categories: CONTROL_CATEGORIES, navigation, navigationKey, restoredPage: saved?.page }
   },
   computed: {
+    controlCategory() { return CONTROL_CATEGORIES.find(category => category.id === this.state.category) || CONTROL_CATEGORIES[0] },
+    controlGroups() {
+      const rows = this.state.data?.rows || []
+      return this.controlCategory.groups.filter(id => id !== "vehicle").map(id => {
+        const section = SETTINGS_SECTIONS.find(item => item.id === id)
+        const entries = SECTION_LINKS[id] ? SECTION_LINKS[id].map(item => {
+          const source = rows.find(row => row.page === item.page)
+          return { ...item, levels: source?.levels || this.state.pageLevels?.[item.page], level: source?.level }
+        }) : rows.filter(row => section.pages.includes(row.page))
+        return { ...section, entries: entries.map(row => ({ ...row, visible: settingVisible(row, this.advancedMode) })) }
+      }).filter(group => group.entries.length)
+    },
+    controlTools() {
+      return controlToolsForCategory(this.controlCategory, this.tools, this.state.pageLevels, this.advancedMode)
+    },
+    controlSectionIds() {
+      const ids = this.controlGroups.filter(group => group.entries.some(row => row.visible)).map(group => group.id)
+      if (this.controlCategory.id === "cameras") ids.push("camera-snapshot")
+      if (this.vehicleSection) ids.push("vehicle")
+      if (this.controlTools.length > 1) ids.push("tools")
+      return ids
+    },
+    expandedControlSection() {
+      const selected = this.state.openControlSection
+      if (selected === null) return this.controlCategory.id === "driving" ? null : (this.controlSectionIds[0] || null)
+      return this.controlSectionIds.includes(selected) ? selected : null
+    },
     visibleSections() {
       return this.sections.filter(section => {
         if (section.id === "vehicle") return true
@@ -430,7 +518,7 @@ export const SettingsPage = {
       }
       return entries.map(entry => ({ ...entry, row: { ...entry.row, level: settingLevel(entry.row) },
         visible: settingVisible(entry.row, this.state.settingsPreference?.mode === "advanced") }))
-      .filter(({ row }) => !isPipCropRow(row)).filter(({ row, index }) => {
+      .filter(({ row, index }) => !isPipCropRow(row) && !(this.state.data?.page === 'vasm' && index === this.state.data.editorRow)).filter(({ row, index }) => {
         const previous = rows[index - 1]
         return !(["sounds", "display"].includes(this.state.data?.page) && row.repairValue === "Auto" &&
           previous?.choices?.includes("Auto") && settingControl(previous) === "slider" && row.label === `Use Auto ${previous.label}`)
@@ -471,6 +559,7 @@ export const SettingsPage = {
   watch: {
     "state.data.page"() { this.state.jerkOpen = false; closeAlphaWhy(false) },
     sectionRequestCount() {
+      if (sectionRequest.id === "vehicle" && this.mode === "local" && this.initialPage === "hub") { this.selectCategory(CONTROL_CATEGORIES.find(item => item.id === "vehicle")); return }
       const section = this.mode === "local" && this.initialPage === "hub" && this.visibleSections?.find(item => item.id === sectionRequest.id)
       if (section && this.state.favoritesOpen && !this.$refs.favoritesEditor?.busy) {
         this.state.favoritesOpen = false
@@ -497,6 +586,7 @@ export const SettingsPage = {
   },
   async mounted() {
     if (this.mode !== "local") return
+    if (this.initialSection && CONTROL_CATEGORIES.some(item => item.id === this.initialSection)) saveControlPreference("gx-controls-category", this.initialSection)
     await this.feed.start(this.restoredPage || this.initialPage)
     await nextTick()
     if (this.feed.active && this.navigation.scroll) window.scrollTo(this.navigation.scroll.x, this.navigation.scroll.y)
@@ -504,16 +594,44 @@ export const SettingsPage = {
   beforeUnmount() {
     clearTimeout(this.loadingTimer)
     closeAlphaWhy(false)
-    const { data, section, parents } = this.state
+    const { data, section, category, openControlSection, parents } = this.state
     this.navigation.settings = {
-      key: this.navigationKey, page: data?.page || this.restoredPage || this.initialPage, section, parents: parents.slice(),
+      key: this.navigationKey, page: data?.page || this.restoredPage || this.initialPage, section, category, openControlSection, parents: parents.slice(),
     }
     this.navigation.searchPage = this.initialPage === "hub" ? "" : this.initialPage
     this.feed.stop()
   },
   methods: {
+    settingLevel,
+    selectCategory(category) {
+      if (this.busy) return
+      const from = CONTROL_CATEGORIES.findIndex(item => item.id === this.state.category)
+      const to = CONTROL_CATEGORIES.findIndex(item => item.id === category.id)
+      this.state.panelDirection = to < from ? -1 : 1
+      if (this.state.category !== category.id) this.state.openControlSection = null
+      this.state.category = category.id
+      saveControlPreference("gx-controls-category", category.id)
+      this.state.section = category.id === "vehicle" ? "vehicle" : (category.groups[0] || "lateral")
+      this.state.parents = []
+      if (this.state.data?.page !== "hub") this.feed.load("hub")
+    },
+    toggleControlSection(id) {
+      this.state.openControlSection = this.expandedControlSection === id ? false : id
+    },
+    async openTool(path) { (await import("./router.js")).navigate(path) },
+    controlIcon(page, fallback) { return ({ aol: "bi-car-front", lane_change: "bi-sign-turn-right", lane: "bi-distribute-vertical", torque: "bi-speedometer", "torque/developer": "bi-wrench-adjustable", profiles: "bi-sliders", curve: "bi-sign-turn-slight-right", slc: "bi-signpost-2", personalities: "bi-people", wheel: "bi-controller", display: "bi-brightness-high", ui_layout: "bi-palette", favorites: "bi-star", sounds: "bi-volume-up", power: "bi-power", data: "bi-cloud", starport_options: "bi-phone", browser_preferences: "bi-window", localization: "bi-translate", developer: "bi-code-slash" })[page] || fallback },
+    async openControl(page) {
+      const paths = { ui_layout: "/theme_maker", appearance: "/appearance", vehicle: "/settings/vehicle" }
+      ;(await import("./router.js")).navigate(paths[page] || "/controls/page/" + page)
+    },
     ensureVisibleSelection() {
       if (this.showPreferences === false || this.vehicleSection || this.busy || !this.state.data) return
+      if (this.state.data.page !== "hub" && !settingVisible({ levels: this.state.data.levels, level: this.state.data.level }, this.advancedMode) && this.initialPage !== "hub") {
+        if (this.returnTo) this.returnTo()
+        else import("./router.js").then(router => router.navigate("/settings"))
+        return
+      }
+      if (this.state.data.page === "hub") return
       if (!this.visibleSections.some(section => section.id === this.activeSection.id)) {
         if (this.visibleSections.length) this.selectSection(this.visibleSections[0])
       } else if (this.state.data.page !== "hub" && !settingVisible({ levels: this.state.data.levels }, this.advancedMode)) {
@@ -571,6 +689,7 @@ export const SettingsPage = {
       else open.splice(at, 1)
     },
     async openCropEditor() { (await import("./router.js")).navigate("/cameras/pip") },
+    async openVasmEditor() { (await import("./router.js")).navigate("/cameras/vasm") },
     // The embedded editor switches targets through the routed editor, which keeps the leave guard.
     async openLayoutTarget(target) { (await import("./router.js")).navigate(target === "projection" ? "/theme_maker/starport" : "/theme_maker") },
     rowKey(row, index) { return `${this.state.data.page}:${row.id || row.key || row.page || index}` },
@@ -632,10 +751,9 @@ export const SettingsPage = {
     <OnroadLayoutPage ref="layoutEditor" v-if="state.layoutOpen" :mode="mode" :unauthorized="unauthorized" :initial-panel="state.layoutPanel" @target="openLayoutTarget" @close="closeLayout" />
     <FavoritesPage ref="favoritesEditor" v-else-if="state.favoritesOpen" :mode="mode" :unauthorized="unauthorized" @close="closeFavorites" />
     <section v-else class="gx-settings" :aria-label="title || state.data?.title || 'Settings'" :inert="busy" :aria-busy="busy || undefined">
-      <div v-if="title && (initialPage !== 'hub' || atSectionRoot)" class="gx-settings__header gx-page-header"><h2>{{ title }}</h2><SettingsMode v-if="mode === 'local' && showPreferences" :advanced="advancedMode" :saving="state.settingsPreference.saving" @change="setSettingsMode" /><WikiHelp :page="state.data?.page === 'hub' ? activeSection.id : (state.data?.page || initialPage)" /></div>
-        <div v-if="mode === 'local' && initialPage === 'hub' && atSectionRoot" class="gx-settings-tabs" aria-label="Settings sections">
-          <button v-for="section in visibleSections" :key="section.id" type="button" class="gx-chip" :aria-pressed="section.id === activeSection.id" @click="selectSection(section)">{{ section.label }}</button>
-        </div>
+      <div v-if="title && (initialPage !== 'hub' || atSectionRoot)" class="gx-settings__header gx-page-header"><h2>{{ title }}</h2><SettingsMode v-if="mode === 'local' && showPreferences" :advanced="advancedMode" :saving="state.settingsPreference.saving" @change="setSettingsMode" /><WikiHelp v-if="initialPage !== 'hub'" :page="state.data?.page || initialPage" /></div>
+        <ControlsCategorySelector v-if="mode === 'local' && initialPage === 'hub' && atSectionRoot"
+          :categories="categories" :selected="controlCategory.id" :disabled="busy" @select="selectCategory" />
       <p class="gx-page-description" v-if="state.data?.page === 'data'">Configure cloud services, remote access and data uploads.</p>
       <p class="gx-page-description" v-else-if="initialPage === 'pip'">Choose when to show the camera and adjust its saved crop. Use the crop editor for a live preview.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'sounds'">Adjust alert and chime volumes. Test alert plays on your comma while offroad; Auto previews a quiet-cabin starting level. 0% mutes soft-disable sounds. Emergency warnings remain audible.</p>
@@ -653,23 +771,43 @@ export const SettingsPage = {
       <p class="gx-page-description" v-else-if="['aggressive','standard','relaxed'].includes(state.data?.page)">Adjust acceleration, braking and following for this driving style.</p>
       <GxState v-if="mode !== 'local'">Local settings are unavailable in preview.</GxState>
       <template v-else>
-        <GxNotice v-if="state.data && state.data.vehicleIdentified === false" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>
+        <GxNotice v-if="state.data && state.data.vehicleIdentified === false && (initialPage !== 'hub' || ['driving', 'vehicle'].includes(controlCategory.id))" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>
         <GxState v-if="state.status === 'loading' && state.showLoading" loading>Reading your device’s saved preferences…</GxState>
         <GxNotice tone="danger" v-else-if="state.status === 'unavailable' && !state.error">The device could not read these preferences. Reconnecting automatically…</GxNotice>
         <GxNotice tone="danger" v-if="state.error || state.modeError">{{ state.error || state.modeError }}
           </GxNotice>
         <div class="gx-panel-stage" :style="{'--panel-direction': state.panelDirection}">
           <Transition name="gx-panel" @before-enter="$event.inert = false" @before-leave="$event.inert = true">
-          <div v-if="state.data || vehicleSection" :key="vehicleSection ? 'vehicle' : state.data.page + activeSection.id" class="gx-settings__body">
-            <VehicleControlsPage ref="vehicleEditor" v-if="vehicleSection" :mode="mode" :unauthorized="unauthorized" />
+          <div v-if="state.data || vehicleSection" :key="vehicleSection ? 'vehicle' : state.data.page + (initialPage === 'hub' ? controlCategory.id : activeSection.id)" class="gx-settings__body">
+            <div v-if="initialPage === 'hub' && state.data?.page === 'hub' && !vehicleSection" v-show="controlGroups.some(group => group.entries.some(row => row.visible))" class="gx-controls-hub">
+              <GxCollapse v-for="group in controlGroups" :key="group.id"><ControlsSection v-show="group.entries.some(row => row.visible)"
+                :id="group.id" :title="group.label" :icon="group.icon" :open="expandedControlSection === group.id" @toggle="toggleControlSection">
+                <div class="gx-controls-rows">
+                  <GxCollapse v-for="row in group.entries" :key="row.page"><button v-show="row.visible" type="button" class="gx-controls-row" :disabled="row.available === false" @click="openControl(row.page)">
+                    <i class="bi" :class="controlIcon(row.page, group.icon)" aria-hidden="true"></i><span><strong>{{ row.label }} <span v-if="advancedMode && settingLevel(row) === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span></strong><small>{{ row.value || row.reason || ('Configure ' + row.label) }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i>
+                  </button></GxCollapse>
+                </div>
+              </ControlsSection></GxCollapse>
+            </div>
+            <ControlsSection v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'cameras'"
+              id="camera-snapshot" title="Camera Snapshot" icon="bi-camera" inset :open="expandedControlSection === 'camera-snapshot'" @toggle="toggleControlSection">
+              <CamerasPage :mode="mode" :unauthorized="unauthorized" embedded />
+            </ControlsSection>
+            <ModelsPage v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'models'" :mode="mode" :unauthorized="unauthorized" />
+            <ControlsSection v-if="vehicleSection" id="vehicle" title="Vehicle Settings" icon="bi-car-front" inset :open="expandedControlSection === 'vehicle'" @toggle="toggleControlSection">
+              <VehicleControlsPage ref="vehicleEditor" :mode="mode" :unauthorized="unauthorized" />
+            </ControlsSection>
             <GxCollapse><div v-if="['data', 'browser_preferences'].includes(state.data?.page)" v-show="categoryVisible" :inert="!categoryVisible">
             <CloudProviderPage ref="cloudProvider" v-if="state.data?.page === 'data'" :mode="mode" :unauthorized="unauthorized" />
             <ReverseProxySettings v-if="state.data?.page === 'data'" :mode="mode" :unauthorized="unauthorized" />
             <AppReminderSettings v-if="state.data?.page === 'browser_preferences'" />
             </div></GxCollapse>
-            <template v-if="!vehicleSection && state.data && state.data.page !== 'browser_preferences'">
+            <template v-if="!vehicleSection && state.data && state.data.page !== 'hub' && state.data.page !== 'browser_preferences'">
             <div v-if="state.data.page === 'pip'" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="openCropEditor"><i class="bi bi-crop" aria-hidden="true"></i> Crop editor</button>
+            </div>
+            <div v-if="state.data.page === 'vasm'" class="gx-settings__actions gx-actions">
+              <button type="button" class="gx-btn gx-btn--tonal" @click="openVasmEditor"><i class="bi bi-crop" aria-hidden="true"></i> Camera region editor</button>
             </div>
             <div v-if="state.jerkOpen" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = false"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ state.data.title }}</button>
@@ -697,11 +835,20 @@ export const SettingsPage = {
               <div v-if="!cardIndex && !visibleRows.length" class="gx-empty"><template v-if="state.data.page === 'starport_options'">Turn on StarPort to manage connection options. <a class="gx-link" href="#/starport">Open StarPort setup</a></template><template v-else>No matching settings.</template></div>
             </section></GxCollapse>
             <GxCollapse><div v-if="state.data.page === 'sounds'" v-show="categoryVisible" :inert="!categoryVisible"><SoundPacks :unauthorized="unauthorized" :busy="busy" @installed="refreshSoundChoices" @removed="refreshSoundChoices" /></div></GxCollapse>
+            <section v-if="state.data.page === 'sentry'" id="sentry-panel-alerts" aria-label="Sentry alerts"><SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
             </template>
+            <div v-if="initialPage === 'hub' && atSectionRoot && controlTools.length === 1" class="gx-controls-grid">
+              <MenuTile :icon="controlTools[0].icon" :title="controlTools[0].name" :description="controlTools[0].description" @select="openTool(controlTools[0].path)" />
+            </div>
+            <ControlsSection v-if="initialPage === 'hub' && atSectionRoot && controlTools.length > 1" id="tools" title="Tools" icon="bi-tools" inset
+              :open="expandedControlSection === 'tools'" @toggle="toggleControlSection">
+              <div class="gx-controls-grid"><MenuTile v-for="tool in controlTools" :key="tool.path" :icon="tool.icon" :title="tool.name" :description="tool.description" @select="openTool(tool.path)" /></div>
+            </ControlsSection>
           </div>
           </Transition>
         </div>
         <GxSaveDialog v-if="state.pending" labelledby="gx-settings-confirm-title" title="Confirm Saved Preference" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()" />
       </template>
+      <div v-if="mode === 'local' && initialPage === 'hub' && atSectionRoot" class="gx-category-clearance" aria-hidden="true"></div>
     </section>`,
 }

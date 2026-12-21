@@ -27,7 +27,8 @@ const page = { initialPage: "pip", returnTo: () => returned++, state: { data: { 
 SettingsPage.methods.back.call(page)
 assert.equal(returned, 1)
 
-assert.match(CamerasPage.template, /MenuTile v-for="tool in tools"/)
+assert.doesNotMatch(CamerasPage.template, /MenuTile v-for="tool in tools"/)
+assert.match(SettingsPage.template, /<CamerasPage[^>]*embedded/)
 assert.equal(cameraTools.find(tool => tool.path === "/cameras/pip").description, "Adjust the camera crop with a live cabin preview.")
 assert.doesNotMatch(CamerasPage.template, /live camera preview is unavailable/)
 assert.match(cameraTools.find(tool => tool.path === "/cameras/events").description, /View motion events.*saved motion settings/)
@@ -38,7 +39,7 @@ assert.match(SettingsPage.template, /\{\{ title \}\}/)
 const app = readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8")
 assert.match(app, /<PipPage v-else-if="route\.path === '\/cameras\/pip'"/)
 assert.match(app, /SentryEventsPage[^>]*\/cameras\/events[^>]*\/cameras\/sentry-settings/)
-assert.match(app, /CamerasPage v-else-if="route\.path === '\/cameras'"/)
+assert.match(app, /route\.path === '\/cameras'[^>]*initial-section="cameras"/)
 
 const captures = [], snapshots = [], revoked = []
 let timer, delay

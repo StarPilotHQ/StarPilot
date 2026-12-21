@@ -5,6 +5,7 @@ import pytest
 from opendbc.car import structs
 from opendbc.car.gm.tests.test_ascm_intercept import params as radar_params
 from opendbc.car.gm.tests.test_ordinary_camera import params
+from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
 from opendbc.car.gm.values import CAR, GMFlags, ORDINARY_ASCM_CAR
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.car.car_events import CarEvents, EventName
@@ -156,3 +157,29 @@ def test_bolt_shift_to_low_is_a_display_only_button_alert(candidate, pedal, show
       if show_alert:
         assert axis.longitudinalActive and control.longActive
         assert axis.lateralActive and control.latActive
+
+
+@pytest.mark.parametrize('be', [False, True])
+def test_volt_ascm_pedal_waits_for_automatic_resume(be):
+  events = CarEvents(volt_ascm_pedal_params(be=be))
+  cs = stopped(0.)
+  cc = structs.CarControl(enabled=True, longActive=True)
+  for _ in range(150):
+    assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cc.cruiseControl.resume = True
+  for _ in range(99):
+    assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names
+  cs.cruiseState.standstill = False
+  assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cs.cruiseState.standstill = True
+  assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cc.longActive = False
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names
+
+
+def test_volt_ascm_without_pedal_keeps_manual_resume_prompt():
+  cs = stopped(0.)
+  cc = structs.CarControl(enabled=True, longActive=True)
+  events = CarEvents(volt_ascm_pedal_params(pedal=False))
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names

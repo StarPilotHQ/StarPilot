@@ -18,7 +18,7 @@ assert.equal(bluetoothConnection(), true)
 globalThis.document = { hidden: false, activeElement: null, addEventListener() {}, removeEventListener() {} }
 globalThis.fetch = () => { requests++; throw new Error('Blocked feature attempted a request') }
 
-const hostNode = (type, text = '') => ({ type, text, props: {}, children: [], parent: null, addEventListener() {}, removeEventListener() {} })
+const hostNode = (type, text = '') => ({ type, text, props: {}, style: {}, children: [], parent: null, addEventListener() {}, removeEventListener() {} })
 const renderer = createRenderer({
   createElement: type => hostNode(type), createText: text => hostNode('text', text), createComment: text => hostNode('comment', text),
   setText: (item, text) => { item.text = text }, setElementText: (item, text) => { item.text = text; item.children = [] },
@@ -88,7 +88,7 @@ for (const component of [PipPage, VasmPage]) {
 
 let mapMounts = 0
 const navigation = mount(NavigationPage, {}, { ...presentation,
-  components: { ...NavigationPage.components, NavigationMap: { mounted() { mapMounts++ }, template: '<canvas />' } } })
+  components: { ...NavigationPage.components, OfflineRoadMapsPanel: { template: "<div />" }, MapOperationsPanel: { template: "<div />" }, NavigationMap: { mounted() { mapMounts++ }, template: '<canvas />' } } })
 try {
   notice(navigation.host, 'Map preview')
   assert.equal(mapMounts, 0)

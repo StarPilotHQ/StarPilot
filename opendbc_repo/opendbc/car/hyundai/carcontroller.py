@@ -930,7 +930,11 @@ class CarController(CarControllerBase):
           jerk_lower = tuning.jerk_lower if dynamic else (5.0 if CC.enabled else 1.0)
           jerk_upper = tuning.jerk_upper if dynamic else (3.0 if CC.actuators.longControlState == LongCtrlState.pid else 1.0)
           zero = ccnc_longitudinal.update_stop(CC.enabled, CC.cruiseControl.override, stopping, CS.out.vEgo)
-          if zero is not None:
+          wind_stop_hold = (self.CP.carFingerprint == CAR.KIA_EV6_2025 and CC.enabled and not CC.cruiseControl.override and
+                            ccnc_longitudinal.stop.stop_request)
+          if wind_stop_hold:
+            accel = min(accel, CC.actuators.accel, 0.0)
+          elif zero is not None:
             accel = zero
           lead = (self.ev9_lead_inputs.update(CS.ev9_camera_lead, hud_control.leadVisible, now_nanos)
                   if self.ev9_lead_inputs is not None else ABSENT)
@@ -939,17 +943,18 @@ class CarController(CarControllerBase):
           lead_visible, lead_distance, lead_rel_speed = lead.visible, lead.distance, lead.relative_speed
           accel = float(np.clip(accel, -3.5, ACCEL_MAX_TAKEOFF))
           enabled = CC.enabled
+          gas_override = CC.cruiseControl.override
           if self.CP.carFingerprint == CAR.KIA_EV6_2025:
-            enabled = (CC.enabled and CC.longActive and not CC.cruiseControl.cancel and
-                       CS.out.canValid and not CS.out.canTimeout and not CS.out.accFaulted and
-                       not CS.out.brakePressed and not CS.out.gasPressed and drive)
+            gas_override = CC.enabled and CS.out.gasPressed
+            enabled = (CC.enabled and (CC.longActive or gas_override) and CS.out.canValid and not CS.out.canTimeout and
+                       not CS.out.accFaulted and not CS.out.brakePressed and drive)
             if not enabled:
               accel = 0.0
           can_sends.append(long_sender.create_ccnc_acc_control(
             self.packer, self.CAN, enabled, accel, enabled and ccnc_longitudinal.stop.stop_request,
-            ccnc_longitudinal.stop.cruise_standstill, CC.cruiseControl.override, set_speed_in_units,
+            ccnc_longitudinal.stop.cruise_standstill, gas_override, set_speed_in_units,
             int(CS.out.cruiseState.available), lead_distance, lead_rel_speed, lead_visible, CS.out.vEgo,
-            jerk_lower=jerk_lower, jerk_upper=jerk_upper))
+            jerk_lower=jerk_lower, jerk_upper=jerk_upper, **({"stop_hold": True} if wind_stop_hold else {})))
         elif (self.CP.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and self.CP.safetyConfigs[-1].safetyParam == 0x1895 and
               not acc_enabled and not CC.longActive and CS.out.standstill and CS.out.canValid and not CS.out.canTimeout and
               CS.out.gearShifter == structs.CarState.GearShifter.park):

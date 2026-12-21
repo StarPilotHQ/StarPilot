@@ -81,6 +81,27 @@ class TestWebAssets(unittest.TestCase):
     self.assertEqual(self.request(fresh.prefix + 'js/app.js')[2], b'export const build = "new";\n')
     self.assertEqual(WebAssets(self.root).prefix, fresh.prefix)
 
+  def test_live_navigation_rebuilds_the_versioned_graph_after_frontend_edits(self):
+    self.assets = WebAssets(self.root, live=True)
+    status, _, body = self.request('/')
+    self.assertEqual(status, 200)
+    old_prefix = self.assets.prefix
+    self.assertIn(('src=".' + old_prefix + 'js/boot.js"').encode(), body)
+    (self.root / 'js/app.js').write_text('export const build = "live edit";\n')
+    (self.root / 'js/new.js').write_text('export const added = true;\n')
+    (self.root / 'css/galaxy.css').write_text('body { color: blue }')
+    self.assertEqual(self.request(old_prefix + 'js/app.js')[0], 404)
+    status, headers, body = self.request('/')
+    self.assertEqual(status, 200)
+    self.assertEqual(headers['Cache-Control'], 'no-store')
+    fresh_prefix = self.assets.prefix
+    self.assertNotEqual(old_prefix, fresh_prefix)
+    self.assertIn(('src=".' + fresh_prefix + 'js/boot.js"').encode(), body)
+    self.assertEqual(self.request(fresh_prefix + 'js/app.js')[2], b'export const build = "live edit";\n')
+    self.assertEqual(self.request(fresh_prefix + 'js/new.js')[2], b'export const added = true;\n')
+    self.assertEqual(self.request(fresh_prefix + 'css/galaxy.css')[2], b'body { color: blue }')
+    self.assertEqual(self.request(old_prefix + 'js/boot.js')[0], 404)
+
   def test_etag_gzip_head_and_unversioned_compatibility(self):
     path = self.assets.prefix + 'js/boot.js'
     status, headers, packed = self.request(path, {'Accept-Encoding': 'gzip'})

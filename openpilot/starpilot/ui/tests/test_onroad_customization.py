@@ -69,6 +69,15 @@ def test_map_north_up_is_kept_only_when_on_and_must_be_boolean():
       validate_document({**default_document(), 'mapNorthUp': bad})
 
 
+def test_pip_highlight_is_kept_only_when_on_and_must_be_boolean():
+  assert 'pipHighlight' not in default_document()
+  assert validate_document({**default_document(), 'pipHighlight': True})['pipHighlight'] is True
+  assert 'pipHighlight' not in validate_document({**default_document(), 'pipHighlight': False})
+  for bad in (0, 'false', None):
+    with pytest.raises(ValueError):
+      validate_document({**default_document(), 'pipHighlight': bad})
+
+
 def test_v12_portrait_upgrade_preserves_preferences_and_is_idempotent():
   import copy
   old = default_document()

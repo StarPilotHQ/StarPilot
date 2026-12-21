@@ -7,6 +7,7 @@
 
 static bool tesla_longitudinal = false;
 static bool tesla_coop_steering = false;
+static bool tesla_coop_takeover = false;
 static bool tesla_stock_aeb = false;
 static bool tesla_pedal_bit = false;
 static bool tesla_pedal_position_nonzero = false;
@@ -127,6 +128,10 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     const int eac_status = msg->data[6] >> 5;  // EPAS3S_eacStatus
     const int eac_error_code = msg->data[2] >> 4;  // EPAS3S_eacErrorCode
 
+    // Report only the validated torque edge that withdraws a previously active grant.
+    tesla_coop_takeover = tesla_screen_enabled && tesla_coop_steering && controls_allowed &&
+                          tesla_screen_physical_ready() && tesla_screen_belt_latched && !brake_pressed &&
+                          ((eac_status == 1) || (eac_status == 2)) && (SAFETY_ABS(torsion_bar_torque) > 500);
     // Disengage on normal user override, or if high angle rate fault from user overriding extremely quickly
     steering_disengage = (hands_on_level >= 3) || (tesla_coop_steering && (SAFETY_ABS(torsion_bar_torque) > 500)) || ((eac_status == 0) && (eac_error_code == 9));
   }
@@ -398,6 +403,7 @@ static safety_config tesla_init(uint16_t param) {
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
   };
 
+  tesla_coop_takeover = false;
   tesla_coop_steering = GET_FLAG(param, 256U);
   tesla_longitudinal = false;
 #ifdef ALLOW_DEBUG

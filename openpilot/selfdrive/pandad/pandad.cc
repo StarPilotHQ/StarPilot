@@ -575,6 +575,8 @@ void pandad_run(std::vector<Panda *> &pandas) {
           status_current && reported_status && ((reported_status->permission_mask & 0x2U) != 0U),
           status_current && reported_status && ((reported_status->request_mask & 0x1U) != 0U),
           status_current && reported_status && ((reported_status->request_mask & 0x2U) != 0U), serial, outcome.session, inventory,
+          status_current && healthy_inventory && reported_status && reported_status->safety_mode == 10U &&
+              (reported_status->capability_flags & 0x4U) != 0U,
         };
         auto payload = encode_aol_safety_wire(fields);
         const bool wire_valid = status_current && !payload.empty();

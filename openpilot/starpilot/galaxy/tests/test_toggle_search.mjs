@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { readFileSync } from "node:fs"
-import { SettingsSearchIndex, searchSettings, toolSearchEntries, ToggleSearch } from "../web/js/toggle-search.js"
+import { SettingsSearchIndex, searchSettings, toolSearchEntries, controlSearchEntries, ToggleSearch } from "../web/js/toggle-search.js"
 import { SETTINGS_SECTIONS } from "../web/js/settings.js"
 
 const response = (page, rows, title = page) => ({ ok: true, status: 200, json: async () => ({ page, title, rows }) })
@@ -10,11 +10,14 @@ const catalogTools = JSON.parse(readFileSync(new URL("../web/data/catalog.json",
 test("global search reads every current settings section and nested page, then routes to its owner", async () => {
   const pages = new Map()
   for (const section of SETTINGS_SECTIONS) for (const page of section.pages) {
-    if (["ui_layout", "favorites"].includes(page)) continue
+    if (["ui_layout", "appearance", "favorites", "browser_preferences"].includes(page)) continue
     pages.set(page, response(page, [{ label: `Saved ${page} setting`, value: "Off", available: true }]))
   }
+  pages.set("tuning", response("tuning", [{ label: "Saved tuning setting", value: "Off", available: true }]))
+  pages.set("vehicle", response("vehicle", [{ label: "Pedal", page: "vehicle/pedal" }]))
+  pages.set("vehicle/pedal", response("vehicle/pedal", [{ label: "Remember manual choice", reason: "Saved choice", unit: "drives" }], "Pedal"))
   pages.set("profiles", response("profiles", [{ label: "Custom settings", page: "profiles/custom" }], "Profiles"))
-  pages.set("profiles/custom", response("profiles/custom", [{ label: "Remember manual choice", reason: "Saved choice", unit: "drives" }], "Custom"))
+  pages.set("profiles/custom", response("profiles/custom", [{ label: "Custom profile preference", reason: "Saved choice" }], "Custom"))
   const requested = []
   let state
   const index = new SettingsSearchIndex({
@@ -32,15 +35,25 @@ test("global search reads every current settings section and nested page, then r
   assert.equal(state.status, "ready")
   assert.deepEqual(new Set(requested), new Set(pages.keys()))
   assert.deepEqual(searchSettings(state.entries, "manual choice").map(({ page, label, section }) => ({ page, label, section })),
-    [{ page: "profiles/custom", label: "Remember manual choice", section: "Longitudinal (Speed & Following)" }])
-  assert.equal(searchSettings(state.entries, "saved drives")[0].page, "profiles/custom")
+    [{ page: "vehicle/pedal", label: "Remember manual choice", section: "Vehicle" }])
+  assert.equal(searchSettings(state.entries, "saved drives")[0].page, "vehicle/pedal")
+  assert.equal(searchSettings(state.entries, "custom profile preference")[0].page, "profiles/custom")
   assert.equal(searchSettings(state.entries, "torque")[0].page, "torque")
   const opened = []
-  ToggleSearch.methods.choose.call({ state: { query: "manual", open: true }, openPage: (hit) => opened.push(hit.page) },
+  ToggleSearch.methods.choose.call({ index: { stop() {} }, state: { query: "manual", open: true }, openPage: (hit) => opened.push(hit.page) },
     searchSettings(state.entries, "manual")[0])
-  assert.deepEqual(opened, ["profiles/custom"])
+  assert.deepEqual(opened, ["vehicle/pedal"])
   index.stop()
   assert.deepEqual(state.entries, [])
+})
+
+test("closing search clears cached settings so the next search reflects the current vehicle", () => {
+  let stopped = 0
+  const search = { index: { stop() { stopped++ } }, state: { query: 'lane', open: true, active: 1, rect: {} } }
+  ToggleSearch.methods.close.call(search)
+  assert.equal(stopped, 1)
+  assert.equal(search.state.query, '')
+  assert.equal(search.state.open, false)
 })
 
 test("search clears on access loss and removes viewport listeners on unmount", (t) => {
@@ -154,12 +167,60 @@ test("galaxy connections children appear in global search with Galaxy context", 
     entries.map(({ path, context }) => ({ path, context })),
     [
       { path: "/galaxy", context: "" },
-      { path: "/networks", context: "Galaxy Access & Connections" },
-      { path: "/bluetooth", context: "Galaxy Access & Connections" },
-      { path: "/bluetooth/uniden", context: "Galaxy Access & Connections" },
-      { path: "/bluetooth/controllers", context: "Galaxy Access & Connections" },
+      { path: "/networks", context: "Galaxy Access & App" },
+      { path: "/bluetooth", context: "Galaxy Access & App" },
+      { path: "/bluetooth/uniden", context: "Galaxy Access & App" },
+      { path: "/bluetooth/controllers", context: "Galaxy Access & App" },
     ],
   )
   assert.equal(searchSettings(entries, "uniden")[0].path, "/bluetooth/uniden")
   assert.equal(searchSettings(entries, "controllers")[0].path, "/bluetooth/controllers")
+})
+
+test("Controls search uses the current categories and direct tool destinations", () => {
+  const entries = controlSearchEntries(catalogTools)
+  for (const [query, path, context] of [
+    ["adj spot camera crop", "/cameras/pip", "Cameras"],
+    ["offline maps", "/navigation/maps", "Navigation"],
+    ["crash reports", "/logs/crashes", "System"],
+    ["quick select", "/controls/page/favorites", "Visual"],
+    ["bluetooth", "/bluetooth", "Connections"],
+  ]) {
+    const hit = searchSettings(entries, query).find(item => item.path === path)
+    assert.equal(hit?.context, context, query)
+  }
+  assert(!entries.some(item => item.path === '/tools' || item.path === '/logs' || item.path === '/cameras'))
+})
+
+test("camera and sound settings are indexed and route to their visible Controls pages", async () => {
+  const fixtures = {
+    pip: ['Use Adj Spot Camera', 'Show on turn signal', 'Show on blind spot warning', 'Mirror camera crop'],
+    sentry: ['Sentry monitoring'], vasm: ['V-ASM warning'], sounds: ['Alert volume'],
+  }
+  let last
+  const index = new SettingsSearchIndex({ fetcher: async url => {
+    const page = decodeURIComponent(url.split('/').at(-1))
+    return response(page, (fixtures[page] || []).map(label => ({ label, available: true, value: 'On' })))
+  }, publish: state => { last = state } })
+  await index.load()
+  for (const label of fixtures.pip) {
+    const hit = searchSettings(last.entries, label).find(entry => entry.label === label)
+    assert.equal(hit?.path, '/controls/page/pip', label)
+    assert.equal(hit?.section, 'Cameras', label)
+  }
+  for (const [label, path, section] of [['Sentry monitoring', '/controls/page/sentry', 'Cameras'],
+    ['V-ASM warning', '/controls/page/vasm', 'Cameras'], ['Alert volume', '/controls/page/sounds', 'Sounds']]) {
+    const hit = searchSettings(last.entries, label).find(entry => entry.label === label)
+    assert.equal(hit?.path, path, label)
+    assert.equal(hit?.section, section, label)
+  }
+  index.stop()
+})
+
+test("search finds relocated settings pages", () => {
+  const entries = controlSearchEntries(catalogTools)
+  for (const [query, path, kind] of [['alert volume', '/controls/page/sounds', 'Setting'],
+    ['data connections', '/controls/page/data', 'Tool'], ['app download reminder', '/controls/page/browser_preferences', 'Setting']]) {
+    assert.equal(searchSettings(entries, query).find(entry => entry.path === path)?.kind, kind)
+  }
 })

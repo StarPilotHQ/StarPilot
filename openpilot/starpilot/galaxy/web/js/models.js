@@ -1010,7 +1010,7 @@ export const ModelsPage = {
       <template v-else>
         <header class="gx-settings__header gx-page-header"><div><h2>Models</h2>
           <p>Choose what drives your car, pair models, and manage downloads.</p></div>
-        <WikiHelp /></header>
+        <WikiHelp path="/manage_models" /></header>
         <GxNotice v-if="message" tone="info">{{ message }}</GxNotice>
         <GxNotice v-if="error" tone="danger" title="Models">{{ error }}</GxNotice>
         <GxNotice v-if="status.isOnroad" tone="warn">Selections apply next onroad cycle. Park before downloading models or changing Jetlink.</GxNotice>
@@ -1033,7 +1033,8 @@ export const ModelsPage = {
 
             <div class="gx-panel-stage" :style="{'--panel-direction': driveMode === 'pair' ? 1 : -1}">
               <div :key="driveMode" class="gx-model-driving__body">
-            <template v-if="driveMode === 'single'">
+            <template>
+              <h3>Active models</h3>
               <div class="gx-model-driving__summary" role="group" aria-label="Active models">
                 <div class="gx-model-control gx-model-summary-item">
                   <span class="gx-model-summary-item__meta"><i aria-hidden="true" class="bi bi-cpu"></i> Active Small · On-device</span>
@@ -1060,7 +1061,8 @@ export const ModelsPage = {
               <p class="gx-model-reason">{{ laboratoryEnabled ? 'Small/Big selections are saved as fallback choices. Turn off Laboratory to use them normally at the next start.' : 'Selections take effect the next time the driving model starts.' }}</p>
             </template>
 
-            <div v-else id="gx-model-laboratory" ref="laboratory" class="gx-model-laboratory">
+            <div id="gx-model-laboratory" ref="laboratory" class="gx-model-laboratory">
+              <h3>Model Laboratory</h3>
               <div class="gx-model-driving__foot">
                 <div class="gx-actions gx-tags">
                   <span class="gx-chip">{{ lab ? (lab.chestnutReady ? 'Chestnut ready' : 'Chestnut required') : 'Waiting for device status' }}</span>

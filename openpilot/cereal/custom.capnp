@@ -1045,6 +1045,7 @@ struct AolAxisState @0xfc6241ed8877b611 {
     # Inventory shares the wire's CLOCK_MONOTONIC observed/expiry lease.
     sourcePandaStatesMonoTime @14 :UInt64;
     pandaInventory @15 :List(PandaSlot);
+    teslaCoopTakeover @16 :Bool;
 
     struct PandaSlot {
       slotIndex @0 :UInt16;

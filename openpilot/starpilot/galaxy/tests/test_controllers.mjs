@@ -15,7 +15,7 @@ assert.equal(validControllersStatus({ ...status(), options: [{ key: "x\n", label
 assert.equal(validControllersStatus({ ...status(), lastPress: { deviceId: "hardware-1", code: 65551,
   slot: null, executed: false, message: "Test press detected" } }), true)
 assert.doesNotMatch(BluetoothPage.template, /<ControllersPage/)
-assert.match(BluetoothPage.template, /<BluetoothTabs/)
+assert.doesNotMatch(BluetoothPage.template, /<BluetoothTabs/)
 assert.match(ControllersPage.template, /href="#\/bluetooth"/)
 assert.match(ControllersPage.template, /Test buttons \(20s\)/)
 assert.match(ControllersPage.template, /Press a button for/)

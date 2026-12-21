@@ -153,7 +153,16 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
             card._step()
             if tick <= 600:
               assert saved.get_bool("AlphaLongitudinalEnabled") and not saved.get_bool("OnroadCycleRequested")
-        assert not saved.get_bool("AlphaLongitudinalEnabled") and saved.get_bool("OnroadCycleRequested")
+        assert saved.get_bool("AlphaLongitudinalEnabled") and saved.get_bool("OnroadCycleRequested")
+        from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
+        fresh = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
+        for _ in range(2):
+          fallback, requested = carnival_startup(fresh, True)
+          assert not requested and fallback.pcmCruise and not fallback.openpilotLongitudinalControl
+          assert fallback.alphaLongitudinalAvailable and fallback.safetyConfigs[0].safetyParam == 0x20B0
+          assert CarInterface.startup_owner(fallback, (list, send), requested=requested) is None
+        carnival_stock_hold().unlink()
+        assert carnival_startup(fresh, True) == (fresh, True)
         assert not saved.get_bool("ControlsReady") and startup.stock_monitor is None
         assert card.CP.to_dict() == original_cp and not card.ci_initialized
         assert all(address == 0x730 for address, _, _ in emitted)
