@@ -162,7 +162,7 @@ class TorqueCollectionAdapter:
     vehicle_constructor_baseline = () if is_pid else tuple(controller.native_learning_baseline)
     constructor_baseline = baseline_values(controller)
     constructor_static = () if is_pid else static_values(controller)
-    descriptor = selected_descriptor(cp, factory.interface_class(cp), controller)
+    descriptor = selected_descriptor(cp, factory.interface_class(cp), controller, expected_baseline=evidence.baseline_revision)
     if (
       descriptor is None
       or descriptor.policy != evidence.policy
