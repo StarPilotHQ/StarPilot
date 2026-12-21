@@ -15,5 +15,6 @@ export const MenuTile = {
     <span>{{ title }}</span>
     <small v-if="description">{{ description }}</small>
     <small v-if="availability" class="gx-menu-tile__availability">{{ availability }}</small>
+    <i class="bi bi-chevron-right gx-menu-tile__arrow" aria-hidden="true"></i>
   </button>`,
 }

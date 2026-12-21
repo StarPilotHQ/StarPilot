@@ -666,7 +666,11 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return 401, {'error': 'Sign in failed'}, None
       return 200, {'authenticated': True}, sessions.create(generation)
 
-  browser_assets = WebAssets(WEB)
+  # The marker supports already-running host live wrappers; the explicit flag also
+  # covers --no-autoreload, which deliberately does not create that marker.
+  host_live = os.environ.get('SP_HOST_GALAXY_LIVE') == '1' or (
+    os.environ.get('SP_HOST_PARKED') == '1' and (WEB / 'starpilot-live-version.txt').is_file())
+  browser_assets = WebAssets(WEB, live=host_live)
 
   class Handler(_LocalHTTPHandler):
     def camera_video(self, encoded_name: str, *, combined=False):

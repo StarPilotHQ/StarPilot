@@ -1,5 +1,4 @@
 import { WikiHelp } from './wiki-help.js'
-import { MenuTile } from "./menu-tile.js"
 import { GxNotice } from "./notice.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
@@ -67,9 +66,8 @@ export class CameraSnapshotFeed {
 
 export const CamerasPage = {
   name: "CamerasPage",
-  components: { WikiHelp, GxNotice, BluetoothNotice, GalaxySelect, MenuTile, WhiteBalanceSwitch, BalancedImage },
-  props: { mode: { type: String, required: true }, go: { type: Function, required: true },
-    tools: { type: Array, required: true },
+  components: { WikiHelp, GxNotice, BluetoothNotice, GalaxySelect, WhiteBalanceSwitch, BalancedImage },
+  props: { mode: { type: String, required: true }, embedded: Boolean,
     unauthorized: { type: Function, required: true } },
   data: () => ({ bluetooth: bluetoothConnection(), camera: "cabin", image: "", capturing: false, error: "" }),
   created() { this.snapshots = new CameraSnapshotFeed({ publish: (state) => Object.assign(this.$data, state), unauthorized: this.unauthorized }) },
@@ -84,12 +82,8 @@ export const CamerasPage = {
   watch: { mode() { this.snapshots.stop() } },
   template: `
     <div class="gx-view gx-settings" aria-label="Cameras & Monitoring">
-      <header class="gx-settings__header gx-page-header"><div><h2>Cameras &amp; Monitoring</h2></div><WikiHelp /></header>
-      <div class="gx-grid">
-        <MenuTile v-for="tool in tools" :key="tool.path" :icon="tool.icon" :title="tool.name" :description="tool.description"
-          :disabled="tool.availability === 'local-only' && mode !== 'local'" @select="go(tool.path)" />
-      </div>
-      <section class="gx-card gx-panel gx-stack"><div class="gx-section__header"><i class="bi bi-camera" aria-hidden="true"></i><span class="gx-section__title">Camera Snapshot</span></div>
+      <header v-if="!embedded" class="gx-settings__header gx-page-header"><div><h2>Cameras &amp; Monitoring</h2></div><WikiHelp /></header>
+      <section class="gx-card gx-panel gx-stack"><div v-if="!embedded" class="gx-section__header"><i class="bi bi-camera" aria-hidden="true"></i><span class="gx-section__title">Camera Snapshot</span></div>
         <p>Turn off the vehicle, choose a camera, then take a snapshot.</p>
         <BluetoothNotice v-if="bluetooth" feature="Camera snapshots" />
         <template v-else-if="mode === 'local'">

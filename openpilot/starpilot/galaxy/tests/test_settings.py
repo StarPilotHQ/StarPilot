@@ -379,6 +379,24 @@ class SettingsGatewayTest(SettingsGatewayFixture):
           if row["page"]:
             self.assertIsInstance(row["carVisible"], bool)
 
+  def test_display_exposes_and_saves_appearance_settings(self):
+    from openpilot.starpilot.ui.appearance_preferences import read_visibility
+
+    self.context.value = AuthorityContext(True, None, None)
+    display = self.page("display")
+    appearance = self.page("appearance")
+    self.assertTrue({row["id"] for row in appearance["rows"]}.issubset({row["id"] for row in display["rows"]}))
+    index = next(i for i, row in enumerate(display["rows"]) if row["id"] == "SignalMetrics")
+    intent = self.gateway.preview(display["view"], index, 1, self.session, self.generation)
+    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    self.assertEqual(read_visibility(self.params, "SignalMetrics").raw, b"1")
+    self.assertEqual(next(row for row in self.page("appearance")["rows"] if row["id"] == "SignalMetrics")["value"], "On")
+    display = self.page("display")
+    index = next(i for i, row in enumerate(display["rows"]) if row["id"] == "ReduceBorderAnimations")
+    intent = self.gateway.preview(display["view"], index, 1, self.session, self.generation)
+    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    self.assertEqual(next(row for row in self.page("display")["rows"] if row["id"] == "ReduceBorderAnimations")["value"], "On")
+
   def test_appearance_confirmation_is_source_and_session_bound_without_cp(self):
     from openpilot.starpilot.ui.appearance_preferences import read_visibility
 

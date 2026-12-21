@@ -12,8 +12,6 @@ import { GxNotice } from "./notice.js"
 import { createApp, reactive, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
 import { route, navigate, navigateBack, ensureBackEntry, setRouteLeaveGuard, startRouter } from "./router.js"
 import { loadCatalog } from "./startup.js"
-import { Tools } from "./tools.js"
-import { galaxyTabIndex } from "./bluetooth-tabs.js"
 window.addEventListener("beforeinstallprompt", rememberInstallPrompt)
 installDisclosureMotion()
 
@@ -21,7 +19,8 @@ const Logs = page(() => import("./logs.js").then((module) => module.Logs))
 import { SoftwarePage } from "./software-status.js"
 const NavigationPage = page(() => import("./navigation.js").then((module) => module.NavigationPage))
 const ModelsPage = page(() => import("./models.js").then((module) => module.ModelsPage))
-import { SettingsPage, clearSettingsPages, prefetchSettingsPages } from "./settings.js"
+import { SettingsPage, CONTROL_CATEGORIES, clearSettingsPages, prefetchSettingsPages } from "./settings.js"
+import { FavoritesPage } from "./favorites.js"
 import { SettingsRecoveryPage } from "./settings-recovery.js"
 import { ToggleSearch } from "./toggle-search.js"
 import { SaveFeedback } from "./save-feedback.js"
@@ -29,9 +28,7 @@ import { RestartNeeds } from "./restart-needs.js"
 const FlmPage = page(() => import("./flm.js").then((module) => module.FlmPage))
 import { LocalAuth } from "./auth-client.js"
 import { Home } from "./home.js"
-import { MenuTile } from "./menu-tile.js"
 const LocalRecordingsPage = page(() => import("./record-history.js").then((module) => module.LocalRecordingsPage))
-const CamerasPage = page(() => import("./cameras.js").then((module) => module.CamerasPage))
 const SentryEventsPage = page(() => import("./sentry.js").then((module) => module.SentryEventsPage))
 const VasmPage = page(() => import("./vasm.js").then((module) => module.VasmPage))
 const PipPage = page(() => import("./pip.js").then((module) => module.PipPage))
@@ -49,6 +46,7 @@ const NetworksPage = page(() => import("./networks.js").then((module) => module.
 import { DevicePicker } from "./device-picker.js"
 import { DeviceState } from "./device-state.js"
 import { spawnAmbientStars, pauseStarsOnSlowFirefoxScroll } from "./ambient-stars.js"
+import { createScrollBars, scrollBarsBlocked } from "./scroll-bars.js"
 
 function page(loader) {
   return defineAsyncComponent({
@@ -73,6 +71,7 @@ const state = reactive({
   pageError: "",
   monitorMode: "sample",
   drawerOpen: false,
+  barsHidden: false,
   navPinned: stored(PIN_KEY) === "true",
   theme: stored(THEME_KEY) === "light" ? "light" : "dark",
   searchPage: "",
@@ -96,13 +95,15 @@ const auth = new LocalAuth({ publish: (update) => {
 
 
 createApp({
-  components: { AppDownloadReminder, BottomNav, Home, Tools, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, CamerasPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState, MenuTile },
-  data: () => ({ state, authState, authForm, route, NAV, routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
+  components: { FavoritesPage, AppDownloadReminder, BottomNav, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
+  data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
       (state.monitorMode === "local" && authState.status === "authenticated")).sort((a, b) =>
         Number(a.path === "/galaxy") - Number(b.path === "/galaxy")) },
     currentTool() { return state.tools.find((tool) => this.isActive(tool.path)) },
+    controlsPage() { return route.path.startsWith("/controls/page/") ? route.path.slice("/controls/page/".length) : "" },
+    controlsCategory() { return route.path.startsWith("/controls/category/") ? route.path.slice("/controls/category/".length) : "" },
     drivingSettingsPage() { return drivingPage(route.path) },
     deviceSettingsPage() { return devicePage(route.path) },
     pageName() {
@@ -126,15 +127,12 @@ createApp({
     return false
   },
   watch: { 'route.path'(path, previous) {
+    state.barsHidden = false
+    this.scrollBars?.reset(window.scrollY)
     state.pageError = ""
     if (path !== "/settings") state.searchPage = ""
     else if (route.view.searchPage !== undefined) state.searchPage = route.view.searchPage
-    const nextGalaxy = galaxyTabIndex(path), prevGalaxy = galaxyTabIndex(previous)
-    if (route.direction >= 0 && nextGalaxy >= 0 && prevGalaxy >= 0 && nextGalaxy !== prevGalaxy) {
-      this.routeDirection = nextGalaxy < prevGalaxy ? -1 : 1
-    } else {
-      this.routeDirection = route.direction < 0 || primaryTab(path) < primaryTab(previous) ? -1 : 1
-    }
+    this.routeDirection = route.direction < 0 || primaryTab(path) < primaryTab(previous) ? -1 : 1
   } },
   methods: {
     toggleHaptic,
@@ -177,6 +175,18 @@ createApp({
     sessionExpired() { if (initializing) return; auth.expired(); initialize() },
   },
   mounted() {
+    this.scrollBars = createScrollBars(window.scrollY)
+    this.onPageScroll = () => {
+      const blocked = scrollBarsBlocked(state, document)
+      state.barsHidden = this.scrollBars.scroll(window.scrollY, blocked, state.barsHidden)
+    }
+    this.onPageFocus = event => {
+      if (!event.target.closest?.('.gx-appbar, .blur-nav, .gx-category-picker')) return
+      state.barsHidden = false
+      this.scrollBars.reset(window.scrollY)
+    }
+    window.addEventListener('scroll', this.onPageScroll, { passive: true })
+    window.addEventListener('focusin', this.onPageFocus)
     this.stopLocalization = startLocalization()
     document.documentElement.dataset.theme = state.theme
     document.documentElement.classList.toggle("gx-ios-safari", appDownloadPlatform() === "ios" && navigator.standalone !== true)
@@ -193,6 +203,7 @@ createApp({
       if (back && state.searchPage) { this.returnFromSearch(); return }
       const presentation = this.nextLayoutLeavePresentation
       this.nextLayoutLeavePresentation = "inline"
+      if (this.$refs.activeFavorites?.busy) return
       if (this.$refs.activeLayout) this.$refs.activeLayout.requestLeave(proceed, presentation)
       else if (this.$refs.activeSettings) this.$refs.activeSettings.requestRouteLeave(proceed)
       else if (this.$refs.activeBluetooth) this.$refs.activeBluetooth.requestLeave(proceed, presentation)
@@ -200,6 +211,8 @@ createApp({
     })
   },
   beforeUnmount() {
+    window.removeEventListener('scroll', this.onPageScroll)
+    window.removeEventListener('focusin', this.onPageFocus)
     this.stopLocalization?.()
     reconnectEnabled = false
     clearTimeout(reconnectTimer)
@@ -209,7 +222,7 @@ createApp({
     deviceRestart.stop()
   },
   template: `
-    <div class="gx-app" :class="{'gx-nav-pinned':state.navPinned}" :inert="state.updateRestarting" @change.capture="toggleHaptic">
+    <div class="gx-app" :class="{'gx-nav-pinned':state.navPinned, 'gx-bars-hidden':state.barsHidden}" :inert="state.updateRestarting" @change.capture="toggleHaptic">
       <AppDownloadReminder v-if="route.path === '/' && !state.loading && !state.updateRestarting && (state.monitorMode !== 'local' || authState.status === 'authenticated')" />
       <header class="gx-appbar">
         <button type="button" class="gx-icon-btn gx-appbar__back gx-back-btn" aria-label="Back" @click="routeBack"><i class="bi bi-arrow-left"></i></button>
@@ -229,15 +242,12 @@ createApp({
       <aside class="gx-drawer" :class="{open:state.drawerOpen || state.navPinned}" aria-label="Galaxy navigation">
         <div class="gx-drawer__header"><span class="gx-brand" aria-hidden="true"></span><span class="gx-drawer-title">Galaxy</span><button type="button" class="gx-icon-btn gx-drawer__pin" :aria-pressed="state.navPinned" :aria-label="state.navPinned ? 'Unpin navigation' : 'Pin navigation'" @click="togglePin"><i class="bi" :class="state.navPinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'"></i></button></div>
         <div class="gx-nav-section"><div class="gx-nav-section__title">Main</div>
-          <button v-for="item in NAV.slice(0,3)" :key="item.path" type="button" class="gx-nav-item" :class="{active:isActive(item.path)}" @click="goFromMenu(item.path)"><i class="bi" :class="item.icon"></i><span>{{ item.name }}</span></button>
+          <button v-for="item in NAV.filter(item => item.path !== '/settings')" :key="item.path" type="button" class="gx-nav-item" :class="{active:isActive(item.path)}" @click="goFromMenu(item.path)"><i class="bi" :class="item.icon"></i><span>{{ item.name }}</span></button>
         </div>
-        <div class="gx-nav-section"><div class="gx-nav-section__title">Routes</div><button type="button" class="gx-nav-item" :class="{active:isActive('/recordings')}" @click="goFromMenu('/recordings')"><i class="bi bi-camera-reels"></i><span>Routes</span></button></div>
-        <div class="gx-nav-section"><div class="gx-nav-section__title">Tools</div>
-          <button v-for="tool in visibleTools.filter(tool => tool.path !== '/galaxy')" :key="tool.path" type="button" class="gx-nav-item" :class="{active:isActive(tool.path)}" @click="goFromMenu(tool.path)"><i class="bi" :class="tool.icon"></i><span>{{ tool.name }}</span></button>
-
+        <div class="gx-nav-section gx-nav-section--controls"><div class="gx-nav-section__title">Controls</div>
+          <button v-for="category in CONTROL_CATEGORIES" :key="category.id" type="button" class="gx-nav-item" :class="{active:controlsCategory === category.id}" @click="goFromMenu('/controls/category/' + category.id)"><i class="bi" :class="category.icon"></i><span>{{ category.label }}</span></button>
         </div>
         <div class="gx-nav-footer"><DevicePicker />
-          <button type="button" class="gx-nav-item" :class="{active:isActive('/galaxy')}" @click="goFromMenu('/galaxy')"><i class="bi bi-globe"></i><span>Galaxy Access &amp; Connections</span></button>
         </div>
       </aside>
       <main class="gx-content" :style="{'--route-direction': routeDirection}">
@@ -259,22 +269,23 @@ createApp({
         <GxNotice v-else-if="state.pageError" tone="danger">{{ state.pageError }} <template #actions><button class="gx-btn" @click="reloadPage">Reload page</button></template></GxNotice>
         <Home v-else-if="route.path === '/'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <LocalRecordingsPage v-else-if="isActive('/recordings')" :mode="state.monitorMode" :remote="!authState.localAccess" :unauthorized="sessionExpired" :route-path="route.path" :go="go" />
-        <CamerasPage v-else-if="route.path === '/cameras'" :mode="state.monitorMode" :go="go" :unauthorized="sessionExpired" :tools="currentTool?.children || []" />
+        <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="route.path === '/cameras'" :mode="state.monitorMode" :unauthorized="sessionExpired" initial-section="cameras" :tools="visibleTools" />
         <SentryEventsPage v-else-if="['/cameras/events', '/cameras/sentry-settings'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" :initial-tab="route.path === '/cameras/sentry-settings' ? 'settings' : 'events'" />
         <PipPage v-else-if="route.path === '/cameras/pip'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <LiveCameraPage v-else-if="route.path === '/cameras/live'" :mode="state.monitorMode" :unauthorized="sessionExpired" />
         <VasmPage v-else-if="route.path === '/cameras/vasm'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
-        <Tools v-else-if="route.path === '/tools'" :tools="visibleTools" :mode="state.monitorMode" />
+        <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="route.path === '/tools'" :mode="state.monitorMode" :unauthorized="sessionExpired" :tools="visibleTools" />
         <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="route.path === '/developer/connect'" :mode="state.monitorMode" :unauthorized="sessionExpired" initial-page="developer" initial-section="device" />
         <GalaxyPage v-else-if="route.path === '/galaxy'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <NetworksPage v-else-if="route.path === '/networks'" :go="go" :mode="state.monitorMode" :unauthorized="sessionExpired" />
-        <OnroadLayoutPage ref="activeLayout" v-else-if="['/theme_maker', '/theme_maker/starport', '/appearance'].includes(route.path)" :key="'layout:' + route.path" :projection="route.path === '/theme_maker/starport'" :initial-panel="route.path === '/appearance' ? 'display' : 'widgets'" :mode="state.monitorMode" :unauthorized="sessionExpired" @target="go($event === 'projection' ? '/theme_maker/starport' : '/theme_maker')" @close="routeBack" />
+        <OnroadLayoutPage ref="activeLayout" v-else-if="['/theme_maker', '/theme_maker/starport'].includes(route.path)" :key="'layout:' + route.path" :projection="route.path === '/theme_maker/starport'" :mode="state.monitorMode" :unauthorized="sessionExpired" @target="go($event === 'projection' ? '/theme_maker/starport' : '/theme_maker')" @close="routeBack" />
+        <SettingsPage v-else-if="route.path === '/appearance'" :mode="state.monitorMode" :unauthorized="sessionExpired" initial-page="display" title="Display" :return-to="routeBack" />
         <SettingsRecoveryPage v-else-if="route.path === '/settings/recovery'" :mode="state.monitorMode" :unauthorized="sessionExpired" />
-        <Logs v-else-if="route.path === '/logs' || route.path.startsWith('/logs/') || ['/troubleshoot', '/manage_tmux'].includes(route.path)" :path="route.path === '/troubleshoot' ? '/logs/troubleshoot' : route.path === '/manage_tmux' ? '/logs/tmux' : route.path" :mode="state.monitorMode" :unauthorized="sessionExpired" :local-routes="state.monitorMode === 'local' && authState.localAccess" :tools="currentTool?.children || []" />
+        <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="route.path === '/logs'" :mode="state.monitorMode" :unauthorized="sessionExpired" initial-section="system" :tools="visibleTools" />
+        <Logs v-else-if="route.path.startsWith('/logs/') || ['/troubleshoot', '/manage_tmux'].includes(route.path)" :path="route.path === '/troubleshoot' ? '/logs/troubleshoot' : route.path === '/manage_tmux' ? '/logs/tmux' : route.path" :mode="state.monitorMode" :unauthorized="sessionExpired" :local-routes="state.monitorMode === 'local' && authState.localAccess" />
         <SoftwarePage v-else-if="route.path === '/system'" :mode="state.monitorMode" :unauthorized="sessionExpired" :restarting="baseline => updateRestart.start({ ...baseline, instance: deviceRestart.instance })"
           :preparing="baseline => updateRestart.prepare({ ...baseline, instance: deviceRestart.instance })" :cancel-preparation="() => updateRestart.cancelPreparation()" />
-        <NavigationPage v-else-if="['/navigation', '/navigation/maps', '/navigation/setup'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" :tabs="currentTool?.children || []"
-          :initial-tab="route.path === '/navigation/maps' ? 'maps' : route.path === '/navigation/setup' ? 'setup' : 'route'" />
+        <NavigationPage v-else-if="['/navigation', '/navigation/maps', '/navigation/setup'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" :view="route.path === '/navigation/maps' ? 'maps' : route.path === '/navigation/setup' ? 'setup' : 'destination'" />
         <ModelsPage v-else-if="['/manage_models', '/model_laboratory'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :focus="route.path === '/model_laboratory' ? 'laboratory' : ''" />
         <BluetoothPage ref="activeBluetooth" v-else-if="['/bluetooth', '/bluetooth/uniden'].includes(route.path)" :uniden-settings="route.path === '/bluetooth/uniden'" :key="'bluetooth:' + route.path" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <ControllersPage v-else-if="route.path === '/bluetooth/controllers'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
@@ -286,8 +297,11 @@ createApp({
         <DrivingPage v-else-if="route.path === '/driving'" :mode="state.monitorMode" :go="go" />
         <LongitudinalCurvesPage v-else-if="route.path === '/driving/longitudinal-curves'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="drivingSettingsPage" :key="drivingSettingsPage" :mode="state.monitorMode" :unauthorized="sessionExpired" :initial-page="drivingSettingsPage" :title="'Driving settings · ' + drivingSettingsPage.replaceAll('_', ' ')" :return-to="returnToDriving" />
+        <FavoritesPage ref="activeFavorites" v-else-if="controlsPage === 'favorites'" :mode="state.monitorMode" :unauthorized="sessionExpired" @close="routeBack" />
+        <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="controlsPage" :key="controlsPage" :mode="state.monitorMode" :unauthorized="sessionExpired" :initial-page="controlsPage" :title="'Controls'" :return-to="routeBack" />
+        <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="controlsCategory" :key="controlsCategory" :mode="state.monitorMode" :unauthorized="sessionExpired" :initial-section="controlsCategory" :tools="visibleTools" />
         <SettingsPage @nested="ensureBackEntry" ref="activeSettings" v-else-if="route.path === '/settings'" :key="state.searchPage || 'hub'" :mode="state.monitorMode" :unauthorized="sessionExpired"
-          :initial-page="state.searchPage || 'hub'" :return-to="state.searchPage ? returnFromSearch : null" />
+          :initial-page="state.searchPage || 'hub'" :tools="visibleTools" :return-to="state.searchPage ? returnFromSearch : null" />
         <FlmPage v-else-if="['/tuning', '/tuning/flm', '/tuning/plots'].includes(route.path)" :initial-view="route.path === '/tuning/plots' ? 'plots' : 'overview'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <GxState v-else :title="pageName">This capability is unavailable in this build. No operation was attempted.</GxState>
       </div></Transition></div></main>

@@ -179,7 +179,7 @@ assert.match(SettingsPage.template, /Configure lane-change assistance, signal ti
 assert.match(SettingsPage.template, /Adjust acceleration, braking and following for each driving personality\./)
 assert.match(SettingsPage.template, /Tune low-speed following and jerk, blending toward Aggressive at higher speeds\./)
 const app = (await import('node:fs')).readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
-assert.match(app, /:initial-panel="route\.path === '\/appearance' \? 'display' : 'widgets'"/)
+assert.match(app, /route\.path === '\/appearance'"[^\n]*initial-page="display"/)
 const pageRows = SettingsPage.computed.visibleRows.call({ state: { data: { rows: [
   { label: "SLC", value: "Off", reason: "" }, { label: "Lane Centering", value: "On", reason: "" },
 ] } } })
@@ -455,11 +455,11 @@ htmlFeed.stop()
 
 const sections = (await import('../web/js/settings.js')).SETTINGS_SECTIONS
 assert(!sections.some(section => section.id === 'developer'))
-assert.equal(sections.at(-1).id, 'device')
-assert.equal(sections.at(-1).label, 'Device & System')
+assert.equal(sections.at(-1).id, 'connections')
+assert.equal(sections.at(-1).label, 'Connections')
 assert(!sections.some(section => section.id === 'localization'))
 assert(sections.find(section => section.id === 'device').pages.includes('localization'))
-assert(sections.find(section => section.id === 'device').pages.includes('starport_options'))
+assert(sections.find(section => section.id === 'connections').pages.includes('starport_options'))
 assert(!sections.find(section => section.id === 'longitudinal').pages.includes('driving_options'))
 assert.match(SettingsPage.template, /state.data\?\.page === 'data'/)
 
@@ -527,7 +527,7 @@ assert.equal(brakeRows[0].row.label, "Disengage AOL on Brake")
   assert.equal(timers.size, 0)
   const device = SETTINGS_SECTIONS.find(section => section.id === "device")
   const rows = SettingsPage.computed.visibleRows.call({initialPage:'hub', activeSection:device, state:{query:'', data:{page:'hub',rows:[]}}})
-  assert.deepEqual(rows.map(({row})=>row.page), ['power','data','starport_options','browser_preferences','localization','developer'])
+  assert.deepEqual(rows.map(({row})=>row.page), ['power','browser_preferences','localization','developer'])
   feed.stop()
 }
 

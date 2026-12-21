@@ -1,7 +1,7 @@
 """Restart reminders: which saved changes wait for the car or the comma to restart, and what clears them."""
 import pytest
 
-from openpilot.starpilot.galaxy.restart_needs import CAR, COMMA, PendingRestarts, need, same_value, tracked
+from openpilot.starpilot.galaxy.restart_needs import CAR, COMMA, PendingRestarts, need, same_value, tracked, with_cloud_restart
 
 
 class Rig:
@@ -88,3 +88,17 @@ def test_an_unreadable_file_is_treated_as_empty(rig):
   assert rig.waiting() == []
   assert rig.record('TeslaCoopSteering', 'Off', 'On') == CAR
   assert rig.waiting() == [('TeslaCoopSteering', CAR)]
+
+
+def test_host_preview_hides_and_does_not_change_persisted_reminders(rig, monkeypatch):
+  rig.record('IgnoreIgnitionLine', 'Off', 'On')
+  existing = rig.path.read_bytes()
+  for key, value in {'SP_HOST_RUNTIME': '1', 'SP_HOST_PARKED': '1',
+                     'OPENPILOT_PREFIX': 'host-test', 'SP_HOST_PREFIX': 'host-test'}.items():
+    monkeypatch.setenv(key, value)
+  assert rig.restarts.status() == {'items': [], 'carOn': None}
+  assert rig.record('AlphaLongitudinalEnabled', 'Off', 'On') is None
+  assert with_cloud_restart(rig.restarts.status(), lambda: {'restartRequired': True})['items'] == []
+  assert rig.path.read_bytes() == existing
+  monkeypatch.delenv('SP_HOST_PARKED')
+  assert rig.waiting() == [('IgnoreIgnitionLine', COMMA)]

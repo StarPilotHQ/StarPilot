@@ -49,16 +49,19 @@ assert.equal(NavigationPage.computed.statusLabel.call({ data: { ...snapshot(), s
   state.data.network = 'offline'
   state.stale = true
   assert.equal(NavigationPage.computed.offline.call(state), false)
-  const paths = [], page = { tab: 'route', go: path => paths.push(path) }
-  NavigationPage.methods.selectTab.call(page, 'maps')
-  assert.equal(page.tab, 'maps')
-  assert.deepEqual(paths, ['/navigation/maps'])
-  NavigationPage.methods.selectTab.call(page, 'route')
-  assert.equal(page.tab, 'route')
-  assert.equal(paths.at(-1), '/navigation')
-  assert.equal(NavigationPage.data.call({initialTab:'maps'}).tab, 'maps')
-  NavigationPage.watch.initialTab.call(page, 'maps')
-  assert.equal(page.tab, 'maps')
+  const sections = [], destinations = []
+  const page = { view: 'maps', $nextTick: callback => callback(), $refs: {
+    section_maps: { scrollIntoView: () => sections.push('maps') },
+  }, go: path => destinations.push(path) }
+  NavigationPage.methods.openSection.call(page, 'maps')
+  assert.deepEqual(sections, ['maps'])
+  NavigationPage.methods.openSection.call(page, 'setup')
+  assert.deepEqual(destinations, ['/navigation/setup'])
+  NavigationPage.methods.openSection.call({ view: 'destination', go: path => destinations.push(path) }, 'setup')
+  assert.equal(destinations.at(-1), '/navigation/setup')
+  assert.match(NavigationPage.template, /v-if="view === 'destination'" ref="section_route"/)
+  assert.match(NavigationPage.template, /v-if="view === 'maps'" ref="section_maps"/)
+  assert.match(NavigationPage.template, /v-if="view === 'setup'" ref="section_setup"/)
 }
 
 function setup() {
@@ -252,7 +255,7 @@ console.log("Local HTTP search UUID fallback passed")
   assert.deepEqual(actions[0], ['configure', { patch: { token: 'pk.example', enabled: true } }])
   page.token = 'pk.replacement'; await NavigationPage.methods.saveKey.call(page, false)
   assert.deepEqual(actions[1], ['configure', { patch: { token: 'pk.replacement' } }])
-  assert.ok(NavigationPage.template.includes("selectTab('setup')"))
+  assert.ok(NavigationPage.template.includes("openSection('setup')"))
   assert.ok(NavigationPage.template.includes('Save key'))
   assert.ok(NavigationPage.template.includes('<BluetoothNotice v-if="bluetooth" feature="Map preview"'))
   assert.ok(NavigationPage.template.includes('<NavigationMap v-else-if="ready"'))

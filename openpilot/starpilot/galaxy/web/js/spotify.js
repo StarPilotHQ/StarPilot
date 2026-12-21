@@ -6,7 +6,6 @@ import { connectionError } from "./polling.js"
 import { uploadPackage, packageInstallChecks, PackageChecks, PackageUploadProgress,
   packageInstallComputed, packageInstallMethods, packageInstallState } from "./package-install.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
-import { BluetoothTabs } from "./bluetooth-tabs.js"
 
 const ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/
 export const DOWNLOAD_PAGE = "https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
@@ -251,7 +250,7 @@ export class SpotifyFeed {
 }
 
 export const SpotifyPage = {
-  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxDialog, GxNotice, GalaxySettingRow, BluetoothTabs },
+  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxDialog, GxNotice, GalaxySettingRow },
   props: {
     mode: { type: String, required: true },
     unauthorized: { type: Function, required: true },
@@ -419,7 +418,7 @@ export const SpotifyPage = {
         <h2>Spotify & Phone Audio</h2>
         <p>Play Spotify on your comma, or send music from your phone through the comma to your car.</p>
       </div><WikiHelp /></header>
-      <BluetoothTabs active="spotify" :go="go" />
+
       <GxNotice tone="danger" v-if="error && setup">{{ error }}</GxNotice>
       <GxNotice v-if="!setup" :busy="!error" :tone="error ? 'danger' : 'info'">{{ error || "Checking Spotify setup… Reconnecting automatically…" }}</GxNotice>
 

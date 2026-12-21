@@ -24,7 +24,7 @@ from openpilot.starpilot.galaxy.localization_settings import LocalizationSetting
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
-from openpilot.starpilot.ui.appearance_owner import AppearanceOwner, LABELS as APPEARANCE_LABELS
+from openpilot.starpilot.ui.appearance_owner import AppearanceOwner, BORDER_MOTION, LABELS as APPEARANCE_LABELS
 from openpilot.starpilot.ui.display_owner import AUTO_PREFIX as DISPLAY_AUTO_PREFIX, DisplayOwner, LABELS as DISPLAY_LABELS
 from openpilot.starpilot.ui.sounds_owner import SoundsOwner
 from openpilot.starpilot.ui.power_owner import PowerOwner, HOURS, VOLTS, POWER_KEYS, confirm_question as power_question
@@ -874,7 +874,10 @@ class SettingsGateway:
                                           metric=ctx.metric, configure_while_driving=True)
       return replace(state, title="Power & Cooling", rows=rows + tuple(cooling.rows))
     if page == "display":
-      return self._display_owner(ctx).snapshot(Profile.COMPACT if HARDWARE.get_device_type() == "mici" else Profile.LARGE)
+      state = self._display_owner(ctx).snapshot(Profile.COMPACT if HARDWARE.get_device_type() == "mici" else Profile.LARGE)
+      appearance = self._appearance_owner(ctx).snapshot(Profile.COMPACT, include_large=True)
+      motion = self._appearance_owner(ctx).snapshot(Profile.COMPACT)
+      return replace(state, rows=state.rows + appearance.rows + tuple(row for row in motion.rows if row.key in BORDER_MOTION))
     if page == "pip":
       return self._pip_owner(ctx).snapshot(include_editor=True)
     if page == "sentry":
@@ -1172,6 +1175,8 @@ class SettingsGateway:
     if intent.page == "power" and intent.request.key != AGGRESSIVE_COOLING_KEY:
       return self._power_owner(ctx, live=True, session_valid=session_valid).apply(_power_request(intent.request))
     if intent.page == "display":
+      if intent.request.key in APPEARANCE_LABELS or intent.request.key in BORDER_MOTION or intent.request.key == "CameraView":
+        return self._appearance_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
       return self._display_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "sentry":
       return self._sentry_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)

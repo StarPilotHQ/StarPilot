@@ -61,7 +61,7 @@ const cards = LocalRecordingsPage.computed.routeCards.call({ query: "", data: { 
 assert.equal(cards[0].routeId, current)
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 assert.match(app, /<LocalRecordingsPage v-else-if="isActive\('\/recordings'\)" :mode="state.monitorMode" :remote="!authState.localAccess"/)
-assert.match(app, /<div class="gx-nav-section"><div class="gx-nav-section__title">Routes<\/div><button[^>]*@click="goFromMenu\('\/recordings'\)"/)
+assert.match(app, /v-for="item in NAV"[^>]*@click="goFromMenu\(item.path\)"/)
 assert.doesNotMatch(app, /Routes are unavailable through the Galaxy tunnel/)
 assert.match(app, /<BottomNav :path="route.path" @navigate="go"/)
 assert.doesNotMatch(BottomNav.template, /disabled|localAccess/)

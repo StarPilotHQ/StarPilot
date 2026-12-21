@@ -1,15 +1,18 @@
 export const NAV = Object.freeze([
   { name: "Home", path: "/", icon: "bi-house-fill" },
-  { name: "Toggles", path: "/settings", icon: "bi-toggle-on" },
-  { name: "Tools", path: "/tools", icon: "bi-tools" },
+  { name: "Controls", path: "/settings", icon: "bi-toggle-on" },
+  { name: "Navigation", path: "/navigation", icon: "bi-signpost-split" },
+  { name: "Updates", path: "/system", icon: "bi-arrow-repeat" },
   { name: "Routes", path: "/recordings", icon: "bi-camera-reels" },
 ])
 
 export function primaryTab(path) {
   if (path === "/") return 0
-  if (path === "/settings" || path.startsWith("/settings/")) return 1
-  if (path === "/recordings" || path.startsWith("/recordings/")) return 3
-  return 2
+  if (path === "/navigation") return 2
+  if (path === "/system") return 3
+  if (path === "/settings" || path.startsWith("/settings/") || path.startsWith("/controls/")) return 1
+  if (path === "/recordings" || path.startsWith("/recordings/")) return 4
+  return 1
 }
 
 export const BottomNav = {

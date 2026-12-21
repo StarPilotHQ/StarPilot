@@ -1,5 +1,4 @@
 import { abortable } from "./polling.js"
-import { BluetoothTabs } from "./bluetooth-tabs.js"
 import { guardUnload } from "./unload-guard.js"
 import { GxNotice } from "./notice.js"
 import { reportSave } from "./save-feedback.js"
@@ -128,7 +127,7 @@ export class ControllersFeed {
 }
 
 export const ControllersPage = {
-  components: { GxNotice, BluetoothTabs },
+  components: { GxNotice },
   props: { go: { type: Function, default: path => { location.hash = path } }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   setup(props) {
     const state = reactive({ status: null, busy: false, error: "", draft: null })
@@ -194,7 +193,7 @@ export const ControllersPage = {
   template: `
     <section class="gx-driving" aria-label="Controllers">
       <header class="gx-settings__header gx-page-header"><div><h2>Controllers</h2><p>Assign buttons and test your connected controllers.</p></div></header>
-      <BluetoothTabs active="controllers" :go="go" />
+
     <section class="gx-card gx-controllers" aria-label="Controller Buttons" :inert="state.busy" :aria-busy="state.busy || undefined">
       <div class="gx-section__header"><i class="bi bi-controller" aria-hidden="true"></i><span class="gx-section__title">Controller Buttons</span></div>
       <div class="gx-panel gx-stack">
