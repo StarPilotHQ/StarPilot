@@ -201,3 +201,50 @@ def test_headless_context_draws_without_a_window():
   with patch('openpilot.starpilot.ui.status_edge.rl.is_window_ready', return_value=False):
     assert StatusEdge(headless_context=True)._gl_ready()
     assert not StatusEdge()._gl_ready()
+
+
+@pytest.mark.parametrize("compact", [True, False])
+@pytest.mark.parametrize("reduce, disable", [(False, False), (True, False), (False, True), (True, True)])
+def test_border_preferences_keep_gradients_and_side_indicators(monkeypatch, compact, reduce, disable):
+  from types import SimpleNamespace
+  from openpilot.starpilot.ui import status_edge as border
+
+  now = 0.
+  edge = border.StatusEdge(compact_boost=compact)
+  edge.diagonal = PHASE
+  monkeypatch.setattr(border, "rl", SimpleNamespace(get_time=lambda: now, cpu=SimpleNamespace(software=True),
+                                                  Color=border.rl.Color))
+  preferences = {"reduceBorderAnimations": reduce, "disableBorderAnimations": disable}
+  halves = (border.rl.Color(255, 0, 0, 255), None)
+  samples = []
+
+  def capture(rect, stroke, roundness, role, warning, single_lap, pulse, sides, animate):
+    assert sides is halves
+    edge._update_sweep(role, False, single_lap, animate)
+    samples.append(pulse)
+
+  monkeypatch.setattr(edge, "_draw_software", capture)
+
+  def frame(role, **kwargs):
+    edge.draw(None, 10, 6, border.rl.Color(*role, 255), False, halves=halves, customization=preferences, longitudinal_active=True, **kwargs)
+
+  frame(OFF)
+  frame(border.CRUISE, boost=True)
+  assert (edge.sweep.started is None) == disable
+  now = .25
+  frame(border.CRUISE, boost=True)
+  assert (samples[-1] < 0.) == (not disable)
+  now = 1.25 * LAP
+  frame(border.CRUISE)
+  assert (edge.sweep.started is None) == (reduce or disable)
+  if reduce or disable:
+    np.testing.assert_array_equal(edge.sweep.pixels[:, :3], edge.sweep.static)
+  frame(border.CRUISE, curvature=.02)
+  now += .16
+  frame(border.CRUISE, curvature=.02)
+  assert edge.sweep.role == border.EXPERIMENTAL
+  assert (samples[-1] > 0.) == (not disable)
+  preferences["disableBorderAnimations"] = True
+  frame(border.CRUISE, curvature=.02)
+  assert edge.sweep.started is None
+  np.testing.assert_array_equal(edge.sweep.pixels[:, :3], edge.sweep.static)

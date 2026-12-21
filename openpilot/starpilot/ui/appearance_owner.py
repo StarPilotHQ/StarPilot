@@ -32,6 +32,12 @@ LABELS = {
 }
 
 
+BORDER_MOTION = {
+  "ReduceBorderAnimations": ("reduceBorderAnimations", "Reduce border animations", "Sweep once per change. Border glows still play."),
+  "DisableBorderAnimations": ("disableBorderAnimations", "Turn off border animations", "Keep the gradient without sweeps or glow. Overrides Reduce."),
+}
+
+
 class AppearanceOwner:
   def __init__(self, params, parked: Callable[[], bool], vehicle_params=lambda: None):
     self.params = params
@@ -107,6 +113,11 @@ class AppearanceOwner:
     raw, document = self._motion_source()
     # Galaxy edits this same switch in its per-screen widget editor.
     if not include_large:
+      for key, (field, label, hint) in BORDER_MOTION.items():
+        rows += (FeatureRow(key, label, ("On" if document.get(field) else "Off") if document is not None else "Unavailable",
+                            source=raw, choices=("Off", "On"), available=parked and document is not None, default_value="Off",
+                            reason="Repair the saved layout in Colors & Layout" if document is None else
+                                   "Turn off the car and wait for Offroad to change border animations." if not parked else hint),)
       rows += (FeatureRow(f"TurnByTurn:{profile}", "Turn-by-turn",
                           ("On" if document["layouts"][str(profile)]["nav_card"]["enabled"] else "Off") if document is not None else "Unavailable",
                           source=raw, choices=("Off", "On"), available=parked and document is not None, default_value="On",
@@ -206,11 +217,18 @@ class AppearanceOwner:
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
       return result.committed and result.verified
-    if request.key == 'ReduceMotion':
+    if request.key == 'ReduceMotion' or request.key in BORDER_MOTION:
       raw, document = self._motion_source()
       if document is None or request.expected != raw or request.value not in ('Off', 'On'):
         return False
-      document['reduceMotion'] = request.value == 'On'
+      if request.key == 'ReduceMotion':
+        document['reduceMotion'] = request.value == 'On'
+      else:
+        field = BORDER_MOTION[request.key][0]
+        if request.value == 'On':
+          document[field] = True
+        else:
+          document.pop(field, None)
       result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
