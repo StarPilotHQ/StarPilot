@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import math
 import time
 import uuid
 
+from openpilot.starpilot.navigation import nav_log
+from openpilot.starpilot.navigation.arrival_spot import ArrivalSpots, ending_at_spot, left_road_at
 from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError, ROUTE_AVOIDANCES
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
 from openpilot.starpilot.navigation.phone_check import PhoneRouteCheck
@@ -29,6 +32,10 @@ OFF_ROUTE_NS = 2_000_000_000    # off the route this long reroutes
 SLOW_OFF_ROUTE_NS = 8_000_000_000  # ...or this long when slower than SLOW_MPS (garages, lots)
 JOINED_M = 25.                  # this close to the line, the car has joined the route
 UNJOINED_REROUTE_M = 300.       # before joining, only this far from where the route starts reroutes (leaving a garage or lot)
+TRAIL_STEP_M = 4.               # the car's own trail, kept to find where it left the road at a destination
+TRAIL_POINTS = 200
+LEFT_PLACE_M = 400.             # this far from the destination again, the car did not park there
+TRAIL_LOST_NS = 60_000_000_000  # the car went on this long without a fix before it was switched off: where it parked is unknown
 
 
 def location(sm, now_ns: int, phone_fix=None):
@@ -81,6 +88,12 @@ class RouteRuntime:
     self.phone_route = None
     self.phone_dropped = False
     self.phone_check = PhoneRouteCheck(owner.root / 'phone-trips')
+    self.spots = ArrivalSpots(owner.root)
+    self.trail = deque(maxlen=TRAIL_POINTS)
+    self.trail_drive = 0
+    self.trail_off_since = 0
+    self.trail_seen = 0
+    self.arrival = None
 
   def update(self, now_ns: int, position, drive_id: int) -> dict:
     if position is not None:
@@ -103,7 +116,7 @@ class RouteRuntime:
     exclusions = tuple(value for key, value in ROUTE_AVOIDANCES.items() if settings[key])
     credentials = (settings['token'], settings['googleKey'] if settings['routeProvider'] == 'google' else '')
     key = (settings['enabled'], hashlib.sha256('\0'.join(credentials).encode()).digest(), destination_key,
-           drive_id, exclusions, settings['routeProvider'], settings['routingRevision'])
+           drive_id, exclusions, settings['routeProvider'], settings['routingRevision'], settings['arrivalSpots'])
     if key != self.key:
       self.key, self.route = key, None
       self.routes = []
@@ -114,6 +127,7 @@ class RouteRuntime:
         self.phone_check.stop('cleared')
       self.phone_trip = self.phone_route = None
       self.phone_dropped = False
+    self._follow_arrival(now_ns, position, drive_id, settings)
     # A saved origin can draw a preview, but a fresh fix must calculate its own route.
     if position is not None and self.preview_only:
       self.route, self.routes = None, []
@@ -132,8 +146,8 @@ class RouteRuntime:
       except (ValidationError, OSError, ValueError):
         route = None
       if self.fetch_key == self.key:
-        self.routes = getattr(route, 'alternatives', [route]) if route is not None else []
-        self.route = route
+        self.routes = self._ending_at_spot(getattr(route, 'alternatives', [route]), settings) if route is not None else []
+        self.route = self.routes[0] if self.routes else None
         if self.routes:
           self.owner.record_routes(settings['revision'], self.routes)
         self.retry_after = now_ns + 30_000_000_000 if route is None else 0
@@ -304,6 +318,61 @@ class RouteRuntime:
         self.drive_start_pending = False
         parked = parked or self._near_destination(settings, position[1])
     return parked
+
+  def _ending_at_spot(self, routes: list, settings) -> list:
+    """Routes to a place the car has parked at before end where it left the road then."""
+    try:
+      selected = settings['destination']
+      spot = self.spots.spot((selected['longitude'], selected['latitude'])) if settings['arrivalSpots'] else None
+      if spot is None:
+        return routes
+      moved = [ending_at_spot(route, spot) for route in routes]
+      if moved[0] is not None:
+        nav_log.post('navd', 'arrival_spot', used=True, moved_m=round(moved[0].cumulative[-1] - routes[0].cumulative[-1]))
+      return [new or route for new, route in zip(moved, routes, strict=True)]
+    except Exception:
+      return routes
+
+  def _follow_arrival(self, now_ns: int, position, drive_id: int, settings) -> None:
+    """Keeps the car's trail and the route it was guided along near a destination; a drive that ends there saves
+    where the car left the road."""
+    if drive_id != self.trail_drive:
+      if not drive_id:
+        self.trail_off_since = self.trail_off_since or now_ns
+        if now_ns - self.trail_off_since < DRIVE_END_NS:
+          return
+        self._save_spot(settings)
+      self.trail.clear()
+      self.trail_drive, self.trail_off_since, self.arrival = drive_id, 0, None
+    self.trail_off_since = 0
+    if not drive_id or position is None or not 0 < position[0] <= now_ns <= position[0] + GPS_MAX_AGE_NS:
+      return
+    here = position[1]
+    self.trail_seen = now_ns
+    if not self.trail or distance(self.trail[-1], here) >= TRAIL_STEP_M:
+      self.trail.append(here)
+    selected = settings['destination']
+    if selected is not None:
+      pin = (selected['longitude'], selected['latitude'])
+      if self.arrival is not None and self.arrival[0] != pin:
+        self.arrival = None
+      if self.route is not None and self.route is not self.phone_route and distance(here, pin) < PARKED_RADIUS_M:
+        self.arrival = (pin, self.route)
+    if self.arrival is not None and distance(here, self.arrival[0]) > LEFT_PLACE_M:
+      self.arrival = None
+
+  def _save_spot(self, settings) -> None:
+    try:
+      if self.arrival is None or not settings['arrivalSpots'] or self.trail_off_since - self.trail_seen > TRAIL_LOST_NS:
+        return
+      (pin, route), trail = self.arrival, list(self.trail)
+      left = left_road_at(route, trail)
+      if left is not None:
+        self.spots.save(pin, left.spot, lambda: self.owner.read()['arrivalSpots'])
+        nav_log.post('navd', 'arrival_spot', saved=True, moved_m=round(left.along - route.cumulative[-1]),
+                     parked_m=round(distance(trail[-1], left.spot)))
+    except Exception:
+      pass
 
   def _end_route(self, revision: str) -> None:
     # Once per destination; a concurrent change (new destination, Galaxy edit) wins over arrival.

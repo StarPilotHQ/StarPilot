@@ -52,6 +52,7 @@ export function validNavigation(value) {
       !Number.isInteger(value.selectedRoute) || value.selectedRoute < 0 || value.selectedRoute > 2)) return false
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
+    (value.arrivalSpots === undefined || typeof value.arrivalSpots === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
@@ -613,6 +614,12 @@ export const NavigationPage = {
             <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
             </template>
           </div>
+        </section>
+        <section v-if="data?.arrivalSpots !== undefined" class="gx-card gx-navigation__section">
+          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Remember where I park</strong>
+            <small class="gx-note">When you switch the car off at a place you navigated to, the comma saves where you left the road. The next route there ends at that spot, so it slows for your driveway instead of the map's pin. Saved on this device only. Turning this off deletes the saved spots.</small></span>
+            <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Remember where I park" :checked="!!data.arrivalSpots" :disabled="!available"
+              @change="$event.target.checked=!!data.arrivalSpots; reportSave(() => client.action('configure', {patch: {arrivalSpots: !data.arrivalSpots}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
         </section>
 
         <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasKey }">

@@ -303,3 +303,10 @@ console.log("Local HTTP search UUID fallback passed")
   console.log("Shared places: comma lookup, 400 query search, navigation turned on, Google source and key test summary passed")
 }
 await import("./test_navigation_map.mjs")
+
+for (const arrivalSpots of [true, false, undefined]) assert(validNavigation({ ...snapshot(), arrivalSpots }))
+for (const arrivalSpots of ["true", 1, null]) assert(!validNavigation({ ...snapshot(), arrivalSpots }))
+assert.match(NavigationPage.template, /Remember where I park/)
+assert.match(NavigationPage.template, /patch: \{arrivalSpots: !data.arrivalSpots\}/)
+assert.match(NavigationPage.template, /v-if="data\?\.arrivalSpots !== undefined"/)
+console.log("Remember where I park toggle passed")
