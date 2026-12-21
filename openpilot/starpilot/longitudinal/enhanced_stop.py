@@ -155,6 +155,7 @@ class StopPlan:
   model_approach_age_s: float | None = None
   sign_approach_decel: float | None = None
   model_sign_accel: float | None = None
+  queue_creep: bool = False
 
 
 class EnhancedStop:

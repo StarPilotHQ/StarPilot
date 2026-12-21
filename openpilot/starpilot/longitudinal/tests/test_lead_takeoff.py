@@ -407,3 +407,79 @@ def test_only_corolla_projects_track_swap_tolerance(fingerprint, tolerant):
   observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
                      now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
   assert observed is not None and observed.track_swap_tolerant is tolerant
+
+
+def queue_frame(tick, **changes):
+  lead = Lead(0, 42, True, .99, 5.6 + tick * .05, .8, 0., .1)
+  return frame(tick, leads=(replace(lead, **changes),), queue_creep=True, mpc_accel=.35, model_accel=-.12)
+
+
+def test_queue_creep_requires_sustained_opening_and_never_uses_breakaway():
+  policy = LeadTakeoff()
+  for tick in range(8):
+    assert policy.step(True, queue_frame(tick), -.12, True) == (-.12, True)
+  for tick, cap in enumerate((2., .13, .09), 8):
+    assert policy.step(True, replace(queue_frame(tick), acceleration_max=cap), -.12, True) == (
+      (min(.18, cap), False) if cap >= .1 else (-.12, True))
+  assert policy.hold_floor is None and not policy.release_until
+
+
+@pytest.mark.parametrize('change', [dict(speed=0.), dict(acceleration=-.5), dict(distance=5.9), dict(track_id=43),
+                                   dict(lateral=1.), dict(radar=False), dict(probability=.8), dict(distance=9.)])
+def test_queue_creep_requires_same_moving_radar_lead(change):
+  policy = LeadTakeoff()
+  for tick in range(9):
+    policy.step(True, queue_frame(tick), -.12, True)
+  assert policy.step(True, queue_frame(9, **change), -.12, True) == (-.12, True)
+
+
+@pytest.mark.parametrize('change', [dict(standstill=False), dict(mpc_accel=-.01), dict(model_accel=-.4),
+                                   dict(eligible=False), dict(blocked=True), dict(model_ns=NOW)])
+def test_queue_creep_immediately_yields_to_native_guards(change):
+  policy = LeadTakeoff()
+  for tick in range(9):
+    policy.step(True, queue_frame(tick), -.12, True)
+  assert policy.step(True, replace(queue_frame(9), **change), -.12, True) == (-.12, True)
+  assert policy.step(False, queue_frame(10), -.12, True) == (-.12, True)
+
+
+@pytest.mark.parametrize('veto', ['none', 'light', 'brake', 'track', 'no_motion', 'no_radar', 'no_vision', 'no_stop'])
+@pytest.mark.parametrize('enhanced', [False, True])
+def test_stopped_queue_projection(tmp_path, veto, enhanced):
+  from openpilot.common.params import Params
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
+  from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
+
+  params = Params(str(tmp_path))
+  params.put_bool('ForceStops', enhanced, block=True)
+  cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
+  cp.openpilotLongitudinalControl = True
+  owner = EnhancedStopRuntime(params)
+  policy = LeadTakeoff()
+  for tick in range(20):
+    sm = StopFrame(tick, horizon=15., stopped=True)
+    sm['selfdriveState'].enabled = True
+    sm['carState'].vEgoRaw = 0.
+    sm['carState'].brakePressed = veto == 'brake' and tick >= 8
+    model = sm['modelV2']
+    model.action.shouldStop = True
+    model.action.desiredAcceleration = -.12
+    lead = sm['radarState'].leadOne
+    lead.present, lead.radar, lead.modelProb = True, veto != 'no_radar', .99
+    lead.radarTrackId = 42 if veto != 'track' or tick < 6 else 43
+    lead.vLead = .8 if tick >= 4 or veto == 'no_stop' else 0.
+    lead.dRel = 5.5 if veto == 'no_motion' else 5.5 + .05 * tick
+    model.leadsV3 = [dict(prob=.99, x=[lead.dRel + 1.52], y=[0.], v=[.6])] if veto != 'no_vision' else []
+    if veto == 'light' and tick == 5:
+      owner.light.committed = True
+    now = sm.stamp + 1_000_000
+    plan = owner.sample(sm, cp, now_ns=now, now_boot_ns=now + 2_000_000_000,
+                        drive_id=STOP_DRIVE, follow_seconds=1.45, traffic_mode=False, takeoff_enabled=True)
+    current = project(sm, cp, now_ns=now, drive_id=STOP_DRIVE, stop_plan=plan, acceleration_max=2., mpc_accel=.35, follow_seconds=1.45)
+    output = policy.step(True, current, -.12, True)
+    if veto != 'none':
+      assert output == (-.12, True)
+  if veto == 'none':
+    assert output == (.18, False), (plan, current)

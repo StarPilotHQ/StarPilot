@@ -51,6 +51,7 @@ class Frame:
   blocked: bool = False
   maximum_breakaway: bool = True
   track_swap_tolerant: bool = False
+  queue_creep: bool = False
 
 
 def confident(lead, speed):
@@ -86,6 +87,7 @@ class LeadTakeoff:
     self.release_since = None
     self.release_until = 0
     self.previous_should_stop = False
+    self.queue_start = None
 
   def step(self, enabled, frame: Frame | None, target, should_stop):
     # Keep the native numeric/type path untouched when the preference is absent.
@@ -119,6 +121,28 @@ class LeadTakeoff:
     self.key = key
     self.last_lead = (lead.distance, lead.speed)
     self.last_ns, self.last_model_ns = f.now_ns, f.model_ns
+    if f.queue_creep:
+      # Require the same centered lead to pull away over successive fresh samples.
+      # Never inherit normal launch boost or its hold timer for a queue adjustment.
+      self.hold_floor = None
+      self.confident_since = self.creep_since = self.release_since = None
+      self.hold_until = self.release_until = 0
+      self.previous_should_stop = False
+      if (swapped or not f.standstill or f.speed > .1 or not should_stop or not lead.radar or lead.track_id < 0 or
+          not .95 <= lead.probability <= 1. or abs(lead.lateral) > .5 or not 4.5 <= lead.distance <= 8. or
+          not .5 <= lead.speed <= 1.5 or lead.acceleration < -.2 or min(target, f.model_accel) < -.2 or
+          f.mpc_accel < .1 or f.acceleration_max < .1):
+        self.queue_start = None
+        return target, should_stop
+      if self.queue_start is None:
+        self.queue_start = (f.now_ns, lead.distance)
+      since, distance = self.queue_start
+      if f.now_ns - since > 2_000_000_000:
+        return target, should_stop
+      if f.now_ns - since >= 400_000_000 and lead.distance >= max(6., distance + .35):
+        return min(.18, f.acceleration_max, f.mpc_accel), False
+      return target, should_stop
+    self.queue_start = None
     safe_release = (lead.credible(.95) and abs(lead.lateral) <= 1. and lead.distance >= 3. and
                     lead.speed >= .55 and lead.speed - f.speed >= .25 and lead.acceleration >= -.15 and f.speed <= 1.5)
     self.release_since = (f.now_ns if self.release_since is None else self.release_since) if safe_release else None
@@ -197,12 +221,22 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                    any(radar.radar and radar.distance <= 18 and abs(radar.lateral) >= 1.5 and
                        abs(radar.distance - float(lead.x[0])) <= 4. for radar in leads)
                    for lead in model.leadsV3)
+    if stop_plan.queue_creep:
+      from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
+      # Fused range alone is insufficient: require current camera motion on this path too.
+      primary = sm['radarState'].leadOne
+      corroborated = any(.95 <= lead.prob <= 1. and abs(lead.y[0]) <= .75 and
+                         abs(lead.x[0] - RADAR_TO_CAMERA - primary.dRel) <= 1. and .25 <= lead.v[0] <= 1.75
+                         for lead in model.leadsV3)
+      blocked = (blocked or not primary.present or not corroborated or stop_plan.manual_hold or
+                 stop_plan.approach_distance_m > 0 or stop_plan.obstacle_m is not None or
+                 any(l.track_id != primary.radarTrackId or not l.radar for l in leads))
     return Frame(now_ns, int(sm.logMonoTime['modelV2']), drive_id, bool(eligible), bool(car.standstill),
                  float(car.vEgo), float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
                  float(follow_seconds), leads, bool(blocked or not light_current or stop_plan.takeoff_light or
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
                  maximum_breakaway=(getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
                                     bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
-                 track_swap_tolerant=corolla_eligible(cp))
+                 track_swap_tolerant=corolla_eligible(cp), queue_creep=stop_plan.queue_creep)
   except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
     return None
