@@ -709,6 +709,26 @@ class ForceStopTests(unittest.TestCase):
     self.assertAlmostEqual(approach_ceiling(tune, 100., .65, False, 10.), speeds[distances.index(100.)])
     self.assertAlmostEqual(approach_ceiling(vehicle_tune('OTHER'), 60., .65, True, 20.), math.sqrt(1.3 * 54))
 
+  def test_lightning_counts_down_through_a_collapsing_close_horizon(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    for model_stop in (False, True):
+      with self.subTest(model_stop=model_stop):
+        owner = EnhancedStop()
+        true, speed = 60., 8.
+        for tick in range(400):
+          horizon = true if true > 25. else true * .65
+          plan = owner.step(frame(tick, speed_mps=speed, horizon_m=horizon, model_should_stop=model_stop and true < 25.), tune)
+          if plan.forcing:
+            true -= speed * .05
+            speed = max(2., speed - .05)
+          if true < 12.:
+            break
+        self.assertTrue(plan.forcing)
+        if model_stop:
+          self.assertLessEqual(plan.tracked_distance_m, horizon + 1e-6)
+        else:
+          self.assertAlmostEqual(plan.tracked_distance_m, true, delta=1.)
+
   def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
     tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
     for tick in range(15):

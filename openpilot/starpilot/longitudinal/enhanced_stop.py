@@ -41,6 +41,8 @@ LIGHTNING_ONSET_DECEL = .45
 LIGHTNING_ONSET_END_M = 50.
 # The model's stop reads 7-21 m long at signs and 0-10 m long at lights on the Lightning
 LIGHTNING_HORIZON_BIAS_M = 8.
+# Below ~25 m the model path shrinks with the truck's own braking (drive 194: read 11.9 m with 17.6 m left, stopped 15 m short)
+LIGHTNING_HORIZON_FLOOR_M = 25.
 HORIZON_BIAS_FADE_M = (20., 50.)
 CEILING_SAFETY_DECEL = 2.
 
@@ -61,6 +63,7 @@ class StopTune:
   ceiling_drop_mps2: float | None = None
   onset_decel: float | None = None
   onset_end_m: float = 0.0
+  horizon_floor_m: float = 0.0
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -114,7 +117,8 @@ def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool
 def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
     return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2,
-                    onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M)
+                    onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M,
+                    horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -603,7 +607,8 @@ class EnhancedStop:
                                             speed >= self.entry_speed - tune.reanchor_speed_tolerance)):
           self.distance = horizon
         elif available:
-          self.distance = min(self.distance, horizon)
+          floor = 0. if frame.model_should_stop else tune.horizon_floor_m
+          self.distance = min(self.distance, max(horizon, floor))
         self.distance_cap = max(0.0, self.distance_cap - speed * dt)
         margin = 15 * min(self.distance_cap / 60, 1)
         cap = self.distance_cap + margin
