@@ -942,8 +942,7 @@ class CarController(CarControllerBase):
           gas_override = CC.cruiseControl.override
           if self.CP.carFingerprint == CAR.KIA_EV6_2025:
             gas_override = CC.enabled and CS.out.gasPressed
-            enabled = (CC.enabled and (CC.longActive or gas_override) and
-                       not CC.cruiseControl.cancel and CS.out.canValid and not CS.out.canTimeout and
+            enabled = (CC.enabled and (CC.longActive or gas_override) and CS.out.canValid and not CS.out.canTimeout and
                        not CS.out.accFaulted and not CS.out.brakePressed and drive)
             if not enabled:
               accel = 0.0
