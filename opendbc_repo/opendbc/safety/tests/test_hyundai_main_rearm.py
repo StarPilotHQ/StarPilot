@@ -222,6 +222,49 @@ class TestHkgMainDebug:
       assert source.safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
       assert allowed(source) == (override or i < 9)
 
+  def test_wind_pause_resume_cancels_engaged_and_resumes_disengaged(self):
+    source = warm('wind')
+    source.frame(adaptive=True)
+    source.frame()
+    assert allowed(source)
+    for _ in range(3):
+      source.frame(4)
+      assert not allowed(source)
+    source.frame()
+    source.frame()
+    assert not allowed(source)
+    source.frame(4)
+    assert not allowed(source)
+    source.frame()
+    assert allowed(source)
+
+  @pytest.mark.parametrize('values', [{'adaptive': True}, {'normal': True}])
+  def test_wind_pause_resume_needs_main_on_and_clean_press(self, values):
+    source = warm('wind')
+    source.frame(4)
+    source.frame()
+    assert not allowed(source)
+    source.frame(adaptive=True)
+    source.frame()
+    assert allowed(source)
+    source.frame(4)
+    source.frame()
+    assert not allowed(source)
+    source.frame(4, **values)
+    source.frame(4)
+    source.frame()
+    assert not allowed(source)
+
+  @pytest.mark.parametrize('profile', ['pe', 'ev9', 'elantra'])
+  def test_pause_resume_never_resumes_other_profiles(self, profile):
+    source = Sources(profile)
+    source.ready()
+    source.frame(4)
+    source.frame()
+    source.frame(4)
+    source.frame()
+    assert not allowed(source)
+
 
 class TestHkgMainRelease:
   @pytest.mark.parametrize('profile', ['pe', 'ev9', 'elantra'])

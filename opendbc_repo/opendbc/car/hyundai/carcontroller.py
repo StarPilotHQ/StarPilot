@@ -207,6 +207,8 @@ class CarController(CarControllerBase):
     self._ray_disengage_frame = None
 
   def update(self, CC, CS, now_nanos):
+    if getattr(CS, 'long_buttons', None) is not None:
+      CS.long_buttons.engaged = CC.enabled
     pending_startup_required = self.pe_longitudinal is not None or self.ev9_longitudinal is not None
     if pending_startup_required and (self.pe_startup is None or not self.pe_startup.can_emit(self)):
       return structs.CarControl.Actuators.new_message(), []

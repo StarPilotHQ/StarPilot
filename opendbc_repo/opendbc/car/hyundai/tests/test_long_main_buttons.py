@@ -81,6 +81,7 @@ class Driver:
       frames.append(self.packet(self.button_name, self.button_bus, button=pulse_button,
                                 adaptive=pulse_adaptive, normal=pulse_normal))
     previous = self.state
+    self.ci.CS.long_buttons.engaged = self.machine.state != log.SelfdriveState.OpenpilotState.disabled
     self.state = self.ci.update([(self.tick * 10_000_000, frames)])
     self.last_events = self.events.update(self.state, previous, structs.CarControl())
     self.machine.update(self.last_events)
@@ -232,3 +233,47 @@ def test_other_profiles_do_not_engage_on_main_release(name):
   driver.send()
   assert not driver.state.buttonEnable
   assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+
+
+def press(driver, button, **values):
+  driver.send(button, **values)
+  driver.send()
+
+
+def test_wind_pause_resume_cancels_engaged_and_resumes_disengaged():
+  driver = Driver('wind')
+  press(driver, 0, adaptive=True)
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.enabled
+  press(driver, 4)
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+  assert not driver.state.buttonEnable
+  press(driver, 4)
+  assert driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.enabled
+  assert any(str(event.type) == 'accelCruise' for event in driver.state.buttonEvents)
+
+
+def test_wind_pause_resume_needs_main_on():
+  driver = Driver('wind')
+  press(driver, 4)
+  assert not driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+
+
+@pytest.mark.parametrize('name', ['pe', 'ev9', 'elantra'])
+def test_pause_resume_never_resumes_other_profiles(name):
+  driver = Driver(name)
+  driver.engage()
+  press(driver, 4)
+  press(driver, 4)
+  assert not driver.state.buttonEnable
+  assert driver.machine.state == log.SelfdriveState.OpenpilotState.disabled
+
+
+def test_wind_controller_reports_engagement_to_buttons():
+  from opendbc.car.hyundai.tests.test_wind_voacc_integration import stock
+  ci = CarInterface(pe_candidate(stock(), enabled=True, is_release=False))
+  ci.CS.out = structs.CarState(canValid=True).as_reader()
+  for enabled in (True, False):
+    ci.CC.update(structs.CarControl(enabled=enabled).as_reader(), ci.CS, 1_000_000_000)
+    assert ci.CS.long_buttons.engaged == enabled
