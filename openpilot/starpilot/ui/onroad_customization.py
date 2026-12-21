@@ -663,6 +663,10 @@ def validate_document(value):
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
       raise ValueError('Invalid blind-spot lane shading preference')
+  if 'pipHighlight' in value:
+    fields.add('pipHighlight')
+    if type(value['pipHighlight']) is not bool:
+      raise ValueError('Invalid camera highlight preference')
   if 'mapNorthUp' in value:
     fields.add('mapNorthUp')
     if type(value['mapNorthUp']) is not bool:
@@ -933,6 +937,8 @@ def validate_document(value):
       result[key] = True
   if value.get('autoHideWidgetBar') is False:
     result['autoHideWidgetBar'] = False
+  if value.get('pipHighlight') is True:
+    result['pipHighlight'] = True
   if value.get('navAutoHide') is True:
     result['navAutoHide'] = True
   if value.get('navPopout') == 'pill':

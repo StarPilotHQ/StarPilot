@@ -183,7 +183,7 @@ def _pip_gamma():
   return np.linspace(0, 1, 16385, dtype=np.float32) ** (1 / 1.28)
 
 
-def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation):
+def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation, highlight=False):
   stride, frame_height, uv_offset = frame.stride, frame.height, frame.uv_offset
   data = np.frombuffer(frame.data, dtype=np.uint8)
   if not 0 < frame.width <= stride or frame_height <= 0 or stride % 2 or frame_height % 2:
@@ -192,13 +192,14 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
     return None
   y_plane = data[:stride*frame_height].reshape(frame_height, stride)
   uv = data[uv_offset:uv_offset+stride*(frame_height//2)].reshape(frame_height//2, stride//2, 2)
-  _, _, shade, highlight, rim, opacity = _pip_grid(width, height, shape)
+  _, _, shade, glare, rim, opacity = _pip_grid(width, height, shape)
+  glare = glare if highlight else np.float32(0)
   luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
   y_channel = _sample_plane(y_plane, luma_taps)
   cb = _sample_plane(uv[:, :, 0], chroma_taps)
   cr = _sample_plane(uv[:, :, 1], chroma_taps)
   if shade_pip is not None:
-    return shade_pip(y_channel, cb, cr, shade, np.broadcast_to(highlight, shade.shape), rim, opacity, _pip_gamma(), gain, saturation)
+    return shade_pip(y_channel, cb, cr, shade, np.broadcast_to(glare, shade.shape), rim, opacity, _pip_gamma(), gain, saturation)
   y_channel = y_channel / 255
   cb = cb / 255 - .5
   cr = cr / 255 - .5
@@ -208,7 +209,7 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   rgb *= (1 - preserve) * (np.asarray(gain, dtype=np.float32) ** (1/1.28)) + preserve
   gray = .299*rgb[:, :, 0] + .587*rgb[:, :, 1] + .114*rgb[:, :, 2]
   rgb = rgb*saturation + gray[:, :, None]*(1-saturation)
-  rgb = rgb*shade[:, :, None] + np.asarray(highlight)[..., None]
+  rgb = rgb*shade[:, :, None] + np.asarray(glare)[..., None]
   rgb = rgb*(1-rim[:, :, None]) + np.array([.48,.70,1.], np.float32)*rim[:, :, None]
   out = np.empty((height, width, 4), dtype=np.uint8)
   out[:, :, :3] = np.rint(255*np.clip(rgb, 0, 1)*opacity[:, :, None])
@@ -329,7 +330,7 @@ class PiPRenderer:
     return self.texture_y
 
   def render(self, content: rl.Rectangle, mask: Mask | None, signals: Signals, *, enabled: bool,
-             on_blinker: bool, on_bsm: bool, invert: bool,
+             on_blinker: bool, on_bsm: bool, invert: bool, highlight: bool = False,
              now: float | None = None, placements: dict[str, Rect] | None = None, submit=None) -> str:
     if not enabled or mask is None or (placements is not None and not placements):
       self.deactivate()
@@ -389,25 +390,25 @@ class PiPRenderer:
       def draw(rect=rect, crop=crop, warning=warning, gain=gain, balanced=balanced, side=side):
         saturation = WB_SATURATION if balanced else 1.0
         if software:
-          self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side)
+          self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side, highlight)
         else:
           assert shader is not None and texture is not None
           self._draw(shader, texture, frame, rect, crop.x, crop.y, crop.size, invert, warning=warning, gain=gain,
-                     saturation=saturation)
+                     saturation=saturation, highlight=highlight)
       if submit is None:
         draw()
       else:
         submit(f"pip_{side}", draw)
     return "rendered"
 
-  def _draw_software(self, frame, rect, crop, invert, warning, gain, saturation, side):
+  def _draw_software(self, frame, rect, crop, invert, warning, gain, saturation, side, highlight=False):
     width, height = round(rect.width), round(rect.height)
     if width <= 0 or height <= 0:
       return
-    key = (self._stream_generation, frame.frame_id, width, height, crop.x, crop.y, crop.size, invert, gain, saturation)
+    key = (self._stream_generation, frame.frame_id, width, height, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
     cached = self._software_frames.get(side)
     if cached is None or cached[0] != key:
-      pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation)
+      pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
       if pixels is None:
         return
       self._software_frames[side] = (key, pixels)
@@ -420,7 +421,8 @@ class PiPRenderer:
 
   def _draw(self, shader: rl.Shader, texture: rl.Texture, frame, rect: Rect,
             crop_x: float, crop_y: float, crop_size: float, invert: bool, *, warning: bool = False,
-            gain: tuple[float, float, float] = NEUTRAL_GAIN, saturation: float = WB_SATURATION) -> None:
+            gain: tuple[float, float, float] = NEUTRAL_GAIN, saturation: float = WB_SATURATION,
+            highlight: bool = False) -> None:
     texture_width = frame.width if COMMA_HARDWARE else frame.stride
     crop_min = rl.Vector2(crop_x / texture_width, crop_y / frame.height)
     crop_extent = rl.Vector2(crop_size / texture_width, crop_size / frame.height)
@@ -443,6 +445,9 @@ class PiPRenderer:
                           rl.ShaderUniformDataType.SHADER_UNIFORM_VEC3)
       rl.set_shader_value(shader, rl.get_shader_location(shader, "uSaturation"), np.array([saturation], dtype=np.float32),
                           rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
+      if self.shape == "bubble":
+        rl.set_shader_value(shader, rl.get_shader_location(shader, "uHighlight"), np.array([1.0 if highlight else 0.0], dtype=np.float32),
+                            rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
       if self.shape == "curved":
         panel = rl.Vector2(rect.width, rect.height)
         rl.set_shader_value(shader, rl.get_shader_location(shader, "uRectSize"), panel,

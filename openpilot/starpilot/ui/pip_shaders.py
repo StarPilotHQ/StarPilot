@@ -28,6 +28,7 @@ uniform vec2 uCropSize;
 uniform int uFlipX;
 uniform vec3 uGain;
 uniform float uSaturation;
+uniform float uHighlight;
 out vec4 fragColor;
 
 const float BUBBLE_REFRACTION = 0.016;
@@ -72,7 +73,7 @@ void main() {
 
   vec2 highlightOffset = p - vec2(-0.28, -0.34);
   float highlight = 1.0 - smoothstep(0.0, 0.22, dot(highlightOffset, highlightOffset));
-  rgb += vec3(1.0) * highlight * z * BUBBLE_HIGHLIGHT;
+  rgb += vec3(1.0) * highlight * z * BUBBLE_HIGHLIGHT * uHighlight;
 
   // Let the rim blend into the camera image and the UI underneath it.
   float rim = smoothstep(0.60, 0.99, radius);

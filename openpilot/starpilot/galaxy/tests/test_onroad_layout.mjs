@@ -151,6 +151,8 @@ assert.equal(validDocument({ ...data.document, navAutoHide: true }, data.metadat
 assert.equal(validDocument({ ...data.document, navAutoHide: "true" }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, navPopout: "pill" }, data.metadata), true)
 assert.equal(validDocument({ ...data.document, navPopout: "tiny" }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, pipHighlight: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, pipHighlight: 0 }, data.metadata), false)
 assert.deepEqual(clampPlacement(data.metadata.profiles.compact, "max_speed", 999, 999), { x: 314, y: 78 })
 const resizedWheel = copy(data.document)
 resizedWheel.layouts.compact.steering_wheel.size = 70
@@ -188,6 +190,20 @@ function editor() {
   vm.feed = { load: () => calls.push("load"), save: (document) => calls.push(copy(document)) }
   const event = (x, y, pointerId = 1) => ({ clientX: x, clientY: y, pointerId, button: 0, currentTarget: { setPointerCapture() { throw new Error("Capture must belong to the stable preview") } }, preventDefault() {} })
   return { vm, event, emitted, calls, backdropCalls, captures, publish }
+}
+
+{
+  const { vm } = editor()
+  vm.state.profile = "large"
+  vm.setPipHighlight(true)
+  assert.equal(vm.state.draft.pipHighlight, true)
+  vm.setPipHighlight("Off")
+  assert.equal(vm.state.draft.pipHighlight, true)
+  vm.setPipHighlight(false)
+  assert.equal(Object.hasOwn(vm.state.draft, "pipHighlight"), false)
+  vm.state.profile = "compact"
+  vm.setPipHighlight(true)
+  assert.equal(Object.hasOwn(vm.state.draft, "pipHighlight"), false)
 }
 
 // Snapping changes pointer placement only; a drag remains one history entry.
