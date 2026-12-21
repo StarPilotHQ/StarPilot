@@ -9,7 +9,8 @@ import re
 import struct
 import uuid
 from types import GetSetDescriptorType
-from capnp.lib.capnp import _DynamicStructReader
+from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+from opendbc.car.structs import CarControl
 
 PROTOCOL = 'original-consumed-co-feedback-v1'
 MAX_ROWS = 12000
@@ -39,6 +40,23 @@ def _hex(value, size=64):
 def _digest(value):
   from openpilot.starpilot.flm.physical_input_observation import body_digest
   return body_digest(value)
+
+
+_ACTUATORS = CarControl.Actuators.schema
+_ACTUATOR_FIELDS = tuple(_ACTUATORS.fields.items())
+_FLAT_ACTUATORS = 'longControlState' in _ACTUATORS.fields and all(
+  field.proto.which() == 'slot' and field.proto.slot.type.which() == ('enum' if name == 'longControlState' else 'float32')
+  for name, field in _ACTUATOR_FIELDS
+)
+
+
+def _actuator_body(output):
+  # Cache only schema metadata. Compare the actual and held values afresh on every publication.
+  if not _FLAT_ACTUATORS or type(output) not in (_DynamicStructReader, _DynamicStructBuilder) or output.schema != _ACTUATORS:
+    return output.to_dict()
+  body = {name: output._get_by_field(field) for name, field in _ACTUATOR_FIELDS}
+  body['longControlState'] = str(body['longControlState'])
+  return body
 
 
 def co_body(header_ns, valid, actuators):
@@ -193,8 +211,8 @@ class CardFeedbackCapture:
     # it survived assignment, never discovers which apply supplied this output.
     applied = self.applied
     known = self.output is not None and applied is not None and self.associated_serial == self.assignment_serial
-    actual_body = actual.to_dict()
-    if known and actual_body != self.output.to_dict():
+    actual_body = _actuator_body(actual)
+    if known and actual_body != _actuator_body(self.output):
       self.invalidate()
       raise ValueError('held owner output changed before CO publication')
     row = CoPublication(1,self.session,self.sequence,header,self.source_epoch,self.cp_sha256,known,
@@ -264,7 +282,7 @@ def capture_controls(owner, cc, *, control_ns, input_limited):
   header = int(sm.logMonoTime['carOutput'])
   output = sm['carOutput'].actuatorsOutput
   row = CoConsumption(1,control_ns,header,int(sm.recv_frame['carOutput']),int(round(sm.recv_time['carOutput']*1e9)),
-    bool(sm.seen['carOutput']),bool(sm.valid['carOutput']),co_body(header,bool(sm.valid['carOutput']),output.to_dict()),
+    bool(sm.seen['carOutput']),bool(sm.valid['carOutput']),co_body(header,bool(sm.valid['carOutput']),_actuator_body(output)),
     f32(float(output.torque)),f32(float(cc.actuators.torque)),bool(cc.latActive),bool(input_limited),
     bool(owner.steer_limited_by_safety),int(getattr(owner,'learning_feedback_prior_publish_ns',0)),
     source.source_epoch,source.cp_sha256)
