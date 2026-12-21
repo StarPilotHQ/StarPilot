@@ -33,12 +33,15 @@ def _interp(x, xs, ys):
   return ys[-1]
 
 
-# Comfort limit, BogPilot's tesla_ap1 CarControllerParams (the build the owner drove as smooth): the wheel winds up
-# (away from center) by at most 0.3 deg per 50 Hz frame from 15 m/s, and unwinds by at most 0.8. Applied from the
-# same previous angle as the table above and the vehicle-model limits, so the command meets all of them: it is only
-# ever tighter than what the panda enforces.
-_SMOOTH_BP = (0., 5., 15.)
-_SMOOTH_UP = (10., 1.6, .3)
+# Comfort limit, BogPilot's current tesla_ap1 CarControllerParams (bogpilot-tesla 51794aca). Turn-in (away from center)
+# per 50 Hz frame: 3.0 deg at 5 m/s, 1.9 at 10, 0.9 at 15, 0.6 from 20 m/s. The older (0., 5., 15.) -> (10., 1.6, .3)
+# table halved turn-in below 15 m/s and held it to 15 deg/s on the highway; on this car's logs it left tight turns at
+# 81-85 % of the requested curvature on entry, so the model asked for more mid-turn and the car ran inside on the exit.
+# Unwind is unchanged. Applied from the same previous angle as the table above and the vehicle-model limits, so the
+# command meets all of them: it is only ever tighter than what the panda enforces.
+_SMOOTH_UP_BP = (0., 5., 10., 15., 20.)
+_SMOOTH_UP = (10., 3.0, 1.9, .9, .6)
+_SMOOTH_DOWN_BP = (0., 5., 15.)
 _SMOOTH_DOWN = (10., 7., .8)
 
 
@@ -55,16 +58,19 @@ def apply_rate_table(angle, previous, speed):
 def apply_comfort_limit(angle, previous, speed):
   # BogPilot's apply_std_steer_angle_limits convention: moving away from center, including from exactly 0, is a wind-up.
   steer_up = previous * angle >= 0. and abs(angle) > abs(previous)
-  rate = _interp(speed, _SMOOTH_BP, _SMOOTH_UP if steer_up else _SMOOTH_DOWN)
+  rate = _interp(speed, _SMOOTH_UP_BP, _SMOOTH_UP) if steer_up else _interp(speed, _SMOOTH_DOWN_BP, _SMOOTH_DOWN)
   return max(previous - rate, min(previous + rate, angle))
 
 
 def get_stock_params(ret):
   ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.teslaPreap, 0)]
   ret.steerLimitTimer = 0.4
-  # lagd starts from this + 0.2 s; it learns 0.39 s on this car (routes 0000002b-0000002f), so start there
-  # instead of re-learning for ~20 min of engaged driving after every reset.
-  ret.steerActuatorDelay = 0.2
+  # lagd starts from this + 0.2 s. lagd only learns above 50 mph and learned 0.39 s there on this car (routes
+  # 0000002b-0000002f), but it rarely gets enough engaged highway time to run, so this start value is what most drives
+  # use. In 15 low-speed turns (3-13 m/s, routes 00000073-0000007d) desired curvature reached the measured yaw curvature
+  # after 0.24 s (command to wheel 0.16 s): 0.4 s turned in and unwound early in town, cutting right turns toward the
+  # curb. 0.3 s total, as BogPilot and NotAutopilot use for Pre-AP, splits the two.
+  ret.steerActuatorDelay = 0.1
   ret.steerAtStandstill = True
   ret.steerControlType = structs.CarParams.SteerControlType.angle
   ret.radarUnavailable = True
