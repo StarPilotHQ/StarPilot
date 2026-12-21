@@ -188,3 +188,46 @@ def test_g70_eps_after_driver_releases_wheel_before_warning_arrives(fault):
       assert receive(10_000_000_000 + tick * 10_000_000, state=state,
                      axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents']), (tick, card.aol_card_intent.latch_clear_reason)
       assert not command.longActive
+
+
+@pytest.mark.parametrize('profile', ['g70', 'ioniq', 'angle'])
+@pytest.mark.parametrize('change', [None, 'event', 'disarm', 'invalid_native', 'permanent'])
+def test_periodic_override_refresh_before_temporary_eps(profile, change):
+  from openpilot.common.params import Params
+  from openpilot.starpilot.aol.tests.test_classic_scc_profiles import params
+  from opendbc.car.hyundai.values import CAR
+
+  from openpilot.starpilot.aol.tests.test_temporary_steering_sequence import leases
+
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    Params().put('LKASButtonControl', 9, block=True)
+    cp = params(CAR.GENESIS_G70, 0x391) if profile == 'g70' else None
+    sd, _, drive, card, receive = case._ioniq_availability_callers(full_op=False, cp=cp, stock_angle=profile == 'angle')
+    state = fixture.car_state()
+    state.vEgoRaw = state.vEgo
+    for tick in range(2, 10):
+      state.steerFaultTemporary = 4 <= tick < 8
+      if tick == 3:
+        original = leases(card.aol_transport_feedback)
+        sd.sm.frame = 99  # Publish the regular one-second event refresh.
+      axis, _, command = drive(tick, observed_state=state, steering=tick < 8, gas=tick == 3 and change == 'event',
+                               native_valid=tick != 3 or change != 'invalid_native')
+      if tick == 3:
+        assert axis.faultEventMonoTime > card.aol_transport_feedback.signature[6]
+        state.steerFaultTemporary = True  # Card sees the EPS change before the next axis update.
+        state.steeringDisengage = change == 'disarm'
+        state.steerFaultPermanent = change == 'permanent'
+      retained = receive(10_000_000_000 + tick * 10_000_000, state=state,
+                         axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
+      if tick == 3 and change:
+        assert not retained
+        return
+      assert retained, (tick, card.aol_card_intent.latch_clear_reason)
+      assert not command.longActive
+      if tick == 3:
+        assert leases(card.aol_transport_feedback) == original
+      if tick >= 4:
+        assert axis.lateralActive == command.latActive == (tick >= 8)

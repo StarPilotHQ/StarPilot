@@ -63,6 +63,8 @@ class TransportPauseFeedback(HondaTransportPause):
     self.subaru_paddle_denial = None
     self.subaru_paddle_eps_ns = 0
     self.signature = None
+    self.lateral_events_ns = 0
+    self.lateral_events = ()
     self.paused = False
     self.qualified = False
     self.pending_event = 0
@@ -1098,6 +1100,8 @@ class TransportPauseFeedback(HondaTransportPause):
       axis = sm['aolAxisState']
       same_cp = cp_identity(cp) == self.cp
       if not latched or not same_cp or self.session and str(axis.sessionId) != self.session:
+        self.lateral_events_ns = 0
+        self.lateral_events = ()
         self.fit_eps_intent = self.fit_eps_grant = None
         self.ordinary_warning_retained = False
         self.ordinary_brake_proof = None
@@ -1695,6 +1699,12 @@ class TransportPauseFeedback(HondaTransportPause):
         if lateral_baseline and native is not None:
           self.ordinary_warning_retained = False
           self.ever_lateral_active = True
+          # Keep the immutable event receipt for comparison only on an EPS transition.
+          if (self.lateral_only_baseline and axis.faultEventMonoTime != self.lateral_events_ns and
+              sm.seen['onroadEvents'] and sm.alive['onroadEvents'] and sm.valid['onroadEvents'] and
+              0 < axis.faultEventMonoTime == sm.logMonoTime['onroadEvents'] <= stamp):
+            self.lateral_events_ns = int(axis.faultEventMonoTime)
+            self.lateral_events = sm['onroadEvents']
           if brand == 'subaru' and self.availability_producer:
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
