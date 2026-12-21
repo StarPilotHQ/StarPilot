@@ -1730,7 +1730,7 @@ def factory_from_snapshot(data):
     from openpilot.starpilot.flm.runtime_adapter_registry import baseline_values, baseline_revision, selected_descriptor, selected_identity
 
     controller, _ = factory.create()
-    descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller)
+    descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller, expected_baseline=values['baseline_revision'])
     revision = baseline_revision(descriptor, baseline_values(controller))
     if (
       descriptor is None
