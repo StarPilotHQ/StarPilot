@@ -187,3 +187,42 @@ class TestLowSpeedAdvisory(unittest.TestCase):
         drive.update_alerts(state)
         self.assertIn(fault, drive.events.names)
         self.assertNotEqual(drive.AM.current_alert.alert_type, 'belowSteerSpeed/warning')
+
+  def test_repeat_depends_on_steering_cutoff_not_approach_speed(self):
+    from opendbc.car.common.conversions import Conversions as CV
+    for mph in (6, 7, 14, 24, 25, 28, 30, 36):
+      with self.subTest(mph=mph):
+        owner = LowSpeedAdvisory()
+        minimum = mph * CV.MPH_TO_MS
+        self.assertFalse(owner.update(30., minimum))
+        self.assertTrue(owner.update(minimum - 1., minimum))
+        self.assertFalse(owner.update(30., minimum, eligible=False))
+        self.assertFalse(owner.update(minimum - 1., minimum))
+        self.assertFalse(owner.update(minimum, minimum))
+        self.assertEqual(owner.update(minimum - 1., minimum), mph >= 25)
+
+  def test_ram_hd_warns_on_each_engaged_slowdown(self):
+    from unittest.mock import patch
+    from opendbc.car import structs
+    from opendbc.car.chrysler.interface import CarInterface
+    from opendbc.car.chrysler.values import CAR
+    from openpilot.common.prefix import OpenpilotPrefix
+    from openpilot.selfdrive.selfdrived.events import ET, EventName
+    from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
+
+    cp = CarInterface.get_non_essential_params(CAR.RAM_HD_5TH_GEN)
+    with OpenpilotPrefix(), patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', True):
+      drive = SelfdriveD(CP=cp)
+      drive.initialized = drive.active = drive.enabled = True
+      state = structs.CarState.new_message(canValid=True, gearShifter='drive', vCruise=80.)
+      state.cruiseState.available = state.cruiseState.enabled = True
+      for speed, expected in ((12., False), (18., False), (15., True), (16.5, False), (15.9, True), (13., True)):
+        state.vEgo = speed
+        drive.sm.frame += 100
+        drive.events.clear()
+        drive._update_car_event_sample(state, state.as_reader())
+        drive.state_machine.current_alert_types = [ET.WARNING]
+        drive.update_alerts(state)
+        self.assertEqual(EventName.belowSteerSpeed in drive.events.names, expected)
+        if expected:
+          self.assertEqual(drive.AM.current_alert.alert_type, 'belowSteerSpeed/warning')

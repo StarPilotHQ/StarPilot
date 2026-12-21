@@ -1,6 +1,10 @@
-"""The first below-minimum-steering-speed episode in an onroad session."""
+"""Warn once per drive at low cutoffs and on each loss of steering at road speeds."""
 
 import math
+
+from opendbc.car.common.conversions import Conversions as CV
+
+REPEAT_MIN_SPEED = 25 * CV.MPH_TO_MS
 
 
 def advisory_eligible(CP, CS, *, active: bool, intent) -> bool:
@@ -30,6 +34,8 @@ class LowSpeedAdvisory:
     under = speed < minimum
     if not under:
       self.has_been_above = True
+      if minimum >= REPEAT_MIN_SPEED:
+        self.shown = False
       self.showing = False
     elif self.has_been_above and not self.shown:
       self.shown = True
