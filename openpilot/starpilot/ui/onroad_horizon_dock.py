@@ -61,11 +61,12 @@ class HorizonDock(MiciSidebarWidgets):
     if self.extension > 1:
       self.extension = 1 + (self.extension - 1) * .45
 
-  def render(self, state):
+  def render_dock(self, state):
     if self.extension >= .003:
       pitch = 155
       length = round(2 * pitch * self.extension)
       self.prepare()
+      assert self.capsule is not None
       tone = rl.Color(255, 255, 255, round(255 * min(1., self.extension * 3)))
       origin = rl.Vector2(0, 0)
       # Two fixed antialiased caps and a single stretched center row.
@@ -91,6 +92,7 @@ class HorizonDock(MiciSidebarWidgets):
     if name not in _CUES:
       self._conditional(rl.Rectangle(88, y - 60, 120, 120), state)
       return
+    assert self.atlas is not None
     signals = state.border_signals
     flip = name == 'turn' and signals and signals.left_blinker and not signals.right_blinker
     src = rl.Rectangle(200 * _CUES.index(name), 0, -200 if flip else 200, 200)
