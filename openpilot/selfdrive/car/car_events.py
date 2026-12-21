@@ -22,8 +22,11 @@ class CarEvents:
     self.event_rules = event_rules(CP)
     self.toyota_pedal_resume = supports_standstill_resume(CP)
 
-    from opendbc.car.gm.values import is_volt_cc_profile
+    from opendbc.car.gm.values import camera_acc_pedal_profile, is_volt_cc_profile
     self.volt_cc_profile = CP.brand == "gm" and is_volt_cc_profile(CP)
+    pedal = camera_acc_pedal_profile(CP) if CP.brand == "gm" and CP.autoResumeSng else None
+    self.volt_pedal_resume = pedal is not None and pedal.topology == "ascm" and pedal.longitudinal
+    self.resume_frames = 0
     self.steering_unpressed = 0
     self.low_speed_alert = False
     self.no_steer_warning = False
@@ -101,7 +104,11 @@ class CarEvents:
         # Withdraw the enabled request too so the Volt CC controller sends CANCEL.
         if self.volt_cc_profile and self.CP.openpilotLongitudinalControl and CC.enabled:
           events.add(EventName.pcmDisable)
-      if CS.cruiseState.standstill:
+      # A stopped lead is not a request for driver input. Allow one second for
+      # the Volt to exit ACC standstill after Controls requests automatic resume.
+      automatic = self.volt_pedal_resume and CC.enabled and CC.longActive and CS.cruiseState.standstill
+      self.resume_frames = self.resume_frames + 1 if automatic and CC.cruiseControl.resume else 0
+      if CS.cruiseState.standstill and (not automatic or self.resume_frames * DT_CTRL >= 1.0):
         events.add(EventName.resumeRequired)
 
     elif self.CP.brand == 'volkswagen':
