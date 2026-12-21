@@ -691,7 +691,7 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
                                       (not e2e_active or self.a_cruise < output_a_target_e2e))
     self.output_should_stop = self.force_stop_plan.should_stop or any(should_stop for _, _, should_stop in candidates)
-    if faster_lead_takeoff:
+    if faster_lead_takeoff or (profile_eligible and self.force_stop_plan.queue_creep):
       # Dom takeoff bypasses the standstill cruise slew, never its final bounds.
       takeoff_max = accel_ceiling if e2e_active else get_max_accel(v_ego, faster_takeoffs)
       if selected_acceleration is not None and not e2e_active:
@@ -709,7 +709,7 @@ class LongitudinalPlanner:
         blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or curve_offset < 0.0 or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
-        True, takeoff_frame, output_a_target, self.output_should_stop)
+        faster_lead_takeoff, takeoff_frame, output_a_target, self.output_should_stop)
     else:
       self.lead_takeoff.reset()
     if self.vehicle_far_follow is not None:

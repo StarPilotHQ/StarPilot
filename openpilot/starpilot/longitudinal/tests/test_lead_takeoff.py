@@ -483,3 +483,79 @@ def test_stopped_queue_projection(tmp_path, veto, enhanced):
       assert output == (-.12, True)
   if veto == 'none':
     assert output == (.18, False), (plan, current)
+
+
+@pytest.mark.parametrize('source', ['radar', 'vision', 'voacc', 'jump', 'safe', 'lost', 'conflict'])
+@pytest.mark.parametrize('faster', [False, True])
+def test_planner_creeps_independently_of_faster_takeoff(tmp_path, source, faster):
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.values import CAR
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+
+  params = Params(str(tmp_path))
+  params.put_bool('UseVOACC', source == 'voacc', block=True)
+  params.put_bool('SafeMode', source == 'safe', block=True)
+  cp = CarInterface.get_non_essential_params(CAR.HYUNDAI_IONIQ_6)
+  cp.openpilotLongitudinalControl = True
+  cp.radarUnavailable = source not in ('voacc', 'radar')
+  planner = LongitudinalPlanner(cp)
+  owner = EnhancedStopRuntime(params)
+  for tick in range(30):
+    now = NOW + tick * 50_000_000
+    sm = NativeFrame()
+    sm.logMonoTime = dict.fromkeys(sm, now - 5_000_000)
+    sm.recv_time = dict.fromkeys(sm, (now - 5_000_000) / 1e9)
+    car = sm['carState']
+    car.vEgo = car.vEgoRaw = 0.
+    car.standstill = True
+    sm['selfdriveState'].experimentalMode = True
+    model = sm['modelV2']
+    model.timestampEof = now - 10_000_000
+    model.action.shouldStop = source == 'radar' or tick < 23
+    model.action.desiredAcceleration = -.12 if model.action.shouldStop else .13
+    model.position.x = [15. * i / 32 for i in range(33)]
+    model.position.y = model.velocity.x = model.orientationRate.z = [0.] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.radar, lead.radarTrackId = True, source == 'radar', 7 if source == 'radar' else -1
+    lead.vLead = lead.vLeadK = lead.vRel = .85 if tick >= 6 else 0.
+    lead.dRel = 5.55 + max(0, tick - 6) * .0425
+    if source == 'jump' and tick >= 16:
+      lead.dRel += .8
+    if source == 'lost' and tick == 16:
+      lead.present = False
+    lead.yRel, lead.modelProb, lead.aLeadK = 0., .99, 0.
+    sm['radarState'].leadTwo.present = False
+    if source == 'conflict':
+      sm['radarState'].leadTwo.present = True
+      sm['radarState'].leadTwo.dRel = 4.
+    model.leadsV3 = [dict(prob=.99, x=[lead.dRel + 1.52], y=[0.], v=[lead.vLead])]
+
+    def stop(follow):
+      return owner.sample(sm, cp, now_ns=now, now_boot_ns=now, drive_id=DRIVE, follow_seconds=follow,
+                          traffic_mode=False, takeoff_enabled=faster)
+
+    planner.update(sm, now_ns=now, force_stop_provider=stop, faster_lead_takeoff=faster, takeoff_drive_id=DRIVE)
+    if source != 'radar' and tick < 23:
+      assert planner.output_should_stop and planner.output_a_target <= 0.
+  if source in ('jump', 'safe', 'lost', 'conflict'):
+    assert planner.output_a_target <= .14
+    return
+  assert planner.output_a_target == pytest.approx(.18)
+  assert not planner.output_should_stop
+
+
+@pytest.mark.parametrize('change', [dict(model_stop=True), dict(blocked=True), dict(eligible=False), dict(mpc_accel=-.01),
+                                   dict(model_accel=-.1), dict(standstill=False)])
+def test_vision_queue_requires_live_clearance(change):
+  policy = LeadTakeoff()
+  for tick in range(17):
+    current = replace(queue_frame(tick, track_id=-1, radar=False), model_accel=.12)
+    result = policy.step(False, current, .12, False)
+    if tick < 14:
+      assert result == (.12, False)
+  assert result == (.18, False)
+  final = replace(queue_frame(17, track_id=-1, radar=False), model_accel=.12)
+  assert policy.step(False, replace(final, **change), .12, False) == (.12, False)
