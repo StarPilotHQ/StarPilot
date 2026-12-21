@@ -143,11 +143,18 @@ class CoConsumption:
   cp_sha256: str
 
 
-def validate_publication(row):
-  if type(row) is not CoPublication or type(row.version) is not int or row.version != 1:
+# Parked-only records retain the assignment and timing, never a live digest claim.
+DEFERRED_PUBLICATION = 2
+
+
+def validate_publication(row, *, deferred=False):
+  version = DEFERRED_PUBLICATION if deferred else 1
+  if type(row) is not CoPublication or type(row.version) is not int or row.version != version:
     raise ValueError('typed feedback publication version')
+  if deferred and (row.co_body_sha256 != '' or row.applied_sha256 != ''):
+    raise ValueError('unexpected digest on deferred publication')
   if (not _hex(row.session, 32) or not _positive(row.sequence) or not _positive(row.publication_ns) or
-      not _hex(row.source_epoch) or not _hex(row.cp_sha256) or not _hex(row.co_body_sha256) or
+      not _hex(row.source_epoch) or not _hex(row.cp_sha256) or (not deferred and not _hex(row.co_body_sha256)) or
       not (row.native_identity == '' or _hex(row.native_identity)) or
       type(row.output_known) is not bool or type(row.valid) is not bool or f32(row.reported_torque) != row.reported_torque):
     raise ValueError('feedback publication fields')
@@ -156,7 +163,7 @@ def validate_publication(row):
         not _positive(row.output_carrier_sequence) or not _positive(row.carrier_observed_ns) or
         not row.output_state_ns <= row.output_apply_ns <= row.carrier_observed_ns <= row.publication_ns or
         row.carrier_observed_ns > row.output_apply_ns+MAX_AGE_NS or
-        not row.output_control_ns <= row.output_apply_ns or not _hex(row.applied_sha256)):
+        not row.output_control_ns <= row.output_apply_ns or (not deferred and not _hex(row.applied_sha256))):
       raise ValueError('feedback known actual apply')
   elif (row.output_control_ns,row.output_state_ns,row.output_apply_ns,row.output_carrier_sequence,row.applied_sha256,row.carrier_observed_ns) != (0,0,0,0,'',0):
     raise ValueError('unknown output cannot claim an apply')
@@ -214,7 +221,7 @@ class CardFeedbackCapture:
     self.output,self.applied = actual,applied
     self.associated_serial = self.assignment_serial
 
-  def publication(self, event):
+  def publication(self, event, *, defer_hashes=False):
     header = int(event.logMonoTime)
     if header <= self.last_header:
       self.invalidate()
@@ -230,12 +237,12 @@ class CardFeedbackCapture:
     if known and actual_body != _actuator_body(self.output):
       self.invalidate()
       raise ValueError('held owner output changed before CO publication')
-    row = CoPublication(1,self.session,self.sequence,header,self.source_epoch,self.cp_sha256,known,
+    row = CoPublication(DEFERRED_PUBLICATION if defer_hashes else 1,self.session,self.sequence,header,self.source_epoch,self.cp_sha256,known,
       0 if not known else applied.control_ns,0 if not known else applied.state_ns,
       0 if not known else applied.apply_ns,0 if not known else applied.carrier_frame,
-      f32(float(actual.torque)),bool(event.valid),co_body(header,bool(event.valid),actual_body),
-      '' if not known else applied_digest(applied, capture=self),'',0 if not known else applied.carrier_observed_ns)
-    return validate_publication(row)
+      f32(float(actual.torque)),bool(event.valid),'' if defer_hashes else co_body(header,bool(event.valid),actual_body),
+      '' if defer_hashes or not known else applied_digest(applied, capture=self),'',0 if not known else applied.carrier_observed_ns)
+    return validate_publication(row, deferred=defer_hashes)
 
 
 def card_capture_for(owner, now_ns):
