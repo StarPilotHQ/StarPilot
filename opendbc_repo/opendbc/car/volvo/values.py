@@ -135,7 +135,7 @@ class CAR(Platforms):
     CarSpecs(
       mass=2123,
       wheelbase=2.735,
-      steerRatio=15.8,
+      steerRatio=16.2,
       centerToFrontRatio=0.52,
     ),
   )

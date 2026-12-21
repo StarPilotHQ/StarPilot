@@ -28,7 +28,7 @@ CMA = ['VOLVO_XC40_RECHARGE', 'VOLVO_S60_RECHARGE', 'POLESTAR_2']
 EXPECTED = {'VOLVO_V40': (2, 1610, 2.647, 14.7, .2),
             'VOLVO_XC40_RECHARGE': (0, 2170, 2.702, 15.8, .3),
             'VOLVO_S60_RECHARGE': (0, 2020, 2.872, 16.2, .3),
-            'POLESTAR_2': (0, 2123, 2.735, 15.8, .1)}
+            'POLESTAR_2': (0, 2123, 2.735, 16.2, .1)}
 # The V60 (EUCD) only shares the params and fingerprint checks; the shared runtime fixtures model CMA/V40 frames
 PARAMS = {**EXPECTED, 'VOLVO_V60': (8, 1750, 2.776, 15.0, .2)}
 
