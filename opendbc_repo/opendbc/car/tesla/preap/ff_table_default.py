@@ -4,14 +4,15 @@ Monotonic 2D table mapping (speed, accel effort) -> pedal_di. The a = 0.0 column
 (aero and rolling drag included), so no runtime zero-torque shift is applied.
 
 Rows 5, 12 and 20 m/s are fitted on this car (2014 Model S P85, standard regen): about 19,000 steady 10 Hz samples
-from routes 00000070, 0000007b-0000007e (2026-12-19/20), DI_pedalPos (0x108) against aEgo 0.4 s later plus the
-grade from deviceMotion pitch, median per 0.25 m/s^2 bin (5 m/s positive side smoothed where neighbouring bins disagreed). The interceptor calibration in use maps a commanded DI to
-DI_pedalPos within about 1 DI, so the car's own pedal map is the table. Spread around the fit is about 1 DI at
-12-20 m/s. Above 1.25 m/s^2 the 12 and 20 m/s rows are extrapolated (few samples). The 30 m/s row is the 20 m/s row plus 4 DI (230 samples at 26-34 m/s agree to 0.6 DI); 40 m/s adds 3 more
-and is not measured. The 0 m/s row and the -1.5 column (full regen) are NotAutopilot's, unchanged.
+from routes 00000070, 0000007b-0000007e (2026-12-19/20), DI_pedalPos (0x108) against aEgo 0.4 s later plus the grade
+from deviceMotion pitch, median per 0.25 m/s^2 bin (5 m/s positive side smoothed where neighbouring bins disagreed).
+The interceptor calibration in use maps a commanded DI to DI_pedalPos within about 1 DI, so the car's own pedal map is
+the table. Spread around the fit is about 1 DI at 12-20 m/s. Above 1.25 m/s^2 the 12 and 20 m/s rows are extrapolated
+(few samples). The 30 m/s row is the 20 m/s row plus 4 DI (230 samples at 26-34 m/s agree to 0.6 DI); 40 m/s adds 3
+more and is not measured. The 0 m/s row and the -1.5 column (full regen) are NotAutopilot's, unchanged.
 
-The previous table (NotAutopilot's, with a 20 m/s row edited in the 2026-12-15 merge) asked for 7.3 DI to hold speed at
-20 m/s, where this car needs about 17.6: about -0.9 m/s^2 of regen when the plan asked for none.
+The previous table (NotAutopilot's, with a 20 m/s row edited in the 2026-12-15 merge) asked for 7.3 DI to hold speed
+at 20 m/s, where this car needs about 17.6: about -0.9 m/s^2 of regen when the plan asked for none.
 """
 
 # Speed breakpoints (m/s) — matches PEDAL_BP in pedal_dynamics

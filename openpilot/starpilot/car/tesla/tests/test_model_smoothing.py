@@ -9,7 +9,7 @@ from openpilot.starpilot.car.tesla.model_smoothing import PREAP_SMOOTH_SECONDS, 
 
 
 def cp(**kw):
-  base = dict(brand='tesla', carFingerprint='TESLA_MODEL_S_PREAP', passive=False, dashcamOnly=False, notCar=False)
+  base = {'brand': 'tesla', 'carFingerprint': 'TESLA_MODEL_S_PREAP', 'passive': False, 'dashcamOnly': False, 'notCar': False}
   return SimpleNamespace(**{**base, **kw})
 
 

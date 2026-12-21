@@ -5,7 +5,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, is_lane_change_notice, personality_bounds
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
-from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
+from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
 from openpilot.system.ui.lib.application import gui_app
 
 HIGHLIGHT_TIME = 2.5
