@@ -53,6 +53,7 @@ class SafetyState:
   axisSessionId: str
   sourcePandaStatesMonoTime: int = 0
   pandaInventory: tuple[PandaSlot, ...] = ()
+  teslaCoopTakeover: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,7 @@ def _read_safety(value) -> SafetyState | None:
                          int(value.validUntilMonoTime), int(value.safetyModel), int(value.safetyParam),
                          bool(value.lateralAllowed), bool(value.longitudinalAllowed), bool(value.requestedLateral),
                          bool(value.requestedLongitudinal), _bounded_id(str(value.pandaSerial)),
-                         _bounded_id(str(value.axisSessionId)), source_ns, inventory)
+                         _bounded_id(str(value.axisSessionId)), source_ns, inventory, bool(value.teslaCoopTakeover))
     if result.validUntilMonoTime < result.observedMonoTime:
       return None
     return result
@@ -193,6 +194,7 @@ def encode_safety(value: SafetyState) -> bytes:
     longitudinalAllowed=value.longitudinalAllowed, requestedLateral=value.requestedLateral,
     requestedLongitudinal=value.requestedLongitudinal, pandaSerial=value.pandaSerial,
     axisSessionId=value.axisSessionId, sourcePandaStatesMonoTime=value.sourcePandaStatesMonoTime,
+    teslaCoopTakeover=value.teslaCoopTakeover,
     pandaInventory=[{'slotIndex': slot.slotIndex, 'hardwareSerial': slot.hardwareSerial, 'safetyModel': slot.safetyModel,
                      'safetyParam': slot.safetyParam, 'alternativeExperience': slot.alternativeExperience,
                      'controlsAllowed': slot.controlsAllowed, 'safetyRxChecksInvalid': slot.safetyRxChecksInvalid,

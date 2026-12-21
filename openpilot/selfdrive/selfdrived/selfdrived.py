@@ -2427,6 +2427,11 @@ class SelfdriveD:
       from openpilot.starpilot.aol.dm import dm_clear, observe_owner
       observe_owner(self, intent, previous_intent)
       from openpilot.starpilot.car.volkswagen.aol import lateral_immediate_disable
+      if (self.CP.brand == 'tesla' and intent is not None and self.conditional_car_state_valid and
+          self.aol_axis_decision.lateral_active and self.aol_axis_decision.longitudinal_active):
+        from openpilot.starpilot.car.tesla.aol import confirmed_coop_takeover
+        if confirmed_coop_takeover(self.CP, CS, native, now_ns):
+          self.events.add(EventName.steerDisengage)
       axis_events = self.events.to_msg()
       aol_immediate_disable = lateral_immediate_disable(self.CP, CS, intent, axis_events)
       previous = self.aol_axis_decision
