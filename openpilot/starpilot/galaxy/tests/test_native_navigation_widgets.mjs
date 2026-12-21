@@ -63,6 +63,8 @@ vm.state.draft = structuredClone(data.document)
 assert.equal(vm.state.draft.centerSpeedDisplay ?? false, false)
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
 assert.doesNotMatch(OnroadLayoutPage.template, /Hide Current speed/)
+assert.match(OnroadLayoutPage.template, /Reduce border animations/)
+assert.match(OnroadLayoutPage.template, /Turn off border animations/)
 assert.match(OnroadLayoutPage.template, /v-if="selectedWidget\.kind === 'current_speed'" class="gx-layout__favorite-display"/)
 const layoutsBeforeHide = JSON.parse(JSON.stringify(vm.layout))
 vm.state.selected = 'current_speed'

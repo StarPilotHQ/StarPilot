@@ -56,6 +56,14 @@ export const ONROAD_LAYOUT_TEMPLATE = `
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setWidgetBarAutoHide(value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Reduce Quick Select motion', state.draft.reduceMotion === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('reduceMotion', value === 'On')" />
+          <template v-if="!projection">
+            <GalaxySettingRow feedback="draft" :row="switchRow('Reduce border animations', state.draft.reduceBorderAnimations === true)" :index="0"
+              :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBorderMotion('reduceBorderAnimations', value === 'On')" />
+            <p class="gx-note">One sweep per state change. Boost and curve glows still play.</p>
+            <GalaxySettingRow feedback="draft" :row="switchRow('Turn off border animations', state.draft.disableBorderAnimations === true)" :index="1"
+              :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBorderMotion('disableBorderAnimations', value === 'On')" />
+            <p class="gx-note">Overrides Reduce. Keeps the gradient, side indicators and widget bar movement without sweeps or glow.</p>
+          </template>
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Center speed display', state.draft.centerSpeedDisplay === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('centerSpeedDisplay', value === 'On')" />
           <p v-if="quickSelectBlocked" class="gx-note" role="status">Quick Select needs space. Move a speed widget clear of either shelf area. Show tap areas to see them.</p>
