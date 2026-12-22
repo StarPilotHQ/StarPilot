@@ -476,7 +476,7 @@ def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_avail
         key.startswith(("conditional:cem:", "long_reset:"))):
       return True
     if group == "slc":
-      return not slc_available and key not in ("ShowSpeedLimits", "SLCConfirmationChime", "slc_reset") and key not in SOURCE_PRIORITY_KEYS
+      return not slc_available and key not in ("ShowSpeedLimits", "slc_reset") and key not in SOURCE_PRIORITY_KEYS
     if group in ("curve", "profiles", "traffic", "aggressive", "standard", "relaxed"):
       return key not in ("DisengageOnAccelerator", "reset_profiles", "curve_reset") and bool(row.choices or row.step)
     return False

@@ -880,8 +880,9 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertFalse(self.params.get_bool("LaneCentering"))
 
   def test_slc_confirmation_chime_is_opt_in(self):
+    self.assertNotIn("SLCConfirmationChime", [row["id"] for row in self.page("slc")["rows"]])
     for expected in (True, False):
-      page = self.page("slc")
+      page = self.page("sounds")
       index = next(i for i, row in enumerate(page["rows"]) if row["id"] == "SLCConfirmationChime")
       self.assertEqual(page["rows"][index]["value"], "Off" if expected else "On")
       intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
