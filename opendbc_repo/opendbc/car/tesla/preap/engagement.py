@@ -46,7 +46,7 @@ class PreAPEngagement:
     self.preap_cc_engage_needed = False
     button_events: list[structs.CarState.ButtonEvent] = []
     # NAP: a pull with the brake held gives lateral only.
-    long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
+    long_control_allowed = long_control_allowed and (not (use_pedal or self.no_pedal_acc) or not real_brake_pressed)
 
     if cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN:
       self.lateralEnabled = True
@@ -80,7 +80,7 @@ class PreAPEngagement:
     # Panda (tesla_preap.h rx hook): brake clears tesla_preap_pedal_pull_seen on every frame, so a pull made with the
     # brake held is not the first half of a double pull there. Give it no credit here either; otherwise the host asks
     # for pedal LONG the panda never armed (controlsMismatch after 1 s; route 00000017, 2026-12-09, 31-32 s).
-    if use_pedal and real_brake_pressed:
+    if (use_pedal or self.no_pedal_acc) and real_brake_pressed:
       self.stalk_pull_time_ms = min(self.stalk_pull_time_ms, curr_time_ms - self.double_pull_window_ms - 1)
       self.pending_enable = False
     self.preap_brake_pressed_prev = real_brake_pressed
@@ -112,7 +112,7 @@ class PreAPEngagement:
                             if (pedal_long_allowed and self.enableLongControl) or (self.no_pedal_acc and double_pull) else 0.0)
 
     if double_pull:
-      if not use_pedal:
+      if not use_pedal and long_control_allowed:
         self.preap_cc_engage_needed = True
         self.preap_last_cc_spoof_ms = curr_time_ms
     else:

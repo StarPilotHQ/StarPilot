@@ -22,6 +22,7 @@ from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.tesla.values import TeslaSafetyFlags
+from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
@@ -105,6 +106,21 @@ def _update_subaru_line_visibility(prev_vis: bool | None, timer: float, prob: fl
 
 
 TESLA_PEDAL_HANDOFF_NS = 30_000_000
+
+
+def cruise_cancel_requested(cp, cs, cc):
+  if not cs.cruiseState.enabled:
+    return False
+  if not cc.enabled:
+    return True
+  if cp.pcmCruise:
+    return False
+  # Pre-AP pedal-less ACC adjusts the factory cruise setpoint, so it needs cruise running.
+  if cp.brand != 'tesla' or not no_pedal_acc_qualified(cp):
+    return True
+  return (not (cc.longActive or cs.gasPressed) or not cs.canValid or cs.canTimeout or
+          cs.gearShifter != car.CarState.GearShifter.drive or cs.doorOpen or cs.seatbeltUnlatched or cs.brakePressed or
+          cs.accFaulted or cs.steeringDisengage or cs.steerFaultPermanent or cs.steerFaultTemporary)
 
 
 def tesla_pedal_long_active(pedal_commands: bool, enabled: bool, long_active: bool, gas_pressed: bool, brake_pressed: bool,
@@ -1000,7 +1016,7 @@ class Controls:
     cruise = CC.cruiseControl
     cruise_state = CS.cruiseState
     cruise.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
-    cruise.cancel = cruise_state.enabled and (not CC.enabled or not self.CP.pcmCruise)
+    cruise.cancel = cruise_cancel_requested(self.CP, CS, CC)
     cruise.resume = CC.enabled and cruise_state.standstill and not self.sm['longitudinalPlan'].shouldStop
     if self.LoC.extension is not None:
       cruise.resume = self.LoC.extension.qualify_resume(
