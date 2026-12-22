@@ -179,7 +179,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.odyssey_demand is not None:
       # The modified rack hunts on shallow bends. Ease off through center without delaying a reversal.
       error = setpoint - measurement
-      city = interp(speed, (6.5, 9., 16., 19.), (0., 1., 1., 0.))
+      city = interp(speed, (3.5, 5., 9., 16., 19.), (0., .5, 1., 1., 0.))
       shallow = interp(max(self.odyssey_demand, abs(setpoint)), (.55, 1.), (1., 0.))
       # Restore normal authority sooner when this command is correcting a tracking error.
       correcting = copysign(1., value) * error

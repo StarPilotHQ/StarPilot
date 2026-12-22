@@ -41,7 +41,7 @@ def test_modified_odyssey_unwind_and_tracking(direction):
   value = .2 * direction
   for speed, target, actual, scale in (
     (12., .1, .1, .5), (12., .1, .3, .5), (12., .1, -.2, 1.), (12., .1, .7, 1.),
-    (12., 1., 1., 1.), (6., .1, .1, 1.), (19., .1, .1, 1.), (17.5, .1, .1, .75),
+    (12., 1., 1., 1.), (3.5, .1, .1, 1.), (5., .1, .1, .75), (6., .1, .1, .6875), (19., .1, .1, 1.), (17.5, .1, .1, .75),
   ):
     assert policy.output_context(value, target * direction, 0., actual * direction, speed) == pytest.approx(value * scale)
 
