@@ -5,6 +5,7 @@ from math import copysign
 from numpy import interp
 
 from opendbc.car.chrysler.values import CAR as CHRYSLER
+from opendbc.car.honda.values import CAR as HONDA, HondaFlags
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.subaru.values import crosstrek_oscillation_eps
 from opendbc.car.toyota import legacy_advert_filter
@@ -39,6 +40,8 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sportage_excess_time = 0.0
     self.sportage_feedforward = FirstOrderFilter(0.0, .14, self.dt, initialized=False) if self.sportage_hda1 else None
     self.sportage_shallow_highway = False
+    self.odyssey_modified = cp.carFingerprint == HONDA.HONDA_ODYSSEY and bool(cp.flags & HondaFlags.EPS_MODIFIED)
+    self.odyssey_demand = None
     self.ram_1500 = cp.carFingerprint == CHRYSLER.RAM_1500_5TH_GEN
     self.ram_demand = None
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
@@ -58,6 +61,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.santa_fe_hybrid:
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
       self.santa_fe_demand = abs(curvature) * cs.vEgo ** 2 if active and hands_off and not curvature_limited else None
+    if self.odyssey_modified:
+      hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
+      self.odyssey_demand = abs(curvature) * cs.vEgo ** 2 if active and hands_off and not curvature_limited else None
     if self.ram_1500:
       self.ram_demand = None
       if (active and not safety_limited and not curvature_limited and
@@ -170,6 +176,15 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def output_context(self, value, setpoint, jerk, measurement, speed):
     value = clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
+    if self.odyssey_demand is not None:
+      # The modified rack hunts on shallow bends. Ease off through center without delaying a reversal.
+      error = setpoint - measurement
+      city = interp(speed, (6.5, 9., 16., 19.), (0., 1., 1., 0.))
+      shallow = interp(max(self.odyssey_demand, abs(setpoint)), (.55, 1.), (1., 0.))
+      # Restore normal authority sooner when this command is correcting a tracking error.
+      correcting = copysign(1., value) * error
+      weight = interp(correcting, (-.55, -.25, .045, .26), (0., 1., 1., 0.))
+      value *= 1. - .50 * city * shallow * weight
     if self.ram_demand is not None and self.ram_demand * value < 0. and measurement * value > 0.:
       # Let go of the old correction while the wheel is still carrying it into the next one.
       unwind = (interp(speed, (5., 7., 11., 14.), (0., 1., 1., 0.)) *
