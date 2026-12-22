@@ -452,7 +452,9 @@ const SettingsMode = {
   emits: ["change"],
   template: `<div class="gx-segmented gx-settings__mode" role="group" aria-label="Settings mode">
     <button type="button" :disabled="saving" :aria-pressed="!advanced" @click="advanced && $emit('change', 'simple')">Simple</button>
-    <button type="button" :disabled="saving" :aria-pressed="advanced" @click="advanced || $emit('change', 'advanced')">Advanced</button>
+    <button type="button" :disabled="saving" :aria-pressed="advanced" @click="advanced || $emit('change', 'advanced')" aria-label="Advanced">
+      <span class="gx-setting-level" aria-hidden="true"></span><span class="gx-advanced-label" data-word="Advanced">Advanced</span>
+    </button>
   </div>`,
 }
 
@@ -463,7 +465,7 @@ export const ControlsRows = {
   emits: ["open"],
   template: `<div class="gx-controls-rows">
     <GxCollapse v-for="row in rows" :key="row.key"><button v-show="row.visible" type="button" class="gx-controls-row" :disabled="row.disabled" @click="$emit('open', row)">
-      <i class="bi" :class="row.icon" aria-hidden="true"></i><span><strong>{{ row.label }} <span v-if="row.advanced" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control">Adv</span></strong><small>{{ row.detail }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i>
+      <i class="bi" :class="row.icon" aria-hidden="true"></i><span><strong>{{ row.label }} <span v-if="row.advanced" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span></strong><small>{{ row.detail }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i>
     </button></GxCollapse>
   </div>`,
 }

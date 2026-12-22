@@ -253,7 +253,7 @@ export const ToggleSearch = {
           <button v-for="(hit, index) in results" :key="(hit.path || hit.page) + ':' + hit.label" type="button" role="option"
             :id="'gx-toggle-result-' + index" class="gx-search-results__item" :class="{active:index === state.active}"
             :aria-selected="index === state.active" @click="choose(hit)">
-            <strong>{{ hit.label }} <span v-if="hit.advanced" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control">Adv</span></strong><span>{{ hit.kind }}<template v-if="hit.context"> · {{ hit.context }}</template></span>
+            <strong>{{ hit.label }} <span v-if="hit.advanced" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span></strong><span>{{ hit.kind }}<template v-if="hit.context"> · {{ hit.context }}</template></span>
           </button>
           <p v-if="state.status === 'loading' && results.length" class="gx-search-results__status gx-search-results__status--loading" role="status">Loading settings…</p>
           <p v-if="state.status === 'partial' && !state.entries.length" class="gx-search-results__status" role="status">Some settings couldn't be searched. Try again.</p>
