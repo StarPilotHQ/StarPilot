@@ -117,6 +117,12 @@ class CarState(CarStateBase):
       # FIXME: the stock camera stops steering on NO_TORQUE_ALERT_1
       ret.steerFaultTemporary = steer_status not in ("NORMAL", "LOW_SPEED_LOCKOUT", "NO_TORQUE_ALERT_2")
 
+    # The modified Odyssey rack can hold lockout at road speed after driver
+    # override until steering requests stop. Wait for the rack to clear it.
+    if (self.CP.carFingerprint == CAR.HONDA_ODYSSEY and self.CP.flags & HondaFlags.EPS_MODIFIED and
+        steer_status == "LOW_SPEED_LOCKOUT" and ret.vEgo >= CarControllerParams.STEER_GLOBAL_MIN_SPEED):
+      ret.steerFaultTemporary = True
+
     if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (steer_status == "TJA_LOW_SPEED_LOCKOUT"):
       ret.steerFaultPermanent = False
       ret.steerFaultTemporary = False

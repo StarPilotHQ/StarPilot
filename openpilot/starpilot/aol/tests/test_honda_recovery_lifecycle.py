@@ -144,6 +144,10 @@ class TestHondaCurrentCaller(unittest.TestCase):
         for (ecu, address, sub), versions in FW_VERSIONS[candidate].items()
       ]
       vin = '0' * 17  # VIN wildcard matching; complete real recorded firmware owns identity.
+      rolling_lockout = host_scenario == 'rolling_lockout'
+      if rolling_lockout:
+        from opendbc.car.honda.values import MODIFIED_EPS_FW
+        next(record for record in fw if record.ecu == structs.CarParams.Ecu.eps).fwVersion = MODIFIED_EPS_FW[candidate][0]
       exact, matches = match_fw_to_car(fw, vin, log=False)
       self.assertTrue(exact)
       self.assertEqual(matches, {candidate})
@@ -203,7 +207,8 @@ class TestHondaCurrentCaller(unittest.TestCase):
       delayed_host = []
       base = time.monotonic_ns() + 100_000_000
       try:
-        for tick in range(145):
+        cycles = 275 if rolling_lockout else 145
+        for tick in range(cycles):
           now = base + tick * 10_000_000
           reengage = host_scenario == 'long_reengage' and tick >= 131
           cancelled = host_scenario in ('cancel', 'cancel_gap') and tick >= 40
@@ -214,6 +219,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
             sd.aol_settings = read_settings(saved)
           # SET press/release is the real first ordinary native grant, preceding engaged HB.
           eps_active = 80 <= tick < eps_end or eps_repeat is not None and eps_repeat[0] <= tick < eps_repeat[1]
+          locked_out = rolling_lockout and 145 <= tick < 255
           brake_active = ((51 if native_brake_first else 50) <= tick < 55 or
                           eps_pedal == 'brake' and (eps_active or eps_brake_end is not None and 80 <= tick < eps_brake_end))
           incoming = stream.frames(
@@ -221,9 +227,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
               3 if tick == 20 or host_scenario == 'long_reengage' and tick == 130 else 0,
             cruise=int(21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage),
             brake=brake_active,
-            eps=(2 if eps_pedal else 6) if eps_active else 0,
+            eps=(2 if eps_pedal else 6) if eps_active else 3 if locked_out else 0,
             gas=20 if eps_pedal == 'gas' and eps_active else 0,
-            steering_torque=1301 if eps_pedal and 80 <= tick < 95 else 0,
+            steering_torque=1301 if eps_pedal and 80 <= tick < 95 or 145 <= tick < 186 else 0,
             gear=2 if 110 <= tick < 125 else None,
             lkas=0, speed_kph=speed_mps * 3.6,
           )
@@ -319,7 +325,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
           self.assertAlmostEqual(cs.vEgoRaw, speed_mps, places=5)
           self.assertFalse(cs.standstill or cs.seatbeltUnlatched)
           self.assertFalse(cs.steerFaultPermanent)
-          self.assertEqual(cs.steerFaultTemporary, eps_active)
+          self.assertEqual(cs.steerFaultTemporary, eps_active or locked_out)
           self.assertEqual(cs.gearShifter, structs.CarState.GearShifter.reverse if 110 <= tick < 125 else structs.CarState.GearShifter.drive)
           self.assertEqual(cs.brakePressed, brake_active)
           self.assertTrue(cs.cruiseState.available)
@@ -547,6 +553,13 @@ class TestHondaCurrentCaller(unittest.TestCase):
           if fault == 'relay' and tick >= 120:
             self.assertFalse(card.aol_card_intent.allowed_latch or intent.lateralArmed, row)
             self.assertFalse(command.latActive or command.longActive or row['permission'] & 1, row)
+          if locked_out and tick > 145:
+            self.assertTrue(cs.steerFaultTemporary and intent.allowedLatch, row)
+            self.assertFalse(command.latActive, row)
+            self.assertTrue(any(tx.get('torque') == 0 and not tx['request'] and tx['accepted'] for tx in row['TX']), row)
+          if rolling_lockout and tick == cycles - 1:
+            self.assertTrue(intent.allowedLatch and command.latActive and row['permission'] & 1, row)
+            self.assertTrue(any(tx.get('request') and tx['torque'] and tx['accepted'] for tx in row['TX']), row)
           previous = command
         TRACE.append(
           {
@@ -556,7 +569,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
             'pcmCruise': cp.pcmCruise,
             'opLong': cp.openpilotLongitudinalControl,
             'scenario': 'temporary_eps_and_reverse_return',
-            'cycles': 145,
+            'cycles': cycles,
           }
         )
       finally:
