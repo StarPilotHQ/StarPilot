@@ -5,9 +5,17 @@ from opendbc.car.toyota.tests.test_auto_hold import setup_cruise_hold, tick_acc
 from opendbc.car.toyota.values import CAR
 
 
-@pytest.mark.parametrize("car", [CAR.TOYOTA_HIGHLANDER_TSS2, CAR.TOYOTA_RAV4_TSS2])
-def test_coast_threshold_on_acc_control(car):
-  cp, controller, command, state = setup_cruise_hold(car, enabled=False)
+@pytest.mark.parametrize("car, hybrid", [
+  (CAR.TOYOTA_HIGHLANDER_TSS2, False),
+  (CAR.TOYOTA_HIGHLANDER_TSS2, True),
+  (CAR.TOYOTA_RAV4_TSS2, False),
+  (CAR.TOYOTA_PRIUS_TSS2, True),
+  (CAR.LEXUS_ES_TSS2, True),
+  (CAR.LEXUS_RX_TSS2, False),
+])
+def test_coast_threshold_on_acc_control(car, hybrid):
+  fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.hybrid)] if hybrid else []
+  cp, controller, command, state = setup_cruise_hold(car, enabled=False, car_fw=fw)
   command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
   state.out.standstill = state.out.cruiseState.standstill = False
   state.out.vEgo = 18.
@@ -21,11 +29,8 @@ def test_coast_threshold_on_acc_control(car):
     values.append(msg['ACCEL_CMD'])
   assert values[-4] < -.1
   assert values[-1] == 0.
-  if car == CAR.TOYOTA_HIGHLANDER_TSS2:
-    assert abs(values[-3] - values[-4]) < .02
-    assert values[-3] < values[-2] < 0.
-  else:
-    assert values[-3:] == [0.] * 3
+  assert abs(values[-3] - values[-4]) < .02
+  assert values[-3] < values[-2] < 0.
 
 
 @pytest.mark.parametrize("stopping, lead, speed, gap, target, expected", [
@@ -43,7 +48,17 @@ def test_coast_taper_limits(stopping, lead, speed, gap, target, expected):
   assert limit_no_lead_cruise_sign_flip(-.12, target, stopping, speed, speed + gap, lead, taper=True) == pytest.approx(expected)
 
 
-def test_hybrid_highlander_retains_coast_cutoff():
-  fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.hybrid)]
-  _, controller, _, _ = setup_cruise_hold(CAR.TOYOTA_HIGHLANDER_TSS2, enabled=False, car_fw=fw)
-  assert not controller.taper_coast
+@pytest.mark.parametrize("active, pitch", [(False, -.025), (True, -.08)])
+def test_coast_taper_requires_active_nonbraking_control(active, pitch):
+  cp, controller, command, state = setup_cruise_hold(CAR.LEXUS_RX_TSS2, enabled=False)
+  command.longActive = active
+  command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  command.actuators.accel = -.01
+  state.out.standstill = state.out.cruiseState.standstill = False
+  state.out.vEgo = 18.
+  state.out.cruiseState.speed = 20.
+  command.orientationNED = [0., pitch, 0.]
+  for _ in range(20):
+    msg = tick_acc(cp, controller, command, state)
+  assert msg['PERMIT_BRAKING']
+  assert msg['ACCEL_CMD'] == 0.
