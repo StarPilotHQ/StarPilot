@@ -244,6 +244,32 @@ class TestModelLeadTrajectory(unittest.TestCase):
     self.assertEqual(planner.curve_speed.accel_offset, 0.)
     self.assertGreater(planner.output_a_target, -.4)
 
+  def test_above_default_boost_ramps_after_coasting_and_withdraws_immediately(self):
+    sm, _ = inputs()
+    sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].personality = 'aggressive'
+    sm['modelV2'].position.x = [0., 250.]
+    sm['modelV2'].position.t = [0., 10.]
+    planner = self.planner()
+    planner.personality_boost_scale = 2.
+
+    def step(accel):
+      sm['modelV2'].action.desiredAcceleration = accel
+      planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+      return planner.output_a_target
+
+    coast = [step(0.) for _ in range(100)][-1]
+    self.assertGreater(coast, .29)
+    rising = [step(.001) for _ in range(40)]
+    self.assertLess(max(np.diff([coast, *rising])), .015)
+    self.assertGreater(rising[-1], .59)
+    self.assertLessEqual(step(0.), .3)
+    self.assertLess(step(.001), .315)
+    sm['carState'].brakePressed = True
+    step(.001)
+    self.assertEqual(planner.excess_personality_boost, 0.)
+
   def test_actual_planner_scales_only_the_automatic_extra_acceleration(self):
     for personality in ('standard', 'aggressive'):
       outputs = []

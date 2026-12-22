@@ -19,7 +19,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
-from openpilot.starpilot.longitudinal.encouragement import Encouragement
+from openpilot.starpilot.longitudinal.encouragement import BOOST_RATE, Encouragement
 from openpilot.starpilot.longitudinal.traffic_coast import TrafficCoast, supported as traffic_coast_supported
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
@@ -167,6 +167,7 @@ class LongitudinalPlanner:
     self.gentle_curve_slowdown = True
     self.personality_accel_boost = PersonalityAccelBoost(dt)
     self.personality_boost_scale = 1.0
+    self.excess_personality_boost = 0.0
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
@@ -638,10 +639,15 @@ class LongitudinalPlanner:
     personality_model = output_a_target_e2e
     if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
       self.personality_accel_boost.reset()
+      self.excess_personality_boost = 0.0
     else:
       boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
-      scale = self.personality_boost_scale if output_a_target_e2e > 0.0 else min(self.personality_boost_scale, 1.0)
-      personality_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
+      # Crossing zero must not instantly multiply the bias accumulated while coasting.
+      bonus = boosted_model - output_a_target_e2e
+      scale = self.personality_boost_scale
+      excess = (scale - 1.0) * bonus if scale > 1.0 and output_a_target_e2e > 0.0 else 0.0
+      self.excess_personality_boost = min(excess, self.excess_personality_boost + BOOST_RATE * self.dt)
+      personality_model = output_a_target_e2e + min(scale, 1.0) * bonus + self.excess_personality_boost
       encouraged_model = max(personality_model, encouraged_model)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
