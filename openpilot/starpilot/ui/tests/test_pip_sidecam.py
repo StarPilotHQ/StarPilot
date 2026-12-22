@@ -928,3 +928,27 @@ def test_compact_camera_only_covers_road_with_a_complete_frame(monkeypatch):
     assert not pending
     assert prepare(Signals(True, False, False, False, False)) == "inactive"
     assert not pending
+
+
+def test_c4_camera_sampling_matches_scalar_and_rejects_invalid_taps():
+  import numpy as np
+  if pip_render.sample_camera is None:
+    raise unittest.SkipTest("Native camera sampling unavailable on this host")
+  frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100,
+                          data=np.random.default_rng(96).bytes(144*148))
+  for width, invert in ((536, True), (536, False), (119, True)):
+    args = (frame, width, 240, "curved", 0, 0, 96, invert, (.6, 1.1, 1.6), .75)
+    native = pip_render._software_pip(*args)
+    with patch.object(pip_render, "sample_camera", None), patch.object(pip_render, "shade_pip", None):
+      reference = pip_render._software_pip(*args)
+    np.testing.assert_array_equal(native[:, :, 3], reference[:, :, 3])
+    np.testing.assert_allclose(native, reference, atol=1, rtol=0)
+
+  plane = np.zeros((4, 8), dtype=np.uint8)
+  for chroma in (True, False):
+    columns = 4 if chroma else 8
+    for index, invalid in enumerate((-1, -1, columns, 4)):
+      taps = pip_render._sampling_taps(np.ones((1, 4)), np.ones((3, 4)), columns, 4)
+      taps[index][0, 0] = invalid
+      with np.testing.assert_raises(ValueError):
+        pip_render.sample_camera(plane, *taps, chroma)

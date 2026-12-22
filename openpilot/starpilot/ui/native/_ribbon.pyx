@@ -236,6 +236,41 @@ cdef extern from *:
   float sp_pip_lerp(float a, float b, float fraction) noexcept nogil
 
 
+@boundscheck(False)
+@wraparound(False)
+def sample_camera(const unsigned char[:, ::1] plane, const int[:, ::1] left, const int[:, ::1] top,
+                  const int[:, ::1] right, const int[:, ::1] bottom, const float[:, ::1] xf, const float[:, ::1] yf,
+                  bint chroma):
+  """Compact PiP has one horizontal map for every row. Sample interleaved UV together."""
+  cdef Py_ssize_t h = yf.shape[0], w = yf.shape[1], row, col, c
+  cdef Py_ssize_t channels = 2 if chroma else 1
+  cdef Py_ssize_t width = plane.shape[1] // channels, height = plane.shape[0]
+  cdef Py_ssize_t x0, x1, y0, y1
+  cdef float fx, fy, upper, lower
+  cdef float[:, :, ::1] out
+  if (xf.shape[0] != 1 or xf.shape[1] != w or left.shape[0] != 1 or left.shape[1] != w or
+      right.shape[0] != 1 or right.shape[1] != w or top.shape[0] != h or top.shape[1] != w or
+      bottom.shape[0] != h or bottom.shape[1] != w):
+    raise ValueError("Invalid camera sampling map")
+  pixels = np.empty((channels, h, w), dtype=np.float32)
+  out = pixels
+  with nogil:
+    for row in range(h):
+      for col in range(w):
+        x0, x1 = left[0,col], right[0,col]
+        y0, y1 = top[row,col], bottom[row,col]
+        if not (0 <= x0 < width and 0 <= x1 < width and 0 <= y0 < height and 0 <= y1 < height):
+          raise ValueError("Camera tap outside frame")
+        x0 *= channels
+        x1 *= channels
+        fx, fy = xf[0,col], yf[row,col]
+        for c in range(channels):
+          upper = sp_pip_lerp(plane[y0,x0+c], plane[y0,x1+c], fx)
+          lower = sp_pip_lerp(plane[y1,x0+c], plane[y1,x1+c], fx)
+          out[c,row,col] = sp_pip_lerp(upper, lower, fy)
+  return pixels
+
+
 def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const int[:, :] top,
                  const int[:, :] right, const int[:, :] bottom, const float[:, :] xf, const float[:, :] yf):
   """Sample a PiP luma or chroma plane with cached bilinear taps."""
@@ -269,6 +304,58 @@ def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const in
   return pixels
 
 
+cdef extern from *:
+  """
+  // The compact panel uses a uniform highlight and tightly packed rows.
+  // Process four pixels together, retaining the scalar path for other layouts.
+  #if defined(__AARCH64EL__) && defined(__ARM_NEON)
+  #include <arm_neon.h>
+  static inline float32x4_t pip_unit(float32x4_t x) {
+    return vminnmq_f32(vdupq_n_f32(1), vmaxnmq_f32(vdupq_n_f32(0), x));
+  }
+  static inline float32x4_t pip_gamma(float32x4_t x, const float *table) {
+    uint32x4_t i = vcvtnq_u32_f32(pip_unit(x) * 16384.f);
+    return float32x4_t{table[i[0]], table[i[1]], table[i[2]], table[i[3]]};
+  }
+  #endif
+  static inline bool pip_row(size_t width, const float *luma, const float *cb, const float *cr,
+                             const float *shade, const float *rim, const float *opacity,
+                             const float *gamma, const float *gain, float saturation, unsigned char *out) {
+  #if defined(__AARCH64EL__) && defined(__ARM_NEON)
+    #ifdef __clang__
+    #pragma clang fp contract(off)
+    #endif
+    const float tint[3] = {.48f, .70f, 1.f};
+    for (size_t x = 0; x < width; x += 4) {
+      const auto y = vld1q_f32(luma+x) * (1.f/255);
+      const auto u = vld1q_f32(cb+x) * (1.f/255) - .5f;
+      const auto v = vld1q_f32(cr+x) * (1.f/255) - .5f;
+      float32x4_t rgb[] = {pip_gamma(y + 1.402f*v, gamma), pip_gamma(y - .344f*u - .714f*v, gamma),
+                           pip_gamma(y + 1.772f*u, gamma)};
+      auto p = pip_unit((vmaxq_f32(rgb[0], vmaxq_f32(rgb[1], rgb[2])) - .95f) * 20.f);
+      p = p*p*(3.f - 2.f*p);
+      for (int c = 0; c < 3; ++c) rgb[c] *= (1.f-p)*gain[c] + p;
+      const auto gray = (.299f*rgb[0] + .587f*rgb[1] + .114f*rgb[2]) * (1.f-saturation);
+      const auto a = vld1q_f32(opacity+x)*255.f;
+      const auto edge = vld1q_f32(rim+x);
+      auto rgba = vshlq_n_u32(vcvtnq_u32_f32(a), 24);
+      for (int c = 0; c < 3; ++c) {
+        const auto value = (rgb[c]*saturation + gray)*vld1q_f32(shade+x);
+        const auto color = pip_unit(value*(1.f-edge) + tint[c]*edge);
+        rgba |= vshlq_u32(vcvtnq_u32_f32(a*color), vdupq_n_s32(8*c));
+      }
+      vst1q_u8(out+4*x, vreinterpretq_u8_u32(rgba));
+    }
+    return true;
+  #else
+    return false;
+  #endif
+  }
+  """
+  bint pip_row(size_t, const float*, const float*, const float*, const float*, const float*, const float*,
+               const float*, const float*, float, unsigned char*) noexcept nogil
+
+
 @boundscheck(False)
 @wraparound(False)
 def shade_pip(const float[:, :] luma, const float[:, :] cb, const float[:, :] cr,
@@ -293,8 +380,14 @@ def shade_pip(const float[:, :] luma, const float[:, :] cb, const float[:, :] cr
     gains[c] = gain[c] ** (1 / 1.28)
   pixels = np.empty((h, w, 4), dtype=np.uint8)
   out = pixels
+  cdef bint packed = (w > 0 and w % 4 == 0 and h > 0 and highlight.strides[1] == 0 and
+                      luma.strides[1] == cb.strides[1] == cr.strides[1] == sizeof(float) and
+                      shade.strides[1] == rim.strides[1] == opacity.strides[1] == sizeof(float))
   with nogil:
     for y in range(h):
+      if packed and highlight[y,0] == 0 and pip_row(w, &luma[y,0], &cb[y,0], &cr[y,0], &shade[y,0], &rim[y,0],
+                                                     &opacity[y,0], &gamma[0], gains, saturation, &out[y,0,0]):
+        continue
       for x in range(w):
         lum = luma[y,x] * (<float>1 / 255)
         u = cb[y,x] * (<float>1 / 255) - <float>.5

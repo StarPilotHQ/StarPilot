@@ -14,6 +14,11 @@ try:
 except ImportError:
   sample_plane = shade_pip = None
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import sample_camera
+except ImportError:
+  sample_camera = None
+
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION, PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER, PIP_VERTEX_SHADER
@@ -195,9 +200,13 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   _, _, shade, glare, rim, opacity = _pip_grid(width, height, shape)
   glare = glare if highlight else np.float32(0)
   luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
-  y_channel = _sample_plane(y_plane, luma_taps)
-  cb = _sample_plane(uv[:, :, 0], chroma_taps)
-  cr = _sample_plane(uv[:, :, 1], chroma_taps)
+  if shape == "curved" and sample_camera is not None:
+    y_channel, = sample_camera(y_plane, *luma_taps, False)
+    cb, cr = sample_camera(uv.reshape(frame_height//2, stride), *chroma_taps, True)
+  else:
+    y_channel = _sample_plane(y_plane, luma_taps)
+    cb = _sample_plane(uv[:, :, 0], chroma_taps)
+    cr = _sample_plane(uv[:, :, 1], chroma_taps)
   if shade_pip is not None:
     return shade_pip(y_channel, cb, cr, shade, np.broadcast_to(glare, shade.shape), rim, opacity, _pip_gamma(), gain, saturation)
   y_channel = y_channel / 255
