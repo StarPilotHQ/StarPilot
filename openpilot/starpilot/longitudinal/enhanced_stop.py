@@ -36,6 +36,9 @@ MODEL_SIGN_BRAKING_JERK = 1.8
 # Median speed (m/s) by distance to the stop (m) over 14 of the Lightning driver's manual sign and light stops
 LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.0, 5.5, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
 PROFILE_TAIL_DECEL = .76
+# The median profile brakes ~1.2 at 100-125 m, eases, then firms again; the driver lifts off first (~0.45, drives 18a-192)
+LIGHTNING_ONSET_DECEL = .45
+LIGHTNING_ONSET_END_M = 50.
 # The model's stop reads 7-21 m long at signs and 0-10 m long at lights on the Lightning
 LIGHTNING_HORIZON_BIAS_M = 8.
 HORIZON_BIAS_FADE_M = (20., 50.)
@@ -56,6 +59,8 @@ class StopTune:
   approach_profile: tuple[tuple[float, ...], tuple[float, ...]] | None = None
   horizon_bias_m: float = 0.0
   ceiling_drop_mps2: float | None = None
+  onset_decel: float | None = None
+  onset_end_m: float = 0.0
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -67,7 +72,31 @@ def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
   return ys[-1]
 
 
-def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool) -> float:
+def _profile_speed(profile: tuple[tuple[float, ...], tuple[float, ...]], effective: float) -> float:
+  distances, speeds = profile
+  if effective >= distances[-1]:
+    return math.sqrt(speeds[-1] ** 2 + 2 * PROFILE_TAIL_DECEL * (effective - distances[-1]))
+  return _interp(effective, distances, speeds)
+
+
+def _onset_speed(tune: StopTune, effective: float, entry_speed: float) -> float | None:
+  assert tune.approach_profile is not None and tune.onset_decel is not None
+  end = tune.onset_end_m
+  distances, _ = tune.approach_profile
+  v_end = _profile_speed(tune.approach_profile, end)
+  if effective <= end or entry_speed <= v_end:
+    return None
+  prev = max(d for d in distances if d < end)
+  end_decel = (v_end ** 2 - _profile_speed(tune.approach_profile, prev) ** 2) / (2 * (end - prev))
+  length = (entry_speed ** 2 - v_end ** 2) / (tune.onset_decel + end_decel)
+  x = end + length - effective
+  if x <= 0:
+    return max(entry_speed, _profile_speed(tune.approach_profile, effective))
+  braked = 2 * tune.onset_decel * x + (end_decel - tune.onset_decel) * x * x / length
+  return math.sqrt(max(v_end ** 2, entry_speed ** 2 - braked))
+
+
+def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool, entry_speed: float | None = None) -> float:
   if model and tune.horizon_bias_m:
     near, far = HORIZON_BIAS_FADE_M
     effective -= tune.horizon_bias_m * min(1., max(0., (effective - near) / (far - near)))
@@ -75,15 +104,17 @@ def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool
     return math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
   if effective <= tune.handoff_m:
     return 0.
-  distances, speeds = tune.approach_profile
-  if effective >= distances[-1]:
-    return math.sqrt(speeds[-1] ** 2 + 2 * PROFILE_TAIL_DECEL * (effective - distances[-1]))
-  return _interp(effective, distances, speeds)
+  if tune.onset_decel is not None and entry_speed is not None:
+    onset = _onset_speed(tune, effective, entry_speed)
+    if onset is not None:
+      return onset
+  return _profile_speed(tune.approach_profile, effective)
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
-    return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2)
+    return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2,
+                    onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -618,7 +649,8 @@ class EnhancedStop:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
         decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
-        ceiling = approach_ceiling(tune, effective, decel, not self.sign_distance_committed and self.queue_line is None)
+        ceiling = approach_ceiling(tune, effective, decel, not self.sign_distance_committed and self.queue_line is None,
+                                   self.entry_speed)
         native_stop = ceiling <= .5
         if tune.distance_control:
           ceiling = math.sqrt(2 * decel * max(0, effective - STOP_RESERVE_M))
