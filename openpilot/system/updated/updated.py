@@ -51,6 +51,9 @@ ROUTES_NO_CONNECTIVITY_MAX = 84
 HOURS_NO_CONNECTIVITY_PROMPT = 23
 ROUTES_NO_CONNECTIVITY_PROMPT = 80
 
+# Galaxy gives up on a check after 90 seconds
+CLOCK_WAIT = 45
+
 
 class UserRequest:
   NONE = 0
@@ -563,6 +566,10 @@ class Updater:
         self._check_thread.start()
 
   def _run_checks(self):
+    # HTTPS fails until the clock is set after boot.
+    deadline = time.monotonic() + CLOCK_WAIT
+    while not system_time_valid() and time.monotonic() < deadline and not self._closed.wait(0.5):
+      pass
     while not self._closed.is_set():
       with self._request_lock:
         request, self._pending_check = self._pending_check, None
@@ -640,7 +647,8 @@ class Updater:
     self.params.put("UpdateFailedCount", failed_count, block=True)
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
+    if self._branches_checked:
+      self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
     if len(self.branches):
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 

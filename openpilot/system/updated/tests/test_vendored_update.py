@@ -406,6 +406,39 @@ class TestVendoredUpdate(unittest.TestCase):
     self.updater.wake_automatic.assert_not_called()
     self.updated.init_overlay.assert_not_called()
 
+  def test_requested_check_waits_for_clock_without_reporting_an_error(self):
+    clock_set = threading.Event()
+    waiting = threading.Event()
+    def clock_valid():
+      waiting.set()
+      return clock_set.is_set()
+    with patch.object(self.updated, 'system_time_valid', side_effect=clock_valid), \
+         patch.object(self.updater, 'check_for_update') as check:
+      self.updater.request_check(branch=BRANCH)
+      worker = self.updater._check_thread
+      self.assertTrue(waiting.wait(timeout=5))
+      check.assert_not_called()
+      self.assertEqual(self.updater.params.get('UpdaterFastState')['check']['state'], 'checking')
+      clock_set.set()
+      worker.join(timeout=5)
+      check.assert_called_once_with(BRANCH)
+
+  def test_no_update_is_only_reported_after_a_check(self):
+    self.updater.set_params(False, 0, None)
+    self.assertIsNone(self.updater.params.get('UpdaterFetchAvailable'))
+    self.updater.check_for_update()
+    self.updater.set_params(True, 0, None)
+    self.assertIs(self.updater.params.get('UpdaterFetchAvailable'), False)
+
+  def test_requested_check_still_runs_when_the_clock_is_never_set(self):
+    with patch.object(self.updated, 'system_time_valid', return_value=False), \
+         patch.object(self.updated, 'CLOCK_WAIT', 0), patch.object(self.updater, 'check_for_update') as check:
+      self.updater.request_check(branch=BRANCH)
+      worker = self.updater._check_thread
+      if worker is not None:
+        worker.join(timeout=5)
+      check.assert_called_once_with(BRANCH)
+
   def test_download_refreshes_metadata_even_when_recent_check_is_cached(self):
     installed = self.root / 'installed'
     self.git(self.root, 'clone', '--no-local', str(self.merged), str(installed))
