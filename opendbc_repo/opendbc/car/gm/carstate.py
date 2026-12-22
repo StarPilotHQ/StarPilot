@@ -575,7 +575,7 @@ class CarState(CarStateBase):
           if self.volt_ascm_launch_ns and self.volt_ascm_rest_samples == 3 and accelerator["CruiseState"] == AccState.STANDSTILL:
             ecm_ts = pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"]
             now = pt_cp._last_update_nanos
-            self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 20 and
+            self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 21 and
                                    self.volt_ascm_launch_ns <= ecm_ts <= now <= self.volt_ascm_launch_ns + 120_000_000 and
                                    0 <= now - sensor_ts <= 20_000_000)
           ret.gasPressed = (ret.gasPressed and not self.volt_ascm_echo) or first + second > 1190
