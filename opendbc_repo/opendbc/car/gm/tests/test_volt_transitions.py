@@ -693,6 +693,23 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
         if scenario == 'volt_launch':
           self.assertEqual(frames[0x200], bytes.fromhex('019b03248076'))
+          # The pedal pulse ends before the ECU leaves ACC standstill.
+          for frame, override in ((4, True), (8, False)):
+            state.gasPressed = override
+            command.longActive = not override
+            state.standstill = False
+            state.vEgo = .22
+            cs.camera_pedal_rear = (.79, .79)
+            cs.out = state.as_reader()
+            ci.CC.frame = frame
+            _, follow = ci.apply(command.as_reader(), now + frame * 10_000_000)
+            departure = {a: data for a, data, _ in follow}
+            self.assertTrue(departure[0x2CB][0] & 1)
+            self.assertFalse(departure[0x200][4] & 0x80)
+            self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+            self.assertEqual(ci.CC.apply_brake, 0)
+          state.vEgo = 0.
+          cs.camera_pedal_rear = (0., 0.)
         else:
           self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
         self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)

@@ -341,6 +341,7 @@ class CarController(CarControllerBase):
     self.volt_cc_pedal_cancel_used = 0
     self.camera_pedal_profile = camera_acc_pedal_profile(self.CP)
     self.camera_pedal_launch = False
+    self.volt_ascm_resume_started = False
     self.camera_pedal_input = None
     self.longitudinal_maneuver_input = None
     self.longitudinal_maneuver_mode = False
@@ -508,6 +509,8 @@ class CarController(CarControllerBase):
     return self.volt_ascm_long and self.CP.safetyConfigs[0].safetyParam in VOLT_ASCM_CAMERA_BRAKE_BASE
 
   def update(self, CC, CS, now_nanos, *, startup_keepalive=False):
+    if self.volt_ascm_resume_started and (not CC.enabled or not CS.out.cruiseState.standstill):
+      self.volt_ascm_resume_started = False
     if self.bolt_acc_brake_clock is not None and getattr(CS, "bolt_acc_pedal_friction_unavailable", False):
       # Do not keep requesting a rejected secondary brake or retry after a flag flap.
       # Only a new onroad controller can restore friction; pedal/regen keep their gates.
@@ -1163,11 +1166,12 @@ class CarController(CarControllerBase):
           at_full_stop = at_full_stop or CS.out.cruiseState.standstill
           near_stop = near_stop or CS.out.vEgo < self.params.NEAR_STOP_BRAKE_PHASE
 
-        # The F1 ASCM interceptor supplies the launch pulse. Also dropping ACC here
-        # takes the ECU out of standstill before Panda can accept the pulse.
-        # Driver override keeps the ACC state only; all actuator demands stay neutral.
+        # Wheel speed can leave standstill before ACC does. Once the pedal starts
+        # a launch, don't cycle ACC via the no-pedal fallback during that stop.
+        if volt_launch:
+          self.volt_ascm_resume_started = True
         acc_engaged = CC.enabled
-        if check_sng and not volt_launch and (not interceptor_resume or launch_requested):
+        if check_sng and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
           acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)
         if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False
