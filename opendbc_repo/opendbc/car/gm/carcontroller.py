@@ -343,6 +343,8 @@ class CarController(CarControllerBase):
     self.camera_pedal_launch = False
     self.volt_ascm_resume_started = False
     self.volt_ascm_next_launch_ns = 0
+    self.volt_ascm_launch_frames = 0
+    self.volt_ascm_launch_start = 0
     self.camera_pedal_input = None
     self.longitudinal_maneuver_input = None
     self.longitudinal_maneuver_mode = False
@@ -512,6 +514,7 @@ class CarController(CarControllerBase):
   def update(self, CC, CS, now_nanos, *, startup_keepalive=False):
     if self.volt_ascm_resume_started and (not CC.enabled or not CS.out.cruiseState.standstill):
       self.volt_ascm_resume_started = False
+      self.volt_ascm_launch_frames = 0
     if self.bolt_acc_brake_clock is not None and getattr(CS, "bolt_acc_pedal_friction_unavailable", False):
       # Do not keep requesting a rejected secondary brake or retry after a flag flap.
       # Only a new onroad controller can restore friction; pedal/regen keep their gates.
@@ -1135,7 +1138,7 @@ class CarController(CarControllerBase):
                           CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
                           CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.accFaulted and
                           (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
-          # Keep the actuator inhibit even when the ECM is echoing our pulse.
+          # Keep the ECM accelerator interlock, including feedback from our own command.
           ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo)
           if not interceptor_resume:
             status_ready = ready
@@ -1149,9 +1152,20 @@ class CarController(CarControllerBase):
                     all(math.isfinite(speed) and 0 <= speed <=
                       (231 if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 34) * .0311
                       for speed in CS.camera_pedal_rear))
+          # Continue the same fixed request only after a matching Panda receipt and a
+          # new ECM sample. Limit the entire stop to four 25 Hz frames, including retries.
+          pending = self.bolt_pedal_last_command
+          continuing = (interceptor_resume and self.volt_ascm_launch_frames > 0 and pending is not None and
+                        pending[1] <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now_nanos and
+                        CS.volt_ascm_launch_counter == (pending[0][4] & 3) and
+                        CS.volt_ascm_launch_ns < CS.pedal_sensor_ts_nanos and
+                        0 < now_nanos - pending[1] <= 50_000_000 and
+                        now_nanos - self.volt_ascm_launch_start < 140_000_000 and
+                        0 <= now_nanos - CS.pedal_sensor_ts_nanos <= 20_000_000)
           volt_launch = (launch_requested and interceptor_resume and CS.volt_ascm_pedal_reversed and
-                         now_nanos >= self.volt_ascm_next_launch_ns and
-                         (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
+                         self.volt_ascm_launch_frames < 4 and all(speed <= 10 * .0311 for speed in CS.camera_pedal_rear) and
+                         (continuing or (now_nanos >= self.volt_ascm_next_launch_ns and
+                                         (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000))) and
                          CS.volt_ascm_rest_samples == 3 and CS.out.standstill and hold_brake is None and
                          not one_pedal_active and self.apply_brake == 0 and
                          volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current))
@@ -1174,7 +1188,10 @@ class CarController(CarControllerBase):
         # a launch, don't cycle ACC via the no-pedal fallback during that stop.
         if volt_launch:
           self.volt_ascm_resume_started = True
-          # Send neutral between attempts, even if the ECM feedback arrives late.
+          if not continuing:
+            self.volt_ascm_launch_start = now_nanos
+          self.volt_ascm_launch_frames += 1
+          # Require a neutral interval before retrying an interrupted launch.
           self.volt_ascm_next_launch_ns = now_nanos + 120_000_000
         acc_engaged = CC.enabled
         if check_sng and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
