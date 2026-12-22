@@ -478,7 +478,7 @@ def test_ev6_camera_scc_releases_path_correction_without_holding_old_steering(al
   value = .2 * direction
   damped = policy.output_context(value, 0., 0., 0., speed)
   policy.ev6_hda1_weight = 0.
-  assert damped == pytest.approx(.70 * policy.output_context(value, 0., 0., 0., speed))
+  assert damped == pytest.approx(.64 * policy.output_context(value, 0., 0., 0., speed))
 
   # The extra taper must fade out for a curve and preserve steering direction.
   for demand, weight in ((.35, 1.), (.6, .5), (.85, 0.)):
@@ -489,5 +489,5 @@ def test_ev6_camera_scc_releases_path_correction_without_holding_old_steering(al
     output = policy.output_context(value, direction * demand, 0., 0., speed)
     policy.ev6_hda1_weight = 0.
     original = policy.output_context(value, direction * demand, 0., 0., speed)
-    assert output == pytest.approx(original * (1. - .30 * weight))
+    assert output == pytest.approx(original * (1. - .36 * weight))
     assert output * direction > 0.

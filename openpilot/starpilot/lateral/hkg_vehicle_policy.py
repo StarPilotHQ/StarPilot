@@ -80,7 +80,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_active = False
     self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
     self.ev6_curve_relief = 0.
-    self.ev6_hda1_path = FirstOrderFilter(0., .45, parent.dt, initialized=False) if ev6_hda1 else None
+    self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
     self.requested_curvature = 0.0
@@ -316,7 +316,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
       if self.ev6_hda1_weight:
         # Ease shallow corrections without adding delay to steering reversals.
-        scale *= 1. - .30 * self.ev6_hda1_weight
+        scale *= 1. - .36 * self.ev6_hda1_weight
       if self.ev6_stock_curve:
         # Ease into the turn less when measured acceleration already exceeds
         # both the delayed target and the upcoming request. Never add torque.
