@@ -142,7 +142,7 @@ class PreAPRadarFeature:
       return []
     return [FeatureRow(NO_PEDAL_ACC_KEY, "Pedal-less Adaptive Cruise", "On" if toggle == b"1" else "Off", toggle,
                        choices=("Off", "On"), available=allowed, level=SettingLevel.SIMPLE,
-                       reason="Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart.", **common)]
+                       reason="After restart, pull the cruise stalk twice within 0.4 s for ACC. One pull steers only. Regen only. You must brake.", **common)]
 
   def page_rows(self, page):
     """The rows shown on one page (rows() keeps every row, so writes are found whichever page shows them)."""

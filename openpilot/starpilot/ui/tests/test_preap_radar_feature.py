@@ -73,6 +73,7 @@ def test_galaxy_preap_acc_is_visible_in_simple_mode_and_off_by_default(tmp_path)
   page = gateway.page("vehicle", "session", b"generation")
   index, row = next((i, row) for i, row in enumerate(page["rows"]) if row["id"] == "NAPNoPedalACCEnabled")
   assert row["level"] == "simple"
+  assert "twice within 0.4 s" in row["reason"] and "You must brake" in row["reason"]
   assert row["value"] == "Off"
   intent = gateway.preview(page["view"], index, 1, "session", b"generation")
   assert gateway.confirm(intent["intent"], "session", b"generation")
