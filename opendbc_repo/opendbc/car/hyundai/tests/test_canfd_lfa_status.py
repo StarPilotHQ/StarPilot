@@ -1330,3 +1330,28 @@ def test_ev6_stock_camera_release_requires_continuous_healthy_steering(clock, fa
     owned = source.owns_display_status(not (tick == 35 and failure == 'inactive'), clock[0],
                                        healthy=not (tick == 35 and failure == 'host'))
     assert owned == (warning and failure is None)
+
+
+@pytest.mark.parametrize('popup', (0, 4, 5))
+@pytest.mark.parametrize('factory_hda', (False, True, None))
+def test_ev6_stock_cruise_does_not_claim_factory_hda(clock, popup, factory_hda):
+  cp = params(CAR.KIA_EV6)
+  cp.flags, cp.safetyConfigs[0].safetyParam = 0x2808, 9
+  ci = CarInterface(cp)
+  assert ci.CS.stock_lfa_status.ev6_stock
+  ci.update([])
+  packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  command = structs.CarControl.new_message(enabled=True, latActive=True)
+  for tick in range(6):
+    clock[0] += 10_000_000
+    frames = physical_frames(ci, packer, tick, template(packer, ci.CC.CAN.CAM, tick))
+    if factory_hda is not None and tick % 5 == 0:
+      frames.append(packer.make_can_msg('LFAHDA_CLUSTER', ci.CC.CAN.CAM,
+                    {'COUNTER': tick // 5, 'HDA_ICON': int(factory_hda), 'NEW_SIGNAL_1': popup}))
+    ci.update([(clock[0], frames)])
+    _, packets = ci.apply(command.as_reader(), clock[0])
+  body = next(data for addr, data, bus in packets if addr == 0x1E0 and bus == ci.CC.CAN.ECAN)
+  assert body[3] >> 7 == int(bool(factory_hda))
+  assert body[4] & 7 == (popup if factory_hda is not None else 0)
+  assert (body[5] >> 7 | (body[6] & 1) << 1) == 2
+  assert int.from_bytes(body[:2], 'little') == hkg_can_fd_checksum(0x1E0, None, bytearray(body))
