@@ -552,6 +552,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           target_mps=float(value) * (1 / 3.6 if metric else 0.44704)))
       actions[SET_SPEED] = FavoriteAction(SET_SPEED, "Set Speed To", available=current and not ui_state.params.get_bool("SafeMode"),
         reason="Active software cruise required; speed uses device units", token=repr((drive, current)), invoke_value=set_speed)
+    from openpilot.starpilot.ui.slc_prompt_actions import prompt_actions
+    actions.update(prompt_actions(self, ui_state, drive))
     return self._tesla_favorite_actions(actions, drive)
 
   def _poll_projection_bookmark(self, now_ns):
