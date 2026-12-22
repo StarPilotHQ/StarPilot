@@ -172,13 +172,15 @@ def camera_widgets(profile):
   return CAMERA_WIDGETS[:1] if str(profile) == "compact" else CAMERA_WIDGETS
 
 
-for _profile, (_width, _height, _margin) in {"large": (600, 600, 24), "compact": (476, 240, 0)}.items():
+for _profile, (_width, _height, _margin) in {"large": (600, 600, 24), "compact": (536, 240, 0)}.items():
   _bounds = PROFILES[_profile]["bounds"]
   for _side, _key in zip(("left", "right"), camera_widgets(_profile), strict=False):
     _x = _bounds["x"] + (_margin if _side == "left" else _bounds["width"] - _margin - _width)
     _y = _bounds["y"] + _bounds["height"] - _margin - _height
     PROFILES[_profile]["widgets"][_key] = {
       **_widget((f"Adj Spot Camera {_side.title()}" if _profile == "large" else "Adj Spot Camera"), "pip_camera", _width, _height, _x, _y), "layer": "underlay"}
+
+PROFILES["compact"]["widgets"]["pip_left"]["bounds"] = {"x": 0, "y": 0, "width": 536, "height": 240}
 
 MODE_WIDGET = "driving_mode_descriptions"
 for _profile, _geometry in {"large": (580, 68, 640, 74), "compact": (168, 44, 154, 6)}.items():

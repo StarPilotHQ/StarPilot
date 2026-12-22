@@ -866,7 +866,7 @@ def test_c4_shell_passes_full_panel_placements_and_saved_triggers():
   state = SimpleNamespace(customization=document)
   shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state)
   options = shell.pip_renderer.render.call_args.kwargs
-  assert options["placements"] == {"left": Rect(0, 0, 476, 240), "right": Rect(0, 0, 476, 240)}
+  assert options["placements"] == {"left": Rect(0, 0, 536, 240), "right": Rect(0, 0, 536, 240)}
   assert options["on_blinker"] is False and options["on_bsm"] is True and options["invert"] is True
   submit, draw = Mock(), Mock()
   shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state, submit=submit)
@@ -891,3 +891,40 @@ def test_software_pip_native_matches_reference():
       reference = pip_render._software_pip(*args)
     np.testing.assert_array_equal(native[:, :, 3], reference[:, :, 3])
     np.testing.assert_allclose(native, reference, atol=1, rtol=0)
+
+
+def test_compact_camera_only_covers_road_with_a_complete_frame(monkeypatch):
+  stream = Mock(generation=1)
+  frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100, frame_id=1, data=bytes([128])*144*148)
+  stream.poll.return_value = frame
+  renderer = PiPRenderer("curved", stream, frame_availability=Mock())
+  renderer._white_balance_switch = Mock()
+  renderer._white_balance_switch.enabled.return_value = False
+  mask = Mask.parse({"width": 128, "height": 96, "center_left": [32, 48], "center_right": [96, 48], "crop_size": 60})
+  cpu = Mock(software=True)
+  monkeypatch.setattr(pip_render.rl, "cpu", cpu, raising=False)
+  monkeypatch.setattr(renderer, "_draw_outline", Mock())
+  panel = pip_render.rl.Rectangle(0, 0, 536, 240)
+  pending = {}
+  def prepare(signals):
+    pending.clear()
+    return renderer.render(panel, mask, signals, enabled=True, on_blinker=True, on_bsm=True, invert=True,
+                           submit=pending.__setitem__)
+
+  with patch.object(pip_render, "_software_pip", wraps=pip_render._software_pip) as convert:
+    assert prepare(Signals(True, True, False, False, False)) == "rendered"
+    cpu.blit.assert_not_called()
+    pending["pip_left"]()
+    pixels = cpu.blit.call_args.args[0]
+    assert pixels.shape == (240, 536, 4) and (pixels[:, :, 3] == 255).all()
+    assert pixels[120, 510, 0] > 0
+    assert prepare(Signals(True, False, False, False, False, vasm_left=True)) == "rendered"
+    pending["pip_left"]()
+    assert renderer._draw_outline.call_args.args[-1] is True
+    assert convert.call_count == 1
+    frame.frame_id += 1
+    frame.data = frame.data[:100]
+    assert prepare(Signals(True, False, False, False, True)) == "no_frame"
+    assert not pending
+    assert prepare(Signals(True, False, False, False, False)) == "inactive"
+    assert not pending

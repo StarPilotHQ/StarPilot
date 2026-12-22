@@ -887,7 +887,7 @@ def test_pip_widgets_match_device_geometry_and_migrate_old_camera_pair(profile):
   for key in camera_widgets(profile):
     assert metadata[key]['kind'] == 'pip_camera'
     assert metadata[key]['label'] == (f"Adj Spot Camera {key.removeprefix('pip_').title()}" if profile == 'large' else 'Adj Spot Camera')
-    assert (metadata[key]['width'], metadata[key]['height']) == ((600, 600) if profile == 'large' else (476, 240))
+    assert (metadata[key]['width'], metadata[key]['height']) == ((600, 600) if profile == 'large' else (536, 240))
   right = copy.deepcopy(document['layouts']['large']['pip_right'])
   document['layouts'][profile]['pip_left']['enabled'] = False
   assert validate_document(document)['layouts']['large']['pip_right'] == right

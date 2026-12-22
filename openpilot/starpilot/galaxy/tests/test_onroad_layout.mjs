@@ -1494,10 +1494,11 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   const profile = sample.metadata.profiles.compact
   for (const side of ["left"]) {
     const id = `pip_${side}`
-    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 476, 240, 0, 0)
+    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 536, 240, 0, 0)
+    profile.widgets[id].bounds = { x: 0, y: 0, width: 536, height: 240 }
     sample.document.layouts.compact[id] = { x: 0, y: 0, enabled: side === "left" }
     assert.deepEqual(clampPlacement(profile, id, 300, 100, sample.document.layouts.compact), { x: 0, y: 0 })
-    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [476, 240])
+    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [536, 240])
   }
   assert.equal(validDocument(sample.document, sample.metadata), true)
   const vm = editor().vm

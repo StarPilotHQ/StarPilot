@@ -2,7 +2,7 @@
 # cython: language_level=3
 """Batch the compact road renderer's ribbon assembly and clipping."""
 import numpy as np
-from libc.math cimport fabsf, isfinite, fminf, fmaxf, lrintf
+from libc.math cimport fabsf, isfinite, fminf, fmaxf
 
 def project(lines, widths, Py_ssize_t max_idx, z_offsets, bint invert_last, transform, clip):
   cdef Py_ssize_t n = len(lines), i, j, k, end, total = 0, span, count, dest
@@ -269,6 +269,8 @@ def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const in
   return pixels
 
 
+@boundscheck(False)
+@wraparound(False)
 def shade_pip(const float[:, :] luma, const float[:, :] cb, const float[:, :] cr,
               const float[:, :] shade, const float[:, :] highlight, const float[:, :] rim,
               const float[:, :] opacity, const float[::1] gamma, gain, float saturation):
@@ -294,23 +296,23 @@ def shade_pip(const float[:, :] luma, const float[:, :] cb, const float[:, :] cr
   with nogil:
     for y in range(h):
       for x in range(w):
-        lum = luma[y,x] / 255
-        u = cb[y,x] / 255 - .5
-        v = cr[y,x] / 255 - .5
-        rgb[0] = lum + 1.402*v
-        rgb[1] = lum - .344*u - .714*v
-        rgb[2] = lum + 1.772*u
+        lum = luma[y,x] * (<float>1 / 255)
+        u = cb[y,x] * (<float>1 / 255) - <float>.5
+        v = cr[y,x] * (<float>1 / 255) - <float>.5
+        rgb[0] = lum + <float>1.402*v
+        rgb[1] = lum - <float>.344*u - <float>.714*v
+        rgb[2] = lum + <float>1.772*u
         for c in range(3):
-          rgb[c] = gamma[lrintf(16384 * fminf(1, fmaxf(0, rgb[c])))]
-        preserve = fminf(1, fmaxf(0, (fmaxf(rgb[0], fmaxf(rgb[1], rgb[2])) - .95) * 20))
+          rgb[c] = gamma[<int>nearbyintf(16384 * fminf(1, fmaxf(0, rgb[c])))]
+        preserve = fminf(1, fmaxf(0, (fmaxf(rgb[0], fmaxf(rgb[1], rgb[2])) - <float>.95) * 20))
         preserve = preserve * preserve * (3 - 2 * preserve)
         for c in range(3):
           rgb[c] *= (1 - preserve) * gains[c] + preserve
-        gray = (.299*rgb[0] + .587*rgb[1] + .114*rgb[2]) * (1 - saturation)
+        gray = (<float>.299*rgb[0] + <float>.587*rgb[1] + <float>.114*rgb[2]) * (1 - saturation)
         a = 255 * opacity[y,x]
         for c in range(3):
           value = (rgb[c]*saturation + gray)*shade[y,x] + highlight[y,x]
           value = value*(1-rim[y,x]) + tint[c]*rim[y,x]
-          out[y,x,c] = <unsigned char>lrintf(a * fminf(1, fmaxf(0, value)))
-        out[y,x,3] = <unsigned char>lrintf(a)
+          out[y,x,c] = <unsigned char>nearbyintf(a * fminf(1, fmaxf(0, value)))
+        out[y,x,3] = <unsigned char>nearbyintf(a)
   return pixels

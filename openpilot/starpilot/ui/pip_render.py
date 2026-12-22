@@ -387,10 +387,18 @@ class PiPRenderer:
       warning = (signals.vasm_left or signals.left_blindspot) if side == "left" else (signals.vasm_right or signals.right_blindspot)
       balanced = self._white_balance_switch.enabled(observed_now)
       gain = self._white_balance.update(side, frame, crop, observed_now) if balanced else NEUTRAL_GAIN
-      def draw(rect=rect, crop=crop, warning=warning, gain=gain, balanced=balanced, side=side):
-        saturation = WB_SATURATION if balanced else 1.0
-        if software:
-          self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side, highlight)
+      saturation = WB_SATURATION if balanced else 1.0
+      pixels = None
+      if software:
+        pixels = self._software_pixels(frame, rect, crop, invert, gain, saturation, side, highlight)
+        if pixels is None:
+          if self.shape == "curved":
+            return "no_frame"
+          continue
+
+      def draw(rect=rect, crop=crop, warning=warning, gain=gain, saturation=saturation, pixels=pixels):
+        if pixels is not None:
+          self._draw_software(pixels, rect, warning)
         else:
           assert shader is not None and texture is not None
           self._draw(shader, texture, frame, rect, crop.x, crop.y, crop.size, invert, warning=warning, gain=gain,
@@ -401,7 +409,7 @@ class PiPRenderer:
         submit(f"pip_{side}", draw)
     return "rendered"
 
-  def _draw_software(self, frame, rect, crop, invert, warning, gain, saturation, side, highlight=False):
+  def _software_pixels(self, frame, rect, crop, invert, gain, saturation, side, highlight):
     width, height = round(rect.width), round(rect.height)
     if width <= 0 or height <= 0:
       return
@@ -411,9 +419,15 @@ class PiPRenderer:
       pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
       if pixels is None:
         return
+      if self.shape == "curved":
+        # Premultiplied corners resolve to black on the full-screen panel.
+        pixels[:, :, 3] = 255
       self._software_frames[side] = (key, pixels)
-    else:
-      pixels = cached[1]
+      return pixels
+    return cached[1]
+
+  def _draw_software(self, pixels, rect, warning):
+    height, width = pixels.shape[:2]
     target = rl.Rectangle(rect.x, rect.y, rect.width, rect.height)
     rl.cpu.target_raylib()
     rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), target, rl.Vector2(0, 0), 0., rl.WHITE, False)

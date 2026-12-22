@@ -48,9 +48,9 @@ from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorit
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
 
-CameraLayer = Callable[[rl.Rectangle, OnroadState], None]
+CameraLayer = Callable[..., None]
 OverlayLayer = Callable[[rl.Rectangle, OnroadState], None]
-PipLayer = Callable[[rl.Rectangle, OnroadState], None]
+PipLayer = Callable[..., bool | None]
 ProjectionControlLayer = Callable[[OnroadState], None]
 
 def _load_fade(path: Path) -> rl.Texture:
@@ -362,7 +362,7 @@ class OnroadView:
       self._weather_client = WeatherClient()
     render_weather(self.fonts, state, self._weather_client, center_shift)
 
-  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None):
+  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None, prepared_pip=None):
     profile = str(self.fonts.profile)
     large = profile == "large"
     width = self.projection_viewport[0] if self.projection_viewport else state.viewport_width
@@ -370,7 +370,9 @@ class OnroadView:
     def submit(key, draw):
       callbacks[key] = draw
     pip = getattr(self, "pip_layer", None) if state.camera_available else getattr(self, "preview_pip_layer", None)
-    if pip is not None and (large or not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE):
+    if prepared_pip is not None:
+      callbacks.update(prepared_pip)
+    elif pip is not None and (large or not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE):
       pip(content, state, submit=submit)
     if large:
       submit('following_distance', lambda: dock.render_dock(state) if (dock := getattr(self, 'dock', None)) else self.personality.render(state))
@@ -648,8 +650,18 @@ class OnroadView:
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
     clip.begin_scissor_mode(0, 0, 536, 240)
     try:
+      prepared_pip = None
       if self.camera_layer is not None and state.camera_available:
-        self.camera_layer(frame, state)
+        # Keep polling the road stream, but skip covered pixels only after a valid side frame is ready.
+        covered = False
+        if not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and self.pip_layer is not None:
+          prepared_pip = {}
+          ready = self.pip_layer(frame, state, submit=prepared_pip.__setitem__)
+          covered = ready and "pip_left" in prepared_pip
+        if covered:
+          self.camera_layer(frame, state, covered=True)
+        else:
+          self.camera_layer(frame, state)
       elif self.background_layer is not None:
         self.background_layer(frame, state)
       ordered = state.customization.get("widgetOrder", {}).get("compact")
@@ -662,7 +674,8 @@ class OnroadView:
         self.compact_sidebar.background(state)
       if ordered:
         self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None,
-                              stock_rect=self._stock_rail_rect(state) if use_stock else None, late_rail=late_rail)
+                              stock_rect=self._stock_rail_rect(state) if use_stock else None, late_rail=late_rail,
+                              prepared_pip=prepared_pip)
         self._compact_model_source(source_rect, state)
       else:
         if state.alert.size == AlertSize.NONE and not driver_camera:
@@ -688,9 +701,12 @@ class OnroadView:
       direction = (-1 if signals.left_blinker else 1 if signals.right_blinker else 0) if signals else 0
       if not ordered and state.alert.size != AlertSize.FULL:
         render_rear_fog(state, "compact")
-      if not ordered and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and \
-         (pip_layer := self._legacy_pip_layer(state)) is not None:
-        pip_layer(hud, state)
+      if not ordered and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE:
+        if prepared_pip is not None:
+          if draw := prepared_pip.get("pip_left"):
+            draw()
+        elif (pip_layer := self._legacy_pip_layer(state)) is not None:
+          pip_layer(frame, state)
       self.alert.render(frame if state.alert.critical or state.alert.size == AlertSize.FULL else hud, state.alert, signal_direction=direction)
       if late_rail:
         self.compact_sidebar.background(state)
