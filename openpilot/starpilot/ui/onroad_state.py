@@ -446,9 +446,14 @@ def personality_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
     return None
   width, height = widget_size(state.customization, profile, 'following_distance')
   x, y = position['x'], position['y']
-  if profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'following_distance') == (0, 0):
-    cx = state.viewport_width - 148 if state.right_hand_drive else 148
-    return cx - width / 2, 920 - height / 2, cx + width / 2, 920 + height / 2
+  if profile == Profile.LARGE and state.horizon_layout:
+    if state.right_hand_drive and offset(state.customization, profile, 'following_distance') == (0, 0):
+      cx, cy = state.viewport_width - 148, 920
+    else:
+      # The expanded 170 x 480 stack starts 25 px left and 279 px above the saved widget.
+      cx = max(115, min(x + 60, state.viewport_width - 115))
+      cy = max(425, min(y + 116, 965))
+    return cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2
   if profile == Profile.LARGE and state.right_hand_drive:
     widgets = PROFILES['large']['widgets']
     monitor = placement(state.customization, profile, 'driver_monitor')

@@ -139,11 +139,6 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :width="projection ? roadBounds.width : borderFrame.width - borderStroke"
                   :height="projection ? profile.bounds.height : profile.height - 2 * borderInset"
                   :rx="projection ? 61 : borderFrame.radius - borderInset" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
-                <!-- Operation Redshift shares a rail between native and fallback previews. -->
-                <g v-if="state.profile === 'compact' && renderWidgets.some(w => railTransform(w.id))" pointer-events="none">
-                  <rect x="474" y="15" width="46" height="210" rx="21" fill="#060a12" fill-opacity=".73" />
-                  <path d="M484 82.5H510 M484 153.5H510" stroke="#f4f8ff" stroke-opacity=".29" />
-                </g>
                 <rect v-if="!projection" class="gx-layout__widget" role="button" tabindex="0" style="cursor: pointer"
                   :class="{'is-editing': state.inspectorPanel === 'border'}" aria-label="Edit Screen Border"
                   :aria-pressed="state.inspectorPanel === 'border'" :x="borderInset" :y="borderInset"
@@ -199,7 +194,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   @pointerdown="startDrag(widget.id, $event)">
                   <template v-if="widget.hitBands"><rect v-for="band in widget.hitBands" :key="band.x" class="gx-layout__hit" v-bind="band" fill="transparent" /></template>
                   <rect v-else class="gx-layout__hit" :y="-(widget.visualInsetTop || 0)" :width="widget.width" :height="widget.height + (widget.visualInsetTop || 0) + (widget.visualInsetBottom || 0)" fill="transparent" />
-                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" :transform="railTransform(widget.id)" />
+                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" />
                   <rect class="gx-layout__selection" v-bind="widget.outline" fill="none" stroke="#b799ff" :stroke-width="state.profile === 'large' ? 5 : 1.5" stroke-dasharray="6 4" />
                   <g v-if="widget.box && state.selected === widget.id && editable" class="gx-layout__resize" role="button" :aria-label="'Resize ' + widget.label"
                     :transform="'translate(' + widget.width + ' ' + widget.height + ')'" @pointerdown="startResize(widget.id, $event)">
@@ -389,7 +384,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag || !displayAvailable(displayRow('ShowBrakeStatus'))" :save-value="(index, value) => setDisplay('ShowBrakeStatus', value)" />
                 <GalaxySettingRow feedback="draft" v-if="!projection && selectedWidget.kind === 'steering_wheel' && displayRow('WheelBrakeLights')" :row="switchRow('Light wheel with brake lights', displayValue('WheelBrakeLights') === 'On')" :index="0"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag || !displayAvailable(displayRow('WheelBrakeLights'))" :save-value="(index, value) => setDisplay('WheelBrakeLights', value)" />
-                <div v-if="!projection && selectedWidget.kind === 'model_confidence' && displayRow('StockConfidenceBallWidget')" class="gx-layout__favorite-display">
+                <div v-if="!projection && selectedWidget.stack && state.profile === 'compact' && displayRow('StockConfidenceBallWidget')" class="gx-layout__favorite-display">
                   <span>Style</span>
                   <div class="gx-segment gx-segmented" role="group" aria-label="Model confidence style">
                     <button v-for="choice in [['On', 'StarPilot widgets'], ['Off', 'Stock confidence ball']]" :key="choice[0]" class="gx-btn" type="button"
@@ -399,7 +394,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                       @click="setDisplay('StockConfidenceBallWidget', choice[0])">{{ choice[1] }}</button>
                   </div>
                 </div>
-                <p v-if="!projection && stockConfidence && selectedWidget.kind === 'conditional_mode'" class="gx-note">Hidden while Model confidence uses the stock confidence ball.</p>
+                <p v-if="!projection && stockConfidence && selectedWidget.stack && state.profile === 'compact'" class="gx-note">The stock confidence ball replaces the slowdown icon on the road.</p>
                 <div v-if="projection && selectedWidget.iconSize" class="gx-layout__favorite-display">
                   <span>Show as</span>
                   <div class="gx-segment gx-segmented" role="group" :aria-label="selectedWidget.label + ' display'">

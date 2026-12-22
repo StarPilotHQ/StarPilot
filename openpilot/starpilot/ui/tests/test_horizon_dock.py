@@ -40,11 +40,13 @@ def test_open_hold_and_reverse(road):
 
 
 @pytest.mark.parametrize('field', ['following_distance', 'driver_monitor'])
-def test_leave_custom_widgets_in_place(road, field):
+def test_custom_widgets_keep_stack_motion(road, field):
   d = dock()
   road.customization['layouts']['large'][field]['x'] += 1
   step(d, road, rl.GREEN, 0)
-  assert step(d, road, rl.GREEN, 1) == d.extension == 0
+  assert step(d, road, rl.GREEN, 1) == d.extension == 1
+  assert d.x == (149 if field == 'following_distance' else 148)
+  assert step(d, road, rl.GREEN, 6) == 0
 
 
 def test_priority_and_reduced_motion(road):
@@ -71,3 +73,23 @@ def test_original_target_during_animation(road, factory):
   inputs.press(148, 765, state)
   inputs.release(148, 765, state)
   assert len(events) == int(not factory)
+
+
+def test_moved_dock_tap_and_removal(road):
+  d = dock()
+  position = road.customization['layouts']['large']['following_distance']
+  position.update(x=365, y=579)
+  step(d, road, rl.GREEN, 0)
+  assert step(d, road, rl.GREEN, .48) == 1
+  assert (d.x, d.y) == (425, 695)
+  events = []
+  inputs = OnroadInput(events.append)
+  for x, y in [(148, 920), (425, 695)]:
+    inputs.press(x, y, road)
+    inputs.release(x, y, road)
+  assert len(events) == 1
+  position['enabled'] = False
+  assert step(d, road, rl.GREEN, 1) == 0 and not d.enabled
+  inputs.press(425, 695, road)
+  inputs.release(425, 695, road)
+  assert len(events) == 1

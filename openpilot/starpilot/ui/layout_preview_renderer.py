@@ -106,6 +106,8 @@ def sample_state(scene: str, document: dict) -> OnroadState:
                      experimental_enabled=scene == "experimental" or scene in CEM_SCENE_REASONS, lateral_active=lateral,
                      longitudinal_active=longitudinal, stock_cruise_active=False,
                      lead_detected=True, gas_pressed_override=scene == 'slc_pedal',
+                     model_confidence={'cem_stop_light': .1, 'cem_lead': .32, 'cem_curve': .32}.get(scene, .94),
+                     stock_confidence_source_fresh=True, stock_confidence_source_stamp_ns=1, stock_confidence_drive_frame=1,
                      slc_system_long_available=longitudinal, slc_wheel_confirmation_available=longitudinal, torque_utilization=0.78 if lateral else 0.0,
                      customization=document, e2e_slowdown=E2E_PREVIEW_REASONS.get(scene),
                      slc_prompt_open=scene == 'slc_pending',
@@ -254,6 +256,8 @@ class _Canvas:
       layers = {'background_layer': self._render_background}
       if viewport is None:
         self.view = OnroadView(self.fonts, ASSET_DIRECTORY, background_layer=layers['background_layer'])
+        if profile == Profile.LARGE:
+          self.view.dock.preview = True
       else:
         from openpilot.starpilot.system.starport.projection_onroad import ProjectionOnroad
         self.view = ProjectionOnroad.create_view(OnroadView, self.fonts, viewport=viewport, **layers)
@@ -466,6 +470,8 @@ class _Canvas:
               from openpilot.starpilot.car.ford.rear_fog import boot_time_ns
               widget_state = replace(widget_state, ford_rear_fog_on=True, ford_rear_fog_source_ns=boot_time_ns())
             self._settle(widget_state)
+            if key == 'following_distance' and self.profile == Profile.LARGE and self.viewport is None:
+              self.view.dock.update(widget_state, rl.WHITE, 0.)
             self.view._ordered_widgets(content, widget_state, only_widget=key)
         finally:
           rl.end_blend_mode()
@@ -542,6 +548,12 @@ class _Canvas:
   def _settle(self, state: OnroadState) -> None:
     if self.view is None:
       return
+    # A cached synthetic sprite must not inherit the previous scene's transition.
+    stack = getattr(self.view, 'compact_sidebar' if self.profile == Profile.COMPACT else 'dock', None)
+    if stack is not None:
+      stack._confidence_drive_frame = state.stock_confidence_drive_frame
+      stack._confidence_filter.x = state.model_confidence if state.model_confidence is not None else -.5
+      stack._ball_start = stack._ball_key = None
     personality = self.view.personality
     personality._alpha_filter.x = 1.0
     personality._personality = state.personality

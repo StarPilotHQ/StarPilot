@@ -215,6 +215,7 @@ class RailMotion:
     self.until = self.started = -math.inf
     self.rail = self.pair = self.from_rail = self.from_pair = 64.
     self.floating = False
+    self.origin = (467, 15)
     self.last_set = -math.inf
 
   def update(self, state, mode, cue, now, *, pinned=False):
@@ -272,14 +273,35 @@ class RailMotion:
       return bounds
     if self.rail >= 54:
       return None
-    x = 467 + round(self.rail)
-    return x, 151, min(536, x + 60), 231
+    x, y = self.origin
+    x += self.translation()
+    return max(0, x), y + 136, min(536, x + 60), min(240, y + 216)
+
+  def translation(self):
+    # Tuck behind the nearer edge. Preserve the six-pixel overshoot at any placement.
+    x = self.origin[0]
+    distance = max(64, x + 60 if x < 238 else 531 - x)
+    travel = round(self.rail * distance / 64) if self.rail > 0 else round(self.rail)
+    return -travel if x < 238 else travel
+
+
+def stack_origin(layout):
+  top, middle, bottom = layout["model_confidence"], layout["conditional_mode"], layout["following_distance"]
+  x, y = top["x"], top["y"]
+  if x == middle["x"] == bottom["x"]:
+    if x == 476 and (y, middle["y"], bottom["y"]) == (0, 80, 160):
+      return 467, 15
+    if 0 <= y <= 30 and middle["y"] == y + 65 and bottom["y"] == y + 130:
+      return x, y
+  return None  # Older individually positioned widgets remain independent until grouped in Galaxy.
 
 
 class MiciSidebarWidgets:
   """Compact confidence, slowdown and personality rail."""
 
   slide_x = 0
+  stack = None
+  tucked = False
   frame_cue: str | None = None
 
   def __init__(self, fonts: BitmapFonts | None = None):
@@ -295,38 +317,44 @@ class MiciSidebarWidgets:
 
   # Operation Redshift places art independently of the original 60 × 80 touch cells.
   def background(self, state):
-    if self.slide_x >= 62:
+    if self.tucked:
       return
     if state.alert.critical or state.alert.size == AlertSize.FULL:
       return
-    if not any(placement(state.customization, "compact", k)["enabled"] and placement(state.customization, "compact", k)["x"] == 476
+    if not any(placement(state.customization, "compact", k)["enabled"] and (self.stack or placement(state.customization, "compact", k)["x"] == 476)
                for k in ("model_confidence", "conditional_mode", "following_distance")):
       return
-    rl.draw_rectangle_rounded(rl.Rectangle(474 + self.slide_x, 15, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
-    for y in (82, 153):
-      rl.draw_line(484 + self.slide_x, y, 510 + self.slide_x, y, rl.Color(244, 248, 255, 73))
+    x, top = self.stack or (467, 15)
+    x += self.slide_x
+    rl.draw_rectangle_rounded(rl.Rectangle(x + 7, top, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
+    for y in (top + 67, top + 138):
+      rl.draw_line(x + 17, y, x + 43, y, rl.Color(244, 248, 255, 73))
 
   def render(self, rect: rl.Rectangle, state: OnroadState, *, widget=None, sprite=False) -> None:
     if state.alert.critical or state.alert.size == AlertSize.FULL:
       return
-    if self.slide_x >= 62 and not sprite:
+    if self.tucked and not sprite:
       return
     for key, render in (("model_confidence", self._confidence_ball), ("conditional_mode", self._conditional),
                         ("following_distance", self._personality)):
       if widget is not None and key != widget:
         continue
       position = placement(state.customization, "compact", key)
-      if not position["enabled"] or (position["x"] < 476 and state.alert.size != AlertSize.NONE and not is_lane_change_notice(state.alert)):
+      if not position["enabled"] or (not self.stack and position["x"] < 476 and state.alert.size != AlertSize.NONE and not is_lane_change_notice(state.alert)):
         continue
       bounds = rl.Rectangle(position["x"], position["y"], 60, 80)
-      floated = not sprite and rl.is_window_ready() and position["x"] == 476 and position["y"] in (0, 80, 160)
+      floated = not sprite and rl.is_window_ready() and (self.stack or (position["x"] == 476 and position["y"] in (0, 80, 160)))
       if floated:
-        y = {0: 51, 80: 117, 160: 191}[position["y"]]
+        if self.stack:
+          x, top = self.stack
+          y = top + {"model_confidence": 36, "conditional_mode": 102, "following_distance": 176}[key]
+        else:
+          x, y = 467, {0: 51, 80: 117, 160: 191}[position["y"]]
         scale = .78 if key == "conditional_mode" and (self.frame_cue or self._cue_name(state)) == "lead" else .89
         rl.rl_push_matrix()
-        rl.rl_translatef(497 + self.slide_x, y, 0)
+        rl.rl_translatef(x + 30 + self.slide_x, y, 0)
         rl.rl_scalef(scale, scale, 1)
-        rl.rl_translatef(-506, -position["y"] - 40, 0)
+        rl.rl_translatef(-position["x"] - 30, -position["y"] - 40, 0)
       try:
         if key != "following_distance":
           draw_widget_frame(bounds, state.customization, "compact", key)
