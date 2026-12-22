@@ -731,3 +731,66 @@ def test_override_eps_clears_before_denial_expires(profile, braking, veto):
     recovered, grant = peers(now + 10_000_000, now + 10_000_000, 4)
     assert not observe_sample(recovered, now + 10_000_000)
     assert output(state, grant).lateral_active
+
+
+@pytest.mark.parametrize('axis_first', [True, False])
+@pytest.mark.parametrize('veto', ['', 'changed', 'critical', 'expired', 'unmatched', 'no_override', 'permanent', 'cancel'])
+def test_driver_override_eps_during_event_refresh(axis_first, veto):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x1A3: 8, 0x201: 6})
+  cp = CarInterface.get_params(CAR.HONDA_ODYSSEY, fp, [], False, False, False)
+  cp.safetyConfigs[0].safetyParam |= 544
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=11., steeringPressed=True, brakePressed=True)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+  old = NOW - 990_000_000
+
+  def peers(t, seq, event_ns, allowed):
+    sm, native = sample(cp, t, t, seq, event_stamp=event_ns, allowed=allowed, active=seq != 4)
+    events = sm.messages['onroadEvents'].as_builder()
+    events.onroadEvents = [{'name': 'pedalPressed', 'userDisable': True},
+                           {'name': 'steerOverride', 'overrideLateral': True}, {'name': 'laneChange'}]
+    sm.messages['onroadEvents'] = events.as_reader()
+    return sm, native
+
+  def observe_at(sm, now):
+    return feedback.observe(sm, cp, state, now, latched=True, intent_producer_session=PRODUCER)
+
+  for seq, t in enumerate((NOW - 10_000_000, NOW), 1):
+    sm, _ = peers(t, seq, old, True)
+    assert not observe_at(sm, t)
+  original = feedback.lateral_native_ns
+  stamp = NOW + 10_000_000
+  prior = old + int(veto == 'unmatched')
+  refresh = stamp - (31_000_000 if veto == 'expired' else 0)
+  sm, native = peers(stamp, 3, prior if axis_first else refresh, False)
+  change(sm, 'aolAxisState', lambda a: setattr(a, 'faultEventMonoTime', refresh if axis_first else prior))
+  state.steerFaultTemporary = True
+  state.steerFaultPermanent = veto == 'permanent'
+  state.steeringPressed = veto != 'no_override'
+  if veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  elif veto == 'changed':
+    change(sm, 'onroadEvents', lambda e: setattr(e[2], 'name', 'preLaneChangeRight'))
+  elif veto == 'critical':
+    change(sm, 'onroadEvents', lambda e: setattr(e[2], 'immediateDisable', True))
+  failed = observe_at(sm, stamp)
+  assert not output(state, native).lateral_active
+  assert feedback.honda_eps_retained_native_ns == (0 if veto else stamp)
+  if not veto:
+    assert not failed and not observe_at(sm, stamp)
+    state.steerFaultTemporary = False
+    withdrawn, denied = peers(stamp + 10_000_000, 4, stamp, False)
+    assert not observe_at(withdrawn, stamp + 10_000_000)
+    assert not output(state, denied).lateral_active
+    assert feedback.lateral_native_ns == original
+    recovered, grant = peers(stamp + 20_000_000, 5, stamp, True)
+    assert not observe_at(recovered, stamp + 20_000_000)
+    assert output(state, grant).lateral_active

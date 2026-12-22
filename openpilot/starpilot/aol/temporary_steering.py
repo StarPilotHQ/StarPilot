@@ -280,12 +280,22 @@ def retain_honda_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, prod
   if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
       not 0 < event_ns <= now_ns <= event_ns + 1_500_000_000 or
       not 0 < axis.faultEventMonoTime <= axis.observedMonoTime or
-      abs(axis.faultEventMonoTime - event_ns) > AXIS_MAX_AGE_NS or
       any(e.immediateDisable or e.softDisable and e.name != log.OnroadEvent.EventName.steerTempUnavailable or
           e.userDisable and not (_fit_cruise_minimum_event(cp, cs, e) or
             e.name == log.OnroadEvent.EventName.pedalPressed and not e.softDisable and cs.brakePressed)
           for e in events)):
     return False
+  if abs(axis.faultEventMonoTime - event_ns) > AXIS_MAX_AGE_NS:
+    # SelfdriveD republishes unchanged events once a second. One socket can
+    # deliver the refresh a cycle before the other during a physical EPS pause.
+    older, newer = sorted((axis.faultEventMonoTime, event_ns))
+    if (not cs.steerFaultTemporary or not cs.steeringPressed or longitudinal or
+        not feedback.lateral_only_baseline or older != feedback.lateral_events_ns or
+        now_ns - older > 1_500_000_000 or now_ns - newer > AXIS_MAX_AGE_NS or
+        not any(e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in events) or
+        len(events) != len(feedback.lateral_events) or
+        any(a.to_dict() != b.to_dict() for a, b in zip(events, feedback.lateral_events, strict=True))):
+      return False
   native = _configured_transport_native(sm, cp, feedback.session, now_ns, allow_restricted_lateral=True)
   if (native is None or not native.pandaInventory or native.requestedLongitudinal != longitudinal or
       native.longitudinalAllowed != longitudinal):
