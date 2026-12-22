@@ -273,6 +273,22 @@ def test_highlander_departure_preserves_native_target_user_cap_and_safety():
   assert LeadTakeoff().step(False, f, .2, True) == (.2, True)
 
 
+@pytest.mark.parametrize('pedal', [False, True])
+def test_odyssey_pedal_keeps_departure_floor_without_maximum_pulse(pedal):
+  from opendbc.car.honda.values import CAR, HondaFlags
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+  sm = NativeFrame()
+  sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
+  sm['carState'].vEgo, sm['carState'].standstill = 0., True
+  cp = NS(carFingerprint=CAR.HONDA_ODYSSEY, flags=HondaFlags.GAS_INTERCEPTOR if pedal else 0,
+          openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
+  observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
+                     now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
+  lead = replace(frame().leads[0], distance=6.1875, speed=.90625, acceleration=.59)
+  selected = replace(frame(model_accel=.25, leads=(lead,), acceleration_max=3.5), maximum_breakaway=observed.maximum_breakaway)
+  assert LeadTakeoff().step(True, selected, .2, False) == (.35 if pedal else 3.5, False)
+
+
 @pytest.mark.parametrize('fingerprint,maximum', [
   ('TOYOTA_HIGHLANDER_TSS2', False), ('TOYOTA_HIGHLANDER', True),
   ('TOYOTA_COROLLA_TSS2', True), ('HYUNDAI_IONIQ_6', True),

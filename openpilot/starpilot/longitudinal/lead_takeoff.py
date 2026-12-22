@@ -6,6 +6,7 @@ This does not modify MPC costs, obstacles, trajectories or ordinary following.
 from dataclasses import dataclass
 import math
 
+from opendbc.car.honda.nidec_interceptor import odyssey_pedal
 from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
@@ -195,7 +196,7 @@ class LeadTakeoff:
     result = max(target, bounded)
     # Modern stop threshold is .1 m/s²: a lower saved/physical cap cannot prove release.
     output_stop = False if bounded >= .1 else should_stop
-    # Gas Highlander TSS2 keeps the departure floor instead of a maximum-accel pulse.
+    # Vehicles with sensitive launch response keep the departure floor instead of a maximum-accel pulse.
     if (f.maximum_breakaway and f.standstill and not output_stop and lead.distance >= BREAKAWAY_MIN_DISTANCE and
         lead.speed >= BREAKAWAY_MIN_LEAD_SPEED and lead.speed - f.speed >= .25 and lead.acceleration >= -.2):
       result = max(result, f.acceleration_max)
@@ -250,8 +251,8 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                  float(car.vEgo), float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
                  float(follow_seconds), leads, bool(blocked or not light_current or stop_plan.takeoff_light or
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
-                 maximum_breakaway=(getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
-                                    bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
+                 maximum_breakaway=not odyssey_pedal(cp) and (getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
+                                                                bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
                  track_swap_tolerant=corolla_eligible(cp), queue_creep=stop_plan.queue_creep,
                  model_stop=bool(stop_plan.queue_creep and model.action.shouldStop))
   except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):

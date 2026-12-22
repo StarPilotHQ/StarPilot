@@ -73,6 +73,45 @@ def test_actual_command_codec_has_dual_track_encoding_and_disabled_zero(identity
         assert (first * 0.253984064 - 83.3) == pytest.approx(demand * 255, abs=0.13)
 
 
+@pytest.mark.parametrize("gas_factor,wind_factor", [(1.12133, 2.335), (3., 5.), (.7, .5)])
+def test_odyssey_pedal_launch_does_not_learn_engine_lag(gas_factor, wind_factor):
+  cp = factory(CAR.HONDA_ODYSSEY)
+  owner = NidecInterceptor(cp)
+  owner.set_factors(gas_factor, wind_factor)
+  cc = structs.CarControl(longActive=True)
+  cc.actuators.longControlState = "pid"
+  cs = SimpleNamespace(out=SimpleNamespace(aEgo=.9, gasPressed=False, brakePressed=False, vEgo=2.3))
+  assert CarInterface.get_pid_accel_limits(cp, 2.3, 30., faster_takeoffs=True) == (-4., 1.6)
+  cc.actuators.accel = 1.6
+  for _ in range(100):
+    command = owner.update(cc, cs, 1.6 / 4.8, 0., .002)
+    assert command == pytest.approx(.538 * (min(gas_factor, 1.) / 3 + .0015 * min(wind_factor, 1.)))
+  assert (owner.bosch_gas_factor, owner.bosch_wind_factor) == (gas_factor, wind_factor)
+  cs.out.aEgo = 2.55
+  assert owner.update(cc, cs, 1.6 / 4.8, 0., .002) == pytest.approx(command / 2.)
+  cs.out.aEgo = 4.35
+  assert owner.update(cc, cs, 1.6 / 4.8, 0., .002) == 0.
+  cs.out.aEgo = 0.
+  cs.out.vEgo = 9.19
+  assert owner.update(cc, cs, 0., .0794, .0332) == 0.
+  cs.out.brakePressed = True
+  assert owner.update(cc, cs, .3, 0., .0332) == 0.
+  cs.out.brakePressed = False
+  cs.out.gasPressed = True
+  assert owner.update(cc, cs, .3, 0., .0332) == 0.
+  cs.out.gasPressed = False
+  cc.longActive = False
+  assert owner.update(cc, cs, .3, 0., .002) == 0.
+
+
+def test_odyssey_takeoff_scope():
+  for car, sensor in ((CAR.HONDA_ODYSSEY, False), (CAR.HONDA_ODYSSEY_TWN, True), (CAR.HONDA_CIVIC, True)):
+    assert CarInterface.get_pid_accel_limits(factory(car, sensor=sensor), 0., 30., faster_takeoffs=True)[1] == 3.5
+  cp = factory(CAR.HONDA_ODYSSEY)
+  assert CarInterface.get_pid_accel_limits(cp, 7.5, 30., faster_takeoffs=True)[1] == pytest.approx(2.55)
+  assert CarInterface.get_pid_accel_limits(cp, 10., 30., faster_takeoffs=True)[1] == 3.5
+
+
 def test_original_nidec_learning_and_inactive_zero():
   cp = factory(CAR.HONDA_CIVIC)
   owner = NidecInterceptor(cp)
