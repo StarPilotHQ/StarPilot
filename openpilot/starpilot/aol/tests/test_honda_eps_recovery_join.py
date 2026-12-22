@@ -650,3 +650,84 @@ def test_stopped_stock_civic_can_use_fresh_lateral_source_after_prior_axis_expir
   assert sd.aol_axis_decision.lateral_active == (veto is None)
   assert not sd.aol_axis_decision.longitudinal_active
   assert sd.aol_published_input_proof[3] == NOW + 30_000_000
+
+
+@pytest.mark.parametrize('profile', ['pedal', 'nidec', 'bosch', 'radarless', 'combined'])
+@pytest.mark.parametrize('braking', [False, True])
+@pytest.mark.parametrize('veto', ['', 'permanent', 'no_eps', 'cancel', 'inventory', 'expired', 'main', 'timeout', 'long_mismatch', 'no_override', 'critical'])
+def test_override_eps_clears_before_denial_expires(profile, braking, veto):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.tests.test_stock_aol import final_cp
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
+  from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+
+  combined = profile == 'combined'
+  if profile in ('pedal', 'combined'):
+    fp = gen_empty_fingerprint()
+    fp[0].update({0x1A3: 8, 0x201: 6})
+    cp = CarInterface.get_params(CAR.HONDA_ODYSSEY, fp, [], False, False, False)
+    cp.safetyConfigs[0].safetyParam |= 544
+  else:
+    cp = final_cp({'nidec': CAR.HONDA_CIVIC, 'bosch': CAR.HONDA_CIVIC_BOSCH, 'radarless': CAR.HONDA_CIVIC_2022}[profile])
+  cp.alternativeExperience = 32
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=8., steeringPressed=True, brakePressed=braking)
+  state.cruiseState.available = True
+  feedback = TransportPauseFeedback(cp)
+
+  def peers(source, observed, sequence, **kwargs):
+    sm, native = sample(cp, source, observed, sequence, **kwargs)
+    if combined:
+      change(sm, 'pandaStates', lambda slots: setattr(slots[0], 'controlsAllowed', True))
+      native = native_change(sm, native, requestedLongitudinal=True, longitudinalAllowed=True,
+                             pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=True),))
+      change(sm, 'aolAxisState', lambda a: setattr(a, 'longitudinalActive', True))
+      change(sm, 'aolAxisState', lambda a: setattr(a, 'desiredLongitudinal', True))
+      change(sm, 'aolAxisState', lambda a: setattr(a, 'mode', 'combined' if a.lateralActive else 'longitudinalOnly'))
+    events = sm.messages['onroadEvents'].as_builder()
+    events.onroadEvents = [{'name': 'steerOverride', 'overrideLateral': True}] + (
+      [{'name': 'pedalPressed', 'userDisable': True}] if braking else [])
+    sm.messages['onroadEvents'] = events.as_reader()
+    return sm, native
+
+  def observe_sample(sm, now):
+    return feedback.observe(sm, cp, state, now, latched=True, intent_producer_session=PRODUCER)
+
+  first, _ = peers(NOW - 10_000_000, NOW - 10_000_000, 1, event_stamp=NOW - 10_000_000)
+  assert not observe_sample(first, NOW - 10_000_000)
+  initial, _ = peers(NOW, NOW, 2)
+  assert not observe_sample(initial, NOW)
+  stamp = NOW + 10_000_000
+  state.steerFaultTemporary = veto != 'no_eps'
+  denied, native = peers(NOW, stamp, 2, allowed=False)
+  failed = observe_sample(denied, stamp)
+  assert not output(state, native).lateral_active
+  if veto == 'no_eps' or combined and braking:
+    assert not feedback.honda_eps_retained_native_ns
+    return
+  assert not failed
+  state.steerFaultTemporary = False
+  state.steerFaultPermanent = veto == 'permanent'
+  state.canTimeout = veto == 'timeout'
+  state.cruiseState.available = veto != 'main'
+  if veto == 'cancel':
+    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  now = stamp + (201_000_000 if veto == 'expired' else 10_000_000)
+  cleared, native = peers(now, stamp if veto != 'expired' else now, 3, active=False, allowed=False)
+  if veto == 'long_mismatch':
+    native_change(cleared, native, longitudinalAllowed=not combined)
+  elif veto == 'no_override':
+    change(cleared, 'onroadEvents', lambda events: setattr(events[0], 'overrideLateral', False))
+  elif veto == 'critical':
+    change(cleared, 'onroadEvents', lambda events: setattr(events[0], 'immediateDisable', True))
+  elif veto == 'inventory':
+    native_change(cleared, native, pandaInventory=(replace(native.pandaInventory[0], hardwareSerial='other'),))
+  failed = observe_sample(cleared, now)
+  assert not output(state, native).lateral_active
+  assert feedback.honda_eps_retained_native_ns == (0 if veto else stamp)
+  if not veto:
+    assert not failed
+    recovered, grant = peers(now + 10_000_000, now + 10_000_000, 4)
+    assert not observe_sample(recovered, now + 10_000_000)
+    assert output(state, grant).lateral_active

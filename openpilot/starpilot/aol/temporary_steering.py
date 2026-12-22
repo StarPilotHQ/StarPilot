@@ -249,13 +249,16 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
 
 
 
-def retain_fit_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, producer):
+def retain_honda_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, producer):
   """Retain armed intent across a verified EPS pause even when feedback arrives out of order."""
   from opendbc.car import structs
   from opendbc.car.honda.stock_aol import qualified
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
 
-  if (cp.carFingerprint != CAR.HONDA_FIT or not cp.pcmCruise or cs.cruiseState.enabled or
+  fit = cp.carFingerprint == CAR.HONDA_FIT and cp.pcmCruise
+  longitudinal = axis.longitudinalActive
+  if (cs.cruiseState.enabled or axis.desiredLongitudinal != longitudinal or
+      (longitudinal and (not cp.openpilotLongitudinalControl or cs.brakePressed or not axis.nativeAcknowledged)) or
       not qualified(cp, marked_only=True) or not latched or feedback.failed or feedback.paused or
       feedback.pending_event or feedback.retention_started_ns or not feedback.ever_lateral_active or
       feedback.session != axis.sessionId or not producer or axis.intentProducerSessionId != producer or
@@ -263,15 +266,15 @@ def retain_fit_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, produc
       cs.accFaulted or cs.vehicleSensorsInvalid or cs.steeringDisengage or cs.doorOpen or cs.seatbeltUnlatched or
       cs.buttonEvents or cs.regenBraking or cs.gearShifter not in
       (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport, structs.CarState.GearShifter.low) or
-      str(axis.faultReason) != 'none' or axis.desiredLongitudinal or axis.longitudinalActive or
+      str(axis.faultReason) != 'none' or
       not 0 < axis.sourceCarStateMonoTime <= axis.observedMonoTime <= now_ns or
       now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS):
     return False
-  known = feedback.fit_eps_intent
+  known = feedback.honda_eps_intent
   epoch = int(axis.intentIntegrityEpoch)
   if known is not None and (known[:2] != (producer, epoch) or now_ns - known[2] > SAFETY_MAX_AGE_NS):
     known = None
-    feedback.fit_eps_intent = None
+    feedback.honda_eps_intent = None
   event_ns = int(sm.logMonoTime['onroadEvents'])
   events = sm['onroadEvents']
   if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
@@ -284,16 +287,24 @@ def retain_fit_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, produc
           for e in events)):
     return False
   native = _configured_transport_native(sm, cp, feedback.session, now_ns, allow_restricted_lateral=True)
-  if native is None or not native.pandaInventory or native.requestedLongitudinal or native.longitudinalAllowed:
+  if (native is None or not native.pandaInventory or native.requestedLongitudinal != longitudinal or
+      native.longitudinalAllowed != longitudinal):
     return False
-  inventory = (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory))
+  # Require the same longitudinal role throughout, with independent native permission.
+  inventory = (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory), longitudinal)
   if (not cs.steerFaultTemporary and axis.nativeAcknowledged and axis.desiredLateral and
       axis.lateralActive and native.requestedLateral and native.lateralAllowed):
-    feedback.fit_eps_grant = (producer, epoch, axis.sourceCarStateMonoTime, inventory)
-    feedback.fit_eps_intent = None
+    feedback.honda_eps_grant = (producer, epoch, axis.sourceCarStateMonoTime, inventory)
+    feedback.honda_eps_intent = None
+    return False
+  # The EPS can clear between two Panda reports. Join only a witnessed driver
+  # override to its denial, without treating steering input as a grant.
+  if not fit and (not axis.nativeAcknowledged or not cs.steeringPressed or not any(
+      e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in events) or
+      any(e.name == log.OnroadEvent.EventName.speedTooLow for e in events)):
     return False
   if known is None:
-    grant = feedback.fit_eps_grant
+    grant = feedback.honda_eps_grant
     if (not cs.steerFaultTemporary or grant is None or grant[:2] != (producer, epoch) or
         inventory != grant[3] or not 0 < grant[2] <= now_ns <= grant[2] + SAFETY_MAX_AGE_NS):
       return False
@@ -302,7 +313,7 @@ def retain_fit_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, produc
     if inventory != known[3]:
       return False
     source_ns = now_ns if cs.steerFaultTemporary else known[2]
-  feedback.fit_eps_intent = (producer, epoch, source_ns, inventory)
+  feedback.honda_eps_intent = (producer, epoch, source_ns, inventory)
   if native.requestedLateral and not native.lateralAllowed:
     feedback.honda_eps_retained_native_ns = native.observedMonoTime
   return True

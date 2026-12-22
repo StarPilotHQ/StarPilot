@@ -451,6 +451,14 @@ class TestHondaCurrentCaller(unittest.TestCase):
                 # Card applies the prior Controls envelope. Cancel or brake has
                 # already revoked LONG; the native hook must reject this
                 # in-flight positive command before the new envelope arrives.
+                if pedal and candidate == CAR.HONDA_ODYSSEY and cs.brakePressed:
+                  # Odyssey zeros the pedal on the brake edge. Check that neutral
+                  # frame, then replay a positive pedal command against the veto.
+                  from opendbc.car.honda.nidec_interceptor import create_command
+                  self.assertEqual(data, create_command(ci.CC.packer, 0., data[4])[1], row)
+                  self.assertTrue(accepted, row)
+                  positive = create_command(ci.CC.packer, .1, data[4])[1]
+                  accepted = safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, positive))
                 self.assertFalse(accepted, row)
                 self.assertTrue(previous.longActive, row)
                 self.assertFalse(command.longActive or row['controls'] or row['permission'] & 2, row)
