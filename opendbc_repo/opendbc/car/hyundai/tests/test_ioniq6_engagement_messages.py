@@ -204,3 +204,29 @@ def test_rolling_lead_defers_only_initial_hold():
         assert (scc >> 140 & 2047) < 1023
       cs.out.vEgo = .55
       lead = CANFDLeadSelection(True, 7.7, -.2)
+
+
+def test_unwind_pause_rephases_once_only_on_short_then_late_tick():
+  for sign in (-1, 1):
+    for early, late, unwind, pressed, speed, shift in (
+        (7, 14, True, False, 4., 1), (10, 10, True, False, 4., 0),
+        (10, 14, True, False, 4., 0), (7, 10, True, False, 4., 0),
+        (7, 15, True, False, 4., 0), (7, 14, False, False, 4., 0),
+        (7, 14, True, True, 4., 0), (7, 14, True, False, 20., 0)):
+      _, cs, controller = controller_fixture(True, aol=True)
+      cs.out.canValid = True
+      cs.out.steeringAngleDeg = sign * 250.
+      cs.out.steeringTorque = 0.
+      cs.out.steeringPressed = pressed
+      cs.out.vEgoRaw = speed
+      cc = structs.CarControl(latActive=True)
+      pauses = []
+      for tick in range(185):
+        cc.actuators.torque = sign * (260 if unwind and tick >= 89 else 293) / 409
+        offset = {88: early - 10, 89: early + late - 20}.get(tick, 0)
+        _, messages = controller.update(cc.as_reader(), cs, 1_000_000_000 + (tick * 10 + offset) * 1_000_000)
+        pair = [int.from_bytes(d, 'little') for a, d, _ in messages if a in (0x12A, 0x110)]
+        assert len(pair) == 2 and (pair[0] >> 41 & 8191) == (pair[1] >> 41 & 8191)
+        if not pair[0] >> 52 & 3:
+          pauses.append(tick)
+      assert pauses == [89 + shift, 90 + shift, 180 + shift, 181 + shift]
