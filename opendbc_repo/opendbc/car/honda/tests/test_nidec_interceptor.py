@@ -228,3 +228,31 @@ def test_interceptor_actual_card_params_ipc_controls_startup(identity, monkeypat
     return fp
   monkeypatch.setattr(startup, "gen_empty_fingerprint", observed_fingerprint)
   exercise_final_cp_publication_and_disabled_startup(identity, monkeypatch)
+
+
+def test_odyssey_rolling_pedal_response():
+  owner = NidecInterceptor(factory(CAR.HONDA_ODYSSEY))
+  cc = structs.CarControl(longActive=True)
+  cs = SimpleNamespace(out=SimpleNamespace(gasPressed=False, brakePressed=False))
+
+  def pedal(speed, actual, gas):
+    cs.out.vEgo, cs.out.aEgo = speed, actual
+    cc.actuators.accel = gas * 4.8
+    return owner.update(cc, cs, gas, 0., 0.)
+
+  assert pedal(0., 0., .2) == pytest.approx(.08)
+  assert pedal(1., .5, .25) == pytest.approx(.46 * .25 + .025)
+  assert pedal(1., .9, .25) == pytest.approx(.46 * .25)
+  assert pedal(1., .6, .1) == pytest.approx(.46 * .1)
+  assert pedal(5., 1., .4) == pytest.approx(.7 * .4)
+  assert pedal(10., 2., .4) == pytest.approx(.4 - .30 * (.4 - .18))
+  assert pedal(10., .5, .15) == pytest.approx(.15)
+  assert pedal(14., 1., .4) == pytest.approx(.4)
+  for speed in (1., 5., 7., 10., 12., 14.):
+    commands = [pedal(speed, .5, i / 100.) for i in range(51)]
+    assert commands == sorted(commands)
+  cs.out.brakePressed = True
+  assert pedal(1., 0., .25) == 0.
+  cs.out.brakePressed = False
+  cs.out.gasPressed = True
+  assert pedal(1., 0., .25) == 0.
