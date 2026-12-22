@@ -331,6 +331,31 @@ def test_ev6_mid_speed_curve_feedforward_reduces_phase_swing(alpha, direction):
     setattr(policy, state, False)
 
 
+@pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
+def test_ev6_highway_right_curve_feedforward(hda2, alpha):
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG if hda2 else HyundaiFlags.CANFD_CAMERA_SCC)
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  for speed, target, future, value, fraction in ((28., 2.3, 2.4, 2., 1.), (25., 2.3, 2.4, 2., .5),
+                                                  (28., 1.9, 2.4, 2., .5), (28., 1.5, 2.4, 2., 0.),
+                                                  (28., 2.3, -1., 2., 0.), (28., 2.3, 2.4, -1., 0.),
+                                                  (28., -2.3, -2.4, -2., 0.), (23., 2.3, 2.4, 2., 0.)):
+    policy.future_lateral_accel = future
+    policy.ev6_curve_active = False
+    original = policy.feedforward_context(value, target, 0., target, speed)
+    policy.ev6_curve_active = True
+    base = value * shaping.get_kia_ev6_center_taper_scale(target, speed)
+    expected = original if alpha or hda2 else original - fraction * (original - base)
+    assert policy.feedforward_context(value, target, 0., target, speed) == pytest.approx(expected)
+    if fraction:
+      assert original > base
+
+
 @pytest.mark.parametrize('direction', (-1., 1.))
 @pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
 def test_ev6_stock_curve_taper_only_eases_excess_inward_torque(direction, hda2, alpha):

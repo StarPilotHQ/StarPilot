@@ -174,6 +174,13 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         else:
           path.initialized = False
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
+      # Positive curvature is a right turn here. Fade the extra feedforward
+      # as the bend tightens, preserving the bank-adjusted base and feedback.
+      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value > 0. and ff_scale > 1.:
+        demand = min(setpoint, self.future_lateral_accel)
+        if demand > 1.6:
+          weight = min(1., (speed - 23.) / 4., (demand - 1.6) / .6)
+          ff_scale -= weight * (ff_scale - 1.)
       if (17.0 < speed < 23.0 and 0.65 < abs(setpoint) < 3.1 and jerk != 0.0 and
           not (self.steering_pressed or self.previous_pressed)):
         road_speed = float(np.interp(speed, (17., 18.5, 21., 23.), (0., 1., 1., 0.)))
