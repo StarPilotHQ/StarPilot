@@ -46,6 +46,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sienna_demand = None
     self.prius_path = (FirstOrderFilter(0., .18, self.dt, initialized=False)
                        if cp.carFingerprint == TOYOTA.TOYOTA_PRIUS_TSS2 else None)
+    self.prius_motion = FirstOrderFilter(0., .12, self.dt, initialized=False) if self.prius_path is not None else None
     self.prius_demand = None
     self.prius_center_weight = 0.
 
@@ -139,11 +140,14 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       path.initialized = False
       return value
     # Smooth the path component while leaving static bank and steering-offset compensation intact.
+    motion = self.prius_motion
+    assert motion is not None
+    motion.initialized = path.initialized
     smoothed = path.update(demand)
     if demand * smoothed <= 0.:
       smoothed = 0.
-    # Anticipate path changes and damp measured rack motion without further delaying the path.
-    motion_correction = clip_scalar(.50 * jerk - .62 * self.measurement_filter.x, -.12, .12)
+    # Filter discrete steering-angle steps before damping rack motion, without delaying path changes.
+    motion_correction = clip_scalar(.55 * jerk - .80 * motion.update(self.measurement_filter.x), -.12, .12)
     return float(value + weight * (clip_scalar(smoothed - demand, -.14, .14) + motion_correction))
 
   def feedforward(self, value, setpoint, jerk, speed):
