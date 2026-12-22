@@ -548,8 +548,8 @@ class CarState(CarStateBase):
         self.pedal_sensor_ts_nanos = sensor_ts
         self.pedal_sensor_counter = counter
         state = sensor["STATE"]
-        state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
-                                  self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
+        # Bolt Pedal firmware reports 8 for a momentary channel-ratio excursion; handle it like 0.
+        state_ok = state == 0 or (state == 8 and bolt_pedal_profile)
         self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
         # Only qualify the fixed Volt calibration on a consistent low-first
         # pedal at rest. Never infer a new calibration from a channel crossover.
