@@ -801,6 +801,7 @@ class RuntimeSnapshotAdapter:
       display_car_valid and getattr(display_car, 'gasPressed', False) and long_engaged and
       str(getattr(display_selfdrive, 'state', '')) == 'overriding' and
       cp is not None and cp.openpilotLongitudinalControl)
+    rivian_factory_cruise = cp is not None and getattr(cp, 'brand', '') == 'rivian' and not cp.openpilotLongitudinalControl
     cruise_active = display_long_active or longitudinal_overridden or stock_cruise
     gas_down = display_car_valid and getattr(display_car, 'gasPressed', False)
     if not cruise_active or not gas_down or self._last_cruise is None or self._last_cruise[0] != drive_id:
@@ -1068,8 +1069,9 @@ class RuntimeSnapshotAdapter:
                          stock_confidence_source_stamp_ns=int(sm.logMonoTime["modelV2"]) if display_model is not None else None,
                          stock_confidence_drive_frame=after if started else None,
                          model_confidence=_model_confidence(display_model),
-                         model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False)),
-                         model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
+                         model_confidence_engaged=(display_lat_active if rivian_factory_cruise else bool(getattr(display_selfdrive, 'enabled', False))),
+                         model_confidence_overriding=(not rivian_factory_cruise or display_lat_active) and
+                           str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
                          lead_indicator_source_fresh=display_model is not None and display_radar is not None,
                          force_stop=bool(display_force_stop is not None and
                                          (display_force_stop.forceStopBraking or display_force_stop.forceStopHolding)))
