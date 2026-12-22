@@ -477,7 +477,8 @@ class RuntimeSnapshotAdapter:
   def build(self, mode: ShellMode, selected: Destination = Destination.STAR, *, compact_y: float = 0,
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
             menu_only: bool = False, stopped_timer_enabled: bool | None = None,
-            onroad_view_only: bool = False, stopped_timer_profile: str = "compact") -> ShellSnapshot:
+            onroad_view_only: bool = False, stopped_timer_profile: str = "compact",
+            weather_enabled: bool | None = None) -> ShellSnapshot:
     replay = getattr(self.ui_state, "replay_sample", None)
     if getattr(self.ui_state, "replay_clock", None) is not None:
       if replay is not None and replay.epoch != self._replay_epoch:
@@ -838,8 +839,9 @@ class RuntimeSnapshotAdapter:
       sm, now_ns=now_ns, now_boot_ns=now_ns + pair[2], drive_id=drive_id, after_frame=after)
       if started and pair is not None else self._vision_stop.observe(None, now_ns=now_ns))
     weather_location = None
-    if (started and getattr(ui, 'replay_clock', None) is None and
-        any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())):
+    if weather_enabled is None:
+      weather_enabled = any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())
+    if started and weather_enabled and getattr(ui, 'replay_clock', None) is None:
       from openpilot.starpilot.gps.source import GPS_SOURCES, SOURCE_SERVICES, observation as gps_observation
       # Weather needs a recent location, not the high-frequency driving-message age gate.
       # Include car/phone fixes when this device has no native GNSS receiver.
