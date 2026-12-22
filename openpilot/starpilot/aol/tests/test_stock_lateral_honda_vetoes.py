@@ -98,13 +98,16 @@ def test_honda_host_gap_retains_every_non_nominal_veto(veto):
   (0, True, True, False, True, False),
 ])
 def test_fit_armed_lateral_below_pcm_cruise_minimum(mph, brake, warm, eps_fault, grant, expected):
+  from opendbc.car import gen_empty_fingerprint
   from opendbc.car.honda.values import CAR
   from openpilot.starpilot.aol.tests.stock_lateral_test_helpers import car_state
 
   with OpenpilotPrefix():
     case = family_case('honda', False)
     try:
-      case.family_cp = case.interface_type.get_non_essential_params(CAR.HONDA_FIT).as_reader()
+      fingerprint = gen_empty_fingerprint()
+      fingerprint[0][0x191] = 8   # the CVT Fit: with no gearbox message it is the manual one, which has no AOL
+      case.family_cp = case.interface_type.get_params(CAR.HONDA_FIT, fingerprint, [], False, False, False).as_reader()
       assert case.family_cp.minSteerSpeed == 0.0 and case.family_cp.minEnableSpeed > 25 * .44704
       sd, _, step, _, _ = case.family_callers(False)
       assert sd.aol_ever_active

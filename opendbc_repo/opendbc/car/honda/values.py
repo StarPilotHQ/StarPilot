@@ -579,7 +579,10 @@ MODIFIED_EPS_FW = {
   CAR.HONDA_ODYSSEY: (b'39990-THR,A020\x00\x00',),
 }
 
-MANUAL_TRANS_CARS = frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022))
+# Cars that are a manual when neither gearbox message (0x191, 0x1A3) is on the bus. A manual car missing here is taken for an
+# automatic, waits for a GEARBOX_AUTO that never comes and shows canError ("Unknown Vehicle Variant") for the whole drive.
+# HONDA_FIT: the manual 2018-20 Fit (EPS 39990-T5R-C020), as in commaai/opendbc#3166
+MANUAL_TRANS_CARS = frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.HONDA_FIT))
 
 DBC = CAR.create_dbc_map()
 

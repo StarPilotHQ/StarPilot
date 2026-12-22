@@ -68,12 +68,12 @@ def test_manual_allowlist_and_actual_gearbox_source(candidate, source):
     fingerprint[bus][msg.address] = msg.size
   cp = CarInterface.get_params(candidate, fingerprint, [], False, False, False)
   expected = structs.CarParams.TransmissionType.automatic
-  if candidate in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022) and not any(addr in fingerprint[bus] for addr in (0x191, 0x1A3)):
+  if candidate in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.HONDA_FIT) and not any(addr in fingerprint[bus] for addr in (0x191, 0x1A3)):
     expected = structs.CarParams.TransmissionType.manual
   elif 0x191 in fingerprint[bus] and candidate != CAR.ACURA_RDX:
     expected = structs.CarParams.TransmissionType.cvt
   assert cp.transmissionType == expected
-  assert MANUAL_TRANS_CARS == frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022))
+  assert MANUAL_TRANS_CARS == frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.HONDA_FIT))
 
 @pytest.mark.parametrize("candidate", (CAR.HONDA_CRV_SA, CAR.HONDA_ACCORD_9G))
 def test_named_188_automatic_source_uses_real_gear_decoder(candidate):
@@ -128,5 +128,21 @@ def test_real_191_cvt_source_still_selects_and_decodes_cvt():
   packer = CANPacker(DBC[candidate][Bus.pt])
   for tick, (value, expected) in enumerate(((4, structs.CarState.GearShifter.drive), (2, structs.CarState.GearShifter.reverse))):
     frame = packer.make_can_msg("GEARBOX_CVT", CanBus(cp).pt, {"GEAR_SHIFTER": value})
+    state = ci.update([(1_000_000_000 + tick * 100_000_000, [frame])])
+    assert state.gearShifter == expected
+
+
+def test_manual_fit_needs_no_gearbox_message():
+  eps = b"39990-T5R-C020\x00\x00"   # the manual Fit's EPS
+  # the manual Fit sends neither 0x191 nor 0x1A3: requiring one makes every carState invalid (canError)
+  car_fw = [structs.CarParams.CarFw(ecu="eps", fwVersion=eps, address=0x18DA30F1, subAddress=0, brand="honda")]
+  cp = CarInterface.get_params(CAR.HONDA_FIT, gen_empty_fingerprint(), car_fw, False, False, False)
+  assert cp.transmissionType == structs.CarParams.TransmissionType.manual
+  ci = CarInterface(cp)
+  ci.update([])
+  assert not {0x191, 0x1A3} & ci.can_parsers[Bus.pt].addresses
+  packer = CANPacker(DBC[CAR.HONDA_FIT][Bus.pt])
+  for tick, (reverse, expected) in enumerate(((0, structs.CarState.GearShifter.drive), (1, structs.CarState.GearShifter.reverse))):
+    frame = packer.make_can_msg("SCM_BUTTONS", CanBus(cp).pt, {"REVERSE_LIGHT": reverse})
     state = ci.update([(1_000_000_000 + tick * 100_000_000, [frame])])
     assert state.gearShifter == expected
