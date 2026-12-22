@@ -101,6 +101,7 @@
   "SLCAdvanceHigherSeconds",
   "SLCAdvanceLowerSeconds",
   "SLCConfirmation",
+  "SLCConfirmationChime",
   "SLCOnEngage",
   "SLCOverrideMode",
   "SLCPriority1",

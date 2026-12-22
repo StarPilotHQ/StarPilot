@@ -879,6 +879,15 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertFalse(self.params.get_bool("LaneCentering"))
 
+  def test_slc_confirmation_chime_is_opt_in(self):
+    for expected in (True, False):
+      page = self.page("slc")
+      index = next(i for i, row in enumerate(page["rows"]) if row["id"] == "SLCConfirmationChime")
+      self.assertEqual(page["rows"][index]["value"], "Off" if expected else "On")
+      intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
+      self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+      self.assertEqual(self.params.get_bool("SLCConfirmationChime"), expected)
+
   def test_slc_first_edit_long_preset_and_lane_change_use_owner(self):
     from opendbc.car.car_helpers import interfaces
     from opendbc.car.toyota.values import CAR as TOYOTA

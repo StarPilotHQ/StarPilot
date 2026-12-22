@@ -102,6 +102,7 @@ DESCRIPTIONS = {
                       'Holding your speed uses the highest speed you reached, up to SET.'),
   'SLCWheelOverride': 'Press + to raise SET past the adjusted limit and use your new SET speed.',
   'ShowSpeedLimits': 'Shows recognized speed-limit signs on the driving screen.',
+  'SLCConfirmationChime': 'Plays a chime when a new speed limit needs your confirmation. Automatic changes stay silent.',
   'SLCConfirmation': ('Off adopts new limits automatically. Both, Higher only, and Lower only prompt relative to the last accepted limit. ' +
                       '+ accepts and − declines within 30 seconds.'),
   'SLCAdvanceHigherSeconds': ('Offers higher mapped limits early using road distance and current speed. ' +

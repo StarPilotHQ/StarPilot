@@ -108,7 +108,7 @@ from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_c
 
 
 GLOBAL_BOOL_PREFERENCES = frozenset((LEAD_APPROACH_KEY, LEAD_TAKEOFF_KEY, NUDGE_KEY, LOW_SPEED_CRUISE_ON_SET,
-                                     "DisengageOnAccelerator", AGGRESSIVE_COOLING_KEY))
+                                     "DisengageOnAccelerator", "SLCConfirmationChime", AGGRESSIVE_COOLING_KEY))
 
 
 def cooling_available() -> bool:
@@ -1148,6 +1148,8 @@ class FeatureSettingsOwner:
                                    if button_cruise else "Start SET at the SLC limit plus offset. RES restores your previous SET"))
       rows.append(self._bool_row("ShowSpeedLimits", "Show speed limit signs", self.authority("preferences"),
                                  reason="Display signs independently of Speed Limit Controller; does not change cruise speed"))
+      rows.append(self._bool_row("SLCConfirmationChime", "Speed Limit Changed Alert", self.authority("preferences"),
+                                 reason="Play a chime when a new speed limit needs your confirmation."))
       rows.extend(policy_rows(self._value, self._readable, allowed=allowed))
       if cp is not None and not cp.pcmCruise:
         rows.append(self._bool_row(WHEEL_OVERRIDE_KEY, "Override speed limit with +", allowed and control == "1",
