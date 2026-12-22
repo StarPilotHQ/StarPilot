@@ -898,8 +898,9 @@ class CarState(CarStateBase):
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))
     pt_signals = None
-    if (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl and
-        not CP.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.NON_SCC)):
+    g90_long = CP.carFingerprint == CAR.GENESIS_G90 and CP.openpilotLongitudinalControl
+    if (g90_long or (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl)) and not (
+        CP.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.NON_SCC)):
       pt_signals = {
         "BCM_PO_11": ("LDA_BTN",),
         "CGW1": ("CF_Gway_DrvDrSw", "CF_Gway_AstDrSw", "CF_Gway_DrvSeatBeltSw", "CF_Gway_TurnSigLh", "CF_Gway_TurnSigRh"),
@@ -918,6 +919,10 @@ class CarState(CarStateBase):
         "TCS15": ("AVH_LAMP",),
         "WHL_SPD11": ("WHL_SPD_FL", "WHL_SPD_FR", "WHL_SPD_RL", "WHL_SPD_RR"),
       }
+      if g90_long:
+        pt_signals["EMS16"] = ("CF_Ems_AclAct",)
+        pt_signals["LVR12"] = ("CF_Lvr_Gear",)
+        pt_signals["TCS13"] += ("ACC_REQ",)
 
     if self.can_limit_sources:
       # Optional on cars without navigation.

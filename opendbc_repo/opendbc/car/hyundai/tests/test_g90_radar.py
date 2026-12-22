@@ -54,6 +54,19 @@ class TestG90Radar(unittest.TestCase):
       bank[address] = 16
       self.assertTrue(params(bank).radarUnavailable)
 
+  def test_long_decodes_cruise_and_driver_inputs_without_unused_fields(self):
+    fp = gen_empty_fingerprint()
+    fp[1].update(self.bank)
+    cp = CarInterface.get_params(CAR.GENESIS_G90, fp, [], True, False, False)
+    self.assertTrue(cp.openpilotLongitudinalControl)
+    pt = CarInterface(cp).can_parsers[Bus.pt]
+    stock = CarInterface(params(self.bank)).can_parsers[Bus.pt]
+    for name, signals in (("TCS13", ("ACC_REQ", "DriverOverride", "PBRAKE_ACT", "ACCEnable")),
+                          ("EMS16", ("CF_Ems_AclAct",)), ("LVR12", ("CF_Lvr_Gear",))):
+      self.assertTrue(set(signals) <= pt.vl[name].keys() <= stock.vl[name].keys())
+    self.assertLess(len(pt.vl["TCS13"]), len(stock.vl["TCS13"]))
+    self.assertEqual(pt.vl["CLU11"], stock.vl["CLU11"])
+
   def test_both_halves_all_current_typed_outputs_match_original_bits(self):
     radar = RadarInterface(params(self.bank))
     self.assertEqual((radar.rcp.bus, radar.start_addr, radar.msg_count, radar.trigger_msg), (1, 0x500, 64, 0x51F))
@@ -66,6 +79,7 @@ class TestG90Radar(unittest.TestCase):
     result = radar.update((1_000_000_000, frames))
     self.assertFalse(result.errors.canError)
     self.assertEqual(len(result.points), 64)
+    self.assertFalse(any(radar.rcp.vl_all[addr] for addr in self.bank))
     self.assertEqual(len({point.trackId for point in result.points}), 64)
     for point, (_, data, _) in zip(result.points, frames, strict=True):
       azimuth = math.radians(raw_motorola(data, 12, 10, True) * .2)

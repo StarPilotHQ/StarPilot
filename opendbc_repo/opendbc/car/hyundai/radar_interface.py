@@ -214,7 +214,8 @@ def get_radar_can_parser(CP, camera_family: int = 0):
     selected = {name: track_fields for name, _ in messages}
   elif g90 or radar_dbc(CP, camera_family) == "hyundai_kia_mando_front_radar_generated":
     selected = {name: ('STATE', 'AZIMUTH', 'LONG_DIST', 'REL_SPEED') for name, _ in messages}
-  return CANParser(radar_dbc(CP, camera_family), messages, radar_bus(CP, camera_family) if mrr35 or mrr30 or gv70 else 1, signals=selected)
+  return CANParser(radar_dbc(CP, camera_family), messages, radar_bus(CP, camera_family) if mrr35 or mrr30 or gv70 else 1,
+                   signals=selected, store_history=not g90)
 
 
 def radar_message_range(CP, camera_family: int = 0) -> tuple[int, int]:
