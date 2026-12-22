@@ -539,6 +539,10 @@ class CarState(CarStateBase):
           camera_ns=camera_ns,
         )
       tracks_valid = 0 <= first <= 4095 and 0 <= second <= 4095
+      # Volt CC commands drive the low-voltage track first. A Pedal reporting the
+      # opposite order cannot be commanded; never swap outputs during a drive.
+      if self.volt_cc_pedal_profile is not None:
+        tracks_valid = tracks_valid and first < second
       checksum_valid = int(sensor["CHECKSUM_PEDAL"]) == pedal_crc(sensor_bytes)
       if new_sample:
         self.pedal_sensor_ts_nanos = sensor_ts

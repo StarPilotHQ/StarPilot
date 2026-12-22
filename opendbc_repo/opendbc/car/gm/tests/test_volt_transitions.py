@@ -920,7 +920,7 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
   def test_actual_parser_keeps_cc_engagement_and_pedal_telemetry_distinct(self):
     from openpilot.selfdrive.car.car_events import CarEvents, EventName
     from itertools import product
-    from opendbc.can import CANPacker, CANParser
+    from opendbc.can import CANPacker
     from opendbc.car import Bus
     from opendbc.car.gm import gmcan
     from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
@@ -935,7 +935,6 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
         ci = CarInterface(cp)
         configure_controller(ci, params)
         packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
-        output = CANParser(DBC[cp.carFingerprint][Bus.pt], [('GAS_COMMAND', float('nan'))], 0)
         command = structs.CarControl(enabled=True, longActive=not release)
         command.actuators.accel = .5
         loopback = []
@@ -949,7 +948,7 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
             frames += [packer.make_can_msg('ASCMLKASteeringCmd', 2, {'RollingCounter': tick % 4}),
                        packer.make_can_msg('AEBCmd', 2, {})]
           if not release and tick % 2 == 0:
-            sensor = bytearray.fromhex('0279012a0000')
+            sensor = bytearray.fromhex('0134025c0000')
             sensor[4] = tick // 2 % 16
             sensor[5] = gmcan.pedal_crc(sensor)
             frames.append((0x201, bytes(sensor), 0))
@@ -974,10 +973,9 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
               self.assertFalse(any(a == 0x200 for a, _, _ in tx))
             else:
               pedal = next(frame for frame in tx if frame[0] == 0x200)
-              output.update([(now, [pedal])])
               self.assertGreater(actuators.gas, 0.)
               self.assertEqual(actuators.brake, 0.)
-              self.assertAlmostEqual(output.vl['GAS_COMMAND']['GAS_COMMAND'] / 255., actuators.gas, delta=.001)
+              self.assertEqual(pedal, gmcan.create_volt_cc_pedal_command(actuators.gas, pedal[1][4] & 0xF))
             if removed:
               self.assertNotIn(0x180, ci.can_parsers[Bus.pt].vl)
               self.assertNotIn(0x180, ci.can_parsers[Bus.cam].vl)

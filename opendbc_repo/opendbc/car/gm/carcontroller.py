@@ -825,7 +825,7 @@ class CarController(CarControllerBase):
           else:
             self.volt_cc_pedal_command.pause_recovery()
         self.apply_gas, self.apply_brake = pedal, 0
-        can_sends.append(gmcan.create_pedal_command(self.packer_pt, pedal, (self.frame // 4) % 4))
+        can_sends.append(gmcan.create_volt_cc_pedal_command(pedal, (self.frame // 4) % 4))
       self.cancel_counter = self.cancel_counter + 1 if CC.cruiseControl.cancel else 0
       cancel = CS.out.cruiseState.enabled if profile.longitudinal else self.cancel_counter > CAMERA_CANCEL_DELAY_FRAMES
       if (cancel and CS.out.cruiseState.available and CS.out.cruiseState.enabled and
