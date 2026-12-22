@@ -139,3 +139,38 @@ def test_every_steering_frame_passes_panda_safety(car, startup, angle):
   # angle mode steers through the path angle; the stock path and curvature mode at this curvature don't
   assert (path_angles != {INACTIVE_PATH_ANGLE}) == (lateral and angle), sorted(path_angles)[:5]
   assert bool(cp.flags & FordFlags.CANFD) == (car == CAR.FORD_F_150_MK14)
+
+
+def test_cd6_mid_drive_fallback_keeps_100hz_cadence_and_limits():
+  """If disable_BP_lat_UI flips on mid-drive after a CD6 car started with BP_LATERAL, Panda's
+  ford_bp_100hz stays latched; fallback steering must stay at 100 Hz and within BP_ANGLE_LIMITS_100HZ."""
+  fp = gen_empty_fingerprint()
+  fp[0][0x5A] = 8
+  cp = CarInterface.get_params(CAR.FORD_EXPLORER_MK6, fp, [], False, False, False)
+  init_ford_safety_param_starpilot(cp, STARTUP["on"])
+  controller = CarController(DBC[cp.carFingerprint], cp)
+  inputs = StraightRoadInputs(settings(STARTUP["on"], angle=False))
+  controller.bluepilot_inputs = inputs
+  state = CarState(cp)
+  state.update(state.get_can_parsers(cp))
+
+  # Flip disable_BP_lat_UI on mid-drive so bp_active becomes False while bp_lateral_allowed stays True.
+  inputs.settings["disable_BP_lat_UI"] = b"1"
+  cs = structs.CarState(vEgo=5.0, vEgoRaw=5.0, yawRate=0.0, steeringAngleDeg=0.0,
+                        canValid=True, gearShifter=structs.CarState.GearShifter.drive)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  state.out = cs.as_reader()
+  cc = structs.CarControl(enabled=True, latActive=True)
+  cc.actuators.curvature = 0.01
+
+  prev_curv = 0.0
+  lmc_frames = 0
+  for frame in range(10):
+    _, sends = controller.update(cc.as_reader(), state, (frame + 1) * 10_000_000)
+    lmc = [msg for msg in sends if msg[0] == 0x3D3]
+    assert len(lmc) == 1, f"expected 100 Hz 0x3D3 on fallback frame {frame}"
+    lmc_frames += 1
+    assert abs(controller.apply_curvature_last - prev_curv) <= 0.0005 + 1e-9
+    prev_curv = controller.apply_curvature_last
+  assert lmc_frames == 10
+  assert controller.apply_curvature_last == pytest.approx(0.005, abs=1e-6)
