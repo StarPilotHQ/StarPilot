@@ -66,6 +66,12 @@ int main(int argc,char **argv) {
     desired_torque_last ^= 1;
     paired_tick();
     assert(redundancy_fault && !controls_allowed && !paired_tx(&msg));
+  } else if (!strcmp(argv[1],"health")) {
+    assert(paired_setup(9,32)==0);
+    paired_can_health_update(0, 96, false, false);
+    paired_tick();
+    assert(!redundancy_fault);
+    assert(can_bus0_degraded);
   } else if (!strcmp(argv[1],"radar")) {
     assert(paired_setup(39,2)==0);
     assert(paired_rx(&msg));

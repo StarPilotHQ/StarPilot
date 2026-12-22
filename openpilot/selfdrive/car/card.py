@@ -519,11 +519,17 @@ class Car(VehicleKeepalive):
     self.params.put("CarParams", cp_bytes, block=True)
     put_cache(self.params, "CarParamsCache", self.CP)
     put_cache(self.params, "CarParamsPersistent", self.CP)
+    from openpilot.starpilot.car.chrysler.wk2_defaults import apply_saved_defaults
+    apply_saved_defaults(self.params, self.CP)
 
     self.controller_cruise_consumer = CruiseActionConsumer()
     self.controller_aol_owner = ModeActionOwner() if self.aol_card_intent is not None else None
     self.controller_cruise_sock = (messaging.sub_sock('slcAction', conflate=False)
                                   if self.controller_aol_owner is not None or cruise_action_eligible(self.CP) else None)
+    self.wk2_can_health = None
+    if self.CP.brand == 'chrysler':
+      from opendbc.car.chrysler.can_health import for_car_params
+      self.wk2_can_health = for_car_params(self.CP)
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.slc_set_speed = tesla_set_speed_card.attach(self)
     self.v_cruise_helper.intervals = read_cruise_intervals(self.params, self.CP)
@@ -631,6 +637,7 @@ class Car(VehicleKeepalive):
     self.sm.update(0)
 
     self.update_vehicle_state_context(CS)
+    self.update_wk2_can_health(CS)
 
     can_rcv_valid = len(can_strs) > 0
 
@@ -964,7 +971,9 @@ class Car(VehicleKeepalive):
       target, initial = None, None
       now_ns = int(self.can_log_mono_time) if REPLAY and hasattr(self, 'can_log_mono_time') else time.monotonic_ns()
       rule = tesla_set_speed_card.rule(self)
-      if ((rule or getattr(self, 'slc_match_on_engage', False) and not self.CP.pcmCruise) and
+      from opendbc.car.chrysler.software_cruise import selected as chrysler_stock_set_selected
+      wk2_stock_set = chrysler_stock_set_selected(self.CP)
+      if ((rule or getattr(self, 'slc_match_on_engage', False) and not self.CP.pcmCruise and not wk2_stock_set) and
           getattr(self, 'slc_control_enabled', False) and self.CP.openpilotLongitudinalControl and
           CS.canValid and not CS.canTimeout and CS.cruiseState.available and
           self.sm.valid['carControl'] and self.sm.alive['carControl'] and
@@ -1399,6 +1408,17 @@ class Car(VehicleKeepalive):
   from openpilot.starpilot.traffic_receipt import publish_traffic_receipt as publish_traffic_receipt
 
   ioniq6_panda_diagnostic_ready = ioniq6_panda_diagnostic_ready
+
+  def update_wk2_can_health(self, CS):
+    """WK2 alpha long: stop our DAS_3 when bus 0 degrades. Secondary to panda safety, which blocks it first."""
+    watchdog = getattr(self, 'wk2_can_health', None)
+    if watchdog is None or not len(self.sm['pandaStates']):
+      return
+    from opendbc.car.chrysler.can_health import sample_from_panda_state
+    watchdog.update(sample_from_panda_state(self.sm['pandaStates'][0]), rx_alive=bool(CS.canValid and not CS.canTimeout))
+    if watchdog.long_latched and not self.CI.CC.can_health_yield:
+      cloudlog.error("wk2 CAN bus-0 errors: alpha long DAS_3 TX stopped until restart")
+      self.CI.CC.can_health_yield = True
 
   def update_vehicle_state_context(self, state):
     update_startup_state_context(self, state, clock_pair_ns)

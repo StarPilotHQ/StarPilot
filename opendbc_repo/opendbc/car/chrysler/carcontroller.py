@@ -1,22 +1,33 @@
 import os
 import time
 
+import numpy as np
+
 from opendbc.can import CANPacker
-from opendbc.car import Bus, DT_CTRL
+from opendbc.car import Bus, DT_CTRL, structs
+from opendbc.car.carlog import carlog
 from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.brake_hold import brake_hold_supported, create_das_3_command
 from opendbc.car.chrysler.pacifica_eco import PacificaHybridEcoPacer, pacifica_hybrid_eco_mph
-from opendbc.car.chrysler.values import CUSW_CARS, RAM_CARS, RAM_DT, CarControllerParams, ChryslerFlags
+from opendbc.car.chrysler.wk2_das3_tx import Das3TxMode, effective_das3_tx_mode
+from opendbc.car.chrysler.values import (
+  CUSW_CARS, RAM_CARS, RAM_DT, WK2_2019, CarControllerParams, ChryslerFlags,
+  WK2_2019_BRAKE_ENTER, WK2_2019_BRAKE_EXIT, WK2_2019_STANDSTILL_DECEL,
+  WK2_2019_TORQUE_BASE_V, WK2_2019_TORQUE_GAIN_V, WK2_2019_TORQUE_SPEED_BP,
+)
 from opendbc.car.structs import CarState
 from opendbc.car.interfaces import CarControllerBase
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
     self.apply_torque_last = 0
+    self.accel_last = 0.0
 
     self.hud_count = 0
     self.last_lkas_falling_edge = 0
@@ -26,8 +37,19 @@ class CarController(CarControllerBase):
     self.jeep_hold_replay = "REPLAY" in os.environ
     self.jeep_decel = -2.0
     self.last_das_3_counter = -1
+    # Gap-timed DAS_3: arm on the stock frame, transmit on the next 10 ms cycle (mid 20 ms stock period).
+    self.das3_gap_pending = False
     self.jeep_hold_cancelled = False
     self.jeep_cruise_was_active = False
+    self.jeep_long_braking = False
+    self.jeep_long_standstill_hold = False
+    self.jeep_long_state = "normal"
+    self.wk2_long = CP.carFingerprint in WK2_2019 and CP.openpilotLongitudinalControl
+    # Set (never cleared) by card's bus-0 CAN health watchdog: our DAS_3 stays off the bus, even the standstill hold.
+    self.can_health_yield = False
+    # Build-time DAS_3 TX mode (Wk2Das3TxMode). Default: StarPilot owns DAS_3, one frame per stock counter.
+    self.das3_tx_mode = effective_das3_tx_mode()
+    self.last_update_nanos = 0
 
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
@@ -37,6 +59,14 @@ class CarController(CarControllerBase):
     if _projection is not None:
       _projection.begin(CC.actuators.torque, self.frame)
     can_sends = []
+
+    # WK2 alpha long: panda hands steering to the factory camera after 100 ms without our LKAS_COMMAND.
+    # Re-enter as after a falling edge, from zero torque and behind the EPS re-enable lockout.
+    if self.wk2_long and self.last_update_nanos and now_nanos - self.last_update_nanos > 100_000_000:
+      self.apply_torque_last = 0
+      self.lkas_control_bit_prev = False
+      self.last_lkas_falling_edge = self.frame
+    self.last_update_nanos = now_nanos
 
     lkas_active = CC.latActive and self.lkas_control_bit_prev
 
@@ -64,27 +94,29 @@ class CarController(CarControllerBase):
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, resume=True))
 
     # Pacifica Hybrid ACC Eco: remember max cruise speed and pace stock ACC via ACC_Decel / ACC_Accel
-    eco_cmd, eco_offset = self.pacifica_eco.update(
-      self.frame,
-      DT_CTRL,
-      enabled=CS.out.cruiseState.enabled,
-      can_valid=CS.out.canValid and not CS.out.canTimeout,
-      button_counter=CS.button_counter,
-      v_ego_ms=CS.out.vEgo,
-      acc_speed_ms=CS.out.cruiseState.speed,
-      gas_pressed=CS.out.gasPressed,
-      brake_pressed=CS.out.brakePressed,
-      pause_stock_acc=pause_stock_acc,
-      can_send_button=not (sent_button or CC.cruiseControl.cancel or CC.cruiseControl.resume),
-      driver_accel=CS.cruise_buttons["accel"],
-      driver_decel=CS.cruise_buttons["decel"],
-      driver_resume=CS.cruise_buttons["resume"],
-      driver_cancel=CS.cruise_buttons["cancel"],
-    )
-    if eco_cmd == "decel":
-      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, decel=True))
-    elif eco_cmd == "accel":
-      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, accel=True))
+    if self.pacifica_eco.max_future_speed_mph > 0:
+      cruise_buttons = getattr(CS, "cruise_buttons", None) or {}
+      eco_cmd, eco_offset = self.pacifica_eco.update(
+        self.frame,
+        DT_CTRL,
+        enabled=CS.out.cruiseState.enabled,
+        can_valid=CS.out.canValid and not CS.out.canTimeout,
+        button_counter=CS.button_counter,
+        v_ego_ms=CS.out.vEgo,
+        acc_speed_ms=CS.out.cruiseState.speed,
+        gas_pressed=CS.out.gasPressed,
+        brake_pressed=CS.out.brakePressed,
+        pause_stock_acc=pause_stock_acc,
+        can_send_button=not (sent_button or CC.cruiseControl.cancel or CC.cruiseControl.resume),
+        driver_accel=bool(cruise_buttons.get("accel")),
+        driver_decel=bool(cruise_buttons.get("decel")),
+        driver_resume=bool(cruise_buttons.get("resume")),
+        driver_cancel=bool(cruise_buttons.get("cancel")),
+      )
+      if eco_cmd == "decel":
+        can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, decel=True))
+      elif eco_cmd == "accel":
+        can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, accel=True))
 
     # HUD alerts
     if self.frame % 25 == 0:
@@ -138,7 +170,11 @@ class CarController(CarControllerBase):
       if _projection is not None:
         _projection.emit('chrysler.LKAS_COMMAND', apply_torque, lkas_control_bit, can_sends[-1])
 
-    if brake_hold_supported(self.CP) and self.CP.safetyConfigs[0].safetyParam == 4:
+    # WK2 2019 alpha-long only: replace DAS_3 while engaged. No other Chrysler fingerprint.
+    if self.wk2_long:
+      CS.brake_hold = False
+      self.update_jeep_wk2_2019_long(CC, CS, now_nanos, can_sends)
+    elif brake_hold_supported(self.CP) and self.CP.safetyConfigs[0].safetyParam == 4:
       withdraw = bool(aol_qualified(self.CP, marked_only=True) and CS.aol_pause_longitudinal and
                       0 < CS.aol_pause_longitudinal_stamp_ns <= now_nanos and
                       now_nanos - CS.aol_pause_longitudinal_stamp_ns <= 30_000_000)
@@ -151,17 +187,169 @@ class CarController(CarControllerBase):
     new_actuators = CC.actuators.as_builder()
     new_actuators.torque = self.apply_torque_last / self.params.STEER_MAX
     new_actuators.torqueOutputCan = self.apply_torque_last
+    if self.wk2_long:
+      new_actuators.accel = self.accel_last
 
     if _projection is not None:
       _projection.finish(new_actuators.torque)
     return new_actuators, can_sends
+
+  def update_jeep_wk2_2019_long(self, CC, CS, now_nanos, can_sends):
+    """WK2 2019-21 cooperative DAS_3 longitudinal commands."""
+    if self.frame % self.params.LONG_STEP != 0:
+      return
+    if self.jeep_hold_replay:
+      now_boot_ns = now_nanos
+    else:
+      clock = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
+      now_boot_ns = time.clock_gettime_ns(clock)
+    if self.das3_tx_mode not in (Das3TxMode.LEGACY, Das3TxMode.GAP_TIMED) or self.can_health_yield:
+      # Stock owns DAS_3 only on an explicit yield build or after the bus-0 health latch. Resetting the state keeps a
+      # later hand-back free of stale braking.
+      self.accel_last = 0.0
+      self.jeep_long_braking = False
+      self.jeep_long_standstill_hold = False
+      self.das3_gap_pending = False
+      CS.brake_hold = False
+      self._log_long_state("yield to stock (CAN bus errors)" if self.can_health_yield else "yield to stock (DAS_3 TX mode)")
+      return
+    if (not CS.das_3 or not CS.out.canValid or CS.out.canTimeout or
+        not 0 <= now_boot_ns - CS.das_3_timestamp <= 100_000_000):
+      self.accel_last = 0.0
+      self.jeep_long_braking = False
+      self.das3_gap_pending = False
+      self._log_long_state("no fresh stock DAS_3, not sending")
+      return
+
+    counter = int(CS.das_3["COUNTER"])
+    changed = counter != self.last_das_3_counter
+    self.last_das_3_counter = counter
+    send_gap = self._das3_gap_ready(changed)
+
+    # Engaged: our DAS_3 follows each stock radar frame on bus 0 (the radar cannot be blocked).
+    # Disengaged: stock ACC keeps the bus until it releases a standstill, then this hold bridges it.
+    long_active = bool(CC.longActive and CC.enabled)
+    stock = CS.das_3
+    if not long_active:
+      self.accel_last = 0.0
+      self.jeep_long_braking = False
+      self._disengaged_standstill_hold(CC, CS, can_sends, send_gap, stock)
+      self._log_long_state("disengaged standstill hold" if CS.brake_hold else "disengaged")
+      return
+    self.jeep_long_standstill_hold = False
+    stock_decel_req = int(stock["ACC_DECEL_REQ"])
+    stock_braking = bool(stock["ACC_ACTIVE"]) and stock_decel_req == 1
+    stock_accel = float(stock["ACC_DECEL"])
+
+    # OEM collision handling owns DAS_3: stop replacing it so the stock warning and braking
+    # reach the ESC unmodified. Hard stock braking yields even without ACC_ACTIVE (AEB need not
+    # set it). Panda safety enforces the same yield.
+    if (CS.out.stockFcw or stock["COLLISION_BRK_PREP"] or stock["ACC_FAULTED"] or stock_decel_req > 1 or
+        (stock_decel_req == 1 and stock_accel < self.params.ACCEL_MIN)):
+      if stock_decel_req == 1:
+        # Resume from the stock request so the hand-back does not step the brakes.
+        self.accel_last = max(self.params.ACCEL_MIN, min(self.accel_last, stock_accel))
+        self.jeep_long_braking = True
+      else:
+        # Never resume a pre-warning acceleration after the stock system took over.
+        self.accel_last = min(self.accel_last, 0.0)
+      reason = (f"fcw={int(CS.out.stockFcw)} brk_prep={int(stock['COLLISION_BRK_PREP'])} faulted={int(stock['ACC_FAULTED'])} " +
+                f"decel_req={stock_decel_req} decel={stock_accel:.2f}")
+      self.das3_gap_pending = False
+      self._log_long_state(f"yield to stock ({reason})")
+      return
+
+    actuators = CC.actuators
+    standstill = CS.out.standstill
+    stopping = actuators.longControlState == LongCtrlState.stopping
+    starting = (actuators.longControlState == LongCtrlState.starting or
+                (actuators.longControlState == LongCtrlState.pid and standstill))
+    accel = float(actuators.accel)
+    if stopping and standstill:
+      accel = min(accel, WK2_2019_STANDSTILL_DECEL)
+    accel = max(self.params.ACCEL_MIN, min(self.params.ACCEL_MAX, accel))
+    max_delta = 0.1 * self.params.LONG_STEP
+    accel = max(self.accel_last - max_delta, min(self.accel_last + max_delta, accel))
+    stock_floor = stock_braking and not standstill
+    if stock_floor:
+      # Any stock braking request is a floor. A torque frame or lighter braking while the stock
+      # ACC brakes makes the ACC module fault. Do not rate limit into it.
+      accel = min(accel, stock_accel)
+    self.accel_last = accel
+    self._log_long_state("stock braking floor" if stock_floor else "normal")
+
+    if stock_floor or accel < WK2_2019_BRAKE_ENTER:
+      self.jeep_long_braking = True
+    elif accel > WK2_2019_BRAKE_EXIT:
+      self.jeep_long_braking = False
+
+    v_ego = CS.out.vEgo
+    torque = (np.interp(v_ego, WK2_2019_TORQUE_SPEED_BP, WK2_2019_TORQUE_BASE_V) +
+              np.interp(v_ego, WK2_2019_TORQUE_SPEED_BP, WK2_2019_TORQUE_GAIN_V) * accel)
+    torque = float(max(self.params.TORQUE_MIN, min(self.params.TORQUE_MAX, torque)))
+
+    # One DAS_3 per stock radar frame, placed in the inter-frame gap so it does not collide with the radar.
+    if send_gap:
+      can_sends.append(chryslercan.create_das_3_long_command(
+        self.packer, 2, stock,
+        braking=self.jeep_long_braking, accel=accel, torque=torque, stopping=stopping, starting=starting,
+      ))
+    # Resume button helps OEM leave standstill when starting from a stop (provisional).
+    if starting and self.frame % 10 == 0:
+      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, 0, resume=True))
+
+  def _das3_gap_ready(self, changed):
+    """Arm TX on a new stock frame; send on the following control cycle, inside the 20 ms gap."""
+    if changed:
+      self.das3_gap_pending = True
+      return False
+    if self.das3_gap_pending:
+      self.das3_gap_pending = False
+      return True
+    return False
+
+  def _log_long_state(self, state):
+    """Edge-triggered so post-drive analysis sees every yield, floor and hold without per-frame spam."""
+    if state != self.jeep_long_state:
+      carlog.warning(f"wk2 long: {self.jeep_long_state} -> {state}")
+      self.jeep_long_state = state
+
+  def _disengaged_standstill_hold(self, CC, CS, can_sends, send_gap, stock):
+    """Bridge the factory 2 s ACC stop timeout while alpha long is selected but not engaged."""
+    out = CS.out
+    cancel = bool(CC.cruiseControl.cancel or CS.jeep_driver_cancel)
+    if (cancel or out.gasPressed or out.brakePressed or not out.standstill or
+        out.gearShifter not in (CarState.GearShifter.drive, CarState.GearShifter.low) or out.accFaulted):
+      self.jeep_long_standstill_hold = False
+      CS.brake_hold = False
+      return
+    stock_holding = bool(stock["ACC_ACTIVE"]) and int(stock["ACC_DECEL_REQ"]) == 1
+    if stock_holding:
+      self.jeep_long_standstill_hold = True
+      CS.brake_hold = False
+      return
+    if not self.jeep_long_standstill_hold:
+      CS.brake_hold = False
+      return
+    CS.brake_hold = True
+    if send_gap:
+      can_sends.append(chryslercan.create_das_3_long_command(
+        self.packer, 2, stock,
+        braking=True, accel=WK2_2019_STANDSTILL_DECEL, torque=self.params.TORQUE_MIN,
+        stopping=True, starting=False,
+      ))
 
   def update_jeep_brake_hold(self, CC, CS, now_nanos, can_sends, *, withdraw=False):
     # CAN Event/parser timestamps are BOOTTIME. Card passes MONOTONIC for
     # ordinary live Chrysler controllers, and original CAN time during replay.
     # Select the established replay contract explicitly; never infer an offset
     # or renew the parser's original source timestamp at command time.
-    now_boot_ns = now_nanos if self.jeep_hold_replay else time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    if self.jeep_hold_replay:
+      now_boot_ns = now_nanos
+    else:
+      # CLOCK_BOOTTIME is Linux-only; host unit tests on macOS use MONOTONIC.
+      clock = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
+      now_boot_ns = time.clock_gettime_ns(clock)
     if (not CS.das_3 or not CS.out.canValid or CS.out.canTimeout or
         not 0 <= now_boot_ns - CS.das_3_timestamp <= 100_000_000):
       CS.brake_hold = False

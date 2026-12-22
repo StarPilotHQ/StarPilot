@@ -68,6 +68,7 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.car.volkswagen.aol import known_mqb_park_pause, mqb_esc_off_lateral_only, mqb_esc_state_current
 from openpilot.starpilot.nostalgia import LONGITUDINAL_ONLY_EVENTS, aol_no_entry, paddle_cancel, physical_cancel, saved_enabled as nostalgia_saved_enabled
+from opendbc.car.chrysler.can_health import CanHealth, for_car_params as wk2_can_health_for, sample_from_panda_state
 from openpilot.starpilot.lateral.low_speed_advisory import LowSpeedAdvisory, advisory_eligible
 from openpilot.starpilot.lateral.lane_change_status_wire import alert_wording, decode as decode_lane_status, fresh_for_model
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
@@ -123,6 +124,7 @@ class SelfdriveD:
     self.hybrid_input_reconcile = bool(hybrid is not None and hybrid.pedal and hybrid.longitudinal)
     self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
     self.nostalgia_paddle_cancel = False
+    self.wk2_can_health = wk2_can_health_for(self.CP)
     self.aol_session_id = uuid.uuid4().hex
     self.aol_sequence = 0
     self.aol_axis_decision = AxisDecision()
@@ -148,7 +150,13 @@ class SelfdriveD:
     self.switchback_capable = lateral_supported(self.CP)
     self.switchback_status = SwitchbackStatusOwner()
     self.switchback_cooldown = SwitchbackCooldown()
-    self.low_speed_advisory = LowSpeedAdvisory()
+    try:
+      advisory_duration = float(self.params.get("LowSpeedAdvisoryDurationS") or 2.0)
+    except (TypeError, ValueError):
+      advisory_duration = 2.0
+    if not math.isfinite(advisory_duration) or advisory_duration < 0:
+      advisory_duration = 2.0
+    self.low_speed_advisory = LowSpeedAdvisory(duration_s=advisory_duration)
     self.switchback_setting_ns = 0
     self.switchback_cooldown_ns = 300_000_000_000
     self._refresh_switchback_cooldown(time.monotonic_ns())
@@ -380,10 +388,21 @@ class SelfdriveD:
         EventName.steerSaturated not in self.events.names):
       self.events.add(EventName.steerSaturated)
 
+  def update_wk2_can_health(self, CS):
+    """WK2 alpha long bus-0 health from pandaStates; secondary to panda safety, which blocks our DAS_3 first."""
+    watchdog = getattr(self, 'wk2_can_health', None)
+    if watchdog is None or not len(self.sm['pandaStates']):
+      return CanHealth.OK
+    return watchdog.update(sample_from_panda_state(self.sm['pandaStates'][0]),
+                           rx_alive=bool(CS.canValid and not CS.canTimeout))
+
   def _update_car_event_sample(self, CS, previous):
     # Block resume if cruise never previously enabled
     resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
-    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
+    # WK2 treats SET+, SET−, and RES as the first engage. Brand-gated import so
+    # other cars do not depend on the Chrysler package at module load.
+    from opendbc.car.chrysler.wk2 import initial_cruise_set_allowed
+    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed and not initial_cruise_set_allowed(self.CP):
       self.events.add(EventName.resumeBlocked)
 
     kona_pedal_guard = getattr(self, 'kona_label_pedal_guard', False)
@@ -755,7 +774,13 @@ class SelfdriveD:
       self.events.add(EventName.laneChange)
 
     num_can_events = len(self.events)
-    if CS.canTimeout:
+    wk2_can_health = self.update_wk2_can_health(CS)
+    if wk2_can_health != CanHealth.OK:
+      self.events.add(EventName.wk2CanLongYield)
+    if wk2_can_health == CanHealth.BUS_LOST:
+      # After our own error storm this is not a cable fault, and it is never a soft-disable countdown.
+      self.events.add(EventName.wk2CanBusLost)
+    elif CS.canTimeout:
       self.events.add(EventName.canBusMissing)
     elif not CS.canValid:
       self.events.add(EventName.canError)

@@ -11,7 +11,7 @@ from opendbc.safety import LEN_TO_DLC
 libsafety_dir = os.path.dirname(os.path.abspath(__file__))
 
 
-def _build_libsafety(release: bool = False, output_dir: str | Path | None = None) -> str:
+def _build_libsafety(release: bool = False, output_dir: str | Path | None = None, defines: tuple[str, ...] = ()) -> str:
   """Compile libsafety.so to a temp file and return its path."""
   root = str(Path(libsafety_dir).parents[3])
   safety_c = os.path.join(libsafety_dir, "safety.c")
@@ -31,6 +31,7 @@ def _build_libsafety(release: bool = False, output_dir: str | Path | None = None
   cflags += ldflags
   if not release:
     cflags += ['-DALLOW_DEBUG']
+  cflags += [f'-D{define}' for define in defines]
 
   fd, safety_os = tempfile.mkstemp(suffix='.os', dir=output_dir or libsafety_dir)
   os.close(fd)

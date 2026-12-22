@@ -255,3 +255,30 @@ class TestConfiguredInitialCruiseSpeed(OpenpilotTestCase):
       helper = VCruiseHelper(car.CarParams(pcmCruise=False))
       helper.initialize_v_cruise(car.CarState(vEgo=0), False, resume=False, initial_speed=invalid)
       assert helper.v_cruise_kph == V_CRUISE_INITIAL
+
+
+class TestWk2StockSetSpeed(OpenpilotTestCase):
+  def _helper(self):
+    cp = car.CarParams(brand='chrysler', carFingerprint='JEEP_GRAND_CHEROKEE_2019_EU_CRD',
+                       pcmCruise=False, openpilotLongitudinalControl=True)
+    return VCruiseHelper(cp)
+
+  def test_mirrors_stock_set_and_ignores_slc_rewrite(self):
+    helper = self._helper()
+    CS = car.CarState(cruiseState={"available": True, "speed": 60 * CV.KPH_TO_MS, "speedCluster": 60 * CV.KPH_TO_MS})
+    helper.update_v_cruise(CS, enabled=True, is_metric=True)
+    assert abs(helper.v_cruise_kph - 60) < 1e-3 and abs(helper.v_cruise_cluster_kph - 60) < 1e-3
+    helper.apply_slc_target(70 * CV.KPH_TO_MS, True)
+    assert abs(helper.v_cruise_kph - 60) < 1e-3
+    helper.initialize_v_cruise(CS, False, slc_target_mps=70 * CV.KPH_TO_MS, is_metric=True)
+    helper.update_v_cruise(CS, enabled=True, is_metric=True)
+    assert abs(helper.v_cruise_kph - 60) < 1e-3 and abs(helper.v_cruise_cluster_kph - 60) < 1e-3
+    CS.buttonEvents = [ButtonEvent(type=ButtonType.accelCruise, pressed=False)]
+    helper.update_v_cruise(CS, enabled=True, is_metric=True)
+    assert abs(helper.v_cruise_kph - 60) < 1e-3
+
+  def test_missing_cluster_speed_falls_back_to_das4(self):
+    helper = self._helper()
+    CS = car.CarState(cruiseState={"available": True, "speed": 60 * CV.KPH_TO_MS, "speedCluster": 0})
+    helper.update_v_cruise(CS, enabled=True, is_metric=True)
+    assert abs(helper.v_cruise_kph - 60) < 1e-3 and abs(helper.v_cruise_cluster_kph - 60) < 1e-3
