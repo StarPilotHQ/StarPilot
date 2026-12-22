@@ -952,3 +952,16 @@ def test_c4_camera_sampling_matches_scalar_and_rejects_invalid_taps():
       taps[index][0, 0] = invalid
       with np.testing.assert_raises(ValueError):
         pip_render.sample_camera(plane, *taps, chroma)
+
+
+def test_compact_camera_edges_match_rounded_panel():
+  import numpy as np
+  for w, h in ((536, 240), (119, 79), (79, 131)):
+    _, _, shade, _, rim, alpha = pip_render._pip_grid(w, h, "curved")
+    radius = pip_render.COMPACT_CORNER_FRACTION * min(w, h)
+    x = abs(np.arange(w) + .5 - w/2) - w/2 + radius
+    y = abs(np.arange(h)[:, None] + .5 - h/2) - h/2 + radius
+    distance = np.hypot(np.maximum(x, 0), np.maximum(y, 0)) + np.minimum(np.maximum(x, y), 0) - radius
+    np.testing.assert_allclose(shade, 1 - .14 * pip_render._smoothstep(-radius, 0, distance), atol=1e-5)
+    np.testing.assert_allclose(rim, .06 * pip_render._smoothstep(radius*.55, radius, radius-distance), atol=1e-5)
+    np.testing.assert_allclose(alpha, 1 - pip_render._smoothstep(-1, 1, distance), atol=1e-5)

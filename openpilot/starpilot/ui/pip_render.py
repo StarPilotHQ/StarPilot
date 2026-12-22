@@ -146,16 +146,31 @@ def _pip_grid(width, height, shape):
     opacity = (1 - _smoothstep(1-aa, 1+aa, radius)) * (1 - .12*rim)
     return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, highlight, .10*rim, opacity
   radius = COMPACT_CORNER_FRACTION * min(width, height)
-  dx, dy = abs(x*width/2) - width/2 + radius, abs(y*height/2) - height/2 + radius
-  distance = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - radius
+  # Only the rounded corners need a Euclidean distance. Everywhere else the
+  # signed distance is the larger of the two distances to a straight edge.
+  dx = np.abs(np.arange(width, dtype=np.float32) + .5 - width/2) - width/2
+  dy = np.abs(np.arange(height, dtype=np.float32) + .5 - height/2) - height/2
+  corner = int(radius + .5)
+  arc = np.hypot(dx[:corner] + radius, dy[:corner, None] + radius) - radius
+
+  def edges(curve):
+    pixels = np.minimum(curve(dx), curve(dy)[:, None])
+    if corner:
+      patch = curve(arc)
+      pixels[:corner, :corner] = patch
+      pixels[:corner, -corner:] = patch[:, ::-1]
+      pixels[-corner:, :corner] = patch[::-1]
+      pixels[-corner:, -corner:] = patch[::-1, ::-1]
+    return pixels
+
   v = v + .035*(1-x*x)*(1-y*y)
   if width >= height:
     v = .5 + (v-.5)*height/width
   else:
     u = .5 + (u-.5)*width/height
-  shade = 1 - .14 * _smoothstep(-radius, 0, distance)
-  rim = .06 * _smoothstep(radius*.55, radius, radius-distance)
-  return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, np.float32(0), rim, 1-_smoothstep(-1,1,distance)
+  shade = edges(lambda d: 1 - .14 * _smoothstep(-radius, 0, d))
+  rim = edges(lambda d: .06 * _smoothstep(radius*.55, radius, radius-d))
+  return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, np.float32(0), rim, edges(lambda d: 1 - _smoothstep(-1, 1, d))
 
 
 def _sampling_taps(x, y, width, height):
@@ -163,7 +178,7 @@ def _sampling_taps(x, y, width, height):
   y = np.clip(y - .5, 0, height - 1)
   left, top = x.astype(np.int32), y.astype(np.int32)
   right, bottom = np.minimum(left + 1, width - 1), np.minimum(top + 1, height - 1)
-  xf, yf = (x - left).astype(np.float32), (y - top).astype(np.float32)
+  xf, yf = np.subtract(x, left, dtype=np.float32), np.subtract(y, top, dtype=np.float32)
   return left, top, right, bottom, xf, yf
 
 

@@ -362,7 +362,7 @@ class OnroadView:
       self._weather_client = WeatherClient()
     render_weather(self.fonts, state, self._weather_client, center_shift)
 
-  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None, prepared_pip=None):
+  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None, prepared_pip=None, sign_covered=False):
     profile = str(self.fonts.profile)
     large = profile == "large"
     width = self.projection_viewport[0] if self.projection_viewport else state.viewport_width
@@ -418,7 +418,10 @@ class OnroadView:
       submit("nav_card", lambda: self.navigation.render(state))
       submit(NAV_CHIP_WIDGET, lambda: self.navigation.render_chip(state))
       if state.alert.size == AlertSize.NONE and not driver_camera:
-        submit("speed_limit", lambda: self.compact_hud._speed_limit_sign(state))
+        if sign_covered:
+          self.compact_hud._speed_limit_widget.render(state, paint=False)
+        else:
+          submit("speed_limit", lambda: self.compact_hud._speed_limit_sign(state))
         submit("max_speed", lambda: self.compact_hud.render_max_speed(state))
         submit("steering_wheel", lambda: self.compact_hud.render_steering_wheel(state))
         if placement(state.customization, profile, "torque_bar")["enabled"]:
@@ -647,39 +650,51 @@ class OnroadView:
       if move_pair:
         # HUDRenderer insets the source icon 10 px. Align its right edge with the US sign.
         source_rect = rl.Rectangle(0, 0, 470 + travel, 240)
-    rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
+    ordered = state.customization.get("widgetOrder", {}).get("compact")
+    prepared_pip = None
+    covered = False
     clip.begin_scissor_mode(0, 0, 536, 240)
     try:
-      prepared_pip = None
-      if self.camera_layer is not None and state.camera_available:
-        # Keep polling the road stream, but skip covered pixels only after a valid side frame is ready.
-        covered = False
-        if not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and self.pip_layer is not None:
-          prepared_pip = {}
-          ready = self.pip_layer(frame, state, submit=prepared_pip.__setitem__)
-          covered = ready and "pip_left" in prepared_pip
+      live = self.camera_layer is not None and state.camera_available
+      if live and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and self.pip_layer is not None:
+        prepared_pip = {}
+        ready = self.pip_layer(frame, state, submit=prepared_pip.__setitem__)
+        covered = ready and "pip_left" in prepared_pip and (not ordered or "pip_left" in ordered)
+
+      # Only the software panel resolves its rounded corners to opaque black.
+      opaque = covered and getattr(getattr(rl, "cpu", None), "software", False)
+      sign_covered = opaque and (not ordered or "speed_limit" in ordered[:ordered.index("pip_left")])
+      if not opaque:
+        rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
+      if live:
+        # Continue polling the road stream so the first frame back is current.
         if covered:
           self.camera_layer(frame, state, covered=True)
         else:
           self.camera_layer(frame, state)
       elif self.background_layer is not None:
         self.background_layer(frame, state)
-      ordered = state.customization.get("widgetOrder", {}).get("compact")
-      fade = self._prepare_compact_fade()
-      rl.draw_texture_pro(fade, rl.Rectangle(0, 0, fade.width, fade.height), frame, rl.Vector2(0, 0), 0, rl.WHITE)
+      if not opaque:
+        fade = self._prepare_compact_fade()
+        rl.draw_texture_pro(fade, rl.Rectangle(0, 0, fade.width, fade.height), frame, rl.Vector2(0, 0), 0, rl.WHITE)
       # Keep the floating rail above ordinary notices throughout their fade.
       late_rail = [] if (ordered and motion and motion.floating and not state.alert.critical and state.alert.size != AlertSize.FULL
                          and (state.alert.size != AlertSize.NONE or self.alert.fading)) else None
-      if late_rail is None and not driver_camera and not use_stock and ordered != ["backdrop"]:
+      if not opaque and late_rail is None and not driver_camera and not use_stock and ordered != ["backdrop"]:
         self.compact_sidebar.background(state)
       if ordered:
         self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None,
                               stock_rect=self._stock_rail_rect(state) if use_stock else None, late_rail=late_rail,
-                              prepared_pip=prepared_pip)
+                              prepared_pip=prepared_pip, sign_covered=sign_covered)
         self._compact_model_source(source_rect, state)
       else:
         if state.alert.size == AlertSize.NONE and not driver_camera:
-          self.compact_hud.render(state)
+          if sign_covered:
+            self.compact_hud._speed_limit_widget.render(state, paint=False)
+            self.compact_hud.render_max_speed(state)
+            self.compact_hud.render_steering_wheel(state)
+          else:
+            self.compact_hud.render(state)
           if placement(state.customization, "compact", "torque_bar")["enabled"]:
             self.torque_bar.render(hud, state, 536)
           if state.stopped_duration_s is not None:
