@@ -69,7 +69,7 @@ class CarInterface(CarInterfaceBase):
         for address, data, bus in packets:
           if bus == 128 and address == 0x200 and len(data) == 6 and data[4] & 0x80 and data == create_volt_ascm_launch(data[4])[1]:
             self.CS.volt_ascm_launch_ns = stamp
-    if self.CC.bolt_pedal_recovery:
+    if self.CC.bolt_pedal_last_command is not None:
       self.CC.observe_pedal_rejections(can_packets)
     if self.CC.bolt_steering_ack_counter:
       self.CC.observe_steering_receipts(can_packets)

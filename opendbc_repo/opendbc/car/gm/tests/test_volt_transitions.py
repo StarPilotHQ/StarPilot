@@ -723,6 +723,13 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
         if scenario == 'volt_launch':
           self.assertEqual(frames[0x200], bytes.fromhex('019b03248076'))
+          # A rejected launch never reached the pedal. Fill the missing
+          # counter exactly once with zero, then continue the normal cadence.
+          ci.CC.observe_pedal_rejections([(now + 3_000_000, [(0x200, frames[0x200], 192)])])
+          _, recovery = ci.apply(command.as_reader(), now + 10_000_000)
+          self.assertEqual([m for m in recovery if m[0] == 0x200], [gmcan.create_pedal_command(ci.CC.packer_pt, 0, 0)])
+          _, repeated = ci.apply(command.as_reader(), now + 20_000_000)
+          self.assertFalse(any(m[0] == 0x200 for m in repeated))
           # A second request before ECM feedback must send neutral.
           ci.CC.frame = 4
           _, retry = ci.apply(command.as_reader(), now + 40_000_000)

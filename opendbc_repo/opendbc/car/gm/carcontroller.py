@@ -1196,9 +1196,14 @@ class CarController(CarControllerBase):
         can_sends.append(gmcan.create_friction_brake_command(self.packer_ch, friction_brake_bus, self.apply_brake,
                                                              idx, CC.enabled, near_stop, at_full_stop, self.CP,
                                                              auto_hold=hold_brake is not None or one_pedal_braking))
-        if self.camera_pedal_profile is not None and self.camera_pedal_launch:
-          can_sends.append(gmcan.create_volt_ascm_launch(idx) if volt_launch else
-                           gmcan.create_pedal_command(self.packer_pt, camera_pedal, idx))
+        if volt_launch:
+          pedal_command = gmcan.create_volt_ascm_launch(idx)
+          can_sends.append(pedal_command)
+          self.bolt_pedal_last_command = (bytes(pedal_command.dat), now_nanos)
+        elif interceptor_resume:
+          self.bolt_pedal_last_command = None
+        if self.camera_pedal_profile is not None and self.camera_pedal_launch and not volt_launch:
+          can_sends.append(gmcan.create_pedal_command(self.packer_pt, camera_pedal, idx))
         CS.gm_auto_hold_engaged = hold_brake is not None
 
         if self.bolt_euv_long:
