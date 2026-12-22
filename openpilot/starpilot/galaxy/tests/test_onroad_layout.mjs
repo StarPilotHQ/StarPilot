@@ -1587,3 +1587,14 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
 }
 assert.match(ONROAD_LAYOUT_TEMPLATE, /feedback="draft" v-if="selectedWidget\.collapseToggle"/, "Collapse when paused only changes the draft")
+
+for (const profile of ["large", "compact"]) {
+  const { vm } = editor()
+  vm.state.profile = profile
+  vm.setWidgetBarAutoHide(false)
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide("On")
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide(true)
+  assert.equal(Object.hasOwn(vm.state.draft, "autoHideWidgetBar"), false)
+}

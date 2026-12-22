@@ -48,9 +48,12 @@ class HorizonDock(MiciSidebarWidgets):
       return
     motion = self.motion
     mode = (edge.r, edge.g, edge.b) if state.alert.size == AlertSize.NONE else motion.mode
-    motion.track(state, mode, self.frame_cue, now)
+    pinned = state.customization.get("autoHideWidgetBar") is False
+    motion.track(state, mode, self.frame_cue, now, pinned=pinned)
     elapsed = now - motion.started
-    if state.customization.get('reduceMotion'):
+    if pinned:
+      motion.animate(now, True, False)
+    elif state.customization.get('reduceMotion'):
       motion.rail = 0. if motion.open else 64.
     elif motion.open and elapsed >= .48:
       motion.rail = 0.

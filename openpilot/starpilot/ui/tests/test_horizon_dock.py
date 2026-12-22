@@ -93,3 +93,18 @@ def test_moved_dock_tap_and_removal(road):
   inputs.press(425, 695, road)
   inputs.release(425, 695, road)
   assert len(events) == 1
+
+
+def test_pinned_stack_skips_motion_and_respects_priority(road):
+  d = dock()
+  road.customization['autoHideWidgetBar'] = False
+  assert step(d, road, rl.GREEN, 0) == 1
+  assert step(d, road, rl.GREEN, .34) == 1
+  assert step(d, road, rl.GREEN, 60) == 1
+  assert step(d, replace(road, quick_select_open=True), rl.GREEN, 61) == 0
+  alert = OnroadAlert(AlertSize.FULL, 'Take control', '', True)
+  assert step(d, replace(road, alert=alert), rl.GREEN, 62) == 0
+  assert step(d, road, rl.GREEN, 63) == 1
+  del road.customization['autoHideWidgetBar']
+  assert step(d, road, rl.GREEN, 64) == 1
+  assert step(d, road, rl.GREEN, 70) == 0

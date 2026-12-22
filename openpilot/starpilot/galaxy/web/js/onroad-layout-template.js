@@ -52,7 +52,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
         <GxNotice tone="warn" v-if="state.fileWarning">{{ state.fileWarning }}</GxNotice>
         <template v-if="state.data && state.draft">
           <p v-if="!state.data.valid" class="gx-note" role="status">{{ projection ? 'Default StarPort positions are shown. Save to keep your separate layout.' : 'The saved customization is invalid. Default colors and positions are shown; save your edits to replace it.' }}</p>
-          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact'" :row="switchRow('Auto hide the widget bar', state.draft.autoHideWidgetBar !== false)" :index="0"
+          <GalaxySettingRow feedback="draft" v-if="!projection" :row="switchRow('Auto hide the widget bar', state.draft.autoHideWidgetBar !== false)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setWidgetBarAutoHide(value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Reduce Quick Select motion', state.draft.reduceMotion === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('reduceMotion', value === 'On')" />

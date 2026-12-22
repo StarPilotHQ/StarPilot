@@ -41,6 +41,7 @@ changed.layouts.large[firstLarge].enabled = !changed.layouts.large[firstLarge].e
 changed.palette.text = "#123456FF"
 changed.centerSpeedDisplay = true
 changed.navAutoHide = true
+changed.autoHideWidgetBar = false
 changed.navPopout = "pill"
 changed.display = { DeveloperSidebar: "On" }
 const largeFile = exportLayout(changed, "large", data.metadata)
@@ -53,6 +54,8 @@ const target = copy(data.document)
 target.layouts.compact[Object.keys(target.layouts.compact)[0]].enabled = false
 target.display = { DeveloperSidebar: "Off" }
 const imported = importLayout(target, data.defaults, "large", data.metadata, round).document
+assert.equal(imported.autoHideWidgetBar, false)
+assert.equal(exportLayout(changed, "compact", data.metadata).autoHideWidgetBar, false)
 assert.deepEqual(imported.layouts.large, changed.layouts.large)
 assert.deepEqual(imported.layouts.compact, target.layouts.compact)
 assert.equal(imported.palette.text, "#123456FF")
