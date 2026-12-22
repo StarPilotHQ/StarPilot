@@ -108,6 +108,8 @@ class CarController(CarControllerBase):
     self.legacy_advert_filter = legacy_advert_filter.configured(CP)
     self.camera_twoaa_filter = camera_2aa_filter.configured(CP)
     self.camry_se_idle_contract = radar_filter.camry_se_idle_contract(CP)
+    self.taper_coast = (CP.carFingerprint == CAR.TOYOTA_HIGHLANDER_TSS2 and
+                        not CP.flags & (ToyotaFlags.HYBRID | ToyotaFlags.LONG_FILTER | ToyotaFlags.RADAR_CAN_FILTER))
     self.permit_braking = True
     self.steer_rate_counter = 0
     self.distance_button = 0
@@ -496,7 +498,8 @@ class CarController(CarControllerBase):
           pcm_accel_cmd = stop_accel_cmd
         else:
           pcm_accel_cmd = prius_longitudinal.limit_no_lead_cruise_sign_flip(
-            pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible)
+            pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible,
+            taper=self.taper_coast and long_active and not self.permit_braking)
           if self.prius_longitudinal:
             pcm_accel_cmd = prius_longitudinal.limit_prius_stopping_accel(
               pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, lead)
