@@ -650,6 +650,36 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         self.assertFalse(ci.CS.out.accFaulted)
         self.assertEqual(ci.CS.out.gasPressed, pressed)
 
+  def test_ascm_launch_echo_requires_receipt_and_fresh_physical_rest(self):
+    from opendbc.car.gm import gmcan
+
+    def sample(first, second, idx):
+      data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([idx])
+      return (0x201, data + bytes([gmcan.pedal_crc(data)]), 0)
+
+    for bus, be, delay, level, tracks, expected in (
+      (128, False, 40, 19, (313, 601), False),
+      (192, False, 40, 19, (313, 601), True),
+      (0, False, 40, 19, (313, 601), True),
+      (128, True, 40, 19, (313, 601), True),
+      (128, False, 130, 19, (313, 601), True),
+      (128, False, 40, 19, None, True),
+      (128, False, 40, 21, (313, 601), True),
+      (128, False, 40, 19, (370, 710), True),
+      (128, False, 40, 19, (512, 980), True),
+    ):
+      ci = CarInterface(volt_ascm_pedal_params(be=be))
+      now = 1_000_000_000
+      for idx in range(3):
+        ci.update([(now + idx * 10_000_000, [sample(313, 601, idx)])])
+      now += 30_000_000
+      ci.update([(now, [(0x200, gmcan.create_volt_ascm_launch(1)[1], bus)])])
+      frames = [(0x1C4, bytes([0, 128, 0, 0, 0, level, 0, 0]), 0)]
+      if tracks:
+        frames.append(sample(*tracks, 3))
+      ci.update([(now + delay * 1_000_000, frames)])
+      self.assertEqual(ci.CS.out.gasPressed, expected, (bus, be, delay, level, tracks))
+
   def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):
     from opendbc.car.gm import gmcan
 
@@ -693,6 +723,12 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
         if scenario == 'volt_launch':
           self.assertEqual(frames[0x200], bytes.fromhex('019b03248076'))
+          # A second request before ECM feedback must send neutral.
+          ci.CC.frame = 4
+          _, retry = ci.apply(command.as_reader(), now + 40_000_000)
+          self.assertIn(gmcan.create_pedal_command(ci.CC.packer_pt, 0, 1), retry)
+          self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+          self.assertEqual(ci.CC.apply_brake, 0)
           # The pedal pulse ends before the ECU leaves ACC standstill.
           for frame, override in ((4, True), (8, False)):
             state.gasPressed = override

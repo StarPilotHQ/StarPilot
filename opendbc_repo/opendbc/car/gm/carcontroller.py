@@ -342,6 +342,7 @@ class CarController(CarControllerBase):
     self.camera_pedal_profile = camera_acc_pedal_profile(self.CP)
     self.camera_pedal_launch = False
     self.volt_ascm_resume_started = False
+    self.volt_ascm_next_launch_ns = 0
     self.camera_pedal_input = None
     self.longitudinal_maneuver_input = None
     self.longitudinal_maneuver_mode = False
@@ -1134,7 +1135,8 @@ class CarController(CarControllerBase):
                           CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
                           CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.accFaulted and
                           (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
-          ready = status_ready and not CS.out.gasPressed
+          # Keep the actuator inhibit even when the ECM is echoing our pulse.
+          ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo)
           if not interceptor_resume:
             status_ready = ready
           launch_requested = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
@@ -1148,6 +1150,8 @@ class CarController(CarControllerBase):
                       (231 if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 34) * .0311
                       for speed in CS.camera_pedal_rear))
           volt_launch = (launch_requested and interceptor_resume and CS.volt_ascm_pedal_reversed and
+                         now_nanos >= self.volt_ascm_next_launch_ns and
+                         (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
                          CS.volt_ascm_rest_samples == 3 and CS.out.standstill and hold_brake is None and
                          not one_pedal_active and self.apply_brake == 0 and
                          volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current))
@@ -1170,6 +1174,8 @@ class CarController(CarControllerBase):
         # a launch, don't cycle ACC via the no-pedal fallback during that stop.
         if volt_launch:
           self.volt_ascm_resume_started = True
+          # Send neutral between attempts, even if the ECM feedback arrives late.
+          self.volt_ascm_next_launch_ns = now_nanos + 120_000_000
         acc_engaged = CC.enabled
         if check_sng and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
           acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)

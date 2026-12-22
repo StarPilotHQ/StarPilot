@@ -2,7 +2,7 @@ from opendbc.car.gm.steering_authority import SteeringAuthority, STEERING_COMMAN
 from opendbc.car.gm.values import is_volt_flashed_profile
 from opendbc.car.gps import CarGpsTracker, get_car_gps_config
 from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, BrakeSource, volt_cc_pedal_profile
-from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word
+from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word, volt_ascm_camera_brake_supported
 from opendbc.car.gm.auto_hold import config_for as auto_hold_config_for, stopped_for_hold
 import copy
 from opendbc.can import CANDefine, CANParser, CANPacker
@@ -85,6 +85,9 @@ class CarState(CarStateBase):
     self.volt_ascm_pedal_reversed = False
     self.volt_ascm_high_first = False
     self.volt_ascm_rest_samples = 0
+    self.volt_ascm_launch_feedback = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(CP)
+    self.volt_ascm_launch_ns = 0
+    self.volt_ascm_echo = False
     self.pedal_sensor_counter = None
     self.pedal_packer = CANPacker(DBC[CP.carFingerprint][Bus.pt]) if CP.flags & GMFlags.PEDAL_LONG.value else None
     self.stock_acc_status_ts_nanos = 0
@@ -501,7 +504,9 @@ class CarState(CarStateBase):
     if self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["ManualMode"] == 1 and ret.regenBraking and not self.bolt_cc_paddle:
       ret.gearShifter = structs.CarState.GearShifter.unknown
 
-    ret.gasPressed = pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] / 254. > 1e-5
+    accelerator = pt_cp.vl["AcceleratorPedal2"]
+    ret.gasPressed = accelerator["AcceleratorPedal2"] / 254. > 1e-5
+    self.volt_ascm_echo = False
 
     if (self.CP.flags & GMFlags.PEDAL_LONG.value and
         not (self.hybrid_profile is not None and not self.hybrid_profile.longitudinal) and
@@ -561,7 +566,15 @@ class CarState(CarStateBase):
         if bolt_pedal_profile:
           ret.gasPressed = first + second > 1190
         elif self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal:
-          ret.gasPressed = ret.gasPressed or first + second > 1190
+          # The ECM measures the interceptor output too. Only attribute a small
+          # response to a confirmed launch while both physical tracks remain at rest.
+          if self.volt_ascm_launch_ns and self.volt_ascm_rest_samples == 3 and accelerator["CruiseState"] == AccState.STANDSTILL:
+            ecm_ts = pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"]
+            now = pt_cp._last_update_nanos
+            self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 20 and
+                                   self.volt_ascm_launch_ns <= ecm_ts <= now <= self.volt_ascm_launch_ns + 120_000_000 and
+                                   0 <= now - sensor_ts <= 20_000_000)
+          ret.gasPressed = (ret.gasPressed and not self.volt_ascm_echo) or first + second > 1190
         else:
           if self.volt_cc_pedal_profile is not None or self.hybrid_profile is not None:
             ret.gasPressed = 125677 * first + 251976 * second > 198510000
