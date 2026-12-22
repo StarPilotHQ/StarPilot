@@ -129,3 +129,49 @@ def test_completed_stop_never_bypasses_remaining_admission(case, guard):
   elif guard == 'passive':
     owner.steering_capable = False
   assert sample(owner, sm, supported=guard != 'unsupported') == log.Desire.none
+
+
+@pytest.mark.parametrize('right', [False, True])
+@pytest.mark.parametrize('guard', [None, 'other_car', 'model', 'plan', 'rolling', 'stale', 'reverse', 'brakePressed',
+                                   'steeringPressed', 'steeringDisengage', 'steerFaultTemporary', 'steerFaultPermanent',
+                                   'blindspot', 'gasReleased', 'changed', 'invalid'])
+def test_model_y_signal_pedal_restart(case, right, guard):
+  previous, sm = case
+  cp = structs.CarParams.new_message(carFingerprint='TESLA_MODEL_3' if guard == 'other_car' else 'TESLA_MODEL_Y',
+                                     brand='tesla', steerControlType='angle')
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='tesla')]
+  owner = TurnIntent(previous.guidance.params, cp)
+  owner.guidance.sample(NOW - 1)
+  cs = sm['carState'] = structs.CarState(canValid=True, gearShifter='drive', leftBlinker=not right, rightBlinker=right,
+                                         vEgo=1., vEgoRaw=1.)
+  assert sample(owner, sm, model_stop=True) == log.Desire.none
+
+  def step(ms, stop=False):
+    stamp = NOW + ms * 1_000_000
+    sm.logMonoTime.update(dict.fromkeys(sm.valid, stamp))
+    sm['longitudinalPlan'].modelMonoTime = stamp
+    return owner.select(sm, stamp, log.Desire.none, supported=True, model_stop=stop)
+
+  cs.gasPressed = True
+  cs.vEgo = cs.vEgoRaw = .5 if guard == 'rolling' else .04
+  assert step(50, True) == log.Desire.none
+  cs.vEgo = cs.vEgoRaw = .2
+  cs.aEgo = 1.
+  if guard == 'invalid':
+    sm.valid['carState'] = False
+  assert step(100) == log.Desire.none
+  sm.valid['carState'] = True
+  cs.vEgo = cs.vEgoRaw = -.4 if guard == 'reverse' else .4
+  if guard == 'changed':
+    cs.leftBlinker, cs.rightBlinker = right, not right
+  elif guard == 'blindspot':
+    cs.leftBlindspot = cs.rightBlindspot = True
+  elif guard == 'gasReleased':
+    cs.gasPressed = False
+  elif guard in ('brakePressed', 'steeringPressed', 'steeringDisengage', 'steerFaultTemporary', 'steerFaultPermanent'):
+    setattr(cs, guard, True)
+  sm['longitudinalPlan'].shouldStop = guard == 'plan'
+  result = step(600 if guard == 'stale' else 150, guard == 'model')
+  expected = log.Desire.turnRight if right else log.Desire.turnLeft
+  assert result == (expected if guard is None else log.Desire.none)
+  assert not cs.standstill

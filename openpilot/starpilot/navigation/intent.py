@@ -114,6 +114,8 @@ class TurnIntent:
   def __init__(self, params=None, cp=None):
     from openpilot.starpilot.lateral.auto_lane_change import steering_capable
     from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
+    self.model_y = bool(cp is not None and cp.brand == 'tesla' and cp.carFingerprint == 'TESLA_MODEL_Y')
+    self.departure_sample = None
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
     self.signal_model = SignalTurnEvidence()
@@ -132,6 +134,7 @@ class TurnIntent:
     except (AttributeError, KeyError, TypeError):
       preferred = False
     self.automatic_turn_enabled = bool(preferred and supported and self.steering_capable)
+    departure, self.departure_sample = self.departure_sample, None
     if not self.automatic_turn_enabled:
       self.key = None
       self.stop_hold = self.signal_stop_hold = self.signal_stop_completed = False
@@ -141,7 +144,7 @@ class TurnIntent:
     if key != self.key:
       self.key, self.stop_hold = key, False
     if nav is None:
-      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop)
+      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure)
     cs = sm['carState']
     try:
       stamp, plan = sm.logMonoTime['longitudinalPlan'], sm['longitudinalPlan']
@@ -161,9 +164,9 @@ class TurnIntent:
     selected = turn_desire(sm, now_ns, current_desire, supported=supported)
     if selected != log.Desire.none:
       return selected
-    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop)
+    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure)
 
-  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop):
+  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, departure=None):
     if self.guidance is None:
       return current_desire
     try:
@@ -184,6 +187,22 @@ class TurnIntent:
           return current_desire
       if not device.startedMonoTime <= plan.modelMonoTime <= sm.logMonoTime['longitudinalPlan']:
         return current_desire
+      if self.model_y and self.signal_stop_hold and not self.signal_stop_completed and not cs.standstill:
+        # A short pedal restart can cross zero without ESP asserting standstill.
+        # Requalify only the model hint, never vehicle standstill or motion authority.
+        if (cs.leftBlinker != cs.rightBlinker and cs.gasPressed and not cs.brakePressed and
+            not (cs.steeringPressed or cs.steeringDisengage or cs.steerFaultTemporary or cs.steerFaultPermanent) and
+            not (cs.leftBlindspot if cs.leftBlinker else cs.rightBlindspot)):
+          stamp = sm.logMonoTime['carState']
+          key = (device.startedMonoTime, cs.leftBlinker)
+          if abs(cs.vEgoRaw) <= .1 and abs(cs.vEgo) <= .1:
+            self.departure_sample = (key, stamp)
+          elif (departure is not None and departure[0] == key and 0 < stamp - departure[1] <= 500_000_000 and
+                0. < cs.vEgoRaw < 1.5 and 0. < cs.vEgo < 1.5 and cs.aEgo > 0.):
+            if min(cs.vEgoRaw, cs.vEgo) >= .3 and not model_stop and not plan.shouldStop:
+              self.signal_stop_hold = False
+            else:
+              self.departure_sample = departure
       if not signaling:
         self.signal_stop_hold = self.signal_stop_completed = False
       elif cs.standstill:
