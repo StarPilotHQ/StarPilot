@@ -41,6 +41,23 @@ def create_volt_ascm_launch(idx):
   return CanData(0x200, bytes(data), 0)
 
 
+# Volt CC Pedal output calibration as (scale, offset) per track, in DAC counts. The
+# first track is the low-voltage one, the reverse of the shared GAS_COMMAND scaling.
+# 0x201 reports ADC input counts, so it must not be used to derive or tune these.
+VOLT_CC_PEDAL_OUTPUT_TRACKS = ((0.2777778, -96.111115), (0.120853074, -79.15877))
+
+
+def create_volt_cc_pedal_command(gas_fraction, idx):
+  enabled = gas_fraction > 0.001
+  data = bytearray(6)
+  if enabled:
+    for track, (scale, offset) in enumerate(VOLT_CC_PEDAL_OUTPUT_TRACKS):
+      data[2 * track:2 * track + 2] = round((gas_fraction * 255. - offset) / scale).to_bytes(2, "big")
+  data[4] = (int(enabled) << 7) | (idx & 0xF)
+  data[5] = pedal_crc(data)
+  return CanData(0x200, bytes(data), 0)
+
+
 def pedal_crc(data):
   crc = 0xFF
   for byte in reversed(data[:5]):

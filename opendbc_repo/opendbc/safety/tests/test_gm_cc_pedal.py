@@ -1,7 +1,7 @@
 import unittest
 
 from opendbc.can import CANPacker
-from opendbc.car.gm.gmcan import create_buttons, create_pedal_command, create_steering_control
+from opendbc.car.gm.gmcan import create_buttons, create_pedal_command, create_steering_control, create_volt_cc_pedal_command
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
 
@@ -44,7 +44,7 @@ class TestGmCcPedal(unittest.TestCase):
     data[5] = crc(data) ^ int(bad_crc)
     return data
 
-  def feed(self, counter=0, active=False, main=True, gear=4, brake=False):
+  def feed(self, counter=0, active=False, main=True, gear=4, brake=False, tracks=(604, 304)):
     self.rx(0x184, bytes(8))
     self.rx(0x34A, bytes(5))
     self.rx(0xF1, bytes(6))
@@ -56,7 +56,7 @@ class TestGmCcPedal(unittest.TestCase):
     prndl = bytearray(8)
     prndl[3] = gear
     self.rx(0x1F5, prndl)
-    self.rx(0x201, self.sensor(counter))
+    self.rx(0x201, self.sensor(counter, *tracks))
     stock = bytearray(8)
     stock[4] = 128 if active else 0
     self.rx(0x3D1, stock)
@@ -219,8 +219,16 @@ class TestGmCcPedal(unittest.TestCase):
       self.rx(0x201, self.sensor(2 if track1 == 4096 else 3, track1=track1, track2=track2))
       self.assertFalse(self.safety.get_controls_allowed())
 
+  def volt_command(self, counter, fraction=.2):
+    return self.packet(create_volt_cc_pedal_command(fraction, counter))
+
+  def volt_pair(self, track1, track2, counter=0):
+    data = bytearray([track1 >> 8, track1 & 255, track2 >> 8, track2 & 255, 0x80 | counter, 0])
+    data[5] = crc(data)
+    return libsafety_py.make_CANPacket(0x200, 0, bytes(data))
+
   def volt_feed(self, word, counter=0, *, active=True, regen=False):
-    self.feed(counter=counter, active=active)
+    self.feed(counter=counter, active=active, tracks=(308, 604))
     if not (word & 1):
       self.rx(0xBE, bytes(6))
     self.rx(0xBD, bytes([16 if regen else 0] + [0] * 6))
@@ -233,7 +241,7 @@ class TestGmCcPedal(unittest.TestCase):
         self.init(word)
         self.volt_feed(word)
         self.engage()
-        self.assertEqual(self.safety.safety_tx_hook(self.command(0)), not release)
+        self.assertEqual(self.safety.safety_tx_hook(self.volt_command(0)), not release)
         for address, length in ((0x315, 5), (0x2CB, 8), (0x370, 6), (0x2CD, 8), (0x306, 8)):
           self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(address, 0, bytes(length))))
         for address in (0x409, 0x40A):
@@ -243,22 +251,22 @@ class TestGmCcPedal(unittest.TestCase):
       self.init(word)
       self.feed()
       self.engage()
-      self.assertFalse(self.safety.safety_tx_hook(self.command(0)))
+      self.assertFalse(self.safety.safety_tx_hook(self.volt_command(0)))
 
   def test_volt_cc_independent_adc_gas_threshold_and_regen(self):
     if self.safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
       self.skipTest("Active Volt CC interceptor profiles are DEBUG-only")
-    for raw1, raw2, gas in ((0, 787, False), (0, 788, True), (604, 486, False), (604, 487, True)):
+    for raw1, raw2, gas in ((0, 787, False), (0, 788, True), (308, 634, False), (308, 635, True)):
       self.init(0xE600)
       self.volt_feed(0xE600)
       self.engage()
       self.assertTrue(self.rx(0x201, self.sensor(1, raw1, raw2)))
-      self.assertEqual(self.safety.safety_tx_hook(self.command(0)), not gas)
+      self.assertEqual(self.safety.safety_tx_hook(self.volt_command(0)), not gas)
     self.init(0xE601)
     self.volt_feed(0xE601, regen=True)
     self.engage()
-    self.assertFalse(self.safety.safety_tx_hook(self.command(0)))
-    self.assertTrue(self.safety.safety_tx_hook(self.command(0, 0.)))
+    self.assertFalse(self.safety.safety_tx_hook(self.volt_command(0)))
+    self.assertTrue(self.safety.safety_tx_hook(self.volt_command(0, 0.)))
 
   def test_volt_cc_stock_optional_pedal_and_gear_cannot_withdraw_cruise(self):
     for index in range(8):
@@ -280,7 +288,7 @@ class TestGmCcPedal(unittest.TestCase):
       self.rx(0x201, self.sensor(1, 4096, 0))
       self.rx(0x1F5, bytes(8))
       self.assertTrue(self.safety.get_controls_allowed())
-      self.assertFalse(self.safety.safety_tx_hook(self.command(0)))
+      self.assertFalse(self.safety.safety_tx_hook(self.volt_command(0)))
       self.safety.safety_rx_hook(self.buttons(1))
       cancel = create_buttons(self.packer, 2, 1, 6)
       self.assertTrue(self.safety.safety_tx_hook(self.packet(cancel)))
@@ -293,13 +301,56 @@ class TestGmCcPedal(unittest.TestCase):
     self.init(0xE600)
     self.volt_feed(0xE600)
     self.engage()
-    self.assertTrue(self.safety.safety_tx_hook(self.command(3)))
-    self.assertTrue(self.safety.safety_tx_hook(self.command(0)))
-    self.assertFalse(self.safety.safety_tx_hook(self.command(2)))
-    self.assertTrue(self.safety.safety_tx_hook(self.command(1)))
+    self.assertTrue(self.safety.safety_tx_hook(self.volt_command(3)))
+    self.assertTrue(self.safety.safety_tx_hook(self.volt_command(0)))
+    self.assertFalse(self.safety.safety_tx_hook(self.volt_command(2)))
+    self.assertTrue(self.safety.safety_tx_hook(self.volt_command(1)))
     self.safety.set_timer(100001)
-    self.assertFalse(self.safety.safety_tx_hook(self.command(2)))
-    self.assertTrue(self.safety.safety_tx_hook(self.command(2, 0.)))
+    self.assertFalse(self.safety.safety_tx_hook(self.volt_command(2)))
+    self.assertTrue(self.safety.safety_tx_hook(self.volt_command(2, 0.)))
+
+  def test_volt_cc_command_uses_low_then_high_track_order(self):
+    if self.safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      self.skipTest("Active Volt CC interceptor profiles are DEBUG-only")
+    # 663/333 and 1079/541 are recorded Bolt-order commands that faulted a Volt ECM.
+    # 373/716 and 561/1149 are the same two requests in the Volt output calibration.
+    for track1, track2, allowed in ((663, 333, False), (1079, 541, False), (373, 716, True), (561, 1149, True),
+                                    (716, 373, False), (346, 655, True), (345, 655, False), (346, 654, False),
+                                    (1264, 2765, True), (1265, 2765, False), (1264, 2766, False),
+                                    (561, 1164, True), (561, 1165, False), (561, 1132, True), (561, 1131, False)):
+      with self.subTest(track1=track1, track2=track2):
+        self.init(0xE600)
+        self.volt_feed(0xE600)
+        self.engage()
+        self.assertEqual(self.safety.safety_tx_hook(self.volt_pair(track1, track2)), allowed)
+
+  def test_volt_cc_every_command_fraction_passes_and_never_uses_bolt_order(self):
+    if self.safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      self.skipTest("Active Volt CC interceptor profiles are DEBUG-only")
+    self.init(0xE600)
+    self.volt_feed(0xE600)
+    self.engage()
+    for step in range(2, 1001):
+      self.assertTrue(self.safety.safety_tx_hook(self.volt_command(step & 3, step / 1000.)), step)
+    for step in range(2, 1001):
+      self.assertFalse(self.safety.safety_tx_hook(self.command(1, step / 1000.)), step)
+
+  def test_volt_cc_reversed_sensor_denies_commands_until_order_recovers(self):
+    if self.safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      self.skipTest("Active Volt CC interceptor profiles are DEBUG-only")
+    for tracks in ((604, 308), (400, 400)):
+      self.init(0xE600)
+      self.volt_feed(0xE600)
+      self.engage()
+      self.rx(0x201, self.sensor(1, *tracks))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.engage()
+      self.assertFalse(self.safety.safety_tx_hook(self.volt_command(0)))
+      self.assertTrue(self.safety.safety_tx_hook(self.volt_command(0, 0.)))
+      self.rx(0x201, self.sensor(2, 308, 604))
+      self.safety.safety_rx_hook(self.buttons(1))
+      self.engage()
+      self.assertTrue(self.safety.safety_tx_hook(self.volt_command(1)))
 
 
 def test_release_interceptor_guards_keep_stock_steering_without_mutating_default_native():

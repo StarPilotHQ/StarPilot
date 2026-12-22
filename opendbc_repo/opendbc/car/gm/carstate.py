@@ -539,13 +539,17 @@ class CarState(CarStateBase):
           camera_ns=camera_ns,
         )
       tracks_valid = 0 <= first <= 4095 and 0 <= second <= 4095
+      # Volt CC commands drive the low-voltage track first. A Pedal reporting the
+      # opposite order cannot be commanded; never swap outputs during a drive.
+      if self.volt_cc_pedal_profile is not None:
+        tracks_valid = tracks_valid and first < second
       checksum_valid = int(sensor["CHECKSUM_PEDAL"]) == pedal_crc(sensor_bytes)
       if new_sample:
         self.pedal_sensor_ts_nanos = sensor_ts
         self.pedal_sensor_counter = counter
         state = sensor["STATE"]
-        state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
-                                  self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
+        # Bolt Pedal firmware reports 8 for a momentary channel-ratio excursion; handle it like 0.
+        state_ok = state == 0 or (state == 8 and bolt_pedal_profile)
         self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
         # Only qualify the fixed Volt calibration on a consistent low-first
         # pedal at rest. Never infer a new calibration from a channel crossover.
