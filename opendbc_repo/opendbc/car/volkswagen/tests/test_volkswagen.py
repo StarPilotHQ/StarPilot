@@ -39,7 +39,7 @@ class TestVolkswagenHCAMitigation(unittest.TestCase):
         assert hca_mitigation.update(actuator_value, actuator_value) == expected_torque, f"{frame=}"
 
 class TestMqbRadarAccFault(unittest.TestCase):
-  def test_gateway_alpha_long_requires_live_cluster_confirmation(self):
+  def test_gateway_acc_fault_follows_drivetrain(self):
     for alpha in (False, True):
       with self.subTest(alpha=alpha):
         self.check_gateway_radar_fault(alpha)
@@ -55,8 +55,8 @@ class TestMqbRadarAccFault(unittest.TestCase):
     state.update(parsers)
     packer = CANPacker(dbc[Bus.pt])
 
-    def update(seconds, status, text=None, corrupt=False, display=None, bus=2):
-      frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": 3}),
+    def update(seconds, status, text=None, corrupt=False, display=None, bus=2, tsk=3):
+      frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": tsk}),
                 packer.make_can_msg("ACC_06", 2, {"ACC_Status_ACC": status, "ACC_Typ": 2})]
       if text is not None:
         address, payload, bus = packer.make_can_msg("ACC_04", 2, {"ACC_Texte": text})
@@ -76,10 +76,15 @@ class TestMqbRadarAccFault(unittest.TestCase):
     update(1.22, 7, 1, corrupt=True)
     self.assertFalse(state.out.accFaulted)
     update(1.24, 7, 1)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
     update(1.26, 7, 0)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
 
+    # A drivetrain fault must still inhibit output with a healthy factory radar.
+    update(1.27, 2, 0, tsk=6)
+    self.assertTrue(state.out.accFaulted)
+    update(1.28, 2, 0, tsk=7)
+    self.assertTrue(state.out.accFaulted)
     if alpha:
       control = structs.CarControl(latActive=True, longActive=True)
       control.actuators.torque = 0.3
@@ -113,9 +118,9 @@ class TestMqbRadarAccFault(unittest.TestCase):
     update(2.26, 7, display=6)
     self.assertFalse(state.out.accFaulted)
     update(2.28, 7, 0, display=7)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
     update(2.40, 7, 0, display=0)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
     update(2.42, 2, 0, display=2)
     self.assertFalse(state.out.accFaulted)
     update(2.44, 3, 0, display=3)
