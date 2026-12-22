@@ -325,7 +325,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
             min(abs(future), abs(setpoint)) > 1.2):
           excess = np.sign(setpoint) * measurement - max(abs(setpoint), abs(future))
           weight = min(1., (speed - 18.) / 4., (min(abs(future), abs(setpoint)) - 1.2) / .6)
-          relief = .10 * weight * min(1., max(0., (excess - .08) / .32))
+          # Reach full relief at 0.25 m/s² excess while retaining the same slew limit.
+          relief = .10 * weight * min(1., max(0., (excess - .03) / .22))
           # Smooth small tracking fluctuations but release completely at the target.
           limit = .10 * weight * min(1., max(0., excess / .14))
           self.ev6_curve_relief = min(limit, self.ev6_curve_relief + np.clip(relief - self.ev6_curve_relief, -.4 * self.dt, .4 * self.dt))

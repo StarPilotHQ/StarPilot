@@ -348,6 +348,13 @@ def test_ev6_stock_curve_taper_only_eases_excess_inward_torque(direction, hda2, 
     return policy.output_context(direction * torque, direction * 2., 0., direction * measured, speed)
 
   nominal = output(2.)
+  assert output(2.02) == nominal
+  first = output(2.14)
+  assert first == pytest.approx(nominal * (.996 if not (alpha or hda2) else 1.))
+  for _ in range(15):
+    moderate = output(2.14)
+  assert moderate == pytest.approx(nominal * (.95 if not (alpha or hda2) else 1.))
+  assert output(2.) == nominal
   for _ in range(30):
     reduced = output(2.5)
   assert reduced == pytest.approx(nominal * (.90 if not (alpha or hda2) else 1.))
