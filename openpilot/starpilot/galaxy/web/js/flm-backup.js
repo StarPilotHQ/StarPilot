@@ -84,11 +84,11 @@ export const FlmBackup = {
       <label><input name="flm-import-mode" type="radio" value="manual" v-model="mode" :disabled="!draft.manual.length || busy"> Manual sliders</label>
       <label><input name="flm-import-mode" type="radio" value="recovery" v-model="mode" :disabled="draft.version !== 2 || busy"> Recover as manual tune</label></div>
       <p>Auto Learn setup restores a setup this comma already knows. On a wiped or replacement comma, choose Recover as manual tune. Recovered manual values stay locked; accepted findings can keep learning.</p>
-      <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice><div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="draft=null">Cancel</button>
-      <button type="button" class="gx-btn" :disabled="busy || !parked" @click="review">Review restore</button></div></GxDialog>
+      <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice><template #actions><button type="button" class="gx-btn gx-btn--text" :disabled="busy" @click="draft=null">Cancel</button>
+      <button type="button" class="gx-btn" :disabled="busy || !parked" @click="review">Review restore</button></template></GxDialog>
     <GxDialog v-if="pending" labelledby="flm-restore-title" @close="!busy && (pending=null)"><h3 id="flm-restore-title">Restore this tune?</h3>
       <p>{{ pending.question }}</p><p v-if="busy" role="status">Restoring…</p><p>{{ pending.count }} {{ pending.count === 1 ? 'setting' : 'settings' }} would change.</p>
       <details><summary>Changes</summary><p v-for="(row, index) in pending.changes" :key="index">{{ row[0] }}: {{ row[1] ?? 'not saved' }} → {{ row[2] }}</p></details>
-      <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="pending=null">Back</button>
-      <button type="button" class="gx-btn" :disabled="busy || !parked" @click="restore">Restore settings</button></div></GxDialog></details>`,
+      <template #actions><button type="button" class="gx-btn gx-btn--text" :disabled="busy" @click="pending=null">Back</button>
+      <button type="button" class="gx-btn" :disabled="busy || !parked" @click="restore">Restore settings</button></template></GxDialog></details>`,
 }

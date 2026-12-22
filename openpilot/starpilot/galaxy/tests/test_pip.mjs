@@ -74,7 +74,8 @@ assert.match(PipPage.template, /<CameraSnapshotStatus /)
 assert.match(PipPage.components.CameraSnapshotStatus.template, /Warming up the camera/)
 assert.match(PipPage.template, /state\.pending\.question/)
 assert.doesNotMatch(readFileSync(new URL("../web/js/pip.js", import.meta.url), "utf8"), /getPipSnapshot|FormData|fetch\(/)
-assert.match(readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8"), /<PipPage v-else-if="route\.path === '\/cameras\/pip'"/)
+assert.match(readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8"), /<PipPage v-else-if="\['\/cameras\/pip', '\/controls\/page\/pip'\]/)
+assert.ok(PipPage.template.indexOf('<CameraEditorSettings') < PipPage.template.indexOf('gx-vasm__editor'), 'the on switch comes before the crop editor')
 
 const pointer = (x, y) => ({ pointerId: 1, clientX: rect.left + (1344 - x) / 1344 * rect.width, clientY: rect.top + y / 760 * rect.height })
 editor.$refs.canvas.setPointerCapture = () => {}

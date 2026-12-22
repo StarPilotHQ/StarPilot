@@ -38,8 +38,8 @@ export const RouteCleanup = {
       <GxDialog v-if="confirmOpen" labelledby="gx-route-cleanup-title" :alert="true" @close="!busy && (confirmOpen=false)">
         <h3 id="gx-route-cleanup-title">Delete all driving routes?</h3>
         <p>This permanently removes every saved route, including preserved routes and their logs. Settings and software are not changed.</p>
-        <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="confirmOpen=false" :disabled="busy">Cancel</button>
-          <button type="button" class="gx-btn gx-btn--danger" @click="removeAll" :disabled="busy">Delete routes</button></div>
+        <template #actions><button type="button" class="gx-btn gx-btn--text" @click="confirmOpen=false" :disabled="busy">Cancel</button>
+          <button type="button" class="gx-btn gx-btn--danger" @click="removeAll" :disabled="busy">Delete routes</button></template>
       </GxDialog>
     </div>`,
 }

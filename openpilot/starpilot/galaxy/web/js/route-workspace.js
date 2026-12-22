@@ -274,10 +274,6 @@ export const RouteWorkspace = {
     <GxState v-if="status === 'loading'" loading>Reading saved route…</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}<template #actions v-if="status === 'unavailable'"><button class="gx-btn gx-btn--tonal" @click="load">Retry route</button></template></GxNotice>
     <template v-if="status === 'ready' && route">
-      <details class="gx-card gx-panel">
-        <summary>Get help with this drive</summary>
-        <DrivingHelp :route-id="routeId" :segment="segment?.number ?? null" :connect="connect || ''" />
-      </details>
       <GxNotice v-if="!route.inventoryComplete" tone="warn">{{ route.reason || 'Some route files could not be inspected.' }} Route downloads require a complete inventory.</GxNotice>
       <div class="gx-route-workspace__body">
       <section class="gx-card gx-route-workspace__viewer" aria-label="Route viewer">
@@ -334,6 +330,7 @@ export const RouteWorkspace = {
           </div>
         </template>
       </section>
+      <div v-if="canScanSegment || segment" class="gx-route-workspace__side">
       <section v-if="canScanSegment" class="gx-card gx-route-workspace__files" aria-labelledby="gx-flm-segment">
         <header class="gx-route-workspace__file-head"><h3 id="gx-flm-segment">FLM segment review</h3></header>
         <div class="gx-route-workspace__file-group">
@@ -371,7 +368,12 @@ export const RouteWorkspace = {
         </template>
       </section>
       </div>
+      </div>
+      <details class="gx-card gx-panel">
+        <summary>Get help with this drive</summary>
+        <DrivingHelp :route-id="routeId" :segment="segment?.number ?? null" :connect="connect || ''" />
+      </details>
     </template>
-    <GxDialog v-if="deleteSelection" :inert="deleting !== null" labelledby="gx-delete-videos-title" describedby="gx-delete-videos-body" alert @close="deleting === null && (deleteSelection=null)"><h3 id="gx-delete-videos-title">Delete segment videos?</h3><p id="gx-delete-videos-body">Delete the videos for segment {{ deleteSelection.number }}? Its logs stay on the device. This cannot be undone.</p><GxNotice v-if="deleteError" tone="danger">{{ deleteError }}</GxNotice><div class="gx-actions"><button class="gx-btn gx-btn--tonal" @click="deleteSelection=null">Cancel</button><button class="gx-btn gx-btn--danger" @click="deleteVideos">{{ deleting ? 'Deleting…' : 'Delete videos' }}</button></div></GxDialog>
+    <GxDialog v-if="deleteSelection" :inert="deleting !== null" labelledby="gx-delete-videos-title" describedby="gx-delete-videos-body" alert @close="deleting === null && (deleteSelection=null)"><h3 id="gx-delete-videos-title">Delete segment videos?</h3><p id="gx-delete-videos-body">Delete the videos for segment {{ deleteSelection.number }}? Its logs stay on the device. This cannot be undone.</p><GxNotice v-if="deleteError" tone="danger">{{ deleteError }}</GxNotice><template #actions><button type="button" class="gx-btn gx-btn--text" @click="deleteSelection=null">Cancel</button><button type="button" class="gx-btn gx-btn--danger" @click="deleteVideos">{{ deleting ? 'Deleting…' : 'Delete videos' }}</button></template></GxDialog>
   </div>`,
 }

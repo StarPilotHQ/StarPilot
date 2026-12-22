@@ -294,3 +294,6 @@ assert.equal(partialEmpty.count,0)
 assert.match(partialEmpty.next,/No supported suggestion/)
 assert.equal(ideaStatus({reason:'partial_drive_provisional_only'}),'Partial-drive suggestion')
 assert.match(ideaExplanation({ ...idea('highway_center_taper_max'), reason:'partial_drive_provisional_only' }),/will not save it automatically/)
+
+assert(FlmPage.template.indexOf('<FlmBackup') > FlmPage.template.indexOf('gx-tuner__tune-layout'), 'Backup sits below parameter tuning')
+assert.equal((FlmPage.template.match(/class="gx-tuner__badge gx-pill" :data-tone="dialIdeas/g) || []).length, 1, 'One status badge per dial')

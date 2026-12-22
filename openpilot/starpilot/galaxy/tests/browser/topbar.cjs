@@ -14,8 +14,7 @@ const assert = require('node:assert/strict')
         { page: 'hub', view: 'search', parked: true, rows: [] }
     return route.fulfill({ json: data })
   })
-  await page.goto((process.env.GALAXY_URL || 'http://127.0.0.1:8765/') + '#/tools')
-  await page.getByRole('heading', { name: 'Tools', exact: true }).waitFor()
+  await page.goto((process.env.GALAXY_URL || 'http://127.0.0.1:8765/') + '#/')
   await page.locator('.gx-device-state[aria-label="Parked"]').waitFor()
   for (const width of [320, 360, 390, 480, 600, 767, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 })
@@ -31,7 +30,7 @@ const assert = require('node:assert/strict')
     assert.ok(layout.home.right <= layout.search.x, `${width}px: logo and search do not overlap`)
     assert.ok(layout.search.right <= layout.state.x, `${width}px: search and state do not overlap`)
     if (width < 768) {
-      assert.ok(layout.state.width <= 24, 'mobile state stays minimal')
+      assert.ok(layout.state.width <= 120, 'mobile state stays a compact labeled pill')
       await page.getByRole('button', { name: 'Search Galaxy', exact: true }).click()
       const search = page.getByRole('combobox', { name: 'Search Galaxy', exact: true })
       await search.waitFor()

@@ -4,6 +4,8 @@ export const GxIconButton = {
   props: {
     label: { type: String, required: true },
     icon: { type: String, required: true },
+    danger: Boolean,
+    pressed: { type: Boolean, default: undefined },
   },
-  template: `<button type="button" class="gx-icon-btn gx-action-icon" :aria-label="label" :title="label"><i class="bi" :class="icon" aria-hidden="true"></i></button>`,
+  template: `<button type="button" class="gx-icon-btn gx-action-icon" :class="{ 'gx-icon-btn--danger': danger }" :aria-label="label" :title="label" :aria-pressed="pressed === undefined ? undefined : String(pressed)"><i class="bi" :class="icon" aria-hidden="true"></i></button>`,
 }

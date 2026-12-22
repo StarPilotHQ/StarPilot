@@ -31,6 +31,7 @@ from openpilot.starpilot.ui.power_owner import PowerOwner, HOURS, VOLTS, POWER_K
 from openpilot.starpilot.audio.alert_volume import SPECS as SOUND_SPECS
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.common.hardware import HARDWARE
+from openpilot.starpilot.speed_limits.runtime_settings import ADVANCE_KEYS
 from openpilot.starpilot.ui.feature_settings_state import (
   FeatureRow, FeatureSettingsRequest, SettingLevel, setting_levels, FEATURE_CONFIRM_ACTIONS, is_heading, is_long_confirm_action, row_change, row_default,
 )
@@ -503,6 +504,14 @@ def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_avail
   return tuple(rows), frozenset(locked), choices
 
 
+# Occasional settings Galaxy keeps out of Simple mode. The device pages are unchanged.
+GALAXY_ADVANCED = {
+  "display": frozenset(("KeepScreenOnGpuLoading", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget",
+                        "HidePersonalityAlerts")),
+  "slc": frozenset(ADVANCE_KEYS),
+}
+
+
 def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMPLE) -> dict:
   # This read-only row has no setting key. Give the cable shortcut a stable target without making the row editable.
   anchor = row.key
@@ -855,6 +864,12 @@ class SettingsGateway:
     return replace(state, rows=rows), locked, choices, True
 
   def _page_state(self, page: str, ctx: AuthorityContext):
+    state = self._owner_state(page, ctx)
+    advanced = GALAXY_ADVANCED.get(page, ())
+    return replace(state, rows=tuple(replace(row, level=SettingLevel.ADVANCED) if row.key in advanced else row
+                                     for row in state.rows)) if advanced else state
+
+  def _owner_state(self, page: str, ctx: AuthorityContext):
     if page == "localization":
       return self._localization_owner(ctx).snapshot(include_temperature=True)
     if page == "starport_options":

@@ -256,14 +256,15 @@ def preferences(root: Path = ROOT) -> dict:
   return default
 
 
-def artifact_path(model_id: str, root: Path = ROOT, variant: str = "standard") -> Path:
+def artifact_path(model_id: str, root: Path = ROOT, variant: str = "standard", artifact: dict | None = None) -> Path:
   entries = model_entries(root)
   if not isinstance(model_id, str) or model_id not in entries or model_id == BUNDLED_CURRENT:
     raise ModelError("Unknown downloadable model")
   if variant not in ("standard", "amd") or (variant == "amd" and entries[model_id].uses_external_gpu):
     raise ModelError("Unknown model artifact variant")
   if variant == 'amd':
-    artifact = artifact_entry(model_id, catalog(root), variant)
+    if artifact is None:
+      artifact = artifact_entry(model_id, catalog(root), variant)
     if artifact.get('_source_contract') == 'dom_v25_protocol5':
       return root / 'dom-v25' / model_id / artifact['artifact_filename']
   suffix = "amd_" if variant == "amd" else ""
@@ -283,7 +284,7 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
   row = artifact_entry(model_id, entries, variant)
   if "artifact_sha256" not in row:
     return None
-  path = artifact_path(model_id, root, variant)
+  path = artifact_path(model_id, root, variant, row)
   try:
     if path.is_symlink() or not path.is_file() or path.stat().st_size != row["artifact_size"]:
       return None
@@ -495,7 +496,7 @@ class ModelManager:
         lock.close()
 
   def _signature(self, mid: str, row: dict, variant: str = "standard") -> tuple | None:
-    path = artifact_path(mid, self.root, variant)
+    path = artifact_path(mid, self.root, variant, row)
     try:
       if row.get("shipped"):
         from openpilot.common.file_chunker import get_existing_chunks

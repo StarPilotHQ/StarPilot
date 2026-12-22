@@ -4,6 +4,7 @@ import { abortable, PollTimer, connectionError } from "./polling.js"
 import { RasterMap } from "./navigation-map.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
+import { sliderFill } from "./slider.js"
 
 // Road-line maps for the Android Auto overlay: areas saved on the comma, save-as-you-drive, and the downloader's progress.
 const object = (value) => !!value && typeof value === "object" && !Array.isArray(value)
@@ -125,6 +126,7 @@ export class OfflineRoadsClient {
 }
 
 export const OfflineRoadMapsPanel = {
+  emits: ["key-rejected"],
   name: "OfflineRoadMapsPanel",
   components: { GxNotice, BluetoothNotice, GalaxySettingRow },
   props: {
@@ -150,6 +152,7 @@ export const OfflineRoadMapsPanel = {
       }
       this.drawOverlays()
     },
+    "service.failure": { immediate: true, handler(failure) { this.$emit("key-rejected", failure === "key") } },
     metric() { if (this.constants) this.radius = radiusRange(this.constants, this.metric).initial },
     point() { this.drawOverlays() },
     radius() { this.drawOverlays() },
@@ -185,6 +188,7 @@ export const OfflineRoadMapsPanel = {
     canSave() { return this.saveAvailable && !this.busy },
   },
   methods: {
+    sliderFill,
     formatBytes, areaLabel, radiusLabel, switchRow,
     ensureMap() {
       if (this.bluetooth || this.map || !this.hasKey || !this.$refs.canvas) return
@@ -202,6 +206,10 @@ export const OfflineRoadMapsPanel = {
       this.notice = ""
     },
     useLocation() { if (this.data?.position) { this.pick({ ...this.data.position, name: "Around my car" }); this.focus(this.point, this.radiusKm) } },
+    showArea(area) {
+      this.focus(area, area.radiusKm)
+      this.$refs.canvas?.scrollIntoView({ block: "center", behavior: "smooth" })
+    },
     focus(point, radiusKm) {
       if (!this.map) return
       this.map.center = { latitude: point.latitude, longitude: point.longitude }
@@ -236,69 +244,67 @@ export const OfflineRoadMapsPanel = {
     setSaveDriven(value) { return this.client.action({ action: "settings", patch: { saveDriven: value } }) },
   },
   template: `
-    <section class="gx-card gx-offline-roads" aria-label="Offline road maps" :inert="busy" :aria-busy="busy || undefined">
-      <div class="gx-offline-roads__head">
-        <span class="gx-step__num" aria-hidden="true"><i class="bi bi-cloud-download"></i></span>
-        <div>
-          <div class="gx-navigation__step-title">
-            <h3 class="gx-section__title">Offline Map Management</h3>
-            <span class="gx-starport-pill gx-starport-pill--danger gx-pill gx-pill--dot">Mapbox only</span>
-          </div>
-          <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
-        </div>
-      </div>
+    <div class="gx-stack" :inert="busy" :aria-busy="busy || undefined">
+    <section class="gx-card gx-offline-roads gx-card--flush-header" aria-label="Offline road maps">
+      <div class="gx-section__header"><i class="bi bi-map" aria-hidden="true"></i><h2 class="gx-section__title">Saved offline road maps</h2><span class="gx-pill">Mapbox only</span></div>
       <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to manage offline road maps.</p>
       <template v-else>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
         <GxNotice tone="warn" v-if="!hasKey">Add your Mapbox key in Setup. Offline road maps download with that key.</GxNotice>
         <GxNotice tone="warn" v-else-if="service.failure === 'key'">Mapbox rejected the saved key for map tiles. Check that it is a public (pk.) key without URL restrictions.</GxNotice>
         <GxNotice tone="warn" v-if="service.failure === 'budget'">This comma's Mapbox road tile allowance is used up, so downloads pause until the 1st.</GxNotice>
-        <GxNotice tone="warn" v-if="service.noSpace">The comma's storage is nearly full, so new map areas are paused. Delete an area or free space.</GxNotice>
-        <div class="gx-offline-roads__stats">
-          <div class="gx-offline-roads__stat"><span>Downloader</span><strong>{{ serviceLabel }}</strong></div>
-          <div class="gx-offline-roads__stat"><span>Mapbox this month</span><strong>{{ usage.tiles.toLocaleString() }}</strong><small>of {{ Math.floor(usage.free * 0.99).toLocaleString() }} free tiles used</small></div>
-          <div v-if="storage" class="gx-offline-roads__stat gx-offline-roads__stat--wide"><span>Offline overlay road lines</span><strong>{{ formatBytes(storage.used) }}</strong>
-            <div class="gx-offline-roads__bar" role="img" :aria-label="formatBytes(storage.used) + ' used for road maps'">
-              <i v-for="[label, value, color] in storage.parts" :key="label" :style="{ width: (storage.cap ? Math.max(value ? 1.5 : 0, value / storage.cap * 100) : 0) + '%', background: color }"></i></div>
-            <small><span v-for="[label, value, color] in storage.parts" :key="label" class="gx-offline-roads__legend"><b :style="{ background: color }"></b>{{ label }} {{ formatBytes(value) }}</span></small></div>
-        </div>
-        <GalaxySettingRow :row="switchRow('Save roads as you drive', data?.settings.saveDriven, 'Downloads road lines around and ahead of your car while the map overlay is on and internet is available. Saved lines keep the overlay visible offline; older driven areas are removed when its 600 MB cache fills.')"
-          :index="0" :busy="busy" :disabled="!data" :save-value="(index, value) => setSaveDriven(value === 'On')" />
-        <div class="gx-offline-roads__picker">
-          <BluetoothNotice v-if="bluetooth" feature="Offline area map preview">Saved map settings remain available.</BluetoothNotice>
-          <div v-else-if="hasKey" class="gx-offline-roads__map"><canvas ref="canvas" tabindex="0" aria-label="Mapbox map. Tap or press Enter to center a new offline area; drag or use arrow keys to pan."></canvas>
-            <span class="gx-offline-roads__provider">Mapbox preview</span>
-            <div class="gx-navigation-map__controls"><button class="gx-navigation-map__control" type="button" @click="zoom(1)" aria-label="Zoom in"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
-              <button class="gx-navigation-map__control" type="button" @click="zoom(-1)" aria-label="Zoom out"><i class="bi bi-dash-lg" aria-hidden="true"></i></button></div>
-            <span class="gx-offline-roads__hint">{{ point ? 'Adjust the radius, name it, then save.' : 'Tap the map to center a new area.' }}</span></div>
-          <div class="gx-offline-roads__form">
-            <button type="button" class="gx-btn gx-btn--tonal" :disabled="!data?.position" @click="useLocation"><i class="bi bi-crosshair"></i> Around my car</button>
-            <template v-if="point && constants">
-              <label for="offline-area-name">Name</label>
-              <input id="offline-area-name" class="gx-field" v-model="name" maxlength="80" placeholder="Home, Tahoe trip…">
-              <label for="offline-area-radius">Radius · {{ radiusLabel(radiusKm, metric) }}</label>
-              <input id="offline-area-radius" class="gx-slider" type="range" :min="range.min" :max="range.max" step="1" v-model.number="radius" @change="focus(point, radiusKm)">
-              <p class="gx-note" role="status">≈ {{ estimate.tiles.toLocaleString() }} tiles · {{ formatBytes(estimate.downloadBytes) }} to download · {{ formatBytes(estimate.storedBytes) }} on the comma</p>
-              <p v-if="estimate.tiles > freeTilesLeft" class="gx-note">Only {{ freeTilesLeft.toLocaleString() }} tiles are left in this comma's allowance this month. The area resumes after the 1st.</p>
-              <div class="gx-settings__controls"><button type="button" class="gx-btn gx-btn--tonal" @click="point = null">Cancel</button>
-                <button type="button" class="gx-btn" :disabled="!saveAvailable" @click="save">Save area</button></div>
-            </template>
-            <p v-if="notice" class="gx-note" role="status">{{ notice }}</p>
-          </div>
-        </div>
-        <ul v-if="data?.areas.length" class="gx-offline-roads__areas gx-list" aria-label="Saved offline areas">
+        <GxNotice tone="warn" v-if="service.noSpace">The comma's storage is nearly full, so new map areas are paused. Remove an area or free space.</GxNotice>
+        <ul v-if="data?.areas.length" class="gx-offline-roads__areas" aria-label="Saved offline areas">
           <li v-for="area in data.areas" :key="area.id" class="gx-list-row">
             <div class="gx-offline-roads__area"><strong>{{ area.name }}</strong><small>{{ radiusLabel(area.radiusKm, metric) }} radius · {{ areaLabel(area) }}</small>
               <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: 'var(--primary)' }"></i></div></div>
             <div class="gx-navigation__actions">
-              <button type="button" class="gx-btn gx-btn--tonal" @click="focus(area, area.radiusKm)">Show</button>
-              <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal" @click="confirmDelete = area.id">Delete</button>
-              <button v-else type="button" class="gx-btn" @click="remove(area)">Delete {{ area.name }}?</button>
+              <button type="button" class="gx-btn gx-btn--tonal" :disabled="bluetooth || !hasKey" @click="showArea(area)">Show</button>
+              <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal gx-offline-roads__remove" :aria-label="'Remove ' + area.name" @click="confirmDelete = area.id">Remove</button>
+              <template v-else><button type="button" class="gx-btn gx-btn--text" @click="confirmDelete = null">Cancel</button>
+                <button type="button" class="gx-btn gx-btn--danger" :aria-label="'Confirm removing ' + area.name" @click="remove(area)">Confirm</button></template>
             </div>
           </li>
         </ul>
         <p v-else-if="data" class="gx-note">No offline areas yet.{{ data.settings.saveDriven ? ' Road lines are saved while the map overlay is on.' : ' Turn on Save roads as you drive to retain road lines along your drives.' }}</p>
         <p v-if="data?.route" class="gx-note">Active route: {{ data.route.done }} of {{ data.route.total }} corridor tiles checked.</p>
       </template>
-    </section>`,
+    </section>
+    <section v-if="mode === 'local'" class="gx-card gx-offline-roads gx-card--flush-header" aria-label="Add an offline area">
+      <div class="gx-section__header"><i class="bi bi-cloud-download" aria-hidden="true"></i><h2 class="gx-section__title">Add an offline area</h2></div>
+      <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
+      <div class="gx-offline-roads__stats">
+        <div class="gx-offline-roads__stat"><span>Downloader</span><strong>{{ serviceLabel }}</strong></div>
+        <div class="gx-offline-roads__stat"><span>Mapbox this month</span><strong>{{ usage.tiles.toLocaleString() }}</strong><small>of {{ Math.floor(usage.free * 0.99).toLocaleString() }} free tiles used</small></div>
+        <div v-if="storage" class="gx-offline-roads__stat gx-offline-roads__stat--wide"><span>Offline overlay road lines</span><strong>{{ formatBytes(storage.used) }}</strong>
+          <div class="gx-offline-roads__bar" role="img" :aria-label="formatBytes(storage.used) + ' used for road maps'">
+            <i v-for="[label, value, color] in storage.parts" :key="label" :style="{ width: (storage.cap ? Math.max(value ? 1.5 : 0, value / storage.cap * 100) : 0) + '%', background: color }"></i></div>
+          <small><span v-for="[label, value, color] in storage.parts" :key="label" class="gx-offline-roads__legend"><b :style="{ background: color }"></b>{{ label }} {{ formatBytes(value) }}</span></small></div>
+      </div>
+      <GalaxySettingRow :row="switchRow('Save roads as you drive', data?.settings.saveDriven, 'Downloads road lines around and ahead of your car while the map overlay is on and internet is available. Saved lines keep the overlay visible offline; older driven areas are removed when its 600 MB cache fills.')"
+        :index="0" :busy="busy" :disabled="!data" :save-value="(index, value) => setSaveDriven(value === 'On')" />
+      <div class="gx-offline-roads__picker">
+        <BluetoothNotice v-if="bluetooth" feature="Offline area map preview">Saved map settings remain available.</BluetoothNotice>
+        <div v-else-if="hasKey" class="gx-offline-roads__map"><canvas ref="canvas" tabindex="0" aria-label="Mapbox map. Tap or press Enter to center a new offline area; drag or use arrow keys to pan."></canvas>
+          <span class="gx-offline-roads__provider">Mapbox preview</span>
+          <div class="gx-navigation-map__controls"><button class="gx-navigation-map__control" type="button" @click="zoom(1)" aria-label="Zoom in"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+            <button class="gx-navigation-map__control" type="button" @click="zoom(-1)" aria-label="Zoom out"><i class="bi bi-dash-lg" aria-hidden="true"></i></button></div>
+          <span class="gx-offline-roads__hint">{{ point ? 'Adjust the radius, name it, then save.' : 'Tap the map to center a new area.' }}</span></div>
+        <div class="gx-offline-roads__form">
+          <button type="button" class="gx-btn gx-btn--tonal" :disabled="!data?.position" @click="useLocation"><i class="bi bi-crosshair"></i> Around my car</button>
+          <template v-if="point && constants">
+            <label for="offline-area-name">Name</label>
+            <input id="offline-area-name" class="gx-field" v-model="name" maxlength="80" placeholder="Home, Tahoe trip…">
+            <label for="offline-area-radius">Radius · {{ radiusLabel(radiusKm, metric) }}</label>
+            <input id="offline-area-radius" class="gx-slider" :style="sliderFill(radius, range.min, range.max)" type="range" :min="range.min" :max="range.max" step="1" v-model.number="radius" @change="focus(point, radiusKm)">
+            <p class="gx-note" role="status">≈ {{ estimate.tiles.toLocaleString() }} tiles · {{ formatBytes(estimate.downloadBytes) }} to download · {{ formatBytes(estimate.storedBytes) }} on the comma</p>
+            <p v-if="estimate.tiles > freeTilesLeft" class="gx-note">Only {{ freeTilesLeft.toLocaleString() }} tiles are left in this comma's allowance this month. The area resumes after the 1st.</p>
+            <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--text" @click="point = null">Cancel</button>
+              <button type="button" class="gx-btn" :disabled="!saveAvailable" @click="save">Save area</button></div>
+          </template>
+          <p v-if="notice" class="gx-note" role="status">{{ notice }}</p>
+        </div>
+      </div>
+    </section>
+    </div>`,
 }

@@ -346,7 +346,7 @@ class DeviceSettingsTest(unittest.TestCase):
     owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
     rows = owner.snapshot("starport_options").rows
     keys = [row.key for row in rows]
-    self.assertEqual(keys.index(STARPORT_KEYFRAME_TEST_KEY), keys.index(STARPORT_HEVC_KEY) + 1)
+    self.assertEqual(keys.index(STARPORT_KEYFRAME_TEST_KEY), keys.index(STARPORT_TALL_HEVC_KEY) + 1)
     row = rows[keys.index(STARPORT_KEYFRAME_TEST_KEY)]
     self.assertEqual((row.value, row.default_value, row.available), ("Off", "Off", True))
     self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_KEYFRAME_TEST_KEY, row.source, "On")))
@@ -362,7 +362,7 @@ class DeviceSettingsTest(unittest.TestCase):
     owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
     rows = owner.snapshot("starport_options").rows
     keys = [row.key for row in rows]
-    self.assertEqual(keys.index(STARPORT_TALL_HEVC_KEY), keys.index(STARPORT_KEYFRAME_TEST_KEY) + 1)
+    self.assertEqual(keys.index(STARPORT_TALL_HEVC_KEY), keys.index(STARPORT_HEVC_KEY) + 1)
     row = rows[keys.index(STARPORT_TALL_HEVC_KEY)]
     self.assertEqual((row.value, row.default_value, row.available), ("Off", "Off", True))
     self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_TALL_HEVC_KEY, row.source, "On")))
@@ -444,7 +444,7 @@ class DeviceSettingsTest(unittest.TestCase):
                             "heading:starport_experiments_gm", STARPORT_EXPERIMENT_PREFIX + "gm_mychevrolet_w28e",
                             STARPORT_EXPERIMENT_PREFIX + "gm_wireless_pairing",
                             "heading:starport_experiments_ford", STARPORT_EXPERIMENT_PREFIX + "ford_wireless_pairing",
-                            "heading:starport_polestar", STARPORT_HEVC_KEY, STARPORT_KEYFRAME_TEST_KEY, STARPORT_TALL_HEVC_KEY,
+                            "heading:starport_polestar", STARPORT_HEVC_KEY, STARPORT_TALL_HEVC_KEY, STARPORT_KEYFRAME_TEST_KEY,
                             STARPORT_UNACKED_VIDEO_KEY, "heading:starport_usb", STARPORT_WIRED_HANDSFREE_KEY, STARPORT_USB_PHONE_KEY,
                             "heading:starport_adapter", STARPORT_PATIENT_TCP_KEY, STARPORT_EXPERIMENT_PREFIX + "phone_ping"])
     rule_key = STARPORT_EXPERIMENT_PREFIX + "gm_mychevrolet_w28e"

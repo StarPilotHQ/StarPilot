@@ -1586,3 +1586,4 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   assert.equal(vm.state.fileError, "")
   console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
 }
+assert.match(ONROAD_LAYOUT_TEMPLATE, /feedback="draft" v-if="selectedWidget\.collapseToggle"/, "Collapse when paused only changes the draft")

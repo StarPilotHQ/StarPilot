@@ -59,6 +59,24 @@ const lane = { page: "lane", title: "Lane Centering", subtitle: "Saved preferenc
   feed.stop()
 }
 
+// A slow read of a visited page keeps showing it instead of blanking the screen.
+{
+  const cache = new Map(), requests = [], states = []
+  let expire
+  const feed = new SettingsFeed({ cache, publish: state => states.push(state), later: (fn, ms) => { if (ms === 4000) expire = fn; return ms }, cancelTimer: () => {},
+    fetcher: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })) })
+  feed.start('hub')
+  requests[0].resolve(response({ ...lane, page: 'hub' })); await flush()
+  feed.load('lane')
+  requests[1].resolve(response(lane)); await flush()
+  feed.load('hub')
+  expire()
+  assert.equal(states.at(-1).status, 'ready')
+  assert.equal(states.at(-1).data.page, 'hub')
+  assert.match(states.at(-1).error, /Reconnecting/)
+  feed.stop()
+}
+
 const normal = fixture()
 normal.feed.start()
 assert.equal(normal.requests[0].url, "./api/settings/pages/hub")
@@ -213,9 +231,10 @@ const experimentCards = (state) => {
   view.visibleRows = SettingsPage.computed.visibleRows.call(view)
   return SettingsPage.computed.rowCards.call(view).map(({ title, open }) => [title, open])
 }
-assert.deepEqual(experimentCards({ openCards: [] }), [["", true], ["Specific car experiments", false]], "a collapsible group starts closed")
+assert.deepEqual(experimentCards({ openCards: null }), [["", true], ["Specific car experiments", true]], "the first collapsible group starts open")
+assert.deepEqual(experimentCards({ openCards: [] }), [["", true], ["Specific car experiments", false]])
 assert.deepEqual(experimentCards({ openCards: ["heading:experiments"] }), [["", true], ["Specific car experiments", true]])
-const toggled = { state: { openCards: [] } }
+const toggled = { state: { openCards: [] }, get rowCards() { return [{ key: 'heading:experiments', open: this.state.openCards.includes('heading:experiments') }] } }
 SettingsPage.methods.toggleCard.call(toggled, "heading:experiments")
 assert.deepEqual(toggled.state.openCards, ["heading:experiments"])
 SettingsPage.methods.toggleCard.call(toggled, "heading:experiments")

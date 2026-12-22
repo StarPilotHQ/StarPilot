@@ -330,7 +330,7 @@ export const LogHelp = {
     <section class="gx-settings gx-log-help" aria-labelledby="gx-log-help-title">
       <header class="gx-settings__header gx-page-header">
         <div>
-          <h2 id="gx-log-help-title">Send logs &amp; get help</h2>
+          <h1 id="gx-log-help-title">Send logs &amp; get help</h1>
           <p>Choose what you're sending logs for. Your comma prepares the logs and hands off once to Discord.</p>
         </div>
         <WikiHelp path="/logs/help" />
@@ -395,8 +395,8 @@ export const LogHelp = {
             <div v-if="selected === 'connection'" class="gx-log-help__group" role="group" aria-label="Phone type">
               <label class="gx-log-help__label">Phone</label>
               <div class="gx-log-help__pills">
-                <button type="button" class="gx-chip" :class="{ 'gx-chip--selected': phone === 'ios' }" :aria-pressed="phone === 'ios'" @click="phone = 'ios'">iPhone</button>
-                <button type="button" class="gx-chip" :class="{ 'gx-chip--selected': phone === 'android' }" :aria-pressed="phone === 'android'" @click="phone = 'android'">Android</button>
+                <button type="button" class="gx-chip" :aria-pressed="phone === 'ios'" @click="phone = 'ios'">iPhone</button>
+                <button type="button" class="gx-chip" :aria-pressed="phone === 'android'" @click="phone = 'android'">Android</button>
               </div>
             </div>
 
@@ -409,9 +409,9 @@ export const LogHelp = {
             <div class="gx-log-help__group">
               <label class="gx-log-help__label" for="gx-log-help-note">What happened?</label>
               <div class="gx-starport-send__field">
-                <input id="gx-log-help-note" class="gx-field" type="text" :value="currentNote" :maxlength="stage.noteLimit"
+                <textarea id="gx-log-help-note" class="gx-field" rows="2" :value="currentNote" :maxlength="stage.noteLimit"
                   :placeholder="currentTopic.placeholder" :disabled="stage.state === 'staging'"
-                  @input="updateNote($event.target.value)" @keydown.enter="submitReport">
+                  @input="updateNote($event.target.value)" @keydown.enter.exact.prevent="submitReport"></textarea>
                 <span class="gx-starport-send__count" aria-live="polite">{{ currentNote.length }}/{{ stage.noteLimit }}</span>
               </div>
             </div>

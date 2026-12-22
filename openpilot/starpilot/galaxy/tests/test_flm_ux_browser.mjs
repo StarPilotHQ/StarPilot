@@ -132,10 +132,10 @@ ${stylesheetLinks}
 <style>body{margin:0}#fixture{width:100%}.fixture-label{font:11px sans-serif;color:var(--text-muted)}</style></head>
 <body><div id="galaxy-bg" aria-hidden="true"></div><div id="fixture"></div>
 <script type="module">import {createApp} from '/vendor/vue/vue.esm-browser.js';import {FlmPage} from '/js/flm.js';
-import {ToggleSearch} from '/js/toggle-search.js';import {DeviceState} from '/js/device-state.js';import {BottomNav} from '/js/bottom-nav.js';
+import {ToggleSearch} from '/js/toggle-search.js';import {DeviceState} from '/js/device-state.js';
 window.uiErrors=[];window.addEventListener('error',e=>window.uiErrors.push(e.message));
-const app=createApp({components:{FlmPage,ToggleSearch,DeviceState,BottomNav},methods:{ignore(){}},template:
-'<div class="gx-app"><header class="gx-appbar"><button class="gx-icon-btn gx-appbar__back gx-back-btn" aria-label="Back"><i class="bi bi-arrow-left"></i></button><div class="gx-appbar__pill"><button class="gx-appbar__home" aria-label="Galaxy Home"><span class="gx-brand" aria-hidden="true"></span><span class="gx-appbar__title">Galaxy</span></button><ToggleSearch :enabled="true" :settings-enabled="false" :tools="[]" :unauthorized="ignore" :open-page="ignore"/><div class="gx-appbar__right"><DeviceState :unauthorized="ignore" connection="Declared UI fixture"/></div></div><button class="gx-icon-btn gx-theme-toggle" aria-label="Switch theme"><i class="bi bi-sun-fill"></i></button><button class="gx-icon-btn gx-appbar__menu" aria-label="Menu"><i class="bi bi-list"></i></button></header><main class="gx-content"><p class="fixture-label">Declared UI fixtures · no car connected</p><FlmPage ref="flm" mode="local" :unauthorized="ignore"/></main><BottomNav path="/tuning/flm" @navigate="ignore"/></div>'});
+const app=createApp({components:{FlmPage,ToggleSearch,DeviceState},methods:{ignore(){}},template:
+'<div class="gx-app"><header class="gx-appbar"><button class="gx-icon-btn gx-appbar__back gx-back-btn" aria-label="Back"><i class="bi bi-arrow-left"></i></button><div class="gx-appbar__pill"><button class="gx-appbar__home" aria-label="Galaxy Home"><span class="gx-brand" aria-hidden="true"></span><span class="gx-appbar__title">Galaxy</span></button><ToggleSearch :enabled="true" :settings-enabled="false" :tools="[]" :unauthorized="ignore" :open-page="ignore"/><div class="gx-appbar__right"><DeviceState :unauthorized="ignore" connection="Declared UI fixture"/></div></div><button class="gx-icon-btn gx-theme-toggle" aria-label="Switch theme"><i class="bi bi-sun-fill"></i></button><button class="gx-icon-btn gx-appbar__menu" aria-label="Menu"><i class="bi bi-list"></i></button></header><main class="gx-content"><p class="fixture-label">Declared UI fixtures · no car connected</p><FlmPage ref="flm" mode="local" :unauthorized="ignore"/></main><nav class="gx-bottom-bar" aria-label="Primary navigation"><button type="button" class="gx-bottom-bar__home" aria-label="Home"><i class="bi bi-house" aria-hidden="true"></i></button></nav></div>'});
 app.config.errorHandler=e=>window.uiErrors.push(e.stack||e.message);const shell=app.mount('#fixture');window.flm=shell.$refs.flm;window.fixtureReady=true;</script></body></html>`
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 const server = createServer(async (req, res) => {
@@ -224,11 +224,11 @@ const execute = (script, ...args) => command(`/session/${session}/execute/sync`,
 const click = async selector => {
   const { element, ...hitTest } = await execute(`const e=document.querySelector(arguments[0]);if(!e)throw new Error('Missing click target');
     e.scrollIntoView({block:'center',behavior:'instant'});
-    const header=document.querySelector('.gx-appbar').getBoundingClientRect(),nav=document.querySelector('.gx-tuner__tabs').getBoundingClientRect(),footer=document.querySelector('.blur-nav'),fr=footer.getBoundingClientRect();
+    const header=document.querySelector('.gx-appbar').getBoundingClientRect(),nav=document.querySelector('.gx-tuner__tabs').getBoundingClientRect(),footer=document.querySelector('.gx-bottom-bar'),fr=footer.getBoundingClientRect();
     const top=(e.closest('.gx-tuner__tabs')?header.bottom:Math.max(header.bottom,nav.top<innerHeight?nav.bottom:0))+8;
     const bottom=getComputedStyle(footer).position==='fixed'&&getComputedStyle(footer).display!=='none'&&fr.height>0?Math.min(innerHeight,fr.top):innerHeight;
     let r=e.getBoundingClientRect();window.scrollBy({top:r.top+r.height/2-(top+bottom)/2,behavior:'instant'});
-    r=e.getBoundingClientRect();const h=document.querySelector('.gx-appbar').getBoundingClientRect(),n=document.querySelector('.gx-tuner__tabs').getBoundingClientRect(),f=document.querySelector('.blur-nav'),finalFooter=f.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    r=e.getBoundingClientRect();const h=document.querySelector('.gx-appbar').getBoundingClientRect(),n=document.querySelector('.gx-tuner__tabs').getBoundingClientRect(),f=document.querySelector('.gx-bottom-bar'),finalFooter=f.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
     const availableBottom=getComputedStyle(f).position==='fixed'&&getComputedStyle(f).display!=='none'&&finalFooter.height>0?Math.min(finalFooter.top,innerHeight):innerHeight;
     return {element:e,clear:r.top>=Math.max(h.bottom,e.closest('.gx-tuner__tabs')?0:n.top<innerHeight?n.bottom:0)&&r.bottom<=availableBottom&&r.left>=0&&r.right<=innerWidth&&(hit===e||e.contains(hit)),target:{top:r.top,bottom:r.bottom,left:r.left,right:r.right},headerBottom:h.bottom,tabsBottom:n.bottom,footerDisplay:getComputedStyle(f).display,footerPosition:getComputedStyle(f).position,availableBottom,hit:hit?.tagName}`,selector)
   assert(hitTest.clear,selector+': user-scrollable target must be fully visible and unobstructed before a native click: '+JSON.stringify(hitTest))
@@ -551,9 +551,9 @@ try {
     await click('[data-action=view-findings]');await until(() => execute('return !!window.flm.manualState.data'))
     await tabsClear('full-page-200/'+physical+'/tabs')
     await layout('full-page-200/'+physical+'/tune');await capture('full-page-200-'+physical+'-tune')
-    fullPageReflow.push(await execute('return {cssWidth:innerWidth,cssHeight:innerHeight,dpr:devicePixelRatio,rootZoom:document.querySelector(".gx-tuner").style.zoom,headerHeight:document.querySelector(".gx-appbar").getBoundingClientRect().height,footerPosition:getComputedStyle(document.querySelector(".blur-nav")).position}'))
-    await show('.blur-nav')
-    assert(await execute('const h=document.querySelector(".gx-appbar").getBoundingClientRect();return [...document.querySelectorAll(".blur-nav button")].every(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.top>=h.bottom&&r.bottom<=innerHeight&&r.width>=44&&r.height>=44&&(hit===e||e.contains(hit))})'), 'Full-page reflow retains all primary navigation targets')
+    fullPageReflow.push(await execute('return {cssWidth:innerWidth,cssHeight:innerHeight,dpr:devicePixelRatio,rootZoom:document.querySelector(".gx-tuner").style.zoom,headerHeight:document.querySelector(".gx-appbar").getBoundingClientRect().height,footerPosition:getComputedStyle(document.querySelector(".gx-bottom-bar")).position}'))
+    await show('.gx-bottom-bar')
+    assert(await execute('const h=document.querySelector(".gx-appbar").getBoundingClientRect();return [...document.querySelectorAll(".gx-bottom-bar button")].every(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.top>=h.bottom&&r.bottom<=innerHeight&&r.width>=44&&r.height>=44&&(hit===e||e.contains(hit))})'), 'Full-page reflow retains all primary navigation targets')
     checks.push('full-page-200/'+physical+'/primary-nav');await capture('full-page-200-'+physical+'-footer')
   }
   assert.equal(requests.length,writesBeforeReflow,'Full-page review/navigation must not write settings')

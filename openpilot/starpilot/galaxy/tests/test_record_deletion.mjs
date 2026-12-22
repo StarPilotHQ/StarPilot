@@ -13,9 +13,6 @@ function fixture(replies = [empty]) {
   const valid = data => data?.schemaVersion === 1 && Array.isArray(data.reports)
   return { feed, requests, states, options: { accept, valid, subject: 'crash reports' } }
 }
-const cancel = fixture()
-assert.equal(await deleteRecords(cancel.feed, '/delete', { all: true, confirmed: true }, { ...cancel.options, confirm: () => false }), false)
-assert.equal(cancel.requests.length, 0)
 const individual = fixture()
 assert.equal(await deleteRecords(individual.feed, '/delete', { id: 'selected' }, individual.options), true)
 assert.equal(individual.requests[0].options.method, 'POST')
@@ -24,11 +21,7 @@ assert.equal(individual.states.find(state => state.storageBytes === 0).reportCou
 assert.equal(individual.states[0].preview, null)
 assert.equal(individual.feed.deleting, false)
 const batches = fixture([{ ...empty, more: true, storageBytes: 5 }, empty])
-let message
-assert.equal(await deleteRecords(batches.feed, '/delete', { all: true, confirmed: true }, {
-  ...batches.options, confirm: value => { message = value; return true },
-}), true)
-assert.match(message, /Delete all crash reports.*cannot be undone/)
+assert.equal(await deleteRecords(batches.feed, '/delete', { all: true, confirmed: true }, batches.options), true)
 assert.equal(batches.requests.length, 2)
 assert.deepEqual(batches.states.filter(state => state.storageBytes !== undefined).map(state => state.storageBytes), [5, 0])
 const stale = fixture()
@@ -46,7 +39,8 @@ for (const file of ['sentry.js', 'logs.js']) {
   assert.match(source, /Delete All/)
   assert.match(source, file === 'sentry.js' ? /:aria-label="'Delete ' [^>]*><i class="bi bi-trash3" aria-hidden="true"><\/i><\/button>/ : />Delete<\/button>/)
   assert.match(source, /storageBytes/)
-  assert.match(source, /:disabled="(?:deleting|crashes.deleting)"/)
+  assert.match(source, /:disabled="(?:deleting|crashes.deleting)/)
+  assert.match(source, /<GxConfirmDialog/, 'deletes confirm in a themed dialog')
   assert.doesNotMatch(source, /v-html/)
 }
 console.log('record deletion confirmation, refresh, lifecycle and UI hooks passed')

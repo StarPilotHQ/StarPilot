@@ -119,6 +119,7 @@ for (const [mode, unidenSettings] of [['local', false], ['local', true], ['previ
   try {
     const rendered = text(view.host)
     assert.equal(rendered.includes('Saved devices'), mode === 'local' && !unidenSettings)
+    assert.equal(rendered.includes('Assign controller buttons to driving actions.'), mode === 'local' && !unidenSettings, 'Bluetooth links to device settings')
     assert.equal(rendered.includes('Detector controls for Uniden R8'), mode === 'local' && unidenSettings)
     assert.equal(rendered.includes('No radio was checked in preview.'), mode !== 'local')
   } finally { view.unmount() }

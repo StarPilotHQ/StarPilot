@@ -277,7 +277,7 @@ const projection = JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-c
     }
     // Footer navigation uses the pinned confirmation; drawer navigation uses a modal.
     async function toolsFromNavigation(width) {
-      if (width < 768) return page.locator('.blur-nav').getByRole('button', {name:'Tools', exact:true}).click()
+      if (width < 768) return page.locator('.gx-bottom-bar').getByRole('button', {name:'Home', exact:true}).click()
       const navigation = page.getByRole('complementary', {name:'Galaxy navigation'})
       if (!await navigation.evaluate(node => node.classList.contains('open')))
         await page.getByRole('button', {name:'Menu', exact:true}).click()

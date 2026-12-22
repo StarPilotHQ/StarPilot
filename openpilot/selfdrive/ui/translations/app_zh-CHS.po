@@ -7652,7 +7652,7 @@ msgid "Longest drive"
 msgstr "最长行程"
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Longest duration"
+msgid "Longest first"
 msgstr "时长最长"
 
 #: openpilot/starpilot/galaxy/drive_stats.py
@@ -13528,7 +13528,7 @@ msgid "Short press changes set speed by 5; hold changes it by 1"
 msgstr "短按每次改变设定速度 5；长按改变 1"
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Shortest duration"
+msgid "Shortest first"
 msgstr "时长最短"
 
 #: openpilot/starpilot/galaxy/web/js/galaxy.js
@@ -16781,8 +16781,8 @@ msgid "Use vision-only adaptive cruise control instead of radar-assisted lead de
 msgstr "使用纯视觉自适应巡航，而不是雷达辅助的前车检测。需要 StarPilot 纵向控制。下次行驶生效；雷达故障和安全检查仍保持启用。"
 
 #: openpilot/starpilot/ui/vasm_owner.py
-msgid "Use visual spot monitoring"
-msgstr "使用视觉盲区监测"
+msgid "Use V-ASM"
+msgstr "使用 V-ASM"
 
 #: openpilot/starpilot/ui/galaxy_access.py
 msgid "Use your existing Galaxy password, or set a new one"

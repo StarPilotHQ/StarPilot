@@ -144,15 +144,15 @@ export const RestartNeeds = {
           <p v-else-if="restartNeeds.carOn === true" class="gx-restart-needs__note">Park and switch the comma to Offroad to restart it.</p>
           <p v-else-if="restartNeeds.carOn == null" class="gx-restart-needs__note">Waiting for the comma to confirm Offroad status…</p>
           <p v-else-if="error" class="gx-restart-needs__note">{{ error }}</p>
-          <button v-if="restartState !== 'requested'" type="button" class="gx-btn gx-restart-needs__button"
+          <button v-if="restartState !== 'requested'" type="button" class="gx-btn gx-btn--tonal gx-restart-needs__button"
             :disabled="!canRestart" @click="confirming = true">{{ restartState === 'sending' ? 'Requesting restart…' : 'Restart comma' }}</button>
         </template></div>
     </div>
     <GxDialog v-if="confirming && canRestart" labelledby="gx-restart-needs-title" @close="confirming = false">
       <h3 id="gx-restart-needs-title">Restart the comma?</h3>
       <p>Galaxy will disconnect briefly. If an update is ready, it may install during the restart.</p>
-      <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="confirming = false">Cancel</button>
-        <button type="button" class="gx-btn" @click="restart">Restart comma</button></div>
+      <template #actions><button type="button" class="gx-btn gx-btn--text" @click="confirming = false">Cancel</button>
+        <button type="button" class="gx-btn" @click="restart">Restart comma</button></template>
     </GxDialog>
   </div>`,
 }

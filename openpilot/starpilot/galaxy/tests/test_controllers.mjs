@@ -126,7 +126,9 @@ component.feed.action = async () => { calls++; return status() }
 ControllersPage.methods.learn.call(page, 4)
 ControllersPage.methods.remove.call(page, { deviceId: "hardware-1", code: 1 })
 assert.equal(calls, 0)
-assert.match(ControllersPage.template, /Save these changes before learning or removing buttons/)
+assert.doesNotMatch(ControllersPage.template, /Save these changes/)
+assert.deepEqual(ControllersPage.methods.slotBindings.call({ state: { status: { bindings: [{ slot: 4, code: 1 }, { slot: 5, code: 2 }] } } }, 4), [{ slot: 4, code: 1 }])
+assert.match(ControllersPage.template, /state\.status\.learning\?\.slot === slot\.index/)
 
 let finishReload
 component.feed.refresh = (replaceDraft) => {

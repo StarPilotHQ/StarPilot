@@ -56,7 +56,7 @@ export const AppDownloadReminder = {
     },
   },
   template: `<GxDialog v-if="visible" labelledby="gx-app-download-title" describedby="gx-app-download-description"
-    class="gx-app-download" @close="dismiss">
+    class="gx-app-download" @close="showLater">
     <img class="gx-app-download__icon" src="./assets/galaxy-icon-180.png" width="72" height="72" alt="" />
     <h2 id="gx-app-download-title">Get the Galaxy app</h2>
     <p id="gx-app-download-description">The most seamless way to connect to your StarPilot via Bluetooth, Wi-Fi, or over the network.</p>
@@ -64,7 +64,7 @@ export const AppDownloadReminder = {
       <i class="bi" :class="download.icon" aria-hidden="true"></i>{{ download.label }}</a>
     <div class="gx-app-download__actions">
       <button class="gx-btn gx-btn--tonal" type="button" @click="showLater">Not Now</button>
-      <button class="gx-btn gx-btn--tonal" type="button" @click="dismiss">Don't Remind Me</button>
+      <button class="gx-btn gx-btn--text" type="button" @click="dismiss">Don't Remind Me</button>
     </div>
   </GxDialog>`,
 }

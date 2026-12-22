@@ -1,13 +1,14 @@
 import { abortable } from "./polling.js"
 import { EdgePreview, PREVIEW_SCENARIOS, previewScenario } from './uniden-preview.js'
 import { GalaxySelect } from './galaxy-select.js'
-import { GxDialog } from './dialog.js'
+import { GxConfirmDialog, GxDialog } from './dialog.js'
 import { guardUnload } from './unload-guard.js'
+import { sliderFill } from "./slider.js"
 
 export function detectorStatus(state) {
   if (state?.connected) return { label: 'Connected', detail: 'Ready to receive detector alerts.', tone: 'connected' }
   const code = state?.connection_state
-  if (code === 'radio_off') return { label: 'Bluetooth off', detail: 'Turn on Bluetooth on the Bluetooth tab.', tone: 'waiting' }
+  if (code === 'radio_off') return { label: 'Bluetooth off', detail: 'Turn on Bluetooth on the Bluetooth page.', tone: 'waiting' }
   if (code === 'detector_pairing_required') return { label: 'Check pairing', detail: 'Pair the detector in Bluetooth, then select it here.', tone: 'waiting' }
   if (code === 'session_expired') return { label: 'Sign in required', detail: 'Sign in to Galaxy again to reconnect.', tone: 'waiting' }
   if (code === 'busy') return { label: 'Waiting for Bluetooth', detail: 'Finish any device search or pairing. Connection will resume automatically.', tone: 'waiting' }
@@ -49,9 +50,9 @@ const BAND_SCENARIO = { K: 'k-ahead', KA: 'ka-strong', LASER: 'laser' }
 const BANDS = { X: 'X', K: 'K', KA: 'Ka', LASER: 'Laser' }
 const copy = value => JSON.parse(JSON.stringify(value))
 export const UnidenPanel = {
-  components: { EdgePreview, GalaxySelect, GxDialog },
+  components: { EdgePreview, GalaxySelect, GxDialog, GxConfirmDialog },
   props: { devices: { type: Array, default: () => [] }, parked: Boolean, unauthorized: Function, settings: Boolean },
-  data: () => ({ config: detectorConfig(), saved: null, loaded: false, busy: false, error: '', state: null, editing: false,
+  data: () => ({ pendingUnlock: null, config: detectorConfig(), saved: null, loaded: false, busy: false, error: '', state: null, editing: false,
     locks: [], candidates: 0, learning: [], metric: false, swatches: SWATCHES, edgeParts: EDGE_PARTS, bands: BANDS,
     scenarios: PREVIEW_SCENARIOS, scenario: 'drive', panel: 'alerts',
     sections: { alerts: 'Preferences', warning: 'Colors', frequencies: 'Rules', lockouts: 'Lockouts' }, replay: 0, leaveAction: null, leaveModal: false, confirmLearn: null, learnWarnings: LEARN_WARNINGS }),
@@ -76,7 +77,7 @@ export const UnidenPanel = {
     savedName() { return this.detectors.find(d => d.address.toUpperCase() === this.saved?.address)?.name || (this.saved?.address ? `Uniden ${this.saved.model}` : 'Select your detector') },
     connection() {
       if (!this.saved?.address) return { label: 'Not configured', detail: 'Choose a paired detector to get started.', tone: 'waiting' }
-      if (!this.ready) return { label: 'Not paired', detail: 'Pair the selected detector again on the Bluetooth tab.', tone: 'waiting' }
+      if (!this.ready) return { label: 'Not paired', detail: 'Pair the selected detector again on the Bluetooth page.', tone: 'waiting' }
       if (!this.saved.enabled) return { label: 'Integration off', detail: 'Enable the integration below to receive alerts.', tone: 'off' }
       return detectorStatus(this.state)
     },
@@ -91,6 +92,7 @@ export const UnidenPanel = {
   updated() { this.measureEditor() },
   beforeUnmount() { this.resizer?.disconnect(); this.stopUnloadGuard?.(); this.alive = false; this.epoch++; clearTimeout(this.timer); document.removeEventListener('visibilitychange', this.visibility) },
   methods: {
+    sliderFill,
     async request(payload) {
       const signal = AbortSignal.timeout(15000)
       const response = await abortable(signal, () => fetch('./api/bluetooth/uniden', { method: 'POST', credentials: 'same-origin',
@@ -243,11 +245,11 @@ export const UnidenPanel = {
           <template v-if="!ready || editing">
             <p v-if="!detectors.length" class="gx-note">No paired detector found. <a class="gx-link" href="#/bluetooth">Pair in Bluetooth</a>, then return here.</p>
             <fieldset v-else :disabled="!parked || busy" class="gx-uniden__fieldset gx-stack">
-              <label class="gx-uniden__field">Detector <select v-model="config.address" @change="selectDetector" class="gx-field" aria-label="Uniden detector"><option value="">Select a paired detector</option>
-                <option v-for="d in detectors" :key="d.address" :value="d.address">{{ d.name }} · {{ d.address }}</option></select></label>
+              <label class="gx-uniden__field">Detector <GalaxySelect v-model="config.address" @change="selectDetector" class="gx-field" aria-label="Uniden detector"><option value="">Select a paired detector</option>
+                <option v-for="d in detectors" :key="d.address" :value="d.address">{{ d.name }} · {{ d.address }}</option></GalaxySelect></label>
               <p class="gx-note">{{ selected ? config.model + ' detected. Saving enables the integration.' : 'Choose a paired detector to finish setup.' }}</p>
               <div class="gx-actions"><button class="gx-btn" type="button" :disabled="!dirty || !selected" @click="save">{{ busy ? 'Saving…' : saved.address ? 'Save changes' : 'Use this detector' }}</button>
-                <button v-if="ready" class="gx-btn gx-btn--tonal" type="button" @click="cancel">Cancel</button></div>
+                <button v-if="ready" class="gx-btn gx-btn--text" type="button" @click="cancel">Cancel</button></div>
             </fieldset>
           </template>
         </div>
@@ -282,7 +284,8 @@ export const UnidenPanel = {
                   <label class="gx-uniden__enable"><span>{{ config.border_bands.includes(band) ? 'Warning on' : 'Warning off' }}</span><span class="gx-switch"><input type="checkbox" role="switch" :aria-label="bands[band] + ' full-screen warning'" :checked="config.border_bands.includes(band)" @change="toggleBand('border_bands', band)" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></span></label>
                 </div>
                 <div class="gx-uniden__choices" role="group" :aria-label="bands[band] + ' warning color'">
-                  <button v-for="(hex, name) in swatches" :key="name" type="button" class="gx-uniden__dot" :style="{ background: hex }" :aria-pressed="config.border_colors[band] === name" :aria-label="name" :title="name" @click="pickColor(band, name)"></button>
+                  <button v-for="(hex, name) in swatches" :key="name" type="button" class="gx-uniden__dot" :style="{ background: hex }" :aria-pressed="config.border_colors[band] === name" :aria-label="name" :title="name" @click="pickColor(band, name)"><i v-if="config.border_colors[band] === name" class="bi bi-check-lg" aria-hidden="true"></i></button>
+                  <span class="gx-uniden__color-name">{{ config.border_colors[band] }}</span>
                 </div>
               </div>
             </div>
@@ -292,7 +295,7 @@ export const UnidenPanel = {
                 <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="text[0]" v-model="config.border_edge[part]" :disabled="part === 'dashes' && !config.border_edge.line" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
               </div>
               <label class="gx-uniden__field">When the detector is muted, show the warning at {{ config.border_muted_percent ? config.border_muted_percent + '%' : 'off' }}
-                <input type="range" min="0" max="100" step="5" v-model.number="config.border_muted_percent" aria-describedby="uniden-muted-note" /></label>
+                <input type="range" class="gx-slider" :style="sliderFill(config.border_muted_percent, 0, 100)" min="0" max="100" step="5" v-model.number="config.border_muted_percent" aria-describedby="uniden-muted-note" /></label>
               <p id="uniden-muted-note" class="gx-note">0% hides the warning while the detector is muted.</p>
             </div>
           </div></fieldset>
@@ -320,30 +323,30 @@ export const UnidenPanel = {
               <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Enable Uniden integration" v-model="config.enabled" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Auto-mute saved frequencies</span><span class="gx-row__desc">Mute when every active signal matches an enabled rule. A brief initial beep may occur.</span></div>
               <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Automatically mute matching frequencies" v-model="config.auto_mute" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Quiet Ride at the posted limit</span><span class="gx-row__desc">Mute the beep, keep the alert on screen, while you are at or under the posted limit plus the margin. Sudden strong signals are never quieted. Needs a known limit and a GPS fix.</span></div>
+            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Quiet Ride at the posted limit</span><span class="gx-row__desc">Mutes the beep at or under the posted limit plus your margin. Strong sudden signals still beep. Needs a known limit and GPS.</span></div>
               <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Quiet Ride at the posted limit" v-model="config.quiet_ride" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <div v-if="config.quiet_ride" class="gx-uniden__sub">
               <label class="gx-uniden__field gx-uniden__narrow">Margin over the limit ({{ metric ? 'km/h' : 'mph' }}) <input class="gx-field" type="number" min="0" max="15" step="1" inputmode="numeric" v-model.number="config.quiet_margin" /></label>
               <div class="gx-uniden__choices" role="group" aria-label="Bands Quiet Ride may mute"><span class="gx-note">Mute</span>
-                <button v-for="band in Object.keys(bands)" :key="band" type="button" class="gx-chip gx-uniden__choice" :class="{ 'gx-chip--selected': config.quiet_bands.includes(band) }" :aria-pressed="config.quiet_bands.includes(band)" @click="toggleBand('quiet_bands', band)">{{ bands[band] }}</button></div>
+                <button v-for="band in Object.keys(bands)" :key="band" type="button" class="gx-chip gx-uniden__choice" :aria-pressed="config.quiet_bands.includes(band)" @click="toggleBand('quiet_bands', band)">{{ bands[band] }}</button></div>
               <p v-if="config.quiet_bands.includes('LASER')" class="gx-note">Laser is muted too. The detector mutes everything at once, so a new signal that arrives after a mute may stay quiet until the detector re-alerts.</p>
             </div>
-            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Mute after a few seconds</span><span class="gx-row__desc">Let each new signal beep for a moment, then mute it. The alert stays on screen. If it reaches the chosen strength, the detector is unmuted, the card says Strong signal and the warning flashes. Choose Never to keep it quiet. Laser is never muted this way.</span></div>
+            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Mute after a few seconds</span><span class="gx-row__desc">Each new signal beeps briefly, then mutes. It warns again if it reaches the strength you pick. Laser is never muted.</span></div>
               <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Mute after a few seconds" v-model="config.timed_mute" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <div v-if="config.timed_mute" class="gx-uniden__sub">
               <div v-for="band in ['X', 'K', 'KA']" :key="band">
-                <label class="gx-uniden__field"><span><input type="checkbox" :value="band" v-model="config.timed_mute_bands" /> {{ bands[band] }}</span></label>
+                <button type="button" class="gx-chip" :aria-pressed="config.timed_mute_bands.includes(band)" @click="toggleBand('timed_mute_bands', band)">{{ bands[band] }}</button>
                 <div v-if="config.timed_mute_bands.includes(band)" class="gx-uniden__pair">
                   <label class="gx-uniden__field">{{ bands[band] }} mute after (seconds) <input class="gx-field" type="number" min="1" max="60" step="1" inputmode="numeric" v-model.number="config.timed_mute_settings[band].seconds" /></label>
-                  <label class="gx-uniden__field">{{ bands[band] }} warn again at strength <select class="gx-field" v-model.number="config.timed_mute_settings[band].strength"><option :value="0">Never</option><option v-for="n in [2, 3, 4, 5, 6, 7, 8]" :key="n" :value="n">{{ n }} of 8</option></select></label>
+                  <label class="gx-uniden__field">{{ bands[band] }} warn again at strength <GalaxySelect class="gx-field" v-model.number="config.timed_mute_settings[band].strength"><option :value="0">Never</option><option v-for="n in [2, 3, 4, 5, 6, 7, 8]" :key="n" :value="n">{{ n }} of 8</option></GalaxySelect></label>
                 </div>
               </div>
             </div>
-            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Learn lockouts automatically</span><span class="gx-row__desc">After the same fixed source is passed on separate trips (three for X and K, five for Ka and Laser), lock it out at that place. A source that repeats at one spot but is missing on many drive-bys, like a patrol spot, is not learned. A signal stronger than ever seen there still alerts.</span></div>
+            <div class="gx-row gx-uniden__preference"><div class="gx-row__info"><span class="gx-row__label">Learn lockouts automatically</span><span class="gx-row__desc">Locks out a fixed source after separate trips past it (3 for X and K, 5 for Ka and Laser). Patrol spots and unusually strong signals still alert.</span></div>
               <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Learn lockouts automatically" v-model="config.auto_learn" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <div v-if="config.auto_learn" class="gx-uniden__sub">
               <div class="gx-uniden__choices" role="group" aria-label="Bands to learn"><span class="gx-note">Learn</span>
-                <button v-for="band in Object.keys(bands)" :key="band" type="button" class="gx-chip gx-uniden__choice" :class="{ 'gx-chip--selected': config.learn_bands.includes(band) }" :aria-pressed="config.learn_bands.includes(band)" @click="requestLearnBand(band)">{{ bands[band] }}</button></div>
+                <button v-for="band in Object.keys(bands)" :key="band" type="button" class="gx-chip gx-uniden__choice" :aria-pressed="config.learn_bands.includes(band)" @click="requestLearnBand(band)">{{ bands[band] }}</button></div>
             </div>
             <div class="gx-uniden__group" role="group" aria-labelledby="uniden-on-screen">
               <div class="gx-uniden__group-head"><strong id="uniden-on-screen">On the screen</strong><span class="gx-note">For the widget and the full-screen warning. Each works without the other.</span></div>
@@ -382,7 +385,7 @@ export const UnidenPanel = {
             <div v-if="!locks.length" class="gx-uniden__empty"><strong>No saved lockouts</strong></div>
             <div v-for="lock in locks" :key="lock.id" class="gx-uniden__rule-footer">
               <div><h4>{{ lockLabel(lock) }} <span class="gx-uniden__lock-source gx-pill" :class="{ 'gx-uniden__lock-source--auto': lock.source === 'auto' }">{{ lock.source === 'auto' ? 'Learned' : 'Held on screen' }}</span></h4><p class="gx-note">{{ lockDetail(lock) }}</p></div>
-              <button class="gx-btn gx-btn--tonal" type="button" @click="unlock(lock.id)" :aria-label="'Remove lockout ' + lockLabel(lock)">Remove</button>
+              <button class="gx-btn gx-btn--tonal" type="button" @click="pendingUnlock = lock" :aria-label="'Remove lockout ' + lockLabel(lock)">Remove</button>
             </div>
           </div>
         </section>
@@ -399,7 +402,7 @@ export const UnidenPanel = {
               </div>
               <div class="gx-uniden__fields">
                 <label class="gx-uniden__field gx-uniden__name">Label <input class="gx-field" v-model="rule.label" maxlength="60" placeholder="e.g. Head unit" /></label>
-                <label class="gx-uniden__field">Band <select class="gx-field" v-model="rule.band"><option>X</option><option>K</option><option>KA</option></select></label>
+                <label class="gx-uniden__field">Band <GalaxySelect class="gx-field" v-model="rule.band"><option value="X">X</option><option value="K">K</option><option value="KA">KA</option></GalaxySelect></label>
                 <label class="gx-uniden__field">Frequency (GHz) <input class="gx-field" type="number" step="0.001" inputmode="decimal" v-model.number="rule.frequency" /></label>
                 <label class="gx-uniden__field">Tolerance (± MHz) <input class="gx-field" type="number" min="0" max="10" step="0.1" inputmode="decimal" v-model.number="rule.tolerance_mhz" /></label>
               </div>
@@ -413,7 +416,7 @@ export const UnidenPanel = {
           <div class="gx-layout__leave-copy"><h3 id="gx-uniden-learn-title">{{ learnWarnings[confirmLearn].title }}</h3>
             <p id="gx-uniden-learn-body">{{ learnWarnings[confirmLearn].body }}</p></div>
           <div class="gx-layout__leave-actions">
-            <button type="button" class="gx-btn gx-btn--tonal" @click="confirmLearn = null">Keep it off</button>
+            <button type="button" class="gx-btn gx-btn--text" @click="confirmLearn = null">Keep it off</button>
             <button type="button" class="gx-btn" @click="confirmLearnBand">Learn {{ bands[confirmLearn] }} lockouts</button>
           </div>
         </GxDialog>
@@ -421,11 +424,12 @@ export const UnidenPanel = {
           <div class="gx-layout__leave-copy"><h3 id="gx-uniden-leave-title">Leave without saving your changes?</h3>
             <p id="gx-uniden-leave-body">Save your Uniden settings before leaving, keep editing, or discard the changes.</p></div>
           <div class="gx-layout__leave-actions">
-            <button type="button" class="gx-btn gx-btn--tonal" @click="cancelLeave">Keep editing</button>
+            <button type="button" class="gx-btn gx-btn--text" @click="cancelLeave">Keep editing</button>
             <button type="button" class="gx-btn gx-btn--danger" @click="discardAndLeave">Discard and leave</button>
             <button type="button" class="gx-btn" :disabled="!parked || busy" @click="saveAndLeave">{{ busy ? 'Saving…' : 'Save changes' }}</button>
           </div>
         </GxDialog>
+        <GxConfirmDialog v-if="pendingUnlock" labelledby="gx-uniden-unlock-title" title="Remove this lockout?" :question="lockLabel(pendingUnlock) + ' will alert again.'" confirm-label="Remove" @cancel="pendingUnlock = null" @confirm="unlock(pendingUnlock.id); pendingUnlock = null" />
       </div>
     </template>
   </div>`,

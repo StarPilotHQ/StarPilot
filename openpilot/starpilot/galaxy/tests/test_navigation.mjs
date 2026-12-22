@@ -59,6 +59,11 @@ assert.equal(NavigationPage.computed.statusLabel.call({ data: { ...snapshot(), s
   assert.deepEqual(destinations, ['/navigation/setup'])
   NavigationPage.methods.openSection.call({ view: 'destination', go: path => destinations.push(path) }, 'setup')
   assert.equal(destinations.at(-1), '/navigation/setup')
+  const keyStatus = state => NavigationPage.computed.keyStatus.call({ mode: 'local', view: 'maps', stale: false, ...state })?.label
+  assert.equal(keyStatus({ data: null }), undefined)
+  assert.equal(keyStatus({ data: { hasKey: false } }), 'Needs Mapbox key')
+  assert.equal(keyStatus({ data: { hasKey: true, enabled: true } }), 'Mapbox ready')
+  assert.equal(keyStatus({ data: { hasKey: true, enabled: true }, keyRejected: true }), 'Mapbox key rejected')
   assert.match(NavigationPage.template, /v-if="view === 'destination'" ref="section_route"/)
   assert.match(NavigationPage.template, /v-if="view === 'maps'" ref="section_maps"/)
   assert.match(NavigationPage.template, /v-if="view === 'setup'" ref="section_setup"/)

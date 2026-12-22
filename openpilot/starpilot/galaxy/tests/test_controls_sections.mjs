@@ -1,61 +1,73 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { compile } from '../web/vendor/vue/vue.esm-browser.js'
-import { CONTROL_CATEGORIES, ControlsSection, SettingsPage } from '../web/js/settings.js'
+import { CONTROL_CATEGORIES, ControlsRows, ControlsSection, SettingsPage } from '../web/js/settings.js'
 
 const category = id => CONTROL_CATEGORIES.find(item => item.id === id)
-const state = { category: 'driving', openControlSection: null, pageLevels: {}, data: { page: 'hub', rows: [
+const stored = {}
+globalThis.localStorage = { getItem: key => stored[key] ?? null, setItem: (key, value) => { stored[key] = value } }
+const catalog = JSON.parse(readFileSync(new URL('../web/data/catalog.json', import.meta.url))).tools
+const state = { openControlSection: null, pageLevels: { starport_options: ['advanced'] }, data: { page: 'hub', rows: [
   { page: 'aol', label: 'Always On Lateral', levels: ['simple'] },
   { page: 'torque', label: 'Steering tuning', levels: ['advanced'] },
   { page: 'curve', label: 'Curves', levels: ['advanced'] },
-  { page: 'wheel', label: 'Wheel Controls', levels: ['simple'] },
+  { page: 'wheel', label: 'Wheel Controls', levels: ['simple'], available: false, reason: 'Not supported' },
 ] } }
-const context = { state, controlCategory: category('driving'), advancedMode: false, vehicleSection: false,
-  controlTools: [{ path: '/tuning' }, { path: '/tuning/plots' }] }
-for (const name of ['controlGroups', 'controlSectionIds', 'expandedControlSection']) {
+const context = { state, tools: catalog, controlCategory: category('driving'), advancedMode: false, controlIcon: (_page, icon) => icon }
+for (const name of ['controlGroups', 'controlTools', 'controlCards', 'controlSectionIds', 'expandedControlSection']) {
   Object.defineProperty(context, name, { get: () => SettingsPage.computed[name].call(context) })
 }
-const select = id => SettingsPage.methods.toggleControlSection.call(context, id)
-assert.deepEqual(context.controlSectionIds, ['lateral', 'wheel', 'tools'], 'empty and Advanced-only sections are hidden')
-assert.equal(context.expandedControlSection, null, 'Driving sections start collapsed')
-select('lateral')
-assert.equal(context.expandedControlSection, 'lateral', 'a Driving section can be opened')
-select('wheel')
-assert.equal(context.expandedControlSection, 'wheel')
-select('tools')
-assert.equal(context.expandedControlSection, 'tools', 'opening tools closes the previous group')
-select('tools')
-assert.equal(context.expandedControlSection, null, 'the selected section can be collapsed')
+const card = id => context.controlCards.find(item => item.id === id)
+const shown = id => card(id).rows.filter(row => row.visible).map(row => row.key)
+assert.deepEqual(context.controlCards.map(item => item.id), ['lateral', 'longitudinal', 'wheel', 'tuning'])
+assert.deepEqual(shown('lateral'), ['aol'], 'Advanced pages are hidden in Simple')
+assert.deepEqual(shown('longitudinal'), ['/driving/longitudinal-curves'], 'a card keeps its tools when its settings are Advanced')
+assert.deepEqual(shown('wheel'), ['wheel', '/bluetooth/controllers'], 'controllers sit with the wheel buttons')
+assert.equal(card('wheel').rows[0].disabled, true)
+assert.equal(card('wheel').rows[0].detail, 'Not supported')
 context.advancedMode = true
-assert.deepEqual(context.controlSectionIds, ['lateral', 'longitudinal', 'wheel', 'tools'])
-assert.deepEqual(context.controlGroups.find(group => group.id === 'longitudinal').entries[0].levels, ['advanced'])
-assert.match(SettingsPage.template, /settingLevel\(row\) === 'advanced'/, 'advanced-only subcategories have a marker')
-select('longitudinal')
-assert.equal(context.expandedControlSection, 'longitudinal')
+assert.deepEqual(shown('lateral'), ['aol', 'torque'])
+assert.deepEqual(shown('longitudinal'), ['curve', '/driving/longitudinal-curves'])
+assert.equal(card('lateral').rows[1].advanced, true, 'Advanced-only pages have a marker')
+state.data.rows = []
+assert.deepEqual(context.controlCards.map(item => item.id), ['longitudinal', 'wheel', 'tuning'], 'a card with no pages is left out')
+
+context.controlCategory = category('connections')
+assert.deepEqual(shown('connections'), ['/networks', '/bluetooth', '/bluetooth/uniden', '/starport', 'starport_options', '/galaxy', '/controls/page/data'])
 context.advancedMode = false
-assert.equal(context.expandedControlSection, null, 'a hidden Advanced section cannot remain open')
-context.controlCategory = category('navigation')
-context.state.openControlSection = null
-assert.deepEqual(context.controlSectionIds, ['tools'])
-assert.equal(context.expandedControlSection, 'tools', 'tool-only categories open their first section')
-select('tools')
-assert.equal(context.expandedControlSection, null, 'the user can still collapse it')
-context.controlTools = [{ path: '/starport/audio' }]
-assert.deepEqual(context.controlSectionIds, [], 'a single tool is shown directly without a disclosure')
-context.controlTools = []
-assert.deepEqual(context.controlSectionIds, [])
-assert.equal(context.expandedControlSection, null, 'empty categories do not expose empty sections')
-context.controlCategory = category('models')
-context.state.openControlSection = null
-assert.deepEqual(context.controlSectionIds, [], 'Models is a full page, not a disclosure')
-assert.equal(context.expandedControlSection, null)
+assert(!shown('connections').includes('starport_options'))
+for (const id of ['models', 'vehicle']) {
+  context.controlCategory = category(id)
+  assert.deepEqual(context.controlCards, [], id + ' is a full page')
+}
+for (const item of CONTROL_CATEGORIES) {
+  assert.equal(SettingsPage.computed.heading.call({ initialPage: 'hub', controlCategory: item, title: 'Controls', state }), item.label, 'a category is titled by its own name')
+  context.controlCategory = item
+  context.advancedMode = true
+  const rows = context.controlCards.flatMap(entry => entry.rows.map(row => row.key))
+  assert.deepEqual(item.tools.filter(path => !rows.includes(path)), [], item.id + ' shows every tool')
+}
+
+const open = id => SettingsPage.methods.sectionOpen.call(context, id)
+const toggle = id => SettingsPage.methods.toggleControlSection.call(context, id)
+context.controlCategory = category('driving')
+assert(open('longitudinal') && !open('wheel'), 'the first visible section starts open')
+toggle('wheel')
+assert(open('wheel') && !open('longitudinal'), 'opening a section closes the previous one')
+toggle('wheel')
+assert(!open('wheel') && !open('longitudinal'), 'the active section can be closed')
+state.openControlSection = null
+context.controlCategory = category('cameras')
+assert(open('camera-snapshot'), 'the first expandable section opens after switching category')
+assert.doesNotMatch(SettingsPage.template, /title="Tools"/, 'no page hides behind a generic Tools section')
 assert.match(SettingsPage.template, /<WikiHelp v-if="initialPage !== 'hub'"/, 'the Controls header has no category wiki link')
 assert.match(SettingsPage.template, /<ModelsPage v-if=/, 'Models renders directly in its category')
 assert.match(ControlsSection.template, /:aria-expanded="open"/)
 assert.match(ControlsSection.template, /:inert="!open"/)
-for (const component of [SettingsPage, ControlsSection]) compile(component.template, {
+for (const component of [SettingsPage, ControlsRows, ControlsSection]) compile(component.template, {
   onError: error => { throw error }, decodeEntities: text => text.replaceAll('&amp;', '&'),
 })
-console.log('Controls disclosures preserve visibility, exclusivity, and Simple/Advanced behavior')
+console.log('Controls cards list every page and tool, preserve Simple/Advanced and open one section at a time')
 
 // Exercise the disclosure with Vue's real renderer, including its accessibility state.
 const { createRenderer, nextTick } = await import('../web/vendor/vue/vue.esm-browser.js')

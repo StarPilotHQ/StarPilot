@@ -277,9 +277,9 @@ for (const rate of [.5, 1, 2]) {
 }
 assert.deepEqual(selectedRates, [['rate', 1], ['rate', 2], ['rate', .5]])
 assert.ok(ReplayViewer.template.indexOf('gx-replay__timeline') < ReplayViewer.template.indexOf('class="gx-replay__controls"'))
-assert.match(ReplayViewer.template, /@click="seek\(replay.position-10\)">-10 s/)
-assert.match(ReplayViewer.template, /@click="seek\(replay.position\+10\)">\+10 s/)
-assert.match(ReplayViewer.template, /@click="close">Stop/)
+assert.match(ReplayViewer.template, /aria-label="Back ten seconds"[^>]*@click="seek\(replay.position-10\)">/)
+assert.match(ReplayViewer.template, /aria-label="Forward ten seconds"[^>]*@click="seek\(replay.position\+10\)">/)
+assert.match(ReplayViewer.template, /@click="close"><i class="bi bi-stop-fill" aria-hidden="true"><\/i> Stop/)
 assert.doesNotMatch(ReplayViewer.template, /GalaxySelect/)
 console.log('Replay controls: native button order, seek actions, speed cycling and Stop-to-close passed')
 

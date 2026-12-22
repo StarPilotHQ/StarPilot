@@ -83,7 +83,7 @@ assert.equal(SpotifyPage.computed.setupDone.call({ phoneSource: true, outputChos
   setup: { preferences: { phoneAddress: "" } } }), false)
 const sourceRequests = []
 const musicPage = { feed: { post: (...args) => sourceRequests.push(args) } }
-SpotifyPage.methods.chooseSource.call(musicPage, { target: { value: "phone" } })
+SpotifyPage.methods.chooseSource.call(musicPage, "phone")
 SpotifyPage.methods.choosePhone.call(musicPage, { target: { value: "11:22:33:44:55:66" } })
 assert.deepEqual(sourceRequests, [
   ["./api/spotify/preferences", { source: "phone" }],
@@ -194,3 +194,4 @@ assert.match(SpotifyPage.template, /aria-labelledby="gx-car-alerts-title"[\s\S]*
 assert.match(SpotifyPage.template, /<div class="gx-row gx-row--stack">[\s\S]*?aria-label="Car alert volume"/)
 assert.match(SpotifyPage.template, /<div v-if="setup\.preferences\.duckAlerts" class="gx-row gx-row--stack">[\s\S]*?aria-label="Music level during alerts"/)
 assert.match(SpotifyPage.template, /class="gx-btn gx-btn--tonal"[\s\S]*?Play test alert/)
+assert.ok(SpotifyPage.template.includes("gx-starport-pill--ready") && !SpotifyPage.template.includes("gx-starport-pill--ok"), "a saved key uses the styled ready pill")

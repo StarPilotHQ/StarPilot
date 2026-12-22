@@ -14,7 +14,7 @@ export const WeatherVitals = {
   computed: {
     temperature() { return weatherTemperature(this.data, this.metric) },
     detail() { return this.data?.status === 'no-location' ? 'No saved location' :
-      this.data?.status === 'loading' ? 'Updating weather…' : 'Estimate near last saved location' },
+      this.data?.status === 'loading' ? 'Updating weather…' : this.temperature === 'Unavailable' ? 'No current reading' : 'Estimate near last saved location' },
   },
   mounted() {
     this.active = true

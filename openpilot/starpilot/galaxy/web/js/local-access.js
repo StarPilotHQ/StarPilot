@@ -91,6 +91,9 @@ export const ConnectionLogs = {
   </div>`,
 }
 
+const networkKind = name => name === "galaxy0" ? { label: "Galaxy hotspot", icon: "bi-broadcast" } :
+  /^wl/.test(name) ? { label: "Wi-Fi", icon: "bi-wifi" } : /^(eth|en)/.test(name) ? { label: "Ethernet", icon: "bi-ethernet" } : { label: name, icon: "bi-hdd-network" }
+
 export const LocalAccess = {
   components: { GxNotice, ConnectionLogs },
   props: { mode: { type: String, required: true }, onUnauthorized: { type: Function, default: () => {} } },
@@ -102,16 +105,25 @@ export const LocalAccess = {
   mounted() { this.feed.start(this.mode) },
   watch: { mode(value) { this.feed.start(value) } },
   beforeUnmount() { this.feed.stop() },
-  template: `<section class="gx-card gx-local-access gx-panel" aria-label="Local comma access">
+  computed: {
+    links() {
+      const data = this.state.data
+      return [...(data?.name ? [{ url: data.name, label: "This comma", icon: "bi-bookmark-star" }] : []),
+        ...(data?.addresses || []).map(({ interface: name, url }) => ({ url, ...networkKind(name) }))]
+    },
+  },
+  template: `<section class="gx-card gx-local-access gx-panel gx-stack" aria-label="Local comma access">
     <div class="gx-section__header"><i class="bi bi-router" aria-hidden="true"></i><span class="gx-section__title">Local access</span></div>
     <GxNotice v-if="state.error" tone="danger">{{ state.error }}</GxNotice>
     <template v-else-if="state.data?.available">
       <p>Connect your phone to the Galaxy hotspot or the same network as your comma, then open an address below. No Internet or Galaxy password needed.</p>
-      <ul class="gx-stack"><li v-if="state.data.name"><a :href="state.data.name" target="_blank" rel="noopener" class="gx-btn gx-btn--tonal gx-wrap">This comma · {{ state.data.name }}</a></li><li v-for="address in state.data.addresses" :key="address.interface + address.url"><a :href="address.url" target="_blank" rel="noopener" class="gx-btn gx-btn--tonal gx-wrap">{{ address.label }} · {{ address.url }}</a></li></ul>
-      <p v-if="state.data.name" class="gx-note">The first comma on a network is galaxy.local; the next ones become galaxy-2.local, galaxy-3.local, and so on.</p>
-      <p class="gx-note">Use the full http:// address and bookmark it. Allow local-network access if prompted. Your Firestar Link uses Internet instead.</p>
+      <ul class="gx-local-access__links"><li v-for="link in links" :key="link.label + link.url"><a :href="link.url" target="_blank" rel="noopener" class="gx-list-row">
+        <i class="bi" :class="link.icon" aria-hidden="true"></i><span class="gx-row__info"><span class="gx-row__label">{{ link.label }}</span><span class="gx-row__desc">{{ link.url }}</span></span><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a></li></ul>
     </template>
     <p v-else-if="state.data" class="gx-note" role="status">{{ state.data.reason || 'The comma has no local network address available.' }}</p>
-    <ConnectionLogs v-if="mode === 'local'" :on-unauthorized="onUnauthorized" />
+    <details v-if="mode === 'local'" class="gx-disclosure"><summary>Tips and connection logs</summary><div class="gx-stack">
+      <p class="gx-note">Use the full http:// address and bookmark it. Allow local-network access if prompted. Your Firestar Link uses Internet instead.</p>
+      <p v-if="state.data?.name" class="gx-note">The first comma on a network is galaxy.local; the next ones become galaxy-2.local, galaxy-3.local, and so on.</p>
+      <ConnectionLogs :on-unauthorized="onUnauthorized" /></div></details>
   </section>`,
 }

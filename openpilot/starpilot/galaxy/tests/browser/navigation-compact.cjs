@@ -75,7 +75,7 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
     assert.equal(actions.at(-1).label, null)
     Object.assign(status, { network: 'online', location: { latitude: 40, longitude: -90, validForMs: 0, lastKnown: true } })
     await page.evaluate(() => window.navigation.client.load())
-    await page.getByText('Using your last saved location to plan routes.', { exact: false }).waitFor()
+    await page.getByText('Uses last saved location, needs internet', { exact: true }).waitFor()
     assert.equal(await search.isEnabled(), true, 'a saved location works online without downloaded maps')
     assert.equal(await page.getByRole('link', { name: 'Open offline maps' }).count(), 0)
     status.network = 'offline'
@@ -89,14 +89,14 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
       await page.screenshot({ path: path.join(tmpdir(), `navigation-offline-${width}.png`), fullPage: true })
     }
     await offlineLink.click()
-    await page.getByText('Offline Map Management', { exact: true }).waitFor()
+    await page.getByText('Saved offline road maps', { exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Offline Maps', exact: true }).getAttribute('aria-pressed'), 'true')
     await page.getByRole('button', { name: 'Destination', exact: true }).click()
     status.network = 'unknown'
     await page.evaluate(() => window.navigation.client.load())
     assert.equal(await offlineLink.count(), 0, 'unknown device state must not be presented as offline')
     await page.goto('http://navigation.test/?shell=1#/navigation/maps')
-    await page.getByText('Offline Map Management', { exact: true }).waitFor()
+    await page.getByText('Saved offline road maps', { exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Offline Maps', exact: true }).getAttribute('aria-pressed'), 'true')
     await page.getByRole('button', { name: 'Destination', exact: true }).click()
     await page.waitForURL('**#/navigation')
@@ -110,9 +110,9 @@ const status = { enabled: true, hasKey: true, isMetric: true, status: 'noDestina
         const title = await page.getByRole('heading', { name: 'Navigation', exact: true }).boundingBox()
         assert(header && header.y >= 0 && header.height >= 44, 'shared header is visible')
         assert(title.y >= header.y + header.height, 'Navigation title sits below the shared header')
-        // Bottom nav and the drawer menu are mutually exclusive: mobile shows the bar, desktop shows the menu.
-        assert.equal(await page.getByRole('button', { name: 'Menu', exact: true }).isVisible(), width >= 768)
-        assert.equal(await page.locator('.blur-nav').isVisible(), width < 768)
+        // Every width shares one layout: the menu button on top and the Home + category bar below.
+        assert.equal(await page.getByRole('button', { name: 'Menu', exact: true }).isVisible(), true)
+        assert.equal(await page.locator('.gx-bottom-bar').isVisible(), true)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
         for (const name of ['Destination', 'Offline Maps', 'Setup']) {
           const tab = page.getByRole('group', { name: 'Navigation tools' }).getByRole('button', { name, exact: true })

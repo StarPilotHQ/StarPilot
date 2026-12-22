@@ -648,10 +648,29 @@ for (const [canCheck, pending, state, expected] of [
 ]) {
   const actions = []
   const view = { mode: 'local', initialChecking: true, operations: { canCheck }, pending,
-    data: { updater: { state } }, feed: { active: true, start: async () => {}, action: async action => actions.push(action) } }
+    data: { updater: { state } }, feed: { active: true, start: async () => {}, action: async action => actions.push(action) },
+    openingCheck: SoftwarePage.methods.openingCheck }
   await SoftwarePage.mounted.call(view)
   assert.deepEqual(actions, expected)
   assert.equal(view.initialChecking, false)
+}
+
+// Opened while the updater is still starting: stay in the checking state, then check once it is ready.
+{
+  const actions = [], starting = "Getting the updater ready…"
+  const view = { mode: 'local', initialChecking: true, openedAt: Date.now(), pending: false,
+    operations: { canCheck: false, reason: starting }, data: { updater: { state: 'idle' } },
+    feed: { active: true, start: async () => {}, action: async action => actions.push(action) },
+    openingCheck: SoftwarePage.methods.openingCheck }
+  await SoftwarePage.mounted.call(view)
+  assert.deepEqual([actions, view.initialChecking], [[], true])
+  view.openedAt -= 61000
+  await SoftwarePage.watch.data.call(view)
+  assert.deepEqual([actions, view.initialChecking], [[], false], 'a stuck updater is reported')
+  view.operations = { canCheck: true, reason: null }
+  await SoftwarePage.watch.data.call(view)
+  await SoftwarePage.watch.data.call(view)
+  assert.deepEqual(actions, ['check'])
 }
 
 const updateView = { ...SoftwarePage.data(), data: snapshot(), operations: { ...operations },
@@ -659,7 +678,7 @@ const updateView = { ...SoftwarePage.data(), data: snapshot(), operations: { ...
 for (const key of ['pending', 'reportedProgress', 'metadataProgress', 'backgroundProgress', 'updateProgress', 'updateAvailable', 'osUpdateRequired', 'updateBanner', 'repositoryUrl', 'commitUrl', 'commitsUrl']) {
   Object.defineProperty(updateView, key, { get: () => SoftwarePage.computed[key].call(updateView) })
 }
-assert.equal(updateView.updateProgress.label, 'Reading update status')
+assert.equal(updateView.updateProgress.label, 'Checking for new versions')
 assert.equal(updateView.updateBanner, null)
 updateView.initialChecking = false
 assert.deepEqual(updateView.updateBanner, { tone: 'success', message: 'Update Available' })
@@ -675,6 +694,9 @@ assert.ok(!SoftwarePage.template.includes('View commits'))
 updateView.data = snapshot({ updater: { ...updater, targetChangeFound: false } })
 updateView.operations.request = request('check', 'complete')
 assert.equal(updateView.updateBanner.message, 'No Update Available')
+updateView.data.updater.targetChangeFound = null
+assert.equal(updateView.updateBanner.message, 'Not checked for updates yet.')
+updateView.data.updater.targetChangeFound = false
 updateView.operations.request = request('check')
 assert.equal(updateView.updateProgress.label, 'Checking for new versions')
 assert.equal(updateView.updateBanner, null)
@@ -961,7 +983,11 @@ assert.deepEqual(branchLayout.calls, ['beta', 'stable'])
 assert.equal(previousSelection.primaryChoice, 'other:', 'previous selection synchronizes both selectors without refreshing')
 
 assert.doesNotMatch(SoftwarePage.template, /Refresh versions/)
-assert.match(SoftwarePage.template, /@click="loadVersions">Refresh/ )
+assert.match(SoftwarePage.template, /@click="loadVersions"><i class="bi bi-arrow-clockwise" aria-hidden="true"><\/i> Refresh/)
+assert.match(SoftwarePage.template, /v-if="selectionChanged" type="button" class="gx-btn"/)
+assert.doesNotMatch(SoftwarePage.template, /:disabled="!canInstallSelection"[^>]*>\{\{ selectedVersionAction \}\}<\/button>\s*<button type="button" class="gx-btn gx-btn--tonal"/)
+assert.equal(SoftwarePage.computed.selectionChanged.call({ selectedVersion: { hash: 'a' }, data: { installed: { commit: 'a' } } }), false)
+assert.equal(SoftwarePage.computed.selectionChanged.call({ selectedVersion: { hash: 'b' }, data: { installed: { commit: 'a' } } }), true)
 assert.match(SoftwarePage.template, /feed.action\('check'\)">Check for updates/)
 
 assert.match(SoftwarePage.template, /GalaxySelect show-description v-model="primaryChoice"/)

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { ModelStatusFeed, ModelManagerFeed, ModelsPage, modelActionAllowed, fitsModelProfile, formatRate, formatEta, describeProgress, hardwareText, hardwareIcon, jetsonStatus, jetsonButtonText, jetsonProgress } from "../web/js/models.js"
 
-assert.equal((ModelsPage.template.match(/v-if="m\.upstreamMaster === true"[^>]*>Upstream Master</g) || []).length, 2)
+assert.equal((ModelsPage.template.match(/v-for="note in metaNotes\(m\)"/g) || []).length, 2)
+assert.doesNotMatch(ModelsPage.template, />Community Favorite<|>Upstream Master</)
+assert.deepEqual(ModelsPage.methods.metaNotes({ builtin: true, communityFavorite: true, upstreamMaster: true }).map(note => note.label), ["Built-in", "Community favorite", "Upstream master"])
+assert.match(ModelsPage.template, /v-if="m\.downloadAvailable && !m\.installed" class="gx-model-item__note">\{\{ fileSizeText\(m\) \}\}/)
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 function fixture(bluetooth = false) {
@@ -136,7 +139,7 @@ globalThis.document = priorDocument
 
 assert.match(ModelsPage.template, /offline preview/)
 assert.match(ModelsPage.template, /Active Small/)
-assert.match(ModelsPage.template, /\{\{ bigNoneLabel \}\}/)
+assert.equal(ModelsPage.computed.activeBigLabel.call({ activeBigModel: "", models: [], bigNoneLabel: "None" }), "None")
 // the manager words no Active Big; under Jetlink, the Jetlink app's choice
 const noneLabel = (status) => ModelsPage.computed.bigNoneLabel.call({ status })
 assert.equal(noneLabel({}), "None — always use Active Small")
@@ -290,8 +293,14 @@ console.log('Randomizer and exclusion interactions passed')
 
 assert.match(ModelsPage.template, /Selections apply next onroad cycle/)
 assert.doesNotMatch(ModelsPage.template, /Onroad: switching/)
-// Active Small, Active Big summary items, and the Laboratory pair's lateral and longitudinal pickers
-assert.equal((ModelsPage.template.match(/class="gx-model-control[\s"]/g) || []).length, 4)
+// the Laboratory pair's lateral and longitudinal pickers; a single model shows one row, not a pair
+assert.equal((ModelsPage.template.match(/class="gx-model-control[\s"]/g) || []).length, 2)
+assert.equal((ModelsPage.template.match(/class="gx-model-summary-item"/g) || []).length, 2)
+assert.match(ModelsPage.template, /v-if="activeBigModel && bigDrives"[^>]*>Clear Big</, "Clear Big sits on the row that shows the Big model")
+const bigDrives = (status, activeBigModel = 'big') => ModelsPage.computed.bigDrives.call({ status, activeBigModel, pendingChoice: null })
+assert.deepEqual([bigDrives({ gpuAvailable: true }), bigDrives({ jetlinkBig: true }), bigDrives({}), bigDrives({ gpuAvailable: true }, '')], [true, true, false, false])
+const driving = (state) => ModelsPage.computed.drivingStatus.call({ status: {}, activeSmallModel: 'small', ...state })?.label
+assert.deepEqual([driving({}), driving({ pendingNextStart: true }), driving({ laboratoryEnabled: true }), driving({ activeSmallModel: '' })], ['Active', 'Next start', 'Fallback', undefined])
 // the library tab is only a view: every model is one tap away, and a sleeping GPU never hides anything
 assert.equal(ModelsPage.data().tab, 'both')
 assert.equal(ModelsPage.computed.libraryTab.call({ tab: 'gpu' }), 'gpu')
@@ -438,6 +447,7 @@ liveLink.manager.stop()
 assert.ok(ModelsPage.template.includes('href="https://github.com/StarPilotHQ/StarPilot/blob/testing/openpilot/starpilot/models/JETLINK.md"'), "Jetlink setup guide points at testing")
 
 const refreshingCatalog = { ...managerPayload, downloading: true, refreshing: true }
+assert.match(ModelsPage.template, /v-if="status\.downloading && !status\.refreshing"[^>]*gx-btn--danger/, "checking for new models is not a download to cancel")
 assert.equal(modelActionAllowed(refreshingCatalog, "select-small", small), true)
 assert.equal(modelActionAllowed(refreshingCatalog, "select-big", big), true)
 assert.equal(modelActionAllowed(refreshingCatalog, "select-big", missing), false)
@@ -456,7 +466,7 @@ for (const value of ["spz_polaris_r3a", "spz_polaris_r3b"]) assert.equal(ModelsP
 assert.equal(ModelsPage.methods.isPolaris({value: "spz_polaris_r3a_copy"}), false)
 assert.equal(ModelsPage.methods.isPolaris(null), false)
 assert.match(ModelsPage.template, /gx-model-card--polaris.*isPolaris\(m\)/)
-assert.match(ModelsPage.template, /v-if="isPolaris\(m\)" class="gx-chip gx-polaris-badge"/)
+assert.match(ModelsPage.template, /v-if="isPolaris\(m\)" class="gx-pill gx-polaris-badge"/)
 assert.match(ModelsPage.template, /aria-label="About Polaris models"/)
 
 for (const label of ["Polaris R3 A ⚠️🧪", "Polaris R3 B ⚠️🧪", "Polaris R3 A", "Polaris R3 B 🚀"]) {
@@ -620,3 +630,10 @@ assert.match(ModelsPage.template, /:aria-expanded="showAllModels"/)
   void favorite
 }
 console.log('Jetson rows reach the comma')
+
+for (const danger of [true, false]) {
+  const focused = []
+  const dialogPage = { $nextTick: run => run(), $refs: { cancelButton: { focus: () => focused.push("cancel") }, confirmButton: { focus: () => focused.push("confirm") } } }
+  ModelsPage.methods.confirmAction.call(dialogPage, { title: "Delete Model", danger })
+  assert.deepEqual(focused, [danger ? "cancel" : "confirm"], "a destructive dialog starts on Cancel")
+}

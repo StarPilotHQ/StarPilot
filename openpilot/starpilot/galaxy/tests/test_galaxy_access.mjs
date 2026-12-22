@@ -6,7 +6,7 @@ import { RemoteAccess } from '../web/js/remote-access.js'
 import { APP_DOWNLOADS } from '../web/js/app-downloads.js'
 
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android', clipboard: { writeText: async () => {} } } })
-globalThis.window = { confirm: () => true }
+globalThis.window = {}
 globalThis.document = { activeElement: null }
 let paired = true, requests = [], unauthorized = 0
 const link = 'https://galaxy.firestar.link/device'
