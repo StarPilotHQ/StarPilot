@@ -598,3 +598,115 @@ class TestHondaStockAol(unittest.TestCase):
           self.stream(cruise=1, request=False)
           self.assertEqual(self.safety.aol_get_request_mask(), 0)
           self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+
+class TestHondaManualAol(unittest.TestCase):
+  """The manual Fit (word 1028 = NIDEC_ALT | NIDEC_MANUAL): no gearbox message, 0x1A6 REVERSE_LIGHT is the gear source."""
+  WORDS = (1028,)
+
+  packet = TestHondaStockAol.packet
+  configure = TestHondaStockAol.configure
+  tearDown = TestHondaStockAol.tearDown
+
+  def setup_word(self, word, experience=32):
+    self.configure(("manual", 1, word, 0, "acura_ilx_2016_can_generated", True, None, None), experience)
+
+  def stream(self, *, main=True, lkas=0, reverse=0, eps=0, cruise=0, brake=0, omit=None):
+    frames = [
+      ("SCM_BUTTONS", {"CRUISE_SETTING": lkas, "MAIN_ON": int(main), "REVERSE_LIGHT": reverse}, 0),
+      ("ENGINE_DATA", {"XMISSION_SPEED": 30}, 0),
+      ("POWERTRAIN_DATA", {"ACC_STATUS": cruise, "BRAKE_PRESSED": brake}, 0),
+      ("STEER_STATUS", {"STEER_STATUS": eps}, 0),
+      ("BRAKE_COMMAND", {}, 2),
+    ]
+    for name, values, bus in frames:
+      if name != omit:
+        self.assertTrue(self.safety.safety_rx_hook(self.packet(name, values, bus)), name)
+    self.safety.aol_set_host_request(1)
+
+  def arm(self):
+    self.stream(main=False)
+    self.stream(main=True)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_grants_without_a_gearbox_message(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)   # no gesture yet
+        self.arm()
+        config = self.safety.current_safety_config
+        addrs = {int(m.addr) for i in range(config.rx_checks_len) for m in config.rx_checks[i].msg}
+        self.assertFalse(addrs & {0x191, 0x1A3, 0x188})
+        self.assertIn(0x18F, addrs)
+
+  def test_automatic_word_still_needs_its_gearbox_message(self):
+    for word in (4,):
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream(main=False)
+        self.stream(main=True)
+        self.stream(lkas=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_reverse_withholds_and_forward_restores(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream(main=False)
+        self.stream(main=True, reverse=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.stream(reverse=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_cruise_dropout_keeps_lateral_only(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream()
+        self.stream(cruise=1)
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.stream(cruise=0, brake=1)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_main_off_eps_fault_and_heartbeat_withdraw(self):
+    for word in self.WORDS:
+      for loss in ("main", "eps", "heartbeat"):
+        with self.subTest(word=word, loss=loss):
+          self.setup_word(word)
+          self.arm()
+          if loss == "heartbeat":
+            self.safety.set_aol_test_heartbeat(False)
+          else:
+            self.stream(main=loss != "main", eps=7 if loss == "eps" else 0)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_stale_reverse_or_eps_source_needs_a_new_gesture(self):
+    for word in self.WORDS:
+      for source in ("SCM_BUTTONS", "STEER_STATUS"):
+        with self.subTest(word=word, source=source):
+          self.setup_word(word)
+          self.arm()
+          self.safety.set_timer(1_300_001)
+          self.stream(omit=source)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.stream()
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.stream(lkas=1)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_unmarked_word_has_no_aol(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word, experience=0)
+        self.stream(main=False)
+        self.stream(main=True)
+        self.stream(lkas=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)

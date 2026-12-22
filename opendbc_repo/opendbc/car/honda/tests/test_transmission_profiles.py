@@ -5,7 +5,8 @@ from opendbc.can.dbc import DBC as CANDBC
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.honda.hondacan import CanBus
 from opendbc.car.honda.interface import CarInterface
-from opendbc.car.honda.values import CAR, DBC, MANUAL_TRANS_CARS
+from opendbc.car.honda.stock_aol import manual_aol, qualified
+from opendbc.car.honda.values import CAR, DBC, HondaSafetyFlags, MANUAL_TRANS_CARS
 
 PLATFORMS = (
   CAR.HONDA_NBOX_2G,
@@ -146,3 +147,19 @@ def test_manual_fit_needs_no_gearbox_message():
     frame = packer.make_can_msg("SCM_BUTTONS", CanBus(cp).pt, {"REVERSE_LIGHT": reverse})
     state = ci.update([(1_000_000_000 + tick * 100_000_000, [frame])])
     assert state.gearShifter == expected
+
+
+@pytest.mark.parametrize("candidate", (CAR.HONDA_FIT, CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022))
+def test_only_the_manual_fit_has_aol(candidate):
+  cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, False, False)
+  assert cp.transmissionType == structs.CarParams.TransmissionType.manual
+  fit = candidate == CAR.HONDA_FIT
+  assert qualified(cp) == manual_aol(cp) == fit
+  if fit:
+    assert cp.safetyConfigs[-1].safetyParam == 4          # AOL off: panda's ordinary Nidec word
+    cp.alternativeExperience = 32
+    assert not qualified(cp, marked_only=True)            # an automatic's AOL word would wait for a gearbox message
+    cp.safetyConfigs[-1].safetyParam = 4 | int(HondaSafetyFlags.NIDEC_MANUAL)
+    assert qualified(cp, marked_only=True)
+    cp.transmissionType = structs.CarParams.TransmissionType.cvt
+    assert not qualified(cp, marked_only=True)            # and a CVT never gets the manual word

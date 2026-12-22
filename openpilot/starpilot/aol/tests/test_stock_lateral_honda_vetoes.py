@@ -106,7 +106,7 @@ def test_fit_armed_lateral_below_pcm_cruise_minimum(mph, brake, warm, eps_fault,
     case = family_case('honda', False)
     try:
       fingerprint = gen_empty_fingerprint()
-      fingerprint[0][0x191] = 8   # the CVT Fit: with no gearbox message it is the manual one, which has no AOL
+      fingerprint[0][0x191] = 8   # the CVT Fit: with no gearbox message it is the manual one
       case.family_cp = case.interface_type.get_params(CAR.HONDA_FIT, fingerprint, [], False, False, False).as_reader()
       assert case.family_cp.minSteerSpeed == 0.0 and case.family_cp.minEnableSpeed > 25 * .44704
       sd, _, step, _, _ = case.family_callers(False)
@@ -118,6 +118,44 @@ def test_fit_armed_lateral_below_pcm_cruise_minimum(mph, brake, warm, eps_fault,
       physical.cruiseState.available = True
       axis, _, command = step(2, observed_state=physical, allowed=grant)
       assert log.OnroadEvent.EventName.belowEngageSpeed in sd.events.names
+      assert command.latActive == expected
+      assert not command.longActive and not axis.longitudinalActive
+    finally:
+      case.doCleanups()
+
+
+@pytest.mark.parametrize(('mph', 'cruise_drop', 'reverse', 'grant', 'expected'), [
+  (30, False, False, True, True),
+  (30, True, False, True, True),     # the clutch drops cruise: lateral stays
+  (16, True, False, True, True),     # below the PCM cruise minimum
+  (3, True, True, True, False),      # never in reverse
+  (30, True, False, False, False),   # a refused panda grant withholds it
+])
+def test_manual_fit_keeps_lateral_without_a_gearbox_message(mph, cruise_drop, reverse, grant, expected):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.honda.values import CAR, HondaSafetyFlags
+  from openpilot.starpilot.aol.tests.stock_lateral_test_helpers import car_state
+
+  with OpenpilotPrefix():
+    case = family_case('honda', False)
+    try:
+      # the manual Fit's EPS (route 7a27edd824e984f1/0000000a--4fb8a92b44); it sends neither 0x191 nor 0x1A3
+      car_fw = [car.CarParams.CarFw(ecu=car.CarParams.Ecu.eps, fwVersion=b'39990-T5R-C020\x00\x00', address=0x18DA30F1,
+                                    subAddress=0, brand='honda')]
+      cp = case.interface_type.get_params(CAR.HONDA_FIT, gen_empty_fingerprint(), car_fw, False, False, False)
+      cp.carFw = car_fw
+      assert cp.transmissionType == car.CarParams.TransmissionType.manual
+      case.family_cp = cp.as_reader()
+      sd, _, step, _, _ = case.family_callers(False)
+      assert sd.CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.NIDEC_MANUAL
+      sd.aol_ever_active = True
+      physical = car_state(brake=False)
+      physical.vEgo, physical.standstill = mph * .44704, False
+      physical.cruiseState.available = True
+      physical.cruiseState.enabled = not cruise_drop
+      if reverse:
+        physical.gearShifter = car.CarState.GearShifter.reverse
+      axis, _, command = step(2, observed_state=physical, allowed=grant)
       assert command.latActive == expected
       assert not command.longActive and not axis.longitudinalActive
     finally:
