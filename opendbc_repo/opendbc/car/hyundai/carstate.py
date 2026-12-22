@@ -75,7 +75,12 @@ class CarState(CarStateBase):
     self.kona_lateral_armed = False
     preserve_status = preserves_stock_lfa(CP)
     sportage = CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN
+    ev6_stock = (CP.carFingerprint == CAR.KIA_EV6 and CP.pcmCruise and not CP.openpilotLongitudinalControl and
+                 CP.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_CAMERA_SCC) and
+                 CP.alternativeExperience == 0 and len(CP.safetyConfigs) == 1 and
+                 CP.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and CP.safetyConfigs[0].safetyParam == 9)
     self.stock_lfa_status = (CANFDLfaStatus(CanBus(CP).CAM, eps_response_margin_ns=10_000_000 if sportage else 0,
+                                           ev6_stock=ev6_stock,
                                            track_camera_release=sportage and bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC),
                                            sportage_hybrid_handoff=sportage and sportage_hybrid_handoff_profile(CP))
                              if preserve_status else None)
