@@ -170,6 +170,18 @@ class TestRuntimeSnapshot(unittest.TestCase):
           self.assertEqual(onroad.speed_limit, baseline)
           self.assertEqual(onroad.weather_location, location)
 
+  def test_weather_location_follows_the_car_screen_toggle_over_the_comma_layout(self):
+    ui = ui_fake()
+    ui.sm.recv_frame['gpsLocationExternal'] = 3
+    fix = (NOW, NS(latitude=41.0, longitude=-87.0))
+    for comma, car, location in ((False, True, (41.0, -87.0)), (True, False, None)):
+      document = default_document()
+      document['layouts']['compact']['weather']['enabled'] = comma
+      with self.subTest(comma=comma, car=car), patch('openpilot.starpilot.ui.runtime_snapshot.read_customization', return_value=document), \
+           patch('openpilot.starpilot.gps.source.observation', return_value=fix):
+        onroad = RuntimeSnapshotAdapter(ui).build(ShellMode.ONROAD, now_ns=NOW, weather_enabled=car).onroad
+        self.assertEqual(onroad.weather_location, location)
+
   def vehicle_ui(self, **car_params):
     return vehicle_ui(self.enterContext(TemporaryDirectory()), **car_params)
 
