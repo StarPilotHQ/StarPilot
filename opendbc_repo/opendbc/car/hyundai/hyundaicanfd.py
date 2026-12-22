@@ -233,13 +233,13 @@ CLUSTER_CONTROL_MASK = bytes.fromhex("ffffff80008001000000000000000000")
 
 
 def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=None, owned_lfa_status=False, legacy_lane_display=False,
-                           stock_hda=False):
+                           icons_only=False):
   values = {
-    "HDA_ICON": int(enabled and (not stock_hda or bool(stock_cluster and stock_cluster[3] & 0x80))),
+    "HDA_ICON": int(enabled),
     "LFA_ICON": (2 if enabled else 0) if lfa_icon is None else lfa_icon,
   }
   message = packer.make_can_msg("LFAHDA_CLUSTER", CAN.ECAN, values)
-  if stock_cluster is not None:
+  if stock_cluster is not None and not icons_only:
     data = bytearray((old & ~owned) | (new & owned)
                      for old, new, owned in zip(stock_cluster, message[1], CLUSTER_CONTROL_MASK, strict=True))
     popup = stock_cluster[4] & 7

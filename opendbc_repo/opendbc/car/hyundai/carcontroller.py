@@ -666,7 +666,7 @@ class CarController(CarControllerBase):
     _projection = self.learning_projection_observer
     can_sends = []
     stock_popup_owned = False
-    stock_hda = False
+    icons_only = False
     sportage_legacy_display = False
     stock_ccnc_owned = False
     kona_handoff = (self.CP.carFingerprint == CAR.HYUNDAI_KONA_2ND_GEN and
@@ -819,7 +819,7 @@ class CarController(CarControllerBase):
       if kona_handoff:
         show_ccnc_lateral = bool(apply_steer_req and stock_source is not None and stock_source.steering_active_current(clock_boot_ns()))
       if stock_source is not None:
-        stock_hda = stock_source.ev6_stock
+        icons_only = stock_source.ev6_stock
         display_healthy = CS.out.canValid and not (CS.out.canTimeout or CS.out.steerFaultTemporary or
                                                    CS.out.steerFaultPermanent or CS.out.accFaulted)
         stock_owned_status = stock_source.owns_display_status(apply_steer_req, clock_boot_ns(), healthy=display_healthy)
@@ -883,9 +883,9 @@ class CarController(CarControllerBase):
       else:
         cluster_source = getattr(CS, "stock_cluster_status", None)
         stock_cluster = cluster_source.current(clock_boot_ns()) if cluster_source is not None else None
-        # Stock cruise can stay engaged after the camera drops Highway Driving Assist.
+        # Match sunnypilot's HDA1 EV6 cluster frame without copying camera popup bits.
         can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, lfa_icon=canfd_lfa_icon,
-                                                         stock_hda=stock_hda,
+                                                         icons_only=icons_only,
                                                          stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
                                                          legacy_lane_display=sportage_legacy_display))
 
