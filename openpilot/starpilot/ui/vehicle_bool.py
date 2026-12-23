@@ -1,8 +1,10 @@
 """Confirmation text for parked vehicle preferences."""
 
+from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 
-VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
+VEHICLE_BOOL_KEYS = frozenset((*AEB_ICON_KEYS.values(),
+                              MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
                               "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaFarRadarLead",
                               "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
@@ -17,6 +19,10 @@ def confirmation_question(request):
   from openpilot.starpilot.ui.panda_wake_feature import LABELS
   if request.key in LABELS:
     return f"{verb} {LABELS[request.key][0].lower()}? This changes Panda firmware after the next device restart."
+  if request.key in AEB_ICON_KEYS.values():
+    return ("I understand that hiding the icon does not restore automatic emergency braking (AEB). " +
+            "AEB remains disabled with Alpha Long. Hide the icon after restart?" if request.value == "On" else
+            "Show the AEB off icon after restart?")
   if request.key == "KonaRadarTesting":
     if request.vehicle_fingerprint == "KIA_EV6_2025":
       return f"{verb} the parked Alpha Long startup test? Keep the car in Park and out of READY until the test finishes."

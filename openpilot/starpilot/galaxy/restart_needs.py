@@ -9,6 +9,7 @@ RouteCount (loggerd counts every drive start) for the car. A car setting changed
 restart (a switch turned Off, say) is kept quietly until then, so the value the drive started with is not forgotten.
 """
 
+from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 import hashlib
 import json
 import os
@@ -57,6 +58,7 @@ NEEDS: dict[str, tuple[str, str]] = {
   "DisableOpenpilotLongitudinal": (CAR, ALWAYS),
   "RedneckCruise": (CAR, ALWAYS),
   "AlwaysHoldEnhancedStops": (CAR, ALWAYS),
+  **dict.fromkeys(AEB_ICON_KEYS.values(), (CAR, ALWAYS)),
   "SLCCruiseAdjustments": (CAR, ALWAYS),      # Hyundai CAN-FD factory ACC speed-limit marker
   "CurveSpeedController": (CAR, TURNING_ON),
   # Vehicle: CarParams, panda safety or controller setup at card start; hardwared at ignition on.

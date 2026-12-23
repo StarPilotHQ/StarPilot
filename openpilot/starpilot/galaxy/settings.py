@@ -1,5 +1,6 @@
 """Authenticated local projection of the shared saved-feature owner."""
 
+from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 from openpilot.starpilot.ui.lane_change_feature import confirm_question as lane_change_question
 
 from collections.abc import Callable
@@ -53,7 +54,7 @@ PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehi
                    "data", "power", "sounds", "pip", "sentry", "vasm",
                    *(f"{name}/{category}" for name in ("traffic", "aggressive", "standard", "relaxed")
                      for category in ("acceleration", "braking", "following"))))
-CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET}
+CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {*AEB_ICON_KEYS.values(), SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET}
 MAX_VIEWS = 64
 MAX_INTENTS = 64
 TTL = 60.0
@@ -158,7 +159,7 @@ def _onroad_preference(page: str, key: str) -> bool:
   # Regular saved choices are consumed by their runtime owners. Only explicit
   # multi-key reset/repair operations need the offroad transaction boundary;
   # their owners independently recheck that requirement at commit time.
-  return bool(page not in ("starport_options", "power") and key and key != SETUP_ACTION and key not in (
+  return bool(page not in ("starport_options", "power") and key not in AEB_ICON_KEYS.values() and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
     "ToyotaDashDistanceSync", "ToyotaFarRadarLead", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset",
@@ -1099,7 +1100,7 @@ class SettingsGateway:
     elif special:
       if direction != 0:
         raise SettingsChanged("Invalid action")
-      value = ("Off" if row.value == "On" else "On") if row.key in (SETUP_ACTION, SAFE_MODE) else "confirm"
+      value = ("Off" if row.value == "On" else "On") if row.key in (SETUP_ACTION, SAFE_MODE, *AEB_ICON_KEYS.values()) else "confirm"
       if row.key == "torque:surface:reset":
         value = "Reset"
       if row.key == VASM_ANNOTATION:

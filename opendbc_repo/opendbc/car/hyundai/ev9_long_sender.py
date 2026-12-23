@@ -75,7 +75,7 @@ def create_ccnc_adrv_messages(packer, CP, CAN, frame, enabled, main_cruise_enabl
                               hba_icon=0,
                               left_escalated=False, right_escalated=False,
                               left_warning_lamp=False, right_warning_lamp=False,
-                              left_sound_active=False, right_sound_active=False):
+                              left_sound_active=False, right_sound_active=False, hide_aeb_off_icon=False):
   ret = [
     _create_ccnc_adrv_message(CP.carFingerprint, address, CAN.ECAN, frame // period)
     for address, period in _CCNC_ADRV_PERIODS[CP.carFingerprint].items() if frame % period == 0
@@ -83,7 +83,7 @@ def create_ccnc_adrv_messages(packer, CP, CAN, frame, enabled, main_cruise_enabl
   if frame % 5 == 0:
     ret.extend(create_ccnc_angle_long_status_messages(
       packer, CP, CAN, frame // 5, enabled, main_cruise_enabled, hud, out, is_metric,
-      steering_available, steering_active, hba_icon,
+      steering_available, steering_active, hba_icon, hide_aeb_off_icon=hide_aeb_off_icon,
     ))
     ret.extend(create_ccnc_blindspot_status_messages(
       packer, CP, CAN, frame // 5, left_blindspot, right_blindspot, left_escalated, right_escalated,
@@ -186,12 +186,12 @@ def create_ccnc_acc_control(packer, CAN, enabled: bool, accel: float,
 def create_ccnc_angle_long_status_messages(packer, CP, CAN, counter: int, enabled: bool = False,
                                          main_cruise_enabled: bool = False, hud=None, out=None,
                                          is_metric: bool = True, steering_available: bool = False,
-                                         steering_active: bool = False, hba_icon: int = 0) -> list[CanData]:
+                                         steering_active: bool = False, hba_icon: int = 0, *, hide_aeb_off_icon: bool = False) -> list[CanData]:
   cruise_speed = round(out.vCruiseCluster * (1 if is_metric else CV.KPH_TO_MPH)) if out is not None else 0
   display_speed = (40 if is_metric else 25) if cruise_speed > (145 if is_metric else 90) else max(cruise_speed, 0)
   main_standby = bool(main_cruise_enabled and not enabled)
   values_161 = {
-    "FCA_ICON": 1,       # orange: FCA unavailable
+    "FCA_ICON": 0 if hide_aeb_off_icon else 1,       # orange: FCA unavailable
     "FCA_ALT_ICON": 0,
     "FCA_IMAGE": 0,
     "ALERTS_1": 0,

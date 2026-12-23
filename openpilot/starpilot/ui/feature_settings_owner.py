@@ -7,6 +7,7 @@ Reset and migration actions additionally require a parked vehicle.
 
 from __future__ import annotations
 
+from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 from openpilot.starpilot.ui.feature_profile_edit import (
   edit_document,
   PRESETS as PRESETS,
@@ -689,7 +690,7 @@ class FeatureSettingsOwner:
     if key == "HighwaySmoothingLevel":
       from openpilot.selfdrive.controls.lib.highway_correction_gain import default_strength, setting_for_strength
       return str(setting_for_strength(default_strength(self.vehicle_params())))
-    if key in (CLUSTER_KEY, "KonaRadarTesting", "SLCCruiseAdjustments"):
+    if key in AEB_ICON_KEYS.values() or key in (CLUSTER_KEY, "KonaRadarTesting", "SLCCruiseAdjustments"):
       return "0"
     if key == "AlwaysOnLateral":
       from openpilot.starpilot.aol.defaults import default_enabled
@@ -1520,6 +1521,9 @@ class FeatureSettingsOwner:
       return apply(self, request)
     if key == "RedneckCruise":
       return hyundai_software_cruise.apply(self, request)
+    if key in AEB_ICON_KEYS.values():
+      from openpilot.starpilot.car.hyundai.settings import apply_aeb_icon
+      return apply_aeb_icon(self, request)
     if key == "SLCCruiseAdjustments":
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":

@@ -9,7 +9,11 @@ from openpilot.starpilot.ui.ford_rear_fog_feature import FordRearFogFeature
 
 
 def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]:
+  from openpilot.starpilot.car.hyundai.settings import aeb_icon_key
   rows = list(self._alpha_long_rows(parked))
+  if key := aeb_icon_key(self.vehicle_params()):
+    rows.append(self._bool_row(key, "Hide AEB Off Icon", parked and self.authority("parked_preferences"),
+                               "Hides the orange icon after restart. Automatic emergency braking remains disabled with Alpha Long."))
   cluster_capability = self._honda_cluster_capability()
   if cluster_capability is not None:
     from opendbc.car.honda.cluster_profile import CLUSTER_KEY
