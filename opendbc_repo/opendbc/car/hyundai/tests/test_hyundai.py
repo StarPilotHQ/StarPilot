@@ -378,9 +378,11 @@ class TestHyundaiFingerprint(unittest.TestCase):
       frame += 1
       msgs = [
         packer.make_can_msg("MDPS12", 0, {"CF_Mdps_ToiUnavail": unavail, "CF_Mdps_ToiFlt": fault}),
-        packer.make_can_msg("LVR12", 0, {"CF_Lvr_IsgState": isg_state}),
+        packer.make_can_msg("LVR12", 0, {"CF_Lvr_IsgState": isg_state or 0}),
         packer.make_can_msg("WHL_SPD11", 0, {f"WHL_SPD_{w}": speed for w in ("FL", "FR", "RL", "RR")}),
       ]
+      if isg_state is None:
+        msgs.pop(1)
       parsers[Bus.pt].update((frame * 10_000_000, msgs))
       return CS.update(parsers).steerFaultTemporary
 
@@ -401,6 +403,17 @@ class TestHyundaiFingerprint(unittest.TestCase):
     for _ in range(ISG_RESTART_GRACE_FRAMES):
       update(isg_state=0)
     self.assertTrue(update(isg_state=0))
+
+  def test_isg_requires_fresh_stop_and_continuous_unavailability(self):
+    update = self._isg_steer_fault(CAR.KIA_STINGER_2022)
+    self.assertFalse(update(1))
+    for _ in range(5):
+      update(None)
+    self.assertTrue(update(None))
+    self.assertFalse(update(1))
+    self.assertFalse(update(0, unavail=0))
+    self.assertTrue(update(0))
+    self.assertTrue(self._isg_steer_fault(CAR.KIA_STINGER)(1))
 
   def test_isg_steer_fault_kept_for_steer_at_standstill(self):
     fingerprint = gen_empty_fingerprint()
