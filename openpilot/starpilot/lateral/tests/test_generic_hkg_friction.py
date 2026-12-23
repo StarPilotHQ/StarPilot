@@ -180,3 +180,18 @@ def test_sportage_hda1_smooths_shallow_highway_feedforward_only(alpha):
       state.vEgo = 15.
       policy.update(True, state, None, None, False, .0001, False, .1)
       assert policy.feedforward_context(.3, .1, 0., 0., 15.) == .3
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('motion', (-1., 1.))
+def test_santa_fe_hybrid_curve_friction_preview(direction, motion):
+  cp = CarInterface.get_params(CAR.HYUNDAI_SANTA_FE_HEV_2022, gen_empty_fingerprint(), [], False, False, False).as_reader()
+  policy = selected_policy(LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT))
+  target, jerk = direction * .50, direction * motion * .4
+  assert policy.jerk_deadzone(target, jerk, target, 25.) == 0.
+  policy.santa_fe_demand = .50
+  assert policy.jerk_deadzone(target, jerk, target + .1 * jerk, 25.) == pytest.approx(.12)
+  assert policy.jerk_deadzone(target, jerk, target - .4 * jerk, 25.) == 0.
+  assert policy.jerk_deadzone(target, jerk, target, 12.) == 0.
+  assert policy.jerk_deadzone(.1, jerk, .1, 25.) == 0.
+  assert policy.jerk_deadzone(1.3, jerk, 1.3, 25.) == 0.

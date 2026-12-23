@@ -130,6 +130,15 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.feedback_scale = 1. - .45 * crawl - .25 * highway
     return threshold, scale * (1. - .45 * crawl - .20 * highway)
 
+  def jerk_deadzone(self, setpoint, jerk, measurement, speed):
+    if self.santa_fe_demand is None or speed <= 16. or abs(setpoint) <= .20:
+      return super().jerk_deadzone(setpoint, jerk, measurement, speed)
+
+    # Ease the friction preview once steering has caught up, including on curve exit.
+    lag = (setpoint - measurement) * copysign(1., jerk)
+    bend = interp(abs(setpoint), (.20, .40, .90, 1.20), (0., 1., 1., 0.))
+    return min(.12, .3 * abs(jerk)) * bend * interp(speed, (16., 21.), (0., 1.)) * interp(lag, (-.04, .025), (1., 0.))
+
   def pid_error_context(self, error, setpoint, speed):
     return error * self.feedback_scale
 
