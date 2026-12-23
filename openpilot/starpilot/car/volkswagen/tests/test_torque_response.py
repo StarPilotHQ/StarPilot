@@ -135,10 +135,17 @@ def test_ch3_low_speed_only_eases_a_late_command():
   from openpilot.starpilot.car.volkswagen.torque_response import unwind_low_speed
 
   for sign in (-1., 1.):
-    for output in (.01, .3, 1.3):
+    for output, expected in ((.01, .002), (.3, .06), (1.3, .95)):
       eased = sign * unwind_low_speed(sign * output, 3., .08 * sign, -.04 * sign, 30.)
-      assert .5 * output <= eased < output
-      assert output - eased <= .200001
-    for speed, delayed, target in ((2.3, .08, -.04), (4., .08, -.04), (3., .08, .08),
+      assert eased == pytest.approx(expected)
+      assert 0. < eased < output
+      assert output - eased <= .350001
+    for speed, delayed, target in ((2.3, .08, -.04), (3.7, .08, -.04), (3., .08, .03), (3., .08, .08),
                                    (3., -.08, .04), (3., .16, -.04)):
       assert unwind_low_speed(sign, speed, delayed * sign, target * sign, 30.) == sign
+
+    # Half weight at each speed ramp and halfway through the curvature-change ramp.
+    for speed in (2.55, 3., 3.5):
+      delta = (.007 if speed == 3. else .009) * speed**2
+      eased = unwind_low_speed(sign, speed, sign * delta, 0., 30.)
+      assert sign * eased == pytest.approx(.825)

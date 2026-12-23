@@ -235,7 +235,7 @@ class LatControlTorque(LatControl):
 
       freeze_integrator = steer_limited_by_safety or CS.steeringPressed or CS.vEgo < 5
       output_lataccel = self.pid.update(pid_log.error, speed=CS.vEgo, feedforward=ff, freeze_integrator=freeze_integrator)
-      if (self.ch3_active and 2.3 < CS.vEgo < 4. and self.chronos_response is not None and
+      if (self.ch3_active and 2.3 < CS.vEgo < 3.7 and self.chronos_response is not None and
           not (CS.steeringPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker or curvature_limited) and
           self.flm_surface is None and self.manual_flm_effects is None and
           self.pid._k_p == [INTERP_SPEEDS, KP_INTERP] and lateral_accel_deadzone == 0.):
