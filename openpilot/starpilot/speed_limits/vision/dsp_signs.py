@@ -115,10 +115,9 @@ class FrameNetworkCache:
     self.results = {}
     self.image = None
 
-  def __getattr__(self, name):
-    if name.startswith('__') and name.endswith('__'):
-      raise AttributeError(name)
-    return getattr(object.__getattribute__(self, 'network'), name)
+  @property
+  def outputs(self):
+    return self.network.outputs
 
   def setInput(self, image):
     self.image = image
@@ -239,29 +238,16 @@ class SelectiveSignals:
       self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = {}
       self._joint._frame_regulatory_shapes = self._speed_cpu._frame_regulatory_shapes = {}
       self._joint._frame_detector_regions = self._speed_cpu._frame_detector_regions = {}
-    # Wrap shared DSP adapter workers before the stop screen so differing requested subsets reuse one IPC call.
-    original: dict[tuple[int, str], tuple[object, str, object]] = {}
-    holders = (
-      self._stop_screen.net, self._joint.net, self._speed_cpu,
-      getattr(self._stop_screen, '_stop_face_filter', None), getattr(self._joint, '_speed_face_filter', None),
-      getattr(self._joint, '_stop_face_filter', None), getattr(self._speed_cpu, '_speed_face_filter', None),
-    )
-    for holder in holders:
-      network = getattr(holder, 'net', None)
-      if isinstance(network, (JointDetector, FaceVerifier)) and getattr(network, 'worker', None) is not None:
-        obj, key = network, 'worker'
-      else:
-        obj, key = holder, 'net'
-      if obj is not None and (target := getattr(obj, key, None)) is not None:
-        original.setdefault((id(obj), key), (obj, key, target))
-    caches: dict[int, FrameNetworkCache] = {}
+    # Share detector and face results across every pass on this frame.
+    adapters = (self._joint._dsp_joint, self._joint._dsp_face)
+    workers = tuple(adapter.worker for adapter in adapters)
     try:
-      for obj, key, network in original.values():
-        setattr(obj, key, caches.setdefault(id(network), FrameNetworkCache(network)))
+      for adapter, worker in zip(adapters, workers, strict=True):
+        adapter.worker = FrameNetworkCache(worker)
       return self._infer_all(image, on_stop_ready, coexistence=coexistence)
     finally:
-      for obj, key, network in original.values():
-        setattr(obj, key, network)
+      for adapter, worker in zip(adapters, workers, strict=True):
+        adapter.worker = worker
       self._frame_facts = None
       if cache_crops:
         self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = None

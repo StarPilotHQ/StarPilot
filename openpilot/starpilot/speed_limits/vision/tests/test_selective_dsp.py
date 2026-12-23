@@ -7,7 +7,7 @@ import pytest
 
 from openpilot.starpilot.speed_limits.vision import dsp_signs, pan96
 from openpilot.starpilot.speed_limits.vision.dsp_networks import DigitReader, FaceVerifier, JointDetector
-from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore, DspSignCore, FrameNetworkCache, ProjectedDetector, SelectiveSignals, Startup
+from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore, DspSignCore, ProjectedDetector, SelectiveSignals, Startup
 from openpilot.starpilot.speed_limits.vision.model import Detection, DetectorProposal
 from openpilot.starpilot.speed_limits.vision.stop_signs import CapturedSignDetectorOutputs, CapturedStopDetectorOutputs
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore
@@ -262,7 +262,7 @@ def test_infer_shares_face_worker_cache_and_separates_distinct_requests():
   assert face.worker is face_worker
 
 
-def test_infer_restores_workers_on_error_and_preserves_plain_mock_nets():
+def test_infer_restores_workers_on_error():
   joint_worker = _CountingWorker(_JOINT_OUTPUTS, fail=TimeoutError('dsp boom'))
   face_worker = _CountingWorker({'output0': (1, 2), 'marker_speed_logit': (1, 1), 'header_speed_logit': (1, 1)})
   joint = JointDetector(joint_worker)
@@ -271,37 +271,3 @@ def test_infer_restores_workers_on_error_and_preserves_plain_mock_nets():
   with pytest.raises(TimeoutError, match='dsp boom'):
     backend.infer(np.full((360, 640, 3), 64, dtype=np.uint8), lambda _stops: None, coexistence=False)
   assert joint.worker is joint_worker and face.worker is face_worker
-
-  plain = Mock(name='plain_detector')
-  spec_only = Mock(spec=JointDetector)
-  holder = backend._joint.net
-  assert isinstance(holder, CapturedSignDetectorOutputs)
-  holder.net = plain
-  backend._speed_cpu.net = plain
-  assert isinstance(backend._stop_screen.net, CapturedStopDetectorOutputs)
-  stop_holder = backend._stop_screen.net
-  stop_holder.net = spec_only
-  stop_face = backend._stop_screen._stop_face_filter
-  assert stop_face is not None
-  separate_face = Mock(name='separate_face')
-  stop_face.net = separate_face
-  joint_stop_face = backend._joint._stop_face_filter
-  assert joint_stop_face is not None
-  separate_joint_stop = Mock(name='separate_joint_stop')
-  joint_stop_face.net = separate_joint_stop
-  seen = []
-  def capture(*_a, **_kw):
-    seen.extend((holder.net, backend._speed_cpu.net, stop_holder.net, stop_face.net, joint_stop_face.net))
-    return None, ()
-  with patch.object(backend, '_infer_all', side_effect=capture):
-    backend.infer(np.zeros((16, 16, 3), dtype=np.uint8), lambda _stops: None, coexistence=False)
-  assert isinstance(seen[0], FrameNetworkCache) and seen[0] is seen[1] and seen[0].network is plain
-  assert isinstance(seen[2], FrameNetworkCache) and seen[2].network is spec_only
-  assert isinstance(seen[3], FrameNetworkCache) and seen[3].network is separate_face
-  assert isinstance(seen[4], FrameNetworkCache) and seen[4].network is separate_joint_stop
-  assert holder.net is plain and backend._speed_cpu.net is plain and 'worker' not in plain.__dict__
-  assert stop_holder.net is spec_only and stop_face.net is separate_face and joint_stop_face.net is separate_joint_stop
-  with pytest.raises(AttributeError):
-    _ = FrameNetworkCache.__new__(FrameNetworkCache).outputs
-  with pytest.raises(AttributeError):
-    _ = FrameNetworkCache(SimpleNamespace(__deepcopy__=lambda _memo: 'bad')).__deepcopy__
