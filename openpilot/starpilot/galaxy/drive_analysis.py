@@ -29,6 +29,7 @@ MAX_SPEED_MPS = 70.0
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
 ANALYSIS_VERSION = 8
+TAKEOVER_MIN_SPEED = 1.0
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
 UNRESPONSIVE_EVENT = 'driverUnresponsive3'
@@ -345,7 +346,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
   result = {'routeId': route.get('routeId') if isinstance(route, dict) else None,
             'startTime': None, 'endTime': None, 'distanceMeters': None, 'durationSeconds': None,
             'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
-            'distractedMoments': None, 'unresponsiveMoments': None,
+            'distractedMoments': None, 'unresponsiveMoments': None, 'takeovers': None,
             'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
   segment_count = len(route.get('segments', [])) if isinstance(route, dict) else 0
   deadline = time.monotonic() + min(120.0, max(60.0, segment_count * 14.0))
@@ -385,6 +386,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     previous_car = previous_state = None
     control_samples = ControlSamples()
     distance = engaged = 0.0
+    takeovers = 0
     car_pairs = state_pairs = 0
     coverage_gap = False
     end_of_route = False
@@ -499,6 +501,8 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
             else:
               engaged += delta if previous_state[1] else 0.0
               state_pairs += 1
+              if previous_state[1] and not event.selfdriveState.enabled and previous_car is not None and previous_car[1] > TAKEOVER_MIN_SPEED:
+                takeovers += 1
           first_state = stamp if first_state is None else first_state
           last_state = stamp
           previous_state = stamp, bool(event.selfdriveState.enabled)
@@ -553,6 +557,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['distanceMeters'] = round(distance, 2)
     if state_pairs and not coverage_gap:
       result['engagedSeconds'] = round(min(engaged, duration), 3)
+      result['takeovers'] = takeovers
       result['engagedPercent'] = round(min(engaged, duration) / duration * 100, 1)
     result.update(aol_statistics(control_samples, first, last, max_pair_seconds=MAX_PAIR_SECONDS))
     if not end_of_route and not allow_partial:
