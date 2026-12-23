@@ -332,9 +332,13 @@ def create_intent(CP, settings):
 
   independent_cruise_buttons = independent_cruise_buttons_supported(CP)
   mixed_hda2_stock = _mixed_hda2_stock(CP)
-  return AolCardIntent(settings, explicit_latch=policy_for(CP).explicit_latch,
-                       independent_cruise_buttons=independent_cruise_buttons,
-                       preserve_unassigned_cancel=mixed_hda2_stock, confirm_main_available=mixed_hda2_stock)
+  intent = AolCardIntent(settings, explicit_latch=policy_for(CP).explicit_latch,
+                         independent_cruise_buttons=independent_cruise_buttons,
+                         preserve_unassigned_cancel=mixed_hda2_stock, confirm_main_available=mixed_hda2_stock)
+  if CP.carFingerprint == HyundaiCAR.KIA_EV6_2025 and qualified_pe_long_aol(CP):
+    # Wind MAIN engages cruise. Only an explicit MAIN binding should also toggle lateral.
+    intent.default_main_toggle = False
+  return intent
 
 
 def ordinary_axis_request_allowed(CP, CS) -> bool:

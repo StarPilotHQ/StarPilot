@@ -39,7 +39,16 @@ def test_wind_profile_minimal_and_factory_off():
   assert pending.owner.cp.safetyConfigs[0].safetyParam == 0x7895
   assert pending.owner.cp.openpilotLongitudinalControl and not pending.owner.cp.pcmCruise
   from opendbc.car.hyundai.pe_long_aol import qualified as pe_aol_qualified
-  assert not pe_aol_qualified(pending.owner.cp)
+  assert pe_aol_qualified(pending.owner.cp)
+  assert not pe_aol_qualified(pending.owner.cp, marked_only=True)
+  marked = profile.copy_cp(pending.owner.cp)
+  marked.alternativeExperience = 32
+  assert pe_aol_qualified(marked, marked_only=True)
+  marked.fuzzyFingerprint = True
+  assert not pe_aol_qualified(marked)
+  marked.fuzzyFingerprint = False
+  marked.alternativeExperience = 33
+  assert not pe_aol_qualified(marked)
   assert (0x100, 0, 24) in pending.first_replacement_ids
 
 
