@@ -5,6 +5,7 @@ import pytest
 from opendbc.car import structs
 from openpilot.cereal import log
 from openpilot.common.params import Params
+from openpilot.starpilot.lateral.tests.test_signal_turn import matching_forecast
 from openpilot.starpilot.navigation.intent import TurnIntent
 
 NOW = 20_000_000_000
@@ -15,14 +16,16 @@ def case(tmp_path):
   class SM(dict):
     valid = dict.fromkeys(('carState', 'carControl', 'deviceState', 'longitudinalPlan'), True)
     alive = dict(valid)
+    recv_time = dict.fromkeys(valid, NOW / 1e9)
     logMonoTime = dict.fromkeys(valid, NOW)
   params = Params(str(tmp_path))
   cp = structs.CarParams.new_message(carFingerprint='real', brand='hyundai', steerControlType='torque')
   cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='hyundaiCanfd')]
-  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=2., standstill=False,
+  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=2., aEgo=0., standstill=False,
+                     steeringPressed=False, steerFaultTemporary=False, steerFaultPermanent=False,
                      leftBlinker=True, rightBlinker=False, leftBlindspot=False, rightBlindspot=False),
           carControl=NS(latActive=True), deviceState=NS(started=True, startedMonoTime=1),
-          longitudinalPlan=NS(shouldStop=False, modelMonoTime=NOW))
+          longitudinalPlan=NS(shouldStop=False, speeds=[5.], modelMonoTime=NOW))
   from openpilot.starpilot.lateral.turn_initiation_preferences import KEY
   params.put_bool(KEY, True, block=True)
   owner = TurnIntent(params, cp)
@@ -32,7 +35,8 @@ def case(tmp_path):
 
 
 def sample(owner, sm, model_stop=False, supported=True, desire=log.Desire.none):
-  return owner.select(sm, NOW, desire, supported=supported, model_stop=model_stop)
+  with matching_forecast(owner, sm, NOW):
+    return owner.select(sm, NOW, desire, supported=supported, model_stop=model_stop)
 
 
 @pytest.mark.parametrize('right', [False, True])
@@ -150,7 +154,9 @@ def test_model_y_signal_pedal_restart(case, right, guard):
     stamp = NOW + ms * 1_000_000
     sm.logMonoTime.update(dict.fromkeys(sm.valid, stamp))
     sm['longitudinalPlan'].modelMonoTime = stamp
-    return owner.select(sm, stamp, log.Desire.none, supported=True, model_stop=stop)
+    sm.recv_time = dict.fromkeys(sm.valid, stamp / 1e9)
+    with matching_forecast(owner, sm, stamp):
+      return owner.select(sm, stamp, log.Desire.none, supported=True, model_stop=stop)
 
   cs.gasPressed = True
   cs.vEgo = cs.vEgoRaw = .5 if guard == 'rolling' else .04

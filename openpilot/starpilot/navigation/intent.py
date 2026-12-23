@@ -7,6 +7,7 @@ from openpilot.common.constants import CV
 
 from openpilot.starpilot.navigation.wire import navigation_state
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, valid_slowdown_percent
+from openpilot.starpilot.lateral.model_turn_assist import STOP_HOLD_MAX_SPEED
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
 
 SERVICE = 'starpilotNavigation'
@@ -119,6 +120,8 @@ class TurnIntent:
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
     self.signal_model = SignalTurnEvidence()
+    self.signal_hint = None
+    self.hint_active = False
     self.automatic_turn_enabled = False
     self.signal_stop_hold = False
     self.signal_stop_completed = False
@@ -135,6 +138,7 @@ class TurnIntent:
       preferred = False
     self.automatic_turn_enabled = bool(preferred and supported and self.steering_capable)
     departure, self.departure_sample = self.departure_sample, None
+    continuing, self.hint_active = self.hint_active, False
     if not self.automatic_turn_enabled:
       self.key = None
       self.stop_hold = self.signal_stop_hold = self.signal_stop_completed = False
@@ -144,7 +148,8 @@ class TurnIntent:
     if key != self.key:
       self.key, self.stop_hold = key, False
     if nav is None:
-      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure)
+      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure,
+                                continuing=continuing)
     cs = sm['carState']
     try:
       stamp, plan = sm.logMonoTime['longitudinalPlan'], sm['longitudinalPlan']
@@ -164,9 +169,10 @@ class TurnIntent:
     selected = turn_desire(sm, now_ns, current_desire, supported=supported)
     if selected != log.Desire.none:
       return selected
-    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure)
+    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, departure=departure,
+                              continuing=continuing)
 
-  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, departure=None):
+  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, departure=None, continuing=False):
     if self.guidance is None:
       return current_desire
     try:
@@ -175,8 +181,7 @@ class TurnIntent:
       if (not supported or not self.steering_capable or not self.automatic_turn_enabled or
           current_desire != log.Desire.none or not cc.latActive or
           not cs.canValid or cs.canTimeout or str(cs.gearShifter) != 'drive' or
-          not math.isfinite(cs.vEgo) or (cs.vEgo >= 20 * CV.MPH_TO_MS and
-            (cs.steeringPressed or not self.signal_model.current(sm, now_ns))) or
+          not math.isfinite(cs.vEgo) or (cs.vEgo >= 20 * CV.MPH_TO_MS and cs.steeringPressed) or
           not device.started):
         return current_desire
       for service, age in (('carState', 100_000_000), ('carControl', 100_000_000),
@@ -203,6 +208,8 @@ class TurnIntent:
               self.signal_stop_hold = False
             else:
               self.departure_sample = departure
+      if not signaling or cs.standstill:
+        self.signal_hint = None
       if not signaling:
         self.signal_stop_hold = self.signal_stop_completed = False
       elif cs.standstill:
@@ -215,10 +222,26 @@ class TurnIntent:
         self.signal_stop_hold = self.signal_stop_completed = False
       if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
-      if cs.leftBlinker and not cs.leftBlindspot:
-        return log.Desire.turnLeft
-      if cs.rightBlinker and not cs.rightBlindspot:
-        return log.Desire.turnRight
+      # A signal alone can make the model steer across a straight road. Check the
+      # independent forecast after processing stops, even below lane-change speed.
+      if not self.signal_model.current(sm, now_ns):
+        return current_desire
+      # The plan can already be slowing to a crawl before shouldStop asserts.
+      if not plan.speeds:
+        return current_desire
+      end_speed = plan.speeds[len(plan.speeds) - 1]
+      if not math.isfinite(end_speed) or end_speed < min(cs.vEgo, STOP_HOLD_MAX_SPEED):
+        return current_desire
+      blindspot = cs.leftBlindspot if cs.leftBlinker else cs.rightBlindspot
+      if blindspot:
+        return current_desire
+      # The model consumes rising edges. Don't pulse again if the same signal's forecast flickers.
+      key = (device.startedMonoTime, cs.leftBlinker)
+      if self.signal_hint == key and not continuing:
+        return current_desire
+      self.signal_hint = key
+      self.hint_active = True
+      return log.Desire.turnLeft if cs.leftBlinker else log.Desire.turnRight
     except (KeyError, AttributeError, TypeError, ValueError):
       pass
     return current_desire

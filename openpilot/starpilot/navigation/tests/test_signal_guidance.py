@@ -8,6 +8,7 @@ from opendbc.car import structs
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.starpilot.lateral.lane_change_preferences import KEY, LaneChangePolicy, decode, to_value
+from openpilot.starpilot.lateral.tests.test_signal_turn import matching_forecast
 from openpilot.starpilot.lateral.turn_initiation_preferences import KEY as TURN_KEY
 from openpilot.starpilot.navigation.intent import TurnIntent
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
@@ -26,18 +27,21 @@ def case(tmp_path):
   class SM(dict):
     valid = dict.fromkeys(('carState', 'carControl', 'deviceState', 'longitudinalPlan'), True)
     alive = dict(valid)
+    recv_time = dict.fromkeys(valid, NOW / 1e9)
     logMonoTime = dict.fromkeys(valid, NOW)
-  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=5., standstill=False,
+  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=5., aEgo=0., standstill=False,
+                     steeringPressed=False, steerFaultTemporary=False, steerFaultPermanent=False,
                      leftBlinker=True, rightBlinker=False, leftBlindspot=False, rightBlindspot=False),
           carControl=NS(latActive=True), deviceState=NS(started=True, startedMonoTime=1),
-          longitudinalPlan=NS(shouldStop=False, modelMonoTime=NOW))
+          longitudinalPlan=NS(shouldStop=False, speeds=[5.], modelMonoTime=NOW))
   return params, cp, sm
 
 
 def select(owner, sm, desire=log.Desire.none, **kwargs):
   if owner.guidance.last_read_ns is None:
     owner.guidance.sample(NOW - 1)  # Observe a neutral sample before the test maneuver.
-  return owner.select(sm, NOW, desire, supported=kwargs.get('supported', True), model_stop=kwargs.get('model_stop', False))
+  with matching_forecast(owner, sm, NOW):
+    return owner.select(sm, NOW, desire, supported=kwargs.get('supported', True), model_stop=kwargs.get('model_stop', False))
 
 
 @pytest.mark.parametrize('brand', ['toyota', 'hyundai', 'honda', 'gm', 'ford'])
