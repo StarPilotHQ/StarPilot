@@ -74,28 +74,6 @@ class TestForceStopAlert(unittest.TestCase):
     drive.params.get.side_effect = AssertionError("disk read during alert publication")
     self.update(drive, cs, NOW + 3_000_000_000)
 
-  def test_avalon_roll_during_manual_hold(self):
-    drive, cs = fixture()
-    drive.CP.carFingerprint = "TOYOTA_AVALON"
-    drive.CP.safetyConfigs = [{"safetyModel": "toyota", "safetyParam": 0xBC49}]
-    cs.cruiseState.standstill = True
-    cs.standstill = False
-    cs.vEgo = cs.vEgoRaw = .16
-    self.assertEqual(self.update(drive, cs).alert_text_1, "")
-    cs.vEgo = cs.vEgoRaw = 1.75
-    alert = self.update(drive, cs)
-    self.assertEqual((alert.alert_text_1, alert.audible_alert), ("Brake Now", log.SelfdriveState.AudibleAlert.promptRepeat))
-    self.assertEqual(alert.priority, Priority.HIGH)
-    cs.brakePressed = True
-    self.assertEqual(self.update(drive, cs).alert_text_1, "")
-    cs.brakePressed = False
-    self.assertEqual(self.update(drive, cs, NOW + 200_000_000).alert_text_1, "")
-    drive.CP.safetyConfigs[0].safetyParam = 0x249
-    self.assertEqual(self.update(drive, cs).alert_text_1, "")
-    drive.CP.safetyConfigs[0].safetyParam = 0xBC49
-    drive.sm["starpilotLongitudinalPlan"].forceStopHolding = False
-    self.assertEqual(self.update(drive, cs).alert_text_1, "")
-
   def test_hold_transport_defaults_false(self):
     self.assertFalse(messaging.new_message('starpilotLongitudinalPlan').starpilotLongitudinalPlan.forceStopHolding)
 

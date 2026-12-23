@@ -63,15 +63,6 @@ class HoldAlertState:
         return False
       if not plan.shouldStop or not sm['carControl'].longActive:
         return False
-      if self.released or cs.brakePressed:
-        return False
-      if cs.standstill:
-        return True
-      # The Avalon PCM can still report cruise standstill while the wheels roll.
-      # Require both speed estimates to show motion during an actual manual hold.
-      if cp.carFingerprint == "TOYOTA_AVALON" and cs.vEgo >= .5 and cs.vEgoRaw >= .5:
-        from opendbc.car.toyota.pedal_composite import AVALON_ADVERT_PEDAL_WORD
-        return len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == AVALON_ADVERT_PEDAL_WORD
-      return False
+      return bool(not self.released and cs.standstill and not cs.brakePressed)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return False
