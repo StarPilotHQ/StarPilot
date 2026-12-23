@@ -56,6 +56,10 @@ PATH_STOP_RATIO = .62
 PATH_STOP_RELEASE_RATIO = .74
 PATH_STOP_CONFIRM_FRAMES = 3
 UNSURE_CEILING_DROP_MPS2 = .5
+# A bend also shortens the path (drives 19c, 19d braked -1 on six empty ~50 mph curves)
+LIGHTNING_BEND_PATH_MPS = 17.9
+BEND_LATERAL_MPS2 = .5
+BEND_STOP_RATIO = .45
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,7 @@ class StopTune:
   horizon_floor_m: float = 0.0
   sign_cap_shortfall_m: float | None = None
   unsure_path_mps: float | None = None
+  bend_path_mps: float | None = None
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -132,7 +137,7 @@ def vehicle_tune(fingerprint: str) -> StopTune:
     return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2,
                     onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M,
                     horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M, sign_cap_shortfall_m=LIGHTNING_SIGN_CAP_SHORTFALL_M,
-                    unsure_path_mps=LIGHTNING_UNSURE_PATH_MPS)
+                    unsure_path_mps=LIGHTNING_UNSURE_PATH_MPS, bend_path_mps=LIGHTNING_BEND_PATH_MPS)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -239,6 +244,7 @@ class EnhancedStop:
     self.path_stopping: bool | None = None
     self.path_stop_frames = 0
     self.path_unsure = False
+    self.path_bend = False
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
@@ -344,16 +350,19 @@ class EnhancedStop:
   def _path_stops(self, frame: StopFrame, tune: StopTune) -> bool:
     if self.path_stopping is None:
       self.path_unsure = tune.unsure_path_mps is not None and frame.speed_mps >= tune.unsure_path_mps
-    if (not self.path_unsure or frame.path_end_speed_mps is None or frame.speed_mps <= 0. or
+      self.path_bend = not self.path_unsure and tune.bend_path_mps is not None and frame.speed_mps >= tune.bend_path_mps
+    self.path_bend &= abs(frame.road_curvature or 0.) * frame.speed_mps ** 2 >= BEND_LATERAL_MPS2
+    if (not (self.path_unsure or self.path_bend) or frame.path_end_speed_mps is None or frame.speed_mps <= 0. or
         frame.sign or frame.raw_model_stopped or frame.model_should_stop):
       self.path_stopping = True
       return True
     ratio = frame.path_end_speed_mps / frame.speed_mps
-    self.path_stop_frames = self.path_stop_frames + 1 if ratio < PATH_STOP_RATIO else 0
+    stop_ratio = BEND_STOP_RATIO if self.path_bend else PATH_STOP_RATIO
+    self.path_stop_frames = self.path_stop_frames + 1 if ratio < stop_ratio else 0
     if self.path_stopping is None:
       self.path_stopping = ratio < PATH_STOP_ONSET_RATIO
     elif self.path_stopping:
-      self.path_stopping = ratio < PATH_STOP_RELEASE_RATIO
+      self.path_stopping = self.path_bend or ratio < PATH_STOP_RELEASE_RATIO
     else:
       self.path_stopping = self.path_stop_frames >= PATH_STOP_CONFIRM_FRAMES
     return self.path_stopping
@@ -717,7 +726,7 @@ class EnhancedStop:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
         path_stopping = self._path_stops(frame, tune)
-        if effective > tune.handoff_m:
+        if effective > tune.handoff_m and (path_stopping or not self.path_bend):
           ceiling = approach_ceiling(tune, effective, MODEL_APPROACH_DECEL, True)
           if not path_stopping:
             ceiling_drop = UNSURE_CEILING_DROP_MPS2

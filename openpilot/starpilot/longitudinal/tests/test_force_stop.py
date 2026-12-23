@@ -780,6 +780,46 @@ class ForceStopTests(unittest.TestCase):
     self.assertEqual(drive([.9] * 20, speed=26.), drive([None] * 20, speed=26.))
     self.assertEqual(drive([.9] * 20, tune=vehicle_tune('OTHER')), drive([None] * 20, tune=vehicle_tune('OTHER')))
 
+  def test_lightning_bend_is_not_a_stop_line_until_the_model_plans_a_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def drive(ratios, speed=23.5, lateral=1., tune=tune, **changes):
+      owner = EnhancedStop()
+      return [owner.step(frame(tick, speed_mps=speed, horizon_m=190., road_curvature=-lateral / speed ** 2,
+                               path_end_speed_mps=None if ratio is None else ratio * speed, **changes), tune)
+              for tick, ratio in enumerate(ratios)]
+
+    full = drive([None] * 20)
+    self.assertTrue(all(plan.speed_ceiling_mps is not None and plan.obstacle_m is not None for plan in full))
+    for plan in drive([.82] * 10 + [.44] * 2 + [.5] * 8):
+      self.assertIsNone(plan.speed_ceiling_mps)
+      self.assertIsNone(plan.obstacle_m)
+      self.assertGreater(plan.approach_distance_m, 0.)
+    stopping = drive([.82] * 5 + [.44] * 3 + [.8] * 5)
+    self.assertEqual([plan.obstacle_m is not None for plan in stopping], [False] * 7 + [True] * 6)
+    self.assertEqual([plan.speed_ceiling_mps is not None for plan in stopping], [False] * 7 + [True] * 6)
+    self.assertEqual(drive([.6] * 20), full)
+    owner = EnhancedStop()
+    straightened = [owner.step(frame(tick, speed_mps=23.5, horizon_m=190., road_curvature=(1. if tick < 5 else .4) / 23.5 ** 2,
+                                     path_end_speed_mps=.82 * 23.5), tune).obstacle_m is not None for tick in range(10)]
+    self.assertEqual(straightened, [False] * 5 + [True] * 5)
+    self.assertEqual(drive([.82] * 20, lateral=.3), drive([None] * 20, lateral=.3))
+    self.assertEqual(drive([.82] * 20, speed=17.), drive([None] * 20, speed=17.))
+    self.assertEqual(drive([.82] * 20, sign=True), drive([None] * 20, sign=True))
+    self.assertEqual(drive([.82] * 20, model_should_stop=True), drive([None] * 20, model_should_stop=True))
+    for car in ('OTHER', 'FORD_MUSTANG_MACH_E_MK1'):
+      self.assertEqual(drive([.82] * 20, tune=vehicle_tune(car)), drive([None] * 20, tune=vehicle_tune(car)))
+
+  def test_lightning_bend_still_commits_to_a_close_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def commit(ratio):
+      owner = EnhancedStop()
+      return next(tick for tick in range(60) if owner.step(frame(tick, speed_mps=20., horizon_m=95., road_curvature=.0025,
+                                                                path_end_speed_mps=ratio), tune).forcing)
+
+    self.assertEqual(commit(18.), commit(None))
+
   def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
     tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
     for tick in range(15):
