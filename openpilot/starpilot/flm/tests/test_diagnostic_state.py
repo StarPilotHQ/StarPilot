@@ -293,7 +293,10 @@ class TestDiagnosticState(unittest.TestCase):
       return read_source(cp, self.params, now_ns=1_000_000_000, calibration=(0., 0., 0.), calibration_generation='a' * 32)
 
     def configure():
-      with patch('openpilot.starpilot.flm.runtime_adapter_registry.selected_descriptor', return_value=descriptor):
+      with (
+        patch('openpilot.starpilot.flm.runtime_adapter_registry.selected_descriptor', return_value=descriptor),
+        patch('openpilot.starpilot.flm.runtime_adapter_registry.implementation_revision', return_value='test-optimized'),
+      ):
         return configuration_data(cp, None, SimpleNamespace(steer_max=1.), self.params, manual_status='configured')[0]
 
     self.params.put(KEY, replace_preference(None, cp, True), block=True)
