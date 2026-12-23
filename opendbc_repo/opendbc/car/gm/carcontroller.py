@@ -1125,6 +1125,7 @@ class CarController(CarControllerBase):
         camera_pedal = 0.
         launch_requested = False
         volt_launch = False
+        defer_volt_launch = False
         # The F1 ASCM pedal owns resume independently of the friction brake bus.
         interceptor_resume = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(self.CP)
         check_sng = CC.enabled and (not interceptor_resume or CS.volt_ascm_pedal_reversed)
@@ -1165,6 +1166,10 @@ class CarController(CarControllerBase):
                          CS.volt_ascm_rest_samples == 3 and CS.out.standstill and hold_brake is None and
                          not one_pedal_active and self.apply_brake == 0 and
                          volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current))
+          # Some pedals miss the 3 -> 0 wrap. Keep both the pulse and its
+          # following neutral frame on sequential counters without skipping TX.
+          defer_volt_launch = volt_launch and idx in (0, 3)
+          volt_launch = volt_launch and not defer_volt_launch
           launch = launch_requested and (not CS.volt_ascm_pedal_reversed or volt_launch)
           if launch and not volt_launch:
             camera_pedal = (float(np.interp(actuators.accel, [0., 1., 2.], [18. / 255., .11, .16]))
@@ -1188,7 +1193,7 @@ class CarController(CarControllerBase):
           self.volt_ascm_launch_frames += 1
           self.volt_ascm_sent_ns = now_nanos
         acc_engaged = CC.enabled
-        if check_sng and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
+        if check_sng and not defer_volt_launch and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
           acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)
         if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False

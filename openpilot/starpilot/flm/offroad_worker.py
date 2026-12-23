@@ -849,6 +849,9 @@ class OffroadWorker:
     from openpilot.starpilot.flm.review_settings import review_settings
     return review_settings(cp, self.params)
 
+  def _parked_cp_snapshot(self):
+    return read_saved(self.params, 'CarParamsPersistent', 1024 * 1024)
+
   def _settings_snapshot(self):
     values = []
     for key in SETTINGS:
@@ -860,6 +863,8 @@ class OffroadWorker:
     # without turning an unreadable optional identity into a corrupt recording.
     device, readable = read_saved(self.params, 'DongleId', 128)
     values.append(('device_registration', (readable, None if device is None else hashlib.sha256(device).hexdigest())))
+    cp, readable = self._parked_cp_snapshot()
+    values.append(('parked_car_params', (readable, None if cp is None else hashlib.sha256(cp).hexdigest())))
     return values
 
   def _snapshot(self, route):
@@ -886,6 +891,31 @@ class OffroadWorker:
 
   def invalidate_parked_idle(self):
     self._idle_recording = None
+
+  def _parked_review_issue(self, snapshot, assessment, scope, origin_settings):
+    from capnp.lib.capnp import KjException
+    from opendbc.car.structs import car
+    from openpilot.starpilot.flm.review_settings import review_configuration_issue
+    from openpilot.starpilot.flm.runtime_adapter_registry import car_params_digest
+    from openpilot.starpilot.schema_cache import inspect_cache
+
+    raw, readable = snapshot
+    if raw is None and readable:
+      return None  # The original route can be reviewed before a parked snapshot exists.
+    if not readable or raw is None:
+      return 'review_parked_configuration_unavailable'
+    try:
+      payload = inspect_cache('CarParamsPersistent', raw).payload
+      if payload is None:
+        return 'review_parked_configuration_unavailable'
+      with car.CarParams.from_bytes(payload, traversal_limit_in_words=1024 * 1024 // 8) as cp:
+        if str(cp.carFingerprint) != str(assessment.cp.carFingerprint):
+          return 'review_vehicle_changed'
+        if car_params_digest(cp) == assessment.receipt.cp_sha256:
+          return None
+        return review_configuration_issue(scope, origin_settings, self.scope_for(cp, self.params), self._review_settings(cp))
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, KjException):
+      return 'review_parked_configuration_unavailable'
 
   def _skip_route(self, route_id, reason):
     fault = [route_id or 'Last local recording', str(reason)[:160]]
@@ -951,6 +981,7 @@ class OffroadWorker:
     if not self.permitted():
       raise ValueError('Offroad analysis not permitted')
     marker = self._parked_marker()
+    parked_cp = self._parked_cp_snapshot()
     self.pending_logger = logger_marker(self.params)
     latest = latest_route(self.params, self.root, permitted=self.permitted, inventory_only=True, on_skip=self._skip_route)
     if logger_marker(self.params) != self.pending_logger:
@@ -970,6 +1001,7 @@ class OffroadWorker:
       fingerprint = fingerprints[0]
       completed = checkpoints[fingerprint]
       if (self.evidence_bank is not None and not completed.get('route_skipped') and not completed.get('partial_drive')
+          and not completed['reason'].startswith('review_')
           and completed.get('analysis_counts', {}).get('active_lateral_request_rows') != 0
           and completed.get('evidence_revision') != self.evidence_bank.revision()):
         route, position = latest, 0
@@ -1069,7 +1101,7 @@ class OffroadWorker:
 
     def authorized():
       if not (
-        self.permitted() and settings_current()
+        self.permitted() and settings_current() and self._parked_cp_snapshot() == parked_cp
         and logger_marker(self.params) == self.pending_logger and source_revisions(self.root, route) == revisions
         and latest_route(self.params, self.root, permitted=self.permitted, inventory_only=True) == latest
       ):
@@ -1112,6 +1144,17 @@ class OffroadWorker:
     review_settings = self._review_settings(assessment.cp)
     if review_settings is not None:
       report['review_settings_sha256'] = review_settings
+    if scope is not None:
+      issue = self._parked_review_issue(parked_cp, assessment, scope, review_settings)
+      if issue is not None:
+        result = {**recorded, 'status': 'collecting', 'reason': issue, 'configuration_changed': False,
+                  'actual_application_proven': False, 'road_improvement_confirmed': False, 'recommendations': [], 'recommendation_count': 0}
+        if not authorized() or read_saved(self.params, KEY, MAX_BYTES) != (expected, True):
+          raise RouteInputCancelled('Recording or settings changed before the parked configuration check')
+        self.cache.checkpoint({'input_fingerprint': fingerprint, 'result': result})
+        self.pending_failure_data = None
+        return result
+
     recorded['recommendations'] = recorded_recommendations(assessment, current, report)
 
     if scope is None:

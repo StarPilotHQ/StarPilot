@@ -147,6 +147,11 @@ class LatControlTorque(LatControl):
       self.route_flm_effects.begin_frame(self)
     if self.starpilot_extension is not None:
       result = self.starpilot_extension.update(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
+      if self.turn_assist is not None:
+        torque = self.turn_assist.driver_limit(active, CS, VM, params, desired_curvature, result[0])
+        if torque != result[0]:
+          result[2].output = float(torque)
+          result = torque, result[1], result[2]
     else:
       result = self.update_standard(active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay)
     return auto_stages.apply_selected_output(

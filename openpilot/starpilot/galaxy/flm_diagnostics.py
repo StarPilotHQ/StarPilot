@@ -83,6 +83,9 @@ def _finding_review(report, params, cache):
   """Compare retained findings to the cached parked configuration without exporting it."""
   from opendbc.car.structs import car
   from openpilot.starpilot.flm.manual_coordinates import load
+  from openpilot.starpilot.flm.offroad_runtime import current_scope
+  from openpilot.starpilot.flm.offroad_store import RouteScope
+  from openpilot.starpilot.flm.review_settings import review_configuration_issue, review_settings
   from openpilot.starpilot.flm.offroad_surface import ROUTE_NAMES
   from openpilot.starpilot.galaxy.flm_acceptance import review_binding_issue
   from openpilot.starpilot.lateral.controller_selection import read_selection
@@ -103,13 +106,25 @@ def _finding_review(report, params, cache):
     _, manual_state = load(cp, read_selection(params, cp).mode, params)
     details = (report.get('current') or {}).get('details') or {}
     findings, checked = {}, {}
+    scope = None
+    settings = review_settings(cp, params)
     for name, review, source in details.get('Recorded suggestion assessments', ())[:len(ROUTE_NAMES)]:
       if name not in ROUTE_NAMES:
         continue
       binding = (review, source)
       if binding not in checked:
         try:
-          _, issue = review_binding_issue(cache, review, cp, source)
+          document, issue = review_binding_issue(cache, review, cp, source)
+          if issue is None:
+            assessment = document['assessment']
+            origin = RouteScope(**assessment['current_scope']).validate() if 'current_scope' in assessment else None
+            try:
+              if origin is not None and scope is None:
+                scope = current_scope(cp, params)
+            except (OSError, RuntimeError, ValueError):
+              issue = 'review_parked_configuration_unavailable'
+            else:
+              issue = review_configuration_issue(origin, assessment.get('review_settings_sha256'), scope, settings)
           checked[binding] = issue or 'matches_parked_fingerprint'
         except (OSError, ValueError, TypeError, KeyError):
           checked[binding] = 'assessment_unavailable'

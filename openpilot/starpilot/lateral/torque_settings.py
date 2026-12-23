@@ -109,6 +109,12 @@ def _number(raw: bytes | None) -> float | None:
   return value
 
 
+def matches_vehicle_value(value: float, supplied: float) -> bool:
+  # Preserve previously inactive overrides, including when float32 and decimal
+  # representations of the same value fall on opposite sides of a rounding tie.
+  return math.isclose(value, supplied, abs_tol=1e-7) or round(value, 2) == round(supplied, 2)
+
+
 def interpret_legacy(raw: dict[str, bytes | None], basis: tuple[float, float, float], *, fingerprint: str | None = None) -> LegacyChoice:
   """Preserve the old stock-marker and two-decimal CP equality semantics."""
   if not valid_basis(basis):
@@ -124,7 +130,7 @@ def interpret_legacy(raw: dict[str, bytes | None], basis: tuple[float, float, fl
     if value is None:
       result.append(None)
       modes.append(LegacyMode.ABSENT)
-    elif round(value, 2) == round(stock, 2) or marker is not None and math.isclose(value, marker, abs_tol=1e-6):
+    elif matches_vehicle_value(value, stock) or marker is not None and math.isclose(value, marker, abs_tol=1e-6):
       result.append(None)
       modes.append(LegacyMode.STOCK)
     else:
@@ -279,7 +285,7 @@ def resolve_document(profiles: dict[str, PlatformProfile], fingerprint: str,
       low, high = bounds(basis, field, fingerprint=fingerprint)
       if choice.custom_value is None or not low <= choice.custom_value <= high:
         raise ValueError("Out-of-range torque profile")
-      result.append(None if round(choice.custom_value, 2) == round(basis[0 if field == "factor" else 2], 2) else choice.custom_value)
+      result.append(None if matches_vehicle_value(choice.custom_value, basis[0 if field == "factor" else 2]) else choice.custom_value)
     else:
       result.append(None)
   return result[0], result[1], False
