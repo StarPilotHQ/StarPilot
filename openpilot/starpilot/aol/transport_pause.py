@@ -62,6 +62,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.sequence = 0
     self.subaru_paddle_denial = None
     self.subaru_paddle_eps_ns = 0
+    self.subaru_paddle_off = None
     self.signature = None
     self.lateral_events_ns = 0
     self.lateral_events = ()
@@ -1129,6 +1130,7 @@ class TransportPauseFeedback(HondaTransportPause):
         self.subaru_braked_main = None
         self.subaru_paddle_denial = None
         self.subaru_paddle_eps_ns = 0
+        self.subaru_paddle_off = None
         self.subaru_eps_brake_event_ns = 0
       stamp = int(sm.logMonoTime['aolAxisState'])
       reason = str(axis.faultReason)
@@ -1690,6 +1692,14 @@ class TransportPauseFeedback(HondaTransportPause):
           self.longitudinal_cancel_ns = int(cancel_source_ns)
           self.last_cancel_source_ns = int(cancel_source_ns)
         self.source_retention_started_ns = 0
+        if brand == 'subaru' and latched and not cp.openpilotLongitudinalControl:
+          from openpilot.starpilot.car.subaru.aol import known_paddle_pause
+          from openpilot.starpilot.car.subaru.paused_intent import native_off
+          if (known_paddle_pause(cp, cs) and not any(signature[9:13]) and axis.nativeAcknowledged and
+              native_off(native) and cs.cruiseState.available and not cs.cruiseState.enabled):
+            self.subaru_paddle_off = now_ns, signature[14:16]
+          elif cs.gearShifter != structs.CarState.GearShifter.drive:
+            self.subaru_paddle_off = None
         self.healthy_feedback_ns = now_ns
         self.healthy_native_ns = int(native.observedMonoTime) if native is not None else 0
         self.healthy_inventory = ((native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory))
@@ -1717,6 +1727,7 @@ class TransportPauseFeedback(HondaTransportPause):
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
           self.subaru_paddle_eps_ns = 0
+          self.subaru_paddle_off = None
           self.subaru_eps_brake_event_ns = 0
           self.lag_withdrawal_ns = 0
           self.cold_main_wait_ns = 0

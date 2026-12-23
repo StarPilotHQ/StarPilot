@@ -34,7 +34,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
                                                                       angle_continuation=0, stopped_source_gap=False, paused_eps=0,
                                                                       eps_clear_join=0, eps_clear_axis_first=False, stop_creep_eps=0, cold_stop=False):
   angle_handoff = fixed_angle_handoff or vm_angle_handoff
-  paddle_eps_end = {1: 233, 2: 317, 3: 176}.get(paddle_eps, 0)
+  paddle_eps_start = 186 if paddle_eps == 4 else 165 + paddle_eps
+  paddle_eps_end = {1: 233, 2: 317, 3: 176, 4: 225}.get(paddle_eps, 0)
   fw = firmware_records(candidate, FW_VERSIONS, 'subaru') if firmware is None else firmware
   rows = []
   if candidate == CAR.SUBARU_IMPREZA_2025 and firmware is None:
@@ -93,6 +94,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
       pending_eps_event = None
       for elapsed, tick in enumerate(ticks):
         now = base + elapsed * 10_000_000 + (22_504_479 if deadline_gap and elapsed >= gap_tick else 0)
+        if paddle_eps == 4 and tick >= paddle_eps_start:
+          now += 1_000_000  # EPS onset 11 ms after Drive.
         if eps_clear_join and tick >= 102:
           now -= 1_300_000  # Recorded recovery arrives 8.7 ms after its previous CS.
         if stopped_feedback_gap and elapsed >= 131:
@@ -112,7 +115,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         temporary = not (exit_gear or paddle_eps) and not guard_brake_release and 225 <= tick < 260
         main = (paddle_eps or exit_tick >= 310 and exit_gear or not 310 <= tick < 350) and (tick >= 30 or not main_only)
         if paddle_eps:
-          temporary |= 165 + paddle_eps <= tick < paddle_eps_end
+          temporary |= paddle_eps_start <= tick < paddle_eps_end
           brake |= paddle_eps == 2 and 155 <= tick < paddle_eps_end + 5
         stopped = stop_resume and (125 <= tick < 135 if hard_stop_native_first or host_first_stop or stop_creep_eps else 185 <= tick < 195)
         if stopped_source_gap == 2 and stopped:
@@ -210,6 +213,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
             values['Steering_Torque']['Steer_Warning'] = int(137 <= tick < 148 or temporary)
         if camera_hud and candidate in FROGGER_ANGLE_SIBLINGS:
           values['ES_LKAS_Alert'] = {'LKAS_Alert': 25, 'LKAS_HUD_Lights': 0}
+        if paddle_eps == 4 and tick == paddle_eps_end - 1:
+          values['Throttle']['Throttle_Pedal'] = 100
         incoming = stream.frames(values, tick=tick)
         if source_outage:
           pending_host_can.append((now, incoming))
@@ -506,7 +511,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         if stop_creep_eps and 135 <= tick < 148:
           assert row['cardLatch'] and row['armed'] and not row['lat'] and not row['long'], ('SUBARU_STOP_CREEP_EPS_LOST_INTENT', row)
           assert all(not frame['request'] and frame['output'] == 0 and frame['nativeAccepted'] for frame in row['steering']), row
-        if paddle_eps and 165 + paddle_eps <= tick < paddle_eps_end:
+        if paddle_eps and paddle_eps_start <= tick < paddle_eps_end:
           assert row['cardLatch'] and row['armed'] and not row['lat'] and row['permission'] == 0, row
           assert all(not frame['request'] and frame['output'] == 0 for frame in row['steering']), row
         if paddle_eps and tick == paddle_eps_end + 25:
@@ -896,7 +901,7 @@ def test_actual_crosstrek_paddle_exit_gear(subaru_native_pair, tmp_path, gear, d
     manual_phase=5 if tick < 185 else 0, exit_duration=duration, exit_tick=tick, crawl=True, preferences={'SubaruSNG': True})
 
 
-@pytest.mark.parametrize("pedal", (1, 2, 3), ids=("gas", "brake", "clears-in-manual"))
+@pytest.mark.parametrize("pedal", (1, 2, 3, 4), ids=("gas", "brake", "clears-in-manual", "starts-after-drive"))
 def test_actual_crosstrek_paddle_eps_pause(subaru_native_pair, tmp_path, pedal):
   test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
     CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, manual_ratio=145, paddle_eps=pedal,

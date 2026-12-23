@@ -207,12 +207,17 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
   from openpilot.starpilot.car.subaru.aol import known_paddle_pause
   previous = feedback.signature
   paddle = known_paddle_pause(cp, state)
-  # Keep the OFF proof through the same warning if the driver returns to Drive before it clears.
+  # Drive can precede the warning by one frame while a new LAT request still has no grant.
+  off = feedback.subaru_paddle_off
+  exiting = bool(off and state.gearShifter == structs.CarState.GearShifter.drive and
+                 0 < off[0] <= now_ns <= off[0] + AXIS_MAX_AGE_NS and off[1] == (producer, int(axis.intentIntegrityEpoch)))
   last_paddle_eps = getattr(feedback, 'subaru_paddle_eps_ns', 0)
   held_off = (0 < last_paddle_eps <= now_ns <= last_paddle_eps + AXIS_MAX_AGE_NS and
               (paddle or state.gearShifter == structs.CarState.GearShifter.drive))
-  paddle_eps = (paddle and state.steerFaultTemporary) or held_off
-  if paddle_eps and (previous is None or any(previous[9:13]) or axis.desiredLateral or axis.lateralActive):
+  paddle_eps = ((paddle or exiting) and state.steerFaultTemporary) or held_off
+  if paddle_eps and (previous is None or previous[9] or axis.lateralActive or
+                     axis.desiredLateral and not (exiting and axis.nativeAcknowledged) or
+                     previous[11] and not (previous[13] and (exiting or held_off))):
     return False
   if (not qualified(cp, marked_only=True) or cp.openpilotLongitudinalControl or
       not latched or feedback.failed or feedback.paused or
@@ -241,7 +246,7 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
   pending = feedback.pending_event
   matched = axis.faultEventMonoTime == event_ns <= stamp
   joined_event = max(axis.faultEventMonoTime, event_ns)
-  paddle_onset = bool(paddle and not restriction and not pending and
+  paddle_onset = bool((paddle or exiting) and not restriction and not pending and
     0 < min(axis.faultEventMonoTime, event_ns) == previous[6] < joined_event <= now_ns and
     now_ns - joined_event <= AXIS_MAX_AGE_NS)
   joining = paddle_onset or bool(0 < restriction and previous[6] in (restriction, pending) and

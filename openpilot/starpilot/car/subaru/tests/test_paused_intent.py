@@ -421,6 +421,28 @@ def test_subaru_paddle_eps_onset_preserves_only_the_off_intent(axis_first, hard_
     assert (leases(feedback), feedback.healthy_feedback_ns, feedback.healthy_native_ns) == before
 
 
+@pytest.mark.parametrize('case', ('fresh', 'expired', 'wrong_epoch', 'native_grant', 'active', 'main_off', 'permanent', 'cancel'))
+def test_paddle_exit_eps_requires_fresh_matching_off_pause(case):
+  from openpilot.starpilot.car.subaru.paused_intent import retain_paused_restriction
+  cp, state, feedback, sm, native, stamp = paused_case()
+  state.gasPressed = True
+  feedback.subaru_paddle_off = stamp - (30_000_001 if case == 'expired' else 21_000_000), (PRODUCER, int(case == 'wrong_epoch'))
+  if case == 'native_grant':
+    native_change(sm, native, requestedLateral=True, lateralAllowed=True)
+  elif case == 'active':
+    change(sm, 'aolAxisState', lambda axis: setattr(axis, 'lateralActive', True))
+  elif case == 'main_off':
+    state.cruiseState.available = False
+  elif case == 'permanent':
+    state.steerFaultPermanent = True
+  elif case == 'cancel':
+    state.buttonEvents = [{'type': 'cancel', 'pressed': True}]
+  before = leases(feedback)
+  assert retain_paused_restriction(feedback, sm, cp, state, sm['aolAxisState'], stamp, stamp,
+    latched=True, producer=PRODUCER) == (case == 'fresh')
+  assert leases(feedback) == before
+
+
 def denial_case(withdrawn, *, sig_src_offset_ms=0, sig_ack=True):
   """One manumatic entry, evaluated 22 ms after the entry carState.
 
