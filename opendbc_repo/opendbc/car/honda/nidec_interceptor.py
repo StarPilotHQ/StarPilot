@@ -107,12 +107,15 @@ class NidecInterceptor:
       # command unchanged and fade the extra pedal as the car responds.
       speed = CS.out.vEgo
       if 0. < speed < 5.:
-        assist = np.interp(speed, [0., 1., 5.], [0., .15, 0.])
-        shortfall = np.clip(min(gas_error, .9 - CS.out.aEgo) / .4, 0., 1.)
+        # Carry the bounded assist through the rolling deficit before PID headroom returns.
+        demand = np.interp(gas, [.2, .3], [0., 1.]) * np.interp(speed, [2.3, 3.], [0., 1.])
+        assist = .15 * min(speed, 1., (5. - speed) / (4. - 2.5 * demand))
+        ceiling = .9 + .5 * demand
+        shortfall = np.clip(min(gas_error, ceiling - CS.out.aEgo) / .4, 0., 1.)
         gas += min(.025, gas * assist * shortfall) / gas_mult
       elif 5. <= speed < 14.:
         # Avoid stacking the speed ramp with restored learned gain and PID headroom.
-        trim = np.interp(speed, [5., 10., 14.], [0., .30, 0.])
+        trim = np.interp(speed, [5., 8., 10., 14.], [0., .45, .45, 0.])
         gas -= trim * max(0., gas - .18)
     if launch:
       # Keep reductions and fade learned increases back in as the low-speed pedal map ends.

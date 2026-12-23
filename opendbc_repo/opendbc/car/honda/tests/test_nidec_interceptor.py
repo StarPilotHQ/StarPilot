@@ -244,11 +244,16 @@ def test_odyssey_rolling_pedal_response():
   assert pedal(1., .5, .25) == pytest.approx(.46 * .25 + .025)
   assert pedal(1., .9, .25) == pytest.approx(.46 * .25)
   assert pedal(1., .6, .1) == pytest.approx(.46 * .1)
+  assert pedal(2., 1., .33) == pytest.approx(.52 * .33)
+  assert pedal(3., 1., .33) == pytest.approx(.58 * .33 + .025)
+  assert pedal(3., 1.4, .33) == pytest.approx(.58 * .33)
+  assert pedal(3., 1., .2) == pytest.approx(.58 * .2)
   assert pedal(5., 1., .4) == pytest.approx(.7 * .4)
-  assert pedal(10., 2., .4) == pytest.approx(.4 - .30 * (.4 - .18))
+  assert pedal(8., 1.6, .4) == pytest.approx(.88 * (.4 - .45 * (.4 - .18)))
+  assert pedal(10., 2., .4) == pytest.approx(.4 - .45 * (.4 - .18))
   assert pedal(10., .5, .15) == pytest.approx(.15)
   assert pedal(14., 1., .4) == pytest.approx(.4)
-  for speed in (1., 5., 7., 10., 12., 14.):
+  for speed in (1., 2., 3.5, 5., 7., 8., 10., 12., 14.):
     commands = [pedal(speed, .5, i / 100.) for i in range(51)]
     assert commands == sorted(commands)
   cs.out.brakePressed = True
