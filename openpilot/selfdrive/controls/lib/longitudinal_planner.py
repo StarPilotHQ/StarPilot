@@ -52,6 +52,7 @@ from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_own
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
+from openpilot.starpilot.longitudinal.lead_gap_use import lead_gap_use_owner
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
 from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 
@@ -177,6 +178,7 @@ class LongitudinalPlanner:
     self.kona_distance_handoff = self.force_stop_distance_braking and kona_eligible(CP)
     self.lane_change_gap = LaneChangeGap()
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
+    self.lead_gap_use = lead_gap_use_owner(CP, dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -381,11 +383,18 @@ class LongitudinalPlanner:
                      "ev6_default": ev6_default, "compensation_m": compensation, "mpc_input_m": stopped_gap + compensation})
       self.last_gap_setting = gap_setting
       self.next_gap_log_ns = sample_now_ns + 5_000_000_000
+    mpc_follow = follow if follow is not None else profile_follow
+    lead_brake_scales = (1.0, 1.0)
+    if self.lead_gap_use is not None:
+      mpc_follow, lead_brake_scales = self.lead_gap_use.update(
+        v_ego, (sm['radarState'].leadOne, sm['radarState'].leadTwo), selected_follow,
+        active=not (reset_state or force_decel or self.force_stop_plan.forcing or sm['carState'].gasPressed or sm['carState'].brakePressed))
     self.mpc.update(sm['radarState'], personality=personality,
-                    follow_seconds=follow if follow is not None else profile_follow,
+                    follow_seconds=mpc_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
                     extra_stopped_gap_m=stopped_gap, stop_compensation_m=compensation,
-                    stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history))
+                    stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history),
+                    lead_brake_scales=lead_brake_scales)
 
     # MPC has selected the actual follow time for this model cycle. Its solve
     # does not use the Curve cruise cap, so a provider may now evaluate the

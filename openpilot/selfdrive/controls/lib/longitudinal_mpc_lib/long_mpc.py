@@ -545,7 +545,7 @@ class LongitudinalMpc:
     a_lead_traj = a_lead * np.exp(-a_lead_tau * T_IDXS_SQUARED/2.)
     return integrate_lead(x_lead, v_lead, a_lead_traj)
 
-  def process_lead(self, lead, model_lead=None, *, model_v_ego=None):
+  def process_lead(self, lead, model_lead=None, *, model_v_ego=None, brake_scale: float = 1.0):
     v_ego = self.x0[1]
     model_path = build_model_lead_trajectory(model_lead, lead, v_ego, model_v_ego)
     if model_path is not None:
@@ -565,7 +565,8 @@ class LongitudinalMpc:
     x_lead = clip_float64(x_lead, min_x_lead, 1e8)
     v_lead = clip_float64(v_lead, 0.0, 1e8)
     if present:
-      return self.extrapolate_lead(x_lead, v_lead, clip_float64(lead.aLeadK, -10., 5.), lead.aLeadTau)
+      a_lead = clip_float64(lead.aLeadK, -10., 5.)
+      return self.extrapolate_lead(x_lead, v_lead, a_lead * brake_scale if a_lead < 0. else a_lead, lead.aLeadTau)
 
     # The placeholder has zero acceleration. Preserve the same cumulative distance steps.
     trajectory = np.empty((len(T_DIFFS), 2))
@@ -575,7 +576,8 @@ class LongitudinalMpc:
 
   def update(self, radarstate, personality=log.LongitudinalPersonality.standard,
              *, follow_seconds: float | None = None, acceleration_max: float | None = None, stop_line_m: float | None = None, faster_takeoffs: bool = False,
-             modelV2=None, extra_stopped_gap_m: float = 0.0, stop_compensation_m: float = 0.0):
+             modelV2=None, extra_stopped_gap_m: float = 0.0, stop_compensation_m: float = 0.0,
+             lead_brake_scales: tuple[float, float] = (1.0, 1.0)):
     t_follow = get_T_FOLLOW(personality)
     if follow_seconds is not None and math.isfinite(follow_seconds) and 0.5 <= follow_seconds <= 3.0:
       t_follow = follow_seconds
@@ -585,12 +587,20 @@ class LongitudinalMpc:
     model_v_ego = velocity[0] if len(velocity) else None
     lead_xv_0 = self.process_lead(radarstate.leadOne, model_leads[0] if len(model_leads) > 0 else None, model_v_ego=model_v_ego)
     lead_xv_1 = self.process_lead(radarstate.leadTwo, model_leads[1] if len(model_leads) > 1 else None, model_v_ego=model_v_ego)
+    # The collision warning below keeps each lead's full measured braking.
+    planned_xv_0, planned_xv_1 = lead_xv_0, lead_xv_1
+    if lead_brake_scales[0] < 1.0:
+      planned_xv_0 = self.process_lead(radarstate.leadOne, model_leads[0] if len(model_leads) > 0 else None, model_v_ego=model_v_ego,
+                                       brake_scale=lead_brake_scales[0])
+    if lead_brake_scales[1] < 1.0:
+      planned_xv_1 = self.process_lead(radarstate.leadTwo, model_leads[1] if len(model_leads) > 1 else None, model_v_ego=model_v_ego,
+                                       brake_scale=lead_brake_scales[1])
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
     # and then treat that as a stopped car/obstacle at this new distance.
-    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
-    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
+    lead_0_obstacle = planned_xv_0[:,0] + get_stopped_equivalence_factor(planned_xv_0[:,1])
+    lead_1_obstacle = planned_xv_1[:,0] + get_stopped_equivalence_factor(planned_xv_1[:,1])
 
     # Validate the user setting and the vehicle's low-speed roll allowance independently.
     if type(extra_stopped_gap_m) not in (int, float) or not 0.0 <= extra_stopped_gap_m <= 3.048:
@@ -600,9 +610,9 @@ class LongitudinalMpc:
     if extra_stopped_gap_m > 0.0:
       # Shift only lead obstacles; physical trajectories still own collision warnings.
       if radarstate.leadOne.present:
-        lead_0_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_0[:, 1] / 5.0, 0.0, 1.0)
+        lead_0_obstacle -= extra_stopped_gap_m * np.clip(1.0 - planned_xv_0[:, 1] / 5.0, 0.0, 1.0)
       if radarstate.leadTwo.present:
-        lead_1_obstacle -= extra_stopped_gap_m * np.clip(1.0 - lead_xv_1[:, 1] / 5.0, 0.0, 1.0)
+        lead_1_obstacle -= extra_stopped_gap_m * np.clip(1.0 - planned_xv_1[:, 1] / 5.0, 0.0, 1.0)
 
     # Only the nearest obstacle at each horizon step enters the solver.
     nearest = np.minimum(lead_0_obstacle, lead_1_obstacle)
