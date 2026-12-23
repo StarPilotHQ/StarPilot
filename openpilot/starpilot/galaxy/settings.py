@@ -160,7 +160,7 @@ def _onroad_preference(page: str, key: str) -> bool:
   # their owners independently recheck that requirement at commit time.
   return bool(page not in ("starport_options", "power") and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
-    "ToyotaDashDistanceSync", "reset_profiles", "curve_reset", "slc_reset",
+    "ToyotaDashDistanceSync", "ToyotaFarRadarLead", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset",
   ) and not is_long_confirm_action(key) and not key.startswith("torque_repair:"))
 

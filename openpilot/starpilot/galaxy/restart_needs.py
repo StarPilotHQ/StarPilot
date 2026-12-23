@@ -63,6 +63,7 @@ NEEDS: dict[str, tuple[str, str]] = {
   "VoltSNG": (CAR, ALWAYS),
   "ToyotaAutoHold": (CAR, ALWAYS),
   "ToyotaDashDistanceSync": (CAR, ALWAYS),
+  "ToyotaFarRadarLead": (CAR, ALWAYS),
   "VolkswagenMuteClusterTakeover": (CAR, ALWAYS),
   "AggressiveCoolingEnabled": (CAR, ALWAYS),
   "RemapCancelToDistance": (CAR, ALWAYS),

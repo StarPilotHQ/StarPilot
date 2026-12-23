@@ -3,7 +3,8 @@
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 
 VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
-                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
+                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaFarRadarLead",
+                              "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
@@ -46,6 +47,8 @@ def confirmation_question(request):
     return f"{verb} software cruise after the next startup? Stock ACC keeps pedal control."
   if request.key == "ToyotaDashDistanceSync":
     return f"{verb} matching StarPilot personality to the Toyota dash distance after the next startup?"
+  if request.key == "ToyotaFarRadarLead":
+    return f"{verb} early radar detection after the next startup? Incorrect detections may cause unexpected braking."
   if request.key == "ToyotaEnhancedBsm":
     return f"{verb} Enhanced Blind Spot Monitoring after the next startup?"
   if request.key == "SNGHack":

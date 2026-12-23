@@ -40,6 +40,12 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
     row = self._bool_row("ToyotaDashDistanceSync", "Match Toyota Dash Distance", configurable and parked and self.authority("parked_preferences"),
                          "Use the factory distance button to select your StarPilot driving personality. Applies after the next startup.")
     rows.append(replace(row, available=row.available and self._readable("ToyotaDashDistanceSync"), capability=gap_capability))
+  far_capability = self._far_lead_capability()
+  if far_capability is not None:
+    row = self._bool_row("ToyotaFarRadarLead", "Early Radar Lead (Experimental)", configurable and parked and self.authority("parked_preferences"),
+                         "Let StarPilot slow for moving vehicles ahead before camera confirmation at highway speeds. " +
+                         "False detections can cause unexpected braking. Inactive with vision-only ACC. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable(row.key), capability=far_capability))
   bsm_capability = self._enhanced_bsm_capability()
   if bsm_capability is not None:
     row = self._bool_row("ToyotaEnhancedBsm", "Enhanced Blind Spot Monitoring",

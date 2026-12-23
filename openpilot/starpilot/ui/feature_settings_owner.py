@@ -556,17 +556,22 @@ class FeatureSettingsOwner:
     cp = self.vehicle_params()
     return (cp.carFingerprint, cp.carVin, int(cp.flags)) if supported(cp) else None
 
-  def _apply_toyota_dash_gap(self, request):
+  def _far_lead_capability(self):
+    from openpilot.starpilot.car.toyota.far_lead import supported
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if supported(cp) else None
+
+  def _apply_toyota_preference(self, request, capability):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
 
     def authorized():
       return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
-              request.capability is not None and request.capability == self._toyota_dash_gap_capability() and
+              request.capability is not None and request.capability == capability() and
               self.authority("parked_preferences") and request.expected in (None, b"0", b"1"))
 
-    return commit_exact(self.params, key="ToyotaDashDistanceSync", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
-                        expected=request.expected, authorized=authorized, temp_prefix=".toyota-dash-gap-").verified
+    return commit_exact(self.params, key=request.key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".toyota-pref-").verified
 
   def _enhanced_bsm_capability(self) -> tuple | None:
     from opendbc.car.toyota.enhanced_bsm import supported
@@ -1536,7 +1541,9 @@ class FeatureSettingsOwner:
     if key == "SNGHack":
       return self._apply_toyota_sng(request)
     if key == "ToyotaDashDistanceSync":
-      return self._apply_toyota_dash_gap(request)
+      return self._apply_toyota_preference(request, self._toyota_dash_gap_capability)
+    if key == "ToyotaFarRadarLead":
+      return self._apply_toyota_preference(request, self._far_lead_capability)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":
