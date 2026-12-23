@@ -677,13 +677,15 @@ class GlobalRuntime:
         desired_curvature=desired_curvature,
         curvature_limited=curvature_limited,
         lat_delay=lat_delay,
-        capture_turn_signals=getattr(self.controller, "accord_center_friction", False),
+        capture_turn_signals=getattr(self.controller, "accord_center_friction", False) or getattr(self.controller, "ch3_active", False),
       ) + (
         ('control_frame', float(self.frame_sequence)),
         ('raw_model_curvature', float(raw_model_curvature)),
         ('model_source_ns.high', float(int(model_source_ns) >> 32)),
         ('model_source_ns.low', float(int(model_source_ns) & 0xFFFFFFFF)),
       )
+      if getattr(self.controller, "ch3_active", False):
+        self.replay_inputs += (("ch3_active", 1.),)
       # Original receipt metadata only. No controller update, model, new native
       # permission or full checkpoint is produced here.
       provenance = getattr(self.controller, 'native_learning_provenance', ())

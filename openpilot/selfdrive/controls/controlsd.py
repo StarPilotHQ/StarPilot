@@ -777,8 +777,9 @@ class Controls:
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
-        self.LaC.chronos_active = (self.volkswagen_smoothing.chronos_active and not model_v2.big and
-                                           model_checks_ok)
+        valid_small = not model_v2.big and model_checks_ok
+        self.LaC.chronos_active = self.volkswagen_smoothing.chronos_active and valid_small
+        self.LaC.ch3_active = self.volkswagen_smoothing.ch3_active and valid_small
 
     if self.highway_smoothing_supported:
       preferences = getattr(self, "live_steering_preferences", None)
