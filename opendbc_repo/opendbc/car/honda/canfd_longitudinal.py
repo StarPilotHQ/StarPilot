@@ -323,8 +323,8 @@ class CanfdBoschLongitudinal:
 
   Same interface as BoschLongitudinal (observe_orientation, update, set_factors, bosch_gas_factor,
   bosch_wind_factor), so StarPilot's BoschLearningParams persists the gas and wind factors. set_gas_alpha and
-  gas_alpha add the learned gas offset, which BoschLearningParams persists too (HondaGasAlphaParams), as the
-  source does, so each drive starts from the last one's offset instead of relearning it from 0."""
+  gas_alpha add the learned gas offset, which BoschLearningParams persists too (in its own file, not a Params key),
+  as the source does, so each drive starts from the last one's offset instead of relearning it from 0."""
 
   GAS_LEARN_SPEED = 50.0
   WIND_LEARN_SPEED = 1000.0
