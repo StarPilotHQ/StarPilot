@@ -26,6 +26,7 @@ class UnifiedSpeedPresentation:
   posted_retained: bool = False
   limit_in_use: bool = False
   offset_configured: bool = False
+  held_after_rejection: bool = False
 
   @property
   def max_status(self) -> str:
@@ -151,5 +152,7 @@ def resolve_unified_speed(state, *, confirmation=False) -> UnifiedSpeedPresentat
     pending=pending, active_side=('limit' if slc_limiting else 'max') if state.cruise_active else 'none',
     status=status, proposal_text=speed(proposal), override_text=override, posted_retained=posted_retained,
     limit_in_use=limit_in_use,
+    held_after_rejection=bool(using_accepted and obs.status in ('rejected', 'driver_reject', 'timeout_reject') and
+                              str(obs.kind) == 'valid' and positive(obs.speed_limit_mps) and speed(obs.speed_limit_mps) != speed(posted)),
     offset_configured=state.slc_offset_schedule is not None and
                       offset_for_limit(posted, state.slc_offset_schedule) not in (None, 0.))
