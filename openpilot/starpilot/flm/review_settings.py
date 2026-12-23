@@ -16,6 +16,15 @@ def same_review_controller(previous, current, *, same_fingerprint):
   return replace(previous, persistent_source_epoch=current.persistent_source_epoch) == current
 
 
+def review_configuration_issue(previous, origin_settings, current, settings):
+  settings_match = origin_settings is not None and origin_settings == settings
+  if origin_settings is not None and not settings_match:
+    return 'review_steering_settings_changed'
+  if previous is not None and not same_review_controller(previous, current, same_fingerprint=settings_match):
+    return 'review_controller_changed'
+  return None
+
+
 def review_settings(cp, params):
   from openpilot.starpilot.flm.vehicle_identity import identity_keys
   from openpilot.starpilot.lateral.torque_settings import LEGACY_KEYS, MAX_DOCUMENT_BYTES
