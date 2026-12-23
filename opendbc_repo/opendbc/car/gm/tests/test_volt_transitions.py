@@ -705,14 +705,14 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         ci.CC.camera_pedal_input = SimpleNamespace(update=lambda now: True)
         ci.CC.volt_sng = True
         ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now: True)
-        for i in range(21 if interrupt == 'none' else 5):
-          ci.CC.frame = 4 * i
+        for i in range(-2, 21 if interrupt == 'none' else 5):
+          ci.CC.frame = 4 * (i + 5)
           now += 40_000_000
           cs.camera_pedal_sources = cs.volt_sng_sources = ((now, 100_000_000),) * 8
           cs.pedal_sensor_ts_nanos = now
           if i % 4 == 1:
             cs.volt_ascm_launch_ns = now - 36_000_000
-            cs.volt_ascm_launch_counter = (i - 1) % 4
+            cs.volt_ascm_launch_counter = 1
           # A zero sample 10 ms after receipt is too early to rule out feedback.
           cs.volt_ascm_ecm_ns = now - 26_000_000
           if i == 4:
@@ -742,7 +742,7 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
             elif interrupt == 'missing':
               cs.volt_ascm_launch_ns = 0
             elif interrupt == 'wrong_counter':
-              cs.volt_ascm_launch_counter = 1
+              cs.volt_ascm_launch_counter = 0
             elif interrupt == 'stale':
               cs.pedal_sensor_ts_nanos -= 21_000_000
             elif interrupt == 'rest':
@@ -752,6 +752,10 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
           pedal, = [data for addr, data, _ in sends if addr == 0x200]
           active = i == 0 or (interrupt == 'none' and i in (4, 8, 12))
           self.assertEqual(bool(pedal[4] & 0x80), active, (interrupt, i))
+          self.assertEqual(pedal[4] & 0xf, (i + 5) % 4)
+          if i < 0:
+            self.assertTrue(next(data for addr, data, _ in sends if addr == 0x2CB)[0] & 1)
+            self.assertEqual(ci.CC.volt_ascm_launch_frames, 0)
           if active:
             self.assertEqual(pedal[:4], bytes.fromhex('019b0324'))
             self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
@@ -792,25 +796,25 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         command.enabled = scenario != 'disabled'
         command.longActive = command.enabled and not state.gasPressed
         command.cruiseControl.resume = state.standstill
-        ci.CC.frame = 0
+        ci.CC.frame = 8 if scenario == 'volt_launch' else 0
         _, sends = ci.apply(command.as_reader(), now)
         frames = {a: data for a, data, _ in sends}
         expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch', 'volt_launch')
         self.assertEqual(bool(frames[0x2CB][0] & 1), expected_acc, scenario)
         self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
         if scenario == 'volt_launch':
-          self.assertEqual(frames[0x200], bytes.fromhex('019b03248076'))
+          self.assertEqual(frames[0x200], bytes.fromhex('019b032482cf'))
           # A rejected launch never reached the pedal. Fill the missing
           # counter exactly once with zero, then continue the normal cadence.
           ci.CC.observe_pedal_rejections([(now + 3_000_000, [(0x200, frames[0x200], 192)])])
           _, recovery = ci.apply(command.as_reader(), now + 10_000_000)
-          self.assertEqual([m for m in recovery if m[0] == 0x200], [gmcan.create_pedal_command(ci.CC.packer_pt, 0, 0)])
+          self.assertEqual([m for m in recovery if m[0] == 0x200], [gmcan.create_pedal_command(ci.CC.packer_pt, 0, 2)])
           _, repeated = ci.apply(command.as_reader(), now + 20_000_000)
           self.assertFalse(any(m[0] == 0x200 for m in repeated))
           # A second request before ECM feedback must send neutral.
-          ci.CC.frame = 4
+          ci.CC.frame = 12
           _, retry = ci.apply(command.as_reader(), now + 40_000_000)
-          self.assertIn(gmcan.create_pedal_command(ci.CC.packer_pt, 0, 1), retry)
+          self.assertIn(gmcan.create_pedal_command(ci.CC.packer_pt, 0, 3), retry)
           self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
           self.assertEqual(ci.CC.apply_brake, 0)
           # The pedal pulse ends before the ECU leaves ACC standstill.
