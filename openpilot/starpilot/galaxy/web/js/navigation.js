@@ -13,6 +13,7 @@ import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
 import { ChoiceGroup, SourceCompare } from "./navigation-setup.js"
 import { sliderFill } from "./slider.js"
+import { CarPlayKey } from "./carplay-key.js"
 
 export function searchUuid() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID()
@@ -54,6 +55,8 @@ export function validNavigation(value) {
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
     (value.arrivalSpots === undefined || typeof value.arrivalSpots === "boolean") &&
+    (value.phoneNavigation === undefined || typeof value.phoneNavigation === "boolean") &&
+    (value.phoneTurnHelp === undefined || typeof value.phoneTurnHelp === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
@@ -317,7 +320,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare, CarPlayKey },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -741,6 +744,21 @@ export const NavigationPage = {
             <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
             </template>
           </div>
+        </section>
+        <section v-if="data" class="gx-card gx-navigation__section">
+          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Follow Waze / CarPlay navigation</strong>
+            <small class="gx-note">Start a route in Waze or Apple Maps on your iPhone and the comma follows its turns over wireless CarPlay. <template v-if="data.phoneTurnHelp === false">On this car it only shows the turns; it does not slow down for them or start them.</template><template v-else>Turn slowdowns and turn help only act when the offline map finds the same turn ahead.</template> A comma route always comes first.</small></span>
+            <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Follow Waze / CarPlay navigation" :checked="!!data.phoneNavigation" :disabled="!available"
+              @change="$event.target.checked=!!data.phoneNavigation; reportSave(() => client.action('configure', {patch: {phoneNavigation: !data.phoneNavigation}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+          <template v-if="data.phoneNavigation">
+            <p class="gx-note">Needs the Galaxy hotspot on, your iPhone paired with the comma over Bluetooth, and the CarPlay key below.</p>
+            <p v-if="data.carplayGuidance" class="gx-navigation__gps-status" role="status">
+              <span class="gx-starport-pill" :class="data.carplayGuidance.state === 'active' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">CarPlay: {{ data.carplayGuidance.message || data.carplayGuidance.state }}</span>
+              <small v-if="data.carplayGuidance.app" class="gx-note">Guidance from {{ data.carplayGuidance.app }}{{ data.carplayGuidance.supported === false ? ' (this app does not share turns)' : '' }}</small>
+            </p>
+            <p v-if="data.phoneNavigationStatus?.instruction" class="gx-navigation__instruction">{{ data.phoneNavigationStatus.instruction }}</p>
+            <CarPlayKey v-if="mode === 'local'" :unauthorized="unauthorized" />
+          </template>
         </section>
         <section v-if="data?.arrivalSpots !== undefined" class="gx-card gx-navigation__section">
           <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Remember where I park</strong>

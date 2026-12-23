@@ -15,6 +15,11 @@ import { uploadPackage, uploadTimeout, packageInstallChecks, PackageChecks, Pack
   packageInstallComputed, packageInstallMethods, packageInstallState } from "./package-install.js"
 export { uploadPackage, uploadTimeout } from "./package-install.js"
 
+export function onPhoneBrowser() {
+  return typeof navigator !== "undefined" && (navigator.userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+}
+
 const ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/
 const ADAPTER_MODELS = { aawireless: "AAWireless", default: "Motorola MA1", unofficial: "Unofficial dongle" }
 const HEAD_UNIT_APPS = { headunitpad: "HeadunitPad", openheadunit: "Open Headunit" }

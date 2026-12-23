@@ -444,3 +444,12 @@ def test_phone_navigation_setting_is_independent_of_mapbox_and_preserves_destina
 def test_phone_navigation_setting_rejects_non_boolean(owner, value):
   with pytest.raises(ValidationError):
     owner.configure({'phoneNavigation': value}, '0', True)
+
+
+def test_phone_navigation_switches_the_carplay_receiver(owner):
+  from openpilot.common.params import Params
+  params = Params()
+  enabled = owner.configure({'phoneNavigation': True}, '0', True)
+  assert params.get_bool('CarPlayGuidance')
+  owner.configure({'phoneNavigation': False}, enabled['revision'], True)
+  assert not params.get_bool('CarPlayGuidance')
