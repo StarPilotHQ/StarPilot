@@ -31,6 +31,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
                              cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.santa_fe_hybrid = cp.brand == 'hyundai' and cp.carFingerprint == CAR.HYUNDAI_SANTA_FE_HEV_2022
     self.santa_fe_demand = None
+    self.santa_fe_error = FirstOrderFilter(0., .35, self.dt) if self.santa_fe_hybrid else None
     self.crosstrek_city = bool(cp.pcmCruise and not cp.openpilotLongitudinalControl and
                                crosstrek_oscillation_eps(cp.carFingerprint, cp.carFw))
     self.crosstrek_demand = None
@@ -58,9 +59,11 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
       self.crosstrek_demand = abs(curvature) * cs.vEgo ** 2 if (
         active and hands_off and not (safety_limited or curvature_limited or cs.brakePressed)) else None
-    if self.santa_fe_hybrid:
+    if self.santa_fe_error is not None:
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
       self.santa_fe_demand = abs(curvature) * cs.vEgo ** 2 if active and hands_off and not curvature_limited else None
+      if self.santa_fe_demand is None or safety_limited:
+        self.santa_fe_error.x = 0.
     if self.odyssey_modified:
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
       self.odyssey_demand = abs(curvature) * cs.vEgo ** 2 if active and hands_off and not curvature_limited else None
@@ -143,6 +146,18 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     return error * self.feedback_scale
 
   def feedforward_context(self, value, setpoint, jerk, measurement, speed):
+    if self.santa_fe_error is not None and self.santa_fe_demand is not None:
+      # Trim persistent tracking error without winding up the integrator or chasing reversals.
+      error = setpoint - measurement
+      demand = max(abs(setpoint), self.santa_fe_demand)
+      eligible = speed > 16. and demand < .9 and abs(jerk) < .35
+      if not eligible or self.santa_fe_error.x * error <= 0.:
+        self.santa_fe_error.x = 0.
+      if eligible:
+        sustained = min(abs(error), abs(self.santa_fe_error.update(clip_scalar(error, -.12, .12))))
+        weight = interp(speed, (16., 26.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
+        weight *= interp(abs(jerk), (.12, .35), (1., 0.))
+        value += copysign(weight * clip_scalar(.16 * (sustained - .035), 0., .010), error)
     demand = self.prius_demand
     if demand is None:
       return super().feedforward_context(value, setpoint, jerk, measurement, speed)

@@ -195,3 +195,25 @@ def test_santa_fe_hybrid_curve_friction_preview(direction, motion):
   assert policy.jerk_deadzone(target, jerk, target, 12.) == 0.
   assert policy.jerk_deadzone(.1, jerk, .1, 25.) == 0.
   assert policy.jerk_deadzone(1.3, jerk, 1.3, 25.) == 0.
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_santa_fe_hybrid_sustained_error(direction):
+  cp = CarInterface.get_params(CAR.HYUNDAI_SANTA_FE_HEV_2022, gen_empty_fingerprint(), [], False, False, False).as_reader()
+  policy = selected_policy(LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT))
+  target = direction * .30
+  assert policy.feedforward_context(target, target, 0., 0., 27.) == target
+  policy.santa_fe_demand = .30
+  for speed, jerk in ((16., 0.), (27., .35), (27., -.35)):
+    for _ in range(100):
+      assert policy.feedforward_context(target, target, jerk, 0., speed) == target
+  for _ in range(100):
+    assert policy.feedforward_context(target, target, 0., target - direction * .03, 27.) == target
+  for _ in range(100):
+    result = policy.feedforward_context(target, target, 0., 0., 27.)
+  assert result == pytest.approx(target + direction * .01)
+  assert policy.feedforward_context(target, target, 0., target * 2, 27.) == target
+  assert policy.feedforward_context(target, target, 0., 0., 27.) == target
+  policy.santa_fe_demand = .95
+  for _ in range(100):
+    assert policy.feedforward_context(target, target, 0., 0., 27.) == target
