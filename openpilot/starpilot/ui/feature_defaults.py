@@ -22,6 +22,7 @@ BOOL_DEFAULTS = {
   "ToyotaDashDistanceSync": False,
   "ToyotaEnhancedBsm": False,
   "ToyotaFarRadarLead": False,
+  "EarlyRadarLead": False,
   "SubaruSNG": False,
   "SubaruRedneckCruise": False,
   "RedneckCruise": False,
