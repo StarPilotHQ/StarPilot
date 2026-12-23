@@ -243,7 +243,7 @@ static bool hyundai_canfd_fwd_hook(int bus, int addr) {
       if ((bus == 2) && ((addr == 0x110) || (addr == 0x362))) {
         blocked = hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
                   (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
-                   !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+                   !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
       }
       // Original EV9 LONG replaces ADAS radar-track forwarding onto ECAN.
       blocked |= !hyundai_canfd_wind_long && (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
@@ -1390,7 +1390,7 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
             tx &= (hyundai_ev9_long_aol_permission_mask() & 1U) != 0U;
           } else {
             tx &= (controls_allowed && vehicle_moving && hyundai_ordinary_angle_drive &&
-                 !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+                 !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
           }
         }
       }
@@ -1508,7 +1508,7 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
     if (msg->addr == 0x362U) {
       tx &= hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
             (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
-             !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+             !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
     }
     if ((msg->addr != 0x730U) && (msg->addr != 0x1CFU)) {
       const unsigned int len = GET_LEN(msg);

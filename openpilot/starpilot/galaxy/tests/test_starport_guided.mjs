@@ -109,7 +109,8 @@ assert.equal(guidedState({ setup: null, runtime: running("rfcomm") }).show, fals
   assert.equal(guidedState({ setup, runtime: running("waiting_for_usb", { connection: "wired", setup_ladder: stuck }) }).canResetHandshake, false)
   const page = StarPortPage.template
   assert.match(page, /@reset-handshake="resetHandshake"/)
-  assert.match(page, /v-if="canResetHandshake"[^>]*@click="resetHandshake"/)
+  assert.match(page, /v-if="canResetHandshake"[\s\S]*?@click="resetHandshake"/)
+  assert.match(page, /<summary>Troubleshooting<\/summary>/, 'reset tools stay out of the main action row')
   const can = (over) => StarPortPage.computed.canResetHandshake.call({ wired: false, app: "", selected: { address: "A" }, runtime: { setup_ladder: stuck }, ...over })
   assert.equal(can({}), true)
   assert.equal(can({ selected: null }), false)

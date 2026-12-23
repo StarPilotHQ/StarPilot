@@ -258,6 +258,34 @@ def logged_model_load(raw: str) -> ModelLoad | None:
     return None
 
 
+@dataclass(frozen=True)
+class JetlinkLoad:
+  """The model a Jetlink host runs, by its ONNX hash; it has no local artifact or catalog id."""
+  loaded_mono_ns: int
+  sha256: str
+
+
+def recorded_jetlink_message(load: JetlinkLoad) -> str:
+  return json.dumps({'msg': {'event': 'modeld.loaded_jetlink', 'version': 1,
+                    'loadedMonoNs': load.loaded_mono_ns, 'sha256': load.sha256}}, separators=(',', ':'))
+
+
+def logged_jetlink_load(raw: str) -> JetlinkLoad | None:
+  if len(raw) > 8192:
+    return None
+  try:
+    record = json.loads(raw, object_pairs_hook=_pairs)
+  except (ReceiptUnavailable, ValueError, RecursionError):
+    return None
+  payload = record.get('msg') if isinstance(record, dict) else None
+  if not isinstance(payload, dict) or payload.get('event') != 'modeld.loaded_jetlink' or payload.get('version') != 1:
+    return None
+  stamp, digest = payload.get('loadedMonoNs'), payload.get('sha256')
+  if not _positive_int(stamp) or not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
+    return None
+  return JetlinkLoad(stamp, digest)
+
+
 def clear_receipt(path: Path | None = None) -> None:
   """Invalidate a prior run without following the previous file or directory."""
   path = receipt_path() if path is None else path
@@ -397,12 +425,14 @@ class ModelReceiptOwner:
     self.record = record
     self.load = None
     self.pair_load = None
+    self.jetlink_load = None
     self._identity_since_ns = time.monotonic_ns()
     self._last_publication_ns = 0
 
   def start(self) -> None:
     self.load = None
     self.pair_load = None
+    self.jetlink_load = None
     self._identity_since_ns = time.monotonic_ns()
     self._last_publication_ns = 0
     try:
@@ -448,6 +478,7 @@ class ModelReceiptOwner:
       from openpilot.cereal import messaging
       message = messaging.new_message(None, valid=True, logMonoTime=now_ns)
       message.logMessage = (recorded_model_message(self.load) if self.load is not None else
+                            recorded_jetlink_message(self.jetlink_load) if self.jetlink_load is not None else
                             json.dumps({'msg': {'event': 'modeld.identity-unavailable',
                                                 'sinceMonoNs': self._identity_since_ns}}))
       publisher.send('modelIdentity', message)
@@ -479,9 +510,17 @@ class ModelReceiptOwner:
       self.report("log-failed")
     return True
 
+  def loaded_jetlink(self, sha256: str | None) -> bool:
+    """Log-only: `load` and the receipt file describe models on this comma or its Chestnut."""
+    self.start()
+    if not isinstance(sha256, str) or _DIGEST.fullmatch(sha256) is None:
+      self.report("jetlink-identity-unavailable")
+      return False
+    self.jetlink_load = JetlinkLoad(self._identity_since_ns, sha256)
+    return True
 
   def loaded_pair(self, pair, plan_sha256: str) -> bool:
-    self.load = self.pair_load = None
+    self.load = self.pair_load = self.jetlink_load = None
     self._identity_since_ns = time.monotonic_ns()
     self._last_publication_ns = 0
     try:

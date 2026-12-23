@@ -8,6 +8,7 @@ import { SoftwareStatusFeed } from "./software-status.js"
 import { ModelStatusFeed } from "./models.js"
 import { DriveStatsFeed } from "./drive-stats.js"
 import { WeatherVitals } from "./weather.js"
+import { homeShortcuts, shortcuts } from "./shortcuts.js"
 
 // The six lightweight motifs follow the original Galaxy Personal Records row.
 const RECORD_ART = {
@@ -26,6 +27,8 @@ const measure = (value, unit, digits = 0) =>
 const counted = (value, noun) => `${value} ${noun}${value === 1 ? "" : "s"}`
 const distance = (meters, isMetric) => measure(meters === null ? null : meters / (isMetric ? 1000 : 1609.344),
   isMetric ? " km" : " mi", 1)
+const total = (meters, isMetric) => meters !== null && meters / (isMetric ? 1000 : 1609.344) >= 100 ?
+  `${Math.round(meters / (isMetric ? 1000 : 1609.344)).toLocaleString(displayLocale())}${isMetric ? " km" : " mi"}` : distance(meters, isMetric)
 const hours = (seconds) => measure(seconds === null ? null : seconds / 3600, " h", 1)
 const percent = (value) => measure(value, "%")
 const duration = (seconds) => {
@@ -90,14 +93,17 @@ export function driveSummary(feed) {
       average: measure(last.distanceMeters === null || !(last.durationSeconds > 0) ? null : last.distanceMeters / last.durationSeconds * (isMetric ? 3.6 : 2.236936), isMetric ? " km/h" : " mph"),
       model: modelLabel(last.model), distracted: last.distractedMoments === null ? "Unavailable" : String(last.distractedMoments),
       unresponsive: last.unresponsiveMoments === null ? "Unavailable" : String(last.unresponsiveMoments) },
-    totals: { distance: distance(data.totals.distanceMeters, isMetric), duration: hours(data.totals.durationSeconds),
+    totals: { distance: total(data.totals.distanceMeters, isMetric), duration: hours(data.totals.durationSeconds),
       engaged: duration(data.totals.engagedSeconds), drives: data.totals.drives,
-      aol: duration(data.totals.aolSeconds), aolDrives: data.totals.aolDrives ?? 0 },
-    week: { timezone: data.week.timezone || "UTC", distance: distance(data.week.distanceMeters, isMetric), duration: hours(data.week.durationSeconds),
+      engagedRate: percent(data.totals.engagedSeconds === null || !(data.totals.durationSeconds > 0) ? null : data.totals.engagedSeconds / data.totals.durationSeconds * 100),
+      aol: duration(data.totals.aolSeconds), aolDrives: data.totals.aolDrives ?? 0, time: duration(data.totals.durationSeconds),
+      average: data.totals.drives > 0 && data.totals.durationSeconds != null ? duration(data.totals.durationSeconds / data.totals.drives) : "Unavailable",
+      aolRate: percent(data.totals.aolPercent ?? null) },
+    week: { timezone: data.week.timezone || "UTC", unit: isMetric ? "km" : "mi", distance: distance(data.week.distanceMeters, isMetric), duration: hours(data.week.durationSeconds),
       engaged: percent(data.week.engagedPercent), progress: data.week.engagedPercent ?? 0, drives: data.week.drives,
       aol: percent(data.week.aolPercent), aolDrives: data.week.aolDrives ?? 0,
       days: data.week.days.map((day) => ({ date: day.date, label: dayLabel(day.date),
-        distance: distance(day.distanceMeters, isMetric), height: day.distanceMeters === null ? 0 : day.distanceMeters / maximum * 100 })) },
+        distance: distance(day.distanceMeters, isMetric), value: distance(day.distanceMeters, isMetric).replace(/ (km|mi)$/, ""), height: day.distanceMeters === null ? 0 : day.distanceMeters / maximum * 100 })) },
     recent: data.recentDrives.slice(0, 5).map((drive) => ({ ...analysisStatus(drive), routeId: drive.routeId, date: driveDate(drive.startTime, drive.endTime),
       complete: drive.complete, partial: !!drive.partial, ignored: drive.ignored, distance: distance(drive.distanceMeters, isMetric),
       duration: duration(drive.durationSeconds), engaged: percent(drive.engagedPercent), aol: percent(drive.aolPercent), model: modelLabel(drive.model) })),
@@ -150,7 +156,8 @@ export const Home = {
   name: "Home",
   components: { WikiHelp, GxState, GxNotice, LocalAccess, WeatherVitals },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
-    go: { type: Function, required: true } },
+    go: { type: Function, required: true }, destinations: { type: Array, default: () => [] } },
+  emits: ["customize"],
   data: () => ({
     showAllModels: false, activeModel: 0,
     monitor: { snapshot: null, status: "idle", error: "" },
@@ -160,6 +167,7 @@ export const Home = {
   }),
   computed: {
     summary() { return homeSummary(this.monitor, this.model, this.software) },
+    quick() { return homeShortcuts({ destinations: this.destinations, pins: shortcuts.pins, usage: shortcuts.usage }) },
     driving() { return driveSummary(this.drives) },
     visibleModels() { return this.showAllModels ? this.driving?.models || [] : (this.driving?.models || []).slice(0, 6) },
     selectedModel() { return this.driving?.models[this.activeModel] || this.driving?.models[0] || null },
@@ -205,63 +213,72 @@ export const Home = {
       <div class="gx-home__hero gx-page-header">
         <div><h1>Dashboard</h1><p class="gx-note">Your saved drives and current device</p></div><div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="go('/logs/help')">Get help</button><WikiHelp /></div>
       </div>
+      <section v-if="mode === 'local'" class="gx-card gx-home__last gx-card--featured gx-card--flush-header">
+        <div class="gx-section__header"><i class="bi bi-car-front" aria-hidden="true"></i><h2 class="gx-section__title">Last Drive</h2></div>
+        <p v-if="drives.status !== 'ready'" role="status">{{ drives.status === 'loading' ? 'Loading your drives…' : drives.error || 'Drive history is unavailable.' }}</p>
+        <p v-else-if="!driving.last" class="gx-home__subtle">No saved drives yet.</p>
+        <template v-else>
+          <p v-if="!driving.last.complete" class="gx-home__subtle">{{ driving.last.analysisLabel }}</p>
+          <div class="gx-home__four"><div><strong>{{ driving.last.distance }}</strong><span>distance</span></div>
+            <div><strong>{{ driving.last.duration }}</strong><span>duration</span></div>
+            <div><strong>{{ driving.last.engaged }}</strong><span>engaged</span></div>
+            <div><strong>{{ driving.last.average }}</strong><span>avg speed</span></div></div>
+          <div class="gx-home__attention"><span>{{ driving.last.date }}</span>
+            <span :title="driving.last.aol === 'Unavailable' ? 'AOL steering only · Not measured' : driving.last.aol + ' AOL steering only · ' + driving.last.aolDuration">{{ driving.last.aol === 'Unavailable' ? 'AOL not measured' : driving.last.aol + ' AOL' }}</span>
+            <span><i class="bi bi-eye" aria-hidden="true"></i> {{ driving.last.distracted === "Unavailable" ? "Attention data unavailable" : driving.last.distracted + " distracted" }}</span>
+            <span><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ driving.last.unresponsive === "Unavailable" ? "Unresponsive data unavailable" : driving.last.unresponsive + " unresponsive" }}</span>
+            <span class="gx-home__model-tag"><i class="bi bi-cpu" aria-hidden="true"></i> {{ driving.last.model }}</span></div>
+        </template>
+      </section>
+      <section v-if="quick.items.length" class="gx-home__shortcuts" aria-labelledby="gx-home-shortcuts-title">
+        <div class="gx-home__shortcuts-head">
+          <h2 id="gx-home-shortcuts-title" class="gx-home__section-title"><span></span>Common actions</h2>
+          <button type="button" class="gx-btn gx-btn--text" @click="$emit('customize')"><i class="bi bi-sliders2" aria-hidden="true"></i> Customize</button>
+        </div>
+        <div class="gx-home__shortcuts-grid">
+          <button v-for="item in quick.items" :key="item.path" type="button" class="gx-menu-tile gx-menu-tile--compact" :title="item.description || item.name" :aria-label="item.name" @click="go(item.path)">
+            <i class="bi" :class="item.icon" aria-hidden="true"></i><span>{{ item.short || item.name }}</span></button>
+        </div>
+      </section>
       <GxState v-if="mode !== 'local'">Dashboard information is available on your device.</GxState>
       <template v-else>
-        <section class="gx-card gx-home__last gx-card--featured">
-          <div class="gx-home__kicker"><span></span> Last drive</div>
-          <p v-if="drives.status !== 'ready'" role="status">{{ drives.status === 'loading' ? 'Loading your drives…' : drives.error || 'Drive history is unavailable.' }}</p>
-          <p v-else-if="!driving.last">No saved drives yet.</p>
-          <template v-else>
-            <p class="gx-home__date">{{ driving.last.date }}</p>
-            <p v-if="!driving.last.complete" class="gx-home__subtle">{{ driving.last.analysisLabel }}</p>
-            <div class="gx-home__four"><div><strong>{{ driving.last.distance }}</strong><span>distance</span></div>
-              <div><strong>{{ driving.last.duration }}</strong><span>duration</span></div>
-              <div><strong>{{ driving.last.engaged }}</strong><span>engaged</span></div>
-              <div><strong>{{ driving.last.average }}</strong><span>average speed</span></div></div>
-            <p v-if="driving.last.aol === 'Unavailable'" class="gx-home__subtle">AOL steering only · Not measured</p>
-            <p v-else class="gx-home__subtle">{{ driving.last.aol }} AOL steering only · {{ driving.last.aolDuration }}</p>
-            <div class="gx-home__attention"><span class="gx-home__model-tag"><i class="bi bi-cpu"></i> {{ driving.last.model }}</span><span><i class="bi bi-eye"></i> {{ driving.last.distracted === "Unavailable" ? "Attention data unavailable" : driving.last.distracted + " distracted " + (driving.last.distracted === "1" ? "moment" : "moments") }}</span>
-              <span><i class="bi bi-exclamation-triangle"></i> {{ driving.last.unresponsive }} unresponsive {{ driving.last.unresponsive === "1" ? "moment" : "moments" }}</span></div>
-          </template>
-        </section>
         <template v-if="driving">
-          <p v-if="driving.analysis.pending" class="gx-home__analysis" role="status">
-            <i class="bi bi-hourglass-split"></i> {{ driving.analysis.running ? 'Updating drive history' : driving.analysis.state === 'waitingParked' ? 'Drive history will update when parked' : 'Drive history queued' }}{{ driving.analysis.pending ? ' · ' + driving.analysis.pending + ' remaining' : '' }}
-          </p>
-          <div class="gx-home__section-title"><span></span>Your driving</div>
           <p v-if="driving.partialRoutes" class="gx-home__subtle">Totals include recorded portions of {{ counted(driving.partialRoutes, "incomplete drive") }}. Personal records use complete drives.</p>
           <div class="gx-home__totals">
-            <section class="gx-card"><h2>Saved History</h2><strong>{{ driving.totals.distance }}</strong><span>{{ counted(driving.totals.drives, "drive") }}</span></section>
-            <section class="gx-card"><h2>Time on the Road</h2><strong>{{ driving.totals.duration }}</strong><span>{{ driving.totals.engaged }} engaged</span><span>{{ driving.totals.aol }} AOL steering only · {{ driving.totals.aolDrives }}/{{ driving.totals.drives }} drives measured</span></section>
-            <section class="gx-card"><h2>This Week</h2><strong>{{ driving.week.distance }}</strong><span>{{ counted(driving.week.drives, "drive") }} · {{ driving.week.duration }}</span></section>
+            <section class="gx-card"><h2>Saved history</h2><strong>{{ driving.totals.distance }}</strong><span>{{ counted(driving.totals.drives, "drive") }}</span></section>
+            <section class="gx-card" :title="driving.totals.engaged + ' engaged'"><h2>Time on road</h2><strong>{{ driving.totals.time }}</strong><span>{{ driving.totals.drives ? 'Avg ' + driving.totals.average : 'No drives yet' }}</span></section>
+            <section class="gx-card" :title="driving.totals.aol + ' AOL steering only · ' + driving.totals.aolDrives + '/' + driving.totals.drives + ' drives measured'"><h2>Engaged</h2><strong :class="{ 'gx-home__good': driving.totals.engagedRate !== 'Unavailable' }">{{ driving.totals.engagedRate === 'Unavailable' ? '—' : driving.totals.engagedRate }}</strong><span>{{ driving.totals.aolRate === 'Unavailable' ? 'AOL not measured' : driving.totals.aolRate + ' AOL' }}</span></section>
           </div>
+          <p v-if="driving.analysis.pending" class="gx-home__analysis" role="status">
+            <i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ driving.analysis.running ? 'Updating drive history' : driving.analysis.state === 'waitingParked' ? 'Drive history will update when parked' : 'Drive history queued' }}{{ driving.analysis.pending ? ' · ' + driving.analysis.pending + ' remaining' : '' }}
+          </p>
           <div class="gx-home__pair">
-            <section class="gx-card gx-home__week gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-calendar-week"></i><h2 class="gx-section__title">This Week</h2></div>
+            <section class="gx-card gx-home__week gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-calendar-week" aria-hidden="true"></i><h2 class="gx-section__title">This Week</h2></div>
               <div class="gx-home__week-top"><div class="gx-home__donut" :style="{ '--gx-home-progress': driving.week.progress + '%' }">
                 <strong>{{ driving.week.engaged }}</strong><span>engaged</span></div>
                 <div><strong>{{ driving.week.distance }}</strong><span>across {{ counted(driving.week.drives, "drive") }}</span></div></div>
               <p class="gx-home__subtle">{{ driving.week.aol }} AOL steering only · {{ driving.week.aolDrives }}/{{ driving.week.drives }} drives measured</p>
-              <h3>Distance per day · {{ driving.week.timezone }}</h3>
+              <h3>Distance per day ({{ driving.week.unit }}) · {{ driving.week.timezone }}</h3>
               <div class="gx-home__bars"><div v-for="day in driving.week.days" :key="day.date" :aria-label="day.date + ': ' + day.distance" :title="day.date + ': ' + day.distance">
-                <div class="gx-home__bar-track"><span :style="{ height: day.height + '%' }"></span></div><small>{{ day.label }}</small><small>{{ day.distance }}</small></div></div>
+                <div class="gx-home__bar-track"><span :style="{ height: day.height + '%' }"></span></div><small>{{ day.label }}</small><small>{{ day.value }}</small></div></div>
             </section>
-            <section class="gx-card gx-home__records gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-trophy"></i><h2 class="gx-section__title">Personal Records</h2></div>
+            <section class="gx-card gx-home__records gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-trophy" aria-hidden="true"></i><h2 class="gx-section__title">Personal Records</h2></div>
               <p v-if="!driving.records.length" class="gx-home__subtle">Records will appear as drives are saved.</p>
               <div v-for="record in driving.records" :key="record.id" class="gx-home__record"><span class="gx-home__record-art" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path v-for="(path, index) in recordArt(record.id)" :key="index" :d="path" /></svg></span><span class="gx-home__record-label">{{ record.label }}</span><strong>{{ record.display }}</strong></div>
             </section>
           </div>
-          <section class="gx-card gx-home__recent gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-clock-history"></i><h2 class="gx-section__title">Recent Drives</h2></div>
+          <section class="gx-card gx-home__recent gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-clock-history" aria-hidden="true"></i><h2 class="gx-section__title">Recent Drives</h2></div>
             <p v-if="!driving.recent.length" class="gx-home__subtle">No saved drives yet.</p>
             <div v-for="drive in driving.recent" :key="drive.routeId" class="gx-home__drive" :class="{ 'is-ignored': drive.ignored }">
               <div><strong>{{ drive.date }}</strong><small>{{ drive.model }}</small></div>
               <div><strong>{{ drive.complete || drive.partial ? drive.distance : drive.analysisLabel }}</strong><small v-if="drive.partial">{{ drive.analysisLabel }}</small><small>{{ drive.duration }} · {{ drive.engaged }} engaged</small><small v-if="drive.aol === 'Unavailable'">AOL steering only · Not measured</small><small v-else>{{ drive.aol }} AOL steering only</small></div>
-              <div><small>{{ drive.ignored ? 'Excluded from totals' : drive.complete ? 'Included in totals' : drive.partial ? 'Recorded portion included in totals' : drive.analysisLabel }}</small>
+              <div><span v-if="drive.ignored" class="gx-pill">Excluded</span><span v-else-if="drive.partial" class="gx-pill gx-pill--warn" title="Recorded portion included in totals">Partial</span><span v-else-if="!drive.complete" class="gx-pill gx-pill--warn">{{ drive.analysisLabel }}</span>
                 <button type="button" class="gx-home__link" :disabled="drives.busy || !!drives.error" :aria-busy="drives.busy || undefined" @click="ignoreDrive(drive)">
                   {{ drive.ignored ? 'Include in stats' : 'Ignore drive stats' }}</button></div>
             </div>
             <GxNotice tone="danger" v-if="drives.error">{{ drives.error }}</GxNotice>
           </section>
-          <section class="gx-card gx-home__models gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-cpu"></i><h2 class="gx-section__title">Recorded Models</h2></div>
+          <section class="gx-card gx-home__models gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-cpu" aria-hidden="true"></i><h2 class="gx-section__title">Recorded Models</h2></div>
             <p v-if="!driving.models.length" class="gx-home__subtle">Recorded models will appear as drives are saved.</p>
             <div v-else class="gx-home__model-layout">
               <div class="gx-home__model-chart">
@@ -304,7 +321,7 @@ export const Home = {
         <LocalAccess ref="localAccess" :mode="mode" :on-unauthorized="unauthorized" />
         <div class="gx-home__grid">
           <section class="gx-card gx-home__card gx-card--flush-header">
-            <div class="gx-section__header"><i class="bi bi-activity"></i><h2 class="gx-section__title">System</h2></div>
+            <div class="gx-section__header"><i class="bi bi-activity" aria-hidden="true"></i><h2 class="gx-section__title">System</h2></div>
             <p v-if="!summary.system.available" role="status">Live system status unavailable.</p>
             <template v-else><div class="gx-home__metrics"><div><strong>{{ summary.system.cpu }}</strong><span>CPU</span></div>
               <div><strong>{{ summary.system.memory }}</strong><span>Memory</span></div></div>
@@ -312,10 +329,10 @@ export const Home = {
               <p>{{ summary.system.storageLabel }}: {{ summary.system.storage }}<span v-if="summary.system.storageFree !== null"> · {{ summary.system.storageFree }} free</span></p>
               <p v-if="summary.system.recordingStorage">Recording drive: {{ summary.system.recordingStorage.usage }} · {{ summary.system.recordingStorage.free }} free</p><small>Sampled {{ summary.system.observed }}</small></template>
             <WeatherVitals :metric="drives.data?.isMetric === true" :mode="mode" :unauthorized="unauthorized" />
-            <button type="button" class="gx-home__link" @click="go('/logs/monitor')">Open System Monitor <i class="bi bi-arrow-right"></i></button>
+            <button type="button" class="gx-home__link" @click="go('/logs/monitor')">Open System Monitor <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
           </section>
           <section class="gx-card gx-home__card gx-card--flush-header">
-            <div class="gx-section__header"><i class="bi bi-cpu"></i><h2 class="gx-section__title">Driving model</h2></div>
+            <div class="gx-section__header"><i class="bi bi-cpu" aria-hidden="true"></i><h2 class="gx-section__title">Driving model</h2></div>
             <p v-if="!summary.model.available" role="status">Model identity unavailable.</p>
             <template v-else-if="summary.model.variant === 'Identity unavailable' && summary.model.health === 'unavailable'">
               <p v-if="summary.model.selected">Selected model: <strong>{{ summary.model.selected }}</strong></p>
@@ -323,15 +340,15 @@ export const Home = {
             <template v-else><p>Reported health: <strong>{{ summary.model.health }}</strong></p>
               <p>Loaded variant: <strong>{{ summary.model.variant }}</strong></p>
               <small v-if="summary.model.fallback">{{ summary.model.fallback }}</small></template>
-            <button type="button" class="gx-home__link" @click="go('/manage_models')">Open Driving Model <i class="bi bi-arrow-right"></i></button>
+            <button type="button" class="gx-home__link" @click="go('/controls/category/models')">Open Driving Model <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
           </section>
           <section class="gx-card gx-home__card gx-card--flush-header">
-            <div class="gx-section__header"><i class="bi bi-arrow-repeat"></i><h2 class="gx-section__title">Software</h2></div>
+            <div class="gx-section__header"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><h2 class="gx-section__title">Software</h2></div>
             <p v-if="!summary.software.available" role="status">Installed software report unavailable.</p>
             <template v-else><p>Installed: <strong>{{ summary.software.version }}</strong></p>
               <p>Branch: <strong>{{ summary.software.branch }}</strong></p>
               <p>Last updater report: <strong>{{ summary.software.update }}</strong></p></template>
-            <button type="button" class="gx-home__link" @click="go('/system')">Open Software &amp; Updates <i class="bi bi-arrow-right"></i></button>
+            <button type="button" class="gx-home__link" @click="go('/system')">Open Software &amp; Updates <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
           </section>
         </div>
       </template>

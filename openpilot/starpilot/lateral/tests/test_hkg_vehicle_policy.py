@@ -331,6 +331,31 @@ def test_ev6_mid_speed_curve_feedforward_reduces_phase_swing(alpha, direction):
     setattr(policy, state, False)
 
 
+@pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
+def test_ev6_highway_right_curve_feedforward(hda2, alpha):
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG if hda2 else HyundaiFlags.CANFD_CAMERA_SCC)
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  for speed, target, future, value, fraction in ((28., 2.3, 2.4, 2., 1.), (25., 2.3, 2.4, 2., .5),
+                                                  (28., 1.9, 2.4, 2., .5), (28., 1.5, 2.4, 2., 0.),
+                                                  (28., 2.3, -1., 2., 0.), (28., 2.3, 2.4, -1., 0.),
+                                                  (28., -2.3, -2.4, -2., 0.), (23., 2.3, 2.4, 2., 0.)):
+    policy.future_lateral_accel = future
+    policy.ev6_curve_active = False
+    original = policy.feedforward_context(value, target, 0., target, speed)
+    policy.ev6_curve_active = True
+    base = value * shaping.get_kia_ev6_center_taper_scale(target, speed)
+    expected = original if alpha or hda2 else original - fraction * (original - base)
+    assert policy.feedforward_context(value, target, 0., target, speed) == pytest.approx(expected)
+    if fraction:
+      assert original > base
+
+
 @pytest.mark.parametrize('direction', (-1., 1.))
 @pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
 def test_ev6_stock_curve_taper_only_eases_excess_inward_torque(direction, hda2, alpha):
@@ -348,6 +373,13 @@ def test_ev6_stock_curve_taper_only_eases_excess_inward_torque(direction, hda2, 
     return policy.output_context(direction * torque, direction * 2., 0., direction * measured, speed)
 
   nominal = output(2.)
+  assert output(2.02) == nominal
+  first = output(2.14)
+  assert first == pytest.approx(nominal * (.996 if not (alpha or hda2) else 1.))
+  for _ in range(15):
+    moderate = output(2.14)
+  assert moderate == pytest.approx(nominal * (.95 if not (alpha or hda2) else 1.))
+  assert output(2.) == nominal
   for _ in range(30):
     reduced = output(2.5)
   assert reduced == pytest.approx(nominal * (.90 if not (alpha or hda2) else 1.))
@@ -478,7 +510,7 @@ def test_ev6_camera_scc_releases_path_correction_without_holding_old_steering(al
   value = .2 * direction
   damped = policy.output_context(value, 0., 0., 0., speed)
   policy.ev6_hda1_weight = 0.
-  assert damped == pytest.approx(.70 * policy.output_context(value, 0., 0., 0., speed))
+  assert damped == pytest.approx(.64 * policy.output_context(value, 0., 0., 0., speed))
 
   # The extra taper must fade out for a curve and preserve steering direction.
   for demand, weight in ((.35, 1.), (.6, .5), (.85, 0.)):
@@ -489,5 +521,5 @@ def test_ev6_camera_scc_releases_path_correction_without_holding_old_steering(al
     output = policy.output_context(value, direction * demand, 0., 0., speed)
     policy.ev6_hda1_weight = 0.
     original = policy.output_context(value, direction * demand, 0., 0., speed)
-    assert output == pytest.approx(original * (1. - .30 * weight))
+    assert output == pytest.approx(original * (1. - .36 * weight))
     assert output * direction > 0.

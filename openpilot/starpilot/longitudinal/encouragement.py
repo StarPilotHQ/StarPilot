@@ -179,7 +179,11 @@ class Encouragement:
             bend = max(abs(lateral_accel), max(abs(yaw[i]) for i in range(STEADY_FORECAST_SAMPLES)) * car.vEgo)
             grade_scale = min(1., (GENTLE_BEND_LATERAL_ACCEL - bend) / (GENTLE_BEND_LATERAL_ACCEL - .5),
                               (model_accel - MIN_CLEAR_ROAD_COAST_ACCEL) / (-MIN_CLEAR_ROAD_COAST_ACCEL))
-          recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
+          # Spare following distance permits gradual recovery. Reserve the faster ramp for leads pulling away.
+          fast_gap = speed_gap
+          for lead in leads:
+            fast_gap = min(fast_gap, min(lead.vLead, lead.vLeadK) - car.vEgo)
+          recovery_road = (fast_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
         except (AttributeError, TypeError, ValueError, OverflowError):
@@ -216,7 +220,7 @@ class Encouragement:
     else:
       self.hesitation_accel += dt / (HESITATION_FILTER_SECONDS + dt) * (car.aEgo - self.hesitation_accel)
     hesitation_gap = MIN_STEADY_HESITATION_GAP if steady_road else MIN_HESITATION_GAP
-    recovery_scale = (min(1., max(0., (speed_gap - FAST_RECOVERY_MIN_GAP) /
+    recovery_scale = (min(1., max(0., (fast_gap - FAST_RECOVERY_MIN_GAP) /
                                   (FAST_RECOVERY_FULL_GAP - FAST_RECOVERY_MIN_GAP))) if recovery_road else 0.)
     extra_accel = FAST_RECOVERY_EXTRA_ACCEL * recovery_scale
     boost_limit = MAX_BOOST + extra_accel

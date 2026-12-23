@@ -139,14 +139,15 @@ class SpeedLimitWidget:
   def close(self):
     self.shapes.close()
 
-  def render(self, state: OnroadState, *, defer_confirmation=False) -> None:
+  def render(self, state: OnroadState, *, defer_confirmation=False, paint=True) -> None:
     from openpilot.starpilot.ui.stop_sign_widget import render_stop_sign
 
-    render_stop_sign(self.fonts, state)
+    if paint:
+      render_stop_sign(self.fonts, state)
     bounds = speed_limit_bounds(self.profile, state)
     now = state.observed_ns / 1e9 if state.observed_ns else time.monotonic()
     self.pulse.update(state, now, visible=bounds is not None)
-    if bounds is None:
+    if not paint or bounds is None:
       return
     if manual_slc_confirmation(self.profile, state):
       if not defer_confirmation:

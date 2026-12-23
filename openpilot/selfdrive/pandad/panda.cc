@@ -60,7 +60,14 @@ void Panda::set_alternative_experience(uint16_t alternative_experience) {
   handle->control_write(0xdf, alternative_experience, 0);
 }
 
-std::string Panda::serial_read(double deadline_ms) {
+std::string Panda::serial_read(double deadline_ms, bool comma_three) {
+  // External Red Panda debug transfers share endpoint zero with health and
+  // heartbeat requests. Avoid starting 1 ms debug reads on this USB link.
+  using Type = cereal::PandaState::PandaType;
+  if (comma_three && bus_offset >= PANDA_BUS_OFFSET && (hw_type == Type::RED_PANDA || hw_type == Type::RED_PANDA_V2)) {
+    return {};
+  }
+
   std::string ret;
   char buffer[USBPACKET_MAX_SIZE] = {};
 

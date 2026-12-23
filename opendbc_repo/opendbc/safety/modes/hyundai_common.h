@@ -88,6 +88,8 @@ static bool hyundai_long_main_on = false;
 static bool hyundai_long_main_previous = false;
 static bool hyundai_long_rearm_blocked = false;
 static bool hyundai_long_main_engage = false;
+static int hyundai_long_raw_button_prev = HYUNDAI_BTN_NONE;
+static bool hyundai_long_pause_resume = false;
 
 void hyundai_common_init(uint16_t param) {
   const uint16_t HYUNDAI_PARAM_EV_GAS = 1;
@@ -118,6 +120,8 @@ void hyundai_common_init(uint16_t param) {
   hyundai_long_main_previous = false;
   hyundai_long_rearm_blocked = false;
   hyundai_long_main_engage = false;
+  hyundai_long_raw_button_prev = HYUNDAI_BTN_NONE;
+  hyundai_long_pause_resume = false;
 
 #ifdef ALLOW_DEBUG
   const uint16_t HYUNDAI_PARAM_LONGITUDINAL = 4;
@@ -144,8 +148,17 @@ void hyundai_common_cruise_state_check(const bool cruise_engaged) {
   }
 }
 
-void hyundai_common_cruise_buttons_check(const int cruise_button, const bool main_button, const bool normal_main_button,
+void hyundai_common_cruise_buttons_check(const int raw_cruise_button, const bool main_button, const bool normal_main_button,
                                        const int main_policy) {
+  if ((main_policy == HYUNDAI_MAIN_ENGAGE) && (raw_cruise_button == HYUNDAI_BTN_CANCEL)) {
+    if (hyundai_long_raw_button_prev != HYUNDAI_BTN_CANCEL) {
+      hyundai_long_pause_resume = hyundai_long_main_on && !controls_allowed && !main_button && !normal_main_button;
+    }
+  } else {
+    hyundai_long_pause_resume = false;
+  }
+  hyundai_long_raw_button_prev = raw_cruise_button;
+  const int cruise_button = hyundai_long_pause_resume ? HYUNDAI_BTN_RESUME : raw_cruise_button;
   const bool any_main = main_button || ((main_policy != HYUNDAI_MAIN_NONE) && normal_main_button);
   if (((main_policy == HYUNDAI_MAIN_TRACK) || (main_policy == HYUNDAI_MAIN_ENGAGE)) && main_button && !hyundai_long_main_previous) {
     hyundai_long_main_on = !hyundai_long_main_on;

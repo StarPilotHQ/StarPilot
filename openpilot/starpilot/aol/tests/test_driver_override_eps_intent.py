@@ -231,3 +231,48 @@ def test_periodic_override_refresh_before_temporary_eps(profile, change):
         assert leases(card.aol_transport_feedback) == original
       if tick >= 4:
         assert axis.lateralActive == command.latActive == (tick >= 8)
+
+
+@pytest.mark.parametrize('fault', ['none', 'permanent', 'invalid_native', 'can_invalid', 'unexpected_long', 'denied', 'relay', 'disarm'])
+@pytest.mark.parametrize('profile', ['g70', 'ioniq', 'angle'])
+def test_hyundai_eps_warning_refresh_on_first_healthy_sample(fault, profile):
+  from openpilot.common.params import Params
+  from openpilot.starpilot.aol.tests.test_classic_scc_profiles import params
+  from opendbc.car.hyundai.values import CAR
+
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    Params().put('LKASButtonControl', 9, block=True)
+    cp = params(CAR.GENESIS_G70, 0x391) if profile == 'g70' else None
+    sd, _, drive, card, receive = case._ioniq_availability_callers(full_op=False, cp=cp, stock_angle=profile == 'angle')
+    cs = fixture.car_state()
+    cs.steerFaultTemporary = True
+    update = sd.update_events
+
+    def eps_events(state):
+      update(state)
+      if state.steerFaultTemporary:
+        sd.events.add(fixture.log.OnroadEvent.EventName.steerTempUnavailable)
+
+    sd.update_events = eps_events
+    for tick in (2, 3):
+      if tick == 3:
+        sd.events_prev = []  # Republish the warning before card reads the recovered EPS sample.
+      axis, _, command = drive(tick, observed_state=cs, gas=True, allowed=False, relay_fault=tick == 3 and fault == 'relay',
+                               native_request_lat=tick == 3 and fault == 'denied',
+                               native_valid=tick == 2 or fault != 'invalid_native',
+                               native_request_long=tick == 3 and fault == 'unexpected_long')
+      assert not axis.lateralActive and not command.latActive
+      if tick == 3:
+        cs.steerFaultTemporary = False
+        cs.steerFaultPermanent = fault == 'permanent'
+        cs.steeringDisengage = fault == 'disarm'
+        cs.canValid = fault != 'can_invalid'
+      armed = receive(10_000_000_000 + tick * 10_000_000, axis=sd.pm.messages['aolAxisState'],
+                      event=sd.pm.messages['onroadEvents'], state=cs)
+      assert armed == (tick == 2 or fault == 'none'), (tick, card.aol_card_intent.latch_clear_reason)
+    if fault == 'none':
+      axis, _, command = drive(4, observed_state=cs, gas=True)
+      assert axis.lateralActive and command.latActive and not command.longActive

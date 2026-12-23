@@ -2,7 +2,7 @@ from opendbc.car.gm.steering_authority import SteeringAuthority, STEERING_COMMAN
 from opendbc.car.gm.values import is_volt_flashed_profile
 from opendbc.car.gps import CarGpsTracker, get_car_gps_config
 from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, BrakeSource, volt_cc_pedal_profile
-from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word
+from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word, volt_ascm_camera_brake_supported
 from opendbc.car.gm.auto_hold import config_for as auto_hold_config_for, stopped_for_hold
 import copy
 from opendbc.can import CANDefine, CANParser, CANPacker
@@ -83,6 +83,13 @@ class CarState(CarStateBase):
     self.bolt_acc_dashboard_paddle = (0, False)
     self.bolt_pedal_main_ts_nanos = 0
     self.volt_ascm_pedal_reversed = False
+    self.volt_ascm_high_first = False
+    self.volt_ascm_rest_samples = 0
+    self.volt_ascm_launch_feedback = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(CP)
+    self.volt_ascm_launch_ns = 0
+    self.volt_ascm_launch_counter = None
+    self.volt_ascm_ecm_ns = 0
+    self.volt_ascm_echo = False
     self.pedal_sensor_counter = None
     self.pedal_packer = CANPacker(DBC[CP.carFingerprint][Bus.pt]) if CP.flags & GMFlags.PEDAL_LONG.value else None
     self.stock_acc_status_ts_nanos = 0
@@ -499,7 +506,9 @@ class CarState(CarStateBase):
     if self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["ManualMode"] == 1 and ret.regenBraking and not self.bolt_cc_paddle:
       ret.gearShifter = structs.CarState.GearShifter.unknown
 
-    ret.gasPressed = pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] / 254. > 1e-5
+    accelerator = pt_cp.vl["AcceleratorPedal2"]
+    ret.gasPressed = accelerator["AcceleratorPedal2"] / 254. > 1e-5
+    self.volt_ascm_echo = False
 
     if (self.CP.flags & GMFlags.PEDAL_LONG.value and
         not (self.hybrid_profile is not None and not self.hybrid_profile.longitudinal) and
@@ -532,20 +541,30 @@ class CarState(CarStateBase):
           camera_ns=camera_ns,
         )
       tracks_valid = 0 <= first <= 4095 and 0 <= second <= 4095
+      # Volt CC commands drive the low-voltage track first. A Pedal reporting the
+      # opposite order cannot be commanded; never swap outputs during a drive.
+      if self.volt_cc_pedal_profile is not None:
+        tracks_valid = tracks_valid and first < second
       checksum_valid = int(sensor["CHECKSUM_PEDAL"]) == pedal_crc(sensor_bytes)
       if new_sample:
         self.pedal_sensor_ts_nanos = sensor_ts
         self.pedal_sensor_counter = counter
         state = sensor["STATE"]
-        state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
-                                  self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
+        # Bolt Pedal firmware reports 8 for a momentary channel-ratio excursion; handle it like 0.
+        state_ok = state == 0 or (state == 8 and bolt_pedal_profile)
         self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
-        # ASCM resume commands drive the higher-voltage track first. Never try
-        # to learn or swap outputs from a reversed sensor pair during a drive.
-        if (self.pedal_sensor_healthy and self.CP.carFingerprint == CAR.CHEVROLET_VOLT_ASCM and
-            self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal and first < second):
-          self.volt_ascm_pedal_reversed = True
+        # Only qualify the fixed Volt calibration on a consistent low-first
+        # pedal at rest. Never infer a new calibration from a channel crossover.
+        if (self.CP.carFingerprint == CAR.CHEVROLET_VOLT_ASCM and self.camera_pedal_profile is not None and
+            self.camera_pedal_profile.longitudinal):
+          if self.pedal_sensor_healthy:
+            self.volt_ascm_pedal_reversed |= first < second
+            self.volt_ascm_high_first |= first >= second
+          volt_rest = (self.pedal_sensor_healthy and not self.volt_ascm_high_first and
+                       290 <= first <= 346 and 570 <= second <= 655 and -60 <= second - 2 * first <= 16)
+          self.volt_ascm_rest_samples = min(3, self.volt_ascm_rest_samples + 1) if volt_rest else 0
       elif sensor_ts < self.pedal_sensor_ts_nanos:
+        self.volt_ascm_rest_samples = 0
         self.pedal_sensor_healthy = False
         self.pedal_sensor_ts_nanos = 0
         self.pedal_sensor_counter = None
@@ -553,7 +572,16 @@ class CarState(CarStateBase):
         if bolt_pedal_profile:
           ret.gasPressed = first + second > 1190
         elif self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal:
-          ret.gasPressed = ret.gasPressed or first + second > 1190
+          # The ECM measures the interceptor output too. Only attribute a small
+          # response to a confirmed launch while both physical tracks remain at rest.
+          if self.volt_ascm_launch_ns and self.volt_ascm_rest_samples == 3 and accelerator["CruiseState"] == AccState.STANDSTILL:
+            ecm_ts = pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"]
+            now = pt_cp._last_update_nanos
+            self.volt_ascm_ecm_ns = ecm_ts
+            self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 21 and
+                                   self.volt_ascm_launch_ns <= ecm_ts <= now <= self.volt_ascm_launch_ns + 120_000_000 and
+                                   0 <= now - sensor_ts <= 20_000_000)
+          ret.gasPressed = (ret.gasPressed and not self.volt_ascm_echo) or first + second > 1190
         else:
           if self.volt_cc_pedal_profile is not None or self.hybrid_profile is not None:
             ret.gasPressed = 125677 * first + 251976 * second > 198510000

@@ -1,6 +1,7 @@
 import { requestJson } from "./startup.js"
 import { WikiHelp } from "./wiki-help.js"
 import { GxNotice } from "./notice.js"
+import { GxConfirmDialog } from "./dialog.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 
 const PRIVATE = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^f[cd][0-9a-f]{2}:/i, /^fe80:/i]
@@ -165,9 +166,9 @@ export const CAMERAS = [{ id: "driver", label: "Cabin", icon: "bi-person-video" 
 
 export const LiveCameraPage = {
   name: "LiveCameraPage",
-  components: { WikiHelp, GxNotice, BluetoothNotice },
+  components: { WikiHelp, GxNotice, BluetoothNotice, GxConfirmDialog },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  data: () => ({ bluetooth: bluetoothConnection(), cameras: CAMERAS, camera: "driver", info: null, lan: false, checking: true, loadError: "", status: "idle", path: "", error: "", relayError: "",
+  data: () => ({ removeRelayOpen: false, bluetooth: bluetoothConnection(), cameras: CAMERAS, camera: "driver", info: null, lan: false, checking: true, loadError: "", status: "idle", path: "", error: "", relayError: "",
     relayOnly: false, replacing: false, keyId: "", token: "", relayBusy: "", relayMessage: "", relayTone: "success" }),
   computed: {
     usage() { return this.info?.usage || { bytes: 0, cap: 0 } },
@@ -270,11 +271,11 @@ export const LiveCameraPage = {
     },
     saveRelay() { this.relay({ keyId: this.keyId.trim(), token: this.token.trim() }, "Saved. Cloudflare accepted the key and it's stored on your comma.", "save") },
     testRelay() { this.relay({ test: true }, "Cloudflare accepted the saved key.", "test") },
-    removeRelay() { this.relay({ remove: true }, "Relay removed.", "remove") },
+    removeRelay() { this.removeRelayOpen = false; this.relay({ remove: true }, "Relay removed.", "remove") },
   },
   template: `
     <div class="gx-view gx-settings gx-live" aria-label="Live Camera">
-      <header class="gx-settings__header gx-page-header"><div><h2>Live Camera</h2></div><WikiHelp /></header>
+      <header class="gx-settings__header gx-page-header"><div><h1>Live Camera</h1></div><WikiHelp /></header>
       <BluetoothNotice v-if="bluetooth" feature="Live camera" />
       <p v-else-if="mode !== 'local'">The live camera is available on the connected device.</p>
       <template v-else>
@@ -325,7 +326,7 @@ export const LiveCameraPage = {
             <div class="gx-live__actions">
               <button type="button" class="gx-btn gx-btn--tonal" :disabled="!!relayBusy" @click="testRelay">{{ relayBusy === 'test' ? 'Checking…' : 'Test' }}</button>
               <button type="button" class="gx-btn gx-btn--tonal" :disabled="!!relayBusy" @click="replacing = true; relayMessage = ''">Replace</button>
-              <button type="button" class="gx-btn gx-btn--tonal" :disabled="!!relayBusy" @click="removeRelay">{{ relayBusy === 'remove' ? 'Removing…' : 'Remove' }}</button>
+              <button type="button" class="gx-btn gx-btn--tonal" :disabled="!!relayBusy" @click="removeRelayOpen = true">{{ relayBusy === 'remove' ? 'Removing…' : 'Remove' }}</button>
             </div>
           </template>
           <template v-else>
@@ -344,7 +345,7 @@ export const LiveCameraPage = {
                 <input class="gx-field gx-field--full" type="password" autocomplete="off" v-model="token" maxlength="512" required :disabled="!!relayBusy"></label>
               <div class="gx-live__actions">
                 <button class="gx-btn" type="submit" :disabled="!!relayBusy || !keyId.trim() || !token.trim()">{{ relayBusy === 'save' ? 'Checking with Cloudflare…' : 'Check and save' }}</button>
-                <button v-if="info?.relay" type="button" class="gx-btn gx-btn--tonal" :disabled="!!relayBusy" @click="replacing = false; keyId = ''; token = ''">Cancel</button>
+                <button v-if="info?.relay" type="button" class="gx-btn gx-btn--text" :disabled="!!relayBusy" @click="replacing = false; keyId = ''; token = ''">Cancel</button>
               </div>
             </form>
           </template>
@@ -358,5 +359,6 @@ export const LiveCameraPage = {
           </details>
         </section>
       </template>
+      <GxConfirmDialog v-if="removeRelayOpen" labelledby="gx-relay-remove-title" title="Remove the relay?" question="Viewing away from the comma's network stops working until you add an API token again." confirm-label="Remove" @cancel="removeRelayOpen = false" @confirm="removeRelay" />
     </div>`,
 }

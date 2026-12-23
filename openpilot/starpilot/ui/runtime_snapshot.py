@@ -477,7 +477,8 @@ class RuntimeSnapshotAdapter:
   def build(self, mode: ShellMode, selected: Destination = Destination.STAR, *, compact_y: float = 0,
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
             menu_only: bool = False, stopped_timer_enabled: bool | None = None,
-            onroad_view_only: bool = False, stopped_timer_profile: str = "compact") -> ShellSnapshot:
+            onroad_view_only: bool = False, stopped_timer_profile: str = "compact",
+            weather_enabled: bool | None = None) -> ShellSnapshot:
     replay = getattr(self.ui_state, "replay_sample", None)
     if getattr(self.ui_state, "replay_clock", None) is not None:
       if replay is not None and replay.epoch != self._replay_epoch:
@@ -818,6 +819,7 @@ class RuntimeSnapshotAdapter:
       display_car_valid and getattr(display_car, 'gasPressed', False) and long_engaged and
       str(getattr(display_selfdrive, 'state', '')) == 'overriding' and
       cp is not None and cp.openpilotLongitudinalControl)
+    rivian_factory_cruise = cp is not None and getattr(cp, 'brand', '') == 'rivian' and not cp.openpilotLongitudinalControl
     cruise_active = display_long_active or longitudinal_overridden or stock_cruise
     gas_down = display_car_valid and getattr(display_car, 'gasPressed', False)
     if not cruise_active or not gas_down or self._last_cruise is None or self._last_cruise[0] != drive_id:
@@ -856,8 +858,9 @@ class RuntimeSnapshotAdapter:
       sm, now_ns=now_ns, now_boot_ns=now_ns + pair[2], drive_id=drive_id, after_frame=after)
       if started and pair is not None else self._vision_stop.observe(None, now_ns=now_ns))
     weather_location = None
-    if (started and getattr(ui, 'replay_clock', None) is None and
-        any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())):
+    if weather_enabled is None:
+      weather_enabled = any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())
+    if started and weather_enabled and getattr(ui, 'replay_clock', None) is None:
       from openpilot.starpilot.gps.source import GPS_SOURCES, SOURCE_SERVICES, observation as gps_observation
       # Weather needs a recent location, not the high-frequency driving-message age gate.
       # Include car/phone fixes when this device has no native GNSS receiver.
@@ -1084,8 +1087,9 @@ class RuntimeSnapshotAdapter:
                          stock_confidence_source_stamp_ns=int(sm.logMonoTime["modelV2"]) if display_model is not None else None,
                          stock_confidence_drive_frame=after if started else None,
                          model_confidence=_model_confidence(display_model),
-                         model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False)),
-                         model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
+                         model_confidence_engaged=(display_lat_active if rivian_factory_cruise else bool(getattr(display_selfdrive, 'enabled', False))),
+                         model_confidence_overriding=(not rivian_factory_cruise or display_lat_active) and
+                           str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
                          lead_indicator_source_fresh=display_model is not None and display_radar is not None,
                          force_stop=bool(display_force_stop is not None and
                                          (display_force_stop.forceStopBraking or display_force_stop.forceStopHolding)))

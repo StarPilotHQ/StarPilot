@@ -5,6 +5,7 @@ import pytest
 from opendbc.car import structs
 from openpilot.cereal import log
 from openpilot.common.params import Params
+from openpilot.starpilot.lateral.tests.test_signal_turn import matching_forecast
 from openpilot.starpilot.navigation.intent import TurnIntent
 
 NOW = 20_000_000_000
@@ -15,14 +16,16 @@ def case(tmp_path):
   class SM(dict):
     valid = dict.fromkeys(('carState', 'carControl', 'deviceState', 'longitudinalPlan'), True)
     alive = dict(valid)
+    recv_time = dict.fromkeys(valid, NOW / 1e9)
     logMonoTime = dict.fromkeys(valid, NOW)
   params = Params(str(tmp_path))
   cp = structs.CarParams.new_message(carFingerprint='real', brand='hyundai', steerControlType='torque')
   cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='hyundaiCanfd')]
-  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=2., standstill=False,
+  sm = SM(carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=2., aEgo=0., standstill=False,
+                     steeringPressed=False, steerFaultTemporary=False, steerFaultPermanent=False,
                      leftBlinker=True, rightBlinker=False, leftBlindspot=False, rightBlindspot=False),
           carControl=NS(latActive=True), deviceState=NS(started=True, startedMonoTime=1),
-          longitudinalPlan=NS(shouldStop=False, modelMonoTime=NOW))
+          longitudinalPlan=NS(shouldStop=False, speeds=[5.], modelMonoTime=NOW))
   from openpilot.starpilot.lateral.turn_initiation_preferences import KEY
   params.put_bool(KEY, True, block=True)
   owner = TurnIntent(params, cp)
@@ -32,7 +35,8 @@ def case(tmp_path):
 
 
 def sample(owner, sm, model_stop=False, supported=True, desire=log.Desire.none):
-  return owner.select(sm, NOW, desire, supported=supported, model_stop=model_stop)
+  with matching_forecast(owner, sm, NOW):
+    return owner.select(sm, NOW, desire, supported=supported, model_stop=model_stop)
 
 
 @pytest.mark.parametrize('right', [False, True])
@@ -137,5 +141,54 @@ def test_stop_ahead_holds_signal_turn_until_it_clears(case, right):
   cs = sm['carState']
   cs.leftBlinker, cs.rightBlinker, cs.vEgo = not right, right, 8.
   expected = log.Desire.turnRight if right else log.Desire.turnLeft
-  assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=True) == log.Desire.none
-  assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=False) == expected
+  with matching_forecast(owner, sm, NOW):
+    assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=True) == log.Desire.none
+    assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=False) == expected
+
+
+@pytest.mark.parametrize('right', [False, True])
+@pytest.mark.parametrize('guard', [None, 'other_car', 'model', 'plan', 'rolling', 'stale', 'reverse', 'brakePressed',
+                                   'steeringPressed', 'steeringDisengage', 'steerFaultTemporary', 'steerFaultPermanent',
+                                   'blindspot', 'gasReleased', 'changed', 'invalid'])
+def test_model_y_signal_pedal_restart(case, right, guard):
+  previous, sm = case
+  cp = structs.CarParams.new_message(carFingerprint='TESLA_MODEL_3' if guard == 'other_car' else 'TESLA_MODEL_Y',
+                                     brand='tesla', steerControlType='angle')
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='tesla')]
+  owner = TurnIntent(previous.guidance.params, cp)
+  owner.guidance.sample(NOW - 1)
+  cs = sm['carState'] = structs.CarState(canValid=True, gearShifter='drive', leftBlinker=not right, rightBlinker=right,
+                                         vEgo=1., vEgoRaw=1.)
+  assert sample(owner, sm, model_stop=True) == log.Desire.none
+
+  def step(ms, stop=False):
+    stamp = NOW + ms * 1_000_000
+    sm.logMonoTime.update(dict.fromkeys(sm.valid, stamp))
+    sm['longitudinalPlan'].modelMonoTime = stamp
+    sm.recv_time = dict.fromkeys(sm.valid, stamp / 1e9)
+    with matching_forecast(owner, sm, stamp):
+      return owner.select(sm, stamp, log.Desire.none, supported=True, model_stop=stop)
+
+  cs.gasPressed = True
+  cs.vEgo = cs.vEgoRaw = .5 if guard == 'rolling' else .04
+  assert step(50, True) == log.Desire.none
+  cs.vEgo = cs.vEgoRaw = .2
+  cs.aEgo = 1.
+  if guard == 'invalid':
+    sm.valid['carState'] = False
+  assert step(100) == log.Desire.none
+  sm.valid['carState'] = True
+  cs.vEgo = cs.vEgoRaw = -.4 if guard == 'reverse' else .4
+  if guard == 'changed':
+    cs.leftBlinker, cs.rightBlinker = right, not right
+  elif guard == 'blindspot':
+    cs.leftBlindspot = cs.rightBlindspot = True
+  elif guard == 'gasReleased':
+    cs.gasPressed = False
+  elif guard in ('brakePressed', 'steeringPressed', 'steeringDisengage', 'steerFaultTemporary', 'steerFaultPermanent'):
+    setattr(cs, guard, True)
+  sm['longitudinalPlan'].shouldStop = guard == 'plan'
+  result = step(600 if guard == 'stale' else 150, guard == 'model')
+  expected = log.Desire.turnRight if right else log.Desire.turnLeft
+  assert result == (expected if guard is None else log.Desire.none)
+  assert not cs.standstill

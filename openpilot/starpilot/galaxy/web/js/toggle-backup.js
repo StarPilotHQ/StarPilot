@@ -79,7 +79,7 @@ export const ToggleBackup = {
       finally { this.busy = false }
     },
   },
-  template: `<div class="gx-maintenance__group" :inert="busy" :aria-busy="busy || undefined">
+  template: `<div class="gx-maintenance__group" data-setting="toggle-backup" :inert="busy" :aria-busy="busy || undefined">
     <MaintenanceGroup title="Toggle backup" description="Save your editable toggles, onroad layout and colors. Restore compatible settings while parked.">
       <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="exportBackup">Back up toggles</button>
       <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="$refs.file.click()">Restore toggles</button>
@@ -90,14 +90,14 @@ export const ToggleBackup = {
     <GxNotice v-if="notice" tone="success">{{ notice }}</GxNotice><GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
     <GxDialog v-if="draft" :inert="busy" labelledby="gx-toggle-restore-title" @close="draft=null"><h3 id="gx-toggle-restore-title">Restore toggles?</h3>
       <p>Apply the compatible saved toggles, layout and colors from this backup? Unavailable settings will be skipped. Keep the vehicle parked. Restoring a layout turns off Big UI steering wheel rotation.</p>
-      <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="draft=null">Cancel</button><button type="button" class="gx-btn" @click="restoreBackup">Restore</button></div>
+      <template #actions><button type="button" class="gx-btn gx-btn--text" @click="draft=null">Cancel</button><button type="button" class="gx-btn" @click="restoreBackup">Restore</button></template>
     </GxDialog>
     <GxDialog v-if="resetDraft" :inert="busy" labelledby="gx-toggle-reset-title" @close="resetDraft=null">
       <h3 id="gx-toggle-reset-title">Reset toggles to default?</h3>
       <p>{{ resetDraft.question }}</p>
       <p>Keep the vehicle parked. Settings unavailable for this vehicle are left unchanged. Calibration, downloaded models, accounts and network credentials are kept.</p>
-      <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="resetDraft=null">Cancel</button>
-        <button type="button" class="gx-btn gx-btn--danger" @click="resetDefaults">Reset toggles</button></div>
+      <template #actions><button type="button" class="gx-btn gx-btn--text" @click="resetDraft=null">Cancel</button>
+        <button type="button" class="gx-btn gx-btn--danger" @click="resetDefaults">Reset toggles</button></template>
     </GxDialog>
   </div>`,
 }

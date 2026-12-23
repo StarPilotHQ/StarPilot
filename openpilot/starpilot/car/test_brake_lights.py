@@ -38,8 +38,10 @@ def test_fingerprint_fallback_and_missing_vehicle(tmp_path):
 def test_valid_saved_accepts_only_written_identity_lists(tmp_path):
   params = NS(get_param_path=lambda key: tmp_path / key)
   first = pending_update(params, NS(carFingerprint="MODEL_A", carVin="1" * 17))
+  assert first is not None
   (tmp_path / KEY).write_bytes(first)
   both = pending_update(params, NS(carFingerprint="MODEL_B", carVin="1" * 17))
+  assert both is not None
   assert valid_saved(first) and valid_saved(both)
   line = first.split(b"\n")[0]
   for bad in (b"", first + b"\n", line.upper(), line[:-1], b"\n".join([line] * (MAX_VEHICLES + 1)), line + b"\nnot-hex"):

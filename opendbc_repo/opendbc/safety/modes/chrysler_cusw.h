@@ -1,7 +1,14 @@
 #include "opendbc/safety/modes/chrysler_common.h"
 
+// The Cherokee EPS faults on an abrupt torque cut. Only allow the controller's
+// exact 100 Hz unwind from a recent, accepted command. Never hold or reverse.
+static int chrysler_cusw_torque_last = 0;
+static uint32_t chrysler_cusw_last_allowed_ts = 0U;
+static uint32_t chrysler_cusw_last_tx_ts = 0U;
+
 static safety_config chrysler_cusw_init(uint16_t param) {
   SAFETY_UNUSED(param);
+  chrysler_cusw_torque_last = 0;
 
   static const CanMsg CHRYSLER_CUSW_TX_MSGS[] = {
     {0x1F6U, 0, 4, .check_relay = true},
@@ -68,11 +75,25 @@ static bool chrysler_cusw_tx_hook(const CANPacket_t *msg) {
 
     // Signal: LKAS_COMMAND.LKAS_CONTROL_BIT
     const bool steer_req = GET_BIT(msg, 12U);
-    if (steer_torque_cmd_checks(desired_torque, steer_req, CHRYSLER_CUSW_STEERING_LIMITS)) {
-      tx = false;
-      // FIXME: too many problems here right now, hotwire things while investigating
-      // tx = true;
+    const uint32_t now = microsecond_timer_get();
+    if (controls_allowed) {
+      tx = !steer_torque_cmd_checks(desired_torque, steer_req, CHRYSLER_CUSW_STEERING_LIMITS);
+      chrysler_cusw_last_allowed_ts = now;
+    } else {
+      // Reset generic steering history for re-engagement. Zero is always safe.
+      tx = !steer_torque_cmd_checks(0, false, CHRYSLER_CUSW_STEERING_LIMITS);
+      if (desired_torque != 0) {
+        const int step = CHRYSLER_CUSW_STEERING_LIMITS.max_rate_down;
+        const int last = chrysler_cusw_torque_last;
+        const bool unwinding = ((last > step) && (desired_torque == (last - step))) ||
+                               ((last < -step) && (desired_torque == (last + step)));
+        tx = tx && steer_req && unwinding &&
+             (safety_get_ts_elapsed(now, chrysler_cusw_last_tx_ts) <= 50000U) &&
+             (safety_get_ts_elapsed(now, chrysler_cusw_last_allowed_ts) <= 1000000U);
+      }
     }
+    chrysler_cusw_torque_last = tx ? desired_torque : 0;
+    chrysler_cusw_last_tx_ts = now;
   }
 
   if (msg->addr == 0x2FAU) {

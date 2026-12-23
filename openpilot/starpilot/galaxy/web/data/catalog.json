@@ -2,8 +2,8 @@
   "mode": "offline-preview",
   "tools": [
     {
-      "name": "Cameras & Monitoring",
-      "path": "/cameras",
+      "name": "Cameras",
+      "path": "/controls/category/cameras",
       "icon": "bi-camera-video",
       "description": "Live cabin previews, Side Camera, Sentry motion, and V-ASM settings",
       "availability": "local-only",
@@ -16,10 +16,10 @@
           "availability": "local-only"
         },
         {
-          "name": "Adj Spot Camera Crop Editor",
+          "name": "Adj Spot Camera",
           "path": "/cameras/pip",
           "icon": "bi-camera-video",
-          "description": "Adjust the camera crop with a live cabin preview.",
+          "description": "Choose when the camera preview appears and adjust its crop.",
           "availability": "local-only"
         },
         {
@@ -30,7 +30,7 @@
           "availability": "local-only"
         },
         {
-          "name": "V-ASM",
+          "name": "V-ASM Spot Monitoring",
           "path": "/cameras/vasm",
           "icon": "bi-eye",
           "description": "Preview the cabin camera, draw window regions, and adjust visual spot-monitoring choices.",
@@ -76,8 +76,8 @@
       ]
     },
     {
-      "name": "Logs & Diagnostics",
-      "path": "/logs",
+      "name": "System",
+      "path": "/controls/category/system",
       "icon": "bi-exclamation-triangle",
       "description": "Logs, diagnostics, drive state, and help",
       "availability": "partial-preview",
@@ -129,7 +129,7 @@
     },
     {
       "name": "Models",
-      "path": "/manage_models",
+      "path": "/controls/category/models",
       "icon": "bi-cpu",
       "description": "Models, downloads, Jetlink, and Model Laboratory",
       "availability": "local-only"

@@ -7,12 +7,12 @@ const starport = 'exclusive/starport/'
 
 export const WIKI_LINKS = Object.freeze({
   '/settings': settings,
-  '/manage_models': 'usage/model-manager/',
+  '/controls/category/models': 'usage/model-manager/',
   '/model_laboratory': 'usage/model-manager/#model-pair',
   '/navigation': 'exclusive/navigation/',
   '/navigation/maps': 'exclusive/navigation/#offline-maps',
   '/navigation/setup': 'exclusive/navigation/#set-up',
-  '/cameras': cameras,
+  '/controls/category/cameras': cameras,
   '/cameras/pip': cameras + '#pip-blind-spot-camera-preview',
   '/cameras/vasm': cameras + '#v-asm-adjacent-spot-monitoring',
   '/cameras/events': 'exclusive/sentry-mode/',

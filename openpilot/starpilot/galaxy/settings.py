@@ -17,6 +17,7 @@ from typing import Protocol, cast
 from openpilot.starpilot.galaxy import tesla_vehicle_text
 from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner, AGGRESSIVE_COOLING_KEY
+from openpilot.starpilot.ui.torque_feature import valid_torque_step
 from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
 from openpilot.starpilot.galaxy.restart_needs import PendingRestarts, tracked as restart_tracked
@@ -31,6 +32,7 @@ from openpilot.starpilot.ui.power_owner import PowerOwner, HOURS, VOLTS, POWER_K
 from openpilot.starpilot.audio.alert_volume import SPECS as SOUND_SPECS
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.common.hardware import HARDWARE
+from openpilot.starpilot.speed_limits.runtime_settings import ADVANCE_KEYS
 from openpilot.starpilot.ui.feature_settings_state import (
   FeatureRow, FeatureSettingsRequest, SettingLevel, setting_levels, FEATURE_CONFIRM_ACTIONS, is_heading, is_long_confirm_action, row_change, row_default,
 )
@@ -503,6 +505,14 @@ def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_avail
   return tuple(rows), frozenset(locked), choices
 
 
+# Occasional settings Galaxy keeps out of Simple mode. The device pages are unchanged.
+GALAXY_ADVANCED = {
+  "display": frozenset(("KeepScreenOnGpuLoading", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget",
+                        "HidePersonalityAlerts")),
+  "slc": frozenset(ADVANCE_KEYS),
+}
+
+
 def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMPLE) -> dict:
   # This read-only row has no setting key. Give the cable shortcut a stable target without making the row editable.
   anchor = row.key
@@ -855,6 +865,12 @@ class SettingsGateway:
     return replace(state, rows=rows), locked, choices, True
 
   def _page_state(self, page: str, ctx: AuthorityContext):
+    state = self._owner_state(page, ctx)
+    advanced = GALAXY_ADVANCED.get(page, ())
+    return replace(state, rows=tuple(replace(row, level=SettingLevel.ADVANCED) if row.key in advanced else row
+                                     for row in state.rows)) if advanced else state
+
+  def _owner_state(self, page: str, ctx: AuthorityContext):
     if page == "localization":
       return self._localization_owner(ctx).snapshot(include_temperature=True)
     if page == "starport_options":
@@ -1070,7 +1086,7 @@ class SettingsGateway:
         if not math.isfinite(number) or not row.minimum <= number <= row.maximum:
           raise SettingsChanged("Value outside setting range")
         steps = (number - row.minimum) / row.step
-        if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-7):
+        if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-7) and not valid_torque_step(row, number):
           raise SettingsChanged("Value does not match setting step")
         selected = str(number)
       elif row.choices:

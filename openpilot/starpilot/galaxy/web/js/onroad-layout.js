@@ -13,6 +13,7 @@ import { GxNotice } from "./notice.js"
 import { GxDialog } from "./dialog.js"
 import { signalColor } from "./uniden-preview.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
+import { sliderFill } from "./slider.js"
 import { showDraftChange } from "./save-feedback.js"
 import { snapTargets, snapMove, snapResize, snapThreshold } from "./layout-snap.js"
 import { downloadText } from "./download.js"
@@ -188,6 +189,50 @@ export async function loadNavLook(fetcher = (...args) => fetch(...args)) {
   } catch { /* The Mapbox look stays when navigation is unreachable. */ }
 }
 
+// Keep the on-device document and saved backups compatible. Only the editor groups the slots.
+const STACK = 'following_distance'
+const SLOTS = ['model_confidence', 'conditional_mode', STACK]
+
+function stackProfile(profile, compact) {
+  if (!profile?.widgets?.[STACK]) return profile
+  const widgets = { ...profile.widgets }
+  if (compact) {
+    for (const key of SLOTS.slice(0, 2)) widgets[key] = { ...widgets[key], hidden: true }
+  }
+  widgets[STACK] = { ...widgets[STACK], label: 'Widget Stack', stack: true,
+    width: compact ? 60 : 170, height: compact ? 210 : 480 }
+  return { ...profile, widgets }
+}
+
+function stackLayout(raw, compact) {
+  const pos = raw[STACK]
+  if (!compact) return { ...raw, [STACK]: { enabled: pos.enabled, x: Math.max(30, Math.min(1945, pos.x - 25)),
+    y: Math.max(30, Math.min(570, pos.y - 279)) } }
+  const top = raw.model_confidence
+  const original = SLOTS.every((key, i) => raw[key].x === 476 && raw[key].y === i * 80)
+  return { ...raw, [STACK]: { enabled: SLOTS.some(key => raw[key].enabled),
+    x: original ? 467 : top.x, y: original ? 15 : Math.min(30, top.y) } }
+}
+
+function placeWidget(vm, id, changes) {
+  if (!vm.profile.widgets[id]?.stack) return Object.assign(vm.layout[id], changes)
+  const raw = vm.state.draft.layouts[vm.state.profile]
+  const { x, y, enabled } = { ...vm.layout[id], ...changes }
+  if (vm.state.profile === 'large') {
+    Object.assign(raw[id], { x: Math.min(x, 1945) + 25, y: y + 279, enabled })
+  } else {
+    const original = x === 467 && y === 15
+    SLOTS.forEach((key, i) => Object.assign(raw[key], {
+      x: original ? 476 : x, y: original ? i * 80 : y + i * 65, enabled }))
+  }
+}
+
+function restoreDrag(vm, drag) {
+  if (vm.profile.widgets[drag.id]?.stack) {
+    vm.state.draft.layouts[vm.state.profile] = drag.historyBefore.layouts[vm.state.profile]
+  } else Object.assign(vm.layout[drag.id], drag.before)
+}
+
 function previewSprite(widget, sprite) {
   const from = widget.speedLayouts?.[sprite?.displayMode], to = widget.speedRect
   if (!from || from === to) return sprite
@@ -208,7 +253,23 @@ export const LayoutWidgetPreview = {
       if (this.widget.kind === 'driving_mode_descriptions') return undefined
       return sheets[this.scene] || (this.scene === 'general' ? sheets.engaged : undefined)
     },
-    sprite() { return this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id]) },
+    sprite() {
+      const sprite = this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id])
+      if (!this.widget.stack) return sprite
+      // Native Big UI exports the complete expanded dock, cropped to its capsule.
+      if (this.profile === 'large' && sprite?.height >= 470) return { ...sprite, offsetX: 0, offsetY: 0 }
+    },
+    stackIcons() {
+      const large = this.profile === 'large'
+      const sheet = (!large && this.sheet) || sheets[this.scene] || sheets.general
+      return SLOTS.map((key, i) => {
+        const sprite = sheet.sprites.sprites[key]
+        const scale = large ? [2.22, 2.5, 2.05][i] : i === 1 && this.scene === 'cem_lead' ? .78 : .89
+        const y = (large ? [85, 240, 395] : [36, 102, 176])[i]
+        const sampleBall = !i && (large || !this.art?.url) && !['slc_disengaged', 'long_only'].includes(this.scene)
+        return { key, sprite, sheet, sampleBall, transform: 'translate(' + this.widget.width / 2 + ' ' + y + ') scale(' + scale + ') translate(-30 -40)' }
+      })
+    },
   },
   methods: {
     unidenSignal: signalColor,
@@ -228,6 +289,27 @@ export const LayoutWidgetPreview = {
         preserveAspectRatio="xMinYMin meet" data-preview-source="runtime">
         <image :href="sheet.url" :width="sheet.sprites.width" :height="sheet.sprites.height" />
       </svg>
+      <g v-else-if="widget.stack" data-preview-source="stack">
+        <template v-if="profile === 'compact'">
+          <rect x="7" y="0" width="46" height="210" rx="21" fill="#060a12" fill-opacity=".73" />
+          <path d="M17 67.5H43 M17 138.5H43" stroke="#f4f8ff" stroke-opacity=".29" />
+        </template>
+        <template v-else>
+          <rect width="170" height="480" rx="85" fill="#050a11" fill-opacity=".867" stroke="#9fb8d0" stroke-opacity=".4" />
+          <path d="M52 162H118 M52 317H118" stroke="#acbccb" stroke-width="2" stroke-opacity=".5" />
+        </template>
+        <defs><linearGradient id="gx-stack-confidence" x2="0" y2="1">
+          <stop :stop-color="scene === 'cem_stop_light' ? '#ff0015' : scene.startsWith('cem_') ? '#ffc800' : '#00ffcc'" />
+          <stop offset="1" :stop-color="scene === 'cem_stop_light' ? '#ff0059' : scene.startsWith('cem_') ? '#ff7300' : '#00ff26'" />
+        </linearGradient></defs>
+        <g v-for="{ key, sprite: icon, sheet: source, sampleBall, transform } in stackIcons" :key="key" :transform="transform">
+          <circle v-if="sampleBall" cx="30" cy="40" r="18" fill="url(#gx-stack-confidence)" />
+          <svg v-else-if="icon?.visible" :x="icon.offsetX || 0" :y="icon.offsetY || 0" :width="icon.width" :height="icon.height"
+            :viewBox="[icon.x, icon.y, icon.width, icon.height].join(' ')">
+            <image :href="source.url" :width="source.sprites.width" :height="source.sprites.height" />
+          </svg>
+        </g>
+      </g>
       <g v-else-if="!native" data-preview-source="sketch">
       <template v-if="widget.kind === 'driving_mode_descriptions'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
@@ -634,7 +716,9 @@ export const OnroadLayoutPage = {
     saveAvailable() { return !!this.state.data?.editable && !this.state.error && !this.state.needsReload && this.dirty && !this.state.drag && !this.state.layerDrag },
     canSavePending() { return this.saveAvailable && !this.busy },
     profile() {
-      const profile = this.state.data?.metadata.profiles[this.state.profile], cruise = profile?.widgets?.cruise_limits
+      const raw = this.state.data?.metadata.profiles[this.state.profile]
+      const profile = this.projection ? raw : stackProfile(raw, this.state.profile === 'compact')
+      const cruise = profile?.widgets?.cruise_limits
       // Speed-limit sources draw inside the cruise card or as a small card under it, so its box grows to match.
       if (!cruise?.sourcesExtent || this.state.draft?.speedSources !== true) return withSpeedDisplay(profile, this.state.draft)
       const grow = this.state.draft.speedSourcesCard === true ? cruise.sourcesExtent.card : cruise.sourcesExtent.inline
@@ -729,7 +813,10 @@ export const OnroadLayoutPage = {
     previewDenied() { return [this.state.art, this.state.backdrop].some(feed => feed.status === 'unavailable' && feed.denied) },
     // The last screen for this profile stays up while the next scene renders, instead of flashing the sketch.
     nativeBackdropReady() { return !!this.layers.backdrop.url && this.layers.backdrop.profile === (this.projection ? "projection" : this.state.profile) },
-    layout() { return this.state.draft?.layouts[this.state.profile] },
+    layout() {
+      const raw = this.state.draft?.layouts[this.state.profile]
+      return raw?.[STACK] && !this.projection ? stackLayout(raw, this.state.profile === 'compact') : raw
+    },
     projectionHasPipWidget() {
       return ["pip_left", "pip_right"].some(id => this.state.draft?.layouts?.large?.[id]?.enabled === true)
     },
@@ -789,13 +876,21 @@ export const OnroadLayoutPage = {
     },
     activeWidgets() { return this.widgets.filter(({ id }) => this.layout[id].enabled) },
     renderWidgets() {
-      return this.layerWidgets.filter(item => !this.previewHidden(item.id)).reverse().map((item) => {
+      const items = this.layerWidgets.filter(item => !this.previewHidden(item.id)).reverse()
+      // General shows both camera placeholders simultaneously, covering the entire default dock.
+      // Lift the stack for editing without changing the saved camera layer priority.
+      if (this.state.scene === 'general' || this.state.drag?.id === STACK || this.state.selected === STACK) {
+        const index = items.findIndex(item => item.stack)
+        if (index >= 0) items.push(...items.splice(index, 1))
+      }
+      return items.map((item) => {
         const below = item.visualInsetTop && this.layout[item.id].y < item.visualInsetTop
         const widget = {
           ...item, visualInsetTop: below ? 0 : item.visualInsetTop || 0,
           visualInsetBottom: below ? item.visualInsetTop : 0, visualHeaderY: below ? item.height + 8 : -(item.visualInsetTop || 0)
         }
         const [width, height] = widgetSize(widget, this.layout[widget.id])
+        if (widget.stack) return { ...widget, outline: { x: 0, y: 0, width, height } }
         if (item.speedRects) {
           widget.speedLayouts = item.speedRects[this.state.draft.centerSpeedDisplay ? "centered" : "left"]
           widget.speedRect = speedDisplayRect(item, this.state.draft)
@@ -934,6 +1029,7 @@ export const OnroadLayoutPage = {
         .map(target => ({ ...target, value: target.value - (target.axis === "x" ? shift : 0) }))
     },
     switchRow,
+    sliderFill,
     toggleSnap() {
       if (this.state.drag || this.state.layerDrag) return
       this.state.snapEnabled = !this.state.snapEnabled
@@ -950,6 +1046,7 @@ export const OnroadLayoutPage = {
       return sceneHidesWidget(scene, profile, id, this.layout, this.profile?.widgets, sprites)
     },
     previewHidden(id) {
+      if (this.profile?.widgets[id]?.hidden) return true
       if (this.projection && id === "car_exit") return false
       if (this.sceneHidden(id)) return true
       const hidden = this.state.scene === "general" ? this.state.hiddenPreviewWidgets : this.state.sceneHiddenPreviewWidgets[this.state.scene]
@@ -1326,7 +1423,7 @@ export const OnroadLayoutPage = {
       const position = clampPlacement(this.limitProfile, id, x, y, this.layout)
       if (position) {
         const before = this.state.drag ? null : clone(this.state.draft)
-        Object.assign(this.layout[id], position)
+        placeWidget(this, id, position)
         if (before) this.recordChange(before)
         this.state.placementError = ""
       } else {
@@ -1339,7 +1436,7 @@ export const OnroadLayoutPage = {
     add(id) {
       if (!this.editable || this.state.drag || !Object.hasOwn(this.profile.widgets, id) || this.profile.widgets[id].available === false) return
       const before = clone(this.state.draft)
-      this.layout[id].enabled = true
+      placeWidget(this, id, { enabled: true })
       if (this.sceneHidden(id)) this.state.scene = "general"
       this.recordChange(before)
       this.state.selected = id
@@ -1348,7 +1445,7 @@ export const OnroadLayoutPage = {
     remove(id = this.state.selected) {
       if (!this.editable || this.state.drag || !Object.hasOwn(this.profile.widgets, id) || this.profile.widgets[id].required) return
       const before = clone(this.state.draft)
-      this.layout[id].enabled = false
+      placeWidget(this, id, { enabled: false })
       this.recordChange(before)
       this.state.notice = ""
     },
@@ -1382,7 +1479,7 @@ export const OnroadLayoutPage = {
       showDraftChange()
     },
     setWidgetBarAutoHide(enabled) {
-      if (typeof enabled !== 'boolean' || this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      if (typeof enabled !== 'boolean' || !["large", "compact"].includes(this.state.profile) || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)
       if (!enabled) this.state.draft.autoHideWidgetBar = false
       else delete this.state.draft.autoHideWidgetBar
@@ -1812,7 +1909,7 @@ export const OnroadLayoutPage = {
         if (drag.fromTray) drag.inside = clampPlacement(this.limitProfile, drag.id, next.x, next.y, this.layout) !== null
         this.changePosition(drag.id, next.x, next.y)
       }
-      if (drag.fromTray) this.layout[drag.id].enabled = drag.inside
+      if (drag.fromTray) placeWidget(this, drag.id, { enabled: drag.inside })
     },
     endDrag(event) {
       if (this._pendingTouch?.pointerId === event.pointerId) {
@@ -1827,7 +1924,7 @@ export const OnroadLayoutPage = {
       const drag = this.state.drag
       if (!drag || drag.pointerId !== event.pointerId) return
       this.moveDrag(event)
-      if (drag.fromTray && !drag.inside) Object.assign(this.layout[drag.id], drag.before)
+      if (drag.fromTray && !drag.inside) restoreDrag(this, drag)
       const before = drag.historyBefore, position = this.layout[drag.id]
       if (!drag.fromTray && !drag.resize && !drag.moved) this.openEditPanel()
       this.releaseDrag()
@@ -1844,7 +1941,7 @@ export const OnroadLayoutPage = {
     cancelDrag() {
       if (this.state.layerDrag) this.endLayerDrag({ pointerId: this.state.layerDrag.pointerId }, true)
       const drag = this.state.drag
-      if (drag) Object.assign(this.layout[drag.id], drag.before)
+      if (drag) restoreDrag(this, drag)
       this.releaseDrag()
     },
     resetLayout() {
@@ -1872,14 +1969,6 @@ export const OnroadLayoutPage = {
       this.recordChange(before)
       this.state.colorError = ""
       this.state.notice = "This widget’s colors are reset in your draft. Save to apply them."
-    },
-    // Operation Redshift uses the same icon centers as the compact renderer.
-    railTransform(id) {
-      if (this.state.profile !== 'compact' || !['model_confidence','conditional_mode','following_distance'].includes(id)) return
-      const {x,y} = this.layout[id]
-      if (x !== 476 || ![0,80,160].includes(y)) return
-      const scale = id === 'conditional_mode' && this.state.scene === 'cem_lead' ? .78 : .89
-      return 'translate(21 ' + ({0:51,80:37,160:31})[y] + ') scale(' + scale + ') translate(-30 -40)'
     },
     roadPoints(points) {
       const r = this.state.profile === 'compact' ? {...this.roadBounds,width:this.profile.width} : this.roadBounds

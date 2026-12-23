@@ -1,5 +1,6 @@
 import { GxState } from './state.js'
 import { GxNotice } from './notice.js'
+import { GxConfirmDialog } from './dialog.js'
 import { requestJson } from './startup.js'
 import { BluetoothNotice, bluetoothConnection } from './bluetooth-notice.js'
 
@@ -29,10 +30,10 @@ export const RemoteQR = {
 
 export const RemoteAccess = {
   name: 'RemoteAccess',
-  components: { GxState, GxNotice, BluetoothNotice, RemoteQR },
+  components: { GxState, GxNotice, BluetoothNotice, RemoteQR, GxConfirmDialog },
   props: { title: { type: String, default: 'Remote access' }, step: { type: Number, default: 1 }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   emits: ['link'],
-  data: () => ({ loading: true, paired: false, url: '', tunnelClientAvailable: false, legacyPassword: false,
+  data: () => ({ unpairOpen: false, loading: true, paired: false, url: '', tunnelClientAvailable: false, legacyPassword: false,
     appKey: '', keyVisible: false, detailsOpen: true, copied: '',
     legacyPairingAvailable: false, password: '', busy: false, error: '', generation: 0, bluetooth: bluetoothConnection() }),
   mounted() { this.load() },
@@ -119,7 +120,7 @@ export const RemoteAccess = {
     },
     async unpair() {
       if (this.mode !== 'local' || this.busy) return
-      if (!window.confirm("Unpair from Galaxy? Remote access will stop until you pair again.")) return
+      this.unpairOpen = false
       this.busy = true
       this.error = ""
       try {
@@ -187,7 +188,7 @@ export const RemoteAccess = {
                 <span class="gx-row__label">Remote tunnel</span>
                 <span class="gx-row__desc">Unpairing stops remote access until you set it up again.</span>
               </div>
-              <button type="button" class="gx-btn gx-btn--danger" @click="unpair">{{ busy ? 'Disconnecting…' : 'Turn off remote access' }}</button>
+              <button type="button" class="gx-btn gx-btn--danger" @click="unpairOpen = true">{{ busy ? 'Disconnecting…' : 'Turn off remote access' }}</button>
             </div>
           </div>
         </template>
@@ -198,6 +199,7 @@ export const RemoteAccess = {
             <button type="button" class="gx-btn" :disabled="password.trim().length < (legacyPassword || legacyPairingAvailable ? 6 : 8)" @click="pair">{{ busy ? 'Setting up…' : 'Set up remote access' }}</button></div>
         </template>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
+        <GxConfirmDialog v-if="unpairOpen" labelledby="gx-remote-unpair-title" title="Turn off remote access?" question="Remote access stops until you set it up again." confirm-label="Turn off" @cancel="unpairOpen = false" @confirm="unpair" />
       </template>
     </div>
   </li>`,

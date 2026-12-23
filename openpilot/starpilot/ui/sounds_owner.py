@@ -65,6 +65,8 @@ class SoundsOwner:
     without_lateral_raw, without_lateral_readable = read_saved(self.params, BLINDSPOT_KEYS[1], 8)
     without_lateral_on = without_lateral_readable and without_lateral_raw == b"1"
     for key, label, reason in (*DEPARTURE_TOGGLES,
+      ("SLCConfirmationChime", "Speed Limit Changed Alert",
+       "Play a chime when a new speed limit needs your confirmation. Automatic changes stay silent."),
       (BLINDSPOT_KEYS[0], "Loud Blindspot Alert",
        "Chimes once for a vehicle in the blind spot on the side you’re signaling toward."),
       (BLINDSPOT_KEYS[1], "Blindspot Alert While Lateral Is Off",
@@ -87,7 +89,7 @@ class SoundsOwner:
                                 rows=tuple(rows), parked=parked)
 
   def apply(self, request: FeatureSettingsRequest) -> bool:
-    if request.key in (*BLINDSPOT_KEYS, *DEPARTURE_KEYS):
+    if request.key in (*BLINDSPOT_KEYS, *DEPARTURE_KEYS, "SLCConfirmationChime"):
       if request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
         return False
       if request.key == BLINDSPOT_KEYS[2] and request.value == "On":

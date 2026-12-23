@@ -3,8 +3,8 @@ export function scrollBarsBlocked({ drawerOpen, navPinned }, document) {
 }
 
 // Track the document scroll independently of whichever page is currently open.
-export function createScrollBars(initialY = 0) {
-  let anchor = Math.max(0, initialY)
+export function createScrollBars(startY = 0) {
+  let anchor = Math.max(0, startY)
   return {
     reset(y) { anchor = Math.max(0, y) },
     scroll(position, blocked, hidden) {

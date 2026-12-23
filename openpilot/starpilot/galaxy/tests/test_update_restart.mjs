@@ -11,8 +11,8 @@ assert.ok(dataFields)
 const calls = []
 const updateRestart = { prepare: value => calls.push(['prepare', value]), start: value => calls.push(['start', value]) }
 const deviceRestart = { instance: 'current-instance' }
-const context = new Function('state', 'authState', 'authForm', 'route', 'NAV', 'CONTROL_CATEGORIES', 'updateRestart', 'deviceRestart', 'UPDATE_RESTART_MESSAGE',
-  `return ({${dataFields}})` )({}, {}, {}, {}, [], [], updateRestart, deviceRestart, '')
+const context = new Function('state', 'authState', 'authForm', 'route', 'NAV', 'CONTROL_CATEGORIES', 'MOBILE_CATEGORIES', 'updateRestart', 'deviceRestart', 'UPDATE_RESTART_MESSAGE',
+  `return ({${dataFields}})` )({}, {}, {}, {}, [], [], [], updateRestart, deviceRestart, '')
 for (const [prop, action] of [['preparing', 'prepare'], ['restarting', 'start']]) {
   const expression = app.match(new RegExp(`:${prop}="([^"]+)"`))?.[1]
   assert.ok(expression)

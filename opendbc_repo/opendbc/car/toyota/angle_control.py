@@ -15,6 +15,8 @@ def configured(cp):
   elif cp.openpilotLongitudinalControl:
     required |= ToyotaFlags.DISABLE_RADAR
   allowed = required | ToyotaFlags.HYBRID | ToyotaFlags.HAS_BSM | ToyotaFlags.ARS510_RADAR
+  if filtered:
+    allowed |= ToyotaFlags.FILTER_BUTTONS
   expected = 0x449 | (0x1000 if filtered else 0) | (0 if cp.openpilotLongitudinalControl else 0x200)
   config = cp.safetyConfigs[0]
   return bool(cp.flags & required == required and not int(cp.flags) & ~int(allowed) and

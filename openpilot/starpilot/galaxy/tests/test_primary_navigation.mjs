@@ -1,17 +1,32 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { NAV, primaryTab } from '../web/js/bottom-nav.js'
+import { NAV } from '../web/js/bottom-nav.js'
 import { CONTROL_CATEGORIES } from '../web/js/settings.js'
 
-assert.deepEqual(NAV.map(item => item.name), ['Home', 'Controls', 'Navigation', 'Updates', 'Routes'])
-for (const [path, index] of [['/', 0], ['/settings', 1], ['/controls/category/navigation', 1], ['/navigation/maps', 1], ['/navigation/setup', 1], ['/navigation', 2], ['/system', 3], ['/recordings/segment', 4]]) {
-  assert.equal(primaryTab(path), index, path)
-}
-assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation/maps", "/navigation/setup"])
+assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'Routes'])
+assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup"])
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
 assert.match(app, /class="gx-nav-section gx-nav-section--controls"/)
-assert.match(app, /NAV\.filter\(item => item\.path !== '\/settings'\)/)
-assert.match(app, /v-for="category in CONTROL_CATEGORIES"[^\n]*active:controlsCategory === category\.id/)
+assert.match(app, /v-for="item in menuItems"/)
+assert.match(app, /menuItems\(\) \{ return NAV\.filter\(item => item\.path !== "\/settings"\) \}/, 'the menu lists every primary page')
+assert.doesNotMatch(app, /BottomNav|dockItems|DOCK_MIN/, 'there is no customizable dock')
+assert.match(app, /<nav class="gx-bottom-bar" aria-label="Primary navigation">/)
+assert.match(app, /class="gx-bottom-bar__home"[^\n]*:aria-current="route\.path === '\/' \? 'page' : null"/, 'Home is the round button beside the wheel')
+assert.match(app, /<ControlsCategorySelector[^\n]*:selected="mobileCategoryId\(barCategory\)" :resting="mobileCategoryId\(restingCategory\)"[^\n]*@select="selectBarCategory"/)
+assert.match(app, /if \(category\.path\) this\.go\(category\.path\)\s+else if \(categoryBar\.page\) categoryBar\.page\.select\(category\)\s+else this\.go\("\/controls\/category\/" \+ category\.id\)/, 'the wheel opens primary destinations or switches settings categories')
+assert.match(app, /\["\/system", "\/navigation", "\/recordings"\]/, 'Updates, Navigation and Routes lead the bottom bar')
+assert.match(app, /MOBILE_CATEGORIES = \[\.\.\.MOBILE_DESTINATIONS, \.\.\.CONTROL_CATEGORIES\.filter\(category => category\.id !== "navigation"\)\]/, 'the bottom bar lists Navigation once')
+assert.match(css, /@media \(max-width: 767px\)\s*\{\s*\.gx-appbar \.gx-appbar__menu \{ display: none; \}/, 'mobile uses the bottom bar')
+assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\.gx-back-btn \{ display: none; \}\s*\.gx-bottom-bar \{ display: none; \}/, 'desktop uses the menu')
+assert.match(css, /\.gx-bars-hidden \.gx-bottom-bar \{/)
+assert.match(css, /\.gx-bottom-bar__home \{[^}]*margin-right: calc\(-1 \* var\(--bottomnav-height\)\)/, 'Home overlaps the wheel, which stays centered on the page')
+assert.match(app, /v-for="category in CONTROL_CATEGORIES"[^\n]*active:activeCategoryPath === '\/controls\/category\/' \+ category\.id/)
 assert.doesNotMatch(css, /\.gx-nav-section--controls\s*\{[^}]*display:\s*none/)
 console.log('Destination and settings navigation use their respective primary tabs')
+assert.match(app, /:class="\{'gx-appbar--root': route\.path === '\/'\}"/, 'Home hides the back arrow')
+assert.match(app, /<nav v-if="breadcrumbs\.length > 1" class="gx-breadcrumbs" aria-label="Breadcrumb">/)
+assert.match(app, /:class="\{active:activeCategoryPath === '\/controls\/category\/' \+ category\.id\}"/, 'the drawer highlights the category of any page under it')
+assert.match(app, /if \(this\.barPage\) return "\/controls\/category\/" \+ this\.barPage\.selected/, 'the drawer follows a category picked on the wheel')
+assert.match(app, /@click="openCategoryFromMenu\(category\)"/, 'the drawer can return to the category in the address after the wheel moved')
+assert.match(app, /:initial-page="controlsPage" title="Settings" page-title/, 'settings pages are titled by their own page')

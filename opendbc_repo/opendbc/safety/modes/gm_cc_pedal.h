@@ -160,7 +160,8 @@ static void gm_cc_pedal_rx(const CANPacket_t *msg) {
       const uint8_t counter = msg->data[4] & 0xFU;
       gm_cc_pedal_sensor_valid = ((msg->data[4] >> 4) == 0U) && (gm_pedal_crc(msg) == msg->data[5]) &&
         (!gm_cc_pedal_sensor_seen || (counter != gm_cc_pedal_sensor_counter)) &&
-        (track1 <= 4095) && (track2 <= 4095);
+        (track1 <= 4095) && (track2 <= 4095) &&
+        (!gm_cc_pedal_volt || (track1 < track2));  // Volt commands assume the low-voltage track is first
       gm_cc_pedal_sensor_seen = true;
       gm_cc_pedal_sensor_counter = counter;
       gm_cc_pedal_sensor_us = now;
@@ -215,18 +216,32 @@ static void gm_cc_pedal_rx(const CANPacket_t *msg) {
   }
 }
 
+// Command tracks are Pedal DAC counts. Their limits are independent of the 0x201 ADC counts.
+static bool gm_cc_pedal_tracks_valid(int track1, int track2) {
+  bool valid;
+  if (gm_cc_pedal_volt) {
+    // Low-voltage track first: track2 = 2.2985 * track1 - 140.27
+    const int pair_delta = track2 - (((2298 * track1) - 140270) / 1000);
+    valid = (track1 >= 346) && (track1 <= 1264) && (track2 >= 655) && (track2 <= 2765) &&
+      (pair_delta >= -16) && (pair_delta <= 16);
+  } else {
+    const int pair_delta = track1 - (2 * track2);
+    valid = (track1 >= 604) && (track1 <= 2633) && (track2 >= 304) && (track2 <= 1316) &&
+      (pair_delta >= -16) && (pair_delta <= 16);
+  }
+  return valid;
+}
+
 static bool gm_cc_pedal_tx(const CANPacket_t *msg) {
   bool allowed = true;
   if (msg->addr == 0x200U) {
     const int track1 = (msg->data[0] << 8) | msg->data[1];
     const int track2 = (msg->data[2] << 8) | msg->data[3];
-    const int pair_delta = track1 - (2 * track2);
     const uint8_t counter = msg->data[4] & 0xFU;
     const bool enabled = GET_BIT(msg, 39U);
     const bool inactive = !enabled && (track1 == 0) && (track2 == 0);
     const bool active = enabled && gm_cc_pedal_current() && get_longitudinal_allowed() && !brake_pressed_prev && (!gm_cc_pedal_volt || (!gm_cc_pedal_volt_regen && !gm_cc_pedal_sensor_gas)) &&
-      (track1 >= 604) && (track1 <= 2633) && (track2 >= 304) && (track2 <= 1316) &&
-      (pair_delta >= -16) && (pair_delta <= 16);
+      gm_cc_pedal_tracks_valid(track1, track2);
     allowed = !gm_cc_pedal_stock_only && (inactive || active) && ((msg->data[4] & 0x70U) == 0U) && (counter < 4U) &&
       (gm_pedal_crc(msg) == msg->data[5]) &&
       (!gm_cc_pedal_tx_seen || (gm_cc_pedal_volt ? (counter == ((gm_cc_pedal_tx_counter + 1U) & 3U)) : (counter != gm_cc_pedal_tx_counter)));

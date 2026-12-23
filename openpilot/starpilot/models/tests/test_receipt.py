@@ -11,7 +11,7 @@ from openpilot.starpilot.models.catalog import BUNDLED_CURRENT
 from openpilot.starpilot.models.receipt import (ModelReceiptOwner, ReceiptUnavailable, artifact_digest, artifact_identity,
                                                 clear_receipt, prepare_artifact, process_start_ticks, read_receipt,
                                                 record_prepared,
-                                                write_receipt, logged_model_load, log_loaded_model)
+                                                write_receipt, logged_jetlink_load, logged_model_load, log_loaded_model)
 from openpilot.starpilot.models.status import ModelLoad, ModelVariant
 
 
@@ -166,6 +166,48 @@ class TestModelReceipt(unittest.TestCase):
     from openpilot.cereal import messaging
     message = messaging.log_from_bytes(publisher.raw)
     self.assertEqual(json.loads(str(message.logMessage))['msg']['event'], 'modeld.identity-unavailable')
+
+  def test_jetlink_identity_is_published_until_the_small_model_returns(self):
+    from openpilot.cereal import messaging
+
+    write_receipt(self.load, self.path)
+    reasons = []
+    owner = ModelReceiptOwner(self.path, reasons.append, record=lambda _load: None)
+    owner.load = self.load
+    publisher = mock.Mock()
+
+    def published():
+      self.assertTrue(owner.publish(publisher, owner._identity_since_ns + 1))
+      return str(messaging.log_from_bytes(publisher.send.call_args.args[1].to_bytes()).logMessage)
+
+    self.assertTrue(owner.loaded_jetlink('b' * 64))
+    self.assertIsNone(owner.load)
+    self.assertIsNone(read_receipt(self.path))
+    raw = published()
+    self.assertEqual(logged_jetlink_load(raw), owner.jetlink_load)
+    self.assertEqual(require_value(logged_jetlink_load(raw)).sha256, 'b' * 64)
+    self.assertIsNone(logged_model_load(raw))
+
+    artifact = self.root / 'compiled.pkl'
+    artifact.write_bytes(b'compiled')
+    prepared = prepare_artifact(artifact, artifact_identity(artifact))
+    with mock.patch('openpilot.starpilot.models.receipt.process_start_ticks', return_value=12345):
+      self.assertTrue(owner.loaded(prepared, ModelVariant.SMALL))
+    self.assertIsNone(owner.jetlink_load)
+    self.assertIsNone(logged_jetlink_load(published()))
+    self.assertEqual(reasons, [])
+
+    for sha in (None, '', 'b' * 63, 'B' * 64):
+      self.assertFalse(owner.loaded_jetlink(sha))
+      self.assertEqual(json.loads(published())['msg']['event'], 'modeld.identity-unavailable')
+
+  def test_malformed_jetlink_identity_is_rejected(self):
+    payload = {'event': 'modeld.loaded_jetlink', 'version': 1, 'loadedMonoNs': 5, 'sha256': 'b' * 64}
+    self.assertIsNotNone(logged_jetlink_load(json.dumps({'msg': payload})))
+    for change in ({'event': 'modeld.loaded'}, {'version': 2}, {'loadedMonoNs': 0}, {'sha256': 'b' * 63}, {'sha256': None}):
+      self.assertIsNone(logged_jetlink_load(json.dumps({'msg': payload | change})))
+    for value in ('not json', '[]', '{' * 8193, json.dumps({'msg': 'text'})):
+      self.assertIsNone(logged_jetlink_load(value))
 
   def test_runtime_stall_reason_roundtrips_without_altering_loaded_identity(self):
     load = replace(self.load, fallback_reason='chestnut-run-stalled')

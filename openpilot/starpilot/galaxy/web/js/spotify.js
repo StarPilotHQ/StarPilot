@@ -1,11 +1,13 @@
 import { WikiHelp } from './wiki-help.js'
-import { GxDialog } from "./dialog.js"
+import { GxConfirmDialog, GxDialog } from "./dialog.js"
 import { requestJson } from "./startup.js"
 import { GxNotice } from "./notice.js"
 import { connectionError } from "./polling.js"
 import { uploadPackage, packageInstallChecks, PackageChecks, PackageUploadProgress,
   packageInstallComputed, packageInstallMethods, packageInstallState } from "./package-install.js"
+import { GalaxySelect } from "./galaxy-select.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
+import { sliderFill } from "./slider.js"
 
 const ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/
 export const DOWNLOAD_PAGE = "https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
@@ -250,7 +252,7 @@ export class SpotifyFeed {
 }
 
 export const SpotifyPage = {
-  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxDialog, GxNotice, GalaxySettingRow },
+  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxDialog, GxConfirmDialog, GxNotice, GalaxySelect, GalaxySettingRow },
   props: {
     mode: { type: String, required: true },
     unauthorized: { type: Function, required: true },
@@ -258,7 +260,7 @@ export const SpotifyPage = {
   },
   data: () => ({
     setup: null, busy: false, error: "", uploadProgress: null, now: Date.now(),
-    installOpen: false, removeOpen: false, resetOpen: false, showSetup: false, downloadStarted: false,
+    installOpen: false, removeOpen: false, removeKeyOpen: false, resetOpen: false, showSetup: false, downloadStarted: false,
     archiveFile: null, archiveMagicError: "", archiveChecking: false, archiveSelection: 0, installAttempted: false, installBaseline: null,
     keyValue: "", keyEditing: false, nameValue: "", pauseDraft: null, skipDraft: null, alertVolumeDraft: null, duckLevelDraft: null,
   }),
@@ -344,6 +346,7 @@ export const SpotifyPage = {
     },
   },
   methods: {
+    sliderFill,
     ...packageInstallMethods,
     switchRow, formatTime,
     setEnabled(enabled) { return this.feed.post("./api/spotify/enable", { enabled }) },
@@ -354,8 +357,8 @@ export const SpotifyPage = {
       const result = await this.feed.post("./api/spotify/key", { key })
       if (result) this.keyEditing = false
     },
-    removeKey() { return this.feed.post("./api/spotify/maintenance", { action: "remove_key" }) },
-    chooseSource(event) { return this.feed.post("./api/spotify/preferences", { source: event.target.value }) },
+    removeKey() { this.removeKeyOpen = false; return this.feed.post("./api/spotify/maintenance", { action: "remove_key" }) },
+    chooseSource(source) { return this.feed.post("./api/spotify/preferences", { source }) },
     choosePhone(event) { return this.feed.post("./api/spotify/preferences", { phoneAddress: event.target.value }) },
     chooseOutput(event) {
       const value = event.target.value
@@ -415,7 +418,7 @@ export const SpotifyPage = {
   template: `
     <section class="gx-driving gx-spotify" aria-label="Spotify" :aria-busy="busy || undefined">
       <header class="gx-settings__header gx-page-header"><div>
-        <h2>Spotify & Phone Audio</h2>
+        <h1>Spotify & Phone Audio</h1>
         <p>Play Spotify on your comma, or send music from your phone through the comma to your car.</p>
       </div><WikiHelp /></header>
 
@@ -440,10 +443,10 @@ export const SpotifyPage = {
             <span class="gx-row__label">Play music from</span>
             <span class="gx-row__desc">{{ phoneSource ? 'Your phone sends music to the comma over Bluetooth. No Spotify install or API key is needed.' : 'Spotify streams on the comma. Your phone controls playback in Spotify.' }}</span>
           </div>
-          <select class="gx-field" aria-label="Play music from" :value="setup.preferences.source || 'spotify'" :disabled="busy" @change="chooseSource">
-            <option value="spotify">Spotify Connect on the comma</option>
-            <option value="phone">Phone over Bluetooth</option>
-          </select>
+          <div class="gx-segmented gx-spotify-source" role="group" aria-label="Play music from">
+            <button type="button" :aria-pressed="!phoneSource" :disabled="busy" @click="chooseSource('spotify')"><i class="bi bi-spotify" aria-hidden="true"></i> Spotify</button>
+            <button type="button" :aria-pressed="phoneSource" :disabled="busy" @click="chooseSource('phone')"><i class="bi bi-phone" aria-hidden="true"></i> Phone</button>
+          </div>
         </div>
         <div v-if="setupDone && !phoneSource && !showSetup" class="gx-row">
           <div class="gx-row__info">
@@ -451,14 +454,14 @@ export const SpotifyPage = {
             <span class="gx-row__desc">Your car speakers through StarPort, or a paired Bluetooth car stereo or speaker that supports music.</span>
             <span v-if="!outputChoices.length" class="gx-row__desc">No paired Bluetooth audio outputs found. Pair your car stereo or speaker on the <a class="gx-link" href="#/bluetooth">Bluetooth page</a>, or use StarPort.</span>
           </div>
-          <select class="gx-field" aria-label="Send audio to" :value="setup.preferences.output === 'bluetooth' ? setup.preferences.outputAddress : setup.preferences.output" :disabled="busy || !setup.parked" @change="chooseOutput">
+          <GalaxySelect class="gx-field" aria-label="Send audio to" :value="setup.preferences.output === 'bluetooth' ? setup.preferences.outputAddress : setup.preferences.output" :disabled="busy || !setup.parked" @change="chooseOutput">
             <option value="" disabled>Choose an audio output…</option>
             <option value="starport">Car speakers via StarPort (Android Auto)</option>
             <optgroup label="Bluetooth car stereos and speakers">
               <option v-for="choice in outputChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
             </optgroup>
             <option value="test">Silent test (no speaker)</option>
-          </select>
+          </GalaxySelect>
         </div>
         <template v-if="phoneSource">
           <div class="gx-row">
@@ -468,21 +471,21 @@ export const SpotifyPage = {
               <span v-if="!setup.parked" class="gx-row__desc">Put the car in Park or use offroad mode to change the phone.</span>
               <span class="gx-row__desc" role="status">{{ statusText }}</span>
             </div>
-            <select class="gx-field" aria-label="Phone" :value="setup.preferences.phoneAddress" :disabled="busy || !setup.parked" @change="choosePhone">
+            <GalaxySelect class="gx-field" aria-label="Phone" :value="setup.preferences.phoneAddress" :disabled="busy || !setup.parked" @change="choosePhone">
               <option value="">Choose your paired phone…</option>
               <option v-for="choice in deviceChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
-            </select>
+            </GalaxySelect>
           </div>
           <GalaxySettingRow :row="switchRow('Phone Audio', setup.enabled, 'Forward music from the selected phone. Playback and volume stay on your phone.')"
             :index="0" :busy="busy" :save-value="(index, value) => setEnabled(value === 'On')" />
           <div class="gx-row gx-row--stack">
             <label class="gx-slider-row"><span class="gx-row__label">Pause smoothing <span class="gx-row__value">{{ pauseMuteLabel }}</span></span>
-              <input type="range" class="gx-slider" min="0" :max="setup.preferences.muteMax || 1.5" step="0.05" :value="pauseDraft ?? setup.preferences.pauseMute"
+              <input type="range" class="gx-slider" :style="sliderFill(pauseDraft ?? setup.preferences.pauseMute, 0, setup.preferences.muteMax || 1.5)" min="0" :max="setup.preferences.muteMax || 1.5" step="0.05" :value="pauseDraft ?? setup.preferences.pauseMute"
                 aria-label="Pause smoothing" :disabled="busy" @input="pauseDraft = Number($event.target.value)" @change="commitMute('pause', $event)" /></label>
           </div>
           <div class="gx-row gx-row--stack">
             <label class="gx-slider-row"><span class="gx-row__label">Skip smoothing <span class="gx-row__value">{{ skipMuteLabel }}</span></span>
-              <input type="range" class="gx-slider" min="0" :max="setup.preferences.muteMax || 1.5" step="0.05" :value="skipDraft ?? setup.preferences.skipMute"
+              <input type="range" class="gx-slider" :style="sliderFill(skipDraft ?? setup.preferences.skipMute, 0, setup.preferences.muteMax || 1.5)" min="0" :max="setup.preferences.muteMax || 1.5" step="0.05" :value="skipDraft ?? setup.preferences.skipMute"
                 aria-label="Skip smoothing" :disabled="busy" @input="skipDraft = Number($event.target.value)" @change="commitMute('skip', $event)" /></label>
             <span class="gx-row__desc">Briefly mutes incoming audio after pause or skip. Increase if the old song lingers; decrease if the next song starts clipped. Changes apply immediately. Music only; calls and microphone audio are not forwarded.</span>
           </div>
@@ -500,7 +503,7 @@ export const SpotifyPage = {
             :index="1" :busy="busy" :save-value="(index, value) => feed.post('./api/spotify/preferences', { muteCommaAlerts: value === 'On' })" />
           <div class="gx-row gx-row--stack">
             <label class="gx-slider-row"><span class="gx-row__label">Car alert volume <span class="gx-row__value">{{ alertVolumeValue }}%</span></span>
-              <input type="range" class="gx-slider" min="0" max="100" step="1" :value="alertVolumeValue"
+              <input type="range" class="gx-slider" :style="sliderFill(alertVolumeValue, 0, 100)" min="0" max="100" step="1" :value="alertVolumeValue"
                 aria-label="Car alert volume" :disabled="busy"
                 @input="alertVolumeDraft = Number($event.target.value)" @change="commitAlertPercent('alertVolume', $event)" /></label>
           </div>
@@ -509,7 +512,7 @@ export const SpotifyPage = {
             :index="2" :busy="busy" :save-value="(index, value) => feed.post('./api/spotify/preferences', { duckAlerts: value === 'On' })" />
           <div v-if="setup.preferences.duckAlerts" class="gx-row gx-row--stack">
             <label class="gx-slider-row"><span class="gx-row__label">Music level during alerts <span class="gx-row__value">{{ duckLevelLabel }}</span></span>
-              <input type="range" class="gx-slider" min="0" max="100" step="1" :value="duckLevelValue"
+              <input type="range" class="gx-slider" :style="sliderFill(duckLevelValue, 0, 100)" min="0" max="100" step="1" :value="duckLevelValue"
                 aria-label="Music level during alerts" :disabled="busy"
                 @input="duckLevelDraft = Number($event.target.value)" @change="commitAlertPercent('duckLevel', $event)" /></label>
             <span class="gx-row__desc">Music volume while an alert plays. 0% mutes music during alerts; 100% leaves it unchanged.</span>
@@ -545,7 +548,7 @@ export const SpotifyPage = {
           </div>
         </div>
         <div v-if="track && track.durationMs" class="gx-row gx-row--stack gx-spotify-now__progress">
-          <input type="range" class="gx-slider gx-slider--galaxy" min="0" :max="track.durationMs" step="1000" :value="elapsed" :style="{ '--fill': Math.min(100, elapsed / track.durationMs * 100) + '%' }" :disabled="!can.has('seek')" aria-label="Position"
+          <input type="range" class="gx-slider" :style="sliderFill(elapsed, 0, track.durationMs)" min="0" :max="track.durationMs" step="1000" :value="elapsed" :disabled="!can.has('seek')" aria-label="Position"
             @change="control('seek', { positionMs: Math.round(Number($event.target.value)) })" />
           <small class="gx-note">{{ formatTime(elapsed) }} / {{ formatTime(track.durationMs) }}</small>
         </div>
@@ -598,10 +601,10 @@ export const SpotifyPage = {
           </div>
           <div class="gx-step__body">
             <template v-if="setup.keyPresent && !keyEditing">
-              <span class="gx-starport-pill gx-starport-pill--ok gx-pill gx-pill--dot" role="status">Key saved on this comma</span>
+              <span class="gx-starport-pill gx-starport-pill--ready gx-pill gx-pill--dot" role="status">Key saved on this comma</span>
               <div class="gx-actions">
                 <button type="button" class="gx-btn gx-btn--tonal" @click="keyEditing = true">Replace Key</button>
-                <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="removeKey">Remove Key</button>
+                <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="removeKeyOpen = true">Remove Key</button>
               </div>
             </template>
             <template v-else>
@@ -613,7 +616,7 @@ export const SpotifyPage = {
                     inputmode="text" maxlength="256" aria-describedby="gx-spotify-key-note" /></label>
                 <div class="gx-actions">
                   <button type="submit" class="gx-btn" :disabled="!keyValid || busy">Save Key</button>
-                  <button v-if="keyEditing" type="button" class="gx-btn gx-btn--tonal" @click="keyEditing = false; keyValue = ''">Cancel</button>
+                  <button v-if="keyEditing" type="button" class="gx-btn gx-btn--text" @click="keyEditing = false; keyValue = ''">Cancel</button>
                 </div>
               </form>
               <small id="gx-spotify-key-note" class="gx-note">The key stays on your comma and is never shown again. On your home network Galaxy isn’t encrypted, so save it from a network you trust.</small>
@@ -623,19 +626,19 @@ export const SpotifyPage = {
 
         <li class="gx-card gx-step" :class="{ 'gx-step--done': outputChosen }">
           <div class="gx-step__head">
-            <span class="gx-step__num" aria-hidden="true"><i v-if="outputChosen" class="bi bi-check-lg"></i><template v-else>3</template></span>
+            <span class="gx-step__num" aria-hidden="true"><i v-if="outputChosen" class="bi bi-check-lg"></i><i v-else-if="phoneSource" class="bi bi-speaker"></i><template v-else>3</template></span>
             <div><h3>Where Music Plays</h3><p>Send music from the comma to your car speakers through StarPort (Android Auto), or to a Bluetooth car stereo or speaker. Alerts keep playing from the comma itself.</p></div>
           </div>
           <div class="gx-step__body">
             <label class="gx-stack"><span>Send audio to</span>
-              <select class="gx-field" :value="setup.preferences.output === 'bluetooth' ? setup.preferences.outputAddress : setup.preferences.output" :disabled="busy || !setup.parked" @change="chooseOutput">
+              <GalaxySelect class="gx-field" :value="setup.preferences.output === 'bluetooth' ? setup.preferences.outputAddress : setup.preferences.output" :disabled="busy || !setup.parked" @change="chooseOutput">
                 <option value="" disabled>Choose an audio output…</option>
                 <option value="starport">Car speakers via StarPort (Android Auto)</option>
                 <optgroup label="Bluetooth car stereos and speakers">
                   <option v-for="choice in outputChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
                 </optgroup>
                 <option value="test">Silent test (no speaker)</option>
-              </select></label>
+              </GalaxySelect></label>
             <p class="gx-note">Only Bluetooth devices that support receiving music appear here. Pairing a phone or radar detector does not make it an audio output.</p>
             <small v-if="!setup.parked" class="gx-note">Put the car in Park or use offroad mode to change this.</small>
             <p v-if="setup.preferences.output === 'starport'" class="gx-note">Music plays through the car while <a class="gx-link" href="#/starport">StarPort</a> is connected, and the car shows it as Android Auto audio. If you switch the car to the radio, playback is paused when the source supports it.</p>
@@ -670,9 +673,9 @@ export const SpotifyPage = {
             <span class="gx-row__label">Music cache</span>
             <span class="gx-row__desc">Storage reserved on this comma for recently played tracks.</span>
           </div>
-          <select class="gx-field" aria-label="Music cache" :value="setup.preferences.cacheMb" :disabled="busy" @change="saveCache">
+          <GalaxySelect class="gx-field" aria-label="Music cache" :value="setup.preferences.cacheMb" :disabled="busy" @change="saveCache">
             <option v-for="size in setup.cacheChoices" :key="size" :value="size">{{ size >= 1024 ? (size / 1024) + ' GB' : size + ' MB' }}</option>
-          </select>
+          </GalaxySelect>
         </div>
         <div class="gx-row">
           <div class="gx-actions">
@@ -718,19 +721,20 @@ export const SpotifyPage = {
       <GxDialog v-if="resetOpen && setup" labelledby="gx-spotify-reset-title" describedby="gx-spotify-reset-body" alert @close="resetOpen = false">
         <div><h3 id="gx-spotify-reset-title">Use a different Spotify account?</h3>
           <p id="gx-spotify-reset-body">This signs your comma out of Spotify and clears its cache. Then pick it in the Spotify app on the account you want.</p></div>
-        <div class="gx-settings__controls gx-actions">
-          <button type="button" class="gx-btn gx-btn--tonal" @click="resetOpen = false">Cancel</button>
+        <template #actions>
+          <button type="button" class="gx-btn gx-btn--text" @click="resetOpen = false">Cancel</button>
           <button type="button" class="gx-btn" @click="resetSession">Sign Out</button>
-        </div>
+        </template>
       </GxDialog>
 
+      <GxConfirmDialog v-if="removeKeyOpen && setup" labelledby="gx-spotify-remove-key-title" title="Remove API key?" question="Spotify stops working on this comma until you save a key again." confirm-label="Remove" @cancel="removeKeyOpen = false" @confirm="removeKey" />
       <GxDialog v-if="removeOpen && setup" labelledby="gx-spotify-remove-title" describedby="gx-spotify-remove-body" alert @close="removeOpen = false">
         <div><h3 id="gx-spotify-remove-title">Remove Spotify?</h3>
           <p id="gx-spotify-remove-body">This stops music and deletes Soloist, your API key, your Spotify sign-in and the music cache from this comma. Your Bluetooth devices and StarPort setup stay as they are.</p></div>
-        <div class="gx-settings__controls gx-actions">
-          <button type="button" class="gx-btn gx-btn--tonal" @click="removeOpen = false">Cancel</button>
+        <template #actions>
+          <button type="button" class="gx-btn gx-btn--text" @click="removeOpen = false">Cancel</button>
           <button type="button" class="gx-btn gx-btn--danger" @click="removeAll">Remove</button>
-        </div>
+        </template>
       </GxDialog>
 
       <GxDialog v-if="installOpen && setup" labelledby="gx-spotify-install-title" class="gx-starport-sheet__dialog" @close="closeInstall">
@@ -778,7 +782,7 @@ export const SpotifyPage = {
                     <i class="bi bi-folder2-open"></i> {{ archiveFile ? 'Choose a Different File' : 'Choose File' }}
                   </label>
                   <small v-if="archiveChecking" role="status" class="gx-note">Checking the file…</small>
-                  <div v-if="archiveFile && !archiveError && !archiveChecking" class="gx-chip gx-starport-file-chip">
+                  <div v-if="archiveFile && !archiveError && !archiveChecking" class="gx-pill gx-starport-file-chip">
                     <i class="bi bi-file-earmark-zip"></i><span><span translate="no">{{ archiveFile.name }}</span></span><small>{{ Math.ceil(archiveFile.size / 1048576) }} MB</small>
                   </div>
                   <small v-if="archiveError" class="gx-starport-bad" role="alert">{{ archiveError }}</small>

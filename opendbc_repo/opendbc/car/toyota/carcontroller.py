@@ -496,7 +496,8 @@ class CarController(CarControllerBase):
           pcm_accel_cmd = stop_accel_cmd
         else:
           pcm_accel_cmd = prius_longitudinal.limit_no_lead_cruise_sign_flip(
-            pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible)
+            pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible,
+            taper=long_active and not self.permit_braking)
           if self.prius_longitudinal:
             pcm_accel_cmd = prius_longitudinal.limit_prius_stopping_accel(
               pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, lead)

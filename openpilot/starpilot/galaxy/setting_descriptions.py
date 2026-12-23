@@ -41,8 +41,8 @@ DESCRIPTIONS = {
     'Off also allows automatic changes during lateral-only driving; lane and blindspot checks still apply.'),
   'lane_change:auto': 'Starts a lane change after the signal delay without a steering nudge, when the adjacent lane and blind spot are clear.',
   'lane_change:delay': 'Sets the waiting time after signaling before an automatic lane change can begin.',
-  'lane_change:width': 'Sets the minimum detected width of the adjacent lane for an automatic lane change.',
-  'lane_change:close_gap': 'Temporarily reduces following time during a lane change when the lane and lead gap are clear.',
+  'lane_change:width': 'Sets the minimum detected width of the adjacent lane for an automatic lane change. Narrower or uncertain lanes need a nudge.',
+  'lane_change:close_gap': 'Temporarily reduces following time during a lane change when the lane and lead gap are clear. Requires StarPilot speed control.',
   'lane_change:close_gap_seconds': 'Sets following time while Close lane-change gap is active. Higher values leave more space.',
   'lane_change:reset': 'Restores the default lane-change assistance, signal timing, pace and gap settings.',
   'LaneCentering': 'Uses detected lane lines to help keep the vehicle centered in its lane.',
@@ -102,6 +102,7 @@ DESCRIPTIONS = {
                       'Holding your speed uses the highest speed you reached, up to SET.'),
   'SLCWheelOverride': 'Press + to raise SET past the adjusted limit and use your new SET speed.',
   'ShowSpeedLimits': 'Shows recognized speed-limit signs on the driving screen.',
+  'SLCConfirmationChime': 'Plays a chime when a new speed limit needs your confirmation. Automatic changes stay silent.',
   'SLCConfirmation': ('Off adopts new limits automatically. Both, Higher only, and Lower only prompt relative to the last accepted limit. ' +
                       '+ accepts and − declines within 30 seconds.'),
   'SLCAdvanceHigherSeconds': ('Offers higher mapped limits early using road distance and current speed. ' +
@@ -120,6 +121,7 @@ DESCRIPTIONS = {
   'ToyotaAutoHold': ('Holds the brakes after you press the brake for over one second at a complete stop ' +
     'with cruise main on and cruise disengaged. Press the accelerator to release.'),
   'GMPedalLongitudinal': 'Uses a detected compatible pedal interceptor for StarPilot acceleration control.',
+  'SafeMode': 'For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive.',
   'DisableOpenpilotLongitudinal': 'Turns off StarPilot acceleration and braking control for the supported Bolt configuration.',
   'VoltSNG': 'Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it.',
   'GMAutoHold': 'Holds the brakes at a stop with cruise main on. Press the accelerator or the supported regen paddle to release.',
@@ -144,6 +146,8 @@ DESCRIPTIONS = {
   'StarPortDedicatedWifi': "Joins the car's Wi-Fi on a second interface so the comma stays on its home Wi-Fi or phone hotspot.",
   'TeslaWakeOnCAN': WAKE_DESCRIPTION,
   'RadarRecoveryAlert': 'Play a chime and show a brief message when a radar fault clears. You must re-engage manually.',
+  'ReduceBorderAnimations': 'Plays one sweep per change and keeps the border glow.',
+  'DisableBorderAnimations': 'Keeps the gradient without sweeps or glow. Overrides Reduce.',
   'CameraView': 'Chooses the camera view shown on the driving screen.',
   'DeveloperSidebar': 'Shows live developer metrics on the right of the Big driving screen. Off gives that space back to the road view.',
   'DriverCamera': 'Shows the driver camera while reversing.',
@@ -215,15 +219,6 @@ DESCRIPTIONS = {
 # These are initialization explanations, not a second defaults table.
 INITIALIZATION = {
   'VolkswagenMuteClusterTakeover': 'Applies after the next startup.',
-  'StarPortAllowHevc': 'Applies from the next StarPort connection.',
-  'StarPortKeyframeTest': 'Applies from the next StarPort connection.',
-  'StarPortTallHevc': 'Applies from the next StarPort connection.',
-  'StarPortUnackedVideo': 'Applies from the next StarPort connection.',
-  'StarPortPatientConnect': 'Applies from the next StarPort connection.',
-  'StarPortWiredHandsFree': 'Applies from the next StarPort connection.',
-  'StarPortUsbPhone': 'Applies from the next StarPort connection.',
-  'StarPortHeadUnitExperiments': 'Applies from the next StarPort connection.',
-  'StarPortDedicatedWifi': 'Applies from the next StarPort connection.',
   'LateralControllerSelection': ('Applies when driving processes next start: the controller class, vehicle policy and ' +
     'PID/filter state are constructed together.'),
   'UseStarPilotLongitudinalPlanner': 'Applies when the planner next starts: each choice runs a different planner process with its own subscriptions and state.',
@@ -435,8 +430,6 @@ def description(row):
   suffix = INITIALIZATION.get(row.key, '')
   if row.key == 'steering_delay':
     suffix = row.reason.strip()
-  if row.key.startswith('lane_change:') and row.key not in ('lane_change:close_gap', 'lane_change:close_gap_seconds', 'lane_change:reset'):
-    suffix = 'Changes apply when the current signal and maneuver end; turning assistance off cancels it after the preference refresh.'
   if row.key.startswith('torque:surface:'):
     suffix = row.reason.strip()
     if row.key != 'torque:surface:reset':
@@ -457,6 +450,9 @@ def description(row):
   if row.key == 'GMLongitudinalTune':
     suffix = 'ACC Tune refreshes during the drive.'
   warning = row.reason.strip().removeprefix('Saved for this vehicle. ')
+  # These owner reasons only repeat the purpose above while the row works.
+  if row.available and (row.key.startswith('lane_change:') or row.key == 'StarPortTallHevc'):
+    warning = ''
   related = any(word in warning.lower() for word in
     ('temporarily ignored', 'temporarily ignores', 'fixed torque conversion', 'inactive while', 'custom display is off',
      'require', 'needs', 'uses its vehicle tune', 'unavailable', 'paused'))

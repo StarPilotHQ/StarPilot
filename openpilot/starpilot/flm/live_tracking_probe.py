@@ -787,7 +787,7 @@ def probe_endpoint(
   if type(replay) is not ControllerReplay:
     raise ValueError('exact original numerical replay required')
   controller, vm = factory.create()
-  descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller)
+  descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller, expected_baseline=binding.baseline_revision)
   if (
     descriptor is None
     or descriptor.domain != domain

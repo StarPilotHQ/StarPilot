@@ -22,6 +22,9 @@ class LongCruiseButtons:
     self.track_main = track_main
     self.engage_main = engage_main
     self.main_engage = False
+    self.engaged = False
+    self.raw_button = Buttons.NONE
+    self.pause_resume = False
     self.main_on = False
     self.adaptive_held = False
     self.normal_held = False
@@ -39,6 +42,14 @@ class LongCruiseButtons:
     cancel_seen = main_enable = False
     for adaptive, normal, button in samples:
       adaptive, normal, button = bool(adaptive), bool(normal), int(button)
+      if self.engage_main and button == Buttons.CANCEL:
+        if self.raw_button != Buttons.CANCEL:
+          self.pause_resume = self.main_on and not self.engaged and not adaptive and not normal
+      else:
+        self.pause_resume = False
+      self.raw_button = button
+      if self.pause_resume:
+        button = Buttons.RES_ACCEL
       any_main = adaptive or normal
       self.main_seen |= any_main
       self.normal_seen |= normal

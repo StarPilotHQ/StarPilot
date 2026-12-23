@@ -17,11 +17,11 @@ from openpilot.starpilot.flm.offroad_surface import ROUTE_NAMES as NAMES
 from openpilot.starpilot.flm.learned_lifecycle import decode
 from openpilot.starpilot.flm.offroad_cache import AssessmentCache, MAX_CHECKPOINTS, trial_origin, trial_document
 from openpilot.starpilot.flm.offroad_checks import qualify
-from openpilot.starpilot.flm.offroad_processor import analyze_latest, CompletedAssessment
+from openpilot.starpilot.flm.offroad_processor import analyze_latest, CompletedAssessment, _recorded_values
 from openpilot.starpilot.flm.offroad_route import latest_route, logger_marker, route_inventory, source_revisions, RouteInputError, LOCAL_ID
 from openpilot.starpilot.flm.offroad_runtime import current_configuration as _current_configuration, VehicleIdentityUnavailable
 from openpilot.starpilot.flm.offroad_store import RouteScope, RouteStorage, KEY, MAX_BYTES, MAX_ROUTE_STEP, NAMESPACE
-from openpilot.starpilot.flm.offroad_surface import REVISION, current_revision, revision_for_manual
+from openpilot.starpilot.flm.offroad_surface import REVISION, revision_for_manual
 from openpilot.starpilot.flm.offroad_tracking import TrackingEstimate, compare_observed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.flm.log_decode import LogDecodeCancelled
@@ -125,15 +125,6 @@ def recorded_source_contract(cp, metadata, scope, params):
     'original_numeric_baseline': numeric,
     'stored_tune_migrated': False,
   }
-
-
-def _recorded_values(metadata):
-  pairs = metadata['route_values']
-  if not pairs:
-    return dict(ZERO) if not metadata['route_revision'] else None
-  if not current_revision(metadata['route_revision']) or tuple(n for n, _ in pairs) != tuple(NAMES):
-    return None
-  return dict(pairs)
 
 
 def _est(value):
@@ -433,7 +424,11 @@ def recorded_recommendations(assessment, previous, report):
 
   found: dict[str, dict[str, Any]] = {}
 
-  def add(proposal, windows, reason, baseline=None, feedback=()):
+  from openpilot.starpilot.flm.offroad_route import PartialRouteReceipt
+
+  partial = isinstance(getattr(assessment, 'receipt', None), PartialRouteReceipt)
+
+  def add(proposal, windows, reason, baseline=None, feedback=(), *, diagnostic=False):
     baseline = previous if baseline is None else baseline
     if type(proposal) is not dict or type(windows) is not int or windows <= 0:
       return
@@ -451,7 +446,9 @@ def recorded_recommendations(assessment, previous, report):
         return
       values = {name: baseline[name] + delta}
     for name in NAMES:
-      base, target = previous[name], values.get(name, previous[name])
+      if name not in values or (diagnostic or partial) and previous[name] != baseline[name]:
+        continue
+      base, target = previous[name], values[name]
       if type(target) not in (int, float) or not math.isfinite(target):
         continue
       if target == baseline[name]:
@@ -479,12 +476,14 @@ def recorded_recommendations(assessment, previous, report):
 
   for group in (*assessment.groups, *assessment.diagnostic_groups):
     for cohort in group['cohorts']:
-      baseline = _recorded_values(group['original_metadata']) if 'original_metadata' in group else previous
+      diagnostic = 'original_tracking_context_sha256' in group
+      baseline = (dict(ZERO, **group.get('diagnostic_baselines', {})) if diagnostic else
+                  _recorded_values(group['original_metadata']) if 'original_metadata' in group else previous)
       if baseline is not None:
-        add(cohort.get('proposal'), cohort.get('whole_windows', 0), 'recorded_candidate_requires_automatic_checks', baseline)
-        add(cohort.get('provisional_proposal'), cohort.get('whole_windows', 0), 'recorded_provisional_suggestion', baseline)
+        add(cohort.get('proposal'), cohort.get('whole_windows', 0), 'recorded_candidate_requires_automatic_checks', baseline, diagnostic=diagnostic)
+        add(cohort.get('provisional_proposal'), cohort.get('whole_windows', 0), 'recorded_provisional_suggestion', baseline, diagnostic=diagnostic)
         for candidate in cohort.get('provisional_coordinate_candidates', ()):
-          add(candidate, len(candidate['original_windows']), 'recorded_provisional_suggestion', baseline)
+          add(candidate, len(candidate['original_windows']), 'recorded_provisional_suggestion', baseline, diagnostic=diagnostic)
   for proof in (*report.get('stable_profile_reports', ()), *report.get('short_turn_profile_reports', ())):
     roles = proof.get('roles', {})
     windows = sum(len(roles.get(role, {}).get('original_windows', ())) for role in ('training', 'heldout'))
@@ -640,10 +639,10 @@ def recent_findings(cache, results, display):
     vehicle = assessment.get('vehicle', value.get('vehicle'))
     if vehicle is not None and value.get('vehicle') != vehicle:
       raise ValueError('Recent finding vehicle fingerprint changed')
-    return scope, partial, stamp, assessment.get('review_settings_sha256'), vehicle
+    return scope, partial, stamp, assessment.get('review_settings_sha256'), vehicle, assessment.get('recommendation_policy')
 
   try:
-    current_scope, _, _, current_settings, current_vehicle = source(latest)
+    current_scope, _, _, current_settings, current_vehicle, _ = source(latest)
     if 'configured_values' in latest:
       current = route_values(latest['configured_values'])
     elif 'review_values' in latest:
@@ -664,7 +663,7 @@ def recent_findings(cache, results, display):
   compatible = []
   for index, value in enumerate(results[:MAX_CHECKPOINTS + 1]):
     try:
-      scope, partial, stamp, settings, vehicle = source(value)
+      scope, partial, stamp, settings, vehicle, _ = source(value)
     except (KeyError, OSError, TypeError, ValueError):
       continue
     if is_compatible(scope, settings, vehicle):
@@ -696,7 +695,9 @@ def recent_findings(cache, results, display):
         origin = dict(value, assessment_sha256=links[0][1], source_sha256=links[0][2], completed_route=routes[name]) if links else value
         if links:
           origin['partial_drive'] = cache.get(links[0][1])['kind'] == 'partial_assessment'
-        origin_scope, origin_partial, _, origin_settings, origin_vehicle = source(origin)
+        origin_scope, origin_partial, _, origin_settings, origin_vehicle, origin_policy = source(origin)
+        if origin_partial and current[name] != 0 and origin_policy != 'recorded_baseline_v1':
+          continue  # Older partial reports may contain steps rebased onto a saved value.
         if not is_compatible(origin_scope, origin_settings, origin_vehicle):
           continue
       except (KeyError, OSError, TypeError, ValueError):
@@ -1102,7 +1103,7 @@ class OffroadWorker:
                       partial_segments=[len(assessment.receipt.decoded_segments), len(assessment.receipt.segments)],
                       omitted_segments=[list(row) for row in assessment.receipt.omitted_segments])
     report = assessment.report()
-    report.update(policy=POLICY, road_improvement_confirmed=False, vehicle=recorded['vehicle'])
+    report.update(policy=POLICY, recommendation_policy='recorded_baseline_v1', road_improvement_confirmed=False, vehicle=recorded['vehicle'])
     if scope is not None:
       report['current_scope'] = scope.document()
     locked = state.get('locked', {})

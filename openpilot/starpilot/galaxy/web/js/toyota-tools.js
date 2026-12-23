@@ -20,7 +20,7 @@ export const ToyotaToolsPage = {
       const generation = ++this.generation
       const controller = this.controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 8000)
-      this.state.busy = true
+      if (payload) this.state.busy = true
       try {
         const response = await abortable(controller.signal, () => fetch(payload ? "./api/toyota-tools/action" : "./api/toyota-tools", {
           method: payload ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -53,6 +53,15 @@ export const ToyotaToolsPage = {
       clearTimeout(this.timer)
     },
     cancel() { this.state.pending = null; this.load() },
+    pendingCopy(pending) {
+      return ({
+        lock: [pending.value ? "Turn on auto lock?" : "Turn off auto lock?", "The change applies after the next start."],
+        unlock: [pending.value ? "Turn on auto unlock?" : "Turn off auto unlock?", "The change applies after the next start."],
+        use_key: ["Use " + pending.name + "?", "This key is used from the next start."],
+        delete_key: ["Delete " + pending.name + "?", "This deletes the saved copy. The active key stays in place."],
+        save_key: ["Save " + pending.name + "?", "The key is stored on this comma and never shown again."],
+      })[pending.action] || ["Save Toyota preference?", "The change applies after the next start."]
+    },
     async confirm() {
       const payload = this.state.pending
       this.state.pending = null
@@ -79,17 +88,17 @@ export const ToyotaToolsPage = {
       <template v-if="state.data.security"><h4>Toyota Security Keys</h4>
         <p>{{ state.data.activePresent ? 'A key is saved for the next start.' : 'No valid active key is saved.' }} Key values are never displayed.</p>
         <div v-for="key in state.data.keys" :key="key.name" class="gx-actions"><strong>{{ key.name }}{{ key.active ? ' · selected' : '' }}</strong>
-          <button class="gx-btn" :disabled="state.busy || !state.data.parked || !state.data.readable" @click="choose('use_key', key.name)">Use key</button>
-          <button class="gx-btn gx-btn--tonal" :disabled="state.busy || !state.data.parked || !state.data.readable" @click="choose('delete_key', key.name)">Delete saved copy</button></div>
+          <button type="button" class="gx-btn gx-btn--tonal" :disabled="state.busy || key.active || !state.data.parked || !state.data.readable" @click="choose('use_key', key.name)">Use key</button>
+          <button type="button" class="gx-btn gx-btn--tonal" :disabled="state.busy || !state.data.parked || !state.data.readable" @click="choose('delete_key', key.name)">Delete saved copy</button></div>
         <label>Key name<input class="gx-field" v-model="state.name" maxlength="48" autocomplete="off"></label>
-        <label>32-character hexadecimal key<input class="gx-field" type="password" v-model="state.value" maxlength="32" autocomplete="new-password" spellcheck="false"></label>
+        <label>32-character hexadecimal key <small class="gx-note">{{ state.value.length }}/32</small><input class="gx-field" type="password" v-model="state.value" maxlength="32" autocomplete="new-password" spellcheck="false"></label>
         <button class="gx-btn" :disabled="state.busy || !state.data.parked || !state.data.readable || !/^[0-9a-fA-F]{32}$/.test(state.value) || !state.name"
           @click="choose('save_key', state.name)">Save key</button>
       </template>
     </template>
-    <GxDialog v-if="state.pending" labelledby="gx-toyota-confirm" @close="cancel()"><h3 id="gx-toyota-confirm">Save Toyota preference?</h3>
-      <p>The change applies after the next start. Deleting a saved key copy does not clear the active key.</p>
-      <div class="gx-actions"><button class="gx-btn gx-btn--tonal" @click="cancel()">Cancel</button><button class="gx-btn" @click="confirm()">Confirm</button></div>
+    <GxDialog v-if="state.pending" labelledby="gx-toyota-confirm" :alert="state.pending.action === 'delete_key'" @close="cancel()"><h3 id="gx-toyota-confirm">{{ pendingCopy(state.pending)[0] }}</h3>
+      <p>{{ pendingCopy(state.pending)[1] }}</p>
+      <template #actions><button type="button" class="gx-btn gx-btn--text" @click="cancel()">Cancel</button><button type="button" class="gx-btn" :class="{ 'gx-btn--danger': state.pending.action === 'delete_key' }" @click="confirm()">{{ state.pending.action === 'delete_key' ? 'Delete' : 'Confirm' }}</button></template>
     </GxDialog></div>
   </section>`,
 }

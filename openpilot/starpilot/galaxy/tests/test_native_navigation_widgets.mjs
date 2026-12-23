@@ -63,6 +63,11 @@ vm.state.draft = structuredClone(data.document)
 assert.equal(vm.state.draft.centerSpeedDisplay ?? false, false)
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
 assert.doesNotMatch(OnroadLayoutPage.template, /Hide Current speed/)
+const borderPanel = OnroadLayoutPage.template.match(/<section[^>]*aria-label="Edit Screen Border">[\s\S]*?<\/section>/)[0]
+for (const label of ['Reduce border animations', 'Turn off border animations']) {
+  assert(borderPanel.includes(label))
+  assert.equal(OnroadLayoutPage.template.split(label).length, 2)
+}
 assert.match(OnroadLayoutPage.template, /v-if="selectedWidget\.kind === 'current_speed'" class="gx-layout__favorite-display"/)
 const layoutsBeforeHide = JSON.parse(JSON.stringify(vm.layout))
 vm.state.selected = 'current_speed'

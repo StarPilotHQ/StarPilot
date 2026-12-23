@@ -2,9 +2,9 @@ import math
 
 import numpy as np
 
-from opendbc.car import structs
+from opendbc.car import ACCEL_MAX_TAKEOFF, structs
 from opendbc.car.can_definitions import CanData
-from opendbc.car.honda.values import CAR, HondaFlags
+from opendbc.car.honda.values import CAR, CarControllerParams, HondaFlags
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 NIDEC_INTERCEPTOR_CARS = frozenset((
@@ -27,6 +27,10 @@ NIDEC_INTERCEPTOR_CARS = frozenset((
   CAR.ACURA_MDX_3G_MMR,
   CAR.ACURA_TLX_1G,
 ))
+
+
+def odyssey_pedal(cp):
+  return getattr(cp, "carFingerprint", "") == CAR.HONDA_ODYSSEY and bool(getattr(cp, "flags", 0) & HondaFlags.GAS_INTERCEPTOR)
 
 
 def qualified(cp):
@@ -66,6 +70,7 @@ class NidecInterceptor:
   def __init__(self, cp):
     if not qualified(cp):
       raise ValueError("Honda interceptor requires its admitted Nidec profile")
+    self.odyssey = odyssey_pedal(cp)
     self.command = 0.0
     self.set_factors(1.0, 1.0)
 
@@ -75,8 +80,14 @@ class NidecInterceptor:
     self.bosch_wind_factor_before_brake = self.bosch_wind_factor
 
   def update(self, CC, CS, gas, brake, wind_brake):
+    if self.odyssey and (not CC.longActive or CS.out.gasPressed or CS.out.brakePressed or brake > wind_brake):
+      # Learned drag compensation must not command pedal against braking or driver override.
+      self.command = 0.0
+      return self.command
     gas_error = CC.actuators.accel - CS.out.aEgo
-    if not CS.out.gasPressed and CC.actuators.longControlState == LongCtrlState.pid:
+    # Engine lag during launch is not a pedal calibration error.
+    launch = self.odyssey and CS.out.vEgo < 10.
+    if not launch and not CS.out.gasPressed and CC.actuators.longControlState == LongCtrlState.pid:
       if gas_error != 0.0 and gas > 0.0:
         self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / 150.0 * (gas * 4.8), 0.1, 3.0))
       if gas_error != 0.0 and not CS.out.brakePressed and CS.out.vEgo > 0.0:
@@ -90,6 +101,31 @@ class NidecInterceptor:
       else:
         self.bosch_wind_factor_before_brake = self.bosch_wind_factor
     gas_mult = float(np.interp(CS.out.vEgo, [0.0, 10.0], [0.4, 1.0]))
-    self.command = float(np.clip(gas_mult * ((gas * self.bosch_gas_factor) - brake +
-                                (wind_brake * self.bosch_wind_factor * 3.0 / 4.0)), 0.0, 1.0)) if CC.longActive else 0.0
+    gas_factor, wind_factor = self.bosch_gas_factor, self.bosch_wind_factor
+    if self.odyssey and gas > 0.:
+      # Once rolling, fill only the low-speed shortfall. Keep the breakaway
+      # command unchanged and fade the extra pedal as the car responds.
+      speed = CS.out.vEgo
+      if 0. < speed < 5.:
+        # Carry the bounded assist through the rolling deficit before PID headroom returns.
+        demand = np.interp(gas, [.2, .3], [0., 1.]) * np.interp(speed, [2.3, 3.], [0., 1.])
+        assist = .15 * min(speed, 1., (5. - speed) / (4. - 2.5 * demand))
+        ceiling = .9 + .5 * demand
+        shortfall = np.clip(min(gas_error, ceiling - CS.out.aEgo) / .4, 0., 1.)
+        gas += min(.025, gas * assist * shortfall) / gas_mult
+      elif 5. <= speed < 14.:
+        # Avoid stacking the speed ramp with restored learned gain and PID headroom.
+        trim = np.interp(speed, [5., 8., 10., 14.], [0., .45, .45, 0.])
+        gas -= trim * max(0., gas - .18)
+    if launch:
+      # Keep reductions and fade learned increases back in as the low-speed pedal map ends.
+      weight = float(np.interp(CS.out.vEgo, [5., 10.], [1., 0.]))
+      gas_factor -= weight * max(0., gas_factor - 1.)
+      wind_factor -= weight * max(0., wind_factor - 1.)
+      # Avoid adding pedal with rising speed once acceleration already exceeds the launch ceiling.
+      if CS.out.aEgo > CarControllerParams.NIDEC_ACCEL_MAX:
+        excess = np.interp(CS.out.aEgo, [CarControllerParams.NIDEC_ACCEL_MAX, ACCEL_MAX_TAKEOFF], [0., 1.])
+        gas_mult *= 1. - weight * excess
+    self.command = float(np.clip(gas_mult * (gas * gas_factor - brake + wind_brake * wind_factor * 3.0 / 4.0),
+                                 0.0, 1.0)) if CC.longActive else 0.0
     return self.command

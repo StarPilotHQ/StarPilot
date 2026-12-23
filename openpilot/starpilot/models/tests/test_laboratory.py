@@ -124,6 +124,12 @@ class LaboratoryTest(unittest.TestCase):
     self.lab.snapshot()
     self.assertIs(self.manager.worker, worker)
 
+  def test_snapshot_does_not_reread_the_catalog_for_each_model(self):
+    from openpilot.starpilot.models import laboratory, manager
+    with patch.object(manager, 'catalog', wraps=manager.catalog) as reads, patch.object(laboratory, 'catalog', reads):
+      self.assertGreater(self.lab.snapshot()['summary']['published'], 10)
+      self.assertLessEqual(reads.call_count, 3)
+
   def test_two_big_models_are_rejected_before_configuration_is_written(self):
     self.gpu = True
     lab = ModelLaboratory(self.manager, runtime_supported=True)

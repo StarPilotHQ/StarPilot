@@ -10,11 +10,21 @@ from openpilot.starpilot.lateral.controller_selection import DOCUMENT_KEY as SEL
 from openpilot.starpilot.lateral.torque_runtime import factor_edit_supported
 from openpilot.starpilot.lateral.torque_settings import (
   DOCUMENT_KEY, LEGACY_KEYS, FieldChoice, LegacyMode, PlatformProfile, bounds as torque_bounds,
-  interpret_legacy, parse_document, replace_field, resolve_document, serialize_document,
+  interpret_legacy, matches_vehicle_value, parse_document, replace_field, resolve_document, serialize_document,
 )
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, TORQUE_CONFIRM_ACTIONS
 
 TORQUE_NUMBERS = LEGACY_KEYS
+
+
+def valid_torque_step(row: FeatureRow, value: float) -> bool:
+  if row.key not in ("torque:factor:value", "torque:friction:value") or not row.capability:
+    return False
+  supplied = row.capability[5 if row.key == "torque:factor:value" else 7]
+  # Galaxy steps from the minimum; native +/- starts at the vehicle tune and
+  # clamps at either endpoint. Both editors export numbers rounded to 8 places.
+  return any(abs(value - (base + round((value - base) / row.step) * row.step)) <= 1e-8
+             for base in (row.minimum, supplied, row.maximum))
 
 
 class TorqueFeature:
@@ -234,8 +244,11 @@ class TorqueFeature:
       value = active if active is not None else supplied
       displayed = str(round(value, 8))
       editable = field != "factor" or self._factor_editable(fingerprint)
+      step = 0.05 if field == "factor" else 0.01
+      if field == "friction" and round(supplied, 8) == 0.005:
+        step = 0.005
       rows.append(FeatureRow(f"torque:{field}:value", "Lat Accel" if field == "factor" else "Friction", displayed, raw,
-                             step=0.05 if field == "factor" else 0.01, minimum=low, maximum=high,
+                             step=step, minimum=low, maximum=high,
                              available=allowed and editable, capability=capability, dependencies=dependencies,
                              default_value="Vehicle/learned", default_key=f"torque:{field}:mode",
                              reason=("Selected controller uses a fixed torque conversion; factor does not change its output" if not editable else
@@ -424,7 +437,7 @@ class TorqueFeature:
           elif part == "value":
             value = float(request.value)
             supplied = basis[0 if field == "factor" else 2]
-            mode = "source" if round(value, 2) == round(supplied, 2) else "custom"
+            mode = "source" if matches_vehicle_value(value, supplied) else "custom"
             profiles = replace_field(profiles, fingerprint, basis, field, mode, value if mode == "custom" else None)
           else:
             return False

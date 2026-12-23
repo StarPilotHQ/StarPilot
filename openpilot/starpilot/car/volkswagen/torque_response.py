@@ -15,6 +15,20 @@ def supported(cp):
           qualified(cp, marked_only=True))
 
 
+def unwind_low_speed(output, speed, delayed, requested, gain):
+  # When the requested path changes faster than the rack, ease the old correction.
+  # Never add torque or reverse the controller's command.
+  delta = delayed - requested
+  if output * delta <= 0. or not 2.3 < speed < 3.7:
+    return output
+  speed_sq = speed * speed
+  speed_weight = min(1., (speed - 2.3) / .5, (3.7 - speed) / .4)
+  curve_weight = clip_float64((.015 - max(abs(delayed), abs(requested)) / speed_sq) / .003, 0., 1.)
+  change_weight = clip_float64((abs(delta) / speed_sq - .006) / .002, 0., 1.)
+  trim = min(.35, .8 * abs(output), .2 * gain * abs(delta))
+  return output - math.copysign(trim * speed_weight * curve_weight * change_weight, output)
+
+
 class ChronosTorqueResponse:
   def __init__(self, dt):
     self.dt = dt

@@ -75,6 +75,7 @@ export const DeviceState = {
   data: () => ({ state: null, stale: false }),
   computed: {
     label() { return STATES[this.state] || "State unavailable" },
+    shortLabel() { return STATES[this.state] || "Offline" },
     statusLabel() { return this.stale ? this.label + " · reconnecting" : this.label },
     icon() { return ({ parked: "bi-p-circle", driving: "bi-car-front", standby: "bi-moon" }[this.state] || "bi-question-circle") },
   },
@@ -85,7 +86,7 @@ export const DeviceState = {
     if (!document.hidden) this.feed.start()
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.feed.stop() },
-  template: `<span class="gx-status-pill gx-device-state gx-pill" role="status" :aria-label="statusLabel" :title="statusLabel + (connection ? ' · ' + connection : '')">
-    <i class="bi gx-device-state__icon" :class="[icon, { 'is-stale': stale || !state }]" aria-hidden="true"></i><span class="gx-device-state__label">{{ label }}</span>
+  template: `<span class="gx-status-pill gx-device-state gx-pill" :class="{ 'is-stale': stale || !state }" role="status" :aria-label="statusLabel" :title="statusLabel + (connection ? ' · ' + connection : '')">
+    <i class="bi gx-device-state__icon" :class="[icon, { 'is-stale': stale || !state }]" aria-hidden="true"></i><span class="gx-device-state__label">{{ label }}</span><span class="gx-device-state__short" aria-hidden="true">{{ shortLabel }}</span>
   </span>`,
 }

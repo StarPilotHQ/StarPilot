@@ -82,7 +82,7 @@ export const CamerasPage = {
   watch: { mode() { this.snapshots.stop() } },
   template: `
     <div class="gx-view gx-settings" aria-label="Cameras & Monitoring">
-      <header v-if="!embedded" class="gx-settings__header gx-page-header"><div><h2>Cameras &amp; Monitoring</h2></div><WikiHelp /></header>
+      <header v-if="!embedded" class="gx-settings__header gx-page-header"><div><h1>Cameras &amp; Monitoring</h1></div><WikiHelp /></header>
       <section class="gx-card gx-panel gx-stack"><div v-if="!embedded" class="gx-section__header"><i class="bi bi-camera" aria-hidden="true"></i><span class="gx-section__title">Camera Snapshot</span></div>
         <p>Turn off the vehicle, choose a camera, then take a snapshot.</p>
         <BluetoothNotice v-if="bluetooth" feature="Camera snapshots" />
@@ -91,8 +91,8 @@ export const CamerasPage = {
             <GalaxySelect class="gx-field gx-field--full" aria-label="Camera" :value="camera" :disabled="capturing" @change="chooseCamera">
               <option value="cabin">Cabin</option><option value="wide">Wide road</option><option value="narrow">Road</option>
             </GalaxySelect></label>
-          <button class="gx-btn" type="button" :disabled="capturing" @click="snapshots.capture(camera)">{{ capturing ? 'Capturing…' : 'Take snapshot' }}</button>
-          <button v-if="image || capturing" class="gx-btn gx-btn--tonal" type="button" @click="snapshots.stop()">{{ capturing ? 'Cancel' : 'Clear' }}</button>
+          <div class="gx-actions"><button class="gx-btn" type="button" :disabled="capturing" @click="snapshots.capture(camera)">{{ capturing ? 'Capturing…' : 'Take snapshot' }}</button>
+          <button v-if="image || capturing" class="gx-btn gx-btn--tonal" type="button" @click="snapshots.stop()">{{ capturing ? 'Cancel' : 'Clear' }}</button></div>
           <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
           <WhiteBalanceSwitch v-if="camera === 'cabin'" />
           <BalancedImage v-if="image" :src="image" :balance="camera === 'cabin'" :alt="camera + ' camera snapshot'" class="gx-media gx-media--spaced" />

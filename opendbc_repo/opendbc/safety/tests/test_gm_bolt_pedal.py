@@ -134,20 +134,35 @@ class TestGmBoltPedalSafety(unittest.TestCase):
           self.assertFalse(self.safety.safety_tx_hook(self.packet(create_pedal_command(self.packer, .2, 2))))
           self.assertTrue(self.safety.safety_tx_hook(self.packet(create_pedal_command(self.packer, 0., 2))))
 
-  def test_state_eight_preserves_only_gen2_no_acc_pedal_permission(self):
-    gen2_cc = GMSafetyFlags.NO_ACC | GMSafetyFlags.BOLT_GEN2
-    for variant in (GMSafetyFlags.NO_ACC | GMSafetyFlags.BOLT_2017, GMSafetyFlags.NO_ACC, gen2_cc,
-                    GMSafetyFlags.BOLT_ACC_PEDAL | GMSafetyFlags.BOLT_GEN2):
-      with self.subTest(variant=variant):
-        self.init_mode(variant)
+  def test_state_eight_matches_state_zero_for_every_bolt_pedal(self):
+    # Bolt Pedal firmware reports 8 for a momentary channel-ratio excursion.
+    for word in (0xBD, 0x9D, 0x19D, 0x1CD, 0xE700, 0xE701, 0xE702, 0xE703):
+      with self.subTest(word=hex(word)):
+        self.assertEqual(self.safety.set_safety_hooks(CarParams.SafetyModel.gm, word), 0)
+        self.safety.init_tests()
         self.safety.set_controls_allowed(True)
-        self.safety.safety_rx_hook(self.sensor(1, state=8))
-        self.assertEqual(self.safety.get_controls_allowed(), variant == gen2_cc)
-        self.safety.safety_rx_hook(self.sensor(2, state=8, bad_crc=True))
-        self.assertFalse(self.safety.get_controls_allowed())
-        self.safety.set_controls_allowed(True)
-        self.safety.safety_rx_hook(self.sensor(3, state=5))
-        self.assertFalse(self.safety.get_controls_allowed())
+        for counter, state in enumerate((0, 8, 8, 0), start=1):
+          self.safety.safety_rx_hook(self.sensor(counter, state=state))
+          self.assertTrue(self.safety.get_controls_allowed(), state)
+        # A repeated counter, bad ADC or bad CRC is still rejected alongside state 8.
+        for bad in (self.sensor(4, state=8), self.sensor(5, state=8, bad_adc=True), self.sensor(6, state=8, bad_crc=True)):
+          self.safety.set_controls_allowed(True)
+          self.safety.safety_rx_hook(bad)
+          self.assertFalse(self.safety.get_controls_allowed())
+        for counter, state in enumerate((state for state in range(1, 16) if state != 8), start=7):
+          self.safety.set_controls_allowed(True)
+          self.safety.safety_rx_hook(self.sensor(counter % 16, state=state))
+          self.assertFalse(self.safety.get_controls_allowed(), state)
+
+  def test_state_eight_stays_rejected_without_a_bolt_pedal_word(self):
+    word = int(GMSafetyFlags.HW_CAM | GMSafetyFlags.PEDAL_LONG)
+    self.assertEqual(self.safety.set_safety_hooks(CarParams.SafetyModel.gm, word), 0)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.safety.safety_rx_hook(self.sensor(1))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.safety.safety_rx_hook(self.sensor(2, state=8))
+    self.assertFalse(self.safety.get_controls_allowed())
 
   def test_adc_sensor_fault_checksum_counter_and_timeout(self):
     self.safety.safety_rx_hook(self.low_gear())

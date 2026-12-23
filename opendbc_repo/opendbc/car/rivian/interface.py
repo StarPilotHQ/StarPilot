@@ -1,15 +1,26 @@
-from opendbc.car import get_safety_config, structs
+from opendbc.car import get_safety_config, scale_rot_inertia, scale_tire_stiffness, structs
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.rivian.carcontroller import CarController
 from opendbc.car.rivian.carstate import CarState
 from opendbc.car.rivian.radar_interface import RADAR_MSG_COUNT, RADAR_START_ADDR, RadarInterface
-from opendbc.car.rivian.values import RivianFlags, RivianSafetyFlags
+from opendbc.car.rivian.values import CAR, ModelLine, RivianFlags, RivianSafetyFlags, WMI
+from opendbc.car.vin import is_valid_vin, VIN_UNKNOWN
 
 
 class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
   RadarInterface = RadarInterface
+
+  @classmethod
+  def get_params(cls, candidate, fingerprint, car_fw, alpha_long, is_release, docs, *, vin=VIN_UNKNOWN):
+    ret = super().get_params(candidate, fingerprint, car_fw, alpha_long, is_release, docs)
+    if not ret.flags & RivianFlags.GEN2 and is_valid_vin(vin) and vin[:4] == WMI.RIVIAN_TRUCK + ModelLine.R1T and vin[9] in 'NPR':
+      ret.wheelbase = 3.45
+      ret.centerToFront = ret.wheelbase * CAR.RIVIAN_R1.config.specs.centerToFrontRatio
+      ret.rotationalInertia = scale_rot_inertia(ret.mass, ret.wheelbase)
+      ret.tireStiffnessFront, ret.tireStiffnessRear = scale_tire_stiffness(ret.mass, ret.wheelbase, ret.centerToFront, ret.tireStiffnessFactor)
+    return ret
 
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:

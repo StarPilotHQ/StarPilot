@@ -1,6 +1,7 @@
 import { GxState } from "./state.js"
 import { GxIconButton } from "./icon-button.js"
 import { GxNotice } from "./notice.js"
+import { GxConfirmDialog } from "./dialog.js"
 import { abortable, connectionError } from "./polling.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
@@ -138,7 +139,8 @@ export class SoundPacksFeed {
 }
 
 export const SoundPacks = {
-  components: { GxState, GxIconButton, GxNotice },
+  components: { GxState, GxIconButton, GxNotice, GxConfirmDialog },
+  data: () => ({ pendingRemove: null }),
   props: { unauthorized: { type: Function, required: true }, disabled: { type: Boolean, default: false },
     busy: { type: Boolean, default: false } },
   emits: ["installed", "removed"],
@@ -165,7 +167,7 @@ export const SoundPacks = {
     download(pack) { if (!this.busy && !this.state.busy && this.canDownload(pack)) return this.feed.download(pack.id) },
     canRemove(pack) { return !this.disabled && !this.state.error && this.state.status === "ready" &&
       this.state.snapshot?.parked === true && !this.running && pack.installed === true },
-    remove(pack) { if (!this.busy && !this.state.busy && this.canRemove(pack)) return this.feed.remove(pack.id) },
+    remove(pack) { this.pendingRemove = null; if (!this.busy && !this.state.busy && this.canRemove(pack)) return this.feed.remove(pack.id) },
     cancel() { if (!this.disabled && !this.busy && !this.state.busy) return this.feed.cancel() },
   },
   template: `
@@ -178,14 +180,14 @@ export const SoundPacks = {
       <div class="gx-settings__grid gx-panel">
         <GxState v-if="state.status === 'loading'" loading>Loading sound packs…</GxState>
         <GxNotice tone="danger" v-else-if="state.status === 'unavailable'">Sound packs are unavailable.</GxNotice>
-        <GxNotice tone="danger" v-if="state.error">{{ state.error }}</GxNotice>
+        <GxNotice tone="danger" v-if="state.error && state.status !== 'unavailable'">{{ state.error }}</GxNotice>
         <p v-if="state.snapshot && !state.snapshot.packs.length" class="gx-note">No sound packs are available.</p>
         <div v-for="pack in state.snapshot?.packs || []" :key="pack.id" class="gx-card gx-settings__row">
           <strong>{{ pack.name }}</strong>
           <div class="gx-settings__controls gx-actions">
-            <span v-if="pack.installed" class="gx-chip">Installed</span>
+            <span v-if="pack.installed" class="gx-pill gx-pill--success">Installed</span>
             <GxIconButton v-if="pack.installed" :label="'Remove ' + pack.name" icon="bi-trash"
-              :disabled="!canRemove(pack)" @click="remove(pack)" />
+              :disabled="!canRemove(pack)" @click="pendingRemove = pack" />
             <GxIconButton v-else :label="'Download ' + pack.name" icon="bi-download" :disabled="!canDownload(pack)" @click="download(pack)" />
           </div>
         </div>
@@ -198,5 +200,6 @@ export const SoundPacks = {
           <button v-if="running" type="button" class="gx-btn gx-btn--tonal" :disabled="disabled || !!state.error || !state.snapshot.parked" @click="cancel()">Cancel download</button>
         </div>
       </div>
+      <GxConfirmDialog v-if="pendingRemove" labelledby="gx-sound-remove-title" :title="'Remove ' + pendingRemove.name + '?'" question="You can download it again later." confirm-label="Remove" @cancel="pendingRemove = null" @confirm="remove(pendingRemove)" />
     </section>`,
 }

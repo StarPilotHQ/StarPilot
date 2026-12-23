@@ -10,7 +10,7 @@ assert.ok(ids.every(id => recordArt(id).every(path => typeof path === "string" &
 assert.ok(recordArt("futureRecord").length)
 assert.ok(Home.template.includes('recordArt(record.id)'))
 assert.ok(Home.template.includes('aria-hidden="true"><svg'))
-assert.ok(GalaxyPage.template.includes('>Galaxy Access &amp; App</h2>'))
+assert.ok(GalaxyPage.template.includes('>Galaxy Access &amp; App</h1>'))
 assert.ok(!GalaxyPage.template.includes('Galaxy & App Install'))
 assert.ok(!GalaxyPage.template.includes('Android users:'))
 assert.ok(!GalaxyPage.template.includes('Phone companion · Connections'))

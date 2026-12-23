@@ -199,9 +199,15 @@ export const PlotGraph = {
   </svg>`,
 }
 
+export const PlotLegend = {
+  name: 'PlotLegend',
+  props: { items: { type: Array, required: true } },
+  template: `<ul class="gx-plot-legend" aria-hidden="true"><li v-for="item in items" :key="item[0]"><svg viewBox="0 0 28 8"><line x1="2" y1="4" x2="26" y2="4" :class="item[0]" /></svg>{{ item[1] }}</li></ul>`,
+}
+
 export const PlotsPage = {
   name: 'PlotsPage',
-  components: { GxState, PlotGraph, GxIconButton },
+  components: { GxState, PlotGraph, PlotLegend, GxIconButton },
   props: { embedded: { type: Boolean, default: false }, active: { type: Boolean, default: true }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   data: () => ({ status: 'idle', data: null, history: [], error: '', paused: false, advanced: false }),
   created() { this.feed = new PlotsFeed({ publish: (update) => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
@@ -235,7 +241,7 @@ export const PlotsPage = {
   },
   template: `
     <div :class="['gx-plots', { 'gx-view': !embedded }]">
-      <header v-if="!embedded" class="gx-settings__header gx-page-header"><div><h2>Plots &amp; Analysis</h2><p>Live local control observations. Graphs and match scores are diagnostic, not driving-control checks.</p></div></header>
+      <header v-if="!embedded" class="gx-settings__header gx-page-header"><div><h1>Plots &amp; Analysis</h1><p>Live local control observations. Graphs and match scores are diagnostic, not driving-control checks.</p></div></header>
       <GxState v-if="mode !== 'local'">Live plots require the authenticated local Galaxy service.</GxState>
       <template v-else>
         <div class="gx-plots__toolbar"><GxIconButton :label="paused ? 'Resume live plots' : 'Pause live plots'" :icon="paused ? 'bi-play-fill' : 'bi-pause-fill'" @click="togglePause" />
@@ -244,19 +250,19 @@ export const PlotsPage = {
         <p class="gx-note gx-plots__hint" role="status">{{ !paused && error ? error : 'Missing samples leave a gap in the graph.' }}</p>
         <div class="gx-plots__grid">
           <section class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-graph-up" aria-hidden="true"></i><span class="gx-section__title">Lateral Acceleration</span></div><p class="gx-note gx-plots__source">Desired / actual · m/s² · {{ source(data?.values?.lateralSource) }}</p>
-            <plot-graph :chart="lateralChart" title="Lateral acceleration history" />
+            <plot-graph :chart="lateralChart" title="Lateral acceleration history" /><PlotLegend :items="[['gx-plot-desired', 'Desired'], ['gx-plot-actual', 'Actual']]" />
             <dl class="gx-plots__readout"><div><dt>Desired</dt><dd>{{ label(data?.values?.desiredLateralAccel) }}</dd></div><div><dt>Actual</dt><dd>{{ label(data?.values?.actualLateralAccel) }}</dd></div></dl>
             <p class="gx-note gx-plots__source">Speed source: {{ source(data?.values?.speedSource) }}</p>
             <p class="gx-plots__match">30 s match: <strong>{{ !data || data?.bootStabilizing ? 'N/A' : lateralQuality.label }}</strong> · {{ data?.bootStabilizing ? 'Waiting for startup to settle' : status !== 'current' ? 'Last received window' : lateralQuality.detail }}</p></section>
           <section class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i><span class="gx-section__title">Longitudinal Acceleration</span></div><p class="gx-note gx-plots__source">Target / measured · m/s² · {{ source(data?.values?.longitudinalSource) }}; measured from {{ data?.values?.poseFresh ? 'device motion' : 'unavailable motion source' }}</p>
-            <plot-graph :chart="longChart" title="Longitudinal acceleration history" />
+            <plot-graph :chart="longChart" title="Longitudinal acceleration history" /><PlotLegend :items="[['gx-plot-desired', 'Target'], ['gx-plot-actual', 'Measured']]" />
             <dl class="gx-plots__readout"><div><dt>Target</dt><dd>{{ label(data?.values?.desiredLongitudinalAccel) }}</dd></div><div><dt>Measured</dt><dd>{{ label(data?.values?.actualLongitudinalAccel) }}</dd></div></dl>
             <p class="gx-plots__match">30 s match: <strong>{{ !data || data?.bootStabilizing ? 'N/A' : longQuality.label }}</strong> · {{ data?.bootStabilizing ? 'Waiting for startup to settle' : status !== 'current' ? 'Last received window' : longQuality.detail }}</p></section>
           <section v-if="advanced" class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Lateral Controller Terms</span></div><p class="gx-note gx-plots__source">P / I / D / F · controller output units · {{ source(data?.values?.lateralTermsSource) }}</p>
-            <plot-graph :chart="lateralTermsChart" title="Lateral controller terms" :terms="true" /></section>
+            <plot-graph :chart="lateralTermsChart" title="Lateral controller terms" :terms="true" /><PlotLegend :items="[['gx-plot-term-0', 'P'], ['gx-plot-term-1', 'I'], ['gx-plot-term-2', 'D'], ['gx-plot-term-3', 'F']]" /></section>
           <section v-if="advanced" class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Longitudinal Controller Terms</span></div><p class="gx-note gx-plots__source">P / I / F · m/s² · {{ source(data?.values?.longitudinalTermsSource) }}</p>
-            <plot-graph :chart="longTermsChart" title="Longitudinal controller terms" :terms="true" /></section>
-        </div><p class="gx-note">Blue is target, orange is observed. Missing or stale sources are never plotted as zero.</p>
+            <plot-graph :chart="longTermsChart" title="Longitudinal controller terms" :terms="true" /><PlotLegend :items="[['gx-plot-term-0', 'P'], ['gx-plot-term-1', 'I'], ['gx-plot-term-2', 'F']]" /></section>
+        </div><p class="gx-note">Missing or stale sources are never plotted as zero.</p>
       </template>
     </div>`,
 }

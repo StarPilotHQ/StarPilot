@@ -115,6 +115,14 @@ unconfirmed.vm.saveValue = async () => undefined
 await unconfirmed.vm.onSwitch({ target: { checked: true } })
 assert.equal(saveFeedback.message, "Could not save", "an unchanged value cannot claim a saved preference")
 
+const sliderSave = control()
+sliderSave.vm.feedback = "saved"
+sliderSave.vm.$nextTick = async () => {}
+sliderSave.vm.saveValue = async () => true
+saveFeedback.message = ""
+await sliderSave.vm.commit(2)
+assert.equal(saveFeedback.message, "Saved", "sliders report saves like switches")
+
 // Exercise Vue's actual watcher scheduling: plain method mocks cannot catch a
 // save locking its own control and erasing the pending value on the next tick.
 for (const [row, next] of [

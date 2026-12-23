@@ -22,6 +22,7 @@ from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.tesla.values import TeslaSafetyFlags
+from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
@@ -105,6 +106,21 @@ def _update_subaru_line_visibility(prev_vis: bool | None, timer: float, prob: fl
 
 
 TESLA_PEDAL_HANDOFF_NS = 30_000_000
+
+
+def cruise_cancel_requested(cp, cs, cc):
+  if not cs.cruiseState.enabled:
+    return False
+  if not cc.enabled:
+    return True
+  if cp.pcmCruise:
+    return False
+  # Pre-AP pedal-less ACC adjusts the factory cruise setpoint, so it needs cruise running.
+  if cp.brand != 'tesla' or not no_pedal_acc_qualified(cp):
+    return True
+  return (not (cc.longActive or cs.gasPressed) or not cs.canValid or cs.canTimeout or
+          cs.gearShifter != car.CarState.GearShifter.drive or cs.doorOpen or cs.seatbeltUnlatched or cs.brakePressed or
+          cs.accFaulted or cs.steeringDisengage or cs.steerFaultPermanent or cs.steerFaultTemporary)
 
 
 def tesla_pedal_long_active(pedal_commands: bool, enabled: bool, long_active: bool, gas_pressed: bool, brake_pressed: bool,
@@ -761,8 +777,9 @@ class Controls:
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
-        self.LaC.chronos_active = (self.volkswagen_smoothing.chronos_active and not model_v2.big and
-                                           model_checks_ok)
+        valid_small = not model_v2.big and model_checks_ok
+        self.LaC.chronos_active = self.volkswagen_smoothing.chronos_active and valid_small
+        self.LaC.ch3_active = self.volkswagen_smoothing.ch3_active and valid_small
 
     if self.highway_smoothing_supported:
       preferences = getattr(self, "live_steering_preferences", None)
@@ -1000,7 +1017,7 @@ class Controls:
     cruise = CC.cruiseControl
     cruise_state = CS.cruiseState
     cruise.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
-    cruise.cancel = cruise_state.enabled and (not CC.enabled or not self.CP.pcmCruise)
+    cruise.cancel = cruise_cancel_requested(self.CP, CS, CC)
     cruise.resume = CC.enabled and cruise_state.standstill and not self.sm['longitudinalPlan'].shouldStop
     if self.LoC.extension is not None:
       cruise.resume = self.LoC.extension.qualify_resume(

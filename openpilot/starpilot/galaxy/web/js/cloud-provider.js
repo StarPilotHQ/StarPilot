@@ -4,6 +4,7 @@ import { PollTimer, connectionError } from "./polling.js"
 import { requestJson } from "./startup.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { GxNotice } from "./notice.js"
+import { GxConfirmDialog } from "./dialog.js"
 
 export const validProviderStatus = value => value && ["comma", "konik"].includes(value.active) &&
   ["comma", "konik"].includes(value.selected) && /^[a-f0-9]{64}$/.test(value.revision) &&
@@ -15,9 +16,9 @@ export const validProviderStatus = value => value && ["comma", "konik"].includes
 
 export const CloudProviderPage = {
   name: "CloudProviderPage",
-  components: { GxState, GalaxySelect, GxNotice },
+  components: { GxState, GalaxySelect, GxNotice, GxConfirmDialog },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  data: () => ({ status: null, selection: null, busy: false, error: "", request: null }),
+  data: () => ({ status: null, selection: null, pending: null, busy: false, error: "", request: null }),
   mounted() { this.activePage = true; this.poller = new PollTimer({ read: () => this.load() }); this.poller.start(); this.load() },
   beforeUnmount() { this.activePage = false; this.poller.stop(); this.request?.abort() },
   computed: {
@@ -45,10 +46,15 @@ export const CloudProviderPage = {
       if (this.mode !== "local" || this.busy || this.request) return
       try { await this.call() } catch (error) { if (error.status === 401) this.unauthorized(); else this.error = connectionError(error) }
     },
-    async select(name) {
+    select(name) {
       if (!this.status?.canSelect || this.busy || !this.status.providers.some(p => p.id === name)) return
-      const label = this.status.providers.find(p => p.id === name).label
-      if (!window.confirm(`Use ${label} after the next device reboot? The current session stays unchanged. Returning to comma restores its saved cloud identity.`)) return
+      this.selection = name
+      this.pending = this.status.providers.find(p => p.id === name)
+    },
+    cancelSelect() { this.pending = null; this.selection = null },
+    async apply(name) {
+      this.pending = null
+      if (!this.status?.canSelect || this.busy || !this.status.providers.some(p => p.id === name)) return
       this.busy = true
       this.selection = name
       this.error = ""
@@ -71,5 +77,8 @@ export const CloudProviderPage = {
       <GxNotice v-if="status?.restartRequired" tone="warn">{{ selected?.label }} applies after the next reboot. No automatic reboot will occur.</GxNotice>
 
       <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
+      <GxConfirmDialog v-if="pending" labelledby="gx-provider-confirm-title" :title="'Use ' + pending.label + '?'"
+        question="It applies after the next device reboot. The current session stays unchanged. Returning to comma restores its saved cloud identity."
+        confirm-label="Use after reboot" :danger="false" @cancel="cancelSelect" @confirm="apply(pending.id)" />
     </template></div>`,
 }

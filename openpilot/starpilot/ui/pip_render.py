@@ -14,6 +14,11 @@ try:
 except ImportError:
   sample_plane = shade_pip = None
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import sample_camera
+except ImportError:
+  sample_camera = None
+
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION, PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER, PIP_VERTEX_SHADER
@@ -141,16 +146,31 @@ def _pip_grid(width, height, shape):
     opacity = (1 - _smoothstep(1-aa, 1+aa, radius)) * (1 - .12*rim)
     return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, highlight, .10*rim, opacity
   radius = COMPACT_CORNER_FRACTION * min(width, height)
-  dx, dy = abs(x*width/2) - width/2 + radius, abs(y*height/2) - height/2 + radius
-  distance = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - radius
+  # Only the rounded corners need a Euclidean distance. Everywhere else the
+  # signed distance is the larger of the two distances to a straight edge.
+  dx = np.abs(np.arange(width, dtype=np.float32) + .5 - width/2) - width/2
+  dy = np.abs(np.arange(height, dtype=np.float32) + .5 - height/2) - height/2
+  corner = int(radius + .5)
+  arc = np.hypot(dx[:corner] + radius, dy[:corner, None] + radius) - radius
+
+  def edges(curve):
+    pixels = np.minimum(curve(dx), curve(dy)[:, None])
+    if corner:
+      patch = curve(arc)
+      pixels[:corner, :corner] = patch
+      pixels[:corner, -corner:] = patch[:, ::-1]
+      pixels[-corner:, :corner] = patch[::-1]
+      pixels[-corner:, -corner:] = patch[::-1, ::-1]
+    return pixels
+
   v = v + .035*(1-x*x)*(1-y*y)
   if width >= height:
     v = .5 + (v-.5)*height/width
   else:
     u = .5 + (u-.5)*width/height
-  shade = 1 - .14 * _smoothstep(-radius, 0, distance)
-  rim = .06 * _smoothstep(radius*.55, radius, radius-distance)
-  return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, np.float32(0), rim, 1-_smoothstep(-1,1,distance)
+  shade = edges(lambda d: 1 - .14 * _smoothstep(-radius, 0, d))
+  rim = edges(lambda d: .06 * _smoothstep(radius*.55, radius, radius-d))
+  return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, np.float32(0), rim, edges(lambda d: 1 - _smoothstep(-1, 1, d))
 
 
 def _sampling_taps(x, y, width, height):
@@ -158,7 +178,7 @@ def _sampling_taps(x, y, width, height):
   y = np.clip(y - .5, 0, height - 1)
   left, top = x.astype(np.int32), y.astype(np.int32)
   right, bottom = np.minimum(left + 1, width - 1), np.minimum(top + 1, height - 1)
-  xf, yf = (x - left).astype(np.float32), (y - top).astype(np.float32)
+  xf, yf = np.subtract(x, left, dtype=np.float32), np.subtract(y, top, dtype=np.float32)
   return left, top, right, bottom, xf, yf
 
 
@@ -195,9 +215,13 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   _, _, shade, glare, rim, opacity = _pip_grid(width, height, shape)
   glare = glare if highlight else np.float32(0)
   luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
-  y_channel = _sample_plane(y_plane, luma_taps)
-  cb = _sample_plane(uv[:, :, 0], chroma_taps)
-  cr = _sample_plane(uv[:, :, 1], chroma_taps)
+  if shape == "curved" and sample_camera is not None:
+    y_channel, = sample_camera(y_plane, *luma_taps, False)
+    cb, cr = sample_camera(uv.reshape(frame_height//2, stride), *chroma_taps, True)
+  else:
+    y_channel = _sample_plane(y_plane, luma_taps)
+    cb = _sample_plane(uv[:, :, 0], chroma_taps)
+    cr = _sample_plane(uv[:, :, 1], chroma_taps)
   if shade_pip is not None:
     return shade_pip(y_channel, cb, cr, shade, np.broadcast_to(glare, shade.shape), rim, opacity, _pip_gamma(), gain, saturation)
   y_channel = y_channel / 255
@@ -387,10 +411,18 @@ class PiPRenderer:
       warning = (signals.vasm_left or signals.left_blindspot) if side == "left" else (signals.vasm_right or signals.right_blindspot)
       balanced = self._white_balance_switch.enabled(observed_now)
       gain = self._white_balance.update(side, frame, crop, observed_now) if balanced else NEUTRAL_GAIN
-      def draw(rect=rect, crop=crop, warning=warning, gain=gain, balanced=balanced, side=side):
-        saturation = WB_SATURATION if balanced else 1.0
-        if software:
-          self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side, highlight)
+      saturation = WB_SATURATION if balanced else 1.0
+      pixels = None
+      if software:
+        pixels = self._software_pixels(frame, rect, crop, invert, gain, saturation, side, highlight)
+        if pixels is None:
+          if self.shape == "curved":
+            return "no_frame"
+          continue
+
+      def draw(rect=rect, crop=crop, warning=warning, gain=gain, saturation=saturation, pixels=pixels):
+        if pixels is not None:
+          self._draw_software(pixels, rect, warning)
         else:
           assert shader is not None and texture is not None
           self._draw(shader, texture, frame, rect, crop.x, crop.y, crop.size, invert, warning=warning, gain=gain,
@@ -401,7 +433,7 @@ class PiPRenderer:
         submit(f"pip_{side}", draw)
     return "rendered"
 
-  def _draw_software(self, frame, rect, crop, invert, warning, gain, saturation, side, highlight=False):
+  def _software_pixels(self, frame, rect, crop, invert, gain, saturation, side, highlight):
     width, height = round(rect.width), round(rect.height)
     if width <= 0 or height <= 0:
       return
@@ -411,9 +443,15 @@ class PiPRenderer:
       pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
       if pixels is None:
         return
+      if self.shape == "curved":
+        # Premultiplied corners resolve to black on the full-screen panel.
+        pixels[:, :, 3] = 255
       self._software_frames[side] = (key, pixels)
-    else:
-      pixels = cached[1]
+      return pixels
+    return cached[1]
+
+  def _draw_software(self, pixels, rect, warning):
+    height, width = pixels.shape[:2]
     target = rl.Rectangle(rect.x, rect.y, rect.width, rect.height)
     rl.cpu.target_raylib()
     rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), target, rl.Vector2(0, 0), 0., rl.WHITE, False)

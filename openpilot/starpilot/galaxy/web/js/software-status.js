@@ -13,6 +13,8 @@ import { requestJson } from "./startup.js"
 const ACTIONS = new Set(["check", "download", "select", "install", "preferences", "update-anyway", "update", "fast", "rollback", "versions", "version", "download-version"])
 const REQUEST_STATES = new Set(["pending", "complete", "failed"])
 const UPDATER_ACTIVE = new Set(["checking...", "downloading...", "finalizing update...", "updating..."])
+const UPDATER_STARTING = "Getting the updater ready…"
+const STARTING_WAIT = 60000
 const UPDATE_STEPS = ['Prepare', 'Fetch', 'Verify', 'Apply', 'Finalize']
 const UPDATE_STAGE_STEP = { preparing: 0, fetching: 1, validating: 2, applying: 3, submodules: 3, agnos: 3, finalizing: 4, rebooting: 4 }
 
@@ -172,7 +174,7 @@ export class SoftwareStatusFeed {
   }
 
   needsRapidPoll() {
-    return this.uncertain || !!this.installBaseline || this.data?.operations?.parked === false ||
+    return this.uncertain || !!this.installBaseline || this.data?.operations?.parked === false || this.data?.operations?.reason === UPDATER_STARTING ||
       this.data?.operations?.request?.state === "pending" || UPDATER_ACTIVE.has(this.data?.updater?.state)
   }
 
@@ -427,7 +429,7 @@ export const SoftwarePage = {
     preparing: { type: Function, default: () => {} }, cancelPreparation: { type: Function, default: () => {} } },
   data: () => ({ status: "idle", data: null, busy: false, uncertain: false, notice: "", error: "", refreshingStatus: false, submittingAction: null,
     restartState: "", restartError: "",
-    initialChecking: true, draftBranch: "", primaryChoice: "", draftTouched: false, dialog: null, newerVersionLimit: 2, olderVersionLimit: 1, collapsedOlderLimit: 0, version: "", progressEstimate: null }),
+    initialChecking: true, openingCheckDone: false, openedAt: Date.now(), draftBranch: "", primaryChoice: "", draftTouched: false, dialog: null, newerVersionLimit: 2, olderVersionLimit: 1, collapsedOlderLimit: 0, version: "", progressEstimate: null }),
   created() {
     this.feed = new SoftwareStatusFeed({ includeHistory: false, publish: (update) => {
       Object.assign(this.$data, update)
@@ -444,16 +446,14 @@ export const SoftwarePage = {
       document.addEventListener("visibilitychange", this.onVisibilityChange)
       this.onVisibilityChange()
     }
-    try {
-      await this.feed.start()
-      if (this.feed.active && this.operations?.canCheck && (!this.pending || ['download', 'download-version'].includes(this.operations.request?.action)) &&
-          this.data?.updater.state !== 'updating...') await this.feed.action("check")
-    } finally { this.initialChecking = false }
+    await this.feed.start()
+    await this.openingCheck()
   },
   beforeUnmount() {
     if (this.onVisibilityChange) document.removeEventListener("visibilitychange", this.onVisibilityChange)
     this.feed.stop()
   },
+  watch: { data() { return this.openingCheck() } },
   computed: {
     operations() { return this.data?.operations },
     reportedProgress() { return softwareProgress(this.data?.updater, this.operations) },
@@ -487,10 +487,10 @@ export const SoftwarePage = {
       const progress = this.reportedProgress
       if (this.backgroundProgress) return null
       if (progress?.active) return progress
-      if (progress?.failed) return null
+      if (progress?.failed && !(this.initialChecking && this.operations?.reason === UPDATER_STARTING)) return null
       if (this.initialChecking || this.status === "loading" || this.busy || this.pending) return {
         active: true, percent: null, label: this.operations?.request?.action === "check" ?
-          "Checking for updates" : this.requestMessage(this.operations?.request) || "Reading update status", detail: "" }
+          "Checking for updates" : this.requestMessage(this.operations?.request) || (this.data ? "Checking for new versions" : "Reading update status"), detail: "" }
       return null
     },
     updateAvailable() { return this.data?.updater.targetChangeFound === true || this.data?.updater?.finalizedUpdateReady === true },
@@ -531,7 +531,7 @@ export const SoftwarePage = {
       if (request && !["check", "versions"].includes(request.action)) return { tone: "info", message: this.requestMessage(request) }
       if (this.updateAvailable) return { tone: "success", message: "Update Available" }
       if (this.data?.updater.targetChangeFound === false) return { tone: "success", message: "No Update Available" }
-      return { tone: "warn", message: "Update status unavailable. Check for updates to try again." }
+      return { tone: "info", message: "Not checked for updates yet." }
     },
     repositoryUrl() {
       const repository = this.operations?.repository
@@ -625,6 +625,7 @@ export const SoftwarePage = {
       return this.data?.updater.finalizedUpdateReady && this.data.updater.targetBranch === this.draftBranch && this.draftBranch === this.operations?.selectedTarget ?
         this.operations?.history?.downloaded?.[0]?.hash : null
     },
+    selectionChanged() { return !!this.selectedVersion && this.selectedVersion.hash !== this.data?.installed.commit },
     selectedVersionAction() {
       if (!this.selectedVersion || this.selectedVersion.hash === this.data?.installed.commit) return "No changes selected"
       if (this.selectedVersion.hash === this.previousVersion?.hash) return "Install selected version"
@@ -770,6 +771,19 @@ export const SoftwarePage = {
         else this.restartError = error.status ? error.message : "Galaxy lost the connection. Check whether the device is restarting before trying again."
       }
     },
+    // Runs once per visit, as soon as the updater can take it.
+    async openingCheck() {
+      if (this.openingCheckDone || !this.data || !this.feed.active) return
+      if (this.operations?.reason === UPDATER_STARTING) {
+        if (Date.now() - this.openedAt > STARTING_WAIT) this.initialChecking = false
+        return
+      }
+      this.openingCheckDone = true
+      try {
+        if (this.operations?.canCheck && (!this.pending || ['download', 'download-version'].includes(this.operations.request?.action)) &&
+            this.data.updater.state !== 'updating...') await this.feed.action("check")
+      } finally { this.initialChecking = false }
+    },
     closeDialog() { this.dialog = null },
     async confirmDialog() {
       const choice = this.dialog
@@ -785,7 +799,7 @@ export const SoftwarePage = {
   },
   template: `
     <div class="gx-view gx-stack" :aria-busy="busy || undefined">
-      <header class="gx-settings__header gx-page-header"><div><h2>Software &amp; Updates</h2></div><WikiHelp /></header>
+      <header class="gx-settings__header gx-page-header"><div><h1>Software &amp; Updates</h1></div><WikiHelp /></header>
       <GxState v-if="mode !== 'local'">Software updates are unavailable in preview.</GxState>
       <template v-else>
         <section class="gx-card gx-panel gx-stack gx-software-card">
@@ -847,10 +861,13 @@ export const SoftwarePage = {
               </GalaxySelect>
             </label>
             <div class="gx-actions gx-version-actions">
-              <button type="button" class="gx-btn" :class="{'gx-version-action--pending': selectionNeedsInstall}" :disabled="!canInstallSelection" @click="askSelectedVersion">{{ selectedVersionAction }}</button>
-              <button type="button" class="gx-btn gx-btn--tonal" :disabled="metadataActionDisabled || !operations.canCheck" @click="loadVersions">Refresh</button>
-              <button type="button" class="gx-btn gx-btn--tonal" :disabled="!canDownloadSelection" @click="downloadSelectedVersion">Download only</button>
-              <button type="button" class="gx-btn gx-btn--tonal" :disabled="actionDisabled || !previousVersion" @click="selectPreviousVersion">Select previous version</button>
+              <button v-if="selectionChanged" type="button" class="gx-btn" :class="{'gx-version-action--pending': selectionNeedsInstall}" :disabled="!canInstallSelection" @click="askSelectedVersion">{{ selectedVersionAction }}</button>
+              <span v-else class="gx-note gx-version-actions__hint">Choose a version below to change it.</span>
+              <button v-if="selectionChanged" type="button" class="gx-btn gx-btn--text" :disabled="!canDownloadSelection" @click="downloadSelectedVersion">Download only</button>
+              <span class="gx-version-actions__secondary">
+                <button type="button" class="gx-btn gx-btn--text" :disabled="actionDisabled || !previousVersion" @click="selectPreviousVersion">Select previous version</button>
+                <button type="button" class="gx-btn gx-btn--text" :disabled="metadataActionDisabled || !operations.canCheck" @click="loadVersions"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh</button>
+              </span>
             </div>
             <div v-if="visibleVersions.length" class="gx-version-scroll" role="region" aria-label="Versions" tabindex="0">
               <ol class="gx-version-list">
@@ -894,7 +911,7 @@ export const SoftwarePage = {
         </section>
         <div :inert="busy || uncertain || refreshingStatus"><SystemMaintenance :unauthorized="unauthorized" /></div>
         <GxDialog v-if="dialog" labelledby="gx-software-status-confirm-title" @close="closeDialog"><h3 id="gx-software-status-confirm-title">{{ dialog.title }}</h3><p>{{ dialog.message }}</p>
-          <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="closeDialog">Cancel</button><button type="button" class="gx-btn" @click="confirmDialog">{{ dialog.label }}</button></div>
+          <template #actions><button type="button" class="gx-btn gx-btn--text" @click="closeDialog">Cancel</button><button type="button" class="gx-btn" @click="confirmDialog">{{ dialog.label }}</button></template>
         </GxDialog>
       </template>
     </div>`,

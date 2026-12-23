@@ -19,6 +19,7 @@ from openpilot.starpilot.audio.axis_alerts import AxisAlerts
 from openpilot.starpilot.audio.navigation_chime import NavigationChimes
 from openpilot.starpilot.navigation import nav_log
 from openpilot.starpilot.audio.sound_pack import PACK_ROOT, SoundPackLoader, migrate_removed_selection
+from openpilot.starpilot.speed_limits.physical_actions import pending_confirmation
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -83,6 +84,8 @@ def check_selfdrive_timeout_alert(sm):
 
 
 class Soundd:
+  slc_chime_enabled = False
+  last_slc_prompt: tuple[str, int] | None = None
   chime_volume: str | None = ACC_ENGAGE_VOLUME
   explicit_chime_volumes = frozenset()
 
@@ -198,6 +201,7 @@ class Soundd:
     if now - self.volume_read_at < 0.25:
       return
     self.volume_read_at = now
+    self.slc_chime_enabled = self.volume_params.get_bool("SLCConfirmationChime")
     self._refresh_car_fingerprint()
     if self._corolla:
       if not self.volume_params.get_bool('NavAutoDrive'):
@@ -283,6 +287,13 @@ class Soundd:
         self.warning_mute_allowed = state.alertType.endswith('/softDisable')
       now_ns = time.monotonic_ns()
       new_alert = self.axis_alerts.update(sm, new_alert, now_ns)
+      if self.slc_chime_enabled and sm.valid['selfdriveState'] and sm.alive['selfdriveState']:
+        pending = pending_confirmation(sm, now_ns, long_active=state.enabled)
+        if pending and self.last_slc_prompt != (pending.session_id, pending.decision_id):
+          # Consume even when another alert takes priority; never queue a late chime.
+          self.last_slc_prompt = (pending.session_id, pending.decision_id)
+          if new_alert == self.current_alert == AudibleAlert.none:
+            new_alert = AudibleAlert.prompt
       if self.axis_alerts.chime_volume != ACC_ENGAGE_VOLUME:
         self.update_alert(new_alert, chime_volume=self.axis_alerts.chime_volume)
       else:
@@ -349,7 +360,7 @@ class Soundd:
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'aolAxisState', INTENT_SERVICE])
+    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'aolAxisState', INTENT_SERVICE, 'slcState'])
 
     from openpilot.starpilot.audio.starport_alerts import AlertTap
     alert_tap = AlertTap()

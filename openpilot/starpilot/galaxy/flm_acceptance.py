@@ -109,6 +109,8 @@ def accept_finding(settings, reports, payload, *, authorized):
     document, issue = review_binding_issue(AssessmentCache(directory), assessment, cp, found[1])
     if issue is not None:
       raise ValueError(REVIEW_REFUSALS[issue])
+    if document['kind'] == 'partial_assessment' and found[2][1] != 0 and document['assessment'].get('recommendation_policy') != 'recorded_baseline_v1':
+      raise ValueError('This older partial-drive finding needs a fresh review. No adjustment was saved.')
     from openpilot.starpilot.flm.learned_lifecycle import decode
 
     scope = current_scope(cp, settings.params)

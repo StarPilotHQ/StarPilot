@@ -118,10 +118,9 @@ class TorqueBarPainter:
     half_span = math.asin((extent - cap) / (radius + thickness - cap))
     sine, cosine = math.sin(half_span), math.cos(half_span)
     end_sine, end_cosine = math.sin(half_span * torque), math.cos(half_span * torque)
-    root_sine = math.copysign(min(cap / middle_radius, abs(end_sine)), torque)
-    root = (root_sine, -math.sqrt(1 - root_sine * root_sine))
+    # The rounded cap straddles zero so the center dot stays inside the fill in either direction.
+    root = (0., -1.)
     start, end = ((end_sine, -end_cosine), root) if torque < 0 else (root, (end_sine, -end_cosine))
-    dot_y = rect.y + rect.height - torque_offset - thickness / 2 + offset[1]
     indicator_alpha = int(255 * 0.9 * alpha) / 255
     warmth = max(0.0, min(1.0, (abs(torque) - 0.75) * 4))
     reach = max(0.65 * extent, 0.0001)
@@ -131,7 +130,7 @@ class TorqueBarPainter:
       'indicatorNormals': (*start, *end),
       'style': (cap, int(255 * (0.25 + 0.25 * strength) * alpha) / 255,
                 indicator_alpha, indicator_alpha if abs(torque) < 0.5 else 0),
-      'dotGeometry': (int(cx), int(dot_y), 5 * scale, 0),
+      'dotGeometry': (cx, cy - middle_radius, 5 * scale, 0),
       'gradient': (math.copysign(1 / reach, torque), 1 - warmth + warmth * (115 / 255),
                    warmth * (85 / 255), 1 - warmth),
     }
@@ -176,8 +175,6 @@ class TorqueBarPainter:
     center = np.array([cx, cy], dtype=np.float32)
     thickness = half_thickness * 2
     span = math.degrees(half_span)
-    root_angle = math.degrees(math.atan2(values['indicatorNormals'][0 if torque >= 0 else 2],
-                                        -values['indicatorNormals'][1 if torque >= 0 else 3]))
 
     def polygon(first, last, colors, *gradient):
       points = arc_bar_pts(middle_radius, thickness, first - 90, last - 90, cap_radius=cap)
@@ -190,7 +187,7 @@ class TorqueBarPainter:
     colors = software_gradient(round(center_green * 255), round((center_green + green_delta) * 255),
                                round(blue * 255), round(indicator_alpha * 255))
     tx = inverse_reach / scale
-    polygon(root_angle, span * torque, colors, tx, 0.0, -tx * (cx * scale + dx))
+    polygon(0., span * torque, colors, tx, 0.0, -tx * (cx * scale + dx))
 
     if dot_alpha:
       x, y, radius, _ = values['dotGeometry']

@@ -22,6 +22,7 @@ FW_VERSIONS = {
     (Ecu.eps, 0x18da30f1, None): [
       b'39990-TRW-A020\x00\x00',
       b'39990-TRW,A020\x00\x00',
+      b'39990,TRW,A020\x00\x00',
     ],
     (Ecu.srs, 0x18da53f1, None): [
       b'77959-TRW-A210\x00\x00',
@@ -31,6 +32,7 @@ FW_VERSIONS = {
       b'38897-TRW-A010\x00\x00',
     ],
     (Ecu.fwdRadar, 0x18dab0f1, None): [
+      b'36161-TRW-A040\x00\x00',
       b'36161-TRW-A110\x00\x00',
     ],
   },

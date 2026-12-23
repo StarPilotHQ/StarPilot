@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import pytest
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.volkswagen.interface import CarInterface
-from opendbc.car.volkswagen.long_aol import configure_gateway_long
 from opendbc.car.volkswagen.stock_aol import MQB_CARS, qualified
 from openpilot.starpilot.aol.vehicle import policy_for, native_matches_cp
 from openpilot.starpilot.car.volkswagen.aol import VolkswagenStockCardIntent
@@ -43,13 +42,11 @@ def test_factory_exact_marked_words_and_stock_long_separation(identity, manual, 
     assert long_cp.safetyConfigs[0].safetyParam == (25 if manual else 9)
     assert native_matches_cp(long_cp, 15, 25 if manual else 9)
     assert long_cp.openpilotLongitudinalControl and not long_cp.pcmCruise
-  for candidate in (cp, long_cp, params(identity, manual, alpha=True, gateway=gateway)):
-    word = candidate.safetyConfigs[0].safetyParam
-    configure_gateway_long(candidate)
-    expected = word | 0x40 if gateway and candidate.openpilotLongitudinalControl else word
-    assert candidate.safetyConfigs[0].safetyParam == expected
-    if candidate.alternativeExperience == 32:
-      assert native_matches_cp(candidate, 15, expected)
+    assert params(identity, manual, alpha=True, gateway=True).safetyConfigs[0].safetyParam == 1
+    # Recorded routes from the gateway isolation trial still need to replay.
+    legacy = structs.CarParams(**long_cp.to_dict())
+    legacy.safetyConfigs[0].safetyParam |= 0x40
+    assert native_matches_cp(legacy, 15, 0x59 if manual else 0x49)
   for field, bad in (("passive", True), ("dashcamOnly", True), ("notCar", True), ("flags", 1 << 20),
                      ("alternativeExperience", 33), ("transmissionType", structs.CarParams.TransmissionType.unknown)):
     altered = structs.CarParams(**cp.to_dict())

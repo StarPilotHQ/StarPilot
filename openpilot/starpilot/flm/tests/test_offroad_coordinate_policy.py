@@ -1171,6 +1171,29 @@ class TestRecordedRecommendationMetadata(unittest.TestCase):
     cohorts = [{'whole_windows': 6, 'proposal': proposal} for proposal in proposals]
     return SimpleNamespace(groups=({'cohorts': cohorts},), diagnostic_groups=())
 
+  def test_unwind_suggestions_use_the_recorded_baseline_after_acceptance(self):
+    from types import SimpleNamespace
+
+    from openpilot.starpilot.flm.offroad_worker import recorded_recommendations
+
+    left, right = 'unwind_taper_left', 'unwind_taper_right'
+    diagnostic = {
+      'original_tracking_context_sha256': 'declared',
+      'cohorts': [{'whole_windows': count, 'provisional_proposal': {'parameter': name, 'delta': .005}}
+                  for name, count in ((left, 3), (right, 5))],
+    }
+    assessment = SimpleNamespace(groups=(), diagnostic_groups=[diagnostic])
+    starter = recorded_recommendations(assessment, values(), {})
+    assert {row['parameter']: row['target'] for row in starter} == {left: .005, right: .005}
+    after_left = recorded_recommendations(assessment, values() | {left: .005}, {})
+    assert [row['parameter'] for row in after_left] == [right]
+    assert recorded_recommendations(assessment, values() | {left: .06, right: .06}, {}) == []
+
+    diagnostic['diagnostic_baselines'] = {left: .06, right: .06}
+    fresh = recorded_recommendations(assessment, values() | {left: .06, right: .06}, {})
+    assert {row['parameter']: row['target'] for row in fresh} == {left: .065, right: .065}
+    assert recorded_recommendations(assessment, values() | {left: .065, right: .065}, {}) == []
+
   def test_captured_unconfirmed_profile_is_visible_without_promoting_it(self):
     from openpilot.starpilot.flm.offroad_worker import recorded_recommendations
 
@@ -1737,7 +1760,7 @@ class TestGrowingEvidenceRefresh(unittest.TestCase):
         raise ValueError('Declared source unavailable')
       worker = module.OffroadWorker(params, directory, Path(directory) / 'cache', permitted=lambda: True, assessor=assess)
       revision = ['first-history']
-      self.enterContext(patch.object(worker, 'evidence_bank', SimpleNamespace(revision=lambda: revision[0])))
+      self.enterContext(patch.object(worker, 'evidence_bank', SimpleNamespace(revision=lambda: revision[0], cache=worker.cache)))
       worker.cache.checkpoint({'input_fingerprint': worker._snapshot(latest), 'result': {
         'status': 'collecting', 'reason': 'declared', 'evidence_revision': revision[0]}})
       self.assertEqual(worker.run_once()['reason'], 'declared')

@@ -179,7 +179,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     try:
       self.camera_owner = camera_owner
       self.camera_paint = True
-      def camera_layer(rect, state):
+      def camera_layer(rect, state, *, covered=False):
         road_style = state.customization["roadColors"][profile.value]
         signals = state.border_signals
         if state.customization.get("blindSpotLaneShading") and signals is not None and (signals.left_blindspot or signals.right_blindspot):
@@ -187,7 +187,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         if profile == Profile.COMPACT:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=road_style, paint=self.camera_paint)
+                                                 road_style=road_style, paint=self.camera_paint and not covered)
         else:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
@@ -556,6 +556,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           target_mps=float(value) * (1 / 3.6 if metric else 0.44704)))
       actions[SET_SPEED] = FavoriteAction(SET_SPEED, "Set Speed To", available=current and not ui_state.params.get_bool("SafeMode"),
         reason="Active software cruise required; speed uses device units", token=repr((drive, current)), invoke_value=set_speed)
+    from openpilot.starpilot.ui.slc_prompt_actions import prompt_actions
+    actions.update(prompt_actions(self, ui_state, drive))
     return self._tesla_favorite_actions(actions, drive)
 
   def _poll_projection_bookmark(self, now_ns):
@@ -886,13 +888,13 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
                    bool(car.rightBlindspot) if car is not None else False,
                    left_warning, right_warning)
 
-  def _render_pip(self, rect: rl.Rectangle, state, *, submit=None) -> None:
+  def _render_pip(self, rect: rl.Rectangle, state, *, submit=None) -> bool:
     signals = getattr(self, "_pip_signals_cache", None) or self._pip_signals()
     saved = self._pip_saved
     if (saved is None or saved.enabled is not True or saved.mask is None or
         saved.invert is None or saved.on_blinker is None or saved.on_bsm is None):
       self.pip_renderer.deactivate()
-      return
+      return False
     camera_positions = {}
     for side, key in zip(("left", "right"), CAMERA_WIDGETS if self.profile == Profile.LARGE else ("pip_left", "pip_left"), strict=True):
       position = placement(state.customization, self.profile, key)
@@ -909,11 +911,17 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
                                       highlight=state.customization.get("pipHighlight") is True,
                                       placements=camera_positions, submit=draw_submit)
     if status not in ("rendered", "inactive") and state.alert.size == AlertSize.NONE:
-      self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
-                      18 if self.profile == Profile.COMPACT else 25,
-                      18 if self.profile == Profile.COMPACT else rect.x + 30,
-                      180 if self.profile == Profile.COMPACT else rect.y + rect.height - 62,
-                      rl.Color(245, 200, 155, 255))
+      def unavailable():
+        self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
+                        18 if self.profile == Profile.COMPACT else 25,
+                        18 if self.profile == Profile.COMPACT else rect.x + 30,
+                        180 if self.profile == Profile.COMPACT else rect.y + rect.height - 62,
+                        rl.Color(245, 200, 155, 255))
+      if submit is not None and self.profile == Profile.COMPACT:
+        submit("pip_left", unavailable)
+      else:
+        unavailable()
+    return status == "rendered"
 
   def display_snapshot(self):
     return self.display_owner.snapshot(self.profile)

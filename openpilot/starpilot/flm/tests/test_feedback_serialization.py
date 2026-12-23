@@ -174,3 +174,59 @@ def test_mutable_projection_checked_again_on_every_carrier():
   limit[1] = -1.0
   with pytest.raises(ValueError, match='bounded actual projection body'):
     f.applied_digest(row, capture=capture)
+
+
+@pytest.mark.parametrize('codec', [None, *sorted(CODECS)])
+def test_deferred_feedback_roundtrip(codec, monkeypatch):
+  from openpilot.starpilot.flm.feedback_wire import read_publication, read_recorded_publication, write_publication
+  from openpilot.starpilot.flm.learning_wire import write_applied
+
+  event = messaging.new_message('carOutput', valid=True, logMonoTime=100)
+  event.carOutput.actuatorsOutput.torque = 0.125
+  event.carOutput.actuatorsOutput.accel = -0.0
+  companion = messaging.new_message('starpilotCarState', valid=True, logMonoTime=101)
+  capture = f.CardFeedbackCapture('a' * 64, 'b' * 64)
+  if codec:
+    witness = projection(codec)
+    if witness.family != 'honda':
+      witness = witness._replace(unlimited_raw=10)
+    value = applied(witness)
+    capture.begin_assignment()
+    capture.committed(event.carOutput.actuatorsOutput, value)
+    write_applied(companion.starpilotCarState, value)
+
+  def unexpected(*args, **kwargs):
+    raise AssertionError('hashing on Card')
+
+  with monkeypatch.context() as patch:
+    patch.setattr(f, 'co_body', unexpected)
+    patch.setattr(f, 'applied_digest', unexpected)
+    row = capture.publication(event, defer_hashes=True)
+    write_publication(companion.starpilotCarState, row)
+  assert row.version == 2 and not row.co_body_sha256 and not row.applied_sha256
+  with pytest.raises(ValueError):
+    read_publication(companion.starpilotCarState)
+  restored = read_recorded_publication(companion.as_reader(), event.as_reader())
+  assert restored.co_body_sha256 == f.co_body(100, True, event.carOutput.actuatorsOutput.to_dict())
+  assert restored.applied_sha256 == (old_digest(value) if codec else '')
+  with pytest.raises(ValueError):
+    f.validate_publication(restored)
+  with pytest.raises(ValueError):
+    read_recorded_publication(companion, None)
+  event.logMonoTime = 99
+  with pytest.raises(ValueError):
+    read_recorded_publication(companion, event)
+  event.logMonoTime = 100
+  if codec:
+    companion.starpilotCarState.appliedEvidence.carrierFrame += 1
+    with pytest.raises(ValueError):
+      read_recorded_publication(companion, event)
+
+
+def test_recorded_reader_preserves_legacy_live_feedback():
+  from openpilot.starpilot.flm.feedback_wire import read_recorded_publication, write_publication
+  event = messaging.new_message('carOutput', valid=True, logMonoTime=100)
+  companion = messaging.new_message('starpilotCarState', valid=True, logMonoTime=101)
+  row = f.CardFeedbackCapture('a' * 64, 'b' * 64).publication(event)
+  write_publication(companion.starpilotCarState, row)
+  assert read_recorded_publication(companion, None) == row

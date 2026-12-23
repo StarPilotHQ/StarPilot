@@ -7244,7 +7244,7 @@ msgid "Long actions fire while held."
 msgstr "길게 누르는 동작은 누르고 있는 동안 실행됩니다."
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Longest duration"
+msgid "Longest first"
 msgstr "가장 긴 시간"
 
 #: openpilot/starpilot/galaxy/settings.py
@@ -11950,7 +11950,7 @@ msgid "Short press"
 msgstr "짧게 누르기"
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Shortest duration"
+msgid "Shortest first"
 msgstr "가장 짧은 시간"
 
 #: openpilot/starpilot/galaxy/web/js/galaxy.js
@@ -14559,8 +14559,8 @@ msgid "Use vision-only adaptive cruise control instead of radar-assisted lead de
 msgstr "레이더 보조 선행 차량 감지 대신 비전 전용 적응형 크루즈 컨트롤을 사용합니다."
 
 #: openpilot/starpilot/ui/vasm_owner.py
-msgid "Use visual spot monitoring"
-msgstr "시각적 주차 감시 사용"
+msgid "Use V-ASM"
+msgstr "V-ASM 사용"
 
 #: openpilot/starpilot/ui/galaxy_access.py
 msgid "Use your existing Galaxy password, or set a new one"

@@ -626,6 +626,27 @@ def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recov
   assert (output > 0.) is recovers_early
 
 
+@pytest.mark.parametrize("delta", [-.4, 0., 5.])
+def test_fast_recovery_requires_leads_pulling_away(delta):
+  owner = Encouragement()
+  previous = .05
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vEgo, sm['carState'].aEgo = 17., .08
+    sm['modelV2'].velocity.x = [17.] * 33
+    sm['modelV2'].orientationRate.z = [.001] * 33
+    for lead, relative in ((sm['radarState'].leadOne, 5.), (sm['radarState'].leadTwo, delta)):
+      lead.present, lead.dRel, lead.vRel, lead.aLeadK = True, 96., relative, 0.
+      lead.vLead = lead.vLeadK = 17. + relative
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=34.,
+                          model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True, follow_seconds=1.5)
+    if delta <= 0.:
+      assert output - previous <= BOOST_RATE * .05 + 1e-9
+    previous = output
+  assert output == pytest.approx(MAX_BOOST if delta <= 0. else 1.)
+
+
 def test_extra_boost_recovers_large_clear_road_gaps_faster():
   owner = Encouragement()
   for tick in range(125):

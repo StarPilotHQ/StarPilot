@@ -188,6 +188,10 @@ def update_stock(cs, can_parsers):
     ret.vEgoCluster = cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.MPH_TO_MS
     ret.cruiseState.speed = max(ret.vEgoCluster, 1e-3)
   cs.v_cruise_actual_kph = ret.cruiseState.speed * CV.MS_TO_KPH if speed_units in ("MPH", "KPH") else 0.0
+  if cs.engagement.no_pedal_acc and speed_units in ("MPH", "KPH"):
+    # Pre-AP displays vehicle speed in bits 32-40, set speed in 48-55. The shared AP DBC scales the former by 0.5.
+    display_speed = cp_chassis.vl["DI_state"]["DI_cruiseSet"] * 2
+    ret.vEgoCluster = display_speed * (CV.MPH_TO_MS if speed_units == "MPH" else CV.KPH_TO_MS) if display_speed < 255 else ret.vEgo
   ret.cruiseState.standstill = False
   ret.standstill = ret.vEgoRaw < 0.1
   ret.accFaulted = cruise_state == "FAULT" or (use_pedal and not feedback_ready)

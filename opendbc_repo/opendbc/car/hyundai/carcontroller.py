@@ -125,6 +125,12 @@ class CarController(CarControllerBase):
     self.cluster_loss_ticks = 0
     self.legacy_fca11 = hyundaican.uses_legacy_fca11(CP)
     self.angle_limit_counter = 0
+    self.ioniq6_angle_start_ns = 0
+    self.ioniq6_last_tick_ns = 0
+    self.ioniq6_short_tick = False
+    self.ioniq6_shift_pause = False
+    self.ioniq6_neutral_pause = False
+    self.ioniq6_stop_sent = False
     self.angle_vm = VehicleModel(CP) if CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING else None
     self.apply_angle_last = 0.0
     self.angle_gain_last = 0.0
@@ -207,6 +213,8 @@ class CarController(CarControllerBase):
     self._ray_disengage_frame = None
 
   def update(self, CC, CS, now_nanos):
+    if getattr(CS, 'long_buttons', None) is not None:
+      CS.long_buttons.engaged = CC.enabled
     pending_startup_required = self.pe_longitudinal is not None or self.ev9_longitudinal is not None
     if pending_startup_required and (self.pe_startup is None or not self.pe_startup.can_emit(self)):
       return structs.CarControl.Actuators.new_message(), []
@@ -248,18 +256,58 @@ class CarController(CarControllerBase):
     # steering torque
     if self.CP.flags & HyundaiFlags.CANFD.value and self.angle_vm is None:
       self.params = CarControllerParams(self.CP, CS.out.vEgoRaw)
+    high_angle = abs(CS.out.steeringAngleDeg) >= MAX_ANGLE
+    previous_count = self.angle_limit_counter
     new_torque = int(round(actuators.torque * self.params.STEER_MAX))
+    angle_frames = MAX_ANGLE_FRAMES
+    if self.ioniq6_longitudinal is not None and self.angle_vm is None:
+      # A short tick followed by a late tick can compress the next two
+      # sends. During unwind, phase the whole pause one tick later, once.
+      elapsed = now_nanos - self.ioniq6_last_tick_ns
+      if not previous_count or not (high_angle and lat_active):
+        self.ioniq6_angle_start_ns = now_nanos
+        self.ioniq6_shift_pause = False
+      elif previous_count == MAX_ANGLE_FRAMES:
+        self.ioniq6_shift_pause = (
+          self.ioniq6_short_tick and 12_500_000 <= elapsed < 15_000_000 and
+          880_000_000 <= now_nanos - self.ioniq6_angle_start_ns < 895_000_000 and
+          CS.out.canValid and not CS.out.canTimeout and not CS.out.steeringPressed and
+          0. < CS.out.vEgoRaw < 15. and abs(self.apply_torque_last) > 8 * self.params.STEER_DELTA_DOWN and
+          new_torque * self.apply_torque_last > 0 and abs(new_torque) < abs(self.apply_torque_last))
+      self.ioniq6_short_tick = 5_000_000 < elapsed <= 7_500_000
+      self.ioniq6_last_tick_ns = now_nanos
+      angle_frames += int(self.ioniq6_shift_pause)
+    self.angle_limit_counter, apply_steer_req = common_fault_avoidance(high_angle, lat_active, previous_count,
+                                                                     angle_frames, MAX_ANGLE_CONSECUTIVE_FRAMES)
+
+    # A driver-held high-angle turn can miss the two-frame release. Only
+    # taper small requests that can reach zero by the end of that release.
+    if self.ioniq6_longitudinal is not None and self.angle_vm is None:
+      extend = self.ioniq6_neutral_pause and self.apply_torque_last == 0
+      self.ioniq6_neutral_pause = False
+      if lat_active and high_angle and CS.out.steeringPressed:
+        if extend:
+          # One extra neutral sample, never a third torque/request mismatch.
+          new_torque = 0
+          apply_steer_req = False
+        else:
+          remaining = angle_frames + MAX_ANGLE_CONSECUTIVE_FRAMES - previous_count
+          if remaining <= 8 and abs(self.apply_torque_last) <= remaining * self.params.STEER_DELTA_DOWN:
+            new_torque = 0
+            self.ioniq6_neutral_pause = remaining == 1
     if _projection is not None:
       _projection.input(new_torque, self.params.STEER_MAX, self.apply_torque_last, CS.out.steeringTorque, self.params, limiter='driver')
     apply_torque = (0 if self.angle_vm is not None else
                     apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.params))
 
-    # >90 degree steering fault prevention
-    self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, lat_active,
-                                                                       self.angle_limit_counter, MAX_ANGLE_FRAMES,
-                                                                       MAX_ANGLE_CONSECUTIVE_FRAMES)
-
-    if not lat_active:
+    # Preserve the classic high-angle cut indicator independently of rack faults.
+    torque_fault = lat_active and not apply_steer_req
+    # The latest EPS sample can precede the controls loop's disengagement.
+    if self.angle_vm is None and (CS.out.steerFaultTemporary or CS.out.steerFaultPermanent):
+      self.angle_limit_counter = 0
+      apply_steer_req = False
+      apply_torque = 0
+    elif not lat_active:
       apply_torque = 0
 
     self.apply_torque_last = apply_torque
@@ -327,10 +375,6 @@ class CarController(CarControllerBase):
       can_sends.extend(self.create_canfd_msgs(apply_steer_req, apply_torque, set_speed_in_units, accel,
                                               stopping, hud_control, CS, CC, now_nanos))
     else:
-      # Hold torque with induced temporary fault when cutting the actuation bit
-      # FIXME: we don't use this with CAN FD?
-      torque_fault = lat_active and not apply_steer_req
-
       can_sends.extend(self.create_can_msgs(apply_steer_req, apply_torque, torque_fault, set_speed_in_units, accel,
                                             stopping, hud_control, actuators, CS, CC, lead_data=lead_data))
 
@@ -622,6 +666,7 @@ class CarController(CarControllerBase):
     _projection = self.learning_projection_observer
     can_sends = []
     stock_popup_owned = False
+    icons_only = False
     sportage_legacy_display = False
     stock_ccnc_owned = False
     kona_handoff = (self.CP.carFingerprint == CAR.HYUNDAI_KONA_2ND_GEN and
@@ -677,7 +722,8 @@ class CarController(CarControllerBase):
         bound = min(bound, target_max)
       ev9_lateral_allowed = lateral_request_allowed(CC, CS.out, CS.angle_steering_fault,
                                                    independent=(ev9_long_aol_qualified(self.CP, marked_only=True) or
-                                                                pe_long_aol_qualified(self.CP, marked_only=True)))
+                                                                pe_long_aol_qualified(self.CP, marked_only=True)),
+                                                   gas_ok=self.CP.carFingerprint == CAR.KIA_EV6_2025)
       active = bool(ev9_lateral_allowed and CC.latActive and not self.angle_fault_driver_override and
                     abs(measured) <= bound and abs(self.apply_angle_last) <= bound)
       self.ev9_angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5.0, 10.0, 20.0], [0.2, 0.1, 0.0])))
@@ -773,6 +819,7 @@ class CarController(CarControllerBase):
       if kona_handoff:
         show_ccnc_lateral = bool(apply_steer_req and stock_source is not None and stock_source.steering_active_current(clock_boot_ns()))
       if stock_source is not None:
+        icons_only = stock_source.ev6_stock
         display_healthy = CS.out.canValid and not (CS.out.canTimeout or CS.out.steerFaultTemporary or
                                                    CS.out.steerFaultPermanent or CS.out.accFaulted)
         stock_owned_status = stock_source.owns_display_status(apply_steer_req, clock_boot_ns(), healthy=display_healthy)
@@ -836,7 +883,9 @@ class CarController(CarControllerBase):
       else:
         cluster_source = getattr(CS, "stock_cluster_status", None)
         stock_cluster = cluster_source.current(clock_boot_ns()) if cluster_source is not None else None
+        # Match sunnypilot's HDA1 EV6 cluster frame without copying camera popup bits.
         can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, lfa_icon=canfd_lfa_icon,
+                                                         icons_only=icons_only,
                                                          stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
                                                          legacy_lane_display=sportage_legacy_display))
 
@@ -916,6 +965,15 @@ class CarController(CarControllerBase):
           lead = (self.ioniq6_lead_inputs.update(CS.ioniq6_camera_lead, hud_control.leadVisible, now_nanos)
                   if self.ioniq6_lead_inputs is not None else
                   select_lead(None, None, hud_visible=hud_control.leadVisible, observed_ns=now_nanos, epoch_floor_ns=0))
+          # A rolling lead can briefly trip the low-speed forecast. Keep the
+          # full deceleration command and defer only the initial hold bit.
+          if (stopping and not self.ioniq6_stop_sent and CC.longActive and not CC.cruiseControl.override and
+              CS.out.canValid and not CS.out.canTimeout and not (CS.out.standstill or CS.out.brakePressed or CS.out.gasPressed) and
+              0.3 <= CS.out.vEgo < 1.0 and -1. <= accel < 0. and self.CP.stopAccel < CC.actuators.accel < 0. and
+              hud_control.leadVisible and lead.visible and 6. <= lead.distance <= 10. and
+              abs(lead.relative_speed) <= .4 and CS.out.vEgo + lead.relative_speed >= .2):
+            stop_request = False
+          self.ioniq6_stop_sent = stop_request
           acc_enabled = CC.enabled
           acc_options = {"direct_accel": True, "main_mode_acc": int(CS.out.cruiseState.available),
                          "jerk_upper": self.ioniq6_accel_request.jerk_upper, "jerk_lower": self.ioniq6_accel_request.jerk_lower,

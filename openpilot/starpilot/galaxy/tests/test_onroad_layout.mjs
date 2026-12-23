@@ -603,7 +603,7 @@ vm.changePosition("max_speed", 200, 18)
 vm.resetColors()
 assert.equal(vm.selectedColors.cardFill, "#00000000")
 assert.equal(vm.layout.max_speed.x, 200)
-vm.profile.reservedZones = [{ label: "Reserved", x: 174, y: 200, width: 100, height: 40 }]
+vm.state.data.metadata.profiles.compact.reservedZones = [{ label: "Reserved", x: 174, y: 200, width: 100, height: 40 }]
 vm.changePosition("max_speed", 200, 65)
 assert.equal(vm.layout.max_speed.y, 18)
 assert.ok(vm.state.placementError)
@@ -1015,16 +1015,35 @@ console.log("Colors and layout: stable editor, device backdrop, placement, drag/
 
 const railEditor = editor().vm
 railEditor.selectProfile("compact")
-railEditor.changePosition("conditional_mode", 260, 90)
-assert.deepEqual(railEditor.layout.conditional_mode, { x: 260, y: 90, enabled: true })
-railEditor.remove("conditional_mode")
-assert(railEditor.inactiveWidgets.some(widget => widget.id === "conditional_mode"))
-railEditor.add("conditional_mode")
-assert(railEditor.activeWidgets.some(widget => widget.id === "conditional_mode"))
+const stackId = "following_distance"
+const stackKeys = ["model_confidence", "conditional_mode", stackId]
+assert.deepEqual(railEditor.widgets.filter(w => stackKeys.includes(w.id)).map(w => w.label), ["Widget Stack"])
+assert.deepEqual(railEditor.layout[stackId], {x: 467, y: 15, enabled: true})
+railEditor.changePosition(stackId, 260, 90)
+assert.deepEqual(stackKeys.map(id => railEditor.state.draft.layouts.compact[id].y), [30, 95, 160])
+assert(stackKeys.every(id => railEditor.state.draft.layouts.compact[id].x === 260))
+assert(validDocument(railEditor.state.draft, railEditor.state.data.metadata))
+railEditor.remove(stackId)
+assert(stackKeys.every(id => !railEditor.state.draft.layouts.compact[id].enabled))
+assert.deepEqual(railEditor.inactiveWidgets.filter(w => stackKeys.includes(w.id)).map(w => w.id), [stackId])
+railEditor.add(stackId)
+assert(stackKeys.every(id => railEditor.state.draft.layouts.compact[id].enabled))
 railEditor.undo()
-assert.equal(railEditor.layout.conditional_mode.enabled, false)
+assert.equal(railEditor.layout[stackId].enabled, false)
 railEditor.resetToStock()
 assert.deepEqual(railEditor.layout.conditional_mode, { x: 476, y: 80, enabled: true })
+const bigEditor = editor().vm
+const bigStack = widget("Following distance", stackId, 150, 200, 88, 804)
+bigEditor.state.data.metadata.profiles.large.widgets[stackId] = bigStack
+bigEditor.state.draft.layouts.large[stackId] = copy(bigStack.default)
+assert.deepEqual(bigEditor.layout[stackId], {x: 63, y: 525, enabled: true})
+bigEditor.changePosition(stackId, 340, 300)
+assert.deepEqual(bigEditor.state.draft.layouts.large[stackId], {x: 365, y: 579, enabled: true})
+assert(validDocument(bigEditor.state.draft, bigEditor.state.data.metadata))
+bigEditor.remove(stackId)
+assert.equal(bigEditor.layout[stackId].enabled, false)
+bigEditor.add(stackId)
+assert.deepEqual(bigEditor.layout[stackId], {x: 340, y: 300, enabled: true})
 const badRail = snapshot()
 badRail.metadata.profiles.compact.widgets.model_confidence.bounds.width = 900
 assert.equal(validSnapshot(badRail), false)
@@ -1475,10 +1494,11 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   const profile = sample.metadata.profiles.compact
   for (const side of ["left"]) {
     const id = `pip_${side}`
-    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 476, 240, 0, 0)
+    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 536, 240, 0, 0)
+    profile.widgets[id].bounds = { x: 0, y: 0, width: 536, height: 240 }
     sample.document.layouts.compact[id] = { x: 0, y: 0, enabled: side === "left" }
     assert.deepEqual(clampPlacement(profile, id, 300, 100, sample.document.layouts.compact), { x: 0, y: 0 })
-    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [476, 240])
+    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [536, 240])
   }
   assert.equal(validDocument(sample.document, sample.metadata), true)
   const vm = editor().vm
@@ -1565,4 +1585,16 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   vm.selectProfile("compact")
   assert.equal(vm.state.fileError, "")
   console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
+}
+assert.match(ONROAD_LAYOUT_TEMPLATE, /feedback="draft" v-if="selectedWidget\.collapseToggle"/, "Collapse when paused only changes the draft")
+
+for (const profile of ["large", "compact"]) {
+  const { vm } = editor()
+  vm.state.profile = profile
+  vm.setWidgetBarAutoHide(false)
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide("On")
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide(true)
+  assert.equal(Object.hasOwn(vm.state.draft, "autoHideWidgetBar"), false)
 }

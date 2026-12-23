@@ -7,7 +7,7 @@ from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_quali
 from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
 from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock, qualified_alpha as qualified_blended_alpha, MixedStockLkasSources
-from opendbc.car.hyundai.classic_long_aol import qualified as qualified_classic_long
+from opendbc.car.hyundai.classic_long_aol import independent_buttons_qualified, qualified as qualified_classic_long
 from opendbc.car.hyundai.classic_scc_aol import qualified as qualified_classic_scc, ClassicSccLkasSources
 from opendbc.car.hyundai.ev9_camera_lead import EV9CameraLead
 from opendbc.car.hyundai.canfd_camera_lead import CANFDCameraLead
@@ -37,6 +37,8 @@ ButtonType = structs.CarState.ButtonEvent.Type
 PREV_BUTTON_SAMPLES = 8
 CLUSTER_SAMPLE_RATE = 20  # frames
 STANDSTILL_THRESHOLD = 12 * 0.03125
+ISG_ENGINE_STOPPED = 1  # LVR12 CF_Lvr_IsgState "activated"
+ISG_RESTART_GRACE_FRAMES = 20  # the MDPS clears ToiUnavail ~60 ms after the engine restarts
 IONIQ_6_BSM_MAX_AGE_NS = 200_000_000
 IONIQ_6_BSM_LEFT_MASK = 0x10
 IONIQ_6_BSM_RIGHT_MASK = 0x08
@@ -75,7 +77,12 @@ class CarState(CarStateBase):
     self.kona_lateral_armed = False
     preserve_status = preserves_stock_lfa(CP)
     sportage = CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN
+    ev6_stock = (CP.carFingerprint == CAR.KIA_EV6 and CP.pcmCruise and not CP.openpilotLongitudinalControl and
+                 CP.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_CAMERA_SCC) and
+                 CP.alternativeExperience == 0 and len(CP.safetyConfigs) == 1 and
+                 CP.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and CP.safetyConfigs[0].safetyParam == 9)
     self.stock_lfa_status = (CANFDLfaStatus(CanBus(CP).CAM, eps_response_margin_ns=10_000_000 if sportage else 0,
+                                           ev6_stock=ev6_stock,
                                            track_camera_release=sportage and bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC),
                                            sportage_hybrid_handoff=sportage and sportage_hybrid_handoff_profile(CP))
                              if preserve_status else None)
@@ -167,6 +174,7 @@ class CarState(CarStateBase):
     self.ioniq6_bsm_sources = (Ioniq6BlindspotSources()
                                if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl else None)
     self.ioniq6_bsm_now_ns = 0
+    self.isg_steer_grace_frames = 0
 
     # On some cars, CLU15->CF_Clu_VehicleSpeed can oscillate faster than the dash updates. Sample at 5 Hz
     self.cluster_speed = 0
@@ -250,11 +258,14 @@ class CarState(CarStateBase):
     cp_pedal = can_parsers.get(Bus.party)
     cp_cam = can_parsers[Bus.cam]
 
-    if self.CP.flags & HyundaiFlags.CANFD:
+    flags = int(self.CP.flags)
+    if flags & HyundaiFlags.CANFD.value:
       return self.update_canfd(can_parsers)
 
     ret = structs.CarState()
-    cp_cruise = cp_cam if self.CP.flags & HyundaiFlags.CAMERA_SCC else cp
+    camera_scc = flags & HyundaiFlags.CAMERA_SCC.value
+    blended = is_blended(self.CP)
+    cp_cruise = cp_cam if camera_scc else cp
     self.is_metric = cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 0
     speed_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 
@@ -294,7 +305,7 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["MDPS12"]["CF_Mdps_ToiUnavail"] != 0 or cp.vl["MDPS12"]["CF_Mdps_ToiFlt"] != 0
 
     # cruise state
-    non_scc = bool(self.CP.flags & HyundaiFlags.NON_SCC)
+    non_scc = bool(flags & HyundaiFlags.NON_SCC.value)
     if non_scc:
       available_msg, available_sig, enabled_msg, enabled_sig, speed_msg, speed_sig = self.non_scc_cruise_signals
       ret.cruiseState.available = cp.vl[available_msg][available_sig] != 0
@@ -311,7 +322,7 @@ class CarState(CarStateBase):
       ret.cruiseState.standstill = False
       ret.cruiseState.nonAdaptive = False
     else:
-      scc_status = "SCC12" if is_blended(self.CP) else "SCC11"
+      scc_status = "SCC12" if blended else "SCC11"
       ret.cruiseState.available = cp_cruise.vl[scc_status]["MainMode_ACC"] == 1
       ret.cruiseState.enabled = cp_cruise.vl["SCC12"]["ACCMode"] != 0
       ret.cruiseState.standstill = cp_cruise.vl[scc_status]["SCCInfoDisplay"] == 4.
@@ -325,10 +336,11 @@ class CarState(CarStateBase):
     ret.espActive = cp.vl["TCS11"]["ABS_ACT"] == 1
     ret.accFaulted = False if non_scc else cp.vl["TCS13"]["ACCEnable"] != 0
 
-    if self.CP.flags & (HyundaiFlags.HYBRID | HyundaiFlags.EV | HyundaiFlags.FCEV):
-      if self.CP.flags & HyundaiFlags.FCEV:
+    electric_gear = flags & (HyundaiFlags.HYBRID.value | HyundaiFlags.EV.value)
+    if electric_gear or flags & HyundaiFlags.FCEV.value:
+      if flags & HyundaiFlags.FCEV.value:
         ret.gasPressed = cp.vl["FCEV_ACCELERATOR"]["ACCELERATOR_PEDAL"] > 0
-      elif self.CP.flags & HyundaiFlags.HYBRID:
+      elif flags & HyundaiFlags.HYBRID.value:
         ret.gasPressed = cp.vl["E_EMS11"]["CR_Vcu_AccPedDep_Pos"] > 0
       else:
         ret.gasPressed = cp.vl["E_EMS11"]["Accel_Pedal_Pos"] > 0
@@ -348,31 +360,47 @@ class CarState(CarStateBase):
 
     # Gear Selection via Cluster - For those Kia/Hyundai which are not fully discovered, we can use the Cluster Indicator for Gear Selection,
     # as this seems to be standard over all cars, but is not the preferred method.
-    if self.CP.flags & (HyundaiFlags.HYBRID | HyundaiFlags.EV):
+    if electric_gear:
       gear = cp.vl["ELECT_GEAR"]["Elect_Gear_Shifter"]
-    elif self.CP.flags & HyundaiFlags.FCEV:
+    elif flags & HyundaiFlags.FCEV.value:
       gear = cp.vl["EMS20"]["HYDROGEN_GEAR_SHIFTER"]
-    elif self.CP.flags & HyundaiFlags.CLUSTER_GEARS:
+    elif flags & HyundaiFlags.CLUSTER_GEARS.value:
       gear = cp.vl["CLU15"]["CF_Clu_Gear"]
-    elif self.CP.flags & HyundaiFlags.TCU_GEARS:
+    elif flags & HyundaiFlags.TCU_GEARS.value:
       gear = cp.vl["TCU12"]["CUR_GR"]
     else:
       gear = cp.vl["LVR12"]["CF_Lvr_Gear"]
 
     ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear))
 
-    if not is_blended(self.CP) and (not self.CP.openpilotLongitudinalControl or self.CP.flags & HyundaiFlags.CAMERA_SCC):
+    # On the refresh Stinger ISG temporarily removes assist while the engine is stopped.
+    if self.CP.carFingerprint == CAR.KIA_STINGER_2022:
+      mdps = cp.vl["MDPS12"]
+      now = cp.last_nonempty_nanos
+      if (ret.standstill and not self.CP.steerAtStandstill and mdps["CF_Mdps_ToiUnavail"] and
+          not mdps["CF_Mdps_ToiFlt"] and not mdps["CF_Mdps_ToiActive"] and
+          max(1, now - 50_000_000) <= cp.ts_nanos.get("LVR12", {}).get("CF_Lvr_IsgState", 0) <= now):
+        if cp.vl["LVR12"]["CF_Lvr_IsgState"] == ISG_ENGINE_STOPPED:
+          self.isg_steer_grace_frames = ISG_RESTART_GRACE_FRAMES
+        elif self.isg_steer_grace_frames > 0:
+          self.isg_steer_grace_frames -= 1
+        if self.isg_steer_grace_frames > 0:
+          ret.steerFaultTemporary = False
+      else:
+        self.isg_steer_grace_frames = 0
+
+    if not blended and (not self.CP.openpilotLongitudinalControl or camera_scc):
       if non_scc:
-        if not self.CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
-          fca_parser = cp if self.CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cp_cam
+        if not flags & HyundaiFlags.NON_SCC_NO_FCA.value:
+          fca_parser = cp if flags & HyundaiFlags.NON_SCC_RADAR_FCA.value else cp_cam
           fca = fca_parser.vl["FCA11"]
           warning = fca["CF_VSM_Warn"] != 0
           braking = fca["CF_VSM_DecCmdAct"] != 0 or fca["FCA_CmdAct"] != 0
           ret.stockFcw = warning and not braking
           ret.stockAeb = warning and braking
       else:
-        aeb_src = "FCA11" if self.CP.flags & HyundaiFlags.USE_FCA.value else "SCC12"
-        aeb_sig = "FCA_CmdAct" if self.CP.flags & HyundaiFlags.USE_FCA.value else "AEB_CmdAct"
+        aeb_src = "FCA11" if flags & HyundaiFlags.USE_FCA.value else "SCC12"
+        aeb_sig = "FCA_CmdAct" if flags & HyundaiFlags.USE_FCA.value else "AEB_CmdAct"
         aeb_warning = cp_cruise.vl[aeb_src]["CF_VSM_Warn"] != 0
         scc_warning = cp_cruise.vl["SCC12"]["TakeOverReq"] == 1
         aeb_braking = cp_cruise.vl[aeb_src]["CF_VSM_DecCmdAct"] != 0 or cp_cruise.vl[aeb_src][aeb_sig] != 0
@@ -384,8 +412,8 @@ class CarState(CarStateBase):
       ret.rightBlindspot = cp.vl["LCA11"]["CF_Lca_IndRight"] != 0
 
     # save the entire LKAS11 and CLU11
-    if is_blended(self.CP):
-      if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
+    if blended:
+      if flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:
         self.lfa_block_msg = copy.copy(cp_cam.vl["CAM_0x2a4"])
         from opendbc.car.hyundai.blended_stock_aol import camera_current
         self.blended_camera_current = camera_current(cp_cam)
@@ -397,11 +425,9 @@ class CarState(CarStateBase):
     else:
       self.lkas11 = copy.copy(cp_cam.vl["LKAS11"])
     self.clu11 = copy.copy(cp.vl["CLU11"])
-    from opendbc.car.hyundai.classic_long_aol import independent_buttons_qualified
-    from opendbc.car.hyundai.blended_stock_aol import qualified_alpha
     self.ev6_aol_samples = ()
     self.ev6_aol_source_healthy = False
-    if independent_buttons_qualified(self.CP) or qualified_alpha(self.CP, marked_only=True):
+    if independent_buttons_qualified(self.CP) or qualified_blended_alpha(self.CP, marked_only=True):
       from opendbc.can.parser import MAX_BAD_COUNTER
       source = cp.message_states.get(cp.dbc.name_to_msg['CLU11'].address)
       self.ev6_aol_sample_stamp_ns = int(source.timestamps[-1]) if source is not None and source.timestamps else 0
@@ -436,11 +462,11 @@ class CarState(CarStateBase):
       lda_samples = [*cp.vl_all["CLU13"]["CF_Clu_LdwsLkasSW"], *cp.vl_all["BCM_PO_11"]["LDA_BTN"]]
       if lda_samples:
         self.lda_button = int(any(lda_samples))
-    elif is_blended(self.CP):
+    elif blended:
       self.lda_button = int(any((
         cp.vl['CLU13']['CF_Clu_LdwsLkasSW'] if cp.ts_nanos['CLU13']['CF_Clu_LdwsLkasSW'] > 0 else 0,
         cp.vl['BCM_PO_11']['LDA_BTN'] if cp.ts_nanos['BCM_PO_11']['LDA_BTN'] > 0 else 0)))
-    elif self.CP.flags & HyundaiFlags.HAS_LDA_BUTTON:
+    elif flags & HyundaiFlags.HAS_LDA_BUTTON.value:
       self.lda_button = cp.vl["BCM_PO_11"]["LDA_BTN"]
 
     button_events = [*self.create_cruise_button_events(self.cruise_buttons[-1], prev_cruise_buttons,
@@ -898,8 +924,9 @@ class CarState(CarStateBase):
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))
     pt_signals = None
-    if (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl and
-        not CP.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.NON_SCC)):
+    g90_long = CP.carFingerprint == CAR.GENESIS_G90 and CP.openpilotLongitudinalControl
+    if (g90_long or (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl)) and not (
+        CP.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.NON_SCC)):
       pt_signals = {
         "BCM_PO_11": ("LDA_BTN",),
         "CGW1": ("CF_Gway_DrvDrSw", "CF_Gway_AstDrSw", "CF_Gway_DrvSeatBeltSw", "CF_Gway_TurnSigLh", "CF_Gway_TurnSigRh"),
@@ -918,6 +945,10 @@ class CarState(CarStateBase):
         "TCS15": ("AVH_LAMP",),
         "WHL_SPD11": ("WHL_SPD_FL", "WHL_SPD_FR", "WHL_SPD_RL", "WHL_SPD_RR"),
       }
+      if g90_long:
+        pt_signals["EMS16"] = ("CF_Ems_AclAct",)
+        pt_signals["LVR12"] = ("CF_Lvr_Gear",)
+        pt_signals["TCS13"] += ("ACC_REQ",)
 
     if self.can_limit_sources:
       # Optional on cars without navigation.

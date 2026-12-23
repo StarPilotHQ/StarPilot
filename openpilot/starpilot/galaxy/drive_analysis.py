@@ -17,8 +17,9 @@ from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeErro
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
-from openpilot.starpilot.models.receipt import logged_model_load
-from openpilot.starpilot.models.status import ModelVariant
+from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog
+from openpilot.starpilot.models.receipt import JetlinkLoad, logged_jetlink_load, logged_model_load
+from openpilot.starpilot.models.status import ModelLoad, ModelVariant
 
 
 MAX_ANALYSIS_SECONDS = 30.0
@@ -236,6 +237,10 @@ def _route_wall_time(route_id: str) -> float | None:
     return None
 
 
+def _valid_name(value) -> bool:
+  return isinstance(value, str) and 0 < len(value) <= 100 and value.isprintable()
+
+
 def _recorded_model(init_data) -> str | None:
   try:
     values = {str(entry.key): bytes(entry.value).decode('utf-8', 'replace').strip()
@@ -244,16 +249,35 @@ def _recorded_model(init_data) -> str | None:
     return None
   for key in ('DrivingModelName', 'DrivingModel', 'Model'):
     value = values.get(key, '')
-    if 0 < len(value) <= 100 and value.isprintable():
+    if _valid_name(value):
       return value
   return None
 
 
-def _model_label(outputs, loads, selected):
+def _recorded_jetlink_pick(init_data) -> dict[str, str]:
+  """The saved Jetlink pick's name by its hash; it only names a load with that same hash."""
+  try:
+    raw = next((bytes(entry.value) for entry in init_data.params.entries if str(entry.key) == 'JetlinkModel'), b'')
+    pick = json.loads(raw) if raw else None
+  except (AttributeError, TypeError, ValueError, RecursionError):
+    return {}
+  if not isinstance(pick, dict):
+    return {}
+  sha, name = pick.get('sha256'), pick.get('displayName')
+  return {sha: name} if isinstance(sha, str) and _valid_name(name) else {}
+
+
+def _jetlink_names() -> dict[str, str]:
+  from openpilot.starpilot.models.manager import ROOT
+  return {model['sha256']: model['name'] for model in JetlinkCatalog(ROOT).models() if _valid_name(model['name'])}
+
+
+def _model_label(outputs, loads, selected, jetlink_picks):
   """Join actual output variants to recorded load boundaries; saved intent is not execution."""
   if not outputs:
     return f'Selected: {selected}' if selected else None
   loads = sorted(set(loads), key=lambda item: item[0])
+  jetlink_names = {**jetlink_picks, **_jetlink_names()} if any(isinstance(load, JetlinkLoad) for _, load in loads) else {}
   labels = []
   index = -1
   for stamp, big in sorted(set(outputs)):
@@ -261,7 +285,9 @@ def _model_label(outputs, loads, selected):
       index += 1
     load = loads[index][1] if index >= 0 else None
     variant = 'Chestnut big' if big else 'Small'
-    if load is not None and (load.variant is ModelVariant.CHESTNUT) == big:
+    if isinstance(load, JetlinkLoad) and big:
+      label = f'{jetlink_names.get(load.sha256, load.sha256[:16])} (Jetlink)'
+    elif isinstance(load, ModelLoad) and (load.variant is ModelVariant.CHESTNUT) == big:
       entry = model_entries().get(load.model_id)
       label = f'{entry.name if entry is not None else load.model_id} ({variant})'
     else:
@@ -366,6 +392,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     gps_conflict = False
     latest_wall_time = datetime.now(UTC).timestamp() + 86400
     model = None
+    jetlink_picks: dict[str, str] = {}
     model_outputs = []
     model_loads = []
     previous_events: set[str] = set()
@@ -424,10 +451,11 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
               gps_offset = offset
             elif abs(offset - gps_offset) > 5:
               gps_conflict = True
-        elif kind == 'initData' and model is None:
-          model = _recorded_model(event.initData)
+        elif kind == 'initData':
+          model = model or _recorded_model(event.initData)
+          jetlink_picks.update(_recorded_jetlink_pick(event.initData))
         elif kind == 'logMessage':
-          load = logged_model_load(str(event.logMessage))
+          load = logged_model_load(str(event.logMessage)) or logged_jetlink_load(str(event.logMessage))
           if load is not None and 0 < load.loaded_mono_ns <= stamp:
             model_loads.append((load.loaded_mono_ns, load))
           elif len(str(event.logMessage)) <= 8192:
@@ -516,7 +544,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['startTime'] = start_time
       result['endTime'] = start_time + duration
     result['durationSeconds'] = round(duration, 3)
-    result['model'] = _model_label(model_outputs, model_loads, model)
+    result['model'] = _model_label(model_outputs, model_loads, model, jetlink_picks)
     if first_attention is not None and last_attention is not None and not attention_gap and \
        first_attention - first <= 5 * 1e9 and last - last_attention <= 5 * 1e9:
       result['distractedMoments'] = distracted
@@ -535,7 +563,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     if start_time is None:
       raise _Incomplete('Route has no logged or named wall time')
     if model_outputs:
-      result['model'] = _model_label(model_outputs, model_loads or _rlog_model_loads(root, route, names, allowed), model)
+      result['model'] = _model_label(model_outputs, model_loads or _rlog_model_loads(root, route, names, allowed), model, jetlink_picks)
     if not allowed():
       raise _Incomplete('Analysis cancelled')
     if allow_partial and recording_inventory(root, route_id, allowed) != inventory:

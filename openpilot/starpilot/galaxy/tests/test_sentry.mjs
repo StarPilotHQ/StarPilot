@@ -4,7 +4,7 @@ import { SentryEventsFeed, SentryEventsPage, validSentryEvents, timeline, ago } 
 import { CamerasPage } from '../web/js/cameras.js'
 import { SettingsPage } from '../web/js/settings.js'
 const cameraTools = JSON.parse(readFileSync(new URL('../web/data/catalog.json', import.meta.url), 'utf8'))
-  .tools.find(tool => tool.path === '/cameras').children
+  .tools.find(tool => tool.path === '/controls/category/cameras').children
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 const eventId = 'a'.repeat(32)
@@ -40,7 +40,7 @@ assert.match(SettingsPage.template, /<SentryNotifications/)
 assert.match(cameraTools.find(tool => tool.path === "/cameras/events").description, /View motion events/)
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 assert.match(app, /SentryEventsPage[^>]*\/cameras\/events[^>]*\/cameras\/sentry-settings/)
-assert.match(app, /:initial-tab="route.path === '\/cameras\/sentry-settings' \? 'settings' : 'events'"/)
+assert.match(app, /:initial-tab="route.path === '\/cameras\/events' \? 'events' : 'settings'"/)
 
 function fixture() {
   const requests = [], states = [], timers = new Map()
@@ -127,3 +127,4 @@ assert.equal(page.$data.data, null)
 SentryEventsPage.beforeUnmount.call(page)
 assert.equal(listeners.size, 0)
 globalThis.document = priorDocument
+assert.match(SentryEventsPage.template, /<section id="sentry-panel-settings" aria-label="Sentry settings">\s*<h3>Settings<\/h3>/, 'Sentry settings have their own heading')

@@ -18,7 +18,7 @@ from openpilot.starpilot.audio.axis_alerts import AudibleAlert, AxisAlerts
 
 class AudioFixture:
   def __init__(self):
-    self.sm = messaging.SubMaster(['selfdriveState', 'aolAxisState', INTENT_SERVICE])
+    self.sm = messaging.SubMaster(['selfdriveState', 'aolAxisState', INTENT_SERVICE, 'slcState'])
     self.sound = Soundd.__new__(Soundd)
     self.sound.axis_alerts = AxisAlerts()
     self.sound.update_alert = Mock()
@@ -73,6 +73,38 @@ class AudioFixture:
 def audio():
   with OpenpilotPrefix():
     yield AudioFixture()
+
+
+def test_slc_confirmation_chime(audio):
+  def prompt(decision, automatic=False, age=0, session="drive"):
+    msg = messaging.new_message("slcState", valid=True)
+    msg.logMonoTime = audio.now - age
+    state = msg.slcState
+    state.enabled = state.hasPending = True
+    state.sessionId, state.decisionId, state.presentationId = session, decision, 1
+    state.frameMonoTime = state.pendingSinceMonoTime = msg.logMonoTime
+    state.pendingSource, state.pendingSpeedLimit = "dashboard", 15.0
+    state.automaticAdoptionPending = automatic
+    audio.sm.update_msgs(audio.now / 1e9, [msg.as_reader()])
+
+  audio.sound.current_alert = AudibleAlert.none
+  prompt(1)
+  assert audio.publish(longitudinal=True) == AudibleAlert.none
+  audio.sound.slc_chime_enabled = True
+  prompt(2, automatic=True)
+  assert audio.publish(longitudinal=True) == AudibleAlert.none
+  prompt(3, age=500_000_000)
+  assert audio.publish(longitudinal=True) == AudibleAlert.none
+  prompt(4)
+  assert audio.publish(longitudinal=True) == AudibleAlert.prompt
+  prompt(4)
+  assert audio.publish(longitudinal=True) == AudibleAlert.none
+  prompt(5)
+  assert audio.publish(longitudinal=True, native=AudibleAlert.warningImmediate) == AudibleAlert.warningImmediate
+  prompt(5)
+  assert audio.publish(longitudinal=True) == AudibleAlert.none
+  prompt(5, session="next")
+  assert audio.publish(longitudinal=True) == AudibleAlert.prompt
 
 
 def test_park_lkas_producer_wire_and_sound(audio):

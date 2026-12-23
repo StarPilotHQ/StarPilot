@@ -18,11 +18,11 @@ export { uploadPackage, uploadTimeout } from "./package-install.js"
 const ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/
 const ADAPTER_MODELS = { aawireless: "AAWireless", default: "Motorola MA1", unofficial: "Unofficial dongle" }
 const HEAD_UNIT_APPS = { headunitpad: "HeadunitPad", openheadunit: "Open Headunit" }
-const HOTSPOT_LINK = `<a class="gx-link" href="#/galaxy">Galaxy Wi-Fi Hotspot</a>`
+const HOTSPOT_LINK = `<a class="gx-link" href="#/networks">Galaxy Wi-Fi Hotspot</a>`
 const WIRED_STATUS = `<div v-if="wired" class="gx-note">
   <div class="gx-starport-status">
     <span class="gx-starport-pill gx-pill gx-pill--dot" :class="'gx-starport-pill--' + wiredStatus.tone" role="status">{{ wiredStatus.label }}</span>
-    <a v-if="wiredJetlinkBusy" class="gx-link" href="#/manage_models">Turn off JetLink <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+    <a v-if="wiredJetlinkBusy" class="gx-link" href="#/controls/category/models">Turn off JetLink <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
   </div>
   <p>{{ wiredStatus.detail }}</p>
 </div>`
@@ -135,7 +135,7 @@ const PAIR_UI = `
               </ul>
               <p><strong>Start fresh:</strong></p>
               <ol>
-                <li>Forget the car on the comma: Bluetooth under Controls → Connections → Forget.</li>
+                <li>Forget the car on the comma: Connections → Bluetooth → Forget.</li>
                 <li>Delete the comma from the car’s Bluetooth list.</li>
                 <li>Turn the car off and on (or unplug the adapter for 5 seconds).</li>
                 <li>Pair again here.</li>
@@ -582,7 +582,6 @@ export const StarPortPage = {
       if (this.app) return "Headunit Emulator"
       return this.projecting ? "Connected to " + this.connectionName : this.runtime?.running ? "Connecting to " + this.connectionName : this.connectionName
     },
-    wirelessHome() { return !this.wired && !this.app },
     connectionName() { return this.app === "HeadunitPad" ? "iPad" : this.app ? "tablet" : this.wired ? "car" : this.selected?.name || "car" },
     // Waiting or retrying is not a connection: only a live link blocks changes, and those stop the wait first.
     linked() { return ["streaming", "suspended"].includes(this.runtime?.state) },
@@ -841,10 +840,10 @@ export const StarPortPage = {
   template: `
     <section class="gx-driving" aria-label="StarPort setup" :inert="busy" :aria-busy="busy || undefined">
       <header class="gx-settings__header gx-page-header"><div>
-        <h2>StarPort</h2>
+        <h1>StarPort</h1>
         <p>Show the StarPilot driving view on your car’s screen. Choose your device, follow the setup steps, then connect.</p>
       </div><WikiHelp /></header>
-      <GxNotice tone="info" title="Supported setups">StarPort officially supports your car’s built-in Android Auto, the AAWireless and Motorola MA1 wireless adapters, and the Open Headunit and HeadunitPad tablet apps. Other adapters and apps may work, but they aren’t tested and may not connect reliably.</GxNotice>
+      <GxNotice v-if="!setupDone" tone="info" title="Supported setups">StarPort officially supports your car’s built-in Android Auto, the AAWireless and Motorola MA1 wireless adapters, and the Open Headunit and HeadunitPad tablet apps. Other adapters and apps may work, but they aren’t tested and may not connect reliably.</GxNotice>
       <GxNotice tone="warn" v-if="!wired && !app && runtime?.dedicated_wifi_interface === false">StarPort uses the comma’s Wi-Fi to connect to your car and disconnects it from your current Wi-Fi network. Use the Galaxy hotspot for local access during projection. Remote Galaxy access requires Internet on the comma.</GxNotice>
       <GxNotice tone="danger" v-if="error && setup">{{ error }}</GxNotice>
       <GxNotice v-if="!setup" :busy="!error" :tone="error ? 'danger' : 'info'">{{ error || "Checking StarPort setup… Reconnecting automatically…" }}</GxNotice>
@@ -869,7 +868,7 @@ export const StarPortPage = {
               </div>
               <GalaxySettingRow :row="switchRow('StarPort', setup.enabled, 'Turn off StarPort to stop connecting to your car. Your setup and paired car stay saved.')"
                 :index="0" :busy="busy" :disabled="enableOpen" :save-value="(index, value) => setEnabled(value === 'On')" />
-              <div v-if="!setup.bluetoothEnabled"><p class="gx-note">Bluetooth is off. Turn on StarPort to enable it when prompted, or use Bluetooth under Controls → Connections.</p>
+              <div v-if="!setup.bluetoothEnabled"><p class="gx-note">Bluetooth is off. Turn on StarPort to enable it when prompted, or use Connections → Bluetooth.</p>
                 <a class="gx-btn gx-btn--tonal" href="#/bluetooth">Open Bluetooth</a></div>
               <p v-if="setup.import?.state === 'running' && !installOpen" class="gx-note" role="status">Checking your package…</p>
             </template>
@@ -917,17 +916,6 @@ export const StarPortPage = {
         <div class="gx-step__body">
           <p v-if="expiry.level === 'soon'" class="gx-starport-pill gx-starport-pill--soon gx-pill gx-pill--dot" role="status">{{ expiry.label }}</p>
           ${AUTO_CONNECT}
-          <ul v-if="wirelessHome" class="gx-starport-list gx-list" aria-label="Setup steps">
-            <li class="gx-starport-row gx-list-row"><i class="bi bi-shield-check" aria-hidden="true"></i>
-              <span class="gx-starport-row__text"><strong>1. Android Auto support</strong><small>{{ expiry.label }}</small></span>
-              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="supportReady ? 'gx-starport-pill--ready' : ''">{{ supportReady ? 'Ready' : 'Not ready' }}</span></li>
-            <li class="gx-starport-row gx-list-row"><i class="bi bi-bluetooth" aria-hidden="true"></i>
-              <span class="gx-starport-row__text"><strong>2. {{ adapterSetup ? 'Adapter paired' : 'Car paired' }}</strong><small>{{ selected ? selected.name : 'Not paired yet.' }}</small></span>
-              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span></li>
-            <li class="gx-starport-row gx-list-row"><i class="bi bi-car-front" aria-hidden="true"></i>
-              <span class="gx-starport-row__text"><strong>3. Connect</strong><small>{{ projecting ? 'Showing on your car’s screen.' : runtime?.running ? connectionProgress.title : 'Tap Connect below.' }}</small></span>
-              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="projecting ? 'gx-starport-pill--ready' : ''">{{ projecting ? 'Connected' : runtime?.running ? 'In progress' : 'Waiting' }}</span></li>
-          </ul>
           ${WIRED_STATUS}
           ${APP_SETUP}
           ${CONNECTION_PROGRESS}
@@ -936,13 +924,14 @@ export const StarPortPage = {
             <a class="gx-btn gx-btn--tonal" href="#/theme_maker/starport"><i class="bi bi-layout-text-window" aria-hidden="true"></i> Customize Layout</a>
             <button type="button" class="gx-btn gx-btn--tonal" :aria-expanded="showSteps" aria-controls="gx-starport-guided" @click="showSteps = !showSteps">
               <i :class="showSteps ? 'bi bi-chevron-up' : 'bi bi-gear'" aria-hidden="true"></i> {{ showSteps ? 'Hide Setup' : 'Change how your car connects' }}</button>
-            <button v-if="selected" type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetTouch"
-              title="Taps land in the wrong place? Tap the dot on your car's screen to set touch up again.">
-              <i class="bi bi-hand-index" aria-hidden="true"></i> Reset touch</button>
-            <button v-if="canResetHandshake" type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetHandshake"
-              title="Go back to the standard handshake. Your Bluetooth pairing is kept.">
-              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reset handshake</button>
           </div>
+          <details v-if="selected || canResetHandshake" class="gx-disclosure gx-starport-trouble">
+            <summary>Troubleshooting</summary>
+            <div v-if="selected" class="gx-row gx-row--borderless"><span class="gx-row__info"><span class="gx-row__label">Reset touch</span><small class="gx-row__desc">Taps land in the wrong place? Tap the dot on your car's screen to set touch up again.</small></span>
+              <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetTouch"><i class="bi bi-hand-index" aria-hidden="true"></i> Reset touch</button></div>
+            <div v-if="canResetHandshake" class="gx-row gx-row--borderless"><span class="gx-row__info"><span class="gx-row__label">Reset handshake</span><small class="gx-row__desc">Go back to the standard handshake. Your Bluetooth pairing is kept.</small></span>
+              <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetHandshake"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reset handshake</button></div>
+          </details>
         </div>
       </section>
       <ol v-if="setup" class="gx-steps">
@@ -975,19 +964,19 @@ export const StarPortPage = {
       <GxDialog v-if="enableOpen && setup" :inert="busy" labelledby="gx-starport-enable-title" describedby="gx-starport-enable-body" alert @close="cancelEnable">
           <div><h3 id="gx-starport-enable-title">Enable Bluetooth?</h3>
             <p id="gx-starport-enable-body">Android Auto requires Bluetooth for setup and connecting to your car. Bluetooth is currently off. Enable Bluetooth and turn on Android Auto?</p></div>
-          <div class="gx-settings__controls gx-actions">
-            <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="cancelEnable">Cancel</button>
+          <template #actions>
+            <button type="button" class="gx-btn gx-btn--text" :disabled="busy" @click="cancelEnable">Cancel</button>
             <button type="button" class="gx-btn" :disabled="busy" @click="confirmEnable">{{ busy ? 'Enabling…' : 'Enable Bluetooth and Turn On' }}</button>
-          </div>
+          </template>
       </GxDialog>
 
       <GxDialog v-if="removeOpen && setup" :inert="busy" labelledby="gx-starport-remove-title" describedby="gx-starport-remove-body" alert @close="closeRemove">
           <div><h3 id="gx-starport-remove-title">Remove StarPort support?</h3>
             <p id="gx-starport-remove-body">This deletes the Android Auto certificate and key from this comma. StarPort will disconnect first if connected. Your comma won’t connect to your car until you set it up again.</p></div>
-          <div class="gx-settings__controls gx-actions">
-            <button type="button" class="gx-btn gx-btn--tonal" @click="closeRemove">Cancel</button>
+          <template #actions>
+            <button type="button" class="gx-btn gx-btn--text" @click="closeRemove">Cancel</button>
             <button type="button" class="gx-btn gx-btn--danger" @click="removePackage">Remove</button>
-          </div>
+          </template>
       </GxDialog>
 
       <GxDialog v-if="installOpen && setup" labelledby="gx-starport-install-title" class="gx-starport-sheet__dialog" @close="closeInstall">
@@ -1058,7 +1047,7 @@ export const StarPortPage = {
                     <i class="bi bi-folder2-open"></i> {{ packageFile ? 'Choose a Different File' : 'Choose File' }}
                   </label>
                   <small v-if="packageChecking" role="status" class="gx-note">Checking downloaded file…</small>
-                  <div v-if="packageFile && !packageError && !packageChecking" class="gx-chip gx-starport-file-chip">
+                  <div v-if="packageFile && !packageError && !packageChecking" class="gx-pill gx-starport-file-chip">
                     <i class="bi bi-file-earmark-zip"></i>
                     <span>{{ packageFile.name }}</span>
                     <small>{{ Math.ceil(packageFile.size / 1048576) }} MB</small>

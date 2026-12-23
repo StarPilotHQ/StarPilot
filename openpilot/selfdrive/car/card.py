@@ -455,9 +455,6 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_sportage_standby(self.CP, self.sm['pandaStates'])
-    if self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl and not is_release:
-      from opendbc.car.volkswagen.long_aol import configure_gateway_long
-      configure_gateway_long(self.CP)
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)
@@ -697,7 +694,7 @@ class Car(VehicleKeepalive):
               request, self.sm, self.CP, now_ns=time.monotonic_ns() if not REPLAY else now_ns, car_state=CS)
           continue
         self.controller_cruise_consumer.apply(request, self.CP, CS, self.sm, self.v_cruise_helper,
-                                             now_ns=now_ns, is_metric=self.is_metric,
+                                             now_ns=now_ns, is_metric=self.is_metric, slc_pending=pending,
                                              enabled=bool((host_control_enabled or cruise_helper.tesla_set_speed and host_enabled) and
                                                           can_rcv_valid and not self.params.get_bool("SafeMode")))
     if getattr(cruise_helper, 'tesla_set_speed', False):
@@ -719,9 +716,7 @@ class Car(VehicleKeepalive):
         self.aol_card_intent, cancel_source_ns=cancel_source_ns, now_ns=now_ns,
         producer=getattr(self, 'slc_producer_session', ''))
       if hkg_cancel_retained and not feedback.longitudinal_cancel_ns:
-        # The pure guard proved this exact raw CANCEL/FULL join. Bind
-        # its first local receipt for the existing bounded withdrawal handshake;
-        # held samples never renew it or any source/native/output deadline.
+        # Latch the verified CANCEL/FULL join once. Held samples renew no deadlines.
         if cancel_source_ns > feedback.last_cancel_source_ns:
           feedback.longitudinal_cancel_ns = cancel_source_ns
           feedback.last_cancel_source_ns = cancel_source_ns
@@ -851,8 +846,7 @@ class Car(VehicleKeepalive):
       self.aol_card_intent.update(CS, consumed_buttons=consumed_buttons, fault_active=fault_active, now_ns=now_ns, native_rejection_ns=rejection_ns,
                                   standard_enabled=(host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False)
                                                     else host_control_enabled))
-      # Observe ordinary state directly: independent AOL actuator activity is
-      # not evidence that ordinary preEnabled has become active engagement.
+      # AOL activity cannot prove ordinary engagement.
       engagement_ns = int(self.sm.logMonoTime.get('selfdriveState', 0))
       engagement_seen = self.sm.seen.get('selfdriveState', False)
       engagement = self.sm['selfdriveState'] if engagement_seen else None
@@ -862,16 +856,6 @@ class Car(VehicleKeepalive):
         now_ns=now_ns, fault_active=fault_active, native_rejection_ns=rejection_ns,
         observation_valid=bool(engagement_seen and self.sm.valid['selfdriveState'] and self.sm.alive['selfdriveState'] and
           0 < engagement_ns <= now_ns and now_ns - engagement_ns <= AXIS_MAX_AGE_NS))
-    if self.aol_card_intent is not None and preap_aol:
-      # Full engagement (double pull) authorizes lateral on its own: the AOL latch is
-      # cleared at the handover, which left steering pinned to the measured angle while
-      # selfdrived still had latActive (route 00000014, 2026-12-08, 338-352 s).
-      self.CI.CS.preap_lateral_authorized = bool(
-        native is not None and native.lateralAllowed and
-        (self.aol_card_intent.allowed_latch or host_enabled) and
-        not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
-        CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
-        not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.aol_card_intent is not None:
       self.aol_card_intent.update_auxiliary(CS, media=media_observation,
         media_eligible=ioniq6_media_eligible(self.CP), fault_active=fault_active)
@@ -882,11 +866,8 @@ class Car(VehicleKeepalive):
                                                                   fault_active=fault_active, native_rejection_ns=rejection_ns)
         cloudlog.event('controller_aol_intent', applied=applied)
       if preap_aol:
-        self.CI.CS.preap_lateral_authorized = bool(
-          native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
-          not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
-          CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
-          not CS.steerFaultPermanent and not CS.steeringDisengage)
+        self.CI.CS.preap_lateral_authorized = preap_card.lateral_authorized(
+          CS, self.CI.CS.preap.engagement, self.aol_card_intent, native, host_enabled, fault_active)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:
       self.CI.CS.kona_lateral_armed = bool(self.aol_qualified and self.aol_card_intent is not None and
                                            not fault_active and self.aol_card_intent.output(CS)[0])
@@ -993,9 +974,7 @@ class Car(VehicleKeepalive):
         slc_target_mps=target, is_metric=self.is_metric)
       if adopted and initial is not None:
         self.slc_receipts.append(('engagementAdopt', initial, 0.0, float(self.v_cruise_helper.v_cruise_kph / 3.6), now_ns))
-    # Tesla Pre-AP pedal cruise (as NAP-release card.py): carstate owns the set speed in pedal_speed_kph and steps it on the
-    # stalk press itself, +1 for the first detent and +5 for the second. The generic button path cannot tell the detents
-    # apart and adds 5 only after a half-second hold, so follow the carstate target instead.
+    # Pre-AP uses carstate's +1/+5 detents. Generic buttons cannot distinguish them.
     if (self.CP.brand == 'tesla' and self.CP.carFingerprint == 'TESLA_MODEL_S_PREAP' and
         self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and CS.cruiseState.available and CS.cruiseState.enabled):
       preap_kph = float(CS.cruiseState.speed) * 3.6
@@ -1034,8 +1013,7 @@ class Car(VehicleKeepalive):
       return 0
     _, received_ns, can_source_ns, boot_ns = observation
     stamp = int(state.ev6_aol_sample_stamp_ns)
-    # Parser source and CAN batch use the producer clock; compare only those.
-    # The fixed intent-retention deadline uses the local MONOTONIC receipt.
+    # Compare parser and CAN producer clocks. Retain intent on local MONOTONIC time.
     if (not 0 < received_ns <= now_ns or now_ns - received_ns > 30_000_000 or
         not 0 < stamp <= can_source_ns <= boot_ns or
         boot_ns - stamp > min(int(state.ev6_aol_timeout_ns), 30_000_000) or
@@ -1130,8 +1108,7 @@ class Car(VehicleKeepalive):
       try:
         axis = current_axis(self.sm, now_ns=now_ns)
         feedback = self.aol_transport_feedback
-        # A pre-publication OFF cannot revoke this newer host request.
-        # Unmatched denial still uses the existing bounded pending timeout.
+        # Earlier OFF cannot revoke a newer request. Unmatched denial still times out.
         host_requested = bool(feedback is not None and axis is not None and axis.sessionId == native.axisSessionId and
           axis.observedMonoTime == self.sm.logMonoTime['aolAxisState'] and
           axis.validUntilMonoTime == axis.observedMonoTime + AXIS_MAX_AGE_NS and
@@ -1195,12 +1172,14 @@ class Car(VehicleKeepalive):
     capture = self._feedback_capture(int(co_send.logMonoTime))
     if capture is not None:
       try:
-        self.learning_feedback_publication = capture.publication(co_send)
+        # Replay needs valid, paired evidence.
+        paired = capture.applied is None or capture.applied is self.learning_applied_evidence
+        self.learning_feedback_publication = capture.publication(co_send, defer_hashes=bool(CS.canValid and paired))
       except Exception:
         capture.invalidate()  # Optional observation cannot affect the original CO.
     self.pm.send('carOutput', co_send)
 
-    # kick off controlsd step while we actuate the latest carControl packet
+    # Wake controlsd while applying the last command.
     cs_send = messaging.new_message('carState')
     if (self.slc_replay or self.curve_replay or getattr(self, 'conditional_replay', False)) and REPLAY and hasattr(self, 'can_log_mono_time'):
       cs_send.logMonoTime = int(self.can_log_mono_time)

@@ -203,6 +203,9 @@ class CarState(CarStateBase):
     if self.CP.carFingerprint == CAR.TESLA_MODEL_S_PREAP and self.CP.openpilotLongitudinalControl:
       if not self.preap.enableLongControl:
         return False
+      if self.preap.engagement.no_pedal_acc:
+        # DI can engage before the second pull is released. Request host enable on that pull.
+        return any(event.type == structs.CarState.ButtonEvent.Type.setCruise and event.pressed for event in buttonEvents)
       if any(event.type == structs.CarState.ButtonEvent.Type.setCruise and not event.pressed for event in buttonEvents):
         return True
     return super().update_button_enable(buttonEvents)

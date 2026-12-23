@@ -1,4 +1,5 @@
 from contextlib import ExitStack
+from copy import copy
 
 import pytest
 
@@ -186,8 +187,10 @@ def test_stopped_full_request_keeps_existing_lateral_intent_without_granting_com
     sm = messaging.SubMaster(['aolAxisState', 'onroadEvents', 'aolSafetyWire', 'pandaStates'])
     state = fixture.car_state()
     state.vEgoRaw = state.vEgo
-    for tick in range(7):
-      state.standstill = tick in (3, 4, 5)
+    # Wait for a full 10 Hz Panda health update before accelerating the EV9.
+    rollout_tick = 11 if identity == 'ev9_long' else 6
+    for tick in range(rollout_tick + 1):
+      state.standstill = 3 <= tick < rollout_tick
       state.vEgo = state.vEgoRaw = 0. if state.standstill else 5.
       state.buttonEnable = tick == 4
       state.buttonEvents = ([structs.CarState.ButtonEvent(type='accelCruise', pressed=False)] if tick == 4 else [])
@@ -221,6 +224,19 @@ def test_stopped_full_request_keeps_existing_lateral_intent_without_granting_com
       assert not feedback.observe(sm, sd.CP, state, now, latched=True,
         intent_producer_session='authority-card'), f'STOPPED_FULL_REQUEST_DISARMED tick={tick}'
       assert not feedback.failed
+      if tick == 10:
+        assert all(p.controlsAllowed for p in sm['pandaStates'])
+        # Wheels start moving before Card gets another Panda status.
+        state.standstill = state.cruiseState.standstill = False
+        state.vEgo = state.vEgoRaw = .31
+        state.gasPressed = True
+        assert not feedback.observe(sm, sd.CP, state, now + 1_000_000, latched=True,
+          intent_producer_session='authority-card')
+        assert not feedback.failed and not axis.lateralActive and not command.latActive
+        for report, age in ((veto, 2_000_000), (sm, 300_000_000)):
+          assert not copy(feedback)._angle_stop_intent_current(report, sd.CP, state, axis, now, now + age,
+            latched=True, producer='authority-card')
+        state.gasPressed = False
 
 
 @pytest.mark.parametrize('recovered', (True, False))

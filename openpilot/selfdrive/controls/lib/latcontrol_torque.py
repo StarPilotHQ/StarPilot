@@ -77,6 +77,7 @@ class LatControlTorque(LatControl):
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
     self.chronos_active = False
+    self.ch3_active = False
     self.chronos_response = None
     self.mqb_speed_history = None
     if CP.brand == 'volkswagen' and self.controller_mode == ControllerMode.STANDARD:
@@ -234,6 +235,12 @@ class LatControlTorque(LatControl):
 
       freeze_integrator = steer_limited_by_safety or CS.steeringPressed or CS.vEgo < 5
       output_lataccel = self.pid.update(pid_log.error, speed=CS.vEgo, feedforward=ff, freeze_integrator=freeze_integrator)
+      if (self.ch3_active and 2.3 < CS.vEgo < 3.7 and self.chronos_response is not None and
+          not (CS.steeringPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker or curvature_limited) and
+          self.flm_surface is None and self.manual_flm_effects is None and
+          self.pid._k_p == [INTERP_SPEEDS, KP_INTERP] and lateral_accel_deadzone == 0.):
+        from openpilot.starpilot.car.volkswagen.torque_response import unwind_low_speed
+        output_lataccel = unwind_low_speed(output_lataccel, CS.vEgo, setpoint, future_desired_lateral_accel, self.pid.k_p)
       output_torque = self.torque_from_lateral_accel(output_lataccel, self.torque_params)
 
       output_torque = apply_turn_assist(self, CS, VM, params, desired_curvature, output_torque)

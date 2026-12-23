@@ -227,7 +227,8 @@ export const VehicleControlsPage = {
           <div class="gx-row"><div class="gx-row__info"><span class="gx-row__label">Auto Detection</span></div>
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Auto Detection" :checked="autoDetection"
               :disabled="!state.data.parked || !state.data.readable" @change="changeAutoDetection"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-          <template v-if="state.data.valid">
+          <p v-if="state.data.valid && autoDetection" class="gx-note">Turn off Auto Detection to choose a vehicle yourself.</p>
+          <template v-else-if="state.data.valid">
             <h3>Choose a Vehicle</h3>
             <div class="gx-vehicle__filters gx-actions"><GalaxySelect v-model="state.make" class="gx-field gx-field--full" aria-label="Vehicle make" :disabled="autoDetection || !state.data.parked || !state.data.readable">
                 <option value="" disabled>Choose a make</option><option v-for="make in makes" :key="make" :value="make">{{ make }}</option></GalaxySelect>
@@ -239,7 +240,7 @@ export const VehicleControlsPage = {
           </template>
         </div></article>
         <ToyotaToolsPage :mode="mode" :unauthorized="unauthorized" />
-        <SettingsPage ref="vehicleSettings" :mode="mode" :unauthorized="unauthorized" initial-page="vehicle" title="Vehicle settings" :show-preferences="false" />
+        <SettingsPage ref="vehicleSettings" :mode="mode" :unauthorized="unauthorized" initial-page="vehicle" title="Vehicle settings" :show-preferences="false" embedded />
         <GxSaveDialog v-if="state.pending" labelledby="gx-vehicle-controls-confirm-title" title="Confirm Vehicle Selection" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()"><p>The choice takes effect after the next start.</p></GxSaveDialog>
       </template>
     </section>`,

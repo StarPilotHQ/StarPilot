@@ -61,7 +61,7 @@ const assert = require('node:assert/strict')
   })
 
   // 1. Themes x responsive viewports across all log reporting and entry routes
-  const paths = ['/logs', '/logs/help', '/logs/help/connection', '/logs/help/controller', '/logs/starport', '/networks', '/bluetooth']
+  const paths = ['/controls/category/system', '/logs/help', '/logs/help/connection', '/logs/help/controller', '/logs/starport', '/networks', '/bluetooth']
   for (const theme of ['dark', 'light']) {
     for (const width of [320, 390, 1280, 3440]) {
       await page.setViewportSize({ width, height: 900 })
@@ -79,13 +79,13 @@ const assert = require('node:assert/strict')
     }
   }
 
-  // 2. #/logs catalog: Get help present, duplicate StarPort Logs tile removed
+  // 2. System catalog: Get help present, duplicate StarPort Logs tile removed
   await page.setViewportSize({ width: 390, height: 900 })
-  await page.goto(base + '#/logs')
+  await page.goto(base + '#/controls/category/system')
   await page.locator('.gx-menu-tile').first().waitFor()
   const tileTitles = await page.locator('.gx-menu-tile').evaluateAll(tiles => tiles.map(t => t.textContent))
-  assert.ok(tileTitles.some(text => text.includes('Get help')), '#/logs includes Get help tile')
-  assert.ok(!tileTitles.some(text => text.includes('StarPort Logs')), '#/logs has no separate StarPort Logs tile')
+  assert.ok(tileTitles.some(text => text.includes('Get help')), 'System includes Get help tile')
+  assert.ok(!tileTitles.some(text => text.includes('StarPort Logs')), 'System has no separate StarPort Logs tile')
 
   // 3. #/networks and #/bluetooth Connection logs panel -> #/logs/help/connection
   for (const routePath of ['#/networks', '#/bluetooth']) {

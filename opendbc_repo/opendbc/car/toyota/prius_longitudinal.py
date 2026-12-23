@@ -115,13 +115,17 @@ def limit_prius_stopping_accel(pcm_accel_cmd: float, target_accel: float, stoppi
   return max(pcm_accel_cmd, max(stop_floor, planner_floor))
 
 def limit_no_lead_cruise_sign_flip(pcm_accel_cmd: float, target_accel: float, stopping: bool, v_ego: float,
-                                   set_speed: float, lead_visible: bool) -> float:
+                                   set_speed: float, lead_visible: bool, *, taper: bool = False) -> float:
   if stopping or lead_visible or pcm_accel_cmd >= 0.0 or v_ego < TOYOTA_COAST_BRAKE_MIN_SPEED:
     return pcm_accel_cmd
-  if target_accel < -0.02 or set_speed <= 0.0:
+  coast_threshold = -0.02
+  if target_accel < coast_threshold or set_speed <= 0.0:
     return pcm_accel_cmd
 
   if float(set_speed) - float(v_ego) >= TOYOTA_NO_LEAD_CRUISE_SIGN_FLIP_MIN_SET_SPEED_ERROR:
+    # Fade out negative grade and PID corrections as the target approaches zero.
+    if taper and target_accel < 0.0:
+      return pcm_accel_cmd * (target_accel / coast_threshold)
     return max(pcm_accel_cmd, 0.0)
 
   return pcm_accel_cmd

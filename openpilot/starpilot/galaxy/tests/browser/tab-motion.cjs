@@ -61,7 +61,7 @@ const assert = require('node:assert/strict')
     const box = document.querySelector('#gx-model-laboratory').getBoundingClientRect()
     return box.top >= 0 && box.top < innerHeight
   })
-  assert.equal(await page.locator('.gx-route:not([inert]) h2').first().textContent(), 'Models')
+  assert.equal(await page.locator('.gx-route:not([inert]) h1').first().textContent(), 'Models')
   for (const width of [320, 360, 390, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     const layout = await page.evaluate(() => {

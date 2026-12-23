@@ -284,6 +284,28 @@ class TestProjectionOnroad(unittest.TestCase):
     self.assertEqual(events[-3:], ['view_closed', 'camera_closed', 'fonts_closed'])
     self.assertEqual(native.ui_state._offroad_transition_callbacks, [])
 
+  def test_weather_location_is_requested_for_the_car_screen_layout(self):
+    native, _ = self.dependencies()
+    requested = []
+
+    class Adapter(native.adapter):
+      def build(self, *args, **kwargs):
+        requested.append(kwargs['weather_enabled'])
+        return super().build(*args, **kwargs)
+
+    native.adapter = Adapter
+    native.ui_state.started = True
+    from openpilot.starpilot.system.starport.projection_layout import default_layout_for_viewport
+    view = projection.ProjectionOnroad(dependencies=native)
+    view.render()
+    for enabled in (True, False):
+      document = default_layout_for_viewport((1860, 1240))
+      document['widgets']['weather']['enabled'] = enabled
+      view.apply_layout(document)
+      view.render()
+    self.assertEqual(requested, [None, True, False])
+    view.close()
+
   def test_standby_logo_loads_once_and_is_freed_on_close(self):
     native, _ = self.dependencies()
     logo = SimpleNamespace(width=300, height=250)

@@ -49,7 +49,7 @@ from openpilot.starpilot.car.gm.steering_companion import SteeringCompanion
 from openpilot.starpilot.car.hyundai.aol import qualified_ioniq6
 from opendbc.car.gm.values import CAR as GM_CAR
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
-from opendbc.car.gm.values import (GMFlags, NO_ACC_BOLT_CAR, bolt_pedal_in_drive_requires_low, is_bolt_euv_longitudinal,
+from opendbc.car.gm.values import (ASCM_INTERCEPT_CAR, GMFlags, NO_ACC_BOLT_CAR, SDGM_CAR, bolt_pedal_in_drive_requires_low, is_bolt_euv_longitudinal,
                                   is_bolt_pedal_profile, is_ordinary_ascm_profile,
                                   is_ordinary_camera_profile, is_ordinary_sdgm_profile, is_volt_ascm_longitudinal, malibu_hybrid_profile)
 from openpilot.starpilot.aol.intent import read_settings
@@ -98,6 +98,52 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 HKG_ANGLE_LIMIT_WARNING_DEG = 176.0
 HKG_ANGLE_LIMIT_WARNING_NS = 200_000_000
 
+class GmSascmWarning:
+  """Check SASCM orientation during startup, independent of longitudinal mode."""
+  def __init__(self):
+    self.sock = messaging.sub_sock('can', conflate=True)
+    self.last_ns = 0
+    self.samples = 0
+    self.matches = 0
+    self.reversed = False
+
+  @staticmethod
+  def applies(cp):
+    return cp.brand == "gm" and (cp.carFingerprint in ASCM_INTERCEPT_CAR or cp.carFingerprint in SDGM_CAR)
+
+  def update(self, cs, frame):
+    if self.sock is None:
+      return self.reversed and cs.buttonEnable
+    if frame % 10 or not cs.canValid or cs.canTimeout:
+      return False
+    # These profiles also support stock installations with no SASCM heartbeat.
+    if self.samples >= 300:  # 30 seconds of valid 10 Hz observations
+      self.sock = None
+      return False
+    self.samples += 1
+    packet = messaging.recv_one_or_none(self.sock)
+    if packet is None or not packet.valid or packet.logMonoTime <= self.last_ns:
+      return False
+    # Ignore forwarded copies and Panda receipts. Mirrored startup traffic
+    # cannot establish which side of the harness originated the heartbeat.
+    sources = {(m.src, m.dat) for m in packet.can if m.address == 0x2FF and m.src in (0, 2)}
+    if not sources:
+      return False
+    if sources == {(0, b'\x01\x00\x00\x00')}:
+      self.sock = None
+      return False
+    if sources != {(2, bytes(4))}:
+      self.matches = 0
+      return False
+    self.matches = self.matches + 1 if packet.logMonoTime - self.last_ns <= 500_000_000 else 1
+    self.last_ns = packet.logMonoTime
+    if self.matches < 10:
+      return False
+    self.sock = None
+    self.reversed = True
+    return True
+
+
 class SelfdriveD:
   def __init__(self, CP=None):
     self.params = Params()
@@ -113,6 +159,7 @@ class SelfdriveD:
       self.CP = CP
     # The Params reader owns its immutable bytes. Injected CarParams can change.
     self._startup_cp = self.CP if CP is None else None
+    self.gm_sascm = GmSascmWarning() if not REPLAY and GmSascmWarning.applies(self.CP) else None
     self._startup_cp_identity = cp_identity(self.CP) if self._startup_cp is not None else None
 
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
@@ -1335,6 +1382,13 @@ class SelfdriveD:
         not (getattr(self, 'aol_traction_driver_override', False) and alert.alert_type == 'espActive/softDisable'))
     alerts.extend(alert for alert in getattr(self, 'tesla_stock_alerts', [])
                   if alert.event_type in self.state_machine.current_alert_types)
+    harness = getattr(self, 'gm_sascm', None)
+    if harness is not None and self.initialized and harness.update(CS, self.sm.frame):
+      alert = Alert("Check SASCM harness installation", "", log.SelfdriveState.AlertStatus.userPrompt,
+                    log.SelfdriveState.AlertSize.small, AlertPriority.MID, car.CarControl.HUDControl.VisualAlert.none,
+                    log.SelfdriveState.AudibleAlert.none, 6.)
+      alert.alert_type, alert.event_type = 'gmSascmHarness/permanent', ET.PERMANENT
+      alerts.append(alert)
     shift_alert_type = 'boltPedalShiftToLow/permanent'
     if bolt_pedal_in_drive_requires_low(self.CP, CS.gearShifter):
       samples = getattr(self, 'car_state_samples', ()) or ((CS, getattr(self, 'conditional_car_state_valid', False)),)

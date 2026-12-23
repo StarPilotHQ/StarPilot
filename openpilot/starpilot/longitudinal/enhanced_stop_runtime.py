@@ -17,6 +17,7 @@ from openpilot.starpilot.longitudinal.enhanced_stop import (
 )
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
@@ -103,10 +104,14 @@ class EnhancedStopRuntime:
     self.enabled = False
     self.always_hold = False
     self.takeoff_preferences_valid = False
+    self.vision_only = False
     self.offset = 0
     self.options = CEMOptions()
     self.clock_offset = None
     self.departure_since = None
+    self.queue_blocked = False
+    self.stopped_track = None
+    self.vision_range = None
 
   def reset(self):
     self.vision_stop.reset()
@@ -117,6 +122,23 @@ class EnhancedStopRuntime:
     self.lead.reset()
     self.plan = StopPlan()
     self.departure_since = None
+    self.queue_blocked = False
+    self.stopped_track = None
+    self.vision_range = None
+
+  def _takeoff_plan(self, car, model, takeoff_observed, takeoff_light, sign):
+    # A short stationary model horizon alone also sets the light hold in a queue.
+    # Keep actual signal/sign observations latched across noisy stationary geometry.
+    if car.standstill and (self.light.light_detected or self.light.committed or sign or self.policy.sign_confirmed or
+                           self.plan.forcing or self.plan.should_stop or self.plan.manual_hold):
+      self.queue_blocked = True
+    queue = (takeoff_observed and takeoff_light and car.standstill and not self.queue_blocked and
+             not self.always_hold and self.policy.queue_line is None and not car.leftBlinker and not car.rightBlinker and
+             abs(car.steeringAngleDeg) < 10 and self.stopped_track is not None and
+             (self.stopped_track == -1 or model.action.shouldStop) and
+             (standstill_clear_horizon(model) or 0.) >= 10.)
+    self.plan = replace(self.plan, takeoff_light_observed=takeoff_observed, takeoff_light=takeoff_light and not queue,
+                        queue_creep=queue)
 
   def _preferences(self, now_ns: int):
     if now_ns < self.next_refresh_ns:
@@ -138,7 +160,7 @@ class EnhancedStopRuntime:
         raise ValueError('invalid stop offset')
       self.options = decode_preferences(conditional).cem if conditional is not None else CEMOptions()
       self.enabled = master == b'1' and safe in (None, b'0')
-      self.takeoff_preferences_valid = True
+      self.takeoff_preferences_valid = safe in (None, b'0')
     except (OSError, RuntimeError, TypeError, ValueError, PreferenceError):
       self.enabled = False
       self.takeoff_preferences_valid = False
@@ -154,6 +176,7 @@ class EnhancedStopRuntime:
         self.reset()
         self.identity, self.drive_id = identity, drive_id
         self.always_hold = always_hold_selected(self.params)
+        self.vision_only = cp.radarUnavailable or voacc_selected(self.params, cp)
       offset = now_boot_ns - now_ns
       if self.clock_offset is None or abs(offset - self.clock_offset) > 1_000_000:
         self.clock_offset = offset
@@ -166,7 +189,8 @@ class EnhancedStopRuntime:
                     drive_id < int(sm.recv_time[name] * 1e9) <= now_ns and
                     0 <= now_ns - int(sm.recv_time[name] * 1e9) <= SOURCE_AGE_NS for name in services)
       car, control, state, model = (sm[name] for name in ('carState', 'carControl', 'selfdriveState', 'modelV2'))
-      if ((not self.enabled and not takeoff_enabled) or (takeoff_enabled and not self.takeoff_preferences_valid) or
+      monitor_queue = self.takeoff_preferences_valid and car.standstill
+      if ((not self.enabled and not (takeoff_enabled or monitor_queue)) or (takeoff_enabled and not self.takeoff_preferences_valid) or
           not identity[1] or any(identity[2:]) or drive_id <= 0 or not current or
           not car.canValid or car.canTimeout or not (control.longActive or control.latActive) or
           sm['controlsState'].forceDecel or (traffic_mode is not False and not self.policy.forcing) or
@@ -178,12 +202,31 @@ class EnhancedStopRuntime:
       curvature = road_curvature(model, car.vEgo)
       raw_curve = frozen_raw_curve(model, car.vEgo, sm['controlsState'].curvature, car.leftBlinker, car.rightBlinker)
       lead = sm['radarState'].leadOne
+      if not car.standstill:
+        self.queue_blocked = False
+      # Vision leads use -1 for every object. A range jump or lost observation
+      # invalidates the stopped lead instead of joining two different cars.
+      vision = self.vision_only and not lead.radar and lead.radarTrackId == -1
+      continuous = (vision and self.vision_range is not None and 0 < stamp - self.vision_range[0] <= SOURCE_AGE_NS and
+                    abs(lead.dRel - self.vision_range[1]) <= .35 and abs(lead.yRel - self.vision_range[2]) <= .25)
+      self.vision_range = (stamp, lead.dRel, lead.yRel) if monitor_queue and vision and lead.present else None
+      if (not monitor_queue or not control.longActive or not state.enabled or
+          car.brakePressed or car.gasPressed or not lead.present or
+          not (vision and continuous or lead.radar and lead.radarTrackId >= 0) or
+          not abs(lead.yRel) <= .5 or not .95 <= lead.modelProb <= 1.):
+        self.stopped_track = None
+      elif abs(lead.vLead) <= .15 and 2.5 <= lead.dRel <= 6.:
+        self.stopped_track = lead.radarTrackId
+      elif self.stopped_track != lead.radarTrackId:
+        self.stopped_track = None
       departing = takeoff_enabled and corolla_eligible(cp) and lead_departing(lead, model, car)
       self.departure_since = (stamp if self.departure_since is None else self.departure_since) if departing else None
       departed = self.departure_since is not None and stamp - self.departure_since >= DEPARTURE_CONFIRM_NS
       perception_available = horizon is not None and curvature is not None and raw_curve is not None
       tracked = None
       light_context = False
+      if car.standstill and (self.light.light_detected or self.light.committed or self.light.standstill_committed):
+        self.queue_blocked = True
       if perception_available:
         tracked = self.lead.step(lead, model, speed_mps=float(car.vEgo), t_follow_s=follow_seconds,
                                  standstill=bool(car.standstill), observed_mono_s=stamp / 1e9, now_mono_s=now_ns / 1e9,
@@ -210,16 +253,21 @@ class EnhancedStopRuntime:
         self.light.reset()
         self.lead.reset()
       takeoff_observed, takeoff_light = perception_available, bool(light_context)
-      if takeoff_enabled and not perception_available:
+      if (takeoff_enabled or monitor_queue) and not perception_available:
         fallback = standstill_takeoff_light(model, car)
         if fallback is not None:
           takeoff_observed, takeoff_light = True, fallback and not departed
-      if takeoff_enabled and not self.enabled:
+      if (takeoff_enabled or monitor_queue) and not self.enabled:
         # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
         self.resume.reset()
         self.policy.reset()
-        self.plan = StopPlan(model_ns=stamp, takeoff_light_observed=takeoff_observed,
-                             takeoff_light=takeoff_light)
+        self.plan = StopPlan(model_ns=stamp)
+        sign = False
+        if car.standstill:
+          observed = self.vision_stop.observe_message(sm, now_ns=now_ns, now_boot_ns=now_boot_ns, drive_id=drive_id)
+          sign = bool(observed and 0 <= now_ns - observed <= CONTROL_STOP_MAX_AGE_NS) or dashboard_stop_sign(
+            sm, now_ns=now_ns, drive_id=drive_id)
+        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, sign)
         return self.plan
       # Model trajectories can oscillate around zero velocity at a predicted
       # stop. Invalid geometry cannot acquire a stop or prove that it is clear;
@@ -292,8 +340,8 @@ class EnhancedStopRuntime:
         elif model_stop and not (frame.sign or self.policy.sign_confirmed):
           offset_ft = 4
       self.plan = self.policy.step(frame, tune, offset_ft)
-      if takeoff_enabled:
-        self.plan = replace(self.plan, takeoff_light_observed=takeoff_observed, takeoff_light=takeoff_light)
+      if takeoff_enabled or monitor_queue:
+        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign)
       return self.plan
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
       self.reset()

@@ -140,16 +140,16 @@ test("global search finds visible tool tiles by title and description", () => {
 })
 
 test("nested camera tools appear as direct results with a useful location", () => {
-  const entries = toolSearchEntries(catalogTools.filter(tool => tool.path === "/cameras"))
+  const entries = toolSearchEntries(catalogTools.filter(tool => tool.path === "/controls/category/cameras"))
   const hits = searchSettings(entries, "V-ASM")
   assert.equal(hits[0].path, "/cameras/vasm")
   assert.equal(hits[0].kind, "Tool")
-  assert.equal(hits[0].context, "Cameras & Monitoring")
-  assert.equal(hits[1].path, "/cameras")
+  assert.equal(hits[0].context, "Cameras")
+  assert.equal(hits[1].path, "/controls/category/cameras")
 })
 
 test("tool search walks every depth and indexes other tool sections", () => {
-  const tools = catalogTools.filter(tool => ["/logs", "/navigation"].includes(tool.path))
+  const tools = catalogTools.filter(tool => ["/controls/category/system", "/navigation"].includes(tool.path))
   const entries = toolSearchEntries(tools)
   assert.equal(searchSettings(entries, "crash reports")[0].path, "/logs/crashes")
   assert.equal(searchSettings(entries, "offline maps")[0].path, "/navigation/maps")
@@ -181,10 +181,14 @@ test("Controls search uses the current categories and direct tool destinations",
   const entries = controlSearchEntries(catalogTools)
   for (const [query, path, context] of [
     ["adj spot camera crop", "/cameras/pip", "Cameras"],
-    ["offline maps", "/navigation/maps", "Navigation"],
+    ["offline maps", "/navigation/maps", "Nav Settings"],
     ["crash reports", "/logs/crashes", "System"],
     ["quick select", "/controls/page/favorites", "Visual"],
     ["bluetooth", "/bluetooth", "Connections"],
+    ["uniden", "/bluetooth/uniden", "Connections"],
+    ["force drive state", "/device-preferences", "System"],
+    ["changed settings", "/settings/recovery", "System"],
+    ["backup restore", "/system", "Updates"],
   ]) {
     const hit = searchSettings(entries, query).find(item => item.path === path)
     assert.equal(hit?.context, context, query)
@@ -217,10 +221,35 @@ test("camera and sound settings are indexed and route to their visible Controls 
   index.stop()
 })
 
+test("search lists advanced settings and marks them", async () => {
+  let last
+  const rows = [{ id: "plain", label: "Plain", levels: ["simple", "advanced"] }, { id: "expert", label: "Expert", levels: ["advanced"] }, { label: "Never shown", levels: [] }]
+  const index = new SettingsSearchIndex({ fetcher: async url => {
+    const page = decodeURIComponent(url.split("/").at(-1))
+    return response(page, page === "sounds" ? rows : [])
+  }, publish: state => { last = state } })
+  await index.load()
+  assert.deepEqual(last.entries.map(entry => [entry.label, entry.advanced, entry.setting]), [["Plain", false, "plain"], ["Expert", true, "expert"]])
+  assert.equal(controlSearchEntries(catalogTools).find(entry => entry.label === "Camera Snapshot").setting, "camera-snapshot")
+  assert.match(ToggleSearch.template, /v-if="hit\.advanced" class="gx-setting-level"/)
+  index.stop()
+})
+
 test("search finds relocated settings pages", () => {
   const entries = controlSearchEntries(catalogTools)
   for (const [query, path, kind] of [['alert volume', '/controls/page/sounds', 'Setting'],
     ['data connections', '/controls/page/data', 'Tool'], ['app download reminder', '/controls/page/browser_preferences', 'Setting']]) {
     assert.equal(searchSettings(entries, query).find(entry => entry.path === path)?.kind, kind)
   }
+})
+
+test("focusing search starts indexing settings and shows a loading footer while results exist", () => {
+  let loads = 0
+  const context = { settingsEnabled: true, index: { load() { loads++ } }, openSearch() {} }
+  ToggleSearch.methods.onFocus.call(context)
+  assert.equal(loads, 1)
+  context.settingsEnabled = false
+  ToggleSearch.methods.onFocus.call(context)
+  assert.equal(loads, 1)
+  assert.match(ToggleSearch.template, /state\.status === 'loading' && results\.length[^>]*>Loading settings…/)
 })
