@@ -282,6 +282,12 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
             }
             if (tesla_preap_belt_latched) {
               if (tesla_preap_pedal_configured) {
+                // A validated physical pull is a new cruise request, as on the no-pedal path below. Controls can be
+                // cleared without pcm_cruise_check(false) (main.c heartbeat engaged-mismatch, pedal feedback loss),
+                // which left cruise_engaged_prev set and every later pull ignored until a cancel (route 0000007e).
+                if (!controls_allowed) {
+                  cruise_engaged_prev = false;
+                }
                 pcm_cruise_check(true);
               } else if (!brake_pressed && !relay_malfunction) {
                 // Each validated physical MAIN edge is a separate cruise request.
