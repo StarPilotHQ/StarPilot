@@ -16,11 +16,13 @@ LOG_GRID = tuple(math.log(k) for k in GRID)
 PRIOR_X = (0.001, 0.003, 0.01, 0.03, 0.1)
 PRIOR_Y = (1.5, 1.8, 2.2, 2.6, 2.9)
 MIN_COMFORT = 1.2
-MAX_COMFORT = 3.2
+# Stays under the 3.0 m/s^2 steering limit (MAX_LATERAL_ACCEL_NO_ROLL)
+MAX_COMFORT = 2.7
 HISTORY_WEIGHT = 600
 PRIOR_WEIGHT = 100
 CALIBRATION_SAMPLES = 200
-NUDGE_WEIGHT = 20
+# Weight of one driver correction on its own bucket, then on each bucket further away
+NUDGE_WEIGHTS = (100, 50, 25)
 MAX_COUNT = 2**53 - 1
 MAX_SAVED_BUCKETS = 256
 
@@ -52,7 +54,7 @@ def bucket_index(curvature: float) -> int:
 
 
 def monotone_fit(values: list[float], weights: list[int]) -> tuple[float, ...]:
-  """Weighted pool-adjacent-violators fit, increasing with curvature."""
+  """Weighted pool-adjacent-violators fit, non-decreasing in list order."""
   if len(values) != len(weights) or any(not finite_number(v) for v in values) or any(type(w) is not int or w <= 0 for w in weights):
     raise ValueError("fit requires finite values and positive integer weights")
   blocks: list[tuple[float, int, int]] = []
@@ -155,21 +157,30 @@ class LearnedCurve:
     return interpolate(abs(curvature), CURVATURES, self._fit)
 
   def observe(self, curvature: float, lateral_acceleration: float) -> None:
-    self._record(curvature, lateral_acceleration, 1)
+    self._record(bucket_index(curvature), lateral_acceleration, 1)
+    self._commit()
 
   def nudge(self, curvature: float, lateral_acceleration: float) -> None:
     if not finite_number(lateral_acceleration):
       raise ValueError("sample must be finite")
-    self._record(curvature, min(max(lateral_acceleration, MIN_COMFORT), MAX_COMFORT), NUDGE_WEIGHT)
+    sample = min(max(lateral_acceleration, MIN_COMFORT), MAX_COMFORT)
+    center = bucket_index(curvature)
+    faster = sample > self._fit[center]
+    for offset, weight in enumerate(NUDGE_WEIGHTS):
+      for index in {center - offset, center + offset}:
+        if index == center or 0 <= index < BUCKET_COUNT and (sample > self._fit[index]) == faster:
+          self._record(index, sample, weight)
+    self._commit()
 
-  def _record(self, curvature: float, sample: float, weight: int) -> None:
-    index = bucket_index(curvature)
+  def _record(self, index: int, sample: float, weight: int) -> None:
     if not finite_number(sample) or sample < 0:
       raise ValueError("sample must be finite and nonnegative")
     old = self._buckets.get(index, Bucket(sample, 0))
     history = min(old.count, HISTORY_WEIGHT)
     total = history + weight
     self._buckets[index] = Bucket(old.average * (history / total) + sample * (weight / total), min(old.count + weight, MAX_COUNT))
+
+  def _commit(self) -> None:
     self.revision += 1
     self._rebuild()
 
@@ -181,4 +192,6 @@ class LearnedCurve:
       confidence = sample.count / (sample.count + PRIOR_WEIGHT)
       values.append(min(max(confidence * sample.average + (1 - confidence) * prior, MIN_COMFORT), MAX_COMFORT))
       weights.append(sample.count + PRIOR_WEIGHT)
-    self._fit = monotone_fit(values, weights)
+    # Order apex speed, not comfort, so gentle highway curves may learn more than tight street ones
+    speeds = monotone_fit([math.sqrt(value / k) for value, k in zip(values[::-1], CURVATURES[::-1], strict=True)], weights[::-1])[::-1]
+    self._fit = tuple(min(max(speed * speed * k, MIN_COMFORT), MAX_COMFORT) for speed, k in zip(speeds, CURVATURES, strict=True))

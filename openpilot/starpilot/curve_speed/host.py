@@ -4,10 +4,11 @@ from dataclasses import replace
 import math
 import time
 
+from opendbc.car.ford.values import CAR as FORD
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.realtime import DT_MDL
 from openpilot.starpilot.curve_speed.runtime import Frame, INPUT_MAX_AGE_NS, MODEL_MAX_AGE_NS, Runtime
-from openpilot.starpilot.curve_speed.target import CurveProfile
+from openpilot.starpilot.curve_speed.target import CurveProfile, FAR_GAINS, LIGHTNING_FAR_GAINS
 from openpilot.starpilot.lead_tracking import FILTER_THRESHOLD, FILTER_TIME_S, LeadDetector
 
 CLOCK_PAIR_MAX_SKEW_NS = 5_000_000
@@ -52,7 +53,8 @@ def frame_from_submaster(sm, CP, now_ns: int, *, drive_id: int = 0) -> Frame:
                  enabled=bool(selfdrive.enabled), force_decel=bool(controls.forceDecel), cruise_mps=cruise_mps,
                  ego_mps=float(car_state.vEgo), measured_curvature=float(controls.curvature), tracking_lead=None,
                  blinker=bool(car_state.leftBlinker or car_state.rightBlinker), gas_pressed=bool(car_state.gasPressed),
-                 brake_pressed=bool(car_state.brakePressed), drive_id=drive_id)
+                 brake_pressed=bool(car_state.brakePressed), drive_id=drive_id,
+                 far_gains=LIGHTNING_FAR_GAINS if getattr(CP, 'carFingerprint', None) == FORD.FORD_F_150_LIGHTNING_MK1 else FAR_GAINS)
   except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
     return Frame(now_ns, model_ns, False, None, False, False, False, False, 0.0, 0.0,
                  0.0, None, False, False, False, drive_id)
