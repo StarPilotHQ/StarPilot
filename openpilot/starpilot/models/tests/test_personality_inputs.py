@@ -2,6 +2,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -42,7 +43,7 @@ NOW = 100 * SECOND
 
 def changed(path, value):
   entry = deepcopy(THUBAN)
-  target = entry
+  target: Any = entry
   for key in path[:-1]:
     target = target[key]
   if value is None:
@@ -131,7 +132,7 @@ def test_chronos_runner_fills_personality_inputs():
   runner = object.__new__(ChronosModelState)
   runner.personality_inputs = (ENTRY,)
   runner.has_road_context, runner.turn_frames, runner.turn_repulse = False, 0, 1
-  runner.prev_desire, runner.light_transform = np.zeros(8), np.eye(3)
+  runner.prev_desire, runner.light_transform = np.zeros(8), np.eye(3, dtype=np.float32)
   runner.npy = {"desire": np.zeros((1, 8)), "tfm": np.zeros((2, 3, 3)), "light_tfm": np.zeros((1, 3, 3)), "action_t": np.zeros((1, 2)),
                 "traffic_convention": np.zeros((1, 2)), "longitudinal_personality": np.zeros((1, 3))}
   inputs = {"desire_pulse": np.zeros(8), "action_t": np.zeros(2), "traffic_convention": np.zeros(2)}
