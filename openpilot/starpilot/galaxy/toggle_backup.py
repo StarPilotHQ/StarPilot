@@ -5,6 +5,7 @@ import json
 from openpilot.starpilot.analytics.settings import _eligible, _value
 from openpilot.starpilot.galaxy.settings import PAGES, SettingsChanged
 from openpilot.starpilot.galaxy.onroad_layout import LayoutChanged
+from openpilot.starpilot.ui.model_personality_feature import PREFIX as MODEL_INPUT_PREFIX
 from openpilot.starpilot.ui.onroad_customization import validate_document
 from openpilot.starpilot.ui.wheel_rotation import take_rotation
 
@@ -90,7 +91,8 @@ class ToggleBackup:
       seen.add(entry['key'])
       row = rows.get(key)
       different_vehicle = payload['vehicle'] != getattr(ctx.cp, 'carFingerprint', None)
-      if row is None or not row.available or different_vehicle and (row.capability or row.vehicle_fingerprint):
+      renamed = entry['key'].startswith(MODEL_INPUT_PREFIX) and row is not None and entry['value'] not in row.choices
+      if row is None or not row.available or renamed or different_vehicle and (row.capability or row.vehicle_fingerprint):
         skipped.append(entry['key'])
         continue
       intent = self._preview(entry, identity, ctx)

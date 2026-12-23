@@ -110,6 +110,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CustomCruise", {PERSISTENT, FLOAT, "1.0"}},
     {"CustomCruiseLong", {PERSISTENT, FLOAT, "5.0"}},
     {"LongitudinalPersonalityProfiles", {PERSISTENT | DONT_LOG, JSON, "{}"}},
+    {"ModelPersonalityInputs", {PERSISTENT | DONT_LOG, JSON}},
     {"TrafficPersonalityProfile", {PERSISTENT, BOOL}},
     {"AggressivePersonalityProfile", {PERSISTENT, BOOL}},
     {"StandardPersonalityProfile", {PERSISTENT, BOOL}},

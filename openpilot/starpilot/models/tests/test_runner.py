@@ -305,6 +305,33 @@ class TestCatalogRunner(unittest.TestCase):
       runner.run(frames, transforms, {"desire_pulse": np.zeros(8, dtype=np.float32), "behavior_cond": np.array([0.5])})
       np.testing.assert_array_equal(runner.npy["behavior_cond"], [[0.5]])
 
+  def test_verified_load_fills_the_personality_inputs_its_manifest_describes(self):
+    from openpilot.starpilot.models.receipt import artifact_digest, artifact_identity
+    from openpilot.starpilot.models.tests.test_personality_inputs import DEFAULT_SMALL, ENTRY, THUBAN, write_catalog
+
+    def load(entries):
+      with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        path = root / "model.pkl"
+        path.write_bytes(b"trusted compiled artifact")
+        write_catalog(root, entries)
+        fixture = artifact_fixture()
+        fixture["metadata"]["model"]["input_shapes"]["longitudinal_personality"] = (1, 3)
+        with patch("openpilot.starpilot.models.runner.load_oob", return_value=fixture):
+          return load_verified_model(8, 8, path, "v15", False, DEFAULT_SMALL, artifact_digest(path, artifact_identity(path)), root=root)[0]
+
+    with Context(DEV="CPU:LLVM"):
+      runner = load([THUBAN])
+      self.assertEqual(runner.personality_inputs, (ENTRY,))
+      frames = {name: np.zeros(runner.frame_buf_size, dtype=np.uint8) for name in runner.vision_input_names}
+      transforms = dict.fromkeys(runner.vision_input_names, np.eye(3, dtype=np.float32))
+      inputs = {"desire_pulse": np.zeros(8, dtype=np.float32)}
+      runner.run(frames, transforms, inputs)
+      np.testing.assert_array_equal(runner.npy["longitudinal_personality"], [[0, 0, 0]])
+      runner.run(frames, transforms, inputs | {"longitudinal_personality": np.array([[0, 1, 0]])})
+      np.testing.assert_array_equal(runner.npy["longitudinal_personality"], [[0, 1, 0]])
+      self.assertEqual(load([{"id": "longitudinal"}]).personality_inputs, ())
+
   def test_verified_load_rejects_changed_bytes_before_deserialization(self):
     from openpilot.starpilot.models.receipt import artifact_digest, artifact_identity
 

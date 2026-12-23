@@ -385,6 +385,8 @@ def purpose(row):
     return value + ' Blends toward Aggressive as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
   if key in SLC_OFFSET_KEYS:
     return 'Adds or subtracts this offset from the accepted speed limit within the displayed speed range.'
+  if key.startswith('model_input:'):
+    return "Chooses which version of the driving model this personality uses. Model default follows the model's own choice."
   if key.startswith('long_repair:'):
     return 'Restores the default value of this invalid longitudinal setting.'
   if key.startswith('long_reset:'):

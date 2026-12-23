@@ -147,6 +147,9 @@ class ChronosModelState(CatalogModelState):
       self.npy[name][:] = inputs[name]
     if self.has_road_context:
       self.npy["speed_limit"][:] = inputs["speed_limit"]
+    for entry in self.personality_inputs:
+      if entry.input in inputs:
+        self.npy[entry.input][:] = inputs[entry.input]
     output = self._infer(self._camera(bufs["img"]), self._camera(bufs["big_img"]))
     if after_enqueue is not None:
       after_enqueue()

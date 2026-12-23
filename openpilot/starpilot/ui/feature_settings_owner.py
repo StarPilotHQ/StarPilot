@@ -96,6 +96,7 @@ from openpilot.starpilot.car.gm.tune_preferences import KEY as GM_TUNE_KEY
 from openpilot.starpilot.car.gm.radar_recovery import KEY as RADAR_RECOVERY_KEY
 from openpilot.starpilot.ui.volt_radar_feature import VoltRadarFeature
 from openpilot.starpilot.ui.panda_wake_feature import PandaWakeFeature
+from openpilot.starpilot.ui.model_personality_feature import ModelPersonalityFeature, PREFIX as MODEL_INPUT_PREFIX
 from openpilot.starpilot.panda_wake import KEYS as PANDA_WAKE_KEYS
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.curve_speed.preferences import (
@@ -179,6 +180,7 @@ class FeatureSettingsOwner:
     self.volt_radar = VoltRadarFeature(self, galaxy=galaxy)
     self.panda_wake = PandaWakeFeature(self, galaxy=galaxy)
     self.traffic_profiles = TrafficFeature(self)
+    self.model_personality = ModelPersonalityFeature(self)
     self.lane_changes = LaneChangeFeature(
       params, authority, vehicle_fingerprint, self.vehicle_params, configuration_longitudinal=self.configuration_longitudinal)
     self.conditional = ConditionalFeature(self)
@@ -1283,6 +1285,7 @@ class FeatureSettingsOwner:
                                    configurable and system_long and self._value(PLANNER_SELECTION_KEY)[0] == "1",
                                    level=SettingLevel.ADVANCED))
       rows.extend(self.traffic_profiles.rows(configurable, system_long, repair_allowed=parked))
+      rows.extend(self.model_personality.rows(page, configurable and system_long))
       for category in PRESETS:
         rows.append(FeatureRow("", category.title(), ""))
         rows.extend(self.snapshot(f"traffic/{category}", parked=parked, system_long=system_long, lateral_context=lateral_context, metric=False,
@@ -1312,6 +1315,7 @@ class FeatureSettingsOwner:
                     FeatureRow(key, label, "Invalid saved value", health.values[key].raw,
                                reason="Saved source unreadable or too large"))
       rows.extend(self.long_profiles.rows(page, health, allowed, repair_allowed=parked and allowed))
+      rows.extend(self.model_personality.rows(page, allowed))
       for category in PRESETS:
         rows.append(FeatureRow("", category.title(), ""))
         rows.extend(self.snapshot(f"{page}/{category}", parked=parked, system_long=system_long, lateral_context=lateral_context, metric=False,
@@ -1463,6 +1467,8 @@ class FeatureSettingsOwner:
       return self.tesla_screen.apply(request)
     if key == GM_TUNE_KEY:
       return self.gm_tune.apply(request)
+    if key.startswith(MODEL_INPUT_PREFIX):
+      return self.model_personality.apply(request)
     if key in PANDA_WAKE_KEYS:
       return self.panda_wake.apply(request)
     if key == RADAR_RECOVERY_KEY:
