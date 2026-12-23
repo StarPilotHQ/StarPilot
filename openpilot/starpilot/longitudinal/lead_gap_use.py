@@ -19,6 +19,11 @@ MIN_FOLLOW = 0.75
 BORROW_RATE = 0.5
 REPAY_RATE = 0.05
 SHORT_GAP = 0.15
+# Camera-only speed of a far lead read ~30 mph for a car still doing 7 (drive 19b)
+CAMERA_LEAD_HEADWAY = 3.0
+CAMERA_LEAD_CLOSING = 1.5
+CAMERA_LEAD_MIN_SPEED = 8.0
+CAMERA_LEAD_EASE_RATE = 1.0
 
 
 def _interp(x: float, x0: float, x1: float, y0: float, y1: float) -> float:
@@ -29,6 +34,13 @@ def _interp(x: float, x0: float, x1: float, y0: float, y1: float) -> float:
 def needed_decel(v_ego: float, d_rel: float, v_lead: float, a_lead: float) -> float:
   room = d_rel - STANDSTILL_GAP - v_ego * REACTION_TIME + max(v_lead, 0.0) ** 2 / (2 * max(-a_lead, MIN_LEAD_BRAKE))
   return v_ego ** 2 / (2 * room) if room > 0.1 else float('inf')
+
+
+def camera_lead_ceiling(v_ego: float, lead, target: float, previous_target: float, dt: float) -> float:
+  if (target <= 0.0 or not lead.present or lead.radar or v_ego < CAMERA_LEAD_MIN_SPEED or
+      v_ego - lead.vLead < CAMERA_LEAD_CLOSING or lead.dRel < CAMERA_LEAD_HEADWAY * v_ego):
+    return target
+  return min(target, max(0.0, previous_target - CAMERA_LEAD_EASE_RATE * dt))
 
 
 class LeadGapUse:

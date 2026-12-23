@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import unittest
 
-from openpilot.starpilot.longitudinal.lead_gap_use import (MAX_BORROW, MIN_BRAKE_SCALE, MIN_FOLLOW, REPAY_RATE, LeadGapUse,
+from openpilot.starpilot.longitudinal.lead_gap_use import (MAX_BORROW, MIN_BRAKE_SCALE, MIN_FOLLOW, REPAY_RATE, LeadGapUse, camera_lead_ceiling,
                                                            lead_gap_use_owner)
 
 DT = 0.05
@@ -55,6 +55,20 @@ class TestLeadGapUse(unittest.TestCase):
     owner, _ = self.settle(31., lead(85., 28., -1.))
     self.assertEqual(owner.update(31., (lead(85., 28., -1.), NONE), FOLLOW, active=False), (FOLLOW, (1., 1.)))
     self.assertEqual(owner.borrow, 0.)
+
+  def test_camera_only_slower_lead_never_adds_speed(self):
+    camera = SimpleNamespace(present=True, dRel=100., vLead=13., radar=False)
+    target = .5
+    for _ in range(20):
+      target = camera_lead_ceiling(18., camera, .5, target, DT)
+    self.assertEqual(target, 0.)
+    self.assertAlmostEqual(camera_lead_ceiling(18., camera, .5, .5, DT), .45)
+    self.assertEqual(camera_lead_ceiling(18., camera, .1, .5, DT), .1)
+    self.assertEqual(camera_lead_ceiling(18., camera, -1.5, 0., DT), -1.5)
+    for name, v_ego, changes in (('radar', 18., {'radar': True}), ('no lead', 18., {'present': False}), ('same speed', 18., {'vLead': 17.}),
+                                 ('near', 18., {'dRel': 50.}), ('slow', 7., {'vLead': 0.})):
+      with self.subTest(name):
+        self.assertEqual(camera_lead_ceiling(v_ego, SimpleNamespace(**{**vars(camera), **changes}), .5, 0., DT), .5)
 
   def test_lightning_only(self):
     for car, long, expected in (("FORD_F_150_LIGHTNING_MK1", True, True), ("FORD_F_150_LIGHTNING_MK1", False, False),

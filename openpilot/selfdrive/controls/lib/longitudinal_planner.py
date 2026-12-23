@@ -52,7 +52,7 @@ from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_own
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
-from openpilot.starpilot.longitudinal.lead_gap_use import lead_gap_use_owner
+from openpilot.starpilot.longitudinal.lead_gap_use import camera_lead_ceiling, lead_gap_use_owner
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
 from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 
@@ -760,6 +760,8 @@ class LongitudinalPlanner:
     if model_y_no_lead_takeoff and not reset_state and not self.output_should_stop and abs(v_ego) <= MIN_ALLOW_THROTTLE_SPEED:
       # Cruise can be preloaded while CEM holds the brakes. Ramp from the published target when it releases.
       output_a_target = min(output_a_target, max(0., a_prev) + float(J_CRUISE_VALS[0]) * self.dt)
+    if self.lead_gap_use is not None:
+      output_a_target = camera_lead_ceiling(v_ego, sm['radarState'].leadOne, output_a_target, a_prev, self.dt)
     self.output_a_target = clip_float64(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
 
     self.extra_boost_mps2 = 0.

@@ -308,7 +308,9 @@ class EnhancedStopRuntime:
                         follow_model_stop=bool(state.experimentalMode and self.offset == 0),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
-                                            math.isfinite(model.velocity.x[-1])))
+                                            math.isfinite(model.velocity.x[-1])),
+                        path_end_speed_mps=(float(model.velocity.x[-1]) if len(model.velocity.x) and
+                                            math.isfinite(model.velocity.x[-1]) else None))
       distance_enabled = distance_braking_eligible(cp)
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,

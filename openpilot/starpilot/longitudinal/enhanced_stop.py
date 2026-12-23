@@ -48,6 +48,14 @@ LIGHTNING_HORIZON_FLOOR_M = 25.
 LIGHTNING_SIGN_CAP_SHORTFALL_M = 3.
 HORIZON_BIAS_FADE_M = (20., 50.)
 CEILING_SAFETY_DECEL = 2.
+# The path also gets short for exit ramps (drive 19b braked -2 at 70 mph for nothing). Speed at the end of the path over
+# current speed started at .69-.70 on real 62-73 mph stops and .74-.78 on ramps, which then stayed above .62.
+LIGHTNING_UNSURE_PATH_MPS = 26.8
+PATH_STOP_ONSET_RATIO = .72
+PATH_STOP_RATIO = .62
+PATH_STOP_RELEASE_RATIO = .74
+PATH_STOP_CONFIRM_FRAMES = 3
+UNSURE_CEILING_DROP_MPS2 = .5
 
 
 @dataclass(frozen=True)
@@ -68,6 +76,7 @@ class StopTune:
   onset_end_m: float = 0.0
   horizon_floor_m: float = 0.0
   sign_cap_shortfall_m: float | None = None
+  unsure_path_mps: float | None = None
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -122,7 +131,8 @@ def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
     return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2,
                     onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M,
-                    horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M, sign_cap_shortfall_m=LIGHTNING_SIGN_CAP_SHORTFALL_M)
+                    horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M, sign_cap_shortfall_m=LIGHTNING_SIGN_CAP_SHORTFALL_M,
+                    unsure_path_mps=LIGHTNING_UNSURE_PATH_MPS)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -174,6 +184,7 @@ class StopFrame:
   model_acceleration_mps2: float = 0.
   secondary_lead: bool = False
   invalid_launch_path: bool = False
+  path_end_speed_mps: float | None = None
 
 
 @dataclass(frozen=True)
@@ -225,6 +236,9 @@ class EnhancedStop:
     self.distance_cap = 0.0
     self.light_range_m: float | None = None
     self.ceiling_out = None
+    self.path_stopping: bool | None = None
+    self.path_stop_frames = 0
+    self.path_unsure = False
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
@@ -326,6 +340,23 @@ class EnhancedStop:
     if self.sign_confirmed:
       return frame.lead_speed_mps >= speed - .5
     return frame.sign and frame.lead_speed_mps >= max(speed, 0.0) + SIGN_DEPARTING_LEAD_MPS
+
+  def _path_stops(self, frame: StopFrame, tune: StopTune) -> bool:
+    if self.path_stopping is None:
+      self.path_unsure = tune.unsure_path_mps is not None and frame.speed_mps >= tune.unsure_path_mps
+    if (not self.path_unsure or frame.path_end_speed_mps is None or frame.speed_mps <= 0. or
+        frame.sign or frame.raw_model_stopped or frame.model_should_stop):
+      self.path_stopping = True
+      return True
+    ratio = frame.path_end_speed_mps / frame.speed_mps
+    self.path_stop_frames = self.path_stop_frames + 1 if ratio < PATH_STOP_RATIO else 0
+    if self.path_stopping is None:
+      self.path_stopping = ratio < PATH_STOP_ONSET_RATIO
+    elif self.path_stopping:
+      self.path_stopping = ratio < PATH_STOP_RELEASE_RATIO
+    else:
+      self.path_stopping = self.path_stop_frames >= PATH_STOP_CONFIRM_FRAMES
+    return self.path_stopping
 
   def _clear_standstill(self):
     self.standstill_since_ns = 0
@@ -591,6 +622,8 @@ class EnhancedStop:
     offset = max(-20, min(20, offset_ft)) * .3048
     approach = 0.0
     ceiling = None
+    path_stopping = True
+    ceiling_drop = tune.ceiling_drop_mps2
     native_stop = False
     cap_limited = False
     was_model_approach = self.forcing and self.from_light
@@ -683,12 +716,18 @@ class EnhancedStop:
       if frame.light and permitted and not curved and not overridden:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
+        path_stopping = self._path_stops(frame, tune)
         if effective > tune.handoff_m:
           ceiling = approach_ceiling(tune, effective, MODEL_APPROACH_DECEL, True)
-    if tune.ceiling_drop_mps2 is not None and ceiling is not None and not native_stop:
+          if not path_stopping:
+            ceiling_drop = UNSURE_CEILING_DROP_MPS2
+      else:
+        self.path_stopping = None
+        self.path_stop_frames = 0
+    if ceiling_drop is not None and ceiling is not None and not native_stop:
       previous = self.ceiling_out if self.ceiling_out is not None else max(speed, ceiling)
-      safety = math.sqrt(2 * CEILING_SAFETY_DECEL * max(0., effective - tune.handoff_m))
-      ceiling = max(ceiling, min(previous - tune.ceiling_drop_mps2 * dt, safety))
+      safety = math.sqrt(2 * CEILING_SAFETY_DECEL * max(0., effective - tune.handoff_m)) if path_stopping else math.inf
+      ceiling = max(ceiling, min(previous - ceiling_drop * dt, safety))
     self.ceiling_out = ceiling
     self.previously_enabled = frame.enabled
     self.stop_requested = bool(self.forcing and (self.stop_requested or native_stop))
@@ -697,7 +736,7 @@ class EnhancedStop:
     elif not self.forcing:
       self.episode_ns = 0
     stop_length = self.distance if self.forcing else approach
-    has_obstacle = stop_length > 0 and stop_length + max(0.0, offset) > tune.handoff_m
+    has_obstacle = path_stopping and stop_length > 0 and stop_length + max(0.0, offset) > tune.handoff_m
     # The shrinking reanchor allowance can move the MPC obstacle toward us faster
     # than we travel. Keep the last accepted light range by odometry only while
     # the live model still supports it. Leave the original handoff and hold intact.

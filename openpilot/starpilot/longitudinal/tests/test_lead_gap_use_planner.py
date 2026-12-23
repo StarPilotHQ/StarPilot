@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from opendbc.car.ford.interface import CarInterface as FordInterface
 from opendbc.car.ford.values import CAR as FORD
+from openpilot.selfdrive.controls.lib import longitudinal_planner as planner_module
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib import long_mpc as m
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.starpilot.longitudinal.tests.test_model_lead_trajectory import BOOT_OFFSET, NOW, inputs
@@ -46,6 +47,13 @@ class TestLeadGapUsePlanner(unittest.TestCase):
       sm, _ = inputs()
       planner.mpc.update(sm['radarState'], lead_brake_scales=(.4, 1.))
     self.assertEqual([call.kwargs.get('brake_scale') for call in process.call_args_list], [None, None, .4])
+
+  def test_only_the_lightning_holds_speed_toward_a_camera_only_lead(self):
+    for car, used in ((FORD.FORD_F_150_LIGHTNING_MK1, True), (FORD.FORD_MUSTANG_MACH_E_MK1, False)):
+      with self.subTest(car=str(car)), patch.object(planner_module, 'camera_lead_ceiling', return_value=-.25) as ceiling:
+        planner = self.run_planner(80., 27., -1.5, car=car)
+        self.assertEqual(ceiling.called, used)
+        self.assertEqual(planner.output_a_target == -.25, used)
 
   def test_gas_and_other_fords_keep_native_following(self):
     self.assertEqual(self.run_planner(80., 27., -1.5, gas=True).lead_gap_use.borrow, 0.)
