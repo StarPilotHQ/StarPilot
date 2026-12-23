@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import math
 
-from openpilot.starpilot.curve_speed.learning import LearnedCurve, MAX_CURVATURE, finite_number
+from openpilot.starpilot.curve_speed.learning import LearnedCurve, MAX_CURVATURE, finite_number, interpolate
 from openpilot.starpilot.model_geometry import normalized_origin
 
 
@@ -17,6 +17,10 @@ RELEASE_DEBOUNCE = 0.25
 MAX_LATERAL_ACCEL = 4.0
 MAX_PROFILE_POINTS = 129
 MAX_STEP_SECONDS = 0.2
+FAR_DISTANCES = (30.0, 100.0)
+# The model under-reads far curves on the Ioniq 6 (73 curves) but not on the Lightning (272 curves)
+FAR_GAINS = (1.23, 1.23)
+LIGHTNING_FAR_GAINS = (1.0, 1.15)
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,8 @@ class Envelope:
   binding_distance_m: float
 
 
-def evaluate(profile: CurveProfile, comfort: LearnedCurve, cruise_mps: float, *, weather_reduction: float = 0.0) -> Envelope:
+def evaluate(profile: CurveProfile, comfort: LearnedCurve, cruise_mps: float, *, weather_reduction: float = 0.0,
+             far_gains: tuple[float, float] = FAR_GAINS) -> Envelope:
   """Approach envelope only. The caller must qualify freshness and ownership."""
   if not finite_number(cruise_mps) or cruise_mps <= 0 or not finite_number(weather_reduction) or not 0 <= weather_reduction <= 1:
     raise ValueError("invalid cruise or weather input")
@@ -68,7 +73,7 @@ def evaluate(profile: CurveProfile, comfort: LearnedCurve, cruise_mps: float, *,
   for curvature, distance in zip(profile.curvatures, profile.distances, strict=True):
     magnitude = abs(curvature)
     if magnitude >= 0.004 and distance >= 30.0:
-      magnitude *= 1.23
+      magnitude *= interpolate(distance, FAR_DISTANCES, far_gains)
     magnitude = min(magnitude, MAX_CURVATURE)
     denominator = max(magnitude, 1e-4)
     lateral = comfort.comfort(magnitude) * (1 - weather_reduction)

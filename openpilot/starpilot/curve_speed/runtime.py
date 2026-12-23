@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass
 
-from openpilot.starpilot.curve_speed.learning import LearnedCurve, finite_number
-from openpilot.starpilot.curve_speed.target import CurveProfile, TargetFilter, evaluate, MAX_STEP_SECONDS
+from openpilot.starpilot.curve_speed.learning import LearnedCurve, MAX_COMFORT, finite_number
+from openpilot.starpilot.curve_speed.target import CurveProfile, FAR_GAINS, TargetFilter, evaluate, MAX_STEP_SECONDS
 
 MODEL_MAX_AGE_NS = 150_000_000
 INPUT_MAX_AGE_NS = 150_000_000
-OVERRIDE_WATCH_NS = 6_000_000_000
+OVERRIDE_WATCH_NS = 15_000_000_000
+FEEDBACK_GRACE_NS = 2_000_000_000
 TRAINING_QUIET_NS = 5_000_000_000
 TRAINING_SETTLE_NS = 2_000_000_000
 LEAD_CLEAR_NS = 1_000_000_000
@@ -19,7 +20,9 @@ CRUISING_SPEED = 5.0
 ACTIVE_ON_DELTA = 0.5
 ACTIVE_OFF_DELTA = 0.25
 IN_CURVE_ACCEL = 1.3
-NUDGE = 0.15
+SLOWER_NUDGE = 0.4
+CURVE_OVER_ACCEL = 1.0
+SUSTAINED_RC = 0.5
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,7 @@ class Frame:
   brake_pressed: bool
   drive_id: int = 0
   following_lead: bool | None = None
+  far_gains: tuple[float, float] = FAR_GAINS
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,8 @@ class Runtime:
 
   def __init__(self, document: object = None, *, enabled: bool = False, no_lead: bool = False):
     loaded = LearnedCurve.load(document)
+    self.last_control_ns = 0
+    self.sustained: float | None = None
     self.curve: LearnedCurve = loaded.curve
     self.document_valid = loaded.valid
     self.document_reason = loaded.reason
@@ -115,6 +121,8 @@ class Runtime:
   def reset(self, *, drive_id: int = 0) -> None:
     self.event_floor_ns = max(self.event_floor_ns, self.last_ns, self.last_event_ns)
     self.filter.reset()
+    self.last_control_ns = 0
+    self.sustained = None
     self.last_ns = 0
     self.last_model_ns = 0
     self.last_valid_ns = 0
@@ -176,6 +184,7 @@ class Runtime:
       self.glow = True
       self.glow_release_since_ns = 0
       if self.was_controlling:
+        self.last_control_ns = frame_ns
         self.quiet_until_ns = frame_ns + TRAINING_QUIET_NS
     elif self.glow and (outbid or released):
       if not self.glow_release_since_ns:
@@ -218,22 +227,23 @@ class Runtime:
     # only after excluding actions owned by SLC.
     return event.kind == 'curveAccelPress' and event.button == 'accel'
 
-  def _finish_watch(self, frame: Frame, measured_accel: float) -> None:
-    if not self.watch_until_ns:
+  def _finish_watch(self, frame: Frame) -> None:
+    if not self.watch_until_ns or self.sustained is None:
       return
-    if finite_number(measured_accel) and measured_accel > self.watch_peak:
-      self.watch_peak = measured_accel
-      self.watch_curvature = abs(frame.measured_curvature)
-    if frame.now_ns < self.watch_until_ns and (frame.gas_pressed or frame.brake_pressed or
-                                               measured_accel >= IN_CURVE_ACCEL):
+    if frame.brake_pressed or frame.blinker:
+      self.watch_until_ns = 0
       return
-    if self.document_valid and self.watch_curvature > 0:
-      self.curve.nudge(self.watch_curvature, max(self.watch_peak, self.curve.comfort(self.watch_curvature) + NUDGE))
+    if self.sustained > self.watch_peak:
+      self.watch_peak = self.sustained
+      self.watch_curvature = self.sustained / max(frame.ego_mps, 1.0)**2
+    if frame.now_ns < self.watch_until_ns and not self.watch_peak >= IN_CURVE_ACCEL > CURVE_OVER_ACCEL > self.sustained:
+      return
     self.watch_until_ns = 0
+    if self.document_valid and self.watch_peak >= IN_CURVE_ACCEL and self.watch_peak > self.curve.comfort(self.watch_curvature):
+      self.curve.nudge(self.watch_curvature, self.watch_peak)
 
   def step(self, frame: Frame, *, event: DriverEvent | None = None) -> Result:
     now = frame.now_ns
-    previous_target = self.pending_target
     if type(now) is not int or now <= 0:
       self.reset()
       return self._result(None, None, 0.0, 'invalid_clock', False, 0)
@@ -258,8 +268,10 @@ class Runtime:
     if not valid_profile:
       self.clear_ns = 0
       self.cruise_lag = False
-      self.watch_until_ns = 0
-      self.last_training_ns = 0
+      # One late input every ~14 s of driving must not cancel a lesson in progress
+      if now - self.last_valid_ns > int(MAX_STEP_SECONDS * 1e9):
+        self.watch_until_ns = 0
+        self.last_training_ns = 0
       self.pending_hold = (self.filter.target is not None and
                            now - self.last_valid_ns <= int(MAX_STEP_SECONDS * 1e9))
       if self.pending_hold:
@@ -291,7 +303,7 @@ class Runtime:
       self.was_long_active = frame.long_active
       return self._result(None, None, 0.0, 'invalid_numeric_input', False, now)
     try:
-      envelope = evaluate(frame.profile, self.curve, frame.cruise_mps)
+      envelope = evaluate(frame.profile, self.curve, frame.cruise_mps, far_gains=frame.far_gains)
     except (ValueError, OverflowError):
       self.filter.reset()
       self.clear_ns = 0
@@ -306,17 +318,19 @@ class Runtime:
     candidate = envelope.speed_mps
     measured_accel = abs(frame.measured_curvature) * frame.ego_mps**2
     in_curve = measured_accel >= IN_CURVE_ACCEL
+    self.sustained = measured_accel if self.sustained is None else self.sustained + (measured_accel - self.sustained) * dt / (SUSTAINED_RC + dt)
     accel_press = self._event(event, frame)
     gas_edge = frame.gas_pressed and not self.was_gas
-    gas_override = gas_edge and previous_target is not None and previous_target < frame.ego_mps - 0.5
     brake_edge = frame.brake_pressed and not self.was_brake
-    long_drop = self.was_long_active and not frame.long_active
+    # controlsd drops longActive on gas; that is never a request to go slower
+    long_drop = self.was_long_active and not frame.long_active and not frame.gas_pressed
+    was_controlling = self.was_controlling or 0 < now - self.last_control_ns <= FEEDBACK_GRACE_NS
     feedback_allowed = self.enabled and self.document_valid and frame.system_longitudinal
     if not feedback_allowed:
       self.watch_until_ns = 0
       self.override = False
       self.nudged = False
-    if self.was_controlling and feedback_allowed and (accel_press or gas_override):
+    if was_controlling and feedback_allowed and (accel_press or gas_edge):
       self.override = True
     if self.override and not in_curve and candidate >= frame.cruise_mps - ACTIVE_OFF_DELTA:
       self.override = False
@@ -348,16 +362,16 @@ class Runtime:
     self.pending_cruise = frame.cruise_mps
     self.pending_ego = frame.ego_mps
     if feedback_allowed:
-      self._finish_watch(frame, measured_accel)
-    if self.was_controlling and not self.nudged and feedback_allowed:
-      if (accel_press or gas_override) and finite_number(measured_accel):
+      self._finish_watch(frame)
+    if was_controlling and not self.nudged and feedback_allowed:
+      if (accel_press or gas_edge) and finite_number(measured_accel):
         self.watch_until_ns = now + OVERRIDE_WATCH_NS
         self.watch_curvature = abs(frame.measured_curvature)
-        self.watch_peak = measured_accel
+        self.watch_peak = self.sustained
         self.nudged = True
-      elif (brake_edge or long_drop) and in_curve:
+      elif (brake_edge or long_drop) and in_curve and frame.tracking_lead is False:
         curvature = abs(frame.measured_curvature)
-        self.curve.nudge(curvature, self.curve.comfort(curvature) - NUDGE)
+        self.curve.nudge(curvature, self.curve.comfort(curvature) - SLOWER_NUDGE)
         self.nudged = True
     if not controlling and not self.override:
       self.nudged = False
@@ -371,14 +385,19 @@ class Runtime:
                  frame.ego_mps > CRUISING_SPEED and frame.tracking_lead is False and not frame.blinker and
                  now - self.last_lead_ns >= LEAD_CLEAR_NS and
                  now >= self.quiet_until_ns and finite_number(measured_accel) and
-                 not controlling)
+                 not controlling and not self.watch_until_ns)
     learned = False
+    below_comfort = False
     if trainable:
       if not self.last_training_ns:
         self.last_training_ns = now
       if now - self.last_training_ns >= TRAINING_SETTLE_NS and in_curve:
-        self.curve.observe(abs(frame.measured_curvature), measured_accel)
-        learned = True
+        # Posted limits and traffic also hold speed down, so slow passes say nothing about comfort
+        curvature = self.sustained / frame.ego_mps**2
+        learned = self.sustained > self.curve.comfort(curvature)
+        below_comfort = not learned
+        if learned:
+          self.curve.observe(curvature, min(self.sustained, MAX_COMFORT))
     else:
       self.last_training_ns = 0
     learning_reason = ('learning_disabled' if not self.enabled else
@@ -393,7 +412,8 @@ class Runtime:
                        'learning_feedback_quiet_wait' if now < self.quiet_until_ns else
                        'learning_controller_active' if controlling else
                        'learning_settling' if now - self.last_training_ns < TRAINING_SETTLE_NS else
-                       'learning' if learned else 'learning_waiting_for_curve')
+                       'learning' if learned else
+                       'learning_below_comfort' if below_comfort else 'learning_waiting_for_curve')
     self.was_long_active = frame.long_active
     self.was_gas = frame.gas_pressed
     self.was_brake = frame.brake_pressed

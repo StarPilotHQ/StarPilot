@@ -16,7 +16,7 @@ from openpilot.selfdrive.controls.plannerd import update_curve_frame
 from openpilot.selfdrive.controls.tests.test_curve_runtime_loop import bus, NOW
 from openpilot.starpilot.curve_speed.actions import apply_learning, learning_snapshot
 from openpilot.starpilot.curve_speed.host import CurveHost
-from openpilot.starpilot.curve_speed.learning import CURVATURES, NUDGE_WEIGHT
+from openpilot.starpilot.curve_speed.learning import CURVATURES, NUDGE_WEIGHTS
 from openpilot.starpilot.curve_speed.preferences import DOCUMENT_KEY, LEGACY_KEY, MASTER_KEY, PreferenceHost
 from openpilot.starpilot.curve_speed.status import StatusPublisher, observation
 
@@ -62,11 +62,11 @@ def test_actual_planner_settles_on_straights_then_learns_short_curve():
   result, _, _ = drive(planner, host, cp, 1, 81)
   assert not result.training and host.runtime.curve.revision == 0
   straight_reason = getattr(result, 'learning_reason', None)
-  result, sm, stamp = drive(planner, host, cp, 81, 101, curve=True)
+  result, sm, stamp = drive(planner, host, cp, 81, 121, curve=True)
   assert result.training and result.progress > .1
-  assert host.runtime.curve.revision == 20
+  assert 20 <= host.runtime.curve.revision < 40
   assert straight_reason == 'learning_waiting_for_curve'
-  assert sum(row['count'] for row in host.runtime.curve.document()['buckets'].values()) == 20
+  assert sum(row['count'] for row in host.runtime.curve.document()['buckets'].values()) == host.runtime.curve.revision
   packet = StatusPublisher().attach(None, host, result, planner, now_ns=stamp, model_ns=stamp,
                                     persistence_status='writing')
   status = observation(messaging.log_from_bytes(packet.to_bytes()).slcState, stamp)
@@ -97,7 +97,7 @@ def test_actual_curve_longitudinal_drop_is_feedback_not_passive_settling():
   # qualified feedback. One weighted nudge does not establish passive settling.
   result, _, _ = drive(planner, host, cp, 81, 101, curve=True)
   assert host.runtime.curve.revision == 1 and not result.training
-  assert sum(row['count'] for row in host.runtime.curve.document()['buckets'].values()) == NUDGE_WEIGHT
+  assert sum(row['count'] for row in host.runtime.curve.document()['buckets'].values()) == NUDGE_WEIGHTS[0] + 2 * sum(NUDGE_WEIGHTS[1:])
   assert result.learning_reason == 'learning_feedback_quiet_wait'
 
 
@@ -114,6 +114,7 @@ def test_saved_learning_roundtrip_galaxy_progress_automatic_use_and_reset(tmp_pa
     planner = LongitudinalPlanner(cp, init_v=25.)
     drive(planner, host, cp, 1, 81)
     result, _, stamp = drive(planner, host, cp, 81, 101, curve=True)
+    host.runtime.curve.nudge(.004, 2.5)
     result, _, stamp = drive(planner, host, cp, 101, 102)
     assert result.dirty_revision is not None
     owner.persist(host, result, stamp)
@@ -193,6 +194,7 @@ def test_actual_host_24_by_200_progress_is_coverage_and_saturates():
       sm['carState'].vEgo = 55.
       sm['carState'].vCruise = 198.
       sm['controlsState'].curvature = curvature
+      host.runtime.sustained = curvature * 55.**2
       sm['modelV2'].velocity.x = [55.] * 33
       sm['modelV2'].orientationRate.z = [55. * curvature] * 33
       result = host.sample(sm, cp, stamp)

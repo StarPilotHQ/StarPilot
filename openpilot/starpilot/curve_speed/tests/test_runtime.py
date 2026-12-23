@@ -17,9 +17,9 @@ def frame(n: int, **kwargs) -> Frame:
                        0.01, False, False, False, False, 1, False), **kwargs)
 
 
-def arm_selected(rt: Runtime) -> None:
+def arm_selected(rt: Runtime, **kwargs) -> None:
   for n in range(1, 27):
-    item = frame(n)
+    item = frame(n, **kwargs)
     rt.step(item)
     rt.confirm_applied(item.now_ns, applied=True)
   assert rt.was_controlling
@@ -141,6 +141,69 @@ class TestCurveRuntime(unittest.TestCase):
     rt.step(frame(30, measured_curvature=0.0, profile=CurveProfile((0.0,), (0.0,), BASE + 30 * 50_000_000)))
     self.assertFalse(rt.override)
 
+  def test_gas_press_teaches_the_cornering_held_through_the_curve(self):
+    rt = Runtime(enabled=True)
+    arm_selected(rt, ego_mps=15.0)
+    before = rt.curve.comfort(0.01)
+    # controlsd drops longActive with the gas press
+    driving = {'gas_pressed': True, 'long_active': False, 'ego_mps': 16.0}
+    for n in range(27, 90):
+      rt.step(frame(n, inputs_fresh=n != 40, **driving))
+    self.assertEqual(rt.curve.revision, 0)
+    for n in range(90, 120):
+      rt.step(frame(n, measured_curvature=0.0, **driving))
+    self.assertEqual(rt.curve.revision, 1)
+    self.assertGreater(rt.curve.comfort(0.01), before + 0.1)
+    self.assertLessEqual(rt.curve.comfort(0.01), 2.56)
+
+  def test_gas_press_at_the_target_speed_never_teaches_slower(self):
+    rt = Runtime(enabled=True)
+    arm_selected(rt, ego_mps=15.0)
+    target = rt.filter.target
+    assert target is not None
+    rt.step(frame(27, ego_mps=target, gas_pressed=True, long_active=False))
+    self.assertEqual(rt.curve.revision, 0)
+    self.assertTrue(rt.override)
+
+  def test_gas_press_teaches_nothing_without_harder_cornering(self):
+    rt = Runtime(enabled=True)
+    arm_selected(rt, ego_mps=15.0, measured_curvature=0.004)
+    for n in range(27, 340):
+      rt.step(frame(n, gas_pressed=True, long_active=False, ego_mps=15.0, measured_curvature=0.004))
+    self.assertEqual(rt.watch_until_ns, 0)
+    self.assertEqual(rt.curve.revision, 0)
+
+  def test_brake_cancels_the_gas_lesson(self):
+    rt = Runtime(enabled=True)
+    arm_selected(rt, ego_mps=15.0)
+    rt.step(frame(27, gas_pressed=True, long_active=False, ego_mps=16.0))
+    self.assertGreater(rt.watch_until_ns, 0)
+    rt.step(frame(28, brake_pressed=True, long_active=False, ego_mps=16.0))
+    self.assertEqual(rt.watch_until_ns, 0)
+    self.assertEqual(rt.curve.revision, 0)
+
+  def test_brake_in_curve_teaches_slower_unless_a_lead_explains_it(self):
+    for lead, slower in ((False, True), (True, False)):
+      with self.subTest(lead=lead):
+        rt = Runtime(enabled=True)
+        arm_selected(rt, ego_mps=15.0)
+        before = rt.curve.comfort(0.01)
+        rt.step(frame(27, brake_pressed=True, long_active=False, tracking_lead=lead, ego_mps=15.0))
+        self.assertEqual(rt.curve.comfort(0.01) < before - 0.1, slower)
+
+  def test_slow_passes_never_lower_comfort(self):
+    rt = Runtime(enabled=True)
+    before = rt.curve.comfort(0.01)
+    for n in range(1, 80):
+      result = rt.step(frame(n, long_active=False, ego_mps=13.0))
+    self.assertEqual(rt.curve.revision, 0)
+    self.assertFalse(result.training)
+    self.assertEqual(result.learning_reason, 'learning_below_comfort')
+    for n in range(80, 120):
+      result = rt.step(frame(n, long_active=False, ego_mps=16.0))
+    self.assertTrue(result.training)
+    self.assertGreater(rt.curve.comfort(0.01), before)
+
   def test_blinker_only_suppresses_outside_curve(self):
     rt = Runtime(enabled=True)
     self.assertIsNotNone(rt.step(frame(1, blinker=True)).ceiling_mps)
@@ -222,13 +285,20 @@ class TestCurveRuntime(unittest.TestCase):
     for n in range(1, 35):
       rt.step(frame(n, long_active=False))
     self.assertEqual(rt.curve.revision, 0)
-    rt.step(frame(35, inputs_fresh=False, long_active=False))
-    for n in range(36, 68):
+    for n in range(35, 40):
+      rt.step(frame(n, inputs_fresh=False, long_active=False))
+    for n in range(40, 72):
       rt.step(frame(n, long_active=False))
     self.assertEqual(rt.curve.revision, 0)
     rt.enabled = False
-    rt.step(frame(68, brake_pressed=True, long_active=False))
+    rt.step(frame(72, brake_pressed=True, long_active=False))
     self.assertEqual(rt.curve.revision, 0)
+
+  def test_one_late_input_does_not_restart_learning(self):
+    rt = Runtime(enabled=True)
+    for n in range(1, 65):
+      rt.step(frame(n, long_active=False, inputs_fresh=n != 35))
+    self.assertGreater(rt.curve.revision, 0)
 
   def test_disable_during_active_curve_does_not_nudge(self):
     rt = Runtime(enabled=True)

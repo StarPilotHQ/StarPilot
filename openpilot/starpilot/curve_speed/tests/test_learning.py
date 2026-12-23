@@ -11,8 +11,34 @@ class TestLearning(unittest.TestCase):
     result = LearnedCurve.load({KEYS[5]: {'average': 3.0, 'count': 1000}, KEYS[6]: {'average': 1.2, 'count': 1}})
     assert result.valid
     values = [result.curve.comfort(k) for k in CURVATURES]
-    assert all((a <= b for a, b in zip(values, values[1:], strict=False)))
+    speeds = [math.sqrt(value / k) for value, k in zip(values, CURVATURES, strict=True)]
+    assert all((a >= b - 1e-9 for a, b in zip(speeds, speeds[1:], strict=False)))
     assert values[5] > LearnedCurve().comfort(CURVATURES[5])
+
+  def test_shape_keeps_highway_comfort_above_street_comfort(self):
+    highway, street = bucket_index(0.004), bucket_index(0.0055)
+    data = {KEYS[highway]: {'average': 2.6, 'count': 600}, KEYS[street]: {'average': 1.57, 'count': 600}}
+    curve = LearnedCurve.load(data).curve
+    self.assertGreater(curve.comfort(CURVATURES[highway]), 2.4)
+    self.assertLess(curve.comfort(CURVATURES[street]), 1.8)
+    speeds = [math.sqrt(curve.comfort(k) / k) for k in CURVATURES]
+    assert all((a >= b - 1e-9 for a, b in zip(speeds, speeds[1:], strict=False)))
+
+  def test_correction_reaches_similar_curves_and_stays_under_the_steering_limit(self):
+    curve = LearnedCurve()
+    before = [curve.comfort(k) for k in CURVATURES]
+    center = bucket_index(0.0055)
+    curve.nudge(0.0055, 2.6)
+    assert curve.revision == 1
+    gains = [curve.comfort(k) - old for k, old in zip(CURVATURES, before, strict=True)]
+    self.assertGreater(gains[center], 0.2)
+    self.assertGreater(gains[center - 1], 0.1)
+    self.assertGreater(gains[center + 1], 0.1)
+    assert min(gains) >= -1e-9
+    self.assertAlmostEqual(gains[center + 6], 0.0)
+    for _ in range(60):
+      curve.nudge(0.0055, 3.2)
+    self.assertLessEqual(max(curve.comfort(k) for k in CURVATURES), 2.7)
 
   def test_legacy_duplicate_buckets_merge_without_mutating_or_dirtying_saved_input(self):
     document = {'0.001': {'average': 2.0, 'count': 3}, '-0.0010001': {'average': 3.0, 'count': 1}}
@@ -57,11 +83,11 @@ class TestLearning(unittest.TestCase):
   def test_nudge_is_bounded_and_uses_separate_weight(self):
     curve = LearnedCurve()
     curve.nudge(0.01, 100.0)
-    assert curve.document()['buckets'][KEYS[bucket_index(0.01)]] == {'average': 3.2, 'count': 20}
+    assert curve.document()['buckets'][KEYS[bucket_index(0.01)]] == {'average': 2.7, 'count': 100}
     curve.nudge(0.01, -1.0)
     sample = curve.document()['buckets'][KEYS[bucket_index(0.01)]]
-    self.assertAlmostEqual(sample['average'], 2.2)
-    self.assertEqual(sample['count'], 40)
+    self.assertAlmostEqual(sample['average'], 1.95)
+    self.assertEqual(sample['count'], 200)
 
   def test_write_acknowledgement_does_not_lose_newer_samples(self):
     curve = LearnedCurve()

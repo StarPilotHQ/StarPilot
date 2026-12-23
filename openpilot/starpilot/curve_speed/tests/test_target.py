@@ -2,7 +2,7 @@ import math
 from types import SimpleNamespace
 import unittest
 from openpilot.starpilot.curve_speed.learning import LearnedCurve
-from openpilot.starpilot.curve_speed.target import CurveProfile, Envelope, TargetFilter, evaluate
+from openpilot.starpilot.curve_speed.target import CurveProfile, Envelope, LIGHTNING_FAR_GAINS, TargetFilter, evaluate
 
 
 class TestTarget(unittest.TestCase):
@@ -20,6 +20,15 @@ class TestTarget(unittest.TestCase):
     self.assertAlmostEqual(corrected.speed_mps, expected)
     assert evaluate(profile, curve, 35.0, weather_reduction=0.3).speed_mps < corrected.speed_mps
     assert evaluate(CurveProfile((-0.004,), (30.0,), 100), curve, 35.0) == corrected
+
+  def test_lightning_far_curves_use_a_small_growing_correction(self):
+    curve = LearnedCurve()
+    for distance, gain in ((30.0, 1.0), (65.0, 1.075), (100.0, 1.15), (200.0, 1.15)):
+      with self.subTest(distance=distance):
+        magnitude = 0.0055 * gain
+        expected = math.sqrt(curve.comfort(magnitude) / magnitude + 0.6 * distance)
+        envelope = evaluate(CurveProfile((0.0055,), (distance,), 100), curve, 60.0, far_gains=LIGHTNING_FAR_GAINS)
+        self.assertAlmostEqual(envelope.speed_mps, expected)
 
   def test_invalid_profile_rejected_before_arithmetic(self):
     for curvatures, distances in [

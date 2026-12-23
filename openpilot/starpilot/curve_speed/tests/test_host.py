@@ -2,8 +2,10 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+from opendbc.car.ford.values import CAR as FORD
 from openpilot.cereal import messaging
 from openpilot.starpilot.curve_speed.host import CurveHost
+from openpilot.starpilot.curve_speed.target import FAR_GAINS, LIGHTNING_FAR_GAINS
 
 NOW = 10_000_000_000
 
@@ -49,6 +51,16 @@ class TestCurveHost(unittest.TestCase):
       self.host.sample(self.sm, self.cp, NOW, follow_time_s=1.45, cruise_ceiling_mps=20.)
     self.assertEqual(step.call_args.args[0].cruise_mps, 20.)
     self.assertEqual(self.sm['carState'].vCruise, 108.)
+
+  def test_only_the_lightning_reads_far_curves_as_accurate(self):
+    for car, gains in ((FORD.FORD_F_150_LIGHTNING_MK1, LIGHTNING_FAR_GAINS), ('FORD_F_150_LIGHTNING_MK1', LIGHTNING_FAR_GAINS),
+                       (FORD.FORD_MUSTANG_MACH_E_MK1, FAR_GAINS), ('HYUNDAI_IONIQ_6', FAR_GAINS)):
+      with self.subTest(car=str(car)):
+        self.cp.carFingerprint = car
+        host = CurveHost(enabled=True, replay=True)
+        with patch.object(host.runtime, 'step', wraps=host.runtime.step) as step:
+          host.sample(self.sm, self.cp, NOW, follow_time_s=1.45)
+        self.assertEqual(step.call_args.args[0].far_gains, gains)
 
   def test_stock_owner_and_malformed_field_fail_closed(self):
     self.cp.openpilotLongitudinalControl = False
