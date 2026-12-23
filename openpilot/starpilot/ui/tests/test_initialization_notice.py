@@ -23,3 +23,32 @@ def test_initialization_does_not_change_engagement_refusal():
   assert alerts[0].alert_text_1 == "openpilot Unavailable"
   assert alerts[0].alert_text_2 == "System Initializing"
   assert alerts[0].audible_alert == AudibleAlert.refuse
+
+
+def test_carnival_recovery_requires_current_refusal_at_rest(tmp_path, monkeypatch):
+  from types import SimpleNamespace as NS
+  from openpilot.starpilot.car import hyundai
+  from openpilot.starpilot.ui.runtime_snapshot import carnival_recovery_notice
+  from openpilot.starpilot.ui.onroad_state import AlertSize
+  monkeypatch.setattr(hyundai, 'carnival_stock_hold', lambda: tmp_path / "hold")
+  cp = NS(openpilotLongitudinalControl=True, pcmCruise=False, safetyConfigs=[NS(safetyParam=0x28b4)])
+  cs = NS(standstill=True, canValid=True, canTimeout=False, gearShifter='park', brakePressed=True)
+  def notice():
+    return carnival_recovery_notice(cp, cs, 100, 200)
+  for invalid in (None, "bad", "99", "201"):
+    if invalid is not None:
+      hyundai.carnival_refusal_notice().write_text(invalid)
+    assert notice().size == AlertSize.NONE
+  hyundai.carnival_refusal_notice().write_text("150")
+  assert "Stay in Park" in notice().text2
+  cs.gearShifter = 'drive'
+  assert "Park safely" in notice().text2
+  cs.standstill = False
+  assert notice().size == AlertSize.NONE
+  cs.standstill = True
+  cs.canValid = False
+  assert notice().size == AlertSize.NONE
+  cs.canValid = True
+  cp.pcmCruise = True
+  assert notice().size == AlertSize.NONE
+  assert not hyundai.carnival_stock_hold().exists()
