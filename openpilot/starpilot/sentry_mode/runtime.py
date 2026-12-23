@@ -23,6 +23,7 @@ SAMPLE_TTL_NS = 500_000_000
 TICK_SECONDS = 0.1
 BATTERY_WARNING_TENTHS = 2
 BATTERY_RECOVERED_TENTHS = 4
+BATTERY_MIN_TENTHS = 98  # Lower readings are desk power, not a car battery.
 BATTERY_HOLD_NS = 60_000_000_000
 BATTERY_CRITICAL_HOLD_NS = 10_000_000_000
 BATTERY_REPEAT_NS = 3600 * 1_000_000_000
@@ -204,7 +205,7 @@ class SentryRuntime:
 
   def _battery_warning(self, parked: bool, now_ns: int) -> None:
     voltage, cutoff = self.power
-    if not parked or voltage is None or cutoff is None:
+    if not parked or voltage is None or cutoff is None or voltage < BATTERY_MIN_TENTHS:
       self.battery_low_since = None
       return
     if voltage >= cutoff + BATTERY_RECOVERED_TENTHS:
