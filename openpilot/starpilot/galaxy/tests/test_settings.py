@@ -1266,6 +1266,44 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertEqual(Path(self.params.get_param_path('TurnAssist')).read_bytes(), b'0')
     self.assertEqual(self.page('torque')['rows'][index]['value'], 'Off')
 
+  def test_advanced_lane_minimum_speed_stays_in_physical_units(self):
+    from openpilot.starpilot.lateral.lane_runtime import read_settings
+
+    toggle, speed = "LaneCenteringMinSpeedEnabled", "LaneCenteringMinSpeedMps"
+
+    def row(key):
+      return next(r for r in self.page("lane")["rows"] if r["id"] == key)
+
+    def preview(key, value):
+      page = self.page("lane")
+      index = next(i for i, r in enumerate(page["rows"]) if r["id"] == key)
+      return self.gateway.preview(page["view"], index, 0, self.session, self.generation, value=value)["intent"]
+
+    def save(key, value):
+      self.assertTrue(self.gateway.confirm(preview(key, value), self.session, self.generation))
+
+    self.assertFalse(row(toggle)["available"])
+    save("LaneCentering", "On")
+    self.assertEqual((row(toggle)["level"], row(toggle)["value"]), ("advanced", "Off"))
+    self.assertFalse(row(speed)["available"])
+    self.assertEqual(read_settings(self.params).minimum_speed_mps, 0.)
+    save(toggle, "On")
+    self.assertEqual((row(speed)["level"], row(speed)["value"], row(speed)["unit"]), ("advanced", "50", "mph"))
+    self.assertAlmostEqual(read_settings(self.params).minimum_speed_mps, 22.352)
+    save(speed, 55)
+    stale = preview(speed, 60)
+    self.params.put_bool("IsMetric", True, block=True)
+    self.assertFalse(self.gateway.confirm(stale, self.session, self.generation))
+    self.assertEqual((row(speed)["value"], row(speed)["unit"]), ("89", "km/h"))
+    self.assertAlmostEqual(read_settings(self.params).minimum_speed_mps, 55 * .44704, places=4)
+    save(speed, 90)
+    self.assertEqual(read_settings(self.params).minimum_speed_mps, 25.)
+    save(toggle, "Off")
+    self.assertEqual(read_settings(self.params).minimum_speed_mps, 0.)
+    self.assertTrue(read_settings(self.params).enabled)
+    save(toggle, "On")
+    self.assertEqual(read_settings(self.params).minimum_speed_mps, 25.)
+
   def test_live_lane_keys_write_through_existing_owner(self):
     _, root = self._live_lane_context()
     for key, value, expected in (("LaneCentering", "On", b"1"),

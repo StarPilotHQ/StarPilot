@@ -60,6 +60,8 @@
   "LaneCenterOffset",
   "LaneCentering",
   "LaneCenteringE2EAuthority",
+  "LaneCenteringMinSpeedEnabled",
+  "LaneCenteringMinSpeedMps",
   "LaneCenteringPauseOnSignal",
   "LaneCenteringStrength",
   "LateralControllerSelection",

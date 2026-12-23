@@ -146,6 +146,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AolBrakePauseSpeedMps", {PERSISTENT, FLOAT}},
     {"LaneCentering", {PERSISTENT, BOOL, "0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT, BOOL, "1"}},
+    {"LaneCenteringMinSpeedEnabled", {PERSISTENT, BOOL, "0"}},
+    {"LaneCenteringMinSpeedMps", {PERSISTENT, FLOAT, "22.352"}},
     {"LaneCenterOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"LaneCenteringE2EAuthority", {PERSISTENT, FLOAT, "0.5"}},
     {"LaneCenteringStrength", {PERSISTENT, FLOAT, "1.5"}},

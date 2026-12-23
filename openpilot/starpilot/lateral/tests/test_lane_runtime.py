@@ -1096,6 +1096,19 @@ class LaneRuntimeTests(unittest.TestCase):
       self.assertFalse(sample(Frame(now + 110_000_000), now + 110_000_000).time_discontinuity)
       self.assertTrue(sample(Frame(now), now).time_discontinuity)
 
+  def test_bad_minimum_speed_cannot_bypass_enabled_cutoff(self):
+    with OpenpilotPrefix():
+      params = Params()
+      params.put_bool('LaneCentering', True, block=True)
+      path = Path(params.get_param_path('LaneCenteringMinSpeedMps'))
+      path.write_bytes(b'nan')
+      self.assertTrue(read_settings(params).enabled)
+      params.put_bool('LaneCenteringMinSpeedEnabled', True, block=True)
+      for value in (b'nan', b'inf', b'bad', b'0', b'4.99', b'45'):
+        path.write_bytes(value)
+        self.assertFalse(read_settings(params).enabled)
+      self.assertTrue(params.get_bool('LaneCentering'))
+
   def test_live_settings_refresh_and_corrupt_setting_disables(self):
     with OpenpilotPrefix():
       params = Params()
@@ -1109,7 +1122,7 @@ class LaneRuntimeTests(unittest.TestCase):
       self.assertTrue(params.get_bool('LaneCentering'))
 
   def test_actual_controls_saved_settings_and_permission_gates(self):
-    scenarios = ('normal', 'disabled_setting', 'off', 'long_only', 'fault', 'override', 'signal', 'stale', 'invalid_can', 'can_timeout')
+    scenarios = ('normal', 'disabled_setting', 'below_minimum', 'off', 'long_only', 'fault', 'override', 'signal', 'stale', 'invalid_can', 'can_timeout')
     with OpenpilotPrefix(), mock.patch.dict(os.environ, {'AOL_REPLAY_RUNTIME': '0', 'REPLAY': '1'}), \
          mock.patch('openpilot.selfdrive.controls.controlsd.messaging.PubMaster'):
       params = Params()
@@ -1117,6 +1130,7 @@ class LaneRuntimeTests(unittest.TestCase):
       for scenario in scenarios:
         with self.subTest(scenario=scenario):
           params.put_bool('LaneCentering', scenario != 'disabled_setting', block=True)
+          params.put_bool('LaneCenteringMinSpeedEnabled', scenario == 'below_minimum', block=True)
           params.put('LaneCenteringE2EAuthority', 0.0, block=True)
           with mock.patch.dict(os.environ, {'LANE_CENTERING_REPLAY_RUNTIME': '0'}):
             baseline = Controls()
@@ -1140,7 +1154,7 @@ class LaneRuntimeTests(unittest.TestCase):
             self.assertEqual(command.latActive, reference.latActive)
             self.assertEqual(command.longActive, reference.longActive)
             self.assertEqual(command.actuators.accel, reference.actuators.accel)
-            if scenario == 'disabled_setting':
+            if scenario in ('disabled_setting', 'below_minimum'):
               self.assertEqual(command.to_dict(), reference.to_dict())
             elif phase in ('off', 'long_only', 'fault', 'override'):
               assert result is not None
