@@ -856,14 +856,6 @@ class Car(VehicleKeepalive):
         now_ns=now_ns, fault_active=fault_active, native_rejection_ns=rejection_ns,
         observation_valid=bool(engagement_seen and self.sm.valid['selfdriveState'] and self.sm.alive['selfdriveState'] and
           0 < engagement_ns <= now_ns and now_ns - engagement_ns <= AXIS_MAX_AGE_NS))
-    if self.aol_card_intent is not None and preap_aol:
-      # Double pull clears the AOL latch but still authorizes lateral (route 00000014).
-      self.CI.CS.preap_lateral_authorized = bool(
-        native is not None and native.lateralAllowed and
-        (self.aol_card_intent.allowed_latch or host_enabled) and
-        not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
-        CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
-        not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.aol_card_intent is not None:
       self.aol_card_intent.update_auxiliary(CS, media=media_observation,
         media_eligible=ioniq6_media_eligible(self.CP), fault_active=fault_active)
@@ -874,11 +866,8 @@ class Car(VehicleKeepalive):
                                                                   fault_active=fault_active, native_rejection_ns=rejection_ns)
         cloudlog.event('controller_aol_intent', applied=applied)
       if preap_aol:
-        self.CI.CS.preap_lateral_authorized = bool(
-          native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
-          not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
-          CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
-          not CS.steerFaultPermanent and not CS.steeringDisengage)
+        self.CI.CS.preap_lateral_authorized = preap_card.lateral_authorized(
+          CS, self.CI.CS.preap.engagement, self.aol_card_intent, native, host_enabled, fault_active)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:
       self.CI.CS.kona_lateral_armed = bool(self.aol_qualified and self.aol_card_intent is not None and
                                            not fault_active and self.aol_card_intent.output(CS)[0])

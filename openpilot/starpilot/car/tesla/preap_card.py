@@ -60,3 +60,17 @@ def observe_state(card, can_list, CS):
       card.tesla_preap_pedal_capture.update(can_list, parked(CS))
     except Exception:
       card.tesla_preap_pedal_capture = None  # listen only: never affects card
+
+
+def lateral_authorized(cs, engagement, intent, native, host_enabled, fault_active):
+  from opendbc.car import structs
+
+  # Full engagement can release the independent lateral latch on the second pull.
+  combined = (engagement.no_pedal_acc and host_enabled and engagement.lateralEnabled and
+              not engagement.lateralRearmRequired and not fault_active and not cs.accFaulted and
+              not cs.seatbeltUnlatched and not cs.steerFaultTemporary)
+  return bool(native is not None and native.lateralAllowed and
+              (intent.allowed_latch or (combined and native.requestedLateral)) and
+              not intent.pause_lateral and cs.canValid and not cs.canTimeout and
+              cs.gearShifter == structs.CarState.GearShifter.drive and not cs.doorOpen and
+              not cs.steerFaultPermanent and not cs.steeringDisengage)
