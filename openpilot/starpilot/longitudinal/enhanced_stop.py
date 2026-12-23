@@ -43,6 +43,9 @@ LIGHTNING_ONSET_END_M = 50.
 LIGHTNING_HORIZON_BIAS_M = 8.
 # Below ~25 m the model path shrinks with the truck's own braking (drive 194: read 11.9 m with 17.6 m left, stopped 15 m short)
 LIGHTNING_HORIZON_FLOOR_M = 25.
+# The cap counts down from the model's first reading, which can be 10 m short (drives 18e, 198). Checked once, at the first
+# sign range: later corrections would roll past stops made before a railroad crossing in front of the sign (drive 193).
+LIGHTNING_SIGN_CAP_SHORTFALL_M = 3.
 HORIZON_BIAS_FADE_M = (20., 50.)
 CEILING_SAFETY_DECEL = 2.
 
@@ -64,6 +67,7 @@ class StopTune:
   onset_decel: float | None = None
   onset_end_m: float = 0.0
   horizon_floor_m: float = 0.0
+  sign_cap_shortfall_m: float | None = None
 
 
 def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -118,7 +122,7 @@ def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
     return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2,
                     onset_decel=LIGHTNING_ONSET_DECEL, onset_end_m=LIGHTNING_ONSET_END_M,
-                    horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M)
+                    horizon_floor_m=LIGHTNING_HORIZON_FLOOR_M, sign_cap_shortfall_m=LIGHTNING_SIGN_CAP_SHORTFALL_M)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -213,6 +217,7 @@ class EnhancedStop:
     self.standstill_reason = None
     self.sign_confirmed = False
     self.sign_distance_committed = False
+    self.sign_cap_checked = False
     self.sign_approach_decel = None
     self.braking_samples: tuple[tuple[int, float], ...] = ()
     self.previously_enabled = False
@@ -622,6 +627,12 @@ class EnhancedStop:
           self.distance = self.distance_cap = horizon
         terminal_distance = self.distance
         if sign_estimate is not None and (self.sign_confirmed or frame.sign and available and horizon < SIGN_MODEL_AGREE_M):
+          if tune.sign_cap_shortfall_m is not None and frame.vision_distance_m is not None and not self.sign_cap_checked:
+            self.sign_cap_checked = True
+            if (self.dash_distance is None and self.queue_line is None and available and
+                horizon >= sign_estimate >= cap + tune.sign_cap_shortfall_m and
+                not (self.stop_requested or frame.model_should_stop)):
+              self.distance_cap = cap = sign_estimate
           sign_distance = min(sign_estimate, cap)
           if (tune.model_dashboard_sign_distance and frame.dashboard_sign and self.vision_distance is None and
               self.queue_line is None and (sign_path or model_path) and
@@ -665,6 +676,7 @@ class EnhancedStop:
       self.preview_tracking = False
       self.sign_confirmed = False
       self.sign_distance_committed = False
+      self.sign_cap_checked = False
       self.sign_approach_decel = None
       self._clear_standstill()
       self.distance = self.distance_cap = horizon if available else 0.0

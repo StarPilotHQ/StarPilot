@@ -729,6 +729,32 @@ class ForceStopTests(unittest.TestCase):
         else:
           self.assertAlmostEqual(plan.tracked_distance_m, true, delta=1.)
 
+  def test_lightning_first_sign_range_corrects_a_short_countdown_once(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def tracked(tune, first_range, later_range=None, horizon=100.):
+      owner = EnhancedStop()
+      # Commit about 10 m short of the line, then close in to 33 m.
+      left = 95.
+      for tick in range(400):
+        ranged = left <= 33.
+        value = later_range if later_range is not None and left <= 28. else first_range
+        plan = owner.step(frame(tick, speed_mps=10., horizon_m=left - 10. if left > 80. else min(left, horizon), sign=ranged,
+                                vision_distance_m=value - (33. - left) if ranged else None), tune)
+        if left <= 25.:
+          return plan.tracked_distance_m
+        left -= .5
+      raise AssertionError('never reached the sign')
+
+    old = replace(tune, sign_cap_shortfall_m=None)
+    self.assertLess(tracked(old, 33.), 19.)
+    self.assertAlmostEqual(tracked(tune, 33.), 25., delta=1.)
+    self.assertAlmostEqual(tracked(tune, 33., horizon=30.), tracked(old, 33., horizon=30.))
+    short = next(value / 10 for value in range(200, 330) if tracked(tune, value / 10) != tracked(old, value / 10))
+    self.assertAlmostEqual(tracked(tune, short - .5, later_range=45.), tracked(old, short - .5, later_range=45.))
+    self.assertIsNone(vehicle_tune('HYUNDAI_IONIQ_6').sign_cap_shortfall_m)
+    self.assertIsNone(vehicle_tune('FORD_MUSTANG_MACH_E_MK1').sign_cap_shortfall_m)
+
   def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
     tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
     for tick in range(15):
