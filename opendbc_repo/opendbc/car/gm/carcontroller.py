@@ -342,6 +342,7 @@ class CarController(CarControllerBase):
     self.camera_pedal_profile = camera_acc_pedal_profile(self.CP)
     self.camera_pedal_launch = False
     self.volt_ascm_resume_started = False
+    self.volt_ascm_start_ns = 0
     self.volt_ascm_sent_ns = 0
     self.volt_ascm_launch_frames = 0
     self.volt_ascm_last_counter = None
@@ -511,9 +512,25 @@ class CarController(CarControllerBase):
   def volt_ascm_camera_brake(self):
     return self.volt_ascm_long and self.CP.safetyConfigs[0].safetyParam in VOLT_ASCM_CAMERA_BRAKE_BASE
 
+  def _sascm_launch_ready(self, CS, now):
+    if not (0 < CS.volt_ascm_sascm_ns <= now <= CS.volt_ascm_sascm_ns + 100_000_000 and
+            0 <= now - CS.pedal_sensor_ts_nanos <= 20_000_000 and CS.cruise_buttons != CruiseButtons.CANCEL):
+      return False
+    if not self.volt_ascm_launch_frames:
+      return not CS.volt_ascm_echo
+
+    # 33 ticks at 25 Hz cover the observed 1.29 s to first wheel motion.
+    # Each continuation needs a receipt, a newer ECM sample and recent response.
+    return (self.camera_pedal_launch and self.volt_ascm_launch_frames < 33 and
+            CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
+            self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now and
+            now - self.volt_ascm_sent_ns <= 60_000_000 and now - self.volt_ascm_start_ns < 1_320_000_000 and
+            now - max(self.volt_ascm_start_ns, CS.volt_ascm_echo_ns) < 120_000_000)
+
   def update(self, CC, CS, now_nanos, *, startup_keepalive=False):
-    if self.volt_ascm_resume_started and (not CC.enabled or not CS.out.cruiseState.standstill):
+    if self.volt_ascm_resume_started and (not CS.out.cruiseState.standstill or (not CC.enabled and not self.volt_ascm_start_ns)):
       self.volt_ascm_resume_started = False
+      self.volt_ascm_start_ns = 0
       self.volt_ascm_launch_frames = 0
     if self.bolt_acc_brake_clock is not None and getattr(CS, "bolt_acc_pedal_friction_unavailable", False):
       # Do not keep requesting a rejected secondary brake or retry after a flag flap.
@@ -1128,6 +1145,8 @@ class CarController(CarControllerBase):
         defer_volt_launch = False
         # The F1 ASCM pedal owns resume independently of the friction brake bus.
         interceptor_resume = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(self.CP)
+        sascm_launch = (interceptor_resume and self.volt_sng and self.CP.safetyConfigs[0].safetyParam == 0xE403 and
+                        self.CP.alphaLongitudinalAvailable and CS.volt_ascm_pedal_reversed)
         check_sng = CC.enabled and (not interceptor_resume or CS.volt_ascm_pedal_reversed)
         plan_current = check_sng and self.volt_sng and self.volt_sng_plan_input is not None and self.volt_sng_plan_input.update(now_nanos)
         if self.camera_pedal_profile is not None:
@@ -1139,8 +1158,8 @@ class CarController(CarControllerBase):
                           CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
                           CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.accFaulted and
                           (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
-          # Keep the ECM accelerator interlock, including feedback from our own command.
-          ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo)
+          # Only a confirmed pedal echo can accompany a continued SASCM launch.
+          ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo and not sascm_launch)
           if not interceptor_resume:
             status_ready = ready
           launch_requested = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
@@ -1153,28 +1172,32 @@ class CarController(CarControllerBase):
                     all(math.isfinite(speed) and 0 <= speed <=
                       (231 if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 34) * .0311
                       for speed in CS.camera_pedal_rear))
-          # A zero ECM sample immediately after TX can predate the pedal response.
-          # Stay neutral through the echo window before spending another attempt.
-          volt_launch = (launch_requested and interceptor_resume and CS.volt_ascm_pedal_reversed and
-                         self.volt_ascm_launch_frames < 4 and all(speed <= 10 * .0311 for speed in CS.camera_pedal_rear) and
-                         now_nanos - self.volt_ascm_sent_ns >= 120_000_000 and
-                         (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
-                         (not self.volt_ascm_launch_frames or
-                          (CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
-                           self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now_nanos and
-                           0 <= now_nanos - CS.pedal_sensor_ts_nanos <= 20_000_000)) and
-                         CS.volt_ascm_rest_samples == 3 and CS.out.standstill and hold_brake is None and
+          stopped = CS.out.standstill and all(speed <= 10 * .0311 for speed in CS.camera_pedal_rear)
+          if sascm_launch:
+            # Return to the normal ACC demand as soon as either rear wheel moves.
+            launch_requested = launch_requested and stopped
+            attempt_ready = self._sascm_launch_ready(CS, now_nanos) and actuators.accel > 0
+          elif interceptor_resume and CS.volt_ascm_pedal_reversed:
+            attempt_ready = (self.volt_ascm_launch_frames < 4 and now_nanos - self.volt_ascm_sent_ns >= 120_000_000 and
+                             (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
+                             (not self.volt_ascm_launch_frames or
+                              (CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
+                               self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now_nanos and
+                               0 <= now_nanos - CS.pedal_sensor_ts_nanos <= 20_000_000)))
+          else:
+            attempt_ready = False
+          volt_launch = (launch_requested and stopped and attempt_ready and
+                         CS.volt_ascm_rest_samples == 3 and hold_brake is None and
                          not one_pedal_active and self.apply_brake == 0 and
                          volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current))
-          # Some pedals miss the 3 -> 0 wrap. Keep both the pulse and its
-          # following neutral frame on sequential counters without skipping TX.
-          defer_volt_launch = volt_launch and idx in (0, 3)
+          # Start away from the 3 -> 0 wrap, then keep the SASCM stream continuous.
+          defer_volt_launch = volt_launch and idx in (0, 3) and not (sascm_launch and self.volt_ascm_resume_started)
           volt_launch = volt_launch and not defer_volt_launch
           launch = launch_requested and (not CS.volt_ascm_pedal_reversed or volt_launch)
           if launch and not volt_launch:
             camera_pedal = (float(np.interp(actuators.accel, [0., 1., 2.], [18. / 255., .11, .16]))
                             if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 18. / 255.)
-          if not ready or launch_requested:
+          if not ready or launch_requested or (sascm_launch and CS.volt_ascm_echo):
             self.apply_gas, self.apply_brake = self.params.INACTIVE_REGEN, 0
           if not launch:
             can_sends.append(gmcan.create_pedal_command(self.packer_pt, 0., idx))
@@ -1188,12 +1211,14 @@ class CarController(CarControllerBase):
         # Wheel speed can leave standstill before ACC does. Once the pedal starts
         # a launch, don't cycle ACC via the no-pedal fallback during that stop.
         if volt_launch:
+          if sascm_launch and not self.volt_ascm_resume_started:
+            self.volt_ascm_start_ns = now_nanos
           self.volt_ascm_resume_started = True
           self.volt_ascm_last_counter = idx
           self.volt_ascm_launch_frames += 1
           self.volt_ascm_sent_ns = now_nanos
         acc_engaged = CC.enabled
-        if check_sng and not defer_volt_launch and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
+        if check_sng and not sascm_launch and not defer_volt_launch and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
           acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)
         if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False

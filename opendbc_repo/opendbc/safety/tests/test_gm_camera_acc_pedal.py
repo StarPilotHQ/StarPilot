@@ -695,6 +695,71 @@ class TestGmCameraAccPedal(unittest.TestCase):
           self.observations(sensor=False, **changes)
         self.assertFalse(self.safety.safety_tx_hook(volt))
 
+  def test_volt_sascm_echo_needs_recent_native_launch_and_physical_rest(self):
+    if self.release:
+      self.skipTest("Active Volt interceptor profiles are DEBUG-only")
+
+    def sample(first=310, second=598):
+      data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([self.sensor_counter % 16])
+      self.sensor_counter += 1
+      self.rx(0x201, data + bytes([gmcan.pedal_crc(data)]))
+
+    for case in ('echo', 'no_response', 'missing_sascm', 'other_word', 'driver', 'light', 'stale', 'level', 'motion',
+                 'brake', 'regen', 'cancel', 'missing_pair', 'acc_off', 'bad_sensor', 'no_permission'):
+      with self.subTest(case=case):
+        self.init(0xE423 if case == 'other_word' else 0xE403)
+        for _ in range(3):
+          sample()
+        self.observations(sensor=False)
+        self.engage()
+        count = {'echo': 33, 'no_response': 3}.get(case, 1)
+        for i in range(count + 1):
+          idx = i % 4
+          self.now += 40_000
+          self.safety.set_timer(self.now)
+          if case != 'missing_sascm':
+            self.rx(0x2FF, bytes([1, 0, 0, 0]))
+          sample()
+          level = 0 if i == 0 or case == 'no_response' else 22 if case == 'level' else 20
+          self.rx(0x1C4, bytes([0, 128, 0, 0, 0, level, 0, 0]))
+          if i > 0:
+            self.assertEqual(self.safety.get_gas_pressed_prev(), case in ('missing_sascm', 'other_word', 'level'))
+          if i == count and case == 'missing_pair':
+            self.assertTrue(self.safety.safety_tx_hook(self.gas(idx=idx)))
+          elif i == count and case == 'acc_off':
+            self.assertTrue(self.safety.safety_tx_hook(self.gas(idx=idx, enabled=False)))
+            self.assertTrue(self.safety.safety_tx_hook(self.brake(idx=idx)))
+          else:
+            self.neutral_pair(idx)
+          if i == count:
+            if case == 'driver':
+              sample(420, 815)
+            elif case == 'light':
+              sample(325, 625)
+            elif case == 'stale':
+              self.safety.set_timer(self.now + 20001)
+            elif case == 'motion':
+              self.rx(0x34A, bytes([0, 0, 0, 11, 0]))
+            elif case == 'brake':
+              self.rx(0xC9, bytes([0, 0, 0, 32, 0, 1, 0, 0]))
+            elif case == 'regen':
+              self.rx(0xBD, bytes([0x20]) + bytes(6))
+            elif case == 'cancel':
+              self.rx(0x1E1, bytes([0, 0, 0, 0, 0, 0x60, 0]))
+            elif case == 'bad_sensor':
+              self.rx(0x201, bytes(6))
+            elif case == 'no_permission':
+              self.safety.set_controls_allowed(False)
+          self.assertEqual(self.safety.safety_tx_hook(self.packet(gmcan.create_volt_ascm_launch(idx))), i < count, i)
+          if i < count:
+            self.assertFalse(self.safety.safety_tx_hook(self.gas(1, idx)))
+            self.assertFalse(self.safety.safety_tx_hook(self.brake(1, idx)))
+          else:
+            self.assertTrue(self.safety.safety_tx_hook(self.pedal(0, idx)))
+          if i < count - 1:
+            self.observations(sensor=False)
+            self.now -= 10_000
+
   def test_adc_fault_crc_and_pedal_ceiling(self):
     if self.release:
       self.skipTest("Active camera interceptor profiles are DEBUG-only")

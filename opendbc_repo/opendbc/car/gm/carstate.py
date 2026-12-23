@@ -86,6 +86,8 @@ class CarState(CarStateBase):
     self.volt_ascm_high_first = False
     self.volt_ascm_rest_samples = 0
     self.volt_ascm_launch_feedback = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(CP)
+    self.volt_ascm_sascm_ns = 0
+    self.volt_ascm_echo_ns = 0
     self.volt_ascm_launch_ns = 0
     self.volt_ascm_launch_counter = None
     self.volt_ascm_ecm_ns = 0
@@ -562,6 +564,9 @@ class CarState(CarStateBase):
             self.volt_ascm_high_first |= first >= second
           volt_rest = (self.pedal_sensor_healthy and not self.volt_ascm_high_first and
                        290 <= first <= 346 and 570 <= second <= 655 and -60 <= second - 2 * first <= 16)
+          if self.volt_ascm_sascm_ns and self.CP.alphaLongitudinalAvailable and self.CP.safetyConfigs[0].safetyParam == 0xE403:
+            # Reject even a light rise above the low-first SASCM rest band.
+            volt_rest &= first <= 320 and second <= 615
           self.volt_ascm_rest_samples = min(3, self.volt_ascm_rest_samples + 1) if volt_rest else 0
       elif sensor_ts < self.pedal_sensor_ts_nanos:
         self.volt_ascm_rest_samples = 0
@@ -581,6 +586,8 @@ class CarState(CarStateBase):
             self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 21 and
                                    self.volt_ascm_launch_ns <= ecm_ts <= now <= self.volt_ascm_launch_ns + 120_000_000 and
                                    0 <= now - sensor_ts <= 20_000_000)
+            if self.volt_ascm_echo:
+              self.volt_ascm_echo_ns = ecm_ts
           ret.gasPressed = (ret.gasPressed and not self.volt_ascm_echo) or first + second > 1190
         else:
           if self.volt_cc_pedal_profile is not None or self.hybrid_profile is not None:
