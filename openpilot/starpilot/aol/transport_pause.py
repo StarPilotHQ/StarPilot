@@ -62,6 +62,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.sequence = 0
     self.subaru_paddle_denial = None
     self.subaru_paddle_eps_ns = 0
+    self.subaru_eps_withdrawal = None
     self.subaru_paddle_off = None
     self.signature = None
     self.lateral_events_ns = 0
@@ -1130,6 +1131,7 @@ class TransportPauseFeedback(HondaTransportPause):
         self.subaru_braked_main = None
         self.subaru_paddle_denial = None
         self.subaru_paddle_eps_ns = 0
+        self.subaru_eps_withdrawal = None
         self.subaru_paddle_off = None
         self.subaru_eps_brake_event_ns = 0
       stamp = int(sm.logMonoTime['aolAxisState'])
@@ -1727,6 +1729,7 @@ class TransportPauseFeedback(HondaTransportPause):
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
           self.subaru_paddle_eps_ns = 0
+          self.subaru_eps_withdrawal = None
           self.subaru_paddle_off = None
           self.subaru_eps_brake_event_ns = 0
           self.lag_withdrawal_ns = 0
