@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.honda.interface import CarInterface
-from opendbc.car.honda.stock_aol import CLASSIC_BOSCH, NIDEC, RADARLESS, qualified, temporary_restriction, native_observation
+from opendbc.car.honda.stock_aol import MANUAL_AOL, CLASSIC_BOSCH, NIDEC, RADARLESS, qualified, temporary_restriction, native_observation
 from opendbc.car.honda.values import CAR, HondaFlags
 from openpilot.starpilot.aol.intent import AolSettings, AOL_TOGGLE
 from openpilot.starpilot.car.honda.aol import policy_for, create_intent, native_accepts_cp
@@ -68,7 +68,7 @@ def test_manual_unknown_namespace_and_extra_panda_denied(identity, hybrid):
   assert qualified(cp)  # Explicit registered selection retains truthful metadata.
   cp = final_cp(identity, hybrid=hybrid)
   cp.transmissionType = structs.CarParams.TransmissionType.manual
-  assert not qualified(cp)
+  assert qualified(cp) == (identity in MANUAL_AOL)
   cp = final_cp(identity, hybrid=hybrid)
   cp.flags |= 1 << 31
   assert not qualified(cp)

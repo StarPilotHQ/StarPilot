@@ -32,7 +32,7 @@ CANFD_STOCK = frozenset((CAR.HONDA_CRV_6G, CAR.HONDA_PILOT_4G,
 ALT_RADAR_STOCK = frozenset((CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR,
   CAR.ACURA_TLX_2G, CAR.ACURA_MDX_4G))
 BOSCH_WORDS = frozenset((CLUSTER_WORD, ALT_BRAKE_CLUSTER_WORD, 0, 1, 8, 9, 10, 11, 16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571, 2082, 2083, 2211))
-NIDEC_WORDS = frozenset((0, 4, 260, 544, 548, 804))
+NIDEC_WORDS = frozenset((0, 4, 260, 544, 548, 804, 1028))
 MANUAL_SELECTION_PORTS = CLASSIC_BOSCH | NIDEC | RADARLESS | CANFD_STOCK | ALT_RADAR_STOCK | {CAR.HONDA_ACCORD_11G}
 
 # qualified() runs several times per 100 Hz frame in card and selfdrived, so
@@ -50,14 +50,23 @@ _NIDEC, _NIDEC_ALT_SCM_MESSAGES = int(HondaFlags.NIDEC), int(HondaFlags.NIDEC_AL
 _UNSUPPORTED = int(HondaFlags.BOSCH_ALT_RADAR)
 _FIXED = structs.CarParams.FingerprintSource.fixed
 _TRANSMISSIONS = (structs.CarParams.TransmissionType.automatic, structs.CarParams.TransmissionType.cvt)
+# Manual cars with AOL. They send no gearbox message, so panda gets its own word (HondaSafetyFlags.NIDEC_MANUAL) and reads
+# reverse from 0x1A6 REVERSE_LIGHT, as carState does. Every other manual Honda stays without AOL.
+MANUAL_AOL = frozenset((CAR.HONDA_FIT,))
+_MANUAL = structs.CarParams.TransmissionType.manual
 _HONDA_NIDEC, _HONDA_BOSCH = structs.CarParams.SafetyModel.hondaNidec, structs.CarParams.SafetyModel.hondaBosch
+
+
+def manual_aol(cp) -> bool:
+  return cp.transmissionType == _MANUAL and cp.carFingerprint in MANUAL_AOL and not int(cp.flags) & int(HondaFlags.GAS_INTERCEPTOR)
 
 
 def qualified(cp, *, marked_only=False):
   if (cp.brand != 'honda' or cp.passive or cp.notCar or cp.dashcamOnly or len(cp.safetyConfigs) not in (1, 2) or
       (len(cp.safetyConfigs) == 2 and not (cp.carFingerprint in CANFD_STOCK and
        cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput and cp.safetyConfigs[0].safetyParam == 0)) or
-      (cp.fingerprintSource == _FIXED and cp.carFingerprint not in MANUAL_SELECTION_PORTS) or cp.transmissionType not in _TRANSMISSIONS or
+      (cp.fingerprintSource == _FIXED and cp.carFingerprint not in MANUAL_SELECTION_PORTS) or
+      (cp.transmissionType not in _TRANSMISSIONS and not manual_aol(cp)) or
       cp.alternativeExperience not in ((32,) if marked_only else (0, 32))):
     return False
   safety = cp.safetyConfigs[-1]
@@ -102,6 +111,8 @@ def qualified(cp, *, marked_only=False):
         expected |= int(HondaSafetyFlags.NIDEC_PEDAL_AOL)
     if fingerprint == CAR.HONDA_ODYSSEY_TWN and cp.alternativeExperience == 32:
       expected |= 256
+    if cp.transmissionType == _MANUAL and cp.alternativeExperience == 32:
+      expected |= int(HondaSafetyFlags.NIDEC_MANUAL)
     return (bool(cp.pcmCruise) == (not pedal) and cp.openpilotLongitudinalControl and
             safety.safetyModel == _HONDA_NIDEC and safety.safetyParam == expected)
   if fingerprint in CLASSIC_BOSCH and flags & _BOSCH and not flags & _BOSCH_RADARLESS:

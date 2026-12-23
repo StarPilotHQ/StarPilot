@@ -119,6 +119,7 @@ class HondaSafetyFlags(IntFlag):
   ACCORD_ANGLE = 4096
   CLASSIC_LONG_AOL = 2048  # Exact marked DEBUG classic Bosch alpha owner.
   ALT_RADAR_AOL = 1024  # Exact marked DEBUG alpha owner; physical EPS/gear token.
+  NIDEC_MANUAL = 1024  # Model1 only, marked AOL on a manual (stock_aol.MANUAL_AOL): no gearbox message, reverse from 0x1A6
   NIDEC_PEDAL_AOL = 512  # Model1 only; distinct from model20 STOCK_TJA.
   STOCK_TJA = 512  # Marked MDX4G AOL; EPS status1 is healthy TJA lockout.
 
@@ -579,7 +580,10 @@ MODIFIED_EPS_FW = {
   CAR.HONDA_ODYSSEY: (b'39990-THR,A020\x00\x00',),
 }
 
-MANUAL_TRANS_CARS = frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022))
+# Cars that are a manual when neither gearbox message (0x191, 0x1A3) is on the bus. A manual car missing here is taken for an
+# automatic, waits for a GEARBOX_AUTO that never comes and shows canError ("Unknown Vehicle Variant") for the whole drive.
+# HONDA_FIT: the manual 2018-20 Fit (EPS 39990-T5R-C020), as in commaai/opendbc#3166; the only manual with AOL (stock_aol.MANUAL_AOL)
+MANUAL_TRANS_CARS = frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.HONDA_FIT))
 
 DBC = CAR.create_dbc_map()
 
