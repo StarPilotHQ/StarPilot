@@ -19,7 +19,6 @@ from __future__ import annotations
 
 STOP_AFTER = 60.0            # car gone this long -> end the session
 START_REFUSED_WAIT = 30.0    # Start refused (e.g. identity missing): wait before asking again
-TABLET_STOP_HOLD = 60.0      # tablet modes: a manual Stop holds auto-connect off this long, not until the next drive
 
 
 class AutoConnectPolicy:
@@ -29,16 +28,13 @@ class AutoConnectPolicy:
     self._seen_present = False
     self._absent_since: float | None = None
     self._not_before = 0.0
-    self._release_at: float | None = None
 
   def manual_start(self) -> None:
     self.suppressed = False
-    self._release_at = None
 
-  def manual_stop(self, running: bool, now: float | None = None, hold: float | None = None) -> None:
+  def manual_stop(self, running: bool) -> None:
     if running:
       self.suppressed = True
-      self._release_at = now + hold if now is not None and hold else None
 
   def hold(self) -> None:
     self.suppressed = True
@@ -50,9 +46,6 @@ class AutoConnectPolicy:
     """Return "start", "stop" or None."""
     if onroad and not self._was_onroad:
       self.suppressed = False  # a new drive
-    if self.suppressed and self._release_at is not None and now >= self._release_at:
-      self.suppressed = False
-      self._release_at = None
     self._was_onroad = onroad
     present = onroad or car_link or (running and linked)
 

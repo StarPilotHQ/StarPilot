@@ -9,7 +9,6 @@ LaneChangeDirection = log.LaneChangeDirection
 LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
-NAV_COOLDOWN_NS = 6_000_000_000
 
 class DesireHelper:
   def __init__(self, policy: LaneChangePolicy | None = None):
@@ -23,12 +22,8 @@ class DesireHelper:
     self.pre_lane_change_timer = 0.0
     self.width_dip_used = False
     self.auto_signal_blocked = False
-    self.turn_signal_held = False
     self.last_signal_direction = LaneChangeDirection.none
     self.auto_status = "manualRequired"
-    self.nav_direction = 0
-    self.nav_sample_ns = 0
-    self.nav_resume_ns = 0
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -44,29 +39,12 @@ class DesireHelper:
             (self.lane_change_state == LaneChangeState.preLaneChange or
              (self.lane_change_state == LaneChangeState.off and not self.prev_one_blinker)))
 
-  def nav_allowed(self, cs, direction, now_ns, *, confirmed=True):
-    if (direction not in (-1, 1) or not self.policy.enabled or not cs.vEgo > max(LANE_CHANGE_SPEED_MIN, self.lane_change_speed()) or
-        cs.steeringPressed or cs.brakePressed or now_ns <= 0 or now_ns < self.nav_resume_ns):
-      return False
-    if self.nav_direction and (direction != self.nav_direction or not 0 <= now_ns - self.nav_sample_ns <= 150_000_000):
-      return False
-    # The driver's own matching signal confirms a route lane change; the route only suggests it.
-    left, right = cs.leftBlinker and not cs.rightBlinker, cs.rightBlinker and not cs.leftBlinker
-    if direction < 0:
-      return not (cs.leftBlindspot or cs.rightBlinker) and (left or not confirmed)
-    return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
-
-  def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
-             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False):
+  def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, width_dip=False, engaged=False, navigation_turn=False, route_turn=False):
     v_ego = carstate.vEgo
-    starting = self.lane_change_state == LaneChangeState.laneChangeStarting
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     if not carstate.leftBlinker and not carstate.rightBlinker:
       self.lane_change_performed = False
       self.auto_signal_blocked = False
-      self.turn_signal_held = False
-    elif turn_signal:
-      self.turn_signal_held = True
     signal_direction = self.get_lane_change_direction(carstate) if one_blinker else LaneChangeDirection.none
     if self.policy.auto_lane_change and (carstate.leftBlinker or carstate.rightBlinker) and (
       not one_blinker or not lateral_active or not engaged or
@@ -76,20 +54,7 @@ class DesireHelper:
     self.auto_status = "manualRequired"
     below_lane_change_speed = v_ego < self.lane_change_speed()
 
-    # Only synthesize the helper's signal. Never mutate carState or take over a driver-initiated change.
-    nav = (engaged and self.nav_allowed(carstate, nav_request, now_ns, confirmed=not starting) and
-           (self.nav_direction or self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)) and
-           (auto_evidence or starting))
-    cancel_nav = self.nav_direction and not nav
-    if nav:
-      self.nav_direction, self.nav_sample_ns = nav_request, now_ns
-      one_blinker = True
-      signal_direction = LaneChangeDirection.left if nav_request < 0 else LaneChangeDirection.right
-      route_turn = True
-      self.auto_status = "waitingForDelay"
-    automatic = (self.policy.auto_lane_change and not self.turn_signal_held) or nav
-
-    if cancel_nav or not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
+    if not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_timer = 0.0
@@ -105,11 +70,11 @@ class DesireHelper:
         self.lane_change_timer = 0.0
         self.pre_lane_change_timer = 0.0
         # Initialize lane change direction to prevent UI alert flicker
-        self.lane_change_direction = signal_direction
+        self.lane_change_direction = self.get_lane_change_direction(carstate)
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
-        self.lane_change_direction = signal_direction if nav else self.get_lane_change_direction(carstate)
+        self.lane_change_direction = self.get_lane_change_direction(carstate)
 
         torque_applied = carstate.steeringPressed and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
@@ -117,7 +82,7 @@ class DesireHelper:
 
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
-        auto_allowed = automatic and engaged and not blindspot_detected and not self.auto_signal_blocked
+        auto_allowed = self.policy.auto_lane_change and engaged and not blindspot_detected and not self.auto_signal_blocked
         # One valid-width dip can pause a countdown. A qualifying frame is still required to start.
         pause_for_width = auto_allowed and width_dip and self.pre_lane_change_timer > 0 and not self.width_dip_used
         if auto_allowed and auto_evidence:
@@ -128,11 +93,10 @@ class DesireHelper:
           self.width_dip_used = True
         else:
           self.pre_lane_change_timer = 0.0
-        delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
-        auto_ready = auto_allowed and auto_evidence and self.pre_lane_change_timer >= delay
+        auto_ready = auto_allowed and auto_evidence and self.pre_lane_change_timer >= self.policy.auto_delay_s
         if blindspot_detected:
           self.auto_status = "blindspotBlocked"
-        elif automatic and engaged:
+        elif self.policy.auto_lane_change and engaged:
           self.auto_status = "waitingForDelay" if auto_allowed and (auto_evidence or pause_for_width) else "laneUnavailable"
 
         if not one_blinker or below_lane_change_speed:
@@ -159,11 +123,7 @@ class DesireHelper:
             self.lane_change_state = LaneChangeState.off
             self.lane_change_direction = LaneChangeDirection.none
 
-    if starting and self.lane_change_state != LaneChangeState.laneChangeStarting:
-      self.nav_resume_ns = now_ns + NAV_COOLDOWN_NS
-    if self.lane_change_state == LaneChangeState.off:
-      self.nav_direction = 0
-    self.prev_one_blinker = (carstate.leftBlinker != carstate.rightBlinker) and lateral_active
+    self.prev_one_blinker = one_blinker and lateral_active
 
     self.desire = log.Desire.none
     if self.lane_change_state == LaneChangeState.laneChangeStarting:

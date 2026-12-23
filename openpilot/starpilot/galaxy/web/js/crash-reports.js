@@ -74,9 +74,9 @@ export class CrashReportsFeed {
     }
   }
 
-  remove(id, confirm) {
+  remove(id) {
     return deleteRecords(this, "./api/crash-reports/delete", id == null ? { all: true, confirmed: true } : { id }, {
-      confirm, subject: "crash reports", valid: data => validCrashReports(data) &&
+      valid: data => validCrashReports(data) &&
         Number.isSafeInteger(data.storageBytes) && data.storageBytes >= 0 && Number.isSafeInteger(data.reportCount) && data.reportCount >= 0 && typeof data.storageIncomplete === "boolean",
       accept: data => { this.reports = data.reports; this.publish({ ...data, status: "ready", error: "" }) },
     })

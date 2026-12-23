@@ -1,8 +1,15 @@
 import { GxCollapse } from './disclosure.js'
+import { GxConfirmDialog } from "./dialog.js"
 import { GxNotice } from "./notice.js"
 import { reportSave } from "./save-feedback.js"
 export const channels = ["webPush", "discord", "webhook", "ntfy"]
 export const labels = { webPush: "Browser push", discord: "Discord", webhook: "General webhook", ntfy: "ntfy" }
+const RELAY_CONFIRM = {
+  relayEnroll: { title: "Enroll with this relay?", question: "Your phone destinations and alert details are shared with the relay operator.", label: "Enroll", danger: false },
+  relayRotate: { title: "Rotate the relay credential?", question: "This comma gets a new relay credential.", label: "Rotate", danger: false },
+  relayRevoke: { title: "Revoke relay access?", question: "Alerts stop until you enroll again.", label: "Revoke", danger: true },
+  relayForget: { title: "Forget the relay on this comma?", question: "This only clears it here. A copied credential is not revoked.", label: "Forget", danger: true },
+}
 export const alertTypes = [
   { key: "motion", label: "Motion & alarm notifications",
     description: "Notify when parked motion or an alarm is detected. Events and photos are still saved when off." },
@@ -71,10 +78,10 @@ export class NotificationClient {
 }
 
 export const SentryNotifications = {
-  components: { GxCollapse, GxNotice },
+  components: { GxCollapse, GxConfirmDialog, GxNotice },
   name: "SentryNotifications",
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  data: () => ({ nativePush: !!window.StarPilotApp?.sentryPush, pushState: {}, testingId: '', testPoll: null, relayUrl: '', enrollmentCode: '', relayConfirmed: false, channels, labels, alertTypes, notifications: null, notificationBusy: false, notificationTesting: false, notificationError: "",
+  data: () => ({ nativePush: !!window.StarPilotApp?.sentryPush, pushState: {}, testingId: '', testPoll: null, relayUrl: '', enrollmentCode: '', relayPending: null, channels, labels, alertTypes, notifications: null, notificationBusy: false, notificationTesting: false, notificationError: "",
     channelSetup: {},
     drafts: Object.fromEntries(channels.map(name => [name, { url: "", token: "" }])) }),
   created() { this.client = new NotificationClient({ publish: update => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
@@ -84,7 +91,10 @@ export const SentryNotifications = {
     this.start()
   },
   beforeUnmount() { clearInterval(this.testPoll); clearTimeout(this.testingTimer); this.client.stop(); clearInterval(this.poll); document.removeEventListener("visibilitychange", this.visibility) },
-  computed: { relay() { return this.notifications?.relayEnrollment?.supported ? this.notifications.relayEnrollment : null } },
+  computed: {
+    relay() { return this.notifications?.relayEnrollment?.supported ? this.notifications.relayEnrollment : null },
+    relayConfirm() { return RELAY_CONFIRM[this.relayPending] || null },
+  },
   methods: {
     reportSave,
     otherPhones() { return (this.notifications?.appSubscriptions || []).filter(phone => !this.pushState.id || phone.id !== this.pushState.id) },
@@ -110,12 +120,15 @@ export const SentryNotifications = {
       }
     },
     async enrollRelay() {
-      if (await this.client.run({ action: 'relayEnroll', url: this.relayUrl, invitation: this.enrollmentCode.trim(), confirmed: this.relayConfirmed })) {
-        this.enrollmentCode = ''; this.relayUrl = ''; this.relayConfirmed = false
+      if (await this.client.run({ action: 'relayEnroll', url: this.relayUrl, invitation: this.enrollmentCode.trim(), confirmed: true })) {
+        this.enrollmentCode = ''; this.relayUrl = ''
       }
     },
-    async relayAction(action) {
-      if (await this.client.run({ action, confirmed: this.relayConfirmed })) this.relayConfirmed = false
+    relayAction(action) { return this.client.run({ action, confirmed: true }) },
+    confirmRelay() {
+      const action = this.relayPending
+      this.relayPending = null
+      return action === 'relayEnroll' ? this.enrollRelay() : this.relayAction(action)
     },
     relayChip() {
       return ({ unenrolled: 'Not set up', enrolling: 'Setting up', enrolled: 'On', rotating: 'Updating', confirming: 'Updating', revoking: 'Paused', revoked: 'Off', actionRequired: 'Needs attention' })[this.relay?.state] || 'Unknown'
@@ -187,7 +200,7 @@ export const SentryNotifications = {
         <GxNotice tone="danger" v-if="notifications?.queueFull">The notification queue is full. Some events could not be queued.</GxNotice>
         <template v-if="notifications">
           <p class="gx-note">{{ notifications.deliverySemantics }}</p>
-          <section class="gx-card" aria-label="Notification alert types">
+          <section class="gx-sentry-group" aria-label="Notification alert types">
             <div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Alert types</span></div>
             <div class="gx-panel gx-stack">
               <div v-for="(alert, index) in alertTypes" :key="alert.key" class="gx-row" :class="{'gx-row--borderless': index === 0}">
@@ -197,8 +210,8 @@ export const SentryNotifications = {
               </div>
             </div>
           </section>
-          <section class="gx-card" aria-label="Galaxy App Alerts">
-            <div class="gx-section__header"><i class="bi bi-phone" aria-hidden="true"></i><span class="gx-section__title">Galaxy App Alerts</span><span v-if="relay" class="gx-chip">{{ relayChip() }}</span></div>
+          <section class="gx-sentry-group" aria-label="Galaxy App Alerts">
+            <div class="gx-section__header"><i class="bi bi-phone" aria-hidden="true"></i><span class="gx-section__title">Galaxy App Alerts</span><span v-if="relay" class="gx-pill">{{ relayChip() }}</span></div>
             <div class="gx-panel gx-stack">
               <p v-if="!nativePush" class="gx-note">App alerts can be set up and managed in the Galaxy app.</p>
               <template v-else>
@@ -212,7 +225,8 @@ export const SentryNotifications = {
                 <div class="gx-row__info gx-row__info--wide"><span class="gx-row__label">This phone</span><span class="gx-row__desc">{{ phoneStatus() }}</span></div>
                 <div class="gx-actions">
                   <button v-if="notifications.appPushAvailable && pushState.registered && pushState.id" type="button" class="gx-btn gx-btn--tonal" :disabled="!!testingId" @click="testPhone(pushState.id)">{{ testingId === pushState.id ? 'Testing…' : 'Send test' }}</button>
-                  <button type="button" class="gx-btn gx-btn--tonal" :disabled="!notifications.appPushAvailable" @click="togglePhone">{{ pushState.enabled ? 'Turn off' : 'Turn on' }}</button>
+                  <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Alerts on this phone" :checked="!!pushState.enabled" :disabled="!notifications.appPushAvailable"
+                    @change="$event.target.checked = !!pushState.enabled; togglePhone()"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
                 </div>
               </div>
               <div v-for="phone in otherPhones()" :key="phone.id" class="gx-row gx-row--wrap">
@@ -236,12 +250,12 @@ export const SentryNotifications = {
                         <label>One-time enrollment code <input v-model="enrollmentCode" class="gx-field" type="password" autocomplete="off"></label>
                       </div>
                     </template>
-                    <label><input type="checkbox" v-model="relayConfirmed"> Tick to enable the buttons below. Enrolling shares your phone destinations and alert details with the relay operator. Forget locally does not revoke a copied credential.</label>
+                    <p class="gx-note">Enrolling shares your phone destinations and alert details with the relay operator.</p>
                     <div class="gx-actions">
-                      <button v-if="['unenrolled', 'revoked'].includes(relay.state)" type="button" class="gx-btn gx-btn--tonal" :disabled="!relayConfirmed || !relayUrl || !enrollmentCode" @click="enrollRelay">Enroll with custom relay</button>
-                      <button v-if="relay.state === 'enrolled'" type="button" class="gx-btn gx-btn--tonal" :disabled="!relayConfirmed" @click="relayAction('relayRotate')">Rotate credential</button>
-                      <button v-if="!['unenrolled', 'revoked'].includes(relay.state)" type="button" class="gx-btn gx-btn--tonal" :disabled="!relayConfirmed" @click="relayAction('relayRevoke')">Revoke relay access</button>
-                      <button v-if="relay.state !== 'unenrolled'" type="button" class="gx-btn gx-btn--tonal" :disabled="!relayConfirmed" @click="relayAction('relayForget')">Forget locally</button>
+                      <button v-if="['unenrolled', 'revoked'].includes(relay.state)" type="button" class="gx-btn gx-btn--tonal" :disabled="!relayUrl || !enrollmentCode" @click="relayPending = 'relayEnroll'">Enroll with custom relay</button>
+                      <button v-if="relay.state === 'enrolled'" type="button" class="gx-btn gx-btn--tonal" @click="relayPending = 'relayRotate'">Rotate credential</button>
+                      <button v-if="!['unenrolled', 'revoked'].includes(relay.state)" type="button" class="gx-btn gx-btn--tonal" @click="relayPending = 'relayRevoke'">Revoke relay access</button>
+                      <button v-if="relay.state !== 'unenrolled'" type="button" class="gx-btn gx-btn--tonal" @click="relayPending = 'relayForget'">Forget locally</button>
                     </div>
                   </template>
                   <div v-if="!relay || relay.state === 'unenrolled'" class="gx-sentry-channel__fields">
@@ -257,11 +271,12 @@ export const SentryNotifications = {
             </div>
           </section>
           <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="client.run({action: 'test', target: 'all'})">Test all channels</button></div>
-          <section v-for="name in channels" :key="name" class="gx-card gx-sentry-channel">
+          <section v-for="name in channels" :key="name" class="gx-sentry-group gx-sentry-channel">
             <div class="gx-section__header"><i class="bi" :class="{webPush: 'bi-bell', discord: 'bi-discord', webhook: 'bi-link-45deg', ntfy: 'bi-broadcast'}[name]" aria-hidden="true"></i><span class="gx-section__title">{{ labels[name] }}</span>
-              <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="labels[name] + ' notifications'" :checked="channelExpanded(name)"
+              <label v-if="notifications.channels[name].configured" class="gx-switch"><input type="checkbox" role="switch" :aria-label="labels[name] + ' notifications'" :checked="notifications.channels[name].enabled"
                 :disabled="notificationBusy"
-                @change="$event.target.checked=channelExpanded(name); toggleChannel(name)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+                @change="$event.target.checked=notifications.channels[name].enabled; toggleChannel(name)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
+              <button v-else type="button" class="gx-btn gx-btn--text" :aria-expanded="!!channelSetup[name]" :disabled="notificationBusy" @click="toggleChannel(name)">{{ channelSetup[name] ? 'Cancel' : 'Set up' }}</button></div>
             <GxCollapse><div v-if="channelExpanded(name)" class="gx-panel gx-stack">
             <p class="gx-note" role="status">{{ notifications.channels[name].configured ? 'Configured' : 'Not configured' }}<template v-if="notifications.channels[name].configured && notifications.channels[name].lastState !== 'idle'">, last delivery {{ notifications.channels[name].lastState }}<template v-if="notifications.channels[name].pending">, {{ notifications.channels[name].pending }} pending</template></template></p>
             <GxNotice tone="danger" v-if="notifications.channels[name].lastError">Delivery status: {{ notifications.channels[name].lastError.replaceAll('_', ' ') }}</GxNotice>
@@ -275,9 +290,11 @@ export const SentryNotifications = {
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="!notifications.channels[name].enabled || !notifications.channels[name].configured" @click="test(name)">Send test</button>
             <button class="gx-btn gx-btn--tonal" type="button" @click="forget(name)">Forget configuration</button>
             </div></div></GxCollapse>
+            <div v-if="name === 'webPush' && notifications.subscriptionCount" class="gx-actions"><span class="gx-note">Subscribed browsers: {{ notifications.subscriptionCount }}</span>
+              <button v-for="(subscription, index) in notifications.subscriptions" :key="subscription.id" class="gx-btn gx-btn--tonal" type="button" @click="remove(subscription.id)">Remove browser {{ index + 1 }}</button></div>
           </section>
-          <div v-if="notifications.subscriptionCount" class="gx-actions"><span class="gx-note">Subscribed browsers: {{ notifications.subscriptionCount }}</span>
-            <button v-for="(subscription, index) in notifications.subscriptions" :key="subscription.id" class="gx-btn gx-btn--tonal" type="button" @click="remove(subscription.id)">Remove browser {{ index + 1 }}</button></div>
+          <GxConfirmDialog v-if="relayConfirm" labelledby="sentry-relay-confirm-title" :title="relayConfirm.title" :question="relayConfirm.question"
+            :confirm-label="relayConfirm.label" :danger="relayConfirm.danger" @cancel="relayPending = null" @confirm="confirmRelay" />
         </template>
       </template></div>
     </section>`,

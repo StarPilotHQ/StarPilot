@@ -215,7 +215,8 @@ class TestTeslaScreenIntegration(unittest.TestCase):
               published = {}
               new_message = messaging.new_message
               def stamped_message(service, size=None, *, factory=new_message, stamp=now, **kwargs):
-                return factory(service, size, **({'logMonoTime': stamp} | kwargs))
+                kwargs.setdefault('logMonoTime', stamp)
+                return factory(service, size, **kwargs)
               with patch('openpilot.selfdrive.car.card.messaging.drain_sock_raw', return_value=[b'can']), \
                    patch('openpilot.selfdrive.car.card.can_capnp_to_list', return_value=[(now, incoming)]), \
                    patch('openpilot.selfdrive.car.card.time.monotonic_ns', return_value=now), \

@@ -170,6 +170,18 @@ class TestRuntimeSnapshot(unittest.TestCase):
           self.assertEqual(onroad.speed_limit, baseline)
           self.assertEqual(onroad.weather_location, location)
 
+  def test_weather_location_follows_the_car_screen_toggle_over_the_comma_layout(self):
+    ui = ui_fake()
+    ui.sm.recv_frame['gpsLocationExternal'] = 3
+    fix = (NOW, NS(latitude=41.0, longitude=-87.0))
+    for comma, car, location in ((False, True, (41.0, -87.0)), (True, False, None)):
+      document = default_document()
+      document['layouts']['compact']['weather']['enabled'] = comma
+      with self.subTest(comma=comma, car=car), patch('openpilot.starpilot.ui.runtime_snapshot.read_customization', return_value=document), \
+           patch('openpilot.starpilot.gps.source.observation', return_value=fix):
+        onroad = RuntimeSnapshotAdapter(ui).build(ShellMode.ONROAD, now_ns=NOW, weather_enabled=car).onroad
+        self.assertEqual(onroad.weather_location, location)
+
   def vehicle_ui(self, **car_params):
     return vehicle_ui(self.enterContext(TemporaryDirectory()), **car_params)
 
@@ -699,6 +711,24 @@ class TestRuntimeSnapshot(unittest.TestCase):
     self.assertTrue(adapter.build(ShellMode.ONROAD, now_ns=NOW + 202_000_000).onroad.lead_indicator_source_fresh)
     ui.sm.valid["radarState"] = False
     self.assertFalse(adapter.build(ShellMode.ONROAD, now_ns=NOW + 202_000_000).onroad.lead_indicator_source_fresh)
+
+  def test_rivian_factory_acc_does_not_show_lateral_engagement(self):
+    with TemporaryDirectory() as tmp:
+      ui = vehicle_ui(tmp, brand="rivian", pcmCruise=True)
+      ui.sm.messages["carState"].cruiseState = NS(enabled=True)
+      ui.sm.messages["carState"].canValid, ui.sm.messages["carState"].canTimeout = True, False
+      ui.sm.messages["selfdriveState"].enabled = True
+      ui.sm.messages["selfdriveState"].state = "overriding"
+      ui.sm.messages["carControl"].latActive = False
+      adapter = RuntimeSnapshotAdapter(ui)
+      snapshot = adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad
+      self.assertTrue(snapshot.stock_cruise_active)
+      self.assertFalse(snapshot.model_confidence_engaged)
+      self.assertFalse(snapshot.model_confidence_overriding)
+      ui.sm.messages["carControl"].latActive = True
+      snapshot = adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad
+      self.assertTrue(snapshot.model_confidence_engaged)
+      self.assertTrue(snapshot.model_confidence_overriding)
 
   def test_stock_confidence_source_requires_current_post_start_model(self):
     ui = ui_fake()
@@ -1343,3 +1373,23 @@ def test_home_jetlink_model_name_and_gpu_share_existing_feed(phase, label, prese
   assert home.model_label == label
   assert home.gpu_present is present
   assert home.gpu_active is (phase == 'active')
+
+
+def test_destination_read_requires_current_navigation_messages():
+  ui = ui_fake()
+  ui.sm['deviceState'].startedMonoTime = 1
+  ui.params.values.update(NavigationEnabled='1', NavDestination={'latitude': 1., 'longitude': 2.})
+  adapter = RuntimeSnapshotAdapter(ui)
+  ui.params.get = Mock(wraps=ui.params.get)
+  assert adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.navigation is None
+  ui.sm.put('navInstruction', NS(maneuverPrimaryText='Turn left', maneuverType='turn', maneuverModifier='left',
+                                 maneuverDistance=20., distanceRemaining=200., timeRemaining=45.))
+  assert adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.navigation is None
+  route = NS(coordinates=[NS(latitude=0., longitude=0.), NS(latitude=1., longitude=2.)])
+  ui.sm.put('navRoute', route, frame=ui.started_frame)
+  assert adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.navigation is None
+  assert not any(call.args == ('NavDestination',) for call in ui.params.get.call_args_list)
+  ui.sm.put('navRoute', route)
+  assert adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.navigation.text == 'Turn left'
+  del ui.params.values['NavDestination']
+  assert adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.navigation is None

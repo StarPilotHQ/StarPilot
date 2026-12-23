@@ -22,15 +22,21 @@ void microsecond_timer_init(void) {
   MICROSECOND_TIMER->EGR = TIM_EGR_UG;
 }
 
-uint32_t microsecond_timer_get(void) {
+uint32_t board_microsecond_timer_get(void) {
   return MICROSECOND_TIMER->CNT;
 }
+
+#ifndef PAIRED_SAFETY
+uint32_t microsecond_timer_get(void) {
+  return board_microsecond_timer_get();
+}
+#endif
 
 // GTIM_SM_1: against the microsecond timer over two periods, one late interrupt can't fault
 // returns true on a fault, raised by the caller so each timer logs as its own site
 bool timer_check(timer_check_t *check, uint32_t *dt_out) {
   bool fault = false;
-  uint32_t now = microsecond_timer_get();
+  uint32_t now = board_microsecond_timer_get();
   if (check->prev_ts != 0U) {
     uint32_t dt = get_ts_elapsed(now, check->prev_ts);
     bool ok = (dt > 1900000U) && (dt < 2100000U);

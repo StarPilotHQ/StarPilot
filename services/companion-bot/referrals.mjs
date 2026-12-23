@@ -270,7 +270,12 @@ export async function referralStore(path,request,store,env){
   if(action==='move'&&previous?.state==='creating')return recoverMove(store,env,key,previous);
   // Leaving a report stops review reminders but still permits a later move.
   const canAct=record=>!record?.destination&&(['offering','pending'].includes(record?.state)||(action==='move'&&record?.state==='dismissed'));
-  if(!canAct(previous))return Response.json({message:'This referral has already been handled.'});
+  if(!canAct(previous)){
+    const by=previous?.actor&&id(previous.actor)?' by <@'+previous.actor+'>':'';
+    if(previous?.destination)return Response.json({message:'This referral was already moved to Companion support'+by+'. '+'[Open the Companion ticket]('+urlFor(previous.destination)+')'});
+    if(previous?.state==='dismissed')return Response.json({message:'This referral was already left in driving feedback'+by+'.'});
+    return Response.json({message:'This referral has already been handled.'});
+  }
   if(requested==='move')return Response.json({message:'Choose the Companion report type. This creates a Companion ticket and closes the driving thread.',chooseType:true});
   if(requested==='reviewType'&&!Object.hasOwn(drivingTypes,value))return Response.json({message:'Choose a valid report type.'});
   const [category,fixedPlatform]=requested==='reviewType'?drivingTypes[value]:[previous.category];

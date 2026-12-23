@@ -119,7 +119,78 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
       assert not keepalives
     if frame % 2 == 0:
       acc = next(data for address, data, _ in sends if address == 0x1a0)
-      assert bool((acc[8] >> 4) & 7) == (not brake and not cancel)
+      assert bool((acc[8] >> 4) & 7) == (not brake)
+
+
+@pytest.mark.parametrize("gas,long_active,mode", [(True, False, 2), (False, False, 0), (False, True, 1), (True, True, 2)])
+def test_wind_gas_override_keeps_acc_mode(gas, long_active, mode):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=15., vEgo=15., gearShifter="drive", gasPressed=gas,
+                               cruiseState={"available": True}).as_reader()
+  control = structs.CarControl(enabled=True, longActive=long_active)
+  control.cruiseControl.override = not long_active
+  control.actuators.accel = .5
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  for frame in range(100):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    for data in (data for address, data, _ in sends if address == 0x1a0):
+      assert (data[8] >> 4) & 7 == mode
+      if mode != 1:
+        assert ((data[17] & 7) << 8 | data[16]) == 1023 and ((data[18] << 4) | (data[17] >> 4)) == 1023
+
+
+def test_wind_echoed_acc_request_cancel_keeps_acc_active():
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=15., vEgo=15., gearShifter="drive",
+                               cruiseState={"available": True, "enabled": True}).as_reader()
+  control = structs.CarControl(enabled=True, longActive=True)
+  control.cruiseControl.cancel = True
+  control.actuators.accel = .5
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  frames = []
+  for frame in range(100):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    frames += [data for address, data, _ in sends if address == 0x1a0]
+  assert frames and all((data[8] >> 4) & 7 == 1 for data in frames)
+  assert ((frames[-1][17] & 7) << 8 | frames[-1][16]) - 1023 > 0
+
+
+def test_wind_stop_request_keeps_braking_until_held():
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=.2, vEgo=.2, gearShifter="drive",
+                               cruiseState={"available": True, "enabled": True}).as_reader()
+  control = structs.CarControl(enabled=True, longActive=True)
+  control.cruiseControl.cancel = True
+  control.actuators.accel = -1.
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.stopping
+  frames = []
+  for frame in range(300):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    frames += [data for address, data, _ in sends if address == 0x1a0]
+  stop_req = [data for data in frames if (data[8] >> 4) & 7 == 1 and data[23] & 1]
+  assert len(stop_req) > len(frames) // 2
+  assert all(((data[17] & 7) << 8 | data[16]) - 1023 < 0 for data in stop_req)
+
+
+@pytest.mark.parametrize("gas,brake,active", [(False, False, True), (True, False, True), (False, True, False)])
+def test_wind_keeps_steering_under_gas(gas, brake, active):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, vEgoRaw=15., vEgo=15., gearShifter="drive", gasPressed=gas, brakePressed=brake,
+                               cruiseState={"available": True}).as_reader()
+  control = structs.CarControl(enabled=True, latActive=True, longActive=not gas)
+  control.actuators.steeringAngleDeg = 1.
+  for frame in range(20):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+  lfa = [data for address, data, _ in sends if address == 0xcb]
+  assert lfa and ((lfa[-1][3] >> 4) == 2) == active
 
 
 class Batch(list):

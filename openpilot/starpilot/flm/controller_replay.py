@@ -514,6 +514,8 @@ def _run(
 
     effect_source = effect_trial if isinstance(effect_trial, EffectReplaySource) else EffectReplaySource(effect_trial)
     effect_source.begin_frame(int(values['control_frame']))
+  if getattr(controller, 'chronos_response', None) is not None:
+    controller.ch3_active = bool(values.get('ch3_active', False))
   controller.automatic_flm_effects = effect_source
   from contextlib import ExitStack
 
@@ -1730,7 +1732,7 @@ def factory_from_snapshot(data):
     from openpilot.starpilot.flm.runtime_adapter_registry import baseline_values, baseline_revision, selected_descriptor, selected_identity
 
     controller, _ = factory.create()
-    descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller)
+    descriptor = selected_descriptor(factory.cp, factory.interface_class(factory.cp), controller, expected_baseline=values['baseline_revision'])
     revision = baseline_revision(descriptor, baseline_values(controller))
     if (
       descriptor is None

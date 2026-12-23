@@ -53,7 +53,6 @@ class CabinCameraSetupDialog(BaseCabinCameraDialog):
 class TrainingGuidePreDMTutorial(NavScroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     continue_button = BigPillButton("next")
     continue_button.set_click_callback(continue_callback)
@@ -76,7 +75,6 @@ class TrainingGuidePreDMTutorial(NavScroller):
 class DMBadFaceDetected(NavScroller):
   def __init__(self):
     super().__init__()
-    self._scroller.set_grid(False)
 
     back_button = BigPillButton("back")
     back_button.set_click_callback(self.dismiss)
@@ -216,7 +214,6 @@ class TrainingGuideDMTutorial(NavWidget):
 class TrainingGuideRecordFront(NavScroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     def on_accept():
       live_params(ui_state.params).put_bool("RecordFront", True)
@@ -244,7 +241,6 @@ class TrainingGuideRecordFront(NavScroller):
 class TrainingGuideAttentionNotice(Scroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     continue_button = BigPillButton("next")
     continue_button.set_click_callback(continue_callback)
@@ -264,7 +260,6 @@ class TrainingGuideAttentionNotice(Scroller):
 class TrainingGuideEngage(NavScroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     continue_button = BigPillButton("next")
     continue_button.set_click_callback(continue_callback)
@@ -288,7 +283,6 @@ class TrainingGuideEngage(NavScroller):
 class TrainingGuideLaneChange(NavScroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     continue_button = BigPillButton("next")
     continue_button.set_click_callback(continue_callback)
@@ -307,7 +301,6 @@ class TrainingGuideLaneChange(NavScroller):
 class TrainingGuideMaxSpeed(NavScroller):
   def __init__(self, continue_callback: Callable[[], None]):
     super().__init__()
-    self._scroller.set_grid(False)
 
     continue_button = BigPillButton("next")
     continue_button.set_click_callback(continue_callback)
@@ -345,7 +338,6 @@ class TrainingGuide(NavWidget):
 class TermsPage(Scroller):
   def __init__(self, on_accept, on_decline):
     super().__init__()
-    self._scroller.set_grid(False)
 
     self._accept_button = BigConfirmationCircleButton("accept\nterms", gui_app.texture("icons_mici/setup/driver_monitoring/dm_check.png", 64, 64), on_accept)
     self._decline_button = BigConfirmationCircleButton("decline &\nuninstall", gui_app.texture("icons_mici/setup/cancel.png", 64, 64), on_decline,

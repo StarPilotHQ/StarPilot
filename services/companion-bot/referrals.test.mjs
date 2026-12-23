@@ -96,6 +96,8 @@ test('leave as is and unauthorized clicks never write to the original forum',asy
   const res=await referralStore('/referrals/action',{json:()=>({action:'leave',source:sample,actor:'987654321987654321'})},store,env);
   assert.match((await res.json()).message,/Left in driving feedback.*Move to Companion Logs/);
   assert.equal(rows.get('report:'+sample).state,'dismissed');
+  const again=await referralStore('/referrals/action',{json:()=>({action:'leave',source:sample,actor:'123456789123456789'})},store,env);
+  assert.match((await again.json()).message,/already left in driving feedback by <@987654321987654321>/);
 });
 
 test('Move closes only after registration and retries the same destination on a Discord failure',async t=>{
@@ -139,7 +141,7 @@ test('Move closes only after registration and retries the same destination on a 
   assert.match((await (await click()).json()).message,/Driving thread closed/);
   await click();
   const afterMove=action=>referralStore('/referrals/action',{json:()=>({action,value:'controller',source,actor:'987654321987654321'})},store,env);
-  assert.match((await (await afterMove('leave')).json()).message,/already been handled/);
+  assert.match((await (await afterMove('leave')).json()).message,/already moved to Companion support.*discord.com\/channels/);
   assert.match((await (await afterMove('reviewType')).json()).message,/Driving thread closed/);
   assert.equal(rows.get('report:'+source).destination,destination);
   assert.equal(rows.get('report:'+source).state,'moved');

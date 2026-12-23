@@ -26,6 +26,7 @@ class EsimNetworkButton(BigButton):
 
   def _update_state(self):
     super()._update_state()
+    self.disabled_reason = "This device does not support eSIM. Use Wi-Fi to connect."
     self.set_enabled(self._cellular_manager.is_euicc is not False)
     text, value, icon = self._compute_state()
     self.set_text(text)

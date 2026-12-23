@@ -4,7 +4,7 @@ The producer owns freshness and units. A missing observation is never inferred
 from a zero-valued speed or a default-initialized message.
 """
 
-from openpilot.starpilot.ui.onroad_customization import PROFILES, cluster_box, compact_cluster, default_document, offset, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import PROFILES, default_document, offset, placement, widget_size
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -237,6 +237,7 @@ class OnroadState:
   force_stop: bool = False  # Enhanced Stop is braking for, or holding at, a stop
   customization: dict = field(default_factory=default_document)
   wheel_acceleration: float | None = None
+  brake_lights: bool = False
   wheel_rotation: float = 0.0
   torque_source_available: bool = True
   torque_drive_frame: int | None = None
@@ -264,14 +265,6 @@ class OnroadState:
   speed_display_offset_percent: float = 0.0
   horizon_layout: bool = False
   resume_kph: float | None = None
-
-  @property
-  def signal_prompt(self) -> NavigationDisplay | None:
-    nav = self.navigation
-    if (nav is None or not nav.signal_side or nav.arrived or nav.distance_m <= 0 or self.reversing or self.reverse_driver_camera or
-        self.alert.size != AlertSize.NONE or self.alert.critical or self.alert.user_prompt or self.alert.visual_alert):
-      return None
-    return nav
 
   @property
   def display_speed_mps(self) -> float | None:
@@ -453,12 +446,14 @@ def personality_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
     return None
   width, height = widget_size(state.customization, profile, 'following_distance')
   x, y = position['x'], position['y']
-  if profile == Profile.COMPACT and compact_cluster(state.customization):
-    x, y, width, height = cluster_box(state.customization, 'following_distance')
-    return x, y, x + width, y + height
-  if profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'following_distance') == (0, 0):
-    cx = state.viewport_width - 148 if state.right_hand_drive else 148
-    return cx - width / 2, 920 - height / 2, cx + width / 2, 920 + height / 2
+  if profile == Profile.LARGE and state.horizon_layout:
+    if state.right_hand_drive and offset(state.customization, profile, 'following_distance') == (0, 0):
+      cx, cy = state.viewport_width - 148, 920
+    else:
+      # The expanded 170 x 480 stack starts 25 px left and 279 px above the saved widget.
+      cx = max(115, min(x + 60, state.viewport_width - 115))
+      cy = max(425, min(y + 116, 965))
+    return cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2
   if profile == Profile.LARGE and state.right_hand_drive:
     widgets = PROFILES['large']['widgets']
     monitor = placement(state.customization, profile, 'driver_monitor')
@@ -482,13 +477,7 @@ class OnroadInput:
     self._sign_press: tuple[tuple, tuple] | None = None
     self._personality_press: tuple[float, float, int | None, tuple] | None = None
     self._prompt: tuple | None = None
-    # Set by the screen that can draw the 3D drive render: True for a state whose layout widgets are not drawn,
-    # so their places take no taps.
-    self.widgets_hidden: Callable[[OnroadState], bool] | None = None
     self.rail_target: Callable | None = None
-
-  def _widgets_hidden(self, state: OnroadState) -> bool:
-    return self.widgets_hidden is not None and self.widgets_hidden(state) is True
 
   def _pending_context(self, state: OnroadState) -> tuple | None:
     obs = state.speed_limit
@@ -497,7 +486,7 @@ class OnroadInput:
     return None
 
   def _personality_target(self, state: OnroadState) -> tuple | None:
-    if (self._widgets_hidden(state) or not state.camera_available or state.quick_select_open or
+    if (not state.camera_available or state.quick_select_open or
         state.alert.size != AlertSize.NONE and not is_personality_notice(state.alert) or
         state.stock_cruise_active or state.stock_cruise_configured or
         self.profile == Profile.COMPACT and state.reversing and state.appearance.camera_view != CameraViewChoice.NONE):
@@ -537,7 +526,7 @@ class OnroadInput:
       self._personality_press = x, y, state.drive_frame, bounds
       return
     # Only the large-profile wheel is an experimental-mode touch target.
-    if self.profile != Profile.LARGE or self._widgets_hidden(state):
+    if self.profile != Profile.LARGE:
       self.cancel()
       return
     inside = _inside_widget(x, y, state, "steering_wheel", (1588, 75, 1780, 267))
@@ -565,8 +554,6 @@ class OnroadInput:
       if not in_control:
         self.cancel()
       return
-    if self._press and self._widgets_hidden(state):
-      self._press = None  # the wheel went out of sight under the finger
     if self._press:
       px, py, previous, token = self._press
       if (abs(x - px) > self.slop or abs(y - py) > self.slop or not (_inside_widget(x, y, state, "steering_wheel", (1588, 75, 1780, 267)))

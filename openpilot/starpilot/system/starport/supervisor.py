@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import errno
 import ipaddress
-import math
 import socket
 import ssl
 import threading
@@ -13,7 +12,6 @@ import time
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from openpilot.common.hardware import COMMA_HARDWARE
@@ -21,7 +19,7 @@ from openpilot.starpilot.system.starport import (car_profiles, device_health, he
                                                  reachability, setup_ladder)
 from openpilot.starpilot.system.starport import reconnect_notice
 from openpilot.starpilot.system.starport.adapter_syslog import AdapterSyslog
-from openpilot.starpilot.system.starport.auto_connect import TABLET_STOP_HOLD, AutoConnectPolicy
+from openpilot.starpilot.system.starport.auto_connect import AutoConnectPolicy
 from openpilot.starpilot.system.starport.bootstrap import MODERN_MAJOR, NAMES, BootstrapError, BootstrapTimeout, WirelessBootstrap
 from openpilot.starpilot.system.starport.bugsink_report import PairingAttempt
 from openpilot.starpilot.system.starport.event_log import EventLog
@@ -45,7 +43,6 @@ from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_
                                                          ProjectionSession, SharedRadioStall, next_tls_style)
 
 BACKOFF_SECONDS = (2.0, 4.0, 8.0, 15.0, 30.0)
-TABLET_RETRY_SECONDS = 1.0   # tablet modes: the tablet redials us, so the listener must be back almost at once
 STABLE_SESSION_SECONDS = 30.0
 WIFI_RECOVER_RETRY_S = 30.0
 DEDICATED_STRIKES = 2         # sessions where aa0 failed but wlan0 joined, before a car stays on wlan0
@@ -58,8 +55,6 @@ TCP_ATTEMPTS = 6
 PATIENT_TCP_SECONDS = 60.0  # owner toggle: keep retrying a refused projection connection this long
 STANDARD_AA_PORT = 5288
 VERSION_WAIT_SECONDS = 90.0
-ENCODER_RECOVERIES = 3       # hardware encoder reopens allowed per window before the session is torn down
-ENCODER_RECOVERY_WINDOW = 10.0
 CAR_LINK_HOLD = 10.0         # a hands-free connection from the car counts as "car present" this long
 HANGUP_PROMPT = 6            # early hang-ups in a row before an unofficial dongle is asked to restart
 DONGLE_RESTART_WAIT = 300.0  # longest wait for that restart
@@ -274,8 +269,7 @@ class Supervisor:
 
   def user_stop(self) -> None:
     """Stop pressed: also holds auto-connect off until the next drive."""
-    tablet = self.config["connection"] in ("headunitpad", "openheadunit")
-    self.auto.manual_stop(self._session_alive(), time.monotonic(), TABLET_STOP_HOLD if tablet else None)
+    self.auto.manual_stop(self._session_alive())
     self.stop()
 
   def set_auto_connect(self, enabled: bool) -> None:
@@ -583,8 +577,6 @@ class Supervisor:
       if self._thread is not None and self._thread.is_alive():
         raise RuntimeError("Stop Android Auto before changing the connection")
       self.config["connection"] = connection
-      if connection in ("headunitpad", "openheadunit"):
-        self.config["auto_connect"] = True
       identity_store.save_config(self.config)
     self.log("connection_selected", connection=connection)
 
@@ -869,21 +861,6 @@ class Supervisor:
       action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=False, ready=True, running=self._session_alive())
       self._apply_auto_action(now, action, onroad)
       return
-    if config["connection"] in ("headunitpad", "openheadunit") and self._projection_enabled():
-      if not config["auto_connect"]:
-        self._auto_note("auto_connect_off")
-        return
-      if self._bluez is not None and not self._session_alive():
-        self._release_phone()
-      onroad = self._onroad()
-      running = self._session_alive()
-      action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=True, ready=True, running=running)
-      if action is None and not running:
-        self._auto_note("held_after_stop" if self.auto.suppressed else "waiting_after_refusal")
-      else:
-        self._auto_note("")
-      self._apply_auto_action(now, action, onroad)
-      return
     if not (self._projection_enabled() and config["auto_connect"] and config["connection"] == "wireless" and address):
       if self._bluez is not None and not self._session_alive() and not self._pairing_active():
         self._release_phone()  # drop a standby gateway left from before auto-connect was turned off
@@ -919,12 +896,6 @@ class Supervisor:
                               ready=adapter_ready and bool(device and device["paired"]) and
                               (not companion or config.get('companion_learned') or car_link), running=running)
     self._apply_auto_action(now, action, onroad)
-
-  def _auto_note(self, reason: str) -> None:
-    if reason != getattr(self, "_auto_reason", ""):
-      self._auto_reason = reason
-      if reason:
-        self.log("auto_connect_skipped", reason=reason, connection=self.config["connection"])
 
   def _apply_auto_action(self, now: float, action: str | None, onroad: bool) -> None:
     if action == "start":
@@ -1208,8 +1179,7 @@ class Supervisor:
       raise BluetoothRejected('Galaxy session expired', code='session_expired')
     if lease is not None and not lease.released and lease.session is not None:
       raise BluetoothRejected('Finish Android Auto pairing first', code='busy')
-    tablet = self.config["connection"] in ("headunitpad", "openheadunit")
-    self.auto.manual_stop(self._session_alive(), time.monotonic(), TABLET_STOP_HOLD if tablet else None)
+    self.auto.manual_stop(self._session_alive())
     self.stop()
     if self._session_alive():
       raise BluetoothRejected('Android Auto is still stopping', code='busy')
@@ -1539,8 +1509,6 @@ class Supervisor:
         delay = reachability.retry_delay(reach, attempt, delay)
         if peer_stopped:
           delay = max(delay, PEER_STOP_RETRY_SECONDS)  # the car ended projection itself; do not bounce straight back
-        if connection in ("headunitpad", "openheadunit"):
-          delay = TABLET_RETRY_SECONDS
         self._set(state="backoff", attempt=attempt, retry_in=delay, mode=None, handshake_step="")
         try:
           self._wait_backoff(delay, car_can_wake=wireless and not peer_stopped)
@@ -2346,8 +2314,6 @@ class Supervisor:
       if session.focused:
         source.demand(1.0)
       else:
-        # Frames are requested only while focused. Give the renderer its normal grace period on return.
-        last_fresh = now
         source.release_demand()
       touch = getattr(session, "touch", None)
       if touch is not None:
@@ -2393,8 +2359,6 @@ class Supervisor:
           # The UI stopped producing frames (e.g. the offroad render budget ran
           # out). Say so on the car instead of freezing on an old image.
           text = "Starting StarPilot" if source.waiting_for_first_frame else "StarPilot display unavailable"
-          if last_unavailable < last_fresh:
-            self.log("projection_frame_gap", view=source.label, gap_ms=round((now - last_fresh) * 1000))
           if text not in unavailable:
             unavailable[text] = self._unavailable_frame(source.request, text)
           encoded = self._encode(encoder, encoder.encode_rgba, unavailable[text], True, recoveries)
@@ -2433,101 +2397,4 @@ class Supervisor:
         # Nothing was read from the car meanwhile: pings, focus and ACKs all waited on this pass.
         self.log("stream_stall", ms=round(spent * 1000), focused=session.focused, pending=session.unacked)
 
-  def _encode(self, encoder, encode, data: bytes, keyframe: bool, recoveries: list[float]) -> tuple[bytes, bool] | None:
-    """Encode one frame. When the hardware encoder fails (the shared VPU stalled past the
-    deadline), reopen it and drop this frame instead of tearing down the whole session:
-    the next frame is an IDR, and the car waits 3 s for video before taking its screen back.
-    Repeated failures still end the attempt, which reconnects from scratch."""
-    started = time.monotonic()
-    try:
-      return encode(data, keyframe=keyframe)
-    except Exception as error:
-      failed = time.monotonic()
-      recent = sum(1 for at in recoveries if failed - at <= ENCODER_RECOVERY_WINDOW)
-      reopen = getattr(encoder, "reopen", None)  # libx264 has nothing to reopen
-      if reopen is None or recent >= ENCODER_RECOVERIES:
-        self.log("encoder_failed", error=str(error), encode_ms=round((failed - started) * 1000), recent_recoveries=recent)
-        raise
-      try:
-        reopen()
-      except Exception as reopen_error:
-        self.log("encoder_reopen_failed", error=str(error), reopen_error=str(reopen_error))
-        raise error from reopen_error
-      recoveries.append(failed)
-      self.log("encoder_recovered", error=str(error), encode_ms=round((failed - started) * 1000),
-               reopen_ms=round((time.monotonic() - failed) * 1000), recent_recoveries=recent + 1, total=len(recoveries))
-      return None
-
-  @staticmethod
-  def _unavailable_frame(request: FrameRequest | None, text: str) -> bytes:
-    assert request is not None
-    try:
-      from PIL import Image, ImageDraw, ImageFont
-      from openpilot.common.basedir import BASEDIR
-
-      base = Path(BASEDIR) / "openpilot"
-      logo_path = base / "selfdrive" / "assets" / "images" / "starpilot_logo.png"
-      brand_font_path = base / "starpilot" / "ui" / "assets" / "fonts" / "Sora[wght].ttf"  # the logo wordmark's font
-      fallback_font_path = base / "selfdrive" / "assets" / "fonts" / "Inter-Black.ttf"  # if Sora cannot be set to weight 800
-
-      bg_color = (10, 10, 22, 255)  # Cosmic void #0a0a16
-      canvas = Image.new("RGBA", (request.width, request.height), bg_color)
-
-      # Text is drawn at 4x and shrunk: at car-screen sizes Sora's round letters (S, a, o) dip about half a
-      # pixel below the baseline, which renders as a 1 px step and makes the bottoms look crooked.
-      supersample = 4
-      font_size = max(18, min(64, int(request.height * 0.06)))
-      try:
-        font = ImageFont.truetype(str(brand_font_path), font_size * supersample)
-        font.set_variation_by_axes([800])
-      except Exception:
-        font = None
-      try:
-        font = font or ImageFont.truetype(str(fallback_font_path), font_size * supersample)
-      except Exception:
-        font, supersample = ImageFont.load_default(), 1
-
-      bbox = font.getbbox(text)
-      text_w = math.ceil((bbox[2] - bbox[0]) / supersample)
-      text_h = math.ceil((bbox[3] - bbox[1]) / supersample)
-
-      gap = max(12, int(request.height * 0.04))
-      target_logo_h = int(min(request.height * 0.42, request.width * 0.35))
-      visible_top, visible_h = 0, request.height
-      if request.content_top not in (None, request.margin_h // 2, request.margin_h - request.margin_h // 2):
-        visible_top, visible_h = request.content_top, request.height - request.margin_h  # uneven margins: center in what the car shows
-
-      if logo_path.exists() and target_logo_h > 20:
-        logo = Image.open(logo_path).convert("RGBA")
-        logo_w = int(logo.width * (target_logo_h / logo.height))
-        logo_resized = logo.resize((logo_w, target_logo_h), Image.Resampling.LANCZOS)
-        total_h = target_logo_h + gap + text_h
-        start_y = visible_top + max(8, (visible_h - total_h) // 2)
-        logo_x = (request.width - logo_w) // 2
-        canvas.paste(logo_resized, (logo_x, int(start_y)), logo_resized)
-        text_y = start_y + target_logo_h + gap
-      else:
-        text_y = visible_top + (visible_h - text_h) // 2
-
-      text_x = (request.width - text_w) // 2
-      layer = Image.new("RGBA", ((text_w + 1) * supersample, (text_h + 1) * supersample), (0, 0, 0, 0))
-      draw = ImageDraw.Draw(layer)
-      origin = (-bbox[0], -bbox[1])
-      draw.text((origin[0] + supersample, origin[1] + supersample), text, font=font, fill=(30, 20, 50, 180))  # 1 px shadow
-      draw.text(origin, text, font=font, fill=(250, 248, 255, 255))
-      layer = layer.resize((text_w + 1, text_h + 1), Image.Resampling.LANCZOS)
-      canvas.alpha_composite(layer, (int(text_x), int(text_y)))
-      return canvas.tobytes()
-    except Exception:
-      try:
-        import cv2
-        import numpy as np
-        image = np.zeros((request.height, request.width, 4), np.uint8)
-        image[..., 3] = 255
-        scale = request.height / 480
-        size = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, max(1, int(2 * scale)))[0]
-        cv2.putText(image, text, ((request.width - size[0]) // 2, (request.height + size[1]) // 2), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, (255, 255, 255, 255), max(1, int(2 * scale)), cv2.LINE_AA)
-        return image.tobytes()
-      except Exception:
-        return bytes(request.width * request.height * 4)
+  from openpilot.starpilot.system.starport.video_output import _encode as _encode, _unavailable_frame as _unavailable_frame

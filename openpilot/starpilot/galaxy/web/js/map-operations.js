@@ -420,8 +420,8 @@ export const MapOperationsPanel = {
       </div>
       <GxDialog v-if="review" :inert="busy" labelledby="gx-map-operations-confirm-title" @close="review=null"><h3 id="gx-map-operations-confirm-title">Add Offline Coverage?</h3>
           <p><strong>{{ review.region.name }}</strong> covers an approximate rectangle ({{ formatBounds(review.region.bounds) }}), {{ review.region.groups }} groups. This can transfer up to {{ formatBytes(catalog.maxTransferBytes) }} and use up to {{ formatBytes(catalog.maxNewDiskBytes) }} of new disk space. Existing regions are kept; overlapping areas are refreshed. The combined map is selected for the next map service start.</p>
-          <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="review=null">Cancel</button>
-            <button type="button" class="gx-btn" :disabled="running || !operation" @click="confirm">Start download</button></div>
+          <template #actions><button type="button" class="gx-btn gx-btn--text" @click="review=null">Cancel</button>
+            <button type="button" class="gx-btn" :disabled="running || !operation" @click="confirm">Start download</button></template>
         </GxDialog>
     </section>`,
 }

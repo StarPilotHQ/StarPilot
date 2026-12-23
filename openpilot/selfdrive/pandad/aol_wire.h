@@ -44,6 +44,7 @@ struct AolSafetyWireFields {
   std::string panda_serial;
   std::string axis_session_id;
   AolPandaStateSnapshot inventory;
+  bool tesla_coop_takeover = false;
 };
 
 inline std::vector<uint8_t> encode_aol_safety_wire(const AolSafetyWireFields &fields) {
@@ -56,6 +57,7 @@ inline std::vector<uint8_t> encode_aol_safety_wire(const AolSafetyWireFields &fi
   capnp::MallocMessageBuilder builder;
   auto out = builder.initRoot<cereal::AolAxisState::SafetyWire>();
   out.setKind(1U);
+  out.setTeslaCoopTakeover(fields.tesla_coop_takeover);
   out.setVersion(2U);
   out.setProtocolVersion(fields.protocol_version);
   out.setCompatible(fields.compatible);

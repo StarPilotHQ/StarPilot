@@ -2,7 +2,7 @@ import { WikiHelp } from "./wiki-help.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
-import { StarPortLogsFeed, LogJobClient, BUNDLE_URL, fileUrl, outcomeLabel, view3dTitle } from "./starport-logs.js"
+import { StarPortLogsFeed, LogJobClient, BUNDLE_URL, fileUrl, outcomeLabel } from "./starport-logs.js"
 import { requestJson } from "./startup.js"
 import { connectionError } from "./polling.js"
 
@@ -23,7 +23,7 @@ export const LOG_TOPICS = [
     placeholder: "What happened on the car screen?",
     whatWeNeed: "Try connecting to your car once first so the attempt is recorded, then describe what happened on your car screen.",
     extraHint: "",
-    attaches: "Last 20 StarPort sessions, StarPort settings, renderer logs, the 3D Live View log, and masked device snapshot.",
+    attaches: "Last 20 StarPort sessions, StarPort settings, renderer logs, and masked device snapshot.",
   },
   {
     id: "connection",
@@ -156,28 +156,6 @@ export class LogStageClient extends LogJobClient {
 }
 
 export async function captureZip(kind, { fetcher = (...args) => fetch(...args), unauthorized = () => {}, request = {} } = {}) {
-  if (kind === "starport") {
-    const response = await fetcher(BUNDLE_URL, {
-      signal: request.signal, cache: "no-store", credentials: "same-origin", redirect: "error",
-    })
-    if (response.status === 401) {
-      unauthorized()
-      return null
-    }
-    if (response.status !== 200) {
-      throw new Error(`StarPort ZIP unavailable (HTTP ${response.status}). Check the comma connection and try again.`)
-    }
-    const blob = await response.blob()
-    // The device writes a ZIP with no archive comment. Reject a truncated transfer before sharing it.
-    const header = await blob.slice(0, 4).arrayBuffer()
-    const end = await blob.slice(-22).arrayBuffer()
-    if (blob.size < 26 || new DataView(header).getUint32(0) !== 0x504b0304 || new DataView(end).getUint32(0) !== 0x504b0506) {
-      throw new Error("Incomplete StarPort ZIP. Try again.")
-    }
-    const disposition = response.headers.get("content-disposition") || ""
-    const name = /filename="(starpilot-starport-logs-\d{8}-\d{6}\.zip)"/i.exec(disposition)
-    return { blob, filename: name?.[1] || "starpilot-starport-logs.zip" }
-  }
   const controller = kind === "controller"
   const endpoint = controller ? "./api/controllers/log/capture" : "./api/local-access/capture"
   try {
@@ -204,18 +182,15 @@ export async function captureZip(kind, { fetcher = (...args) => fetch(...args), 
 
 export async function downloadCaptureZip(kind, options = {}) {
   const result = await captureZip(kind, options)
-  if (!result || options.request?.signal?.aborted) return false
+  if (!result) return false
   const url = URL.createObjectURL(result.blob)
   const link = document.createElement("a")
   link.href = url
   link.download = result.filename
   document.body.appendChild(link)
-  try {
-    link.click()
-  } finally {
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
   return true
 }
 
@@ -231,7 +206,7 @@ export const LogHelp = {
     return {
       selected: KINDS.includes(this.topic) ? this.topic : "starport",
       stage: { state: "idle", message: "", claimUrl: "", kind: "", available: true, fork: false, repo: "", noteLimit: NOTE_LIMIT, modelLimit: MODEL_LIMIT, error: "" },
-      starportLogs: { sessions: [], others: [], view3d: [], navModel: [], status: "idle", error: "" },
+      starportLogs: { sessions: [], others: [], status: "idle", error: "" },
       sessionsOpen: false,
       bluetooth: bluetoothConnection(),
       notes: { starport: "", connection: "", controller: "" },
@@ -245,6 +220,7 @@ export const LogHelp = {
   computed: {
     topics() { return LOG_TOPICS },
     currentTopic() { return LOG_TOPICS.find(item => item.id === this.selected) || LOG_TOPICS[0] },
+    bundleUrl() { return BUNDLE_URL },
     currentNote() { return this.notes[this.selected] || "" },
     canSend() {
       if (!this.currentNote.trim()) return false
@@ -298,7 +274,6 @@ export const LogHelp = {
       }
     },
     selected(next) {
-      this.zipSignal?.abort()
       this.zipError = ""
       this.stage.error = ""
       if (next !== "starport") this.starportFeed.stop()
@@ -310,7 +285,6 @@ export const LogHelp = {
     outcomeLabel,
     reportDate(seconds) { return new Date(seconds * 1000).toLocaleString() },
     reportSize(bytes) { return `${(bytes / 1024).toFixed(1)} KiB` },
-    view3dTitle,
     selectTopic(id) {
       this.selected = id
     },
@@ -329,7 +303,7 @@ export const LogHelp = {
       await this.stageClient.stage(payload)
     },
     async saveZip() {
-      if (this.zipBusy || this.stage.state === "staging") return
+      if (this.zipBusy || this.selected === "starport") return
       this.zipSignal?.abort()
       const controller = new AbortController()
       this.zipSignal = controller
@@ -338,7 +312,7 @@ export const LogHelp = {
       try {
         await downloadCaptureZip(this.selected, { unauthorized: this.unauthorized, request: { signal: controller.signal } })
       } catch (error) {
-        if (!controller.signal.aborted && error?.name !== "AbortError") this.zipError = error?.message || "Could not prepare diagnostic ZIP."
+        if (error?.name !== "AbortError") this.zipError = error?.message || "Could not prepare diagnostic ZIP."
       } finally {
         if (this.zipSignal === controller) {
           this.zipSignal = null
@@ -356,7 +330,7 @@ export const LogHelp = {
     <section class="gx-settings gx-log-help" aria-labelledby="gx-log-help-title">
       <header class="gx-settings__header gx-page-header">
         <div>
-          <h2 id="gx-log-help-title">Send logs &amp; get help</h2>
+          <h1 id="gx-log-help-title">Send logs &amp; get help</h1>
           <p>Choose what you're sending logs for. Your comma prepares the logs and hands off once to Discord.</p>
         </div>
         <WikiHelp path="/logs/help" />
@@ -421,8 +395,8 @@ export const LogHelp = {
             <div v-if="selected === 'connection'" class="gx-log-help__group" role="group" aria-label="Phone type">
               <label class="gx-log-help__label">Phone</label>
               <div class="gx-log-help__pills">
-                <button type="button" class="gx-chip" :class="{ 'gx-chip--selected': phone === 'ios' }" :aria-pressed="phone === 'ios'" @click="phone = 'ios'">iPhone</button>
-                <button type="button" class="gx-chip" :class="{ 'gx-chip--selected': phone === 'android' }" :aria-pressed="phone === 'android'" @click="phone = 'android'">Android</button>
+                <button type="button" class="gx-chip" :aria-pressed="phone === 'ios'" @click="phone = 'ios'">iPhone</button>
+                <button type="button" class="gx-chip" :aria-pressed="phone === 'android'" @click="phone = 'android'">Android</button>
               </div>
             </div>
 
@@ -435,9 +409,9 @@ export const LogHelp = {
             <div class="gx-log-help__group">
               <label class="gx-log-help__label" for="gx-log-help-note">What happened?</label>
               <div class="gx-starport-send__field">
-                <input id="gx-log-help-note" class="gx-field" type="text" :value="currentNote" :maxlength="stage.noteLimit"
+                <textarea id="gx-log-help-note" class="gx-field" rows="2" :value="currentNote" :maxlength="stage.noteLimit"
                   :placeholder="currentTopic.placeholder" :disabled="stage.state === 'staging'"
-                  @input="updateNote($event.target.value)" @keydown.enter="submitReport">
+                  @input="updateNote($event.target.value)" @keydown.enter.exact.prevent="submitReport"></textarea>
                 <span class="gx-starport-send__count" aria-live="polite">{{ currentNote.length }}/{{ stage.noteLimit }}</span>
               </div>
             </div>
@@ -454,7 +428,10 @@ export const LogHelp = {
                 <span>{{ stage.state === 'staging' ? (stage.message || 'Uploading logs') + '…' : currentTopic.cta }}</span>
               </button>
               <template v-if="!bluetooth">
-                <button type="button" class="gx-btn gx-btn--tonal" :disabled="zipBusy || stage.state === 'staging'" @click="saveZip">
+                <a v-if="selected === 'starport'" class="gx-btn gx-btn--tonal" :href="bundleUrl" download>
+                  <i class="bi bi-download" aria-hidden="true"></i><span>Download ZIP instead</span>
+                </a>
+                <button v-else type="button" class="gx-btn gx-btn--tonal" :disabled="zipBusy || stage.state === 'staging'" @click="saveZip">
                   <i class="bi bi-download" aria-hidden="true"></i><span>{{ zipBusy ? 'Preparing ZIP…' : 'Download ZIP instead' }}</span>
                 </button>
               </template>
@@ -467,7 +444,7 @@ export const LogHelp = {
           </template>
 
           <details v-if="selected === 'starport'" class="gx-log-help__sessions gx-disclosure" @toggle="onSessionsToggle">
-            <summary>Individual log files</summary>
+            <summary>Individual session files</summary>
             <div class="gx-stack gx-log-help__sessions-body">
               <div class="gx-actions">
                 <button type="button" class="gx-btn gx-btn--tonal" @click="starportFeed.load()"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Refresh</span></button>
@@ -490,24 +467,6 @@ export const LogHelp = {
                 <div class="gx-starport-log-list">
                   <article v-for="log in starportLogs.others" :key="log.name" class="gx-card gx-starport-log gx-list-row">
                     <div class="gx-starport-log__body"><strong>{{ log.name }}</strong><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
-                    <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
-                  </article>
-                </div>
-              </template>
-              <template v-if="starportLogs.status === 'ready' && starportLogs.view3d.length">
-                <h4 class="gx-starport-logs__section-title">3D Live View logs</h4>
-                <div class="gx-starport-log-list">
-                  <article v-for="log in starportLogs.view3d" :key="log.name" class="gx-card gx-starport-log">
-                    <div class="gx-starport-log__body"><strong>{{ view3dTitle(log.name) }}</strong><span>{{ log.name }}</span><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
-                    <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
-                  </article>
-                </div>
-              </template>
-              <template v-if="starportLogs.status === 'ready' && starportLogs.navModel.length">
-                <h4 class="gx-starport-logs__section-title">Nav model logs</h4>
-                <div class="gx-starport-log-list">
-                  <article v-for="log in starportLogs.navModel" :key="log.name" class="gx-card gx-starport-log">
-                    <div class="gx-starport-log__body"><strong>{{ view3dTitle(log.name) }}</strong><span>{{ log.name }}</span><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
                     <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
                   </article>
                 </div>

@@ -134,3 +134,99 @@ class TestIoniq6EngagementMessages(unittest.TestCase):
       angle.flags |= int(HyundaiFlags.CANFD_ANGLE_STEERING)
       packets = create_steering_messages(CANPacker(DBC[cp.carFingerprint][Bus.pt]), angle, CanBus(angle), True, True, 20)
       self.assertEqual(packets[-1][1][8], 100)
+
+
+def test_eps_fault_stops_both_torque_requests_before_controls_catches_up():
+  command = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  command.actuators.torque = 0.5
+  for alternate in (False, True):
+    _, cs, controller = controller_fixture(alternate, aol=True)
+    cs.out.steeringTorque = 0.
+    for frame, (temporary, permanent) in enumerate(((False, False), (True, False), (False, False), (False, True))):
+      cs.out.steerFaultTemporary = temporary
+      cs.out.steerFaultPermanent = permanent
+      result, messages = controller.update(command.as_reader(), cs, 1_000_000_000 + frame * 10_000_000)
+      packets = {addr: int.from_bytes(data, 'little') for addr, data, _ in messages if addr in (0x12A, 0x50, 0x110)}
+      assert set(packets) == {0x12A, 0x110 if alternate else 0x50}
+      expected = 0 if temporary or permanent else min(controller.params.STEER_DELTA_UP, controller.params.STEER_DELTA_DOWN)
+      for bits in packets.values():
+        assert (bits >> 52 & 3) == int(expected != 0)
+        assert (bits >> 41 & 0x7ff) - 1024 == expected
+      assert result.torqueOutputCan == controller.apply_torque_last == expected
+
+
+def test_driver_held_pause_reaches_neutral_before_extending():
+  for sign in (-1, 1):
+    for pressed in (False, True):
+      _, cs, controller = controller_fixture(True, aol=True)
+      cs.out.steeringAngleDeg = sign * 107.
+      cs.out.steeringPressed = pressed
+      cs.out.steeringTorque = sign * 450. if pressed else 0.
+      cs.out.vEgoRaw = 8.3
+      controller.apply_torque_last = sign * 60
+      controller.angle_limit_counter = 83
+      cc = structs.CarControl(latActive=True)
+      cc.actuators.torque = sign * 60 / 409
+      samples = []
+      for tick in range(10):
+        _, messages = controller.update(cc.as_reader(), cs, 1_000_000_000 + tick * 10_000_000)
+        packets = [int.from_bytes(d, 'little') for a, d, _ in messages if a in (0x12A, 0x110)]
+        values = [(b >> 52 & 3, sign * ((b >> 41 & 2047) - 1024)) for b in packets]
+        assert len(values) == 2 and values[0] == values[1]
+        samples.append(values[0])
+      if pressed:
+        assert samples[6:9] == [(0, 4), (0, 0), (0, 0)]
+        assert samples[9][0] == 1 and 0 < samples[9][1] <= 10
+      else:
+        assert samples[6:9] == [(0, 60), (0, 60), (1, 60)]
+
+
+def test_rolling_lead_defers_only_initial_hold():
+  from opendbc.car.hyundai.canfd_lead import CANFDLeadSelection
+  cc = structs.CarControl(enabled=True, longActive=True)
+  cc.hudControl.leadVisible = True
+  cc.actuators.longControlState = structs.CarControl.Actuators.LongControlState.stopping
+  for distance, relative, speed, accel, expected in (
+      (7.7, -.2, .55, -.8, 0), (4., -.2, .55, -.8, 1), (7.7, -.55, .55, -.8, 1),
+      (7.7, -.2, .55, -3.5, 1), (7.7, .1, .25, -.8, 1), (20., 0., .55, -.8, 1)):
+    _, cs, controller = controller_fixture(True, aol=True)
+    cs.out.canValid = True
+    cs.out.standstill = False
+    cs.out.vEgo = speed
+    cc.actuators.accel = accel
+    lead = CANFDLeadSelection(True, distance, relative)
+    controller.ioniq6_lead_inputs = SimpleNamespace(update=lambda *_: lead)
+    for tick in range(3):
+      _, frames = controller.update(cc.as_reader(), cs, 1_000_000_000 + tick * 10_000_000)
+      if tick % 2 == 0:
+        scc = next(int.from_bytes(d, 'little') for a, d, _ in frames if a == 0x1A0)
+        assert (scc >> 184 & 1) == expected
+        assert (scc >> 140 & 2047) < 1023
+      cs.out.vEgo = .55
+      lead = CANFDLeadSelection(True, 7.7, -.2)
+
+
+def test_unwind_pause_rephases_once_only_on_short_then_late_tick():
+  for sign in (-1, 1):
+    for early, late, unwind, pressed, speed, shift in (
+        (7, 14, True, False, 4., 1), (10, 10, True, False, 4., 0),
+        (10, 14, True, False, 4., 0), (7, 10, True, False, 4., 0),
+        (7, 15, True, False, 4., 0), (7, 14, False, False, 4., 0),
+        (7, 14, True, True, 4., 0), (7, 14, True, False, 20., 0)):
+      _, cs, controller = controller_fixture(True, aol=True)
+      cs.out.canValid = True
+      cs.out.steeringAngleDeg = sign * 250.
+      cs.out.steeringTorque = 0.
+      cs.out.steeringPressed = pressed
+      cs.out.vEgoRaw = speed
+      cc = structs.CarControl(latActive=True)
+      pauses = []
+      for tick in range(185):
+        cc.actuators.torque = sign * (260 if unwind and tick >= 89 else 293) / 409
+        offset = {88: early - 10, 89: early + late - 20}.get(tick, 0)
+        _, messages = controller.update(cc.as_reader(), cs, 1_000_000_000 + (tick * 10 + offset) * 1_000_000)
+        pair = [int.from_bytes(d, 'little') for a, d, _ in messages if a in (0x12A, 0x110)]
+        assert len(pair) == 2 and (pair[0] >> 41 & 8191) == (pair[1] >> 41 & 8191)
+        if not pair[0] >> 52 & 3:
+          pauses.append(tick)
+      assert pauses == [89 + shift, 90 + shift, 180 + shift, 181 + shift]

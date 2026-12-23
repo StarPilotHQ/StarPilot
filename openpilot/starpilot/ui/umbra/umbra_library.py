@@ -86,10 +86,15 @@ def install():
         write(part, x, y, max(16, size - 6), FontWeight.MEDIUM, MUTED)
         y += detail_step
       if getattr(b, 'family', None):
-        from .model_family import BADGES
-
-        text, tint = BADGES[b.family][:2]
-        write(text, x, y, 17, FontWeight.MEDIUM, rl.Color(*(tuple(bytes.fromhex(tint)) + (255,))))
+        polaris = b.family == 'polaris'
+        write(
+          'StarPilot Custom' if polaris else 'Chubbs Custom',
+          x,
+          y,
+          17,
+          FontWeight.MEDIUM,
+          rl.Color(196, 181, 253, 255) if polaris else rl.Color(255, 210, 142, 255),
+        )
 
     item._render = choice
 

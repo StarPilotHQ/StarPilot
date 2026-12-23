@@ -108,6 +108,15 @@ assert.match(template,/steers · \{\{ labModelLabel\(labConfig\.longitudinalMode
 assert.match(template,/The pair takes effect the next time the driving model starts/)
 assert.match(template,/row\?\.small \|\| row\?\.modelLabEligible/)
 assert.match(template,/Pair lateral judgment from one model with longitudinal judgment from another\./)
+assert.match(template,/aria-label="Use model pair"/)
+{
+  const calls = []
+  const page = { pairView: null, runLabAction: action => { calls.push(action); return true } }
+  ModelsPage.methods.setDriveMode.call(page, 'pair')
+  ModelsPage.methods.setDriveMode.call(page, 'single')
+  assert.equal(page.pairView, 'single')
+  assert.deepEqual(calls, [], 'switching tabs only changes the view')
+}
 
 const malformedSave=fixture();malformedSave.feed.start();await malformedSave.reply(0,p)
 const malformedSaving=malformedSave.feed.action('save',null,p.configuration)
@@ -117,3 +126,5 @@ assert.equal(malformedSave.requests.length,2)
 assert.equal(malformedSave.feed.data,null)
 assert.match(malformedSave.updates.at(-1).error,/Invalid Model Laboratory/)
 malformedSave.feed.stop()
+assert.ok(template.includes(`<template v-if="driveMode === 'single'">`), 'single mode shows the Active models summary')
+assert.ok(template.includes('<div v-else id="gx-model-laboratory"'), 'pair mode shows Model Laboratory instead')

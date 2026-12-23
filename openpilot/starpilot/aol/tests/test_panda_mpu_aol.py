@@ -30,6 +30,8 @@ def native_template(tmp_path_factory, request):
   masks += '\n' + '\n'.join(line for line in api.splitlines() if re.match(r'#define ARM_MPU_(AP_|REGION_SIZE_)', line))
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
+#define safety_access_open() mpu_safety_open()
+#define safety_access_close() mpu_safety_close()
 #define STM32H7
 #define ENTER_CRITICAL() (++critical_depth)
 #define EXIT_CRITICAL() (--critical_depth)

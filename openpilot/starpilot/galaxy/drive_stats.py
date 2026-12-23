@@ -60,7 +60,7 @@ def _valid_record(value: object) -> bool:
   for key in ('distanceMeters', 'durationSeconds', 'engagedSeconds', 'aolSeconds'):
     if value.get(key) is not None and _finite(value[key]) is None:
       return False
-  for key in ('distractedMoments', 'unresponsiveMoments', 'takeovers'):
+  for key in ('distractedMoments', 'unresponsiveMoments'):
     if value.get(key) is not None and (type(value[key]) is not int or value[key] < 0):
       return False
   if value.get('model') is not None and (type(value['model']) is not str or len(value['model']) > 120):
@@ -461,7 +461,7 @@ class DriveStatsOwner:
             break  # A drive starting or shutdown is not an unreadable recording.
           record = {key: result.get(key) for key in ('routeId', 'startTime', 'endTime', 'distanceMeters',
                     'durationSeconds', 'engagedSeconds', 'engagedPercent', 'aolSeconds', 'aolPercent', 'model',
-                    'distractedMoments', 'unresponsiveMoments', 'takeovers', 'complete', 'reason', 'segmentCount')}
+                    'distractedMoments', 'unresponsiveMoments', 'complete', 'reason', 'segmentCount')}
           record['partial'] = result.get('partial', False)
           record['ignored'] = bool(existing and existing.get('ignored'))
           record['analysisVersion'] = result.get('analysisVersion', ANALYSIS_VERSION)
@@ -570,12 +570,6 @@ class DriveStatsOwner:
     with self._lock:
       return {identifier: self._records[identifier]['startTime'] for identifier in route_ids
               if identifier in self._records and self._records[identifier].get('startTime') is not None}
-
-  def last_drive(self) -> dict:
-    with self._lock:
-      drives = [r for r in self._records.values() if _has_stats(r) and not r['ignored']]
-      last = max(drives, key=lambda r: (r.get('startTime') or 0, r['routeId']), default=None)
-      return {'lastDrive': None if last is None else {key: value for key, value in last.items() if key not in ('sourceSignature', 'sourceManifest')}}
 
   def diagnostics(self) -> dict:
     """Existing worker/cache state only; no routes, locations or new instrumentation."""

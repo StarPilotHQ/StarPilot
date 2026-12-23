@@ -85,7 +85,7 @@ export const DevicePicker = {
       <form v-if="editing" @submit.prevent="save" class="gx-device-picker__form">
         <label for="gx-device-name">Rename comma</label>
         <input id="gx-device-name" class="gx-field" v-model="draft" maxlength="40" autocomplete="off" />
-        <div class="gx-actions gx-tags"><button type="submit" class="gx-btn">Save</button><button type="button" class="gx-btn gx-btn--tonal" @click="editing=''">Cancel</button></div>
+        <div class="gx-actions gx-tags"><button type="button" class="gx-btn gx-btn--text" @click="editing=''">Cancel</button><button type="submit" class="gx-btn">Save</button></div>
         <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
       </form>
     </div>

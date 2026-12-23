@@ -9,7 +9,6 @@ from functools import lru_cache
 from typing import Any, NotRequired, TypedDict, cast
 
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.ui import drive_render, render_objects, streaming_blackout
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.large_speed_geometry import (
   CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, HORIZON_CARD_PAD_Y, HORIZON_CENTER_SPEED_X, HORIZON_SIGN_X, HORIZON_SIGN_Y,
@@ -173,13 +172,15 @@ def camera_widgets(profile):
   return CAMERA_WIDGETS[:1] if str(profile) == "compact" else CAMERA_WIDGETS
 
 
-for _profile, (_width, _height, _margin) in {"large": (600, 600, 24), "compact": (476, 240, 0)}.items():
+for _profile, (_width, _height, _margin) in {"large": (600, 600, 24), "compact": (536, 240, 0)}.items():
   _bounds = PROFILES[_profile]["bounds"]
   for _side, _key in zip(("left", "right"), camera_widgets(_profile), strict=False):
     _x = _bounds["x"] + (_margin if _side == "left" else _bounds["width"] - _margin - _width)
     _y = _bounds["y"] + _bounds["height"] - _margin - _height
     PROFILES[_profile]["widgets"][_key] = {
       **_widget((f"Adj Spot Camera {_side.title()}" if _profile == "large" else "Adj Spot Camera"), "pip_camera", _width, _height, _x, _y), "layer": "underlay"}
+
+PROFILES["compact"]["widgets"]["pip_left"]["bounds"] = {"x": 0, "y": 0, "width": 536, "height": 240}
 
 MODE_WIDGET = "driving_mode_descriptions"
 for _profile, _geometry in {"large": (580, 68, 640, 74), "compact": (168, 44, 154, 6)}.items():
@@ -643,18 +644,11 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
-  if 'compactCluster' in value:
-    fields.add('compactCluster')
-    if type(value['compactCluster']) is not bool:
-      raise ValueError('Invalid compact cluster preference')
-  if 'compactBoard' in value:
-    fields.add('compactBoard')
-    if type(value['compactBoard']) is not bool:
-      raise ValueError('Invalid compact board preference')
-  if 'deskMode' in value:
-    fields.add('deskMode')
-    if type(value['deskMode']) is not bool:
-      raise ValueError('Invalid desk mode preference')
+  for key in ('reduceBorderAnimations', 'disableBorderAnimations'):
+    if key in value:
+      fields.add(key)
+      if type(value[key]) is not bool:
+        raise ValueError('Invalid border animation preference')
   if 'autoHideWidgetBar' in value:
     fields.add('autoHideWidgetBar')
     if type(value['autoHideWidgetBar']) is not bool:
@@ -671,6 +665,10 @@ def validate_document(value):
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
       raise ValueError('Invalid blind-spot lane shading preference')
+  if 'pipHighlight' in value:
+    fields.add('pipHighlight')
+    if type(value['pipHighlight']) is not bool:
+      raise ValueError('Invalid camera highlight preference')
   if 'mapNorthUp' in value:
     fields.add('mapNorthUp')
     if type(value['mapNorthUp']) is not bool:
@@ -684,18 +682,6 @@ def validate_document(value):
     adjustment = value['speedDisplayOffset']
     if type(adjustment) not in (int, float) or not math.isfinite(adjustment) or not -5 <= adjustment <= 5:
       raise ValueError('Invalid speed display adjustment')
-  if drive_render.FIELD in value:
-    fields.add(drive_render.FIELD)
-    if type(value[drive_render.FIELD]) is not bool:
-      raise ValueError('Invalid birds-eye view choice')
-  if render_objects.FIELD in value:
-    fields.add(render_objects.FIELD)
-    if type(value[render_objects.FIELD]) is not bool:
-      raise ValueError('Invalid detected objects choice')
-  if streaming_blackout.FIELD in value:
-    fields.add(streaming_blackout.FIELD)
-    if type(value[streaming_blackout.FIELD]) is not bool:
-      raise ValueError('Invalid black screen while streaming choice')
   if set(value) != fields:
     raise ValueError("Invalid customization fields")
   palette, layouts = value["palette"], value["layouts"]
@@ -948,28 +934,21 @@ def validate_document(value):
     result['blindSpotLaneShading'] = True
   if value.get('mapNorthUp') is True:
     result['mapNorthUp'] = True
+  for key in ('reduceBorderAnimations', 'disableBorderAnimations'):
+    if value.get(key) is True:
+      result[key] = True
   if value.get('autoHideWidgetBar') is False:
     result['autoHideWidgetBar'] = False
+  if value.get('pipHighlight') is True:
+    result['pipHighlight'] = True
   if value.get('navAutoHide') is True:
     result['navAutoHide'] = True
-  if value.get('compactCluster') is True:
-    result['compactCluster'] = True
-  if value.get('compactBoard') is True:
-    result['compactBoard'] = True
-  if value.get('deskMode') is True:
-    result['deskMode'] = True
   if value.get('navPopout') == 'pill':
     result['navPopout'] = 'pill'
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:
     result['speedDisplayOffset'] = value['speedDisplayOffset']
-  if drive_render.FIELD in value:
-    result[drive_render.FIELD] = value[drive_render.FIELD]
-  if streaming_blackout.FIELD in value:
-    result[streaming_blackout.FIELD] = value[streaming_blackout.FIELD]
-  if render_objects.FIELD in value:
-    result[render_objects.FIELD] = value[render_objects.FIELD]
   if value['version'] < 10:
     migrate_large_sign_layout(result['layouts']['large'], PROFILES['large']['bounds'], extra_height=sources_extent(result))
   if value['version'] < 8:
@@ -1125,33 +1104,6 @@ def offset(document, profile, widget):
   position = placement(document, profile, widget)
   default = PROFILES[str(profile)]["widgets"][widget]["default"]
   return position["x"] - default["x"], position["y"] - default["y"]
-
-
-CLUSTER_BOXES = {"max_speed": (196, 10, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (243, 173, 50, 50),
-                 "torque_bar": (120, 188, 296, 20), "model_confidence": (238, 168, 60, 60), "conditional_mode": (458, 14, 60, 60),
-                 "following_distance": (22, 170, 42, 56), "weather": (16, 112, 112, 48)}
-
-
-def compact_cluster(document):
-  return False
-
-
-def compact_pip_width(document, x, width):
-  return 536 - x if compact_cluster(document) and x + width == 476 else width
-
-
-def cluster_box(document, widget):
-  """Where the full-width Small UI draws a widget: its cluster home moved by the saved offset."""
-  x, y, width, height = CLUSTER_BOXES[widget]
-  if widget in ("steering_wheel", "model_confidence", "torque_bar"):
-    wheel = widget_size(document, "compact", "steering_wheel")[0]
-    ring = 1.2 * wheel + 10
-    y = min(y + height / 2, 238 - ring / 2) - height / 2
-    if widget != "torque_bar":
-      size = ring if widget == "model_confidence" else 1.36 * wheel
-      x, y, width, height = x + (width - size) / 2, y + (height - size) / 2, size, size
-  dx, dy = offset(document, "compact", widget)
-  return max(0, min(x + dx, 536 - width)), max(0, min(y + dy, 240 - height)), width, height
 
 
 def widget_palette(document, profile, widget):

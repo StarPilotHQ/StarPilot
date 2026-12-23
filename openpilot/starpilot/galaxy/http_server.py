@@ -307,7 +307,16 @@ class _LocalHTTPHandler(BaseHTTPRequestHandler):
     headers = None
     if len(body) > JSON_GZIP_MIN:
       encodings = [entry.strip() for entry in self.headers.get('Accept-Encoding', '').lower().split(',')]
-      if 'gzip' in encodings:
+      def accepts_gzip(entry):
+        parts = [part.strip() for part in entry.split(';')]
+        if parts[0] != 'gzip':
+          return False
+        try:
+          quality = next((float(part[2:]) for part in parts[1:] if part.startswith('q=')), 1.0)
+          return 0 < quality <= 1
+        except ValueError:
+          return False
+      if any(accepts_gzip(entry) for entry in encodings):
         body = gzip.compress(body, compresslevel=1, mtime=0)
         headers = {'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}
     self.respond(status, body, asset_headers=headers, cache_control='no-store')

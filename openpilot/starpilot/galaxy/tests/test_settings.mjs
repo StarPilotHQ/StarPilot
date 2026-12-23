@@ -59,6 +59,24 @@ const lane = { page: "lane", title: "Lane Centering", subtitle: "Saved preferenc
   feed.stop()
 }
 
+// A slow read of a visited page keeps showing it instead of blanking the screen.
+{
+  const cache = new Map(), requests = [], states = []
+  let expire
+  const feed = new SettingsFeed({ cache, publish: state => states.push(state), later: (fn, ms) => { if (ms === 4000) expire = fn; return ms }, cancelTimer: () => {},
+    fetcher: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })) })
+  feed.start('hub')
+  requests[0].resolve(response({ ...lane, page: 'hub' })); await flush()
+  feed.load('lane')
+  requests[1].resolve(response(lane)); await flush()
+  feed.load('hub')
+  expire()
+  assert.equal(states.at(-1).status, 'ready')
+  assert.equal(states.at(-1).data.page, 'hub')
+  assert.match(states.at(-1).error, /Reconnecting/)
+  feed.stop()
+}
+
 const normal = fixture()
 normal.feed.start()
 assert.equal(normal.requests[0].url, "./api/settings/pages/hub")
@@ -179,7 +197,7 @@ assert.match(SettingsPage.template, /Configure lane-change assistance, signal ti
 assert.match(SettingsPage.template, /Adjust acceleration, braking and following for each driving personality\./)
 assert.match(SettingsPage.template, /Tune low-speed following and jerk, blending toward Aggressive at higher speeds\./)
 const app = (await import('node:fs')).readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
-assert.match(app, /:initial-panel="route\.path === '\/appearance' \? 'display' : 'widgets'"/)
+assert.match(app, /route\.path === '\/appearance'"[^\n]*initial-page="display"/)
 const pageRows = SettingsPage.computed.visibleRows.call({ state: { data: { rows: [
   { label: "SLC", value: "Off", reason: "" }, { label: "Lane Centering", value: "On", reason: "" },
 ] } } })
@@ -213,9 +231,10 @@ const experimentCards = (state) => {
   view.visibleRows = SettingsPage.computed.visibleRows.call(view)
   return SettingsPage.computed.rowCards.call(view).map(({ title, open }) => [title, open])
 }
-assert.deepEqual(experimentCards({ openCards: [] }), [["", true], ["Specific car experiments", false]], "a collapsible group starts closed")
+assert.deepEqual(experimentCards({ openCards: null }), [["", true], ["Specific car experiments", true]], "the first collapsible group starts open")
+assert.deepEqual(experimentCards({ openCards: [] }), [["", true], ["Specific car experiments", false]])
 assert.deepEqual(experimentCards({ openCards: ["heading:experiments"] }), [["", true], ["Specific car experiments", true]])
-const toggled = { state: { openCards: [] } }
+const toggled = { state: { openCards: [] }, get rowCards() { return [{ key: 'heading:experiments', open: this.state.openCards.includes('heading:experiments') }] } }
 SettingsPage.methods.toggleCard.call(toggled, "heading:experiments")
 assert.deepEqual(toggled.state.openCards, ["heading:experiments"])
 SettingsPage.methods.toggleCard.call(toggled, "heading:experiments")
@@ -455,11 +474,11 @@ htmlFeed.stop()
 
 const sections = (await import('../web/js/settings.js')).SETTINGS_SECTIONS
 assert(!sections.some(section => section.id === 'developer'))
-assert.equal(sections.at(-1).id, 'device')
-assert.equal(sections.at(-1).label, 'Device & System')
+assert.equal(sections.at(-1).id, 'connections')
+assert.equal(sections.at(-1).label, 'Connections')
 assert(!sections.some(section => section.id === 'localization'))
 assert(sections.find(section => section.id === 'device').pages.includes('localization'))
-assert(sections.find(section => section.id === 'device').pages.includes('starport_options'))
+assert(sections.find(section => section.id === 'connections').pages.includes('starport_options'))
 assert(!sections.find(section => section.id === 'longitudinal').pages.includes('driving_options'))
 assert.match(SettingsPage.template, /state.data\?\.page === 'data'/)
 
@@ -527,7 +546,7 @@ assert.equal(brakeRows[0].row.label, "Disengage AOL on Brake")
   assert.equal(timers.size, 0)
   const device = SETTINGS_SECTIONS.find(section => section.id === "device")
   const rows = SettingsPage.computed.visibleRows.call({initialPage:'hub', activeSection:device, state:{query:'', data:{page:'hub',rows:[]}}})
-  assert.deepEqual(rows.map(({row})=>row.page), ['power','data','starport_options','browser_preferences','localization','developer'])
+  assert.deepEqual(rows.map(({row})=>row.page), ['power','browser_preferences','localization','developer'])
   feed.stop()
 }
 
@@ -552,6 +571,26 @@ for (const page of ["aggressive", "standard", "relaxed"]) {
     assert.equal(SettingsPage.methods.navigateBack.call(view), true)
     assert.equal(view.state.jerkOpen, false)
   }
+}
+
+// Returning to the settings tab refreshes immediately and removes the listener on stop.
+{
+  const listeners = new Map()
+  globalThis.document = { hidden: false, addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name) }
+  const { feed, requests, reply } = fixture()
+  const loading = feed.start('lane')
+  await reply(0, { page: 'lane', rows: [], view: 'a' })
+  await loading
+  document.hidden = true
+  listeners.get('visibilitychange')()
+  assert.equal(requests.length, 1)
+  document.hidden = false
+  listeners.get('visibilitychange')()
+  assert.equal(requests.length, 2)
+  feed.stop()
+  assert.equal(listeners.has('visibilitychange'), false)
+  delete globalThis.document
 }
 
 // A settings page other than the hub refreshes every 5 s, the motion monitor every 1.5 s, and a hidden page waits.

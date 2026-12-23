@@ -16,9 +16,9 @@ class PreviewContractTest(unittest.TestCase):
     paths = [tool["path"] for tool in catalog["tools"]]
     self.assertEqual(len(paths), len(set(paths)))
     self.assertTrue(all(path.startswith("/") and path != "/tools" for path in paths))
-    self.assertEqual([tool["path"] for tool in catalog["tools"] if tool["availability"] == "partial-preview"], ["/logs"])
+    self.assertEqual([tool["path"] for tool in catalog["tools"] if tool["availability"] == "partial-preview"], ["/controls/category/system"])
     self.assertEqual([tool["path"] for tool in catalog["tools"] if tool["availability"] == "local-only"],
-                     ["/cameras", "/galaxy", "/manage_models", "/navigation", "/system", "/theme_maker", "/tuning", "/starport"])
+                     ["/controls/category/cameras", "/galaxy", "/controls/category/models", "/navigation", "/system", "/theme_maker", "/tuning", "/starport"])
     galaxy = next(tool for tool in catalog["tools"] if tool["path"] == "/galaxy")
     self.assertEqual([(tool["path"], tool["availability"]) for tool in galaxy["children"]],
                      [("/networks", "local-only"), ("/bluetooth", "local-only"),
@@ -31,7 +31,7 @@ class PreviewContractTest(unittest.TestCase):
     scripts = "\n".join(path.read_text() for path in (WEB / "js").glob("*.js"))
     self.assertEqual(sorted(re.findall(r"\bfetch\s*\(\s*[\"']([^\"']+)", scripts)),
                      ['./api/auth/session', './api/bluetooth/uniden', './api/cameras/live', './api/drive-state/action',
-                      './api/drive-state/status', '/_gateway/devices'])
+                      './api/drive-state/status'])
     config = json.loads((WEB / 'data/runtime.json').read_text())
     self.assertEqual(config, {'schemaVersion': 1, 'monitor': 'sample'})
     self.assertIn('./api/ui/layout', scripts)
@@ -45,7 +45,7 @@ class PreviewContractTest(unittest.TestCase):
     self.assertIn('./api/plots/live', scripts)
     self.assertFalse(re.search(r"\bWebSocket\b", scripts))
     xhr_sources = [path.name for path in (WEB / "js").glob("*.js") if re.search(r"\bXMLHttpRequest\b", path.read_text())]
-    self.assertEqual(xhr_sources, ["starport.js"])
+    self.assertEqual(xhr_sources, ["package-install.js"])
     self.assertFalse(re.search(r"[\"']/embed", scripts))
     self.assertFalse(re.search(r"<iframe|createElement\s*\(\s*[\"']iframe", scripts))
     self.assertIn("No operation was attempted.", scripts)

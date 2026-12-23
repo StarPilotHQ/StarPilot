@@ -11,39 +11,38 @@ from openpilot.starpilot.ui.feature_settings_state import HEADING_PREFIX, Featur
 
 STARPORT_WIFI_KEY = "StarPortDedicatedWifi"
 STARPORT_WIFI_DESCRIPTION = ("Experimental. Join the car's Wi-Fi on a second interface so the comma stays on home Wi-Fi or your " +
-                       "phone hotspot during wireless StarPort. Applies from the next StarPort connection.")
+                       "phone hotspot during wireless StarPort.")
+SAFE_MODE = "SafeMode"
 CALIBRATION_RESET = "reset_calibration"
 CALIBRATION_RESET_DESCRIPTION = "Clear camera and steering calibration. The device recalibrates on the next drive."
 STARPORT_HEVC_KEY = "StarPortAllowHevc"
 STARPORT_HEVC_DESCRIPTION = ("Experimental. Only for a car that offers H.265 and no H.264 video. Cars that offer H.264 are not " +
-                             "affected. Applies from the next StarPort connection.")
+                             "affected.")
 STARPORT_KEYFRAME_TEST_KEY = "StarPortKeyframeTest"
 STARPORT_KEYFRAME_TEST_DESCRIPTION = ("Experimental test for a car that only takes H.265. Sends every frame as a keyframe and logs the car's " +
-                                      "acknowledgments. H.264 cars are not affected. Applies from the next StarPort connection.")
+                                      "acknowledgments. H.264 cars are not affected.")
 STARPORT_TALL_HEVC_KEY = "StarPortTallHevc"
 STARPORT_TALL_HEVC_DESCRIPTION = ("Experimental test for a car that only takes H.265. Uses the car's 1080x1920 screen mode instead of " +
-                                  "720x1280 when it offers one. Needs Allow H.265 video on. H.264 cars are not affected. " +
-                                  "Applies from the next StarPort connection.")
+                                  "720x1280 when it offers one. Needs Allow H.265 video on. H.264 cars are not affected.")
 STARPORT_UNACKED_VIDEO_KEY = "StarPortUnackedVideo"
 STARPORT_UNACKED_VIDEO_DESCRIPTION = ("Experimental. For a car that shows video but never acknowledges it, so the picture freezes " +
                                       "and reconnects every few seconds. Sends video without waiting for acknowledgments, on " +
-                                      "H.264 or H.265. Applies from the next StarPort connection.")
+                                      "H.264 or H.265.")
 STARPORT_PATIENT_TCP_KEY = "StarPortPatientConnect"
 STARPORT_WIRED_HANDSFREE_KEY = "StarPortWiredHandsFree"
 STARPORT_WIRED_HANDSFREE_DESCRIPTION = ("Experimental. For a car that stays on its own screen over USB, or shows Bluetooth connecting. " +
                                         "Connects hands-free to the car and sends the Bluetooth pairing request before asking for the " +
                                         "screen, as a phone does. Pair the comma in the car's Bluetooth menu first. It may take the " +
-                                        "car's hands-free link from your phone. Applies from the next StarPort connection.")
+                                        "car's hands-free link from your phone.")
 STARPORT_USB_PHONE_KEY = "StarPortUsbPhone"
 STARPORT_USB_PHONE_DESCRIPTION = ("Experimental. For a car that sees the comma over USB but never starts Android Auto. Presents the " +
                                   "comma to the car as an Android phone until the car asks for Android Auto, as a phone plugged " +
-                                  "into its port does. Applies from the next StarPort connection.")
+                                  "into its port does.")
 STARPORT_PATIENT_TCP_DESCRIPTION = ("Experimental. For a wireless adapter that hands over its Wi-Fi but then refuses the connection, " +
-                                    "as if it is still starting up. Keeps trying for up to a minute instead of about 15 seconds. " +
-                                    "Applies from the next StarPort connection.")
+                                    "as if it is still starting up. Keeps trying for up to a minute instead of about 15 seconds.")
 STARPORT_EXPERIMENTS_KEY = "StarPortHeadUnitExperiments"
 STARPORT_EXPERIMENTS_DESCRIPTION = ("Shows experimental fixes for specific cars and dongles, each with its own switch. Turn off to use the " +
-                                    "standard connection for every car. Applies from the next StarPort connection.")
+                                    "standard connection for every car.")
 STARPORT_EXPERIMENT_PREFIX = "StarPortExperiment:"
 DRIVER_MONITORING_RESET = "reset_driver_monitoring"
 DRIVER_MONITORING_RESET_DESCRIPTION = "Clear saved wheel-side detection. Automatic detection restarts on the next drive."
@@ -77,8 +76,8 @@ class DeviceSettingsOwner:
       rows.append(FeatureRow(key, label, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"), available=parked,
                              reason=description if parked else held, default_value=default))
 
-    def heading(key, label):
-      rows.append(FeatureRow(HEADING_PREFIX + key, label, ""))
+    def heading(key, label, reason):
+      rows.append(FeatureRow(HEADING_PREFIX + key, label, "", reason=reason, collapsed=True))
 
     fixes = head_unit_fixes.experimental_entries() if status.get("head_unit_experiments") else ()
     chosen = set(status.get("head_unit_experiment_rules") or ())
@@ -89,23 +88,23 @@ class DeviceSettingsOwner:
           on = entry["id"] in chosen
           rows.append(FeatureRow(STARPORT_EXPERIMENT_PREFIX + entry["id"], entry["label"], "On" if on else "Off", b"1" if on else b"0",
                                  ("Off", "On"), available=parked, default_value="Off",
-                                 reason=f"Experimental. {entry['evidence']} Applies from the next StarPort connection." if parked else held))
+                                 reason=f"Experimental. {entry['evidence']}" if parked else held))
 
     toggle(STARPORT_EXPERIMENTS_KEY, "Try experimental fixes", "head_unit_experiments", STARPORT_EXPERIMENTS_DESCRIPTION)
     toggle(STARPORT_WIFI_KEY, "Stay on Wi-Fi", "dedicated_wifi_interface", STARPORT_WIFI_DESCRIPTION, default="On")
     for group in ("GM", "Ford"):
       if any(entry["group"] == group for entry in fixes):
-        heading("starport_experiments_" + group.lower(), group)
+        heading("starport_experiments_" + group.lower(), group, f"Experimental fixes for {group} screens.")
         fix_rows(group)
-    heading("starport_polestar", "Polestar 2")
+    heading("starport_polestar", "Polestar 2", "H.265 video options and tests.")
     toggle(STARPORT_HEVC_KEY, "Allow H.265 video", "allow_hevc", STARPORT_HEVC_DESCRIPTION)
-    toggle(STARPORT_KEYFRAME_TEST_KEY, "Keyframe-only video test", "keyframe_test", STARPORT_KEYFRAME_TEST_DESCRIPTION)
     toggle(STARPORT_TALL_HEVC_KEY, "H.265 at 1080x1920", "tall_hevc", STARPORT_TALL_HEVC_DESCRIPTION)
+    toggle(STARPORT_KEYFRAME_TEST_KEY, "Keyframe-only video test", "keyframe_test", STARPORT_KEYFRAME_TEST_DESCRIPTION)
     toggle(STARPORT_UNACKED_VIDEO_KEY, "Unacknowledged video", "unacked_video", STARPORT_UNACKED_VIDEO_DESCRIPTION)
-    heading("starport_usb", "Wired (USB) cars")
+    heading("starport_usb", "Wired (USB) cars", "For cars that don't start Android Auto over the cable.")
     toggle(STARPORT_WIRED_HANDSFREE_KEY, "Wired hands-free", "wired_handsfree", STARPORT_WIRED_HANDSFREE_DESCRIPTION)
     toggle(STARPORT_USB_PHONE_KEY, "Present as a phone over USB", "usb_phone", STARPORT_USB_PHONE_DESCRIPTION)
-    heading("starport_adapter", "Wireless adapters")
+    heading("starport_adapter", "Wireless adapters", "For dongles that are slow or fail to connect.")
     toggle(STARPORT_PATIENT_TCP_KEY, "Wait longer for the adapter", "patient_tcp", STARPORT_PATIENT_TCP_DESCRIPTION)
     fix_rows("Adapters")
     return tuple(rows)
@@ -129,7 +128,13 @@ class DeviceSettingsOwner:
                           hold_raw, ("Off", "On") if hold_valid else (), available=parked and hold_valid,
                           reason=(HOLD_DESCRIPTION if parked else "Park the vehicle to change this setting.") if hold_valid else
                                  "Invalid saved value", default_value="Off", level=SettingLevel.ADVANCED)
-    return row, hold_row
+    safe, readable = read_saved(self.params, SAFE_MODE, 8)
+    valid = readable and safe in (None, b"0", b"1")
+    reason = ("For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive."
+              if parked else "Park the vehicle to change this setting.")
+    safe_row = FeatureRow(SAFE_MODE, "Safe Mode", ("On" if safe == b"1" else "Off") if valid else "Unavailable",
+                          safe, available=parked and valid, reason=reason if valid else "Invalid saved value", level=SettingLevel.ADVANCED)
+    return row, hold_row, safe_row
 
   def _reset_rows(self):
     rhd_raw, rhd_readable = read_saved(self.params, "IsRhdDetected", 8)
@@ -198,7 +203,9 @@ class DeviceSettingsOwner:
       return self._apply_starport(request, "head_unit_experiments", "set_head_unit_experiments")
     if request.key.startswith(STARPORT_EXPERIMENT_PREFIX):
       return self._apply_experiment_rule(request)
-    if request.key not in (KEY, HOLD_KEY) or request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
+    if request.key == SAFE_MODE and not request.confirmation:
+      return False
+    if request.key not in (KEY, HOLD_KEY, SAFE_MODE) or request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
       return False
     result = commit_exact(self.params, key=request.key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
                           expected=request.expected, authorized=self.authorized, temp_prefix=".device-settings-")

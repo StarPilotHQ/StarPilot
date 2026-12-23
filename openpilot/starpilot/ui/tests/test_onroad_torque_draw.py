@@ -84,18 +84,22 @@ def test_native_arc_dimensions_and_opacities_match_the_original_renderer(rect, w
 
 
 @pytest.mark.parametrize('rect,width,cap', [((0, 0, 476, 240), 536, 7), ((30, 30, 2100, 1020), 2160, 21), ((30, 30, 1800, 1020), 1860, 7)])
-@pytest.mark.parametrize('torque', [-.6, -.2, .2, .6])
-def test_fill_rounded_root_ends_at_the_center_line(rect, width, cap, torque):
+@pytest.mark.parametrize('torque', [-1., -.6, -.49, -.2, -.001, 0., .001, .2, .49, .6, 1.])
+def test_fill_cap_stays_centered_on_zero(rect, width, cap, torque):
   with record_gpu() as gpu:
     TorqueBarPainter().render(rl.Rectangle(*rect), torque, 1, width, cap)
   frame, = gpu.frames
-  _, _, middle_radius, _ = frame.uniforms['geometry']
-  drawn_cap = frame.uniforms['style'][0]
+  cx, cy, middle_radius, _ = frame.uniforms['geometry']
   normals = frame.uniforms['indicatorNormals']
-  root_sine = normals[2] if torque < 0 else normals[0]
-  assert root_sine * torque > 0
-  end_sine = normals[0] if torque < 0 else normals[2]
-  assert abs(root_sine) * middle_radius == pytest.approx(min(drawn_cap, abs(end_sine) * middle_radius), abs=.01)
+  root, tip = (normals[2:], normals[:2]) if torque < 0 else (normals[:2], normals[2:])
+  assert root == (0., -1.)
+  half_span = math.asin(frame.uniforms['backgroundNormals'][2])
+  assert tip == pytest.approx((math.sin(half_span * torque), -math.cos(half_span * torque)))
+  drawn_cap, _, _, dot_alpha = frame.uniforms['style']
+  assert bool(dot_alpha) == (abs(torque) < .5)
+  if dot_alpha:
+    x, y, radius, _ = frame.uniforms['dotGeometry']
+    assert math.hypot(x - cx, y - (cy - middle_radius)) + radius < drawn_cap
 
 
 @pytest.mark.parametrize('rect,width,cap', [((0, 0, 476, 240), 536, 7), ((30, 30, 2100, 1020), 2160, 21)])

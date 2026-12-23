@@ -69,6 +69,15 @@ def test_map_north_up_is_kept_only_when_on_and_must_be_boolean():
       validate_document({**default_document(), 'mapNorthUp': bad})
 
 
+def test_pip_highlight_is_kept_only_when_on_and_must_be_boolean():
+  assert 'pipHighlight' not in default_document()
+  assert validate_document({**default_document(), 'pipHighlight': True})['pipHighlight'] is True
+  assert 'pipHighlight' not in validate_document({**default_document(), 'pipHighlight': False})
+  for bad in (0, 'false', None):
+    with pytest.raises(ValueError):
+      validate_document({**default_document(), 'pipHighlight': bad})
+
+
 def test_v12_portrait_upgrade_preserves_preferences_and_is_idempotent():
   import copy
   old = default_document()
@@ -878,7 +887,7 @@ def test_pip_widgets_match_device_geometry_and_migrate_old_camera_pair(profile):
   for key in camera_widgets(profile):
     assert metadata[key]['kind'] == 'pip_camera'
     assert metadata[key]['label'] == (f"Adj Spot Camera {key.removeprefix('pip_').title()}" if profile == 'large' else 'Adj Spot Camera')
-    assert (metadata[key]['width'], metadata[key]['height']) == ((600, 600) if profile == 'large' else (476, 240))
+    assert (metadata[key]['width'], metadata[key]['height']) == ((600, 600) if profile == 'large' else (536, 240))
   right = copy.deepcopy(document['layouts']['large']['pip_right'])
   document['layouts'][profile]['pip_left']['enabled'] = False
   assert validate_document(document)['layouts']['large']['pip_right'] == right

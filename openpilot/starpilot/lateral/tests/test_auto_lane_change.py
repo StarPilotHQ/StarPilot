@@ -14,8 +14,7 @@ from openpilot.starpilot.lateral.auto_lane_change import ClockEpochGuard, auto_e
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy, decode as decode_policy
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.lateral.lane_change_status_wire import (
-  UNAVAILABLE_GRACE_NS, Direction, LaneChangeStatus, Phase, UnavailableGrace, alert_wording, decode, encode, encode_optional,
-  fresh_for_model,
+  Direction, LaneChangeStatus, Phase, alert_wording, decode, encode, encode_optional, fresh_for_model,
 )
 
 
@@ -198,7 +197,8 @@ class TestAutoLaneChange(unittest.TestCase):
     frame.laneLines[0] = line(-4.5)
     kwargs = {"now_mono_ns": now, "now_boot_ns": 10_050_000_000, "model_valid": True, "vehicle_capable": True}
     self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.WIDTH_DIP)
-    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **(kwargs | {"model_valid": False})),
+    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, now_mono_ns=now, now_boot_ns=10_050_000_000,
+                                                  model_valid=False, vehicle_capable=True),
                      LaneEvidence.UNAVAILABLE)
     frame.roadEdges[0] = line(-4.4)
     self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.UNAVAILABLE)
@@ -291,17 +291,6 @@ class TestAutoLaneChange(unittest.TestCase):
     after_suspend.timestampEof = 15_000_000_000
     self.assertEqual(alert_wording(status, after_suspend, 1_050_000_000, 1_020_000_000),
                      ("Lane Change Pending", "Check surroundings"))
-
-  def test_unavailable_waits_for_the_model_to_settle(self):
-    grace = UnavailableGrace()
-    t = 5_000_000_000
-    self.assertEqual(grace.update(Phase.LANE_UNAVAILABLE, t), Phase.WAITING_FOR_DELAY)
-    self.assertEqual(grace.update(Phase.LANE_UNAVAILABLE, t + UNAVAILABLE_GRACE_NS - 1), Phase.WAITING_FOR_DELAY)
-    self.assertEqual(grace.update(Phase.LANE_UNAVAILABLE, t + UNAVAILABLE_GRACE_NS), Phase.LANE_UNAVAILABLE)
-    self.assertEqual(grace.update(Phase.WAITING_FOR_DELAY, t + UNAVAILABLE_GRACE_NS + 1), Phase.WAITING_FOR_DELAY)
-    self.assertEqual(grace.update(Phase.LANE_UNAVAILABLE, t + UNAVAILABLE_GRACE_NS + 2), Phase.WAITING_FOR_DELAY)
-    for phase in (Phase.MANUAL_REQUIRED, Phase.BLINDSPOT_BLOCKED):
-      self.assertEqual(UnavailableGrace().update(phase, t), phase)
 
   def test_real_optional_service_roundtrip(self):
     publisher = messaging.PubMaster(["laneChangeAssistWire", "modelV2"])

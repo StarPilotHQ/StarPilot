@@ -24,10 +24,10 @@ navigate("/settings"); navigate("/appearance"); navigate("/theme_maker")
 navigateBack(); assert.equal(route.path, "/appearance")
 navigateBack(); assert.equal(route.path, "/settings")
 history.forward(); assert.equal(route.path, "/appearance")
-navigate("/cameras"); navigate("/cameras/pip")
-navigateBack(); assert.equal(route.path, "/cameras")
+navigate("/controls/category/cameras"); navigate("/cameras/pip")
+navigateBack(); assert.equal(route.path, "/controls/category/cameras")
 const length = entries.length
-navigate("/cameras"); assert.equal(entries.length, length)
+navigate("/controls/category/cameras"); assert.equal(entries.length, length)
 
 let returned = 0, cancelled = 0
 const settings = { busy: false, state: { data: { page: "standard/following" } }, initialPage: "hub", atSectionRoot: false,

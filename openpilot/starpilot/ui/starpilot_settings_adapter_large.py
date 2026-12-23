@@ -118,7 +118,11 @@ class StarPilotSettingsAdapterLarge(Widget):
           if saved:
             actions.append((tr("Forget"), not busy))
           rows.append(FeatureRow(key, DisplayText(normalize_ssid(network.ssid)), f"{detail} - {security} - {network.strength}%",
-                                 available=owner._allowed(), actions=tuple(actions)))
+                                 available=owner._allowed(), actions=tuple(actions),
+                                 disabled_reason=("Wait for the network operation to finish." if busy else
+                                                  "Wi-Fi changes are restricted. Check connectivity permissions." if not owner._allowed() else
+                                                  "Already connected to this network." if connected else
+                                                  "Unsupported security. Choose a different network.")))
         if not owner._networks:
           rows.append(FeatureRow("", tr("Scanning Wi-Fi networks..."), ""))
         return self._state(page, rows)
@@ -156,8 +160,50 @@ class StarPilotSettingsAdapterLarge(Widget):
         enabled = False
       description = item.description if self.title == "Software" and isinstance(action, ToggleAction) else ""
       rows.append(FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons,
-                             reason=description))
+                             reason=description, disabled_reason=self._disabled_reason(item, enabled and all(ok for _, ok in buttons)),
+                             status=isinstance(action, TextAction)))
     return self._state(page, rows)
+
+  def _disabled_reason(self, item, enabled):
+    if enabled:
+      return ""
+    if self.title == "Bluetooth":
+      from openpilot.starpilot.ui.disabled_feedback import bluetooth_reason
+      return bluetooth_reason(self.panel, item.title == "Bluetooth")
+    if self.title == "Software":
+      return self.panel._direct_update.disabled_reason()
+    if self.title == "Toggles":
+      if item is getattr(self.panel, "_long_personality_setting", None):
+        return "Driving personality requires openpilot longitudinal control."
+      for key, toggle in getattr(self.panel, "_toggles", {}).items():
+        if item is toggle:
+          if key in self.panel._locked_toggles:
+            return "This setting is locked by device policy."
+          if key == "IsRhdDetected":
+            return "Close the driver camera and wait for Offroad to change driving side."
+          return "Disengage before changing this setting."
+    if self.title == "Device":
+      from openpilot.selfdrive.ui.ui_state import ui_state
+      if item is getattr(self.panel, "_reset_calib_btn", None):
+        return "Disengage to reset calibration." if ui_state.engaged else "Wait for the reset or drive transition to finish."
+      if not ui_state.is_offroad():
+        return "Turn off the car and wait for Offroad to change this setting."
+    if isinstance(self.panel, NetworkUI):
+      if item.action_item is getattr(self.panel._advanced_panel, "_wifi_metered_action", None):
+        return "Turn off the hotspot and connect to Wi-Fi to change metering."
+      return "Wait for the network operation to finish."
+    if self.title == "Developer":
+      from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyAction
+      if isinstance(item.action_item, SshKeyAction):
+        return "Wait for the SSH key request to finish."
+      from openpilot.selfdrive.ui.ui_state import ui_state
+      if not ui_state.is_offroad():
+        return "Turn off the car and wait for Offroad to change developer settings."
+      if item is getattr(self.panel, "_long_maneuver_toggle", None):
+        return "Requires a recognized vehicle with openpilot longitudinal control."
+      if item is getattr(self.panel, "_lat_maneuver_toggle", None):
+        return "Connect a recognized vehicle first."
+    return ""
 
   def _state(self, page, rows):
     self.scroll = feature_scroll(self.scroll, 0, len(rows))

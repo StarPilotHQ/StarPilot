@@ -289,6 +289,8 @@ class GuiApplication:
     self._last_fps_log_time: float = time.monotonic()
     self._frame = 0
     self._window_close_requested = False
+    self.disabled_notice: tuple[object, float, str, bool] | None = None
+    self._rendering_widget: object | None = None
     self._nav_stack: list[object] = []
     self._nav_stack_ticks: list[Callable[[], None]] = []
     self._nav_stack_widgets_to_render = 1 if self.big_ui() else 2
@@ -298,8 +300,6 @@ class GuiApplication:
     self._last_mouse_event: MouseEvent = MouseEvent(MousePos(0, 0), 0, False, False, False, 0.0)
 
     self._should_render = True
-    self._flipped = False
-    self._flip_texture: rl.RenderTexture | None = None
 
     # Debug variables
     self._mouse_history: deque[MousePosWithTime] = deque(maxlen=MOUSE_THREAD_RATE)
@@ -328,16 +328,6 @@ class GuiApplication:
   def set_show_fps(self, show: bool):
     self._show_fps = show
     self._frame_timing_enabled = UI_FRAME_TIMING or show
-
-  @property
-  def flipped(self) -> bool:
-    return self._flipped
-
-  def set_flipped(self, flipped: bool) -> None:
-    self._flipped = flipped is True
-
-  def _flip_event(self, ev: MouseEvent) -> MouseEvent:
-    return ev._replace(pos=MousePos(self._width - ev.pos.x, self._height - ev.pos.y))
 
   def set_dim(self, dim: float) -> None:
     self._dim_alpha = round(255 * max(0.0, min(1.0, dim)))
@@ -694,10 +684,6 @@ class GuiApplication:
       rl.unload_render_texture(self._render_texture)
       self._render_texture = None
 
-    if getattr(self, "_flip_texture", None) is not None:
-      rl.unload_render_texture(self._flip_texture)
-      self._flip_texture = None
-
     if self._burn_in_shader:
       rl.unload_shader(self._burn_in_shader)
       self._burn_in_shader = None
@@ -744,8 +730,6 @@ class GuiApplication:
 
         # Store all mouse events for the current frame
         self._mouse_events = self._mouse.get_events()
-        if self._flipped:
-          self._mouse_events = [self._flip_event(ev) for ev in self._mouse_events]
         for mouse_event in self._mouse_events:
           if mouse_event.slot == 0:
             self._last_mouse_event = mouse_event
@@ -769,14 +753,8 @@ class GuiApplication:
         for prepare in tuple(self._render_prepare):
           prepare()
 
-        flipped = self._flipped
-        target = self._render_texture
-        if flipped and target is None:
-          if self._flip_texture is None:
-            self._flip_texture = rl.load_render_texture(self._scaled_width, self._scaled_height)
-          target = self._flip_texture
-        if target:
-          rl.begin_texture_mode(target)
+        if self._render_texture:
+          rl.begin_texture_mode(self._render_texture)
           rl.clear_background(rl.BLACK)
         else:
           rl.begin_drawing()
@@ -795,7 +773,12 @@ class GuiApplication:
         if widgets and widgets[-1].covers_screen:
           widgets = widgets[-1:]
         for widget in widgets:
+          self._rendering_widget = widget
           widget.render(rl.Rectangle(0, 0, self.width, self.height))
+        self._rendering_widget = None
+        if getattr(self, "disabled_notice", None) is not None:
+          from openpilot.starpilot.ui.disabled_feedback import draw
+          draw(self)
 
         frame_time = rl.get_frame_time()
         cpu_time = time.monotonic() - frame_start
@@ -811,24 +794,20 @@ class GuiApplication:
         if self._scale != 1.0:
           rl.rl_pop_matrix()
 
-        if target:
+        if self._render_texture:
           rl.end_texture_mode()
           rl.begin_drawing()
           rl.clear_background(rl.BLACK)
           src_rect = rl.Rectangle(0, 0, float(self._scaled_width), -float(self._scaled_height))
           dst_rect = rl.Rectangle(0, 0, float(self._scaled_width), float(self._scaled_height))
-          rotation = 0.0
-          if flipped:
-            dst_rect = rl.Rectangle(float(self._scaled_width), float(self._scaled_height), float(self._scaled_width), float(self._scaled_height))
-            rotation = 180.0
-          texture = target.texture
+          texture = self._render_texture.texture
           if texture:
             if BURN_IN_MODE and self._burn_in_shader:
               rl.begin_shader_mode(self._burn_in_shader)
-              rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), rotation, rl.WHITE)
+              rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
               rl.end_shader_mode()
             else:
-              rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), rotation, rl.WHITE)
+              rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
 
         if BURN_IN_MODE and getattr(getattr(rl, 'cpu', None), 'software', False):
           rl.cpu.target_raylib()

@@ -15,7 +15,7 @@ from openpilot.starpilot.ui.display_owner import DisplayOwner
 from openpilot.starpilot.ui.display_preferences import MASTER, RETAIN_CAMERA_SATURATION, SCREEN_OFF, read_choice, read_preferences
 from openpilot.starpilot.ui.feature_settings_state import (
   FEATURE_CONTROL_LEFT, FEATURE_CONTROL_RIGHT, FEATURE_ROW_HEIGHT, FEATURE_VISIBLE_ROWS,
-  FeatureInput, FeatureSettingsRequest, feature_row_top, row_change,
+  FeatureInput, FeatureSettingsRequest, feature_page_rows, feature_row_top, row_change,
   FeatureSettingsState, FeatureUiAction, feature_action_rects, value_buttons, value_done_rect,
 )
 from openpilot.starpilot.ui.presentation import Profile
@@ -468,10 +468,12 @@ class DisplaySettingsTests(unittest.TestCase):
       if row.key in values:
         self.assertFalse(row.available)
         self.assertIn("custom display is off", row.reason)
-        page = replace(disabled, scroll=index // FEATURE_VISIBLE_ROWS * FEATURE_VISIBLE_ROWS)
-        target = FeatureInput.target(800, feature_row_top(page) + (index % FEATURE_VISIBLE_ROWS + .5) * FEATURE_ROW_HEIGHT, page)
+        count = feature_page_rows(disabled)
+        page = replace(disabled, scroll=index // count * count)
+        target = FeatureInput.target(800, feature_row_top(page) + (index % count + .5) * FEATURE_ROW_HEIGHT, page, feedback=True)
         assert target is not None
-        self.assertEqual(target.kind, "details")
+        self.assertEqual(target.kind, "disabled")
+        self.assertEqual(target.row, row)
         self.assertFalse(self.owner.apply(requests[row.key]))
         self.assertEqual(read_choice(self.params, row.key, large=True).value, values[row.key])
     self.assertTrue(self.owner.apply(self.request(MASTER)))

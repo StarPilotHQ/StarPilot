@@ -65,6 +65,8 @@ UNKNOWN = SignalLaneObservation(None, None, None, None, None, None, "unknown")
 
 
 def _finite(value: object, low: float, high: float) -> float | None:
+  if type(value) is float:
+    return value if math.isfinite(value) and low <= value <= high else None
   if isinstance(value, bool) or not isinstance(value, (int, float)):
     return None
   try:
@@ -81,7 +83,7 @@ def _fresh(source: MonoSource, now_ns: int, barrier_ns: int, age_ns: int) -> boo
   )
 
 
-def _line(line: object) -> tuple[np.ndarray, np.ndarray] | None:
+def _line(line: object) -> tuple[list[float], list[float]] | None:
   try:
     xs = normalized_origin(tuple(line.x))
     ys = tuple(line.y)
@@ -89,14 +91,16 @@ def _line(line: object) -> tuple[np.ndarray, np.ndarray] | None:
     return None
   if len(xs) != ModelConstants.IDX_N or len(ys) != ModelConstants.IDX_N:
     return None
-  x = tuple(_finite(value, 0.0, 500.0) for value in xs)
-  y = tuple(_finite(value, -30.0, 30.0) for value in ys)
-  if any(value is None for value in x + y):
-    return None
-  numeric_x = tuple(float(value) for value in x if value is not None)
-  if any(b <= a for a, b in zip(numeric_x, numeric_x[1:], strict=False)):
-    return None
-  return np.asarray(numeric_x, dtype=float), np.asarray(y, dtype=float)
+  x: list[float] = []
+  y: list[float] = []
+  for raw_x, raw_y in zip(xs, ys, strict=True):
+    distance = _finite(raw_x, 0.0, 500.0)
+    offset = _finite(raw_y, -30.0, 30.0)
+    if distance is None or offset is None or (x and distance <= x[-1]):
+      return None
+    x.append(distance)
+    y.append(offset)
+  return x, y
 
 
 def _width(outer: object, inner: object, edge: object) -> float | None:
@@ -104,7 +108,7 @@ def _width(outer: object, inner: object, edge: object) -> float | None:
   if first is None or second is None or road is None:
     return None
   first_x, first_y = first
-  second_x, second_y = second
+  second_x, second_y = np.asarray(second, dtype=float)
   road_x, road_y = road
   lane_width = float(np.median(np.abs(second_y - np.interp(second_x, first_x, first_y))))
   edge_width = float(np.median(np.abs(second_y - np.interp(second_x, road_x, road_y))))

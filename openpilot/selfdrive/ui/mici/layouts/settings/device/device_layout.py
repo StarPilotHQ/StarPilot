@@ -170,6 +170,8 @@ class DeviceLayoutMici(PagedActions):
                                                       self._reset_calibration,
                                                       description="Mount the device within 4° left or right and 5° up or 9° down. openpilot calibrates " +
                                                                   "continuously; resetting is rarely needed. Resetting clears learned calibration.")
+    reset_calibration_btn.disabled_reason = lambda: ("Disengage to reset calibration." if ui_state.engaged else
+        "Wait for the current reset or drive transition to finish.")
     reset_calibration_btn.set_enabled(lambda: not ui_state.engaged and not calibration_reset.pending
                                              and not ui_state.params.get_bool("OnroadCycleRequested"))
 
@@ -186,17 +188,20 @@ class DeviceLayoutMici(PagedActions):
     cabin_cam_btn = BigButton("driver\ncamera preview", "", gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64),
                               description="Preview the cabin camera to check driver monitoring visibility. The vehicle must be off.")
     cabin_cam_btn.set_click_callback(lambda: gui_app.push_widget(CabinCameraDialog()))
+    cabin_cam_btn.disabled_reason = "Turn off the car and wait for Offroad to change this setting."
     cabin_cam_btn.set_enabled(lambda: ui_state.is_offroad())
 
     reset_dm_btn = EngagedConfirmationButton("reset driver\nmonitoring", "reset driver monitoring",
                                              gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64),
                                              self._reset_driver_monitoring,
                                              description="Clear saved wheel-side detection. Automatic detection restarts next drive.")
+    reset_dm_btn.disabled_reason = "Close the driver camera and wait for Offroad to reset driver monitoring."
     reset_dm_btn.set_enabled(self._can_reset_driver_monitoring)
 
     review_training_guide_btn = BigButton("review\ntraining guide", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     review_training_guide_btn.set_click_callback(lambda: gui_app.push_widget(
       ReviewTrainingGuide(completed_callback=lambda: gui_app.pop_widgets_to(self, self._update_toggles))))
+    review_training_guide_btn.disabled_reason = "Turn off the car and wait for Offroad to change this setting."
     review_training_guide_btn.set_enabled(lambda: ui_state.is_offroad())
 
     terms_btn = BigButton("terms &\nconditions", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))

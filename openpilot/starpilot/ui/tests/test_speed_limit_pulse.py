@@ -216,3 +216,17 @@ def test_repeated_pending_timestamp_changes_do_not_restart_purple_pulse():
     assert rgba(pulse.color(rl.WHITE, now)) == (188, 132, 255, 255)
   pulse.update(current, 13.5)
   assert rgba(pulse.color(rl.WHITE, 13.5)) == rgba(rl.WHITE)
+
+
+def test_covered_sign_advances_pulse_without_painting(monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui.presentation import Profile
+  from openpilot.starpilot.ui import speed_limit_widget as widget
+  sign = widget.SpeedLimitWidget.__new__(widget.SpeedLimitWidget)
+  sign.profile = Profile.COMPACT
+  sign.pulse = SpeedLimitPulse()
+  sign._sign = Mock()
+  monkeypatch.setattr(widget, 'speed_limit_bounds', lambda *_: (0, 0, 80, 100))
+  sign.render(state(observed_ns=10_000_000_000), paint=False)
+  assert sign.pulse.start_time == 10.
+  sign._sign.assert_not_called()

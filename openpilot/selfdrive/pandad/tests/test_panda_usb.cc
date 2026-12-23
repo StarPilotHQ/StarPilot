@@ -169,6 +169,15 @@ int main() {
   reset();
   {
     PandaUsbHandle handle("first");
+    unsigned char data[64] = {};
+    transfer_error = LIBUSB_ERROR_OVERFLOW;
+    assert(handle.control_read(0xd2, 0, 0, data, sizeof(data)) == LIBUSB_ERROR_OVERFLOW);
+    assert(handle.connected && !handle.comms_healthy);
+  }
+
+  reset();
+  {
+    PandaUsbHandle handle("first");
     transfer_error = LIBUSB_ERROR_TIMEOUT;
     assert(handle.control_write(0xf3, 1, 0) == LIBUSB_ERROR_TIMEOUT);
     assert(handle.connected && !handle.comms_healthy);

@@ -64,6 +64,9 @@ class NetworkLayoutMici(NavScroller):
     self._network_metered_btn = BigMultiToggle("network usage", ["default", "metered", "unmetered"], select_callback=network_metered_callback,
                                                description="Metered prevents large uploads on this Wi-Fi connection. Default uses the network's detected " +
                                                            "setting.")
+    self._tethering_toggle_btn.disabled_reason = "Wait for the hotspot change to finish."
+    self._tethering_password_btn.disabled_reason = "Wait for the hotspot change to finish."
+    self._network_metered_btn.disabled_reason = "Turn off the hotspot and connect to Wi-Fi to change metering."
     self._network_metered_btn.set_enabled(False)
 
     self._wifi_button = WifiNetworkButton(self._wifi_manager)

@@ -63,7 +63,7 @@ assert.match(LiveCameraPage.template, /dash\.cloudflare\.com\/\?to=\/:account\/r
 const app = readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8")
 assert.match(app, /LiveCameraPage v-else-if="route\.path === '\/cameras\/live'"/)
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))
-assert.ok(catalog.tools.find((tool) => tool.path === "/cameras").children.some((tool) => tool.path === "/cameras/live"))
+assert.ok(catalog.tools.find((tool) => tool.path === "/controls/category/cameras").children.some((tool) => tool.path === "/cameras/live"))
 const page = { ...LiveCameraPage.methods, mode: "local", bluetooth: null, relayOnly: true, unauthorized() {},
   live: { checkLan: async () => false, fetcher: async () => ({ status: 200, ok: true, json: async () => ({ relay: false, parked: true, directLocal: false }) }) } }
 await LiveCameraPage.methods.refresh.call(page)

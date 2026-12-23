@@ -25,6 +25,7 @@ class TestGmVoltCc(unittest.TestCase):
     return libsafety_py.make_CANPacket(frame[0], frame[2], frame[1])
 
   def reset(self):
+    self.safety.set_alternative_experience(0)
     self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, 20), 0)
     self.safety.init_tests()
     self.safety.set_timer(1_000_000)

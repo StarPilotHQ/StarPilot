@@ -149,14 +149,10 @@ for (const mutate of [
 assert.equal(validDocument({ ...data.document, arbitrary: 1 }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, navAutoHide: true }, data.metadata), true)
 assert.equal(validDocument({ ...data.document, navAutoHide: "true" }, data.metadata), false)
-assert.equal(validDocument({ ...data.document, compactCluster: true }, data.metadata), true)
-assert.equal(validDocument({ ...data.document, compactCluster: "true" }, data.metadata), false)
-assert.equal(validDocument({ ...data.document, compactBoard: true }, data.metadata), true)
-assert.equal(validDocument({ ...data.document, compactBoard: 1 }, data.metadata), false)
-assert.equal(validDocument({ ...data.document, deskMode: true }, data.metadata), true)
-assert.equal(validDocument({ ...data.document, deskMode: 1 }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, navPopout: "pill" }, data.metadata), true)
 assert.equal(validDocument({ ...data.document, navPopout: "tiny" }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, pipHighlight: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, pipHighlight: 0 }, data.metadata), false)
 assert.deepEqual(clampPlacement(data.metadata.profiles.compact, "max_speed", 999, 999), { x: 314, y: 78 })
 const resizedWheel = copy(data.document)
 resizedWheel.layouts.compact.steering_wheel.size = 70
@@ -194,6 +190,20 @@ function editor() {
   vm.feed = { load: () => calls.push("load"), save: (document) => calls.push(copy(document)) }
   const event = (x, y, pointerId = 1) => ({ clientX: x, clientY: y, pointerId, button: 0, currentTarget: { setPointerCapture() { throw new Error("Capture must belong to the stable preview") } }, preventDefault() {} })
   return { vm, event, emitted, calls, backdropCalls, captures, publish }
+}
+
+{
+  const { vm } = editor()
+  vm.state.profile = "large"
+  vm.setPipHighlight(true)
+  assert.equal(vm.state.draft.pipHighlight, true)
+  vm.setPipHighlight("Off")
+  assert.equal(vm.state.draft.pipHighlight, true)
+  vm.setPipHighlight(false)
+  assert.equal(Object.hasOwn(vm.state.draft, "pipHighlight"), false)
+  vm.state.profile = "compact"
+  vm.setPipHighlight(true)
+  assert.equal(Object.hasOwn(vm.state.draft, "pipHighlight"), false)
 }
 
 // Snapping changes pointer placement only; a drag remains one history entry.
@@ -593,7 +603,7 @@ vm.changePosition("max_speed", 200, 18)
 vm.resetColors()
 assert.equal(vm.selectedColors.cardFill, "#00000000")
 assert.equal(vm.layout.max_speed.x, 200)
-vm.profile.reservedZones = [{ label: "Reserved", x: 174, y: 200, width: 100, height: 40 }]
+vm.state.data.metadata.profiles.compact.reservedZones = [{ label: "Reserved", x: 174, y: 200, width: 100, height: 40 }]
 vm.changePosition("max_speed", 200, 65)
 assert.equal(vm.layout.max_speed.y, 18)
 assert.ok(vm.state.placementError)
@@ -947,7 +957,7 @@ assert.equal([...boundedRetry.timers.values()].some((fn) => fn.delay === 5000), 
 const visual = SETTINGS_SECTIONS.find(({ id }) => id === "visual")
 const rows = SettingsPage.computed.visibleRows.call({ initialPage: "hub", activeSection: visual,
   state: { data: { page: "hub" }, query: "" } })
-assert.equal(rows.filter(({ row }) => row.page === "ui_layout").length, 1)
+assert.equal(rows.filter(({ row }) => row.page === "ui_layout").length, 0)
 const navigated = [], host = { initialPage: "hub", state: {}, feed: { stop: () => navigated.push("stop"), load: () => assert.fail("Layout is not a generic settings endpoint"), start: (page) => navigated.push(page) } }
 SettingsPage.methods.open.call(host, "ui_layout")
 assert.equal(host.state.layoutOpen, true)
@@ -961,7 +971,7 @@ assert.deepEqual(navigated.slice(-2), ["stop", "appearance"])
 const appSource = readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8")
 const editorSource = readFileSync(new URL("../web/js/onroad-layout.js", import.meta.url), "utf8")
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))
-assert.ok(appSource.includes("['/theme_maker', '/theme_maker/starport', '/appearance'].includes(route.path)"))
+assert.ok(appSource.includes("['/theme_maker', '/theme_maker/starport'].includes(route.path)"))
 assert.ok(appSource.includes(`:key="'layout:' + route.path" :projection="route.path ===`))
 assert.ok(appSource.includes('@target="go($event ==='))
 assert.match(appSource, /goFromMenu\(path\)/)
@@ -1005,16 +1015,35 @@ console.log("Colors and layout: stable editor, device backdrop, placement, drag/
 
 const railEditor = editor().vm
 railEditor.selectProfile("compact")
-railEditor.changePosition("conditional_mode", 260, 90)
-assert.deepEqual(railEditor.layout.conditional_mode, { x: 260, y: 90, enabled: true })
-railEditor.remove("conditional_mode")
-assert(railEditor.inactiveWidgets.some(widget => widget.id === "conditional_mode"))
-railEditor.add("conditional_mode")
-assert(railEditor.activeWidgets.some(widget => widget.id === "conditional_mode"))
+const stackId = "following_distance"
+const stackKeys = ["model_confidence", "conditional_mode", stackId]
+assert.deepEqual(railEditor.widgets.filter(w => stackKeys.includes(w.id)).map(w => w.label), ["Widget Stack"])
+assert.deepEqual(railEditor.layout[stackId], {x: 467, y: 15, enabled: true})
+railEditor.changePosition(stackId, 260, 90)
+assert.deepEqual(stackKeys.map(id => railEditor.state.draft.layouts.compact[id].y), [30, 95, 160])
+assert(stackKeys.every(id => railEditor.state.draft.layouts.compact[id].x === 260))
+assert(validDocument(railEditor.state.draft, railEditor.state.data.metadata))
+railEditor.remove(stackId)
+assert(stackKeys.every(id => !railEditor.state.draft.layouts.compact[id].enabled))
+assert.deepEqual(railEditor.inactiveWidgets.filter(w => stackKeys.includes(w.id)).map(w => w.id), [stackId])
+railEditor.add(stackId)
+assert(stackKeys.every(id => railEditor.state.draft.layouts.compact[id].enabled))
 railEditor.undo()
-assert.equal(railEditor.layout.conditional_mode.enabled, false)
+assert.equal(railEditor.layout[stackId].enabled, false)
 railEditor.resetToStock()
 assert.deepEqual(railEditor.layout.conditional_mode, { x: 476, y: 80, enabled: true })
+const bigEditor = editor().vm
+const bigStack = widget("Following distance", stackId, 150, 200, 88, 804)
+bigEditor.state.data.metadata.profiles.large.widgets[stackId] = bigStack
+bigEditor.state.draft.layouts.large[stackId] = copy(bigStack.default)
+assert.deepEqual(bigEditor.layout[stackId], {x: 63, y: 525, enabled: true})
+bigEditor.changePosition(stackId, 340, 300)
+assert.deepEqual(bigEditor.state.draft.layouts.large[stackId], {x: 365, y: 579, enabled: true})
+assert(validDocument(bigEditor.state.draft, bigEditor.state.data.metadata))
+bigEditor.remove(stackId)
+assert.equal(bigEditor.layout[stackId].enabled, false)
+bigEditor.add(stackId)
+assert.deepEqual(bigEditor.layout[stackId], {x: 340, y: 300, enabled: true})
 const badRail = snapshot()
 badRail.metadata.profiles.compact.widgets.model_confidence.bounds.width = 900
 assert.equal(validSnapshot(badRail), false)
@@ -1201,6 +1230,19 @@ const displayRows = [
 const withDisplayData = () => ({ ...snapshot(), display: { rows: copy(displayRows),
   values: { DeveloperSidebar: "On", ShowBrakeStatus: "Off", HideLeadMarker: "Off", LeadInfo: "Off", SignalMetrics: "Off" },
   defaults: { DeveloperSidebar: "Off", ShowBrakeStatus: "Off", HideLeadMarker: "Off", LeadInfo: "Off", SignalMetrics: "Off" } } })
+const fordData = withDisplayData()
+fordData.display.rows.push({ ...displayRows[1], key: "WheelBrakeLights", label: "Light wheel with brake lights" })
+fordData.display.values.WheelBrakeLights = fordData.display.defaults.WheelBrakeLights = "Off"
+const fordEditor = editor().vm
+fordEditor.state.data = withDisplay(fordData)
+fordEditor.state.draft = copy(fordEditor.state.data.document)
+fordEditor.setDisplay("ShowBrakeStatus", "On")
+fordEditor.setDisplay("WheelBrakeLights", "On")
+assert.equal(fordEditor.displayValue("ShowBrakeStatus"), "Off")
+assert.equal(fordEditor.displayValue("WheelBrakeLights"), "On")
+fordEditor.setDisplay("ShowBrakeStatus", "On")
+assert.equal(fordEditor.displayValue("WheelBrakeLights"), "Off")
+
 const merged = withDisplay(withDisplayData())
 assert.equal(validSnapshot(merged), true)
 assert.deepEqual(merged.document.display, { ...merged.defaults.display, DeveloperSidebar: "On" })
@@ -1443,44 +1485,6 @@ for (const invalidOffset of [true, null, "1", NaN, Infinity, -5.1, 5.1]) {
   const document = { ...speedAdjustment.document, speedDisplayOffset: invalidOffset }
   assert.equal(validDocument(document, speedAdjustment.metadata), false)
 }
-for (const driveRender of [true, false]) {
-  const document = { ...snapshot().document, driveRender }
-  assert.ok(validDocument(document, speedAdjustment.metadata))
-  assert.equal(layoutDocument({ ...document, display: {} }).driveRender, driveRender)
-}
-for (const driveRender of [null, "", "On", "device", 1]) {
-  assert.equal(validDocument({ ...snapshot().document, driveRender }, speedAdjustment.metadata), false)
-}
-for (const blackWhileStreaming of [true, false]) {
-  const document = { ...snapshot().document, blackWhileStreaming }
-  assert.ok(validDocument(document, speedAdjustment.metadata))
-  assert.equal(layoutDocument({ ...document, display: {} }).blackWhileStreaming, blackWhileStreaming)
-}
-for (const blackWhileStreaming of [null, "", "On", 1]) {
-  assert.equal(validDocument({ ...snapshot().document, blackWhileStreaming }, speedAdjustment.metadata), false)
-}
-for (const renderObjects of [true, false]) {
-  const document = { ...snapshot().document, renderObjects }
-  assert.ok(validDocument(document, speedAdjustment.metadata))
-  assert.equal(layoutDocument({ ...document, display: {} }).renderObjects, renderObjects)
-}
-for (const renderObjects of [null, "", "On", 1]) {
-  assert.equal(validDocument({ ...snapshot().document, renderObjects }, speedAdjustment.metadata), false)
-}
-{
-  // "Reset to stock" restores colors and layouts and leaves the Developer page's choices alone.
-  const owned = { driveRender: true, blackWhileStreaming: true, renderObjects: true }
-  const fixture = editor()
-  fixture.publish({ status: "ready", data: { ...snapshot(), document: { ...snapshot().document, ...owned } },
-    draft: { ...copy(snapshot().document), ...owned } })
-  const vm = fixture.vm
-  assert.equal(vm.stockChanged, false)
-  vm.changePosition("current_speed", 700, 200)
-  assert.equal(vm.stockChanged, true)
-  vm.resetToStock()
-  assert.deepEqual(copy(vm.state.draft), { ...vm.state.data.defaults, ...owned })
-  assert.equal(vm.stockChanged, false)
-}
 assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.includes("developer"))
 
 
@@ -1490,10 +1494,11 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   const profile = sample.metadata.profiles.compact
   for (const side of ["left"]) {
     const id = `pip_${side}`
-    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 476, 240, 0, 0)
+    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 536, 240, 0, 0)
+    profile.widgets[id].bounds = { x: 0, y: 0, width: 536, height: 240 }
     sample.document.layouts.compact[id] = { x: 0, y: 0, enabled: side === "left" }
     assert.deepEqual(clampPlacement(profile, id, 300, 100, sample.document.layouts.compact), { x: 0, y: 0 })
-    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [476, 240])
+    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [536, 240])
   }
   assert.equal(validDocument(sample.document, sample.metadata), true)
   const vm = editor().vm
@@ -1580,4 +1585,16 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   vm.selectProfile("compact")
   assert.equal(vm.state.fileError, "")
   console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
+}
+assert.match(ONROAD_LAYOUT_TEMPLATE, /feedback="draft" v-if="selectedWidget\.collapseToggle"/, "Collapse when paused only changes the draft")
+
+for (const profile of ["large", "compact"]) {
+  const { vm } = editor()
+  vm.state.profile = profile
+  vm.setWidgetBarAutoHide(false)
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide("On")
+  assert.equal(vm.state.draft.autoHideWidgetBar, false)
+  vm.setWidgetBarAutoHide(true)
+  assert.equal(Object.hasOwn(vm.state.draft, "autoHideWidgetBar"), false)
 }

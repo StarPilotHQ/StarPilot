@@ -19,7 +19,7 @@ from openpilot.system.ui.lib.application import gui_app, MousePos
 
 
 class TestC4SafeMode(unittest.TestCase):
-  def test_safe_mode_clears_experimental_choice_and_relaxes_personality(self):
+  def test_safe_mode_preserves_legacy_choice_and_relaxes_personality(self):
     with tempfile.TemporaryDirectory() as directory:
       params = Params(directory)
       params.put_bool("SafeMode", True, block=True)
@@ -38,9 +38,9 @@ class TestC4SafeMode(unittest.TestCase):
       with patch.object(toggles, "ui_state", fake_ui):
         panel._update_toggles()
       panel._initial_cruise_speed.refresh.assert_called_once_with()
-      self.assertFalse(params.get_bool("ExperimentalMode"))
+      self.assertTrue(params.get_bool("ExperimentalMode"))
       self.assertEqual(params.get("LongitudinalPersonality"), 2)
-      panel._experimental_btn.set_enabled.assert_called_once_with(False)
+      panel._experimental_btn.set_enabled.assert_not_called()
       panel._personality_toggle.set_enabled.assert_called_once_with(False)
       panel._personality_toggle.set_value.assert_called_once_with("relaxed")
 

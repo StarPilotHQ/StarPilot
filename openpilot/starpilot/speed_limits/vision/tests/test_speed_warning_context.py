@@ -86,7 +86,7 @@ class TestSpeedWarningContext(unittest.TestCase):
     ]:
       verifier.begin_frame()
       verifier._proposals[candidate] = [(blob, np.asarray(box, np.float32), 77)]
-      with mock.patch.object(speed_face, 'warning_context_box') as context:
+      with mock.patch.object(speed_face, '_context_image') as context:
         if invalid:
           with self.assertRaises(ValueError):
             verifier.reject_once(candidate)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { SoftwareStatusFeed, SoftwarePage, validSoftwareSnapshot, softwareProgress } from "../web/js/software-status.js"
+import { SoftwareStatusFeed, SoftwarePage, validSoftwareSnapshot, softwareProgress, estimateUpdateProgress } from "../web/js/software-status.js"
 
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve() }
 const installed = { version: "fixture", branch: "Dom", commit: "a".repeat(40) }
@@ -10,6 +10,21 @@ const operations = { parked: true, availableBranches: ["Dom", "beta"], selectedT
 const snapshot = (changes = {}) => ({ schemaVersion: 1, installed, updater, operations, ...changes })
 const request = (action, state = "pending", target = null, error = null) => ({ id: "one", action, target, state, error })
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+
+let estimate = estimateUpdateProgress(null, 'fetching', 10, 0)
+estimate = estimateUpdateProgress(estimate, 'fetching', 30, 10000)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), '~35s left')
+estimate = estimateUpdateProgress(estimate, 'fetching', 30, 26001)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), 'Stalled — still working')
+assert.equal(estimateUpdateProgress(estimate, 'validating', 5, 27000).rate, null)
+assert.equal(estimateUpdateProgress(estimate, 'unknown', 5, 27000), null)
+estimate = estimateUpdateProgress(null, 'fetching', 100, 0)
+estimate = estimateUpdateProgress(estimate, 'fetching', 100, 16000)
+assert.equal(SoftwarePage.computed.progressTiming.call({ progressEstimate: estimate }), '')
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: {}, reportedProgress: { active: true },
+  operations: { progress: { stage: 'fetching' } } }), null)
+assert.equal(SoftwarePage.computed.progressStep.call({ metadataProgress: null, reportedProgress: { active: true },
+  backgroundProgress: null, operations: { progress: { stage: 'agnos' } } }), 3)
 
 function fixture(includeHistory = true, restarting = () => {}, preparing = () => {}, cancelPreparation = () => {}) {
   const requests = [], states = [], timers = new Map()
@@ -365,12 +380,11 @@ uncertain.feed.action("check")
 assert.equal(uncertain.requests.length, 2)
 uncertain.fire(2000)
 await uncertain.reply(2, snapshot({ operations: { ...operations, request: { ...request("check", "complete", "Dom"), id: "old" } } }))
-assert.equal(uncertain.states.at(-1).uncertain, true) // A retained older request does not resolve the new one.
-uncertain.feed.action("check")
-assert.equal(uncertain.requests.length, 3)
-uncertain.fire(1000)
-await uncertain.reply(3, snapshot({ operations: { ...operations, request: request("check", "pending", "Dom") } }))
 assert.equal(uncertain.states.at(-1).uncertain, false)
+assert.match(uncertain.states.at(-1).notice, /could not be confirmed/)
+uncertain.feed.action("check")
+assert.equal(uncertain.requests.length, 4)
+await uncertain.reply(3, snapshot({ operations: { ...operations, request: request("check", "pending", "Dom") } }))
 assert.equal(uncertain.timers.size, 1)
 uncertain.feed.stop()
 assert.equal(uncertain.timers.size, 0)
@@ -634,10 +648,29 @@ for (const [canCheck, pending, state, expected] of [
 ]) {
   const actions = []
   const view = { mode: 'local', initialChecking: true, operations: { canCheck }, pending,
-    data: { updater: { state } }, feed: { active: true, start: async () => {}, action: async action => actions.push(action) } }
+    data: { updater: { state } }, feed: { active: true, start: async () => {}, action: async action => actions.push(action) },
+    openingCheck: SoftwarePage.methods.openingCheck }
   await SoftwarePage.mounted.call(view)
   assert.deepEqual(actions, expected)
   assert.equal(view.initialChecking, false)
+}
+
+// Opened while the updater is still starting: stay in the checking state, then check once it is ready.
+{
+  const actions = [], starting = "Getting the updater ready…"
+  const view = { mode: 'local', initialChecking: true, openedAt: Date.now(), pending: false,
+    operations: { canCheck: false, reason: starting }, data: { updater: { state: 'idle' } },
+    feed: { active: true, start: async () => {}, action: async action => actions.push(action) },
+    openingCheck: SoftwarePage.methods.openingCheck }
+  await SoftwarePage.mounted.call(view)
+  assert.deepEqual([actions, view.initialChecking], [[], true])
+  view.openedAt -= 61000
+  await SoftwarePage.watch.data.call(view)
+  assert.deepEqual([actions, view.initialChecking], [[], false], 'a stuck updater is reported')
+  view.operations = { canCheck: true, reason: null }
+  await SoftwarePage.watch.data.call(view)
+  await SoftwarePage.watch.data.call(view)
+  assert.deepEqual(actions, ['check'])
 }
 
 const updateView = { ...SoftwarePage.data(), data: snapshot(), operations: { ...operations },
@@ -645,7 +678,7 @@ const updateView = { ...SoftwarePage.data(), data: snapshot(), operations: { ...
 for (const key of ['pending', 'reportedProgress', 'metadataProgress', 'backgroundProgress', 'updateProgress', 'updateAvailable', 'osUpdateRequired', 'updateBanner', 'repositoryUrl', 'commitUrl', 'commitsUrl']) {
   Object.defineProperty(updateView, key, { get: () => SoftwarePage.computed[key].call(updateView) })
 }
-assert.equal(updateView.updateProgress.label, 'Reading update status')
+assert.equal(updateView.updateProgress.label, 'Checking for new versions')
 assert.equal(updateView.updateBanner, null)
 updateView.initialChecking = false
 assert.deepEqual(updateView.updateBanner, { tone: 'success', message: 'Update Available' })
@@ -661,6 +694,9 @@ assert.ok(!SoftwarePage.template.includes('View commits'))
 updateView.data = snapshot({ updater: { ...updater, targetChangeFound: false } })
 updateView.operations.request = request('check', 'complete')
 assert.equal(updateView.updateBanner.message, 'No Update Available')
+updateView.data.updater.targetChangeFound = null
+assert.equal(updateView.updateBanner.message, 'Not checked for updates yet.')
+updateView.data.updater.targetChangeFound = false
 updateView.operations.request = request('check')
 assert.equal(updateView.updateProgress.label, 'Checking for new versions')
 assert.equal(updateView.updateBanner, null)
@@ -947,7 +983,11 @@ assert.deepEqual(branchLayout.calls, ['beta', 'stable'])
 assert.equal(previousSelection.primaryChoice, 'other:', 'previous selection synchronizes both selectors without refreshing')
 
 assert.doesNotMatch(SoftwarePage.template, /Refresh versions/)
-assert.match(SoftwarePage.template, /@click="loadVersions">Refresh/ )
+assert.match(SoftwarePage.template, /@click="loadVersions"><i class="bi bi-arrow-clockwise" aria-hidden="true"><\/i> Refresh/)
+assert.match(SoftwarePage.template, /v-if="selectionChanged" type="button" class="gx-btn"/)
+assert.doesNotMatch(SoftwarePage.template, /:disabled="!canInstallSelection"[^>]*>\{\{ selectedVersionAction \}\}<\/button>\s*<button type="button" class="gx-btn gx-btn--tonal"/)
+assert.equal(SoftwarePage.computed.selectionChanged.call({ selectedVersion: { hash: 'a' }, data: { installed: { commit: 'a' } } }), false)
+assert.equal(SoftwarePage.computed.selectionChanged.call({ selectedVersion: { hash: 'b' }, data: { installed: { commit: 'a' } } }), true)
 assert.match(SoftwarePage.template, /feed.action\('check'\)">Check for updates/)
 
 assert.match(SoftwarePage.template, /GalaxySelect show-description v-model="primaryChoice"/)

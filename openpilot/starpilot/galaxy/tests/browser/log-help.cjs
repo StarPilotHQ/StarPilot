@@ -53,8 +53,6 @@ const assert = require('node:assert/strict')
             },
           ],
           others: [{ name: 'car_ui.log', size: 4096, modifiedAt: 1791354093 }],
-          view3d: [{ name: 'view3d-2026-12-14-093512.jsonl', size: 412300, modifiedAt: 1797243600 }],
-          navModel: [{ name: 'navmodel-2026-12-20-123600.jsonl', size: 51200, modifiedAt: 1797770160 }],
         },
       })
     }
@@ -62,7 +60,7 @@ const assert = require('node:assert/strict')
   })
 
   // 1. Themes x responsive viewports across all log reporting and entry routes
-  const paths = ['/logs', '/logs/help', '/logs/help/connection', '/logs/help/controller', '/logs/starport', '/networks', '/bluetooth']
+  const paths = ['/controls/category/system', '/logs/help', '/logs/help/connection', '/logs/help/controller', '/logs/starport', '/networks', '/bluetooth']
   for (const theme of ['dark', 'light']) {
     for (const width of [320, 390, 1280, 3440]) {
       await page.setViewportSize({ width, height: 900 })
@@ -80,13 +78,13 @@ const assert = require('node:assert/strict')
     }
   }
 
-  // 2. #/logs catalog: Get help present, duplicate StarPort Logs tile removed
+  // 2. System catalog: Get help present, duplicate StarPort Logs tile removed
   await page.setViewportSize({ width: 390, height: 900 })
-  await page.goto(base + '#/logs')
+  await page.goto(base + '#/controls/category/system')
   await page.locator('.gx-menu-tile').first().waitFor()
   const tileTitles = await page.locator('.gx-menu-tile').evaluateAll(tiles => tiles.map(t => t.textContent))
-  assert.ok(tileTitles.some(text => text.includes('Get help')), '#/logs includes Get help tile')
-  assert.ok(!tileTitles.some(text => text.includes('StarPort Logs')), '#/logs has no separate StarPort Logs tile')
+  assert.ok(tileTitles.some(text => text.includes('Get help')), 'System includes Get help tile')
+  assert.ok(!tileTitles.some(text => text.includes('StarPort Logs')), 'System has no separate StarPort Logs tile')
 
   // 3. #/networks and #/bluetooth Connection logs panel -> #/logs/help/connection
   for (const routePath of ['#/networks', '#/bluetooth']) {
@@ -129,9 +127,7 @@ const assert = require('node:assert/strict')
     return { width: r.width, height: r.height, dl: l.getAttribute('download') }
   }))
   assert.ok(dlBoxes.every(b => b.width === 44 && b.height === 44), 'Session download links are 44x44px')
-  assert.deepEqual(dlBoxes.map(b => b.dl), ['session-000003.jsonl', 'car_ui.log', 'view3d-2026-12-14-093512.jsonl', 'navmodel-2026-12-20-123600.jsonl'])
-  assert.equal(await page.locator('.gx-log-help__view3d').count(), 0, '3D logs live in the same log file list')
-  assert.match(await page.locator('.gx-starport-log').last().locator('strong').textContent(), /^Started /)
+  assert.deepEqual(dlBoxes.map(b => b.dl), ['session-000003.jsonl', 'car_ui.log'])
 
   // 5. Switch to Phone App on 390px, check chip targets, submit, claimUrl card, and reset
   await page.setViewportSize({ width: 390, height: 900 })

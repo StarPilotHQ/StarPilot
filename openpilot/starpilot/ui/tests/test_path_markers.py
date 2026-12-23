@@ -351,3 +351,15 @@ def test_text_shrinks_to_fit_the_path_and_fades_out_below_the_minimum(monkeypatc
   assert (number[3], unit[3]) == pytest.approx((30., 18.)), 'the widest line spans the path under the lead line'
   assert draw_text(monkeypatch, rl.Rectangle(1000, 500, 15, 16), alpha=1.)[0][5] == 127, 'half faded at 15 px'
   assert draw_text(monkeypatch, rl.Rectangle(1000, 500, 12, 16), alpha=1.) == [], 'unreadably small: not drawn'
+
+
+@pytest.mark.parametrize("distance,expected", [(7., 6.), (60., 3.)])
+def test_small_lead_line_scales_without_changing_stop_lines(distance, expected):
+  renderer = Renderer()
+  renderer.LINE_PX = small_model.ModelRenderer.LINE_PX
+  renderer.LEAD_LINE_PX = small_model.ModelRenderer.LEAD_LINE_PX
+  run(renderer, messages(lead(distance)))
+  assert renderer._lead.box is not None
+  assert renderer._lead.box.height == pytest.approx(expected)
+  assert renderer.LINE_PX == (2, 4)
+  assert large_model.ModelRenderer.LEAD_LINE_PX is None

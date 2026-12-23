@@ -7,7 +7,6 @@ from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.starpilot.lateral.lane_runtime import runtime_supported as lane_supported
-from openpilot.starpilot.longitudinal.corolla_turn_speed import supported as turn_speed_supported
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible, production_enabled
 from openpilot.starpilot.longitudinal.traffic_coast import supported as traffic_coast_supported
 
@@ -21,11 +20,11 @@ def _cp(interface, car):
 
 
 def _corolla_features(cp):
-  return (corolla_eligible(cp), turn_speed_supported(cp), traffic_coast_supported(cp))
+  return (corolla_eligible(cp), traffic_coast_supported(cp))
 
 
 def test_corolla_gets_every_corolla_feature():
-  assert _corolla_features(_cp(ToyotaInterface, TOYOTA.TOYOTA_COROLLA_TSS2)) == (True,) * 3
+  assert _corolla_features(_cp(ToyotaInterface, TOYOTA.TOYOTA_COROLLA_TSS2)) == (True,) * 2
 
 
 @pytest.mark.parametrize('field', ['passive', 'dashcamOnly'])

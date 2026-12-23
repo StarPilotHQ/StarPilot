@@ -5,7 +5,7 @@ import { route } from '../web/js/route-state.js'
 import { WikiHelp } from '../web/js/wiki-help.js'
 import { wikiLink } from '../web/js/wiki-links.js'
 
-assert.equal(wikiLink('/manage_models'), 'https://wiki.firestar.link/usage/model-manager/')
+assert.equal(wikiLink('/controls/category/models'), 'https://wiki.firestar.link/usage/model-manager/')
 assert.equal(wikiLink('/navigation/maps'), 'https://wiki.firestar.link/exclusive/navigation/#offline-maps')
 assert.equal(wikiLink('/settings', 'slc'), wikiLink('/driving/slc'))
 assert.match(wikiLink('/settings', 'torque/developer'), /#lateral-tuning$/)
@@ -28,13 +28,13 @@ const renderer = createRenderer({
   remove: item => { item.parent.children.splice(item.parent.children.indexOf(item), 1) },
   parentNode: item => item.parent, nextSibling: () => null,
 })
-route.path = '/manage_models'
+route.path = '/controls/category/models'
 const host = node('host')
 const app = renderer.createApp(WikiHelp)
 app.mount(host)
 try {
   let link = host.children.find(item => item.type === 'a')
-  assert.equal(link.props.href, wikiLink('/manage_models'))
+  assert.equal(link.props.href, wikiLink('/controls/category/models'))
   assert.equal(link.props.target, '_blank')
   assert.equal(link.props.rel, 'noopener noreferrer')
   assert.match(link.props['aria-label'], /wiki guide.*new tab/)
@@ -65,7 +65,7 @@ try {
 
 // Compile the changed page templates to catch invalid nesting or Vue directives.
 for (const name of ['models', 'settings', 'navigation', 'starport', 'spotify', 'bluetooth', 'cameras',
-  'home', 'system-monitor', 'sentry', 'vasm', 'pip', 'galaxy', 'networks', 'tools', 'logs', 'log-help', 'software-status', 'driving',
+  'home', 'system-monitor', 'sentry', 'vasm', 'pip', 'galaxy', 'networks', 'controls-category-selector', 'logs', 'log-help', 'software-status', 'driving',
   'longitudinal-curves', 'flm', 'record-history', 'onroad-layout-template', 'settings-recovery', 'diagnostic-tools']) {
   const source = readFileSync(new URL(`../web/js/${name}.js`, import.meta.url), 'utf8')
   const templates = [...source.matchAll(/(?:template:\s*|ONROAD_LAYOUT_TEMPLATE = )`([\s\S]*?)`/g)]

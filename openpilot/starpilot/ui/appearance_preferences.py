@@ -84,6 +84,7 @@ DEFAULTS = {
   "HideDMIcon": False,
   "HidePersonalityAlerts": False,
   "ShowBrakeStatus": False,
+  "WheelBrakeLights": False,
   "PedalsOnUI": False,
   "DriverCamera": False,
   "StoppedTimer": False,
@@ -177,6 +178,7 @@ class OnroadAppearance:
   driver_camera_on_reverse: bool = False
   hide_personality_alerts: bool = False
   wheel_pedal_feedback: bool = False
+  wheel_brake_lights: bool = False
 
 
 def onroad_appearance(params: Any) -> OnroadAppearance:
@@ -193,6 +195,7 @@ def onroad_appearance(params: Any) -> OnroadAppearance:
   return OnroadAppearance(
     show_developer_sidebar=values["DeveloperSidebar"] is True,
     hide_personality_alerts=values["HidePersonalityAlerts"] is True,
+    wheel_brake_lights=values["WheelBrakeLights"] is True,
     wheel_pedal_feedback=values["ShowBrakeStatus"] is True or values["PedalsOnUI"] is True,
     show_blindspot_border=values["BlindSpotMetrics"] is True,
     show_signal_border=values["SignalMetrics"] is True,

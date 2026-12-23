@@ -96,6 +96,8 @@ def glyph(noun, x, y, size, color=ICON_PURPLE):
 
 # Specific verbs/nouns take precedence over the broad setting family.
 EXACT = {
+  'reduce border animations': ('orbit', 'forward'),
+  'turn off border animations': ('orbit', 'slash'),
   'reported vehicle': ('car', 'signal'),
   'change vehicle': ('car', 'swap'),
   'vehicle settings': ('car', 'adjust'),
@@ -132,6 +134,7 @@ EXACT = {
 }
 SHAPES.update(
   {
+    'orbit': '12,3 17,3 21,7 21,17 17,21 7,21 3,17 3,7 6,4;3,4 7,3 7,7',
     'check': '3,12 9,18 21,5',
     'swap': SHAPES['switch'],
     'adjust': SHAPES['sliders'],
@@ -386,6 +389,7 @@ GROUP_DESIGNS = {
     'manual steering tune': 'wheelhand',
     'bluepilot controller options': 'chip',
     'wheel brake and acceleration colors': 'palette',
+    'light wheel with brake lights': 'palette',
   },
   'signal': {'pause on signal': 'pause', 'pause only while signaling': 'wheel', 'c4 turn signal animation': 'forward', 'c4 red blind-spot border': 'shield'},
   'switch': {'driving mode': 'road', 'driving modes': 'layers', 'automatic conditions': 'sync', 'conditional/ccm': 'chip', 'safe mode': 'shield'},

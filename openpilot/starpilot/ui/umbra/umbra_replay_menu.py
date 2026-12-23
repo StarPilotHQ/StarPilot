@@ -71,6 +71,7 @@ def compact_cards(self):
     action = row is not None and bool(row.actions)
     b = BigButton(label, detail) if action else GreyBigButton(label, detail)
     if action:
+      b.disabled_reason = "Wait for replay to finish loading." if self.controller.busy else row.reason
       b.set_enabled(row.available and not self.controller.busy)
       b.set_click_callback(lambda: self._action(FeatureUiAction('action', row=row)))
 

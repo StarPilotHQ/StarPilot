@@ -6,6 +6,8 @@ from collections import deque
 
 import numpy as np
 
+from openpilot.common.scalar_clip import clip_float64
+
 from openpilot.starpilot.lateral.torque_extension import apply_turn_assist
 from openpilot.cereal import log
 from opendbc.car import structs
@@ -354,15 +356,15 @@ class GenesisG70TorquePolicy:
     expected_lateral_accel = self.curvature_request_buffer[-delay_frames] * CS.vEgo**2
     self.curvature_request_buffer.append(desired_curvature)
     raw_lateral_jerk = (future_desired_lateral_accel - expected_lateral_accel) / max(lat_delay, self.dt)
-    raw_lateral_jerk = float(np.clip(raw_lateral_jerk, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
-    desired_lateral_jerk = float(np.clip(self.jerk_filter.update(raw_lateral_jerk), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
+    raw_lateral_jerk = float(clip_float64(raw_lateral_jerk, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
+    desired_lateral_jerk = float(clip_float64(self.jerk_filter.update(raw_lateral_jerk), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
     gravity_adjusted_future_lateral_accel = future_desired_lateral_accel - roll_compensation
     setpoint = expected_lateral_accel + desired_lateral_jerk * lat_delay
     desired_lateral_accel_magnitude_rate = (abs(setpoint) - abs(self.prev_desired_lateral_accel)) / self.dt
     unwind_detected = desired_lateral_accel_magnitude_rate < UNWIND_D_DES_THRESHOLD and abs(setpoint) < UNWIND_LAT_ACCEL_NEAR_ZERO
     self.prev_desired_lateral_accel = setpoint
     measurement_rate = self.measurement_rate_filter.update((measurement - self.previous_measurement) / self.dt)
-    measurement_rate = float(np.clip(measurement_rate, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
+    measurement_rate = float(clip_float64(measurement_rate, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
     self.previous_measurement = measurement
     low_speed_factor = (np.interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y) / max(CS.vEgo, MIN_SPEED)) ** 2
     current_kp = np.interp(CS.vEgo, parent.pid._k_p[0], parent.pid._k_p[1])

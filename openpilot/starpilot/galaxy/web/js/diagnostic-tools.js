@@ -94,13 +94,13 @@ const methods = {
     const link = document.createElement("a"); link.href = url; link.download = "starpilot-console.txt"; link.click(); URL.revokeObjectURL(url) },
 }
 export const TroubleshootPage = {
-  components: { WikiHelp, GxState, GxIconButton, GxNotice }, props, ...lifecycle,
+  components: { WikiHelp, GxState, GxNotice }, props, ...lifecycle,
   setup: props => setup(props, false), methods: { ...methods, report: troubleshootReport },
-  template: `<section class="gx-settings"><header class="gx-settings__header gx-page-header"><div><h2>Troubleshoot</h2>
+  template: `<section class="gx-settings"><header class="gx-settings__header gx-page-header"><div><h1>Troubleshoot</h1>
     <p>Read-only device, vehicle and settings snapshot. Copy it when reporting a problem.</p></div><WikiHelp /></header>
     <GxNotice tone="danger" v-if="state.error">{{ state.error }}</GxNotice>
     <GxNotice v-if="state.notice && !state.error" tone="info">{{ state.notice }}</GxNotice>
-    <div class="gx-settings__controls gx-actions"><button class="gx-btn gx-btn--tonal" :disabled="mode !== 'local'" @click="$emit('navigate', '/settings/recovery')">Show Non-Default Values</button><button class="gx-btn gx-btn--tonal" :disabled="mode !== 'local'" @click="$emit('navigate', '/settings/recovery')">Reset to Default</button><button class="gx-btn gx-btn--tonal" @click="$emit('navigate', '/logs/monitor')">System Monitor</button><button class="gx-btn gx-btn--tonal" @click="$emit('navigate', '/logs/crashes')">Crash Reports</button><GxIconButton label="Copy report" icon="bi-clipboard" :disabled="!state.data" @click="copyText(report(state.data))" /></div>
+    <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn" :disabled="!state.data" @click="copyText(report(state.data))"><i class="bi bi-clipboard" aria-hidden="true"></i> Copy report</button><button type="button" class="gx-btn gx-btn--tonal" :disabled="mode !== 'local'" title="Show Non-Default Values or Reset to Default" @click="$emit('navigate', '/settings/recovery')">Changed Settings</button><button type="button" class="gx-btn gx-btn--tonal" @click="$emit('navigate', '/logs/monitor')">System Monitor</button><button type="button" class="gx-btn gx-btn--tonal" @click="$emit('navigate', '/logs/crashes')">Crash Reports</button></div>
     <GxState v-if="state.loading && !state.error" loading>Loading report…</GxState>
     <template v-if="state.data"><section class="gx-card gx-panel"><div class="gx-section__header"><i class="bi bi-cpu" aria-hidden="true"></i><span class="gx-section__title">Device Snapshot</span></div><p>State: {{ state.data.device.state || 'Unavailable' }}</p><p>Vehicle: {{ state.data.vehicle.available ? state.data.vehicle.fingerprint : 'Unavailable' }}</p><p>Brand: {{ state.data.vehicle.brand || 'Unavailable' }} · Longitudinal: {{ state.data.vehicle.longitudinal ? 'Available' : 'Unavailable' }} · Steering: {{ state.data.vehicle.steering || 'Unavailable' }}</p><dl class="gx-details"><template v-for="row in state.data.snapshot" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template></dl></section>
       <section v-for="section in state.data.sections" :key="section.title" class="gx-card gx-panel"><div class="gx-section__header"><i class="bi bi-list-check" aria-hidden="true"></i><span class="gx-section__title">{{ section.title }}</span></div><dl class="gx-details"><template v-for="row in section.rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template></dl></section><p class="gx-note">{{ state.data.note }}</p></template></section>`,
@@ -108,7 +108,7 @@ export const TroubleshootPage = {
 export const TmuxPage = {
   components: { WikiHelp, GxState, GxIconButton, GxNotice }, props, ...lifecycle,
   setup: props => setup(props, true), methods,
-  template: `<section class="gx-settings"><header class="gx-settings__header gx-page-header"><div><h2>tmux Live View</h2>
+  template: `<section class="gx-settings"><header class="gx-settings__header gx-page-header"><div><h1>tmux Live View</h1>
     <p>Live view of the launcher console, refreshed every few seconds.</p></div><WikiHelp /></header>
     <GxState v-if="state.loading && !state.error" loading>Loading console…</GxState><GxNotice tone="danger" v-if="state.error">{{ state.error }}</GxNotice><GxNotice v-if="state.notice && !state.error" tone="info">{{ state.notice }}</GxNotice>
     <div class="gx-settings__controls gx-actions"><GxIconButton :label="state.live ? 'Pause console updates' : 'Resume console updates'" :icon="state.live ? 'bi-pause-fill' : 'bi-play-fill'" :disabled="mode !== 'local'" @click="feed.setLive(!state.live)" /><GxIconButton label="Copy console text" icon="bi-clipboard" :disabled="!state.data?.text" @click="copyText(state.data.text)" /><GxIconButton label="Download console text" icon="bi-download" :disabled="!state.data?.text" @click="saveText(state.data.text)" /></div>

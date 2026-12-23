@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from openpilot.starpilot.ui.onroad_compact_widgets import RailMotion
+from openpilot.starpilot.ui.onroad_compact_widgets import RailMotion, stack_origin
 from openpilot.starpilot.ui.onroad_customization import validate_document
 from openpilot.starpilot.ui.onroad_state import OnroadInput, OnroadRequest, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import Profile
@@ -105,3 +105,22 @@ def test_auto_hide_defaults_on_and_opt_out_pins_rail_and_sign():
   state.customization['autoHideWidgetBar'] = 0
   with pytest.raises(ValueError, match='widget bar'):
     validate_document(state.customization)
+
+
+@pytest.mark.parametrize('x', [0, 36, 260, 476])
+def test_moved_stack_uses_nearest_edge_and_tracks_taps(x):
+  state = drive()
+  layout = state.customization['layouts']['compact']
+  for i, key in enumerate(('model_confidence', 'conditional_mode', 'following_distance')):
+    layout[key].update(x=x, y=10 + 65 * i)
+  assert stack_origin(validate_document(state.customization)['layouts']['compact']) == (x, 10)
+  m = RailMotion()
+  m.floating = True
+  m.update(state, 'green', 'chill', 0)
+  m.origin = (x, 10)
+  assert x + m.translation() <= -60 or x + m.translation() >= 531
+  m.update(state, 'green', 'chill', .43)
+  assert m.translation() == 0
+  assert m.personality_target((0, 0, 0, 0)) == (x, 146, x + 60, 226)
+  m.update(state, 'green', 'chill', 6)
+  assert m.personality_target((0, 0, 0, 0)) is None

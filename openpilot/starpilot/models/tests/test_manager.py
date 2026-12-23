@@ -73,10 +73,8 @@ class ModelManagerTest(unittest.TestCase):
     self.urls = []
     self.bad = False
 
-    own = tuple(row['artifact_base_url'] + '/' for row in self.manifest['models'] if 'artifact_base_url' in row)
-
     def request(url, timeout):
-      self.assertTrue(url.startswith(('https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/', *own)))
+      self.assertTrue(url.startswith('https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/'))
       self.urls.append(url)
       if '/manifests/' in url:
         return io.BytesIO(json.dumps(self.manifest).encode())
@@ -108,16 +106,6 @@ class ModelManagerTest(unittest.TestCase):
         status = self.model_status()
         self.assertIs(status['upstreamMaster'], expected)
         self.assertTrue(status['downloadAvailable'])
-
-  def test_nav_aware_flag_follows_the_nav_model_list(self):
-    from openpilot.starpilot.models.nav_models import NAV_MODELS
-    self.assertFalse(self.model_status()['navAware'])
-    self.assertEqual(NAV_MODELS, {'n16', 'n16s', 'n16t', 'n16u', 'springbock_nav'})
-    flags = {x['value']: x['navAware'] for x in self.manager.snapshot()['models']}
-    self.assertTrue(all(flag is (mid in NAV_MODELS) for mid, flag in flags.items()))
-    from openpilot.starpilot.models.nav_models import NAV_RECOMMENDED
-    self.assertIn(NAV_RECOMMENDED, NAV_MODELS)
-    self.assertEqual([x['value'] for x in self.manager.snapshot()['models'] if x['navRecommended']], [m for m in [NAV_RECOMMENDED] if m in flags])
 
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
@@ -1101,21 +1089,3 @@ class ModelManagerTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
-
-
-def test_download_base_comes_from_the_bundled_row_or_the_shared_bucket(tmp_path):
-  from openpilot.starpilot.models import manager
-  bundled = tmp_path / 'catalog.json'
-  rows = [{'id': 'own', 'artifact_base_url': 'https://example.org/models/v26/own/'},
-          {'id': 'plain'}, {'id': 'http', 'artifact_base_url': 'http://example.org/x'},
-          {'id': 'creds', 'artifact_base_url': 'https://user:pw@example.org/x'}, {'id': 'query', 'artifact_base_url': 'https://example.org/x?y=1'}]
-  bundled.write_text(json.dumps({'models': rows}))
-  shared = f'{manager.RESOURCE_URL}/models/v26'
-  with patch('openpilot.starpilot.models.manager.CATALOG_PATH', bundled):
-    assert manager.download_base('own') == 'https://example.org/models/v26/own'
-    for mid in ('plain', 'http', 'creds', 'query', 'missing'):
-      assert manager.download_base(mid) == f'{shared}/{mid}'
-    assert manager.download_base('plain', 'v25') == f'{manager.RESOURCE_URL}/models/v25/plain'
-  bundled.write_text('not json')
-  with patch('openpilot.starpilot.models.manager.CATALOG_PATH', bundled):
-    assert manager.download_base('own') == f'{shared}/own'

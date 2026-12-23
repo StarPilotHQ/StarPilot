@@ -23,7 +23,7 @@ static bool can_set_speed(uint8_t can_number) {
 
 void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
   static uint32_t last_reset = 0U;
-  uint32_t time = microsecond_timer_get();
+  uint32_t time = board_microsecond_timer_get();
 
   // Resetting CAN core is a slow blocking operation, limit frequency
   if (get_ts_elapsed(time, last_reset) > 100000U) {  // 10 Hz
@@ -102,7 +102,11 @@ void process_can(uint8_t can_number) {
 
     if ((FDCANx->TXFQS & FDCAN_TXFQS_TFQF) == 0U) {
       CANPacket_t to_send;
+      #ifdef PAIRED_SAFETY
+      if (!redundancy_fault && can_pop(can_queues[bus_number], &to_send)) {
+      #else
       if (can_pop(can_queues[bus_number], &to_send)) {
+      #endif
         if (can_check_checksum(&to_send)) {
           can_health[can_number].total_tx_cnt += 1U;
 
@@ -209,6 +213,12 @@ static void can_rx(uint8_t can_number) {
     #ifdef STM32H7
     mpu_safety_open();
     #endif
+#ifdef PAIRED_SAFETY
+    #ifndef ALLOW_DEBUG
+    bool replaced = false;
+    #endif
+    int bus_fwd_num = paired_forward(&to_push, &to_send, &replaced);
+#else
     #ifdef ALLOW_DEBUG
     int bus_fwd_num;
     if (safety_uses_forward_transform(&to_push)) {
@@ -219,6 +229,7 @@ static void can_rx(uint8_t can_number) {
     #else
     const int bus_fwd_num = safety_fwd_packet_hook(&to_push);
     #endif
+#endif
     #ifdef STM32H7
     mpu_safety_close();
     #endif
@@ -238,7 +249,7 @@ static void can_rx(uint8_t can_number) {
       }
       #endif
       can_set_checksum(&to_send);
-      can_send(&to_send, bus_fwd_num, true);
+      board_can_send(&to_send, bus_fwd_num, true);
       can_health[can_number].total_fwd_cnt += 1U;
     }
 
@@ -251,7 +262,11 @@ static void can_rx(uint8_t can_number) {
     mpu_safety_open();
 
     #endif
+#ifdef PAIRED_SAFETY
+    safety_rx_invalid += paired_rx(&to_push) ? 0U : 1U;
+#else
     safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
+#endif
     #ifdef STM32H7
     mpu_safety_close();
     #endif

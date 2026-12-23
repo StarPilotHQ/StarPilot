@@ -20,9 +20,8 @@ from openpilot.starpilot.ui.render_target import load_native_target, load_render
 from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_preview_document
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
-from openpilot.starpilot.ui.onroad_customization import (camera_widgets, CLUSTER_BOXES, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS,
-                                                         compact_cluster, compact_pip_width, fit_to_road, placement, validate_document,
-                                                         widget_anchor_shift, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (camera_widgets, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS, fit_to_road, placement,
+                                                         validate_document, widget_anchor_shift, widget_size)
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.curve_speed.status import CurveObservation
 from openpilot.starpilot.ui.onroad_state import ConditionalLead, speed_limit_bounds
@@ -107,6 +106,8 @@ def sample_state(scene: str, document: dict) -> OnroadState:
                      experimental_enabled=scene == "experimental" or scene in CEM_SCENE_REASONS, lateral_active=lateral,
                      longitudinal_active=longitudinal, stock_cruise_active=False,
                      lead_detected=True, gas_pressed_override=scene == 'slc_pedal',
+                     model_confidence={'cem_stop_light': .1, 'cem_lead': .32, 'cem_curve': .32}.get(scene, .94),
+                     stock_confidence_source_fresh=True, stock_confidence_source_stamp_ns=1, stock_confidence_drive_frame=1,
                      slc_system_long_available=longitudinal, slc_wheel_confirmation_available=longitudinal, torque_utilization=0.78 if lateral else 0.0,
                      customization=document, e2e_slowdown=E2E_PREVIEW_REASONS.get(scene),
                      slc_prompt_open=scene == 'slc_pending',
@@ -255,6 +256,8 @@ class _Canvas:
       layers = {'background_layer': self._render_background}
       if viewport is None:
         self.view = OnroadView(self.fonts, ASSET_DIRECTORY, background_layer=layers['background_layer'])
+        if profile == Profile.LARGE:
+          self.view.dock.preview = True
       else:
         from openpilot.starpilot.system.starport.projection_onroad import ProjectionOnroad
         self.view = ProjectionOnroad.create_view(OnroadView, self.fonts, viewport=viewport, **layers)
@@ -315,8 +318,7 @@ class _Canvas:
         continue
       widget = PROFILES[str(self.profile)]["widgets"][key]
       if self.profile == Profile.COMPACT:
-        target = rl.Rectangle(position["x"], position["y"],
-                              compact_pip_width(state.customization, position["x"], widget["width"]), widget["height"])
+        target = rl.Rectangle(position["x"], position["y"], widget["width"], widget["height"])
         rl.draw_rectangle_rounded(target, 2 * COMPACT_CORNER_FRACTION, 16, rl.Color(21, 44, 57, 90))
         continue
       radius = widget["width"] / 2
@@ -338,7 +340,6 @@ class _Canvas:
       raise RuntimeError("Layout preview resources are closed")
     if self.profile == Profile.LARGE and self.viewport is None:
       state = replace(state, horizon_layout=True)
-    self._art = False
     self._settle(state)
     width, height = self.viewport or self.profile.size
     placed = self._map_placement(state) if self.map is not None else None
@@ -383,13 +384,11 @@ class _Canvas:
     # Sprite crops use the saved 1860px road layout; the editor applies runtime anchor offsets.
     if self.profile == Profile.LARGE and self.viewport is None:
       state = replace(state, viewport_width=1860, customization=fit_to_road(state.customization, ROAD_BASE_WIDTH))
-    self._art = True
     self._settle(state)
     canvas_width, canvas_height = self.viewport or self.profile.size
     road_width = self.viewport[0] if self.viewport else state.viewport_width
-    cluster = self.profile == Profile.COMPACT and compact_cluster(state.customization)
     content = (rl.Rectangle(30, 30, road_width - 60, canvas_height - 60) if self.profile == Profile.LARGE
-               else rl.Rectangle(0, 0, 536 if cluster else 476, 240))
+               else rl.Rectangle(0, 0, 476, 240))
     sprites = {}
     # A bounded subset covers the edited widgets without adding an onroad render loop.
     captures = {}
@@ -397,8 +396,6 @@ class _Canvas:
     if scene and self.viewport is None and state.speed_limit.pending_speed_limit_mps is None:
       cache_keys = _sprite_keys(live_state, self.profile, scene)
     keys, extra = RUNTIME_PREVIEW_WIDGETS[str(self.profile)], {}
-    if cluster:
-      keys = (*keys, 'torque_bar')
     if self.viewport is not None:
       from openpilot.starpilot.system.starport.projection_layout import SPRITE_WIDGETS, layout_metadata_for_viewport, placement_size
       metadata = layout_metadata_for_viewport(self.viewport)['widgets']
@@ -412,16 +409,15 @@ class _Canvas:
         sprites[key] = slot.copy()
         continue
       horizon_art = (self.profile == Profile.LARGE and key in ('current_speed', 'cruise_limits') or
-                     live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar') or
-                     cluster and key in CLUSTER_BOXES)
-      if horizon_art and not cluster:
+                     live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar'))
+      if horizon_art:
         state = live_state
         content.width = state.viewport_width - 60
       else:
         state = base_state
         content.width = base_width
       position = (state.customization['layouts']['large'][key]
-                  if horizon_art and self.viewport is None and not cluster else positions[key])
+                  if horizon_art and self.viewport is None else positions[key])
       if key in extra:
         widget = extra[key]
         logical_width, logical_height = placement_size(key, widget, position)
@@ -474,6 +470,8 @@ class _Canvas:
               from openpilot.starpilot.car.ford.rear_fog import boot_time_ns
               widget_state = replace(widget_state, ford_rear_fog_on=True, ford_rear_fog_source_ns=boot_time_ns())
             self._settle(widget_state)
+            if key == 'following_distance' and self.profile == Profile.LARGE and self.viewport is None:
+              self.view.dock.update(widget_state, rl.WHITE, 0.)
             self.view._ordered_widgets(content, widget_state, only_widget=key)
         finally:
           rl.end_blend_mode()
@@ -493,8 +491,7 @@ class _Canvas:
             width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
           else:
             width = height = 1
-          shift = (widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH)
-                   if self.viewport is None and not cluster else 0)
+          shift = widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH) if self.viewport is None else 0
           offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
         rl.image_crop(image, rl.Rectangle(crop_x, crop_y if software else img_h - crop_y - height, width, height))
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
@@ -551,6 +548,12 @@ class _Canvas:
   def _settle(self, state: OnroadState) -> None:
     if self.view is None:
       return
+    # A cached synthetic sprite must not inherit the previous scene's transition.
+    stack = getattr(self.view, 'compact_sidebar' if self.profile == Profile.COMPACT else 'dock', None)
+    if stack is not None:
+      stack._confidence_drive_frame = state.stock_confidence_drive_frame
+      stack._confidence_filter.x = state.model_confidence if state.model_confidence is not None else -.5
+      stack._ball_start = stack._ball_key = None
     personality = self.view.personality
     personality._alpha_filter.x = 1.0
     personality._personality = state.personality
@@ -574,8 +577,6 @@ class _Canvas:
       hud._set_speed_alpha.x = 1.0 if state.cruise_active else 0.0
       hud._wheel_alpha.x = 255 * 0.9 if state.lateral_active else 0.0
       hud._wheel_y.x = 0.0 if state.lateral_active else 25.0
-      if cluster := getattr(self.view, 'compact_cluster', None):
-        cluster.settle(state, pinned=getattr(self, '_art', False))
     self.view.torque_bar._torque_filter.x = state.torque_utilization if state.lateral_active else 0.0
     self.view.torque_bar._alpha_filter.x = 1.0 if state.lateral_active else 0.0
     # A still frame shows the scene's settled border, not the sweep from the last scene.

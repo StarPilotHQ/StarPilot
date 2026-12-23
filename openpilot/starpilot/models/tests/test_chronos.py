@@ -86,3 +86,23 @@ def test_a_catalog_cached_by_the_previous_build_still_loads_offline():
   document["manifest_version"] = MANIFEST_VERSION - 3
   with pytest.raises(ModelError):
     validate_manifest(document)
+
+
+def test_road_context_preserves_track_order_and_padding():
+  import numpy as np
+  from openpilot.starpilot.models.road_context import MAX_TRACKS, ROAD_CONTEXT_WIDTH, pack_road_context
+
+  packed = pack_road_context([30., np.nan], [[50., 50., 1.], [150., 10., 20.]],
+                             [[2., -3., 15.], [0., 0., 0.]], [[30., -30., 0.], [0., np.inf, 0.]],
+                             [[np.nan, 1., 0.], [0., 0., -2.]])
+  expected = np.zeros((2, ROAD_CONTEXT_WIDTH), dtype=np.float32)
+  expected[0, :12] = [1., 1., .5, .2, 1., 0., 1., .5, -.3, -1., 1., 1.]
+  expected[1, 2:7] = [.2, 0., 0., -2., 1.]
+  np.testing.assert_array_equal(packed, expected)
+  empty = pack_road_context([30.], [], [], [], [])
+  np.testing.assert_array_equal(empty[:, :2], [[1., 1.]])
+  assert not empty[:, 2:].any()
+  distances = np.arange(MAX_TRACKS + 2, 0, -1)
+  zeros = np.zeros_like(distances)
+  full = pack_road_context([0.], distances, zeros, zeros, zeros)
+  np.testing.assert_array_equal(full[0, 2::5], np.arange(1, MAX_TRACKS + 1, dtype=np.float32) / 100.)

@@ -4,13 +4,12 @@ import platform
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
-from openpilot.common.hardware import HARDWARE, PC, COMMA_HARDWARE
+from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 from openpilot.starpilot.maps.shadow_lifecycle import MapdShadowProcess
 from openpilot.starpilot.models.recovery_process import ModeldProcess
 from openpilot.starpilot.system.jetlink.process import JetlinkProcess
 from openpilot.starpilot.sentry_mode.preferences import enabled as sentry_enabled
-from openpilot.starpilot.ui.desk_mode import saved_enabled as desk_mode_enabled
 from openpilot.starpilot.galaxy.camera_request import requested as camera_requested
 from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
 from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH
@@ -93,36 +92,6 @@ def vision_slc_development(started: bool, params: Params, CP: car.CarParams) -> 
   return started and (feature_enabled(params, CP, 'vision', os.environ) or feature_enabled(params, CP, 'vision_stop', os.environ))
 
 
-def render_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
-  if not started or not params.get_bool("ChestnutActive"):
-    return False
-  from openpilot.starpilot.ui.render_objects import saved
-
-  return saved(params)
-
-
-def starport_native(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return driverview(started, params, CP) and bool(params.get("StarPortNative"))
-
-
-def nav_head(started: bool, params: Params, CP: car.CarParams) -> bool:
-  if not started or not params.get_bool("ChestnutActive"):
-    return False
-  from openpilot.starpilot.navigation.nav_head_channel import enabled
-  from openpilot.starpilot.navigation.intent import corolla_routing
-
-  return enabled(params) and corolla_routing(CP)
-
-
-def nav_model(started: bool, params: Params, CP: car.CarParams) -> bool:
-  if not started or not params.get_bool("ChestnutActive"):
-    return False
-  from openpilot.starpilot.navigation.intent import corolla_routing
-  from openpilot.starpilot.navigation.nav_model_feed import enabled
-
-  return enabled(params) and corolla_routing(CP)
-
-
 def galaxy_local(started: bool, params: Params, CP: car.CarParams) -> bool:
   return os.getenv("STARPILOT_GALAXY_DISABLE") != "1"
 
@@ -147,10 +116,6 @@ def jetlink_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
   return enabled(params)
 
 
-def carplay_guidance(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return COMMA_HARDWARE and platform.system() == "Linux" and params.get_bool("CarPlayGuidance")
-
-
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
@@ -168,12 +133,8 @@ def vasm_monitor(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and bool(model_path) and os.path.isabs(model_path) and os.path.isfile(model_path) and vasm_enabled(params, development=True)
 
 
-def desk_motion(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return not started and COMMA_HARDWARE and HARDWARE.get_device_type() == "mici" and desk_mode_enabled(params)
-
-
 def sensord_run(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started or sentry_motion(started, params, CP) or desk_motion(started, params, CP)
+  return started or sentry_motion(started, params, CP)
 
 
 def parked_camera(started: bool, params: Params, CP: car.CarParams) -> bool:
@@ -208,10 +169,6 @@ procs = [
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("vision_slc", "openpilot.starpilot.speed_limits.vision.producer", vision_slc_development),
-  PythonProcess("render_objectsd", "openpilot.starpilot.render_objects.daemon", render_objects, enabled=COMMA_HARDWARE),
-  PythonProcess("scene_lived", "openpilot.starpilot.render_objects.scene_live", starport_native, enabled=COMMA_HARDWARE),
-  PythonProcess("navheadd", "openpilot.starpilot.navigation.navheadd", nav_head, enabled=COMMA_HARDWARE),
-  PythonProcess("navmapd", "openpilot.starpilot.navigation.navmapd", nav_model, enabled=COMMA_HARDWARE),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC, restart_on_exit=True),
   PythonProcess("sentry_motion", "openpilot.starpilot.sentry_mode.runtime", sentry_motion, enabled=not PC),
@@ -249,8 +206,6 @@ procs = [
     "starportd", "openpilot.starpilot.system.starport.daemon", starport_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True
   ),  # boot can race bluetoothd (NoSuchUnit)
   PythonProcess("spotifyd", "openpilot.starpilot.soloist.supervisor", spotify_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True),
-  PythonProcess("carplay_guidanced", "openpilot.starpilot.system.phone_projection.carplay_guidance", carplay_guidance,
-                enabled=COMMA_HARDWARE, restart_on_exit=True),
   # Boot can race the audio device; selfdrived blocks engagement while soundd is down.
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview, restart_on_exit=True),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),

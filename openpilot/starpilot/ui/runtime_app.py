@@ -47,7 +47,7 @@ from openpilot.starpilot.ui.pip_owner import FORMAT_PREFIX as PIP_FORMAT_PREFIX,
 from openpilot.starpilot.ui.pip_preferences import read_pip
 from openpilot.starpilot.ui.pip_render import PiPRenderer
 from openpilot.starpilot.ui.pip_sidecam import Signals, Rect
-from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, compact_pip_width, fit_road_snapshot, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, widget_size
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.pip_warning import PiPWarningSource
 from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
@@ -78,8 +78,6 @@ from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
 from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadRequest, OnroadState, SlcUiRequest, is_personality_notice
 from openpilot.starpilot.ui.onroad_favorites import OnroadFavorites
-from openpilot.starpilot.audio.navigation_chime import PromptPublisher
-from openpilot.starpilot.navigation.nav_log import PromptLog
 from openpilot.starpilot.ui.onroad_dm import DriverMonitorLayer
 from openpilot.starpilot.favorites.owner import FavoritesOwner
 from openpilot.starpilot.controllers.cruise_action import CruiseActionPublisher, ui_authority as cruise_action_authority
@@ -179,7 +177,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     try:
       self.camera_owner = camera_owner
       self.camera_paint = True
-      def camera_layer(rect, state):
+      def camera_layer(rect, state, *, covered=False):
         road_style = state.customization["roadColors"][profile.value]
         signals = state.border_signals
         if state.customization.get("blindSpotLaneShading") and signals is not None and (signals.left_blindspot or signals.right_blindspot):
@@ -187,7 +185,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         if profile == Profile.COMPACT:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=road_style, paint=self.camera_paint)
+                                                 road_style=road_style, paint=self.camera_paint and not covered)
         else:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
@@ -195,9 +193,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       self.view = ShellView(self.fonts, Path(__file__).parents[2] / "selfdrive/assets",
                             camera_layer=camera_layer,
                             pip_layer=self._render_pip)
-      # "Black screen while StarPort streams": the lease StarPort keeps fresh while its drive view reaches the car.
-      from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader
-      self.view.onroad.streaming_blackout = StreamLeaseReader()
       self.view.onroad.driver_monitor_layer = self._render_driver_monitor
       self._driver_monitor_layer = None
       if profile == Profile.COMPACT:
@@ -216,10 +211,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           finally:
             rl.rl_pop_matrix()
         self.view.onroad.extra_overlays = gpu_layer
-        # Galaxy's "Birds-eye view instead of camera"; nothing is built until a frame needs it.
-        from openpilot.starpilot.ui.onroad_drive_render import DriveRenderLayer
-        self.view.onroad.drive_render = DriveRenderLayer(self.fonts, ui_state)
-        gui_app.add_render_prepare(self.view.onroad.drive_render.prepare, self.view.onroad.drive_render.close)
     except Exception:
       self.fonts.close()
       raise
@@ -238,7 +229,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
                                                vision_development=lambda: diagnostic_choice_enabled(os.environ, ui_state.CP))
     self.feature_owner.preap_radar.started = lambda: bool(ui_state.started)
     self.sounds_owner = SoundsOwner(ui_state.params, self._settings_preference_authority)
-    self.appearance_owner = AppearanceOwner(ui_state.params, lambda: self._settings_preference_authority() or self._favorite_authority())
+    self.appearance_owner = AppearanceOwner(ui_state.params, lambda: self._settings_preference_authority() or self._favorite_authority(),
+                                            vehicle_params=lambda: ui_state.CP)
     self.pip_owner = PiPOwner(ui_state.params, self._settings_preference_authority,
                              self.pip_renderer.frame_availability.available)
     self.appearance_page = "appearance"
@@ -285,8 +277,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       from openpilot.starpilot.ui.onroad_compact_widgets import RailMotion
       self.view.onroad.rail_motion = RailMotion()
       self.input.onroad.rail_target = self.view.onroad.rail_motion.personality_target
-    # The black streaming screen draws no layout widgets, so the wheel's and the follow distance's places take no taps.
-    self.input.onroad.widgets_hidden = self._widgets_hidden
     self.selected = Destination.STAR
     self.sidebar_expanded = True
     self._onroad_page_width = 2160.0
@@ -336,8 +326,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._favorite_claimed = False
     self._projection_bookmarks = None
     self._projection_slc = None
-    self._signal_chime = PromptPublisher()
-    self._prompt_log = PromptLog()
     if getattr(ui_state, 'replay_clock', None) is None:
       try:
         self._projection_bookmarks = BookmarkReceiver()
@@ -408,14 +396,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._driver_monitor_layer.render(state, monitor=monitor, driver=driver,
                                       fresh=monitor is not None and driver is not None,
                                       onroad=ui_state.is_onroad(), top_icons=top_icons)
-
-  def _streaming_blackout(self, state) -> bool:
-    """The onroad view is black with alerts only this frame: StarPort is streaming and the owner chose that."""
-    active = getattr(getattr(self.view, "onroad", None), "streaming_blackout_active", None)
-    return active is not None and active(state) is True
-
-  def _widgets_hidden(self, state) -> bool:
-    return self._streaming_blackout(state)
 
   def _favorite_actions(self):
     return self._resolve_favorite_actions()
@@ -572,6 +552,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           target_mps=float(value) * (1 / 3.6 if metric else 0.44704)))
       actions[SET_SPEED] = FavoriteAction(SET_SPEED, "Set Speed To", available=current and not ui_state.params.get_bool("SafeMode"),
         reason="Active software cruise required; speed uses device units", token=repr((drive, current)), invoke_value=set_speed)
+    from openpilot.starpilot.ui.slc_prompt_actions import prompt_actions
+    actions.update(prompt_actions(self, ui_state, drive))
     return self._tesla_favorite_actions(actions, drive)
 
   def _poll_projection_bookmark(self, now_ns):
@@ -902,21 +884,19 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
                    bool(car.rightBlindspot) if car is not None else False,
                    left_warning, right_warning)
 
-  def _render_pip(self, rect: rl.Rectangle, state, *, submit=None) -> None:
+  def _render_pip(self, rect: rl.Rectangle, state, *, submit=None) -> bool:
     signals = getattr(self, "_pip_signals_cache", None) or self._pip_signals()
     saved = self._pip_saved
     if (saved is None or saved.enabled is not True or saved.mask is None or
         saved.invert is None or saved.on_blinker is None or saved.on_bsm is None):
       self.pip_renderer.deactivate()
-      return
+      return False
     camera_positions = {}
     for side, key in zip(("left", "right"), CAMERA_WIDGETS if self.profile == Profile.LARGE else ("pip_left", "pip_left"), strict=True):
       position = placement(state.customization, self.profile, key)
       if position["enabled"]:
         width, height = widget_size(state.customization, self.profile, key)
         shift = (state.viewport_width - 1860) if self.profile == Profile.LARGE and key == "pip_right" else 0
-        if self.profile == Profile.COMPACT:
-          width = compact_pip_width(state.customization, position["x"], width)
         camera_positions[side] = Rect(position["x"] + shift, position["y"], width, height)
     draw_submit = submit
     if submit is not None and self.profile == Profile.COMPACT:
@@ -924,13 +904,20 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         return submit("pip_left", draw)
     status = self.pip_renderer.render(rect, saved.mask, signals, enabled=True,
                                       on_blinker=saved.on_blinker, on_bsm=saved.on_bsm, invert=saved.invert,
+                                      highlight=state.customization.get("pipHighlight") is True,
                                       placements=camera_positions, submit=draw_submit)
     if status not in ("rendered", "inactive") and state.alert.size == AlertSize.NONE:
-      self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
-                      18 if self.profile == Profile.COMPACT else 25,
-                      18 if self.profile == Profile.COMPACT else rect.x + 30,
-                      180 if self.profile == Profile.COMPACT else rect.y + rect.height - 62,
-                      rl.Color(245, 200, 155, 255))
+      def unavailable():
+        self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
+                        18 if self.profile == Profile.COMPACT else 25,
+                        18 if self.profile == Profile.COMPACT else rect.x + 30,
+                        180 if self.profile == Profile.COMPACT else rect.y + rect.height - 62,
+                        rl.Color(245, 200, 155, 255))
+      if submit is not None and self.profile == Profile.COMPACT:
+        submit("pip_left", unavailable)
+      else:
+        unavailable()
+    return status == "rendered"
 
   def display_snapshot(self):
     return self.display_owner.snapshot(self.profile)
@@ -1423,8 +1410,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         snapshot = replace(snapshot, onroad=self.favorites.present(snapshot.onroad))
     else:
       self.favorites.cancel()
-    # The black streaming screen draws no camera and no borders, so the PiP cameras and their warnings close with it.
-    if mode != ShellMode.ONROAD or not snapshot.onroad.camera_available or self._streaming_blackout(snapshot.onroad):
+    if mode != ShellMode.ONROAD or not snapshot.onroad.camera_available:
       self.pip_warning.close()
       self._pip_signals_cache = None
       self._pip_saved = None
@@ -1453,11 +1439,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       else:
         self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
       self._pip_signals_cache = None
-      prompt = snapshot.onroad.signal_prompt if mode == ShellMode.ONROAD else None
-      if getattr(ui_state, 'replay_clock', None) is None and ui_state.started:
-        self._signal_chime.update(prompt, snapshot.onroad.observed_ns)
-        self._prompt_log.update(prompt)
-      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and prompt is None:
+      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT:
         self.favorites.render(time.monotonic())
     network = (mode == ShellMode.SETTINGS and self.profile == Profile.LARGE and snapshot.selected == Destination.NETWORK and
                snapshot.settings.destination(Destination.NETWORK).available and self.network_layer is not None)
@@ -1691,10 +1673,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._navigation_claimed = False
     self._onroad_claimed = False
     if mode == ShellMode.ONROAD:
-      if snapshot.onroad.signal_prompt is not None:
-        self.input.cancel()
-        self._onroad_claimed = True
-        return
       self._update_favorites(snapshot.onroad, now)
       if self.favorites.is_open or self.favorites.claims_corner(x, y):
         self._favorite_claimed = self.favorites.press(x, y, now)
@@ -1703,8 +1681,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self.input.press(x, y, now, self._input_snapshot(mode))
     self._onroad_claimed = mode == ShellMode.ONROAD and self.input.onroad.claimed
     if mode == ShellMode.ONROAD and not self.input.onroad.claimed:
-      # The black streaming screen draws no navigation card, so its place takes no taps.
-      if not self._widgets_hidden(snapshot.onroad) and self.view.onroad.navigation.press(x, y, snapshot.onroad):
+      if self.view.onroad.navigation.press(x, y, snapshot.onroad):
         self._navigation_claimed = True
         self.input.cancel()
         return
@@ -1803,8 +1780,6 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       self.bluetooth_source.close()
     self.pip_warning.close()
     self.pip_renderer.close()
-    if (layer := getattr(getattr(self.view, "onroad", None), "drive_render", None)) is not None:
-      layer.close()
     if self.model_source is not None:
       self.model_source.close()
       self.model_source = None

@@ -7,6 +7,8 @@ from time import monotonic
 
 import numpy as np
 
+from openpilot.starpilot.vision_dsp import interleaved_input
+
 
 def _anchors(sizes: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
   coords, strides = [], []
@@ -24,10 +26,15 @@ _STOP_ANCHORS = _anchors((64,))
 
 def _detections(distances: np.ndarray, logits: np.ndarray, anchors: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
   grid, stride = anchors
-  left_top, right_bottom = np.split(distances, 2, axis=1)
+  if distances.shape[1] != 4:
+    raise ValueError('Expected four box distances')
+  left_top, right_bottom = distances[:, :2], distances[:, 2:]
   corners_low, corners_high = grid - left_top, grid + right_bottom
-  centers = (corners_low + corners_high) * .5 * stride
-  sizes = (corners_high - corners_low) * stride
+  centers = corners_low + corners_high
+  centers *= .5
+  centers *= stride
+  sizes = corners_high - corners_low
+  sizes *= stride
   probabilities = 1. / (1. + np.exp(-np.clip(logits, -80., 80.)))
   return np.concatenate((centers, sizes, probabilities), axis=1)
 
@@ -112,7 +119,7 @@ class NativeDigitReaders:
       deadline = monotonic() + 1.
       self.connection.settimeout(1.)
       self.connection.sendall(bytes((index,)))
-      self.connection.sendall(np.ascontiguousarray(image.transpose(0, 2, 3, 1)))
+      self.connection.sendall(interleaved_input(image))
       result = np.empty((1, 20), dtype=np.float32)
       self._read(result, deadline)
       return result[:, :19], result[:, 19:]

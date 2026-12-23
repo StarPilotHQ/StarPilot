@@ -19,11 +19,11 @@ int main() {
     uint32_t represented = 0;
     for (auto fault : faults) {
       const unsigned int bit = static_cast<unsigned int>(fault);
-      assert(bit <= 29U);
+      assert(bit <= 30U);
       assert((represented & (1U << bit)) == 0U);
       represented |= 1U << bit;
     }
-    assert(represented == (mask & 0x3FFFFFFFU));
+    assert(represented == (mask & 0x7FFFFFFFU));
     if ((mask & 1U) == 0U) {
       for (auto fault : faults) assert(fault != cereal::PandaState::FaultType::RELAY_MALFUNCTION);
     }

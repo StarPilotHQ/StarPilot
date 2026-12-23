@@ -209,25 +209,20 @@ def test_actual_card_stale_settings_do_not_clear_ordinary_or_aol_authority(full_
         assert axis.lateralActive and command.latActive
         assert bool(axis.longitudinalActive) is full_op and bool(command.longActive) is full_op
         adopted = []
-        original_manual, original_traffic = module.conditional_manual_candidate, module.conditional_traffic_candidate
-
-        def manual(*args, adopted=adopted, original_manual=original_manual, **kwargs):
-          adopted.append(args[3].current)
-          return original_manual(*args, **kwargs)
+        original_traffic = module.conditional_traffic_candidate
 
         def traffic(*args, adopted=adopted, original_traffic=original_traffic, **kwargs):
           adopted.append(args[3].current)
           return original_traffic(*args, **kwargs)
 
         with patch.object(worker, 'adopt', wraps=worker.adopt) as adoption, \
-             patch.object(module, 'conditional_manual_candidate', side_effect=manual), \
              patch.object(module, 'conditional_traffic_candidate', side_effect=traffic), \
              patch('openpilot.starpilot.conditional_mode.runtime_settings.read_mode_sources',
                    side_effect=AssertionError('main settings I/O')):
           assert receive(now, axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
-        assert adoption.call_count == 1 and len(adopted) == 3
+        assert adoption.call_count == 1 and len(adopted) == 2
         assert all(snapshot is adopted[0] for snapshot in adopted)
-        assert card.manual_receipt is None and card.traffic_receipt is None and card.switchback_receipt is None
+        assert card.traffic_receipt is None and card.switchback_receipt is None
       axis, _, command = drive(7)
       assert axis.lateralActive and command.latActive
       assert bool(axis.longitudinalActive) is full_op and bool(command.longActive) is full_op

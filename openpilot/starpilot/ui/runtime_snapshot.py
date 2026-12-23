@@ -16,6 +16,7 @@ import time
 from typing import Any
 from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
+from openpilot.starpilot.car.brake_lights import detected_vehicle
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
 from openpilot.starpilot.conditional_mode.curve import CRUISING_SPEED_MPS
@@ -57,7 +58,7 @@ from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
-from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -476,7 +477,8 @@ class RuntimeSnapshotAdapter:
   def build(self, mode: ShellMode, selected: Destination = Destination.STAR, *, compact_y: float = 0,
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
             menu_only: bool = False, stopped_timer_enabled: bool | None = None,
-            onroad_view_only: bool = False, stopped_timer_profile: str = "compact") -> ShellSnapshot:
+            onroad_view_only: bool = False, stopped_timer_profile: str = "compact",
+            weather_enabled: bool | None = None) -> ShellSnapshot:
     replay = getattr(self.ui_state, "replay_sample", None)
     if getattr(self.ui_state, "replay_clock", None) is not None:
       if replay is not None and replay.epoch != self._replay_epoch:
@@ -504,6 +506,8 @@ class RuntimeSnapshotAdapter:
       if rotation_readable and rotation_raw == b'1':
         self._customization_value['layouts']['large']['steering_wheel']['rotate'] = True
       self._appearance_value = onroad_appearance(self.ui_state.params)
+      if self._appearance_value.wheel_brake_lights and detected_vehicle(self.ui_state.params, self.ui_state.CP) is None:
+        self._appearance_value = replace(self._appearance_value, wheel_brake_lights=False)
       self._navigation_enabled = _flag(self.ui_state.params, "NavigationEnabled")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       self._saved_safe_mode = _flag(self.ui_state.params, "SafeMode")
@@ -573,30 +577,15 @@ class RuntimeSnapshotAdapter:
     conditional_envelope = (display_message(sm, 'starpilotSelfdriveState', now_ns, after_frame=after)
                             if started and replay is not None else None)
 
-    from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
+    from openpilot.starpilot.navigation.wire import navigation_state
     navigation = navigation_state(_message_at_age(sm, "starpilotNavigation", now_ns, after, 3_000_000_000)) if started else None
-    displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id,
-                                              v_ego=display_car.vEgo if display_car is not None else None)
-    if (displayed_navigation is None or is_phone_navigation(navigation)) and started and self._navigation_enabled:
-      official_navigation = official_navigation_display(
-        _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000),
-        _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000),
-        destination=params.get("NavDestination"), drive_id=drive_id)
-      displayed_navigation = official_navigation if params.get('NavDestination') else displayed_navigation
-    if displayed_navigation is not None and not displayed_navigation.key[0].startswith('comma:'):
-      from openpilot.starpilot.navigation.intent import instruction_distance, maneuver_key, turn_cue
-      try:
-        auto_drive = bool(params.get_bool('NavAutoDrive'))
-      except Exception:
-        auto_drive = False
-      cue = turn_cue(sm, ui.CP, now_ns, auto_drive=auto_drive, model=display_model) if ui.CP is not None else ''
-      displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
-      if displayed_navigation.signal_side:
-        # Use the same fix and speed as turn_cue, including between route updates.
-        speed = sm['carState'].vEgo
-        distance = instruction_distance(navigation, navigation.instruction, speed, now_ns, advance=True)
-        displayed_navigation = replace(displayed_navigation, distance_m=distance, maneuver_key=maneuver_key(navigation),
-                                       turn_imminent=cue in AUTO_TURNS and 0 < distance <= 2 * speed)
+    displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id)
+    if displayed_navigation is None and started and self._navigation_enabled and drive_id > 0:
+      instruction = _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000)
+      if instruction is not None:
+        route = _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000)
+        if route is not None:
+          displayed_navigation = official_navigation_display(instruction, route, destination=params.get("NavDestination"), drive_id=drive_id)
 
     long_active = bool(control.longActive) if control is not None else False
     system_long = bool(long_active and controls is not None and str(controls.longControlState) != "off" and
@@ -812,6 +801,7 @@ class RuntimeSnapshotAdapter:
       display_car_valid and getattr(display_car, 'gasPressed', False) and long_engaged and
       str(getattr(display_selfdrive, 'state', '')) == 'overriding' and
       cp is not None and cp.openpilotLongitudinalControl)
+    rivian_factory_cruise = cp is not None and getattr(cp, 'brand', '') == 'rivian' and not cp.openpilotLongitudinalControl
     cruise_active = display_long_active or longitudinal_overridden or stock_cruise
     gas_down = display_car_valid and getattr(display_car, 'gasPressed', False)
     if not cruise_active or not gas_down or self._last_cruise is None or self._last_cruise[0] != drive_id:
@@ -850,8 +840,9 @@ class RuntimeSnapshotAdapter:
       sm, now_ns=now_ns, now_boot_ns=now_ns + pair[2], drive_id=drive_id, after_frame=after)
       if started and pair is not None else self._vision_stop.observe(None, now_ns=now_ns))
     weather_location = None
-    if (started and getattr(ui, 'replay_clock', None) is None and
-        any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())):
+    if weather_enabled is None:
+      weather_enabled = any(layout.get('weather', {}).get('enabled', False) for layout in self._customization_value['layouts'].values())
+    if started and weather_enabled and getattr(ui, 'replay_clock', None) is None:
       from openpilot.starpilot.gps.source import GPS_SOURCES, SOURCE_SERVICES, observation as gps_observation
       # Weather needs a recent location, not the high-frequency driving-message age gate.
       # Include car/phone fixes when this device has no native GNSS receiver.
@@ -1052,6 +1043,7 @@ class RuntimeSnapshotAdapter:
                          torque_is_demand=torque.source == "lateral_acceleration_demand",
                          torque_drive_frame=after if started else None, drive_frame=after if started else None, observed_ns=now_ns,
                          wheel_acceleration=observe_wheel_acceleration(display_car),
+                         brake_lights=display_car_valid and getattr(drive_mode_source, 'brakeLights', False) is True,
                          wheel_rotation=observe_wheel_rotation(display_car),
                          aol_latched=aol_latched, aol_armed_at_stop=armed_at_stop,
                          lateral_active=display_lat_active, longitudinal_active=display_long_active,
@@ -1077,8 +1069,9 @@ class RuntimeSnapshotAdapter:
                          stock_confidence_source_stamp_ns=int(sm.logMonoTime["modelV2"]) if display_model is not None else None,
                          stock_confidence_drive_frame=after if started else None,
                          model_confidence=_model_confidence(display_model),
-                         model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False)),
-                         model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
+                         model_confidence_engaged=(display_lat_active if rivian_factory_cruise else bool(getattr(display_selfdrive, 'enabled', False))),
+                         model_confidence_overriding=(not rivian_factory_cruise or display_lat_active) and
+                           str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
                          lead_indicator_source_fresh=display_model is not None and display_radar is not None,
                          force_stop=bool(display_force_stop is not None and
                                          (display_force_stop.forceStopBraking or display_force_stop.forceStopHolding)))
@@ -1173,7 +1166,7 @@ class RuntimeSnapshotAdapter:
                                offroad=confirmed_offroad,
                                available_actions=frozenset(device_actions))
     software = SoftwareState(current_version=home_description(_text(params, 'UpdaterCurrentDescription')),
-                             automatic_updates=None, download_status='Updater status unavailable',
+                             automatic_updates=None, offroad=confirmed_offroad, download_status='Updater status unavailable',
                              available_actions=frozenset((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
                              if confirmed_offroad else frozenset())
     if mode == ShellMode.SETTINGS and selected == Destination.SOFTWARE and self.software_update is not None:

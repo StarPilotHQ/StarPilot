@@ -56,6 +56,19 @@ def native_accepts_cp(cp, model, param):
   )
 
 
+def confirmed_coop_takeover(cp, cs, native, now_ns):
+  # Panda may receive the next EPAS frame between the CAN drain and the axis reply.
+  if not (native and getattr(native, "teslaCoopTakeover", False) and 0 <= now_ns - native.observedMonoTime <= 30_000_000 and
+          native.requestedLateral and native.requestedLongitudinal and not native.lateralAllowed and not native.longitudinalAllowed and
+          len(native.pandaInventory) == 1 and native_accepts_cp(cp, native.safetyModel, native.safetyParam) and
+          native.safetyModel == 10 and native.safetyParam & TeslaSafetyFlags.COOP_STEERING and cp.openpilotLongitudinalControl and
+          cs.canValid and not cs.canTimeout and cs.steeringPressed and not cs.steeringDisengage and
+          not (cs.steerFaultTemporary or cs.steerFaultPermanent or cs.accFaulted or cs.vehicleSensorsInvalid)):
+    return False
+  slot = native.pandaInventory[0]
+  return not (slot.faults or slot.heartbeatLost or slot.safetyRxChecksInvalid)
+
+
 def native_latch_rejected(cp, native):
   return (qualified(cp, marked_only=True) or modern_aol_qualified(cp, marked_only=True)) and native.requestedLateral and not native.lateralAllowed
 

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import glob
 
-TEMP_RANGE_C = (-40.0, 125.0)  # a zone at or beyond these is an unpopulated sensor's placeholder, not a reading
-
 
 def _read(path: str) -> str | None:
   try:
@@ -52,8 +50,7 @@ def wireless_link(interface: str = "wlan0") -> dict:
 def sample(interface: str = "wlan0") -> dict:
   """Load, free memory, CPU clocks, hottest thermal zone and Wi-Fi link; absent readings are left out."""
   load = _read("/proc/loadavg")
-  temps = [value / 1000 for path in glob.glob("/sys/class/thermal/thermal_zone*/temp")
-           if (value := _first_number(path)) is not None and TEMP_RANGE_C[0] < value / 1000 < TEMP_RANGE_C[1]]
+  temps = [value / 1000 for path in glob.glob("/sys/class/thermal/thermal_zone*/temp") if (value := _first_number(path)) is not None]
   clocks = {f"cpu{core}_mhz": round(khz / 1000) for core in (0, 4)
             if (khz := _first_number(f"/sys/devices/system/cpu/cpu{core}/cpufreq/scaling_cur_freq")) is not None}
   values = {"load1": float(load.split()[0]) if load else None, "mem_available_mb": _meminfo_available_mb(),

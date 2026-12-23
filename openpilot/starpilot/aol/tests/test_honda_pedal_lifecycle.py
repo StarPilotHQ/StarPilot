@@ -11,3 +11,9 @@ class TestHondaPedal(CurrentCaller):
 
   def test_pedal_2_eps_reverse_recovery(self):
     self.run_current_caller(candidate=CAR.HONDA_ODYSSEY_TWN, word=804, pedal=True)
+
+  def test_odyssey_pedal_driver_override(self):
+    self.run_current_caller(candidate=CAR.HONDA_ODYSSEY, word=544, pedal=True, eps_pedal='brake', eps_end=82, eps_repeat=(85, 88))
+
+  def test_modified_odyssey_rolling_lockout(self):
+    self.run_current_caller(candidate=CAR.HONDA_ODYSSEY, word=544, pedal=True, host_scenario='rolling_lockout')

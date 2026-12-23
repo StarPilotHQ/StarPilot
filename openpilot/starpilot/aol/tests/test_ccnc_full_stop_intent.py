@@ -212,7 +212,7 @@ def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_
     if 2 <= tick < 5:
       # The 10 Hz Panda report can lead or trail the brake edge at Card.
       allowed = not native_first
-      change(sm, 'pandaStates', lambda pandas: setattr(pandas[0], 'controlsAllowed', allowed))
+      change(sm, 'pandaStates', lambda pandas, allowed=allowed: setattr(pandas[0], 'controlsAllowed', allowed))
       native_change(sm, native, requestedLongitudinal=True, longitudinalAllowed=allowed,
                     pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=allowed),))
     assert not feedback.observe(sm, cp, cs, now, latched=True, intent_producer_session=PRODUCER), tick

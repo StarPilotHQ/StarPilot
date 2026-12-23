@@ -2,8 +2,7 @@
 
 Frames are rendered only while requested. Touch input controls navigation favorites and drive bookmarks.
 Onroad, each new camera frame is drawn exactly once, as soon as it lands (see
-CameraPacer). With Galaxy's "Birds-eye view instead of camera" on, the render takes the camera's place, so no camera is drawn
-and frames follow the encoder interval. When the encoder takes NV12, the frame is converted on the GPU,
+CameraPacer). When the encoder takes NV12, the frame is converted on the GPU,
 and it can be read back without stalling the renderer.
 """
 
@@ -142,25 +141,16 @@ def wait_for_request(producer: FrameProducer) -> FrameRequest:
   raise TimeoutError("Android Auto did not request current UI frames")
 
 
-def saved_render_layer(params) -> bool:
-  """The saved "Birds-eye view instead of camera" toggle; ``params`` needs only the read interface."""
-  from openpilot.starpilot.ui import drive_render
-  return drive_render.read(params)
-
-
 def run(frames_path: str, touch_path: str | None = None, control_path: str | None = None) -> int:
   if os.geteuid() == 0:
     raise RuntimeError("Car display must run as the comma user")
   parent = os.getppid()
   # SCHED_IDLE placement, set before any thread starts so they all inherit it:
   # never compete with openpilot's own processes (see placement.py).
-  from openpilot.starpilot.system.starport.placement import BACKGROUND_RENDER_CORES, NICE_RENDER_CORES, RendererPlacement, render_nice
-  nice = render_nice()
-  placement = RendererPlacement(core=BACKGROUND_RENDER_CORES if nice is None else NICE_RENDER_CORES, report=lambda event: print(json.dumps(event), flush=True),
-                                idle=nice is None, nice=nice)
+  from openpilot.starpilot.system.starport.placement import BACKGROUND_RENDER_CORES, RendererPlacement
+  placement = RendererPlacement(core=BACKGROUND_RENDER_CORES, report=lambda event: print(json.dumps(event), flush=True))
   placement.start()
 
-  from openpilot.starpilot.ui import view3d_log
   os.environ['BIG'] = '1'
   os.environ['STARPILOT_PROJECTION_READ_ONLY'] = '1'
   stopped = False
@@ -196,15 +186,11 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     from openpilot.starpilot.system.starport import reconnect_notice
     from openpilot.starpilot.system.starport.identity import certificate_days_left
     from openpilot.starpilot.system.starport.projection_layout_runtime import ProjectionLayoutWatcher, comma_display_seed
-    # While streaming, the car screen draws the birds-eye view and the comma's own screen shows the camera.
-    render_layer = saved_render_layer(ui_state.params)
-    stream_content = "render" if render_layer else "camera"
     viewport = (geometry.logical_width, geometry.logical_height)
     watcher = ProjectionLayoutWatcher(viewport, display_seed=comma_display_seed)
     layout = ProjectionOnroad(viewport=viewport, customization=watcher.load(),
-                              certificate_days=certificate_days_left(), layout_watcher=watcher, render_layer=render_layer,
-                              reconnect_notice=reconnect_notice.take(),
-                              streaming=producer.recently_sent)
+                              certificate_days=certificate_days_left(), layout_watcher=watcher,
+                              reconnect_notice=reconnect_notice.take())
     resources.callback(layout.close)
     watcher.start()
     resources.callback(watcher.close)
@@ -261,10 +247,6 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     pixel_format_name = 'nv12' if converter is not None else 'rgba'
     pipeline = f"{pixel_format_name}, {'async' if readback.asynchronous else 'sync'} readback"
     print(f"car view pipeline: {pipeline}", flush=True)
-    print(f"car view content: {stream_content}", flush=True)
-    view3d_log.set_process("starport_renderer")
-    view3d_log.write("liveview_renderer_start", pipeline=pipeline, content=stream_content, width=request.width,
-                     height=request.height, interval_ms=request.interval_us / 1000)
     from openpilot.starpilot.system.starport import identity as identity_store
     from openpilot.starpilot.system.starport.render_profile import RenderPipelineSummary, RenderSampler, RenderSummary
     config = identity_store.load_config()
@@ -273,7 +255,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
       sampler = RenderSampler(identity_store.LOG_DIR / "render_profile.txt", max_bytes=config["render_profile_kb"] * 1024)
       sampler.start()
       resources.callback(sampler.close)
-    summary = RenderSummary(time.monotonic(), content=stream_content)
+    summary = RenderSummary(time.monotonic())
     pipeline_summary = RenderPipelineSummary(time.monotonic_ns()) if sampler is not None else None
     camera_pacer = CameraPacer()
     in_flight_ns = 0
@@ -293,20 +275,17 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
       the session to synchronous readback instead of crashing the renderer."""
       nonlocal async_failures
       try:
-        waited = time.monotonic()
         try:
           pixels = readback.finish()
         except RuntimeError as error:
           if not readback.asynchronous:
             raise
-          summary.drop()
           async_failures += 1
           print(f"car view dropped a frame: {error}", flush=True)
           if async_failures >= ASYNC_READBACK_FAILURES:
             readback.fall_back_to_sync()
             print(f"car view pipeline: {pixel_format_name}, sync readback (async failed {async_failures} times in a row)", flush=True)
           return
-        summary.add("readback_wait", time.monotonic() - waited)
         async_failures = 0
         producer.publish(request, pixels, in_flight_ns, pixel_format, advance=False)
         if pipeline_summary is not None and sampler is not None:
@@ -356,8 +335,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
           sampler.rendering = False
         time.sleep(min(delay, READBACK_POLL_STEP if readback.pending else 0.05))
         continue
-      camera_paced = layout.camera_stream is not None
-      if camera_paced:
+      if layout.camera_stream is not None:
         # Within that budget, draw as soon as the camera on screen has a new frame.
         if readback.pending and readback.ready():
           publish_readback()
@@ -372,16 +350,12 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
         sampler.rendering = True
       frame_began = time.monotonic()
       context.begin_frame(now)
-      phase = time.monotonic()
       ui_state.update()
-      summary.add("update", time.monotonic() - phase)
       if messaging.recv_one_or_none(saved_bookmarks) is not None and ui_state.started:
         layout.bookmark_saved()
       if sampler is not None:
         sampler.onroad = ui_state.started
-      phase = time.monotonic()
       layout.prepare()  # offscreen passes (the map) must not run inside the content target
-      summary.add("prepare", time.monotonic() - phase)
       # ANDROID AUTO VIDEO PERFORMANCE GUARDRAIL: Publish the previous frame before drawing the next; moving this later adds video latency.
       # Altering this can degrade video smoothness or introduce lag on Android Auto.
       # Do not change it autonomously; require an explicit user request specifically for this video optimization.
@@ -390,7 +364,6 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
         # frame's drawing. A busy renderer must not hold video until that draw ends.
         # A frame still on the GPU when the next camera frame arrived is waited for here.
         publish_readback()
-      phase = time.monotonic()
       rl.begin_texture_mode(content)
       try:
         rl.clear_background(rl.BLACK)
@@ -407,7 +380,6 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
           rl.rl_pop_matrix()
       finally:
         rl.end_texture_mode()
-      summary.add("draw", time.monotonic() - phase)
       touches = []
       for event in touch.drain():
         if event.kind == 'setup':
@@ -416,14 +388,12 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
         else:
           touches.append(event)
       layout.handle_touches(projected_touches(touches, geometry))
-      phase = time.monotonic()
       if output is not None:
         gpu_nv12.compose_rgba(content.texture, output, request.margin_w, request.margin_h,
                               content_left=request.content_left, content_top=request.content_top)
       regions = converter.convert(content.texture) if converter is not None else rgba_regions
       producer.advance(request, captured_ns)
       readback.start(regions)
-      summary.add("submit", time.monotonic() - phase)
       in_flight_ns = captured_ns
       if pipeline_summary is not None:
         submitted_ns = time.monotonic_ns()
@@ -432,12 +402,9 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
                             if layout.camera_stream is not None and camera.frame is not None else None)
       if not readback.asynchronous:
         publish_readback()
-      report = summary.frame_done(frame_began, time.monotonic(), camera_paced=camera_paced)
-      if report is not None:
-        print(json.dumps(report), flush=True)  # car_ui.log: one line per window, copied off with the other logs
-        view3d_log.write("liveview_render_stats", **{k: v for k, v in report.items() if k != "event"})
-        if sampler is not None:
-          sampler.summary = {**(sampler.summary or {}), **report}
+      report = summary.frame_done(frame_began, time.monotonic())
+      if report is not None and sampler is not None:
+        sampler.summary = {**(sampler.summary or {}), **report}
       gui_app._frame += 1
   return 0
 

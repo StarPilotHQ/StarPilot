@@ -67,7 +67,7 @@ export async function sha256(value, cryptoSource = globalThis.crypto) {
 export const LAYOUT_SCREENS = { large: "Big (comma 3X)", compact: "Small (comma four)", projection: "StarPort" }
 const FILE_NAMES = { large: "3x", compact: "4", projection: "starport" }
 const MAPS = ["layouts", "widgetColors", "roadColors", "widgetOrder"]
-const PROFILE_ONLY = { large: ["centerSpeedDisplay", "hideCurrentSpeed", "reduceMotion"], compact: ["autoHideWidgetBar", "navPopout"] }
+const PROFILE_ONLY = { large: ["centerSpeedDisplay", "hideCurrentSpeed", "reduceMotion", "pipHighlight"], compact: ["navPopout"] }
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const object = (value) => value && typeof value === "object" && !Array.isArray(value)
 const profileOf = (screen) => screen === "projection" ? "large" : screen

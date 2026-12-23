@@ -7,7 +7,7 @@ import time
 
 from openpilot.cereal import messaging
 from opendbc.car.structs import car
-from openpilot.selfdrive.car.cruise import V_CRUISE_MIN, V_CRUISE_MAX
+from openpilot.selfdrive.car.cruise import SlcConsumedButton, V_CRUISE_MIN, V_CRUISE_MAX
 from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 
 LIFETIME_NS = 250_000_000
@@ -133,7 +133,7 @@ class CruiseActionConsumer:
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return
 
-  def apply(self, msg, cp, cs, sm, helper, *, now_ns: int, is_metric: bool, enabled: bool) -> bool:
+  def apply(self, msg, cp, cs, sm, helper, *, now_ns: int, is_metric: bool, enabled: bool, slc_pending=None) -> bool:
     try:
       kind = str(msg.slcAction.kind)
       if kind not in ("cruiseIncrease", "cruiseDecrease", "cruiseSet", "cruiseStep") or not msg.valid:
@@ -180,6 +180,10 @@ class CruiseActionConsumer:
           helper.slc_cruise_change = (float(previous / 3.6), float(helper.v_cruise_kph / 3.6), 'accel' if helper.v_cruise_kph > previous else 'decel', False)
         if kind == "cruiseStep":
           self._record_tesla_receipt(request, cp, helper)
+        return True
+      if slc_pending is not None:
+        # Like the wheel buttons, a press answers the open prompt instead of changing speed.
+        helper.slc_consumed_button = SlcConsumedButton(slc_pending, 'accel' if kind == "cruiseIncrease" else 'decel')
         return True
       button = car.CarState.ButtonEvent.Type.accelCruise if kind == "cruiseIncrease" else car.CarState.ButtonEvent.Type.decelCruise
       return helper.adjust_v_cruise(button, cs, is_metric)

@@ -44,7 +44,8 @@ class FavoritesGateway:
     if alpha_off:
       speed = {favorite_actions.EXPERIMENTAL, favorite_actions.CYCLE_PERSONALITY, favorite_actions.INCREASE_SPEED,
                favorite_actions.DECREASE_SPEED, favorite_actions.SET_SPEED, favorite_actions.FORCE_COAST,
-               favorite_actions.PULSE_GLIDE, favorite_actions.TRAFFIC}
+               favorite_actions.PULSE_GLIDE, favorite_actions.TRAFFIC, favorite_actions.ACCEPT_LIMIT,
+               favorite_actions.REJECT_LIMIT}
       actions = {key: replace(action, available=False, reason=ALPHA_LONG_NOTICE) if key in locked or key in speed else action
                  for key, action in actions.items()}
     # Galaxy only assigns slots; the device's own profile decides which layout a toggle edits.

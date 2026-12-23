@@ -1007,6 +1007,8 @@ def test_detail_primary_fill_survives_return_from_collapsed_playback(route_detai
 def test_compact_button_taps_allow_small_drift_but_cancel_drag(route_detail, page_name, movement, activates):
   page, owner = route_detail
   page.profile, page.page = Profile.COMPACT, page_name
+  if page_name == "viewer":
+    owner.status["state"] = "playing"
   page.set_rect(rl.Rectangle(0, 0, *page.profile.size))
   bounds = page._detail_buttons()[-1][1] if page_name == 'detail' else page._transport()[1][1][1]
   x, y, width, height = bounds
@@ -1130,3 +1132,18 @@ def test_loading_is_centered_and_warnings_and_unknown_timing_stay_out_of_viewer(
     monkeypatch.setattr(module.time, 'monotonic', lambda: 1.1)
     page._render_viewer()
     assert ring.call_args.args[3] != angle
+
+
+def test_idle_viewer_button_explains_without_sending_control(route_detail, monkeypatch):
+  from openpilot.starpilot.ui import disabled_feedback
+  page, owner = route_detail
+  page.profile, page.page = Profile.COMPACT, 'viewer'
+  page.set_rect(rl.Rectangle(0, 0, *page.profile.size))
+  x, y, width, height = page._transport()[1][1][1]
+  pos = NS(x=x + width / 2, y=y + height / 2)
+  notice = Mock()
+  monkeypatch.setattr(disabled_feedback, 'show', notice)
+  page._handle_mouse_press(pos)
+  page._handle_mouse_release(pos)
+  owner.control.assert_not_called()
+  notice.assert_called_once()

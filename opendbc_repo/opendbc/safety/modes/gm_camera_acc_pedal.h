@@ -29,8 +29,13 @@ static bool gm_camera_driver_brake = false;
 static bool gm_camera_driver_gas = false;
 static bool gm_camera_forward = false;
 static bool gm_camera_near_zero = false;
+static bool gm_ascm_stopped = false;
 static uint8_t gm_camera_acc = 0U;
 static bool gm_camera_pair_good = false;
+static bool gm_ascm_volt_calibration = false;
+static bool gm_ascm_low_first = false;
+static bool gm_ascm_high_first = false;
+static uint8_t gm_ascm_rest_samples = 0U;
 static bool gm_camera_sensor_counter_seen = false;
 static uint8_t gm_camera_sensor_counter = 0U;
 static bool gm_camera_tx_counter_seen = false;
@@ -59,8 +64,13 @@ static uint16_t gm_camera_pedal_reset(uint16_t raw) {
   gm_camera_driver_gas = false;
   gm_camera_forward = false;
   gm_camera_near_zero = false;
+  gm_ascm_stopped = false;
   gm_camera_acc = 0U;
   gm_camera_pair_good = false;
+  gm_ascm_volt_calibration = (raw == 0xE403U) || (raw == 0xE423U) || (raw == 0xE443U) || (raw == 0xE463U);
+  gm_ascm_low_first = false;
+  gm_ascm_high_first = false;
+  gm_ascm_rest_samples = 0U;
   gm_camera_sensor_counter_seen = false;
   gm_camera_sensor_counter = 0U;
   gm_camera_tx_counter_seen = false;
@@ -204,8 +214,11 @@ static void gm_camera_pedal_rx(const CANPacket_t *msg) {
     if ((msg->addr == 0x184U) && (GET_LEN(msg) == 8U)) { source = 0; }
     if ((msg->addr == 0x34AU) && (GET_LEN(msg) == 5U)) {
       source = 1;
-      gm_camera_near_zero = ((((uint32_t)msg->data[0] << 8) | msg->data[1]) <= (gm_camera_volt ? 231U : 34U)) &&
-                            ((((uint32_t)msg->data[2] << 8) | msg->data[3]) <= (gm_camera_volt ? 231U : 34U));
+      const uint32_t left = ((uint32_t)msg->data[0] << 8) | msg->data[1];
+      const uint32_t right = ((uint32_t)msg->data[2] << 8) | msg->data[3];
+      const uint32_t limit = gm_camera_volt ? 231U : 34U;
+      gm_camera_near_zero = (left <= limit) && (right <= limit);
+      gm_ascm_stopped = (left <= 10U) && (right <= 10U);
     }
     if ((msg->addr == 0x1E1U) && (GET_LEN(msg) == 7U)) { source = 2; }
     if ((msg->addr == (gm_camera_pedal_f1 ? 0xF1U : 0xBEU)) && ((GET_LEN(msg) == 6U) || ((gm_camera_ascm || gm_camera_sdgm) && !gm_camera_pedal_f1 && ((GET_LEN(msg) == 7U) || (GET_LEN(msg) == 8U))))) {
@@ -234,6 +247,21 @@ static void gm_camera_pedal_rx(const CANPacket_t *msg) {
       gm_camera_pair_good = ((msg->data[4] >> 4) == 0U) && (gm_pedal_crc(msg) == msg->data[5]) &&
         (!gm_camera_sensor_counter_seen || (counter != gm_camera_sensor_counter)) &&
         (track1 <= 4095) && (track2 <= 4095);
+      if (gm_ascm_volt_calibration) {
+        if (gm_camera_pair_good) {
+          gm_ascm_low_first |= track1 < track2;
+          gm_ascm_high_first |= track1 >= track2;
+        }
+        const int rest_delta = track2 - (2 * track1);
+        const bool volt_rest = gm_camera_pair_good && !gm_ascm_high_first &&
+                               (track1 >= 290) && (track1 <= 346) && (track2 >= 570) && (track2 <= 655) &&
+                               (rest_delta >= -60) && (rest_delta <= 16);
+        if (!volt_rest) {
+          gm_ascm_rest_samples = 0U;
+        } else if (gm_ascm_rest_samples < 3U) {
+          gm_ascm_rest_samples++;
+        }
+      }
       gm_camera_driver_gas = (track1 + track2) > 1190;
       gm_camera_sensor_counter_seen = true;
       gm_camera_sensor_counter = counter;
@@ -304,9 +332,14 @@ static bool gm_camera_pedal_tx(const CANPacket_t *msg, bool ordinary_tx) {
       const uint8_t counter = msg->data[4] & 0xFU;
       const int delta = track1 - (2 * track2);
       const bool neutral = !enabled && (track1 == 0) && (track2 == 0);
-      // Original fixed launch18/255 maps to these two independently scaled tracks.
+      // The low-first Volt DBC has one permitted launch pair, never a range
+      // or a generic command with its channels exchanged.
+      const bool volt_pair = gm_ascm_volt_calibration && gm_ascm_stopped && (gm_ascm_rest_samples == 3U) &&
+                             (track1 == 411) && (track2 == 804);
+      const bool generic_pair = !gm_ascm_low_first && (track1 >= 604) && (track1 <= (gm_camera_volt ? 929 : 747)) &&
+                                (track2 >= 304) && (track2 <= (gm_camera_volt ? 466 : 375)) && (delta >= -16) && (delta <= 16);
       const bool launch = enabled && ready && gm_camera_near_zero && (gm_camera_acc == 4U) &&
-        (track1 >= 604) && (track1 <= (gm_camera_volt ? 929 : 747)) && (track2 >= 304) && (track2 <= (gm_camera_volt ? 466 : 375)) && (delta >= -16) && (delta <= 16) &&
+        (volt_pair || generic_pair) &&
         gm_camera_neutral_seen[0] && gm_camera_neutral_seen[1] &&
         (gm_camera_neutral_counter[0] == counter) && (gm_camera_neutral_counter[1] == counter);
       tx &= (GET_LEN(msg) == 6U) && (msg->data[4] == (uint8_t)(counter | (enabled ? 0x80U : 0U))) &&

@@ -23,6 +23,7 @@ class PreparedParams(TypedDict):
 
 class Outcome(Enum):
   PENDING = 'pending'
+  STOCK_RESTART_PENDING = 'stock_restart_pending'
   STOCK_UNTOUCHED = 'stock_untouched'
   SENT_UNCONFIRMED = 'sent_unconfirmed'
   STOCK_RESTORED = 'stock_restored'
@@ -56,6 +57,7 @@ class HyundaiECUStartup:
     self.outcome = None
     self.session_attempted = False
     self.disable_attempted = False
+    self.conditions_rejected = False
     self.restored = False
     self.admission = None
     self.floor_ns = 0
@@ -70,6 +72,7 @@ class HyundaiECUStartup:
 
   def _disable(self, can_recv, can_send, *, bus, addr, com_cont_req):
     self.disable_response = None
+    self.conditions_rejected = False
     for _ in range(10):
       try:
         session = self._query(can_send, can_recv, bus, [(addr, None)], [b"\x10\x03"], [b"\x50\x03"])
@@ -87,6 +90,7 @@ class HyundaiECUStartup:
             self.disable_response = 'positive_communication_control'
           elif len(payload) == 3 and payload[:2] == b"\x7f\x28":
             self.disable_response = 'negative_communication_control'
+            self.conditions_rejected = replies == {(addr, None): b'\x7f\x28\x22'}
             return False
           else:
             self.disable_response = 'unexpected_or_malformed_reply'

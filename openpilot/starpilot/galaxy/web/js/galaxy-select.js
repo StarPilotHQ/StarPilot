@@ -13,7 +13,7 @@ export const GalaxySelect = {
     buttonId() { return this.$attrs.id || this.uid },
     nativeAttrs() {
       const attrs = { ...this.$attrs }
-      for (const key of ["class", "style", "id", "aria-label", "aria-labeledby", "aria-describedby"]) delete attrs[key]
+      for (const key of ["class", "style", "id", "aria-label", "aria-labelledby", "aria-labeledby", "aria-describedby"]) delete attrs[key]
       return attrs
     },
   },
@@ -27,7 +27,7 @@ export const GalaxySelect = {
       this.selected = native.value
       this.label = native.selectedOptions[0]?.dataset?.collapsedLabel || native.selectedOptions[0]?.label || "Choose an option"
       const button = this.$refs.button
-      const labeled = this.$attrs["aria-labeledby"]?.split(/\s+/).map(id => document.getElementById(id)?.textContent || "").join(" ")
+      const labeled = (this.$attrs["aria-labelledby"] || this.$attrs["aria-labeledby"])?.split(/\s+/).map(id => document.getElementById(id)?.textContent || "").join(" ")
       const labels = [...new Set([...(button?.labels || []), button?.closest("label")].filter(Boolean))].map(label => {
         const copy = label.cloneNode(true)
         copy.querySelectorAll(".gx-select, select, button").forEach(node => node.remove())
@@ -130,7 +130,7 @@ export const GalaxySelect = {
       <select ref="native" v-bind="nativeAttrs" hidden tabindex="-1" aria-hidden="true" :disabled="disabled" @change="change"><slot /></select>
       <button ref="button" :id="buttonId" class="gx-select__button" type="button" role="combobox" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="uid + '-list'"
         :aria-label="name" :aria-describedby="$attrs['aria-describedby']" :disabled="disabled" @click="show" @keydown="buttonKey">
-        <span class="gx-grow gx-wrap"><span>{{ label }}</span><small v-if="showDescription && selectedDescription" class="gx-note gx-select__description">{{ selectedDescription }}</small></span><i class="bi bi-chevron-down" aria-hidden="true"></i>
+        <span class="gx-grow gx-wrap"><span>{{ label }}</span><small v-if="showDescription && selectedDescription" class="gx-note gx-select__description">{{ selectedDescription }}</small></span><i class="bi bi-chevron-down gx-select__chevron" aria-hidden="true"></i>
       </button>
       <dialog ref="menu" class="gx-select-menu gx-popover" @cancel.prevent="close" @click.self="close" @keydown="menuKey">
         <p v-if="$slots.note" class="gx-select-menu__note"><slot name="note" /></p>

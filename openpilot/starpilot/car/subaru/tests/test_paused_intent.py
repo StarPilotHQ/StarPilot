@@ -421,6 +421,28 @@ def test_subaru_paddle_eps_onset_preserves_only_the_off_intent(axis_first, hard_
     assert (leases(feedback), feedback.healthy_feedback_ns, feedback.healthy_native_ns) == before
 
 
+@pytest.mark.parametrize('case', ('fresh', 'expired', 'wrong_epoch', 'native_grant', 'active', 'main_off', 'permanent', 'cancel'))
+def test_paddle_exit_eps_requires_fresh_matching_off_pause(case):
+  from openpilot.starpilot.car.subaru.paused_intent import retain_paused_restriction
+  cp, state, feedback, sm, native, stamp = paused_case()
+  state.gasPressed = True
+  feedback.subaru_paddle_off = stamp - (30_000_001 if case == 'expired' else 21_000_000), (PRODUCER, int(case == 'wrong_epoch'))
+  if case == 'native_grant':
+    native_change(sm, native, requestedLateral=True, lateralAllowed=True)
+  elif case == 'active':
+    change(sm, 'aolAxisState', lambda axis: setattr(axis, 'lateralActive', True))
+  elif case == 'main_off':
+    state.cruiseState.available = False
+  elif case == 'permanent':
+    state.steerFaultPermanent = True
+  elif case == 'cancel':
+    state.buttonEvents = [{'type': 'cancel', 'pressed': True}]
+  before = leases(feedback)
+  assert retain_paused_restriction(feedback, sm, cp, state, sm['aolAxisState'], stamp, stamp,
+    latched=True, producer=PRODUCER) == (case == 'fresh')
+  assert leases(feedback) == before
+
+
 def denial_case(withdrawn, *, sig_src_offset_ms=0, sig_ack=True):
   """One manumatic entry, evaluated 22 ms after the entry carState.
 
@@ -481,3 +503,79 @@ def test_paddle_denial_rejects_an_unacknowledged_withdrawn_signature():
   assert not retain_paddle_denial(feedback, sm, cp, state, axis, stamp, now,
                                   latched=True, producer=PRODUCER)
   assert feedback.subaru_paddle_denial is None
+
+
+@pytest.mark.parametrize('veto', ('none', 'expired', 'new_grant', 'denial', 'epoch', 'permanent', 'main_off',
+                                  'cancel', 'long', 'active', 'mismatch', 'stale_native', 'inventory', 'timeout'))
+def test_eps_withdrawal_keeps_intent_only_with_continuous_proof(veto):
+  from openpilot.starpilot.car.subaru.paused_intent import retain_paused_restriction
+  cp, state, feedback = baseline()
+  state.steerFaultTemporary = True
+  before = leases(feedback)
+  onset = NOW + 10_000_000
+  sm, _ = sample(cp, onset, onset, 2, event_stamp=onset)
+  assert not feedback.observe(sm, cp, state, onset, latched=True, intent_producer_session=PRODUCER)
+  now = onset + 10_000_000
+  sm, native = sample(cp, now, now, 3, active=False, requested=False, allowed=False, event_stamp=now)
+  change(sm, 'aolAxisState', lambda a: setattr(a, 'nativeAcknowledged', False))
+  state.gasPressed = True
+  if veto == 'expired':
+    feedback.subaru_eps_withdrawal = now - 30_000_001, onset
+  elif veto in ('new_grant', 'denial'):
+    native_change(sm, native, requestedLateral=True, lateralAllowed=veto == 'new_grant')
+  elif veto == 'epoch':
+    change(sm, 'aolAxisState', lambda a: setattr(a, 'intentIntegrityEpoch', 2))
+  elif veto == 'permanent':
+    state.steerFaultPermanent = True
+  elif veto == 'main_off':
+    state.cruiseState.available = False
+  elif veto == 'cancel':
+    state.buttonEvents = [{'type': 'cancel', 'pressed': True}]
+  elif veto in ('long', 'active'):
+    change(sm, 'aolAxisState', lambda a: setattr(a, 'desiredLongitudinal' if veto == 'long' else 'lateralActive', True))
+  elif veto == 'mismatch':
+    change(sm, 'onroadEvents', lambda e: (setattr(e[0], 'name', 'controlsMismatch'), setattr(e[0], 'immediateDisable', True)))
+  elif veto == 'stale_native':
+    native_change(sm, native, validUntilMonoTime=now - 1)
+  elif veto == 'inventory':
+    native_change(sm, native, pandaSerial='other', pandaInventory=(replace(native.pandaInventory[0], hardwareSerial='other'),))
+  elif veto == 'timeout':
+    state.canTimeout = True
+  assert retain_paused_restriction(feedback, sm, cp, state, sm['aolAxisState'], now, now,
+    latched=True, producer=PRODUCER) == (veto == 'none')
+  assert leases(feedback) == before
+
+
+@pytest.mark.parametrize('veto', ('none', 'duplicate', 'old_source', 'late_event', 'request', 'no_pending'))
+def test_event_first_eps_join_requires_fresh_off_successor(veto):
+  from openpilot.starpilot.car.subaru.paused_intent import retain_paused_restriction
+  cp, state, feedback = baseline()
+  state.steerFaultTemporary = True
+  before = leases(feedback)
+  onset = NOW + 11_000_000
+  pending = NOW + 21_000_000
+  now = NOW + 42_000_000
+  sm, _ = sample(cp, onset, onset, 2, event_stamp=onset)
+  assert not feedback.observe(sm, cp, state, onset + 10_000_000, latched=True, intent_producer_session=PRODUCER)
+  event = messaging.new_message('onroadEvents', 1, valid=True, logMonoTime=pending)
+  event.onroadEvents = [{'name': 'steerTempUnavailable', 'softDisable': True}]
+  sm.messages['onroadEvents'] = event.as_reader()
+  sm.logMonoTime['onroadEvents'] = pending
+  assert retain_paused_restriction(feedback, sm, cp, state, sm["aolAxisState"], onset, now - 10_000_000, latched=True, producer=PRODUCER)
+  assert feedback.pending_event == pending
+  successor, _ = sample(cp, now, now, 3, active=False, requested=False, allowed=False, event_stamp=pending)
+  successor.messages['onroadEvents'] = event.as_reader()
+  change(successor, 'aolAxisState', lambda a: setattr(a, 'nativeAcknowledged', False))
+  if veto == 'duplicate':
+    change(successor, 'aolAxisState', lambda a: setattr(a, 'sequence', 2))
+  elif veto == 'old_source':
+    change(successor, 'aolAxisState', lambda a: setattr(a, 'sourceCarStateMonoTime', pending - 1))
+  elif veto == 'late_event':
+    now = pending + 30_000_001
+  elif veto == 'request':
+    change(successor, 'aolAxisState', lambda a: setattr(a, 'desiredLateral', True))
+  elif veto == 'no_pending':
+    feedback.pending_event = 0
+  assert retain_paused_restriction(feedback, successor, cp, state, successor['aolAxisState'], successor.logMonoTime['aolAxisState'],
+    now, latched=True, producer=PRODUCER) == (veto == 'none')
+  assert leases(feedback) == before

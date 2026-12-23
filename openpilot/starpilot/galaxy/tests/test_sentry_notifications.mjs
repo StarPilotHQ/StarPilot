@@ -75,3 +75,23 @@ assert.equal(handlers.has('fetch'), false)
 assert.equal(handlers.has('push'), true)
 assert.equal(handlers.has('notificationclick'), true)
 console.log('Sentry notification browser client and worker checks passed')
+
+{
+  const template = SentryNotifications.template
+  assert.doesNotMatch(template, /Tick to enable|relayConfirmed|class="gx-card" aria-label="(Notification alert types|Galaxy App Alerts)"/)
+  assert.match(template, /aria-label="Alerts on this phone"/)
+  assert.match(template, /v-if="notifications\.channels\[name\]\.configured" class="gx-switch"/)
+  assert.match(template, /channelSetup\[name\] \? 'Cancel' : 'Set up'/)
+  assert.match(template, /v-if="name === 'webPush' && notifications\.subscriptionCount"/)
+  const runs = []
+  const vm = { relayPending: 'relayRevoke', client: { run: async payload => { runs.push(payload); return true } } }
+  vm.relayAction = SentryNotifications.methods.relayAction.bind(vm)
+  vm.enrollRelay = SentryNotifications.methods.enrollRelay.bind(vm)
+  await SentryNotifications.methods.confirmRelay.call(vm)
+  assert.equal(vm.relayPending, null)
+  assert.deepEqual(runs, [{ action: 'relayRevoke', confirmed: true }])
+  Object.assign(vm, { relayPending: 'relayEnroll', relayUrl: 'https://relay.example', enrollmentCode: ' code ' })
+  await SentryNotifications.methods.confirmRelay.call(vm)
+  assert.deepEqual(runs.at(-1), { action: 'relayEnroll', url: 'https://relay.example', invitation: 'code', confirmed: true })
+  assert.equal(vm.relayUrl, '')
+}

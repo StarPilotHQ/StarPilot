@@ -49,14 +49,39 @@ class AppearanceSettingsTests(unittest.TestCase):
   def row(self, key, profile=Profile.LARGE):
     return next(row for row in self.owner.snapshot(profile).rows if row.key == key)
 
+  def test_border_motion_shared_defaults_parked_writes_and_stale_edits(self):
+    from openpilot.starpilot.ui.onroad_customization import read_customization, validate_document
+    for key in ("ReduceBorderAnimations", "DisableBorderAnimations"):
+      field = key[0].lower() + key[1:]
+      before = read_customization(self.params)
+      with self.assertRaises(ValueError):
+        validate_document({**before, field: 1})
+      row = self.row(key, Profile.COMPACT)
+      self.assertEqual((row.value, row.default_value), ("Off", "Off"))
+      request = row_change(row)
+      assert request is not None
+      self.parked = False
+      self.assertFalse(self.owner.apply(request))
+      self.parked = True
+      self.assertTrue(self.owner.apply(request))
+      self.assertFalse(self.owner.apply(request))
+      self.assertEqual(self.row(key, Profile.LARGE).value, "On")
+      self.assertEqual(read_customization(self.params), {**before, field: True})
+      reset = row_change(self.row(key))
+      assert reset is not None
+      self.assertTrue(self.owner.apply(reset))
+      self.assertEqual(read_customization(self.params), before)
+
   def test_absent_defaults_are_read_only_and_match_both_views(self):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
                      ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker", "LeadInfo",
-                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "TurnByTurnAutoHide:large", "ReduceMotion"))
+                      "BlindSpotMetrics", "SignalMetrics", "ReduceBorderAnimations", "DisableBorderAnimations",
+                      "TurnByTurn:large", "TurnByTurnAutoHide:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
+                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "ReduceBorderAnimations", "DisableBorderAnimations",
+                      "TurnByTurn:compact",
                       "TurnByTurnAutoHide:compact", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
@@ -554,6 +579,8 @@ class AppearanceSettingsTests(unittest.TestCase):
     class Button:
       def __init__(self, label, value):
         self.label, self.value, self.click = label, value, None
+      def set_enabled(self, enabled):
+        self.enabled = enabled
       def set_click_callback(self, callback):
         self.click = callback
     class Scroller:

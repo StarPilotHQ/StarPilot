@@ -18,7 +18,7 @@ REVISION = 'actual-controller-registry-v2'
 
 
 @cache
-def implementation_revision(controller_type, interface_type, *, vin_compatible=False):
+def implementation_revision(controller_type, interface_type, *, vin_compatible=False, optimized_gm=False):
   """Selected steering semantics; startup only, never Controls.tick."""
   from openpilot.starpilot.flm.native_primitives import native_identity
   from openpilot.starpilot.flm.steering_compatibility import revision
@@ -33,7 +33,7 @@ def implementation_revision(controller_type, interface_type, *, vin_compatible=F
     previous = known_vin_revision(here.parents[2], controller, interface, names, native)
     if previous is not None:
       return previous
-  return revision(here.parents[2], controller, interface, names, native)
+  return revision(here.parents[2], controller, interface, names, native, optimized_gm=optimized_gm)
 
 
 SOURCE_LEASE_NS = 500_000_000
@@ -390,7 +390,7 @@ class ControllerDescriptor:
   turn_assist: bool
 
 
-def selected_descriptor(cp, ci, controller):
+def selected_descriptor(cp, ci, controller, *, expected_baseline=None):
   """Use the registered constructor plus the object actually selected by Controls."""
   from opendbc.car.car_helpers import interfaces
   from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -433,7 +433,22 @@ def selected_descriptor(cp, ci, controller):
   from opendbc.car.vin import VIN_UNKNOWN, is_valid_vin
   vin_compatible = is_valid_vin(str(cp.carVin)) and str(cp.carVin) != VIN_UNKNOWN
   implementation = implementation_revision(type(controller), type(ci), vin_compatible=vin_compatible)
-  return ControllerDescriptor(domain, mode, policy, implementation, stage, car_params_digest(cp), conversion, turn_assist)
+  descriptor = ControllerDescriptor(domain, mode, policy, implementation, stage, car_params_digest(cp), conversion, turn_assist)
+  if expected_baseline is None:
+    expected_baseline = getattr(getattr(controller, 'route_flm_scope', None), 'baseline_revision', None)
+  if expected_baseline and cp.brand == 'gm':
+    numeric = baseline_values(controller)
+    if baseline_revision(descriptor, numeric) != expected_baseline:
+      alternate = optimized_descriptor(descriptor, ci, controller)
+      if baseline_revision(alternate, numeric) == expected_baseline:
+        return alternate
+  return descriptor
+
+
+def optimized_descriptor(descriptor, ci, controller):
+  """Exact identity used by GM builds between the optimization and its compatibility review."""
+  revision = implementation_revision(type(controller), type(ci), optimized_gm=True)
+  return replace(descriptor, controller_revision=revision)
 
 
 def baseline_values(controller):
@@ -459,12 +474,14 @@ def baseline_revision(descriptor, values):
   return hashlib.sha256(repr((descriptor, tuple(values))).encode('ascii')).hexdigest()
 
 
-def compatibility_for(cp, ci, controller):
+def compatibility_for(cp, ci, controller, *, optimized_gm=False):
   """Actual selected semantics for explicit recovery; not learned qualification."""
   from openpilot.starpilot.flm.offroad_surface import ROUTE_MANIFEST_SHA256
   descriptor = selected_descriptor(cp, ci, controller)
   if descriptor is None:
     raise ValueError('Actual registered steering controller required')
+  if optimized_gm and cp.brand == 'gm':
+    descriptor = optimized_descriptor(descriptor, ci, controller)
   return {'cp_sha256': descriptor.cp_sha256, 'controller_revision': descriptor.controller_revision,
           'baseline_revision': baseline_revision(descriptor, baseline_values(controller)),
           'controller_mode': descriptor.controller_mode, 'controller_domain': descriptor.domain,
@@ -906,7 +923,7 @@ def original_source_pose_observer(sm, cp, collector, now_ns, *, distinguish_pend
               bool(panda.controlsAllowed),
               bool(panda.safetyRxChecksInvalid),
               bool(panda.heartbeatLost),
-              tuple(str(fault) for fault in panda.faults),
+              tuple('safetyRedundancy' if getattr(fault, 'raw', None) == 30 else str(fault) for fault in panda.faults),
             )
             for index, panda in enumerate(sm['pandaStates'])
           ),

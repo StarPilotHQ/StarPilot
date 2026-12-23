@@ -155,6 +155,10 @@
     "recipe": "openpilot/selfdrive/pandad/SConscript",
     "required_tracked": false
   },
+  "openpilot/selfdrive/pandad/tests/test_panda_spi_debug": {
+    "recipe": "openpilot/selfdrive/pandad/SConscript",
+    "required_tracked": false
+  },
   "openpilot/selfdrive/pandad/tests/test_peripheral_state": {
     "recipe": "openpilot/selfdrive/pandad/SConscript",
     "required_tracked": false
@@ -336,6 +340,38 @@
     "required_tracked": true
   },
   "panda/board/obj/panda_hkg_remote_can_ignition_only.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_can_ignition_only.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_hkg_remote.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_hkg_remote_can_ignition_only.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_remote.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_remote_can_ignition_only.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_tesla_wake.bin.signed": {
+    "recipe": "panda/SConscript",
+    "required_tracked": true
+  },
+  "panda/board/obj/panda_paired_tesla_wake_can_ignition_only.bin.signed": {
     "recipe": "panda/SConscript",
     "required_tracked": true
   },

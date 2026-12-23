@@ -32,12 +32,15 @@ class Adjustment:
     self.expected = 0
     self.previous = 0
     self.sent_at = 0
+    self.defer_set_until = 0
     self.next_button_frame = 0
     self.button_phase = 0
     self.awaiting = False
 
-  def step(self, now, identity, action, speed, target, *, send_window=True):
+  def step(self, now, identity, action, speed, target, *, send_window=True, shared_batch=False):
     fresh_action = self.last_action < action <= now <= action + ACTION_AGE_NS
+    if fresh_action or identity is None:
+      self.defer_set_until = 0
     if fresh_action:
       self.last_action = action
     if identity is None:
@@ -76,6 +79,14 @@ class Adjustment:
       self.previous = speed
     if not send_window or now - self.sent_at < STEP_NS:
       return None
+    # A wheel counter batched with SCC can be about to roll over before SET reaches Panda.
+    # Prefer a separate wheel sample, but bound the wait when both 50 Hz streams stay aligned.
+    if self.retry_missed_step and target < speed and shared_batch:
+      if not self.defer_set_until:
+        self.defer_set_until = now + 60_000_000
+      if now < self.defer_set_until:
+        return None
+    self.defer_set_until = 0
     self.retried = retry
     self.expected = speed + (1 if target > speed else -1)
     self.sent_at = now
@@ -123,7 +134,7 @@ class Adjustment:
     send_window = now - button_ns <= BUTTON_SEND_AGE_NS
     if self.retry_missed_step:
       send_window = send_window and card.CI.CC.frame >= self.next_button_frame
-    button = self.step(now, identity, action, speed, target, send_window=send_window)
+    button = self.step(now, identity, action, speed, target, send_window=send_window, shared_batch=button_ns == scc_ns)
     if button is None:
       return None
     controller = card.CI.CC

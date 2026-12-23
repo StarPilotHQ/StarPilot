@@ -434,7 +434,7 @@ export const ReplayViewer = {
   props: { clientId: { type: String, required: true }, routeId: { type: String, required: true }, startSegment: { type: Number, default: null }, unauthorized: { type: Function, required: true },
     remote: { type: Boolean, default: false }, lan: Boolean },
   emits: ["segment", "busy"],
-  data: () => ({ bluetooth: bluetoothConnection(), client: null, videoPath: "", relayError: "", replay: null, replayBusy: false, replayError: "", replayDetail: null, replayVideoReady: false, replayBuffering: false, seekPosition: null, seekGesture: null, replayTimeline: null, replayHistoryNotice: "" }),
+  data: () => ({ bluetooth: bluetoothConnection(), client: null, videoPath: "", relayError: "", replay: null, replayBusy: false, replayError: "", replayDetail: null, replayVideoReady: false, replayBuffering: false, seekPosition: null, seekGesture: null, replayTimeline: null, replayHistoryNotice: "", fullscreenActive: false }),
   computed: {
     pathLabel() { return PATH_LABELS[this.videoPath] || "" },
     playing() { return this.client?.ownedSession === this.replay?.sessionId && !!this.replay?.sessionId && !TERMINAL.has(this.replay.state) },
@@ -454,6 +454,7 @@ export const ReplayViewer = {
   },
   mounted() {
     if (this.bluetooth) return
+    document.addEventListener("fullscreenchange", this.fullscreenChange)
     this.channel = this.remote ? markRaw(new ReplayChannel({ lan: this.lan, publish: update => Object.assign(this.$data, update) })) : null
     this.client = markRaw(new ReplayClient({ clientId: this.clientId, video: () => this.$refs.video, unauthorized: this.unauthorized,
       media: this.channel, mediaTimeout: this.remote ? 20000 : 4000, publish: update => {
@@ -470,7 +471,7 @@ export const ReplayViewer = {
     window.addEventListener("resize", this.resizeRail)
     this.client.open(this.routeId, this.startSegment)
   },
-  beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); window.removeEventListener("resize", this.resizeRail); this.railObserver?.disconnect(); this.client?.close(); this.channel?.close() },
+  beforeUnmount() { document.removeEventListener("fullscreenchange", this.fullscreenChange); document.removeEventListener("visibilitychange", this.visibility); window.removeEventListener("resize", this.resizeRail); this.railObserver?.disconnect(); this.client?.close(); this.channel?.close() },
   methods: {
     replayTime,
     drawRail(force = false) {
@@ -506,6 +507,7 @@ export const ReplayViewer = {
       const rates = [.5, 1, 2]
       this.client.control("rate", rates[(rates.indexOf(this.replay.rate) + 1) % rates.length])
     },
+    fullscreenChange() { this.fullscreenActive = document.fullscreenElement === this.$refs.player },
     fullscreen() { return document.fullscreenElement === this.$refs.player ? document.exitFullscreen() : this.$refs.player.requestFullscreen?.() },
   },
   watch: {
@@ -529,7 +531,7 @@ export const ReplayViewer = {
     <div class="gx-replay__screen">
     <video ref="video" class="gx-replay__video" playsinline muted aria-label="Recorded route with driving interface" @waiting="client?.videoWaiting()" @error="client?.videoError()"></video>
     <GxState class="gx-replay__loading" v-if="!relayError && !replayError && (!replay || replayBuffering || !replayVideoReady && (playing || replayBusy || !replayDetail) || ['preparing', 'seeking'].includes(replay.state))" loading>{{ replay?.state === 'seeking' ? 'Seeking recorded route…' : replayBuffering ? 'Buffering replay…' : 'Loading replay…' }}</GxState>
-    <GxIconButton v-if="playing" class="gx-replay__fullscreen" label="Fullscreen video" icon="bi-fullscreen" @click="fullscreen" />
+    <GxIconButton v-if="playing" class="gx-replay__fullscreen" :label="fullscreenActive ? 'Exit fullscreen' : 'Fullscreen video'" :icon="fullscreenActive ? 'bi-fullscreen-exit' : 'bi-fullscreen'" @click="fullscreen" />
     <span v-if="remote && playing && pathLabel" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path gx-pill gx-pill--dot" role="status">{{ pathLabel }}</span>
     </div>
     <div v-if="playing" class="gx-replay__media-controls">
@@ -544,12 +546,12 @@ export const ReplayViewer = {
         </span>
       </label>
       <div class="gx-replay__controls">
-        <button type="button" class="gx-btn" aria-label="Back ten seconds" :disabled="controlsBusy" @click="seek(replay.position-10)">-10 s</button>
-        <button v-if="replay.state === 'ended'" type="button" class="gx-btn" aria-label="Return to start" :disabled="controlsBusy" @click="seek(replay.start)">Restart</button>
-        <button v-else type="button" class="gx-btn" :disabled="controlsBusy" @click="client.control('pause', !replay.paused)">{{ replay.paused ? 'Play' : 'Pause' }}</button>
-        <button type="button" class="gx-btn" aria-label="Forward ten seconds" :disabled="controlsBusy" @click="seek(replay.position+10)">+10 s</button>
+        <button type="button" class="gx-btn" aria-label="Back ten seconds" :disabled="controlsBusy" @click="seek(replay.position-10)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> 10 s</button>
+        <button v-if="replay.state === 'ended'" type="button" class="gx-btn gx-replay__play" aria-label="Return to start" :disabled="controlsBusy" @click="seek(replay.start)"><i class="bi bi-skip-start-fill" aria-hidden="true"></i> Restart</button>
+        <button v-else type="button" class="gx-btn gx-replay__play" :disabled="controlsBusy" @click="client.control('pause', !replay.paused)"><i class="bi" :class="replay.paused ? 'bi-play-fill' : 'bi-pause-fill'" aria-hidden="true"></i> {{ replay.paused ? 'Play' : 'Pause' }}</button>
+        <button type="button" class="gx-btn" aria-label="Forward ten seconds" :disabled="controlsBusy" @click="seek(replay.position+10)">10 s <i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
         <button type="button" class="gx-btn" aria-label="Replay speed" :disabled="controlsBusy" @click="cycleRate">{{ replay.rate }}x</button>
-        <button type="button" class="gx-btn" :disabled="replayBusy" @click="close">Stop</button>
+        <button type="button" class="gx-btn gx-replay__stop" :disabled="replayBusy" @click="close"><i class="bi bi-stop-fill" aria-hidden="true"></i> Stop</button>
       </div>
     </div>
     </div>

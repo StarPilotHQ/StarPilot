@@ -103,6 +103,7 @@ class UpdateTile(BigButton):
       title, detail, action = 'Reading updater status…', '', None
     self.set_text(title)
     self.set_value(detail)
+    self.disabled_reason = "Wait for the updater to finish." if action is None else self.owner.disabled_reason
     self.set_enabled(action is not None and (self.owner.available(action) or action == 'check' and self.cold()))
 
   def _handle_mouse_press(self, pos):

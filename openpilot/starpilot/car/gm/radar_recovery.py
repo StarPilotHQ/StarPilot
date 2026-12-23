@@ -102,10 +102,18 @@ class RecoveryNotification:
   def update(self, cp, sm, *, enabled: bool, now_ns: int):
     ready = False
     try:
-      drive = int(sm["deviceState"].startedMonoTime) if sm["deviceState"].started and sm.all_checks(["deviceState"]) else 0
-      errors = sm["radarTracks"].errors.to_dict()
+      # Only supported Volt profiles subscribe to radarTracks for this notification.
+      if not enabled or "radarTracks" not in sm.valid:
+        self.monitor.reset()
+        self.alert = None
+        self.sound_presented = False
+        return None
+      device = sm["deviceState"]
+      drive = int(device.startedMonoTime) if device.started and sm.all_checks(["deviceState"]) else 0
+      updated = sm.updated["radarTracks"]
+      errors = sm["radarTracks"].errors.to_dict() if updated else None
       ready = self.monitor.update(cp, enabled=enabled, drive_id=drive, now_ns=now_ns,
-                                  stamp_ns=int(sm.logMonoTime["radarTracks"]), updated=sm.updated["radarTracks"],
+                                  stamp_ns=int(sm.logMonoTime["radarTracks"]), updated=updated,
                                   alive=sm.seen["radarTracks"] and sm.alive["radarTracks"],
                                   valid=sm.valid["radarTracks"], errors=errors)
     except (AttributeError, KeyError, TypeError, ValueError):

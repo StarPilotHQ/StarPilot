@@ -19,7 +19,7 @@ WINDOW_NS = 2_000_000_000
 
 
 def _hex(value):
-  return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 64 and not value.strip('0123456789abcdef')
 
 
 @dataclass(frozen=True)
@@ -224,7 +224,7 @@ def physical_calibration_generation(binding):
   from openpilot.starpilot.flm.runtime_adapter_registry import digest
 
   token = binding.calibration_generation
-  if type(token) is not str or len(token) != 32 or any(char not in '0123456789abcdef' for char in token):
+  if type(token) is not str or len(token) != 32 or token.strip('0123456789abcdef'):
     raise ValueError('actual raw calibrated vehicle-frame lifecycle token required')
   return digest(('live_vehicle_frame_v2', token))
 

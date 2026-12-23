@@ -31,6 +31,9 @@ class CarInterface(CarInterfaceBase):
     if CP.flags & HondaFlags.BOSCH:
       return CarControllerParams.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.BOSCH_ACCEL_MAX
     elif CP.flags & HondaFlags.GAS_INTERCEPTOR:
+      if faster_takeoffs and CP.carFingerprint == CAR.HONDA_ODYSSEY:
+        upper = np.interp(current_speed, [5., 10.], [CarControllerParams.NIDEC_ACCEL_MAX, ACCEL_MAX_TAKEOFF])
+        return CarControllerParams.NIDEC_ACCEL_MIN, float(upper)
       return CarControllerParams.NIDEC_ACCEL_MIN, ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.NIDEC_ACCEL_MAX
     else:
       # NIDECs don't allow acceleration near cruise_speed,

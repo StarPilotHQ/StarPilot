@@ -349,7 +349,7 @@ def test_native_preview_matches_camera_geometry_without_camera_input():
         assert panel.call_count == 1
         assert circle.call_count == ring.call_count == 0
         target = panel.call_args.args[0]
-        assert (target.x, target.y, target.width, target.height) == (0, 0, 476, 240)
+        assert (target.x, target.y, target.width, target.height) == (0, 0, 536, 240)
         continue
       assert circle.call_count == ring.call_count == 2
       right_center, radius = circle.call_args.args[:2]

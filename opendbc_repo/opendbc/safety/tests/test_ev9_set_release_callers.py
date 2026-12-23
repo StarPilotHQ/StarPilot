@@ -4,6 +4,8 @@ from threading import Event
 from time import perf_counter
 from unittest.mock import patch
 
+import pytest
+
 from opendbc.can import CANPacker
 from opendbc.car import structs
 from opendbc.car.hyundai.radar_interface import RadarInterface
@@ -21,7 +23,8 @@ from openpilot.starpilot.aol.tests.test_classic_location_stock_intent import hos
 from openpilot.starpilot.aol.wire import PandaSlot, SafetyState, encode_safety
 
 
-def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkeypatch, host_heartbeat_bridge):
+@pytest.mark.parametrize("stopped_main", [False, True])
+def test_set_release_keeps_lateral_after_cancel_or_brake(monkeypatch, host_heartbeat_bridge, stopped_main):
   case = native_fixture.TestEV9PendingControllerNativeDebug(methodName='runTest')
   callers = caller_fixture.IoniqAvailabilityTests(methodName='runTest')
   owner = card = None
@@ -30,7 +33,7 @@ def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkey
     for key, value in (('OpenpilotEnabledToggle', True), ('AlwaysOnLateral', True),
                        ('AlphaLongitudinalEnabled', True), ('IsReleaseBranch', False), ('IsOffroad', False)):
       saved.put_bool(key, value, block=True)
-    for key, value in (('LKASButtonControl', AOL_TOGGLE), ('MainCruiseButtonControl', 0),
+    for key, value in (('LKASButtonControl', AOL_TOGGLE), ('MainCruiseButtonControl', AOL_TOGGLE if stopped_main else 0),
                        ('CancelButtonControl', 0), ('LongCancelButtonControl', 0), ('VeryLongCancelButtonControl', 0),
                        ('PauseAOLOnBrake', 0.)):
       saved.put(key, value, block=True)
@@ -138,7 +141,7 @@ def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkey
       probe = False
       trace = []
 
-      def step(*, main=0, lkas=0, button=0, gas=False, brake=False):
+      def step(*, main=0, lkas=0, button=0, gas=False, brake=False, stopped=False, creeping=False):
         nonlocal tick, emitted_active, emitted_longitudinal, native_rejections, last
         tick += 1
         source_ns = 10_000_000_000 + tick * 10_000_000
@@ -160,10 +163,14 @@ def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkey
         pack = CANPacker('hyundai_canfd_generated')
         replacement: dict[int, tuple[str, dict[str, float]]] = {
           0x35: ('ACCELERATOR', {'GEAR': 5, 'ACCELERATOR_PEDAL': 4 if gas else 0, 'COUNTER': tick % 256}),
-          0x175: ('TCS', {'ACCEnable': 0, 'ACC_REQ': 1, 'DriverBraking': int(brake), 'COUNTER': tick // 2 % 256}),
+          0x175: ('TCS', {'ACCEnable': 0, 'ACC_REQ': int(not stopped_main), 'DriverBraking': int(brake), 'COUNTER': tick // 2 % 256}),
           0x1cf: ('CRUISE_BUTTONS', {'LDA_BTN': lkas, 'ADAPTIVE_CRUISE_MAIN_BTN': main,
                                    'CRUISE_BUTTONS': button, 'COUNTER': tick // 2 % 16}),
         }
+        if stopped:
+          replacement[0xa0] = ('WHEEL_SPEEDS', {'COUNTER': tick % 256})
+        if creeping:
+          replacement[0xa0] = ('WHEEL_SPEEDS', {'COUNTER': tick % 256, 'WHL_SpdFLVal': .25, 'WHL_SpdFRVal': .25})
         frames = [pack.make_can_msg(replacement[address][0], bus, replacement[address][1])
                   if address in replacement and bus == 1 else (address, data, bus) for address, data, bus in frames]
         assert not any(address == 0x1a0 and bus == 1 for address, _, bus in frames)
@@ -199,6 +206,9 @@ def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkey
             auxiliary_due[name] = source_ns + (round(1e9 / min(frequency, 100)) if frequency > 0 else 0)
             auxiliary.append(messaging.new_message(name, 0 if name == 'laneChangeAssistWire' else None, valid=True, logMonoTime=source_ns).as_reader())
         sd.sm.update_msgs(source_ns / 1e9, auxiliary)
+        # drive() delivers the rest of this same frame. Count only one 100 Hz tick.
+        if stopped_main:
+          sd.sm.frame -= 1
         axis, host, command = drive(tick, intent_message=received['aolIntentWire'],
           car_state_message=received['carState'], car_output_message=received['carOutput'], companion=False,
           authority_message=received.get('starpilotCarState'), allowed=bool(mask & 1), long_allowed=bool(mask & 2),
@@ -249,10 +259,32 @@ def test_normal_set_release_after_expired_main_keeps_lateral_after_cancel(monkey
         last = (state, axis, host, command)
         return last
 
-      # Toggle MAIN with a physical momentary press, then release it and
-      # wait past its unclaimed native gesture deadline. No LKAS press occurs.
       for _ in range(120):
         step()
+      if stopped_main:
+        for _ in range(80):
+          step(stopped=True, brake=True)
+        for main, button, brake, ticks in ((1, 0, True, 10), (0, 0, True, 22), (0, 2, True, 10),
+                                            (0, 0, True, 77), (0, 0, False, 150)):
+          for _ in range(ticks):
+            _, axis, _, command = step(main=main, button=button, brake=brake, stopped=True)
+            assert not axis.lateralActive and not command.latActive
+            assert not native.aol_get_permission_mask() & 1
+          assert card.aol_card_intent.allowed_latch
+        for _ in range(12):
+          _, axis, _, command = step(creeping=True)
+          assert card.aol_card_intent.allowed_latch and not axis.lateralActive and not command.latActive
+        for _ in range(100):
+          _, axis, _, command = step()
+        assert axis.lateralActive and command.latActive and command.longActive
+        for _ in range(40):
+          _, axis, _, command = step(brake=True)
+        assert not native.get_controls_allowed() and native.aol_get_permission_mask() == 1
+        assert card.aol_card_intent.allowed_latch and axis.lateralActive and command.latActive
+        assert not command.longActive and not native_rejections
+        return
+
+      # Let the unclaimed MAIN gesture expire before SET.
       for _ in range(2):
         step(main=1)
       for _ in range(240):

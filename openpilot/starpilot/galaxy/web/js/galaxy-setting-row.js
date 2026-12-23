@@ -2,10 +2,12 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { haptic } from "./haptics.js"
 import { beginSave, finishSave, showDraftChange } from "./save-feedback.js"
 import { showAlphaWhy } from "./alpha-why.js"
+import { sliderFill } from "./slider.js"
 
 export const FINE_SCRUB_HOLD_MS = 300
 export const FINE_SCRUB_FACTOR = 5
 const FINE_SCRUB_JITTER_PX = 4
+const SAVE_FEEDBACK_CONTROLS = new Set(["switch", "slider", "select"])
 
 // Standalone preferences use the same pending-value lifecycle as settings pages.
 export const switchRow = (label, enabled, reason = "") => ({
@@ -69,6 +71,7 @@ export const GalaxySettingRow = {
   props: {
     row: { type: Object, required: true },
     compact: { type: Boolean, default: false },
+    brief: { type: Boolean, default: false },
     index: { type: Number, required: true },
     disabled: { type: Boolean, default: false },
     busy: { type: Boolean, default: false },
@@ -99,14 +102,25 @@ export const GalaxySettingRow = {
     locked() { return this.busy || this.updating || this.dimmed },
     // A status row has nothing to change, so it is never shown grayed.
     dimmed() { return !this.row.status && (this.disabled || !this.row.available || (!this.row.action && !this.row.page)) },
+    // The first sentence, then the rest behind More.
+    briefReason() {
+      const reason = this.presentedRow.reason || ""
+      const end = this.brief && !this.compact ? reason.indexOf(". ") : -1
+      return end < 0 ? null : { first: reason.slice(0, end + 1), rest: reason.slice(end + 2) }
+    },
     currentValue() { return this.preview !== undefined ? this.preview : this.presentedRow.value },
     sliderValue() { return this.currentValue === "Auto" && this.bounds?.auto ? this.bounds.max : this.currentValue },
     displayValue() {
       return this.currentValue === "Auto" || (this.bounds?.auto && Number(this.currentValue) === this.bounds.max)
-        ? "Auto" : `${this.compact && this.currentValue !== "" && Number.isFinite(Number(this.currentValue)) ? Number(this.currentValue) : this.currentValue}${this.presentedRow.unit ? (this.compact && this.presentedRow.unit === "%" ? "%" : " " + this.presentedRow.unit) : ""}`
+        ? "Auto" : `${this.compact && this.currentValue !== "" && Number.isFinite(Number(this.currentValue)) ? Number(this.currentValue) : this.currentValue}${this.presentedRow.unit ? (this.presentedRow.unit === "%" ? "%" : " " + this.presentedRow.unit) : ""}`
     },
   },
   methods: {
+    sliderFill,
+    endpoint(value) {
+      const unit = this.presentedRow.unit
+      return Number(value.toPrecision(7)) + (unit ? (unit === "%" ? unit : " " + unit) : "")
+    },
     showAlphaWhy,
     async previewSound() {
       if (this.locked || this.testingSound || !this.testAlert || !this.row.previewSound) return
@@ -123,14 +137,14 @@ export const GalaxySettingRow = {
       if (savedValue === null) return
       this.preview = value
       this.updating = true
-      const token = this.feedback === "saved" && this.control === "switch" ? beginSave() : null
+      const token = this.feedback === "saved" && SAVE_FEEDBACK_CONTROLS.has(this.control) ? beginSave() : null
       try {
         const result = await this.saveValue(this.index, savedValue)
         if (token !== null) {
           await this.$nextTick()
           finishSave(token, result !== false && result !== null &&
             (result === true || result?.saved === true || String(this.presentedRow.value) === String(value)))
-        } else if (this.feedback === "draft" && this.control === "switch" && result !== false) showDraftChange()
+        } else if (this.feedback === "draft" && SAVE_FEEDBACK_CONTROLS.has(this.control) && result !== false) showDraftChange()
       } catch (error) {
         if (token !== null) finishSave(token, false)
         throw error
@@ -237,45 +251,45 @@ export const GalaxySettingRow = {
   },
   beforeUnmount() { this.clearHoldTimer() },
   template: `
-    <div class="gx-row" :data-setting="row.id || row.key || undefined" :class="{ disabled: dimmed, 'gx-row--alpha': lockKind, 'gx-row--alpha-set': lockKind && !dimmed, 'gx-row--stack': control === 'slider', 'gx-row--heading': row.heading }" :role="row.heading ? 'heading' : undefined" :aria-level="row.heading ? 3 : undefined" :inert="busy || updating" :aria-busy="busy || updating || undefined">
+    <div class="gx-row" :data-setting="row.id || row.key || undefined" :class="{ disabled: dimmed, 'gx-row--alpha': lockKind, 'gx-row--alpha-set': lockKind && !dimmed, 'gx-row--stack': control === 'slider', 'is-fine-scrubbing': isFineScrubbing, 'gx-row--heading': row.heading, 'gx-row--group-link': control === 'group' }" :role="row.heading ? 'heading' : undefined" :aria-level="row.heading ? 3 : undefined" :inert="busy || updating" :aria-busy="busy || updating || undefined">
       <button v-if="lockKind && dimmed" type="button" class="gx-alpha-cover" :aria-label="row.label + ': ' + lockText + '. Show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"></button>
       <div class="gx-row__info">
-        <span class="gx-row__label" :class="{ 'gx-row__label--alpha': lockKind }"><span>{{ row.label }}</span> <span v-if="row.level === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span><button v-if="lockKind && !dimmed" type="button" class="gx-alpha-lock gx-alpha-lock--button" :aria-label="lockText + ': show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"><i class="bi bi-lock-fill" aria-hidden="true"></i></button><i v-else-if="lockKind" class="bi bi-lock-fill gx-alpha-lock" aria-hidden="true"></i></span>
-        <span v-if="presentedRow.reason && !row.heading && !compact" class="gx-row__desc"
+        <span class="gx-row__label" :class="{ 'gx-row__label--alpha': lockKind }"><span>{{ row.label }}</span> <span v-if="row.level === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span><button v-if="lockKind && !dimmed" type="button" class="gx-alpha-lock gx-alpha-lock--button" :aria-label="lockText + ': show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"><i class="bi bi-lock-fill" aria-hidden="true"></i></button><i v-else-if="lockKind" class="bi bi-lock-fill gx-alpha-lock" aria-hidden="true"></i>
+          <span v-if="control === 'slider'" class="gx-slider-value"><button v-if="showDefault" type="button"
+            class="gx-btn gx-btn--text gx-btn--sm gx-setting-default" :disabled="dimmed || !row.resetAvailable"
+            :aria-label="'Reset ' + row.label + ' to default'" :title="'Default: ' + presentedRow.defaultValue"
+            @click="$emit('reset-default', index)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Reset</button><span class="gx-row__value">{{ displayValue }}</span></span></span>
+        <template v-if="briefReason && !row.heading"><span class="gx-row__desc">{{ briefReason.first }}</span><details class="gx-row__more gx-disclosure"><summary>More</summary><p>{{ briefReason.rest }}</p></details></template>
+        <span v-else-if="presentedRow.reason && !row.heading && !compact" class="gx-row__desc"
           :class="{ 'gx-row__desc--paragraphs': row.id === 'AlphaLongitudinalEnabled' }">{{ ' ' + presentedRow.reason.replace('https://firestar.link/discord', '') }}</span>
         <template v-if="compact && presentedRow.reason && !row.heading"><span class="gx-row__desc">{{ presentedRow.reason.split('. ')[0] + (presentedRow.reason.includes('. ') ? '.' : '') }}</span><details class="gx-row__help gx-disclosure"><summary>What this changes</summary><p>{{ presentedRow.reason }}</p></details></template>
-        <a v-if="presentedRow.reason?.includes('https://firestar.link/discord')" class="gx-btn gx-btn--tonal" href="https://firestar.link/discord" target="_blank" rel="noopener">StarPilot Discord</a>
-        <span v-if="row.links?.length" class="gx-row__links"><a v-for="link in row.links" :key="link.url" class="gx-btn gx-btn--tonal" :href="link.url" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> {{ link.label }}</a></span>
+        <a v-if="presentedRow.reason?.includes('https://firestar.link/discord')" class="gx-btn gx-btn--outlined" href="https://firestar.link/discord" target="_blank" rel="noopener">StarPilot Discord</a>
+        <span v-if="row.links?.length" class="gx-row__links"><a v-for="link in row.links" :key="link.url" class="gx-btn gx-btn--outlined" :href="link.url" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> {{ link.label }}</a></span>
         <span v-if="control === 'group' || control === 'action'" class="gx-row__desc">{{ presentedRow.value }}</span>
       </div>
       <button v-if="control !== 'slider' && showDefault && !row.heading" type="button"
-          class="gx-btn gx-btn--tonal gx-setting-default" :disabled="dimmed || !row.resetAvailable"
+          class="gx-btn gx-btn--text gx-btn--sm gx-setting-default" :disabled="dimmed || !row.resetAvailable"
           :aria-label="'Reset ' + row.label + ' to default'" :title="'Default: ' + presentedRow.defaultValue"
-          @click="$emit('reset-default', index)">Default</button>
+          @click="$emit('reset-default', index)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Reset</button>
       <label v-if="control === 'switch'" class="gx-switch">
         <input type="checkbox" role="switch" :aria-label="row.label" :checked="currentValue === 'On'" :disabled="dimmed" @change="onSwitch">
         <span class="gx-switch__track"></span><span class="gx-switch__thumb"></span>
       </label>
       <div v-else-if="control === 'slider'" class="gx-slider-row" :class="{ 'is-fine-scrubbing': isFineScrubbing }">
-        <div class="gx-slider-header" :class="{ 'gx-slider-header--preview': testAlert && row.previewSound }"><span class="gx-row__value">{{ displayValue }}</span>
+        <div v-if="row.learnedValue || (testAlert && row.previewSound)" class="gx-slider-header" :class="{ 'gx-slider-header--preview': testAlert && row.previewSound }">
           <span v-if="row.learnedValue" class="gx-setting-learned">{{ row.learnedValue }}</span>
-          <span v-if="interacting" class="gx-slider-hint">{{ isFineScrubbing ? 'Fine scrubbing' : 'Hold to fine scrub' }}</span>
-          <span class="gx-slider-actions">
-          <button v-if="testAlert && row.previewSound" type="button" class="gx-btn gx-btn--tonal gx-alert-preview"
+          <span v-if="testAlert && row.previewSound" class="gx-slider-actions">
+          <button type="button" class="gx-btn gx-btn--tonal gx-alert-preview"
             :disabled="locked || testingSound" :aria-label="'Test ' + row.label + ' on your comma'" :aria-busy="testingSound"
             @click="previewSound"><i class="bi" :class="testingSound ? 'bi-soundwave' : 'bi-volume-up'" aria-hidden="true"></i>
-            {{ testingSound ? 'Playing…' : 'Test alert' }}</button>
-          <button v-if="showDefault" type="button"
-          class="gx-btn gx-btn--tonal gx-setting-default" :disabled="dimmed || !row.resetAvailable"
-          :aria-label="'Reset ' + row.label + ' to default'" :title="'Default: ' + presentedRow.defaultValue"
-          @click="$emit('reset-default', index)">Default</button></span></div>
-        <input ref="slider" type="range" class="gx-slider" :aria-label="row.label" :aria-valuetext="displayValue"
+            {{ testingSound ? 'Playing…' : 'Test alert' }}</button></span></div>
+        <input ref="slider" type="range" class="gx-slider" :style="sliderFill(sliderValue, bounds.min, bounds.max)" :aria-label="row.label" :aria-valuetext="displayValue"
           :min="bounds.min" :max="bounds.max" :step="bounds.step" :value="sliderValue" :disabled="dimmed"
           @input="onSliderInput" @change="onSliderCommit" @blur="onSliderBlur"
           @pointerdown="onSliderPointerDown" @pointermove="onSliderPointerMove" @pointerup="onSliderPointerEnd"
           @pointercancel="onSliderCancel" @lostpointercapture="onSliderCancel" @keydown="beginInteract">
         <p v-if="soundError || testingSound" class="gx-alert-preview-note" role="status" aria-live="polite">{{ soundError || 'Playing on your comma…' }}</p>
-        <div class="gx-slider-meta"><span>{{ Number(bounds.min.toPrecision(7)) }} to {{ Number((bounds.numericMax ?? bounds.max).toPrecision(7)) }} {{ presentedRow.unit }}<template v-if="bounds.auto"> · Auto at right</template></span><span>Step: {{ Number(bounds.step.toPrecision(7)) }} {{ presentedRow.unit }}</span></div>
+        <div class="gx-slider-meta"><span>{{ endpoint(bounds.min) }}</span><span v-if="interacting" class="gx-slider-hint">{{ isFineScrubbing ? 'Fine scrubbing' : 'Hold to fine scrub' }}</span><span>{{ bounds.auto ? 'Auto' : endpoint(bounds.max) }}</span></div>
       </div>
       <GalaxySelect v-else-if="control === 'select'" class="gx-field" :aria-label="row.label" :value="currentValue" :disabled="dimmed" @change="onSelect">
         <option v-for="choice in presentedRow.choices.filter(choice => !row.alphaLongChoices?.includes(choice))" :key="choice" :value="choice">{{ choice }}</option>
@@ -283,7 +297,7 @@ export const GalaxySettingRow = {
           <option v-for="choice in row.alphaLongChoices" :key="choice" :value="choice">{{ choice }}</option>
         </optgroup>
       </GalaxySelect>
-      <button v-else-if="control === 'group'" type="button" class="gx-btn gx-btn--tonal" :disabled="dimmed" @click="$emit('open', row.page)">Manage</button>
+      <button v-else-if="control === 'group'" type="button" class="gx-row__open" :aria-label="row.label" :disabled="dimmed" @click="$emit('open', row.page)"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
       <button v-else-if="control === 'action' && row.action" type="button" class="gx-btn gx-btn--tonal" :disabled="dimmed" @click="$emit('review', index, row.confirm ? 0 : 1)">{{ row.repairValue === 'Reset' || /reset|default/i.test(row.label) ? 'Reset' : row.repairValue ? 'Set ' + row.repairValue : row.label }}</button>
       <span v-else-if="!row.heading" class="gx-row__value gx-row__readout">{{ displayValue }}</span>
     </div>`,

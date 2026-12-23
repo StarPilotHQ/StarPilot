@@ -66,6 +66,9 @@ setup.feed.stop()
 assert.equal(Home.components.LocalAccess, LocalAccess)
 assert.ok(Home.template.includes(':on-unauthorized="unauthorized"'))
 assert.ok(LocalAccess.template.includes('Connect your phone to the Galaxy hotspot'))
+assert.deepEqual(LocalAccess.computed.links.call({ state: { data: { name: 'http://galaxy.local/', addresses: [
+  { interface: 'wlan0', url: 'http://192.168.20.5:8082/' }, { interface: 'galaxy0', url: 'http://10.42.0.1:8082/' }] } } }).map(link => [link.label, link.url]),
+  [['This comma', 'http://galaxy.local/'], ['Wi-Fi', 'http://192.168.20.5:8082/'], ['Galaxy hotspot', 'http://10.42.0.1:8082/']])
 assert.ok(LocalAccess.template.includes('full http:// address'))
 assert.ok(LocalAccess.template.includes('Your Firestar Link uses Internet instead.'))
 console.log('Local access: actual Vue component/setup, bounded automatically synchronized read, sample exclusion, authentication, safe links and unmount race passed')

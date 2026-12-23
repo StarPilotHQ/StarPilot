@@ -77,7 +77,10 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ioniq_5_low_speed_feedback = False
     self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     ev6_hda1 = self.profile == 'kia_ev6' and not self.ev6_hda2 and bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)
-    self.ev6_hda1_path = FirstOrderFilter(0., .45, parent.dt, initialized=False) if ev6_hda1 else None
+    self.ev6_curve_active = False
+    self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
+    self.ev6_curve_relief = 0.
+    self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
     self.requested_curvature = 0.0
@@ -116,12 +119,15 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
                                             self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
       if not self.ev6_ff_active:
         self.ev6_ff.initialized = False
+    self.ev6_curve_active = False
     self.ev6_hda1_weight = 0.
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
       self.ev6_hda1_path.initialized = False
+      self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
+      self.ev6_curve_active = True
     if self.tucson_output is not None:
       self.tucson_output_active = (active and not (curvature_limited or self.steering_pressed or
                                                     self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
@@ -168,6 +174,13 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         else:
           path.initialized = False
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
+      # Positive curvature is a right turn here. Fade the extra feedforward
+      # as the bend tightens, preserving the bank-adjusted base and feedback.
+      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value > 0. and ff_scale > 1.:
+        demand = min(setpoint, self.future_lateral_accel)
+        if demand > 1.6:
+          weight = min(1., (speed - 23.) / 4., (demand - 1.6) / .6)
+          ff_scale -= weight * (ff_scale - 1.)
       if (17.0 < speed < 23.0 and 0.65 < abs(setpoint) < 3.1 and jerk != 0.0 and
           not (self.steering_pressed or self.previous_pressed)):
         road_speed = float(np.interp(speed, (17., 18.5, 21., 23.), (0., 1., 1., 0.)))
@@ -310,7 +323,23 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
       if self.ev6_hda1_weight:
         # Ease shallow corrections without adding delay to steering reversals.
-        scale *= 1. - .30 * self.ev6_hda1_weight
+        scale *= 1. - .36 * self.ev6_hda1_weight
+      if self.ev6_stock_curve:
+        # Ease into the turn less when measured acceleration already exceeds
+        # both the delayed target and the upcoming request. Never add torque.
+        future = self.future_lateral_accel
+        if (self.ev6_curve_active and speed > 18. and value * setpoint > 0. and setpoint * future > 0. and
+            min(abs(future), abs(setpoint)) > 1.2):
+          excess = np.sign(setpoint) * measurement - max(abs(setpoint), abs(future))
+          weight = min(1., (speed - 18.) / 4., (min(abs(future), abs(setpoint)) - 1.2) / .6)
+          # Reach full relief at 0.25 m/s² excess while retaining the same slew limit.
+          relief = .10 * weight * min(1., max(0., (excess - .03) / .22))
+          # Smooth small tracking fluctuations but release completely at the target.
+          limit = .10 * weight * min(1., max(0., excess / .14))
+          self.ev6_curve_relief = min(limit, self.ev6_curve_relief + np.clip(relief - self.ev6_curve_relief, -.4 * self.dt, .4 * self.dt))
+          scale *= 1. - self.ev6_curve_relief
+        else:
+          self.ev6_curve_relief = 0.
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))

@@ -7,7 +7,9 @@ export const GxNotice = {
     icon: { type: String, default: "" },
     busy: Boolean,
     title: { type: String, default: "" },
+    dismissible: Boolean,
   },
+  emits: ["dismiss"],
   computed: {
     toneClass() { return `gx-alert--${["info", "success", "warn", "danger"].includes(this.tone) ? this.tone : "info"}` },
     iconClass() {
@@ -22,5 +24,6 @@ export const GxNotice = {
     <div class="gx-alert__body"><strong v-if="title">{{ title }}</strong><div class="gx-alert__text"><slot /></div>
       <div v-if="$slots.actions" class="gx-actions gx-alert__actions"><slot name="actions" /></div>
     </div>
+    <button v-if="dismissible" type="button" class="gx-icon-btn gx-alert__dismiss" aria-label="Dismiss" title="Dismiss" @click="$emit('dismiss')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
   </div>`,
 }

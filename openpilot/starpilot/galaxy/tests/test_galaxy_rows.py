@@ -109,7 +109,7 @@ def test_offroad_speed_limit_control_needs_an_independent_cruise_path(independen
   ("relaxed", "long_reset:relaxed", True), ("curve", "curve_reset", False),
   ("slc", "ShowSpeedLimits", False), ("slc", "SLCPriority1", False),
   ("lane_change", "lane_change:close_gap", True), ("lane_change", "lane_change:auto", False),
-  ("developer", "UseVOACC", True), ("conditional", "conditional:mode", True),
+  ("developer", "UseVOACC", True),
   ("traffic", "profile:traffic", True), ("vehicle", "TeslaCoopSteering", False),
 ])
 @pytest.mark.parametrize("enabled", (True, False))
@@ -143,8 +143,6 @@ def test_navigation_marks_only_the_slowdown_setting():
   assert status(nav) == {**nav, "slowdownAlphaLong": True}
   settings.alpha_long_off_recent = lambda: False
   assert status(nav) == nav
-  settings.phone_turn_help_recent = lambda: False
-  assert status(nav) == {**nav, "phoneTurnHelp": False}
 
 
 def test_status_polls_reuse_a_recent_answer_and_saves_do_not():

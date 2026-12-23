@@ -77,15 +77,20 @@ class ModelState:
 def slice_outputs(model_outputs, output_slices):
   return  {k: model_outputs[np.newaxis, v] for k,v in output_slices.items()}
 
+PROBABILITY_KEYS = ('wheel_on_right',) + tuple(
+  f'{key}_{side}' for side in ('lhd', 'rhd')
+  for key in ('face_prob', 'left_eye_prob', 'right_eye_prob', 'left_blink_prob', 'right_blink_prob', 'sunglasses_prob', 'using_phone_prob', 'sleep_prob')
+)
+
+
 def parse_model_output(model_output):
-  parsed = {}
-  parsed['wheel_on_right'] = sigmoid(model_output['wheel_on_right'])
+  # All probability heads come from one float32 prediction and publish one scalar each.
+  logits = np.array([model_output[key][0, 0] for key in PROBABILITY_KEYS])
+  parsed = dict(zip(PROBABILITY_KEYS, sigmoid(logits).tolist(), strict=True))
   for ds_suffix in ['lhd', 'rhd']:
     face_descs = model_output[f'face_descs_{ds_suffix}']
     parsed[f'face_descs_{ds_suffix}'] = face_descs[:, :-6]
     parsed[f'face_descs_{ds_suffix}_std'] = safe_exp(face_descs[:, -6:])
-    for key in ['face_prob', 'left_eye_prob', 'right_eye_prob','left_blink_prob', 'right_blink_prob', 'sunglasses_prob', 'using_phone_prob', 'sleep_prob']:
-      parsed[f'{key}_{ds_suffix}'] = sigmoid(model_output[f'{key}_{ds_suffix}'])
   return parsed
 
 def fill_driver_data(msg, model_output, ds_suffix):
@@ -93,14 +98,14 @@ def fill_driver_data(msg, model_output, ds_suffix):
   msg.faceOrientationStd = model_output[f'face_descs_{ds_suffix}_std'][0, :3].tolist()
   msg.facePosition = model_output[f'face_descs_{ds_suffix}'][0, 3:5].tolist()
   msg.facePositionStd = model_output[f'face_descs_{ds_suffix}_std'][0, 3:5].tolist()
-  msg.faceProb = model_output[f'face_prob_{ds_suffix}'][0, 0].item()
-  msg.leftEyeProb = model_output[f'left_eye_prob_{ds_suffix}'][0, 0].item()
-  msg.rightEyeProb = model_output[f'right_eye_prob_{ds_suffix}'][0, 0].item()
-  msg.leftBlinkProb = model_output[f'left_blink_prob_{ds_suffix}'][0, 0].item()
-  msg.rightBlinkProb = model_output[f'right_blink_prob_{ds_suffix}'][0, 0].item()
-  msg.sunglassesProb = model_output[f'sunglasses_prob_{ds_suffix}'][0, 0].item()
-  msg.phoneProb = model_output[f'using_phone_prob_{ds_suffix}'][0, 0].item()
-  msg.sleepProb = model_output[f'sleep_prob_{ds_suffix}'][0, 0].item()
+  msg.faceProb = model_output[f'face_prob_{ds_suffix}']
+  msg.leftEyeProb = model_output[f'left_eye_prob_{ds_suffix}']
+  msg.rightEyeProb = model_output[f'right_eye_prob_{ds_suffix}']
+  msg.leftBlinkProb = model_output[f'left_blink_prob_{ds_suffix}']
+  msg.rightBlinkProb = model_output[f'right_blink_prob_{ds_suffix}']
+  msg.sunglassesProb = model_output[f'sunglasses_prob_{ds_suffix}']
+  msg.phoneProb = model_output[f'using_phone_prob_{ds_suffix}']
+  msg.sleepProb = model_output[f'sleep_prob_{ds_suffix}']
 
 def get_driverstate_packet(model_output, frame_id: int, location_ts: int, exec_time: float, gpu_exec_time: float):
   msg = messaging.new_message('driverStateV2', valid=True)
@@ -109,7 +114,7 @@ def get_driverstate_packet(model_output, frame_id: int, location_ts: int, exec_t
   ds.modelExecutionTime = exec_time
   ds.gpuExecutionTime = gpu_exec_time
   ds.rawPredictions = model_output['raw_pred']
-  ds.wheelOnRightProb = model_output['wheel_on_right'][0, 0].item()
+  ds.wheelOnRightProb = model_output['wheel_on_right']
   fill_driver_data(ds.leftDriverData, model_output, 'lhd')
   fill_driver_data(ds.rightDriverData, model_output, 'rhd')
   return msg

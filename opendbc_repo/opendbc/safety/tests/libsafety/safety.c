@@ -581,3 +581,21 @@ bool safety_test_subaru_speed_intersection(uint16_t upper, uint16_t throttle_min
     out.throttle_min == 1200U && out.throttle_max == 1600U && out.brake_max == 400U && out.rpm_max == 3000U;
 }
 #endif
+
+
+#ifdef ALLOW_DEBUG
+bool safety_test_hyundai_main_tracks(void) {
+  return hyundai_long_main_policy == HYUNDAI_MAIN_TRACK;
+}
+
+bool safety_test_gm_camera_brake_guard(bool admitted) {
+  safety_config config = {.tx_msgs_len = 8};
+  const bool previous = gm_volt_invalid;
+  gm_volt_invalid = false;
+  gm_configure_ascm_brake(&config, true, admitted);
+  const bool rejected = gm_volt_invalid && (config.disable_forwarding == !admitted) &&
+                        (config.tx_msgs_len == 8) && (config.tx_msgs == NULL);
+  gm_volt_invalid = previous;
+  return rejected;
+}
+#endif

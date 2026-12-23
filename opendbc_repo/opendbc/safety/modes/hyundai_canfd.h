@@ -243,7 +243,7 @@ static bool hyundai_canfd_fwd_hook(int bus, int addr) {
       if ((bus == 2) && ((addr == 0x110) || (addr == 0x362))) {
         blocked = hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
                   (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
-                   !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+                   !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
       }
       // Original EV9 LONG replaces ADAS radar-track forwarding onto ECAN.
       blocked |= !hyundai_canfd_wind_long && (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
@@ -398,8 +398,16 @@ static uint8_t aol_ioniq6_request_mask(void) {
     (safety_get_ts_elapsed(now, aol_ioniq6_gesture_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool request_expired = aol_ioniq6_request_seen &&
     (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+  // An EV9 SET/RES press can straddle expiry of an unclaimed MAIN gesture.
+  // Expire the gesture alone. The independent release still needs a fresh
+  // counter sequence, controls, heartbeat and both host axes before its deadline.
+  const bool ev9_enable_in_progress = hyundai_ev9_long_aol && !hyundai_canfd_pe_long && !hyundai_canfd_wind_long &&
+    (aol_ioniq6_enable_pending || aol_ioniq6_enable_release);
+  if (ev9_enable_in_progress && pre_session_expired) {
+    aol_ioniq6_lateral_latch = false;
+  }
   if (relay_malfunction || safety_rx_checks_invalid ||
-      (aol_ioniq6_session_started && !heartbeat_engaged) || pre_session_expired || request_expired) {
+      (aol_ioniq6_session_started && !heartbeat_engaged) || (pre_session_expired && !ev9_enable_in_progress) || request_expired) {
     aol_ioniq6_lateral_latch = false;
     aol_ioniq6_enable_reset();
     aol_optional_release_policy = false;
@@ -887,7 +895,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     const bool lkas_button = hyundai_canfd_alt_buttons ? GET_BIT(msg, 39U) : GET_BIT(msg, 23U);
     const bool previous_controls_allowed = controls_allowed;
     const int previous_cruise_button = hyundai_stock_torque_aol ? aol_stock_enable_previous : cruise_button_prev;
-    const int main_policy = hyundai_canfd_ccnc_ev_long ? (hyundai_canfd_pe_long ? HYUNDAI_MAIN_WITHDRAW : HYUNDAI_MAIN_TRACK) : HYUNDAI_MAIN_NONE;
+    const int main_policy = hyundai_canfd_wind_long ? HYUNDAI_MAIN_ENGAGE : (hyundai_canfd_ccnc_ev_long ? (hyundai_canfd_pe_long ? HYUNDAI_MAIN_WITHDRAW : HYUNDAI_MAIN_TRACK) : HYUNDAI_MAIN_NONE);
     const bool normal_main_button = hyundai_canfd_ccnc_ev_long && GET_BIT(msg, 21U);
     hyundai_common_cruise_buttons_check(cruise_button, main_button, normal_main_button, main_policy);
     if ((hyundai_stock_torque_aol || hyundai_canfd_ioniq6_long || hyundai_ev9_long_aol ||
@@ -1382,7 +1390,7 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
             tx &= (hyundai_ev9_long_aol_permission_mask() & 1U) != 0U;
           } else {
             tx &= (controls_allowed && vehicle_moving && hyundai_ordinary_angle_drive &&
-                 !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+                 !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
           }
         }
       }
@@ -1500,7 +1508,7 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
     if (msg->addr == 0x362U) {
       tx &= hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
             (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
-             !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+             !hyundai_ordinary_angle_eps_fault && !brake_pressed && (!gas_pressed || hyundai_canfd_wind_long));
     }
     if ((msg->addr != 0x730U) && (msg->addr != 0x1CFU)) {
       const unsigned int len = GET_LEN(msg);

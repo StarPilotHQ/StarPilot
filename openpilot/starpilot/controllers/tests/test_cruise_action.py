@@ -10,7 +10,7 @@ from openpilot.common.params import Params
 from opendbc.car.structs import car
 from opendbc.can import CANPacker, CANParser
 from opendbc.car.toyota import toyotacan
-from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_MAX, V_CRUISE_MIN
+from openpilot.selfdrive.car.cruise import SlcConsumedButton, SlcPendingConfirmation, VCruiseHelper, V_CRUISE_MAX, V_CRUISE_MIN
 from openpilot.starpilot.controllers.cruise_action import CruiseActionPublisher, CruiseActionConsumer
 from openpilot.starpilot.controllers.toyota_cruise import capability, ToyotaCruisePreference
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
@@ -70,6 +70,21 @@ class TestControllerCruise(unittest.TestCase):
     self.assertEqual(self.helper.slc_cruise_change,(80/3.6,81/3.6,'accel',False))
     self.now+=100_000_000
     self.assertFalse(self.apply(msg))
+
+  def test_open_limit_prompt_takes_the_press_without_changing_speed(self):
+    pending = SlcPendingConfirmation('drive', 3, 4)
+    for increase, button in ((True, 'accel'), (False, 'decel')):
+      msg = self.request(increase)
+      self.assertTrue(self.consumer.apply(msg, self.cp, self.cs, self.sm, self.helper, now_ns=self.now, is_metric=True,
+                                          enabled=True, slc_pending=pending))
+      self.assertEqual(self.helper.slc_consumed_button, SlcConsumedButton(pending, button))
+      self.assertEqual(self.helper.v_cruise_kph, 80)
+      self.assertIsNone(self.helper.slc_cruise_change)
+      self.helper.slc_consumed_button = None
+      self.assertFalse(self.consumer.apply(msg, self.cp, self.cs, self.sm, self.helper, now_ns=self.now, is_metric=True,
+                                           enabled=True, slc_pending=pending))
+      self.assertIsNone(self.helper.slc_consumed_button)
+      self.now += 100_000_000
 
   def test_expiry_drive_pcm_can_and_control_denials(self):
     msg=self.request()
@@ -145,9 +160,8 @@ class TestControllerCruise(unittest.TestCase):
     self.cs.cruiseState.standstill=True
     self.assertFalse(self.helper.adjust_v_cruise(up,self.cs,True))
 
-  def test_actual_card_consumes_action_and_publishes_same_set_speed(self):
+  def run_card(self, request, **attributes):
     from openpilot.selfdrive.car import card
-    request = self.request()
     instance = card.Car.__new__(card.Car)
     instance.CP = self.cp
     vars(instance)['sm'] = self.sm
@@ -173,15 +187,31 @@ class TestControllerCruise(unittest.TestCase):
     instance.slc_command_sock = None
     instance.controller_cruise_sock = object()
     instance.controller_cruise_consumer = self.consumer
+    vars(instance).update(attributes)
     with (patch.object(card.messaging,'drain_sock_raw',return_value=[messaging.new_message('can',1).to_bytes()]),
           patch.object(card.messaging,'recv_one_or_none',side_effect=[request,None]),
           patch.object(card.time,'monotonic_ns',return_value=self.now)):
-      selected,_ = instance.state_update()
+      return instance, instance.state_update()[0]
+
+  def test_actual_card_consumes_action_and_publishes_same_set_speed(self):
+    instance, selected = self.run_card(self.request())
     self.assertEqual(selected.vCruise,81)
     self.assertEqual(selected.vCruiseCluster,81)
     self.assertEqual(list(selected.buttonEvents),[])
     assert instance.v_cruise_helper.slc_cruise_change is not None
     self.assertEqual(instance.v_cruise_helper.slc_cruise_change[2],'accel')
+
+  def test_real_card_reports_a_remote_press_as_the_prompt_answer(self):
+    from openpilot.selfdrive.car import card
+    pending = SlcPendingConfirmation('drive', 3, 4)
+    for increase, kind in ((True, 'confirmationAccept'), (False, 'confirmationReject')):
+      self.setUp()
+      with (patch.object(card.slc_physical, 'pending_confirmation', return_value=pending),
+            patch.object(card.slc_physical, 'accepted_target', return_value=None)):
+        instance, selected = self.run_card(self.request(increase), slc_replay=True, refresh_slc_configuration=Mock())
+      self.assertEqual(selected.vCruise, 80)
+      self.assertEqual([receipt[0] for receipt in instance.slc_receipts], [kind])
+      self.assertEqual(instance.slc_receipts[0][1].pending, pending)
 
   def test_toyota_original_signal_and_default_packet(self):
     packer=CANPacker('toyota_nodsu_pt_generated')

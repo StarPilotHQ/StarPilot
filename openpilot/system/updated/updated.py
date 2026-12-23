@@ -11,6 +11,8 @@ import fcntl
 import time
 import threading
 import atexit
+import json
+import tempfile
 from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
@@ -48,6 +50,9 @@ ROUTES_NO_CONNECTIVITY_MAX = 84
 # send an offroad prompt after this many hours onroad and this many routes
 HOURS_NO_CONNECTIVITY_PROMPT = 23
 ROUTES_NO_CONNECTIVITY_PROMPT = 80
+
+# Galaxy gives up on a check after 90 seconds
+CLOCK_WAIT = 45
 
 
 class UserRequest:
@@ -175,6 +180,63 @@ def run(cmd: list[str], cwd: str | None = None, *, download: bool = False, progr
     return run_git(cmd, cwd, timeout=timeout or (300 if download or 'fetch' in cmd or 'gc' in cmd else 120),
                    download=download, progress=progress, cancelled=cancelled, stdin=stdin)
   return subprocess.check_output(cmd, cwd=cwd, stderr=subprocess.STDOUT, encoding='utf8')
+
+
+def metadata_receipts(metadata: Path) -> dict:
+  try:
+    path = metadata / 'check-cache.json'
+    if path.stat().st_size > 131072:
+      return {}
+    data = json.loads(path.read_text())
+    return data if isinstance(data, dict) else {}
+  except (OSError, ValueError, UnicodeError):
+    return {}
+
+
+def save_metadata_receipts(metadata: Path, receipts: dict) -> None:
+  name = None
+  try:
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=metadata, prefix='.check-cache-', delete=False) as f:
+      name = f.name
+      json.dump(receipts, f)
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(name, metadata / 'check-cache.json')
+  except (OSError, TypeError, ValueError):
+    if name is not None:
+      try:
+        os.unlink(name)
+      except OSError:
+        pass
+    try:
+      (metadata / 'check-cache.json').unlink(missing_ok=True)
+    except OSError:
+      pass
+
+
+def metadata_history_count(metadata: Path, commit: str) -> int:
+  return int(run(['git', 'rev-list', '--count', '--first-parent', f'-n{MAX_COMMITS}', commit], str(metadata)).strip())
+
+
+def metadata_check_error(error: Exception) -> str:
+  if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and isinstance(error.cmd, (list, tuple)) and \
+      list(error.cmd[:3]) == ['git', 'ls-remote', '--heads']:
+    return 'Could not check the update servers. Check your connection and try again.'
+  return str(error)[:512]
+
+
+def metadata_cache_hit(metadata: Path, receipts: dict, source: str, branch: str, commit: str) -> bool:
+  entry = receipts.get(branch)
+  if not isinstance(entry, dict) or entry.get('source') != source or entry.get('commit') != commit or entry.get('depth') != MAX_COMMITS or \
+      type(entry.get('count')) is not int or not 1 <= entry['count'] <= MAX_COMMITS:
+    return False
+  try:
+    for ref in (f'refs/remotes/origin/{branch}', f'refs/starpilot/recent/{branch}'):
+      if run(['git', 'rev-parse', '--verify', f'{ref}^{{commit}}'], str(metadata)).strip() != commit:
+        return False
+    return metadata_history_count(metadata, commit) == entry['count']
+  except (OSError, ValueError, subprocess.SubprocessError):
+    return False
 
 
 def set_consistent_flag(consistent: bool) -> None:
@@ -504,6 +566,10 @@ class Updater:
         self._check_thread.start()
 
   def _run_checks(self):
+    # HTTPS fails until the clock is set after boot.
+    deadline = time.monotonic() + CLOCK_WAIT
+    while not system_time_valid() and time.monotonic() < deadline and not self._closed.wait(0.5):
+      pass
     while not self._closed.is_set():
       with self._request_lock:
         request, self._pending_check = self._pending_check, None
@@ -519,7 +585,7 @@ class Updater:
             download_permitted(self.params, manual=False) and self.update_available and not self.latest_update_ready):
           self.wake_automatic()
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
 
   def close(self):
     self._closed.set()
@@ -581,7 +647,8 @@ class Updater:
     self.params.put("UpdateFailedCount", failed_count, block=True)
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
+    if self._branches_checked:
+      self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
     if len(self.branches):
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 
@@ -656,7 +723,8 @@ class Updater:
         self._write_progress(check={'state': 'complete', 'branch': branch, 'detail': 'Version metadata refreshed.',
                                     'completedAt': time.monotonic()})
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        cloudlog.exception('Update metadata check failed')
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
         raise
 
   def _check_for_update(self, branch) -> None:
@@ -670,6 +738,10 @@ class Updater:
     metadata.parent.mkdir(parents=True, exist_ok=True)
     if not (metadata / 'HEAD').is_file():
       run(['git', 'init', '--bare', str(metadata)], str(metadata.parent))
+      try:
+        (metadata / 'check-cache.json').unlink(missing_ok=True)
+      except OSError:
+        pass
     remote = run(['git', 'remote', 'get-url', 'origin'], BASEDIR).strip()
     run(['git', 'config', 'remote.origin.url', remote], str(metadata))
     setup_git_options(str(metadata))
@@ -708,14 +780,38 @@ class Updater:
     # Fetch history and trees, not artifact contents, for the version list.
     def metadata_progress(detail):
       self._write_progress(check={'state': 'checking', 'branch': branch, 'detail': detail[:512]})
-    run(["git", "fetch", '--progress', f"--depth={MAX_COMMITS}", "--filter=blob:none", "--no-tags", "--no-recurse-submodules",
-         "origin", f"+{new_commit}:refs/remotes/origin/{new_branch}"], str(metadata),
-        progress=metadata_progress, cancelled=self._closed.is_set, timeout=30)
-    run(["git", "update-ref", f"refs/starpilot/recent/{new_branch}", new_commit], str(metadata))
+    receipts = metadata_receipts(metadata)
+    cached = metadata_cache_hit(metadata, receipts, self._update_source, new_branch, new_commit)
+
+    def fetch_metadata():
+      receipts.pop(new_branch, None)
+      save_metadata_receipts(metadata, receipts)
+      run(["git", "fetch", '--progress', f"--depth={MAX_COMMITS}", "--filter=blob:none", "--no-tags", "--no-recurse-submodules",
+           "origin", f"+{new_commit}:refs/remotes/origin/{new_branch}"], str(metadata),
+          progress=metadata_progress, cancelled=self._closed.is_set, timeout=30)
+      run(["git", "update-ref", f"refs/starpilot/recent/{new_branch}", new_commit], str(metadata))
+      try:
+        count = metadata_history_count(metadata, new_commit)
+        if 1 <= count <= MAX_COMMITS:
+          receipts[new_branch] = {'source': self._update_source, 'commit': new_commit, 'depth': MAX_COMMITS, 'count': count}
+          save_metadata_receipts(metadata, receipts)
+      except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+    if not cached:
+      fetch_metadata()
     if AGNOS:
       try:
-        version = required_os_version(run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
-                                          download=True, cancelled=self._closed.is_set, timeout=30))
+        try:
+          launch_env = run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
+                           download=True, cancelled=self._closed.is_set, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+          if not cached:
+            raise
+          fetch_metadata()
+          launch_env = run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
+                           download=True, cancelled=self._closed.is_set, timeout=30)
+        version = required_os_version(launch_env)
         current_os = HARDWARE.get_os_version()
         if version and current_os:
           self.params.put("UpdaterOSUpdate", {"branch": new_branch, "required": version != current_os}, block=True)
@@ -952,8 +1048,6 @@ def recover_fast_state(params):
 
 
 def main() -> None:
-  # own process group, so manager also stops git gc's children
-  os.setpgrp()
   params = Params()
 
   if params.get_bool("DisableUpdates"):

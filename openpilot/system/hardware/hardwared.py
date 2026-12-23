@@ -334,6 +334,13 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
     # Run at 2Hz, plus effective or observed physical ignition edges.
     physical_ignition = onroad_conditions["ignition"]
     physical_edge = physical_ignition_prev is not None and physical_ignition != physical_ignition_prev
+    if (physical_edge and not physical_ignition and sm.updated["pandaStates"] and sm.valid["pandaStates"] and
+        len(pandaStates) > 0 and all(ps.pandaType != log.PandaState.PandaType.unknown for ps in pandaStates)):
+      from openpilot.starpilot.car.hyundai import carnival_stock_hold
+      try:
+        carnival_stock_hold().unlink(missing_ok=True)
+      except OSError:
+        cloudlog.exception("Cannot clear Carnival stock cruise hold")
     if physical_ignition_prev is not None or (sm.updated["pandaStates"] and len(pandaStates) > 0):
       physical_ignition_prev = physical_ignition
     if sm.frame % round(SERVICE_LIST['pandaStates'].frequency * DT_HW) == 0:

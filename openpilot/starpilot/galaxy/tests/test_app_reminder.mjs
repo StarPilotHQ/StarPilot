@@ -67,6 +67,7 @@ assert.equal(failedDismissal.dismissed, true, 'storage failure must not prevent 
 assert.equal(appReminderPreference.hidden, false)
 assert.match(AppDownloadReminder.template, /Don't Remind Me/)
 assert.match(AppDownloadReminder.template, /@click="showLater">Not Now/)
+assert.match(AppDownloadReminder.template, /@close="showLater"/, 'closing the dialog must not opt out for good')
 assert.doesNotMatch(AppDownloadReminder.template, /download.name/)
 context.pref.hidden = false
 context.dismissed = true

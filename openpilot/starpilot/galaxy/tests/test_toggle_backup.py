@@ -33,6 +33,49 @@ class ToggleBackupTest(unittest.TestCase):
   def restore(self, backup, authorized=lambda: True):
     return self.owner.restore(backup, self.identity, authorized=authorized)
 
+  def test_ev6_torque_backup_and_slider_return_to_vehicle_values(self):
+    from opendbc.car.car_helpers import interfaces
+    from openpilot.starpilot.lateral.torque_runtime import read_settings
+    from openpilot.starpilot.lateral.torque_tuning import TorqueSource, TorqueTuning
+
+    cp = interfaces['KIA_EV6'].get_non_essential_params('KIA_EV6')
+    self.fixture.context.value = replace(self.fixture.context.value, cp=cp, cp_raw=cp.to_bytes())
+    tune = cp.lateralTuning.torque
+    vehicle = TorqueTuning(TorqueSource.VEHICLE, cp.carFingerprint, tune.latAccelFactor, tune.latAccelOffset, tune.friction)
+    backup = json.loads(json.dumps(self.owner.export()))
+    values = {entry['key']: entry['value'] for entry in backup['settings']}
+    self.assertEqual(values['torque:friction:value'], '0.005')
+    self.assertIn('torque:factor:value', values)
+    self.assertTrue(self.restore(backup)['complete'])
+
+    def edit(field, value):
+      page = self.gateway.page('torque/developer', *self.identity)
+      index = next(i for i, row in enumerate(page['rows']) if row['id'] == f'torque:{field}:value')
+      if field == 'friction':
+        self.assertEqual(page['rows'][index]['step'], .005)
+      intent = self.gateway.preview(page['view'], index, 0, *self.identity, value=value)
+      self.assertTrue(self.gateway.confirm(intent['intent'], *self.identity))
+
+    edit('friction', .01)
+    self.assertEqual(read_settings(self.fixture.params, vehicle).user_friction, .01)
+    edit('friction', .005)
+    self.assertIsNone(read_settings(self.fixture.params, vehicle).user_friction)
+    self.assertEqual(self.fixture.params.get('TorqueOverrideDocument')['vehicles']['KIA_EV6']['friction']['mode'], 'source')
+    edit('friction', .01)
+    edit('factor', 3.25000002)
+    with self.assertRaises(SettingsChanged):
+      edit('friction', .007)
+    foreign = self.restore(dict(backup, vehicle='HYUNDAI_IONIQ_6', layout=None))
+    self.assertIn('torque:friction:value', foreign['skipped'])
+    self.assertEqual(read_settings(self.fixture.params, vehicle).user_friction, .01)
+    result = self.restore(backup)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual(result['restored'], 2)
+    saved = read_settings(self.fixture.params, vehicle)
+    self.assertTrue(saved.valid)
+    self.assertIsNone(saved.user_factor)
+    self.assertIsNone(saved.user_friction)
+
   def test_export_and_roundtrip_preserve_settings_and_exclude_secrets(self):
     self.fixture.params.put('GithubSshKeys', 'private', block=True)
     backup = self.owner.export()

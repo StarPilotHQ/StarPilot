@@ -184,42 +184,6 @@ func TestOfflineRejectsNestedInvalidValues(t *testing.T) {
 	}
 }
 
-func TestOfflineDropsMalformedTurnsOnly(t *testing.T) {
-	for name, mutate := range map[string]func(offline.Way, offline.TurnLanes){
-		"wrong turn pointer": func(w offline.Way, _ offline.TurnLanes) { _ = capnp.Struct(w).SetPtr(8, w.ToPtr()) },
-		"wrong turn text":    func(w offline.Way, turns offline.TurnLanes) { _ = capnp.Struct(turns).SetPtr(1, w.ToPtr()) },
-		"invalid UTF-8":      func(_ offline.Way, turns offline.TurnLanes) { _ = turns.SetForward("left|\xff") },
-		"embedded NUL":       func(_ offline.Way, turns offline.TurnLanes) { _ = turns.SetForward("left|\x00") },
-		"oversize": func(_ offline.Way, turns offline.TurnLanes) {
-			_ = turns.SetForward(strings.Repeat(" ", 90000) + "|right")
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			data := testOfflineTile(t, func(tile offline.Offline, _ *capnp.Segment) {
-				w := validTestWay(t, tile)
-				w.SetMaxSpeed(13.4)
-				w.SetLanes(5)
-				w.SetLanesForward(2)
-				w.SetLanesBackward(3)
-				turns, err := w.NewTurnLanes()
-				if err != nil {
-					t.Fatal(err)
-				}
-				mutate(w, turns)
-			})
-			tile := ReadOffline(data)
-			if !tile.Loaded || tile.Ways.Len() != 1 {
-				t.Fatal("malformed turns rejected the tile")
-			}
-			w := tile.Ways.At(0)
-			if w.Id() != 42 || w.Nodes.Len() != 2 || w.MaxSpeed() != 13.4 || w.Lanes() != 5 ||
-				w.Way.LanesForward() != 2 || w.Way.LanesBackward() != 3 || w.Way.HasTurnLanes() {
-				t.Fatal("expected only turn metadata to be discarded")
-			}
-		})
-	}
-}
-
 func TestOfflineRejectsWrongNestedListShapes(t *testing.T) {
 	cases := []struct {
 		name     string

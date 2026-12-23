@@ -66,6 +66,14 @@ class TestForceStopAlert(unittest.TestCase):
       drive.update_alerts(cs)
     return drive.AM.current_alert
 
+  def test_alert_cycle_never_reads_cooldown_from_disk(self):
+    drive, cs = fixture()
+    drive.params.get = Mock(return_value='2')
+    drive._refresh_switchback_cooldown(NOW + 1_000_000_000)
+    self.assertEqual(drive.switchback_cooldown_ns, 120_000_000_000)
+    drive.params.get.side_effect = AssertionError("disk read during alert publication")
+    self.update(drive, cs, NOW + 3_000_000_000)
+
   def test_hold_transport_defaults_false(self):
     self.assertFalse(messaging.new_message('starpilotLongitudinalPlan').starpilotLongitudinalPlan.forceStopHolding)
 

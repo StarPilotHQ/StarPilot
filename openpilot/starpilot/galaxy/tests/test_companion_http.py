@@ -21,7 +21,7 @@ def companion_http(tmp_path):
   aa = Mock()
   aa.enabled.return_value = False
   parked = Mock(return_value=True)
-  server = make_server(port=0, owner=access, companion=registry, parked=parked, starport_setup=aa, cloud_offroad=lambda: True)
+  server = make_server(port=0, owner=access, companion=registry, parked=parked, starport_setup=aa)
   server.test_parked = parked
   worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
   worker.start()
@@ -249,16 +249,3 @@ def test_bluetooth_ready_needs_a_session_and_reports_what_blocks_pairing(compani
   assert answer['schema'] == 1 and isinstance(answer['ready'], bool)
   assert answer['code'] in {'ready', 'starting', 'park_required', 'bluetooth_off', 'bluetooth_unavailable', 'bridge_starting'}
   assert answer['message']
-
-
-def test_update_source_needs_session_direct_local_and_parked(companion_http):
-  request, _, server = companion_http
-  body = {'port': 18080, 'protocol': 1, 'user': 'u' * 20, 'pass': 'p' * 24}
-  assert request('/api/companion/update-source', body)[0] == 401
-  with patch('openpilot.starpilot.galaxy.server.direct_local_connection', return_value=True):
-    _, _, headers = request('/api/auth/session')
-    cookie = headers['Set-Cookie'].split(';', 1)[0]
-    assert request('/api/companion/update-source', body, cookie)[0] == 400
-    assert request('/api/companion/update-source', {'release': True}, cookie)[0] == 200
-  with patch('openpilot.starpilot.galaxy.server.direct_local_connection', return_value=False):
-    assert request('/api/companion/update-source', body, cookie)[0] in (401, 403)

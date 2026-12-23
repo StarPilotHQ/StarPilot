@@ -218,6 +218,68 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
       tagged.steerControlType = 'angle'
       self.assertFalse(_ioniq6_highway_damping(tagged, ControllerMode.STARPILOT))
 
+  def test_pulse_damping_scope_and_release(self):
+    stock, tagged = ioniq_long_candidate()
+
+    def controller(cp):
+      return LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL)
+
+    self.assertFalse(controller(stock).starpilot_extension.policy.damp_pulses)
+    lac = controller(tagged)
+    policy = lac.starpilot_extension.policy
+    self.assertTrue(policy.damp_pulses)
+    for speed in (3., 12., 33.):
+      for sign in (-1, 1):
+        self.assertEqual(policy.damp_correction(0., speed), 0.)
+        first = policy.damp_correction(sign * .06, speed)
+        self.assertGreater(sign * first, 0.)
+        self.assertLess(sign * first, .06)
+        for _ in range(300):
+          held = policy.damp_correction(sign * .06, speed)
+        self.assertAlmostEqual(held, sign * .06)
+        self.assertEqual(policy.damp_correction(sign * .02, speed), sign * .02)
+        self.assertLess(sign * policy.damp_correction(-sign * .02, speed), 0.)
+        self.assertEqual(policy.damp_correction(sign * .95, speed), sign * .95)
+    fw = tagged.init('carFw', 2)
+    fw[0].fwVersion = b'230915'
+    fw[1].fwVersion = b'240206'
+    self.assertFalse(controller(tagged).starpilot_extension.policy.damp_pulses)
+
+  def test_freeway_pulses_preserve_release_and_larger_turns(self):
+    _, cp = ioniq_long_candidate()
+    policy = LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL).starpilot_extension.policy
+    for sign in (-1, 1):
+      for speed in (25., 33.):
+        policy.correction_torque = None
+        self.assertEqual(policy.damp_correction(0., speed), 0.)
+        first = sign * policy.damp_correction(sign * .08, speed)
+        if speed == 25.:
+          self.assertAlmostEqual(first, .08 - (.6 + .3 * 15 / 17) * .04)
+        else:
+          self.assertGreater(first, 0.)
+          self.assertLess(first, .025)
+        self.assertEqual(policy.damp_correction(0., speed), 0.)
+        expected = .25 - (.6 + .3 * 15 / 17) * .04 / 3 if speed == 25. else .25
+        self.assertAlmostEqual(policy.damp_correction(-sign * .25, speed), -sign * expected)
+
+  def test_driver_override_and_inactivity_reset_pulse_filter(self):
+    from opendbc.car.structs import CarState
+    from opendbc.car.vehicle_model import VehicleModel
+    _, cp = ioniq_long_candidate()
+    lac = LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL)
+    policy = lac.starpilot_extension.policy
+    vm = VehicleModel(cp)
+    cs = CarState.new_message(vEgo=33.)
+    params = SimpleNamespace(angleOffsetDeg=0., roll=0.)
+    for active, pressed, reset in ((True, False, False), (True, True, True), (True, False, True),
+                                    (True, False, False), (False, False, True)):
+      cs.steeringPressed = pressed
+      torque, _, state = lac.update(active, cs, vm, params, False, .0001, False, .3)
+      self.assertEqual(policy.correction_torque is None, reset)
+      self.assertAlmostEqual(torque, state.output)
+      if not active:
+        self.assertEqual(torque, 0.)
+
 
 if __name__ == '__main__':
   unittest.main()

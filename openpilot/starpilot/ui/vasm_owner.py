@@ -50,7 +50,7 @@ class VASMOwner:
       configured = preferences.annotation is not None
       reason = ("" if allowed else
                 "Fresh parked evidence required to edit")
-      rows.extend((FeatureRow(ENABLED, "Use visual spot monitoring", "On" if preferences.enabled else "Off",
+      rows.extend((FeatureRow(ENABLED, "Use V-ASM", "On" if preferences.enabled else "Off",
                               saved.raw, ("Off", "On"), available=allowed and configured,
                               reason=reason if configured else "Annotate at least one window area first"),
                    FeatureRow(CONFIDENCE, "Detection confidence", f"{preferences.confidence:.2f}", saved.raw,

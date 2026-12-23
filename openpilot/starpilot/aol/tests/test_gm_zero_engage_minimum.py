@@ -5,7 +5,8 @@ import pytest
 from opendbc.car import structs
 from opendbc.car.gm.tests.test_ascm_intercept import params as radar_params
 from opendbc.car.gm.tests.test_ordinary_camera import params
-from opendbc.car.gm.values import CAR, GMFlags, ORDINARY_ASCM_CAR
+from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
+from opendbc.car.gm.values import ASCM_INTERCEPT_CAR, CAR, GMFlags, ORDINARY_ASCM_CAR, SDGM_CAR
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.car.car_events import CarEvents, EventName
 from openpilot.starpilot.aol.intent import read_settings
@@ -156,3 +157,90 @@ def test_bolt_shift_to_low_is_a_display_only_button_alert(candidate, pedal, show
       if show_alert:
         assert axis.longitudinalActive and control.longActive
         assert axis.lateralActive and control.latActive
+
+
+@pytest.mark.parametrize('be', [False, True])
+def test_volt_ascm_pedal_waits_for_automatic_resume(be):
+  events = CarEvents(volt_ascm_pedal_params(be=be))
+  cs = stopped(0.)
+  cc = structs.CarControl(enabled=True, longActive=True)
+  for _ in range(150):
+    assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cc.cruiseControl.resume = True
+  for _ in range(99):
+    assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names
+  cs.cruiseState.standstill = False
+  assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cs.cruiseState.standstill = True
+  assert EventName.resumeRequired not in events.update(cs, cs, cc).names
+  cc.longActive = False
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names
+
+
+def test_volt_ascm_without_pedal_keeps_manual_resume_prompt():
+  cs = stopped(0.)
+  cc = structs.CarControl(enabled=True, longActive=True)
+  events = CarEvents(volt_ascm_pedal_params(pedal=False))
+  assert EventName.resumeRequired in events.update(cs, cs, cc).names
+
+
+def test_gm_sascm_harness_warning(monkeypatch):
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.selfdrived import selfdrived as sd
+
+  for candidate in ASCM_INTERCEPT_CAR | SDGM_CAR:
+    for alpha in (False, True):
+      for accelerator in (False, True):
+        cp = radar_params(candidate, sascm=True, radar=alpha, alpha=alpha, accelerator=accelerator)
+        assert sd.GmSascmWarning.applies(cp)
+  assert sd.GmSascmWarning.applies(volt_ascm_pedal_params())
+  assert not sd.GmSascmWarning.applies(truck_params())
+  assert not sd.GmSascmWarning.applies(params(CAR.CHEVROLET_BOLT_EUV, alpha=True))
+  assert not sd.GmSascmWarning.applies(NS(brand='toyota'))
+  monkeypatch.setattr(sd.messaging, 'sub_sock', lambda *a, **kw: object())
+  cs = NS(canValid=True, canTimeout=False, buttonEnable=False)
+  reverse = NS(address=0x2FF, src=2, dat=bytes(4))
+  normal = NS(address=0x2FF, src=0, dat=bytes([1, 0, 0, 0]))
+  packet = NS(valid=True, logMonoTime=1_000_000_000, can=[reverse])
+  monkeypatch.setattr(sd.messaging, 'recv_one_or_none', lambda sock: packet)
+  warning = sd.GmSascmWarning()
+  for _ in range(12):
+    assert not warning.update(cs, 10)
+  for frames in ([reverse, normal], [NS(address=0x2FF, src=130, dat=bytes(4))], [NS(address=0x315, src=2, dat=bytes(4))]):
+    packet.can = frames
+    packet.logMonoTime += 100_000_000
+    assert not warning.update(cs, 10)
+  packet.can = [reverse]
+  for i in range(10):
+    packet.logMonoTime += 100_000_000
+    assert warning.update(cs, 10) == (i == 9)
+  assert not warning.update(cs, 11)
+  cs.buttonEnable = True
+  assert warning.update(cs, 12)
+  warning = sd.GmSascmWarning()
+  packet.can = []
+  for i in range(301):
+    packet.logMonoTime += 100_000_000
+    assert not warning.update(cs, i * 10)
+  assert warning.sock is None
+  warning = sd.GmSascmWarning()
+  packet.can = [normal]
+  assert not warning.update(cs, 10)
+  assert warning.sock is None and not warning.update(cs, 11)
+
+
+def test_gm_sascm_warning_is_display_only():
+  from types import SimpleNamespace
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    case = fixture.IoniqAvailabilityTests(methodName='runTest')
+    cleanup.callback(case.doCleanups)
+    cp = radar_params(CAR.CHEVROLET_VOLT_ASCM, sascm=True, radar=True, alpha=True)
+    sd, _, step = case._authority_callers(True, cp=cp, genuine_events=True)
+    sd.aol_settings = read_settings(sd.params)
+    sd.gm_sascm = SimpleNamespace(update=lambda cs, frame: True)
+    axis, host, control = step(0, observed_state=fixture.car_state())
+    assert host.alertText1 == 'Check SASCM harness installation'
+    assert host.alertStatus == 'userPrompt'
+    assert axis.longitudinalActive and control.longActive
+    assert axis.lateralActive and control.latActive

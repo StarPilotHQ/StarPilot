@@ -3,6 +3,7 @@
 No permissions, response witnesses, ACKs or source clocks are loaded from disk.
 """
 
+from dataclasses import replace
 import time
 import os
 
@@ -21,6 +22,7 @@ def configuration_data(cp, ci, controller, params, *, manual_status):
   from openpilot.starpilot.flm.vehicle_identity import REGISTRATION_KEY, identity_keys, persistent_unit
   from openpilot.starpilot.flm.runtime_adapter_registry import (
     selected_descriptor,
+    optimized_descriptor,
     baseline_values,
     baseline_revision,
     digest,
@@ -126,6 +128,15 @@ def configuration_data(cp, ci, controller, params, *, manual_status):
   scope = RouteScope(
     descriptor.cp_sha256, descriptor.controller_revision, baseline_revision(descriptor, numeric), epoch, reset, descriptor.controller_mode, descriptor.domain
   ).validate()
+  if cp.brand == 'gm':
+    alternate = optimized_descriptor(descriptor, ci, controller)
+    if alternate != descriptor:
+      other = replace(scope, controller_revision=alternate.controller_revision, baseline_revision=baseline_revision(alternate, numeric))
+      saved, _ = startup_row(params, other)
+      if saved is not None:
+        current, _ = startup_row(params, scope)
+        if current is None or saved['completed_wall_ns'] > current['completed_wall_ns']:
+          scope = other
   return scope, numeric, fixed_manual
 
 
@@ -342,10 +353,10 @@ def _current_controller(cp, params):
 
 
 def current_compatibility(cp, params):
-  from openpilot.starpilot.flm.runtime_adapter_registry import compatibility_for
-  from openpilot.starpilot.flm.manual_coordinates import baseline_settings
+  from openpilot.starpilot.flm.manual_coordinates import saved_compatibility, selected_manual
   ci, controller = _current_controller(cp, params)
-  return dict(compatibility_for(cp, ci, controller), settings_sha256=baseline_settings(cp, params))
+  profile = selected_manual(cp, params) if cp.brand == 'gm' else None
+  return saved_compatibility(cp, ci, controller, params, getattr(profile, 'compatibility', ''))
 
 
 def current_configuration(cp, params):
@@ -353,7 +364,7 @@ def current_configuration(cp, params):
   from openpilot.starpilot.flm.runtime_adapter_registry import selected_descriptor
 
   scope, numeric = configuration_scope(cp, ci, controller, params, manual_status='not_configured')
-  descriptor = selected_descriptor(cp, ci, controller)
+  descriptor = selected_descriptor(cp, ci, controller, expected_baseline=scope.baseline_revision)
   if descriptor is None:
     raise ValueError('Current registered controller required')
   return scope, descriptor, numeric

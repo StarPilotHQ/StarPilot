@@ -8,13 +8,13 @@ def calibrated_basis(message):
     basis_values, spread_values = message.rpyCalib, message.rpyCalibSpread
     if len(basis_values) != 3 or len(spread_values) != 3:
       return None
-    basis = tuple(float(v) for v in basis_values)
+    basis = tuple(map(float, basis_values))
     blocks = message.validBlocks
     if type(blocks) is not int:
       return None
-    spread = tuple(float(v) for v in spread_values)
+    spread = tuple(map(float, spread_values))
     if (str(message.calStatus) != 'calibrated' or blocks < 5 or blocks > 50 or
-        len(basis) != 3 or not all(math.isfinite(v) for v in basis) or
+        len(basis) != 3 or not all(map(math.isfinite, basis)) or
         len(spread) != 3 or not all(math.isfinite(v) and v >= 0 for v in spread) or
         spread[1] > math.radians(4) or spread[2] > math.radians(2)):
       return None
@@ -24,7 +24,7 @@ def calibrated_basis(message):
 
 
 def generation_valid(value):
-  return type(value) is str and len(value) == 32 and all(c in '0123456789abcdef' for c in value)
+  return type(value) is str and len(value) == 32 and not value.strip('0123456789abcdef')
 
 
 class ProducerCalibrationLifecycle:

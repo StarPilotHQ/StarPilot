@@ -534,38 +534,3 @@ def test_nav_indicator_joins_older_layouts_and_pop_out_validates():
   document['navPopout'] = 'tiny'
   with pytest.raises(ValueError, match='pop-out'):
     validate_document(document)
-
-
-def test_exit_number_comes_from_the_instruction_but_never_a_roundabout():
-  from openpilot.starpilot.ui.navigation_state import exit_number
-  assert exit_number('Take exit 42B toward Main St', 'off ramp') == '42B'
-  assert exit_number('Take Exit 12-A to I-15 N', 'fork') == '12-A'
-  assert exit_number('At the roundabout, take exit 2', 'roundabout') == ''
-  assert exit_number('Take the 2nd exit onto Elm St', 'rotary') == exit_number('Turn left onto Main Street', 'turn') == ''
-
-
-def test_the_display_carries_the_route_once_and_the_exit():
-  nav = message()
-  nav.instruction.text = 'Take exit 42 toward Main St'
-  nav.route = [{'latitude': 36.1 + i * 1e-3, 'longitude': -115.1} for i in range(5)]
-  first = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
-  again = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
-  assert first.exit == '42' and first.route[0] == pytest.approx((36.1, -115.1)) and len(first.route) == 5
-  assert again.route is first.route, 'the same route is converted once and shared'
-  nav.status = 'arrived'
-  arrived = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
-  assert arrived.route == () and arrived.exit == ''
-
-
-@pytest.mark.parametrize('profile', [Profile.COMPACT, Profile.LARGE])
-def test_automatic_turn_signal_reminder_preserves_instruction(profile):
-  fonts = Mock(profile=profile)
-  fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
-  card = NavigationCard(fonts)
-  display = replace(state(), navigation=replace(require_value(state().navigation), cue='autoLeft'))
-  with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
-       patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'), patch.object(rl, 'draw_texture_pro'):
-    card.render(display)
-  text = ' '.join(call.args[0] for call in fonts.draw.call_args_list)
-  assert 'Turning left on route - signal' in text
-  assert 'Turn left onto Main Street' in text

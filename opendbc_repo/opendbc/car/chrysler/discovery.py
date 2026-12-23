@@ -1,22 +1,25 @@
-"""Normal-wiring discovery for the observed Ram PT/camera layout."""
+"""Normal-wiring discovery for the observed Ram PT/camera layouts."""
 from opendbc.car.chrysler.chryslercan import chrysler_checksum
 
 
 # This chooses diagnostic routing only. Fresh VIN/FW and CAN still own identity.
-NORMAL_BUS_LAYOUT = {(0, 0x23): 8, (0, 0x31): 8, (0, 0x83): 8, (2, 0x99): 8}
+RAM_DT_LAYOUT = {(0, 0x23), (0, 0x31), (0, 0x83), (2, 0x99)}
+RAM_HD_LAYOUT = {(0, 0x220), (0, 0x140), (0, 0x11C), (0, 0x22F), (2, 0x1F4)}
+RAM_MESSAGES = RAM_DT_LAYOUT | RAM_HD_LAYOUT
 
 
 def normal_bus_topology(packets):
   observed = set()
+  invalid = set()
   for packet in packets:
     for frame in packet:
       key = (frame.src, frame.address)
-      if key in NORMAL_BUS_LAYOUT:
-        if (len(frame.dat) != NORMAL_BUS_LAYOUT[key] or
-            chrysler_checksum(frame.address, None, frame.dat) != frame.dat[-1]):
-          return False
+      if key in RAM_MESSAGES:
+        if len(frame.dat) != 8 or chrysler_checksum(frame.address, None, frame.dat) != frame.dat[-1]:
+          invalid.add(key)
         observed.add(key)
-  if observed != NORMAL_BUS_LAYOUT.keys():
+  observed -= invalid
+  if not (RAM_DT_LAYOUT <= observed or RAM_HD_LAYOUT <= observed):
     return False
   from opendbc.car import fw_versions
   configured = fw_versions.FW_QUERY_CONFIGS['chrysler'].requests

@@ -142,7 +142,7 @@ export const FavoritesPage = {
   },
   template: `
     <section class="gx-settings gx-favorites" aria-label="Quick Select" :inert="busy" :aria-busy="busy || undefined">
-      <div class="gx-settings__header gx-page-header"><div><h2>Quick Select</h2><p>Choose your three driving-screen shortcuts.</p></div>
+      <div class="gx-settings__header gx-page-header"><div><h1>Quick Select</h1><p>Choose your three driving-screen shortcuts.</p></div>
         </div>
       <div class="gx-favorites__intro">
         <p class="gx-note">Small UI: tap the invisible left, middle or right third. Big UI: tap or swipe the lower-left corner to open Quick Select.</p>

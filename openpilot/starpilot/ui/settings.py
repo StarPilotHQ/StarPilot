@@ -4,7 +4,7 @@ from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
 
-from openpilot.starpilot.ui import board, clip
+from openpilot.starpilot.ui import clip
 
 from openpilot.starpilot.ui.home_geometry import outside_rounded_border
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
@@ -15,6 +15,8 @@ from openpilot.starpilot.ui.settings_state import compact_menu, Destination, RAI
 ICON_COLOR = rl.Color(246, 242, 254, 255)
 ICON_SIZE = 128
 ICON_SCALE = ICON_SIZE / 60  # the tile icons are 60-unit vector art
+
+
 class SettingsView:
   def __init__(self, fonts: BitmapFonts, asset_directory: Path):
     self.fonts = fonts
@@ -35,8 +37,6 @@ class SettingsView:
   def render(self, state: SettingsState) -> None:
     if self.fonts.profile == Profile.LARGE:
       self._large(state)
-    elif state.board:
-      self._compact_board(state)
     else:
       self._compact(state)
 
@@ -99,53 +99,6 @@ class SettingsView:
       size = self.fonts.measure(text, FontRole.MEDIUM, 65)
       self.fonts.draw(text, FontRole.MEDIUM, 65, round(400 - size.width), round(300 + index * 110 + (110 - size.height) / 2),
                       rl.WHITE if destination == selected else rl.Color(128, 128, 128, 255))
-
-  def _compact_board(self, state: SettingsState):
-    y = state.compact_y
-    rl.draw_rectangle_rec(rl.Rectangle(0, 0, 536, 240), rl.Color(0, 0, 0, int(200 * max(0, min(1, 1 - y / 240)))))
-    rl.draw_rectangle_rec(rl.Rectangle(0, y, 536, 260), board.BACKGROUND)
-    menu = compact_menu(state)
-    clip.begin_scissor_mode(0, int(y), 536, 240)
-    try:
-      for index, (destination, text, filename, width, height) in enumerate(menu):
-        x, top, tile_width, tile_height = board.hub_rect(index, state.compact_scroll_x, y)
-        if x >= 536 or x + tile_width <= 0:
-          continue
-        available = state.destination(destination).available
-        board.tile(rl.Rectangle(x, top, tile_width, tile_height), available=available)
-        center = rl.Vector2(x + 50, top + tile_height / 2)
-        tint = rl.Color(255, 255, 255, 235 if available else 90)
-        if filename is not None:
-          icon = self.assets.image(filename, width, height)
-          scale = 48 / max(icon.width, icon.height)
-          rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
-                              rl.Rectangle(center.x, center.y, icon.width * scale, icon.height * scale),
-                              rl.Vector2(icon.width * scale / 2, icon.height * scale / 2), 0, tint)
-        else:
-          rl.draw_ring(center, 14, 20, 0, 360, 32, tint)
-        room = tile_width - 92 - 12
-        lines, size = [text], 32
-        if self.fonts.measure(text, FontRole.SEMI_BOLD, size).width > room and " " in text:
-          words = text.split(" ")
-          lines = min(([" ".join(words[:cut]), " ".join(words[cut:])] for cut in range(1, len(words))),
-                      key=lambda pair: max(self.fonts.measure(part, FontRole.SEMI_BOLD, size).width for part in pair))
-        while size > 20 and max(self.fonts.measure(line, FontRole.SEMI_BOLD, size).width for line in lines) > room:
-          size -= 1
-        pitch = size + 2
-        start = top + (tile_height - pitch * len(lines)) / 2
-        for row, line in enumerate(lines):
-          self.fonts.draw(line, FontRole.SEMI_BOLD, size, round(x + 92), round(start + row * pitch),
-                          board.TEXT if available else board.TEXT_DIM)
-    finally:
-      clip.end_scissor_mode()
-    overflow = board.hub_content(len(menu)) - 536
-    if overflow > 0:
-      width = max(40.0, 536 * 536 / (overflow + 536))
-      ratio = min(1.0, max(0.0, -state.compact_scroll_x / overflow))
-      board.rounded(ratio * (536 - width), max(y, 0) + 235, width, 3, 1.5, rl.Color(255, 255, 255, 110))
-    bar = rl.Rectangle(165.5, state.nav_bar_y, 205, 8)
-    rl.draw_rectangle_rounded(bar, 1, 6, rl.Color(255, 255, 255, int(255 * 0.9 * state.nav_bar_alpha)))
-    outside_rounded_border(bar, 1, 6, 2, rl.Color(0, 0, 0, int(255 * 0.3 * state.nav_bar_alpha)))
 
   def _compact(self, state: SettingsState):
     y = state.compact_y

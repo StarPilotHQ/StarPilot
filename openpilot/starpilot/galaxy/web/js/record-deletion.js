@@ -4,9 +4,8 @@ export const storedSize = bytes => Number.isFinite(bytes) && bytes >= 0
   ? bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB`
     : bytes < 1073741824 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1073741824).toFixed(2)} GB` : "Unavailable"
 
-export async function deleteRecords(feed, url, selection, { valid, accept, confirm = message => globalThis.confirm(message), subject }) {
+export async function deleteRecords(feed, url, selection, { valid, accept }) {
   if (!feed.active || feed.deleting) return false
-  if (selection.all && !confirm(`Delete all ${subject} and their saved artifacts? This cannot be undone.`)) return false
   feed.deleting = true
   feed.poller.stop()
   const generation = ++feed.generation

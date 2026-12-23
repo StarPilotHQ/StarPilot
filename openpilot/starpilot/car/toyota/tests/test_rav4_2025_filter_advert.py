@@ -33,7 +33,9 @@ def test_observed_firmware_and_filter_keep_radar_enabled(alpha, auxiliary_radar)
   old=gen_empty_fingerprint()
   old[0][0x2AA]=8
   canonical=CarInterface.get_params(CAR.TOYOTA_RAV4_TSS2_2023,old,fw,alpha,False,False)
-  assert cp.to_dict()==canonical.to_dict()
+  expected = canonical.to_dict()
+  expected["flags"] |= int(ToyotaFlags.FILTER_BUTTONS)
+  assert cp.to_dict() == expected
   assert hardware_supported(CAR.TOYOTA_RAV4_TSS2_2023,fp) and configured(cp) and qualified(cp)
   assert cp.flags & ToyotaFlags.RADAR_CAN_FILTER and not cp.flags & ToyotaFlags.DISABLE_RADAR
   assert cp.safetyConfigs[0].safetyParam==(0x1449 if alpha else 0x1649)

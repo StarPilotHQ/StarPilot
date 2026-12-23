@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import os
 import time
 import capnp
@@ -24,7 +25,7 @@ MIN_STD_SANITY_CHECK = 1e-5  # m or rad
 MAX_FILTER_REWIND_TIME = 0.8  # s
 MAX_SENSOR_TIME_DIFF = 0.1  # s
 YAWRATE_CROSS_ERR_CHECK_FACTOR = 30
-INPUT_INVALID_LIMIT = 10.0  # 0.5 s of bad inputs at the 20 Hz reference rate
+INPUT_INVALID_LIMIT = 2.0 # 1 (camodo) / 9 (sensor) bad input[s] ignored
 INPUT_INVALID_RECOVERY = 10.0 # ~10 secs to resume after exceeding allowed bad inputs by one
 POSENET_STD_INITIAL_VALUE = 10.0
 POSENET_STD_HIST_HALF = 20
@@ -86,7 +87,7 @@ class LocationEstimator:
 
   def _validate_timestamp(self, t: float):
     kf_t = self.kf.t
-    invalid = not np.isnan(kf_t) and (kf_t - t) > MAX_FILTER_REWIND_TIME
+    invalid = not math.isnan(kf_t) and (kf_t - t) > MAX_FILTER_REWIND_TIME
     if invalid:
       cloudlog.warning("Observation timestamp is older than the max rewind threshold of the filter")
     return not invalid
@@ -110,7 +111,7 @@ class LocationEstimator:
 
       v = msg.acceleration.v
       meas = np.array([-v[2], -v[1], -v[0]])
-      if np.linalg.norm(meas) >= ACCEL_SANITY_CHECK:
+      if np.sqrt(meas.dot(meas)) >= ACCEL_SANITY_CHECK:
         return HandleLogResult.INPUT_INVALID
 
       acc_res = self.kf.predict_and_observe(sensor_time, ObservationKind.PHONE_ACCEL, meas)
@@ -132,11 +133,11 @@ class LocationEstimator:
       meas = np.array([-v[2], -v[1], -v[0]])
 
       gyro_bias = self.kf.x[States.GYRO_BIAS]
-      gyro_camodo_yawrate_err = np.abs((meas[2] - gyro_bias[2]) - self.camodo_yawrate_distribution[0])
+      gyro_camodo_yawrate_err = abs((meas[2] - gyro_bias[2]) - self.camodo_yawrate_distribution[0])
       gyro_camodo_yawrate_err_threshold = YAWRATE_CROSS_ERR_CHECK_FACTOR * self.camodo_yawrate_distribution[1]
       gyro_valid = gyro_camodo_yawrate_err < gyro_camodo_yawrate_err_threshold
 
-      if np.linalg.norm(meas) >= ROTATION_SANITY_CHECK or not gyro_valid:
+      if np.sqrt(meas.dot(meas)) >= ROTATION_SANITY_CHECK or not gyro_valid:
         return HandleLogResult.INPUT_INVALID
 
       gyro_res = self.kf.predict_and_observe(sensor_time, ObservationKind.PHONE_GYRO, meas)
@@ -151,7 +152,7 @@ class LocationEstimator:
     elif which == "extrinsicsCalibration":
       # Note that we use this message during calibration
       if len(msg.rpyCalib) > 0:
-        calib = np.array(msg.rpyCalib)
+        calib = np.fromiter(msg.rpyCalib, dtype=float)
         if calib.min() < -CALIB_RPY_SANITY_CHECK or calib.max() > CALIB_RPY_SANITY_CHECK:
           return HandleLogResult.INPUT_INVALID
 
@@ -163,14 +164,14 @@ class LocationEstimator:
       if not self._validate_timestamp(t):
         return HandleLogResult.TIMING_INVALID
 
-      rot_device = np.matmul(self.device_from_calib, np.array(msg.rot))
-      trans_device = np.matmul(self.device_from_calib, np.array(msg.trans))
+      rot_device = np.matmul(self.device_from_calib, np.fromiter(msg.rot, dtype=float))
+      trans_device = np.matmul(self.device_from_calib, np.fromiter(msg.trans, dtype=float))
 
       if np.linalg.norm(rot_device) > ROTATION_SANITY_CHECK or np.linalg.norm(trans_device) > TRANS_SANITY_CHECK:
         return HandleLogResult.INPUT_INVALID
 
-      rot_calib_std = np.array(msg.rotStd)
-      trans_calib_std = np.array(msg.transStd)
+      rot_calib_std = np.fromiter(msg.rotStd, dtype=float)
+      trans_calib_std = np.fromiter(msg.transStd, dtype=float)
 
       if rot_calib_std.min() <= MIN_STD_SANITY_CHECK or trans_calib_std.min() <= MIN_STD_SANITY_CHECK:
         return HandleLogResult.INPUT_INVALID
@@ -178,7 +179,7 @@ class LocationEstimator:
       if np.linalg.norm(rot_calib_std) > 10 * ROTATION_SANITY_CHECK or np.linalg.norm(trans_calib_std) > 10 * TRANS_SANITY_CHECK:
         return HandleLogResult.INPUT_INVALID
 
-      self.posenet_stds = np.roll(self.posenet_stds, -1)
+      self.posenet_stds[:-1] = self.posenet_stds[1:]
       self.posenet_stds[-1] = trans_calib_std[0]
 
       # Multiply by N to avoid to high certainty in kalman filter because of temporally correlated noise
@@ -209,7 +210,8 @@ class LocationEstimator:
   def get_msg(self, sensors_valid: bool, inputs_valid: bool, filter_initialized: bool):
     state, cov = self.kf.x, self.kf.P
     std = np.sqrt(np.diag(cov))
-    filter_time_valid = bool(np.isfinite(self.kf.t))
+    filter_time = self.kf.t
+    filter_time_valid = math.isfinite(filter_time)
     filter_valid = filter_initialized and filter_time_valid
 
     orientation_ned, orientation_ned_std = state[States.NED_ORIENTATION], std[States.NED_ORIENTATION]
@@ -234,14 +236,14 @@ class LocationEstimator:
         for k in self.observations.keys()
       ]
 
-    old_mean = np.mean(self.posenet_stds[:POSENET_STD_HIST_HALF])
-    new_mean = np.mean(self.posenet_stds[POSENET_STD_HIST_HALF:])
+    old_mean = self.posenet_stds[:POSENET_STD_HIST_HALF].mean()
+    new_mean = self.posenet_stds[POSENET_STD_HIST_HALF:].mean()
     std_spike = (new_mean / old_mean) > 4.0 and new_mean > 7.0
 
     deviceMotion.inputsOK = inputs_valid
     deviceMotion.posenetOK = not std_spike or self.car_speed <= 5.0
     deviceMotion.sensorsOK = sensors_valid
-    deviceMotion.timestamp = int(np.nan_to_num(self.kf.t) * 1e9)
+    deviceMotion.timestamp = int((filter_time if filter_time_valid else np.nan_to_num(filter_time)) * 1e9)
 
     return msg
 

@@ -37,6 +37,9 @@ class DialogResult(IntEnum):
 
 
 class Widget(abc.ABC):
+  disabled_reason: str | Callable[[], str] | None = None
+  _disabled_start: tuple[object, float, float, float] | None = None
+
   def __init__(self):
     self._rect: rl.Rectangle = rl.Rectangle(0, 0, 0, 0)
     self._parent_rect: rl.Rectangle | None = None
@@ -134,6 +137,7 @@ class Widget(abc.ABC):
       self._click_release_time = None
 
     if not self.is_visible:
+      self._disabled_start = None
       return None
 
     self._layout()
@@ -144,8 +148,17 @@ class Widget(abc.ABC):
 
     # Keep track of whether mouse down started within the widget's rectangle
     if self.enabled and self.__was_awake:
+      if self._disabled_start is not None:
+        self._disabled_start = None
       self._process_mouse_events()
     else:
+      if (self.__was_awake and device.awake and (self.disabled_reason is not None or self._click_callback is not None) and
+          getattr(gui_app, "_rendering_widget", None) is gui_app.get_active_widget()):
+        if gui_app.mouse_events:
+          from openpilot.starpilot.ui.disabled_feedback import observe
+          observe(self, self.disabled_reason or "")
+      else:
+        self._disabled_start = None
       # TODO: ideally we emit release events when going disabled
       self._press_started = [None] * MAX_TOUCH_SLOTS
       self.__is_pressed = [False] * MAX_TOUCH_SLOTS

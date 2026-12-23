@@ -137,9 +137,9 @@ void clock_check_init(void) {
 
 // waits up to 1ms for the next capture, an LSI/8 period is 250us
 static bool lsi_capture(uint16_t *count) {
-  uint32_t ts = microsecond_timer_get();
+  uint32_t ts = board_microsecond_timer_get();
   bool captured = false;
-  while (!captured && (get_ts_elapsed(microsecond_timer_get(), ts) < 1000U)) {
+  while (!captured && (get_ts_elapsed(board_microsecond_timer_get(), ts) < 1000U)) {
     captured = (TIM16->SR & TIM_SR_CC1IF) != 0U;
   }
   *count = (uint16_t)TIM16->CCR1;

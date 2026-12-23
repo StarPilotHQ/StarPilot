@@ -2,12 +2,14 @@ import { route } from "./route-state.js"
 export { route } from "./route-state.js"
 import { createRouteLeave } from "./route-leave.js"
 
+// One address per screen: these open the Controls page that holds them.
+const MOVED = { "/connections": "/galaxy", "/vehicle": "/settings/vehicle", "/cameras": "/controls/category/cameras",
+  "/logs": "/controls/category/system", "/manage_models": "/controls/category/models" }
 const start = () => {
   const hash = location.hash.slice(1) || "/"
   let path
   try { path = decodeURIComponent(hash) } catch { path = hash }
-  if (path === "/connections") return "/galaxy"
-  return path === "/vehicle" ? "/settings/vehicle" : path
+  return Object.hasOwn(MOVED, path) ? MOVED[path] : path
 }
 route.path = start()
 const index = () => Number.isInteger(history.state?.galaxyIndex) ? history.state.galaxyIndex : null

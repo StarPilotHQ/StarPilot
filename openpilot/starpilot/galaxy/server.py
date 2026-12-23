@@ -29,7 +29,6 @@ from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing,
 from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
-from openpilot.starpilot.galaxy.home_link import MAX_PUBLISH, HomeMailbox, home_status, navigation_view, predicted_destination
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
 from openpilot.starpilot.galaxy.drive_history import DriveHistory, DriveHistoryUnavailable, SegmentInUse, SegmentMissing, recording_details
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
@@ -109,22 +108,18 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 starport_client=None, navigation=None, offline_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
-                spotify_setup=None, companion=None, phone_location=None, phone_offload=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
-                live_camera=None, replay_channel=None, phone_update=None):
+                spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
+                live_camera=None, replay_channel=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
   hostname_source = local_hostnames if local_hostnames is not None else LocalHostnames(clock=clock)
   from openpilot.starpilot.galaxy.companion import CompanionRegistry, APK_PATH
   from openpilot.starpilot.gps.phone import PhoneGpsPublisher
-  from openpilot.starpilot.galaxy.phone_offload import PhoneOffloadSettings
   companion_source = companion if companion is not None else CompanionRegistry()
-  from openpilot.starpilot.software.phone_source import PhoneUpdateSource
-  phone_update_source = phone_update if phone_update is not None else PhoneUpdateSource()
   if training_results is None:
     from openpilot.common.params import Params
     training_results = FlmTrainingResults(params=Params())
   training_results_source = training_results
   phone_location_source = phone_location if phone_location is not None else PhoneGpsPublisher()
-  phone_offload_source = phone_offload if phone_offload is not None else PhoneOffloadSettings()
   cloud = cloud_provider
   hotspot_source = hotspot
   hotspot_source_lock = threading.Lock()
@@ -264,21 +259,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.weather_source = weather_source
       return weather_source.sample()
   vehicle_display = DeviceStateSource(evidence_source)
-  home_mailbox = HomeMailbox()
-
-  def read_home_status():
-    def part(read):
-      try:
-        value = read()
-        return value if isinstance(value, dict) else {}
-      except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
-        return {}
-    def prediction():
-      return predicted_destination(navigation_owner().root)
-    return home_status(device=device_identity.value(), vehicle=part(vehicle_display.sample),
-                       navigation=part(lambda: navigation_view(navigation_owner())), prediction=part(prediction) or None,
-                       system=part((monitor_summary or monitor_source).sample), drives=part(lambda: statistics_owner().last_drive()),
-                       requests=home_mailbox.pending())
 
   def context_source(params):
     from openpilot.starpilot.galaxy.settings import LiveContextSource
@@ -320,7 +300,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   uniden_source = None
   uniden_lock = threading.Lock()
   starport_setup_source = starport_setup
-  carplay_setup_source = None
   spotify_setup_source = spotify_setup
   starport_client_source = starport_client
   starport_source_lock = threading.Lock()
@@ -394,6 +373,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       return software_operations_source
 
   def software_snapshot(*, include_history=True):
+    if software_source is None:
+      status, operations = software_owner().snapshot_with_status(include_history=include_history)
+      return {**status, 'operations': operations}
     result = (software_source if software_source is not None else SoftwareStatus()).snapshot()
     if software_source is None or software_operations_source is not None:
       operations = software_owner().snapshot() if include_history else software_owner().snapshot(include_history=False)
@@ -481,14 +463,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.bluetooth_authority = authority
         server.bluetooth_source = bluetooth_source
     return bluetooth_source
-
-  def carplay_setup_owner():
-    nonlocal carplay_setup_source
-    with bluetooth_lock:
-      if carplay_setup_source is None:
-        from openpilot.starpilot.galaxy.carplay_setup import CarPlaySetup
-        carplay_setup_source = CarPlaySetup(session_valid=bluetooth_session_valid)
-    return carplay_setup_source
 
   def starport_setup_owner():
     nonlocal starport_setup_source
@@ -584,10 +558,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   def navigation_settings(result):
     if not isinstance(result, dict) or 'turnSlowdownPercent' not in result:
       return result
-    try:
-      result = {**result, 'phoneTurnHelp': feature_settings().phone_turn_help_recent()}
-    except (AttributeError, OSError, RuntimeError, ValueError):
-      pass
     try:
       if feature_settings().alpha_long_off_recent():
         return {**result, 'slowdownAlphaLong': True}
@@ -696,7 +666,11 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return 401, {'error': 'Sign in failed'}, None
       return 200, {'authenticated': True}, sessions.create(generation)
 
-  browser_assets = WebAssets(WEB)
+  # The marker supports already-running host live wrappers; the explicit flag also
+  # covers --no-autoreload, which deliberately does not create that marker.
+  host_live = os.environ.get('SP_HOST_GALAXY_LIVE') == '1' or (
+    os.environ.get('SP_HOST_PARKED') == '1' and (WEB / 'starpilot-live-version.txt').is_file())
+  browser_assets = WebAssets(WEB, live=host_live)
 
   class Handler(_LocalHTTPHandler):
     def camera_video(self, encoded_name: str, *, combined=False):
@@ -1270,22 +1244,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
-      elif path == '/api/carplay/setup':
-        if not self.require_session():
-          return
-        identity = self.settings_session()
-        if identity is None:
-          self.json(401, {'error': 'Sign in to Galaxy'})
-          return
-        try:
-          result = carplay_setup_owner().status(identity)
-        except Exception:
-          self.json(503, {'error': 'CarPlay setup is unavailable'})
-        else:
-          if self.settings_session() == identity:
-            self.json(200, result)
-          else:
-            self.json(401, {'error': 'Sign in to Galaxy'})
       elif path == '/api/starport/setup':
         if not self.require_session():
           return
@@ -1450,18 +1408,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           result = drive_owner().snapshot()
           if self.require_session():
             self.json(200, result)
-      elif path == '/api/home/status':
-        if self.require_session():
-          status = read_home_status()
-          if self.require_session():
-            self.json(200, status)
-      elif path == '/api/home/box':
-        if self.require_session():
-          try:
-            query = parse_qs(urlsplit(self.path).query, max_num_fields=1)
-            self.json(200, home_mailbox.box(query.get('phone', [''])[0]))
-          except ValueError:
-            self.json(400, {'error': 'Invalid phone'})
       elif path == '/api/device/state':
         if self.require_session():
           state = vehicle_display.sample()
@@ -1809,7 +1755,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(401, {'error': 'Sign in to Galaxy'})
           return
         try:
-          known = parse_qs(urlsplit(self.path).query, max_num_fields=1).get('view', [''])[0]
+          try:
+            known = parse_qs(urlsplit(self.path).query, max_num_fields=16).get('view', [''])[0]
+          except ValueError:
+            known = ''
           held = {'known': known} if 0 < len(known) <= 64 else {}
           result = feature_settings().page(unquote(path.removeprefix('/api/settings/pages/')), *identity, **held)
         except SettingsUnavailable:
@@ -1842,42 +1791,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       path = urlsplit(self.path).path
       if path.startswith(LOCAL_ONLY_ROUTES) and not self.direct_local():
         self.json(403, {'error': 'Route video and files require a local Galaxy connection', 'code': 'local_only'})
-        return
-      if path == '/api/carplay/upload':
-        if not self.require_session():
-          return
-        identity = self.settings_session()
-        if identity is None:
-          self.json(401, {'error': 'Sign in to Galaxy'})
-          return
-        if self.headers.get('Transfer-Encoding') is not None or \
-           self.headers.get('Content-Type', '').lower() != 'application/octet-stream':
-          self.json(415, {'error': 'Binary APK upload required'})
-          return
-        try:
-          size = int(self.headers.get('Content-Length', ''))
-        except ValueError:
-          size = -1
-        from openpilot.starpilot.system.carplay.key_import import MAX_FILE_BYTES as CARPLAY_MAX_BYTES
-        if not 0 < size <= CARPLAY_MAX_BYTES:
-          self.json(413, {'error': 'CarLink package size is invalid'})
-          return
-        from openpilot.starpilot.galaxy.carplay_setup import SetupRejected as CarPlayRejected
-        old_timeout = self.connection.gettimeout()
-        try:
-          self.connection.settimeout(30.0)
-          result = carplay_setup_owner().upload(identity, self.rfile, size)
-        except CarPlayRejected as error:
-          self.json(409, {'error': str(error)})
-        except (OSError, TimeoutError):
-          self.json(503, {'error': 'CarLink upload failed'})
-        else:
-          if self.settings_session() == identity:
-            self.json(202, result)
-          else:
-            self.json(401, {'error': 'Sign in to Galaxy'})
-        finally:
-          self.connection.settimeout(old_timeout)
         return
       if path == '/api/starport/upload':
         if not self.require_session():
@@ -1959,7 +1872,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if self.require_session():
           self.json(404, {'error': 'Not found'})
         return
-      if path not in ('/api/companion/uplink', '/api/companion/update-source', '/api/companion/settings', '/api/companion/location', '/api/companion/offload',
+      if path not in ('/api/companion/uplink', '/api/companion/settings', '/api/companion/location',
                       '/api/connect/proxy', '/api/connect/provider', '/api/auth/login', '/api/auth/logout',
                       '/api/settings/preview', '/api/settings/confirm', '/api/settings/mode',
                       '/api/settings/recovery/preview', '/api/settings/recovery/confirm',
@@ -1986,7 +1899,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
-                      '/api/drive-state/action', '/api/home/publish', '/api/home/request',
+                      '/api/drive-state/action',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
         return
@@ -1994,7 +1907,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                            '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
                            '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
-                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/home/', '/api/sentry/', '/api/crash-reports/')) and
+                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
           not self.require_session()):
         return
       if self.headers.get('Transfer-Encoding') is not None or \
@@ -2005,8 +1918,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         size = int(self.headers.get('Content-Length', ''))
       except ValueError:
         size = -1
-      max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
-                  320 * 1024 if path == '/api/navigation/phone-trip' else
+      max_size = (256 * 1024 if path == '/api/settings/restore' else 320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
                   17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
       if not 0 < size <= max_size:
@@ -2133,16 +2045,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       if path.startswith('/api/replay/'):
         replay_api.post(self, path, payload)
         return
-      if path in ('/api/home/publish', '/api/home/request'):
-        try:
-          self.json(200, home_mailbox.publish(payload) if path.endswith('/publish') else home_mailbox.request(payload))
-        except ValueError as error:
-          self.json(400, {'error': str(error)})
-        except LookupError as error:
-          self.json(409, {'error': str(error), 'code': 'home_offline'})
-        except BlockingIOError as error:
-          self.json(429, {'error': str(error)})
-        return
       if path == '/api/companion/location':
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():
           self.json(403, {'error': 'Phone location requires a direct local connection'})
@@ -2151,34 +2053,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(200, phone_location_source.publish(payload))
         except ValueError as error:
           self.json(400, {'error': str(error)})
-        return
-      if path == '/api/companion/offload':
-        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
-          self.json(403, {'error': 'Detector offload requires a direct local connection'})
-          return
-        try:
-          self.json(200, phone_offload_source.apply(payload, self.client_address[0]))
-        except ValueError as error:
-          self.json(400, {'error': str(error)})
-        except OSError:
-          self.json(503, {'error': 'Detector offload unavailable'})
-        return
-      if path == '/api/companion/update-source':
-        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
-          self.json(403, {'error': 'Phone updates require a direct local connection'})
-          return
-        try:
-          result = phone_update_source.heartbeat(payload, self.client_address[0], parked=bool(cloud_allowed()))
-        except PermissionError as error:
-          self.json(409, {'error': str(error)})
-        except FileExistsError as error:
-          self.json(409, {'error': str(error)})
-        except ValueError as error:
-          self.json(400, {'error': str(error)})
-        except OSError:
-          self.json(503, {'error': 'Phone updates unavailable'})
-        else:
-          self.json(200, result)
         return
       if path in ('/api/companion/uplink', '/api/companion/settings'):
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():
@@ -2775,12 +2649,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             if self.settings_session() != identity:
               self.json(401, {'error': 'Sign in to Galaxy'})
               return
-            result = software_owner().action(payload['action'], payload,
-                                              authorized=lambda: self.settings_session() == identity)
+            owner = software_owner()
+            if software_source is None:
+              status, result = owner.action_with_status(payload['action'], payload,
+                                                       authorized=lambda: self.settings_session() == identity)
+            else:
+              result = owner.action(payload['action'], payload, authorized=lambda: self.settings_session() == identity)
           if payload['action'] in ('save-me', 'restart'):
             self.json(200, result)
             return
-          result = {**(software_source if software_source is not None else SoftwareStatus()).snapshot(), 'operations': result}
+          result = {**(software_source.snapshot() if software_source is not None else status), 'operations': result}
         except SoftwareOperationError as error:
           if self.settings_session() == identity:
             self.json(error.status, {'error': str(error)})
@@ -3596,26 +3474,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     def do_DELETE(self):
       if not self.local_request(mutation=True):
         return
-      if urlsplit(self.path).path == '/api/carplay/key':
-        if not self.require_session():
-          return
-        identity = self.settings_session()
-        if identity is None:
-          self.json(401, {'error': 'Sign in to Galaxy'})
-          return
-        from openpilot.starpilot.galaxy.carplay_setup import SetupRejected as CarPlayRejected
-        try:
-          result = carplay_setup_owner().remove(identity)
-        except CarPlayRejected as error:
-          self.json(409, {'error': str(error)})
-        except OSError:
-          self.json(503, {'error': 'The CarPlay key could not be removed'})
-        else:
-          if self.settings_session() == identity:
-            self.json(200, result)
-          else:
-            self.json(401, {'error': 'Sign in to Galaxy'})
-        return
       if urlsplit(self.path).path == '/api/spotify':
         if not self.require_session():
           return
@@ -3737,7 +3595,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       try:
         feature_settings().warm()
       except Exception:
-        pass
+        cloudlog.exception('Galaxy settings warmup failed')
     threading.Thread(target=run, name='galaxy-settings-warm', daemon=True).start()
   server.warm_settings = warm_settings
   return server

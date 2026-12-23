@@ -16,10 +16,11 @@ const KINDS = {
     title: "CAN Cable Required",
     text: page => "The Tesla CAN add-on cable was not detected when the car last started, so " + (page ? "settings with a lock have" : "this has") +
       " no effect. The Vehicle page says what the cable does and how to fit it.",
-    go: "Go to the cable", target: "tesla-cable-status", advanced: false,
+    go: "View cable setup", target: "tesla-cable-status", advanced: false,
   },
 }
 let open = null
+let jump = 0, flash
 
 export function closeAlphaWhy(restoreFocus = true) {
   if (!open) return
@@ -83,7 +84,7 @@ export function showAlphaWhy(anchor, page = false, kind = "alpha") {
       if (!box.isConnected) return
       closeAlphaWhy(false)
       if (route.path !== "/settings/vehicle") navigate("/settings/vehicle")
-      goTo(about.target)
+      goToSetting(about.target)
     } catch {
       go.disabled = false
       error.textContent = about.advanced ? "Could not open Advanced settings. Try again." : "Could not open Vehicle Settings. Try again."
@@ -130,22 +131,25 @@ export function showAlphaWhy(anchor, page = false, kind = "alpha") {
   box.focus({ preventScroll: true })
 }
 
-// Open Vehicle Settings and bring the setting or card into view, focused and briefly highlighted. Switching to
-// Advanced and opening the page both rebuild it, so the row can be replaced (or the page scrolled) after it was
-// first reached: keep checking until it has stayed in view for a moment.
-function goTo(target) {
-  const started = performance.now()
+// Bring a setting into view, focus it and flash it twice; pages rebuild while opening, so check until it stays put.
+export function goToSetting(target, path = "/settings/vehicle") {
+  const run = ++jump, started = performance.now()
   let landed = null, steady = 0, asked = 0
+  clearTimeout(flash)
+  document.querySelectorAll(".gx-row--found").forEach(row => row.classList.remove("gx-row--found"))
   // A page sliding out is inert (and has the leave class) until it is removed: skip its copy of the row.
   const leaving = ".gx-route-leave-active, .gx-panel-leave-active, .gx-route-enter-active, .gx-panel-enter-active"
   const shown = el => el.offsetParent !== null && el.getClientRects().length > 0 && !el.closest("[inert]") && !el.closest(leaving)
   const inView = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight }
+  // Clear of the top and bottom bars.
+  const clear = el => { const r = el.getBoundingClientRect(); return r.top > 90 && r.bottom < window.innerHeight - 90 }
   const land = row => {
-    row.scrollIntoView({ block: "center" })
+    if (!clear(row)) row.scrollIntoView({ block: "center" })
     row.classList.remove("gx-row--found")
     void row.offsetWidth
     row.classList.add("gx-row--found")
-    setTimeout(() => row.classList.remove("gx-row--found"), 2500)
+    clearTimeout(flash)
+    flash = setTimeout(() => row.classList.remove("gx-row--found"), 1500)
     const control = row.querySelector('input[role="switch"]:not([disabled])') ||
       row.querySelector("button:not(.gx-alpha-cover):not([disabled]), select:not([disabled]), input:not([disabled])")
     if (!control && !row.hasAttribute("tabindex")) row.setAttribute("tabindex", "-1")
@@ -153,13 +157,15 @@ function goTo(target) {
     landed = row
   }
   const check = () => {
-    if (route.path !== "/settings/vehicle") return
-    const row = [...document.querySelectorAll(`[data-setting="${target}"]`)].find(shown)
+    if (run !== jump || route.path !== path) return
+    const rows = [...document.querySelectorAll(`[data-setting="${target}"]`)]
+    if (!landed) for (const row of rows) row.closest("details:not([open])")?.setAttribute("open", "")
+    const row = rows.find(shown)
     // Already at Vehicle Settings with another tab showing: ask the page for its Vehicle tab.
-    if (!row && route.path === "/settings/vehicle" && performance.now() - asked > 600) {
+    if (!row && path === "/settings/vehicle" && performance.now() - asked > 600) {
       asked = performance.now()
       import("./settings.js").then(settings => {
-        if (route.path === "/settings/vehicle") settings.showSettingsSection("vehicle")
+        if (run === jump && route.path === "/settings/vehicle") settings.showSettingsSection("vehicle")
       }).catch(() => {})
     }
     if (row && row === landed && inView(row)) { if (!document.querySelector(leaving)) steady++ }

@@ -104,3 +104,15 @@ def test_main_locks_path_aware_lead_to_corolla_tss2(fingerprint, expected):
       radard.main()
   assert instances[0].path_aware_low_speed is expected
   assert instances[0].radar_state.leadOne.present is not expected
+
+
+@pytest.mark.parametrize("speed, expected", [(3.99, True), (4., False), (4.01, False)])
+def test_path_lookup_only_below_stationary_override_speed(speed, expected):
+  source = turning_source()
+  source.data['carState'].vEgo = speed
+  source.data['modelV2'].position.y = np.zeros_like(XS).tolist()
+  radar = RadarD(path_aware_low_speed=True)
+  with patch.object(radard, 'model_path', wraps=model_path) as lookup:
+    radar.update(source, source['radarTracks'])
+  assert lookup.called == expected
+  assert require_value(radar.radar_state).leadOne.present == expected

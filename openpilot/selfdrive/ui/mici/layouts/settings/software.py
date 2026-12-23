@@ -37,6 +37,7 @@ class SoftwareInfoLayoutMici(InfoLayoutMici):
 class CheckUpdateButton(BigButton):
   def __init__(self, owner):
     self.owner = owner
+    self.disabled_reason = lambda: self.owner.disabled_reason()
     super().__init__('check for updates', '', gui_app.texture('icons_mici/settings/device/update.png', 64, 75))
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
@@ -55,6 +56,7 @@ class TargetBranchButton(BigButton):
     super().__init__("target branch", ui_state.params.get("UpdaterTargetBranch") or "",
                      description="Select the software branch to download on the next update check.")
     self.owner = owner
+    self.disabled_reason = lambda: self.owner.disabled_reason()
     self.set_click_callback(self._on_click)
     self.set_visible(True)
     self.set_enabled(lambda: ui_state.is_offroad())
@@ -77,6 +79,7 @@ class TargetBranchButton(BigButton):
 class DirectUpdateButton(EngagedConfirmationButton):
   def __init__(self, owner, action):
     self.owner, self.action = owner, action
+    self.disabled_reason = lambda: self.owner.disabled_reason()
     title = "restore previous version" if action == "rollback" else "update anyway" if action == "update-anyway" else "update selected branch"
     super().__init__(title, title, gui_app.texture("icons_mici/settings/device/update.png", 64, 75),
                      lambda: owner.submit('install' if action == 'update' and owner.available('install') else action), exit_on_confirm=False)
@@ -92,6 +95,7 @@ class DirectUpdateButton(EngagedConfirmationButton):
 class SoftwareActionButton(BigButton):
   def __init__(self, owner, title, callback, enabled, value=lambda: ''):
     self.owner, self.allowed, self.value_source = owner, enabled, value
+    self.disabled_reason = lambda: self.owner.disabled_reason()
     super().__init__(title, '')
     self.set_click_callback(callback)
 
@@ -105,6 +109,7 @@ class SoftwareActionButton(BigButton):
 class SoftwarePreferenceToggle(BigToggle):
   def __init__(self, owner, title, key, callback):
     self.owner, self.key = owner, key
+    self.disabled_reason = lambda: self.owner.disabled_reason()
     super().__init__(title, toggle_callback=lambda enabled: callback())
 
   def _update_state(self):

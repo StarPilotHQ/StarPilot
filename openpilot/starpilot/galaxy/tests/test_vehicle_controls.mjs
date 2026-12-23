@@ -124,6 +124,7 @@ assert.match(VehicleControlsPage.template, /Last auto-detected vehicle/)
 assert.match(VehicleControlsPage.template, /This runtime used a manual selection, not automatic detection/)
 assert.match(VehicleControlsPage.template, /aria-label="Auto Detection"/)
 assert.match(VehicleControlsPage.template, /:disabled="autoDetection \|\| !state\.data\.parked \|\| !state\.data\.readable"/)
+assert.match(VehicleControlsPage.template, /v-if="state\.data\.valid && autoDetection" class="gx-note">Turn off Auto Detection[^<]*<\/p>\s*<template v-else-if="state\.data\.valid">\s*<h3>Choose a Vehicle/)
 const autoState = { state: { data: { valid: true, selected: null }, manualSelectionOpen: false }, choose: () => { throw Error("Unexpected save") } }
 Object.defineProperty(autoState, "autoDetection", { get: () => VehicleControlsPage.computed.autoDetection.call(autoState) })
 VehicleControlsPage.methods.changeAutoDetection.call(autoState, { target: { checked: false } })
@@ -199,3 +200,5 @@ assert.equal(leftVehicle, 1)
 let cancelled = 0
 assert.equal(VehicleControlsPage.methods.navigateBack.call({ state: { pending: {} }, feed: { cancel: () => cancelled++ } }), true)
 assert.equal(cancelled, 1)
+assert.match(VehicleControlsPage.template, /<h2>Vehicle Selection<\/h2>/)
+assert.match(VehicleControlsPage.template, /title="Vehicle settings" :show-preferences="false" embedded/)

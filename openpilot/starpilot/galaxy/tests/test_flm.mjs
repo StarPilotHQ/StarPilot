@@ -171,7 +171,7 @@ try {
 console.log("Auto Learn canonical routing, exact full30 data, missing/stale application, auth and cancellation contracts passed")
 
 assert.doesNotMatch(FlmPage.template, /Steering settings|One change\. A fair comparison\.|Comparable driving windows establish/)
-assert.match(FlmPage.template, /<h2>Your steering<\/h2>/)
+assert.match(FlmPage.template, /<h1>Your steering<\/h1>/)
 assert.match(FlmPage.template, /<PlotsPage[^>]+:active="view === 'plots'"[^>]+embedded/)
 assert.doesNotMatch(FlmPage.template, /gx-tuner__plots-link/)
 

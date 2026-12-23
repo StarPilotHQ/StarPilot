@@ -144,9 +144,9 @@ export const VasmPage = {
   },
   template: `
     <section class="gx-settings gx-vasm" aria-label="V-ASM saved settings" :inert="busy" :aria-busy="busy || undefined">
-      <header class="gx-settings__header gx-page-header"><div><h2>V-ASM Spot Monitoring</h2>
+      <header class="gx-settings__header gx-page-header"><div><h1>V-ASM Spot Monitoring</h1>
         <p>Highlight the side windows a driver would check in the cabin camera, and tune visual spot-monitoring options.</p></div>
-        <div class="gx-actions"><WikiHelp />
+        <div class="gx-actions"><WikiHelp path="/cameras/vasm" />
           <button type="button" class="gx-btn gx-btn--tonal" :disabled="bluetooth || state.cameraWarming" @click="liveCamera.refresh()"><i class="bi bi-camera" aria-hidden="true"></i> Take new snapshot</button></div></header>
       <GxNotice v-if="mode === 'local' && state.data && !state.data.parked" tone="warn">Turn the vehicle off to change these settings.</GxNotice>
       <GxState v-if="mode !== 'local'">Local saved settings are unavailable in preview.</GxState>
@@ -157,7 +157,7 @@ export const VasmPage = {
         <BluetoothNotice v-if="bluetooth" feature="Cabin camera preview">Saved settings remain available.</BluetoothNotice>
         <GxNotice tone="danger" v-else-if="state.cameraError">{{ state.cameraError }}</GxNotice>
         <div v-if="state.data" class="gx-settings__body">
-
+          <CameraEditorSettings :state="state" :controls="controls" :feed="feed" />
           <section class="gx-card gx-vasm__editor gx-card--flush-header" aria-label="Camera window region editor">
             <div class="gx-section__header"><i class="bi bi-bounding-box" aria-hidden="true"></i><span class="gx-section__title">Camera Window Regions</span></div>
             <p>The display is mirrored: vehicle left is camera right; vehicle right is camera left. Trace visible side glass, leaving pillars and interior out.</p>
@@ -173,7 +173,6 @@ export const VasmPage = {
             <p v-if="state.localNote" class="gx-note" role="status">{{ state.localNote }}</p>
             <p class="gx-note">A saved choice alone does not activate monitoring.</p>
           </section>
-          <CameraEditorSettings :state="state" :controls="controls" :feed="feed" />
         </div>
         <GxSaveDialog v-if="state.pending" labelledby="gx-vasm-confirm-title" title="Save changes?" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()" />
       </template>

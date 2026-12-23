@@ -16,17 +16,11 @@ def numpy_wrap(function, input_shape, output_shape) -> Callable[..., np.ndarray]
   def f(*inps):
     *args, inp = inps
     inp = np.array(inp)
-    shape = inp.shape
+    if inp.ndim == len(input_shape):
+      # Keep a detached, writable result without building a one-element batch.
+      return np.array(function(*args, inp), order="C").reshape(output_shape)
 
-    if len(shape) == len(input_shape):
-      out_shape = output_shape
-    else:
-      out_shape = (shape[0],) + output_shape
-
-    # Add empty dimension if inputs is not a list
-    if len(shape) == len(input_shape):
-      inp = inp.reshape((1, ) + inp.shape)
-
+    out_shape = (inp.shape[0],) + output_shape
     result = np.asarray([function(*args, i) for i in inp])
     return result.reshape(out_shape)
   return f

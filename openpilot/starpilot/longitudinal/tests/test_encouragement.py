@@ -626,6 +626,27 @@ def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recov
   assert (output > 0.) is recovers_early
 
 
+@pytest.mark.parametrize("delta", [-.4, 0., 5.])
+def test_fast_recovery_requires_leads_pulling_away(delta):
+  owner = Encouragement()
+  previous = .05
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vEgo, sm['carState'].aEgo = 17., .08
+    sm['modelV2'].velocity.x = [17.] * 33
+    sm['modelV2'].orientationRate.z = [.001] * 33
+    for lead, relative in ((sm['radarState'].leadOne, 5.), (sm['radarState'].leadTwo, delta)):
+      lead.present, lead.dRel, lead.vRel, lead.aLeadK = True, 96., relative, 0.
+      lead.vLead = lead.vLeadK = 17. + relative
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=34.,
+                          model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True, follow_seconds=1.5)
+    if delta <= 0.:
+      assert output - previous <= BOOST_RATE * .05 + 1e-9
+    previous = output
+  assert output == pytest.approx(MAX_BOOST if delta <= 0. else 1.)
+
+
 def test_extra_boost_recovers_large_clear_road_gaps_faster():
   owner = Encouragement()
   for tick in range(125):
@@ -895,3 +916,34 @@ def test_extra_boost_recovers_verified_clear_road_drift(restriction):
                           blocked=False, converge=restriction != 'off', uncapped=restriction != 'navigation')
     assert output <= .18
   assert output == pytest.approx(.18 if restriction is None else coast)
+
+
+@pytest.mark.parametrize('interrupt', ['brake', 'stop', 'radar', 'lead', 'curve', 'slowing', 'override', 'mpc'])
+def test_active_grade_recovery_tapers_and_yields(interrupt):
+  owner = Encouragement()
+  params = cp()
+
+  def update(tick, bend=.1, accel=0., drop=.1, block=None):
+    sm, now = frame(tick)
+    sm['carControl'].orientationNED = [0., .06, 0.]
+    sm['carControl'].longActive = block != 'override'
+    sm['carState'].brakePressed = block == 'brake'
+    sm.valid['radarState'] = block != 'radar'
+    sm['radarState'].leadOne.present = block == 'lead'
+    model = sm['modelV2']
+    model.action.shouldStop = block == 'stop'
+    model.velocity.x = [20.] + [20. - (1. if block == 'slowing' else drop)] * 32
+    model.orientationRate.z = [(.07 if block == 'curve' else bend / 20.)] * 33
+    return owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=26., model_accel=accel,
+                        mpc_accel=0. if block == 'mpc' else 1.5, cruise_accel=1.5, lateral_accel=.1,
+                        blocked=False, converge=True, uncapped=True)
+
+  for tick in range(80):
+    full = update(tick)
+  before = update(80, .79, -.03)
+  after = update(81, .81, -.03)
+  uphill = update(82, .1, -.16, .5)
+  assert full > before > after > uphill > 0.
+  assert before - after < .05
+  assert update(83, .81, -.08, block=interrupt) == -.08
+  assert owner.boost == 0.

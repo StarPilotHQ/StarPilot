@@ -12,7 +12,7 @@ import { reportSave } from "./save-feedback.js"
 import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
 import { ChoiceGroup, SourceCompare } from "./navigation-setup.js"
-import { CarPlayKey } from "./carplay-key.js"
+import { sliderFill } from "./slider.js"
 
 export function searchUuid() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID()
@@ -53,9 +53,6 @@ export function validNavigation(value) {
       !Number.isInteger(value.selectedRoute) || value.selectedRoute < 0 || value.selectedRoute > 2)) return false
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
-    (value.phoneNavigation === undefined || typeof value.phoneNavigation === "boolean") &&
-    (value.arrivalSpots === undefined || typeof value.arrivalSpots === "boolean") &&
-    (value.phoneTurnHelp === undefined || typeof value.phoneTurnHelp === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
@@ -319,14 +316,13 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare, CarPlayKey },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
-    go: { type: Function, default: null }, initialTab: { type: String, default: "route" }, tabs: { type: Array, required: true } },
-  data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, tab: this.initialTab, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, mapboxOpen: false, googleOpen: false, searched: false,
+    view: { type: String, default: "destination" }, go: { type: Function, default: null } },
+  data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
     suggestions: [], suggestOpen: false, savedSuggestionPlaces: {}, favoritePicker: null, searchPending: false, resultsProvider: null,
     suggestionsProvider: null, slowdownDraft: null } },
   watch: {
-    initialTab(value) { this.tab = value },
     "data.slowdownAlphaLong"(locked) { if (locked) this.slowdownDraft = null },
   },
   computed: {
@@ -354,6 +350,14 @@ export const NavigationPage = {
       if (this.mode !== "local" || !this.ready || this.stale) return "GPS Source"
       const source = this.data?.location?.lastKnown ? null : GPS_NAMES[this.data?.location?.source]
       return source ? `GPS: ${source}` : "GPS: No fix"
+    },
+    tabs: () => [{ view: "destination", section: "route", label: "Destination" }, { view: "maps", section: "maps", label: "Offline Maps" }, { view: "setup", section: "setup", label: "Setup" }],
+    keyStatus() {
+      if (this.mode !== "local" || !this.data) return null
+      if (this.stale) return { label: "Reconnecting…", tone: "warn" }
+      if (!this.data.hasKey) return { label: "Needs Mapbox key", tone: "warn" }
+      if (this.view === "maps" && this.keyRejected) return { label: "Mapbox key rejected", tone: "danger" }
+      return this.data.enabled ? { label: "Mapbox ready", tone: "ready" } : { label: "Navigation off", tone: "warn" }
     },
     controlsAvailable() { return this.mode === "local" && !!this.data && !this.stale },
     available() { return this.controlsAvailable && !this.busy && !this.searchPending },
@@ -390,7 +394,7 @@ export const NavigationPage = {
       return [{ label: "Map", value: google(this.data.mapProvider), icon: "bi-map" },
         { label: "Directions", value: google(this.data.routeProvider), icon: "bi-signpost-split" },
         { label: "Places", value: google(this.data.routeProvider), icon: "bi-geo-alt" },
-        { label: "Position", value: this.gpsLabel.replace("GPS: ", ""), icon: "bi-crosshair" }]
+        { label: "Position", value: this.gpsLabel.replace("GPS: ", ""), icon: "bi-crosshair", gps: true }]
     },
     googleUsage() { return this.data?.googleMap?.usage || null },
     googleRouteUsage() { return this.data?.googleRoutes?.usage || null },
@@ -443,6 +447,7 @@ export const NavigationPage = {
   },
   beforeUnmount() { closeAlphaWhy(false); document.removeEventListener("visibilitychange", this.visibilityHandler); clearTimeout(this.suggestTimer); this.client.stop(); this.token = ""; this.googleKey = "" },
   methods: {
+    sliderFill,
     reportSave,
     showAlphaWhy,
     async saveSlowdown() {
@@ -453,14 +458,17 @@ export const NavigationPage = {
       refreshRestartNeeds()
     },
     async openGpsSetup() {
-      this.selectTab('setup')
+      this.openSection('setup')
       await this.$nextTick()
       this.$refs.gpsSetup?.focus()
       this.$refs.gpsSetup?.scrollIntoView({ block: 'start' })
     },
-    selectTab(tab) {
-      this.tab = tab
-      this.go?.(tab === 'route' ? '/navigation' : `/navigation/${tab}`)
+    openSection(section) {
+      if (this.view !== section && !(section === "route" && this.view === "destination")) {
+        this.go?.(section === "route" ? "/navigation" : `/navigation/${section}`)
+        return
+      }
+      this.$nextTick(() => this.$refs["section_" + section]?.scrollIntoView({ block: "start", behavior: "smooth" }))
     },
     // The comma opens the link, looks the place up, turns navigation on and starts the route.
     async openShared(text) {
@@ -560,228 +568,15 @@ export const NavigationPage = {
   },
   template: `
     <div class="gx-view gx-navigation" :inert="busy || searchPending" :aria-busy="busy || searchPending || undefined">
-      <header class="gx-settings__header gx-page-header"><div><h2>Navigation</h2>
-        <p>Pick a destination, save maps for offline use, and choose where maps, directions and position come from.</p></div><WikiHelp /></header>
-      <ul v-if="sources.length" class="gx-navigation__sources" aria-label="Current sources">
-        <li v-for="source in sources" :key="source.label"><a class="gx-navigation__chip" href="#/navigation/setup" @click.prevent="selectTab('setup')"><i class="bi" :class="source.icon" aria-hidden="true"></i><span>{{ source.label }}: {{ source.value }}</span></a></li>
+      <header class="gx-settings__header gx-page-header"><div><h1>Navigation</h1>
+        <p>Destination, offline maps, and routing setup</p></div><span v-if="keyStatus" class="gx-pill" :class="'gx-pill--' + keyStatus.tone" role="status">{{ keyStatus.label }}</span><WikiHelp /></header>
+      <div class="gx-tabs gx-segmented" role="group" aria-label="Navigation tools">
+        <button v-for="tab in tabs" :key="tab.view" type="button" :aria-pressed="view === tab.view" @click="openSection(tab.section)">{{ tab.label }}</button>
+      </div>
+      <ul v-if="view === 'setup' && sources.length" class="gx-navigation__sources" aria-label="Current sources">
+        <li v-for="source in sources" :key="source.label"><a class="gx-navigation__chip" href="#/navigation/setup" @click.prevent="source.gps ? openGpsSetup() : openSection('setup')"><i class="bi" :class="source.icon" aria-hidden="true"></i><span>{{ source.label }}: {{ source.value }}</span></a></li>
       </ul>
-      <div class="gx-tabs gx-actions" role="group" aria-label="Navigation tools">
-        <button v-for="item in tabs" :key="item.tab"
-          type="button" class="gx-btn" :class="tab === item.tab ? '' : 'gx-btn--tonal'" :aria-pressed="tab === item.tab" @click="selectTab(item.tab)">{{ item.name }}</button>
-      </div>
-      <div v-if="tab === 'maps'" class="gx-navigation__offline">
-        <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" />
-        <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
-      </div>
-      <template v-else-if="tab === 'setup'">
-        <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
-        <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
-        <section class="gx-card gx-navigation__section gx-navigation__power gx-card--flush-header">
-          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Navigation</strong><small class="gx-note">Turn-by-turn guidance on your comma. It works with every driving model and never steers for you.</small></span>
-            <label v-if="data" class="gx-switch"><input type="checkbox" role="switch" aria-label="Navigation" :checked="data.enabled" :disabled="!controlsAvailable"
-              @change="$event.target.checked=data.enabled; reportSave(() => client.action('configure', {patch: {enabled: !data.enabled}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-          <div class="gx-navigation__prefs" role="group" aria-label="Route preferences">
-            <div class="gx-navigation__prefs-head">
-              <strong class="gx-row__label">Route preferences</strong>
-              <small class="gx-note">Applies to new routes and reroutes, and recalculates your current route.</small>
-            </div>
-            <div class="gx-navigation__pref-chips">
-              <label v-for="option in routeAvoidances" :key="option.key" class="gx-navigation__pref" :class="{ 'gx-navigation__pref--on': !!data?.[option.key], 'gx-navigation__pref--disabled': !available }">
-                <input type="checkbox" role="switch" class="gx-sr-only" :aria-label="option.label" :checked="!!data?.[option.key]"
-                  :disabled="!available" @change="reportSave(() => client.action('configure', {patch: {[option.key]: $event.target.checked}}))">
-                <i class="bi" :class="data?.[option.key] ? 'bi-check-lg' : 'bi-slash-circle'" aria-hidden="true"></i>
-                <span>{{ option.label }}</span>
-              </label>
-            </div>
-          </div>
-          <div v-if="data?.turnSlowdownPercent !== undefined" class="gx-navigation__prefs">
-            <button v-if="data.slowdownAlphaLong" type="button" class="gx-btn gx-btn--tonal" aria-haspopup="dialog"
-              aria-label="Turn slowdown distance. Alpha Long Required. Show why" @click="showAlphaWhy($event.currentTarget)">
-              <i class="bi bi-lock-fill" aria-hidden="true"></i> Turn slowdown distance
-            </button>
-            <p v-if="data.slowdownAlphaLong" class="gx-note">Alpha Long Required · Saved at {{ data.turnSlowdownPercent }}%</p>
-            <p v-else-if="data.slowdownUnavailable" class="gx-note">Turn slowdown distance is unavailable. Reconnecting…</p>
-            <template v-else>
-            <label for="navigation-slowdown" class="gx-row__label">Turn slowdown distance</label>
-            <strong>{{ slowdownDraft ?? data.turnSlowdownPercent }}%</strong>
-            <input id="navigation-slowdown" type="range" class="gx-slider" min="0" max="100" step="1"
-              :value="slowdownDraft ?? data.turnSlowdownPercent" :disabled="!available"
-              :aria-valuetext="(slowdownDraft ?? data.turnSlowdownPercent) + '%'"
-              @input="slowdownDraft = Number($event.target.value)">
-            <div class="gx-actions">
-              <button type="button" class="gx-btn gx-btn--tonal" :disabled="!available || (slowdownDraft ?? data.turnSlowdownPercent) === 50"
-                @click="slowdownDraft = 50">Default</button>
-              <button type="button" class="gx-btn" :disabled="!available || slowdownDraft === null || slowdownDraft === data.turnSlowdownPercent"
-                @click="saveSlowdown">Save</button>
-            </div>
-            <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
-            </template>
-          </div>
-        </section>
-        <section v-if="data?.arrivalSpots !== undefined" class="gx-card gx-navigation__section">
-          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Remember where I park</strong>
-            <small class="gx-note">When you switch the car off at a place you navigated to, the comma saves where you left the road. The next route there ends at that spot, so it slows for your driveway instead of the map's pin. Saved on this device only. Turning this off deletes the saved spots.</small></span>
-            <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Remember where I park" :checked="!!data.arrivalSpots" :disabled="!available"
-              @change="$event.target.checked=!!data.arrivalSpots; reportSave(() => client.action('configure', {patch: {arrivalSpots: !data.arrivalSpots}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-        </section>
-        <section v-if="data" class="gx-card gx-navigation__section">
-          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Follow Waze / CarPlay navigation</strong>
-            <small class="gx-note">Start a route in Waze or Apple Maps on your iPhone and the comma follows its turns over wireless CarPlay. <template v-if="data.phoneTurnHelp === false">On this car it only shows the turns; it does not slow down for them or start them.</template><template v-else>Turn slowdowns and turn help only act when the offline map finds the same turn ahead.</template> A comma route always comes first.</small></span>
-            <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Follow Waze / CarPlay navigation" :checked="!!data.phoneNavigation" :disabled="!available"
-              @change="$event.target.checked=!!data.phoneNavigation; reportSave(() => client.action('configure', {patch: {phoneNavigation: !data.phoneNavigation}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-          <template v-if="data.phoneNavigation">
-            <p class="gx-note">Needs the Galaxy hotspot on, your iPhone paired with the comma over Bluetooth, and the CarPlay key below.</p>
-            <p v-if="data.carplayGuidance" class="gx-navigation__gps-status" role="status">
-              <span class="gx-starport-pill" :class="data.carplayGuidance.state === 'active' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">CarPlay: {{ data.carplayGuidance.message || data.carplayGuidance.state }}</span>
-              <small v-if="data.carplayGuidance.app" class="gx-note">Guidance from {{ data.carplayGuidance.app }}{{ data.carplayGuidance.supported === false ? ' (this app does not share turns)' : '' }}</small>
-            </p>
-            <p v-if="data.phoneNavigationStatus?.instruction" class="gx-navigation__instruction">{{ data.phoneNavigationStatus.instruction }}</p>
-            <CarPlayKey v-if="mode === 'local'" :unauthorized="unauthorized" />
-          </template>
-        </section>
-
-        <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasKey }">
-          <div class="gx-step__head">
-            <span class="gx-step__num" aria-hidden="true"><i v-if="data?.hasKey" class="bi bi-check-lg"></i><template v-else>1</template></span>
-            <div>
-              <div class="gx-navigation__step-title"><h3>Mapbox key</h3><span class="gx-starport-pill gx-pill gx-pill--dot" :class="data?.hasKey ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'" role="status">{{ !data ? 'Loading…' : data.hasKey ? 'Key saved' : 'Needs a key' }}</span></div>
-              <p>Required, with or without Google. Finds places, saves offline roads, plans routes and backs up Google.</p>
-            </div>
-            <button v-if="data?.hasKey" type="button" class="gx-btn gx-btn--tonal" :aria-expanded="mapboxOpen" aria-controls="navigation-mapbox" @click="mapboxOpen = !mapboxOpen">{{ mapboxOpen ? 'Hide' : 'Manage' }}</button>
-          </div>
-          <GxCollapse><div id="navigation-mapbox" v-show="!data?.hasKey || mapboxOpen" class="gx-step__body">
-            <details class="gx-starport-wiki gx-navigation__guide gx-disclosure" :open="!data?.hasKey"><summary>Setup your mapbox key</summary>
-              <ol><li><strong>Create an account.</strong> Sign up free at <a href="https://account.mapbox.com/auth/signup/" target="_blank" rel="noopener noreferrer">Mapbox ↗</a>, or sign in if you already have one.</li>
-                <li><strong>Open your tokens.</strong> Go to <a href="https://account.mapbox.com/access-tokens/" target="_blank" rel="noopener noreferrer">Access tokens ↗</a>. The <strong>Default public token</strong> is the one you need. It starts with <strong>pk.</strong></li>
-                <li><strong>Copy it.</strong> Use the public token only. A secret token (starts with sk.) isn't needed, and URL-restricted tokens may be rejected.</li>
-                <li><strong>Paste and save.</strong> Paste the token below while parked and press <strong>Save key</strong>.</li></ol>
-            </details>
-            <form @submit.prevent="saveKey(false)" class="gx-navigation__search">
-              <label for="navigation-token" class="gx-sr-only">Public Mapbox access token</label>
-              <input id="navigation-token" class="gx-field" type="password" autocomplete="off" v-model="token" placeholder="pk.…" maxlength="2048" required :disabled="!controlsAvailable">
-              <button class="gx-btn" type="submit" :disabled="!controlsAvailable || !token.trim()">{{ data?.hasKey ? 'Replace key' : 'Save key' }}</button>
-            </form>
-            <dl v-if="usageRows.length" class="gx-navigation__usage" aria-label="Mapbox use this month">
-              <template v-for="row in usageRows" :key="row.key"><dt>{{ row.label }}</dt><dd>{{ row.used.toLocaleString() }} of {{ row.limit.toLocaleString() }} free</dd></template>
-            </dl>
-            <details class="gx-starport-wiki gx-disclosure"><summary>About the token and your allowance</summary>
-              <p>Use the public token that starts with pk. A secret token isn't needed, and URL-restricted tokens may be rejected. Galaxy keeps the token on your comma and never shows it again.</p>
-              <p>Typing suggestions, address lookups and offline road maps stop just short of their free monthly allowances and resume on the 1st. Routes, full searches and map views are counted but not limited. Saved places and recents skip search entirely.</p>
-            </details>
-          </div></GxCollapse>
-        </section>
-
-        <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasGoogleKey }">
-          <div class="gx-step__head">
-            <span class="gx-step__num" aria-hidden="true"><i v-if="data?.hasGoogleKey" class="bi bi-check-lg"></i><template v-else>2</template></span>
-            <div>
-              <div class="gx-navigation__step-title"><h3>Google key</h3><span class="gx-starport-pill gx-pill gx-pill--dot" :class="data?.hasGoogleKey ? 'gx-starport-pill--ready' : ''" role="status">{{ data?.hasGoogleKey ? (googleWorking ? 'Key saved · ' + googleWorking : 'Key saved') : 'Optional' }}</span></div>
-              <p>Added on top of the Mapbox key. Unlocks Google's street &amp; traffic map, live-traffic routes and place search.</p>
-            </div>
-            <button type="button" class="gx-btn gx-btn--tonal" :aria-expanded="googleOpen" aria-controls="navigation-google" @click="googleOpen = !googleOpen">{{ googleOpen ? 'Hide' : data?.hasGoogleKey ? 'Manage' : 'Add key' }}</button>
-          </div>
-          <GxNotice v-if="data?.hasGoogleKey && !data?.hasKey" tone="warn">Google isn't used until the Mapbox key above is added too.</GxNotice>
-          <GxCollapse><div id="navigation-google" v-show="googleOpen" class="gx-step__body">
-            <details class="gx-starport-wiki gx-navigation__guide gx-disclosure" :open="!data?.hasGoogleKey"><summary>Setup your google key</summary>
-              <ol><li><strong>Create a project.</strong> Sign in to <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Google Cloud ↗</a> and create a project.</li>
-                <li><strong>Turn on billing.</strong> Open <a href="https://console.cloud.google.com/billing" target="_blank" rel="noopener noreferrer">Google Cloud Billing ↗</a>. Google asks for a card and puts a temporary $50 hold on it, like a gas station does. It is not a charge and it drops off on its own. StarPilot blocks Google at 99% of the free usage, so you won't be charged.</li>
-                <li><strong>Enable three APIs.</strong> Press Enable on each: <a href="https://console.cloud.google.com/apis/library/tile.googleapis.com" target="_blank" rel="noopener noreferrer">Map Tiles API ↗</a> for the map, <a href="https://console.cloud.google.com/apis/library/routes.googleapis.com" target="_blank" rel="noopener noreferrer">Routes API ↗</a> for routes and <a href="https://console.cloud.google.com/apis/library/places.googleapis.com" target="_blank" rel="noopener noreferrer">Places API (New) ↗</a> for place search.</li>
-                <li><strong>Create the key.</strong> Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials ↗</a>, create an API key and limit it to those three APIs. Leave application restrictions off; the comma's address changes on cellular.</li>
-                <li><strong>Paste and test.</strong> Keep your Mapbox key; Google works alongside it. Paste the Google key below while parked, press <strong>Save key</strong>, then <strong>Test key</strong>. It checks all three APIs.</li></ol>
-            </details>
-            <form @submit.prevent="saveGoogleKey" class="gx-navigation__search">
-              <label for="navigation-google-key" class="gx-sr-only">Google Maps Platform API key</label>
-              <input id="navigation-google-key" class="gx-field" type="password" autocomplete="off" v-model="googleKey" placeholder="AIza…" maxlength="128" required :disabled="!controlsAvailable">
-              <button class="gx-btn" type="submit" :disabled="!controlsAvailable || !googleKey.trim()">{{ data?.hasGoogleKey ? 'Replace key' : 'Save key' }}</button>
-            </form>
-            <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" :disabled="!available || !googleKey.trim() && !data?.hasGoogleKey" @click="testGoogleKey">Test key</button></div>
-            <p v-if="googleWorking && !data?.hasGoogleKey" class="gx-note" role="status"><strong>{{ googleWorking }}</strong></p>
-            <GxNotice v-for="row in googleTests" :key="row.name" :tone="row.ok ? 'success' : 'warn'">{{ row.name }}: {{ row.message }}
-              <a v-if="row.link" :href="row.link.href" target="_blank" rel="noopener noreferrer">{{ row.link.label }}</a></GxNotice>
-            <GxNotice v-if="data?.googleMap?.failure" tone="warn">{{ data.googleMap.failure }}</GxNotice>
-            <GxNotice v-if="data?.googleRoutes?.failure" tone="warn">{{ data.googleRoutes.failure }}</GxNotice>
-            <dl v-if="googleUsage" class="gx-navigation__usage" aria-label="Google use">
-              <dt>Map tiles this month</dt><dd>{{ googleUsage.monthUsed.toLocaleString() }} of {{ googleUsage.monthLimit.toLocaleString() }} free</dd>
-              <dt>Map tiles today</dt><dd>{{ googleUsage.dayUsed.toLocaleString() }} of {{ googleUsage.dayLimit.toLocaleString() }} free</dd>
-              <template v-if="googleEssentialUsage"><dt>Routes this month</dt><dd>{{ googleEssentialUsage.monthUsed.toLocaleString() }} of {{ googleEssentialUsage.monthLimit.toLocaleString() }} free</dd></template>
-              <template v-if="googleRouteUsage"><dt>Traffic routes this month</dt><dd>{{ googleRouteUsage.monthUsed.toLocaleString() }} of {{ googleRouteUsage.monthLimit.toLocaleString() }} free</dd></template>
-              <template v-if="googlePlaceUsage"><dt>Place searches this month</dt><dd>{{ googlePlaceUsage.monthUsed.toLocaleString() }} of {{ googlePlaceUsage.monthLimit.toLocaleString() }} free</dd></template>
-              <template v-if="googleSuggestionUsage"><dt>Typing suggestions this month</dt><dd>{{ googleSuggestionUsage.monthUsed.toLocaleString() }} of {{ googleSuggestionUsage.monthLimit.toLocaleString() }} free</dd></template>
-            </dl>
-            <details class="gx-starport-wiki gx-disclosure"><summary>How the Google limits work</summary>
-              <p>The comma stops at 99% of Google's free allowance: 100,000 map tiles a month (15,000 a day), 10,000 routes, 5,000 traffic routes, 5,000 place searches (shared places included) and 10,000 typing suggestions. Every route and reroute uses live traffic, and one more request every 7½ minutes corrects the arrival time.</p>
-              <p>Past 20 reroutes in an hour, or when traffic routes run out, routes ignore traffic. Past both limits the comma uses Mapbox until they reset. Google routes have no lane arrows. Place search uses Google when Google gives directions, and Mapbox if Google can't answer.</p>
-            </details>
-          </div></GxCollapse>
-        </section>
-
-        <section class="gx-card gx-step">
-          <div class="gx-step__head">
-            <span class="gx-step__num" aria-hidden="true">3</span>
-            <div><h3>Choose your sources</h3><p>Google choices need both keys. Each one falls back to Mapbox if it can't work.</p></div>
-          </div>
-          <div class="gx-step__body">
-            <ChoiceGroup label="Map picture" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
-              @update:model-value="reportSave(() => client.action('configure', {patch: {mapProvider: $event}}))" />
-            <ChoiceGroup label="Directions" :model-value="data?.routeProvider || 'mapbox'" :options="routeChoices" :disabled="!available || !data"
-              @update:model-value="reportSave(() => client.action('configure', {patch: {routeProvider: $event}}))" />
-            <div ref="gpsSetup" tabindex="-1" class="gx-navigation__gps">
-              <ChoiceGroup label="Position" :model-value="data?.gpsSource || 'backup'" :options="gpsChoices" :disabled="!available || !data"
-                @update:model-value="reportSave(() => client.action('configure', {patch: {gpsSource: $event}}))" />
-              <p v-if="data?.phoneGps" class="gx-navigation__gps-status" role="status">
-                <span class="gx-starport-pill gx-pill gx-pill--dot" :class="data.phoneGps.usable ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">
-                  Phone GPS: {{ data.phoneGps.usable ? 'Receiving updates' : 'Waiting for a usable fix' }} · {{ Math.round(data.phoneGps.receivedAgeMs / 1000) }}s ago
-                </span>
-                <small v-if="!data.phoneGps.accepted" class="gx-note">{{ ({poorAccuracy: 'Accuracy is too low.', outOfOrder: 'An older update was ignored.', delayed: 'An update arrived late.'})[data.phoneGps.reason] || 'The last update was invalid.' }}</small>
-              </p>
-              <details class="gx-starport-wiki gx-disclosure">
-                <summary>How to share phone GPS from the StarPilot app</summary>
-                <p class="gx-note">Reaches your comma over Bluetooth or local Wi-Fi, never the remote tunnel.</p>
-                <div class="gx-navigation__gps-guides">
-                  <div class="gx-navigation__gps-card">
-                    <strong><i class="bi bi-android2" aria-hidden="true"></i> Android</strong>
-                    <ol class="gx-starport-mirror-steps">
-                      <li>Open the StarPilot app and connect to your comma.</li>
-                      <li>Open <strong>Connections → Phone GPS</strong> and turn on <strong>Share phone GPS with comma</strong>.</li>
-                      <li>Allow precise location and leave the sharing notification on while driving.</li>
-                    </ol>
-                  </div>
-                  <div class="gx-navigation__gps-card">
-                    <strong><i class="bi bi-apple" aria-hidden="true"></i> iPhone</strong>
-                    <ol class="gx-starport-mirror-steps">
-                      <li>Open the StarPilot app and connect to your comma.</li>
-                      <li>On the main Settings page, turn on <strong>Share Phone Location</strong>.</li>
-                      <li>Set location access to <strong>Always</strong> and turn on <strong>Precise Location</strong> in iPhone Settings.</li>
-                    </ol>
-                  </div>
-                </div>
-                <p class="gx-note"><strong>Switching phones:</strong> stop sharing in the old app before turning it on in the new one.</p>
-              </details>
-            </div>
-            <SourceCompare />
-          </div>
-        </section>
-
-        <section class="gx-card gx-step">
-          <div class="gx-step__head">
-            <span class="gx-step__num" aria-hidden="true"><i class="bi bi-send"></i></span>
-            <div><h3>Ways to send a destination</h3><p>Start a trip from Galaxy or share a place straight from your phone.</p></div>
-          </div>
-          <div class="gx-step__body">
-            <ul class="gx-starport-list gx-list" aria-label="Ways to set a destination">
-              <li v-for="way in destinationWays" :key="way.title" class="gx-starport-row gx-list-row"><i class="bi" :class="way.icon" aria-hidden="true"></i>
-                <span class="gx-starport-row__text"><strong>{{ way.title }}</strong><small>{{ way.detail }}</small></span></li>
-            </ul>
-            <details class="gx-starport-wiki gx-disclosure"><summary>How to share a place from your phone</summary>
-              <p><strong>Android:</strong> open a place in Google Maps, tap Share, then choose StarPilot.</p>
-              <p><strong>iPhone:</strong> open a place in Google Maps or Apple Maps, tap Share, then choose StarPilot. The first time, scroll the app row to More and turn on StarPilot.</p>
-              <p>Your comma turns on navigation and starts the route. Places without coordinates are looked up on your comma with your chosen route provider. A name alone opens the StarPilot app as a search.</p>
-              <p>Both need the latest StarPilot app, a Mapbox key above, and a way to reach your comma: Bluetooth, local Wi-Fi or the remote route. If your comma can't be reached, the phone keeps the place and sends it when it next connects, within 12 hours.</p>
-            </details>
-          </div>
-        </section>
-      </template>
-      <template v-else>
+      <section v-if="view === 'destination'" ref="section_route" class="gx-navigation__destination"><h2>Destination</h2>
         <div class="gx-navigation__workspace">
         <div class="gx-navigation__panel">
           <p v-if="mode === 'local' && !data" role="status" class="gx-note">{{ error ? 'Navigation could not be loaded.' : 'Connecting to your comma…' }}</p>
@@ -790,9 +585,10 @@ export const NavigationPage = {
           <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
           <p v-if="stale && data" class="gx-card gx-navigation__section gx-note gx-card--flush-header">Showing the last received route. Reconnecting before accepting changes.</p>
           <GxNotice v-if="offline" tone="warn">Your comma has no network connection. Download maps when you're back online to see them offline. New routes need internet.
-            <a class="gx-btn gx-btn--tonal" href="#/navigation/maps" @click.prevent="selectTab('maps')">Open offline maps</a></GxNotice>
-          <GxNotice v-else-if="usingSavedLocation">Using your last saved location to plan routes. Route planning requires Internet; offline map downloads aren't required.
-            Live guidance starts when GPS is available.</GxNotice>
+            <template #actions><a class="gx-btn gx-btn--tonal" href="#/navigation/maps" @click.prevent="openSection('maps')">Open offline maps</a></template></GxNotice>
+          <GxNotice v-else-if="usingSavedLocation"><ul class="gx-navigation__saved-location">
+            <li>Uses last saved location, needs internet</li>
+            <li>Live guidance starts once GPS is acquired</li></ul></GxNotice>
           <form v-if="ready" @submit.prevent="search" class="gx-navigation__search" role="search" @focusout="onSearchFocusOut">
             <div class="gx-navigation__field gx-field--pill">
               <i class="bi bi-search" aria-hidden="true"></i>
@@ -809,8 +605,8 @@ export const NavigationPage = {
               <div v-for="place in favorites" :key="'saved-' + place.id" class="gx-navigation__row gx-list-row">
                 <button type="button" class="gx-navigation__suggestion" :disabled="!controlsAvailable" @click="pick(place)">
                   <i class="bi" :class="placeIcon(place)" aria-hidden="true"></i><span><strong><span :translate="place.label ? undefined : 'no'">{{ placeName(place) }}</span></strong><small v-if="placeDetail(place)"><span :translate="placeDetail(place) ? 'no' : undefined">{{ placeDetail(place) }}</span></small></span></button>
-                <button type="button" class="gx-navigation__icon" :aria-label="'Remove ' + place.name + ' from saved places'" :disabled="!controlsAvailable" @click="removeFavorite(place)"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 <button type="button" class="gx-navigation__icon" :aria-label="'Save ' + place.name + ' as Home, Work, or Other'" :aria-expanded="favoritePicker === favoriteKey(place)" :disabled="!controlsAvailable" @click="openFavorite(place)"><i class="bi bi-star-fill" aria-hidden="true"></i></button>
+                <button type="button" class="gx-navigation__icon" :aria-label="'Remove ' + place.name + ' from saved places'" :disabled="!controlsAvailable" @click="removeFavorite(place)"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                 <FavoriteChoices v-if="favoritePicker === favoriteKey(place)" :available="controlsAvailable" @choose="saveAs(place, $event)" />
               </div>
               <div v-if="recents.length" class="gx-navigation__group"><span>Recent</span>
@@ -868,9 +664,10 @@ export const NavigationPage = {
             </div>
           </section>
           <section v-if="data && !data.hasKey" class="gx-card gx-navigation__section gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-key" aria-hidden="true"></i><span class="gx-section__title">Connect Mapbox</span></div><p>Add your public Mapbox key to search for places and plan a route. Your key stays on your comma.</p>
-            <form @submit.prevent="saveKey(true)" class="gx-navigation__search"><label for="navigation-inline-token" class="gx-sr-only">Public Mapbox access token</label><input id="navigation-inline-token" class="gx-field" type="password" autocomplete="off" v-model="token" placeholder="pk.…" maxlength="2048" required :disabled="!controlsAvailable"><button type="submit" class="gx-btn" :disabled="!controlsAvailable || !token.trim()">Save and enable</button></form><button type="button" class="gx-btn gx-btn--tonal" @click="selectTab('setup')">Key details</button>
+            <form @submit.prevent="saveKey(true)" class="gx-navigation__search"><label for="navigation-inline-token" class="gx-sr-only">Public Mapbox access token</label><input id="navigation-inline-token" class="gx-field" type="password" autocomplete="off" v-model="token" placeholder="pk.…" maxlength="2048" required :disabled="!controlsAvailable"><button type="submit" class="gx-btn" :disabled="!controlsAvailable || !token.trim()">Save and enable</button></form><button type="button" class="gx-btn gx-btn--tonal" @click="openSection('setup')">Key details</button>
           </section>
-          <section v-else-if="data && !data.enabled" class="gx-card gx-navigation__section gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-power" aria-hidden="true"></i><span class="gx-section__title">Navigation is off</span></div><p>Turn on the Navigation switch above to search for a destination.</p></section>
+          <section v-else-if="data && !data.enabled" class="gx-card gx-navigation__section gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-power" aria-hidden="true"></i><span class="gx-section__title">Navigation is off</span></div><p>Turn on Navigation to search for a destination.</p>
+            <button type="button" class="gx-btn" :disabled="!available" @click="reportSave(() => client.action('configure', { patch: { enabled: true } }))">Turn on Navigation</button></section>
           <template v-else>
             <p v-if="busy || searchPending" role="status" class="gx-navigation__busy">{{ searchPending ? 'Searching…' : 'Working…' }}</p>
             <p v-if="searched && !busy && !error && results.length === 0" class="gx-card gx-navigation__section gx-note gx-card--flush-header">No places found. Try a nearby town or a more specific address.</p>
@@ -891,9 +688,200 @@ export const NavigationPage = {
             <span v-if="summary" class="gx-navigation__trip gx-pill">{{ duration(summary.duration) }} · {{ distance(summary.distance) }}</span></div>
           <BluetoothNotice v-if="bluetooth" feature="Map preview">Destination controls remain available.</BluetoothNotice>
           <NavigationMap v-else-if="ready" :data="data" :stale="stale" />
-          <div v-else class="gx-navigation__empty"><i class="bi bi-signpost-split" aria-hidden="true"></i><p>{{ mode !== 'local' ? 'Connect to your comma to use navigation.' : 'Set up navigation to show the map.' }}</p><button v-if="mode === 'local' && data" type="button" class="gx-btn gx-btn--tonal" @click="selectTab('setup')">Open navigation setup</button></div>
+          <div v-else class="gx-navigation__empty"><i class="bi bi-signpost-split" aria-hidden="true"></i><p>{{ mode !== 'local' ? 'Connect to your comma to use navigation.' : 'Set up navigation to show the map.' }}</p><button v-if="mode === 'local' && data" type="button" class="gx-btn gx-btn--tonal" @click="openSection('setup')">Open navigation setup</button></div>
         </section>
         </div>
-      </template>
+      </section>
+      <div v-if="view === 'maps'" ref="section_maps" class="gx-navigation__offline">
+        <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" @key-rejected="keyRejected = $event" />
+        <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
+      </div>
+      <section v-if="view === 'setup'" ref="section_setup" class="gx-navigation__setup">
+        <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
+        <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
+        <section class="gx-card gx-navigation__section gx-navigation__power gx-card--flush-header">
+          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Navigation</strong><small class="gx-note">Turn-by-turn guidance on your comma. It works with every driving model and never steers for you.</small></span>
+            <label v-if="data" class="gx-switch"><input type="checkbox" role="switch" aria-label="Navigation" :checked="data.enabled" :disabled="!controlsAvailable"
+              @change="$event.target.checked=data.enabled; reportSave(() => client.action('configure', {patch: {enabled: !data.enabled}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+          <div class="gx-navigation__prefs" role="group" aria-label="Route preferences">
+            <div class="gx-navigation__prefs-head">
+              <strong class="gx-row__label">Route preferences</strong>
+              <small class="gx-note">Applies to new routes and reroutes, and recalculates your current route.</small>
+            </div>
+            <div class="gx-navigation__pref-chips">
+              <label v-for="option in routeAvoidances" :key="option.key" class="gx-navigation__pref" :class="{ 'gx-navigation__pref--on': !!data?.[option.key], 'gx-navigation__pref--disabled': !available }">
+                <input type="checkbox" role="switch" class="gx-sr-only" :aria-label="option.label" :checked="!!data?.[option.key]"
+                  :disabled="!available" @change="reportSave(() => client.action('configure', {patch: {[option.key]: $event.target.checked}}))">
+                <i class="bi" :class="data?.[option.key] ? 'bi-check-lg' : 'bi-slash-circle'" aria-hidden="true"></i>
+                <span>{{ option.label }}</span>
+              </label>
+            </div>
+          </div>
+          <div v-if="data?.turnSlowdownPercent !== undefined" class="gx-navigation__prefs">
+            <button v-if="data.slowdownAlphaLong" type="button" class="gx-btn gx-btn--tonal" aria-haspopup="dialog"
+              aria-label="Turn slowdown distance. Alpha Long Required. Show why" @click="showAlphaWhy($event.currentTarget)">
+              <i class="bi bi-lock-fill" aria-hidden="true"></i> Turn slowdown distance
+            </button>
+            <p v-if="data.slowdownAlphaLong" class="gx-note">Alpha Long Required · Saved at {{ data.turnSlowdownPercent }}%</p>
+            <p v-else-if="data.slowdownUnavailable" class="gx-note">Turn slowdown distance is unavailable. Reconnecting…</p>
+            <template v-else>
+            <label for="navigation-slowdown" class="gx-row__label">Turn slowdown distance</label>
+            <strong>{{ slowdownDraft ?? data.turnSlowdownPercent }}%</strong>
+            <input id="navigation-slowdown" type="range" class="gx-slider" :style="sliderFill(slowdownDraft ?? data.turnSlowdownPercent, 0, 100)" min="0" max="100" step="1"
+              :value="slowdownDraft ?? data.turnSlowdownPercent" :disabled="!available"
+              :aria-valuetext="(slowdownDraft ?? data.turnSlowdownPercent) + '%'"
+              @input="slowdownDraft = Number($event.target.value)">
+            <div class="gx-actions">
+              <button type="button" class="gx-btn gx-btn--text gx-btn--sm" :disabled="!available || (slowdownDraft ?? data.turnSlowdownPercent) === 50"
+                aria-label="Reset turn slowdown distance to default" title="Default: 50%" @click="slowdownDraft = 50"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Reset</button>
+              <button type="button" class="gx-btn" :disabled="!available || slowdownDraft === null || slowdownDraft === data.turnSlowdownPercent"
+                @click="saveSlowdown">Save</button>
+            </div>
+            <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
+            </template>
+          </div>
+        </section>
+
+        <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasKey }">
+          <div class="gx-step__head">
+            <span class="gx-step__num" aria-hidden="true"><i v-if="data?.hasKey" class="bi bi-check-lg"></i><template v-else>1</template></span>
+            <div>
+              <div class="gx-navigation__step-title"><h2>Mapbox key</h2><span class="gx-starport-pill gx-pill gx-pill--dot" :class="data?.hasKey ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'" role="status">{{ !data ? 'Loading…' : data.hasKey ? 'Key saved' : 'Needs a key' }}</span></div>
+              <p>Required, with or without Google. Finds places, saves offline roads, plans routes and backs up Google.</p>
+            </div>
+            <button v-if="data?.hasKey" type="button" class="gx-btn gx-btn--tonal" :aria-expanded="mapboxOpen" aria-controls="navigation-mapbox" @click="mapboxOpen = !mapboxOpen">{{ mapboxOpen ? 'Hide' : 'Manage' }}</button>
+          </div>
+          <GxCollapse><div id="navigation-mapbox" v-show="!data?.hasKey || mapboxOpen" class="gx-step__body">
+            <details class="gx-starport-wiki gx-navigation__guide gx-disclosure" :open="!data?.hasKey"><summary>Set up your Mapbox key</summary>
+              <ol><li><strong>Create an account.</strong> Sign up free at <a href="https://account.mapbox.com/auth/signup/" target="_blank" rel="noopener noreferrer">Mapbox ↗</a>, or sign in if you already have one.</li>
+                <li><strong>Open your tokens.</strong> Go to <a href="https://account.mapbox.com/access-tokens/" target="_blank" rel="noopener noreferrer">Access tokens ↗</a>. The <strong>Default public token</strong> is the one you need. It starts with <strong>pk.</strong></li>
+                <li><strong>Copy it.</strong> Use the public token only. A secret token (starts with sk.) isn't needed, and URL-restricted tokens may be rejected.</li>
+                <li><strong>Paste and save.</strong> Paste the token below while parked and press <strong>Save key</strong>.</li></ol>
+            </details>
+            <form @submit.prevent="saveKey(false)" class="gx-navigation__search">
+              <label for="navigation-token" class="gx-sr-only">Public Mapbox access token</label>
+              <input id="navigation-token" class="gx-field" type="password" autocomplete="off" v-model="token" placeholder="pk.…" maxlength="2048" required :disabled="!controlsAvailable">
+              <button class="gx-btn" type="submit" :disabled="!controlsAvailable || !token.trim()">{{ data?.hasKey ? 'Replace key' : 'Save key' }}</button>
+            </form>
+            <dl v-if="usageRows.length" class="gx-navigation__usage" aria-label="Mapbox use this month">
+              <template v-for="row in usageRows" :key="row.key"><dt>{{ row.label }}</dt><dd>{{ row.used.toLocaleString() }} of {{ row.limit.toLocaleString() }} free</dd></template>
+            </dl>
+            <details class="gx-starport-wiki gx-disclosure"><summary>About the token and your allowance</summary>
+              <p>Use the public token that starts with pk. A secret token isn't needed, and URL-restricted tokens may be rejected. Galaxy keeps the token on your comma and never shows it again.</p>
+              <p>Typing suggestions, address lookups and offline road maps stop just short of their free monthly allowances and resume on the 1st. Routes, full searches and map views are counted but not limited. Saved places and recents skip search entirely.</p>
+            </details>
+          </div></GxCollapse>
+        </section>
+
+        <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasGoogleKey }">
+          <div class="gx-step__head">
+            <span class="gx-step__num" aria-hidden="true"><i v-if="data?.hasGoogleKey" class="bi bi-check-lg"></i><template v-else>2</template></span>
+            <div>
+              <div class="gx-navigation__step-title"><h2>Google key</h2><span class="gx-starport-pill gx-pill gx-pill--dot" :class="data?.hasGoogleKey ? 'gx-starport-pill--ready' : ''" role="status">{{ data?.hasGoogleKey ? (googleWorking ? 'Key saved · ' + googleWorking : 'Key saved') : 'Optional' }}</span></div>
+              <p>Added on top of the Mapbox key. Unlocks Google's street &amp; traffic map, live-traffic routes and place search.</p>
+            </div>
+            <button type="button" class="gx-btn gx-btn--tonal" :aria-expanded="googleOpen" aria-controls="navigation-google" @click="googleOpen = !googleOpen">{{ googleOpen ? 'Hide' : data?.hasGoogleKey ? 'Manage' : 'Add key' }}</button>
+          </div>
+          <GxNotice v-if="data?.hasGoogleKey && !data?.hasKey" tone="warn">Google isn't used until the Mapbox key above is added too.</GxNotice>
+          <GxCollapse><div id="navigation-google" v-show="googleOpen" class="gx-step__body">
+            <details class="gx-starport-wiki gx-navigation__guide gx-disclosure" :open="!data?.hasGoogleKey"><summary>Set up your Google key</summary>
+              <ol><li><strong>Create a project.</strong> Sign in to <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Google Cloud ↗</a> and create a project.</li>
+                <li><strong>Turn on billing.</strong> Open <a href="https://console.cloud.google.com/billing" target="_blank" rel="noopener noreferrer">Google Cloud Billing ↗</a>. Google asks for a card and puts a temporary $50 hold on it, like a gas station does. It is not a charge and it drops off on its own. StarPilot blocks Google at 99% of the free usage, so you won't be charged.</li>
+                <li><strong>Enable three APIs.</strong> Press Enable on each: <a href="https://console.cloud.google.com/apis/library/tile.googleapis.com" target="_blank" rel="noopener noreferrer">Map Tiles API ↗</a> for the map, <a href="https://console.cloud.google.com/apis/library/routes.googleapis.com" target="_blank" rel="noopener noreferrer">Routes API ↗</a> for routes and <a href="https://console.cloud.google.com/apis/library/places.googleapis.com" target="_blank" rel="noopener noreferrer">Places API (New) ↗</a> for place search.</li>
+                <li><strong>Create the key.</strong> Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials ↗</a>, create an API key and limit it to those three APIs. Leave application restrictions off; the comma's address changes on cellular.</li>
+                <li><strong>Paste and test.</strong> Keep your Mapbox key; Google works alongside it. Paste the Google key below while parked, press <strong>Save key</strong>, then <strong>Test key</strong>. It checks all three APIs.</li></ol>
+            </details>
+            <form @submit.prevent="saveGoogleKey" class="gx-navigation__search">
+              <label for="navigation-google-key" class="gx-sr-only">Google Maps Platform API key</label>
+              <input id="navigation-google-key" class="gx-field" type="password" autocomplete="off" v-model="googleKey" placeholder="AIza…" maxlength="128" required :disabled="!controlsAvailable">
+              <button class="gx-btn" type="submit" :disabled="!controlsAvailable || !googleKey.trim()">{{ data?.hasGoogleKey ? 'Replace key' : 'Save key' }}</button>
+            </form>
+            <div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" :disabled="!available || !googleKey.trim() && !data?.hasGoogleKey" @click="testGoogleKey">Test key</button></div>
+            <p v-if="googleWorking && !data?.hasGoogleKey" class="gx-note" role="status"><strong>{{ googleWorking }}</strong></p>
+            <GxNotice v-for="row in googleTests" :key="row.name" :tone="row.ok ? 'success' : 'warn'">{{ row.name }}: {{ row.message }}
+              <a v-if="row.link" :href="row.link.href" target="_blank" rel="noopener noreferrer">{{ row.link.label }}</a></GxNotice>
+            <GxNotice v-if="data?.googleMap?.failure" tone="warn">{{ data.googleMap.failure }}</GxNotice>
+            <GxNotice v-if="data?.googleRoutes?.failure" tone="warn">{{ data.googleRoutes.failure }}</GxNotice>
+            <dl v-if="googleUsage" class="gx-navigation__usage" aria-label="Google use">
+              <dt>Map tiles this month</dt><dd>{{ googleUsage.monthUsed.toLocaleString() }} of {{ googleUsage.monthLimit.toLocaleString() }} free</dd>
+              <dt>Map tiles today</dt><dd>{{ googleUsage.dayUsed.toLocaleString() }} of {{ googleUsage.dayLimit.toLocaleString() }} free</dd>
+              <template v-if="googleEssentialUsage"><dt>Routes this month</dt><dd>{{ googleEssentialUsage.monthUsed.toLocaleString() }} of {{ googleEssentialUsage.monthLimit.toLocaleString() }} free</dd></template>
+              <template v-if="googleRouteUsage"><dt>Traffic routes this month</dt><dd>{{ googleRouteUsage.monthUsed.toLocaleString() }} of {{ googleRouteUsage.monthLimit.toLocaleString() }} free</dd></template>
+              <template v-if="googlePlaceUsage"><dt>Place searches this month</dt><dd>{{ googlePlaceUsage.monthUsed.toLocaleString() }} of {{ googlePlaceUsage.monthLimit.toLocaleString() }} free</dd></template>
+              <template v-if="googleSuggestionUsage"><dt>Typing suggestions this month</dt><dd>{{ googleSuggestionUsage.monthUsed.toLocaleString() }} of {{ googleSuggestionUsage.monthLimit.toLocaleString() }} free</dd></template>
+            </dl>
+            <details class="gx-starport-wiki gx-disclosure"><summary>How the Google limits work</summary>
+              <p>The comma stops at 99% of Google's free allowance: 100,000 map tiles a month (15,000 a day), 10,000 routes, 5,000 traffic routes, 5,000 place searches (shared places included) and 10,000 typing suggestions. Every route and reroute uses live traffic, and one more request every 7½ minutes corrects the arrival time.</p>
+              <p>Past 20 reroutes in an hour, or when traffic routes run out, routes ignore traffic. Past both limits the comma uses Mapbox until they reset. Google routes have no lane arrows. Place search uses Google when Google gives directions, and Mapbox if Google can't answer.</p>
+            </details>
+          </div></GxCollapse>
+        </section>
+
+        <section class="gx-card gx-step">
+          <div class="gx-step__head">
+            <span class="gx-step__num" aria-hidden="true">3</span>
+            <div><h2>Choose your sources</h2><p>Google choices need both keys. Each one falls back to Mapbox if it can't work.</p></div>
+          </div>
+          <div class="gx-step__body">
+            <ChoiceGroup label="Map picture" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
+              @update:model-value="reportSave(() => client.action('configure', {patch: {mapProvider: $event}}))" />
+            <ChoiceGroup label="Directions" :model-value="data?.routeProvider || 'mapbox'" :options="routeChoices" :disabled="!available || !data"
+              @update:model-value="reportSave(() => client.action('configure', {patch: {routeProvider: $event}}))" />
+            <div ref="gpsSetup" tabindex="-1" class="gx-navigation__gps">
+              <ChoiceGroup label="Position" :model-value="data?.gpsSource || 'backup'" :options="gpsChoices" :disabled="!available || !data"
+                @update:model-value="reportSave(() => client.action('configure', {patch: {gpsSource: $event}}))" />
+              <p v-if="data?.phoneGps" class="gx-navigation__gps-status" role="status">
+                <span class="gx-starport-pill gx-pill gx-pill--dot" :class="data.phoneGps.usable ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">
+                  Phone GPS: {{ data.phoneGps.usable ? 'Receiving updates' : 'Waiting for a usable fix' }} · {{ Math.round(data.phoneGps.receivedAgeMs / 1000) }}s ago
+                </span>
+                <small v-if="!data.phoneGps.accepted" class="gx-note">{{ ({poorAccuracy: 'Accuracy is too low.', outOfOrder: 'An older update was ignored.', delayed: 'An update arrived late.'})[data.phoneGps.reason] || 'The last update was invalid.' }}</small>
+              </p>
+              <details class="gx-starport-wiki gx-disclosure">
+                <summary>How to share phone GPS from the StarPilot app</summary>
+                <p class="gx-note">Reaches your comma over Bluetooth or local Wi-Fi, never the remote tunnel.</p>
+                <div class="gx-navigation__gps-guides">
+                  <div class="gx-navigation__gps-card">
+                    <strong><i class="bi bi-android2" aria-hidden="true"></i> Android</strong>
+                    <ol class="gx-starport-mirror-steps">
+                      <li>Open the StarPilot app and connect to your comma.</li>
+                      <li>Open <strong>Connections → Phone GPS</strong> and turn on <strong>Share phone GPS with comma</strong>.</li>
+                      <li>Allow precise location and leave the sharing notification on while driving.</li>
+                    </ol>
+                  </div>
+                  <div class="gx-navigation__gps-card">
+                    <strong><i class="bi bi-apple" aria-hidden="true"></i> iPhone</strong>
+                    <ol class="gx-starport-mirror-steps">
+                      <li>Open the StarPilot app and connect to your comma.</li>
+                      <li>On the main Settings page, turn on <strong>Share Phone Location</strong>.</li>
+                      <li>Set location access to <strong>Always</strong> and turn on <strong>Precise Location</strong> in iPhone Settings.</li>
+                    </ol>
+                  </div>
+                </div>
+                <p class="gx-note"><strong>Switching phones:</strong> stop sharing in the old app before turning it on in the new one.</p>
+              </details>
+            </div>
+            <SourceCompare />
+          </div>
+        </section>
+
+        <section class="gx-card gx-step">
+          <div class="gx-step__head">
+            <span class="gx-step__num" aria-hidden="true"><i class="bi bi-send"></i></span>
+            <div><h2>Ways to send a destination</h2><p>Start a trip from Galaxy or share a place straight from your phone.</p></div>
+          </div>
+          <div class="gx-step__body">
+            <ul class="gx-starport-list gx-list" aria-label="Ways to set a destination">
+              <li v-for="way in destinationWays" :key="way.title" class="gx-starport-row gx-list-row"><i class="bi" :class="way.icon" aria-hidden="true"></i>
+                <span class="gx-starport-row__text"><strong>{{ way.title }}</strong><small>{{ way.detail }}</small></span></li>
+            </ul>
+            <details class="gx-starport-wiki gx-disclosure"><summary>How to share a place from your phone</summary>
+              <p><strong>Android:</strong> open a place in Google Maps, tap Share, then choose StarPilot.</p>
+              <p><strong>iPhone:</strong> open a place in Google Maps or Apple Maps, tap Share, then choose StarPilot. The first time, scroll the app row to More and turn on StarPilot.</p>
+              <p>Your comma turns on navigation and starts the route. Places without coordinates are looked up on your comma with your chosen route provider. A name alone opens the StarPilot app as a search.</p>
+              <p>Both need the latest StarPilot app, a Mapbox key above, and a way to reach your comma: Bluetooth, local Wi-Fi or the remote route. If your comma can't be reached, the phone keeps the place and sends it when it next connects, within 12 hours.</p>
+            </details>
+          </div>
+        </section>
+      </section>
     </div>`,
 }

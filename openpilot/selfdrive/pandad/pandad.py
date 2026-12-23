@@ -5,6 +5,7 @@ import usb1
 import time
 import signal
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from panda import Panda, PandaDFU, PandaProtocolMismatch, McuType, FW_PATH
@@ -217,6 +218,8 @@ def main() -> None:
         cloudlog.info(f"{len(panda_serials)} panda found, connecting - {panda_serials}")
         if choice is None:
           choice = startup_choice(Params())
+        if HARDWARE.get_device_type() == "tici" and Path("/data/starpilot-c3-paired").is_file():
+          choice = replace(choice, paired_f4=True)
         if len(set(panda_serials)) != len(panda_serials):
           raise ValueError('Duplicate Panda hardware serial')
         selected_firmware = {serial: flash_panda(serial, choice, bootstub_repairs=bootstub_repairs) for serial in panda_serials}

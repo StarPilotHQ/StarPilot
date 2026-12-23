@@ -5,6 +5,16 @@ from openpilot.common.scalar_clip import clip_float64
 
 Gain = int | float | tuple[Sequence[float], Sequence[float]] | list[list[float]]
 
+
+def _gain(speed, points, gains):
+  # A single gain is constant. Read the current table each time for live tuning.
+  if (type(points) is list and len(points) == 1 and type(gains) is list and len(gains) == 1 and
+      type(speed) in (float, np.float64) and type(gains[0]) in (float, np.float64) and
+      (type(points[0]) is float or type(points[0]) is int and points[0] == 0)):
+    return np.float64(gains[0])
+  return np.interp(speed, points, gains)
+
+
 class PIDController:
   def __init__(self, k_p: Gain, k_i: Gain, k_d: Gain = 0., pos_limit=1e308, neg_limit=-1e308, rate=100):
     self._k_p = ([0], [k_p]) if isinstance(k_p, (int, float)) else k_p
@@ -20,15 +30,15 @@ class PIDController:
 
   @property
   def k_p(self):
-    return np.interp(self.speed, self._k_p[0], self._k_p[1])
+    return _gain(self.speed, self._k_p[0], self._k_p[1])
 
   @property
   def k_i(self):
-    return np.interp(self.speed, self._k_i[0], self._k_i[1])
+    return _gain(self.speed, self._k_i[0], self._k_i[1])
 
   @property
   def k_d(self):
-    return np.interp(self.speed, self._k_d[0], self._k_d[1])
+    return _gain(self.speed, self._k_d[0], self._k_d[1])
 
   def reset(self):
     self.p = 0.0

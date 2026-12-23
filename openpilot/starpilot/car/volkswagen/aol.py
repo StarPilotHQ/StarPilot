@@ -198,10 +198,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     else:
       self.main_neutral = False
       self.main_pulse = False
-    if CS.buttonEvents or events:
-      state = structs.CarState(**CS.to_dict())
-      state.buttonEvents = events
-      state = state.as_reader()
+    state = self._with_button_events(CS, events)
     super().update(state, **kwargs)
     if (self.startup_deferred and not self.startup_granted and
         (now_ns > self.startup_arm_ns + SAFETY_MAX_AGE_NS or kwargs.get('fault_active') or
@@ -584,21 +581,26 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
 
 
 def retain_reverse_withdrawal(feedback, sm, cp, cs, axis, now_ns, *, latched, producer):
-  """Keep the original LAT intent while the Reverse OFF acknowledgment arrives."""
+  """Retain intent only while a known shift withdraws steering authority."""
   from openpilot.cereal import log
   from openpilot.starpilot.aol.runtime import SAFETY_MAX_AGE_NS
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
   try:
+    gears = structs.CarState.GearShifter
+    mqb_shift = (cs.gearShifter in (gears.neutral, gears.reverse) and
+                 (stock_qualified(cp, marked_only=True) or long_qualified(cp, marked_only=True)))
+    # Panda may report the shift before the host publishes its first inactive axis.
+    prior_lateral = mqb_shift and axis.mode == 'lateralOnly' and axis.desiredLateral and axis.lateralActive
+    inactive = axis.mode == 'off' and not axis.desiredLateral and not axis.lateralActive
     if (not qualified(cp, marked_only=True) or not latched or feedback.failed or feedback.paused or feedback.pending_event or
         feedback.retention_started_ns or not feedback.lateral_only_baseline or not feedback.lateral_inventory or
         not producer or producer != feedback.availability_producer or axis.intentProducerSessionId != producer or
         axis.intentIntegrityEpoch != feedback.availability_epoch or axis.sessionId != feedback.session or
-        axis.faultReason != 'none' or axis.mode != 'off' or axis.desiredLateral or axis.lateralActive or
+        axis.faultReason != 'none' or not (inactive or prior_lateral) or
         axis.desiredLongitudinal or axis.longitudinalActive or
         not 0 < feedback.lateral_source_ns <= feedback.lateral_baseline_ns <= now_ns or
         now_ns - feedback.lateral_source_ns > SAFETY_MAX_AGE_NS or
-        cs.gearShifter not in (structs.CarState.GearShifter.reverse, structs.CarState.GearShifter.drive,
-                              structs.CarState.GearShifter.sport, structs.CarState.GearShifter.eco, structs.CarState.GearShifter.manumatic) or
+        (not mqb_shift and cs.gearShifter not in (gears.reverse, gears.drive, gears.sport, gears.eco, gears.manumatic)) or
         not cs.canValid or cs.canTimeout or
         not cs.cruiseState.available or cs.steerFaultTemporary or cs.steerFaultPermanent or cs.accFaulted or
         cs.vehicleSensorsInvalid or cs.steeringDisengage or cs.gasPressed or cs.doorOpen or cs.buttonEvents):
@@ -608,14 +610,17 @@ def retain_reverse_withdrawal(feedback, sm, cp, cs, axis, now_ns, *, latched, pr
         not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000 or
         any(event.immediateDisable or
             event.softDisable and event.name != log.OnroadEvent.EventName.wrongGear or
-            event.userDisable and event.name not in (log.OnroadEvent.EventName.reverseGear, log.OnroadEvent.EventName.pcmDisable)
+            event.userDisable and event.name not in (log.OnroadEvent.EventName.reverseGear, log.OnroadEvent.EventName.pcmDisable) and
+            not (mqb_shift and cs.brakePressed and event.name == log.OnroadEvent.EventName.pedalPressed)
             for event in sm['onroadEvents'])):
       return False
     native = _configured_transport_native(sm, cp, feedback.session, now_ns,
       require_longitudinal=False, allow_restricted_lateral=True)
-    recovering = cs.gearShifter != structs.CarState.GearShifter.reverse
+    recovering = not mqb_shift and cs.gearShifter != gears.reverse
     reverse_ns = getattr(feedback, 'volkswagen_reverse_source_ns', 0)
     retained = bool(native is not None and native.pandaInventory and native.requestedLateral and
+      (not prior_lateral or (not native.lateralAllowed and
+       feedback.lateral_source_ns <= axis.sourceCarStateMonoTime <= axis.observedMonoTime < native.observedMonoTime)) and
       (not recovering or 0 < native.observedMonoTime <= reverse_ns <= now_ns) and
       (not native.lateralAllowed or not recovering) and not native.requestedLongitudinal and not native.longitudinalAllowed and
       native.observedMonoTime >= feedback.lateral_native_ns and

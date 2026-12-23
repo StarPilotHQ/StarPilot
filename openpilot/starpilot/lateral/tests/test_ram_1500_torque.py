@@ -52,7 +52,7 @@ def test_ram_1500_policy_scope():
   control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STANDARD)
   assert selected_policy(control) is None
   hd_cp = CarInterface.get_non_essential_params(CAR.RAM_HD_5TH_GEN).as_reader()
-  assert policy_for(hd_cp) is None
+  assert policy_for(hd_cp) == 'generic'
 
 
 def test_ram_1500_restores_feedback_on_large_tracking_error():

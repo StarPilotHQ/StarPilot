@@ -6,6 +6,8 @@ for (const state of ['unknown', 'constructor', '', false]) assert.equal(validDev
 for (const maxAgeMs of [undefined, 0, -1, 3001, Infinity, '3000']) assert.equal(validDeviceState({ state: 'parked', maxAgeMs }), false)
 assert.equal(DeviceState.computed.label.call({ state: null }), 'State unavailable')
 assert.equal(DeviceState.computed.label.call({ state: 'standby' }), 'Standby')
+assert.equal(DeviceState.computed.shortLabel.call({ state: null }), 'Offline')
+assert.equal(DeviceState.computed.shortLabel.call({ state: 'driving' }), 'Driving')
 const flush = async () => { for (let n = 0; n < 8; n++) await Promise.resolve() }
 
 function fixture() {

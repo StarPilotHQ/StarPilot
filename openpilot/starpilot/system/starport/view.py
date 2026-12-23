@@ -16,7 +16,6 @@ from pathlib import Path
 
 from openpilot.starpilot.system.starport.frame_source import DEFAULT_PATH, FrameConsumer, FrameRequest, SyntheticFrames
 from openpilot.starpilot.system.starport.projection_control import DEFAULT_CONTROL_SOCKET, ProjectionControlReceiver
-from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseWriter
 from openpilot.starpilot.ui.native.renderer import FORCE_ENV
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent, TouchSender
 
@@ -33,15 +32,6 @@ OUTPUT_TAIL_LINES = 40
 OUTPUT_TAIL_BYTES = 8192
 
 
-def objects_demand_path() -> str:
-  from openpilot.starpilot.render_objects.channel import default_path
-  return default_path() + ".view"
-
-
-def previous_log(path: Path) -> Path:
-  return path.with_name(f"{path.stem}.1{path.suffix}")
-
-
 class UnavailableFrames:
   def demand(self, seconds: float = 1.0) -> None: pass
   def release_demand(self) -> None: pass
@@ -52,8 +42,7 @@ class UnavailableFrames:
 class ViewSource:
   def __init__(self, view: str, request: FrameRequest, log, *, synthetic: bool = False, mirror_path: str = DEFAULT_PATH,
                car_path: str = CAR_FRAME_PATH, touch_path: str = DEFAULT_TOUCH_SOCKET,
-               control_path: str = DEFAULT_CONTROL_SOCKET, renderer_command: list[str] | None = None, renderer_log: Path | None = None,
-               objects_path: str | None = None):
+               control_path: str = DEFAULT_CONTROL_SOCKET, renderer_command: list[str] | None = None, renderer_log: Path | None = None):
     self.log = log
     self.request = request
     self.mirror_path, self.car_path, self.touch_path, self.control_path = mirror_path, car_path, touch_path, control_path
@@ -69,7 +58,6 @@ class ViewSource:
     self.unfocused_since: float | None = None
     self.frames = 0
     self.restarts: list[float] = []
-    self.objects_demand = StreamLeaseWriter(objects_path or objects_demand_path())
     if synthetic:
       self.view = "synthetic"
       self.source = SyntheticFrames()
@@ -97,11 +85,6 @@ class ViewSource:
       if self.renderer_log is not None:
         try:
           self.renderer_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-          try:
-            if self.renderer_log.stat().st_size:
-              os.replace(self.renderer_log, previous_log(self.renderer_log))
-          except OSError:
-            pass
           output = open(self.renderer_log, "w")
         except OSError:
           output = subprocess.DEVNULL
@@ -202,9 +185,6 @@ class ViewSource:
         self._start_car()
       else:
         self.fallback(reason)
-    elif code is None and focused:
-      # The detector stays warm while a new car view starts up.
-      self.objects_demand.touch(now)
 
   def _output_tail(self) -> list[str]:
     if self.renderer_log is None:

@@ -5,8 +5,10 @@ import { beginSave, finishSave, reportSave, saveFeedback, showDraftChange } from
 test("save feedback only reports confirmed writes and ignores stale completions", async () => {
   await reportSave(async () => false)
   assert.equal(saveFeedback.message, "Could not save")
+  assert.equal(saveFeedback.tone, "error")
   await reportSave(async () => true)
   assert.equal(saveFeedback.message, "Saved")
+  assert.equal(saveFeedback.tone, "saved")
   const stale = beginSave()
   const current = beginSave()
   finishSave(stale, true)

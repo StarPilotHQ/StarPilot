@@ -1,0 +1,76 @@
+import pytest
+
+from opendbc.car import structs
+from opendbc.car.honda.interface import CarInterface
+from opendbc.car.honda.tests.test_modified_eps import eps, params
+from opendbc.car.honda.values import CAR
+from opendbc.car.vehicle_model import VehicleModel
+from openpilot.cereal import log
+from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+from openpilot.starpilot.lateral.controller_selection import ControllerMode
+from openpilot.starpilot.lateral.torque_extension import selected_policy
+
+
+def controller(version, mode=ControllerMode.STARPILOT):
+  cp = params(CAR.HONDA_ODYSSEY, [eps(version)])
+  CarInterface.configure_torque_tune(CAR.HONDA_ODYSSEY, cp.lateralTuning)
+  cp = cp.as_reader()
+  return LatControlTorque(cp, CarInterface(cp), .01, controller_mode=mode), VehicleModel(cp)
+
+
+MODIFIED = b'39990-THR,A020\x00\x00'
+
+
+@pytest.mark.parametrize('version', (b'39990-THR-A020\x00\x00', b'39990-THR-A030\x00\x00'))
+def test_stock_odyssey_unchanged(version):
+  control, _ = controller(version)
+  assert not selected_policy(control).odyssey_modified
+
+
+def test_standard_controller_unchanged():
+  control, _ = controller(MODIFIED, ControllerMode.STANDARD)
+  assert selected_policy(control) is None
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_modified_odyssey_unwind_and_tracking(direction):
+  control, _ = controller(MODIFIED)
+  policy = selected_policy(control)
+  assert policy.odyssey_modified
+  policy.odyssey_demand = .1
+  value = .2 * direction
+  for speed, target, actual, scale in (
+    (12., .1, .1, .5), (12., .1, .3, .5), (12., .1, -.2, 1.), (12., .1, .7, 1.),
+    (12., 1., 1., 1.), (3.5, .1, .1, 1.), (5., .1, .1, .75), (6., .1, .1, .6875), (19., .1, .1, 1.), (17.5, .1, .1, .75),
+  ):
+    assert policy.output_context(value, target * direction, 0., actual * direction, speed) == pytest.approx(value * scale)
+
+
+def test_modified_odyssey_controller_scope_and_release():
+  control, vm = controller(MODIFIED)
+  state = structs.CarState(vEgo=12.)
+  lp = log.VehicleParameters.new_message()
+
+  def tick(active=True, limited=False, demand=.025):
+    return control.update(active, state, vm, lp, False, demand / 144., limited, .1)[0]
+
+  policy = selected_policy(control)
+  for _ in range(60):
+    tick()
+  assert policy.odyssey_demand == pytest.approx(.025)
+  assert tick() == pytest.approx(-.5 * control.pid.control / control.torque_params.latAccelFactor)
+  state.steeringPressed = True
+  tick()
+  assert policy.odyssey_demand is None
+  state.steeringPressed = False
+  tick()
+  assert policy.odyssey_demand is None
+  state.leftBlinker = True
+  tick()
+  assert policy.odyssey_demand is None
+  state.leftBlinker = False
+  tick(limited=True)
+  assert policy.odyssey_demand is None
+  assert tick(demand=1.2) == pytest.approx(-control.pid.control / control.torque_params.latAccelFactor)
+  assert tick(active=False) == 0.
+  assert policy.odyssey_demand is None

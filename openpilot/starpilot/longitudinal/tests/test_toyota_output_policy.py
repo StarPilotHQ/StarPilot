@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from opendbc.car.toyota.interface import CarInterface
-from opendbc.car.toyota.values import CAR, ToyotaFlags
+from opendbc.car.toyota.values import CAR
 from openpilot.cereal import messaging
 from openpilot.common.test import require_value
 from openpilot.starpilot.longitudinal.toyota_output_policy import Lead, ToyotaOutputPolicy, clock_pair_ns, eligible, leads_from_radar
@@ -136,59 +136,6 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy.observe_go(0.3, 0.5, False, moving, interrupted=True)
     self.assertEqual(policy.kick, 0.0)
 
-  def test_corolla_lead_breakaway_rolls_out_without_a_cliff(self):
-    pulling = (Lead(True, 7.0, 0.0, 2.0, 1.5),)
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    self.assertIsNone(policy.target(3.5, 0.0, False, 3.5, leads=pulling))
-    outputs = [require_value(policy.target(0.9, 0.5, False, 3.5 if i == 0 else 2.0, leads=pulling)) for i in range(200)]
-    self.assertAlmostEqual(outputs[0], 1.5, delta=0.01)
-    self.assertTrue(all(0.0 <= before - after <= 0.0081 for before, after in zip(outputs, outputs[1:], strict=False)))
-    self.assertAlmostEqual(outputs[50], 1.1, delta=0.01)
-    self.assertLess(outputs[-1], 1.0)
-
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    policy.target(3.5, 0.0, False, 0.0, leads=pulling)
-    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 2.0, leads=pulling)), 1.5, delta=0.01)
-    for leads in ((Lead(True, 4.0, 0.0, 2.0, 1.5),), (Lead(True, 7.0, 0.0, 0.3, 0.0),), (Lead(True, 7.0, 0.0, 2.0, -1.0),),
-                  (Lead(False, 0.0, 0.0, 0.0, 0.0),), (Lead(True, 7.0, 3.0, 2.0, 1.5),)):
-      policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-      policy.target(3.5, 0.0, False, 0.0, leads=pulling)
-      self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 2.0, leads=leads)), 1.0, delta=0.01)
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    self.assertIsNone(policy.target(3.5, 0.0, False, 0.0, leads=pulling))
-    self.assertEqual(policy.target(0.9, 0.0, False, 3.5, leads=pulling), 1.0)
-    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 1.0, leads=pulling)), 1.5, delta=0.01)
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    policy.target(3.5, 0.0, False, 0.0, leads=pulling)
-    policy.observe_go(0.5, 0.5, True, pulling)
-    self.assertLess(require_value(policy.target(0.9, 0.5, False, 0.0, leads=pulling)), 1.0)
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    self.assertEqual(policy.target(1.5, 0.0, False, 0.0, leads=pulling), 1.0)
-    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 1.5, leads=pulling)), 1.5, delta=0.01)
-    stopped = (Lead(True, 6.0, 0.0, 0.0, 0.0),)
-    hybrid = self.cp(CAR.TOYOTA_COROLLA_TSS2)
-    hybrid.flags |= ToyotaFlags.HYBRID.value
-    for cp, leads in ((self.cp(CAR.TOYOTA_COROLLA_TSS2), stopped), (hybrid, pulling)):
-      policy = ToyotaOutputPolicy(cp)
-      policy.target(3.5, 0.0, False, 0.0, leads=leads)
-      self.assertLess(require_value(policy.target(0.9, 0.5, False, 2.0, leads=pulling)), 1.5)
-    for a_target, should_stop in ((-0.1, False), (0.9, True)):
-      policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-      policy.target(3.5, 0.0, False, 0.0, leads=pulling)
-      self.assertLess(require_value(policy.target(a_target, 0.5, should_stop, 2.0, leads=pulling)), 1.0)
-      self.assertEqual(policy.kick, 0.0)
-
-  def test_corolla_gas_launch_cap_fades_out_by_30_kph(self):
-    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
-    for v, cap in ((0.0, 1.5), (15 / 3.6, 1.5), (22.5 / 3.6, 2.5)):
-      self.assertAlmostEqual(policy.capped(3.5, v), cap, delta=0.01)
-    self.assertEqual(policy.capped(-2.0, 2.0), -2.0)
-    self.assertEqual(policy.capped(1.2, 2.0), 1.2)
-    self.assertEqual(policy.capped(3.5, 30 / 3.6), 3.5)
-    hybrid = self.cp(CAR.TOYOTA_COROLLA_TSS2)
-    hybrid.flags |= ToyotaFlags.HYBRID.value
-    self.assertEqual(ToyotaOutputPolicy(hybrid).capped(3.5, 2.0), 3.5)
-
   def test_corolla_lead_creep_needs_a_confirmed_close_accelerating_lead(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     creeping = (Lead(True, 5.0, 0.0, 0.3, 0.2),)
@@ -290,12 +237,11 @@ def test_hybrid_corolla_matches_testing_policy_output():
 def test_hybrid_corolla_gets_no_corolla_long_features():
   from opendbc.car.toyota import corolla_launch
   from opendbc.car.toyota.values import ToyotaFlags
-  from openpilot.starpilot.longitudinal.corolla_turn_speed import supported as turn_supported
   from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible, corolla_gas
   from openpilot.starpilot.longitudinal.traffic_coast import supported as coast_supported
   cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
   assert corolla_gas(cp) and corolla_eligible(cp) and corolla_launch.enabled(cp)
   cp.flags |= int(ToyotaFlags.HYBRID)
-  assert not any((corolla_gas(cp), corolla_eligible(cp), turn_supported(cp), coast_supported(cp), corolla_launch.enabled(cp)))
+  assert not any((corolla_gas(cp), corolla_eligible(cp), coast_supported(cp), corolla_launch.enabled(cp)))
   policy = ToyotaOutputPolicy(cp)
   assert policy.corolla and not policy.corolla_gas

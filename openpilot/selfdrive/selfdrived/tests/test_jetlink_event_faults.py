@@ -58,7 +58,6 @@ def events_drive():
   drive.aol_replay = drive.axis_transport_required = False
   drive.big_model_loading = False
   drive.startup_event = drive.calibrated_pose = None
-  drive.startup_cruise_checked = False
   drive.dm_lockout_set = drive.dm_uncertain_alerted = drive.recalibrating_seen = False
   drive.is_ldw_enabled = drive.excessive_actuation = False
   drive.mismatch_counter = drive.cruise_mismatch_counter = drive.last_steering_pressed_frame = 0
@@ -81,7 +80,7 @@ def events_drive():
 
 @pytest.mark.parametrize('fault,event', [('comm', EventName.commIssue),
   ('posenet', EventName.posenetInvalid), ('localizer', EventName.locationdTemporaryError),
-  ('can', EventName.canError), ('radar', EventName.canError), ('process', EventName.processNotRunning)])
+  ('can', EventName.canError), ('radar', EventName.radarFault), ('process', EventName.processNotRunning)])
 def test_real_selfdrived_faults_survive_jetlink_swap(fault, event):
   drive, cs = events_drive()
   with patch('openpilot.selfdrive.selfdrived.helpers.time.monotonic', return_value=100.):
@@ -99,6 +98,7 @@ def test_real_selfdrived_faults_survive_jetlink_swap(fault, event):
     elif fault == 'radar':
       drive.sm['radarState'].radarErrors.canError = True
     else:
+      # SubMaster replaces the entire reader on a new manager publication.
       drive.sm.data['managerState'] = messaging.new_message('managerState').managerState
       drive.sm['managerState'].processes = [{'name': 'modeld', 'running': False, 'shouldBeRunning': True}]
     drive.update_events(cs)

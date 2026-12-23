@@ -43,12 +43,6 @@ def manager_init() -> None:
     for issue in reset_external_preferences(starpilot_storage_root(), model_preferences_root):
       cloudlog.warning('Fresh software preferences: %s', issue)
   build_metadata = get_build_metadata()
-  if not PC and build_metadata.channel == "Nate-testing":
-    try:
-      from openpilot.starpilot.longitudinal.wider_following import enroll as enroll_following
-      enroll_following(params, build_metadata.openpilot.git_origin, build_metadata.channel, starpilot_storage_root())
-    except (OSError, ValueError, KeyError, TypeError, UnknownKeyName):
-      cloudlog.exception("Wider following settings migration interrupted")
   if not PC and build_metadata.channel == "testing":
     from openpilot.starpilot.testing_driving_defaults import enroll
     try:

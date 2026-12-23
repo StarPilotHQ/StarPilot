@@ -44,6 +44,10 @@ __all__ = (
 )
 
 NO_TRAVERSAL_LIMIT = 2**64-1
+_EVENT_SCHEMA = log.Event.schema
+_EVENT_FIELDS = _EVENT_SCHEMA.fields
+_LOG_TIME = _EVENT_FIELDS["logMonoTime"]
+_VALID = _EVENT_FIELDS["valid"]
 
 
 def pub_sock(endpoint: str) -> PubSocket:
@@ -69,15 +73,18 @@ def log_from_bytes(dat: bytes, struct: capnp.lib.capnp._StructModule = log.Event
     return msg
 
 
-def new_message(service: str | None, size: int | None = None, **kwargs) -> capnp.lib.capnp._DynamicStructBuilder:
-  args = {
-    'valid': False,
-    'logMonoTime': int(time.monotonic() * 1e9),
-    **kwargs
-  }
-  dat = log.Event.new_message(**args)
+def new_message(service: str | None, size: int | None = None, *, valid: bool = False, **kwargs) -> capnp.lib.capnp._DynamicStructBuilder:
+  now = int(time.monotonic() * 1e9)
+  if kwargs:
+    dat = log.Event.new_message(**{'valid': valid, 'logMonoTime': now, **kwargs})
+  else:
+    dat = log.Event.new_message()
+    dat._set_by_field(_VALID, valid)
+    dat._set_by_field(_LOG_TIME, now)
   if service is not None:
-    if size is None:
+    if type(service) is str and service in _EVENT_FIELDS:
+      dat._init_by_field(_EVENT_FIELDS[service], size)
+    elif size is None:
       dat.init(service)
     else:
       dat.init(service, size)
@@ -148,11 +155,13 @@ class FrequencyTracker:
       else:
         min_freq = min(freq, freq / 2.)
 
+    self.alive_timeout = 10. / service_freq if service_freq > 0 else float('inf')
     self.min_freq = min_freq * 0.8
     self.max_freq = max_freq * 1.2
     self.avg_dt = MovingAverage(int(10 * freq))
     self.recent_avg_dt = MovingAverage(int(freq))
     self.prev_time = 0.0
+    self._valid: bool | None = None
 
   def record_recv_time(self, cur_time: float) -> None:
     # TODO: Handle case where cur_time is less than prev_time
@@ -161,11 +170,19 @@ class FrequencyTracker:
 
       self.avg_dt.add_value(dt)
       self.recent_avg_dt.add_value(dt)
+      self._valid = None
 
     self.prev_time = cur_time
 
   @property
   def valid(self) -> bool:
+    # Several subscribers poll faster than their producers. Only a new
+    # interval changes the frequency estimate. Liveness still runs every tick.
+    if self._valid is None:
+      self._valid = self._check_frequency()
+    return self._valid
+
+  def _check_frequency(self) -> bool:
     if self.avg_dt.count == 0:
       return False
 
@@ -234,9 +251,13 @@ class SubMaster:
   def update(self, timeout: int = 100) -> None:
     msgs = []
     # Empty native polls can yield even with a zero timeout.
-    socks = (self.sock[s] for s in self.services if s not in self.non_polled_services) if timeout == 0 else self.poller.poll(timeout)
-    for sock in socks:
-      msgs.append(recv_one_or_none(sock))
+    if timeout == 0:
+      for s in self.services:
+        if s not in self.non_polled_services:
+          msgs.append(recv_one_or_none(self.sock[s]))
+    else:
+      for sock in self.poller.poll(timeout):
+        msgs.append(recv_one_or_none(sock))
 
     # non-blocking receive for non-polled sockets
     for s in self.non_polled_services:
@@ -257,14 +278,21 @@ class SubMaster:
       self.freq_tracker[s].record_recv_time(cur_time)
       self.recv_time[s] = cur_time
       self.recv_frame[s] = self.frame
-      self.data[s] = getattr(msg, s)
-      self.logMonoTime[s] = msg.logMonoTime
-      self.valid[s] = msg.valid
+      # Resolve the schema fields once for native events. Replay also supplies builders and proxies.
+      if type(msg) is capnp.lib.capnp._DynamicStructReader and msg.schema == _EVENT_SCHEMA:
+        self.data[s] = msg._get_by_field(_EVENT_FIELDS[s])
+        self.logMonoTime[s] = msg._get_by_field(_LOG_TIME)
+        self.valid[s] = msg._get_by_field(_VALID)
+      else:
+        self.data[s] = getattr(msg, s)
+        self.logMonoTime[s] = msg.logMonoTime
+        self.valid[s] = msg.valid
 
     for s in self.static_freq_services:
       # alive if delay is within 10x the expected frequency; checks relaxed in simulator
-      self.alive[s] = (cur_time - self.recv_time[s]) < (10. / SERVICE_LIST[s].frequency) or (self.seen[s] and self.simulation)
-      self.freq_ok[s] = self.freq_tracker[s].valid or self.simulation
+      tracker = self.freq_tracker[s]
+      self.alive[s] = (cur_time - self.recv_time[s]) < tracker.alive_timeout or (self.seen[s] and self.simulation)
+      self.freq_ok[s] = tracker.valid or self.simulation
 
   def all_alive(self, service_list: list[str] | None = None) -> bool:
     for s in (service_list or self.services):

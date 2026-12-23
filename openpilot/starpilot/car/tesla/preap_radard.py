@@ -21,7 +21,6 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.simple_kalman import KF1D
 
 _LEAD_ACCEL_TAU = 1.5
-SPEED, ACCEL = 0, 1
 V_EGO_STATIONARY = 4.
 RADAR_TO_CAMERA = 1.52
 
@@ -63,9 +62,11 @@ class Track:
       self.K_A, self.K_C, self.K_K = kalman_params.A, kalman_params.C, kalman_params.K
       self.kf = KF1D(state, self.K_A, self.K_C, self.K_K)
     if self.cnt > 0 and measured:
-      self.kf.update(self.vLead)
-    self.vLeadK = float(self.kf.x[SPEED][0])
-    self.aLeadK = float(self.kf.x[ACCEL][0])
+      speed, accel = self.kf.update(self.vLead)
+    else:
+      (speed,), (accel,) = self.kf.x
+    self.vLeadK = float(speed)
+    self.aLeadK = float(accel)
     if abs(self.aLeadK) < 0.5:
       self.aLeadTau.x = _LEAD_ACCEL_TAU
     else:
@@ -83,32 +84,42 @@ class Track:
     return abs(self.yRel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
 
 
-def laplacian_pdf(x: float, mu: float, b: float):
-  return math.exp(-abs(x - mu) / max(b, 1e-4))
+def _association_scorer(v_ego: float, vision_d_rel: float, lead: capnp._DynamicStructReader, *, confirmed_closing: bool = False):
+  lateral, speed = lead.y[0], lead.v[0]
+  x_std, y_std, v_std = lead.xStd[0], lead.yStd[0], lead.vStd[0]
+  gate_x = max(x_std, ASSOCIATION_MIN_DISTANCE_STD)
+  gate_y = max(y_std, ASSOCIATION_MIN_LATERAL_STD)
+  gate_v = max(v_std, ASSOCIATION_MIN_VELOCITY_STD)
+  distance_limit = ASSOCIATION_DISTANCE_GATE * gate_x
+  lateral_limit = ASSOCIATION_LATERAL_GATE * gate_y
+  velocity_limit = ASSOCIATION_VELOCITY_GATE * gate_v
+  # Only a recently confirmed closing lead uses the gate floors for scoring.
+  if confirmed_closing:
+    x_std, y_std, v_std = gate_x, gate_y, gate_v
+  x_std, y_std, v_std = max(x_std, 1e-4), max(y_std, 1e-4), max(v_std, 1e-4)
 
+  def score(track: Track) -> float | None:
+    dx = abs(track.dRel - vision_d_rel)
+    dy = abs(track.yRel + lateral)
+    dv = abs(track.vRel + v_ego - speed)
+    if not (dx <= distance_limit and dy <= lateral_limit and dv <= velocity_limit):
+      return None
+    probability = math.exp(-dx / x_std) * math.exp(-dy / y_std) * math.exp(-dv / v_std)
+    return probability if probability >= ASSOCIATION_MIN_SCORE else None
 
-def association_score(v_ego: float, vision_d_rel: float, lead: capnp._DynamicStructReader, track: Track) -> float:
-  return (laplacian_pdf(track.dRel, vision_d_rel, lead.xStd[0]) * laplacian_pdf(track.yRel, -lead.y[0], lead.yStd[0]) *
-          laplacian_pdf(track.vRel + v_ego, lead.v[0], lead.vStd[0]))
-
-
-def is_association_candidate(v_ego: float, vision_d_rel: float, lead, track: Track, score: float) -> bool:
-  distance_limit = ASSOCIATION_DISTANCE_GATE * max(lead.xStd[0], ASSOCIATION_MIN_DISTANCE_STD)
-  lateral_limit = ASSOCIATION_LATERAL_GATE * max(lead.yStd[0], ASSOCIATION_MIN_LATERAL_STD)
-  velocity_limit = ASSOCIATION_VELOCITY_GATE * max(lead.vStd[0], ASSOCIATION_MIN_VELOCITY_STD)
-  return (abs(track.dRel - vision_d_rel) <= distance_limit and abs(track.yRel + lead.y[0]) <= lateral_limit and
-          abs(track.vRel + v_ego - lead.v[0]) <= velocity_limit and score >= ASSOCIATION_MIN_SCORE)
+  return score
 
 
 def match_vision_to_track(v_ego: float, lead, tracks: dict[int, Track], incumbent_track_id: int | None = None) -> Track | None:
   vision_d_rel = lead.x[0] - RADAR_TO_CAMERA
-  scores = {track_id: association_score(v_ego, vision_d_rel, lead, track) for track_id, track in tracks.items()}
-  eligible = [track_id for track_id, track in tracks.items()
-              if is_association_candidate(v_ego, vision_d_rel, lead, track, scores[track_id])]
-  if not eligible:
+  if not tracks:
     return None
-  challenger = max(eligible, key=scores.__getitem__)
-  if incumbent_track_id in eligible and challenger != incumbent_track_id:
+  score = _association_scorer(v_ego, vision_d_rel, lead)
+  scores = {key: value for key, track in tracks.items() if (value := score(track)) is not None}
+  if not scores:
+    return None
+  challenger = max(scores, key=scores.__getitem__)
+  if incumbent_track_id in scores and challenger != incumbent_track_id:
     if not scores[challenger] > scores[incumbent_track_id] * ASSOCIATION_SWITCH_MARGIN:
       return tracks[incumbent_track_id]
   return tracks[challenger]
@@ -118,12 +129,31 @@ class LeadTrackAssociation:
   def __init__(self, low_speed_override: bool):
     self.low_speed_override = low_speed_override
     self.incumbent_track_id: int | None = None
+    self.confirmed: Track | None = None
+    self.confirmed_at = -math.inf
+
+  def _closing_match(self, v_ego, lead, tracks, now):
+    track = self.confirmed
+    if (track is None or tracks.get(track.identifier) is not track or not track.measured or
+        not 0 <= now - self.confirmed_at <= RADAR_MEASUREMENT_TIMEOUT or
+        not (lead.prob > 0.9 and track.vRel < 0 and track.vRel + v_ego < lead.v[0])):
+      return None
+
+    score = _association_scorer(v_ego, lead.x[0] - RADAR_TO_CAMERA, lead, confirmed_closing=True)
+    return track if score(track) is not None else None
 
   def update(self, v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg, model_v_ego: float,
-             vision_lead) -> dict[str, Any]:
+             vision_lead, now: float) -> dict[str, Any]:
     track = None
     if tracks and ready and lead_msg.prob > .5:
       track = match_vision_to_track(v_ego, lead_msg, tracks, self.incumbent_track_id)
+      if track is None:
+        track = self._closing_match(v_ego, lead_msg, tracks, now)
+      else:
+        self.confirmed = track if track.measured else None
+        self.confirmed_at = track.measured_at
+    else:
+      self.confirmed = None
     lead_dict: dict[str, Any] = {'present': False}
     if track is not None:
       lead_dict = track.get_RadarState(lead_msg.prob)
@@ -184,6 +214,7 @@ class PreAPRadarPolicy:
     return sm.all_checks()
 
   def leads(self, sm, radard, model_v_ego, vision_lead):
+    now = 1e-9 * max(sm.logMonoTime.values())
     leads_v3 = sm['modelV2'].leadsV3
-    return (self.lead_one.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[0], model_v_ego, vision_lead),
-            self.lead_two.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[1], model_v_ego, vision_lead))
+    return (self.lead_one.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[0], model_v_ego, vision_lead, now),
+            self.lead_two.update(radard.v_ego, radard.ready, radard.tracks, leads_v3[1], model_v_ego, vision_lead, now))

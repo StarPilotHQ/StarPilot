@@ -1,10 +1,11 @@
 import { requestJson } from "./startup.js"
 import { GxNotice } from "./notice.js"
+import { GxConfirmDialog } from "./dialog.js"
 
 export const ReverseProxySettings = {
-  components: { GxNotice },
+  components: { GxNotice, GxConfirmDialog },
   props: { unauthorized: Function, mode: String },
-  data: () => ({ status: null, enabled: false, address: "", origin: "", busy: false, error: "", saved: false }),
+  data: () => ({ status: null, enabled: false, address: "", origin: "", busy: false, error: "", saved: false, confirmOpen: false }),
   mounted() { if (this.mode === "local") this.load() },
   methods: {
     async load() {
@@ -22,8 +23,7 @@ export const ReverseProxySettings = {
     },
     async save() {
       if (this.busy || !this.status?.canEdit) return
-      if (!window.confirm(this.enabled ? "Allow this proxy and HTTPS origin? Proxy access requires your Galaxy password." :
-        "Disable reverse proxy access? Direct IP access will remain available.")) return
+      this.confirmOpen = false
       this.busy = true
       this.error = ""
       this.saved = false
@@ -38,7 +38,7 @@ export const ReverseProxySettings = {
   },
   template: `<section v-if="mode === 'local'" class="gx-card gx-settings__section">
     <div class="gx-section__header"><i class="bi bi-hdd-network" aria-hidden="true"></i><span class="gx-section__title">Reverse proxy</span></div>
-    <form @submit.prevent="save">
+    <form @submit.prevent="confirmOpen = true">
       <fieldset :disabled="busy || !status?.canEdit" style="border:0; margin:0; padding:0; min-width:0">
         <div class="gx-row"><label for="gx-proxy-enabled" class="gx-row__info"><span class="gx-row__label">Enable reverse proxy</span></label>
           <label class="gx-switch"><input id="gx-proxy-enabled" type="checkbox" role="switch" v-model="enabled" aria-label="Enable reverse proxy"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
@@ -53,5 +53,8 @@ export const ReverseProxySettings = {
     <GxNotice v-if="status && !status.passwordConfigured" tone="warn">Configure a Galaxy password on the device before enabling reverse proxy access.</GxNotice>
     <GxNotice v-if="saved" tone="info">Reverse proxy settings saved.</GxNotice>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
+    <GxConfirmDialog v-if="confirmOpen" labelledby="gx-proxy-confirm-title" :title="enabled ? 'Allow this proxy?' : 'Turn off reverse proxy?'"
+      :question="enabled ? 'Galaxy will accept requests from this proxy and HTTPS origin. Proxy access requires your Galaxy password.' : 'Direct IP access stays available.'"
+      :confirm-label="enabled ? 'Allow' : 'Turn off'" :danger="!enabled" @cancel="confirmOpen = false" @confirm="save" />
   </section>`,
 }

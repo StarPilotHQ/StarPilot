@@ -39,7 +39,6 @@ class HondaStockCardIntent(AolCardIntent):
   controller_aol_action = cancel_action
 
   def update(self, CS, **kwargs):
-    state = CS
     events = []
     for event in CS.buttonEvents:
       if event.type == ButtonType.cancel:
@@ -77,12 +76,7 @@ class HondaStockCardIntent(AolCardIntent):
       self.cancel_held = False
       self.cancel_ticks = 0
       self.main_neutral = False
-    if events or len(CS.buttonEvents):
-      # Copy only when button events are rewritten; most frames have none.
-      state = structs.CarState(**CS.to_dict())
-      state.buttonEvents = events
-      CS = state.as_reader()
-    super().update(CS, **kwargs)
+    super().update(self._with_button_events(CS, events), **kwargs)
     if not available:
       self.allowed_latch = False
     if self.cancel_held:

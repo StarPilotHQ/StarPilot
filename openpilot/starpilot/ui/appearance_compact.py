@@ -66,7 +66,7 @@ class AppearanceCompact:
       def section(key):
         if key in ("CameraView", "DriverCamera"):
           return "Camera"
-        if key in ("SignalMetrics", "BlindSpotMetrics"):
+        if key in ("SignalMetrics", "BlindSpotMetrics", "ReduceBorderAnimations", "DisableBorderAnimations"):
           return "Border alerts"
         if key.startswith("TurnByTurn") or key in SLC_VISUAL_LABELS:
           return "Navigation"
@@ -93,6 +93,7 @@ class AppearanceCompact:
       if row.key == PIP_RESET or row.key.startswith(PIP_FORMAT_PREFIX):
         button = BigButton(row.label.lower(), "requires confirmation")
         button.set_enabled(row.available)
+        button.disabled_reason = row.reason
 
         def reset(source=row) -> None:
           request = FeatureSettingsRequest(source.key, source.source, "confirm", confirmation=True, dependencies=source.dependencies)
@@ -113,7 +114,9 @@ class AppearanceCompact:
         cards.append(button)
         continue
       if not row.available:
-        button = GreyBigButton(SLC_VISUAL_LABELS.get(row.key, row.label.lower()), f"{row.value}. {row.reason}".lower())
+        button = BigButton(SLC_VISUAL_LABELS.get(row.key, row.label.lower()), f"{row.value}. {row.reason}".lower())
+        button.set_enabled(False)
+        button.disabled_reason = row.reason
         from openpilot.starpilot.ui.feature_settings_state import boolean_value
 
         button.umbra_binary = boolean_value(row) if not row.page else None
@@ -141,6 +144,7 @@ class AppearanceCompact:
     for choice in CAMERA_LABELS:
       button = BigButton(choice.lower(), "selected" if choice == source.value else "choose")
       button.set_enabled(source.available)
+      button.disabled_reason = source.reason
 
       def selected(value=choice) -> None:
         if gui_app.get_active_widget() is not selector:

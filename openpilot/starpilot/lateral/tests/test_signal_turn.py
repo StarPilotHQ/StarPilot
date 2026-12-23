@@ -33,10 +33,23 @@ def frame(tick, direction=-1):
   car = structs.CarState.new_message(vEgo=12., aEgo=-1., canValid=True, gearShifter='drive',
                                      leftBlinker=direction == -1, rightBlinker=direction == 1)
   sm = SM(carState=car, carControl=NS(latActive=True), deviceState=NS(started=True, startedMonoTime=DRIVE),
-          longitudinalPlan=NS(shouldStop=False, modelMonoTime=now), modelV2=model)
+          longitudinalPlan=NS(shouldStop=False, speeds=[5.], modelMonoTime=now), modelV2=model)
   sm.valid, sm.alive = dict.fromkeys(sm, True), dict.fromkeys(sm, True)
   sm.logMonoTime, sm.recv_time = dict.fromkeys(sm, now), dict.fromkeys(sm, now / 1e9)
   return sm, now, model
+
+
+def matching_forecast(owner, sm, now):
+  # Supply a matching forecast for these preference and vehicle admission tests.
+  for tick in range(3):
+    source, _, model = frame(tick, -1 if sm['carState'].leftBlinker else 1)
+    stamp = now - (2 - tick) * 50_000_000
+    source.logMonoTime = dict.fromkeys(source, stamp)
+    source.recv_time = dict.fromkeys(source, stamp / 1e9)
+    source['longitudinalPlan'].modelMonoTime = model.timestampEof = stamp
+    source['deviceState'].startedMonoTime = 1
+    owner.signal_model.observe(source, model, model_ns=stamp, now_ns=stamp, now_boot_ns=stamp, valid=True, enabled=True)
+  return patch('openpilot.starpilot.lateral.signal_turn.boottime_ns', return_value=now)
 
 
 def observe(owner, tick, direction=-1, change=None, **kwargs):
@@ -206,3 +219,49 @@ def test_forecast_never_replaces_opposite_near_curvature():
                            duration=5.777777777777778, previous=0., desired=.0015, turn_assist=True, intersection_turn=True)
   output, _ = clip_curvature(9., 0., limit_rate(9., 0., .0015, factor), 0.)
   assert output >= 0.
+
+
+@pytest.mark.parametrize('speed, acceleration', [(4.6, 0.), (8.8, -.7), (.4, 1.)])
+def test_low_speed_signal_needs_independent_matching_forecast(tmp_path, speed, acceleration):
+  params = Params(str(tmp_path))
+  params.put_bool(TURN_INITIATION_KEY, True, block=True)
+  cp = structs.CarParams.new_message(carFingerprint='TOYOTA_PRIUS', brand='toyota', steerControlType='torque')
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='toyota')]
+  owner = TurnIntent(params, cp)
+  owner.guidance.sample(BASE - 1)
+  for tick in range(20):
+    sm, now, model = frame(tick, -1 if tick < 6 else 1)
+    sm['carState'].vEgo, sm['carState'].aEgo = speed, acceleration
+    model.meta.desireState = list(model.meta.desirePrediction)[:8]
+    if tick < 2 or 6 <= tick < 10 or tick == 13:
+      model.meta.desirePrediction = forecast(log.Desire.turnLeft, .05)
+    with patch('openpilot.starpilot.lateral.signal_turn.boottime_ns', return_value=now + OFFSET):
+      selected = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False)
+    expected = {5: log.Desire.turnLeft, 13: log.Desire.turnRight}.get(tick, log.Desire.none)
+    assert selected == expected
+    owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=now + OFFSET, valid=True, enabled=True)
+
+
+def test_signal_waits_for_stop_then_fresh_departure_forecast(tmp_path):
+  params = Params(str(tmp_path))
+  params.put_bool(TURN_INITIATION_KEY, True, block=True)
+  cp = structs.CarParams.new_message(carFingerprint='TOYOTA_PRIUS', brand='toyota', steerControlType='torque')
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='toyota')]
+  owner = TurnIntent(params, cp)
+  owner.guidance.sample(BASE - 1)
+  for tick in range(13):
+    sm, now, model = frame(tick, 1)
+    car, plan = sm['carState'], sm['longitudinalPlan']
+    car.vEgo = 6.4 if tick < 8 else 0. if tick == 8 else .7
+    car.standstill = tick == 8
+    car.aEgo = -.8 if tick < 8 else 1.
+    plan.speeds = [6.4, 1.6] if tick < 8 else [.7, 2.]
+    if tick == 4:
+      plan.speeds = []
+    if tick == 5:
+      plan.speeds = [float('nan')]
+    plan.shouldStop = tick in (6, 8)
+    with patch('openpilot.starpilot.lateral.signal_turn.boottime_ns', return_value=now + OFFSET):
+      selected = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False)
+    assert selected == (log.Desire.turnRight if tick == 12 else log.Desire.none)
+    owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=now + OFFSET, valid=True, enabled=True)

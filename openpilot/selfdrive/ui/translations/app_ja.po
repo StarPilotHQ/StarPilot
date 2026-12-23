@@ -7244,7 +7244,7 @@ msgid "Long actions fire while held."
 msgstr "長押しの動作は、押している間に実行されます。"
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Longest duration"
+msgid "Longest first"
 msgstr "時間が長い順"
 
 #: openpilot/starpilot/galaxy/settings.py
@@ -11950,7 +11950,7 @@ msgid "Short press"
 msgstr "短押し"
 
 #: openpilot/starpilot/galaxy/web/js/record-history.js
-msgid "Shortest duration"
+msgid "Shortest first"
 msgstr "時間が短い順"
 
 #: openpilot/starpilot/galaxy/web/js/galaxy.js
@@ -14559,8 +14559,8 @@ msgid "Use vision-only adaptive cruise control instead of radar-assisted lead de
 msgstr "レーダーによる先行車検出の代わりに、カメラ映像だけを使うアダプティブクルーズコントロールを使います。"
 
 #: openpilot/starpilot/ui/vasm_owner.py
-msgid "Use visual spot monitoring"
-msgstr "カメラ映像による死角モニタリングを使用"
+msgid "Use V-ASM"
+msgstr "V-ASMを使用"
 
 #: openpilot/starpilot/ui/galaxy_access.py
 msgid "Use your existing Galaxy password, or set a new one"

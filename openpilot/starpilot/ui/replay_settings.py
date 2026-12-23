@@ -733,6 +733,7 @@ class ReplayPage(Widget):
         while size > 24 and any(self.fonts.measure(line, FontRole.NORMAL, size).width > 322 for line in detail.splitlines()):
           size -= 1
         button._sub_label.set_font_size(size)
+        button.disabled_reason = "Wait for replay to finish loading." if self.controller.busy else row.reason
         button.set_enabled(row.available and not self.controller.busy)
         button.set_click_callback(lambda row=row: self._action(FeatureUiAction('action', row=row)))
       else:
@@ -864,9 +865,8 @@ class ReplayPage(Widget):
         left = 1130 + index * 184
         rl.draw_rectangle(left, 890, 8, 18, rl.Color(*item['rgb'], 255))
         self.fonts.draw(item['label'], FontRole.MEDIUM, 22, left + 14, 888, TEXT_SECONDARY)
-    enabled = owner.available and not owner.busy and owner.status.get('state') in ('playing', 'paused', 'buffering', 'ended')
     for label, button in buttons:
-      self._button(label, button, not owner.busy if label == 'Stop' else enabled)
+      self._button(label, button, self._transport_enabled(label))
     self._render_loading()
 
   def _render_loading(self):
@@ -892,9 +892,17 @@ class ReplayPage(Widget):
     left, top, width, height = bounds
     return left <= x <= left + width and top <= y <= top + height
 
-  def _target(self, x, y):
+  def _transport_enabled(self, label):
+    owner = self.controller
+    return not owner.busy and (label == 'Stop' or owner.available and owner.status.get('state') in ('playing', 'paused', 'buffering', 'ended'))
+
+  def _target(self, x, y, *, feedback=False):
+    def blocked(label):
+      return "disabled:" + label if feedback else None
+
     if self.page == 'detail':
-      return next((label for label, bounds, enabled, _ in self._detail_buttons() if enabled and self._inside(x, y, bounds)), None)
+      return next((label if enabled else blocked(label) for label, bounds, enabled, _ in self._detail_buttons()
+                   if self._inside(x, y, bounds)), None)
     if self.page != 'viewer':
       return None
     if not self.controls:
@@ -902,13 +910,14 @@ class ReplayPage(Widget):
     timeline, buttons = self._transport()
     if self._inside(x, y, timeline):
       return 'seek'
-    return next((label for label, bounds in buttons if self._inside(x, y, bounds)), 'show')
+    return next((label if self._transport_enabled(label) else blocked(label) for label, bounds in buttons
+                 if self._inside(x, y, bounds)), 'show')
 
   def _handle_mouse_press(self, pos):
     x, y = pos.x - self.rect.x, pos.y - self.rect.y
     self.last_touch = time.monotonic()
     if self.page in ('viewer', 'detail'):
-      self.press = (x, y, self._target(x, y), self.controller.status.get('epoch'), self.controls)
+      self.press = (x, y, self._target(x, y, feedback=True), self.controller.status.get('epoch'), self.controls)
       self._move_seek(x)
     elif self.view:
       state = self._state()
@@ -943,7 +952,12 @@ class ReplayPage(Widget):
     x, y = pos.x - self.rect.x, pos.y - self.rect.y
     if self.page == 'detail':
       held, self.press = self.press, None
-      if held and held[3] == self.controller.status.get('epoch') and held[2] == self._target(x, y):
+      if held and held[3] == self.controller.status.get('epoch') and held[2] == self._target(x, y, feedback=True):
+        if held[2] and held[2].startswith('disabled:'):
+          from openpilot.starpilot.ui.disabled_feedback import show
+          show("No segments available. Choose another route." if self._play_available() else
+               self.controller.error or "Wait for replay to load while parked.")
+          return
         for label, _, enabled, callback in self._detail_buttons():
           if enabled and label == held[2]:
             callback()
@@ -961,9 +975,12 @@ class ReplayPage(Widget):
         self.controller.seek(self.seek_preview)
       elif target == 'show':
         self.last_touch = -math.inf if held[4] else time.monotonic()
-      elif target == self._target(x, y):
+      elif target == self._target(x, y, feedback=True):
         state = self.controller.status
-        if target == 'Stop':
+        if target.startswith('disabled:'):
+          from openpilot.starpilot.ui.disabled_feedback import show
+          show(self.controller.error or "Wait for replay to finish loading.")
+        elif target == 'Stop':
           self._back()
         elif target in ('Play', 'Pause'):
           self.controller.control('pause', paused=not bool(state.get('paused')))

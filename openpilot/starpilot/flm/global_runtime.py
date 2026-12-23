@@ -200,7 +200,6 @@ class GlobalRuntime:
         if pending is not None and generation is not None and generation != pending[0]:
           tracker.retire(pending[0])
           pending = self._calibration_pending = None
-        calibration = calibrated_basis(sm['extrinsicsCalibration'])
         frequency_only = bool(
           not current_calibration
           and type(now_ns) is int
@@ -211,17 +210,15 @@ class GlobalRuntime:
           and not sm.freq_ok['extrinsicsCalibration']
           and 0 < stamp <= now_ns <= stamp + 500_000_000
           and 0 < receipt <= now_ns <= receipt + 500_000_000
-          and calibration is not None
-        )
-        defer_binding = bool(
-          frequency_only
           and generation is not None
           and not tracker.exhausted
           and generation not in tracker.rejected
-          and (pending is None or calibration is not None and calibration[1] >= pending[1])
         )
-        if defer_binding:
-          assert generation is not None and calibration is not None
+        # observe() validates the basis every frame. Only a pending first
+        # binding needs a block count before observation.
+        calibration = calibrated_basis(sm['extrinsicsCalibration']) if frequency_only else None
+        if calibration is not None and (pending is None or calibration[1] >= pending[1]):
+          assert generation is not None
           self._calibration_pending = (generation, calibration[1])
         else:
           # Invalid/stale first calibration and pending regressions retain the
@@ -680,13 +677,15 @@ class GlobalRuntime:
         desired_curvature=desired_curvature,
         curvature_limited=curvature_limited,
         lat_delay=lat_delay,
-        capture_turn_signals=getattr(self.controller, "accord_center_friction", False),
+        capture_turn_signals=getattr(self.controller, "accord_center_friction", False) or getattr(self.controller, "ch3_active", False),
       ) + (
         ('control_frame', float(self.frame_sequence)),
         ('raw_model_curvature', float(raw_model_curvature)),
         ('model_source_ns.high', float(int(model_source_ns) >> 32)),
         ('model_source_ns.low', float(int(model_source_ns) & 0xFFFFFFFF)),
       )
+      if getattr(self.controller, "ch3_active", False):
+        self.replay_inputs += (("ch3_active", 1.),)
       # Original receipt metadata only. No controller update, model, new native
       # permission or full checkpoint is produced here.
       provenance = getattr(self.controller, 'native_learning_provenance', ())

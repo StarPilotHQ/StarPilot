@@ -15,7 +15,7 @@ assert.equal(validControllersStatus({ ...status(), options: [{ key: "x\n", label
 assert.equal(validControllersStatus({ ...status(), lastPress: { deviceId: "hardware-1", code: 65551,
   slot: null, executed: false, message: "Test press detected" } }), true)
 assert.doesNotMatch(BluetoothPage.template, /<ControllersPage/)
-assert.match(BluetoothPage.template, /<BluetoothTabs/)
+assert.doesNotMatch(BluetoothPage.template, /<BluetoothTabs/)
 assert.match(ControllersPage.template, /href="#\/bluetooth"/)
 assert.match(ControllersPage.template, /Test buttons \(20s\)/)
 assert.match(ControllersPage.template, /Press a button for/)
@@ -126,7 +126,9 @@ component.feed.action = async () => { calls++; return status() }
 ControllersPage.methods.learn.call(page, 4)
 ControllersPage.methods.remove.call(page, { deviceId: "hardware-1", code: 1 })
 assert.equal(calls, 0)
-assert.match(ControllersPage.template, /Save these changes before learning or removing buttons/)
+assert.doesNotMatch(ControllersPage.template, /Save these changes/)
+assert.deepEqual(ControllersPage.methods.slotBindings.call({ state: { status: { bindings: [{ slot: 4, code: 1 }, { slot: 5, code: 2 }] } } }, 4), [{ slot: 4, code: 1 }])
+assert.match(ControllersPage.template, /state\.status\.learning\?\.slot === slot\.index/)
 
 let finishReload
 component.feed.refresh = (replaceDraft) => {

@@ -48,33 +48,7 @@ def crashing_view(tmp_path, events, script="import sys; print('Traceback: boom',
   return ViewSource('car', request(), lambda event, **fields: events.append((event, fields)),
                     car_path=str(tmp_path / 'frame'), touch_path=str(tmp_path / 'touch'),
                     control_path=f"/tmp/aa-control-{uuid.uuid4().hex}.sock",
-                    renderer_command=[sys.executable, '-c', script], renderer_log=tmp_path / 'car_ui.log',
-                    objects_path=str(tmp_path / 'objects.view'))
-
-
-def test_starting_car_view_keeps_the_object_detector_wanted(tmp_path):
-  from openpilot.starpilot.system.starport.projection_stream_lease import projection_stream_active
-  events = []
-  source = crashing_view(tmp_path, events, script="import time; time.sleep(30)")
-  try:
-    lease = str(tmp_path / 'objects.view')
-    assert not projection_stream_active(lease)
-    source.check(100.0)
-    assert source.waiting_for_first_frame and projection_stream_active(lease)
-  finally:
-    source.close()
-
-
-def test_exited_car_view_does_not_ask_for_objects(tmp_path):
-  from openpilot.starpilot.system.starport.projection_stream_lease import projection_stream_active
-  events = []
-  source = crashing_view(tmp_path, events)
-  try:
-    source.process.wait(timeout=10)
-    source.check(100.0)
-    assert not projection_stream_active(str(tmp_path / 'objects.view'))
-  finally:
-    source.close()
+                    renderer_command=[sys.executable, '-c', script], renderer_log=tmp_path / 'car_ui.log')
 
 
 def test_crashed_renderer_is_restarted_and_its_output_is_logged(tmp_path):
@@ -238,27 +212,3 @@ def test_unavailable_card_is_unchanged_for_centered_margins(content_top):
   base = FrameRequest(720, 1280, 0, 541, 33333)
   req = FrameRequest(720, 1280, 0, 541, 33333, content_left=0 if content_top is not None else None, content_top=content_top)
   assert Supervisor._unavailable_frame(req, 'Starting StarPilot') == Supervisor._unavailable_frame(base, 'Starting StarPilot')
-
-
-def test_a_restarted_renderer_keeps_the_previous_log(tmp_path):
-  events = []
-  source = crashing_view(tmp_path, events)
-  try:
-    source.process.wait(timeout=10)
-    source.check(100.0)
-    source.process.wait(timeout=10)
-    assert (tmp_path / 'car_ui.1.log').read_text() == 'Traceback: boom\n'
-  finally:
-    source.close()
-
-
-def test_live_view_events_are_copied_to_the_3d_log(tmp_path, monkeypatch):
-  import json
-  from openpilot.starpilot.system.starport.event_log import EventLog
-  target = tmp_path / "view3d.jsonl"
-  monkeypatch.setenv("VIEW3D_LOG_PATH", str(target))
-  log = EventLog(tmp_path / "logs")
-  log("stream_stall", ms=420)
-  log("wifi_joined", ssid_hash="x")
-  lines = [json.loads(line) for line in target.read_text().splitlines()]
-  assert [(line["event"], line.get("ms")) for line in lines] == [("liveview_stream_stall", 420)]

@@ -1,4 +1,5 @@
 from contextlib import ExitStack
+from copy import copy
 
 import pytest
 
@@ -186,8 +187,10 @@ def test_stopped_full_request_keeps_existing_lateral_intent_without_granting_com
     sm = messaging.SubMaster(['aolAxisState', 'onroadEvents', 'aolSafetyWire', 'pandaStates'])
     state = fixture.car_state()
     state.vEgoRaw = state.vEgo
-    for tick in range(7):
-      state.standstill = tick in (3, 4, 5)
+    # Wait for a full 10 Hz Panda health update before accelerating the EV9.
+    rollout_tick = 11 if identity == 'ev9_long' else 6
+    for tick in range(rollout_tick + 1):
+      state.standstill = 3 <= tick < rollout_tick
       state.vEgo = state.vEgoRaw = 0. if state.standstill else 5.
       state.buttonEnable = tick == 4
       state.buttonEvents = ([structs.CarState.ButtonEvent(type='accelCruise', pressed=False)] if tick == 4 else [])
@@ -220,4 +223,54 @@ def test_stopped_full_request_keeps_existing_lateral_intent_without_granting_com
           latched=True, producer='authority-card')
       assert not feedback.observe(sm, sd.CP, state, now, latched=True,
         intent_producer_session='authority-card'), f'STOPPED_FULL_REQUEST_DISARMED tick={tick}'
+      assert not feedback.failed
+      if tick == 10:
+        assert all(p.controlsAllowed for p in sm['pandaStates'])
+        # Wheels start moving before Card gets another Panda status.
+        state.standstill = state.cruiseState.standstill = False
+        state.vEgo = state.vEgoRaw = .31
+        state.gasPressed = True
+        assert not feedback.observe(sm, sd.CP, state, now + 1_000_000, latched=True,
+          intent_producer_session='authority-card')
+        assert not feedback.failed and not axis.lateralActive and not command.latActive
+        for report, age in ((veto, 2_000_000), (sm, 300_000_000)):
+          assert not copy(feedback)._angle_stop_intent_current(report, sd.CP, state, axis, now, now + age,
+            latched=True, producer='authority-card')
+        state.gasPressed = False
+
+
+@pytest.mark.parametrize('recovered', (True, False))
+def test_ev9_braking_during_temporary_eps_override_preserves_only_lateral_intent(recovered):
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    sd, _, drive = case._authority_callers(True, cp=profile('ev9_long'), genuine_events=True)
+    feedback = TransportPauseFeedback(sd.CP)
+    sm = messaging.SubMaster(['aolAxisState', 'onroadEvents', 'aolSafetyWire', 'pandaStates'])
+    for tick in range(12):
+      fault = 3 <= tick < 9
+      braking = 5 <= tick < 10
+      state = fixture.car_state(brake=braking)
+      state.vEgoRaw = state.vEgo
+      state.steerFaultTemporary = fault
+      axis, _, command = drive(tick, observed_state=state, steering=fault, allowed=not fault and (tick < 3 or recovered),
+                               native_request_lat=True, native_request_long=tick < 6, long_allowed=tick < 6)
+      now = 10_000_000_000 + tick * 10_000_000
+      frames = [sd.pm.messages['aolAxisState'], sd.pm.messages['onroadEvents']]
+      for name in ('aolSafetyWire', 'pandaStates'):
+        event = messaging.new_message(name, len(sd.sm[name]), valid=sd.sm.valid[name], logMonoTime=sd.sm.logMonoTime[name])
+        setattr(event, name, sd.sm[name])
+        frames.append(event.as_reader())
+      sm.update_msgs(now / 1e9, frames)
+      if tick == 5:
+        assert any(str(e.name) == 'pedalPressed' and e.userDisable for e in sm['onroadEvents'])
+      if tick >= 5:
+        assert not command.longActive
+      if tick == 9 and not recovered:
+        assert not command.latActive
+        assert feedback.observe(sm, sd.CP, state, now, latched=True, intent_producer_session='authority-card')
+        return
+      assert command.latActive == (not fault)
+      assert not feedback.observe(sm, sd.CP, state, now, latched=True, intent_producer_session='authority-card'), tick
       assert not feedback.failed

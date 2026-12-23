@@ -1,3 +1,6 @@
+import numpy as np
+from opendbc.car.volkswagen import mqbcan
+from types import SimpleNamespace
 import random
 import re
 import unittest
@@ -36,7 +39,7 @@ class TestVolkswagenHCAMitigation(unittest.TestCase):
         assert hca_mitigation.update(actuator_value, actuator_value) == expected_torque, f"{frame=}"
 
 class TestMqbRadarAccFault(unittest.TestCase):
-  def test_gateway_alpha_long_requires_live_cluster_confirmation(self):
+  def test_gateway_acc_fault_follows_drivetrain(self):
     for alpha in (False, True):
       with self.subTest(alpha=alpha):
         self.check_gateway_radar_fault(alpha)
@@ -52,11 +55,14 @@ class TestMqbRadarAccFault(unittest.TestCase):
     state.update(parsers)
     packer = CANPacker(dbc[Bus.pt])
 
-    def update(seconds, status, text=None, corrupt=False):
-      frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": 3}),
+    def update(seconds, status, text=None, corrupt=False, display=None, bus=2, tsk=3):
+      frames = [packer.make_can_msg("TSK_06", 0, {"TSK_Status": tsk}),
                 packer.make_can_msg("ACC_06", 2, {"ACC_Status_ACC": status, "ACC_Typ": 2})]
       if text is not None:
         address, payload, bus = packer.make_can_msg("ACC_04", 2, {"ACC_Texte": text})
+        frames.append((address, bytes([payload[0] ^ 1]) + payload[1:] if corrupt else payload, bus))
+      if display is not None:
+        address, payload, bus = packer.make_can_msg("ACC_02", bus, {"ACC_Status_Anzeige": display})
         frames.append((address, bytes([payload[0] ^ 1]) + payload[1:] if corrupt else payload, bus))
       now = round(seconds * 1e9)
       for parser in parsers.values():
@@ -70,10 +76,15 @@ class TestMqbRadarAccFault(unittest.TestCase):
     update(1.22, 7, 1, corrupt=True)
     self.assertFalse(state.out.accFaulted)
     update(1.24, 7, 1)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
     update(1.26, 7, 0)
-    self.assertEqual(state.out.accFaulted, alpha)
+    self.assertFalse(state.out.accFaulted)
 
+    # A drivetrain fault must still inhibit output with a healthy factory radar.
+    update(1.27, 2, 0, tsk=6)
+    self.assertTrue(state.out.accFaulted)
+    update(1.28, 2, 0, tsk=7)
+    self.assertTrue(state.out.accFaulted)
     if alpha:
       control = structs.CarControl(latActive=True, longActive=True)
       control.actuators.torque = 0.3
@@ -92,6 +103,28 @@ class TestMqbRadarAccFault(unittest.TestCase):
         self.assertEqual(observed.vl["HCA_01"]["HCA_01_LM_Offset"], 0)
 
     update(1.30, 2, 0)
+    self.assertFalse(state.out.accFaulted)
+
+    # Some radars report a permanent fault on the primary display only.
+    update(2.00, 2, 0, display=7)
+    self.assertFalse(state.out.accFaulted)
+    update(2.20, 7, 0)
+    self.assertFalse(state.out.accFaulted)
+    update(2.21, 2, display=2)
+    update(2.22, 7, display=7, bus=0)
+    self.assertFalse(state.out.accFaulted)
+    update(2.24, 7, display=7, corrupt=True)
+    self.assertFalse(state.out.accFaulted)
+    update(2.26, 7, display=6)
+    self.assertFalse(state.out.accFaulted)
+    update(2.28, 7, 0, display=7)
+    self.assertFalse(state.out.accFaulted)
+    update(2.40, 7, 0, display=0)
+    self.assertFalse(state.out.accFaulted)
+    update(2.42, 2, 0, display=2)
+    self.assertFalse(state.out.accFaulted)
+    update(2.44, 3, 0, display=3)
+    update(2.46, 7, 0, display=7)
     self.assertFalse(state.out.accFaulted)
 
 
@@ -313,3 +346,61 @@ class TestMqbEpsForwarding(unittest.TestCase):
             owns = active and torque != 0 and not (alpha and fault)
             self.assertEqual(sum(addr == 0x9F and bus == 2 for addr, _, bus in sent), int(not aol or owns))
             self.assertEqual(sum(addr == 0x397 and bus == 0 for addr, _, bus in sent), int(not aol or owns))
+
+
+class TestVolkswagenMqbLeadIcon(unittest.TestCase):
+  def test_position_scale(self):
+    # At the radar's reference gap (~4.2 m + 0.9 s) the lead reads ~101; far reads at the radar's maximum
+    assert abs(mqbcan.lead_icon_position(4.16 + 0.90 * 25., 25.) - 118) < 1
+    assert mqbcan.lead_icon_position(150., 25.) == 972
+    # Stopped behind a car is never shown as inside the gap; at speed it can be
+    assert mqbcan.lead_icon_position(2., 0.) == 101
+    assert mqbcan.lead_icon_position(10., 30.) == 34
+
+  def test_position_monotonic(self):
+    # Further away reads further; the same gap at a higher speed reads closer, like the stock radar
+    positions = [mqbcan.lead_icon_position(d, 25.) for d in range(5, 150, 5)]
+    assert positions == sorted(positions)
+    assert mqbcan.lead_icon_position(40., 30.) < mqbcan.lead_icon_position(40., 15.)
+
+  def test_icon_snaps_to_notches_and_glides(self):
+    icon = mqbcan.LeadIcon(0.06)
+    first = icon.update(40., 25.)
+    assert first in mqbcan.LEAD_ICON_NOTCHES  # a new lead is placed directly on a notch
+    # Small changes in distance don't move the icon off its notch
+    for d in (39., 41., 40.5, 39.5):
+      assert icon.update(d, 25.) == first
+    # A clearly further lead moves to a further notch, easing there over a few seconds rather than jumping
+    steps = [icon.update(60., 25.) for _ in range(150)]
+    assert steps[-1] > first
+    assert steps == sorted(steps)
+    assert max(np.diff([first] + steps)) < 67 / 2  # glides, never jumps a whole notch
+    assert steps[-1] in mqbcan.LEAD_ICON_NOTCHES
+    # Losing the lead clears the icon
+    assert icon.update(0., 25.) == 0
+
+  @staticmethod
+  def _sent_lead_distance(lead_visible, lead_distance, enabled=True, upscale=True):
+    CP = CarInterface.get_params(CAR.VOLKSWAGEN_GOLF_MK7, {bus: {} for bus in range(8)}, [], True, False, False)
+    controller = CarController(DBC[CP.carFingerprint], CP)
+    controller.frame = controller.CCP.ACC_HUD_STEP * 200  # a frame that sends ACC_02, after the 1 s display delay
+    CS = SimpleNamespace(out=SimpleNamespace(gasPressed=False, standstill=False, cruiseState=SimpleNamespace(available=True),
+                                             accFaulted=False, steeringPressed=False, steeringTorque=0.0, vEgo=10.0, vEgoRaw=10.0),
+                         upscale_lead_car_signal=upscale, ldw_stock_values={}, gra_stock_values={"COUNTER": 0},
+                         acc_type=0, esp_hold_confirmation=False, eps_stock_values={}, stock_acc_lead_index=0)
+    CC = structs.CarControl(enabled=enabled, longActive=enabled)
+    CC.hudControl.leadVisible = lead_visible
+    controller.hud_lead_distance_m = lead_distance
+    sent = [d for addr, d, bus in controller.update(CC.as_reader(), CS, 0)[1] if addr == 0x30C]
+    return (int.from_bytes(bytes(sent[0]), 'little') >> 24) & 0x3FF
+
+  def test_hud_uses_openpilot_lead(self):
+    assert self._sent_lead_distance(True, 25.0) == mqbcan.LeadIcon(0.06).update(25.0, 10.0)
+    for unavailable in (0.0, float("nan"), float("inf")):
+      assert self._sent_lead_distance(True, unavailable) == 512
+    assert self._sent_lead_distance(False, 25.0) == 0
+    assert self._sent_lead_distance(True, 25.0, upscale=False) == 8  # analogue cluster scale unknown: unchanged
+
+  def test_hud_lead_same_when_not_engaged(self):
+    # The icon follows the lead the same way in standby as when engaged (route 00000042 sat at 512 in standby)
+    assert self._sent_lead_distance(True, 25.0, enabled=False) == self._sent_lead_distance(True, 25.0, enabled=True)

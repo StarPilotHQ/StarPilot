@@ -650,6 +650,117 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         self.assertFalse(ci.CS.out.accFaulted)
         self.assertEqual(ci.CS.out.gasPressed, pressed)
 
+  def test_ascm_launch_echo_requires_receipt_and_fresh_physical_rest(self):
+    from opendbc.car.gm import gmcan
+
+    def sample(first, second, idx):
+      data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([idx])
+      return (0x201, data + bytes([gmcan.pedal_crc(data)]), 0)
+
+    for bus, be, delay, level, tracks, expected in (
+      (128, False, 40, 19, (313, 601), False),
+      (192, False, 40, 19, (313, 601), True),
+      (0, False, 40, 19, (313, 601), True),
+      (128, True, 40, 19, (313, 601), True),
+      (128, False, 130, 19, (313, 601), True),
+      (128, False, 40, 19, None, True),
+      (128, False, 40, 21, (311, 594), False),
+      (128, False, 70, 21, (308, 592), False),
+      (128, False, 121, 21, (311, 594), True),
+      (128, False, 40, 21, None, True),
+      (128, True, 40, 21, (311, 594), True),
+      (128, False, 40, 22, (313, 601), True),
+      (128, False, 40, 21, (370, 710), True),
+      (192, False, 40, 21, (313, 601), True),
+      (128, False, 40, 19, (370, 710), True),
+      (128, False, 40, 19, (512, 980), True),
+    ):
+      ci = CarInterface(volt_ascm_pedal_params(be=be))
+      now = 1_000_000_000
+      for idx in range(3):
+        ci.update([(now + idx * 10_000_000, [sample(313, 601, idx)])])
+      now += 30_000_000
+      ci.update([(now, [(0x200, gmcan.create_volt_ascm_launch(1)[1], bus)])])
+      frames = [(0x1C4, bytes([0, 128, 0, 0, 0, level, 0, 0]), 0)]
+      if tracks:
+        frames.append(sample(*tracks, 3))
+      ci.update([(now + delay * 1_000_000, frames)])
+      self.assertEqual(ci.CS.out.gasPressed, expected, (bus, be, delay, level, tracks))
+
+  def test_f1_pedal_launch_requires_live_feedback_and_ends_after_four_frames(self):
+    for interrupt in ('none', 'missing', 'wrong_counter', 'stale', 'driver', 'brake', 'regen', 'moving', 'cancel',
+                      'plan', 'rest', 'acc_fault', 'echo', 'resume', 'acc_moving', 'no_ecm', 'wheel', 'early_sample', 'timeout', 'unhealthy', 'late_receipt'):
+      with self.subTest(interrupt=interrupt):
+        ci = CarInterface(volt_ascm_pedal_params(be=False))
+        now = 1_000_000_000
+        ci.update([(now, [])])
+        cs = ci.CS
+        cs.camera_pedal_forward = cs.pedal_sensor_healthy = cs.volt_ascm_pedal_reversed = True
+        cs.volt_ascm_rest_samples = 3
+        state = structs.CarState(canValid=True, standstill=True, gearShifter=structs.CarState.GearShifter.drive)
+        state.cruiseState.available = state.cruiseState.standstill = True
+        command = structs.CarControl(enabled=True, longActive=True)
+        command.cruiseControl.resume = True
+        command.actuators.accel = .5
+        ci.CC.camera_pedal_input = SimpleNamespace(update=lambda now: True)
+        ci.CC.volt_sng = True
+        ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now: True)
+        for i in range(-2, 21 if interrupt == 'none' else 5):
+          ci.CC.frame = 4 * (i + 5)
+          now += 40_000_000
+          cs.camera_pedal_sources = cs.volt_sng_sources = ((now, 100_000_000),) * 8
+          cs.pedal_sensor_ts_nanos = now
+          if i % 4 == 1:
+            cs.volt_ascm_launch_ns = now - 36_000_000
+            cs.volt_ascm_launch_counter = 1
+          # A zero sample 10 ms after receipt is too early to rule out feedback.
+          cs.volt_ascm_ecm_ns = now - 26_000_000
+          if i == 4:
+            if interrupt == 'early_sample':
+              cs.volt_ascm_launch_ns = now - 110_000_000
+            state.gasPressed = interrupt == 'driver'
+            state.brakePressed = interrupt == 'brake'
+            state.regenBraking = interrupt == 'regen'
+            state.accFaulted = interrupt == 'acc_fault'
+            state.standstill = interrupt != 'moving'
+            state.cruiseState.standstill = interrupt != 'acc_moving'
+            command.enabled = interrupt != 'cancel'
+            command.cruiseControl.resume = interrupt != 'resume'
+            cs.volt_ascm_echo = interrupt == 'echo'
+            state.canTimeout = interrupt == 'timeout'
+            cs.pedal_sensor_healthy = interrupt != 'unhealthy'
+            if interrupt == 'late_receipt':
+              cs.volt_ascm_launch_ns = now - 9_000_000
+              cs.pedal_sensor_ts_nanos = now - 12_000_000
+              cs.volt_ascm_ecm_ns = now - 5_000_000
+            if interrupt == 'no_ecm':
+              cs.volt_ascm_ecm_ns = now - 170_000_000
+            if interrupt == 'wheel':
+              cs.camera_pedal_rear = (.3732, .4976)
+            if interrupt == 'plan':
+              ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now: False)
+            elif interrupt == 'missing':
+              cs.volt_ascm_launch_ns = 0
+            elif interrupt == 'wrong_counter':
+              cs.volt_ascm_launch_counter = 0
+            elif interrupt == 'stale':
+              cs.pedal_sensor_ts_nanos -= 21_000_000
+            elif interrupt == 'rest':
+              cs.volt_ascm_rest_samples = 0
+          cs.out = state.as_reader()
+          _, sends = ci.apply(command.as_reader(), now)
+          pedal, = [data for addr, data, _ in sends if addr == 0x200]
+          active = i == 0 or (interrupt == 'none' and i in (4, 8, 12))
+          self.assertEqual(bool(pedal[4] & 0x80), active, (interrupt, i))
+          self.assertEqual(pedal[4] & 0xf, (i + 5) % 4)
+          if i < 0:
+            self.assertTrue(next(data for addr, data, _ in sends if addr == 0x2CB)[0] & 1)
+            self.assertEqual(ci.CC.volt_ascm_launch_frames, 0)
+          if active:
+            self.assertEqual(pedal[:4], bytes.fromhex('019b0324'))
+            self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+            self.assertEqual(ci.CC.apply_brake, 0)
+
   def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):
     from opendbc.car.gm import gmcan
 
@@ -670,8 +781,9 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       state.cruiseState.available = True
       command = structs.CarControl(enabled=True, longActive=True)
       command.actuators.accel = .5
-      for scenario in ('override', 'launch', 'brake', 'regen', 'fault', 'stale', 'disabled', 'sng', 'stale_plan', 'manual_resume'):
-        cs.volt_ascm_pedal_reversed = scenario in ('sng', 'stale_plan', 'manual_resume')
+      for scenario in ('override', 'launch', 'volt_launch', 'brake', 'regen', 'fault', 'stale', 'disabled', 'sng', 'stale_plan', 'manual_resume'):
+        cs.volt_ascm_rest_samples = 3 if scenario in ('volt_launch', 'stale_plan', 'manual_resume') else 0
+        cs.volt_ascm_pedal_reversed = scenario in ('volt_launch', 'sng', 'stale_plan', 'manual_resume')
         ci.CC.volt_sng = scenario != 'manual_resume'
         ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now, current=scenario != 'stale_plan': current)
         state.gasPressed = scenario == 'override'
@@ -684,13 +796,46 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         command.enabled = scenario != 'disabled'
         command.longActive = command.enabled and not state.gasPressed
         command.cruiseControl.resume = state.standstill
-        ci.CC.frame = 0
+        ci.CC.frame = 8 if scenario == 'volt_launch' else 0
         _, sends = ci.apply(command.as_reader(), now)
         frames = {a: data for a, data, _ in sends}
-        expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch')
+        expected_acc = scenario in ('stale_plan', 'manual_resume', 'override', 'launch', 'volt_launch')
         self.assertEqual(bool(frames[0x2CB][0] & 1), expected_acc, scenario)
-        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
-        self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
+        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'volt_launch', 'sng', 'stale_plan', 'manual_resume', 'override'))
+        if scenario == 'volt_launch':
+          self.assertEqual(frames[0x200], bytes.fromhex('019b032482cf'))
+          # A rejected launch never reached the pedal. Fill the missing
+          # counter exactly once with zero, then continue the normal cadence.
+          ci.CC.observe_pedal_rejections([(now + 3_000_000, [(0x200, frames[0x200], 192)])])
+          _, recovery = ci.apply(command.as_reader(), now + 10_000_000)
+          self.assertEqual([m for m in recovery if m[0] == 0x200], [gmcan.create_pedal_command(ci.CC.packer_pt, 0, 2)])
+          _, repeated = ci.apply(command.as_reader(), now + 20_000_000)
+          self.assertFalse(any(m[0] == 0x200 for m in repeated))
+          # A second request before ECM feedback must send neutral.
+          ci.CC.frame = 12
+          _, retry = ci.apply(command.as_reader(), now + 40_000_000)
+          self.assertIn(gmcan.create_pedal_command(ci.CC.packer_pt, 0, 3), retry)
+          self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+          self.assertEqual(ci.CC.apply_brake, 0)
+          # The pedal pulse ends before the ECU leaves ACC standstill.
+          for frame, override in ((4, True), (8, False)):
+            state.gasPressed = override
+            command.longActive = not override
+            state.standstill = False
+            state.vEgo = .22
+            cs.camera_pedal_rear = (.79, .79)
+            cs.out = state.as_reader()
+            ci.CC.frame = frame
+            _, follow = ci.apply(command.as_reader(), now + frame * 10_000_000)
+            departure = {a: data for a, data, _ in follow}
+            self.assertTrue(departure[0x2CB][0] & 1)
+            self.assertFalse(departure[0x200][4] & 0x80)
+            self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
+            self.assertEqual(ci.CC.apply_brake, 0)
+          state.vEgo = 0.
+          cs.camera_pedal_rear = (0., 0.)
+        else:
+          self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
         self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
         self.assertEqual(ci.CC.apply_brake, 0)
 
@@ -856,7 +1001,7 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
   def test_actual_parser_keeps_cc_engagement_and_pedal_telemetry_distinct(self):
     from openpilot.selfdrive.car.car_events import CarEvents, EventName
     from itertools import product
-    from opendbc.can import CANPacker, CANParser
+    from opendbc.can import CANPacker
     from opendbc.car import Bus
     from opendbc.car.gm import gmcan
     from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
@@ -871,7 +1016,6 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
         ci = CarInterface(cp)
         configure_controller(ci, params)
         packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
-        output = CANParser(DBC[cp.carFingerprint][Bus.pt], [('GAS_COMMAND', float('nan'))], 0)
         command = structs.CarControl(enabled=True, longActive=not release)
         command.actuators.accel = .5
         loopback = []
@@ -885,7 +1029,7 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
             frames += [packer.make_can_msg('ASCMLKASteeringCmd', 2, {'RollingCounter': tick % 4}),
                        packer.make_can_msg('AEBCmd', 2, {})]
           if not release and tick % 2 == 0:
-            sensor = bytearray.fromhex('0279012a0000')
+            sensor = bytearray.fromhex('0134025c0000')
             sensor[4] = tick // 2 % 16
             sensor[5] = gmcan.pedal_crc(sensor)
             frames.append((0x201, bytes(sensor), 0))
@@ -910,10 +1054,9 @@ class TestVoltCcPedalProfiles(unittest.TestCase):
               self.assertFalse(any(a == 0x200 for a, _, _ in tx))
             else:
               pedal = next(frame for frame in tx if frame[0] == 0x200)
-              output.update([(now, [pedal])])
               self.assertGreater(actuators.gas, 0.)
               self.assertEqual(actuators.brake, 0.)
-              self.assertAlmostEqual(output.vl['GAS_COMMAND']['GAS_COMMAND'] / 255., actuators.gas, delta=.001)
+              self.assertEqual(pedal, gmcan.create_volt_cc_pedal_command(actuators.gas, pedal[1][4] & 0xF))
             if removed:
               self.assertNotIn(0x180, ci.can_parsers[Bus.pt].vl)
               self.assertNotIn(0x180, ci.can_parsers[Bus.cam].vl)

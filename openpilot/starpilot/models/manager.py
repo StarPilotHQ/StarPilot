@@ -21,7 +21,6 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.nav_models import NAV_INFO, NAV_MODELS, NAV_RECOMMENDED
 from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog, catalog_versions, name_key
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
@@ -257,14 +256,15 @@ def preferences(root: Path = ROOT) -> dict:
   return default
 
 
-def artifact_path(model_id: str, root: Path = ROOT, variant: str = "standard") -> Path:
+def artifact_path(model_id: str, root: Path = ROOT, variant: str = "standard", artifact: dict | None = None) -> Path:
   entries = model_entries(root)
   if not isinstance(model_id, str) or model_id not in entries or model_id == BUNDLED_CURRENT:
     raise ModelError("Unknown downloadable model")
   if variant not in ("standard", "amd") or (variant == "amd" and entries[model_id].uses_external_gpu):
     raise ModelError("Unknown model artifact variant")
   if variant == 'amd':
-    artifact = artifact_entry(model_id, catalog(root), variant)
+    if artifact is None:
+      artifact = artifact_entry(model_id, catalog(root), variant)
     if artifact.get('_source_contract') == 'dom_v25_protocol5':
       return root / 'dom-v25' / model_id / artifact['artifact_filename']
   suffix = "amd_" if variant == "amd" else ""
@@ -284,7 +284,7 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
   row = artifact_entry(model_id, entries, variant)
   if "artifact_sha256" not in row:
     return None
-  path = artifact_path(model_id, root, variant)
+  path = artifact_path(model_id, root, variant, row)
   try:
     if path.is_symlink() or not path.is_file() or path.stat().st_size != row["artifact_size"]:
       return None
@@ -293,21 +293,6 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
     return path if digest == row["artifact_sha256"] else None
   except OSError:
     return None
-
-
-BASE_URL = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~/-]*)?\Z")
-
-
-def download_base(model_id: str, generation: str = GENERATION) -> str:
-  """Where a model's files are fetched from: a base named by its bundled catalog row, or the shared bucket."""
-  try:
-    rows = read_json(CATALOG_PATH)["models"]
-    base = next((row.get("artifact_base_url") for row in rows if row.get("id") == model_id), None)
-  except (OSError, ValueError, KeyError, TypeError, AttributeError):
-    base = None
-  if isinstance(base, str) and len(base) <= 512 and BASE_URL.fullmatch(base):
-    return base.rstrip("/")
-  return f"{RESOURCE_URL}/models/{generation}/{model_id}"
 
 
 def jetlink_active_big(listed: list[dict], pick: dict | None) -> tuple[str, str]:
@@ -511,7 +496,7 @@ class ModelManager:
         lock.close()
 
   def _signature(self, mid: str, row: dict, variant: str = "standard") -> tuple | None:
-    path = artifact_path(mid, self.root, variant)
+    path = artifact_path(mid, self.root, variant, row)
     try:
       if row.get("shipped"):
         from openpilot.common.file_chunker import get_existing_chunks
@@ -693,7 +678,7 @@ class ModelManager:
         published = "artifact_sha256" in row
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
-                       "upstreamMaster": row.get("op_master") is True, "navAware": mid in NAV_MODELS, "navInfo": NAV_INFO.get(mid, ""), "navRecommended": mid == NAV_RECOMMENDED,
+                       "upstreamMaster": row.get("op_master") is True,
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,
@@ -966,7 +951,7 @@ class ModelManager:
       with os.fdopen(fd, "wb") as out:
         for piece in pieces:
           generation = 'v25' if entry.get('_source_contract') == 'dom_v25_protocol5' else GENERATION
-          with self.opener(f"{download_base(mid, generation)}/{piece}", timeout=30) as response:
+          with self.opener(f"{RESOURCE_URL}/models/{generation}/{mid}/{piece}", timeout=30) as response:
             while data := response.read(1024 * 1024):
               self._check_cancelled()
               received += len(data)

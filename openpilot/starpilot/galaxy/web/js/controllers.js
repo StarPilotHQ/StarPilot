@@ -1,7 +1,7 @@
 import { abortable } from "./polling.js"
-import { BluetoothTabs } from "./bluetooth-tabs.js"
 import { guardUnload } from "./unload-guard.js"
 import { GxNotice } from "./notice.js"
+import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
@@ -128,7 +128,7 @@ export class ControllersFeed {
 }
 
 export const ControllersPage = {
-  components: { GxNotice, BluetoothTabs },
+  components: { GalaxySelect, GxNotice },
   props: { go: { type: Function, default: path => { location.hash = path } }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   setup(props) {
     const state = reactive({ status: null, busy: false, error: "", draft: null })
@@ -162,6 +162,10 @@ export const ControllersPage = {
   watch: { mode() { this.visibility() } },
   methods: {
     reload() { return this.feed.refresh(true) },
+    assign(index, key) {
+      this.state.draft.slots[index] = key || null
+      return this.save()
+    },
     speed(index, event) {
       const field = event.target, speed = field.value === "" ? null : field.valueAsNumber
       if (speed !== null && (!validSpeed(speed) || speed < this.speedRange[0] || speed > this.speedRange[1])) {
@@ -184,6 +188,7 @@ export const ControllersPage = {
     learn(slot) {
       if (this.canEdit && !this.dirty && integer(slot, 12)) return this.feed.action({ operation: "learn", revision: this.state.status.revision, slot })
     },
+    slotBindings(slot) { return (this.state.status?.bindings || []).filter((binding) => binding.slot === slot) },
     cancel() { if (this.state.status?.learning) return this.feed.action({ operation: "cancel" }) },
     test() { if (this.canEdit) return this.feed.action({ operation: "test", enabled: !this.state.status.testing }) },
     remove(binding) {
@@ -193,9 +198,9 @@ export const ControllersPage = {
   },
   template: `
     <section class="gx-driving" aria-label="Controllers">
-      <header class="gx-settings__header gx-page-header"><div><h2>Controllers</h2><p>Assign buttons and test your connected controllers.</p></div></header>
-      <BluetoothTabs active="controllers" :go="go" />
-    <section class="gx-card gx-controllers" aria-label="Controller Buttons" :inert="state.busy" :aria-busy="state.busy || undefined">
+      <header class="gx-settings__header gx-page-header"><div><h1>Controllers</h1><p>Assign buttons and test your connected controllers.</p></div></header>
+    <div class="gx-stack gx-controllers" :inert="state.busy" :aria-busy="state.busy || undefined">
+    <section class="gx-card" aria-label="Controller Buttons">
       <div class="gx-section__header"><i class="bi bi-controller" aria-hidden="true"></i><span class="gx-section__title">Controller Buttons</span></div>
       <div class="gx-panel gx-stack">
       <p>Assign USB or Bluetooth controller buttons to Quick Select and driving screen actions. This does not control steering, gas, or brakes. Turn off the vehicle to edit.</p>
@@ -206,38 +211,55 @@ export const ControllersPage = {
         </GxNotice>
         <template v-if="state.status?.available">
           <GxNotice v-if="!state.status.editable" tone="warn">Turn off the vehicle to change controller buttons.</GxNotice>
-          <GxNotice v-if="changed" tone="warn">Controller settings changed. Reload before saving.</GxNotice>
-          <GxNotice v-if="dirty" tone="warn">Save these changes before learning or removing buttons.</GxNotice>
-          <div class="gx-driving__actions gx-actions"><button class="gx-btn gx-btn--tonal" type="button" @click="reload">Reload</button></div>
+          <GxNotice v-if="changed" tone="warn">Controller settings changed. Reload before saving.<template #actions><button class="gx-btn gx-btn--tonal" type="button" @click="reload">Reload</button></template></GxNotice>
           <div class="gx-row gx-row--borderless"><div class="gx-row__info"><span class="gx-row__label">Enable assigned controller buttons</span></div>
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Enable assigned controller buttons" v-model="state.draft.enabled" :disabled="!canEdit" @change="save"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
-          <h4>Attached Controllers</h4>
+          <h2>Attached Controllers</h2>
           <p v-if="!state.status.devices.length" class="gx-note">No controller is attached. Plug in a USB controller or <a class="gx-link" href="#/bluetooth">pair in Bluetooth</a>.</p>
           <div v-for="device in state.status.devices" :key="device.id" class="gx-row gx-controllers__row"><div class="gx-row__info"><span class="gx-row__label">{{ device.name }}</span><span class="gx-row__desc">{{ device.bus === 3 ? 'USB' : 'Bluetooth' }}</span></div></div>
-          <h4>Favorite Buttons</h4>
-          <div v-for="slot in favorites" :key="slot.index" class="gx-row gx-controllers__row"><div class="gx-row__info"><span class="gx-row__label">{{ slot.label }}</span>
+          <div class="gx-driving__actions gx-actions"><button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable" @click="test">{{ state.status.testing ? 'Stop test' : 'Test buttons (20s)' }}</button></div>
+          <p v-if="state.status.testing" class="gx-note">Button test shows input without running its action.</p>
+          <GxNotice v-if="state.status.lastPress" tone="info">{{ state.status.lastPress.message }}</GxNotice>
+        </template>
+      </template></div>
+    </section>
+    <template v-if="mode === 'local' && state.status?.available">
+    <section class="gx-card" aria-label="Favorite Buttons">
+      <div class="gx-section__header"><i class="bi bi-star" aria-hidden="true"></i><span class="gx-section__title">Favorite Buttons</span></div>
+      <div class="gx-panel gx-stack">
+          <div v-for="slot in favorites" :key="slot.index" class="gx-controllers__slot">
+          <div class="gx-row gx-controllers__row"><div class="gx-row__info"><span class="gx-row__label">{{ slot.label }}</span>
             <span class="gx-row__desc">{{ slot.key ? 'Available when its control is ready' : 'Not assigned' }}</span></div>
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable || dirty || !!state.status.learning" @click="learn(slot.index)">Learn Button</button></div>
-          <h4>Action Buttons</h4>
-          <div v-for="slot in actions" :key="slot.index" class="gx-row gx-controllers__row"><div class="gx-row__info gx-controllers__selector"><label class="gx-row__label">{{ slot.label }}
-              <select class="gx-field" :aria-label="slot.label + ' action'" v-model="state.draft.slots[slot.index - 3]" :disabled="!canEdit" @change="save">
-                <option :value="null">No action</option><option v-for="option in state.status.options" :key="option.key" :value="option.key">{{ option.section }} · {{ option.label }}</option>
-              </select></label>
+            <p v-if="state.status.learning?.slot === slot.index" class="gx-controllers__learning" role="status">Press a button for {{ slot.label }} within {{ Math.ceil(state.status.learning.expiresIn) }} seconds.
+              <button class="gx-btn gx-btn--text" type="button" @click="cancel">Cancel Learning</button></p>
+            <ul v-if="slotBindings(slot.index).length" class="gx-controllers__bindings" :aria-label="'Buttons learned for ' + slot.label">
+              <li v-for="binding in slotBindings(slot.index)" :key="binding.deviceId + ':' + binding.code"><i class="bi bi-dpad" aria-hidden="true"></i><span>{{ binding.name }} · Button {{ binding.code }}</span>
+                <button class="gx-btn gx-btn--text" type="button" :aria-label="'Remove ' + binding.name + ' button ' + binding.code + ' from ' + slot.label" :disabled="!editable || dirty" @click="remove(binding)">Remove</button></li></ul>
+          </div>
+      </div>
+    </section>
+    <section class="gx-card" aria-label="Action Buttons">
+      <div class="gx-section__header"><i class="bi bi-lightning" aria-hidden="true"></i><span class="gx-section__title">Action Buttons</span></div>
+      <div class="gx-panel gx-stack">
+          <div v-for="slot in actions" :key="slot.index" class="gx-controllers__slot">
+          <div class="gx-row gx-controllers__row"><div class="gx-row__info gx-controllers__selector"><label class="gx-row__label">{{ slot.label }}
+              <GalaxySelect class="gx-field" :aria-label="slot.label + ' action'" :value="state.draft.slots[slot.index - 3] ?? ''" :disabled="!canEdit" @change="assign(slot.index - 3, $event.target.value)">
+                <option value="">No action</option><option v-for="option in state.status.options" :key="option.key" :value="option.key">{{ option.section }} · {{ option.label }}</option>
+              </GalaxySelect></label>
               <label v-if="state.draft.slots[slot.index - 3] === setSpeedKey">Target speed ({{ state.status.speedUnit || 'mph' }})
                 <input class="gx-field" type="number" :min="speedRange[0]" :max="speedRange[1]" step="1" :aria-label="slot.label + ' target speed'"
                   :value="state.draft.speeds[slot.index - 3] ?? ''" :disabled="!canEdit" @change="speed(slot.index - 3, $event)">
               </label></div>
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable || dirty || !!state.status.learning" @click="learn(slot.index)">Learn Button</button></div>
-          <p v-if="state.status.learning" role="status">Press a button for {{ state.status.slots[state.status.learning.slot].label }} within {{ Math.ceil(state.status.learning.expiresIn) }} seconds.
-            <button class="gx-btn gx-btn--tonal" type="button" @click="cancel">Cancel Learning</button></p>
-          <div class="gx-driving__actions gx-actions"><button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable" @click="test">{{ state.status.testing ? 'Stop test' : 'Test buttons (20s)' }}</button></div>
-          <p v-if="state.status.testing" class="gx-note">Button test shows input without running its action.</p>
-          <GxNotice v-if="state.status.lastPress" tone="info">{{ state.status.lastPress.message }}</GxNotice>
-          <h4>Learned Buttons</h4><p v-if="!state.status.bindings.length" class="gx-note">No buttons learned yet.</p>
-          <div v-for="binding in state.status.bindings" :key="binding.deviceId + ':' + binding.code" class="gx-row gx-controllers__row">
-            <div class="gx-row__info"><span class="gx-row__label">{{ binding.name }}</span><span class="gx-row__desc">Button {{ binding.code }} · {{ state.status.slots[binding.slot].label }}</span></div>
-            <button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable || dirty" @click="remove(binding)">Remove</button></div>
-        </template>
-      </template></div>
-    </section></section>`,
+            <p v-if="state.status.learning?.slot === slot.index" class="gx-controllers__learning" role="status">Press a button for {{ slot.label }} within {{ Math.ceil(state.status.learning.expiresIn) }} seconds.
+              <button class="gx-btn gx-btn--text" type="button" @click="cancel">Cancel Learning</button></p>
+            <ul v-if="slotBindings(slot.index).length" class="gx-controllers__bindings" :aria-label="'Buttons learned for ' + slot.label">
+              <li v-for="binding in slotBindings(slot.index)" :key="binding.deviceId + ':' + binding.code"><i class="bi bi-dpad" aria-hidden="true"></i><span>{{ binding.name }} · Button {{ binding.code }}</span>
+                <button class="gx-btn gx-btn--text" type="button" :aria-label="'Remove ' + binding.name + ' button ' + binding.code + ' from ' + slot.label" :disabled="!editable || dirty" @click="remove(binding)">Remove</button></li></ul>
+          </div>
+      </div>
+    </section>
+    </template>
+    </div></section>`,
 }

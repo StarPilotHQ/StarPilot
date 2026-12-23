@@ -37,9 +37,27 @@ public:
 };
 class DebugPanda : public Panda {
 public:
-  explicit DebugPanda(std::unique_ptr<DebugHandle> handle) : Panda(std::move(handle), cereal::PandaState::PandaType::CUATRO) {}
+  explicit DebugPanda(std::unique_ptr<DebugHandle> handle, uint32_t offset = 0)
+    : Panda(std::move(handle), cereal::PandaState::PandaType::CUATRO, offset) {}
 };
 void test_debug_transport() {
+  using Type = cereal::PandaState::PandaType;
+  for (auto type : {Type::RED_PANDA, Type::RED_PANDA_V2, Type::DOS, Type::TRES, Type::CUATRO}) {
+    for (uint32_t offset : {0, PANDA_BUS_OFFSET}) {
+      for (bool c3 : {false, true}) {
+        auto handle = std::make_unique<DebugHandle>();
+        auto *io = handle.get();
+        DebugPanda board(std::move(handle), offset);
+        board.hw_type = type;
+        const bool skip = c3 && offset != 0 && (type == Type::RED_PANDA || type == Type::RED_PANDA_V2);
+        io->payload = "debug";
+        CHECK(board.serial_read(DebugHandle::deadline, c3) == (skip ? "" : "debug"));
+        CHECK(io->calls == (skip ? 0 : 2));
+        CHECK(io->writes == 0);
+      }
+    }
+  }
+
   auto handle = std::make_unique<DebugHandle>(); auto *io = handle.get();
   DebugPanda panda(std::move(handle));
   io->payload = std::string(83, 'a') + "Temporary fault occurred: 0x00000004\r\n";

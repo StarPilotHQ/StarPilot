@@ -11,6 +11,7 @@ import sys
 
 from openpilot.common.params import Params, ParamKeyType, UnknownKeyName
 from openpilot.common.version import terms_version, training_version
+from openpilot.starpilot.car import brake_lights
 from openpilot.starpilot.schema_cache import CACHE_KEYS, inspect_cache
 from openpilot.tools.lib.logreader import LogReader, ReadMode, parse_direct, parse_indirect
 from openpilot.tools.lib.route import SegmentRange
@@ -122,7 +123,10 @@ def seed_param(params: Params, key: str, raw: bytes) -> bool:
   try:
     kind = params.get_type(key)
     if kind == ParamKeyType.BYTES:
-      if key not in CACHE_KEYS or inspect_cache(key, raw).status != "valid":
+      if key == brake_lights.KEY:
+        if not brake_lights.valid_saved(raw):
+          return False
+      elif key not in CACHE_KEYS or inspect_cache(key, raw).status != "valid":
         return False
       value = raw
     elif kind == ParamKeyType.BOOL:

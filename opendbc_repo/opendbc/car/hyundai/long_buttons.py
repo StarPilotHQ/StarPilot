@@ -18,8 +18,13 @@ def qualified(cp):
 
 
 class LongCruiseButtons:
-  def __init__(self, *, track_main):
+  def __init__(self, *, track_main, engage_main=False):
     self.track_main = track_main
+    self.engage_main = engage_main
+    self.main_engage = False
+    self.engaged = False
+    self.raw_button = Buttons.NONE
+    self.pause_resume = False
     self.main_on = False
     self.adaptive_held = False
     self.normal_held = False
@@ -34,9 +39,17 @@ class LongCruiseButtons:
   def observe(self, samples):
     cruise, main = [], []
     self.button_enable = self.main_seen = self.normal_seen = False
-    cancel_seen = False
+    cancel_seen = main_enable = False
     for adaptive, normal, button in samples:
       adaptive, normal, button = bool(adaptive), bool(normal), int(button)
+      if self.engage_main and button == Buttons.CANCEL:
+        if self.raw_button != Buttons.CANCEL:
+          self.pause_resume = self.main_on and not self.engaged and not adaptive and not normal
+      else:
+        self.pause_resume = False
+      self.raw_button = button
+      if self.pause_resume:
+        button = Buttons.RES_ACCEL
       any_main = adaptive or normal
       self.main_seen |= any_main
       self.normal_seen |= normal
@@ -45,9 +58,18 @@ class LongCruiseButtons:
         main.append((int(adaptive), int(self.adaptive_held)))
         if adaptive:
           self.main_on = not self.main_on
+          self.main_engage = self.engage_main and self.main_on
+      if normal or button != Buttons.NONE:
+        self.main_engage = False
+      release = self.main_engage and self.adaptive_held and not adaptive
+      if not adaptive:
+        self.main_engage = False
+      main_enable = release or (main_enable and not any_main and button == Buttons.NONE)
       if button != self.button:
         cruise.append((button, self.button))
-      if any_main or button == Buttons.CANCEL or self.blocked or (self.track_main and not self.main_on):
+      if release:
+        self.blocked = False
+      elif any_main or button == Buttons.CANCEL or self.blocked or (self.track_main and not self.main_on):
         self.blocked = any_main or button != Buttons.NONE
       elif button != self.button and self.button in (Buttons.SET_DECEL, Buttons.RES_ACCEL):
         self.button_enable = True
@@ -55,6 +77,7 @@ class LongCruiseButtons:
       self.adaptive_held, self.normal_held = adaptive, normal
     if self.main_seen or cancel_seen:
       self.button_enable = False
+    self.button_enable |= main_enable
     self.cruise_transitions, self.main_transitions = tuple(cruise), tuple(main)
 
   def available(self, source_available):

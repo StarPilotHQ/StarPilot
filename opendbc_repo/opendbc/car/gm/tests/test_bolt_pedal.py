@@ -323,9 +323,9 @@ class TestBoltPedalMessages(unittest.TestCase):
       self.assertFalse(state.pedal_sensor_healthy)
 
   def test_real_parser_sensor_curve_and_fault_recovery(self):
-    for candidate in PEDAL_BOLT_CAR:
-      with self.subTest(candidate=candidate):
-        cp = params(candidate, True, True)
+    for candidate, removed in ((candidate, removed) for candidate in PEDAL_BOLT_CAR for removed in (False, True)):
+      with self.subTest(candidate=candidate, removed=removed):
+        cp = params(candidate, True, True, removed=removed)
         state = CarState(cp)
         parsers = state.get_can_parsers(cp)
         state.update(parsers)
@@ -339,10 +339,8 @@ class TestBoltPedalMessages(unittest.TestCase):
 
         parsers[Bus.pt].update([(1_170_000_000, [self.sensor(packer, 30., 0, state=8)])])
         out = state.update(parsers)
-        expected = candidate == CAR.CHEVROLET_BOLT_CC_2022_2023
-        self.assertEqual(state.pedal_sensor_healthy, expected)
-        if expected:
-          self.assertTrue(out.gasPressed)
+        self.assertTrue(state.pedal_sensor_healthy)
+        self.assertTrue(out.gasPressed)
 
         for counter, kwargs in ((9, {"state": 1}), (10, {"other_track": 1000.}), (11, {"bad_crc": True})):
           parsers[Bus.pt].update([(1_000_000_000 + counter * 20_000_000,

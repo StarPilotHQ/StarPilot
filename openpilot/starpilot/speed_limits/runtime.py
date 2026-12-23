@@ -387,7 +387,7 @@ class Runtime:
     considered = sel.select_limit(observations, policy).considered
     if self._offered not in considered:
       self._seen.clear()  # nothing offered yet, or its source was switched off: every current number is new
-    fresh = dict.fromkeys(sel.Source, acc.Observation(acc.ObservationKind.ABSENT))
+    fresh = None
     for source in considered:
       observation = observations[source]
       candidate = observation.candidate
@@ -395,11 +395,14 @@ class Runtime:
         self._seen.pop(source, None)  # only the dashboard reports "no sign"; its next number is new
       elif observation.kind is acc.ObservationKind.VALID and candidate is not None and candidate.speed_mps != self._seen.get(source):
         self._seen[source] = candidate.speed_mps
+        if fresh is None:
+          fresh = dict.fromkeys(sel.Source, acc.Observation(acc.ObservationKind.ABSENT))
         fresh[source] = observation
     # Saved source order only breaks ties between numbers that arrive together.
-    newest = sel.select_limit(fresh, policy).selected_source
-    if newest is not None:
-      self._offered = newest
+    if fresh is not None:
+      newest = sel.select_limit(fresh, policy).selected_source
+      if newest is not None:
+        self._offered = newest
     if self._offered in considered:
       return replace(policy, mode=sel.SelectionMode.ORDERED, slots=(self._offered, None))
     return policy
@@ -592,6 +595,10 @@ class Runtime:
     result = comp.step(self.state, frame)
     self.state = result.state
     self.advance.observe(result)
+    # A preview can supply a different limit for adoption than the one on the current road.
+    current_selection = result.selection
+    if current_selection is None or frame.adoption_observations is not None:
+      current_selection = sel.select_limit(frame.observations, frame.selection_policy)
     if not result.errors and result.acceptance is not None:
       accepted = self.state.acceptance.accepted
       encounter = self.advance.encounter
@@ -599,11 +606,11 @@ class Runtime:
       if result.acceptance.history_write is not None and not provisional:
         self.history_limit = accepted
       elif accepted is not None and accepted != self.history_limit and result.selection is not None:
-        current = sel.select_limit(frame.observations, frame.selection_policy).observation.candidate
+        current = current_selection.observation.candidate
         if current is not None and current == result.selection.observation.candidate and current.speed_mps == accepted.candidate.speed_mps:
           self.history_limit = accepted
     if self.state.acceptance.presentation is None and self.advance.encounter is not None:
-      current = sel.select_limit(frame.observations, frame.selection_policy).observation.candidate
+      current = current_selection.observation.candidate
       if current is not None and (self.current_presentation is None or self.current_presentation.candidate != current):
         identity = self.state.acceptance.next_presentation_id
         self.current_presentation = acc.Presentation(identity, current)
@@ -617,7 +624,7 @@ class Runtime:
       self.ledger = completed.state
     command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None
     result = replace(result, state=self.state)
-    message = self._message(now_ns, result, sm, frame)
+    message = self._message(now_ns, result, sm, frame, current_selection)
     if action_result is not None and action_result.status == 'resolved':
       self._ui_receipt = (request.sequence_id, str(message.slcState.actionStatus)) if request is not None else None
       state = message.slcState
@@ -712,12 +719,11 @@ class Runtime:
     record.targetMps = target
     return command
 
-  def _message(self, now_ns: int, result: comp.Result, sm, frame: comp.Frame):
+  def _message(self, now_ns: int, result: comp.Result, sm, frame: comp.Frame, current_selection: sel.Selection):
     message = messaging.new_message("slcState")
     message.logMonoTime = now_ns
     message.valid = not result.errors
     state = message.slcState
-    current_selection = sel.select_limit(frame.observations, frame.selection_policy)
     state.sessionId = self.session_id
     # Display metadata is copied from the same qualified inputs used by selection.
     enabled_sources = (set(self.settings.selection.slots) if self.settings.selection.mode == sel.SelectionMode.ORDERED
