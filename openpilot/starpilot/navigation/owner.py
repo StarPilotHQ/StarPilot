@@ -408,8 +408,6 @@ class NavigationOwner:
     result['arrivalSpots'] = document['arrivalSpots']
     from openpilot.starpilot.navigation.phone import phone_navigation_status
     result['phoneNavigationStatus'] = phone_navigation_status()
-    from openpilot.starpilot.system.phone_projection.guidance_status import read_status as carplay_status
-    result['carplayGuidance'] = carplay_status()
     from openpilot.starpilot.gps.phone import phone_gps_status
     result['phoneGps'] = phone_gps_status()
     # Home and Work lead, then places in the order they were saved.
@@ -698,8 +696,6 @@ class NavigationOwner:
     result = self._change(update, expected_revision, authorized, preserve_active=set(patch) <= ROUTE_AVOIDANCES.keys() | KEEPS_ACTIVE | {'phoneNavigation'})
     if patch.get('arrivalSpots') is False:
       ArrivalSpots(self.root).clear()
-    if 'phoneNavigation' in patch:
-      self._params_handle().put_bool('CarPlayGuidance', patch['phoneNavigation'], block=True)
     if 'token' in patch:
       with self._tile_lock:
         self._tiles.clear()

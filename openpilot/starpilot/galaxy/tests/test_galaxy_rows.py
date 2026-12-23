@@ -143,8 +143,6 @@ def test_navigation_marks_only_the_slowdown_setting():
   assert status(nav) == {**nav, "slowdownAlphaLong": True}
   settings.alpha_long_off_recent = lambda: False
   assert status(nav) == nav
-  settings.phone_turn_help_recent = lambda: False
-  assert status(nav) == {**nav, "phoneTurnHelp": False}
 
 
 def test_status_polls_reuse_a_recent_answer_and_saves_do_not():
