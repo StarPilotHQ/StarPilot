@@ -17,6 +17,7 @@ ACTION_AGE_NS = 250_000_000
 STEP_NS = 200_000_000
 BUTTON_SEND_AGE_NS = 10_000_000
 ACK_NS = 450_000_000
+MAP_GAP_NS = 1_500_000_000
 ADJUSTMENT_NS = 8_000_000_000
 
 
@@ -29,6 +30,7 @@ class Adjustment:
     self.retried = False
     self.identity = None
     self.last_action = 0
+    self.map_resume_until = 0
     self.expected = 0
     self.previous = 0
     self.sent_at = 0
@@ -110,27 +112,54 @@ class Adjustment:
       action = int(limit.acceptedMonoTime)
     identity = None
     speed, target = int(scc['VSetDis']), 0
-    if (card.slc_control_enabled and current(card.sm, 'controlsState', now) and
-        not card.sm['controlsState'].forceDecel and ready(cs, cc) and not cs.cruiseState.standstill and
-        not cs.cruiseState.nonAdaptive and not cs.buttonEvents and not cc.cruiseControl.cancel and
-        not cc.cruiseControl.resume and not cc.cruiseControl.override and
-        0 < scc_ns <= now <= scc_ns + 60_000_000 and scc['ACCMode'] == 1 and
-        0 < button_ns <= now <= button_ns + 40_000_000 and 0 < units_ns <= now <= units_ns + 1_000_000_000 and
-        not any(buttons[name] for name in ('CRUISE_BUTTONS', 'ADAPTIVE_CRUISE_MAIN_BTN', 'NORMAL_CRUISE_MAIN_BTN',
-                                           'LDA_BTN', 'LEFT_PADDLE', 'RIGHT_PADDLE')) and
-        limit is not None and limit.hasAcceptedAdjustedLimit and limit.hasPresentationAdjustedLimit and not limit.acceptedIsPreview and
+    eligible = (card.slc_control_enabled and current(card.sm, 'controlsState', now) and
+                not card.sm['controlsState'].forceDecel and ready(cs, cc) and not cs.cruiseState.standstill and
+                not cs.cruiseState.nonAdaptive and not cs.buttonEvents and not cc.cruiseControl.cancel and
+                not cc.cruiseControl.resume and not cc.cruiseControl.override and
+                0 < scc_ns <= now <= scc_ns + 60_000_000 and scc['ACCMode'] == 1 and
+                0 < button_ns <= now <= button_ns + 40_000_000 and 0 < units_ns <= now <= units_ns + 1_000_000_000 and
+                not any(buttons[name] for name in ('CRUISE_BUTTONS', 'ADAPTIVE_CRUISE_MAIN_BTN', 'NORMAL_CRUISE_MAIN_BTN',
+                                                   'LDA_BTN', 'LEFT_PADDLE', 'RIGHT_PADDLE')))
+    if not eligible:
+      self.map_resume_until = 0
+      return self.step(now, None, action, speed, target)
+    unit = CV.KPH_TO_MS if state.is_metric else CV.MPH_TO_MS
+    # A brief map gap can interrupt a confirmed run. Observe SCC acknowledgments
+    # while paused, but never send from the retained limit or renew its deadline.
+    if self.retry_missed_step and self.identity is not None and limit is None:
+      gap = physical_actions._state(card.sm, now)
+      if (gap is not None and str(gap.source) == 'none' and str(gap.observationKind) == 'unknown' and
+          gap.hasAccepted and gap.hasCeiling and gap.hasAcceptedAdjustedLimit and not gap.hasPending and
+          not gap.driverOverrideActive and not gap.acceptedIsPreview and not gap.upcomingBoundaryId and
+          not gap.wheelAdoptMonoTime and gap.acceptedSource == Source.MAP and
+          gap.acceptedMonoTime == self.last_action and 0 < gap.acceptedAdjustedLimit <= V_CRUISE_MAX * CV.KPH_TO_MS and
+          (not self.awaiting or now <= self.sent_at + ACK_NS)):
+        if not self.map_resume_until:
+          self.map_resume_until = now + MAP_GAP_NS
+        if now <= self.map_resume_until:
+          target = round(gap.acceptedAdjustedLimit / unit)
+          identity = (str(gap.sessionId), int(gap.acceptedMonoTime), str(Source.MAP), 0, '',
+                      card.slc_source_floor_ns, state.is_metric, target, gap.acceptedSpeedLimit, gap.acceptedAdjustedLimit)
+          return self.step(now, identity, 0, speed, target, send_window=False)
+    if self.map_resume_until:
+      if (now > self.map_resume_until or limit is None or not limit.hasCeiling or limit.driverOverrideActive or
+          limit.hasPending or not limit.hasAccepted):
+        self.identity = None
+      self.map_resume_until = 0
+    if (limit is not None and limit.hasAcceptedAdjustedLimit and limit.hasPresentationAdjustedLimit and not limit.acceptedIsPreview and
         not limit.upcomingBoundaryId and limit.acceptedSource == limit.source and str(limit.source) != Source.ONLINE and
         (str(limit.source) != Source.VISION or 0 < limit.sourceObservedMonoTime <= now <= limit.sourceValidUntilMonoTime) and
         abs(limit.acceptedAdjustedLimit - limit.presentationAdjustedLimit) <= 0.02 and
         abs(limit.acceptedSpeedLimit - limit.speedLimit) <= 0.02 and
         (not action or card.slc_source_floor_ns < action) and
         (not wheel_action or abs(limit.wheelAdoptTargetMps - limit.acceptedAdjustedLimit) <= 0.02)):
-      unit = CV.KPH_TO_MS if state.is_metric else CV.MPH_TO_MS
       target = round(limit.acceptedAdjustedLimit / unit)
       if (get_minimum_set_speed(state.is_metric) <= min(speed, target) and
           max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
         identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
                     str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
+        if self.retry_missed_step and limit.source == Source.MAP:
+          identity += (limit.acceptedSpeedLimit, limit.acceptedAdjustedLimit)
     send_window = now - button_ns <= BUTTON_SEND_AGE_NS
     if self.retry_missed_step:
       send_window = send_window and card.CI.CC.frame >= self.next_button_frame
