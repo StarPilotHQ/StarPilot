@@ -799,11 +799,11 @@ class Ioniq6TorquePolicy:
     highway = clip_scalar((speed - 10.0) / 17.0, 0.0, 1.0)
     # Give short freeway corrections less initial authority without slowing release.
     freeway = clip_scalar((speed - 25.0) / 6.0, 0.0, 1.0)
-    alpha = self.dt / (self.dt + 0.035 + 0.12 * highway + 0.045 * freeway)
+    alpha = self.dt / (self.dt + 0.035 + 0.135 * highway + 0.037 * freeway)
     filtered = previous + alpha * (torque - previous)
     self.correction_torque = min(max(filtered, min(0.0, torque)), max(0.0, torque))
     # Fade out on larger turns and bound the change even during a fast turn-in.
-    knee = 0.45 - 0.34 * highway
+    knee = 0.45 - 0.34 * highway + 0.01 * freeway
     weight = (0.6 + 0.3 * highway + 0.07 * freeway) * clip_scalar(2.0 - abs(torque) / knee, 0.0, 1.0)
     limit = 0.04 + 0.02 * freeway
     return torque + weight * clip_scalar(self.correction_torque - torque, -limit, limit)
