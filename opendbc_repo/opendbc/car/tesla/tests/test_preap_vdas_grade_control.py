@@ -40,14 +40,17 @@ STEADY_MEAN_TOLERANCE_MPS2 = 0.12
 STEADY_PEAK_TOLERANCE_MPS2 = 0.18
 STEADY_SPEED_DRIFT_MPS = 2.5
 PHYSICAL_RAIL_MARGIN_DI = 0.25
-ROUTE_PLANT_PEDAL_DI_BP = [-5.0, -2.0, 0.0, 3.0, 8.0, 15.0, 22.0, 27.0, 35.0, 50.0]
-ROUTE_PLANT_NET_ACCEL_BP = [-1.05, -0.62, -0.50, -0.36, 0.0, 0.50, 1.15, 1.65, 2.10, 2.45]
+# This car at 20 m/s with the current pedal calibration (routes 00000070, 0000007b-0000007e, 2026-12-19/20): median
+# DI_pedalPos per 0.25 m/s^2 bin of grade-corrected acceleration. The earlier map (coast at 8 DI, -0.5 m/s^2 at 0 DI)
+# predates the current calibration. Below 4.6 DI and above 26 DI the map is extrapolated.
+ROUTE_PLANT_PEDAL_DI_BP = [-5.0, 0.0, 4.6, 6.8, 9.0, 10.8, 14.8, 17.6, 20.0, 22.0, 24.0, 26.0, 35.0, 50.0]
+ROUTE_PLANT_NET_ACCEL_BP = [-1.55, -1.50, -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.50, 0.75, 1.0, 1.8, 2.45]
 ROUTE_INITIAL_TARGET_MPS2 = -0.57
 ROUTE_PEAK_TARGET_MPS2 = 0.75
 ROUTE_TARGET_RAMP_UP_S = 6.25
 ROUTE_TARGET_HOLD_S = 2.50
 ROUTE_TARGET_RAMP_DOWN_S = 2.25
-ROUTE_INITIAL_PEDAL_DI = -1.85
+ROUTE_INITIAL_PEDAL_DI = 10.3  # the plant's pedal for ROUTE_INITIAL_TARGET_MPS2
 ROUTE_SPEED_MPS = 20.0
 ROUTE_PEAK_ACCEL_LIMIT_MPS2 = 1.00
 ROUTE_UNCERTAIN_PEAK_ACCEL_LIMIT_MPS2 = 1.10

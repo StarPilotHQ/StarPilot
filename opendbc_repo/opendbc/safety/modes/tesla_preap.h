@@ -282,7 +282,13 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
             }
             if (tesla_preap_belt_latched) {
               if (tesla_preap_pedal_configured) {
-                pcm_cruise_check(true);
+                // A heartbeat drop can clear controls while leaving the previous cruise edge latched.
+                if (!brake_pressed && !relay_malfunction && tesla_preap_pedal_feedback_ready(microsecond_timer_get())) {
+                  if (!controls_allowed) {
+                    cruise_engaged_prev = false;
+                  }
+                  pcm_cruise_check(true);
+                }
               } else if (!brake_pressed && !relay_malfunction) {
                 // Each validated physical MAIN edge is a separate cruise request.
                 enter_controls();
