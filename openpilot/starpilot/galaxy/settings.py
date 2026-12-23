@@ -17,6 +17,7 @@ from typing import Protocol, cast
 from openpilot.starpilot.galaxy import tesla_vehicle_text
 from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner, AGGRESSIVE_COOLING_KEY
+from openpilot.starpilot.ui.torque_feature import valid_torque_step
 from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
 from openpilot.starpilot.galaxy.restart_needs import PendingRestarts, tracked as restart_tracked
@@ -1085,7 +1086,7 @@ class SettingsGateway:
         if not math.isfinite(number) or not row.minimum <= number <= row.maximum:
           raise SettingsChanged("Value outside setting range")
         steps = (number - row.minimum) / row.step
-        if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-7):
+        if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-7) and not valid_torque_step(row, number):
           raise SettingsChanged("Value does not match setting step")
         selected = str(number)
       elif row.choices:
