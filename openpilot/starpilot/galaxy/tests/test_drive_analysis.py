@@ -319,6 +319,14 @@ class DriveAnalysisTest(unittest.TestCase):
     self.assertEqual((result['aolSeconds'], result['aolPercent']), (1.0, 50.0))
     self.assertEqual((result['engagedSeconds'], result['engagedPercent']), (.5, 25.0))
     self.assertEqual(result['distanceMeters'], 20)
+    self.assertEqual(result['takeovers'], 1)
+
+  def test_disengaging_while_stopped_is_not_a_takeover(self):
+    events = [*self.sample(BASE, 10, True), *self.sample(BASE + 500_000_000, 0, True), *self.sample(BASE + 1_000_000_000, 0, False),
+              event('sentinel', BASE + 1_000_000_000, type='endOfRoute')]
+    result = analyze_route(self.root, selection(write(self.root, 0, events)), permitted=lambda: True)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual(result['takeovers'], 0)
 
   def test_gapped_control_does_not_invalidate_existing_statistics(self):
     events = [item for index in range(5) for item in self.sample(BASE + index * 500_000_000, 10, True)]

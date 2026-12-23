@@ -29,6 +29,7 @@ from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing,
 from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
+from openpilot.starpilot.galaxy.home_link import MAX_PUBLISH, HomeMailbox, home_status, navigation_view, predicted_destination
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
 from openpilot.starpilot.galaxy.drive_history import DriveHistory, DriveHistoryUnavailable, SegmentInUse, SegmentMissing, recording_details
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
@@ -263,6 +264,21 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.weather_source = weather_source
       return weather_source.sample()
   vehicle_display = DeviceStateSource(evidence_source)
+  home_mailbox = HomeMailbox()
+
+  def read_home_status():
+    def part(read):
+      try:
+        value = read()
+        return value if isinstance(value, dict) else {}
+      except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+        return {}
+    def prediction():
+      return predicted_destination(navigation_owner().root)
+    return home_status(device=device_identity.value(), vehicle=part(vehicle_display.sample),
+                       navigation=part(lambda: navigation_view(navigation_owner())), prediction=part(prediction) or None,
+                       system=part((monitor_summary or monitor_source).sample), drives=part(lambda: statistics_owner().last_drive()),
+                       requests=home_mailbox.pending())
 
   def context_source(params):
     from openpilot.starpilot.galaxy.settings import LiveContextSource
@@ -1434,6 +1450,18 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           result = drive_owner().snapshot()
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/home/status':
+        if self.require_session():
+          status = read_home_status()
+          if self.require_session():
+            self.json(200, status)
+      elif path == '/api/home/box':
+        if self.require_session():
+          try:
+            query = parse_qs(urlsplit(self.path).query, max_num_fields=1)
+            self.json(200, home_mailbox.box(query.get('phone', [''])[0]))
+          except ValueError:
+            self.json(400, {'error': 'Invalid phone'})
       elif path == '/api/device/state':
         if self.require_session():
           state = vehicle_display.sample()
@@ -1958,7 +1986,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
-                      '/api/drive-state/action',
+                      '/api/drive-state/action', '/api/home/publish', '/api/home/request',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
         return
@@ -1966,7 +1994,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                            '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
                            '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
-                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
+                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/home/', '/api/sentry/', '/api/crash-reports/')) and
           not self.require_session()):
         return
       if self.headers.get('Transfer-Encoding') is not None or \
@@ -1977,7 +2005,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         size = int(self.headers.get('Content-Length', ''))
       except ValueError:
         size = -1
-      max_size = (256 * 1024 if path == '/api/settings/restore' else 320 * 1024 if path == '/api/navigation/phone-trip' else
+      max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
+                  320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
                   17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
       if not 0 < size <= max_size:
@@ -2103,6 +2132,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return
       if path.startswith('/api/replay/'):
         replay_api.post(self, path, payload)
+        return
+      if path in ('/api/home/publish', '/api/home/request'):
+        try:
+          self.json(200, home_mailbox.publish(payload) if path.endswith('/publish') else home_mailbox.request(payload))
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except LookupError as error:
+          self.json(409, {'error': str(error), 'code': 'home_offline'})
+        except BlockingIOError as error:
+          self.json(429, {'error': str(error)})
         return
       if path == '/api/companion/location':
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():
