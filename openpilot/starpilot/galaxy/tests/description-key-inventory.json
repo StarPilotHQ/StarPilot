@@ -229,6 +229,7 @@
   "longdev:stop_accel",
   "longdev:stop_speed",
   "longdev:stopping_rate",
+  "model_input:spz_polaris_thuban:aggressive:longitudinal",
   "pc_blend_ratio_high_C_UI_curv",
   "pc_blend_ratio_low_C_UI_curv",
   "pip:format:1344x760",
