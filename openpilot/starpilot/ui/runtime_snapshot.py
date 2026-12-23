@@ -257,27 +257,6 @@ _ALERT_TRANSPORT_TIMEOUT_NS = 5_000_000_000  # Upstream selfdriveState display t
 _ALERT_CRITICAL_TIMEOUT_NS = 10_000_000_000
 
 
-def carnival_recovery_notice(cp, car, drive_id, now_ns):
-  from openpilot.starpilot.car.hyundai import carnival_refusal_notice
-  if not (drive_id > 0 and car is not None and car.canValid and not car.canTimeout and car.standstill and
-          cp.openpilotLongitudinalControl and not cp.pcmCruise and len(cp.safetyConfigs) == 1 and
-          cp.safetyConfigs[0].safetyParam in (0x20b4, 0x28b4)):
-    return OnroadAlert()
-  try:
-    stamp = int(carnival_refusal_notice().read_text())
-  except (OSError, ValueError):
-    return OnroadAlert()
-  if not drive_id <= stamp <= now_ns:
-    return OnroadAlert()
-  if str(car.gearShifter) == "park":
-    detail = "Stay in Park for factory cruise restart"
-  elif str(car.gearShifter) == "drive" and car.brakePressed:
-    detail = "Park safely to restart with factory cruise"
-  else:
-    return OnroadAlert()
-  return OnroadAlert(AlertSize.MID, "Alpha Long unavailable", detail, alert_type="carnivalRecovery/permanent")
-
-
 def current_alert(sm: Any, now_ns: int, *, after_frame: int) -> OnroadAlert:
   """Keep an admitted alert until an explicit clear or upstream transport timeout."""
   try:
@@ -923,9 +902,6 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
-    if (alert.size == AlertSize.NONE and replay is None and getattr(cp, 'carFingerprint', '') == 'KIA_CARNIVAL_2025' and
-        selfdrive is not None and not selfdrive.enabled and control is not None and not control.latActive and not control.longActive):
-      alert = carnival_recovery_notice(cp, car, drive_id, now_ns)
     previous_turn, self._turn_notice = self._turn_notice, None
     if (stopped_timer_profile == "compact" and known_axes and aol_active and not display_long_active
         and not getattr(display_selfdrive, 'enabled', True) and alert.size == AlertSize.NONE

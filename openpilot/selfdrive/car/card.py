@@ -1662,11 +1662,6 @@ class Car(VehicleKeepalive):
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
         if classic.outcome is Outcome.STOCK_RESTART_PENDING:
           cloudlog.error("Carnival ADAS rejected Alpha Long (0x22), waiting for factory cruise in Park")
-          from openpilot.starpilot.car.hyundai import carnival_refusal_notice
-          try:
-            carnival_refusal_notice().write_text(str(time.monotonic_ns()))
-          except OSError:
-            cloudlog.exception("Cannot publish Carnival parked recovery notice")
           self.publish_sendcan([], valid=False)
           return
       elif mixed is not None and mixed.pending_target:

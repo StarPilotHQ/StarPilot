@@ -20,8 +20,3 @@ def carnival_startup(cp, requested):
       cp.safetyConfigs[0].safetyParam == 0x20B4 and carnival_stock_hold().exists()):
     return stock_copy(cp), False
   return cp, requested
-
-
-def carnival_refusal_notice() -> Path:
-  # Advisory only. Never use this timestamp as authorization to switch profiles.
-  return carnival_stock_hold().with_suffix(".refused")
