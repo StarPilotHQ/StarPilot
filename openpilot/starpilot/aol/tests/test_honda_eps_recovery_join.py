@@ -652,26 +652,36 @@ def test_stopped_stock_civic_can_use_fresh_lateral_source_after_prior_axis_expir
   assert sd.aol_published_input_proof[3] == NOW + 30_000_000
 
 
-@pytest.mark.parametrize('profile', ['pedal', 'nidec', 'bosch', 'radarless', 'combined'])
+@pytest.mark.parametrize('profile', ['pedal', 'nidec', 'bosch', 'radarless', 'combined', 'canfd', 'alt_radar',
+                                     'bosch_alpha', 'radarless_alpha', 'alt_radar_alpha'])
 @pytest.mark.parametrize('braking', [False, True])
 @pytest.mark.parametrize('veto', ['', 'permanent', 'no_eps', 'cancel', 'inventory', 'expired', 'main', 'timeout', 'long_mismatch', 'no_override', 'critical'])
-def test_override_eps_clears_before_denial_expires(profile, braking, veto):
+@pytest.mark.parametrize('late_denial', [False, True])
+@pytest.mark.parametrize('release', ['held', 'wheel_first', 'event_first', 'both'])
+def test_override_eps_clears_before_denial_expires(profile, braking, veto, late_denial, release):
   from opendbc.car import gen_empty_fingerprint
   from opendbc.car.honda.interface import CarInterface
   from opendbc.car.honda.tests.test_stock_aol import final_cp
   from opendbc.car.honda.values import CAR
   from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
   from openpilot.starpilot.tests.test_ford_reverse_intent import sample
+  from openpilot.starpilot.car.honda.aol import policy_for
 
   combined = profile == 'combined'
   if profile in ('pedal', 'combined'):
     fp = gen_empty_fingerprint()
     fp[0].update({0x1A3: 8, 0x201: 6})
     cp = CarInterface.get_params(CAR.HONDA_ODYSSEY, fp, [], False, False, False)
-    cp.safetyConfigs[0].safetyParam |= 544
   else:
-    cp = final_cp({'nidec': CAR.HONDA_CIVIC, 'bosch': CAR.HONDA_CIVIC_BOSCH, 'radarless': CAR.HONDA_CIVIC_2022}[profile])
-  cp.alternativeExperience = 32
+    candidates = {'nidec': CAR.HONDA_CIVIC, 'bosch': CAR.HONDA_CIVIC_BOSCH, 'radarless': CAR.HONDA_CIVIC_2022,
+                  'canfd': CAR.HONDA_CRV_6G, 'alt_radar': CAR.HONDA_ODYSSEY_5G_MMR}
+    cp = final_cp(candidates[profile.removesuffix('_alpha')], alpha=profile.endswith('_alpha'))
+    if profile.endswith('_alpha'):
+      assert cp.openpilotLongitudinalControl
+  policy = policy_for(cp)
+  cp.safetyConfigs[-1].safetyParam |= policy.safety_param_addition
+  cp.alternativeExperience = policy.alternative_experience_addition
+  assert policy_for(cp).ordinary_axis_ack_required
   state = structs.CarState(canValid=True, gearShifter='drive', vEgo=8., steeringPressed=True, brakePressed=braking)
   state.cruiseState.available = True
   feedback = TransportPauseFeedback(cp)
@@ -700,7 +710,7 @@ def test_override_eps_clears_before_denial_expires(profile, braking, veto):
   assert not observe_sample(initial, NOW)
   stamp = NOW + 10_000_000
   state.steerFaultTemporary = veto != 'no_eps'
-  denied, native = peers(NOW, stamp, 2, allowed=False)
+  denied, native = peers(NOW, NOW if late_denial else stamp, 2, allowed=late_denial and veto != 'no_eps')
   failed = observe_sample(denied, stamp)
   assert not output(state, native).lateral_active
   if veto == 'no_eps' or combined and braking:
@@ -708,13 +718,22 @@ def test_override_eps_clears_before_denial_expires(profile, braking, veto):
     return
   assert not failed
   state.steerFaultTemporary = False
+  if late_denial:
+    # Host steering resumes for a frame on the grant from before the EPS pulse.
+    echo, _ = peers(stamp + 5_000_000, NOW, 3)
+    assert not observe_sample(echo, stamp + 5_000_000)
+  state.steeringPressed = release not in ('wheel_first', 'both')
   state.steerFaultPermanent = veto == 'permanent'
   state.canTimeout = veto == 'timeout'
   state.cruiseState.available = veto != 'main'
   if veto == 'cancel':
     state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
   now = stamp + (201_000_000 if veto == 'expired' else 10_000_000)
-  cleared, native = peers(now, stamp if veto != 'expired' else now, 3, active=False, allowed=False)
+  cleared, native = peers(now, now if late_denial or veto == 'expired' else stamp, 4, active=False, allowed=False)
+  if release in ('event_first', 'both') and veto not in ('critical', 'no_override'):
+    events = cleared.messages['onroadEvents'].as_builder()
+    events.onroadEvents = [e.to_dict() for e in events.onroadEvents if str(e.name) != 'steerOverride']
+    cleared.messages['onroadEvents'] = events.as_reader()
   if veto == 'long_mismatch':
     native_change(cleared, native, longitudinalAllowed=not combined)
   elif veto == 'no_override':
@@ -725,12 +744,16 @@ def test_override_eps_clears_before_denial_expires(profile, braking, veto):
     native_change(cleared, native, pandaInventory=(replace(native.pandaInventory[0], hardwareSerial='other'),))
   failed = observe_sample(cleared, now)
   assert not output(state, native).lateral_active
-  assert feedback.honda_eps_retained_native_ns == (0 if veto else stamp)
+  assert feedback.honda_eps_retained_native_ns == (0 if veto else native.observedMonoTime)
   if not veto:
     assert not failed
-    recovered, grant = peers(now + 10_000_000, now + 10_000_000, 4)
+    recovered, grant = peers(now + 10_000_000, now + 10_000_000, 5)
     assert not observe_sample(recovered, now + 10_000_000)
     assert output(state, grant).lateral_active
+    assert feedback.honda_eps_intent is None
+    unrelated, _ = peers(now + 20_000_000, now + 20_000_000, 6, allowed=False)
+    observe_sample(unrelated, now + 20_000_000)
+    assert not feedback.honda_eps_retained_native_ns
 
 
 @pytest.mark.parametrize('axis_first', [True, False])

@@ -1329,6 +1329,11 @@ class TransportPauseFeedback(HondaTransportPause):
         self.ordinary_warning_qualified = any(event.softDisable for event in sm['onroadEvents'])
         self.sequence, self.signature = int(axis.sequence), signature
         return False
+      # Observe fresh Honda grants even when brake recovery consumes this sample.
+      honda_eps_retained = False
+      if brand == 'honda' and current and continuity:
+        from openpilot.starpilot.aol.temporary_steering import retain_honda_eps_intent
+        honda_eps_retained = retain_honda_eps_intent(self, sm, cp, cs, axis, now_ns, latched=latched, producer=intent_producer_session)
       if current and continuity and self._temporary_host_intent_current(sm, cp, cs, axis, stamp, now_ns,
           latched=latched, producer=intent_producer_session):
         if brand == 'mazda' and not axis.lateralActive:
@@ -1355,10 +1360,6 @@ class TransportPauseFeedback(HondaTransportPause):
         if retain_paused_restriction(self, sm, cp, cs, axis, stamp, now_ns, latched=latched, producer=intent_producer_session):
           self.sequence, self.signature = int(axis.sequence), signature
           return False
-      honda_eps_retained = False
-      if brand == 'honda' and current and continuity:
-        from openpilot.starpilot.aol.temporary_steering import retain_honda_eps_intent
-        honda_eps_retained = retain_honda_eps_intent(self, sm, cp, cs, axis, now_ns, latched=latched, producer=intent_producer_session)
       if current and continuity and self._temporary_steering_intent_current(sm, cp, cs, axis, stamp, now_ns,
           latched=latched, producer=intent_producer_session, signature=signature):
         self.sequence, self.signature = int(axis.sequence), signature

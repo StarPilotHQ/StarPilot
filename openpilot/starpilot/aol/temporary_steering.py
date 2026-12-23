@@ -304,13 +304,19 @@ def retain_honda_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, prod
   inventory = (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory), longitudinal)
   if (not cs.steerFaultTemporary and axis.nativeAcknowledged and axis.desiredLateral and
       axis.lateralActive and native.requestedLateral and native.lateralAllowed):
+    # A fast host recovery can still be echoing the pre-fault Panda grant.
+    if known is not None and min(native.observedMonoTime, axis.sourceCarStateMonoTime) <= known[2]:
+      return False
     feedback.honda_eps_grant = (producer, epoch, axis.sourceCarStateMonoTime, inventory)
     feedback.honda_eps_intent = None
     return False
-  # The EPS can clear between two Panda reports. Join only a witnessed driver
-  # override to its denial, without treating steering input as a grant.
-  if not fit and (not axis.nativeAcknowledged or not cs.steeringPressed or not any(
-      e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in events) or
+  # The driver can release the wheel before the denial arrives. Only a
+  # witnessed override can start or extend the physical EPS observation.
+  override = cs.steeringPressed and any(
+    e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in events)
+  if not fit and (not axis.nativeAcknowledged or
+      known is None and not override or
+      any(e.name == log.OnroadEvent.EventName.steerOverride and not e.overrideLateral for e in events) or
       any(e.name == log.OnroadEvent.EventName.speedTooLow for e in events)):
     return False
   if known is None:
@@ -322,7 +328,7 @@ def retain_honda_eps_intent(feedback, sm, cp, cs, axis, now_ns, *, latched, prod
   else:
     if inventory != known[3]:
       return False
-    source_ns = now_ns if cs.steerFaultTemporary else known[2]
+    source_ns = now_ns if cs.steerFaultTemporary and (fit or override) else known[2]
   feedback.honda_eps_intent = (producer, epoch, source_ns, inventory)
   if native.requestedLateral and not native.lateralAllowed:
     feedback.honda_eps_retained_native_ns = native.observedMonoTime
