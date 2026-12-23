@@ -32,6 +32,10 @@ from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, EngagementA
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
 from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
 from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
+from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
+from openpilot.starpilot.spot_monitor.warning_source import SpotWarningSource
+from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
@@ -278,6 +282,9 @@ class SelfdriveD:
     self.blindspot_alert_settings = (self.params.get_bool("LoudBlindspotAlert"),
                                     self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                     self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
+
+    self.vasm_warning_source = SpotWarningSource()
+    self.vasm_saved = read_vasm_preferences(self.params)
 
     car_recognized = self.CP.brand != 'mock'
 
@@ -1428,6 +1435,16 @@ class SelfdriveD:
     now_ns = time.monotonic_ns()
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
+    visual_warning = (False, False)
+    vasm = getattr(self, 'vasm_saved', None)
+    if hasattr(self, 'vasm_warning_source'):
+      vasm_enabled = ((loud or without_lateral) and vasm is not None and vasm.readable and vasm.valid and
+                      vasm.preferences.enabled and self.sm['deviceState'].started and
+                      CS.canValid and not CS.canTimeout and CS.gearShifter in FORWARD_GEARS)
+      pair = clock_pair_ns() if vasm_enabled else None
+      visual_warning = self.vasm_warning_source.sample(
+        enabled=pair is not None, settings_fingerprint=vasm.fingerprint if pair is not None else "",
+        now_mono_ns=pair[0] if pair is not None else 0, now_boot_ns=pair[1] if pair is not None else 0)
     side_detector_only = False
     if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
       from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
@@ -1436,7 +1453,7 @@ class SelfdriveD:
                                 lane_change_blocked=EventName.laneChangeBlocked in self.events.names, now_ns=now_ns,
                                 car_ns=getattr(self, 'aol_car_state_log_ns', 0),
                                 car_valid=getattr(self, 'conditional_car_state_valid', False),
-                                mute_at_standstill=mute_at_standstill)
+                                mute_at_standstill=mute_at_standstill, visual_warning=visual_warning)
     if blindspot is not None:
       alerts = [alert for alert in alerts if alert.alert_type != 'laneChangeBlocked/warning']
       self.AM.alerts.pop('laneChangeBlocked/warning', None)
@@ -2802,6 +2819,7 @@ class SelfdriveD:
       self.blindspot_alert_settings = (self.params.get_bool("LoudBlindspotAlert"),
                                       self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                       self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
+      self.vasm_saved = read_vasm_preferences(self.params)
       self.departure_alert_settings = (self.params.get_bool("GreenLightAlert"), self.params.get_bool("LeadDepartingAlert"))
       self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
       self.refresh_saved_driving_mode(time.monotonic_ns())
