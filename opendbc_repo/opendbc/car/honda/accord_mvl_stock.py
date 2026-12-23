@@ -11,7 +11,9 @@ def qualified(cp):
           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hondaBosch and
           cp.safetyConfigs[0].safetyParam == (80 | int(bool(cp.flags & HondaFlags.BOSCH_ALT_BRAKE))) and
           not int(cp.flags) & ~(int(CAR.HONDA_ACCORD_11G.config.flags) |
-                                int(HondaFlags.BOSCH_ALT_BRAKE | HondaFlags.BOSCH_EXT_HUD | HondaFlags.HAS_BSM)))
+                                # HYBRID: the Accord Hybrid (0x184 on the powertrain bus) is the same 11G platform
+                                int(HondaFlags.BOSCH_ALT_BRAKE | HondaFlags.BOSCH_EXT_HUD | HondaFlags.HAS_BSM |
+                                    HondaFlags.HYBRID)))
 
 
 class AccordMvlStock:
