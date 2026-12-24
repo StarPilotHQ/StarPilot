@@ -93,26 +93,6 @@ class NavigationHttpTest(NavigationHttpFixture):
                                   cookie=self.local_cookie)[0], 200)
     self.assertIsNone(read_phone_navigation(time.monotonic_ns(), self.phone_navigation.path))
 
-  def test_carplay_setup_requires_sign_in_and_checks_files(self):
-    from openpilot.starpilot.system.carplay_guidance.settings import Layout
-    from openpilot.starpilot.system.carplay_guidance.tests.fake_iphone import make_credentials
-    temporary = tempfile.TemporaryDirectory()
-    self.addCleanup(temporary.cleanup)
-    layout = Layout(Path(temporary.name) / 'store', Path(temporary.name) / 'status.json')
-    path = '/api/navigation/carplay'
-    def save(key, certificate):
-      return {'action': 'save', 'key': base64.b64encode(key).decode(), 'certificate': base64.b64encode(certificate).decode()}
-    key, certificate = make_credentials()
-    with patch.object(Layout, 'default', classmethod(lambda cls: layout)):
-      self.assertEqual(self.request(path)[0], 401)
-      self.assertEqual(self.request(path, payload=save(key, certificate))[0], 401)
-      self.assertEqual(self.request(path, cookie=self.local_cookie)[1]['files'], 'missing')
-      status, body, _ = self.request(path, payload=save(key + b'\n' * 12000, certificate), cookie=self.local_cookie)
-      self.assertEqual((status, body['files']), (200, 'saved'))
-      status, body, _ = self.request(path, payload=save(key, make_credentials()[1]), cookie=self.local_cookie)
-      self.assertEqual((status, body['error']), (400, 'The certificate does not belong to the key'))
-      self.assertTrue(self.request(path, payload={'action': 'enable', 'enabled': True}, cookie=self.local_cookie)[1]['enabled'])
-
   def test_map_tiles_recheck_authentication_after_provider(self):
     def tile(*args):
       self.pairing.unpair()

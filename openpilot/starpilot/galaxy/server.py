@@ -108,7 +108,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 starport_client=None, navigation=None, offline_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
-                spotify_setup=None, carplay_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
+                spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
                 live_camera=None, replay_channel=None, phone_navigation=None,
                 phone_notifications=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
@@ -329,7 +329,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   uniden_lock = threading.Lock()
   starport_setup_source = starport_setup
   spotify_setup_source = spotify_setup
-  carplay_setup_source = carplay_setup
   starport_client_source = starport_client
   starport_source_lock = threading.Lock()
   starport_registry_source = None
@@ -521,13 +520,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                                           enable_bluetooth=enable_bluetooth)
         server.starport_setup_source = starport_setup_source
     return starport_setup_source
-
-  def carplay_owner():
-    nonlocal carplay_setup_source
-    if carplay_setup_source is None:
-      from openpilot.starpilot.galaxy.carplay_setup import CarplaySetup
-      carplay_setup_source = CarplaySetup()
-    return carplay_setup_source
 
   def spotify_owner():
     nonlocal spotify_setup_source
@@ -1230,16 +1222,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           result = offline_maps_owner().snapshot()
         except (OSError, ValueError, RuntimeError):
           self.json(503, {'error': 'Offline maps are unavailable'})
-        else:
-          if self.require_session():
-            self.json(200, result)
-      elif path == '/api/navigation/carplay':
-        if not self.require_session():
-          return
-        try:
-          result = carplay_owner().snapshot()
-        except (OSError, ValueError, RuntimeError):
-          self.json(503, {'error': 'CarPlay guidance is unavailable'})
         else:
           if self.require_session():
             self.json(200, result)
@@ -1972,7 +1954,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
-                      '/api/navigation/carplay',
                       '/api/drive-state/action',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
@@ -1995,7 +1976,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       max_size = (256 * 1024 if path == '/api/settings/restore' else 320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
                   17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else
-                  48 * 1024 if path == '/api/navigation/carplay' else
                   16384 if path == '/api/companion/notification' else 4096)
       if not 0 < size <= max_size:
         self.json(413, {'error': 'Invalid request size'})
@@ -2388,24 +2368,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': str(error)})
         except OSError:
           self.json(503, {'error': 'Offline maps could not be saved. Try again shortly.'})
-        else:
-          if self.settings_session() == identity:
-            self.json(200, result)
-          else:
-            self.json(401, {'error': 'Sign in to Galaxy'})
-        return
-      if path == '/api/navigation/carplay':
-        identity = self.settings_session()
-        if identity is None:
-          self.json(401, {'error': 'Sign in to Galaxy'})
-          return
-        from openpilot.starpilot.galaxy.carplay_setup import SetupRejected as CarplayRejected
-        try:
-          result = carplay_owner().action(payload)
-        except CarplayRejected as error:
-          self.json(400, {'error': str(error)})
-        except OSError:
-          self.json(503, {'error': 'CarPlay settings could not be saved. Try again shortly.'})
         else:
           if self.settings_session() == identity:
             self.json(200, result)
