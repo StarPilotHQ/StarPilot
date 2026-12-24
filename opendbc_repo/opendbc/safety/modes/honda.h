@@ -266,6 +266,11 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     .inactive_speed = 0,
   };
 
+  // The Clarity's own ACC camera sends up to 320 on COMPUTER_BRAKE_HYBRID
+  const LongitudinalLimits HONDA_NIDEC_HYBRID_LONG_LIMITS = {
+    .max_brake = 320,
+  };
+
   bool tx = true;
 
   if ((msg->addr == 0x6CD5554U) || (msg->addr == 0x6CD5557U) || (msg->addr == 0xF31AA54U)) {
@@ -296,7 +301,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     if ((honda_brake_value(msg, !honda_hybrid_brake) != 0) ||
         (hybrid_pump != (honda_hybrid_brake && (brake > 0))) ||
         (honda_hybrid_brake && (GET_BIT(msg, 8U) || (GET_BIT(msg, 16U) != (brake > 0)))) ||
-        longitudinal_brake_checks(brake, HONDA_NIDEC_LONG_LIMITS)) {
+        longitudinal_brake_checks(brake, honda_hybrid_brake ? HONDA_NIDEC_HYBRID_LONG_LIMITS : HONDA_NIDEC_LONG_LIMITS)) {
       tx = false;
     }
     if (honda_fwd_brake) {

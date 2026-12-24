@@ -155,7 +155,7 @@ raise SystemExit(0 if accepted else 1)
         else:
           self.safety.set_controls_allowed(allowed)
         for value in range(1024):
-          self.assertEqual(brake(value), value == 0 or (allowed and value <= 255), (word, allowed, value))
+          self.assertEqual(brake(value), value == 0 or (allowed and value <= 320), (word, allowed, value))
       self.assertFalse(brake(1, COMPUTER_BRAKE=1))
       self.assertFalse(brake(1, BRAKE_PUMP_REQUEST_HYBRID=False))
       self.assertFalse(brake(0, BRAKE_PUMP_REQUEST_HYBRID=True))
@@ -173,9 +173,13 @@ raise SystemExit(0 if accepted else 1)
         self.assertFalse(brake(1))
         self.assertTrue(brake(0))
       self.safety.set_alternative_experience(0)
-    self.init(32)
-    self.safety.set_controls_allowed(True)
-    self.assertFalse(brake(1))
+    # every other Nidec keeps COMPUTER_BRAKE and its 255
+    for word in (0, 4, 32, 36):
+      self.init(word)
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(brake(1))
+      for value, ok in ((255, True), (256, False), (320, False)):
+        self.assertEqual(self.tx(tx_packer.make_can_msg("BRAKE_COMMAND", 0, {"COMPUTER_BRAKE": value, "COMPUTER_BRAKE_REQUEST": 1})), ok, (word, value))
 
   def test_all_zero_commands_finish_without_native_memory_faults(self):
     self._assert_callbacks_finish((32, 36))
