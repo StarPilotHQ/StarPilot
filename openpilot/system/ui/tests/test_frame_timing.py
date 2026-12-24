@@ -122,12 +122,52 @@ def test_screen_off_clears_stale_timing_without_render_or_warning(frame, monkeyp
   warning.assert_not_called()
 
 
+def test_screen_off_polls_at_a_low_rate(frame, monkeypatch):
+  app, _, _, _ = frame
+  app._should_render = False
+  sleeps = []
+  monkeypatch.setattr(application.time, "sleep", sleeps.append)
+  assert next(app.render()) == (False, 0.0, 0.0)
+  assert sleeps == [1 / application.SCREEN_OFF_FPS]
+
+
 def test_timing_warning_retains_existing_rate_limit(frame):
   app, _, _, warning = frame
   app.frame_timing = application.FrameTiming(1, 2, 3, 4, 5, 6)
   app._monitor_fps()
   app._monitor_fps()
   warning.assert_called_once()
+
+
+def test_fps_monitor_accepts_the_paced_rate(frame):
+  app, _, _, warning = frame
+  app.set_paced_fps(10)
+  app._monitor_fps()
+  warning.assert_not_called()
+  app.set_paced_fps(None)
+  app._monitor_fps()
+  warning.assert_called_once_with("FPS dropped below 60: 10")
+
+
+def test_ui_pacing_uses_the_current_alert_and_touch(frame, monkeypatch):
+  from openpilot.selfdrive.ui import ui
+
+  app, _, _, _ = frame
+  alerts = ui.log.SelfdriveState.AlertSize
+  state = SimpleNamespace(started=True, sm={"selfdriveState": SimpleNamespace(alertSize=alerts.none)})
+
+  def update():
+    state.sm["selfdriveState"].alertSize = alerts.full
+
+  state.update = update
+  monkeypatch.setattr(ui, "refresh_local_timezone", Mock())
+  monkeypatch.setattr(ui, "gui_app", app)
+  monkeypatch.setattr(ui, "ui_state", state)
+  monkeypatch.setattr(ui, "device", SimpleNamespace(awake=True))
+  app._mouse.get_events.return_value = [SimpleNamespace(slot=0)]
+  pacing = Mock()
+  assert next(app.render(before_frame=lambda: ui.update_frame(pacing=pacing)))[0]
+  pacing.wait.assert_called_once_with(onroad=True, alert=True, touched=True)
 
 
 def test_fps_debug_enables_phase_diagnostics_without_restarting(frame, monkeypatch):
@@ -180,6 +220,7 @@ def test_ui_poll_precedes_every_frame_including_wake(frame, monkeypatch, awake):
   app, _, _, _ = frame
   app._should_render = awake
   events = []
+  monkeypatch.setattr(ui, "refresh_local_timezone", Mock())
   monkeypatch.setattr(application.time, "sleep", lambda _: None)
   monkeypatch.setattr(ui, "gui_app", app)
   monkeypatch.setattr(ui, "ui_state", SimpleNamespace(update=lambda: events.append("messages"), ignition=True))
@@ -216,6 +257,7 @@ def test_projection_bookmark_is_saved_once_without_rendering_starpilot(frame, mo
 
   app, _, _, _ = frame
   app._should_render = awake
+  monkeypatch.setattr(ui, "refresh_local_timezone", Mock())
   monkeypatch.setattr(application.time, "sleep", lambda _: None)
   monkeypatch.setattr(application.rl, "window_should_close", Mock(side_effect=[False, False, True]))
   monkeypatch.setattr(ui, "gui_app", app)

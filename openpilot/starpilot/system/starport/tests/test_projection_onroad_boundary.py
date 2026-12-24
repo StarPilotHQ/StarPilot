@@ -6,10 +6,11 @@ import ast
 from dataclasses import dataclass
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).parents[1]
@@ -58,6 +59,50 @@ class FakeGraphics:
 
 
 class TestProjectionOnroad(unittest.TestCase):
+  def test_stream_lease_requires_a_rendered_camera_and_live_delivery(self):
+    from openpilot.starpilot.system.starport.projection_map_lease import lease_is_fresh
+    from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseWriter
+
+    native, _ = self.dependencies()
+    directory = TemporaryDirectory()
+    self.addCleanup(directory.cleanup)
+    lease = StreamLeaseWriter(str(Path(directory.name) / 'lease'))
+    streaming = Mock(return_value=True)
+    with patch.object(projection, 'StreamLeaseWriter', return_value=lease):
+      view = projection.ProjectionOnroad(dependencies=native, streaming=streaming)
+    self.addCleanup(view.close)
+    native.ui_state.started = True
+    view.camera.frame = None
+    view.onroad.render = Mock(side_effect=lambda _: setattr(view, 'camera_stream', 0))
+    view.render()
+    assert not lease_is_fresh(lease.path)
+    streaming.assert_not_called()
+
+    view.camera.frame = object()
+    view.render()
+    assert lease_is_fresh(lease.path)
+
+    streaming.return_value = False
+    view.render()
+    assert not lease_is_fresh(lease.path)
+
+    streaming.return_value = True
+    view.render()
+    assert lease_is_fresh(lease.path)
+    native.ui_state.started = False
+    view.render()
+    assert not lease_is_fresh(lease.path)
+
+    native.ui_state.started = True
+    view.render()
+    assert lease_is_fresh(lease.path)
+    view.clear_stream_lease()
+    assert not lease_is_fresh(lease.path)
+    view.render()
+    assert lease_is_fresh(lease.path)
+    view.close()
+    assert not lease_is_fresh(lease.path)
+
   def test_jetlink_feed_follows_placement_and_drive_and_closes(self):
     from openpilot.starpilot.system.starport.projection_layout import default_layout_for_viewport
     from openpilot.starpilot.models.jetlink_status import JetlinkStatus

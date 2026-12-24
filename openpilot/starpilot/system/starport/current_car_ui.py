@@ -190,7 +190,8 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     watcher = ProjectionLayoutWatcher(viewport, display_seed=comma_display_seed)
     layout = ProjectionOnroad(viewport=viewport, customization=watcher.load(),
                               certificate_days=certificate_days_left(), layout_watcher=watcher,
-                              reconnect_notice=reconnect_notice.take())
+                              reconnect_notice=reconnect_notice.take(),
+                              streaming=producer.recently_sent)
     resources.callback(layout.close)
     watcher.start()
     resources.callback(watcher.close)
@@ -309,6 +310,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
       if pending is None:
         touch.drain()
         layout.cancel_touch()
+        layout.clear_stream_lease()
         if readback.pending:
           readback.release()
         if sampler is not None:
