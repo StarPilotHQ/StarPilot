@@ -115,7 +115,11 @@ class NidecInterceptor:
       if 0. < speed < 5.:
         # Carry the bounded assist through the rolling deficit before PID headroom returns.
         demand = np.interp(gas, [.2, .3], [0., 1.]) * np.interp(speed, [2.3, 3.], [0., 1.])
-        assist = .15 * min(speed, 1., (5. - speed) / (4. - 2.5 * demand))
+        # Once moving, reach the existing cap sooner only for a large tracking error.
+        ramp = speed
+        if .25 < speed < 1. and not brake_applied and CC.actuators.longControlState == LongCtrlState.pid:
+          ramp += (speed - .25) * np.interp(gas_error, [.5, .8], [0., 1.5])
+        assist = .15 * min(ramp, 1., (5. - speed) / (4. - 2.5 * demand))
         ceiling = .9 + .5 * demand
         shortfall = np.clip(min(gas_error, ceiling - CS.out.aEgo) / .4, 0., 1.)
         gas += min(.025, gas * assist * shortfall) / gas_mult

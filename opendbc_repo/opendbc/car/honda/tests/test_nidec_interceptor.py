@@ -303,3 +303,31 @@ def test_hybrid_brake_layout_and_pedal_exclusion(identity, pedal):
           assert raw == 0
       if addr == 0x200 and hybrid:
         assert data[:4] == bytes(4) and not data[4] & 128
+
+
+def test_odyssey_pedal_after_breakaway():
+  from opendbc.car.honda.carcontroller import compute_gb_honda_nidec
+
+  owner = NidecInterceptor(factory(CAR.HONDA_ODYSSEY))
+  cc = structs.CarControl(longActive=True)
+  cc.actuators.longControlState = "pid"
+  cs = SimpleNamespace(out=SimpleNamespace(gasPressed=False, brakePressed=False))
+
+  def assist(speed, actual, request, brake_applied=False):
+    cs.out.vEgo, cs.out.aEgo = speed, actual
+    cc.actuators.accel = request
+    gas, brake = compute_gb_honda_nidec(request, speed)
+    command = owner.update(cc, cs, gas, brake, 0., brake_applied=brake_applied)
+    return (command - gas * (.4 + .06 * speed)) / gas
+
+  assert assist(0., 0., 1.6) == pytest.approx(0.)
+  assert assist(.25, .35, 1.35) == pytest.approx(.15 * .25)
+  assert assist(.55, .45, 1.3) == pytest.approx(.15)
+  gas, _ = compute_gb_honda_nidec(1.35, .55)
+  assert assist(.55, .45, 1.35) * gas == pytest.approx(.025)
+  assert assist(.55, .45, 1.35, brake_applied=True) == pytest.approx(.15 * .55)
+  assert assist(.55, .45, .9) == pytest.approx(.15 * .55)
+  assert assist(.55, .95, 1.35) == pytest.approx(0.)
+  assert assist(1., .45, 1.2) == pytest.approx(.15)
+  cc.actuators.longControlState = "starting"
+  assert assist(.55, .45, 1.35) == pytest.approx(.15 * .55)
