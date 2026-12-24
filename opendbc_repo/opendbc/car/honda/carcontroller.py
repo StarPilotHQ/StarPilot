@@ -5,7 +5,7 @@ from opendbc.car import ACCEL_MAX_TAKEOFF
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
-from opendbc.car.honda import hondacan
+from opendbc.car.honda import clarity_brake, hondacan, pcm_acc
 from opendbc.car.honda.accord_mvl_stock import AccordMvlStock, qualified as mvl_stock_qualified
 from opendbc.car.honda.modified_civic_steering import ModifiedCivicSteering
 from opendbc.car.honda.nidec_interceptor import NidecInterceptor, create_command, qualified as interceptor_qualified
@@ -107,6 +107,9 @@ class CarController(CarControllerBase):
     self.bosch_learning_params = None
     self.nidec_interceptor = NidecInterceptor(CP) if interceptor_qualified(CP) else None
     self.interceptor_learning_params = None
+    self.hybrid_brake = clarity_brake.hybrid_brake(CP)
+    self.keep_pcm_acc = pcm_acc.qualified(CP)
+    self.standstill_hold = pcm_acc.StandstillHold()
     self.accord_mvl_stock = AccordMvlStock() if mvl_stock_qualified(CP) else None
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.modified_civic_steering = (ModifiedCivicSteering() if CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH and
@@ -181,15 +184,22 @@ class CarController(CarControllerBase):
     hud_control = CC.hudControl
     hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
     pcm_cancel_cmd = CC.cruiseControl.cancel
+    if self.keep_pcm_acc:
+      # carstate hides the PCM's ACC from openpilot, so the cancel on disengage is sent from here
+      pcm_cancel_cmd = CS.pcm_acc_active and not CC.enabled
     if self.bosch_longitudinal is not None:
       self.bosch_longitudinal.observe_orientation(CC.orientationNED)
 
     if CC.longActive:
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, self.CP)
+      if self.keep_pcm_acc:
+        brake = self.standstill_hold.update(brake, CS.out.standstill, actuators.longControlState == LongCtrlState.stopping,
+                                            CS.out.vEgo)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
+      self.standstill_hold.reset()
 
     # *** rate limit steer ***
     if _projection is not None:
@@ -251,7 +261,7 @@ class CarController(CarControllerBase):
     # msgs, is it other cars too?
     if self.nidec_interceptor is not None or not CC.longActive:
       pcm_speed = 0.0
-      pcm_accel = int(0.0)
+      pcm_accel = pcm_acc.hud_gas(CS.out.vEgo) if self.keep_pcm_acc and CC.longActive else 0
     elif self.CP.flags & HondaFlags.NIDEC_ALT_PCM_ACCEL:
       pcm_speed_V = [0.0,
                      np.clip(CS.out.vEgo - 3.0, 0.0, 100.0),
@@ -294,17 +304,21 @@ class CarController(CarControllerBase):
           can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                         self.stopping_counter, self.CP, gas_force=gas_force, braking=braking))
         else:
-          apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
-          apply_brake = int(np.clip(apply_brake * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
+          brake_fraction = float(np.clip(self.brake_last - wind_brake, 0.0, 1.0))
+          if self.hybrid_brake:
+            apply_brake = clarity_brake.brake_command(brake_fraction, CS.out.vEgo)
+          else:
+            apply_brake = int(np.clip(brake_fraction * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
           pump_on, self.last_pump_ts = brake_pump_hysteresis(apply_brake, self.apply_brake_last, self.last_pump_ts, ts)
 
           pcm_override = True
           can_sends.append(hondacan.create_brake_command(self.packer, self.CAN, apply_brake, pump_on,
-                                                         pcm_override, pcm_cancel_cmd, alert_fcw, CS.stock_brake))
+                                                         pcm_override, pcm_cancel_cmd, alert_fcw, CS.stock_brake,
+                                                         hybrid=self.hybrid_brake))
           self.apply_brake_last = apply_brake
-          self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
+          self.brake = brake_fraction if self.hybrid_brake else apply_brake / self.params.NIDEC_BRAKE_MAX
           if self.nidec_interceptor is not None:
-            command = self.nidec_interceptor.update(CC, CS, gas, brake, wind_brake)
+            command = self.nidec_interceptor.update(CC, CS, gas, brake, wind_brake, brake_applied=apply_brake > 0)
             can_sends.append(create_command(self.packer, command, (self.frame // 2) % 16))
 
     # Send dashboard UI commands.

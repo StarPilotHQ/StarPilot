@@ -32,7 +32,7 @@ CANFD_STOCK = frozenset((CAR.HONDA_CRV_6G, CAR.HONDA_PILOT_4G,
 ALT_RADAR_STOCK = frozenset((CAR.ACURA_RDX_3G_MMR, CAR.HONDA_ODYSSEY_5G_MMR,
   CAR.ACURA_TLX_2G, CAR.ACURA_MDX_4G))
 BOSCH_WORDS = frozenset((CLUSTER_WORD, ALT_BRAKE_CLUSTER_WORD, 0, 1, 8, 9, 10, 11, 16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571, 2082, 2083, 2211))
-NIDEC_WORDS = frozenset((0, 4, 260, 544, 548, 804))
+NIDEC_WORDS = frozenset((0, 4, 64, 260, 544, 548, 608, 804))
 MANUAL_SELECTION_PORTS = CLASSIC_BOSCH | NIDEC | RADARLESS | CANFD_STOCK | ALT_RADAR_STOCK | {CAR.HONDA_ACCORD_11G}
 
 # qualified() runs several times per 100 Hz frame in card and selfdrived, so
@@ -95,6 +95,8 @@ def qualified(cp, *, marked_only=False):
     return False
   if fingerprint in NIDEC and flags & _NIDEC and not flags & _BOSCH:
     expected = 4 if flags & _NIDEC_ALT_SCM_MESSAGES else 0
+    if fingerprint == CAR.HONDA_CLARITY and flags & int(HondaFlags.HYBRID):
+      expected |= int(HondaSafetyFlags.NIDEC_HYBRID)
     pedal = bool(flags & int(HondaFlags.GAS_INTERCEPTOR))
     if pedal:
       expected |= int(HondaSafetyFlags.GAS_INTERCEPTOR)

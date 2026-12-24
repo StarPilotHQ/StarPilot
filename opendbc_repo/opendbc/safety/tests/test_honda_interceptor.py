@@ -129,6 +129,58 @@ raise SystemExit(0 if accepted else 1)
           raise RuntimeError(f'Native callback probe infrastructure failure ({result.returncode}): {result.stdout}{result.stderr}')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+  def test_clarity_hybrid_brake_limits_and_stock_aeb(self):
+    tx_packer = CANPacker("honda_clarity_hybrid_2018_can_generated")
+
+    def brake(value, **extra):
+      values = {"COMPUTER_BRAKE_HYBRID": value, "BRAKE_PUMP_REQUEST_HYBRID": value > 0, "COMPUTER_BRAKE_REQUEST": value > 0}
+      return self.tx(tx_packer.make_can_msg("BRAKE_COMMAND", 0, values | extra))
+
+    from opendbc.safety.tests.test_honda_stock_aol import CASES, TestHondaStockAol
+    self.addCleanup(libsafety_py.libsafety.set_alternative_experience, 0)
+    for word in (64, 96, 608):
+      self.init(word)
+      self.safety.set_alternative_experience(32 if word == 608 else 0)
+      self.safety.set_safety_hooks(structs.CarParams.SafetyModel.hondaNidec, word)
+      for allowed in (False, True):
+        if word == 608:
+          native = TestHondaStockAol(methodName="runTest")
+          native.configure(next(case for case in CASES if case[0] == "clarity-pedal"))
+          native.stream()
+          if allowed:
+            native.normal_engage()
+            self.safety.aol_set_host_request(3)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 3 if allowed else 0)
+          self.packer = native.packer
+        else:
+          self.safety.set_controls_allowed(allowed)
+        for value in range(1024):
+          self.assertEqual(brake(value), value == 0 or (allowed and value <= 320), (word, allowed, value))
+      self.assertFalse(brake(1, COMPUTER_BRAKE=1))
+      self.assertFalse(brake(1, BRAKE_PUMP_REQUEST_HYBRID=False))
+      self.assertFalse(brake(0, BRAKE_PUMP_REQUEST_HYBRID=True))
+      self.assertFalse(brake(1, COMPUTER_BRAKE_REQUEST=False))
+      self.assertFalse(brake(1, AEB_REQ_1=1))
+      self.assertTrue(brake(188))
+      self.assertFalse(brake(1023))
+      for stock, forward in ((187, False), (188, True), (1, True), (0, False)):
+        self.assertTrue(self.rx("BRAKE_COMMAND", 2, {"COMPUTER_BRAKE_HYBRID": stock, "AEB_REQ_1": bool(stock)}))
+        self.assertEqual(self.safety.get_honda_fwd_brake(), forward)
+        self.assertEqual(brake(188), not forward)
+      if word == 608:
+        native.press_brake()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.assertFalse(brake(1))
+        self.assertTrue(brake(0))
+      self.safety.set_alternative_experience(0)
+    # every other Nidec keeps COMPUTER_BRAKE and its 255
+    for word in (0, 4, 32, 36):
+      self.init(word)
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(brake(1))
+      for value, ok in ((255, True), (256, False), (320, False)):
+        self.assertEqual(self.tx(tx_packer.make_can_msg("BRAKE_COMMAND", 0, {"COMPUTER_BRAKE": value, "COMPUTER_BRAKE_REQUEST": 1})), ok, (word, value))
+
   def test_all_zero_commands_finish_without_native_memory_faults(self):
     self._assert_callbacks_finish((32, 36))
 
