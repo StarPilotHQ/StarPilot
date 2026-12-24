@@ -41,3 +41,7 @@ def test_full_braking_on_the_real_controller(identity, field, low, high, pedal):
     _, frames = ci.apply(command.as_reader(), 1_500_000_000 + tick * 10_000_000)
     sent += [int.from_bytes(data[field:field + 2], "big") >> 6 for addr, data, _ in frames if addr == 0x1FA]
   assert low <= max(sent) <= high
+
+
+def test_stopping_keeps_adding_brake():
+  assert CarInterface.get_non_essential_params(CAR.HONDA_CLARITY).stopAccel == -2.0
