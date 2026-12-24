@@ -28,6 +28,7 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, st
 from opendbc.car.carlog import carlog
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import hondacan, lane_path
+from opendbc.car.honda.bosch_longitudinal import update_honda_bosch_braking
 from opendbc.car.honda.hud_objects import HudObjectAuthor, ModelLead
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
 
@@ -342,6 +343,7 @@ class CanfdBoschLongitudinal:
     self.last_applied_brake = 0.0
     self.stop_ramp_free = False  # the driver just had the car: the next stop isn't held to the slow stopping ramp
     self.last_accel_request = 0.0
+    self.braking = False  # BRAKE_REQUEST, with the classic Bosch hysteresis
     self.gas_alpha = 0.0
     # Low-speed extra brake: integrates the decel shortfall while asking to slow below 3 m/s
     self.brake_pid = PIDController(k_p=0.0, k_i=1.0, pos_limit=0.0, neg_limit=-2.0, rate=50)
@@ -372,7 +374,8 @@ class CanfdBoschLongitudinal:
     self.last_applied_brake = self.last_accel_request = self.accel
     self.gas = self.last_gas = 0.0
     gas_pedal_force = self.accel if self.accel < 0.0 else 0.0
-    return self.accel, self.gas, gas_pedal_force, gas_pedal_force < 0.0
+    self.braking = gas_pedal_force < 0.0
+    return self.accel, self.gas, gas_pedal_force, self.braking
 
   def update(self, CC, CS, accel):
     """50 Hz. Returns (accel command, gas command, gas pedal force, braking)."""
@@ -444,4 +447,10 @@ class CanfdBoschLongitudinal:
     # limit the gas ramp to 60 units per frame, as stock; higher sometimes makes the powertrain ignore gas
     self.gas = min(self.gas, max(60.0, self.last_gas + 60.0))
     self.last_gas = self.gas
-    return self.accel, self.gas, gas_pedal_force, gas_pedal_force < 0.0
+
+    # BRAKE_REQUEST with the classic Bosch hysteresis (on below -0.12, off above -0.02): drive logs showed it flipping
+    # for under 0.2 s in heavy braking. Always on while stopping and, as above, for any negative target near a stop, so
+    # the final-stop braking is never left to coasting.
+    hold_brake = actuators.longControlState == LongCtrlState.stopping or (target_accel < 0.0 and v_ego < 3.0)
+    self.braking = update_honda_bosch_braking(self.braking, gas_pedal_force, hold_brake, CC.longActive)
+    return self.accel, self.gas, gas_pedal_force, self.braking

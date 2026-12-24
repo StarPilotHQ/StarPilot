@@ -9,7 +9,8 @@ from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.honda import lane_path
 from opendbc.car.honda.canfd_longitudinal import (HANDOVER_TIMEOUT_FRAMES, RELAY_TIMEOUT_FRAMES, HandoverFault,
                                                   CanfdBoschLongitudinal, CanfdDashContent, CanfdRadarTracker,
-                                                  RADAR_COM_CONT_DISABLE, RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, qualified)
+                                                  RADAR_COM_CONT_DISABLE, RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, get_wind_brake_mps2,
+                                                  qualified)
 from opendbc.car.honda.hud_objects import LAT_SCALE, HudObjectAuthor, ModelLead
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, DBC, CarControllerParams
@@ -792,3 +793,44 @@ def test_gas_and_brake_are_never_requested_together():
     gas_seen += gas_on
     brake_seen += brake_on
   assert checked > 1000 and gas_seen > 100 and brake_seen > 100
+
+
+def test_brake_request_has_the_classic_bosch_hysteresis():
+  # at cruise, the force rising and falling through the band: on only below -0.12, off only above -0.02
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.observe_orientation([0.0, 0.0, 0.0])
+  v = 20.0
+  wind = get_wind_brake_mps2(v)
+
+  def braking_for(force):
+    return lon.update(_cc(force - wind), _CS(v, force - wind), force - wind)[3]
+
+  assert not braking_for(-0.05)   # inside the band from off: stays off
+  assert not braking_for(-0.11)
+  assert braking_for(-0.15)       # below -0.12: on
+  assert braking_for(-0.05)       # inside the band from on: stays on
+  assert braking_for(-0.03)
+  assert not braking_for(0.0)     # above -0.02: off
+  assert not braking_for(-0.1)
+
+
+def test_brake_request_stays_on_while_stopping_and_near_a_stop():
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  lon.observe_orientation([0.0, 0.0, 0.0])
+  # a gentle decel near a stop is never left to coasting
+  assert lon.update(_cc(-0.03), _CS(2.0), -0.03)[3]
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  assert lon.update(_cc(0.0, state=LongCtrlState.stopping), _CS(0.0), 0.0)[3]
+  # never while openpilot isn't controlling speed
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  assert not lon.update(_cc(-2.0, long_active=False), _CS(20.0), -2.0)[3]
+
+
+@pytest.mark.parametrize("faster_takeoffs", (False, True))
+def test_pid_accel_limit_stays_at_the_11g_cap(faster_takeoffs):
+  # Faster Takeoffs raises classic Bosch to 3.5 m/s^2; the 11G controller and panda cap at 2.0, so the PID must too
+  cp = final_cp()
+  lo, hi = CarInterface.get_pid_accel_limits(cp, 5.0, 30.0, faster_takeoffs=faster_takeoffs)
+  assert hi == pytest.approx(2.0) and lo == pytest.approx(-3.5)

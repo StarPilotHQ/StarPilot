@@ -30,6 +30,10 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed, *, faster_takeoffs=False):
     if CP.flags & HondaFlags.BOSCH:
+      if CP.carFingerprint in CANFD_LONG_CARS:
+        # the CAN FD long controller and the panda cap the command at 2.0 m/s^2: Faster Takeoffs must not let the PID
+        # wind up toward 3.5 m/s^2 that can never be applied
+        return CarControllerParams.BOSCH_ACCEL_MIN, CarControllerParams.BOSCH_ACCEL_MAX
       return CarControllerParams.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.BOSCH_ACCEL_MAX
     elif CP.flags & HondaFlags.GAS_INTERCEPTOR:
       if faster_takeoffs and CP.carFingerprint == CAR.HONDA_ODYSSEY:
@@ -155,7 +159,9 @@ class CarInterface(CarInterfaceBase):
         ret.flags |= HondaFlags.EPS_FW_UNREAD.value
 
     elif candidate == CAR.HONDA_ACCORD_11G:
-      ret.longitudinalActuatorDelay = 0.05
+      # measured on alpha long drives: aEgo follows the accel command 0.14-0.44 s later (median ~0.2 s, aEgo filter
+      # included); classic Bosch uses 0.5
+      ret.longitudinalActuatorDelay = 0.25
       ret.steerActuatorDelay = 0.3
       ret.lateralTuning.init("pid")
       ret.lateralTuning.pid.kf = 0.000035
