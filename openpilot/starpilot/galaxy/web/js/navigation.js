@@ -11,6 +11,7 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
 import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
+import { CarplayGuidance } from "./carplay-guidance.js"
 import { ChoiceGroup, SourceCompare } from "./navigation-setup.js"
 import { sliderFill } from "./slider.js"
 
@@ -317,7 +318,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare, CarplayGuidance },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -340,7 +341,7 @@ export const NavigationPage = {
       return [{ value: "mapbox", label: "Mapbox", detail: "Turn-by-turn with lane arrows.", limit: "Counted against your Mapbox allowance." },
         { value: "google", label: "Google", detail: "Routes that follow live traffic, and place search by Google.", disabled: !this.googleReady, badge: !this.data || this.googleReady ? "" : "Needs key",
           limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." },
-        { value: "phone", label: "Use navigation from phone", detail: "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Waze and Apple Maps aren't supported.",
+        { value: "phone", label: "Use navigation from phone", detail: "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Apple Maps and Waze need the CarPlay setup below.",
           limit: "Needs Share notifications and Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority." }]
     },
     phoneStatus() { return this.data?.phoneNavigationStatus || null },
@@ -861,7 +862,7 @@ export const NavigationPage = {
               @update:model-value="saveDirectionSource($event)" />
             <section v-if="data?.phoneNavigation" class="gx-card gx-navigation__section" aria-labelledby="phone-navigation-heading">
               <h3 id="phone-navigation-heading">Use navigation from phone</h3>
-              <p class="gx-note"><strong>Google Maps only.</strong> Waze and Apple Maps aren't supported. No Mapbox key needed; an active comma route takes priority.</p>
+              <p class="gx-note"><strong>These steps are for Google Maps.</strong> Apple Maps and Waze need the CarPlay setup below. No Mapbox key needed; an active comma route takes priority.</p>
               <p class="gx-navigation__gps-status" role="status">
                 <span class="gx-starport-pill gx-pill gx-pill--dot" :class="phoneStatus?.state === 'receiving' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ phoneStatusLabel }}</span>
                 <small v-if="phoneStatus && data.enabled && data.hasKey && data.destination" class="gx-note">An active comma route overrides these updates.</small>
@@ -935,6 +936,8 @@ export const NavigationPage = {
             <SourceCompare />
           </div>
         </section>
+
+        <CarplayGuidance :mode="mode" :unauthorized="unauthorized" :go="go" :phone-directions="!!data?.phoneNavigation" @use-phone="saveDirectionSource('phone')" />
 
         <section class="gx-card gx-step">
           <div class="gx-step__head">
