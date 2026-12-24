@@ -177,7 +177,10 @@ class HotspotBackend:
       pass
     self.udev_rule.parent.mkdir(parents=True, exist_ok=True)
     self.udev_rule.write_text(UDEV_TEXT)
-    self.command(['udevadm', 'control', '--reload'], check=False)
+    try:
+      self.command(['udevadm', 'control', '--reload'], check=False)
+    except (OSError, subprocess.SubprocessError):
+      pass
 
   def wait_supplicant_released(self):
     """wpa_supplicant releasing galaxy0 stops any AP on it, so hostapd starts only once it has let go."""

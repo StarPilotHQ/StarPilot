@@ -146,6 +146,14 @@ def test_backend_joined_on_standalone_channel_is_connected_not_idle(tmp_path):
   assert backend.channel() == ('g', 6) and backend.connected == {6} and backend.idle == []
 
 
+def test_keep_unmanaged_survives_missing_udevadm(tmp_path):
+  def command(args, **kwargs):
+    raise FileNotFoundError('udevadm')
+  backend = HotspotBackend(tmp_path, run=Mock(side_effect=command), interfaces=Mock(), udev_rule=tmp_path / 'rules.d' / 'x.rules')
+  backend.keep_unmanaged()
+  assert (tmp_path / 'rules.d' / 'x.rules').exists()
+
+
 @pytest.mark.parametrize('results,expected', [
   ([('a', 149)], ('a', 149)), ([('g', 6)], ('g', 6)), ([None], None), ([HOLD, ('a', 149)], HOLD),
   ([('a', 149), HOLD], HOLD), ([('g', 1), ('a', 149)], ('g', 1)), ([('g', 6), ('a', 149)], ('a', 149)),
