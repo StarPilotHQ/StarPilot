@@ -3912,6 +3912,18 @@
   }
   .gx-navigation__gps-card > strong { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--on-surface); }
   .gx-navigation__gps-card > strong .bi { color: var(--primary); }
+  .gx-carplay-switch { margin-left: auto; }
+  .gx-carplay .gx-step-card__body :is(p, ol) { margin: 0; }
+  .gx-carplay .gx-step-card__body ol { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+  .gx-carplay .gx-step-card__num { background: var(--primary-container); color: var(--on-primary-container); }
+  .gx-carplay .gx-step-card__num:has(.bi-check-lg) { background: var(--success); color: var(--on-success); }
+  .gx-carplay-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); }
+  .gx-carplay-file > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .gx-carplay-file small { color: var(--on-surface-variant); font-size: var(--fs-xs); }
+  .gx-carplay-file .gx-btn { position: relative; }
+  .gx-carplay-file .gx-btn:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .gx-carplay-file .gx-btn--disabled { opacity: .5; pointer-events: none; }
+  .gx-carplay-log { margin: var(--sp-2) 0 0; padding: var(--sp-3); max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-sm); background: var(--surface-container); font-size: var(--fs-xs); }
   .gx-navigation__prefs {
     display: flex;
     flex-wrap: wrap;
