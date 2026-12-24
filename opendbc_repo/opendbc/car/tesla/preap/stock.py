@@ -11,6 +11,7 @@ from opendbc.car.tesla.preap.engagement import PreAPEngagement
 from opendbc.car.tesla.preap.aol import qualified, no_pedal_acc_qualified
 from opendbc.car.tesla.preap.can import TeslaCANPreAP
 from opendbc.car.tesla.preap.stock_cc import StockCCSpoofer
+from opendbc.car.tesla.preap.no_pedal_acc import CruiseThrottle, NoPedalACCController
 from opendbc.car.vehicle_model import VehicleModel
 
 _DOORS = ("DOOR_STATE_FL", "DOOR_STATE_FR", "DOOR_STATE_RL", "DOOR_STATE_RR", "DOOR_STATE_FrontTrunk", "BOOT_STATE")
@@ -89,6 +90,7 @@ class PreAPStockCarState(CarStateBase):
     self.v_cruise_actual_kph = 0.0
     self.no_pedal_brake_handoff = False
     self.no_pedal_stock_active = False
+    self.stock_throttle = CruiseThrottle()
     self.hands_on_level = 0
     self.cruise_buttons = self.prev_cruise_buttons = 0
     self.speed_units = "MPH"
@@ -183,6 +185,8 @@ def update_stock(cs, can_parsers):
     if feedback is not None:
       feedback.torque_level = float(cp_pt.vl['DI_torque1']['DI_torqueMotor'])
     cs.preap_accel_max = accel_max(ret.vEgo, cs.pedal_personality)
+  elif cs.engagement.no_pedal_acc:
+    ret.gasPressed = cs.stock_throttle.gas_pressed(cp_pt, cp_chassis, ret.vEgoRaw, speed_units, cs.di_cruise_state)
   pedal_long_allowed = feedback_ready
   long_control_allowed = pedal_long_allowed if use_pedal else True
 
@@ -284,7 +288,6 @@ class PreAPStockCarController(CarControllerBase):
     self.admitted = qualified(CP)
     self.pedal_control = None
     self.codec = TeslaCANPreAP(CANPacker(dbc_names[Bus.party]))
-    from opendbc.car.tesla.preap.no_pedal_acc import NoPedalACCController
     self.no_pedal_acc = NoPedalACCController() if no_pedal_acc_qualified(CP) else None
     self.stock_cc = StockCCSpoofer(no_pedal_acc=self.no_pedal_acc is not None)
     self.apply_angle_last = 0.0
