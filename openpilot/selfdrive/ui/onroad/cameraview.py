@@ -1,5 +1,7 @@
 import platform
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 
@@ -82,7 +84,38 @@ TEXTURE_FRAGMENT_SHADER = VERSION + """
   """
 
 
+FAST_NV12: bool = False
+MIN_ZOOM: float = 0.0
+VIDEO_SINK: Callable[..., bool] | None = None
+_nv12_worker: ThreadPoolExecutor | None = None
+
+
+def draw_nv12_software(data, uv_offset: int, stride: int, width: int, height: int, dst: rl.Rectangle, flip_x: bool,
+                       curve, saturation: int, new_frame: bool) -> None:
+  """Convert new StarPort frames in parallel when enabled."""
+  global _nv12_worker
+  if not FAST_NV12 or not new_frame or height < 8:
+    rl.cpu.nv12(data, uv_offset, stride, width, height, dst, flip_x, curve, saturation, new_frame)
+    return
+  half = height // 4 * 2
+  if _nv12_worker is None:
+    _nv12_worker = ThreadPoolExecutor(1, thread_name_prefix="nv12")
+
+  def rows(first: int, last: int) -> None:
+    start = first * stride
+    part = rl.Rectangle(dst.x, dst.y + dst.height * first / height, dst.width, dst.height * (last - first) / height)
+    rl.cpu.nv12(data[start:], uv_offset + first // 2 * stride - start, stride, width, last - first, part, flip_x, curve,
+                saturation, True)
+
+  top = _nv12_worker.submit(rows, 0, half)
+  try:
+    rows(half, height)
+  finally:
+    top.result()
+
+
 class CameraView(Widget):
+  VERTEX_SHADER = VERTEX_SHADER
   FRAGMENT_SHADER = FRAME_FRAGMENT_SHADER
   TEXTURE_FRAGMENT_SHADER = TEXTURE_FRAGMENT_SHADER
 
@@ -172,6 +205,8 @@ class CameraView(Widget):
     return self._stream_type
 
   def close(self) -> None:
+    if self._offroad_transition in ui_state._offroad_transition_callbacks:
+      ui_state._offroad_transition_callbacks.remove(self._offroad_transition)
     self._clear_textures()
 
     # Clean up EGL texture
@@ -268,9 +303,13 @@ class CameraView(Widget):
       if frame.uv_offset < stride * height or len(data) < frame.uv_offset + stride * (height // 2):
         return
       curve, saturation = self._frame_color()
+      if VIDEO_SINK is not None and self._stream_type in ROAD_STREAMS and \
+          VIDEO_SINK(frame, src_rect, dst_rect, curve, round(saturation * 256), True):
+        self._texture_needs_update = False
+        return
       rl.cpu.target_raylib()
-      rl.cpu.nv12(data, frame.uv_offset, stride, frame.width, height, dst_rect,
-                  src_rect.width < 0, curve, round(saturation * 256), self._texture_needs_update)
+      draw_nv12_software(data, frame.uv_offset, stride, frame.width, height, dst_rect,
+                         src_rect.width < 0, curve, round(saturation * 256), self._texture_needs_update)
       self._texture_needs_update = False
     elif self._use_egl:
       self._render_egl(src_rect, dst_rect)

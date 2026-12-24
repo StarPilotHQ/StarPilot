@@ -1,5 +1,7 @@
 """Shared visual tokens for the StarPilot on-road control widgets."""
 
+from collections.abc import Callable
+
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui.onroad_customization import rgba
@@ -36,9 +38,14 @@ _SCRIM_BANDS = tuple((top, bottom - top, rl.Color(0, 0, 0, scrim_alpha(top)), rl
                      for top, bottom in zip(_SCRIM_ROWS, _SCRIM_ROWS[1:], strict=False))
 
 
+SHADE_SINK: Callable[..., bool] | None = None
+
+
 def draw_top_scrim(rect: rl.Rectangle) -> None:
   """Darken the top of the camera view so the white HUD reads over bright skies."""
   x, y, width = int(rect.x), int(rect.y), int(rect.width)
+  if SHADE_SINK is not None and SHADE_SINK(x, y, width, _SCRIM_BANDS):
+    return
   for top, height, upper, lower in _SCRIM_BANDS:
     rl.draw_rectangle_gradient_v(x, y + top, width, height, upper, lower)
 

@@ -9,10 +9,12 @@ from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, model_entries
 from openpilot.starpilot.models.jetlink_status import JetlinkStatus
 from openpilot.starpilot.models.receipt import process_start_ticks, read_pair_receipt, read_receipt
 from openpilot.starpilot.models.status import LaboratoryLoad, ModelLoad, ModelVariant
-from openpilot.starpilot.ui import clip
+from openpilot.starpilot.ui import clip, retained
 from openpilot.starpilot.ui.models_state import model_display_text
 from openpilot.starpilot.ui.onroad_customization import JETLINK_SIZE, JETLINK_WIDGET
 from openpilot.starpilot.ui.presentation import FontRole
+from openpilot.starpilot.ui.render_target import software_renderer
+from openpilot.system.ui.lib import multilang
 
 GREEN = rl.Color(70, 200, 110, 255)
 ORANGE = rl.Color(255, 150, 60, 255)
@@ -163,6 +165,7 @@ class JetlinkStatusWidget:
     self.small = ''
     self.big = ''
     self._scroll: tuple[str, float] | None = None
+    self._retained = retained.Retained()
 
   def _fit(self, text, role, size, width):
     measured = self.fonts.measure(text, role, size)
@@ -171,21 +174,36 @@ class JetlinkStatusWidget:
   def render(self, state):
     placed = state.customization['layouts']['large'].get(JETLINK_WIDGET)
     if not placed or not placed['enabled'] or state.alert.size != 'none':
+      self._retained.clear()
       return
     small, big = (self.small, self.big) if (self.small or self.big) else self.models()
     card = big_model_card(self.status, self.gpu, self.chestnut, small=small, big=big)
     rect = rl.Rectangle(placed['x'], placed['y'], *JETLINK_SIZE)
-    rl.draw_rectangle_rounded(rect, 1.0, 16, rl.Color(15, 13, 23, round(235 * placed.get('opacity', 85) / 100)))
+    opacity = placed.get('opacity', 85)
+    title_width = self.fonts.measure(card.title, FontRole.SEMI_BOLD, 28).width
+    latency = None if card.latency_ms is None else (f'{card.latency_ms:.1f}', card.latency_ms >= SLOW_MS)
+    if retained.ENABLED and software_renderer() and title_width <= rect.width - 64:
+      dot = card.dot
+      key = (card.title, card.detail, (dot.r, dot.g, dot.b, dot.a), latency, opacity, multilang.language)
+      self._retained.draw(key, (rect.x - 4, rect.y - 4, rect.width + 8, rect.height + 8),
+                          lambda: self._draw(card, rect, opacity, title_width, latency))
+      return
+    self._retained.clear()
+    self._draw(card, rect, opacity, title_width, latency)
+
+  def _draw(self, card, rect, opacity, title_width, latency):
+    rl.draw_rectangle_rounded(rect, 1.0, 16, rl.Color(15, 13, 23, round(235 * opacity / 100)))
     rl.draw_circle_v(rl.Vector2(rect.x + 40, rect.y + 30), 7.5, card.dot)
     right = rect.x + rect.width - 32
-    if card.latency_ms is not None:
-      value, unit = f'{card.latency_ms:.1f}', 'ms'
+    if latency is not None:
+      value, slow = latency
+      unit = 'ms'
       unit_w = self.fonts.measure(unit, FontRole.NORMAL, 18).width
       value_w = self.fonts.measure(value, FontRole.SEMI_BOLD, 24).width
       self.fonts.draw(unit, FontRole.NORMAL, 18, right - unit_w, rect.y + 18, MUTED)
       right -= unit_w + 6
       self.fonts.draw(value, FontRole.SEMI_BOLD, 24, right - value_w, rect.y + 13,
-                      ORANGE if card.latency_ms >= SLOW_MS else TEXT)
+                      ORANGE if slow else TEXT)
       right -= value_w + 12
     tier_x = rect.x + 58
     if not card.detail:
@@ -202,18 +220,17 @@ class JetlinkStatusWidget:
       self.fonts.draw(detail, FontRole.SEMI_BOLD, detail_size, detail_x, rect.y + 17, MUTED)
     left = rect.x + 32
     width = rect.width - 64
-    title_w = self.fonts.measure(card.title, FontRole.SEMI_BOLD, 28).width
-    if title_w <= width:
+    if title_width <= width:
       self._scroll = None
       self.fonts.draw(card.title, FontRole.SEMI_BOLD, 28, left, rect.y + 47, TEXT)
       return
     now = self.ticks()
     if self._scroll is None or self._scroll[0] != card.title:
       self._scroll = (card.title, now)
-    offset = scroll_offset(title_w, width, now - self._scroll[1])
+    offset = scroll_offset(title_width, width, now - self._scroll[1])
     clip.begin_scissor_mode(left, rect.y + 45, width, 44)
     try:
-      for start in (left - offset, left - offset + title_w + SCROLL_GAP):
+      for start in (left - offset, left - offset + title_width + SCROLL_GAP):
         if start < left + width:
           self.fonts.draw(card.title, FontRole.SEMI_BOLD, 28, start, rect.y + 47, TEXT)
     finally:
