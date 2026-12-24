@@ -88,6 +88,7 @@ class CarState(CarStateBase):
     self.volt_ascm_launch_feedback = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(CP)
     self.volt_ascm_sascm_ns = 0
     self.volt_ascm_echo_ns = 0
+    self.volt_ascm_echo_launch_ns = 0
     self.volt_ascm_launch_ns = 0
     self.volt_ascm_launch_counter = None
     self.volt_ascm_ecm_ns = 0
@@ -510,6 +511,7 @@ class CarState(CarStateBase):
 
     accelerator = pt_cp.vl["AcceleratorPedal2"]
     ret.gasPressed = accelerator["AcceleratorPedal2"] / 254. > 1e-5
+    previous_echo = self.volt_ascm_echo
     self.volt_ascm_echo = False
 
     if (self.CP.flags & GMFlags.PEDAL_LONG.value and
@@ -583,11 +585,19 @@ class CarState(CarStateBase):
             ecm_ts = pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"]
             now = pt_cp._last_update_nanos
             self.volt_ascm_ecm_ns = ecm_ts
+            # A second launch receipt can arrive before the ECM publishes another sample.
+            # Keep the original receipt and expiry for an already matched SASCM response.
+            launch_ns = self.volt_ascm_launch_ns
+            if (previous_echo and ecm_ts == self.volt_ascm_echo_ns and ecm_ts < launch_ns and
+                self.CP.safetyConfigs[0].safetyParam == 0xE403 and self.CP.alphaLongitudinalAvailable and
+                0 < self.volt_ascm_sascm_ns <= now <= self.volt_ascm_sascm_ns + 100_000_000):
+              launch_ns = self.volt_ascm_echo_launch_ns
             self.volt_ascm_echo = (14 <= accelerator["AcceleratorPedal2"] <= 21 and
-                                   self.volt_ascm_launch_ns <= ecm_ts <= now <= self.volt_ascm_launch_ns + 120_000_000 and
+                                   0 < launch_ns <= ecm_ts <= now <= launch_ns + 120_000_000 and
                                    0 <= now - sensor_ts <= 20_000_000)
             if self.volt_ascm_echo:
               self.volt_ascm_echo_ns = ecm_ts
+              self.volt_ascm_echo_launch_ns = launch_ns
           ret.gasPressed = (ret.gasPressed and not self.volt_ascm_echo) or first + second > 1190
         else:
           if self.volt_cc_pedal_profile is not None or self.hybrid_profile is not None:

@@ -687,6 +687,41 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       ci.update([(now + delay * 1_000_000, frames)])
       self.assertEqual(ci.CS.out.gasPressed, expected, (bus, be, delay, level, tracks))
 
+  def test_sascm_receipt_does_not_reclassify_held_ecm_sample(self):
+    from opendbc.car.gm import gmcan
+
+    def sensor(idx, first=311, second=600):
+      data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([idx])
+      return (0x201, data + bytes([gmcan.pedal_crc(data)]), 0)
+
+    ci = CarInterface(volt_ascm_pedal_params(be=False, sascm=True))
+    start = 1_000_000_000
+
+    def update(ms, *frames):
+      ci.update([(start + ms * 1_000_000, list(frames))])
+      return ci.CS.out.gasPressed
+
+    for i in range(3):
+      update(i * 10, sensor(i))
+    update(30, sensor(3), (0x2FF, b'\x01\x00\x00\x00', 0), (0x200, gmcan.create_volt_ascm_launch(1)[1], 128))
+    ecm = (0x1C4, bytes([0, 128, 0, 0, 0, 19, 0, 0]), 0)
+    self.assertFalse(update(60, sensor(4), ecm))
+    self.assertTrue(ci.CS.volt_ascm_echo)
+    self.assertFalse(update(70, sensor(5), (0x200, gmcan.create_volt_ascm_launch(2)[1], 128)))
+    self.assertFalse(update(80, sensor(6)))
+    self.assertEqual(ci.CS.volt_ascm_ecm_ns, start + 60_000_000)
+    self.assertEqual(ci.CS.volt_ascm_echo_ns, start + 60_000_000)
+    self.assertTrue(update(90, sensor(7, 321, 616)))
+    self.assertFalse(ci.CS.volt_ascm_echo)
+
+    # A later receipt cannot extend the first response's 120 ms window.
+    update(100, sensor(8))
+    update(110, sensor(9))
+    update(120, sensor(10), (0x2FF, b'\x01\x00\x00\x00', 0))
+    self.assertFalse(update(130, sensor(11), ecm))
+    self.assertFalse(update(140, sensor(12), (0x200, gmcan.create_volt_ascm_launch(3)[1], 128)))
+    self.assertTrue(update(191, sensor(13)))
+
   def test_f1_pedal_launch_requires_live_feedback_and_ends_after_four_frames(self):
     for interrupt in ('none', 'missing', 'wrong_counter', 'stale', 'driver', 'brake', 'regen', 'moving', 'cancel',
                       'plan', 'rest', 'acc_fault', 'echo', 'resume', 'acc_moving', 'no_ecm', 'wheel', 'early_sample', 'timeout', 'unhealthy', 'late_receipt'):
