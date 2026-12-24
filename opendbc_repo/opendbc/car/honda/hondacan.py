@@ -194,6 +194,10 @@ def create_lkas_hud(packer, bus, CP, hud_control, lat_active, steering_available
   # Classic/radarless AOL can steer while normal engagement is off.
   # Keep the upstream CAN-FD indication and ALT_RADAR overrides below.
   lanes_visible = bool(hud_control.lanesVisible or (lat_active and not (CP.flags & HondaFlags.BOSCH_CANFD)))
+  if CP.carFingerprint == CAR.HONDA_ACCORD_11G:
+    # Accord 11G: the dash lanes follow openpilot's steering itself, so they light with Always On Lateral while
+    # cruise is not engaged and go out when the LKAS button pauses steering while engaged.
+    lanes_visible = bool(lat_active)
 
   lkas_hud_values = {
     'LKAS_READY': 1,
