@@ -2578,6 +2578,7 @@
     color: var(--primary);
   }
   .gx-guided__checklist > li.is-failed .gx-guided__mark { color: var(--error); }
+  .gx-starport-row__text .gx-guided__again { color: var(--primary); }
   .gx-guided__callout {
     display: flex;
     align-items: center;
