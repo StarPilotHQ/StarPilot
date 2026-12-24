@@ -43,6 +43,8 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sportage_shallow_highway = False
     self.odyssey_modified = cp.carFingerprint == HONDA.HONDA_ODYSSEY and bool(cp.flags & HondaFlags.EPS_MODIFIED)
     self.odyssey_demand = None
+    self.odyssey_can_release_taper = False
+    self.odyssey_undertracking_time = 0.
     self.ram_1500 = cp.carFingerprint == CHRYSLER.RAM_1500_5TH_GEN
     self.ram_demand = None
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
@@ -67,6 +69,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.odyssey_modified:
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
       self.odyssey_demand = abs(curvature) * cs.vEgo ** 2 if active and hands_off and not curvature_limited else None
+      if self.odyssey_demand is None or safety_limited or cs.brakePressed:
+        self.odyssey_undertracking_time = 0.
+      self.odyssey_can_release_taper = not (safety_limited or cs.brakePressed)
     if self.ram_1500:
       self.ram_demand = None
       if (active and not safety_limited and not curvature_limited and
@@ -208,6 +213,16 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       # Restore normal authority sooner when this command is correcting a tracking error.
       correcting = copysign(1., value) * error
       weight = interp(correcting, (-.55, -.25, .045, .26), (0., 1., 1., 0.))
+      # Restore some authority only after a sustained shortfall in the turn direction.
+      if (self.odyssey_can_release_taper and city > 0. and shallow > 0. and
+          abs(setpoint) >= .15 and value * setpoint > 0. and correcting >= .08):
+        elapsed = max(0., copysign(1., setpoint) * self.odyssey_undertracking_time)
+        elapsed = min(.6, elapsed + self.dt)
+        self.odyssey_undertracking_time = copysign(elapsed, setpoint)
+        release = interp(elapsed, (.3, .6), (0., .4))
+        weight *= 1. - release
+      else:
+        self.odyssey_undertracking_time = 0.
       value *= 1. - .50 * city * shallow * weight
     if self.ram_demand is not None and self.ram_demand * value < 0. and measurement * value > 0.:
       # Let go of the old correction while the wheel is still carrying it into the next one.
