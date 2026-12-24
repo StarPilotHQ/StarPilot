@@ -4,8 +4,7 @@ Reads live turn-by-turn directions from a paired iPhone and hands them to StarPi
 treats the comma as a wireless CarPlay screen; nothing is displayed and no sound is played. `navigationd` still
 decides whether the directions are shown or used.
 
-**This has never been tested with a real iPhone.** It has only run against a simulated one. Expect the first real
-connection to need changes. Off by default.
+Experimental and off by default.
 
 ## What you need
 

@@ -148,7 +148,7 @@ export const CarplayGuidance = {
         <button type="button" class="gx-btn gx-btn--tonal" :aria-expanded="open" aria-controls="navigation-carplay" @click="open = !open">{{ open ? 'Hide' : ready ? 'Manage' : 'Set up' }}</button>
       </div>
       <GxCollapse><div id="navigation-carplay" v-show="open" class="gx-step__body">
-        <GxNotice tone="warn" title="Experimental">Not tested with a real iPhone yet. Set it up and try it while parked. Try Apple Maps first; Waze may not send turns.</GxNotice>
+        <p class="gx-note">Set this up while parked. Start with Apple Maps; Waze works only if it sends its turns to CarPlay.</p>
         <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
 
         <div class="gx-step-card">
@@ -158,8 +158,15 @@ export const CarplayGuidance = {
             <GxNotice v-if="data?.files === 'invalid'" tone="danger">{{ data.filesError }}. Add both files again.</GxNotice>
             <GxNotice v-if="saved" tone="success">Saved. The key and certificate match.</GxNotice>
             <template v-if="!ready || replacing">
-              <p class="gx-note">An iPhone only talks CarPlay to an accessory that can prove who it is, and these files are that proof. StarPilot doesn't include them. Apple gives them to members of its
-                <a href="https://mfi.apple.com" target="_blank" rel="noopener noreferrer">MFi accessory program ↗</a>. Use files you have the right to use.</p>
+              <p class="gx-note">An iPhone only talks CarPlay to an accessory that can prove who it is, and these files are that proof. StarPilot doesn't include them.</p>
+              <details class="gx-starport-wiki gx-disclosure" open><summary>Where to get the files</summary>
+                <ol>
+                  <li><strong>Join Apple's MFi Program.</strong> It licenses CarPlay accessories. <a href="https://mfi.apple.com/en/enroll.html" target="_blank" rel="noopener noreferrer">Enroll ↗</a> as a company, organization or school. You need a legal entity, a D-U-N-S number, a work email and US$99 a year. It isn't open to people building for personal use.</li>
+                  <li><strong>Submit a product plan</strong> for a wireless CarPlay accessory and ask Apple for an accessory key and certificate you can install as files. Apple usually supplies them inside a chip, and a chip can't be used here.</li>
+                  <li><strong>Choose both files below.</strong> The comma checks that they match before saving.</li>
+                </ol>
+                <p>Not in the program? Use a maker or company that is, and only with files they are allowed to give you. <a href="https://mfi.apple.com/en/faqs.html" target="_blank" rel="noopener noreferrer">Apple's MFi questions ↗</a></p>
+              </details>
               <div v-for="slot in [{ id: 'key', label: 'Private key', hint: 'Often ends in .key, .pem, .der or .pk8' }, { id: 'certificate', label: 'Certificate', hint: 'Often ends in .p7b, .cer, .crt, .pem or .der' }]"
                 :key="slot.id" class="gx-carplay-file">
                 <span><strong>{{ slot.label }}</strong><small>{{ $data[slot.id]?.name || slot.hint }}</small></span>
