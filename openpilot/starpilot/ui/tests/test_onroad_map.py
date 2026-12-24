@@ -1,5 +1,6 @@
 """Map overlay geometry (CPU) and rendering (STARPILOT_AUTO_GL_TEST=1 for a real GL context)."""
 
+from dataclasses import replace
 import json
 import math
 import os
@@ -20,20 +21,13 @@ from openpilot.starpilot.navigation.road_tiles import (
 from openpilot.starpilot.ui.render_target import load_render_target
 from openpilot.starpilot.ui.onroad_map import (
   CAR_ANCHOR, HEADING_DEADBAND_DEG, MAX_TURN_DEG_S, ZOOM_FAST_M_PER_PX, ZOOM_SLOW_M_PER_PX, CanvasRequest, MapFix, MapInput, MapOverlay, TileReader,
-  build_canvas, downsample_guidance, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
+  build_canvas, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
 )
 from openpilot.starpilot.system.starport.tests import test_gpu_nv12
 
 gl = test_gpu_nv12.gpu  # the shared GL context fixture, under this module's name
 
 CENTER = (36.1147, -115.1728)
-
-
-def test_downsample_guidance_matches_flipped_rgba_box_filter():
-  pixels = np.random.default_rng(1).integers(0, 256, size=(14, 22, 4), dtype=np.uint8)[::-1]
-  pixels[:2, :2] = 255
-  expected = pixels.reshape(7, 2, 11, 2, 4).mean(axis=(1, 3), dtype=np.float32)
-  np.testing.assert_array_equal(downsample_guidance(pixels, 7, 11), expected, strict=True)
 
 
 def test_line_strip_joins_lines_with_degenerate_triangles():
@@ -69,11 +63,12 @@ def test_guidance_tracks_car_without_rebuilding_road_canvas():
   request = CanvasRequest(center, 1.0, 1536, ahead, done, ())
   canvas = build_canvas(request, {}, CENTER[0])
   assert canvas.layers == [], "driven route must not leave a bar baked into the road canvas"
+  guidance = route_guidance(ahead, request, CENTER[0])
   position = (center[0], center[1] - .02)
   _, ahead = split_route(route, position)
   moved = route_guidance(ahead, request, CENTER[0])
   assert len(moved) == 2
-  for (_, old), (_, new) in zip(canvas.guidance, moved, strict=True):
+  for (_, old), (_, new) in zip(guidance, moved, strict=True):
     assert new[:, 1].max() < old[:, 1].max(), "guidance ends at the live car, even with the same canvas"
   assert route_guidance(None, request, CENTER[0]) == []
 
@@ -120,13 +115,17 @@ def test_canvas_layers_order_and_highway_simplification():
   tiles = {key: decode_road_tile(key, synthetic_tile(key)) for key in keys}
   center = world_xy(*CENTER)
   route = np.array([center, (center[0], center[1] - 0.3)])
-  slow = build_canvas(CanvasRequest(center, ZOOM_SLOW_M_PER_PX, 1536, route, None, tuple(keys)), tiles, CENTER[0])
+  slow_request = CanvasRequest(center, ZOOM_SLOW_M_PER_PX, 1536, route, None, tuple(keys))
+  slow = build_canvas(slow_request, tiles, CENTER[0])
   fast = build_canvas(CanvasRequest(center, ZOOM_FAST_M_PER_PX, 1536, route, None, tuple(keys)), tiles, CENTER[0])
   assert slow.tiles_missing == 0
-  # Casings, then fills, then the route glow and core on top.
-  alphas = [color.a for color, _ in slow.guidance]
-  assert len(slow.layers) == 2 * 4 and len(slow.guidance) == 2 and alphas[-2] < 255 and alphas[-1] == 255
-  assert len(fast.layers) == 2 * 3 and len(fast.guidance) == 2, "minor roads drop out at highway zoom"
+  # Casings, then fills; the route's glow and core are drawn on top of them.
+  guidance = route_guidance(route, slow_request, CENTER[0])
+  alphas = [color.a for color, _ in guidance]
+  assert len(slow.layers) == 2 * 4 and len(guidance) == 2 and alphas[-2] < 255 and alphas[-1] == 255
+  assert len(fast.layers) == 2 * 3, "minor roads drop out at highway zoom"
+  covered = build_canvas(replace(slow_request, tiles=slow_request.tiles + (TileKey(14, 0, 0),), roads=False), tiles, CENTER[0])
+  assert covered.layers == [] and covered.tiles_missing == 1, "Google tiles cover every road: none are built, missing ones still count"
   overview = build_canvas(CanvasRequest(center, 5.0, 1536, None, None, tuple(keys)), tiles, CENTER[0])
   assert len(overview.layers) == 2 * 2, "and streets when zoomed out further"
   missing = build_canvas(CanvasRequest(center, 1.0, 1536, None, None, tuple(keys) + (TileKey(14, 0, 0),)), tiles, CENTER[0])
@@ -396,6 +395,9 @@ def test_map_feed_uses_navigation_gps_choice_with_car_fallback(monkeypatch):
   sm.put("gpsLocationExternal", now - 100_000_000, latitude=36.3, bearingAccuracyDeg=200.0)
   fix = feed.read().fix
   assert require_value(fix).latitude == 36.3 and require_value(fix).bearing is None, "a receiver wins; an unusable heading is dropped"
+  for stated, passed_on in ((4.0, 4.0), (0.0, None)):
+    sm.put("gpsLocationExternal", now - 100_000_000, latitude=36.3, bearingAccuracyDeg=stated)
+    assert require_value(feed.read().fix).bearing_accuracy == passed_on
   nav = sm.ns(version=2, enabled=True, status="guiding", frameMonoTime=now, destinationName="Home",
               instruction=sm.ns(distanceMeters=120.0), route=[sm.ns(latitude=36.1, longitude=-115.1)])
   published = {"starpilotNavigation": sm.ns(navigation=nav)}
@@ -405,6 +407,18 @@ def test_map_feed_uses_navigation_gps_choice_with_car_fallback(monkeypatch):
   assert feed.read(navigation).route == ((36.1, -115.1),)
   nav.frameMonoTime = now - 3_000_000_001
   assert feed.read(navigation).route == (), "a stopped route publisher must not leave stale guidance"
+
+
+def test_measured_clock_stamps_fixes_when_measured_not_published():
+  from openpilot.starpilot.ui.onroad_map import MeasuredClock
+  clock = MeasuredClock()
+  base, unix = 10_000_000_000, 1_796_394_399_000
+  delays = [80, 30, 120, 30, 60]  # ms between measurement and publish
+  stamps = [clock.stamp("ublox", base + i * 200_000_000 + d * 1_000_000, unix + i * 200) for i, d in enumerate(delays)]
+  assert [s - base for s in stamps][1:] == [i * 200_000_000 + 30_000_000 for i in range(1, 5)], 'one steady delay, not each publish'
+  assert clock.stamp("ublox", base + 800_000_000 + 60_000_000, unix + 800) == stamps[-1], 'the same fix read again'
+  assert clock.stamp("other", base, 0) == base, 'no UTC stamp keeps the envelope'
+  assert clock.stamp("ublox", base + 1_000_000_000, unix + 5_000) == base + 1_000_000_000, 'never later than published'
 
 
 def test_map_feed_waiting_tracks_satellites_and_keeps_navigation_requested(monkeypatch):
@@ -960,7 +974,8 @@ def test_google_tiles_line_up_with_the_car_and_heading(gl, tmp_path):
     from openpilot.starpilot.ui.onroad_map import RASTER_SUPERSAMPLE, SUPERSAMPLE
     assert overlay._canvas_request.supersample == RASTER_SUPERSAMPLE
     side = math.ceil(MapOverlay._reach(width, height) * 2 * 1.6 * RASTER_SUPERSAMPLE / 64) * 64
-    assert overlay._canvas.texture.width == side < math.ceil(MapOverlay._reach(width, height) * 2 * 1.6 * SUPERSAMPLE / 64) * 64
+    canvas_width = require_value(overlay._canvas).texture.width if overlay._cpu is None else require_value(overlay._cpu.canvas).shape[1]
+    assert canvas_width == side < math.ceil(MapOverlay._reach(width, height) * 2 * 1.6 * SUPERSAMPLE / 64) * 64
     assert len(overlay.raster._textures) <= max(16, len(overlay.raster._wanted) + 8)
     target = rl.load_render_texture(width, height)
     rl.begin_texture_mode(target)
@@ -994,3 +1009,113 @@ def test_google_layer_is_off_unless_google_is_chosen(tmp_path):
   assert chosen_key(path) == ""
   path.write_text(json.dumps({"mapProvider": "google", "googleKey": "AIzaSyFixtureKey_0123456789abcdef"}))
   assert chosen_key(path) == "AIzaSyFixtureKey_0123456789abcdef"
+
+
+def test_composition_reuses_only_unchanged_layers(tmp_path, monkeypatch):
+  overlay = MapOverlay(tmp_path)
+  draws = []
+  monkeypatch.setattr(overlay, '_compose_layer', lambda w, h, guidance: draws.append(guidance))
+  try:
+    overlay._canvas = Mock()
+    overlay._canvas_request = CanvasRequest((1., 2.), 1.0, 64, None, None, ())
+    overlay._world = (1., 2.)
+    overlay._compose(400, 300)
+    overlay._compose(400, 300)
+    assert draws == [False, True]
+    draws.clear()
+    overlay._world = (2., 3.)
+    overlay._compose(400, 300)
+    assert draws == [False]
+    draws.clear()
+    overlay._bearing += 1
+    overlay._compose(400, 300)
+    assert draws == [False, True]
+    draws.clear()
+    overlay.north_up = True
+    overlay._compose(400, 300)
+    assert draws == [False, True]
+    draws.clear()
+    overlay._route(((1., 2.), (3., 4.)))
+    overlay._compose(400, 300)
+    overlay._world = (3., 4.)
+    overlay._compose(400, 300)
+    assert draws == [True, False, True]
+  finally:
+    overlay._canvas = None
+    overlay.close()
+
+
+def test_cached_guidance_matches_full_resolution_redraw(gl, tmp_path, monkeypatch):
+  cached = render_overlay(gl, tmp_path / "cached", bearing=27.0)
+
+  def redraw(overlay, width, height):
+    overlay._compose_layer(width, height, False)
+    overlay._compose_layer(width, height, True)
+
+  monkeypatch.setattr(MapOverlay, "_compose", redraw)
+  reference = render_overlay(gl, tmp_path / "reference", bearing=27.0)
+  assert np.array_equal(cached, reference)
+
+
+def test_software_canvas_planned_under_google_tiles_rebuilds_its_roads_if_one_goes_missing(tmp_path):
+  overlay = MapOverlay(tmp_path)
+  try:
+    overlay._cpu = Mock()
+    request = CanvasRequest(world_xy(*CENTER), 1.0, 512, None, None, (), roads=False)
+    geometry = build_canvas(request, {}, CENTER[0])
+    with patch.object(overlay, "_advance_canvas"), patch.object(overlay, "_schedule") as schedule, \
+         patch.object(overlay, "_raster_covers", return_value=True):
+      overlay._draw_canvas(geometry)
+      schedule.assert_not_called()
+      assert overlay._cpu.start.call_args.args[1] == ()
+      overlay._raster_covers.return_value = False
+      overlay._draw_canvas(geometry)
+      rebuilt = schedule.call_args.args[0]
+      assert rebuilt.roads and rebuilt.center == request.center and rebuilt.tiles == request.tiles
+  finally:
+    overlay._cpu = None
+    overlay.close()
+
+
+def test_software_canvas_drops_tiles_removed_from_the_raster_cache(tmp_path, monkeypatch):
+  from openpilot.starpilot.ui.onroad_map_cpu import CpuMap
+
+  key = TileKey(14, 10, 10)
+  raster = Mock(generation=1)
+  raster.textures.return_value = {}
+  overlay = MapOverlay(tmp_path, raster=raster)
+  try:
+    composer = CpuMap((0, 0, 0, 0))
+    overlay._cpu = composer
+    request = CanvasRequest(world_xy(*CENTER), 1.0, 64, None, None, (), raster=(key,))
+    geometry = build_canvas(request, {}, CENTER[0])
+    composer.canvas = np.full((64, 64, 4), 255, dtype=np.uint8)
+    composer.pasted[key] = np.full((4, 4, 4), 255, dtype=np.uint8)
+    redraw = Mock()
+    monkeypatch.setattr(overlay, "_draw_canvas", redraw)
+    assert overlay._paste_raster(geometry) == 0
+    assert composer.canvas is None and not composer.pasted
+    redraw.assert_called_once_with(geometry)
+  finally:
+    overlay.close()
+
+
+def test_replacing_a_pending_request_drops_late_canvas_geometry(tmp_path):
+  overlay = MapOverlay(tmp_path)
+  overlay.reader.close()
+  jobs = []
+  overlay.reader = Mock(generation=0, snapshot=Mock(return_value={}), submit=jobs.append)
+  try:
+    first = CanvasRequest((1., 2.), 1.0, 64, None, None, ())
+    second = replace(first, center=(2., 3.))
+    overlay._schedule(first)
+    jobs[0]()
+    assert overlay._ready is not None and overlay._ready.request is first
+    overlay._schedule(second)
+    jobs[0]()
+    assert overlay._ready is None
+    jobs[1]()
+    ready = require_value(overlay._ready)
+    assert ready.request is second
+  finally:
+    overlay.close()

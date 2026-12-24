@@ -9,6 +9,9 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
+
+import numpy as np
 
 from openpilot.starpilot.ui.raylib import rl
 
@@ -17,6 +20,7 @@ from openpilot.starpilot.navigation.google_tiles import (
 )
 from openpilot.starpilot.navigation.offline_roads import read_json
 from openpilot.starpilot.navigation.road_tiles import TileKey
+from openpilot.starpilot.ui.render_target import software_renderer
 
 TEXTURE_CACHE = 16
 TEXTURE_SPARE = 8            # textures kept past the wanted set, for a zoom step back
@@ -42,8 +46,8 @@ def chosen_key(path: Path) -> str:
   return key if isinstance(key, str) else ""
 
 
-def decode_png(data: bytes | None) -> tuple[int, int, bytes] | None:
-  """RGBA pixels of a tile, or None for a missing or broken one."""
+def decode_png(data: bytes | None, premultiplied: bool = False) -> tuple[int, int, bytes] | None:
+  """Decode a bounded PNG tile to RGBA."""
   if not data:
     return None
   from PIL import Image, UnidentifiedImageError
@@ -52,14 +56,18 @@ def decode_png(data: bytes | None) -> tuple[int, int, bytes] | None:
       if image.format != "PNG" or not 0 < image.width <= 1024 or not 0 < image.height <= 1024:
         return None
       rgba = image.convert("RGBA")
+      if premultiplied:
+        rgba = rgba.convert("RGBa")
       return rgba.width, rgba.height, rgba.tobytes()
-  except (UnidentifiedImageError, OSError, ValueError):
+  except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
     return None
 
 
 class GoogleRaster:
   def __init__(self, root: Path | None = None, settings: Path | None = None, want: Path | None = None,
-               clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time):  # noqa: TID251
+               clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,  # noqa: TID251
+               software: bool | None = None):
+    self.software = software_renderer() if software is None else software
     self.root = Path(root) if root is not None else google_root()
     self.store = GoogleTileStore(self.root)
     self.settings = settings or _settings_path()
@@ -74,7 +82,7 @@ class GoogleRaster:
     self._expires: dict[TileKey, float] = {}
     self._missing: dict[TileKey, float] = {}
     self._reset = False
-    self._textures: OrderedDict[TileKey, rl.Texture] = OrderedDict()
+    self._textures: OrderedDict[TileKey, Any] = OrderedDict()
     self.generation = 0
     self.copyright = ""
     self._stopped = False
@@ -99,7 +107,7 @@ class GoogleRaster:
       return self._wanted
 
   def upload(self, limit: int = UPLOADS_PER_FRAME) -> None:
-    """Render thread: turn a few decoded tiles into textures; ``generation`` changes when there is something new to draw."""
+    """Publish decoded tiles on the render thread."""
     with self._lock:
       reset, self._reset = self._reset, False
       ready = list(self._decoded.items())[:limit]
@@ -109,10 +117,15 @@ class GoogleRaster:
     changed = False
     if reset and self._textures:
       for texture in self._textures.values():
-        rl.unload_texture(texture)
+        self._unload(texture)
       self._textures.clear()
       changed = True
     for key, (width, height, pixels) in ready:
+      if self.software:
+        self._textures.pop(key, None)
+        self._textures[key] = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
+        changed = True
+        continue
       texture = rl.load_texture_from_image(rl.Image(None, width, height, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
       if not texture.id:
         continue
@@ -121,22 +134,26 @@ class GoogleRaster:
       rl.set_texture_wrap(texture, rl.TextureWrap.TEXTURE_WRAP_CLAMP)
       old = self._textures.pop(key, None)
       if old is not None:
-        rl.unload_texture(old)
+        self._unload(old)
       self._textures[key] = texture
       changed = True
     evicted = []
     while len(self._textures) > keep:
       key, texture = self._textures.popitem(last=False)
-      rl.unload_texture(texture)
+      self._unload(texture)
       evicted.append(key)
     if evicted:
       with self._lock:
         for key in evicted:
           self._expires.pop(key, None)      # read from disk again if it is wanted later
-    if changed:
+    if changed or evicted:
       self.generation += 1
 
-  def textures(self, keys: Sequence[TileKey]) -> dict[TileKey, rl.Texture]:
+  def _unload(self, texture) -> None:
+    if not self.software:
+      rl.unload_texture(texture)
+
+  def textures(self, keys: Sequence[TileKey]) -> dict:
     found = {}
     for key in keys:
       texture = self._textures.get(key)
@@ -164,6 +181,7 @@ class GoogleRaster:
         with self._lock:
           if digest != self._digest:
             self._digest, self._reset = digest, True
+            self._zoom, self.copyright = None, ""
             self._decoded.clear()
             self._expires.clear()
             self._missing.clear()
@@ -193,9 +211,11 @@ class GoogleRaster:
       todo = [key for key in wanted if key not in self._expires and key not in self._decoded and
               self._missing.get(key, -math.inf) <= now]
     for key in todo[:8]:
-      image = decode_png(self.store.read(digest, key, wall))
+      image = decode_png(self.store.read(digest, key, wall), self.software)
       if image is None:
         with self._lock:
+          if self._stopped or self._digest != digest:
+            return
           self._missing[key] = now + MISSING_RETRY_S
         continue
       try:
@@ -203,7 +223,7 @@ class GoogleRaster:
       except OSError:
         expires = wall + 60.0
       with self._lock:
-        if self._digest != digest:
+        if self._stopped or self._digest != digest:
           return
         self._missing.pop(key, None)
         self._decoded[key] = image
@@ -212,11 +232,14 @@ class GoogleRaster:
   def close(self) -> None:
     with self._lock:
       self._stopped = True
+      self._wanted, self._center = (), None
       self._lock.notify()
     self._thread.join(timeout=1.0)
     with self._lock:
       self._decoded.clear()
+      self._expires.clear()
+      self._missing.clear()
     if rl.is_window_ready():
       for texture in self._textures.values():
-        rl.unload_texture(texture)
+        self._unload(texture)
     self._textures.clear()

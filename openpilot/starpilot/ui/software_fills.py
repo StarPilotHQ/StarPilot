@@ -12,7 +12,8 @@ PATCHED = ("draw_rectangle", "draw_rectangle_rec", "draw_rectangle_gradient_v", 
 
 
 def packed(color) -> int:
-  return (color.a << 24) | (color.b << 16) | (color.g << 8) | color.r
+  r, g, b, a = (color.r, color.g, color.b, color.a) if hasattr(color, "r") else color
+  return (a << 24) | (b << 16) | (g << 8) | r
 
 
 def rounded_outline(x: float, y: float, width: float, height: float, roundness: float, segments: int) -> np.ndarray:
