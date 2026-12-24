@@ -119,3 +119,15 @@ def test_stinger_aeb_icon_preference(tmp_path):
   # the choice must survive the manager start that applies it (unregistered keys are deleted there)
   saved.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   assert hide_aeb_off_icon(cp, saved)
+
+
+def test_aeb_icon_keys_survive_manager_start(tmp_path):
+  from openpilot.common.params import Params, ParamKeyFlag
+  from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
+
+  saved = Params(str(tmp_path))
+  for key in AEB_ICON_KEYS.values():
+    with open(saved.get_param_path(key), "wb") as f:
+      f.write(b"1")
+  saved.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
+  assert all(saved.get_bool(key) for key in AEB_ICON_KEYS.values())
