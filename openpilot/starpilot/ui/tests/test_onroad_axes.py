@@ -797,6 +797,7 @@ class TestOnroadAxes(unittest.TestCase):
           object.__setattr__(view, "fonts", NS(profile=profile, draw=Mock(), measure=Mock(return_value=NS(width=100, height=30)),
                                               vertical_ink=Mock(return_value=(0, 20)), horizontal_ink=Mock(return_value=(0, 100))))
           view.camera_layer = Mock()
+          view.pip_layer = None
           view.extra_overlays = None
           view.alert = Mock()
           view.torque_bar = Mock()

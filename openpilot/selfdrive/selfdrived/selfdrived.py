@@ -2122,6 +2122,11 @@ class SelfdriveD:
     ss.alertHudVisual = self.AM.current_alert.visual_alert
 
     ce_send, reason = (None, None) if axis_published else self.publish_axis_proof(CS, defer_events=True)
+    # Report the steering override to Connect without engaging the cruise state machine.
+    if (self.state_machine.state == log.SelfdriveState.OpenpilotState.disabled and
+        self.events.contains(ET.OVERRIDE_LATERAL) and CS.steeringPressed and self.aol_replay and
+        not self.aol_axis_publication_deferred and self.aol_axis_decision.mode == 'lateralOnly'):
+      ss.state = log.SelfdriveState.OpenpilotState.overriding
     self.pm.send('selfdriveState', ss_msg)
     if not axis_published:
       if ce_send is not None:
