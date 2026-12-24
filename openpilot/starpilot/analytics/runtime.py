@@ -56,11 +56,11 @@ class AnalyticsWorker:
     from openpilot.common.time_helpers import system_time_valid
     from openpilot.starpilot.analytics.credentials import read_token
     from openpilot.starpilot.analytics.location import resolve_region
-    from openpilot.starpilot.analytics.settings import collect_settings
+    from openpilot.starpilot.analytics.isolated_settings import collect_settings_isolated
     self.params, self.source = params, source
     self.metadata = dict(metadata or {})
     self.identity = identity
-    self.collector = collector or collect_settings
+    self.collector = collector or (lambda _params, cp: collect_settings_isolated(cp, permitted=self.allowed))
     self.client = client or ReportClient(None)
     self.token_reader = token_reader or read_token
     self.resolver = resolver or resolve_region

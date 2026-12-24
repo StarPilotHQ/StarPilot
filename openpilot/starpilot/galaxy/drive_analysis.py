@@ -340,16 +340,24 @@ def _rlog_model_loads(root, route, names, allowed):
     return []
 
 
+def empty_result(route) -> dict:
+  return {'routeId': route.get('routeId') if isinstance(route, dict) else None,
+          'startTime': None, 'endTime': None, 'distanceMeters': None, 'durationSeconds': None,
+          'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
+          'distractedMoments': None, 'unresponsiveMoments': None, 'takeovers': None,
+          'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
+
+
+def route_deadline_seconds(segment_count: int) -> float:
+  return min(120.0, max(60.0, segment_count * 14.0))
+
+
 def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], prefer_rlog: bool = False,
                   allow_partial: bool = False) -> dict:
   """Return a complete route only when every selected source and sample span is sound."""
-  result = {'routeId': route.get('routeId') if isinstance(route, dict) else None,
-            'startTime': None, 'endTime': None, 'distanceMeters': None, 'durationSeconds': None,
-            'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
-            'distractedMoments': None, 'unresponsiveMoments': None, 'takeovers': None,
-            'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
+  result = empty_result(route)
   segment_count = len(route.get('segments', [])) if isinstance(route, dict) else 0
-  deadline = time.monotonic() + min(120.0, max(60.0, segment_count * 14.0))
+  deadline = time.monotonic() + route_deadline_seconds(segment_count)
   def allowed() -> bool:
     if time.monotonic() > deadline:
       return False

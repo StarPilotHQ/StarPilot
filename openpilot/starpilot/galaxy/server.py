@@ -37,7 +37,8 @@ from openpilot.starpilot.galaxy.recording_media import RecordingMedia, Recording
 from openpilot.starpilot.galaxy.recording_http import camera_video, send_recording
 from openpilot.starpilot.galaxy.replay_http import ReplayHTTP, ReplayHTTPError
 from openpilot.starpilot.galaxy.route_inventory import CatalogError
-from openpilot.starpilot.galaxy.segment_summary import SegmentSummary, SegmentSummaryChanged, SegmentSummaryUnavailable
+from openpilot.starpilot.galaxy.segment_summary import SegmentSummaryChanged, SegmentSummaryUnavailable
+from openpilot.starpilot.galaxy.isolated_analysis import IsolatedSegmentSummary, analyze_recorded_route
 from openpilot.starpilot.galaxy.flm_training_results import FlmTrainingResults
 from openpilot.starpilot.galaxy.sentry_events import SentryEvents, SentryEventsUnavailable
 from openpilot.starpilot.sentry_mode.notifications import NotificationOwner, NotificationUnavailable
@@ -414,7 +415,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           # Use the effective device lifecycle, including Force Offroad.
           authority.allowed()  # Refresh paired clocks and the existing evidence snapshot.
           return params.get_bool('IsOffroad') and authority.effective() is False
-        drive_stats_source = DriveStatsOwner(root=history.root, permitted=analysis_allowed,
+        drive_stats_source = DriveStatsOwner(root=history.root, permitted=analysis_allowed, analyzer=analyze_recorded_route,
                                              metric=lambda: params.get_bool('IsMetric'))
       server.drive_stats_source = drive_stats_source
       return drive_stats_source
@@ -597,7 +598,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     nonlocal summary_source
     with summary_lock:
       if summary_source is None:
-        summary_source = SegmentSummary(history.root)
+        summary_source = IsolatedSegmentSummary(history.root)
     return summary_source
 
   def feature_settings():
