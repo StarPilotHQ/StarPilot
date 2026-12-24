@@ -109,6 +109,7 @@ class CarController(CarControllerBase):
     self.interceptor_learning_params = None
     self.hybrid_brake = clarity_brake.hybrid_brake(CP)
     self.keep_pcm_acc = pcm_acc.qualified(CP)
+    self.standstill_hold = pcm_acc.StandstillHold()
     self.accord_mvl_stock = AccordMvlStock() if mvl_stock_qualified(CP) else None
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.modified_civic_steering = (ModifiedCivicSteering() if CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH and
@@ -192,9 +193,13 @@ class CarController(CarControllerBase):
     if CC.longActive:
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, self.CP)
+      if self.keep_pcm_acc:
+        brake = self.standstill_hold.update(brake, CS.out.standstill, actuators.longControlState == LongCtrlState.stopping,
+                                            CS.out.vEgo)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
+      self.standstill_hold.reset()
 
     # *** rate limit steer ***
     if _projection is not None:

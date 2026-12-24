@@ -12,6 +12,9 @@ from opendbc.car.honda.values import CAR, DBC
 T0 = 1_000_000_000
 DT = 10_000_000
 
+STOPPED = {"ENGINE_DATA": {"XMISSION_SPEED": 0},
+           "WHEEL_SPEEDS": {"WHEEL_SPEED_FL": 0, "WHEEL_SPEED_FR": 0, "WHEEL_SPEED_RL": 0, "WHEEL_SPEED_RR": 0}}
+
 
 class PcmAccPacker:
   """the interceptor tests' packer with POWERTRAIN_DATA ACC_STATUS set to the PCM state under test"""
@@ -126,3 +129,62 @@ def test_another_pedal_honda_is_unchanged():
   brake, hud = apply(ci, enabled=True, long_active=True, accel=-1.0, cancel=True)
   assert brake and all(cancelled(f) for f in brake)
   assert hud_values(hud[-1])["PCM_GAS"] == 0
+
+
+def sent_brake(frame):
+  return int.from_bytes(frame[1][6:], "big") >> 6
+
+
+def settle(hold, brake=0.1, standstill=True, v_ego=0.0):
+  for _ in range(int(pcm_acc.STANDSTILL_HOLD_RAMP_S * 100) + 5):
+    out = hold.update(brake, standstill, True, v_ego)
+  return out
+
+
+def test_hold_ramps_in_without_a_step():
+  hold, floor = pcm_acc.StandstillHold(), pcm_acc.STANDSTILL_HOLD_BRAKE
+  outs = [hold.update(0.05, True, True, 0.0) for _ in range(300)]
+  assert outs[0] == 0.05
+  assert all(0 <= b - a <= floor * 0.01 / pcm_acc.STANDSTILL_HOLD_RAMP_S + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+  assert outs[-1] == floor
+  hold.update(0.05, False, False, 0.0)  # released: the ramp starts over at the next stop
+  assert hold.update(0.05, True, True, 0.0) == 0.05
+
+
+def test_hold_latches_through_standstill_flicker():
+  hold, floor = pcm_acc.StandstillHold(), pcm_acc.STANDSTILL_HOLD_BRAKE
+  assert hold.update(0.1, False, True, 0.6) == 0.1  # still rolling
+  assert not hold.latched
+  assert settle(hold) == floor
+  for standstill in (False, True, False, False, True):
+    assert hold.update(0.1, standstill, True, 0.6) == floor
+  assert hold.update(0.6, False, True, 0.6) == 0.6  # a larger request wins
+  assert hold.update(0.1, True, False, 0.0) == 0.1  # leaving the stopping state releases it
+
+
+def test_hold_catches_a_creep_that_never_reaches_standstill():
+  hold = pcm_acc.StandstillHold()
+  assert settle(hold, standstill=False, v_ego=0.2) == pcm_acc.STANDSTILL_HOLD_BRAKE
+  hold.reset()
+  assert hold.update(0.1, False, False, 0.2) == 0.1  # creep speed without stopping never latches
+
+
+@pytest.mark.parametrize("pedal", [False, True])
+def test_hold_on_the_real_controller_only_with_a_pedal(pedal):
+  _, ci, cs = drive(1, pedal=pedal, overrides=STOPPED)
+  assert cs.standstill
+  brake, _ = apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=200)
+  sent = [sent_brake(f) for f in brake]
+  assert 94 <= sent[-1] <= 102 if pedal else sent[-1] < 60
+  assert all(b >= a for a, b in zip(sent, sent[1:], strict=False))
+
+
+def test_launch_and_gas_override_release_the_hold():
+  _, ci, _ = drive(1, overrides=STOPPED)
+  apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=200)
+  assert ci.CC.standstill_hold.latched
+  brake, _ = apply(ci, enabled=True, long_active=True, accel=1.0, ticks=4)
+  assert sent_brake(brake[-1]) == 0 and not ci.CC.standstill_hold.latched
+  apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=200)
+  apply(ci, enabled=True, long_active=False, accel=0.0, ticks=2)
+  assert not ci.CC.standstill_hold.latched
