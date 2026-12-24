@@ -1,7 +1,15 @@
 # Accord 11G alpha long: first-drive test plan
 
-What this branch needs from the car before it can merge: confirm the radar takeover, that the car returns to stock,
-the stops, Always On Lateral and the dash, and collect logs for tuning. Nothing here has been driven yet.
+What to check on an Accord 11G before relying on alpha long: the radar takeover, that the car returns to stock, the
+stops, Always On Lateral and the dash, plus logs for tuning.
+
+**Results so far (one car, 2023–2026 Accord 11G Hybrid, three drives on 2026-12-23/24):**
+
+- **Stage 1:** the radar went silent ~0.1 s after the relay opened, and no takeover fault occurred.
+- **Stage 5, lanes:** confirmed from the logs.
+- **Stage 6:** confirmed on word 114.
+- **Still to do:** stage 2, stage 4's final-stop check, and stage 5's lead car.
+- **Stage 7:** a mostly-city drive, plus one hard slowdown at ~72 mph (−3.5 m/s² commanded, −3.4 to −3.6 m/s² achieved).
 
 Work through the stages in order. Don't start a stage until the one before it has passed. Stop as soon as an abort
 condition happens (see the end), and keep the route.
@@ -10,14 +18,13 @@ condition happens (see the end), and keep the route.
 
 1. **Read and save every stored fault code with a scan tool, before installing the device.** On every startup with
    alpha long, openpilot clears the stored fault codes on all ECUs on the powertrain and camera buses, including
-   genuine ones (`CarInterface.init`). It does not log them first yet (item 3). Read them again after the drive.
-2. Run from this branch as a development build, not a prebuilt release: the 11G long profile is debug-only.
-3. **Check that the Panda runs this branch's firmware.** The device uses the Panda firmware stored in the repo
-   (`panda/board/obj`), not firmware built from source. This branch's last commit (`Build Panda firmware with the
-   11G alpha long safety`) carries a DEBUG build of this branch's safety code, and the device flashes it on the first
-   start. In the log, find `Panda <serial> connected, version: DEV-xxxxxxxx-...-DEBUG`: `xxxxxxxx` must be the start
-   of the hash of the commit before the firmware commit. If it shows anything else, stop. The car would be running
-   firmware without the 11G long safety (82/83, 114/115, the 2.0 m/s² cap).
+   genuine ones (`CarInterface.init`). They are not logged first. Read them again after the drive.
+2. Run a development build, not a prebuilt release: the 11G long profile is debug-only.
+3. **Check that the Panda runs firmware with the 11G long safety.** The device uses the Panda firmware stored in the
+   repo (`panda/board/obj`), not firmware built from source, and flashes it on the first start. In the log, find
+   `Panda <serial> connected, version: DEV-xxxxxxxx-...-DEBUG`: `xxxxxxxx` must be the start of the hash of a commit
+   that includes the 11G long safety in `honda.h`. If it doesn't, stop. The car would be running firmware without
+   the 11G long safety (82/83, 114/115, the 2.0 m/s² cap).
 4. Settings: `AlphaLongitudinalEnabled` on, `ExperimentalMode` as you prefer. Keep `AlwaysOnLateral` **off** until
    stage 6.
 5. Make sure full logs (rlogs) are kept and can be uploaded or copied off the device.
