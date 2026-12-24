@@ -129,6 +129,23 @@ def test_radio_not_ready_does_not_back_off():
   assert controller.tick(CONFIG)['state'] == 'starting'
 
 
+def test_joined_on_standalone_channel_does_not_wait_for_settle():
+  now = [100.]
+  backend = backend_mock()
+  backend.channel.return_value = ('g', 6)
+  backend.connected = {6}
+  controller = HotspotController(backend, clock=lambda: now[0])
+  controller.station_seen = now[0]
+  assert controller.tick(CONFIG)['state'] == 'starting'
+  backend.start.assert_called_once_with(CONFIG, ('g', 6))
+
+
+def test_backend_joined_on_standalone_channel_is_connected_not_idle(tmp_path):
+  run = Mock(side_effect=lambda args, **kwargs: Mock(returncode=0, stdout='wpa_state=COMPLETED\nfreq=2437'))
+  backend = HotspotBackend(tmp_path, run=run, interfaces=Mock())
+  assert backend.channel() == ('g', 6) and backend.connected == {6} and backend.idle == []
+
+
 @pytest.mark.parametrize('results,expected', [
   ([('a', 149)], ('a', 149)), ([('g', 6)], ('g', 6)), ([None], None), ([HOLD, ('a', 149)], HOLD),
   ([('a', 149), HOLD], HOLD), ([('g', 1), ('a', 149)], ('g', 1)), ([('g', 6), ('a', 149)], ('a', 149)),
