@@ -29,6 +29,8 @@ class TestUploadPreferences(unittest.TestCase):
       def get_bool(self, key):
         state.reads.append(key)
         current = observations[max(0, state.index)]
+        if key == 'StarPortEnabled':
+          return current.get('starport', False)
         return current.get('allow', False) if key == 'AlwaysAllowUploads' else current.get('offroad', False)
 
     class Master:
@@ -72,6 +74,10 @@ class TestUploadPreferences(unittest.TestCase):
                            {'offroad': True, 'allow': True}])
     self.assertEqual(state.calls, [(2, True), (2, False)])
     self.assertEqual(state.reads.count('IsOffroad'), 3)
+
+  def test_starport_holds_uploads_while_driving_and_releases_them_offroad(self):
+    state = self.run_loop([{'starport': True}, {'starport': True, 'offroad': True}, {}])
+    self.assertEqual(state.calls, [(2, True), (2, True)])
 
   def test_force_wifi_preserves_actual_network_metadata_and_metering(self):
     state = self.run_loop([{'network': Network.none}, {'network': Network.cell, 'allow': True}], force_wifi=True)
