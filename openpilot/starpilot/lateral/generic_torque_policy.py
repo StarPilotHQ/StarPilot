@@ -31,7 +31,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
                              cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.santa_fe_hybrid = cp.brand == 'hyundai' and cp.carFingerprint == CAR.HYUNDAI_SANTA_FE_HEV_2022
     self.santa_fe_demand = None
-    self.santa_fe_error = FirstOrderFilter(0., .35, self.dt) if self.santa_fe_hybrid else None
+    self.santa_fe_error = FirstOrderFilter(0., .25, self.dt) if self.santa_fe_hybrid else None
     self.crosstrek_city = bool(cp.pcmCruise and not cp.openpilotLongitudinalControl and
                                crosstrek_oscillation_eps(cp.carFingerprint, cp.carFw))
     self.crosstrek_demand = None
@@ -166,7 +166,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
         sustained = min(abs(error), abs(self.santa_fe_error.update(clip_scalar(error, -.12, .12))))
         weight = interp(speed, (16., 26.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
         weight *= interp(abs(jerk), (.12, .35), (1., 0.))
-        value += copysign(weight * clip_scalar(.16 * (sustained - .035), 0., .010), error)
+        value += copysign(weight * clip_scalar(.32 * (sustained - .035), 0., .010), error)
     demand = self.prius_demand
     if demand is None:
       return super().feedforward_context(value, setpoint, jerk, measurement, speed)
