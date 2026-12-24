@@ -13,6 +13,7 @@ import re
 import secrets
 import stat
 import tempfile
+import time
 from collections.abc import Callable
 
 
@@ -38,6 +39,19 @@ class GalaxyAccessOwner:
   def __init__(self, root: Path, *, legacy_root: Path | None = None):
     self.root = root
     self.legacy_root = legacy_root
+    self._clean = None  # (st_ino, st_mtime_ns, monotonic time) of the directory when a listing found no partial write
+
+  def _partial_write(self, directory: os.stat_result) -> bool:
+    """Whether an interrupted credential write left a temporary file. Galaxy checks sessions several times per request,
+    so a listing that found none is reused while the directory is unchanged (adding, removing or renaming an entry
+    changes its mtime), for at most a second: a change within the mtime's coarse tick is still seen by then."""
+    key, now = (directory.st_ino, directory.st_mtime_ns), time.monotonic()
+    if self._clean is not None and self._clean[:2] == key and now - self._clean[2] < 1.0:
+      return False
+    if any(entry.name.startswith(".access-") for entry in os.scandir(self.root)):
+      return True
+    self._clean = (*key, now)
+    return False
 
   def _legacy_available(self) -> bool:
     if self.legacy_root is None:
@@ -74,7 +88,7 @@ class GalaxyAccessOwner:
     try:
       info = path.lstat()
     except FileNotFoundError:
-      if any(entry.name.startswith(".access-") for entry in self.root.iterdir()):
+      if self._partial_write(directory):
         raise ValueError("incomplete credential write") from None
       return None
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 4096:

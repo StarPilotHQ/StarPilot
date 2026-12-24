@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 
@@ -96,6 +97,32 @@ class TestGalaxyAccess(unittest.TestCase):
     os.chmod(partial, 0o600)
     self.assertEqual(self.owner.status().status, AccessStatus.UNAVAILABLE)
     self.assertFalse(self.owner.configure("password123", self.parked))
+
+  def test_an_unchanged_directory_is_listed_once_and_a_new_partial_write_is_seen(self):
+    self.owner.root.mkdir(mode=0o700)
+    listed = []
+    real = os.scandir
+    with unittest.mock.patch("openpilot.starpilot.galaxy.access.os.scandir", side_effect=lambda p: listed.append(p) or real(p)):
+      self.assertIsNone(self.owner.current_generation())
+      self.assertIsNone(self.owner.current_generation())
+      self.assertEqual(len(listed), 1)  # Galaxy checks sessions several times per request
+      partial = self.owner.root / ".access-interrupted"
+      partial.write_text("partial")  # adding an entry changes the directory's mtime
+      os.chmod(partial, 0o600)
+      self.assertEqual(self.owner.status().status, AccessStatus.UNAVAILABLE)
+
+  def test_a_clean_listing_is_reused_for_at_most_a_second(self):
+    self.owner.root.mkdir(mode=0o700)
+    listed, clock = [], [100.0]
+    real = os.scandir
+    with unittest.mock.patch("openpilot.starpilot.galaxy.access.os.scandir", side_effect=lambda p: listed.append(p) or real(p)), \
+         unittest.mock.patch("openpilot.starpilot.galaxy.access.time.monotonic", side_effect=lambda: clock[0]):
+      self.owner.current_generation()
+      clock[0] += 0.9
+      self.owner.current_generation()
+      clock[0] += 0.2
+      self.owner.current_generation()
+    self.assertEqual(len(listed), 2)
 
   def test_noncanonical_hex_cannot_appear_configured(self):
     self.assertTrue(self.owner.configure("password123", self.parked))

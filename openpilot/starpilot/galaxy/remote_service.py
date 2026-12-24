@@ -35,6 +35,13 @@ def supervise_tunnel(stop: threading.Event, pairing: RemotePairing, *, remote_po
   process = None
   active_slug = None
   config_path = None
+  # A config is removed when the tunnel stops, but the comma powers off at the end of a drive without stopping it,
+  # leaving one behind each time. Only this supervisor writes them, and none is in use before it starts one.
+  try:
+    for stale in Path(pairing.root).glob('.frpc-*.toml'):
+      stale.unlink(missing_ok=True)
+  except OSError:
+    pass
   try:
     while not stop.wait(interval):
       restart = reconnect.is_set()
