@@ -103,6 +103,7 @@ class EnhancedStopRuntime:
     self.next_refresh_ns = 0
     self.enabled = False
     self.always_hold = False
+    self.auto_resume_signs = False
     self.takeoff_preferences_valid = False
     self.vision_only = False
     self.offset = 0
@@ -176,6 +177,7 @@ class EnhancedStopRuntime:
         self.reset()
         self.identity, self.drive_id = identity, drive_id
         self.always_hold = always_hold_selected(self.params)
+        self.auto_resume_signs = read_saved(self.params, 'AutoResumeStopSigns', 8) == (b'1', True)
         self.vision_only = cp.radarUnavailable or voacc_selected(self.params, cp)
       offset = now_boot_ns - now_ns
       if self.clock_offset is None or abs(offset - self.clock_offset) > 1_000_000:
@@ -300,6 +302,7 @@ class EnhancedStopRuntime:
                                                  standstill_clear_horizon(model) is None),
                         sign=dashboard_sign or vision_fresh,
                         dashboard_sign=dashboard_sign, vision_distance_m=vision_distance, always_hold=self.always_hold,
+                        auto_resume_signs=self.auto_resume_signs,
                         acceleration_mps2=float(car.aEgo), actuator_delay_s=float(cp.longitudinalActuatorDelay),
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,

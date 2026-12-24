@@ -44,6 +44,20 @@ class TestVisionForceStop(ForceStopRuntimeFixture):
       self.assertFalse(plan.forcing)
       self.assertFalse(plan.manual_hold)
 
+  def test_opt_in_sign_handoff_never_requests_resume(self):
+    self.params.put_bool('AutoResumeStopSigns', True, block=True)
+    for tick in range(35):
+      self.sample(self.frame(tick))
+    self.assertTrue(self.owner.policy.sign_confirmed)
+    for tick in range(35, 80):
+      sm = self.frame(tick, positive=False)
+      sm['carState'].vEgo = 0.
+      sm['carState'].standstill = True
+      sm['modelV2'].position.x = [190. * i / 32 for i in range(33)]
+      plan = self.sample(sm)
+      self.assertEqual(plan.manual_hold, tick < 55)
+      self.assertFalse(plan.resume_override)
+
   def test_old_or_wrong_identity_vision_cannot_acquire_sign(self):
     for mutate in ('stale', 'wrong_model', 'single_frame', 'no_long_authority', 'aging'):
       self.owner.reset()

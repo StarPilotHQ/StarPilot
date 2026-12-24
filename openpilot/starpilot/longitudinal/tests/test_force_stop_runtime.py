@@ -159,6 +159,30 @@ class ForceStopRuntimeTests(ForceStopRuntimeFixture):
       self.sample(Frame(70))
       self.assertEqual(step.call_args.args[2], 4)
 
+  def test_sign_release_is_opt_in_and_frozen_for_the_drive(self):
+    self.prime()
+    self.assertFalse(self.owner.auto_resume_signs)
+    self.params.put_bool('AutoResumeStopSigns', True, block=True)
+    self.sample(Frame(40))
+    self.assertFalse(self.owner.auto_resume_signs)
+    self.sample(Frame(41), drive_id=DRIVE + 1)
+    self.assertTrue(self.owner.auto_resume_signs)
+
+  def test_handoff_does_not_override_a_red_light_model_stop(self):
+    self.prime()
+    planner = LongitudinalPlanner(self.cp)
+    for tick in range(40, 70):
+      sm = Frame(tick, stopped=True, horizon=30.)
+      sm['selfdriveState'].experimentalMode = True
+      sm['modelV2'].action.shouldStop = True
+      sm['modelV2'].action.desiredAcceleration = 0.
+      planner.update(sm, now_ns=sm.stamp + 1_000_000, drive_id=DRIVE,
+                     force_stop_provider=lambda follow, source=sm: self.sample(source, follow_seconds=follow))
+      self.assertEqual(planner.force_stop_plan.manual_hold, tick < 60)
+      self.assertFalse(planner.force_stop_plan.resume_override)
+      self.assertTrue(planner.output_should_stop)
+      self.assertLessEqual(planner.output_a_target, 0.)
+
   def test_always_hold_selection_is_next_drive_and_preserves_hold(self):
     from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY
     self.params.put_bool(KEY, True, block=True)
@@ -476,11 +500,11 @@ class ForceStopRuntimeTests(ForceStopRuntimeFixture):
     self.assertTrue(output.forcing)
     self.assertTrue(output.should_stop)
     self.assertEqual(output.speed_ceiling_mps, 0.)
-    for tick in range(41, 80):
+    for tick in range(41, 60):
       output = self.sample(Frame(tick, stopped=True, horizon=30.))
       self.assertTrue(output.should_stop)
       self.assertTrue(output.manual_hold)
-    for tick in range(80, 200):
+    for tick in range(60, 200):
       output = self.sample(Frame(tick, stopped=True, horizon=30.))
       self.assertFalse(output.forcing)
       self.assertFalse(output.manual_hold)

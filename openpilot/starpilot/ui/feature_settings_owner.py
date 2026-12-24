@@ -34,6 +34,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEA
 from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import AUTO_RESUME_DESCRIPTION
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY, save_selection
 
 from openpilot.starpilot.longitudinal.profile_document import (
@@ -1233,8 +1234,11 @@ class FeatureSettingsOwner:
       force_enabled, _, _ = self._value("ForceStops")
       rows.append(self._bool_row(
         "ForceStops", "Enhanced Stops", allowed or (force_enabled == "1" and self.authority("preferences")),
-        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."
+        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default."
                 if system_long else "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control.")))
+      if force_enabled == "1":
+        rows.append(self._bool_row("AutoResumeStopSigns", "Auto Resume for stopsigns", allowed and parked,
+                                   reason=AUTO_RESUME_DESCRIPTION, level=SettingLevel.ADVANCED))
       offset_row = self._number_row("ForceStopDistanceOffset", "Stop Distance Adjustment", allowed and force_enabled == "1")
       rows.extend(self.conditional.rows(page, parked))
       rows.append(replace(offset_row, default_reset_available=allowed and parked and offset_row.step > 0,
@@ -1613,7 +1617,7 @@ class FeatureSettingsOwner:
       group = "long"
     elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY, VISION_MINIMUM_KEY):
       source_key = key
-      long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
+      long_key = (key in ("CustomPersonalities", "ForceStops", "AutoResumeStopSigns", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
       if key in ("ShowSpeedLimits", "AlwaysAllowUploads", *SOURCE_PRIORITY_KEYS) or (key == "ForceStops" and request.value == "Off"):
         group = "preferences"
@@ -1659,6 +1663,8 @@ class FeatureSettingsOwner:
           return False
       if (key in ("LaneCenteringPauseOnSignal", "LaneCenteringMinSpeedEnabled") and self._value("LaneCentering")[0] != "1" and
           not (reset_default and request.value == ("On" if self._default(key) == "1" else "Off"))):
+        return False
+      if key == "AutoResumeStopSigns" and (not self.authority("parked_preferences") or self._value("ForceStops")[0] != "1"):
         return False
       if key == "ForceStopDistanceOffset" and self._value("ForceStops")[0] != "1" and not (reset_default and float(request.value) == float(self._default(key))):
         return False

@@ -57,6 +57,7 @@ NEEDS: dict[str, tuple[str, str]] = {
   "UseVOACC": (CAR, ALWAYS),
   "DisableOpenpilotLongitudinal": (CAR, ALWAYS),
   "RedneckCruise": (CAR, ALWAYS),
+  "AutoResumeStopSigns": (CAR, ALWAYS),
   "AlwaysHoldEnhancedStops": (CAR, ALWAYS),
   **dict.fromkeys(AEB_ICON_KEYS.values(), (CAR, ALWAYS)),
   "SLCCruiseAdjustments": (CAR, ALWAYS),      # Hyundai CAN-FD factory ACC speed-limit marker

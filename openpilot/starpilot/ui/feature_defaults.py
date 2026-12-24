@@ -23,6 +23,7 @@ BOOL_DEFAULTS = {
   "ToyotaEnhancedBsm": False,
   "ToyotaFarRadarLead": False,
   "EarlyRadarLead": False,
+  "AutoResumeStopSigns": False,
   "SubaruSNG": False,
   "SubaruRedneckCruise": False,
   "RedneckCruise": False,
