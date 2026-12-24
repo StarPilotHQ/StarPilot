@@ -59,7 +59,11 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
     class Query:
       def get_data(self, timeout):
         sender([(0x730, bytes([len(command)]) + command + bytes(7 - len(command)), bus)])
+        if command == b"\x10\x03":
+          now[0] += 20_000_000  # Recorded session response delay
+          return {(0x730, None): b"\x00\x32\x01\xf4"}
         if command == b"\x28\x83\x01":
+          assert timeout == .1
           if scenario == "parked_refusal":
             return {(0x730, None): b"\x7f\x28\x22"}
           muted[0] = True
@@ -137,6 +141,7 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       assert not requests and not muted[0] and not card.ci_initialized
       if scenario == "parked_refusal" and not niro:
         card.controls_update(state, command)
+        assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
         assert startup.outcome is Outcome.STOCK_RESTART_PENDING and not startup.restored
         assert not card.ci_initialized and not startup.handed_off and startup.keeper is None
         monitor = startup.stock_monitor
@@ -185,6 +190,7 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         assert startup.outcome is Outcome.PENDING and card.CP.to_dict() == original_cp
         return
       assert [command for _, command in requests] == [b"\x10\x03", b"\x28\x83\x01"]
+      assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
       assert muted[0] and card.ci_initialized and startup.outcome is Outcome.SENT_UNCONFIRMED
       assert startup.keeper.started and not startup.handed_off
       # No SCC while native is diagnostic, mismatched, or awaiting RX health.
