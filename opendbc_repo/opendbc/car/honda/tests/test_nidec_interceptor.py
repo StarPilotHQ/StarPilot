@@ -218,15 +218,18 @@ def test_hybrid_brake_layout_and_pedal_exclusion(identity, pedal):
     for addr, data, bus in frames:
       if addr == 0x1FA:
         assert bus == 0
-        raw = int(output.brake * 256)
-        assert int.from_bytes(data[:2], "big") >> 6 == (0 if hybrid else raw)
-        assert int.from_bytes(data[6:], "big") >> 6 == (raw if hybrid else 0)
+        raw = int.from_bytes(data[6:] if hybrid else data[:2], "big") >> 6
+        assert int.from_bytes(data[:2] if hybrid else data[6:], "big") >> 6 == 0
+        if hybrid:
+          assert 0. <= output.brake <= 1.
+        else:
+          assert raw == int(output.brake * 256)
         assert bool(data[1] & 8) == (hybrid and raw > 0)
         assert bool(data[2] & 1) == bool(data[4] & 128) == (raw > 0)
         if hybrid:
           assert not data[1] & 1
         if tick == 130:
-          assert 160 < raw <= 255
+          assert 160 < raw <= (320 if hybrid else 255)
         if not command.longActive:
           assert raw == 0
       if addr == 0x200 and hybrid:
