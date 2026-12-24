@@ -112,6 +112,7 @@ class EnhancedStopRuntime:
     self.departure_since = None
     self.queue_blocked = False
     self.stopped_track = None
+    self.wide_queue_gap = False
     self.vision_range = None
 
   def reset(self):
@@ -125,21 +126,31 @@ class EnhancedStopRuntime:
     self.departure_since = None
     self.queue_blocked = False
     self.stopped_track = None
+    self.wide_queue_gap = False
     self.vision_range = None
 
-  def _takeoff_plan(self, car, model, takeoff_observed, takeoff_light, sign):
+  def _takeoff_plan(self, car, model, takeoff_observed, takeoff_light, sign, takeoff_enabled):
     # A short stationary model horizon alone also sets the light hold in a queue.
     # Keep actual signal/sign observations latched across noisy stationary geometry.
     if car.standstill and (self.light.light_detected or self.light.committed or sign or self.policy.sign_confirmed or
                            self.plan.forcing or self.plan.should_stop or self.plan.manual_hold):
       self.queue_blocked = True
-    queue = (takeoff_observed and takeoff_light and car.standstill and not self.queue_blocked and
-             not self.always_hold and self.policy.queue_line is None and not car.leftBlinker and not car.rightBlinker and
-             abs(car.steeringAngleDeg) < 10 and self.stopped_track is not None and
-             (self.stopped_track == -1 or model.action.shouldStop) and
-             (standstill_clear_horizon(model) or 0.) >= 10.)
+    candidate = (takeoff_observed and takeoff_light and car.standstill and not self.queue_blocked and
+                 not self.always_hold and self.policy.queue_line is None and not car.leftBlinker and not car.rightBlinker and
+                 self.stopped_track is not None and (self.stopped_track == -1 or model.action.shouldStop))
+    horizon = (standstill_clear_horizon(model) or 0.) if candidate else 0.
+    # A small steering offset at rest need not imply a turn. Only extend the
+    # radar queue window for a long, straight path with stationary wheels.
+    normal = horizon >= 10. and not self.wide_queue_gap and abs(car.steeringAngleDeg) < 10.
+    straight = (not normal and takeoff_enabled and horizon >= 50. and self.stopped_track != -1 and
+                abs(car.steeringAngleDeg) < 12. and car.vEgoRaw == 0. and
+                standstill_release_speed(car.standstill, car.vEgo, car.vEgoRaw) and
+                len(model.position.y) == 33 and
+                all(math.isfinite(y) and (x > 15. or abs(y) <= .25)
+                    for x, y in zip(model.position.x, model.position.y, strict=True)))
+    queue = normal or straight
     self.plan = replace(self.plan, takeoff_light_observed=takeoff_observed, takeoff_light=takeoff_light and not queue,
-                        queue_creep=queue)
+                        queue_creep=queue, straight_departure=straight)
 
   def _preferences(self, now_ns: int):
     if now_ns < self.next_refresh_ns:
@@ -217,8 +228,9 @@ class EnhancedStopRuntime:
           not (vision and continuous or lead.radar and lead.radarTrackId >= 0) or
           not abs(lead.yRel) <= .5 or not .95 <= lead.modelProb <= 1.):
         self.stopped_track = None
-      elif abs(lead.vLead) <= .15 and 2.5 <= lead.dRel <= 6.:
+      elif abs(lead.vLead) <= .15 and 2.5 <= lead.dRel <= (6.5 if takeoff_enabled and lead.radar else 6.):
         self.stopped_track = lead.radarTrackId
+        self.wide_queue_gap = lead.dRel > 6.
       elif self.stopped_track != lead.radarTrackId:
         self.stopped_track = None
       departing = takeoff_enabled and corolla_eligible(cp) and lead_departing(lead, model, car)
@@ -269,7 +281,7 @@ class EnhancedStopRuntime:
           observed = self.vision_stop.observe_message(sm, now_ns=now_ns, now_boot_ns=now_boot_ns, drive_id=drive_id)
           sign = bool(observed and 0 <= now_ns - observed <= CONTROL_STOP_MAX_AGE_NS) or dashboard_stop_sign(
             sm, now_ns=now_ns, drive_id=drive_id)
-        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, sign)
+        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, sign, takeoff_enabled)
         return self.plan
       # Model trajectories can oscillate around zero velocity at a predicted
       # stop. Invalid geometry cannot acquire a stop or prove that it is clear;
@@ -344,7 +356,7 @@ class EnhancedStopRuntime:
           offset_ft = 4
       self.plan = self.policy.step(frame, tune, offset_ft)
       if takeoff_enabled or monitor_queue:
-        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign)
+        self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign, takeoff_enabled)
       return self.plan
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
       self.reset()

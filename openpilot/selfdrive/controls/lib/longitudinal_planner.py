@@ -711,6 +711,7 @@ class LongitudinalPlanner:
         sm, self.CP, now_ns=sample_now_ns, drive_id=takeoff_drive_id, stop_plan=self.force_stop_plan,
         acceleration_max=takeoff_max, mpc_accel=output_a_target_mpc, follow_seconds=float(self.mpc.params[0, 4]),
         blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or curve_offset < 0.0 or
+                     (self.force_stop_plan.straight_departure and (output_should_stop_mpc or cruise_should_stop)) or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
         faster_lead_takeoff, takeoff_frame, output_a_target, self.output_should_stop)

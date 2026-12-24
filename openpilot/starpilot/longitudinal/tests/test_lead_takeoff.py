@@ -575,3 +575,44 @@ def test_vision_queue_requires_live_clearance(change):
   assert result == (.18, False)
   final = replace(queue_frame(17, track_id=-1, radar=False), model_accel=.12)
   assert policy.step(False, replace(final, **change), .12, False) == (.12, False)
+
+
+@pytest.mark.parametrize('angle,gap', [(10.8, 6.), (8.9, 6.4)])
+@pytest.mark.parametrize('veto', ['none', 'off', 'turn', 'path', 'angle', 'raw', 'gap', 'vision', 'brake', 'light', 'confidence', 'model', 'target'])
+def test_straight_radar_departure(tmp_path, angle, gap, veto):
+  from openpilot.common.params import Params
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
+  from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
+
+  cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
+  cp.openpilotLongitudinalControl = True
+  owner = EnhancedStopRuntime(Params(str(tmp_path)))
+  policy = LeadTakeoff()
+  enabled = veto != 'off'
+  for tick in range(18):
+    sm = StopFrame(tick, horizon=65., stopped=True)
+    sm['selfdriveState'].enabled = True
+    car, model, lead = sm['carState'], sm['modelV2'], sm['radarState'].leadOne
+    car.steeringAngleDeg = 20. if veto == 'angle' else angle
+    car.vEgo, car.vEgoRaw = -2e-6, .1 if veto == 'raw' else 0.
+    car.leftBlinker = veto == 'turn'
+    car.brakePressed = veto == 'brake'
+    model.action.shouldStop = True
+    model.action.desiredAcceleration = -.1 if veto == 'model' else .05
+    if veto == 'path':
+      model.position.y = [i * .1 for i in range(33)]
+    lead.present, lead.radar, lead.radarTrackId, lead.modelProb = True, veto != 'vision', 42, .99
+    lead.dRel = (7. if veto == 'gap' else gap) + max(0, tick - 4) * .09
+    lead.vLead, lead.aLeadK = (0., 0.) if tick < 4 else (1.8, .5)
+    model.leadsV3 = [{'prob': .7 if veto == 'confidence' else .99, 'x': [lead.dRel + 1.52], 'y': [0.], 'v': [1.2]}]
+    if veto == 'light' and tick == 5:
+      owner.light.committed = True
+    now = sm.stamp + 1_000_000
+    plan = owner.sample(sm, cp, now_ns=now, now_boot_ns=now + 2_000_000_000,
+                        drive_id=STOP_DRIVE, follow_seconds=1.45, traffic_mode=False, takeoff_enabled=enabled)
+    current = project(sm, cp, now_ns=now, drive_id=STOP_DRIVE, stop_plan=plan, acceleration_max=2., mpc_accel=.35, follow_seconds=1.45)
+    target = -.1 if veto == 'target' else .05
+    output = policy.step(enabled, current, target, True)
+    assert output == ((.18, False) if veto == 'none' and tick >= 12 else (target, True))
