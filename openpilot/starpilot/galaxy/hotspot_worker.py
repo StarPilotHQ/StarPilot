@@ -125,7 +125,8 @@ class HotspotBackend:
     results, self.connected, self.idle = [], set(), []
     for station in STATIONS:
       if station == STATIONS[0]:
-        result = radio_channel(self.command(['/usr/sbin/wpa_cli', '-i', station, 'status']).stdout)
+        status = self.command(['/usr/sbin/wpa_cli', '-i', station, 'status']).stdout
+        result = radio_channel(status)
       else:
         if not Path(f'/sys/class/net/{station}').exists():
           continue
@@ -133,8 +134,10 @@ class HotspotBackend:
         reply = self.command(['/usr/sbin/wpa_cli', '-i', station, 'status'], check=False)
         if reply.returncode != 0:
           continue
-        result = radio_channel(reply.stdout)
-      if result == STANDALONE_CHANNEL:
+        status = reply.stdout
+        result = radio_channel(status)
+      # A station joined on the standalone channel is connected, not idle.
+      if result == STANDALONE_CHANNEL and 'wpa_state=COMPLETED' not in status.splitlines():
         self.idle.append(station)
       elif isinstance(result, tuple):
         self.connected.add(result[1])
@@ -278,7 +281,7 @@ class HotspotController:
         if current is not None and (current == channel[1] or current in self.backend.connected):
           channel = band_channel(current)
           self.applied = (self.applied[0], channel)
-      if channel == STANDALONE_CHANNEL:
+      if channel == STANDALONE_CHANNEL and channel[1] not in self.backend.connected:
         if self.clock() - self.station_seen < STANDALONE_SETTLE_S:
           channel = HOLD
       elif channel is not None:
