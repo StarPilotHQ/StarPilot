@@ -29,6 +29,9 @@ export function snapNumeric(value, bounds) {
   return Number((min + index * step).toFixed(8))
 }
 
+// The comma sends whole numbers as "5.0"; the slider holds 5.
+const sameValue = (a, b) => Number.isFinite(Number(a)) && Number.isFinite(Number(b)) ? Number(a) === Number(b) : String(a) === String(b)
+
 export function settingControl(row) {
   if (row.page) return "group"
   if (row.confirm || row.repairValue) return "action"
@@ -91,7 +94,7 @@ export const GalaxySettingRow = {
       const source = this.row.displayScale === "selected-profile" ? this.row : this.presentedRow
       const value = source.value, initial = source.defaultValue
       if (initial === null || initial === undefined || this.row.page) return false
-      return Number.isFinite(Number(value)) && Number.isFinite(Number(initial)) ? Number(value) !== Number(initial) : String(value) !== String(initial)
+      return !sameValue(value, initial)
     },
     bounds() {
       const bounds = numericBounds(this.presentedRow)
@@ -132,7 +135,7 @@ export const GalaxySettingRow = {
     },
     async commit(value) {
       if (this.locked) return
-      if (String(value) === String(this.presentedRow.value)) { this.preview = undefined; return }
+      if (sameValue(value, this.presentedRow.value)) { this.preview = undefined; return }
       const savedValue = this.row.displayScale === "lane-strength" ? laneStrengthSaved(value, this.row) : value
       if (savedValue === null) return
       this.preview = value
@@ -143,7 +146,7 @@ export const GalaxySettingRow = {
         if (token !== null) {
           await this.$nextTick()
           finishSave(token, result !== false && result !== null &&
-            (result === true || result?.saved === true || String(this.presentedRow.value) === String(value)))
+            (result === true || result?.saved === true || sameValue(this.presentedRow.value, value)))
         } else if (this.feedback === "draft" && SAVE_FEEDBACK_CONTROLS.has(this.control) && result !== false) showDraftChange()
       } catch (error) {
         if (token !== null) finishSave(token, false)
@@ -163,7 +166,7 @@ export const GalaxySettingRow = {
       const numeric = snapNumeric(raw, this.bounds)
       const next = numeric !== null && this.bounds?.auto && numeric === this.bounds.max ? "Auto" : numeric
       this.preview = undefined
-      if (next !== null && String(next) !== String(this.presentedRow.value)) return this.commit(next)
+      if (next !== null && !sameValue(next, this.presentedRow.value)) return this.commit(next)
     },
     clearHoldTimer() {
       if (this._holdTimer !== undefined) clearTimeout(this._holdTimer)

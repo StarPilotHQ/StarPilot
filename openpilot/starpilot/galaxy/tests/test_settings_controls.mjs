@@ -123,6 +123,16 @@ saveFeedback.message = ""
 await sliderSave.vm.commit(2)
 assert.equal(saveFeedback.message, "Saved", "sliders report saves like switches")
 
+for (const [readback, message] of [["5.0", "Saved"], ["0.0", "Could not save"]]) {
+  const whole = control({ ...numeric, value: "0.0", minimum: -20, maximum: 20, step: 1 })
+  whole.vm.feedback = "saved"
+  whole.vm.$nextTick = async () => {}
+  whole.vm.saveValue = async () => { whole.vm.row = { ...whole.vm.row, value: readback } }
+  saveFeedback.message = ""
+  await whole.vm.commit(5)
+  assert.equal(saveFeedback.message, message, "whole numbers match the comma's decimal readback")
+}
+
 // Exercise Vue's actual watcher scheduling: plain method mocks cannot catch a
 // save locking its own control and erasing the pending value on the next tick.
 for (const [row, next] of [

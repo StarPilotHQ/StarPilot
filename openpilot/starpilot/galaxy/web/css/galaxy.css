@@ -2629,7 +2629,14 @@
     transition: opacity 220ms ease, visibility 0s 220ms;
   }
   .gx-settings__save-status--animated.is-visible { opacity: 1; visibility: visible; transition-delay: 0s; }
-  .gx-settings__save-status--saved > i { color: var(--success); }
+  .gx-settings__save-status--saved { height: 48px; padding: 0 9px; gap: 0; border-color: color-mix(in srgb, var(--success) 55%, transparent); color: var(--success); font-weight: var(--fw-bold); animation: gx-saved-close 300ms cubic-bezier(.22, 1, .36, 1); }
+  @keyframes gx-saved-close { from { padding-inline: 95px; border-color: var(--glass-border); } }
+  .gx-settings__save-status--saved > span { overflow: hidden; margin-inline: var(--sp-2); white-space: nowrap; animation: gx-saved-word 300ms cubic-bezier(.22, 1, .36, 1) 480ms backwards; }
+  @keyframes gx-saved-word { from { max-width: 0; margin-inline: 0; opacity: 0; } to { max-width: 6em; } }
+  .gx-save-check { flex: none; width: 28px; height: 28px; fill: none; stroke: var(--success); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .gx-save-check > * { stroke-dasharray: 1; animation: gx-save-draw 320ms ease-out 100ms backwards; }
+  .gx-save-check > path { animation-delay: 300ms; animation-duration: 220ms; }
+  @keyframes gx-save-draw { from { stroke-dashoffset: 1; opacity: 0; } 1% { opacity: 1; } to { stroke-dashoffset: 0; } }
   .gx-settings__save-status--error { background: var(--error); border-color: transparent; color: var(--on-error); }
   .gx-slider-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); min-height: 24px; }
   .gx-setting-learned { color: var(--on-surface-variant); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
