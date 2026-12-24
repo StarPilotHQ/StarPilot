@@ -118,6 +118,8 @@ DESCRIPTIONS = {
   'reset_calibration': 'Clears saved camera and steering calibration. The device recalibrates on the next drive.',
   'reset_driver_monitoring': 'Clear saved wheel-side detection. Automatic detection restarts on the next drive.',
   'AlwaysAllowUploads': 'Allows queued full logs and videos to upload over metered networks. This uses mobile data.',
+  'RecordAudio': 'Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive.',
+  'RecordFront': 'Records cabin video for upload to help improve driver monitoring. Applies next drive.',
   'UseVOACC': ('Use vision-only adaptive cruise control instead of radar-assisted lead detection. ' +
                'Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active.'),
   'ToyotaAutoHold': ('Holds the brakes after you press the brake for over one second at a complete stop ' +
@@ -431,6 +433,8 @@ def description(row):
   base = purpose(row)
   if base is None:
     return row.reason
+  if row.key in ('RecordAudio', 'RecordFront') and row.reason:
+    return f"{row.reason} {base}"
   suffix = INITIALIZATION.get(row.key, '')
   if row.key == 'steering_delay':
     suffix = row.reason.strip()

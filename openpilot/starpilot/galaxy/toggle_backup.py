@@ -21,7 +21,8 @@ class ToggleBackup:
 
   def _rows(self, ctx):
     rows = {}
-    for page in sorted(PAGES - {'hub'}):
+    # Recording consent stays on the device, never in a portable backup.
+    for page in sorted(PAGES - {'hub', 'recording'}):
       for row in self.settings._state(page, ctx).rows:
         if _eligible(row):
           previous = rows.get(row.key)

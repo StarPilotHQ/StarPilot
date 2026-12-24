@@ -85,6 +85,8 @@
   "PromptDistractedVolume",
   "PromptVolume",
   "RadarRecoveryAlert",
+  "RecordAudio",
+  "RecordFront",
   "RedneckCruise",
   "ReduceBorderAnimations",
   "ReduceMotion",
