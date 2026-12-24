@@ -16,6 +16,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import load_oob
 from openpilot.starpilot.models.parser import Parser
 from openpilot.starpilot.models.catalog import ARTIFACT_ABI, COMPILER_REVISION
+from openpilot.starpilot.models.personality_inputs import PersonalityInput, loaded_personality_inputs
 from openpilot.starpilot.models.receipt import PreparedArtifact, artifact_identity, prepare_artifact
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
@@ -81,6 +82,7 @@ def load_verified_model(cam_w: int, cam_h: int, artifact_path: Path, behavior_ve
     if artifact_identity(artifact_path) != identity:
       raise ValueError("selected catalog model changed while loading")
     model.model_id = model_id
+    model.personality_inputs = loaded_personality_inputs(model_id, model.npy, root=root)
     return model, prepared
 
 
@@ -175,6 +177,7 @@ class CatalogModelState:
   lat_delay: float
   frame_drop_ratio: float
   model_id: str
+  personality_inputs: tuple[PersonalityInput, ...] = ()
   vision_input_names = ("img", "big_img")
 
   def __init__(self, cam_w: int, cam_h: int, artifact_path: Path, behavior_version: str, chestnut: bool):

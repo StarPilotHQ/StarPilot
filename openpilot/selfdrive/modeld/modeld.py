@@ -55,11 +55,13 @@ from openpilot.starpilot.lateral.lane_change_status_wire import (
   Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, encode_optional as encode_lane_status,
 )
 from openpilot.starpilot.lateral.model_turn_assist import _plan_circle_curvature
+from openpilot.starpilot.models.personality_inputs import LivePersonalityInputs
 from openpilot.starpilot.models.receipt import ModelReceiptOwner
 from openpilot.starpilot.models.road_context import model_road_context
 from openpilot.starpilot.car.volkswagen.model_smoothing import seconds as volkswagen_smoothing
 from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
 from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
+from openpilot.starpilot.car.tesla.model_smoothing import seconds as preap_smoothing
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
@@ -431,6 +433,7 @@ def main(demo=False):
   subaru_smoothing = read_frozen(CP, params)
   kona_tau = kona_smoothing(CP)
   bolt_tau = bolt_smoothing(CP)
+  preap_tau = preap_smoothing(CP)
 
   st = time.monotonic()
   cloudlog.warning("loading model")
@@ -545,8 +548,11 @@ def main(demo=False):
   road_context_services = ["slcState", "radarTracks"] if any(
     isinstance(running, ChronosModelState) and running.has_road_context for running in (model, small_model)
   ) else []
+  personality_services = ["selfdriveState", "slcState"] if any(
+    getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", *road_context_services])
+                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan",
+                  *dict.fromkeys(road_context_services + personality_services)])
 
   publish_state = PublishState()
   params = Params()
@@ -582,6 +588,7 @@ def main(demo=False):
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
   DH = DesireHelper(runtime_lane_policy)
   navigation_turn = TurnIntent(params, CP)
+  live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   loop_timing = ModelLoopTiming(cloudlog.event)
@@ -633,7 +640,7 @@ def main(demo=False):
     v_ego = max(sm["carState"].vEgo, 0.)
     subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
-    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau
+    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau + preap_tau
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + steering_smoothing
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
@@ -687,6 +694,7 @@ def main(demo=False):
 
     if isinstance(model, ChronosModelState) and model.has_road_context:
       inputs["speed_limit"] = model_road_context(sm, time.monotonic_ns(), SERVICE_LIST)
+    inputs.update(live_personality_inputs.select(small_model if model is jetlink_model else model, sm, time.monotonic_ns()))
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio
@@ -824,6 +832,8 @@ def main(demo=False):
       fill_driving_model_data(drivingdata_send, modelv2_send)
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof, extrinsics_calibration_seen)
       receipt_owner.publish(pm, time.monotonic_ns())
+      if model is not jetlink_model or not model.chestnut:
+        live_personality_inputs.publish(pm, time.monotonic_ns())
       pm.send('modelV2', modelv2_send)
       if lane_status_msg is not None:
         pm.send('laneChangeAssistWire', lane_status_msg)

@@ -311,3 +311,54 @@ console.log("Local HTTP search UUID fallback passed")
   console.log("Shared places: comma lookup, 400 query search, navigation turned on, Google source and key test summary passed")
 }
 await import("./test_navigation_map.mjs")
+
+for (const phoneNavigation of [true, false]) assert(validNavigation({ ...snapshot(), phoneNavigation }))
+for (const phoneNavigation of ['true', 1, null]) assert(!validNavigation({ ...snapshot(), phoneNavigation }))
+assert.match(NavigationPage.template, /Use navigation from phone/)
+assert.match(NavigationPage.template, /saveDirectionSource\(\$event\)/)
+assert.match(NavigationPage.template, /Notification details/)
+assert.equal(NavigationPage.computed.directionChoice.call({ data: { routeProvider: "google", phoneNavigation: true } }), "phone")
+const directionPatches = []
+const directionPage = { client: { action: async (_, { patch }) => directionPatches.push(patch) }, reportSave: (save) => save() }
+await NavigationPage.methods.saveDirectionSource.call(directionPage, "phone")
+await NavigationPage.methods.saveDirectionSource.call(directionPage, "google")
+assert.deepEqual(directionPatches, [{ phoneNavigation: true }, { routeProvider: "google", phoneNavigation: false }])
+console.log("Phone navigation: explicit enablement, Android permission guidance and live receipt preview passed")
+
+{
+  const label = (status) => NavigationPage.computed.phoneStatusLabel.call({ phoneStatus: status })
+  assert.equal(label(null), "Waiting for the phone · nothing received yet")
+  assert.equal(label({ state: "receiving", receivedAgeMs: 2600 }), "Receiving directions · 3s ago")
+  assert.equal(label({ state: "expired", receivedAgeMs: 12000 }), "Phone went quiet · 12s ago")
+  assert.equal(NavigationPage.computed.phoneStatus.call({ data: {} }), null)
+  assert.match(NavigationPage.template, /@click\.prevent="showOsmMaps\(\)"/)
+
+  const hadWindow = "window" in globalThis, savedWindow = globalThis.window
+  globalThis.window = { matchMedia: () => ({ matches: true }) }
+  const group = () => { const el = { scrolled: [], focused: 0 }; el.scrollIntoView = (options) => el.scrolled.push(options); el.focus = () => el.focused++; return el }
+  const page = (view) => { const self = { view, spotlight: false, $refs: { osmMaps: group() }, $nextTick: async () => {}, routes: [] }
+    self.openSection = (next) => { self.view = next; self.routes.push(next) }
+    return self }
+  try {
+    const linked = page("setup")
+    await NavigationPage.methods.showOsmMaps.call(linked)
+    assert.deepEqual(linked.routes, ["maps"])
+    assert.equal(linked.spotlight, true)
+    assert.deepEqual(linked.$refs.osmMaps.scrolled, [{ block: "start", behavior: "auto" }])
+    assert.equal(linked.$refs.osmMaps.focused, 1)
+    const already = page("maps")
+    await NavigationPage.methods.showOsmMaps.call(already)
+    assert.deepEqual(already.routes, [], "already on Maps: no route change")
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    assert.equal(already.$refs.osmMaps.scrolled.length, 2, "lands again after panels load")
+  } finally {
+    if (hadWindow) globalThis.window = savedWindow
+    else delete globalThis.window
+  }
+  for (const [view, spotlight] of [["setup", false], ["destination", false], ["maps", true]]) {
+    const self = { spotlight: true }
+    NavigationPage.watch.view.call(self, view)
+    assert.equal(self.spotlight, spotlight)
+  }
+  console.log("Maps tab: phone setup link spotlights OpenStreetMap, leaving Maps clears it")
+}

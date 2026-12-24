@@ -25,6 +25,7 @@ OWN_PROFILES = ('starpilot-starport',)
 UUID = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 METERED = {'Auto': 'unknown', 'Metered': 'yes', 'Unmetered': 'no'}
 MODEM_STATE = Path('/dev/shm/modem')
+CAR_INTERFACE = Path('/sys/class/net/aa0')  # StarPort's Android Auto station; wlan0 is left alone while it is up
 MAX_NETWORKS = 64
 JOIN_WAIT_S = 15
 HOTSPOT_PAUSE_WAIT_S = 10.0
@@ -197,12 +198,25 @@ class NetworkManagerCli:
       pass
 
 
+def rank(cli: NetworkManagerCli, rows: list[dict]) -> int:
+  """Give saved networks distinct auto-join priorities in their listed order; NetworkManager breaks ties by last use."""
+  changed = 0
+  for index, row in enumerate(rows):
+    priority = len(rows) - index
+    if row['priority'] != priority:
+      cli.modify(row['uuid'], 'connection.autoconnect-priority', str(priority))
+      row['priority'] = priority
+      changed += 1
+  return changed
+
+
 def apply_preference(root=None, cli: NetworkManagerCli | None = None) -> int:
   """Make every saved Wi-Fi network's route cost match the Wi-Fi/cellular preference; returns profiles changed."""
   cli = cli or NetworkManagerCli()
   wanted = CELLULAR_FIRST_METRIC if read_prefs(root)['prefer'] == 'cellular' else -1
-  changed, live = 0, False
-  for row in cli.saved():
+  rows = cli.saved()
+  changed, live = rank(cli, rows), False
+  for row in rows:
     if row['metric'] != wanted:
       cli.modify(row['uuid'], 'ipv4.route-metric', str(wanted), 'ipv6.route-metric', str(wanted))
       changed += 1
@@ -223,10 +237,16 @@ def cellular_status(params) -> dict:
   return status
 
 
+def may_roam(car_iface: Path = CAR_INTERFACE) -> bool:
+  """Moving wlan0 up to a better network waits for Android Auto to let go of the radio."""
+  return not car_iface.exists()
+
+
 class NetworkSettings:
   def __init__(self, root=None, cli: NetworkManagerCli | None = None, params=None, link=None, clock=time.monotonic,
-               hotspot_iface: Path = Path('/sys/class/net') / hotspot.INTERFACE, sleep=time.sleep, spawn=start_thread):
-    self.root, self.cli, self.clock = root, cli or NetworkManagerCli(), clock
+               hotspot_iface: Path = Path('/sys/class/net') / hotspot.INTERFACE, sleep=time.sleep, spawn=start_thread,
+               car_iface: Path = CAR_INTERFACE):
+    self.root, self.cli, self.clock, self.car_iface = root, cli or NetworkManagerCli(), clock, car_iface
     self.hotspot_iface, self.sleep, self.spawn = hotspot_iface, sleep, spawn
     self._join_state: dict | None = None
     self._params, self._link = params, link
@@ -326,6 +346,28 @@ class NetworkSettings:
       raise ValueError('Could not join that network. Check the password and signal, then try again.') from error
     apply_preference(self.root, self.cli)
 
+  def _better_wifi(self) -> dict | None:
+    """The top saved network in range while the comma sits on a lower one; NetworkManager never moves up by itself."""
+    if not may_roam(self.car_iface):
+      return None
+    rows = self.saved(fresh=True)
+    best = next((row for row in rows if row['connected'] or row['autoJoin'] and row['signal'] is not None), None)
+    return best if best is not None and not best['connected'] and any(row['connected'] for row in rows) else None
+
+  def _move_up(self, permitted, background: bool) -> dict | None:
+    if (best := self._better_wifi()) is None:
+      return None
+    effect = partial(self._move_if, best['uuid'], permitted)
+    if background:
+      return self._join_later(best['name'], effect, permitted())
+    self._with_hotspot_paused(effect)
+    return None
+
+  def _move_if(self, uuid: str, allowed) -> None:
+    if not (allowed() and may_roam(self.car_iface)):  # re-read after the hotspot pause
+      raise ValueError('The comma could not change Wi-Fi right now.')
+    self._activate(uuid)
+
   def _activate(self, uuid: str) -> None:
     try:
       self.cli.activate(uuid)
@@ -375,10 +417,9 @@ class NetworkSettings:
         if (type(order) is not list or any(type(uuid) is not str for uuid in order) or
             len(order) != len(known) or set(order) != set(known)):
           raise FileExistsError('The saved networks changed; refresh and try again.')
-        for index, uuid in enumerate(cast(list[str], order)):
-          priority = len(order) - index
-          if known[uuid]['priority'] != priority:
-            self.cli.modify(uuid, 'connection.autoconnect-priority', str(priority))
+        rank(self.cli, [known[uuid] for uuid in cast(list[str], order)])
+        if (moving := self._move_up(permitted, background)) is not None:
+          return moving
       elif action == 'network' and set(payload) == {'action', 'uuid', 'setting', 'value'}:
         uuid, setting, value = payload['uuid'], payload['setting'], payload['value']
         if uuid not in known:
@@ -398,6 +439,8 @@ class NetworkSettings:
       elif action == 'prefer' and set(payload) == {'action', 'value'} and payload['value'] in ('wifi', 'cellular'):
         self._save_prefs({**prefs, 'prefer': payload['value']})
         apply_preference(self.root, self.cli)
+        if payload['value'] == 'wifi' and (moving := self._move_up(permitted, background)) is not None:
+          return moving
       elif action == 'pauseHotspot' and set(payload) == {'action', 'value'} and type(payload['value']) is bool:
         self._save_prefs({**prefs, 'pauseHotspot': payload['value']})
       elif action == 'cellular' and set(payload) == {'action', 'value'} and type(payload['value']) is bool:
@@ -405,3 +448,17 @@ class NetworkSettings:
       else:
         raise ValueError('Invalid network change')
       return self.snapshot(permitted(), fresh=True)
+
+
+def move_to(uuid: str, allowed, settings: NetworkSettings | None = None, spawn=start_thread) -> None:
+  """Join a saved network the way the Networks page does, off the caller's thread."""
+  made = settings or NetworkSettings()
+
+  def work():
+    try:
+      made._with_hotspot_paused(partial(made._move_if, uuid, allowed))
+    except (OSError, ValueError):
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception('wifi_move_failed')
+
+  spawn(work)

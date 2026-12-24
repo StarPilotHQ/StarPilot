@@ -184,6 +184,108 @@ def get_cc_step_kph(is_mph):
   return 1.0, 5.0
 
 
+class CruiseThrottle:
+  """Gate nonzero-throttle speed steps on measured cruise regulation at 100 Hz."""
+
+  def __init__(self):
+    self.stock_set = None
+    self.set_since_ns = self.di_ns = 0
+    self.held = True
+    self.last_ns = self.unsettled_ns = self.rise_ns = 0
+    self.last_raw = self.counter = -1
+    self.last_torque = 0.
+    self.torque_change_ns = 0
+    self.floor = 100.
+    self.rpm = self.avg_rpm = self.avg_torque = 0.
+    self.error = self.energy = 0.
+    self.ready = False
+
+  def _update_torque(self, pt, now, active):
+    samples = pt.vl_all["DI_torque1"]
+    ramp = False
+    if not active:
+      self.unsettled_ns = now
+      self.ready = False
+    signals = ("DI_pedalPos", "DI_torqueDriver", "DI_motorRPM", "DI_torque1Counter")
+    for pedal, torque, rpm, counter in zip(*(samples[k] for k in signals), strict=True):
+      if not 0 <= now - self.last_ns <= 50_000_000 or counter != (self.counter + 1) % 8:
+        self.unsettled_ns = now
+        self.error = self.energy = 0.
+        self.rpm = self.avg_rpm = rpm
+        self.avg_torque = torque
+      # A partial release following a steady pedal can look like a cruise
+      # correction. Require torque to have been changing before the drop.
+      falling = pedal < self.last_raw and torque <= self.last_torque
+      if now - self.torque_change_ns >= 100_000_000:
+        self.unsettled_ns = now
+      if torque != self.last_torque:
+        self.torque_change_ns = now
+        self.last_torque = torque
+      if pedal > self.last_raw:
+        self.rise_ns = now
+      self.last_raw, self.last_ns, self.counter = pedal, now, counter
+
+      # Model small cruise corrections as -0.5 Nm per RPM on the 100 Hz DI stream.
+      # Compare the 100 ms filtered speed with the 250 ms operating point.
+      self.rpm += .1 * (rpm - self.rpm)
+      self.avg_rpm += .04 * (self.rpm - self.avg_rpm)
+      self.avg_torque += .04 * (torque - self.avg_torque)
+      dr = .5 * (self.rpm - self.avg_rpm)
+      dq = torque - self.avg_torque
+      residual = dq + dr
+      self.error += .01 * (residual * residual - self.error)
+      self.energy += .01 * (dq * dq + dr * dr - self.energy)
+      ramp |= torque > 6. and dq > 6.
+      if not (0 < pedal <= 100 and 0 < rpm <= 17000 and abs(torque) <= 750 and abs(residual) < 2.5 and abs(dq) < 6.):
+        self.unsettled_ns = now
+      # Easing a press while still above the prior cruise throttle is not a release.
+      if now == self.unsettled_ns:
+        self.floor = 100.
+      if pedal > 0:
+        self.floor = min(pedal, self.floor)
+      # The error must stay small relative to the measured changes over the last second.
+      self.ready = (pedal == 0 or (falling and pedal <= self.floor and now - self.unsettled_ns >= 3_000_000_000 and
+                    now - self.rise_ns >= 100_000_000 and dq < -.5 and dr > .5 and self.energy > .25 and self.error < .36 * self.energy))
+    return ramp
+
+  def gas_pressed(self, pt, chassis, speed, units, state):
+    # Pre-AP DI_pedalPos includes the inverter's own cruise throttle. Only infer an
+    # override against a fresh factory setpoint, never the driver's speed ceiling.
+    now = chassis._last_update_nanos
+    stamp = chassis.ts_nanos["DI_state"]["DI_cruiseState"]
+    pedal = pt.vl["DI_torque1"]["DI_pedalPos"]
+    setting = chassis.vl["DI_state"]["DI_digitalSpeed"]
+    esp_ns = chassis.ts_nanos["ESP_B"]["ESP_vehicleSpeed"]
+    pedal_ns = pt.ts_nanos["DI_torque1"]["DI_pedalPos"]
+    fresh = (stamp and esp_ns and pedal_ns and 0 <= now - stamp <= 250_000_000 and
+             0 <= now - esp_ns <= 100_000_000 and 0 <= now - pedal_ns <= 50_000_000)
+    active = fresh and state == "ENABLED" and units in ("MPH", "KPH") and 0 < setting <= 250
+    ramp = self._update_torque(pt, now, active and (setting, units) == self.stock_set)
+    if not fresh or not 0 <= pedal <= 100 or not 0 <= speed < 100:
+      self.stock_set = None
+      self.ready = False
+      self.held = True
+      return True
+    if pedal == 0:
+      self.held = False
+    if not active:
+      self.stock_set = None
+      if stamp != self.di_ns:
+        self.held = pedal > 0
+      self.di_ns = stamp
+      return state == "OVERRIDE" or pedal > 0
+    self.di_ns = stamp
+    if (setting, units) != self.stock_set:
+      self.stock_set = (setting, units)
+      self.set_since_ns = stamp
+    target = setting * (CV.MPH_TO_MS if units == "MPH" else CV.KPH_TO_MS)
+    # Ignore the normal surge while following a new setpoint. A detected
+    # override stays latched through further speed changes until release.
+    if pedal > 0 and now - self.set_since_ns >= 3_000_000_000 and (speed > target + 2. * CV.MPH_TO_MS or ramp):
+      self.held = True
+    return bool(pedal > 0 and self.held)
+
+
 class NoPedalACCController:
   """Per-frame stock-CC button decisions. TX ownership stays with StockCCSpoofer."""
 
@@ -386,6 +488,9 @@ class NoPedalACCController:
       v_ego=CS.out.vEgo,
       is_mph=CS.speed_units == "MPH",
     )
+    if button is not None and button != CruiseButtons.CANCEL and not CS.stock_throttle.ready:
+      self._reason = "stock_throttle_unconfirmed"
+      return None
     # Only a press the floor actually produced restarts its interval; a press
     # the projection would have made on its own is governed by normal spacing.
     if floor_applied and CruiseButtons.is_accel(button):

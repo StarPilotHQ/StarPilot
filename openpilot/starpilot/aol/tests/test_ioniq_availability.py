@@ -435,6 +435,19 @@ class IoniqAuthorityFixture(unittest.TestCase):
 
 
 class IoniqAvailabilityTests(IoniqAuthorityFixture):
+  def test_aol_steering_override_is_reported_without_engaging_cruise(self):
+    state = log.SelfdriveState.OpenpilotState
+    with OpenpilotPrefix():
+      sd, _, step, _, _ = self._ioniq_availability_callers(full_op=False)
+      for tick, (steering, gas, pause) in enumerate((
+          (False, True, False), (True, True, False), (True, False, False),
+          (False, False, False), (True, False, True)), start=2):
+        axis, ss, command = step(tick, steering=steering, gas=gas, pause=pause)
+        self.assertEqual(ss.state, state.overriding if steering and not pause else state.disabled)
+        self.assertEqual(sd.state_machine.state, state.disabled)
+        self.assertFalse(ss.enabled or ss.active or axis.longitudinalActive or command.longActive)
+        self.assertEqual((axis.lateralActive, command.latActive), (not pause, not pause))
+
   def test_full_set_engagement_arms_aol_and_brake_keeps_lateral_without_lkas(self):
     from opendbc.car.hyundai.values import Buttons
 

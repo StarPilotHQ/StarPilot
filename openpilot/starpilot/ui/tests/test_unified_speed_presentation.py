@@ -190,3 +190,13 @@ def test_sign_shows_accepted_limit_in_use_else_last_reading(change, accepted):
   shown = resolve_unified_speed(replace(current, speed_limit=replace(obs, **changes.get(change, {}))))
   assert shown.posted_retained
   assert (shown.source, shown.posted_text) == (('dashboard', '72') if accepted else ('vision', '108'))
+
+
+def test_rejected_dashboard_limit_is_distinct_from_live_dash():
+  current = state(metric=False)
+  obs = replace(current.speed_limit, source='dashboard', speed_limit_mps=55 * .44704,
+                accepted_speed_limit_mps=65 * .44704, accepted_adjusted_limit_mps=65 * .44704, status='rejected')
+  shown = resolve_unified_speed(replace(current, speed_limit=obs))
+  assert shown.posted_text == '65' and shown.held_after_rejection
+  assert not resolve_unified_speed(replace(current, speed_limit=obs, longitudinal_active=False)).held_after_rejection
+  assert not resolve_unified_speed(replace(current, speed_limit=replace(obs, speed_limit_mps=65 * .44704))).held_after_rejection

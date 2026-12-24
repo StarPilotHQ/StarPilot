@@ -115,6 +115,10 @@ class FrameNetworkCache:
     self.results = {}
     self.image = None
 
+  @property
+  def outputs(self):
+    return self.network.outputs
+
   def setInput(self, image):
     self.image = image
 
@@ -234,9 +238,16 @@ class SelectiveSignals:
       self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = {}
       self._joint._frame_regulatory_shapes = self._speed_cpu._frame_regulatory_shapes = {}
       self._joint._frame_detector_regions = self._speed_cpu._frame_detector_regions = {}
+    # Share detector and face results across every pass on this frame.
+    adapters = (self._joint._dsp_joint, self._joint._dsp_face)
+    workers = tuple(adapter.worker for adapter in adapters)
     try:
+      for adapter, worker in zip(adapters, workers, strict=True):
+        adapter.worker = FrameNetworkCache(worker)
       return self._infer_all(image, on_stop_ready, coexistence=coexistence)
     finally:
+      for adapter, worker in zip(adapters, workers, strict=True):
+        adapter.worker = worker
       self._frame_facts = None
       if cache_crops:
         self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = None
@@ -265,12 +276,7 @@ class SelectiveSignals:
       result, _, _ = self._infer_speed(image, read_coexistence)
       return result, stops
 
-    face = self._joint._speed_face_filter
-    verifier_face = self._speed_cpu._speed_face_filter
-    sites = ((self._joint.net, 'net'), (self._speed_cpu, 'net'), (face, 'net'), (verifier_face, 'net'))
-    original = [(obj, key, getattr(obj, key)) for obj, key in sites]
     original_reader = self._joint.classifier_net
-    caches = {}
     readings = []
     stack_proposals = ()
     detector_proposals = ()
@@ -282,8 +288,6 @@ class SelectiveSignals:
     bounded_read = False
     pan_boxes = pan96.frame_boxes(self._pan, image)
     try:
-      for obj, name, network in original:
-        setattr(obj, name, caches.setdefault(network, FrameNetworkCache(network)))
       for index, reader in enumerate(contest):
         self._joint.classifier_net = self._speed_cpu.classifier_net = reader
         result, panel, from_pan = self._infer_speed(image, read_coexistence and not bounded_read, pan_boxes)
@@ -335,8 +339,6 @@ class SelectiveSignals:
               return None, stops
     finally:
       self._joint.classifier_net = self._speed_cpu.classifier_net = original_reader
-      for obj, name, network in original:
-        setattr(obj, name, network)
     values = {value.speed_limit_mph for value in readings}
     if readings and getattr(self, '_verify_stack_conflicts', False) and readings[0].confidence >= CHANGE_SINGLE_READ_MIN_CONFIDENCE:
       upper, lower_only = self._confirm_upper_value(image, readings[0], self._last_advisories, stack_proposals, contest, verified_pan)

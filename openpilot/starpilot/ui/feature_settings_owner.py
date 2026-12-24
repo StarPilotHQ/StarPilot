@@ -7,6 +7,7 @@ Reset and migration actions additionally require a parked vehicle.
 
 from __future__ import annotations
 
+from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 from openpilot.starpilot.ui.feature_profile_edit import (
   edit_document,
   PRESETS as PRESETS,
@@ -33,6 +34,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEA
 from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import AUTO_RESUME_DESCRIPTION
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY, save_selection
 
 from openpilot.starpilot.longitudinal.profile_document import (
@@ -96,6 +98,7 @@ from openpilot.starpilot.car.gm.tune_preferences import KEY as GM_TUNE_KEY
 from openpilot.starpilot.car.gm.radar_recovery import KEY as RADAR_RECOVERY_KEY
 from openpilot.starpilot.ui.volt_radar_feature import VoltRadarFeature
 from openpilot.starpilot.ui.panda_wake_feature import PandaWakeFeature
+from openpilot.starpilot.ui.model_personality_feature import ModelPersonalityFeature, PREFIX as MODEL_INPUT_PREFIX
 from openpilot.starpilot.panda_wake import KEYS as PANDA_WAKE_KEYS
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.curve_speed.preferences import (
@@ -127,7 +130,8 @@ AOL_THRESHOLD = "AolBrakePauseSpeedMps"
 AOL_LEGACY_THRESHOLD = "PauseAOLOnBrake"
 TORQUE_NUMBERS = LEGACY_KEYS
 LANE_LIVE_KEYS = frozenset(("LaneCentering", "LaneCenteringPauseOnSignal", "LaneCenterOffset",
-                            "LaneCenteringE2EAuthority", "LaneCenteringStrength"))
+                            "LaneCenteringE2EAuthority", "LaneCenteringStrength",
+                            "LaneCenteringMinSpeedEnabled", "LaneCenteringMinSpeedMps"))
 CURVE_KEYS = frozenset((CURVE_MASTER_KEY, CURVE_NO_LEAD_KEY))
 CURVE_PAGE_KEYS = CURVE_KEYS | {"ShowCSCStatus", GENTLE_KEY}
 
@@ -179,6 +183,7 @@ class FeatureSettingsOwner:
     self.volt_radar = VoltRadarFeature(self, galaxy=galaxy)
     self.panda_wake = PandaWakeFeature(self, galaxy=galaxy)
     self.traffic_profiles = TrafficFeature(self)
+    self.model_personality = ModelPersonalityFeature(self)
     self.lane_changes = LaneChangeFeature(
       params, authority, vehicle_fingerprint, self.vehicle_params, configuration_longitudinal=self.configuration_longitudinal)
     self.conditional = ConditionalFeature(self)
@@ -553,17 +558,23 @@ class FeatureSettingsOwner:
     cp = self.vehicle_params()
     return (cp.carFingerprint, cp.carVin, int(cp.flags)) if supported(cp) else None
 
-  def _apply_toyota_dash_gap(self, request):
+  def _far_lead_capability(self):
+    from openpilot.starpilot.longitudinal.far_lead import profile
+    cp = self.vehicle_params()
+    config = profile(cp)
+    return (cp.carFingerprint, cp.carVin, int(cp.flags), config[0]) if config else None
+
+  def _apply_vehicle_preference(self, request, capability):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
 
     def authorized():
       return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
-              request.capability is not None and request.capability == self._toyota_dash_gap_capability() and
+              request.capability is not None and request.capability == capability() and
               self.authority("parked_preferences") and request.expected in (None, b"0", b"1"))
 
-    return commit_exact(self.params, key="ToyotaDashDistanceSync", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
-                        expected=request.expected, authorized=authorized, temp_prefix=".toyota-dash-gap-").verified
+    return commit_exact(self.params, key=request.key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".vehicle-pref-").verified
 
   def _enhanced_bsm_capability(self) -> tuple | None:
     from opendbc.car.toyota.enhanced_bsm import supported
@@ -681,7 +692,7 @@ class FeatureSettingsOwner:
     if key == "HighwaySmoothingLevel":
       from openpilot.selfdrive.controls.lib.highway_correction_gain import default_strength, setting_for_strength
       return str(setting_for_strength(default_strength(self.vehicle_params())))
-    if key in (CLUSTER_KEY, "KonaRadarTesting", "SLCCruiseAdjustments"):
+    if key in AEB_ICON_KEYS.values() or key in (CLUSTER_KEY, "KonaRadarTesting", "SLCCruiseAdjustments"):
       return "0"
     if key == "AlwaysOnLateral":
       from openpilot.starpilot.aol.defaults import default_enabled
@@ -737,6 +748,19 @@ class FeatureSettingsOwner:
                       unit=unit or stored_unit, available=allowed and valid,
                       default_value=default_value, level=level,
                       reason="Invalid saved value" if not valid else "" if allowed else "Unavailable with the current vehicle or feature settings")
+
+  def _lane_speed_row(self, allowed: bool, parked: bool) -> FeatureRow:
+    units, raw_units, valid = self._value("IsMetric")
+    valid = valid and units in ("0", "1") and self._readable("IsMetric")
+    scale, unit = (3.6, "km/h") if units == "1" else (1 / MPH_TO_MPS, "mph")
+    row = self._number_row("LaneCenteringMinSpeedMps", "Minimum centering speed", allowed and valid,
+                           scale=scale, unit=unit, level=SettingLevel.ADVANCED)
+    low, high = math.ceil(row.minimum), math.floor(row.maximum)
+    return replace(row, minimum=low, maximum=high, step=1 if row.step else 0,
+                   value=str(max(low, min(high, round(float(row.value))))) if row.step else row.value,
+                   default_value=str(round(float(row.default_value))) if row.default_value is not None else None,
+                   display_unit=unit, dependencies=(("IsMetric", raw_units),),
+                   default_reset_available=parked and valid and row.step > 0)
 
   def _with_default(self, row: FeatureRow) -> FeatureRow:
     if row.default_value is not None or not row.key or not (row.choices or row.step):
@@ -1184,6 +1208,9 @@ class FeatureSettingsOwner:
                    replace(self._bool_row("LaneCenteringPauseOnSignal", "Pause on signal", allowed and lane_enabled == "1"),
                            default_reset_available=allowed and parked and self._value("LaneCenteringPauseOnSignal")[2] and
                            self._value("LaneCenteringPauseOnSignal")[0] in ("0", "1")),
+                   replace(self._bool_row("LaneCenteringMinSpeedEnabled", "Use minimum speed", allowed and lane_enabled == "1",
+                                          level=SettingLevel.ADVANCED), default_reset_available=allowed and parked),
+                   self._lane_speed_row(allowed and lane_enabled == "1" and self._value("LaneCenteringMinSpeedEnabled")[0] == "1", parked and allowed),
                    self._number_row("LaneCenterOffset", "Lane offset", allowed, level=SettingLevel.ADVANCED),
                    replace(self._number_row("LaneCenteringE2EAuthority", "Model path preference", allowed, scale=100, unit="%", level=SettingLevel.ADVANCED),
                            reason="Higher values let a confident model path reduce lane-centering correction when it differs from the lane center")))
@@ -1207,8 +1234,11 @@ class FeatureSettingsOwner:
       force_enabled, _, _ = self._value("ForceStops")
       rows.append(self._bool_row(
         "ForceStops", "Enhanced Stops", allowed or (force_enabled == "1" and self.authority("preferences")),
-        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."
+        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default."
                 if system_long else "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control.")))
+      if force_enabled == "1":
+        rows.append(self._bool_row("AutoResumeStopSigns", "Auto Resume for stopsigns", allowed and parked,
+                                   reason=AUTO_RESUME_DESCRIPTION, level=SettingLevel.ADVANCED))
       offset_row = self._number_row("ForceStopDistanceOffset", "Stop Distance Adjustment", allowed and force_enabled == "1")
       rows.extend(self.conditional.rows(page, parked))
       rows.append(replace(offset_row, default_reset_available=allowed and parked and offset_row.step > 0,
@@ -1283,6 +1313,7 @@ class FeatureSettingsOwner:
                                    configurable and system_long and self._value(PLANNER_SELECTION_KEY)[0] == "1",
                                    level=SettingLevel.ADVANCED))
       rows.extend(self.traffic_profiles.rows(configurable, system_long, repair_allowed=parked))
+      rows.extend(self.model_personality.rows(page, configurable and system_long))
       for category in PRESETS:
         rows.append(FeatureRow("", category.title(), ""))
         rows.extend(self.snapshot(f"traffic/{category}", parked=parked, system_long=system_long, lateral_context=lateral_context, metric=False,
@@ -1312,6 +1343,7 @@ class FeatureSettingsOwner:
                     FeatureRow(key, label, "Invalid saved value", health.values[key].raw,
                                reason="Saved source unreadable or too large"))
       rows.extend(self.long_profiles.rows(page, health, allowed, repair_allowed=parked and allowed))
+      rows.extend(self.model_personality.rows(page, allowed))
       for category in PRESETS:
         rows.append(FeatureRow("", category.title(), ""))
         rows.extend(self.snapshot(f"{page}/{category}", parked=parked, system_long=system_long, lateral_context=lateral_context, metric=False,
@@ -1463,6 +1495,8 @@ class FeatureSettingsOwner:
       return self.tesla_screen.apply(request)
     if key == GM_TUNE_KEY:
       return self.gm_tune.apply(request)
+    if key.startswith(MODEL_INPUT_PREFIX):
+      return self.model_personality.apply(request)
     if key in PANDA_WAKE_KEYS:
       return self.panda_wake.apply(request)
     if key == RADAR_RECOVERY_KEY:
@@ -1492,6 +1526,9 @@ class FeatureSettingsOwner:
       return apply(self, request)
     if key == "RedneckCruise":
       return hyundai_software_cruise.apply(self, request)
+    if key in AEB_ICON_KEYS.values():
+      from openpilot.starpilot.car.hyundai.settings import apply_aeb_icon
+      return apply_aeb_icon(self, request)
     if key == "SLCCruiseAdjustments":
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
@@ -1513,7 +1550,9 @@ class FeatureSettingsOwner:
     if key == "SNGHack":
       return self._apply_toyota_sng(request)
     if key == "ToyotaDashDistanceSync":
-      return self._apply_toyota_dash_gap(request)
+      return self._apply_vehicle_preference(request, self._toyota_dash_gap_capability)
+    if key in ("ToyotaFarRadarLead", "EarlyRadarLead") and request.capability and request.capability[-1] == key:
+      return self._apply_vehicle_preference(request, self._far_lead_capability)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":
@@ -1578,7 +1617,7 @@ class FeatureSettingsOwner:
       group = "long"
     elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY, VISION_MINIMUM_KEY):
       source_key = key
-      long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
+      long_key = (key in ("CustomPersonalities", "ForceStops", "AutoResumeStopSigns", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
       if key in ("ShowSpeedLimits", "AlwaysAllowUploads", *SOURCE_PRIORITY_KEYS) or (key == "ForceStops" and request.value == "Off"):
         group = "preferences"
@@ -1622,8 +1661,10 @@ class FeatureSettingsOwner:
         from openpilot.starpilot.lateral.lane_runtime import runtime_supported
         if not runtime_supported(self.vehicle_params()):
           return False
-      if (key == "LaneCenteringPauseOnSignal" and self._value("LaneCentering")[0] != "1" and
+      if (key in ("LaneCenteringPauseOnSignal", "LaneCenteringMinSpeedEnabled") and self._value("LaneCentering")[0] != "1" and
           not (reset_default and request.value == ("On" if self._default(key) == "1" else "Off"))):
+        return False
+      if key == "AutoResumeStopSigns" and (not self.authority("parked_preferences") or self._value("ForceStops")[0] != "1"):
         return False
       if key == "ForceStopDistanceOffset" and self._value("ForceStops")[0] != "1" and not (reset_default and float(request.value) == float(self._default(key))):
         return False
@@ -1758,6 +1799,18 @@ class FeatureSettingsOwner:
           number = max(low, number * STRENGTH_BASELINE / 100)
         elif key == "LaneCenteringE2EAuthority":
           number /= 100
+        elif key == "LaneCenteringMinSpeedMps":
+          row = self._lane_speed_row(self._value("LaneCentering")[0] == "1" and self._value("LaneCenteringMinSpeedEnabled")[0] == "1",
+                                     reset_default)
+          if (request.dependencies != row.dependencies or request.display_unit != row.display_unit or
+              not number.is_integer() or not row.minimum <= number <= row.maximum):
+            return False
+          if request.value == row.default_value and (row.available or row.default_reset_available):
+            number = float(self._default(key))
+          elif row.available:
+            number = number / 3.6 if row.unit == "km/h" else number * MPH_TO_MPS
+          else:
+            return False
         if not valid or not math.isfinite(float(current)) or not low <= float(current) <= high or not math.isfinite(number) or not low <= number <= high:
           return False
         if key == "ForceStopDistanceOffset" and not number.is_integer():

@@ -288,6 +288,25 @@ class TestCurvePositionFeedback(unittest.TestCase):
 
 
 class TestLaneCentering(unittest.TestCase):
+  def test_minimum_speed_tapers_and_clears_only_the_centering_correction(self):
+    controller = LaneCenteringController()
+    source = observation()
+    source = replace(source, settings=replace(source.settings, minimum_speed_mps=20.))
+    fast = replace(source, speed_mps=23.)
+    full = settled(controller, fast)
+    self.assertEqual(full, settled(LaneCenteringController(), observation(speed_mps=23.)))
+    self.assertGreater(full.correction, 0.)
+    half = replace(source, speed_mps=21.)
+    self.assertAlmostEqual(settled(controller, half).correction,
+                           .5 * settled(LaneCenteringController(), observation(speed_mps=21.)).correction, places=6)
+    near = controller.update(replace(source, speed_mps=20.01))
+    self.assertLessEqual(abs(near.correction), MAX_CORRECTION * .0051)
+    for speed in (20., 19.99, 15.):
+      result = controller.update(replace(source, speed_mps=speed))
+      self.assertEqual((result.candidate_curvature, result.correction), (source.base_curvature, 0.))
+    self.assertEqual(controller.update(fast), LaneCenteringController().update(fast))
+    self.assertEqual(controller.update(replace(fast, driver_override=True)).correction, 0.)
+
   def test_lane_width_avoids_first_use_numpy_median_import(self):
     from openpilot.starpilot.lateral.lane_tracking import SingleLineTracker
     tracker = SingleLineTracker()

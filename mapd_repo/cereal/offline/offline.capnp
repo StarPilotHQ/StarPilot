@@ -43,6 +43,7 @@ struct Way {
   maxSpeedConditional @16 :Text;
   maxSpeedForwardConditional @17 :Text;
   maxSpeedBackwardConditional @18 :Text;
+  exitNumber @19 :Text;  # Signed exit at the first node in travel order.
 }
 
 struct Coordinates {

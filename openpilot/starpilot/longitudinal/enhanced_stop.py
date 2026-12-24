@@ -7,8 +7,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import STOP_RESERVE_M, distance_target
 
-STANDSTILL_HOLD_NS = 2_000_000_000
-STANDSTILL_CLEAR_NS = 750_000_000
+STANDSTILL_HOLD_NS = 1_000_000_000
+STANDSTILL_CLEAR_NS = 400_000_000
 STOP_COMMIT_TIME_S = .5
 SIGN_CONFIRM_STEP_S = 2 * DT_MDL
 SIGN_MAX_SPEED_MPS = 17.88
@@ -166,6 +166,7 @@ class StopFrame:
   model_acceleration_mps2: float = 0.
   secondary_lead: bool = False
   invalid_launch_path: bool = False
+  auto_resume_signs: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,10 +220,7 @@ class EnhancedStop:
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
-    self.queue_sign_ns = 0
-    self.queue_line = None
-    self.rolling_queue_track = None
-    self.rolling_queue_source_ns = 0
+    self._clear_queue()
     self.waypoint_sign_ns = 0
     self.waypoint_distance: float | None = None
     self.waypoint_holding = False
@@ -261,6 +259,12 @@ class EnhancedStop:
     estimates = [value for value in (self.dash_distance, self.vision_distance) if value is not None]
     return sum(estimates) / len(estimates) if estimates else None
 
+  def _clear_queue(self):
+    self.queue_line = None
+    self.queue_sign_ns = 0
+    self.rolling_queue_track = None
+    self.rolling_queue_source_ns = 0
+
   def _queue_step(self, frame: StopFrame, now: int, travel: float, lead_blocked: bool):
     if frame.sign and lead_blocked:
       self.queue_sign_ns = now
@@ -272,11 +276,7 @@ class EnhancedStop:
       self.queue_line -= travel
     if self.queue_line is not None and (frame.pedal_override or frame.resume_requested or self.queue_line <= 0 or
                                         frame.speed_mps > QUEUE_MAX_SPEED_MPS):
-      self.queue_line = None
-
-      self.queue_sign_ns = 0
-      self.rolling_queue_track = None
-      self.rolling_queue_source_ns = 0
+      self._clear_queue()
 
   def _rolling_queue_clear(self, frame, now, tune):
     if (not tune.distance_control or not frame.perception_available or frame.driving_in_curve or frame.blinker or
@@ -323,6 +323,19 @@ class EnhancedStop:
     self.standstill_clear_ns = 0
     self.standstill_reason = None
 
+  def _hold_expired(self, frame: StopFrame, *, clear: bool = False) -> bool:
+    # Count continuous standstill only. Expiration hands back to the planner, never requests RES.
+    if not frame.standstill or frame.invalid_launch_path:
+      self.standstill_since_ns = self.standstill_clear_ns = 0
+      return False
+    now = frame.model_ns
+    self.standstill_since_ns = self.standstill_since_ns or now
+    self.standstill_clear_ns = (self.standstill_clear_ns or now) if clear else 0
+    # Keep the original timeout for unclassified stops if perception drops out.
+    if not frame.perception_available:
+      return self.standstill_reason == 'unclassified' and now - self.standstill_since_ns >= 2_000_000_000
+    return now - self.standstill_since_ns >= STANDSTILL_HOLD_NS or (clear and now - self.standstill_clear_ns >= STANDSTILL_CLEAR_NS)
+
   @property
   def can_commit_next_frame(self) -> bool:
     return self.timer + SIGN_CONFIRM_STEP_S >= STOP_COMMIT_TIME_S
@@ -330,7 +343,8 @@ class EnhancedStop:
   def _waypoint_stop(self, frame: StopFrame, now: int, dt: float) -> StopPlan | None:
     speed = max(0., frame.speed_mps)
     was_holding = self.waypoint_holding
-    if frame.pedal_override or frame.resume_requested:
+    expired = was_holding and frame.auto_resume_signs and not frame.always_hold and self._hold_expired(frame)
+    if frame.pedal_override or frame.resume_requested or expired:
       if self.waypoint_sign_ns:
         self.reset()
         self.last_model_ns = now
@@ -396,6 +410,7 @@ class EnhancedStop:
     self.waypoint_stopping |= near and speed <= MODEL_SIGN_FINISH_SPEED_MPS
     self.waypoint_holding = self.waypoint_stopping and frame.standstill
     if self.waypoint_holding:
+      self.standstill_since_ns = now
       return StopPlan(model_ns=now, speed_ceiling_mps=0., forcing=True, should_stop=True,
                       manual_hold=True, episode_ns=self.waypoint_episode_ns)
     # Add a gentle finishing request beside the existing model and lead limits.
@@ -530,15 +545,11 @@ class EnhancedStop:
       self.standstill_since_ns = now
       self.standstill_reason = 'manual' if frame.always_hold else 'unclassified'
       self.distance = 0
-    if self.standstill_reason is not None:
-      if not available or stop_scene:
-        self.standstill_clear_ns = 0
-      elif not self.standstill_clear_ns:
-        self.standstill_clear_ns = now
-    hold_expired = self.standstill_reason not in (None, 'sign', 'manual') and (
-      # A malformed launch forecast cannot clear a stationary hold on timeout.
-      not frame.invalid_launch_path and now - self.standstill_since_ns >= STANDSTILL_HOLD_NS or
-      self.standstill_clear_ns > 0 and now - self.standstill_clear_ns >= STANDSTILL_CLEAR_NS)
+    auto_sign = self.standstill_reason == 'sign' and frame.auto_resume_signs
+    hold_expired = not frame.always_hold and (auto_sign or self.standstill_reason == 'unclassified') and self._hold_expired(
+      frame, clear=not auto_sign and available and not stop_scene)
+    if hold_expired and auto_sign:
+      self._clear_queue()
     if held_before and frame.standstill and frame.resume_requested:
       self.resume_until_ns = now + 6_000_000_000
     if abs(speed) >= 2.0 or frame.lead_present or frame.tracking_lead:

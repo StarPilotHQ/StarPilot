@@ -3557,7 +3557,6 @@
   .gx-navigation button:focus-visible,.gx-navigation input:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
   .gx-navigation .gx-step__body { padding-left: 0; }
   .gx-navigation__search .gx-field { flex:1; min-width:180px; }
-  .gx-navigation__instruction { font-size:clamp(20px,3vw,30px); font-weight:650; }
   .gx-navigation__route { display:block; width:100%; height:220px; border-radius:16px; background:rgba(161,112,244,.06); margin:16px 0; }
   .gx-navigation--stale .gx-navigation__route { opacity:.45; }
   .gx-navigation-map { position:relative; border-radius:12px; overflow:hidden; background:#20303b; margin-bottom:16px; }
@@ -3658,7 +3657,7 @@
   .gx-offline-roads__areas .gx-navigation__actions { display: flex; gap: var(--sp-2); }
   .gx-btn.gx-offline-roads__remove { border: 1px solid color-mix(in srgb, var(--error) 40%, transparent); background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error-text); }
   .gx-btn.gx-offline-roads__remove:hover:not(:disabled) { border-color: var(--error-text); }
-  .gx-offline-roads h2 { font-size: 1.17em; }
+  :is(.gx-offline-roads, .gx-map-manager) h2 { font-size: 1.17em; }
   .gx-offline-roads__areas li {
     display: flex;
     flex-wrap: wrap;
@@ -3672,6 +3671,15 @@
   }
   .gx-offline-roads__area { display: grid; gap: 2px; min-width: 160px; flex: 1; }
   .gx-offline-roads__area small { color: var(--text-muted); }
+  /* The OpenStreetMap download glows when a setup link opens it. */
+  .gx-navigation__map-group { display: grid; gap: var(--sp-3, 12px); min-width: 0; scroll-margin-top: 100px; outline: none; }
+  .gx-navigation__map-group--spotlight > .gx-card {
+    border: 1px solid var(--primary);
+    box-shadow: 0 0 0 1px var(--primary-glow), 0 0 24px var(--primary-glow);
+    animation: gx-map-spotlight 1.1s ease-in-out 3;
+  }
+  @keyframes gx-map-spotlight { 50% { box-shadow: 0 0 0 4px var(--primary-glow), 0 0 44px var(--primary-glow); } }
+  @media (prefers-reduced-motion: reduce) { .gx-navigation__map-group--spotlight > .gx-card { animation: none; } }
   .gx-navigation__workspace { display:grid; grid-template-columns:minmax(320px, .85fr) minmax(0,1.4fr); gap:16px; align-items:start; }
   .gx-navigation__panel { min-width:0; padding:18px; display:grid; gap:12px; align-content:start; }
   .gx-navigation__step { display:flex; gap:12px; align-items:flex-start; min-width:0; }
@@ -3813,7 +3821,7 @@
   .gx-navigation__summary strong { font-size:1.35rem; color:var(--success); }
   .gx-navigation__route-actions { display:flex; gap:8px; margin-top:10px; padding-bottom:0; flex-wrap:wrap; }
   .gx-navigation__route-actions .gx-btn { flex:1; font-weight:600; }
-  .gx-navigation__panel .gx-navigation__instruction { font-size:1rem; font-weight:650; margin:8px 0 0; }
+  .gx-navigation__instruction { font-size:1rem; font-weight:650; margin:8px 0 0; }
   .gx-navigation__panel .gx-note { font-size:.85rem; }
   .gx-navigation__busy { padding:8px 14px; border-radius:12px; background:var(--glass-bg); font-size:.85rem; justify-self:start; }
   .gx-navigation__places { display:grid; gap:0; }
@@ -3897,6 +3905,7 @@
   }
   .gx-navigation__gps-card > strong { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--on-surface); }
   .gx-navigation__gps-card > strong .bi { color: var(--primary); }
+  .gx-navigation__gps-card .gx-starport-mirror-steps { gap: var(--sp-3); line-height: 1.5; color: var(--text-muted); }
   .gx-navigation__prefs {
     display: flex;
     flex-wrap: wrap;
@@ -3936,7 +3945,6 @@
   .gx-navigation > .gx-tabs > button { padding-inline: var(--sp-1); }
   .gx-navigation__sources { display: flex; flex-wrap: wrap; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
   .gx-navigation__sources .gx-navigation__chip { text-decoration: none; border: 1px solid var(--outline); }
-  .gx-navigation__power .gx-row__info { display: grid; gap: 2px; }
   .gx-navigation__guide { border: 1px solid var(--outline); border-radius: var(--radius-sm); padding: var(--sp-3); }
   .gx-navigation__guide > summary { font-weight: var(--fw-bold, 700); }
   .gx-navigation__guide a { color: var(--primary); font-weight: var(--fw-bold, 700); text-decoration: underline; text-underline-offset: 3px; }

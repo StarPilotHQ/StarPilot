@@ -7,7 +7,7 @@ from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HEL
 from openpilot.starpilot.galaxy.tesla_vehicle_text import WAKE_DESCRIPTION, alpha_long_description, is_tesla
 from openpilot.starpilot.ui.feature_settings_state import SLC_OFFSET_KEYS
 
-from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION, AUTO_RESUME_DESCRIPTION
 
 DESCRIPTIONS = {
   'VolkswagenMuteClusterTakeover': 'Hides StarPilot’s takeover message and chime in the instrument cluster. StarPilot’s device alerts stay active.',
@@ -47,6 +47,8 @@ DESCRIPTIONS = {
   'lane_change:reset': 'Restores the default lane-change assistance, signal timing, pace and gap settings.',
   'LaneCentering': 'Uses detected lane lines to help keep the vehicle centered in its lane.',
   'LaneCenteringPauseOnSignal': 'Pauses lane-centering correction while a turn signal is on.',
+  'LaneCenteringMinSpeedEnabled': 'Only add lane centering above a chosen speed. Normal steering assistance stays available below it.',
+  'LaneCenteringMinSpeedMps': 'Lane centering fades in above this speed. The setting applies on all roads.',
   'LaneCenterOffset': 'Moves the lane-centering target left or right of the detected lane center.',
   'LaneCenteringE2EAuthority': 'Lets a confident driving-model path reduce lane-centering correction when the model path differs from the lane center.',
   'LaneCenteringStrength': 'Sets the strength of lane-centering correction. 100% is normal; higher values strengthen it.',
@@ -69,7 +71,8 @@ DESCRIPTIONS = {
   'CustomCruise': 'Sets how much a short cruise-button press changes the set speed.',
   'CustomCruiseLong': 'Sets how much holding a cruise button changes the set speed.',
   'ReverseCruise': 'Swaps the Toyota short-press and held-press cruise-speed increments.',
-  'ForceStops': 'Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue.',
+  'AutoResumeStopSigns': AUTO_RESUME_DESCRIPTION,
+  'ForceStops': 'Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default.',
   'ForceStopDistanceOffset': 'Moves the planned stopping point. Positive values stop farther forward; negative values stop earlier.',
   'LeadApproachBuffer': 'Gradually adds following distance when approaching a slower or braking lead vehicle.',
   'RedneckCruise': 'Adjusts conventional factory cruise with Resume and Set after the next startup.',
@@ -104,7 +107,7 @@ DESCRIPTIONS = {
   'ShowSpeedLimits': 'Shows recognized speed-limit signs on the driving screen.',
   'SLCConfirmationChime': 'Plays a chime when a new speed limit needs your confirmation. Automatic changes stay silent.',
   'SLCConfirmation': ('Off adopts new limits automatically. Both, Higher only, and Lower only prompt relative to the last accepted limit. ' +
-                      '+ accepts and − declines within 30 seconds.'),
+                      '+ accepts and − declines within 30 seconds. Accepting a higher limit still respects your cruise SET ceiling.'),
   'SLCAdvanceHigherSeconds': ('Offers higher mapped limits early using road distance and current speed. ' +
                              'Existing adoption and confirmation settings still apply.'),
   'SLCAdvanceLowerSeconds': ('Offers lower mapped limits early using road distance and current speed. ' +
@@ -116,6 +119,8 @@ DESCRIPTIONS = {
   'reset_calibration': 'Clears saved camera and steering calibration. The device recalibrates on the next drive.',
   'reset_driver_monitoring': 'Clear saved wheel-side detection. Automatic detection restarts on the next drive.',
   'AlwaysAllowUploads': 'Allows queued full logs and videos to upload over metered networks. This uses mobile data.',
+  'RecordAudio': 'Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive.',
+  'RecordFront': 'Records cabin video for upload to help improve driver monitoring. Applies next drive.',
   'UseVOACC': ('Use vision-only adaptive cruise control instead of radar-assisted lead detection. ' +
                'Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active.'),
   'ToyotaAutoHold': ('Holds the brakes after you press the brake for over one second at a complete stop ' +
@@ -385,6 +390,8 @@ def purpose(row):
     return value + ' Blends toward Aggressive as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
   if key in SLC_OFFSET_KEYS:
     return 'Adds or subtracts this offset from the accepted speed limit within the displayed speed range.'
+  if key.startswith('model_input:'):
+    return "Chooses which version of the driving model this personality uses. Model default follows the model's own choice."
   if key.startswith('long_repair:'):
     return 'Restores the default value of this invalid longitudinal setting.'
   if key.startswith('long_reset:'):
@@ -427,6 +434,8 @@ def description(row):
   base = purpose(row)
   if base is None:
     return row.reason
+  if row.key in ('RecordAudio', 'RecordFront') and row.reason:
+    return f"{row.reason} {base}"
   suffix = INITIALIZATION.get(row.key, '')
   if row.key == 'steering_delay':
     suffix = row.reason.strip()

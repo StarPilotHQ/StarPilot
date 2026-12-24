@@ -11,27 +11,30 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
   from opendbc.car.subaru.stock_aol import temporary_restriction as subaru_restriction
 
   from opendbc.car.hyundai.values import CAR
+  from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
+  from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_qualified
 
   # Card may see motion before the next Panda report. Only the identical
   # report already validated at rest can bridge that interval.
-  pe_long = (cp.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE and cp.openpilotLongitudinalControl and
-             qualified(cp, marked_only=True))
+  pe_long = ((cp.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE or wind_long(cp)) and cp.openpilotLongitudinalControl and
+             pe_long_qualified(cp, marked_only=True))
   leaving_stop = (pe_long and self.pe_stopped_native is not None and not cs.standstill and .3 < cs.vEgoRaw < float("inf") and
                   not axis.lateralActive and not axis.desiredLongitudinal and not axis.longitudinalActive and
                   cs.canValid and not cs.canTimeout and not cs.accFaulted and not cs.steeringDisengage)
   ccnc_stop = bool((cs.standstill or 0 <= cs.vEgoRaw <= .3) and cp.openpilotLongitudinalControl and
-    cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) and not cs.accFaulted and not cs.steeringDisengage)
+    (cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) or pe_long) and not cs.accFaulted and not cs.steeringDisengage)
   # Wheel speed can cross the stopped threshold one Card cycle before Panda
   # publishes the moving grant. Only retain the same unexpired stopped sample.
-  stopped_ev9 = self.ev9_stopped_native
-  self.ev9_stopped_native = None
+  stopped_native = self.combined_stopped_native
+  self.combined_stopped_native = None
   ev9_combined = (axis.desiredLongitudinal and axis.longitudinalActive and not axis.lateralActive and
                   cp.carFingerprint == CAR.KIA_EV9 and ev9_qualified(cp, marked_only=True))
-  ev9_rollout = (ev9_combined and stopped_ev9 is not None and not cs.standstill and .3 < cs.vEgoRaw < float("inf") and
+  combined = ev9_combined or (pe_long and axis.desiredLongitudinal and axis.longitudinalActive and not axis.lateralActive)
+  combined_rollout = (combined and stopped_native is not None and not cs.standstill and .3 < cs.vEgoRaw < float("inf") and
                  cs.gasPressed and not cs.brakePressed and not cs.regenBraking and cs.cruiseState.enabled and
                  cs.canValid and not cs.canTimeout and not cs.accFaulted and not cs.steeringDisengage and
                  not cs.vehicleSensorsInvalid and not cs.doorOpen and not cs.seatbeltUnlatched and not cs.buttonEvents)
-  combined_stop = bool((ccnc_stop or ev9_rollout) and axis.desiredLongitudinal and axis.longitudinalActive)
+  combined_stop = bool((ccnc_stop or combined_rollout) and axis.desiredLongitudinal and axis.longitudinalActive)
   pending_stop = bool(ccnc_stop and axis.desiredLongitudinal and not axis.longitudinalActive and not axis.lateralActive)
   # A first MAIN press at rest has no earlier moving lateral grant. Preserve
   # intent against the same healthy idle inventory without granting steering.
@@ -40,11 +43,11 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
     ev9_qualified(cp, marked_only=True) and self.signature and self.healthy_inventory and self.healthy_native_ns and
     self.signature[14:16] == (producer, axis.intentIntegrityEpoch))
   subaru_stop = cs.standstill and subaru_restriction(cp, cs)
-  if (not (qualified(cp, marked_only=True) or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
+  if (not (qualified(cp, marked_only=True) or pe_long or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
     not subaru_stop_drive_gear(cp, cs.gearShifter, subaru_stop) or
     not (temporary_restriction(cp, cs) or mazda_restriction(cp, cs) or subaru_stop or leaving_stop) or cs.steerFaultTemporary or cs.steerFaultPermanent or
     not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
-    not (self.lateral_only_baseline or ccnc_stop or leaving_stop or ev9_rollout) or
+    not (self.lateral_only_baseline or ccnc_stop or leaving_stop or combined_rollout) or
     not initial_stop and (not self.lateral_inventory or not self.lateral_baseline_ns) or
     not self.session or axis.sessionId != self.session or str(axis.faultReason) != 'none' or
     not producer or axis.intentProducerSessionId != producer or
@@ -72,7 +75,7 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
   brake_handoff = stopped_brake and 0 < self.pe_stopped_brake_ns <= now_ns <= self.pe_stopped_brake_ns + SAFETY_MAX_AGE_NS
   native = _configured_transport_native(sm, cp, self.session, now_ns,
     require_longitudinal=not (pending_stop or brake_handoff), allow_restricted_lateral=True)
-  if native is None and combined_stop and not ev9_rollout:
+  if native is None and combined_stop and not combined_rollout:
     newer = _configured_transport_native(sm, cp, self.session, now_ns,
       require_longitudinal=False, allow_restricted_lateral=True)
     if (newer is not None and newer.pandaInventory and 0 < int(sm.logMonoTime['pandaStates']) < newer.sourcePandaStatesMonoTime and
@@ -96,10 +99,10 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
     native.observedMonoTime >= (self.healthy_native_ns if initial_stop else self.lateral_native_ns) and
     (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) == (self.healthy_inventory if initial_stop else self.lateral_inventory))
 
-  if ev9_combined and retained and not entering_stop:
-    if ev9_rollout and native != stopped_ev9:
+  if combined and retained and not entering_stop:
+    if combined_rollout and native != stopped_native:
       return False
-    self.ev9_stopped_native = native
+    self.combined_stopped_native = native
 
   if pe_long and retained and (leaving_stop or cs.standstill) and not axis.desiredLongitudinal and not native.requestedLongitudinal:
     self.pe_stopped_native = native

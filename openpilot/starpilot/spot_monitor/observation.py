@@ -1,4 +1,4 @@
-"""Fail-closed, display-only reader for the versioned V-ASM camera observation."""
+"""Fail-closed advisory reader for the versioned V-ASM camera observation."""
 
 from dataclasses import dataclass
 import math

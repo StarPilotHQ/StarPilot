@@ -1,5 +1,6 @@
-"""Pre-AP steering comfort limit (BogPilot's tesla_ap1 rate table): at speed the wheel winds up by at most 0.3 deg per
-50 Hz frame and unwinds by at most 0.8, and the limit is only ever tighter than the panda-mirror table."""
+"""Pre-AP steering comfort limit (BogPilot's current tesla_ap1 rate table): the wheel winds up by at most 3.0 deg per
+50 Hz frame at 5 m/s, 1.9 at 10, 0.9 at 15 and 0.6 from 20 m/s, unwinds by at most 0.8 from 15 m/s, and the limit is only
+ever tighter than the panda-mirror table."""
 import random
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from opendbc.car.tesla.preap.stock import apply_comfort_limit, apply_rate_table
 
 
-@pytest.mark.parametrize('speed,up,down', [(15., .3, .8), (25., .3, .8), (35., .3, .8), (5., 1.6, 7.), (10., .95, 3.9)])
+@pytest.mark.parametrize('speed,up,down', [(15., .9, .8), (20., .6, .8), (25., .6, .8), (35., .6, .8), (5., 3., 7.), (10., 1.9, 3.9)])
 def test_wind_up_and_unwind_steps(speed, up, down):
   for previous in (5., -5.):
     sign = 1. if previous > 0 else -1.
@@ -38,12 +39,13 @@ def test_never_looser_than_the_panda_mirror_table():
 
 
 def test_matches_bogpilot_limiter():
-  # BogPilot tesla_ap1 actuator_plan.apply_std_steer_angle_limits with its CarControllerParams, restated.
+  # BogPilot tesla_ap1 actuator_plan.apply_std_steer_angle_limits with its CarControllerParams (bogpilot-tesla 51794aca),
+  # restated without its panda and lateral-jerk caps, which this port applies separately.
   import numpy as np
 
   def bog(angle, last, v):
     up = last * angle >= 0. and abs(angle) > abs(last)
-    rate = np.interp(v, [0., 5., 15.], [10., 1.6, .3] if up else [10., 7., .8])
+    rate = np.interp(v, [0., 5., 10., 15., 20.], [10., 3., 1.9, .9, .6]) if up else np.interp(v, [0., 5., 15.], [10., 7., .8])
     return float(np.clip(angle, last - rate, last + rate))
   rng = random.Random(11)
   for _ in range(20000):
@@ -54,7 +56,8 @@ def test_matches_bogpilot_limiter():
 
 @pytest.mark.parametrize('start', [0., 3.])
 def test_the_controller_applies_it_while_steering(start):
-  """PreAPStockCarController.update at 20 m/s: a 10 deg step request becomes 0.3 deg turn-in steps."""
+  """PreAPStockCarController.update at 20 m/s: a 10 deg step request becomes 0.6 deg turn-in steps (the lateral-jerk
+  limit at 20 m/s is just under 0.6, so the vehicle model is what binds)."""
   from types import SimpleNamespace
   from opendbc.car import gen_empty_fingerprint, structs
   from opendbc.car.tesla.interface import CarInterface
@@ -81,8 +84,12 @@ def test_the_controller_applies_it_while_steering(start):
     ctrl.update(cc.as_reader(), cs, 0)
     angles.append(ctrl.apply_angle_last)
   steps = [b - a for a, b in zip([start] + angles[:-1], angles, strict=True)]
-  assert max(steps) == pytest.approx(.3) and min(steps) >= 0.
-  assert angles[-1] == pytest.approx(start + 20 * .3)
+  from opendbc.car.lateral import get_max_angle_delta_vm
+  from opendbc.car.tesla.values import CarControllerParams
+  step = min(.6, get_max_angle_delta_vm(20., ctrl.VM, CarControllerParams))
+  assert .5 < step <= .6
+  assert max(steps) == pytest.approx(step) and min(steps) >= 0.
+  assert angles[-1] == pytest.approx(start + 10.)
 
 
 def test_engaging_outside_the_envelope_returns_at_the_table_rate():

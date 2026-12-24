@@ -167,6 +167,7 @@ class CarController(CarControllerBase):
     self.ioniq6_longitudinal = (Ioniq6LongitudinalPolicy()
                                 if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl and
                                    int(CP.safetyConfigs[-1].safetyParam) in (0x8015, 0x8095, 0x8815, 0x8895) else None)
+    self.hide_aeb_off_icon = False
     self.pe_longitudinal = PELongitudinalPolicy() if pe_long_qualified(CP) else None
     self.angle_steering_reference = AngleSteeringReference() if self.angle_vm is not None else None
     self.pe_startup = None
@@ -907,7 +908,8 @@ class CarController(CarControllerBase):
           CS.left_blindspot_from_radar, CS.right_blindspot_from_radar, drive_gear=drive, hba_icon=CS.hba_icon,
           left_escalated=left_escalated, right_escalated=right_escalated,
           left_warning_lamp=left_warning.mirror_lamp_active, right_warning_lamp=right_warning.mirror_lamp_active,
-          left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active))
+          left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active,
+          hide_aeb_off_icon=self.hide_aeb_off_icon))
         can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
       elif ev9_long and self.CP.carFingerprint == CAR.KIA_EV6_2025:
         if self.frame % 5 == 0:

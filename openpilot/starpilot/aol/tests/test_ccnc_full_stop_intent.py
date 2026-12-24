@@ -14,10 +14,16 @@ from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
 from openpilot.starpilot.tests.test_ford_reverse_intent import NOW, PRODUCER, change, native_change, sample
 
 
-IDENTITIES = (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE)
+IDENTITIES = (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE, 'wind')
+PE_LONG = (CAR.HYUNDAI_IONIQ_5_PE, 'wind')
 
 
 def profile(identity):
+  if identity == 'wind':
+    from opendbc.car.hyundai.tests.test_wind_voacc_integration import stock
+    cp = pe_candidate(stock(), enabled=True, is_release=False)
+    cp.alternativeExperience = 32
+    return cp
   cp = (ev9_candidate if identity == CAR.KIA_EV9 else pe_candidate)(params(candidate=identity), enabled=True, is_release=False)
   cp.alternativeExperience = 32
   return cp
@@ -168,8 +174,21 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
         native=native, car_state=cs, initialized=True, model_ready=True, no_entry=False,
         immediate_disable=False, dm_lockout=False, pause_brake_mps=0.0)
       assert not axes.lateral_active
+    # Wheel speed crosses the stop threshold before the next Panda report.
     now = NOW + 350_000_000
     cs.standstill = False
+    cs.gasPressed = True
+    cs.vEgo = cs.vEgoRaw = .31
+    fault = card.aol_disarming_fault(cs, now, now)
+    assert not fault and not native_latch_rejected(cp, native, state=cs)
+    card.aol_card_intent.update(cs, fault_active=fault, now_ns=now)
+    assert card.aol_card_intent.allowed_latch
+    axes = decide_axes(standard_lateral=True, standard_longitudinal=True, intent=intent_at(now),
+      native=native, car_state=cs, initialized=True, model_ready=True, no_entry=False,
+      immediate_disable=False, dm_lockout=False, pause_brake_mps=0.0)
+    assert not axes.lateral_active
+    now += 10_000_000
+    cs.gasPressed = False
     cs.vEgo = cs.vEgoRaw = 12.
     card.sm, _ = full_sample(cp, now, 36, allowed=True)
     assert not card.aol_disarming_fault(cs, now, now)
@@ -195,9 +214,10 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
     assert axes.lateral_active and not axes.longitudinal_active
 
 
+@pytest.mark.parametrize('identity', PE_LONG)
 @pytest.mark.parametrize('native_first', [True, False])
-def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_first):
-  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(identity, native_first):
+  cp = profile(identity)
   cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
   cs.cruiseState.available = cs.cruiseState.enabled = True
   feedback = TransportPauseFeedback(cp)
@@ -219,9 +239,10 @@ def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_
     assert not feedback.failed
 
 
+@pytest.mark.parametrize('identity', PE_LONG)
 @pytest.mark.parametrize('fault', ['timeout', 'heartbeat', 'eps', 'can'])
-def test_pe_stopped_brake_handoff_fails_closed(fault):
-  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+def test_pe_stopped_brake_handoff_fails_closed(identity, fault):
+  cp = profile(identity)
   cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
   cs.cruiseState.available = cs.cruiseState.enabled = True
   feedback = TransportPauseFeedback(cp)
@@ -241,3 +262,35 @@ def test_pe_stopped_brake_handoff_fails_closed(fault):
       assert rejected
       break
     assert not rejected
+
+
+@pytest.mark.parametrize('identity', IDENTITIES)
+@pytest.mark.parametrize('fault', ['new_denial', 'expired', 'brake', 'cancel', 'eps', 'cruise_off', 'can'])
+def test_combined_rollout_requires_unchanged_healthy_stop(identity, fault):
+  cp = profile(identity)
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=2., vEgoRaw=2.)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  feedback = TransportPauseFeedback(cp)
+  sm, _ = full_sample(cp, NOW, 1, allowed=True)
+  assert not feedback.observe(sm, cp, cs, NOW, latched=True, intent_producer_session=PRODUCER)
+  cs.vEgo = cs.vEgoRaw = .2
+  cs.gasPressed = True
+  sm, _ = full_sample(cp, NOW + 10_000_000, 2, allowed=False)
+  assert not feedback.observe(sm, cp, cs, NOW + 10_000_000, latched=True, intent_producer_session=PRODUCER)
+  now = NOW + 20_000_000
+  cs.vEgo = cs.vEgoRaw = .31
+  if fault == 'new_denial':
+    sm, _ = full_sample(cp, now, 3, allowed=False)
+  elif fault == 'expired':
+    now += 500_000_000
+  elif fault == 'brake':
+    cs.brakePressed = True
+  elif fault == 'cancel':
+    cs.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  elif fault == 'eps':
+    cs.steerFaultPermanent = True
+  elif fault == 'cruise_off':
+    cs.cruiseState.enabled = False
+  elif fault == 'can':
+    cs.canValid = False
+  assert feedback.observe(sm, cp, cs, now, latched=True, intent_producer_session=PRODUCER)

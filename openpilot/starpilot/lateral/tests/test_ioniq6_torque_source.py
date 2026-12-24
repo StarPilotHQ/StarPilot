@@ -262,6 +262,18 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
         expected = .25 - (.6 + .3 * 15 / 17) * .04 / 3 if speed == 25. else .25
         self.assertAlmostEqual(policy.damp_correction(-sign * .25, speed), -sign * expected)
 
+  def test_freeway_repeated_small_corrections(self):
+    _, cp = ioniq_long_candidate()
+    policy = LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL).starpilot_extension.policy
+    for sign in (1, -1, 1):
+      self.assertEqual(policy.damp_correction(0., 33.), 0.)
+      pulse = [sign * policy.damp_correction(sign * .05, 33.) for _ in range(10)]
+      self.assertEqual(sorted(pulse), pulse)
+      self.assertGreater(pulse[-1], .015)
+      self.assertLess(pulse[-1], .020)
+      self.assertEqual(policy.damp_correction(sign * .01, 33.), sign * .01)
+      self.assertEqual(policy.damp_correction(-sign * .24, 33.), -sign * .24)
+
   def test_driver_override_and_inactivity_reset_pulse_filter(self):
     from opendbc.car.structs import CarState
     from opendbc.car.vehicle_model import VehicleModel

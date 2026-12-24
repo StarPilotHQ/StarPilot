@@ -104,7 +104,7 @@ func validOfflineWays(ways offline.Way_List) bool {
 		if !validCoordinate(minLat, minLon) || !validCoordinate(maxLat, maxLon) || minLat > maxLat || minLon > maxLon {
 			return false
 		}
-		for _, index := range []uint16{0, 1, 3, 4, 5, 6} {
+		for _, index := range []uint16{0, 1, 3, 4, 5, 6, 7} {
 			ptr, err := capnp.Struct(way).Ptr(index)
 			if err != nil {
 				return false

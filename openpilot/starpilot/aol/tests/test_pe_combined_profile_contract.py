@@ -129,3 +129,21 @@ def test_pe_main_recovery_requires_original_healthy_receipt(monkeypatch, case):
   result = feedback._native_long_withdrawal_lateral_current(sm, cp, state, axis, now, latched=True, producer='producer')
   assert (result is not None) == (case in ('recovery', 'physical_main_off'))
   assert feedback.ccnc_main_off_source_ns == before
+
+
+def test_wind_lkas_arms_before_cruise_and_main_does_not_disarm():
+  from opendbc.car.hyundai.tests.test_wind_voacc_integration import stock
+  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.starpilot.car.hyundai.aol import create_intent
+
+  cp = candidate(stock(), enabled=True, is_release=False)
+  cp.alternativeExperience = 32
+  assert native_accepts_cp(cp, 28, 0x7895)
+  intent = create_intent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgoRaw=17.)
+  intent.update(state.as_reader())
+  for button, armed in (('lkas', True), ('mainCruise', True), ('lkas', False)):
+    for pressed in (True, False):
+      state.buttonEvents = [{'type': button, 'pressed': pressed}]
+      intent.update(state.as_reader())
+    assert intent.allowed_latch == armed

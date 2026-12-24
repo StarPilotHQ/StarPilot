@@ -7,6 +7,32 @@ static bool tesla_preap_admitted = false;
 static bool tesla_preap_no_pedal_acc = false;
 static bool tesla_preap_stock_cruise = false;
 static bool tesla_preap_stock_acc_armed = false;
+static bool tesla_preap_stock_enabled = false;
+static bool tesla_preap_stock_override = false;
+static bool tesla_preap_pedal_held = true;
+static uint8_t tesla_preap_raw_pedal = 0U;
+static uint32_t tesla_preap_pedal_ts = 0U;
+static uint32_t tesla_preap_esp_ts = 0U;
+static uint32_t tesla_preap_set_ts = 0U;
+static float tesla_preap_set_mps = 0.0F;
+
+typedef struct {
+  uint32_t unsettled_ts;
+  uint32_t rise_ts;
+  uint8_t counter;
+  float rpm;
+  float avg_rpm;
+  float avg_torque;
+  float energy;
+  float error;
+  bool ready;
+  bool ramp;
+  float last_torque;
+  uint32_t torque_change_ts;
+  uint32_t correction_ts;
+  uint8_t floor;
+} TeslaPreapCruiseThrottle;
+static TeslaPreapCruiseThrottle tesla_preap_throttle;
 static bool tesla_preap_stock_pull_seen = false;
 static uint32_t tesla_preap_stock_pull_ts = 0U;
 static uint32_t tesla_preap_stock_cruise_ts = 0U;
@@ -175,6 +201,73 @@ static void tesla_preap_optional_rx(const CANPacket_t *msg) {
   }
 }
 
+// DI_pedalPos includes factory throttle. A speed estimate alone cannot authorize
+// an automatic stalk step. Require three seconds of observed speed regulation.
+static void tesla_preap_update_throttle(const CANPacket_t *msg, uint32_t now) {
+  TeslaPreapCruiseThrottle *s = &tesla_preap_throttle;
+  const uint8_t counter = msg->data[1] >> 5U;
+  const uint8_t raw = msg->data[6];
+  const float torque = (float)to_signed((int)(GET_BYTES_LE(msg, 0, 2) & 8191U), 13) * 0.25F;
+  const float rpm = (float)to_signed((int)GET_BYTES_LE(msg, 4, 2), 16);
+  if ((safety_get_ts_elapsed(now, tesla_preap_pedal_ts) > 50000U) || (counter != ((s->counter + 1U) & 7U))) {
+    s->unsettled_ts = now;
+    s->energy = 0.0F;
+    s->error = 0.0F;
+    s->rpm = rpm;
+    s->avg_rpm = rpm;
+    s->avg_torque = torque;
+  }
+  s->counter = counter;
+  // A first drop after a steady pedal may just be a partial release.
+  const bool falling = (raw < tesla_preap_raw_pedal) && (torque <= s->last_torque);
+  if (safety_get_ts_elapsed(now, s->torque_change_ts) >= 100000U) {
+    s->unsettled_ts = now;
+  }
+  if (falling) {
+    s->correction_ts = now;
+  }
+  // CAN delivery can cross the next DI sample. Never carry permission over
+  // renewed demand, a lost sample, or a change of set speed.
+  const bool correcting = falling || (s->ready && (raw <= tesla_preap_raw_pedal) && (torque <= s->last_torque) &&
+    (safety_get_ts_elapsed(now, s->correction_ts) <= 30000U));
+  if (torque != s->last_torque) {
+    s->torque_change_ts = now;
+    s->last_torque = torque;
+  }
+  if (raw > tesla_preap_raw_pedal) {
+    s->rise_ts = now;
+  }
+  // Estimate the opposing torque response at 100 Hz, as in CruiseThrottle.
+  s->rpm += 0.1F * (rpm - s->rpm);
+  s->avg_rpm += 0.04F * (s->rpm - s->avg_rpm);
+  s->avg_torque += 0.04F * (torque - s->avg_torque);
+  const float dr = 0.5F * (s->rpm - s->avg_rpm);
+  const float dq = torque - s->avg_torque;
+  const float residual = dq + dr;
+  s->error += 0.01F * ((residual * residual) - s->error);
+  s->energy += 0.01F * ((dq * dq) + (dr * dr) - s->energy);
+  s->ramp = (torque > 6.0F) && (dq > 6.0F);
+  if (!tesla_preap_stock_enabled || (raw == 0U) || (raw > 250U) || (rpm <= 0.0F) || (rpm > 17000.0F) ||
+      (SAFETY_ABS(torque) > 750.0F) || (SAFETY_ABS(residual) >= 2.5F) || (SAFETY_ABS(dq) >= 6.0F)) {
+    s->unsettled_ts = now;
+  }
+  if (s->unsettled_ts == now) {
+    s->floor = 250U;
+  }
+  if ((raw > 0U) && (raw < s->floor)) {
+    s->floor = raw;
+  }
+  s->ready = (raw <= s->floor) && (safety_get_ts_elapsed(now, s->unsettled_ts) >= 3000000U) &&
+    correcting && (dq < -0.5F) && (dr > 0.5F) &&
+    (safety_get_ts_elapsed(now, s->rise_ts) >= 100000U) && (s->energy > 0.25F) && (s->error < (0.36F * s->energy));
+}
+
+static bool tesla_preap_override_fresh(uint32_t now) {
+  return (safety_get_ts_elapsed(now, tesla_preap_stock_cruise_ts) <= 250000U) &&
+         (safety_get_ts_elapsed(now, tesla_preap_esp_ts) <= 100000U) &&
+         (safety_get_ts_elapsed(now, tesla_preap_pedal_ts) <= 50000U);
+}
+
 static void tesla_preap_rx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x552U) { tesla_preap_optional_rx(msg); }
   if (msg->bus == 0U) {
@@ -187,6 +280,20 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
         tesla_preap_stock_pull_seen = false;
       }
       tesla_preap_stock_cruise = active;
+      tesla_preap_stock_override = cruise == 4U;
+      // On Pre-AP, byte 6 holds the factory set speed. Bit 31 selects km/h.
+      const float target = (float)msg->data[6] * (((msg->data[3] & 0x80U) != 0U) ? KPH_TO_MS : 0.44704F);
+      if (!tesla_preap_stock_enabled || (target != tesla_preap_set_mps)) {
+        tesla_preap_set_ts = tesla_preap_stock_cruise_ts;
+        tesla_preap_throttle.unsettled_ts = tesla_preap_stock_cruise_ts;
+        tesla_preap_throttle.floor = 250U;
+        tesla_preap_throttle.ready = false;
+        tesla_preap_set_mps = target;
+      }
+      tesla_preap_stock_enabled = active && (cruise == 2U);
+      if (!tesla_preap_stock_enabled) {
+        tesla_preap_pedal_held = tesla_preap_raw_pedal != 0U;
+      }
     }
     if (msg->addr == 0x370U) {
       const unsigned int angle_raw = ((msg->data[4] & 0x3FU) << 8U) | msg->data[5];
@@ -202,9 +309,36 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == 0x155U) {
       const float speed = ((msg->data[5] << 8U) | msg->data[6]) * 0.01F * KPH_TO_MS;
       UPDATE_VEHICLE_SPEED(speed);
+      tesla_preap_esp_ts = microsecond_timer_get();
       vehicle_moving = speed > (0.5F * KPH_TO_MS);
     }
-    if ((msg->addr == 0x108U) && !tesla_preap_pedal_configured) { gas_pressed = msg->data[6] != 0U; }
+    if ((msg->addr == 0x108U) && !tesla_preap_pedal_configured) {
+      if (tesla_preap_no_pedal_acc) {
+        tesla_preap_update_throttle(msg, microsecond_timer_get());
+      }
+      tesla_preap_raw_pedal = msg->data[6];
+      tesla_preap_pedal_ts = microsecond_timer_get();
+      gas_pressed = tesla_preap_raw_pedal != 0U;
+      if (!gas_pressed) {
+        tesla_preap_pedal_held = false;
+      }
+    }
+    if (tesla_preap_no_pedal_acc && ((msg->addr == 0x108U) || (msg->addr == 0x155U) || (msg->addr == 0x368U))) {
+      const uint32_t now = microsecond_timer_get();
+      const float speed = (float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR;
+      if (!tesla_preap_override_fresh(now) || (tesla_preap_raw_pedal > 250U) || (speed >= 100.0F)) {
+        tesla_preap_pedal_held = true;
+        tesla_preap_throttle.ready = false;
+        tesla_preap_throttle.unsettled_ts = now;
+      }
+      if (tesla_preap_stock_enabled && (tesla_preap_raw_pedal != 0U) &&
+          (safety_get_ts_elapsed(now, tesla_preap_set_ts) >= 3000000U) &&
+          ((speed > tesla_preap_set_mps + (2.0F * 0.44704F)) || tesla_preap_throttle.ramp)) {
+        tesla_preap_pedal_held = true;
+      }
+      gas_pressed = tesla_preap_stock_override ||
+        ((tesla_preap_raw_pedal != 0U) && (!tesla_preap_stock_enabled || tesla_preap_pedal_held));
+    }
     if (msg->addr == 0x20AU) {
       const unsigned int brake = (msg->data[0] >> 2U) & 3U;
       tesla_preap_brake_valid = (brake == 1U) || (brake == 2U);
@@ -282,7 +416,13 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
             }
             if (tesla_preap_belt_latched) {
               if (tesla_preap_pedal_configured) {
-                pcm_cruise_check(true);
+                // A heartbeat drop can clear controls while leaving the previous cruise edge latched.
+                if (!brake_pressed && !relay_malfunction && tesla_preap_pedal_feedback_ready(microsecond_timer_get())) {
+                  if (!controls_allowed) {
+                    cruise_engaged_prev = false;
+                  }
+                  pcm_cruise_check(true);
+                }
               } else if (!brake_pressed && !relay_malfunction) {
                 // Each validated physical MAIN edge is a separate cruise request.
                 enter_controls();
@@ -339,8 +479,11 @@ static bool tesla_preap_tx_hook(const CANPacket_t *msg) {
     const float vehicle_speed_mps = (float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR;
     const float min_speed_change_mps = 17.1F * 0.44704F;
     const bool speed_change = tesla_preap_no_pedal_acc && tesla_preap_stock_acc_current() && speed_button &&
+      tesla_preap_stock_enabled && tesla_preap_override_fresh(microsecond_timer_get()) &&
+      ((tesla_preap_raw_pedal == 0U) || (tesla_preap_throttle.ready &&
+        (safety_get_ts_elapsed(microsecond_timer_get(), tesla_preap_throttle.correction_ts) <= 30000U))) &&
       !gas_pressed && controls_allowed && longitudinal_controls_allowed() &&
-      (vehicle_speed_mps >= min_speed_change_mps);
+      (vehicle_speed_mps >= min_speed_change_mps) && (vehicle_speed_mps < 100.0F);
     const uint32_t now = microsecond_timer_get();
     const bool speed_spacing = !tesla_preap_no_pedal_acc || !speed_button || !tesla_preap_speed_tx_seen ||
       (safety_get_ts_elapsed(now, tesla_preap_speed_tx_ts) >= 300000U);
@@ -412,6 +555,16 @@ static safety_config tesla_preap_init(uint16_t param) {
   if (!pedal_word) { tesla_preap_pedal_startup.staged_ready = false; }
   tesla_preap_no_pedal_acc = tesla_preap_no_pedal_param(param);
   tesla_preap_stock_cruise = false;
+  tesla_preap_stock_enabled = false;
+  tesla_preap_stock_override = false;
+  tesla_preap_pedal_held = true;
+  tesla_preap_raw_pedal = 0U;
+  tesla_preap_throttle = (TeslaPreapCruiseThrottle){0};
+  tesla_preap_set_ts = 0U;
+  tesla_preap_set_mps = 0.0F;
+  tesla_preap_pedal_ts = 0U;
+  tesla_preap_esp_ts = 0U;
+  tesla_preap_stock_cruise_ts = 0U;
   tesla_preap_speed_tx_seen = false;
   tesla_preap_speed_tx_ts = 0U;
   tesla_preap_admitted = (((param == 0U) || (param == 2U) || (param == 6U) || (param == 18U)) || pedal || tesla_preap_no_pedal_acc) &&

@@ -36,6 +36,8 @@ context.controlCategory = category('connections')
 assert.deepEqual(shown('connections'), ['/networks', '/bluetooth', '/bluetooth/uniden', '/starport', 'starport_options', '/galaxy', '/controls/page/data'])
 context.advancedMode = false
 assert(!shown('connections').includes('starport_options'))
+context.controlCategory = category('system')
+assert(shown('device').includes('recording'))
 for (const id of ['models', 'vehicle']) {
   context.controlCategory = category(id)
   assert.deepEqual(context.controlCards, [], id + ' is a full page')

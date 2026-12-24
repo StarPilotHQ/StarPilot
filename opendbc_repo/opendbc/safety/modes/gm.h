@@ -482,7 +482,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
 
     if (msg_matches(msg, 0x1C4U, 0U)) {
       if (!gm_pedal_long) {
-        gas_pressed = msg->data[5] != 0U;
+        gas_pressed = (msg->data[5] != 0U) && !gm_ascm_echo;
       }
 
       // enter controls on rising edge of ACC, exit controls when ACC off
@@ -2011,10 +2011,18 @@ static bool gm_aol_mode_valid(void) {
   return !gm_volt_invalid && !gm_sdgm_invalid && !gm_cc_gateway_invalid && !gm_cc_pedal_volt_rejected;
 }
 
+static void gm_optional_rx(const CANPacket_t *msg) {
+  gm_bolt_cc_optional_rx(msg);
+  if ((current_safety_param == 0xE403U) && msg_matches(msg, 0x2FFU, 0U, 4U)) {
+    gm_ascm_sascm_seen = true;
+    gm_ascm_sascm_us = microsecond_timer_get();
+  }
+}
+
 const safety_hooks gm_hooks = {
   .init = gm_bolt_cc_init,
   .rx = gm_bolt_cc_rx,
-  .optional_rx = gm_bolt_cc_optional_rx,
+  .optional_rx = gm_optional_rx,
   .tx = gm_bolt_cc_tx,
   .fwd = gm_bolt_cc_fwd,
 };

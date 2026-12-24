@@ -73,6 +73,25 @@ class TestIoniq5PELongSource(unittest.TestCase):
     with self.assertRaises(KeyError):
       sender._create_ccnc_adrv_message(CAR.KIA_EV9, 0x160, 1, 0)
 
+  def test_hide_aeb_off_icon_changes_only_generated_icon_and_crc(self):
+    for module, car in ((sender, CAR.HYUNDAI_IONIQ_5_PE), (ev9_long_sender, CAR.KIA_EV9)):
+      for frame in range(0, 1285, 5):
+        args = (self.packer, SimpleNamespace(carFingerprint=car), self.can, frame, True, True,
+                SimpleNamespace(leadDistanceBars=2), SimpleNamespace(vCruiseCluster=80), True, True, True, False, False)
+        normal = module.create_ccnc_adrv_messages(*args)
+        hidden = module.create_ccnc_adrv_messages(*args, hide_aeb_off_icon=True)
+        self.assertEqual([m[0] for m in normal if m[0] == 0x161], [0x161])
+        for original, changed in zip(normal, hidden, strict=True):
+          if original[0] != 0x161:
+            self.assertEqual(original, changed)
+            continue
+          self.assert_crc(changed)
+          self.assertEqual(original[::2], changed[::2])
+          self.assertEqual(original[1][3] & 7, 1)
+          expected = bytearray(original[1])
+          expected[3] &= 0xf8
+          self.assertEqual(expected[2:], changed[1][2:])
+
   def test_periodic_output_201_frames_uses_frozen_periods_and_counters(self):
     out = SimpleNamespace(vCruiseCluster=80)
     hud = SimpleNamespace(leadDistanceBars=2)

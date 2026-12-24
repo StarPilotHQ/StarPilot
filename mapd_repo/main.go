@@ -148,7 +148,7 @@ func main() {
 
 		sample, gpsSuccess := gps.ReadSample()
 		state.ProcessGps(sample, gpsSuccess, maps.FindWaysAroundPosition, time.Now())
-		if state.RoadMatched() {
+		if state.RoadPublished() {
 			state.UpdateRoadDependentCar()
 			UpdateCurveSpeed(&state)
 		}

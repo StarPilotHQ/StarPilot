@@ -59,7 +59,11 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
     class Query:
       def get_data(self, timeout):
         sender([(0x730, bytes([len(command)]) + command + bytes(7 - len(command)), bus)])
+        if command == b"\x10\x03":
+          now[0] += 20_000_000  # Recorded session response delay
+          return {(0x730, None): b"\x00\x32\x01\xf4"}
         if command == b"\x28\x83\x01":
+          assert timeout == .1
           if scenario == "parked_refusal":
             return {(0x730, None): b"\x7f\x28\x22"}
           muted[0] = True
@@ -137,6 +141,7 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       assert not requests and not muted[0] and not card.ci_initialized
       if scenario == "parked_refusal" and not niro:
         card.controls_update(state, command)
+        assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
         assert startup.outcome is Outcome.STOCK_RESTART_PENDING and not startup.restored
         assert not card.ci_initialized and not startup.handed_off and startup.keeper is None
         monitor = startup.stock_monitor
@@ -157,12 +162,16 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
         fresh = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
         for _ in range(2):
-          fallback, requested = carnival_startup(fresh, True)
+          with patch("openpilot.common.swaglog.cloudlog.event") as event:
+            fallback, requested = carnival_startup(fresh, True)
+            event.assert_called_once_with("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22)
           assert not requested and fallback.pcmCruise and not fallback.openpilotLongitudinalControl
           assert fallback.alphaLongitudinalAvailable and fallback.safetyConfigs[0].safetyParam == 0x20B0
           assert CarInterface.startup_owner(fallback, (list, send), requested=requested) is None
         carnival_stock_hold().unlink()
-        assert carnival_startup(fresh, True) == (fresh, True)
+        with patch("openpilot.common.swaglog.cloudlog.event") as event:
+          assert carnival_startup(fresh, True) == (fresh, True)
+          event.assert_not_called()
         assert not saved.get_bool("ControlsReady") and startup.stock_monitor is None
         assert card.CP.to_dict() == original_cp and not card.ci_initialized
         assert all(address == 0x730 for address, _, _ in emitted)
@@ -181,6 +190,7 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         assert startup.outcome is Outcome.PENDING and card.CP.to_dict() == original_cp
         return
       assert [command for _, command in requests] == [b"\x10\x03", b"\x28\x83\x01"]
+      assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
       assert muted[0] and card.ci_initialized and startup.outcome is Outcome.SENT_UNCONFIRMED
       assert startup.keeper.started and not startup.handed_off
       # No SCC while native is diagnostic, mismatched, or awaiting RX health.

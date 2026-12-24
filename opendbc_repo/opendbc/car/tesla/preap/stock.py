@@ -11,6 +11,7 @@ from opendbc.car.tesla.preap.engagement import PreAPEngagement
 from opendbc.car.tesla.preap.aol import qualified, no_pedal_acc_qualified
 from opendbc.car.tesla.preap.can import TeslaCANPreAP
 from opendbc.car.tesla.preap.stock_cc import StockCCSpoofer
+from opendbc.car.tesla.preap.no_pedal_acc import CruiseThrottle, NoPedalACCController
 from opendbc.car.vehicle_model import VehicleModel
 
 _DOORS = ("DOOR_STATE_FL", "DOOR_STATE_FR", "DOOR_STATE_RL", "DOOR_STATE_RR", "DOOR_STATE_FrontTrunk", "BOOT_STATE")
@@ -33,12 +34,15 @@ def _interp(x, xs, ys):
   return ys[-1]
 
 
-# Comfort limit, BogPilot's tesla_ap1 CarControllerParams (the build the owner drove as smooth): the wheel winds up
-# (away from center) by at most 0.3 deg per 50 Hz frame from 15 m/s, and unwinds by at most 0.8. Applied from the
-# same previous angle as the table above and the vehicle-model limits, so the command meets all of them: it is only
-# ever tighter than what the panda enforces.
-_SMOOTH_BP = (0., 5., 15.)
-_SMOOTH_UP = (10., 1.6, .3)
+# Comfort limit, BogPilot's current tesla_ap1 CarControllerParams (bogpilot-tesla 51794aca). Turn-in (away from center)
+# per 50 Hz frame: 3.0 deg at 5 m/s, 1.9 at 10, 0.9 at 15, 0.6 from 20 m/s. The older (0., 5., 15.) -> (10., 1.6, .3)
+# table halved turn-in below 15 m/s and held it to 15 deg/s on the highway. On this car's logs (2026-12-19/20) tight
+# turns reached 81-85 % of the requested curvature on entry and 108-113 % on the exit, right-turn exits the most.
+# Unwind is unchanged. Applied from the same previous angle as the table above and the vehicle-model limits, so the
+# command meets all of them: it is only ever tighter than what the panda enforces.
+_SMOOTH_UP_BP = (0., 5., 10., 15., 20.)
+_SMOOTH_UP = (10., 3.0, 1.9, .9, .6)
+_SMOOTH_DOWN_BP = (0., 5., 15.)
 _SMOOTH_DOWN = (10., 7., .8)
 
 
@@ -55,16 +59,19 @@ def apply_rate_table(angle, previous, speed):
 def apply_comfort_limit(angle, previous, speed):
   # BogPilot's apply_std_steer_angle_limits convention: moving away from center, including from exactly 0, is a wind-up.
   steer_up = previous * angle >= 0. and abs(angle) > abs(previous)
-  rate = _interp(speed, _SMOOTH_BP, _SMOOTH_UP if steer_up else _SMOOTH_DOWN)
+  rate = _interp(speed, _SMOOTH_UP_BP, _SMOOTH_UP) if steer_up else _interp(speed, _SMOOTH_DOWN_BP, _SMOOTH_DOWN)
   return max(previous - rate, min(previous + rate, angle))
 
 
 def get_stock_params(ret):
   ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.teslaPreap, 0)]
   ret.steerLimitTimer = 0.4
-  # lagd starts from this + 0.2 s; it learns 0.39 s on this car (routes 0000002b-0000002f), so start there
-  # instead of re-learning for ~20 min of engaged driving after every reset.
-  ret.steerActuatorDelay = 0.2
+  # lagd starts from this + 0.2 s. lagd only learns above 50 mph and learned 0.39 s there on this car (routes
+  # 0000002b-0000002f), but it rarely gets enough engaged highway time to run, so this start value is what most drives
+  # use. In 15 low-speed turns (3-13 m/s, routes 00000073-0000007d) desired curvature reached the measured yaw curvature
+  # after 0.24 s (command to wheel 0.16 s), so 0.4 s had the planner acting about 0.16 s early in town. 0.3 s total, as
+  # BogPilot and NotAutopilot use for Pre-AP, splits the low-speed and highway values.
+  ret.steerActuatorDelay = 0.1
   ret.steerAtStandstill = True
   ret.steerControlType = structs.CarParams.SteerControlType.angle
   ret.radarUnavailable = True
@@ -83,6 +90,7 @@ class PreAPStockCarState(CarStateBase):
     self.v_cruise_actual_kph = 0.0
     self.no_pedal_brake_handoff = False
     self.no_pedal_stock_active = False
+    self.stock_throttle = CruiseThrottle()
     self.hands_on_level = 0
     self.cruise_buttons = self.prev_cruise_buttons = 0
     self.speed_units = "MPH"
@@ -177,6 +185,8 @@ def update_stock(cs, can_parsers):
     if feedback is not None:
       feedback.torque_level = float(cp_pt.vl['DI_torque1']['DI_torqueMotor'])
     cs.preap_accel_max = accel_max(ret.vEgo, cs.pedal_personality)
+  elif cs.engagement.no_pedal_acc:
+    ret.gasPressed = cs.stock_throttle.gas_pressed(cp_pt, cp_chassis, ret.vEgoRaw, speed_units, cs.di_cruise_state)
   pedal_long_allowed = feedback_ready
   long_control_allowed = pedal_long_allowed if use_pedal else True
 
@@ -278,7 +288,6 @@ class PreAPStockCarController(CarControllerBase):
     self.admitted = qualified(CP)
     self.pedal_control = None
     self.codec = TeslaCANPreAP(CANPacker(dbc_names[Bus.party]))
-    from opendbc.car.tesla.preap.no_pedal_acc import NoPedalACCController
     self.no_pedal_acc = NoPedalACCController() if no_pedal_acc_qualified(CP) else None
     self.stock_cc = StockCCSpoofer(no_pedal_acc=self.no_pedal_acc is not None)
     self.apply_angle_last = 0.0

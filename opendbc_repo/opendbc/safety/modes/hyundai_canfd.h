@@ -2018,7 +2018,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   const bool pe_long_requested = false;
 #endif
 #ifdef ALLOW_DEBUG
-  const bool wind_long_requested = (param == HYUNDAI_EV6_HDA2_VOACC_PARAM) && (alternative_experience == 0);
+  const bool wind_long_requested = (param == HYUNDAI_EV6_HDA2_VOACC_PARAM) &&
+                                    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
   const bool ccnc_long_requested = ev9_long_requested || pe_long_requested || wind_long_requested;
 #else
   const bool wind_long_requested = false;
@@ -2916,7 +2917,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     // Keep the LONG RX/TX catalogs. Stock-SCC RX and lateral-only policy cannot own this ECU.
     hyundai_ev9_long_aol = true;
     hyundai_angle_aol_enabled = true;
-    hyundai_angle_aol_fault_mask = pe_long_requested ? 7U : 2U;
+    hyundai_angle_aol_fault_mask = (pe_long_requested || wind_long_requested) ? 7U : 2U;
     aol_ioniq6_long = true;
     static const AolSafetyPolicy ev9_combined_policy = {
       .reset = aol_ioniq6_reset,
@@ -3102,7 +3103,7 @@ static safety_config hyundai_canfd_init(uint16_t supplied_param) {
                               (param == 0x8815U) || (param == 0x8895U);
     const bool wind_profile_valid = (param != HYUNDAI_EV6_HDA2_VOACC_PARAM)
 #ifdef ALLOW_DEBUG
-                                    || (alternative_experience == 0)
+                                    || ((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U)
 #endif
                                     ;
     if (kona_profile_valid && sportage_profile_valid && valid && marker_valid && wind_profile_valid) {

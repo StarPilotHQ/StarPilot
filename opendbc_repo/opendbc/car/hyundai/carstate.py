@@ -548,6 +548,17 @@ class CarState(CarStateBase):
       cp.vl["WHEEL_SPEEDS"]["WHL_SpdRLVal"],
       cp.vl["WHEEL_SPEEDS"]["WHL_SpdRRVal"],
     )
+    if self.CP.carFingerprint == CAR.GENESIS_GV70_ELECTRIFIED_1ST_GEN and self.CP.openpilotLongitudinalControl:
+      # The cluster sends half-mph and whole-km/h readings together, even in imperial mode.
+      buttons = cp.vl["CRUISE_BUTTONS_ALT"]
+      age = cp.ts_nanos["WHEEL_SPEEDS"]["WHL_SpdFLVal"] - cp.ts_nanos["CRUISE_BUTTONS_ALT"]["BYTE8"]
+      kph = buttons["BYTE8"]
+      if (-20_000_000 <= age <= 60_000_000 and abs(buttons["BYTE6"] * .5 * CV.MPH_TO_KPH - kph) <= 1.2 and
+          abs(kph - ret.vEgo * CV.MS_TO_KPH) <= 3.):
+        ret.vEgoCluster = kph * CV.KPH_TO_MS
+      else:
+        ret.vEgoCluster = ret.vEgo
+
     ret.standstill = cp.vl["WHEEL_SPEEDS"]["WHL_SpdFLVal"] <= STANDSTILL_THRESHOLD and cp.vl["WHEEL_SPEEDS"]["WHL_SpdFRVal"] <= STANDSTILL_THRESHOLD and \
                      cp.vl["WHEEL_SPEEDS"]["WHL_SpdRLVal"] <= STANDSTILL_THRESHOLD and cp.vl["WHEEL_SPEEDS"]["WHL_SpdRRVal"] <= STANDSTILL_THRESHOLD
 

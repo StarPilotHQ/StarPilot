@@ -387,6 +387,9 @@ class Car(VehicleKeepalive):
       from opendbc.car.hyundai.adas_drv_interceptor import InterceptorDrive, qualified as interceptor_qualified
       if interceptor_qualified(self.CP):
         self.CI.CC.interceptor = InterceptorDrive(self.CP)
+      else:
+        from openpilot.starpilot.car.hyundai.settings import hide_aeb_off_icon
+        self.CI.CC.hide_aeb_off_icon = hide_aeb_off_icon(self.CP, self.params)
 
     if self.CP.secOcRequired:
       try:
