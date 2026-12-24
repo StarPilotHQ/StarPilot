@@ -11,7 +11,6 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
 import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
-import { CarplayGuidance } from "./carplay-guidance.js"
 import { ChoiceGroup, SourceCompare } from "./navigation-setup.js"
 import { sliderFill } from "./slider.js"
 
@@ -318,7 +317,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare, CarplayGuidance },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -339,18 +338,8 @@ export const NavigationPage = {
     routeChoices() {
       return [{ value: "mapbox", label: "Mapbox", detail: "Turn-by-turn with lane arrows.", limit: "Counted against your Mapbox allowance." },
         { value: "google", label: "Google", detail: "Routes that follow live traffic, and place search by Google.", disabled: !this.googleReady, badge: !this.data || this.googleReady ? "" : "Needs key",
-          limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." },
-        { value: "phone", label: "Use navigation from phone", detail: "Turns from an iPhone. Needs the CarPlay setup below.",
-          limit: "No route line on the map; an active comma route takes priority." }]
+          limit: "Needs the Mapbox key too. No lane arrows. Falls back to Mapbox when its limits run out." }]
     },
-    phoneStatus() { return this.data?.phoneNavigationStatus || null },
-    phoneStatusLabel() {
-      const status = this.phoneStatus
-      if (!status) return "Waiting for the phone · nothing received yet"
-      const state = ({ receiving: "Receiving directions", ended: "Phone route ended", expired: "Phone went quiet" })[status.state] || status.state
-      return `${state} · ${Math.round(status.receivedAgeMs / 1000)}s ago`
-    },
-    directionChoice() { return this.data?.phoneNavigation ? "phone" : this.data?.routeProvider || "mapbox" },
     gpsChoices() { return GPS_MODES.map((mode) => ({ value: mode.value, label: mode.label, detail: mode.hint })) },
     destinationWays() {
       return [{ icon: "bi-search", title: "Search here", detail: "Type an address or place on the Destination page." },
@@ -404,7 +393,7 @@ export const NavigationPage = {
       if (!this.data) return []
       const google = (value) => value === "google" && !!this.data.hasGoogleKey ? "Google" : "Mapbox"
       return [{ label: "Map", value: google(this.data.mapProvider), icon: "bi-map" },
-        { label: "Directions", value: this.data.phoneNavigation ? "Phone" : google(this.data.routeProvider), icon: "bi-signpost-split" },
+        { label: "Directions", value: google(this.data.routeProvider), icon: "bi-signpost-split" },
         { label: "Places", value: google(this.data.routeProvider), icon: "bi-geo-alt" },
         { label: "Position", value: this.gpsLabel.replace("GPS: ", ""), icon: "bi-crosshair", gps: true }]
     },
@@ -468,10 +457,6 @@ export const NavigationPage = {
       const saved = await this.reportSave(() => this.client.action('configure', { patch: { turnSlowdownPercent: percent } }))
       if (saved) this.slowdownDraft = null
       refreshRestartNeeds()
-    },
-    saveDirectionSource(value) {
-      const patch = value === "phone" ? { phoneNavigation: true } : { routeProvider: value, phoneNavigation: false }
-      return this.reportSave(() => this.client.action('configure', { patch }))
     },
     async openGpsSetup() {
       this.openSection('setup')
@@ -847,20 +832,8 @@ export const NavigationPage = {
           <div class="gx-step__body">
             <ChoiceGroup label="Map picture" :model-value="data?.mapProvider || 'mapbox'" :options="mapChoices" :disabled="!available || !data"
               @update:model-value="reportSave(() => client.action('configure', {patch: {mapProvider: $event}}))" />
-            <ChoiceGroup label="Directions" :model-value="directionChoice" :options="routeChoices" :disabled="!available || !data"
-              @update:model-value="saveDirectionSource($event)" />
-            <section v-if="data?.phoneNavigation" class="gx-card gx-navigation__section" aria-labelledby="phone-navigation-heading">
-              <h3 id="phone-navigation-heading">Use navigation from phone</h3>
-              <p class="gx-note">Turns come from the CarPlay setup below. No Mapbox key needed; an active comma route takes priority.</p>
-              <p class="gx-navigation__gps-status" role="status">
-                <span class="gx-starport-pill gx-pill gx-pill--dot" :class="phoneStatus?.state === 'receiving' ? 'gx-starport-pill--ready' : 'gx-starport-pill--soon'">{{ phoneStatusLabel }}</span>
-                <small v-if="phoneStatus && data.enabled && data.hasKey && data.destination" class="gx-note">An active comma route overrides these updates.</small>
-              </p>
-              <p v-if="phoneStatus?.instruction" class="gx-navigation__instruction">{{ phoneStatus.instruction }}
-                <span v-if="phoneStatus.distanceMeters != null"> · {{ distance(phoneStatus.distanceMeters) }}</span>
-                <span v-if="phoneStatus.remainingMeters != null && phoneStatus.remainingSeconds != null"> · {{ distance(phoneStatus.remainingMeters) }} | {{ Math.max(1, Math.round(phoneStatus.remainingSeconds / 60)) }} min left</span>
-              </p>
-            </section>
+            <ChoiceGroup label="Directions" :model-value="data?.routeProvider || 'mapbox'" :options="routeChoices" :disabled="!available || !data"
+              @update:model-value="reportSave(() => client.action('configure', {patch: {routeProvider: $event}}))" />
             <div ref="gpsSetup" tabindex="-1" class="gx-navigation__gps">
               <ChoiceGroup label="Position" :model-value="data?.gpsSource || 'backup'" :options="gpsChoices" :disabled="!available || !data"
                 @update:model-value="reportSave(() => client.action('configure', {patch: {gpsSource: $event}}))" />
@@ -897,8 +870,6 @@ export const NavigationPage = {
             <SourceCompare />
           </div>
         </section>
-
-        <CarplayGuidance :mode="mode" :unauthorized="unauthorized" :go="go" :phone-directions="!!data?.phoneNavigation" @use-phone="saveDirectionSource('phone')" />
 
         <section class="gx-card gx-step">
           <div class="gx-step__head">
