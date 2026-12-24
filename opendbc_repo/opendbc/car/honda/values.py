@@ -116,6 +116,7 @@ class HondaSafetyFlags(IntFlag):
   RADARLESS = 8
   BOSCH_CANFD = 16
   BOSCH_CANFD_MVL = 64
+  NIDEC_HYBRID = 64  # Model 1 only, separate brake command and pump fields.
   ACCORD_ANGLE = 4096
   CLASSIC_LONG_AOL = 2048  # Exact marked DEBUG classic Bosch alpha owner.
   ALT_RADAR_AOL = 1024  # Exact marked DEBUG alpha owner; physical EPS/gear token.

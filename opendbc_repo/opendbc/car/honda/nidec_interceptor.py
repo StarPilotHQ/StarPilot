@@ -4,7 +4,7 @@ import numpy as np
 
 from opendbc.car import structs
 from opendbc.car.can_definitions import CanData
-from opendbc.car.honda.values import CAR, HondaFlags
+from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 NIDEC_INTERCEPTOR_CARS = frozenset((
@@ -31,15 +31,18 @@ NIDEC_INTERCEPTOR_CARS = frozenset((
 
 def qualified(cp):
   configs = [config for config in cp.safetyConfigs if config.safetyModel != structs.CarParams.SafetyModel.noOutput]
+  expected = 36 if cp.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES else 32
+  if cp.carFingerprint == CAR.HONDA_CLARITY and cp.flags & HondaFlags.HYBRID:
+    expected |= int(HondaSafetyFlags.NIDEC_HYBRID)
+  marked = expected | int(HondaSafetyFlags.NIDEC_PEDAL_AOL) | (256 if cp.carFingerprint == CAR.HONDA_ODYSSEY_TWN else 0)
   return (cp.brand == "honda" and cp.carFingerprint in NIDEC_INTERCEPTOR_CARS and
           not cp.flags & HondaFlags.BOSCH and cp.flags & HondaFlags.GAS_INTERCEPTOR and
           cp.openpilotLongitudinalControl and not cp.pcmCruise and
           not cp.passive and not cp.dashcamOnly and not cp.notCar and len(configs) == 1 and
           configs[0].safetyModel == structs.CarParams.SafetyModel.hondaNidec and
-          (configs[0].safetyParam == (36 if cp.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES else 32) or
+          (configs[0].safetyParam == expected or
            (len(cp.safetyConfigs) == 1 and cp.alternativeExperience == 32 and
-            configs[0].safetyParam == ((36 if cp.flags & HondaFlags.NIDEC_ALT_SCM_MESSAGES else 32) | 512 |
-                                      (256 if cp.carFingerprint == CAR.HONDA_ODYSSEY_TWN else 0)))))
+            configs[0].safetyParam == marked)))
 
 
 def create_command(packer, gas_amount, counter):
@@ -66,6 +69,7 @@ class NidecInterceptor:
   def __init__(self, cp):
     if not qualified(cp):
       raise ValueError("Honda interceptor requires its admitted Nidec profile")
+    self.hybrid_brake = cp.carFingerprint == CAR.HONDA_CLARITY and bool(cp.flags & HondaFlags.HYBRID)
     self.command = 0.0
     self.set_factors(1.0, 1.0)
 
@@ -74,7 +78,13 @@ class NidecInterceptor:
     self.bosch_wind_factor = float(wind) if math.isfinite(wind) and 0.1 <= wind <= 5.0 else 1.0
     self.bosch_wind_factor_before_brake = self.bosch_wind_factor
 
-  def update(self, CC, CS, gas, brake, wind_brake):
+  def update(self, CC, CS, gas, brake, wind_brake, *, brake_applied=False):
+    # Brake hysteresis can hold a nonzero command after the raw request drops below drag.
+    if self.hybrid_brake and (brake_applied or not CC.longActive or CS.out.gasPressed or CS.out.brakePressed or
+                              brake > wind_brake):
+      # Learned drag compensation must not command pedal against braking or driver override.
+      self.command = 0.0
+      return self.command
     gas_error = CC.actuators.accel - CS.out.aEgo
     if not CS.out.gasPressed and CC.actuators.longControlState == LongCtrlState.pid:
       if gas_error != 0.0 and gas > 0.0:
