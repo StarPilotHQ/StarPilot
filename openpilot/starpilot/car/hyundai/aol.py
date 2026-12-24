@@ -567,8 +567,11 @@ def expected_stopped_lateral_denial(CP, CS, native, *, sm, axis_session_id, now_
   import math
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
 
+  from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
+  from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_qualified
+
   try:
-    return bool(qualified_angle_aol(CP, marked_only=True) and
+    return bool((qualified_angle_aol(CP, marked_only=True) or wind_long(CP) and pe_long_qualified(CP, marked_only=True)) and
       CS.canValid and not CS.canTimeout and not CS.steerFaultTemporary and not CS.steerFaultPermanent and
       not CS.accFaulted and CS.gearShifter == car.CarState.GearShifter.drive and
       math.isfinite(CS.vEgoRaw) and 0.0 <= CS.vEgoRaw <= 0.3 and
