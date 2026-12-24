@@ -53,6 +53,25 @@ PRESS_MAX = 2.0
 TRACK_FONTS = {FontRole.SEMI_BOLD: 'Inter-SemiBold.ttf', FontRole.NORMAL: 'Inter-Regular.ttf'}
 TRACK_FONT_PX = 48
 ASCII = range(32, 127)
+# Inter has no CJK glyphs; Noto CJK also has Latin.
+CJK_FONT, HANGUL_FONT, FALLBACK_FONT = 'NotoSansCJKjp-Regular.otf', 'NotoSansCJKkr-Regular.otf', 'unifont.otf'
+CJK_RANGES = ((0x2E80, 0x2FDF), (0x3000, 0x31FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF),
+              (0xFE30, 0xFE4F), (0xFF00, 0xFFEF), (0x20000, 0x2FA1F))
+HANGUL_RANGES = ((0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xAC00, 0xD7FF))
+
+
+def _within(code, ranges):
+  return any(low <= code <= high for low, high in ranges)
+
+
+def track_font_file(text, role):
+  """The font file that has every letter of a song or device name."""
+  codes = [ord(c) for c in text]
+  if any(_within(c, HANGUL_RANGES) for c in codes):
+    return HANGUL_FONT
+  if any(_within(c, CJK_RANGES) for c in codes):
+    return CJK_FONT
+  return TRACK_FONTS[role]
 
 
 def _kind(placed, track):
@@ -236,8 +255,7 @@ def nfc(text):
 
 
 class TrackText:
-  """Song and device names. The bitmap atlases hold ASCII only, so other names are drawn from the Inter TTF
-  cut to ASCII plus that name's letters, one atlas per slot, replaced when the name changes."""
+  """Song and device names; non-ASCII names get their own atlas per slot, cut from Inter or a CJK face."""
 
   def __init__(self, fonts):
     self.fonts = fonts
@@ -258,10 +276,18 @@ class TrackText:
   def _load(text, role):
     codepoints = sorted({*ASCII, *map(ord, text)})
     glyphs = np.array(codepoints, dtype=np.int32)
-    with as_file(files("openpilot.selfdrive").joinpath("assets/fonts", TRACK_FONTS[role])) as path:
-      font = rl.load_font_ex(str(path), TRACK_FONT_PX, glyphs, len(codepoints))
-    if font.texture.id in (0, rl.get_font_default().texture.id) or font.glyphCount == 0:
-      return None
+    wanted = {ord(c) for c in text if not c.isspace()}
+    font = None
+    # The bundled Noto CJK faces are subsets; unifont covers the rest.
+    for filename in dict.fromkeys((track_font_file(text, role), FALLBACK_FONT)):
+      if font is not None:
+        rl.unload_font(font)
+      with as_file(files("openpilot.selfdrive").joinpath("assets/fonts", filename)) as path:
+        font = rl.load_font_ex(str(path), TRACK_FONT_PX, glyphs, len(codepoints))
+      if font.texture.id in (0, rl.get_font_default().texture.id) or font.glyphCount == 0:
+        return None
+      if wanted <= {font.glyphs[i].value for i in range(font.glyphCount)}:
+        break
     rl.gen_texture_mipmaps(font.texture)
     rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
     rl.release_font_glyph_images(font)
