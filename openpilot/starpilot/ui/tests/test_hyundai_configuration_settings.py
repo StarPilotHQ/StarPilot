@@ -95,3 +95,27 @@ def test_galaxy_aeb_icon_requires_explicit_confirmation(tmp_path):
     assert hide_aeb_off_icon(cp, saved) != enabled
     assert gateway.confirm(pending["intent"], "session", b"generation")
     assert hide_aeb_off_icon(cp, saved) == enabled
+
+
+def test_stinger_aeb_icon_preference(tmp_path):
+  from dataclasses import replace
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.interface import CarInterface
+  from openpilot.common.params import Params, ParamKeyFlag
+  from openpilot.starpilot.car.hyundai.settings import aeb_icon_key, hide_aeb_off_icon
+  from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
+  from openpilot.starpilot.ui.feature_settings_state import FeaturePage, row_change
+
+  stock, cp = (CarInterface.get_params(CAR.KIA_STINGER_2022, gen_empty_fingerprint(), [], long, False, False)
+               for long in (False, True))
+  assert aeb_icon_key(stock) is None and aeb_icon_key(cp) == "StingerHideAebOffIcon"
+  saved = Params(str(tmp_path))
+  owner = FeatureSettingsOwner(saved, lambda group: True, vehicle_fingerprint=lambda: cp.carFingerprint,
+                               vehicle_params=lambda: cp)
+  state = owner.snapshot(FeaturePage.VEHICLE, parked=True, system_long=True, lateral_context=True, metric=False)
+  row, = [r for r in state.rows if r.key == aeb_icon_key(cp)]
+  assert row.value == "Off" and not hide_aeb_off_icon(cp, saved)
+  assert owner.apply(replace(row_change(row), confirmation=True))
+  # the choice must survive the manager start that applies it (unregistered keys are deleted there)
+  saved.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
+  assert hide_aeb_off_icon(cp, saved)

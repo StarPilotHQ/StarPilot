@@ -36,8 +36,9 @@ def configuration_media_supported(cp) -> bool:
 
 
 # Only these Alpha Long senders generate a separate, constant unavailable
-# icon. Never change AEB_SETTING or edit a factory/interceptor display.
-AEB_ICON_KEYS = {CAR.HYUNDAI_IONIQ_5_PE: "Ioniq5PeHideAebOffIcon", CAR.KIA_EV9: "Ev9HideAebOffIcon"}
+# icon (the Stinger: the FCA11/FCA12 status behind its cluster light). Never change AEB_SETTING or edit a factory/interceptor display.
+AEB_ICON_KEYS = {CAR.HYUNDAI_IONIQ_5_PE: "Ioniq5PeHideAebOffIcon", CAR.KIA_EV9: "Ev9HideAebOffIcon",
+                CAR.KIA_STINGER_2022: "StingerHideAebOffIcon"}
 
 
 def aeb_icon_key(cp):
@@ -45,6 +46,9 @@ def aeb_icon_key(cp):
     return None
   from opendbc.car.hyundai import ev9_longitudinal, ioniq5pe_long_profile
   try:
+    if cp.carFingerprint == CAR.KIA_STINGER_2022:
+      supported = cp.brand == 'hyundai' and not (cp.passive or cp.notCar or cp.dashcamOnly) and cp.openpilotLongitudinalControl
+      return AEB_ICON_KEYS[cp.carFingerprint] if supported else None
     if (cp.brand != 'hyundai' or cp.passive or cp.notCar or cp.dashcamOnly or not cp.openpilotLongitudinalControl or
         len(cp.safetyConfigs) != 1 or cp.safetyConfigs[0].safetyParam & 0x8000):
       return None

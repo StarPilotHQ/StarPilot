@@ -43,6 +43,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SubaruSmoothingContext", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BYTES}},
     {"SubaruAvhStartup", {PERSISTENT, BOOL, "0"}},
     {"KonaRadarTesting", {PERSISTENT, BOOL, "0"}},
+    {"StingerHideAebOffIcon", {PERSISTENT, BOOL, "0"}},
     {"SubaruStopStartOff", {PERSISTENT, BOOL, "0"}},
     {"SubaruSNG", {PERSISTENT, BOOL, "0"}},
     {"SubaruRedneckCruise", {PERSISTENT, BOOL, "0"}},

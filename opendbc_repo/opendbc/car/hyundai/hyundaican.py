@@ -190,8 +190,17 @@ def create_lfahda_mfc(packer, enabled, *, lfa_icon=None):
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
 
+# Kia Stinger 2022 with openpilot long: AEB is off (the radar is disabled). By default the dash says so with the "AEB
+# disabled" light; the driver can opt in to hiding it, which reports AEB as on.
+# FCA_Status 2 matches stock (route 00000028--297af64c9c: 2 in all 6,082 FCA11 frames, segs 0 and 10).
+# FCA_USM 2 is the value FireStar's StarPilot sends (712aa081bc); it kept the light off on this car in
+# archive/stinger-combined-final. Stock sends 3 (likely the cluster's FCA setting), untested with openpilot long.
+def fca_aeb_status(CP, hide_aeb_off_icon):
+  return 2 if hide_aeb_off_icon and CP.carFingerprint == CAR.KIA_STINGER_2022 else 1  # 1: AEB disabled
+
+
 def create_acc_commands(packer, enabled, accel, upper_jerk, idx, hud_control, set_speed, stopping, long_override, use_fca, CP, *,
-                        lead_data=None, legacy_fca11=False, legacy_scc14=False):
+                        lead_data=None, legacy_fca11=False, legacy_scc14=False, hide_aeb_off_icon=False):
   commands = []
   if g90_lead_eligible(CP):
     lead_data = lead_data or CanLeadData()
@@ -260,7 +269,7 @@ def create_acc_commands(packer, enabled, accel, upper_jerk, idx, hud_control, se
       "CR_FCA_Alive": idx % 0xF,
       "PAINT1_Status": 1,
       "FCA_DrvSetStatus": 1,
-      "FCA_Status": 1,  # AEB disabled
+      "FCA_Status": fca_aeb_status(CP, hide_aeb_off_icon),
     }
     if legacy_fca11:
       fca11_values["CR_FCA_Alive"] = 0
@@ -275,7 +284,7 @@ def create_acc_commands(packer, enabled, accel, upper_jerk, idx, hud_control, se
   return commands
 
 
-def create_acc_opt(packer, CP):
+def create_acc_opt(packer, CP, *, hide_aeb_off_icon=False):
   commands = []
 
   scc13_values = {
@@ -290,7 +299,7 @@ def create_acc_opt(packer, CP):
   if not (CP.flags & HyundaiFlags.CAMERA_SCC):
     fca12_values = {
       "FCA_DrvSetState": 2,
-      "FCA_USM": 1, # AEB disabled
+      "FCA_USM": fca_aeb_status(CP, hide_aeb_off_icon),
     }
     commands.append(packer.make_can_msg("FCA12", 0, fca12_values))
 
