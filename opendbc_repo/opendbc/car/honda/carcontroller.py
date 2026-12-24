@@ -5,7 +5,7 @@ from opendbc.car import ACCEL_MAX_TAKEOFF
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
-from opendbc.car.honda import clarity_brake, hondacan
+from opendbc.car.honda import clarity_brake, hondacan, pcm_acc
 from opendbc.car.honda.accord_mvl_stock import AccordMvlStock, qualified as mvl_stock_qualified
 from opendbc.car.honda.modified_civic_steering import ModifiedCivicSteering
 from opendbc.car.honda.nidec_interceptor import NidecInterceptor, create_command, qualified as interceptor_qualified
@@ -108,6 +108,7 @@ class CarController(CarControllerBase):
     self.nidec_interceptor = NidecInterceptor(CP) if interceptor_qualified(CP) else None
     self.interceptor_learning_params = None
     self.hybrid_brake = clarity_brake.hybrid_brake(CP)
+    self.keep_pcm_acc = pcm_acc.qualified(CP)
     self.accord_mvl_stock = AccordMvlStock() if mvl_stock_qualified(CP) else None
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.modified_civic_steering = (ModifiedCivicSteering() if CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH and
@@ -182,6 +183,9 @@ class CarController(CarControllerBase):
     hud_control = CC.hudControl
     hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
     pcm_cancel_cmd = CC.cruiseControl.cancel
+    if self.keep_pcm_acc:
+      # carstate hides the PCM's ACC from openpilot, so the cancel on disengage is sent from here
+      pcm_cancel_cmd = CS.pcm_acc_active and not CC.enabled
     if self.bosch_longitudinal is not None:
       self.bosch_longitudinal.observe_orientation(CC.orientationNED)
 
@@ -252,7 +256,7 @@ class CarController(CarControllerBase):
     # msgs, is it other cars too?
     if self.nidec_interceptor is not None or not CC.longActive:
       pcm_speed = 0.0
-      pcm_accel = int(0.0)
+      pcm_accel = pcm_acc.hud_gas(CS.out.vEgo) if self.keep_pcm_acc and CC.longActive else 0
     elif self.CP.flags & HondaFlags.NIDEC_ALT_PCM_ACCEL:
       pcm_speed_V = [0.0,
                      np.clip(CS.out.vEgo - 3.0, 0.0, 100.0),
