@@ -18,6 +18,11 @@ STATUS_PATH = Path('/tmp/starpilot-galaxy-hotspot-status.json')
 DEFAULT = {'enabled': False, 'ssid': 'Galaxy', 'password': ''}
 PAUSE_PATH = Path('/tmp/starpilot-galaxy-hotspot-pause.json')
 MAX_PAUSE_S = 120.0
+# Car-only phones to turn away; projectiond refreshes it every second.
+HOLD_PATH = Path('/tmp/starpilot-galaxy-hotspot-hold.json')
+HOLD_FRESH_S = 30.0
+MAX_HELD = 16
+MAC = re.compile(r'[0-9a-f]{2}(:[0-9a-f]{2}){5}')
 
 
 def device_dongle_id():
@@ -58,6 +63,26 @@ def paused(path=PAUSE_PATH, clock=time.monotonic):
     return type(until) in (int, float) and 0 < until - clock() <= MAX_PAUSE_S
   except (OSError, ValueError, KeyError, TypeError):
     return False
+
+
+def valid_macs(value):
+  if type(value) is not list or len(value) > MAX_HELD or any(type(mac) is not str or not MAC.fullmatch(mac) for mac in value):
+    raise ValueError('Invalid phone address list')
+  return sorted(set(value))
+
+
+def hold_phones(macs, path=HOLD_PATH, clock=time.monotonic):
+  atomic_json(path, {'macs': valid_macs(list(macs)), 'updated': clock()}, mode=0o644)
+
+
+def held_phones(path=HOLD_PATH, clock=time.monotonic):
+  try:
+    value = bounded_json(path)
+    if not 0 <= clock() - float(value['updated']) <= HOLD_FRESH_S:
+      return []
+    return valid_macs(value['macs'])
+  except (OSError, ValueError, KeyError, TypeError):
+    return []
 
 
 def atomic_json(path, value, mode=0o600):
@@ -102,6 +127,19 @@ class HotspotSettings:
       return {**validate_config(bounded_json(self.path)), 'ssid': ssid}
     except FileNotFoundError:
       return {**DEFAULT, 'ssid': ssid}
+
+  def provision(self, config):
+    """Install first-use credentials without overwriting a concurrent Networks page save."""
+    self.path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=self.path.parent, mode='w') as handle:
+      json.dump({**config, 'password': secrets.token_hex(12)}, handle)
+      handle.flush()
+      os.fsync(handle.fileno())
+      try:
+        os.link(handle.name, self.path)
+      except FileExistsError:
+        pass
+    return self.read()
 
   @staticmethod
   def revision(config):

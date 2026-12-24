@@ -25,6 +25,7 @@ def backend_mock(ready=True, ap_channel=None):
   backend.ap_status.return_value = {'ready': ready, 'channel': ap_channel}
   backend.activating.return_value = False
   backend.connected = set()
+  backend.joined = 0
   return backend
 
 
@@ -226,6 +227,43 @@ def test_backend_skips_car_station_without_status(tmp_path, monkeypatch):
     return Mock(returncode=0, stdout='wpa_state=COMPLETED\nfreq=2412')
   backend = HotspotBackend(tmp_path, run=Mock(side_effect=command), interfaces=Mock())
   assert backend.channel() == ('g', 1)
+
+
+def test_backend_counts_connected_stations(tmp_path, monkeypatch):
+  monkeypatch.setattr(Path, 'exists', lambda self: True)
+  run = Mock(return_value=Mock(returncode=0, stdout='wpa_state=COMPLETED\nfreq=2437'))
+  backend = HotspotBackend(tmp_path, run=run, interfaces=Mock())
+  backend.channel()
+  assert backend.joined == 2
+  assert backend.connected == {6} and backend.idle == []
+
+
+def test_ap_does_not_start_while_car_and_network_are_both_connected():
+  backend = backend_mock()
+  backend.channel.return_value = ('a', 149)
+  backend.joined = 2
+  controller = HotspotController(backend, clock=lambda: 100)
+  assert controller.tick(CONFIG)['state'] == 'waiting'
+  backend.start.assert_not_called()
+  assert controller.failures == 0
+  backend.joined = 1
+  assert controller.tick(CONFIG)['state'] == 'starting'
+  backend.start.assert_called_once_with(CONFIG, ('a', 149))
+
+
+def test_running_ap_stays_put_while_car_and_network_are_both_connected():
+  backend = backend_mock(ap_channel=36)
+  controller = HotspotController(backend, clock=lambda: 100)
+  backend.channel.return_value = ('a', 36)
+  controller.tick(CONFIG)
+  backend.start.reset_mock()
+  backend.stop.reset_mock()
+  backend.joined = 2
+  backend.channel.return_value = ('a', 149)
+  backend.ap_status.return_value = {'ready': True, 'channel': 36}
+  assert controller.tick(CONFIG)['active']
+  backend.start.assert_not_called()
+  backend.stop.assert_not_called()
 
 
 def test_networkd_join_holds_the_running_ap():
@@ -469,3 +507,29 @@ def test_a_pause_request_expires_on_its_own_and_a_bad_file_never_pauses(tmp_path
 def test_hotspot_reports_how_many_phones_are_on_it(tmp_path):
   run = Mock(return_value=Mock(returncode=0, stdout='state=ENABLED\nchannel=149\nnum_sta_no_ht=0\nnum_sta[0]=2\n'))
   assert HotspotBackend(root=tmp_path, run=run).ap_status() == {'ready': True, 'channel': 149, 'clients': 2}
+
+
+def test_backend_turns_away_held_phones_and_lets_them_back(tmp_path):
+  run = Mock(return_value=Mock(returncode=0, stdout='OK\n'))
+  backend = HotspotBackend(tmp_path, run=run, interfaces=Mock())
+  mac = '6a:11:22:33:44:55'
+  backend.deny([mac])
+  assert run.call_args_list[0].args[0][-3:] == ['deny_acl', 'ADD_MAC', mac]
+  assert run.call_args_list[1].args[0][-2:] == ['disassociate', mac]
+  backend.deny([mac])
+  assert run.call_count == 2
+  backend.deny([])
+  assert run.call_args_list[-1].args[0][-3:] == ['deny_acl', 'DEL_MAC', mac] and backend.denied == set()
+  assert 'macaddr_acl=0\n' in hostapd_config(CONFIG, ('a', 149))
+  assert all('wmm_enabled=1\nieee80211n=1\n' in hostapd_config(CONFIG, channel) for channel in (('a', 149), ('g', 6)))
+
+
+def test_held_phones_expire_when_projection_stops(tmp_path):
+  from openpilot.starpilot.galaxy.hotspot import held_phones, hold_phones
+  path, now = tmp_path / 'hold.json', [10.0]
+  hold_phones(['6a:11:22:33:44:55'], path, clock=lambda: now[0])
+  assert held_phones(path, clock=lambda: now[0]) == ['6a:11:22:33:44:55']
+  now[0] = 50.0
+  assert held_phones(path, clock=lambda: now[0]) == []
+  with pytest.raises(ValueError):
+    hold_phones(['not a mac'], path)
