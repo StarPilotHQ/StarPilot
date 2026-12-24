@@ -82,7 +82,13 @@ class ToggleBackupTest(unittest.TestCase):
     self.assertGreater(len(backup['settings']), 20)
     self.assertIsNotNone(backup['layout'])
     self.assertNotIn('GithubSshKeys', [entry['key'] for entry in backup['settings']])
+    for key in ('RecordAudio', 'RecordFront'):
+      self.assertNotIn(key, [entry['key'] for entry in backup['settings']])
+      backup['settings'].append({'page': 'recording', 'key': key, 'value': 'On'})
     result = self.restore(backup)
+    for key in ('RecordAudio', 'RecordFront'):
+      self.assertIn(key, result['skipped'])
+      self.assertFalse(self.fixture.params.get_bool(key))
     self.assertTrue(result['complete'])
     self.assertEqual(result['restored'], 0)
     self.assertGreater(result['unchanged'], 20)

@@ -261,3 +261,73 @@ def test_odyssey_rolling_pedal_response():
   cs.out.brakePressed = False
   cs.out.gasPressed = True
   assert pedal(1., 0., .25) == 0.
+
+
+@pytest.mark.parametrize("pedal", [False, True])
+@pytest.mark.parametrize("identity", [CAR.HONDA_CLARITY, CAR.HONDA_CIVIC])
+def test_hybrid_brake_layout_and_pedal_exclusion(identity, pedal):
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x184: 8, 0x1A3: 8})
+  if pedal:
+    fp[0][0x201] = 6
+  cp = CarInterface.get_params(identity, fp, [], False, False, False)
+  hybrid = identity == CAR.HONDA_CLARITY
+  assert cp.safetyConfigs[0].safetyParam == (64 * hybrid + 32 * pedal)
+  ci = CarInterface(cp)
+  packer = CANPacker(DBC[identity][Bus.pt])
+  for tick in range(50):
+    ci.update([(1_000_000_000 + tick * 10_000_000, source_frames(cp, packer, tick, sensor=pedal))])
+  command = structs.CarControl(longActive=True)
+  if pedal:
+    owner = ci.CC.nidec_interceptor
+    owner.set_factors(1.28, 2.64)
+    if hybrid:
+      assert owner.update(command, ci.CS, 0., .08, .09, brake_applied=True) == 0.
+  for tick in range(140):
+    command.actuators.accel = -.4 if tick < 10 else -4.
+    command.longActive = tick < 136
+    output, frames = ci.apply(command.as_reader(), 1_500_000_000 + tick * 10_000_000)
+    for addr, data, bus in frames:
+      if addr == 0x1FA:
+        assert bus == 0
+        raw = int(output.brake * 256)
+        assert int.from_bytes(data[:2], "big") >> 6 == (0 if hybrid else raw)
+        assert int.from_bytes(data[6:], "big") >> 6 == (raw if hybrid else 0)
+        assert bool(data[1] & 8) == (hybrid and raw > 0)
+        assert bool(data[2] & 1) == bool(data[4] & 128) == (raw > 0)
+        if hybrid:
+          assert not data[1] & 1
+        if tick == 130:
+          assert 160 < raw <= 255
+        if not command.longActive:
+          assert raw == 0
+      if addr == 0x200 and hybrid:
+        assert data[:4] == bytes(4) and not data[4] & 128
+
+
+def test_odyssey_pedal_after_breakaway():
+  from opendbc.car.honda.carcontroller import compute_gb_honda_nidec
+
+  owner = NidecInterceptor(factory(CAR.HONDA_ODYSSEY))
+  cc = structs.CarControl(longActive=True)
+  cc.actuators.longControlState = "pid"
+  cs = SimpleNamespace(out=SimpleNamespace(gasPressed=False, brakePressed=False))
+
+  def assist(speed, actual, request, brake_applied=False):
+    cs.out.vEgo, cs.out.aEgo = speed, actual
+    cc.actuators.accel = request
+    gas, brake = compute_gb_honda_nidec(request, speed)
+    command = owner.update(cc, cs, gas, brake, 0., brake_applied=brake_applied)
+    return (command - gas * (.4 + .06 * speed)) / gas
+
+  assert assist(0., 0., 1.6) == pytest.approx(0.)
+  assert assist(.25, .35, 1.35) == pytest.approx(.15 * .25)
+  assert assist(.55, .45, 1.3) == pytest.approx(.15)
+  gas, _ = compute_gb_honda_nidec(1.35, .55)
+  assert assist(.55, .45, 1.35) * gas == pytest.approx(.025)
+  assert assist(.55, .45, 1.35, brake_applied=True) == pytest.approx(.15 * .55)
+  assert assist(.55, .45, .9) == pytest.approx(.15 * .55)
+  assert assist(.55, .95, 1.35) == pytest.approx(0.)
+  assert assist(1., .45, 1.2) == pytest.approx(.15)
+  cc.actuators.longControlState = "starting"
+  assert assist(.55, .45, 1.35) == pytest.approx(.15 * .55)

@@ -11,16 +11,18 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
   from opendbc.car.subaru.stock_aol import temporary_restriction as subaru_restriction
 
   from opendbc.car.hyundai.values import CAR
+  from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
+  from opendbc.car.hyundai.pe_long_aol import qualified as pe_long_qualified
 
   # Card may see motion before the next Panda report. Only the identical
   # report already validated at rest can bridge that interval.
-  pe_long = (cp.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE and cp.openpilotLongitudinalControl and
-             qualified(cp, marked_only=True))
+  pe_long = ((cp.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE or wind_long(cp)) and cp.openpilotLongitudinalControl and
+             pe_long_qualified(cp, marked_only=True))
   leaving_stop = (pe_long and self.pe_stopped_native is not None and not cs.standstill and .3 < cs.vEgoRaw < float("inf") and
                   not axis.lateralActive and not axis.desiredLongitudinal and not axis.longitudinalActive and
                   cs.canValid and not cs.canTimeout and not cs.accFaulted and not cs.steeringDisengage)
   ccnc_stop = bool((cs.standstill or 0 <= cs.vEgoRaw <= .3) and cp.openpilotLongitudinalControl and
-    cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) and not cs.accFaulted and not cs.steeringDisengage)
+    (cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) or pe_long) and not cs.accFaulted and not cs.steeringDisengage)
   # Wheel speed can cross the stopped threshold one Card cycle before Panda
   # publishes the moving grant. Only retain the same unexpired stopped sample.
   stopped_native = self.combined_stopped_native
@@ -41,7 +43,7 @@ def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched
     ev9_qualified(cp, marked_only=True) and self.signature and self.healthy_inventory and self.healthy_native_ns and
     self.signature[14:16] == (producer, axis.intentIntegrityEpoch))
   subaru_stop = cs.standstill and subaru_restriction(cp, cs)
-  if (not (qualified(cp, marked_only=True) or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
+  if (not (qualified(cp, marked_only=True) or pe_long or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
     not subaru_stop_drive_gear(cp, cs.gearShifter, subaru_stop) or
     not (temporary_restriction(cp, cs) or mazda_restriction(cp, cs) or subaru_stop or leaving_stop) or cs.steerFaultTemporary or cs.steerFaultPermanent or
     not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or

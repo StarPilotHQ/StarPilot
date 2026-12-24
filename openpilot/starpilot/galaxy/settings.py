@@ -51,7 +51,7 @@ PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehi
                    "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
-                   "data", "power", "sounds", "pip", "sentry", "vasm",
+                   "data", "recording", "power", "sounds", "pip", "sentry", "vasm",
                    *(f"{name}/{category}" for name in ("traffic", "aggressive", "standard", "relaxed")
                      for category in ("acceleration", "braking", "following"))))
 CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {*AEB_ICON_KEYS.values(), SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET}
@@ -159,7 +159,7 @@ def _onroad_preference(page: str, key: str) -> bool:
   # Regular saved choices are consumed by their runtime owners. Only explicit
   # multi-key reset/repair operations need the offroad transaction boundary;
   # their owners independently recheck that requirement at commit time.
-  return bool(page not in ("starport_options", "power") and key not in AEB_ICON_KEYS.values() and key and key != SETUP_ACTION and key not in (
+  return bool(page not in ("starport_options", "power", "recording") and key not in AEB_ICON_KEYS.values() and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
     "ToyotaDashDistanceSync", "ToyotaFarRadarLead", "EarlyRadarLead", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset",
@@ -874,7 +874,7 @@ class SettingsGateway:
   def _owner_state(self, page: str, ctx: AuthorityContext):
     if page == "localization":
       return self._localization_owner(ctx).snapshot(include_temperature=True)
-    if page == "starport_options":
+    if page in ("starport_options", "recording"):
       return self._device_settings_owner(ctx).snapshot(page)
     if page == "developer":
       state = self._appearance_owner(ctx).developer_snapshot()
@@ -1205,7 +1205,7 @@ class SettingsGateway:
       return self._vasm_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "localization":
       return self._localization_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
-    if intent.page == "starport_options":
+    if intent.page in ("starport_options", "recording"):
       return self._device_settings_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     from openpilot.starpilot.ui.preap_radar_feature import DEVICE_ONLY
     if intent.request.key in DEVICE_ONLY:
