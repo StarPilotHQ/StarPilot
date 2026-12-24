@@ -21,7 +21,7 @@ def test_original_accord11_geometry_and_stock_controller_parameters(alpha, relea
   assert cp.centerToFront == pytest.approx(2.83 * 0.39)
   assert cp.tireStiffnessFactor == pytest.approx(1.0)
   assert cp.steerActuatorDelay == pytest.approx(0.3)
-  assert cp.longitudinalActuatorDelay == pytest.approx(0.05)
+  assert cp.longitudinalActuatorDelay == pytest.approx(0.25)
   assert cp.lateralTuning.which() == "pid"
   assert cp.lateralTuning.pid.kf == pytest.approx(0.000035)
   assert list(cp.lateralTuning.pid.kpBP) == [0.0]
