@@ -228,7 +228,18 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
     lac = controller(tagged)
     policy = lac.starpilot_extension.policy
     self.assertTrue(policy.damp_pulses)
-    for speed in (3., 12., 33.):
+    for speed in (8., 17., 25., 33.):
+      for sign in (-1, 1):
+        policy.correction_torque = 0.
+        small = sign * policy.damp_correction(sign * .06, speed, sign * .15)
+        policy.correction_torque = 0.
+        bend = sign * policy.damp_correction(sign * .06, speed, sign * .45)
+        if speed == 17.:
+          self.assertGreater(small, 0.)
+          self.assertLess(small, bend)
+        else:
+          self.assertEqual(small, bend)
+    for speed in (3., 12., 17., 33.):
       for sign in (-1, 1):
         self.assertEqual(policy.damp_correction(0., speed), 0.)
         first = policy.damp_correction(sign * .06, speed)
