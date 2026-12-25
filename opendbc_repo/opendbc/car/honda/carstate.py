@@ -18,6 +18,9 @@ TransmissionType = structs.CarParams.TransmissionType
 SteerControlType = structs.CarParams.SteerControlType
 ButtonType = structs.CarState.ButtonEvent.Type
 
+# A pull of the deceleration paddle is reported for this long, so that a slow consumer cannot miss it
+REGEN_PULL_FRAMES = int(0.1 / DT_CTRL)
+
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
@@ -63,6 +66,25 @@ class CarState(CarStateBase):
     # The radar disable leaves the brake module needing a few seconds after startup to clear prior faults
     self.initial_acc_fault_cleared = False
     self.initial_acc_fault_cleared_timer = int(10 / DT_CTRL)
+
+    # Hybrid deceleration paddles: stock ACC cancels itself on a pull, openpilot longitudinal has to do the same
+    self.has_regen_paddles = (self.canfd_radar is not None and bool(CP.flags & HondaFlags.HYBRID) and
+                              CP.transmissionType == TransmissionType.automatic)
+    self.regen_stage_prev = 0
+    self.regen_pull_frames = 0
+
+  def update_regen_paddle(self, stage: int) -> bool:
+    """True for a moment after each pull of the deceleration paddle, i.e. each step up of the regen stage.
+
+    The selected stage itself is not a pedal: it stays on after the paddle is released, and the PCM only clears it
+    a few frames after openpilot engages, so treating it as one would block or cancel the next engagement.
+    """
+    if stage > self.regen_stage_prev:
+      self.regen_pull_frames = REGEN_PULL_FRAMES
+    pulled = self.regen_pull_frames > 0
+    self.regen_pull_frames = max(0, self.regen_pull_frames - 1)
+    self.regen_stage_prev = stage
+    return pulled
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -191,6 +213,9 @@ class CarState(CarStateBase):
       ret.gasPressed = sensor["STATE"] != 0 or (sensor["INTERCEPTOR_GAS"] + sensor["INTERCEPTOR_GAS2"]) / 2.0 > 492
     else:
       ret.gasPressed = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"] > 1e-5
+
+    if self.has_regen_paddles:
+      ret.regenBraking = self.update_regen_paddle(int(cp.vl["GEARBOX_AUTO"]["REGEN_STAGE_SELECTION"]))
 
     ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
     ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)

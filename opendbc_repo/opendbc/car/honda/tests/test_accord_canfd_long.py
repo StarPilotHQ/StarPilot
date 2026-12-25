@@ -883,3 +883,58 @@ def test_pid_accel_limit_stays_at_the_11g_cap(faster_takeoffs):
   cp = final_cp()
   lo, hi = CarInterface.get_pid_accel_limits(cp, 5.0, 30.0, faster_takeoffs=faster_takeoffs)
   assert hi == pytest.approx(2.0) and lo == pytest.approx(-3.5)
+
+
+# GEARBOX_AUTO recorded on an 11G hybrid in drive: no regen, then stages 3 to 6 selected with the paddle
+RECORDED_REGEN_FRAMES = {0: "0101102004000001", 3: "0131102004000608", 4: "0141102004000634", 5: "0151102004000633", 6: "0161102004000632"}
+
+
+def paddle_car(*, hybrid=True, alpha=True):
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[0][0x1A3] = 8
+  if hybrid:
+    fingerprint[0][0x184] = 8
+  return CarInterface(CarInterface.get_params(CAR.HONDA_ACCORD_11G, fingerprint, [], alpha, False, False))
+
+
+def paddle_reports(ci, stages):
+  """regenBraking for each 10 ms frame, with the gearbox message at its real 50 Hz."""
+  packer = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt])
+  reports = []
+  for frame, stage in enumerate(stages):
+    values = {"GEAR_SHIFTER": 4, "REGEN_STAGE_SELECTION": stage, "COUNTER": (frame // 2) % 4}
+    msgs = [packer.make_can_msg("GEARBOX_AUTO", 0, values)] if frame % 2 == 0 else []
+    reports.append(ci.update([(1_000_000_000 + frame * 10_000_000, msgs)]).regenBraking)
+  return reports
+
+
+@pytest.mark.parametrize("stage", RECORDED_REGEN_FRAMES)
+def test_recorded_paddle_stage_is_decoded(stage):
+  ci = paddle_car()
+  recorded = bytes.fromhex(RECORDED_REGEN_FRAMES[stage])
+  # the parser needs the message before it to check the counter
+  before = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt]).make_can_msg("GEARBOX_AUTO", 0, {"COUNTER": ((recorded[7] >> 4) - 1) % 4})
+  ci.update([(1_000_000_000, [before])])
+  out = ci.update([(1_020_000_000, [(0x1A3, recorded, 0)])])
+  assert ci.can_parsers[Bus.pt].vl["GEARBOX_AUTO"]["REGEN_STAGE_SELECTION"] == stage
+  assert out.gearShifter == structs.CarState.GearShifter.drive and out.regenBraking == (stage > 0)
+
+
+def test_paddle_pull_is_reported_once_and_not_while_the_stage_stays_selected():
+  # as recorded: pulled to 3, pulled again to 4, and cleared by the PCM well after the next Set
+  reports = paddle_reports(paddle_car(), [0] * 20 + [3] * 200 + [4] * 200 + [0] * 50)
+  assert not any(reports[:20])
+  assert all(reports[20:30]) and not any(reports[30:220])
+  assert all(reports[220:230]) and not any(reports[230:])
+
+
+def test_every_step_up_is_a_new_pull_and_a_step_down_is_not():
+  reports = paddle_reports(paddle_car(), [0] * 20 + [3] * 20 + [4] * 20 + [5] * 20 + [6] * 20 + [5] * 20 + [4] * 20 + [0] * 20 + [3] * 20)
+  starts = [i for i in range(1, len(reports)) if reports[i] and not reports[i - 1]]
+  assert starts == [20, 40, 60, 80, 160]
+
+
+@pytest.mark.parametrize("hybrid,alpha", ((False, True), (True, False), (False, False)))
+def test_paddle_is_only_read_on_the_hybrid_with_openpilot_longitudinal(hybrid, alpha):
+  # stock ACC already cancels itself on a pull
+  assert not any(paddle_reports(paddle_car(hybrid=hybrid, alpha=alpha), [0] * 20 + [3] * 50 + [4] * 50))

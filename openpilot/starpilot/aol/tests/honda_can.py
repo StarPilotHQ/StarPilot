@@ -41,7 +41,7 @@ class HondaCan:
       assert brake_msg.address in pt.addresses
 
   def frames(self, *, cruise_button=0, lkas=0, cruise=0, brake=False, main=True, eps=0, gear=None, gas=0,
-             omit=(), speed_kph=45., steering_torque=0):
+             omit=(), speed_kph=45., steering_torque=0, regen_stage=0):
     intended: dict[str, dict[str, float]] = {
       'SCM_BUTTONS': {'CRUISE_BUTTONS': cruise_button, 'CRUISE_SETTING': lkas},
       'ENGINE_DATA': {'XMISSION_SPEED': speed_kph},
@@ -60,6 +60,8 @@ class HondaCan:
       'CRUISE': {'CRUISE_SPEED_PCM': 45.0},
     }
     intended.setdefault(self.main_msg, {})['MAIN_ON'] = int(main)
+    if regen_stage:
+      intended[self.gear_msg]['REGEN_STAGE_SELECTION'] = regen_stage
     frames = []
     for bus, parser in self.ci.can_parsers.items():
       for address in sorted(parser.addresses):
