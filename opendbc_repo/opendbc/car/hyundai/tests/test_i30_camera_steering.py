@@ -10,6 +10,29 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR
 
 
+def i30_params(*, is_release=False, wrong_firmware=None):
+  model = CAR.HYUNDAI_I30_2026
+  fp = gen_empty_fingerprint()
+  fp[2].update(dict.fromkeys((0x340, 0x420, 0x421, 0x485), 8))
+  firmware = [structs.CarParams.CarFw.new_message(ecu=int(ecu), address=address, subAddress=subaddress or 0,
+                                                  fwVersion=versions[0] + b'X' if ecu == wrong_firmware else versions[0])
+              for (ecu, address, subaddress), versions in FW_VERSIONS[model].items()]
+  return CarInterface.get_params(model, fp, firmware, False, is_release, False)
+
+
+@pytest.mark.parametrize('is_release', (False, True))
+def test_i30_steers_with_known_firmware_only(is_release):
+  cp = i30_params(is_release=is_release)
+  assert not cp.dashcamOnly
+  assert cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundai
+  assert cp.safetyConfigs[0].safetyParam == 0x6200
+  assert not cp.openpilotLongitudinalControl
+  for ecu in (key[0] for key in FW_VERSIONS[CAR.HYUNDAI_I30_2026]):
+    cp = i30_params(is_release=is_release, wrong_firmware=ecu)
+    assert cp.dashcamOnly
+    assert cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput
+
+
 def i30_interface():
   model = CAR.HYUNDAI_I30_2026
   fp = gen_empty_fingerprint()

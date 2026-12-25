@@ -1,6 +1,6 @@
 # StarPilot Vehicle Compatibility
 
-Stable lists **483 driver-assistance configurations across 31 makes** and **34 dashcam-only configurations**. Model years, trims, markets, firmware, and hardware can affect compatibility. Listings refer to US-market configurations unless another market is named.
+Stable lists **484 driver-assistance configurations across 31 makes** and **34 dashcam-only configurations**. Model years, trims, markets, firmware, and hardware can affect compatibility. Listings refer to US-market configurations unless another market is named.
 
 **Lane centering min.** is the documented minimum steering speed. **Engage min.** is the documented minimum engagement speed. “No listed minimum” reflects the vehicle metadata. Factory cruise follows the vehicle’s own limits. **Resume from stop** reflects the documented configuration.
 
@@ -276,6 +276,7 @@ Inventory source [Stable `5ae118400d`](https://github.com/StarPilotHQ/StarPilot/
 | Elantra Non-SCC 2022 | No Smart Cruise Control (Non-SCC) | No listed minimum | Factory cruise | No listed minimum | Yes | Hyundai K connector |
 | Genesis 2015-16 | Smart Cruise Control (SCC) | 37 mph | Factory cruise | 19 mph | No | Hyundai J connector |
 | i30 2017-19 | Smart Cruise Control (SCC) | 32 mph | Factory cruise | No listed minimum | Yes | Hyundai E connector |
+| i30 (Europe only) 2026 | Smart Cruise Control (SCC), matching firmware | No listed minimum | Factory cruise | No listed minimum | Short stops only | Hyundai L connector |
 | i30 Hybrid 2024 | Smart Cruise Control (SCC) | No listed minimum | Factory cruise / optional Alpha Long | No listed minimum | Yes | Hyundai K connector |
 | Ioniq 5 (Southeast Asia and Europe only) 2022-24 | All | No listed minimum | Factory cruise / optional Alpha Long | No listed minimum | Yes | Hyundai Q connector |
 | Ioniq 5 (with HDA II) 2022-24 | Highway Driving Assist II | No listed minimum | Factory cruise / optional Alpha Long | No listed minimum | Yes | Hyundai Q connector |
@@ -654,7 +655,6 @@ These configurations are additional to the Stable list. Development-only entries
 
 | Vehicle | Package or required setup | Lane centering min. | Speed control | Engage min. | Resume from stop | Connector | Channel / status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hyundai i30 2026 (Europe) | Development builds with matching firmware and camera SCC configuration | No listed minimum | Factory cruise | No listed minimum | Short stops only | Hyundai L connector | Development-only steering; otherwise dashcam |
 | Kia Carnival (with HDA II) 2027 | Highway Driving Assist II | No listed minimum | Factory cruise / optional Alpha Long | No listed minimum | Yes | Hyundai Q connector | Testing only |
 | Leapmotor B10 2025 | Adaptive Cruise Control (ACC) & Lane Centering Control (LCC) | No listed minimum | Factory cruise / optional Alpha Long | No listed minimum | Yes | Developer connector | Testing only |
 
