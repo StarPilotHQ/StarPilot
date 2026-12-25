@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import threading
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
@@ -59,6 +60,15 @@ def _write_gas_alpha(path, car, gas_alpha):
   os.replace(tmp, path)
 
 
+def _normal_priority():
+  # A new thread inherits card's realtime priority and core; saving a file must not compete with the control loop.
+  try:
+    os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+    os.sched_setaffinity(0, range(os.cpu_count() or 1))
+  except (AttributeError, OSError):
+    pass
+
+
 class BoschLearningParams:
   def __init__(self, params, owner, path=None):
     self.params = params
@@ -70,6 +80,7 @@ class BoschLearningParams:
     if self.gas_alpha:
       owner.set_gas_alpha(_read_gas_alpha(self.path, self.car))
     self.saved = self._values()
+    self.writer: threading.Thread | None = None
 
   def _values(self):
     values = (self.owner.bosch_gas_factor, self.owner.bosch_wind_factor)
@@ -81,13 +92,36 @@ class BoschLearningParams:
       values = self._values()
       if values == self.saved:
         return
-      # Runs inside the car controller: a failed save is logged and retried next minute, never raised.
+      # Runs inside the 100 Hz car controller: a failed save is logged and retried next minute, never raised.
       try:
         self.params.put(GAS_FACTOR_KEY, values[0])
         self.params.put(WIND_FACTOR_KEY, values[1])
-        if self.gas_alpha:
-          _write_gas_alpha(self.path, self.car, values[2])
       except Exception:
         cloudlog.exception("Honda learning: cannot save the learned values")
         return
-      self.saved = values
+      if self.gas_alpha and values[2] != self.saved[2]:
+        self.saved = values[:2] + self.saved[2:]
+        self._save_gas_alpha(values)
+      else:
+        self.saved = values
+
+  def _save_gas_alpha(self, values):
+    # In a thread: a slow storage write here once held up the control loop for 48 ms (2026-12-25), long enough to
+    # trip the communication check. params.put above already writes in the background.
+    if self.writer is not None and self.writer.is_alive():
+      return  # the last save is still waiting for storage; try again next minute
+
+    def write():
+      _normal_priority()
+      try:
+        _write_gas_alpha(self.path, self.car, values[2])
+        self.saved = values
+      except Exception:
+        cloudlog.exception("Honda learning: cannot save the gas offset")
+
+    try:
+      self.writer = threading.Thread(target=write, name="honda_gas_alpha", daemon=True)
+      self.writer.start()
+    except RuntimeError:
+      self.writer = None
+      cloudlog.exception("Honda learning: cannot start saving the gas offset")

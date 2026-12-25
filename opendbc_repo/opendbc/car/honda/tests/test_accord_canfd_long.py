@@ -289,7 +289,9 @@ def test_gas_alpha_is_loaded_and_saved_with_the_factors(tmp_path):
   learning.persist(5999)
   assert saved.writes == []
   learning.persist(12000)
+  learning.writer.join(5)
   assert saved.writes == [("HondaGasFactorParams", 1.25), ("HondaWindFactorParams", 0.85)]
+  assert learning.saved == (1.25, 0.85, 0.3)
   assert json.loads(path.read_text()) == {"version": 1, "car": str(cp.carFingerprint), "gas_alpha": 0.3}
 
 
@@ -329,6 +331,53 @@ def test_learning_never_stops_the_car_process(tmp_path):
   lon.gas_alpha = 0.2
   learning.persist(6000)
   assert learning.saved[2] == 0.0  # retried next minute
+
+
+def test_slow_storage_never_holds_up_the_control_loop(tmp_path, monkeypatch):
+  # Highway drive, 2026-12-25: saving the gas offset inside the control loop held card up for 48 ms.
+  import threading
+  import time
+  from openpilot.starpilot.car.honda import longitudinal
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  learning = longitudinal.BoschLearningParams(_SavedParams(), lon, tmp_path / "gas_alpha.json")
+  release, writes = threading.Event(), []
+
+  def slow(path, car, gas_alpha):
+    writes.append(gas_alpha)
+    assert release.wait(5)
+
+  monkeypatch.setattr(longitudinal, "_write_gas_alpha", slow)
+  lon.gas_alpha = 0.2
+  start = time.monotonic()
+  learning.persist(6000)
+  lon.gas_alpha = 0.3
+  learning.persist(12000)  # the first save is still stuck: no second one, and still no waiting
+  assert time.monotonic() - start < 1.0
+  assert learning.saved[2] == 0.0
+  release.set()
+  learning.writer.join(5)
+  assert writes == [0.2] and learning.saved[2] == 0.2
+  learning.persist(18000)
+  learning.writer.join(5)
+  assert writes == [0.2, 0.3] and learning.saved[2] == 0.3
+
+
+def test_failed_gas_alpha_save_is_retried(tmp_path):
+  from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
+  cp = final_cp()
+  lon = CanfdBoschLongitudinal(cp, CarControllerParams(cp))
+  blocked = tmp_path / "file"
+  blocked.write_text("")
+  learning = BoschLearningParams(_SavedParams(), lon, blocked / "gas_alpha.json")
+  lon.gas_alpha = 0.2
+  learning.persist(6000)
+  learning.writer.join(5)
+  assert learning.saved[2] == 0.0
+  blocked.unlink()
+  learning.persist(12000)
+  learning.writer.join(5)
+  assert learning.saved[2] == 0.2
 
 
 def test_learning_uses_only_upstream_params_keys():
