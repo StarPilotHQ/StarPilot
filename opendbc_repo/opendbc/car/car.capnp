@@ -408,6 +408,13 @@ struct CarControl {
     rightLaneDepart @8: Bool;
     leftLaneDepart @9: Bool;
     leadDistanceBars @10: Int8;  # 1-3: 1 is closest, 3 is farthest. some ports may utilize 2-4 bars instead
+    leadBraking @11: Bool;  # the longitudinal plan follows a lead (not the set speed, a speed limit or a curve)
+    stopBraking @12: Bool;  # the longitudinal plan slows for a stop (a stop sign or a red light), not a lead
+    stopDecel @13: Float32;  # m/s^2 (positive), the steady decel that stops at that stop's line; 0 when unknown
+    planAccelAhead @14: Float32;  # m/s^2, the longitudinal plan's lowest accel 0.5-2 s ahead; 0 when unknown
+    planAccel @15: Float32;  # m/s^2, the longitudinal plan's target accel (aTarget), before the long controller
+    stoppedLeadDecel @16: Float32;
+    signalAhead @17: Float32;  # m to the next mapped traffic light ahead along the GPS bearing; 0 when none  # m/s^2 (positive), the steady decel that reaches the approach speed before a stopped lead; 0 when none
 
     # not used with the dash, TODO: separate structs for dash UI and device UI
     audibleAlert @5: AudibleAlert;
