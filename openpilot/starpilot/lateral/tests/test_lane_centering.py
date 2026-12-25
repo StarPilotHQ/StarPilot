@@ -1294,6 +1294,66 @@ class TestCamryHighwayCentering(unittest.TestCase):
     self.assertEqual(damped._position_trim, baseline._position_trim)
 
 
+class TestSoftRelease(unittest.TestCase):
+  @staticmethod
+  def guarded(soft, speed, delta, limit, ticks=1):
+    """Guard calls after the correction settled at delta, while the tracking guard only accepts limit."""
+    controller = LaneCenteringController(soft_release=soft)
+    controller._correction = controller._last_guarded_correction = delta
+    controller._tracker.path = ([0., 1.], [0., 0.])
+    applied = []
+    with patch.object(controller, '_tracking_correction', return_value=limit):
+      for _ in range(ticks):
+        applied.append(controller.guard_applied(None, .001, .001 + controller._correction, 0., speed, .2) - .001)
+    return controller, applied
+
+  def test_guard_cut_leaves_at_a_bounded_rate(self):
+    for sign in (-1., 1.):
+      for speed in (12., 25., 35.):
+        with self.subTest(sign=sign, speed=speed):
+          delta = sign * .3 / speed ** 2
+          _, hard = self.guarded(False, speed, delta, 0.)
+          self.assertAlmostEqual(hard[0], 0., delta=1e-12)
+          controller, soft = self.guarded(True, speed, delta, 0., 40)
+          steps = -np.diff([delta, *soft]) * sign * speed ** 2
+          self.assertLessEqual(max(steps), .01 + 1e-9)
+          self.assertGreaterEqual(min(steps), -1e-9)
+          self.assertAlmostEqual(soft[28], sign * .01 / speed ** 2, delta=1e-9)
+          self.assertAlmostEqual(soft[-1], 0., delta=1e-12)
+          self.assertAlmostEqual(controller._correction, 0., delta=1e-12)
+
+  def test_release_by_update_counts_toward_the_rate(self):
+    controller, _ = self.guarded(True, 20., .3 / 400., .3 / 400.)
+    controller._last_guarded_correction = .3 / 400.
+    controller._correction = .292 / 400.
+    with patch.object(controller, '_tracking_correction', return_value=0.):
+      final = controller.guard_applied(None, .001, .001 + controller._correction, 0., 20., .2)
+    self.assertAlmostEqual((final - .001) * 400., .29, places=6)
+
+  def test_guard_still_rejects_the_opposite_direction_at_once(self):
+    _, applied = self.guarded(True, 25., .3 / 625., -.1 / 625.)
+    self.assertAlmostEqual(applied[0], -.1 / 625., delta=1e-12)
+
+  def test_driver_override_releases_at_once(self):
+    controller = LaneCenteringController(soft_release=True)
+    source = observation(speed_mps=25.)
+    self.assertNotEqual(settled(controller, source).correction, 0.)
+    self.assertEqual(controller.update(replace(source, driver_override=True)).correction, 0.)
+
+  def test_position_feedback_builds_at_half_rate_on_the_highway(self):
+    for speed, ratio in ((17., 1.), (26., .5)):
+      with self.subTest(speed=speed):
+        source = observation(model(left=-1.58, right=2.02), base_curvature=0., measured_curvature=0.,
+                             speed_mps=speed, lateral_delay_s=.32)
+        trims = []
+        for soft in (False, True):
+          controller = LaneCenteringController(damp_centered_highway=True, soft_release=soft)
+          TestCurvePositionFeedback.run_fresh(controller, source, 150, following=False)
+          trims.append(controller._position_trim)
+        self.assertGreater(trims[0], 0.)
+        self.assertAlmostEqual(trims[1] / trims[0], ratio, places=6)
+
+
 class TestCenteredDamping(unittest.TestCase):
   def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):
     for speed, base, offset, damped in ((11., .001, .13, True), (16., -.0005, -.13, True),
