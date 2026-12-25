@@ -637,7 +637,7 @@ struct CarControl::HUDControl {
 
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(d895c87c4eb03a38, 2, 0)
+    CAPNP_DECLARE_STRUCT_HEADER(d895c87c4eb03a38, 4, 0)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -2866,6 +2866,20 @@ public:
 
   inline  ::int8_t getLeadDistanceBars() const;
 
+  inline bool getLeadBraking() const;
+
+  inline bool getStopBraking() const;
+
+  inline float getStopDecel() const;
+
+  inline float getPlanAccelAhead() const;
+
+  inline float getPlanAccel() const;
+
+  inline float getStoppedLeadDecel() const;
+
+  inline float getSignalAhead() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -2926,6 +2940,27 @@ public:
 
   inline  ::int8_t getLeadDistanceBars();
   inline void setLeadDistanceBars( ::int8_t value);
+
+  inline bool getLeadBraking();
+  inline void setLeadBraking(bool value);
+
+  inline bool getStopBraking();
+  inline void setStopBraking(bool value);
+
+  inline float getStopDecel();
+  inline void setStopDecel(float value);
+
+  inline float getPlanAccelAhead();
+  inline void setPlanAccelAhead(float value);
+
+  inline float getPlanAccel();
+  inline void setPlanAccel(float value);
+
+  inline float getStoppedLeadDecel();
+  inline void setStoppedLeadDecel(float value);
+
+  inline float getSignalAhead();
+  inline void setSignalAhead(float value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -7587,6 +7622,104 @@ inline  ::int8_t CarControl::HUDControl::Builder::getLeadDistanceBars() {
 inline void CarControl::HUDControl::Builder::setLeadDistanceBars( ::int8_t value) {
   _builder.setDataField< ::int8_t>(
       ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarControl::HUDControl::Reader::getLeadBraking() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarControl::HUDControl::Builder::getLeadBraking() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setLeadBraking(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarControl::HUDControl::Reader::getStopBraking() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<80>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarControl::HUDControl::Builder::getStopBraking() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<80>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setStopBraking(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<80>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarControl::HUDControl::Reader::getStopDecel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline float CarControl::HUDControl::Builder::getStopDecel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setStopDecel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarControl::HUDControl::Reader::getPlanAccelAhead() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline float CarControl::HUDControl::Builder::getPlanAccelAhead() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setPlanAccelAhead(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarControl::HUDControl::Reader::getPlanAccel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline float CarControl::HUDControl::Builder::getPlanAccel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setPlanAccel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarControl::HUDControl::Reader::getStoppedLeadDecel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline float CarControl::HUDControl::Builder::getStoppedLeadDecel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setStoppedLeadDecel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarControl::HUDControl::Reader::getSignalAhead() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline float CarControl::HUDControl::Builder::getSignalAhead() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void CarControl::HUDControl::Builder::setSignalAhead(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
 }
 
 inline float CarControl::Deprecated::Reader::getGas() const {
