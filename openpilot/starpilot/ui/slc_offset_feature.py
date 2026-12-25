@@ -70,7 +70,8 @@ def _capability(cp, configuration_longitudinal=False, *, params=None) -> tuple |
     if cp is None or not cp.carFingerprint or cp.notCar or cp.dashcamOnly or cp.passive:
       return None
     longitudinal = bool(cp.openpilotLongitudinalControl or configuration_longitudinal)
-    if not longitudinal and not slc_configurable(cp, params):
+    from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable as stock_slc_configurable
+    if not longitudinal and not slc_configurable(cp, params) and not stock_slc_configurable(cp, params):
       return None
     return (str(cp.carFingerprint), longitudinal, bool(cp.pcmCruise and not configuration_longitudinal),
             bool(cp.notCar), bool(cp.dashcamOnly), bool(cp.passive))

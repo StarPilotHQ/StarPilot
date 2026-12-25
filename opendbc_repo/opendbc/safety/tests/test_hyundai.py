@@ -635,5 +635,137 @@ class TestHyundaiI30StockCruiseSafety(unittest.TestCase):
     self.assertFalse(self.safety.safety_tx_hook(common.make_msg(0, 0x421, 8)))
 
 
+class TestHyundaiI30StockSlcSafety(unittest.TestCase):
+  RES, SET = 1, 2
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.packer = CANPackerSafety("hyundai_can_generated")
+    self._configure()
+
+  def _configure(self, param=0x7200, experience=0):
+    self.safety.init_tests()
+    self.safety.set_timer(0)
+    self.safety.set_alternative_experience(experience)
+    self.assertEqual(self.safety.set_safety_hooks(CarParams.SafetyModel.hyundai, param), 0)
+    self.now = self.ticks = self.cluster_count = 0
+
+  def _rx(self, name, values, bus=0, fix_checksum=None):
+    self.safety.safety_rx_hook(self.packer.make_can_msg_safety(name, bus, values, fix_checksum=fix_checksum))
+
+  def _button(self, button, counter, bus=2, main=0):
+    return self.packer.make_can_msg_safety("CLU11", bus, {"CF_Clu_CruiseSwState": button, "CF_Clu_CruiseSwMain": main,
+                                                          "CF_Clu_AliveCnt1": counter % 16})
+
+  def _tick(self, dt=20_000, speed=30, brake=0, gas=0, acc=1, set_speed=80, main=1, button=0, cluster=True, scc11=True, scc12=True):
+    self.now += dt
+    self.ticks += 1
+    count = self.ticks % 16
+    self.safety.set_timer(self.now)
+    self._rx("EMS16", {"CF_Ems_AclAct": gas, "AliveCounter": count % 4}, fix_checksum=checksum)
+    self._rx("WHL_SPD11", {**{f"WHL_SPD_{w}": speed for w in ("FL", "FR", "RL", "RR")},
+                           "WHL_SPD_AliveCounter_LSB": count & 3, "WHL_SPD_AliveCounter_MSB": count >> 2}, fix_checksum=checksum)
+    self._rx("TCS13", {"DriverOverride": 2 if brake else 0, "AliveCounterTCS": count % 8}, fix_checksum=checksum)
+    self._rx("MDPS12", {"CR_Mdps_StrColTq": 0})
+    if scc11:
+      self._rx("SCC11", {"MainMode_ACC": main, "VSetDis": set_speed}, bus=2)
+    if scc12:
+      self._rx("SCC12", {"ACCMode": acc, "CR_VSM_Alive": count}, bus=2, fix_checksum=checksum)
+    if cluster:
+      self.cluster_count += 1
+      self.safety.safety_rx_hook(self._button(button, self.cluster_count, bus=0))
+
+  def _engage(self):
+    self._tick(acc=0)
+    self._tick(acc=0, button=self.SET)
+    self._tick()
+    self._tick()
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def _tx(self, button=RES, step=1, **kwargs):
+    return self.safety.safety_tx_hook(self._button(button, self.cluster_count + step, **kwargs))
+
+  def test_needs_marker(self):
+    self._engage()
+    self.assertTrue(self._tx())
+    self._configure(0x6200)
+    self._engage()
+    self.assertFalse(self._tx())
+    self._configure(experience=32)
+    for _ in range(4):
+      self._tick()
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx())
+
+  def test_only_res_and_set_to_the_camera(self):
+    self._engage()
+    for button in (self.RES, self.SET):
+      self._tick(dt=100_000)
+      self.assertTrue(self._tx(button))
+    self._tick(dt=100_000)
+    for button in (0, 3, 4, 5, 6, 7):
+      self.assertFalse(self._tx(button))
+    self.assertFalse(self._tx(bus=0))
+    self.assertFalse(self._tx(main=1))
+    for step in (0, 2):
+      self.assertFalse(self._tx(step=step))
+
+  def test_blocked_without_engaged_factory_cruise(self):
+    for state in ({"brake": 1}, {"gas": 1}, {"speed": 0}, {"acc": 2}, {"main": 0}, {"set_speed": 0}, {"set_speed": 255},
+                  {"button": 1}, {"button": 4}):
+      with self.subTest(state=state):
+        self._configure()
+        self._engage()
+        self._tick(dt=100_000)
+        self.assertTrue(self._tx())
+        self._tick(dt=100_000, **state)
+        self.assertFalse(self._tx())
+
+  def test_needs_fresh_cluster_and_cruise_frames(self):
+    self._engage()
+    self._tick(dt=20_000, cluster=False)
+    self._tick(dt=20_001, cluster=False)
+    self.assertFalse(self._tx())
+    self._tick()
+    self.assertTrue(self._tx())
+    for missing in ({"scc11": False}, {"scc12": False}):
+      with self.subTest(missing=missing):
+        self._tick(dt=100_000)
+        self._tick(dt=30_000, **missing)
+        self._tick(dt=30_001, **missing)
+        self.assertFalse(self._tx())
+        self._tick(dt=100_000)
+        self.assertTrue(self._tx())
+
+  def test_press_shape(self):
+    self._engage()
+    self.assertTrue(self._tx())
+    self.assertFalse(self._tx())  # a second frame for the same cluster frame ends the press
+    self._tick()
+    self.assertFalse(self._tx())
+    self._tick(dt=100_000)
+    for _ in range(6):
+      self.assertTrue(self._tx())
+      self._tick()
+    self.assertFalse(self._tx())
+    self._tick(dt=100_000)
+    self.assertTrue(self._tx(self.RES))
+    self._tick()
+    self.assertFalse(self._tx(self.SET))
+    self._tick(dt=100_000)
+    self.assertTrue(self._tx())
+    self._tick(dt=60_000)
+    self.assertFalse(self._tx())  # released for less than 80 ms
+
+  def test_replaced_cluster_frame_is_not_forwarded(self):
+    self._engage()
+    self.assertEqual(self.safety.safety_fwd_packet_hook(self._button(0, self.cluster_count + 1, bus=0)), 2)
+    self.assertTrue(self._tx())
+    self.assertEqual(self.safety.safety_fwd_packet_hook(self._button(0, self.cluster_count + 1, bus=0)), -1)
+    self.assertEqual(self.safety.safety_fwd_packet_hook(self._button(1, self.cluster_count + 1, bus=0)), 2)
+    self._tick()
+    self.assertFalse(self._tx())  # the driver button reached the camera, so the press is over
+
+
 if __name__ == "__main__":
   unittest.main()
