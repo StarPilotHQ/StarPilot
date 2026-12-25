@@ -162,6 +162,8 @@ class CarState(CarStateBase):
     # The refresh Elantra has a qualified camera sign source.
     self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
                               CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
+    # The 2026 i30 camera also reports recognized signs on LKAS12.
+    self.camera_limit_source = self.can_limit_sources and CP.carFingerprint == CAR.HYUNDAI_I30_2026
     self.dashboard_stop_sign = None
     self.drive_mode = None
     self.ioniq6_bsm_sources = (Ioniq6BlindspotSources()
@@ -462,7 +464,9 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
-    if self.can_limit_sources:
+    if self.camera_limit_source:
+      self.update_camera_dashboard_limit(cp, cp_cam)
+    elif self.can_limit_sources:
       self.update_can_dashboard_limit(cp)
 
     # low speed steer alert hysteresis logic (only for cars with steer cut off above 10 m/s)
@@ -710,6 +714,24 @@ class CarState(CarStateBase):
     status, value_mps = hyundai_can_sign(int(cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"]), self.is_metric)
     self.dashboard_limit.update(sample_ns, status, value_mps, valid_until_ns=expiry)
 
+  def update_camera_dashboard_limit(self, cp, cp_cam):
+    if not cp.ts_nanos["CLU11"]["CF_Clu_SPEED_UNIT"]:
+      return
+    camera_ns, camera_expiry = parser_expiry(cp_cam, "LKAS12", "CF_Lkas_TsrSpeed_Display_Clu")
+    navi_ns, navi_expiry = parser_expiry(cp, "Navi_HU", "SpeedLim_Nav_Clu")
+    sample_ns = max(camera_ns, navi_ns)
+    if sample_ns <= self.dashboard_limit.observation.observed_ns:
+      return
+    camera_raw = int(cp_cam.vl["LKAS12"]["CF_Lkas_TsrSpeed_Display_Clu"])
+    navi_raw = int(cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"])
+    # A recognized sign wins. Navigation only fills in while the camera shows no number.
+    for raw, expiry in ((camera_raw, camera_expiry), (navi_raw, navi_expiry)):
+      status, value_mps = hyundai_can_sign(raw, self.is_metric)
+      if status is LimitStatus.VALID and raw <= 150 and expiry > sample_ns:
+        self.dashboard_limit.update(sample_ns, status, value_mps, valid_until_ns=expiry)
+        return
+    self.dashboard_limit.update(sample_ns, LimitStatus.UNKNOWN)
+
   def get_can_parsers_canfd(self, CP):
     msgs = []
     if ev9_long_qualified(CP) or pe_long_qualified(CP):
@@ -923,6 +945,9 @@ class CarState(CarStateBase):
       # Optional on cars without navigation.
       msgs.append(("Navi_HU", math.nan))
       pt_signals = {**(pt_signals or {}), "Navi_HU": ("SpeedLim_Nav_Clu",)}
+    if self.camera_limit_source:
+      # The car sends 8 bytes, the shared DBC declares 6, so the size is not enforced.
+      cam_msgs.append(("LKAS12", math.nan))
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0, signals=pt_signals),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, 2),
