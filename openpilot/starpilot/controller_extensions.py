@@ -133,6 +133,11 @@ def configure_controller(CI, params):
     from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
     controller.bosch_learning_params = BoschLearningParams(params, controller.bosch_longitudinal)
 
+  if controller is not None and cp.brand == "honda" and getattr(controller, "canfd_radar", None) is not None:
+    # Accord 11G alpha long: openpilot's lane and lead on the dash, through the radar look-alikes
+    from openpilot.starpilot.car.honda.canfd_dash import CanfdDash
+    controller.canfd_radar.dash = CanfdDash()
+
   from opendbc.car.hyundai.g90_lead import eligible as g90_lead_eligible
   if controller is not None and g90_lead_eligible(cp):
     from openpilot.starpilot.longitudinal.g90_lead import G90LeadInputs

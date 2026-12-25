@@ -5,6 +5,8 @@ from collections import defaultdict
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car import DT_CTRL
+from opendbc.car.honda.canfd_longitudinal import CanfdRadarTracker, qualified as canfd_long_qualified
 from opendbc.car.honda.hondacan import CanBus
 from opendbc.car.honda.values import CAR, DBC, STEER_THRESHOLD, HondaFlags, CruiseButtons, CruiseSettings, \
                                                  GearShifter, CarControllerParams
@@ -15,6 +17,9 @@ from opendbc.can.dbc import DBC as CANDBC
 TransmissionType = structs.CarParams.TransmissionType
 SteerControlType = structs.CarParams.SteerControlType
 ButtonType = structs.CarState.ButtonEvent.Type
+
+# A pull of the deceleration paddle is reported for this long, so that a slow consumer cannot miss it
+REGEN_PULL_FRAMES = int(0.1 / DT_CTRL)
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
@@ -56,11 +61,38 @@ class CarState(CarStateBase):
     self.is_metric = False
     self.v_cruise_factor = 1.
 
+    # Accord 11G openpilot longitudinal (CAN FD): radar handover state, read by the carcontroller
+    self.canfd_radar = CanfdRadarTracker() if canfd_long_qualified(CP) else None
+    # The radar disable leaves the brake module needing a few seconds after startup to clear prior faults
+    self.initial_acc_fault_cleared = False
+    self.initial_acc_fault_cleared_timer = int(10 / DT_CTRL)
+
+    # Hybrid deceleration paddles: stock ACC cancels itself on a pull, openpilot longitudinal has to do the same
+    self.has_regen_paddles = (self.canfd_radar is not None and bool(CP.flags & HondaFlags.HYBRID) and
+                              CP.transmissionType == TransmissionType.automatic)
+    self.regen_stage_prev = 0
+    self.regen_pull_frames = 0
+
+  def update_regen_paddle(self, stage: int) -> bool:
+    """True for a moment after each pull of the deceleration paddle, i.e. each step up of the regen stage.
+
+    The selected stage itself is not a pedal: it stays on after the paddle is released, and the PCM only clears it
+    a few frames after openpilot engages, so treating it as one would block or cancel the next engagement.
+    """
+    if stage > self.regen_stage_prev:
+      self.regen_pull_frames = REGEN_PULL_FRAMES
+    pulled = self.regen_pull_frames > 0
+    self.regen_pull_frames = max(0, self.regen_pull_frames - 1)
+    self.regen_stage_prev = stage
+    return pulled
+
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
     if self.CP.flags & HondaFlags.HAS_BSM:
       cp_body = can_parsers[Bus.body]
+    if self.canfd_radar is not None:
+      self.canfd_radar.update(cp, can_parsers[Bus.radar])
 
     ret = structs.CarState()
 
@@ -144,7 +176,8 @@ class CarState(CarStateBase):
       ret.accFaulted = bool(cp.vl["CRUISE_FAULT_STATUS"]["CRUISE_FAULT"])
     else:
       if self.CP.openpilotLongitudinalControl:
-        if (self.CP.carFingerprint == CAR.ACURA_MDX_4G) and (self.CP.flags & HondaFlags.BOSCH_ALT_BRAKE):
+        if (self.CP.carFingerprint == CAR.ACURA_MDX_4G or self.canfd_radar is not None) and \
+           (self.CP.flags & HondaFlags.BOSCH_ALT_BRAKE):
           ret.accFaulted = bool(cp.vl["BRAKE_MODULE"]["CRUISE_FAULT"])
         else:
           ret.accFaulted = bool(cp.vl[self.brake_error_msg]["BRAKE_ERROR_1"] or cp.vl[self.brake_error_msg]["BRAKE_ERROR_2"])
@@ -180,6 +213,9 @@ class CarState(CarStateBase):
       ret.gasPressed = sensor["STATE"] != 0 or (sensor["INTERCEPTOR_GAS"] + sensor["INTERCEPTOR_GAS2"]) / 2.0 > 492
     else:
       ret.gasPressed = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"] > 1e-5
+
+    if self.has_regen_paddles:
+      ret.regenBraking = self.update_regen_paddle(int(cp.vl["GEARBOX_AUTO"]["REGEN_STAGE_SELECTION"]))
 
     ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
     ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
@@ -219,6 +255,24 @@ class CarState(CarStateBase):
 
     ret.cruiseState.enabled = cp.vl["POWERTRAIN_DATA"]["ACC_STATUS"] != 0
     ret.cruiseState.available = bool(cp.vl[self.car_state_scm_msg]["MAIN_ON"])
+
+    if self.canfd_radar is not None:
+      # Faults left over from before the radar handover take a few seconds to clear after startup. accFaulted is not
+      # reversible until offroad, so hold engagement off through cruiseState.available instead during that window.
+      if ret.accFaulted:
+        if not self.initial_acc_fault_cleared:
+          ret.accFaulted = False
+          ret.cruiseState.available = False
+      elif self.initial_acc_fault_cleared_timer == 0:
+        self.initial_acc_fault_cleared = True
+      self.initial_acc_fault_cleared_timer = max(0, self.initial_acc_fault_cleared_timer - 1)
+
+      # Engagement follows the radar handover: until openpilot authors ACC_CONTROL nobody would act on its
+      # longitudinal commands, so hold engagement off; a failed or lost handover is a cruise fault for the drive
+      if not self.canfd_radar.handover_complete:
+        ret.cruiseState.available = False
+      if self.canfd_radar.handover_fault:
+        ret.accFaulted = True
 
     if self.CP.flags & HondaFlags.BOSCH:
       # TODO: find the radarless AEB_STATUS bit and make sure ACCEL_COMMAND is correct to enable AEB alerts
@@ -265,6 +319,11 @@ class CarState(CarStateBase):
     pt_messages = [("CAMERA_MESSAGES", math.nan)] if has_tsr and on_pt else []
     if CP.flags & HondaFlags.GAS_INTERCEPTOR:
       pt_messages.append(("GAS_SENSOR", 50))
+    canfd_long = canfd_long_qualified(CP)
+    if canfd_long:
+      # Radar-alive and relay-open detection for the deferred radar disable: both go silent on purpose (the radar
+      # is disabled, the camera ends up behind the open relay), so skip their alive/timeout checks.
+      pt_messages += [("ACC_CONTROL", math.nan), ("STEERING_CONTROL", math.nan), ("RADAR_REFERENCE", 0)]
     parsers = {
       Bus.pt: CANParser(dbc_name, pt_messages, CanBus(CP).pt),
       Bus.cam: CANParser(dbc_name, [("CAMERA_MESSAGES", math.nan)] if has_tsr and not on_pt else [], CanBus(CP).camera),
@@ -274,5 +333,13 @@ class CarState(CarStateBase):
       parsers[Bus.pt].message_states[0x201].ignore_counter = True
     if CP.flags & HondaFlags.HAS_BSM:
       parsers[Bus.body] = CANParser(DBC[CP.carFingerprint][Bus.body], [], CanBus(CP).radar)
+    if canfd_long:
+      # The radar's tick references keep running while its data messages are disabled; they phase the look-alikes.
+      #   0x710 RADAR_SUPP_TICK_REFERENCE (1 Hz), 0x730 RADAR_HUD_TICK_REFERENCE (10 Hz), 0x750 RADAR_50HZ_TICK_REFERENCE
+      parsers[Bus.radar] = CANParser(dbc_name, [
+        ("RADAR_SUPP_TICK_REFERENCE", 0),
+        ("RADAR_HUD_TICK_REFERENCE", 0),
+        ("RADAR_50HZ_TICK_REFERENCE", 0),
+      ], CanBus(CP).radar)
 
     return parsers

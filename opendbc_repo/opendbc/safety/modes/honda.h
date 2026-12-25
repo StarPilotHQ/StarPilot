@@ -38,6 +38,9 @@ static bool honda_bosch_canfd = false;
 static bool honda_accord_angle = false;
 #define HONDA_PARAM_ACCORD_ANGLE 4096U
 static bool honda_mvl_stock = false;
+// Accord 11G (CAN FD, MVL) with openpilot longitudinal: the radar is silenced from CarController once the
+// relay is open and openpilot authors ACC_CONTROL and the radar look-alikes. Exact words 82/83, DEBUG only.
+static bool honda_mvl_long = false;
 static uint8_t honda_mvl_buttons_fresh = 0U;
 static bool honda_rdx_high_gas = false;
 static bool aol_honda_bosch_long = false;
@@ -174,7 +177,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   // 0x1A6 for the ILX, 0x296 for the Civic Touring
   if ((!aol_honda_bosch_long && (msg_matches(msg, 0x1A6U, pt_bus) || msg_matches(msg, 0x296U, pt_bus))) ||
       (aol_honda_bosch_long && msg_matches(msg, 0x296U, pt_bus, 4U))) {
-    if (honda_mvl_stock && msg_matches(msg, 0x296U, pt_bus, 4U) && (honda_mvl_buttons_fresh > 0U)) {
+    if ((honda_mvl_stock || honda_mvl_long) && msg_matches(msg, 0x296U, pt_bus, 4U) && (honda_mvl_buttons_fresh > 0U)) {
       honda_mvl_buttons_fresh--;
     }
     int button = (msg->data[0] & 0xE0U) >> 5;
@@ -246,7 +249,8 @@ static void honda_rx_hook(const CANPacket_t *msg) {
 
 static bool honda_tx_hook(const CANPacket_t *msg) {
   const LongitudinalLimits HONDA_BOSCH_LONG_LIMITS = {
-    .max_accel = 350,   // accel is used for brakes
+    // accel is used for brakes. Accord 11G alpha long: its controller's own cap, BOSCH_ACCEL_MAX (2.0 m/s^2)
+    .max_accel = honda_mvl_long ? 200 : 350,
     .min_accel = -350,
 
     .max_gas = honda_rdx_high_gas ? 2200 : 2000,
@@ -394,15 +398,26 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   // FORCE CANCEL: safety check only relevant when spamming the cancel button in Bosch HW
   // ensuring that only the cancel button press is sent (VAL 2) when controls are off.
   // This avoids unintended engagements while still allowing resume spam
-  if ((msg_matches(msg, 0x296U, bus_buttons) || (honda_mvl_stock && msg_matches(msg, 0x296U, 2U, 4U))) && !controls_allowed) {
+  if ((msg_matches(msg, 0x296U, bus_buttons) || ((honda_mvl_stock || honda_mvl_long) && msg_matches(msg, 0x296U, 2U, 4U))) &&
+      !controls_allowed) {
     if (((msg->data[0] >> 5) & 0x7U) != 2U) {
       tx = false;
     }
   }
 
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
+  // Accord 11G long: the radar is silenced from CarController once the relay is open (silencing it from
+  // CarInterface.init() under ELM327 raced the safety-mode switch and the brake module latched CRUISE_FAULT),
+  // so exactly the extended-session request and the suppressed-response CommunicationControl disableRxAndTx
+  // are also allowed, on bus 0 only. The matching enable stays blocked.
   if (msg->addr == 0x18DAB0F1U) {
-    if (GET_BYTES_64_LE(msg, 0, 8) != 0x0000000000803E02ULL) {
+    const uint64_t diag = GET_BYTES_64_LE(msg, 0, 8);
+    bool allowed = diag == 0x0000000000803E02ULL;
+    if (honda_mvl_long && (msg->bus == 0U)) {
+      allowed = allowed || (diag == 0x0000000000031002ULL);  // 02 10 03: extended diagnostic session
+      allowed = allowed || (diag == 0x0000000003832803ULL);  // 03 28 83 03: CommunicationControl disable rx/tx
+    }
+    if (!allowed) {
       tx = false;
     }
   }
@@ -411,7 +426,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     tx = tx && honda_interceptor_tx(msg);
   }
 
-  if (tx && honda_mvl_stock && msg_matches(msg, 0x296U, 2U, 4U)) {
+  if (tx && (honda_mvl_stock || honda_mvl_long) && msg_matches(msg, 0x296U, 2U, 4U)) {
     honda_mvl_buttons_fresh = 10U;
   }
   return tx;
@@ -419,6 +434,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
 static safety_config honda_nidec_init(uint16_t param) {
   honda_mvl_stock = false;
+  honda_mvl_long = false;
   honda_mvl_buttons_fresh = 0U;
   // 0x1FA is dynamically forwarded based on stock AEB
   // 0xE4 is steering on all cars except CRV and RDX, 0x194 for CRV and RDX,
@@ -571,6 +587,33 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
     {0x33D, 0, 8, .check_relay = true},
   };
 
+  // Accord 11G CAN FD w/ gas and brakes. The disabled radar's look-alikes (RADAR_HUD_CANFD 0x310, LANE_PATH
+  // 0x6CD5558, HUD_OBJECTS 0x6CD5559, RADAR_LEAD2 0xF31AA52, RADAR_LEAD 0xF31AA5C, BOSCH_SUPPLEMENTAL_CANFD
+  // 0x1A45AA4E) are consumed by both the powertrain (bus 0) and the camera behind the relay (bus 2), and
+  // openpilot's own TX is not forwarded across the open relay, so they are allowed on both buses.
+  // 0x296 on bus 2: openpilot takes over SCM_BUTTONS towards the camera to auto-disable stock LKAS.
+  static const CanMsg HONDA_CANFD_LONG_TX_MSGS[] = {
+    {0xE4, 0, 5, .check_relay = true},
+    {0x1DF, 0, 8, .check_relay = true},
+    {0x1EF, 0, 8, .check_relay = false},
+    {0x30C, 0, 8, .check_relay = false},
+    {0x33D, 0, 8, .check_relay = true},
+    {0x296, 2, 4, .check_relay = false},
+    {0x18DAB0F1, 0, 8, .check_relay = false},
+    {0x310, 0, 8, .check_relay = false},
+    {0x6CD5558, 0, 8, .check_relay = true},
+    {0x6CD5559, 0, 8, .check_relay = false},
+    {0xF31AA52, 0, 8, .check_relay = false},
+    {0xF31AA5C, 0, 8, .check_relay = true},
+    {0x1A45AA4E, 0, 8, .check_relay = false},
+    {0x310, 2, 8, .check_relay = false},
+    {0x6CD5558, 2, 8, .check_relay = true},
+    {0x6CD5559, 2, 8, .check_relay = false},
+    {0xF31AA52, 2, 8, .check_relay = false},
+    {0xF31AA5C, 2, 8, .check_relay = true},
+    {0x1A45AA4E, 2, 8, .check_relay = false},
+  };
+
   const uint16_t HONDA_PARAM_ALT_BRAKE = 1;
   const uint16_t HONDA_PARAM_RADARLESS = 8;
   const uint16_t HONDA_PARAM_BOSCH_CANFD = 16;
@@ -602,6 +645,7 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
   // Checking for alternate brake override from safety parameter
   honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
   honda_rdx_high_gas = false;
+  honda_mvl_long = false;
 
   // radar disabled so allow gas/brakes
 #ifdef ALLOW_DEBUG
@@ -609,6 +653,10 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
   honda_bosch_long = GET_FLAG(param, HONDA_PARAM_BOSCH_LONG);
   honda_rdx_high_gas = (param == 131U) || (param == 163U) || (param == 2211U);
   aol_honda_bosch_long = honda_bosch_long && ((param == 34U) || (param == 35U) || (param == 163U));
+  // CAN FD (16) | MVL (64) | BOSCH_LONG (2), optionally | ALT_BRAKE (1): no other bits. With Always On Lateral
+  // (alternative experience 32) also | AOL_BOSCH_LONG (32): 114/115, handled by the stock AOL module like 80/81.
+  honda_mvl_long = honda_bosch_long && honda_bosch_canfd && ((param == 82U) || (param == 83U) ||
+    (((param == 114U) || (param == 115U)) && (alternative_experience == 32)));
 #endif
   if (aol_honda_bosch_long) {
     static const AolSafetyPolicy aol_honda_policy = {
@@ -654,6 +702,8 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
   } else if (honda_bosch_canfd) {
     if (honda_mvl_stock) {
       SET_TX_MSGS(HONDA_MVL_STOCK_TX_MSGS, ret);
+    } else if (honda_mvl_long) {
+      SET_TX_MSGS(HONDA_CANFD_LONG_TX_MSGS, ret);
     } else if ((param & 64U) == 0U) {
       SET_TX_MSGS(HONDA_CANFD_TX_MSGS, ret);
     } else {
@@ -667,7 +717,7 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
       SET_TX_MSGS(HONDA_BOSCH_TX_MSGS, ret);
     }
   }
-  if (((param & 64U) != 0U) && !honda_mvl_stock) {
+  if (((param & 64U) != 0U) && !honda_mvl_stock && !honda_mvl_long) {
     ret.tx_msgs = NULL;
     ret.tx_msgs_len = 0;
   }
@@ -698,8 +748,13 @@ const safety_hooks honda_nidec_hooks = {
 };
 
 static bool honda_mvl_stock_fwd_hook(int bus_num, int addr) {
-  return honda_mvl_stock && controls_allowed && (honda_mvl_buttons_fresh > 0U) &&
-         (bus_num == 0) && (addr == 0x296);
+  // While openpilot's SCM_BUTTONS stream to the camera stays fresh, block the stock buttons from forwarding.
+  bool block_msg = (honda_mvl_stock || honda_mvl_long) && controls_allowed && (honda_mvl_buttons_fresh > 0U) &&
+                   (bus_num == 0) && (addr == 0x296);
+  // Accord 11G long: the radar disable handshake happens after the relay is open, so keep the radar's UDS
+  // responses off the camera bus (the camera doesn't need them).
+  block_msg = block_msg || (honda_mvl_long && (bus_num == 0) && (addr == 0x18DAF1B0));
+  return block_msg;
 }
 
 const safety_hooks honda_bosch_hooks = {

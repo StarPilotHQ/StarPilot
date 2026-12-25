@@ -33,6 +33,7 @@ from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
 from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
 from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
+from openpilot.starpilot.audio.speed_control_notice import ALERT_TYPE as SPEED_CONTROL_NOTICE, SpeedControlNotice
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
 from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState, EVENT_TYPE as FORCE_STOP_HOLD
@@ -1448,6 +1449,14 @@ class SelfdriveD:
       speed_alert.alert_type = 'speedTooHigh/warning'
       speed_alert.event_type = 'aolSpeedPause'
       alerts.append(speed_alert)
+    if not hasattr(self, 'speed_control_notice'):
+      self.speed_control_notice = SpeedControlNotice()
+    notice = self.speed_control_notice.update(self.CP, enabled=self.enabled, steering=self.aol_axis_decision.lateral_active,
+                                              now_ns=now_ns)
+    if notice is not None:
+      alerts.append(notice)
+    else:
+      self.AM.alerts.pop(SPEED_CONTROL_NOTICE, None)
     if getattr(self, 'jetlink_link_lost', False):
       alerts.append(jetlink_lost_alert())
     if (self.CP.brand == 'ford' or getattr(self, 'hkg_angle_steering', False)) and CS.steeringPressed:

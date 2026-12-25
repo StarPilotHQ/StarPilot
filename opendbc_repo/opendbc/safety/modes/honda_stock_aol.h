@@ -254,7 +254,7 @@ static safety_config honda_stock_aol_configure(uint16_t param, bool nidec, bool 
   bool valid = nidec ? ((param == 0U) || (param == 4U) || (param == 260U) || (param == 544U) || (param == 548U) || (param == 804U)) :
     ((param == 0U) || (param == 1U) || (param == 8U) || (param == 9U) || (param == 16U) || (param == 17U) || (param == 80U) || (param == 81U) || (param == 512U) || (param == 513U));
 #ifdef ALLOW_DEBUG
-  valid = valid || (!nidec && ((param == 10U) || (param == 8202U) || (param == 8203U) || (param == 11U) || (param == 1058U) || (param == 1059U) || (param == 1570U) || (param == 1571U) || (param == 2082U) || (param == 2083U) || (param == 2211U)));
+  valid = valid || (!nidec && ((param == 10U) || (param == 8202U) || (param == 8203U) || (param == 11U) || (param == 1058U) || (param == 1059U) || (param == 1570U) || (param == 1571U) || (param == 2082U) || (param == 2083U) || (param == 2211U) || (param == 114U) || (param == 115U)));
 #endif
   honda_stock_aol_set_flag(HONDA_STOCK_ENABLED, valid && ((unsigned int)alternative_experience == 32U) &&
     (ret.rx_checks_len >= 3) && (ret.rx_checks_len <= 6) && (pt_bus <= 1U));
@@ -287,12 +287,14 @@ static safety_config honda_stock_aol_configure(uint16_t param, bool nidec, bool 
     };
     honda_rx_workspace[0] = buttons[alt_main ? 2U : pt_bus];
     honda_rx_workspace[count] = eps[pt_bus];
-    if (honda_stock_aol_flag(HONDA_STOCK_TWN) || honda_stock_aol_flag(HONDA_STOCK_TJA) || honda_stock_aol_flag(HONDA_STOCK_ALT_LONG) || (!nidec && ((param == 16U) || (param == 17U) || (param == 80U) || (param == 81U)))) {
+    // Accord 11G: 80/81 stock, 114/115 openpilot long; same car, same EPS and gear messages
+    const bool canfd_eps = !nidec && ((param == 16U) || (param == 17U) || (param == 80U) || (param == 81U) || (param == 114U) || (param == 115U));
+    if (honda_stock_aol_flag(HONDA_STOCK_TWN) || honda_stock_aol_flag(HONDA_STOCK_TJA) || honda_stock_aol_flag(HONDA_STOCK_ALT_LONG) || canfd_eps) {
       honda_rx_workspace[count].msg[1] = (CanMsgCheck){0};
       honda_rx_workspace[count].msg[2] = (CanMsgCheck){0};
     }
     honda_rx_workspace[count + 1U] = gear[pt_bus];
-    if (honda_stock_aol_flag(HONDA_STOCK_TJA) || honda_stock_aol_flag(HONDA_STOCK_ALT_LONG) || (!nidec && ((param == 16U) || (param == 17U) || (param == 80U) || (param == 81U)))) {
+    if (honda_stock_aol_flag(HONDA_STOCK_TJA) || honda_stock_aol_flag(HONDA_STOCK_ALT_LONG) || canfd_eps) {
       honda_rx_workspace[count + 1U].msg[2] = (CanMsgCheck){0};
     }
     honda_stock_aol_eps_index = (uint8_t)count;

@@ -54,6 +54,8 @@ class LongitudinalExtension:
     self.corolla_prerelease = False
     self.ioniq6_start = Ioniq6StartPolicy() if ioniq6_start_eligible(CP) else None
     self.force_stop_distance_braking = distance_braking_eligible(CP)
+    # Accord 11G alpha long: follow a clearly stronger planner target during the final stop
+    self.honda_canfd_stop = _honda_canfd_stop(CP)
     self.vehicle_target = getattr(self.vehicle_policy, "target", None)
     self.kp = self.vehicle_policy.kp if self.vehicle_policy is not None else 0.0
     self.ki = getattr(self.vehicle_policy, "ki", None)
@@ -146,6 +148,8 @@ class LongitudinalExtension:
       output_accel = self.vehicle_policy.stopping_output(output_accel, a_target, should_stop, CS)
     if self.corolla_prerelease:
       output_accel = max(output_accel, COROLLA_PRERELEASE_ACCEL)
+    if self.honda_canfd_stop is not None:
+      output_accel = self.honda_canfd_stop(output_accel, a_target, should_stop, CS.vEgo, CS.brakePressed)
     return output_accel
 
   def starting_output(self, pid, a_target, accel_limits, context):
@@ -216,11 +220,20 @@ class LongitudinalExtension:
     return output_accel
 
 
+def _honda_canfd_stop(cp):
+  from opendbc.car.honda.canfd_longitudinal import qualified, stopping_output
+  try:
+    return stopping_output if qualified(cp) else None
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return None
+
+
 def create_extension(cp, startup_preferences=None):
   extension = LongitudinalExtension(cp, startup_preferences)
   if (extension.vehicle_policy is None and extension.toyota_output is None and extension.ioniq6_start is None and
       extension.bolt_mode is None and extension.stopping_policy is None and extension.stopping_decel_rate == 1.0 and
-      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking and not extension.toyota_pedal_resume):
+      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking and not extension.toyota_pedal_resume and
+      extension.honda_canfd_stop is None):
     return None
   return extension
 
