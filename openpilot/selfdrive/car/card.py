@@ -1973,19 +1973,21 @@ class Car(VehicleKeepalive):
     return 0.
 
   def params_thread(self, evt):
+    # Stays on card's core 4 at its RT priority: this thread shares card's GIL, so on a slower or preemptible core it
+    # stalls the 100 Hz loop past AOL's 30 ms carState lease (commIssue, routes 97/98). Handoff 0.43
     next_cruise_read = 0.0
     while not evt.is_set():
       settings_worker = getattr(self, 'conditional_settings_worker', None)
       if settings_worker is not None:
         settings_worker.refresh(time.monotonic_ns())
-      self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       if self.aol_card_intent is not None:
         self.aol_card_intent.settings = read_settings(self.params)
       subaru_aol.sync_legacy_card_aol(self)
       now = time.monotonic()
       if now >= next_cruise_read:
+        self.is_metric = self.params.get_bool("IsMetric")  # display units and the set speed's start: 1 s is plenty
+        self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
         self.v_cruise_helper.low_speed_on_set = self.params.get_bool(LOW_SPEED_CRUISE_ON_SET)
         self.slc_requested_configuration = self.read_slc_configuration()
         if getattr(self, 'slc_transport_available', False):
