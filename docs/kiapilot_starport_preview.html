@@ -1,0 +1,1333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KiaPilot — StarPort Custom UI Prototype v4 (8:3 EV6)</title>
+<style>
+  :root {
+    --bg: #080a10;
+    --green: #2ee86c;
+    --amber: #ff9f2e;
+    --cyan: #58c4ff;
+    --route-blue: #3b82f6;
+    --red: #ff3b4e;
+    --text: #f4f7fb;
+    --muted: #93a0b4;
+    --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: #05060a;
+    color: var(--text);
+    font-family: var(--font);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 16px 20px;
+    gap: 10px;
+  }
+
+  /* Top simulator controls */
+  .controls {
+    width: 100%;
+    max-width: 1360px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #0e111a;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 7px 12px;
+  }
+  .controls-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .brand-tag {
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    color: var(--cyan);
+    padding-right: 8px;
+    border-right: 1px solid rgba(255,255,255,0.12);
+  }
+  .pill-btn {
+    background: rgba(255,255,255,0.06);
+    color: var(--muted);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .pill-btn:hover { color: var(--text); background: rgba(255,255,255,0.12); }
+  .pill-btn.active {
+    background: rgba(88, 196, 255, 0.18);
+    color: #fff;
+    border-color: rgba(88, 196, 255, 0.55);
+  }
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    padding-left: 6px;
+    border-left: 1px solid rgba(255,255,255,0.12);
+  }
+  .slider-wrap input[type="range"] { width: 70px; accent-color: var(--cyan); cursor: pointer; }
+  .slider-val { color: var(--text); font-weight: 600; min-width: 30px; }
+
+  /* 2022 Kia EV6 12.3" Gen5W locked 8:3 ultrawide bezel with container-query scaling */
+  .headunit-bezel {
+    width: 100%;
+    max-width: 1360px;
+    aspect-ratio: 8 / 3;
+    container-type: size;
+    background: #0a0c12;
+    border-radius: 16px;
+    border: 1.5px solid rgba(255,255,255,0.12);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.75);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .screen { position: absolute; inset: 0; display: none; }
+  .screen.active { display: block; }
+  .road-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  /* TOP CENTER SMALL CURRENT SPEED */
+  .top-center-speed {
+    position: absolute;
+    top: 2.2cqh;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 22;
+    display: flex;
+    align-items: baseline;
+    gap: 1.1cqh;
+    background: rgba(10, 12, 18, 0.58);
+    border: 1px solid rgba(255,255,255,0.11);
+    border-radius: 999px;
+    padding: 0.9cqh 2.8cqh 1.0cqh;
+    backdrop-filter: blur(8px);
+  }
+  .top-speed-num { font-size: 4.4cqh; font-weight: 800; letter-spacing: -0.02em; color: #fff; line-height: 1; }
+  .top-speed-unit { font-size: 1.8cqh; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); }
+
+  /* Top right status cluster */
+  .top-right-status {
+    position: absolute;
+    top: 2.2cqh;
+    right: 1.4cqw;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 1.5cqh;
+  }
+  .dm-badge {
+    width: 6.2cqh;
+    height: 6.2cqh;
+    border-radius: 50%;
+    background: rgba(10, 12, 18, 0.58);
+    border: 1px solid rgba(255,255,255,0.1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(8px);
+  }
+  .dm-badge svg { width: 3.6cqh; height: 3.6cqh; }
+  .clock-pill {
+    background: rgba(10, 12, 18, 0.55);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 999px;
+    padding: 1.1cqh 2.4cqh;
+    font-size: 2.3cqh;
+    font-weight: 600;
+    color: rgba(255,255,255,0.88);
+    backdrop-filter: blur(8px);
+    line-height: 1;
+  }
+  .engage-dot {
+    width: 3.4cqh;
+    height: 3.4cqh;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px rgba(46, 232, 108, 0.85);
+    border: 0.5cqh solid rgba(10,14,18,0.85);
+  }
+
+  /* LEFT QUARTER MAP OVERLAY (~25% width) */
+  .map-zone {
+    position: absolute;
+    top: 2.0cqh;
+    left: 1.2cqw;
+    width: 24.5cqw;
+    bottom: 12.6cqh;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    gap: 1.4cqh;
+  }
+  .nav-turn-card {
+    background: rgba(11, 14, 22, 0.84);
+    border: 1px solid rgba(255,255,255,0.11);
+    border-radius: 2.4cqh;
+    padding: 1.4cqh 2.0cqh;
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    gap: 1.1cqh;
+  }
+  .nav-turn-top { display: flex; align-items: center; gap: 1.6cqh; }
+  .turn-arrow-box {
+    width: 5.4cqh;
+    height: 5.4cqh;
+    border-radius: 1.4cqh;
+    background: rgba(88, 196, 255, 0.16);
+    border: 1px solid rgba(88, 196, 255, 0.42);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .turn-arrow-box svg { width: 3.2cqh; height: 3.2cqh; }
+  .turn-dist { font-size: 3.1cqh; font-weight: 800; line-height: 1.05; }
+  .turn-street { font-size: 2.1cqh; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-turn-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 1.9cqh;
+    color: var(--muted);
+    padding-top: 0.9cqh;
+    border-top: 1px solid rgba(255,255,255,0.08);
+  }
+  .lane-row { display: flex; gap: 0.6cqh; }
+  .lane-box {
+    width: 3.0cqh;
+    height: 3.0cqh;
+    border-radius: 0.6cqh;
+    background: rgba(255,255,255,0.06);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.8cqh;
+    color: rgba(255,255,255,0.35);
+  }
+  .lane-box.active {
+    background: rgba(88, 196, 255, 0.25);
+    border: 1px solid rgba(88, 196, 255, 0.7);
+    color: #fff;
+  }
+  .end-nav-btn {
+    background: rgba(255, 59, 78, 0.16);
+    border: 1px solid rgba(255, 59, 78, 0.45);
+    color: #ff8c96;
+    font-size: 1.9cqh;
+    font-weight: 700;
+    padding: 0.6cqh 1.6cqh;
+    border-radius: 1.2cqh;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .end-nav-btn:hover { background: rgba(255, 59, 78, 0.3); color: #fff; }
+
+  .map-card {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    border-radius: 2.6cqh;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(10, 14, 22, 0.36);
+  }
+  .map-tiles-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: var(--map-opacity, 0.45);
+    transition: opacity 0.12s ease;
+  }
+  .map-guidance-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  /* Slim single-row Home, Work, Search shortcuts */
+  .nav-actions-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.15fr;
+    gap: 1.1cqh;
+    height: 7.2cqh;
+    flex-shrink: 0;
+  }
+  .nav-quick-btn {
+    background: rgba(14, 17, 26, 0.76);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 1.8cqh;
+    padding: 0 1.4cqh;
+    color: var(--text);
+    font-size: 2.1cqh;
+    font-weight: 600;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9cqh;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: all 0.15s ease;
+  }
+  .nav-quick-btn:hover { background: rgba(30, 38, 56, 0.92); border-color: rgba(88, 196, 255, 0.55); }
+  .nav-quick-btn.active-dest {
+    background: rgba(88, 196, 255, 0.22);
+    border-color: rgba(88, 196, 255, 0.75);
+    color: #fff;
+  }
+  .nav-quick-btn.search-btn {
+    background: rgba(88, 196, 255, 0.16);
+    border-color: rgba(88, 196, 255, 0.45);
+    color: #d9f2ff;
+  }
+
+  /* Close-only lead gap callout */
+  .lead-gap-callout {
+    position: absolute;
+    left: 63.5%;
+    top: 43%;
+    transform: translate(-50%, -50%);
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    gap: 1.6cqh;
+    transition: opacity 0.25s ease;
+  }
+  .lead-gap-callout.hidden { opacity: 0; pointer-events: none; }
+  .lead-gap-bar { width: 11cqh; height: 0.75cqh; border-radius: 99px; background: var(--amber); box-shadow: 0 0 10px rgba(255, 159, 46, 0.85); }
+  .lead-gap-text { font-size: 4.0cqh; font-weight: 800; color: var(--amber); text-shadow: 0 2px 8px rgba(0,0,0,0.9); }
+
+  /* Subtle Torque / Steering Bar */
+  .torque-arc-wrap {
+    position: absolute;
+    bottom: 11.4cqh;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 16cqw;
+    height: 1.6cqh;
+    z-index: 14;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .torque-track { width: 100%; height: 0.85cqh; border-radius: 99px; background: rgba(255,255,255,0.16); position: relative; }
+  .torque-pill { position: absolute; left: 38%; width: 34%; height: 0.85cqh; border-radius: 99px; background: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.5); }
+
+  /* HALF-HEIGHT SLIM BOTTOM HUD PILL */
+  .bottom-hud-bar {
+    position: absolute;
+    bottom: 1.8cqh;
+    left: 1.2cqw;
+    right: 1.2cqw;
+    height: 8.6cqh;
+    z-index: 20;
+    background: rgba(9, 12, 18, 0.84);
+    border: 1.2px solid rgba(88, 196, 255, 0.42);
+    box-shadow: 0 0 18px rgba(88, 196, 255, 0.12), 0 6px 20px rgba(0,0,0,0.55);
+    border-radius: 999px;
+    backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2.6cqh 0 1.6cqh;
+  }
+  .hud-left { display: flex; align-items: center; gap: 2.2cqh; }
+  .exit-car-btn {
+    width: 5.6cqh;
+    height: 5.6cqh;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 2.6cqh;
+  }
+  .exit-car-btn:hover { background: rgba(255,255,255,0.14); color: #fff; }
+  .limit-group { display: flex; align-items: center; gap: 2.4cqh; }
+  .limit-with-offset { display: inline-flex; align-items: flex-start; gap: 0.7cqh; cursor: pointer; }
+  .mutcd-sign {
+    background: #f8fafc;
+    color: #0b0e14;
+    border-radius: 1.1cqh;
+    border: 0.35cqh solid #0b0e14;
+    box-shadow: 0 0 0 0.25cqh #f8fafc;
+    padding: 0.4cqh 1.2cqh 0.5cqh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1;
+  }
+  .mutcd-sign .lbl { font-size: 1.15cqh; font-weight: 800; letter-spacing: 0.05em; }
+  .mutcd-sign .val { font-size: 3.1cqh; font-weight: 900; margin-top: 0.15cqh; }
+  .override-sup {
+    font-size: 2.0cqh;
+    font-weight: 800;
+    color: var(--cyan);
+    line-height: 1;
+    margin-top: -0.4cqh;
+    background: rgba(88, 196, 255, 0.16);
+    border: 1px solid rgba(88, 196, 255, 0.42);
+    border-radius: 0.9cqh;
+    padding: 0.35cqh 0.8cqh;
+  }
+  .override-sup.hidden { display: none; }
+  .max-block { display: flex; align-items: baseline; gap: 1.0cqh; }
+  .max-lbl { font-size: 1.8cqh; font-weight: 700; color: var(--muted); letter-spacing: 0.07em; }
+  .max-val { font-size: 4.1cqh; font-weight: 800; color: #eef3fa; line-height: 1; }
+  .hud-center {
+    display: flex;
+    align-items: center;
+    gap: 1.4cqh;
+    font-size: 3.1cqh;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    padding: 0.8cqh 2.2cqh;
+    border-radius: 999px;
+  }
+  .hud-center:hover { background: rgba(255,255,255,0.06); }
+  .hud-center.amber { color: #ffd49e; }
+  .hud-center.traffic { color: #ffb3ba; }
+  .hud-right { display: flex; align-items: center; gap: 2.0cqh; }
+  .ctrl-icon { width: 4.6cqh; height: 4.6cqh; display: flex; align-items: center; justify-content: center; }
+  .ctrl-icon svg { width: 4.2cqh; height: 4.2cqh; }
+  .brand-mini {
+    font-size: 1.8cqh;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: rgba(147, 160, 180, 0.65);
+    padding-left: 1.4cqh;
+    border-left: 1px solid rgba(255,255,255,0.1);
+  }
+
+  /* DESTINATION SEARCH DRAWER (shared across Onroad & Home!) */
+  .dest-drawer {
+    position: absolute;
+    inset: 2.2cqh 1.4cqw;
+    z-index: 50;
+    background: rgba(9, 12, 20, 0.95);
+    border: 1.5px solid rgba(88, 196, 255, 0.42);
+    border-radius: 3.2cqh;
+    backdrop-filter: blur(18px);
+    padding: 2.6cqh 2.2cqw;
+    display: none;
+    flex-direction: column;
+    gap: 2.2cqh;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.8);
+  }
+  .dest-drawer.open { display: flex; }
+  .dest-header { display: flex; align-items: center; gap: 1.4cqw; }
+  .dest-input-box {
+    flex: 1;
+    background: rgba(255,255,255,0.07);
+    border: 1.2px solid rgba(88, 196, 255, 0.5);
+    border-radius: 2.2cqh;
+    padding: 1.8cqh 2.0cqw;
+    font-size: 3.0cqh;
+    font-weight: 600;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dest-input-placeholder { color: var(--muted); font-weight: 500; }
+  .dest-close-btn {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #fff;
+    border-radius: 2.0cqh;
+    padding: 1.8cqh 2.2cqw;
+    font-size: 2.5cqh;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .dest-results-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2cqw; }
+  .dest-result-card {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 2.0cqh;
+    padding: 1.6cqh 1.4cqw;
+    cursor: pointer;
+  }
+  .dest-result-card:hover { background: rgba(88, 196, 255, 0.16); border-color: rgba(88, 196, 255, 0.55); }
+  .dest-result-title { font-size: 2.5cqh; font-weight: 700; color: #fff; }
+  .dest-result-sub { font-size: 2.0cqh; color: var(--muted); margin-top: 0.4cqh; }
+  .kbd { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.5cqh; }
+  .kbd-row { display: flex; justify-content: center; gap: 0.7cqw; }
+  .kbd-key {
+    min-width: 5.8cqw;
+    height: 9.2cqh;
+    border-radius: 1.6cqh;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.11);
+    color: #fff;
+    font-size: 2.8cqh;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .kbd-key:hover { background: rgba(88, 196, 255, 0.25); }
+  .kbd-key.wide { min-width: 9.5cqw; font-size: 2.3cqh; }
+  .kbd-key.space { min-width: 28cqw; font-size: 2.3cqh; color: var(--muted); }
+  .kbd-key.go {
+    min-width: 12cqw;
+    background: rgba(46, 232, 108, 0.24);
+    border-color: rgba(46, 232, 108, 0.65);
+    color: #d9ffe5;
+  }
+
+  /* PARKED RECAP SCREEN (Smoothness + Weekly Driving Summary Chart + 10s Countdown) */
+  .parked-wrap {
+    position: absolute;
+    inset: 0;
+    padding: 4.5cqh 3.2cqw;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 10;
+  }
+  .parked-head { display: flex; justify-content: space-between; align-items: center; }
+  .parked-title-wrap { display: flex; align-items: baseline; gap: 1.6cqw; }
+  .parked-title { font-size: 5.8cqh; font-weight: 800; }
+  .parked-sub { font-size: 3.0cqh; color: var(--muted); font-weight: 500; }
+  .countdown-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 1.4cqh;
+    background: rgba(16, 22, 34, 0.82);
+    border: 1px solid rgba(88, 196, 255, 0.42);
+    border-radius: 999px;
+    padding: 1.2cqh 2.6cqh;
+    font-size: 2.6cqh;
+    font-weight: 700;
+    color: #d9f2ff;
+    cursor: pointer;
+  }
+  .countdown-pill:hover { background: rgba(88, 196, 255, 0.22); }
+  .countdown-bar-track {
+    width: 7cqw;
+    height: 1.0cqh;
+    background: rgba(255,255,255,0.14);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .countdown-bar-fill {
+    height: 100%;
+    width: 100%;
+    background: var(--cyan);
+    transition: width 0.2s linear;
+  }
+
+  .parked-grid {
+    display: grid;
+    grid-template-columns: 18cqw 1fr;
+    gap: 2.4cqw;
+    align-items: center;
+    flex: 1;
+    padding: 2cqh 0;
+  }
+  .gauge-box { display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+  .gauge-box svg { width: 46cqh; height: 46cqh; }
+  .gauge-num { position: absolute; text-align: center; }
+  .gauge-num .big { font-size: 12cqh; font-weight: 800; line-height: 1; }
+  .gauge-num .sub { font-size: 2.7cqh; color: var(--muted); margin-top: 0.6cqh; }
+
+  .recap-right { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.8cqw; align-items: stretch; height: 54cqh; }
+  .recap-card {
+    background: rgba(14, 17, 26, 0.72);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 3.2cqh;
+    padding: 2.8cqh 1.8cqw;
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .card-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 2.8cqh;
+    font-weight: 700;
+  }
+  .card-header-sub { font-size: 2.3cqh; color: var(--muted); font-weight: 600; }
+  .recap-meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 2.5cqh;
+    font-weight: 600;
+  }
+
+  /* Weekly Driving Summary Bar Chart */
+  .weekly-bars {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 1.0cqw;
+    align-items: end;
+    height: 28cqh;
+    padding-top: 2cqh;
+  }
+  .day-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    gap: 1.0cqh;
+  }
+  .day-val { font-size: 2.0cqh; color: var(--muted); font-weight: 600; }
+  .day-bar-track {
+    width: 68%;
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    background: rgba(255,255,255,0.05);
+    border-radius: 1.2cqh;
+    overflow: hidden;
+  }
+  .day-bar-fill {
+    width: 100%;
+    border-radius: 1.2cqh;
+    background: linear-gradient(180deg, #58c4ff 0%, #2563eb 100%);
+  }
+  .day-bar-fill.today {
+    background: linear-gradient(180deg, #2ee86c 0%, #15803d 100%);
+    box-shadow: 0 0 12px rgba(46, 232, 108, 0.45);
+  }
+  .day-lbl { font-size: 2.2cqh; color: var(--muted); font-weight: 700; }
+  .day-lbl.today { color: #fff; }
+
+  /* EV6 YACHT BLUE HOME / STANDBY (Dynamic Time-of-Day + Nav Buttons) */
+  .ev6-photo-wrap {
+    position: absolute;
+    right: 7%;
+    bottom: 6%;
+    width: 28%;
+    z-index: 8;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .ev6-photo-wrap img {
+    width: 100%;
+    height: auto;
+    display: block;
+    transition: filter 0.35s ease;
+  }
+  .home-overlay {
+    position: absolute;
+    inset: 0;
+    padding: 5.5cqh 3.4cqw 4.5cqh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 10;
+  }
+  .home-top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .home-greeting { font-size: 9.8cqh; font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; text-shadow: 0 2px 16px rgba(0,0,0,0.45); }
+  .home-car { font-size: 4.0cqh; color: rgba(255,255,255,0.85); margin-top: 1.0cqh; font-weight: 500; text-shadow: 0 1px 10px rgba(0,0,0,0.4); }
+  .ready-pill {
+    margin-top: 2.6cqh;
+    display: inline-flex;
+    align-items: center;
+    gap: 1.6cqh;
+    background: rgba(14, 18, 28, 0.72);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px;
+    padding: 1.4cqh 2.8cqh;
+    font-size: 2.8cqh;
+    font-weight: 600;
+    width: fit-content;
+    backdrop-filter: blur(10px);
+  }
+  .ready-dot { width: 2.0cqh; height: 2.0cqh; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .home-bottom-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 2cqw;
+  }
+  .home-nav-cluster {
+    display: flex;
+    flex-direction: column;
+    gap: 1.6cqh;
+    width: 28cqw;
+  }
+  .home-weather { font-size: 2.8cqh; color: rgba(255,255,255,0.78); font-weight: 600; text-shadow: 0 1px 8px rgba(0,0,0,0.5); }
+
+  .caption-note {
+    font-size: 11px;
+    color: var(--muted);
+    max-width: 1360px;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <div class="controls-group">
+    <span class="brand-tag">KIAPILOT · STARPORT v4 (8:3)</span>
+    <button class="pill-btn active" id="tab-onroad" onclick="setMode('onroad')">Onroad HUD</button>
+    <button class="pill-btn" id="tab-parked" onclick="setMode('parked')">Parked Recap (10s)</button>
+    <button class="pill-btn" id="tab-home" onclick="setMode('home')">EV6 Home</button>
+    <button class="pill-btn" id="btn-scene" onclick="cycleTimeScene()" style="border-color:rgba(255,190,92,0.5); color:#ffd89b;">🌙 Scene: Night</button>
+  </div>
+  <div class="controls-group">
+    <button class="pill-btn active" id="btn-nav-active" onclick="setNavState(true)">Active Route</button>
+    <button class="pill-btn" id="btn-nav-free" onclick="setNavState(false)">Free Drive</button>
+    <button class="pill-btn active" id="btn-cruise" onclick="setCenterState('road')">US 41</button>
+    <button class="pill-btn" id="btn-curve" onclick="setCenterState('curve')">Curve</button>
+    <button class="pill-btn" id="btn-traffic" onclick="setCenterState('traffic')">Traffic</button>
+    <button class="pill-btn active" id="btn-gap" onclick="toggleGap()">1.4s Gap</button>
+    <button class="pill-btn active" id="btn-offset" onclick="cycleOffset()">Limit +5</button>
+    <div class="slider-wrap">
+      <span>Map</span>
+      <input type="range" min="20" max="50" value="45" oninput="setMapOpacity(this.value)" />
+      <span class="slider-val" id="opacity-val">45%</span>
+    </div>
+  </div>
+</div>
+
+<div class="headunit-bezel">
+
+  <!-- ==================== 1. ONROAD SCREEN ==================== -->
+  <div class="screen active" id="screen-onroad">
+    <svg class="road-svg" viewBox="0 0 2880 1080" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0d111a"/>
+          <stop offset="55%" stop-color="#1d2433"/>
+          <stop offset="100%" stop-color="#353f52"/>
+        </linearGradient>
+        <linearGradient id="asphalt" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2c313c"/>
+          <stop offset="100%" stop-color="#14171f"/>
+        </linearGradient>
+        <linearGradient id="pathFill" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#2ee86c" stop-opacity="0.44"/>
+          <stop offset="70%" stop-color="#2ee86c" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#2ee86c" stop-opacity="0.06"/>
+        </linearGradient>
+      </defs>
+      <rect width="2880" height="465" fill="url(#sky)"/>
+      <path d="M0 465 Q 480 415 1020 450 T 2130 435 T 2880 455 L 2880 475 L 0 475 Z" fill="#181d28"/>
+      <rect y="463" width="2880" height="617" fill="url(#asphalt)"/>
+      <path d="M 860 1080 Q 1270 660 1600 468" stroke="rgba(255,255,255,0.22)" stroke-width="5" fill="none" stroke-dasharray="36 28"/>
+      <path d="M 2070 1080 Q 1850 670 1665 468" stroke="rgba(255,255,255,0.22)" stroke-width="5" fill="none" stroke-dasharray="36 28"/>
+      <path d="M 1130 1080 Q 1370 690 1590 500 L 1648 500 Q 1725 690 1920 1080 Z" fill="url(#pathFill)"/>
+      <path d="M 1130 1080 Q 1370 690 1590 500" stroke="#2ee86c" stroke-width="7" fill="none" opacity="0.92"/>
+      <path d="M 1920 1080 Q 1725 690 1648 500" stroke="#2ee86c" stroke-width="7" fill="none" opacity="0.92"/>
+      <g transform="translate(1558, 428)">
+        <rect x="12" y="24" width="96" height="42" rx="12" fill="#d8dee9"/>
+        <path d="M 24 24 L 36 6 L 84 6 L 96 24 Z" fill="#b8c2d1"/>
+        <rect x="38" y="10" width="44" height="12" rx="3" fill="#2c3442"/>
+        <rect x="16" y="34" width="18" height="7" rx="2" fill="#ff3b4e"/>
+        <rect x="86" y="34" width="18" height="7" rx="2" fill="#ff3b4e"/>
+        <rect x="20" y="62" width="16" height="10" rx="3" fill="#0d1017"/>
+        <rect x="84" y="62" width="16" height="10" rx="3" fill="#0d1017"/>
+      </g>
+    </svg>
+
+    <div class="top-center-speed" title="Current Vehicle Speed">
+      <span class="top-speed-num" id="hud-speed">68</span>
+      <span class="top-speed-unit">MPH</span>
+    </div>
+
+    <div class="top-right-status">
+      <div class="dm-badge" title="Driver Monitoring Attentive">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M5 7.5C7.2 5.2 10 4 12 4C14 4 16.8 5.2 19 7.5" stroke="#2ee86c" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="12" cy="11.5" r="3.2" fill="#f4f7fb"/>
+          <path d="M6.5 19.5C7.3 16.8 9.4 15.5 12 15.5C14.6 15.5 16.7 16.8 17.5 19.5" stroke="#f4f7fb" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="clock-pill">6:38 PM · 76°F</div>
+      <div class="engage-dot" title="openpilot Engaged"></div>
+    </div>
+
+    <div class="map-zone">
+      <div class="nav-turn-card" id="nav-turn-card">
+        <div class="nav-turn-top">
+          <div class="turn-arrow-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#8fd6ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 20V9a4 4 0 0 0-4-4H5"/>
+              <path d="M9 1L5 5l4 4"/>
+            </svg>
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div class="turn-dist">500 ft</div>
+            <div class="turn-street" id="turn-street">Left onto Tamiami Trl</div>
+          </div>
+          <button class="end-nav-btn" onclick="setNavState(false)">End</button>
+        </div>
+        <div class="nav-turn-meta">
+          <div class="lane-row">
+            <span class="lane-box active">↰</span>
+            <span class="lane-box active">↰</span>
+            <span class="lane-box">↑</span>
+            <span class="lane-box">↑</span>
+            <span class="lane-box">↱</span>
+          </div>
+          <span id="nav-eta">6:47 PM · 4.2 mi</span>
+        </div>
+      </div>
+
+      <div class="map-card">
+        <svg class="map-tiles-layer" id="map-tiles-layer" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid slice">
+          <rect width="360" height="320" fill="#121a2a"/>
+          <g stroke="#5a7091" stroke-width="4" opacity="0.65">
+            <line x1="0" y1="55" x2="360" y2="55"/><line x1="0" y1="130" x2="360" y2="130"/>
+            <line x1="0" y1="210" x2="360" y2="210"/><line x1="0" y1="280" x2="360" y2="280"/>
+            <line x1="80" y1="0" x2="80" y2="320"/><line x1="180" y1="0" x2="180" y2="320"/><line x1="285" y1="0" x2="285" y2="320"/>
+          </g>
+          <path d="M 180 320 L 180 130 L 80 130 L 80 0" stroke="#8aa3c7" stroke-width="12" fill="none"/>
+          <path d="M 0 210 Q 180 210 360 185" stroke="#96aac4" stroke-width="8" fill="none" opacity="0.7"/>
+        </svg>
+
+        <svg class="map-guidance-layer" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid slice">
+          <g id="free-drive-traffic" style="display:none;" stroke-linecap="round" fill="none">
+            <path d="M 180 315 L 180 210" stroke="#22c55e" stroke-width="6.5"/>
+            <path d="M 180 210 L 180 130" stroke="#f59e0b" stroke-width="6.5"/>
+            <path d="M 180 130 L 180 12" stroke="#22c55e" stroke-width="5.5"/>
+            <path d="M 10 210 Q 120 210 180 210" stroke="#22c55e" stroke-width="5"/>
+            <path d="M 180 210 Q 260 202 352 185" stroke="#ef4444" stroke-width="5.5"/>
+            <path d="M 10 130 L 180 130" stroke="#f59e0b" stroke-width="4.5"/>
+            <path d="M 285 310 L 285 45" stroke="#22c55e" stroke-width="4.5"/>
+            <path d="M 80 265 L 80 12" stroke="#22c55e" stroke-width="4.5"/>
+          </g>
+          <g id="active-route-traffic" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <path d="M 180 260 L 180 130 L 80 130 L 80 18" stroke="rgba(5,8,15,0.85)" stroke-width="12"/>
+            <path d="M 180 260 L 180 192" stroke="#22c55e" stroke-width="7"/>
+            <path d="M 180 192 L 180 130 L 136 130" stroke="#f59e0b" stroke-width="7"/>
+            <path d="M 136 130 L 80 130 L 80 92" stroke="#ef4444" stroke-width="7"/>
+            <path d="M 80 92 L 80 18" stroke="#3b82f6" stroke-width="7"/>
+          </g>
+          <circle cx="180" cy="260" r="14" fill="rgba(88,196,255,0.28)"/>
+          <polygon points="180,247 190,269 180,264 170,269" fill="#58c4ff" stroke="#fff" stroke-width="1.6"/>
+        </svg>
+      </div>
+
+      <div class="nav-actions-row">
+        <button class="nav-quick-btn active-dest" id="btn-home" onclick="selectFavorite('Home', 'Left onto Sumter Blvd')">🏠 Home</button>
+        <button class="nav-quick-btn" id="btn-work" onclick="selectFavorite('Work', 'Merge onto I-75 N')">💼 Work</button>
+        <button class="nav-quick-btn search-btn" onclick="openDestDrawer()">🔍 Search</button>
+      </div>
+    </div>
+
+    <div class="lead-gap-callout" id="lead-gap-callout">
+      <div class="lead-gap-bar"></div>
+      <div class="lead-gap-text">1.4 s</div>
+    </div>
+
+    <div class="torque-arc-wrap">
+      <div class="torque-track"><div class="torque-pill"></div></div>
+    </div>
+
+    <div class="bottom-hud-bar">
+      <div class="hud-left">
+        <button class="exit-car-btn" title="Exit to Kia EV6 Screen">↩</button>
+        <div class="limit-group">
+          <div class="limit-with-offset" onclick="cycleOffset()" title="Click to cycle speed limit override (+5 / +10 / 0)">
+            <div class="mutcd-sign">
+              <span class="lbl">LIMIT</span>
+              <span class="val" id="hud-limit">65</span>
+            </div>
+            <sup class="override-sup" id="hud-override">+5</sup>
+          </div>
+          <div class="max-block">
+            <span class="max-lbl">MAX</span>
+            <span class="max-val" id="hud-max">70</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center" id="hud-center" onclick="cycleCenterState()" title="Click to cycle contextual states">
+        <span id="hud-center-icon"></span>
+        <span id="hud-center-text">US 41 · Tamiami Trl</span>
+      </div>
+
+      <div class="hud-right">
+        <div class="ctrl-icon" title="Lateral Control Engaged">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2ee86c" stroke-width="2.2">
+            <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2" fill="#2ee86c"/>
+            <line x1="3.5" y1="10.5" x2="9.8" y2="11.5"/><line x1="20.5" y1="10.5" x2="14.2" y2="11.5"/><line x1="12" y1="14.2" x2="12" y2="21"/>
+          </svg>
+        </div>
+        <div class="ctrl-icon" title="Longitudinal Control Engaged">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#eef3fa" stroke-width="2.1" stroke-linecap="round">
+            <path d="M4.5 16.5a9 9 0 1 1 15 0"/><line x1="12" y1="12" x2="16.5" y2="8.5"/><circle cx="12" cy="12" r="1.5" fill="#eef3fa"/>
+          </svg>
+        </div>
+        <span class="brand-mini">KiaPilot</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 2. PARKED RECAP SCREEN (Weekly Chart + 10s Auto-Home) ==================== -->
+  <div class="screen" id="screen-parked">
+    <svg class="road-svg" viewBox="0 0 2880 1080" preserveAspectRatio="xMidYMid slice">
+      <rect width="2880" height="1080" fill="#070811"/>
+      <g fill="#ffffff" opacity="0.55">
+        <circle cx="320" cy="110" r="2"/><circle cx="760" cy="80" r="1.5"/><circle cx="1260" cy="140" r="2"/>
+        <circle cx="1920" cy="95" r="2"/><circle cx="2410" cy="160" r="1.5"/><circle cx="2640" cy="85" r="2"/>
+      </g>
+      <path d="M 0 560 L 2880 560" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+      <path d="M 780 1080 L 1440 560 L 2100 1080 Z" fill="#0d101b"/>
+      <line x1="1440" y1="560" x2="1440" y2="1080" stroke="rgba(255,255,255,0.14)" stroke-width="4" stroke-dasharray="28 24"/>
+    </svg>
+
+    <div class="parked-wrap">
+      <div class="parked-head">
+        <div class="parked-title-wrap">
+          <div class="parked-title">Smooth drive</div>
+          <div class="parked-sub">27.0 mi · 38 min · 2022 Kia EV6 GT-Line</div>
+        </div>
+        <button class="countdown-pill" onclick="setMode('home')" title="Tap to go to Home immediately">
+          <span id="countdown-label">Home in 10s</span>
+          <div class="countdown-bar-track"><div class="countdown-bar-fill" id="countdown-fill"></div></div>
+        </button>
+      </div>
+
+      <div class="parked-grid">
+        <div class="gauge-box">
+          <svg viewBox="0 0 240 240">
+            <circle cx="120" cy="120" r="96" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="18"
+                    stroke-dasharray="470 603" stroke-linecap="round" transform="rotate(140 120 120)"/>
+            <circle cx="120" cy="120" r="96" fill="none" stroke="#2ee86c" stroke-width="18"
+                    stroke-dasharray="438 603" stroke-linecap="round" transform="rotate(140 120 120)"/>
+            <circle cx="184" cy="192" r="5" fill="#f7c948"/>
+          </svg>
+          <div class="gauge-num">
+            <div class="big">94</div>
+            <div class="sub">of 100</div>
+          </div>
+        </div>
+
+        <div class="recap-right">
+          <!-- Drive Smoothness Trace -->
+          <div class="recap-card">
+            <div class="card-header-row">
+              <span>This drive</span>
+              <span class="card-header-sub">92% engaged</span>
+            </div>
+            <svg width="100%" height="58%" viewBox="0 0 760 125" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#2ee86c" stop-opacity="0.28"/>
+                  <stop offset="100%" stop-color="#2ee86c" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <path d="M 10 100 Q 90 60 180 54 T 420 42 L 515 44 L 545 96 L 610 56 L 750 86 L 750 120 L 10 120 Z" fill="url(#areaGrad)"/>
+              <path d="M 10 100 Q 90 60 180 54 T 420 42 L 515 44" stroke="#2ee86c" stroke-width="4" fill="none"/>
+              <path d="M 515 44 L 545 96" stroke="#ff9f2e" stroke-width="5" fill="none"/>
+              <circle cx="545" cy="96" r="7" fill="#ff9f2e"/>
+              <path d="M 545 96 L 610 56 L 750 86" stroke="#2ee86c" stroke-width="4" fill="none"/>
+            </svg>
+            <div class="recap-meta-row">
+              <span>1 hard brake <span style="color:var(--muted); font-weight:500;">· 1 pt from best</span></span>
+              <span style="color:#f7c948;">★ Best: 95</span>
+            </div>
+          </div>
+
+          <!-- Weekly Driving Summary Chart -->
+          <div class="recap-card">
+            <div class="card-header-row">
+              <span>Weekly summary</span>
+              <span class="card-header-sub">184 mi · 89% openpilot</span>
+            </div>
+            <div class="weekly-bars">
+              <div class="day-col"><span class="day-val">22</span><div class="day-bar-track"><div class="day-bar-fill" style="height:48%;"></div></div><span class="day-lbl">M</span></div>
+              <div class="day-col"><span class="day-val">34</span><div class="day-bar-track"><div class="day-bar-fill" style="height:74%;"></div></div><span class="day-lbl">T</span></div>
+              <div class="day-col"><span class="day-val">18</span><div class="day-bar-track"><div class="day-bar-fill" style="height:40%;"></div></div><span class="day-lbl">W</span></div>
+              <div class="day-col"><span class="day-val">46</span><div class="day-bar-track"><div class="day-bar-fill" style="height:100%;"></div></div><span class="day-lbl">T</span></div>
+              <div class="day-col"><span class="day-val">25</span><div class="day-bar-track"><div class="day-bar-fill" style="height:54%;"></div></div><span class="day-lbl">F</span></div>
+              <div class="day-col"><span class="day-val">12</span><div class="day-bar-track"><div class="day-bar-fill" style="height:26%;"></div></div><span class="day-lbl">S</span></div>
+              <div class="day-col"><span class="day-val">27</span><div class="day-bar-track"><div class="day-bar-fill today" style="height:59%;"></div></div><span class="day-lbl today">Today</span></div>
+            </div>
+            <div class="recap-meta-row">
+              <span style="color:var(--muted);">Miles per day</span>
+              <span style="color:var(--green);">Avg score 93</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 3. EV6 YACHT BLUE HOME / PARKED (Dynamic Time-of-Day + Nav Buttons) ==================== -->
+  <div class="screen" id="screen-home">
+    <svg class="road-svg" viewBox="0 0 2880 1080" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="homeSkyGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop id="sky-stop-0" offset="0%" stop-color="#060812"/>
+          <stop id="sky-stop-1" offset="58%" stop-color="#11162b"/>
+          <stop id="sky-stop-2" offset="100%" stop-color="#1b223a"/>
+        </linearGradient>
+        <radialGradient id="celestialGlow" cx="50%" cy="50%" r="50%">
+          <stop id="cel-glow-0" offset="0%" stop-color="#e8f1ff" stop-opacity="0.95"/>
+          <stop id="cel-glow-1" offset="38%" stop-color="#a9c8ff" stop-opacity="0.28"/>
+          <stop id="cel-glow-2" offset="100%" stop-color="#a9c8ff" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="tailGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ff1e38" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#ff1e38" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="2880" height="585" fill="url(#homeSkyGrad)"/>
+      <!-- Sun / Moon -->
+      <circle id="cel-halo" cx="2320" cy="200" r="150" fill="url(#celestialGlow)"/>
+      <circle id="cel-body" cx="2320" cy="200" r="44" fill="#edf4ff"/>
+      <!-- Stars (visible at night/dusk) -->
+      <g id="home-stars" fill="#fff" opacity="0.65">
+        <circle cx="1440" cy="120" r="2"/><circle cx="1720" cy="85" r="1.5"/><circle cx="1980" cy="180" r="2"/>
+        <circle cx="2540" cy="120" r="1.8"/><circle cx="2690" cy="250" r="1.5"/><circle cx="2060" cy="95" r="1.6"/>
+        <circle cx="1180" cy="145" r="1.6"/><circle cx="1580" cy="215" r="1.4"/>
+      </g>
+      <!-- Distant Hills -->
+      <path id="home-hills" d="M 0 580 Q 520 490 1120 555 T 2180 515 T 2880 560 L 2880 600 L 0 600 Z" fill="#0d111e"/>
+      <!-- Ground & Road -->
+      <rect id="home-ground" y="560" width="2880" height="520" fill="#090c14"/>
+      <path id="home-road" d="M 1340 1080 L 2080 560 L 2740 1080 Z" fill="#131724"/>
+      <line id="home-dashes" x1="2080" y1="560" x2="1960" y2="1080" stroke="rgba(255,255,255,0.2)" stroke-width="5" stroke-dasharray="34 26"/>
+      <ellipse id="home-tail-glow" cx="2260" cy="940" rx="340" ry="44" fill="url(#tailGlow)"/>
+      <ellipse cx="2265" cy="995" rx="360" ry="34" fill="rgba(2, 4, 10, 0.86)"/>
+    </svg>
+
+    <div class="ev6-photo-wrap">
+      <img id="ev6-home-img" src="ev6_yacht_blue_rear.png?v=4" alt="Kia EV6 GT-Line Yacht Blue Rear"
+           style="filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.92)) drop-shadow(0 0 20px rgba(255, 30, 56, 0.28));" />
+    </div>
+
+    <div class="home-overlay">
+      <div class="home-top-row">
+        <div>
+          <div class="home-greeting" id="home-greeting">Good evening</div>
+          <div class="home-car">2022 Kia EV6 GT-Line · Parked</div>
+          <div class="ready-pill">
+            <span class="ready-dot"></span>
+            <span>Ready to drive · StarPort Connected</span>
+          </div>
+        </div>
+        <div class="clock-pill" id="home-clock-pill" style="cursor:pointer;" onclick="cycleTimeScene()" title="Click to preview Sunrise / Day / Sunset / Night">
+          🌙 8:15 PM · 74°F
+        </div>
+      </div>
+
+      <div class="home-bottom-row">
+        <div class="home-nav-cluster">
+          <div class="home-weather" id="home-weather">North Port, FL · Clear Night</div>
+          <!-- Nav Shortcuts kept right on Parked Home Screen -->
+          <div class="nav-actions-row">
+            <button class="nav-quick-btn" onclick="startFromHome('Home', 'Left onto Sumter Blvd')">🏠 Home</button>
+            <button class="nav-quick-btn" onclick="startFromHome('Work', 'Merge onto I-75 N')">💼 Work</button>
+            <button class="nav-quick-btn search-btn" onclick="openDestDrawer()">🔍 Search</button>
+          </div>
+        </div>
+        <div style="font-size:2.4cqh; color:rgba(255,255,255,0.65); font-weight:700; letter-spacing:0.1em;">KIAPILOT</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHARED DESTINATION ENTRY OVERLAY (opens from Onroad OR Parked Home!) -->
+  <div class="dest-drawer" id="dest-drawer">
+    <div class="dest-header">
+      <div class="dest-input-box">
+        <span id="dest-query-display"><span class="dest-input-placeholder">Search destination or address (Google Places)...</span></span>
+        <span style="font-size:2.1cqh; color:var(--cyan);">Touch Keyboard</span>
+      </div>
+      <button class="dest-close-btn" onclick="closeDestDrawer()">Cancel</button>
+    </div>
+
+    <div class="dest-results-row">
+      <div class="dest-result-card" onclick="pickSearchResult('Warm Mineral Springs', 'Right onto Ortiz Blvd')">
+        <div class="dest-result-title">Warm Mineral Springs</div>
+        <div class="dest-result-sub">North Port, FL · 11 min (6.4 mi)</div>
+      </div>
+      <div class="dest-result-card" onclick="pickSearchResult('Sarasota Bradenton Airport', 'Merge onto I-75 N')">
+        <div class="dest-result-title">Sarasota Bradenton Airport (SRQ)</div>
+        <div class="dest-result-sub">Sarasota, FL · 42 min (37 mi)</div>
+      </div>
+      <div class="dest-result-card" onclick="pickSearchResult('Venice Fishing Pier', 'Left onto Harbor Dr S')">
+        <div class="dest-result-title">Venice Fishing Pier</div>
+        <div class="dest-result-sub">Venice, FL · 24 min (16 mi)</div>
+      </div>
+    </div>
+
+    <div class="kbd">
+      <div class="kbd-row">
+        <button class="kbd-key" onclick="typeKey('Q')">Q</button><button class="kbd-key" onclick="typeKey('W')">W</button>
+        <button class="kbd-key" onclick="typeKey('E')">E</button><button class="kbd-key" onclick="typeKey('R')">R</button>
+        <button class="kbd-key" onclick="typeKey('T')">T</button><button class="kbd-key" onclick="typeKey('Y')">Y</button>
+        <button class="kbd-key" onclick="typeKey('U')">U</button><button class="kbd-key" onclick="typeKey('I')">I</button>
+        <button class="kbd-key" onclick="typeKey('O')">O</button><button class="kbd-key" onclick="typeKey('P')">P</button>
+      </div>
+      <div class="kbd-row">
+        <button class="kbd-key" onclick="typeKey('A')">A</button><button class="kbd-key" onclick="typeKey('S')">S</button>
+        <button class="kbd-key" onclick="typeKey('D')">D</button><button class="kbd-key" onclick="typeKey('F')">F</button>
+        <button class="kbd-key" onclick="typeKey('G')">G</button><button class="kbd-key" onclick="typeKey('H')">H</button>
+        <button class="kbd-key" onclick="typeKey('J')">J</button><button class="kbd-key" onclick="typeKey('K')">K</button>
+        <button class="kbd-key" onclick="typeKey('L')">L</button>
+      </div>
+      <div class="kbd-row">
+        <button class="kbd-key" onclick="typeKey('Z')">Z</button><button class="kbd-key" onclick="typeKey('X')">X</button>
+        <button class="kbd-key" onclick="typeKey('C')">C</button><button class="kbd-key" onclick="typeKey('V')">V</button>
+        <button class="kbd-key" onclick="typeKey('B')">B</button><button class="kbd-key" onclick="typeKey('N')">N</button>
+        <button class="kbd-key" onclick="typeKey('M')">M</button><button class="kbd-key wide" onclick="backspaceKey()">⌫ Del</button>
+      </div>
+      <div class="kbd-row">
+        <button class="kbd-key wide" onclick="clearQuery()">Clear</button>
+        <button class="kbd-key space" onclick="typeKey(' ')">Space</button>
+        <button class="kbd-key go" onclick="goQuery()">Navigate →</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="caption-note">
+  <span>v4 · Parked Recap now features Weekly Driving Summary + live 10s auto-countdown to EV6 Home · Home screen keeps Home/Work/Search buttons & dynamic Sunrise/Day/Sunset/Night scenes.</span>
+  <span>C:\Projects\KiaPilot (branch: kiapilot-ui)</span>
+</div>
+
+<script>
+  let centerIdx = 0;
+  const centerStates = ['road', 'curve', 'traffic'];
+  const offsets = [5, 10, 0];
+  let offsetIdx = 0;
+  let queryText = '';
+  let countdownTimer = null;
+  let countdownSec = 10;
+
+  const scenes = [
+    {
+      name: 'Night', icon: '🌙', greeting: 'Good evening', clock: '🌙 8:15 PM · 74°F', weather: 'North Port, FL · Clear Night',
+      sky: ['#060812', '#11162b', '#1b223a'], celPos: [2320, 200], celBody: '#edf4ff', celGlow: ['#e8f1ff', '#a9c8ff'],
+      stars: '0.68', hills: '#0d111e', ground: '#090c14', road: '#131724', dashes: 'rgba(255,255,255,0.2)',
+      tailGlow: '0.9', carFilter: 'brightness(0.95) drop-shadow(0 14px 22px rgba(0,0,0,0.92)) drop-shadow(0 0 20px rgba(255,30,56,0.28))'
+    },
+    {
+      name: 'Sunrise', icon: '🌅', greeting: 'Good morning', clock: '🌅 7:05 AM · 69°F', weather: 'North Port, FL · Clear Sunrise',
+      sky: ['#2b3a67', '#7b6b94', '#f2a679'], celPos: [2160, 410], celBody: '#fff0c2', celGlow: ['#ffe29e', '#f59e6c'],
+      stars: '0.08', hills: '#2c3046', ground: '#1a1e2a', road: '#2b3140', dashes: 'rgba(255,244,214,0.42)',
+      tailGlow: '0.45', carFilter: 'brightness(1.08) drop-shadow(0 14px 20px rgba(0,0,0,0.65))'
+    },
+    {
+      name: 'Day', icon: '☀️', greeting: 'Good afternoon', clock: '☀️ 1:30 PM · 82°F', weather: 'North Port, FL · Mostly Sunny',
+      sky: ['#1e5fa8', '#4a90d9', '#9bc6ef'], celPos: [2360, 175], celBody: '#fff8d6', celGlow: ['#fff6cc', '#9fd3ff'],
+      stars: '0', hills: '#33536b', ground: '#24303e', road: '#3a4250', dashes: 'rgba(255,255,255,0.55)',
+      tailGlow: '0.18', carFilter: 'brightness(1.16) saturate(1.08) drop-shadow(0 14px 18px rgba(0,0,0,0.55))'
+    },
+    {
+      name: 'Sunset', icon: '🌇', greeting: 'Good evening', clock: '🌇 6:48 PM · 77°F', weather: 'North Port, FL · Warm Sunset',
+      sky: ['#1d193d', '#6e3458', '#e86f42'], celPos: [2120, 445], celBody: '#ffd394', celGlow: ['#ffb067', '#d9483b'],
+      stars: '0.22', hills: '#22172b', ground: '#14101d', road: '#221d2b', dashes: 'rgba(255,214,170,0.38)',
+      tailGlow: '0.68', carFilter: 'brightness(1.0) drop-shadow(0 14px 22px rgba(0,0,0,0.82)) drop-shadow(0 0 18px rgba(255,40,60,0.22))'
+    }
+  ];
+  let sceneIdx = 0;
+
+  function applyScene(idx) {
+    sceneIdx = idx % scenes.length;
+    const s = scenes[sceneIdx];
+    document.getElementById('btn-scene').textContent = s.icon + ' Scene: ' + s.name;
+    document.getElementById('home-greeting').textContent = s.greeting;
+    document.getElementById('home-clock-pill').textContent = s.clock;
+    document.getElementById('home-weather').textContent = s.weather;
+    document.getElementById('sky-stop-0').setAttribute('stop-color', s.sky[0]);
+    document.getElementById('sky-stop-1').setAttribute('stop-color', s.sky[1]);
+    document.getElementById('sky-stop-2').setAttribute('stop-color', s.sky[2]);
+    document.getElementById('cel-halo').setAttribute('cx', s.celPos[0]);
+    document.getElementById('cel-halo').setAttribute('cy', s.celPos[1]);
+    document.getElementById('cel-body').setAttribute('cx', s.celPos[0]);
+    document.getElementById('cel-body').setAttribute('cy', s.celPos[1]);
+    document.getElementById('cel-body').setAttribute('fill', s.celBody);
+    document.getElementById('cel-glow-0').setAttribute('stop-color', s.celGlow[0]);
+    document.getElementById('cel-glow-1').setAttribute('stop-color', s.celGlow[1]);
+    document.getElementById('cel-glow-2').setAttribute('stop-color', s.celGlow[1]);
+    document.getElementById('home-stars').setAttribute('opacity', s.stars);
+    document.getElementById('home-hills').setAttribute('fill', s.hills);
+    document.getElementById('home-ground').setAttribute('fill', s.ground);
+    document.getElementById('home-road').setAttribute('fill', s.road);
+    document.getElementById('home-dashes').setAttribute('stroke', s.dashes);
+    document.getElementById('home-tail-glow').setAttribute('opacity', s.tailGlow);
+    document.getElementById('ev6-home-img').style.filter = s.carFilter;
+  }
+
+  function cycleTimeScene() {
+    applyScene(sceneIdx + 1);
+    setMode('home');
+  }
+
+  function stopCountdown() {
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  }
+
+  function startCountdown() {
+    stopCountdown();
+    countdownSec = 10;
+    const lbl = document.getElementById('countdown-label');
+    const fill = document.getElementById('countdown-fill');
+    lbl.textContent = 'Home in 10s';
+    fill.style.width = '100%';
+    countdownTimer = setInterval(() => {
+      countdownSec -= 0.2;
+      if (countdownSec <= 0) {
+        stopCountdown();
+        setMode('home');
+        return;
+      }
+      lbl.textContent = 'Home in ' + Math.ceil(countdownSec) + 's';
+      fill.style.width = (countdownSec / 10 * 100).toFixed(1) + '%';
+    }, 200);
+  }
+
+  function setMode(mode) {
+    stopCountdown();
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById('screen-' + mode).classList.add('active');
+    ['onroad', 'parked', 'home'].forEach(m => {
+      document.getElementById('tab-' + m).classList.toggle('active', m === mode);
+    });
+    if (mode === 'parked') startCountdown();
+  }
+
+  function setMapOpacity(val) {
+    document.getElementById('opacity-val').textContent = val + '%';
+    document.getElementById('map-tiles-layer').style.opacity = (val / 100).toFixed(2);
+  }
+
+  function toggleGap() {
+    document.getElementById('lead-gap-callout').classList.toggle('hidden');
+    document.getElementById('btn-gap').classList.toggle('active');
+  }
+
+  function cycleOffset() {
+    offsetIdx = (offsetIdx + 1) % offsets.length;
+    const off = offsets[offsetIdx];
+    const limit = 65;
+    document.getElementById('hud-max').textContent = limit + off;
+    const sup = document.getElementById('hud-override');
+    const btn = document.getElementById('btn-offset');
+    if (off > 0) {
+      sup.textContent = '+' + off;
+      sup.classList.remove('hidden');
+      btn.textContent = 'Limit +' + off;
+      btn.classList.add('active');
+    } else {
+      sup.classList.add('hidden');
+      btn.textContent = 'Limit +0';
+      btn.classList.remove('active');
+    }
+  }
+
+  function setNavState(active) {
+    document.getElementById('btn-nav-active').classList.toggle('active', active);
+    document.getElementById('btn-nav-free').classList.toggle('active', !active);
+    document.getElementById('nav-turn-card').style.display = active ? 'flex' : 'none';
+    document.getElementById('active-route-traffic').style.display = active ? 'block' : 'none';
+    document.getElementById('free-drive-traffic').style.display = active ? 'none' : 'block';
+    if (!active) {
+      document.getElementById('btn-home').classList.remove('active-dest');
+      document.getElementById('btn-work').classList.remove('active-dest');
+    }
+  }
+
+  function setCenterState(state) {
+    centerIdx = centerStates.indexOf(state);
+    const center = document.getElementById('hud-center');
+    const text = document.getElementById('hud-center-text');
+    const icon = document.getElementById('hud-center-icon');
+    const speed = document.getElementById('hud-speed');
+    ['btn-cruise', 'btn-curve', 'btn-traffic'].forEach(id => document.getElementById(id).classList.remove('active'));
+    center.className = 'hud-center';
+
+    if (state === 'road') {
+      document.getElementById('btn-cruise').classList.add('active');
+      icon.textContent = '';
+      text.textContent = 'US 41 · Tamiami Trl';
+      speed.textContent = '68';
+    } else if (state === 'curve') {
+      document.getElementById('btn-curve').classList.add('active');
+      center.classList.add('amber');
+      icon.textContent = '↪';
+      text.textContent = 'Curve ahead';
+      speed.textContent = '41';
+    } else if (state === 'traffic') {
+      document.getElementById('btn-traffic').classList.add('active');
+      center.classList.add('traffic');
+      icon.textContent = '🚗';
+      text.textContent = 'Traffic 11 min';
+      speed.textContent = '7';
+    }
+  }
+
+  function cycleCenterState() {
+    centerIdx = (centerIdx + 1) % centerStates.length;
+    setCenterState(centerStates[centerIdx]);
+  }
+
+  function selectFavorite(name, turn) {
+    document.getElementById('btn-home').classList.toggle('active-dest', name === 'Home');
+    document.getElementById('btn-work').classList.toggle('active-dest', name === 'Work');
+    document.getElementById('turn-street').textContent = turn;
+    setNavState(true);
+  }
+
+  function startFromHome(name, turn) {
+    selectFavorite(name, turn);
+    setMode('onroad');
+  }
+
+  function openDestDrawer() { document.getElementById('dest-drawer').classList.add('open'); }
+  function closeDestDrawer() { document.getElementById('dest-drawer').classList.remove('open'); }
+  function renderQuery() {
+    const el = document.getElementById('dest-query-display');
+    el.innerHTML = queryText ? queryText : '<span class="dest-input-placeholder">Search destination or address (Google Places)...</span>';
+  }
+  function typeKey(ch) { queryText += ch; renderQuery(); }
+  function backspaceKey() { queryText = queryText.slice(0, -1); renderQuery(); }
+  function clearQuery() { queryText = ''; renderQuery(); }
+  function goQuery() {
+    const dest = queryText.trim() || 'Custom Destination';
+    pickSearchResult(dest, 'Head north on Sumter Blvd');
+  }
+  function pickSearchResult(name, turn) {
+    document.getElementById('btn-home').classList.remove('active-dest');
+    document.getElementById('btn-work').classList.remove('active-dest');
+    document.getElementById('turn-street').textContent = turn;
+    setNavState(true);
+    queryText = '';
+    renderQuery();
+    closeDestDrawer();
+    setMode('onroad');
+  }
+</script>
+</body>
+</html>

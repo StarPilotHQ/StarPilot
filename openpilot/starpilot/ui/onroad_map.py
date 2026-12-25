@@ -284,6 +284,21 @@ def route_guidance(route, request: CanvasRequest, latitude: float):
   bounds = (-8.0, -8.0, request.side + 8.0, request.side + 8.0)
   # Every frame draws these strips: keep only the stretches that can reach the canvas, widest line included.
   reach = 8.0 + 17.0 * width_scale / 2
+  traffic_segments = getattr(request, "traffic_segments", None)
+  if traffic_segments:
+    from openpilot.starpilot.system.starport.kiapilot.traffic_route import ROUTE_CASING
+    vis_pts, vis_off = visible_runs(points, (-reach, -reach, request.side + reach, request.side + reach))
+    casing_strip = line_strip(vis_pts, vis_off, 12.0 * width_scale / 2, bounds)
+    layers = [(premultiplied(ROUTE_CASING), casing_strip)] if len(casing_strip) else []
+    for seg in traffic_segments:
+      seg_pts = points[seg.start_idx:seg.end_idx + 1]
+      if len(seg_pts) < 2:
+        continue
+      sp, so = visible_runs(seg_pts, (-reach, -reach, request.side + reach, request.side + reach))
+      strip = line_strip(sp, so, 7.0 * width_scale / 2, bounds)
+      if len(strip):
+        layers.append((premultiplied(seg.color), strip))
+    return layers
   points, offsets = visible_runs(points, (-reach, -reach, request.side + reach, request.side + reach))
   glow, core = _line_strips(points, offsets, (17.0 * width_scale / 2, 7.0 * width_scale / 2), bounds)
   return [(premultiplied(ROUTE_GLOW), glow), (premultiplied(ROUTE_CORE), core)] if len(glow) else []
