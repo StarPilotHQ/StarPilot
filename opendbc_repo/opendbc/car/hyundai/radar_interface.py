@@ -23,6 +23,7 @@ GV70_RADAR_CYCLE_NS = 50_000_000
 MRR35_RADAR_START_ADDR = 0x3A5
 MRR35_RADAR_MSG_COUNT = 32
 MRR35_RADAR_CYCLE_NS = 50_000_000  # 20 Hz
+I30_RADAR_IDLE_UPDATES = 10  # 100 ms without a complete radar cycle
 
 # 2022+ Kia Stinger: 10 object slots x 3 frames (0x238..0x255, 8 bytes, 50 Hz) on bus 1. No radar DBC; decoded by hand.
 STINGER_2022_RADAR_BUS = 1
@@ -147,6 +148,11 @@ def camera_radar_lateral_sign(car_fw) -> float:
 
 
 def camera_radar_track_family(cp, fingerprint, car_fw) -> int:
+  if cp.carFingerprint == CAR.HYUNDAI_I30_2026:
+    # Classic CAN car, but the radar publishes the same CAN FD track bank on bus 1.
+    bank = fingerprint.get(1, {})
+    return int(bool(cp.flags & HyundaiFlags.CAMERA_SCC) and camera_radar_lateral_sign(car_fw) == 1. and
+               all(bank.get(addr) == 32 for addr in range(MRR30_RADAR_START_ADDR, MRR30_RADAR_START_ADDR + MRR30_RADAR_MSG_COUNT)))
   if (cp.carFingerprint not in CAMERA_RADAR_PLATFORMS or not cp.flags & HyundaiFlags.CANFD_CAMERA_SCC or
       cp.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CANFD_ANGLE_STEERING) or
       not camera_radar_lateral_sign(car_fw)):
@@ -249,6 +255,8 @@ class RadarInterface(RadarInterfaceBase):
     self.stinger_2022 = stinger_2022_radar(CP)
     self.camera_radar_sign = camera_radar_lateral_sign(CP.carFw) if camera_family in CAMERA_RADAR_DBC else 1.
     self.last_mrr35_trigger_ns = 0
+    self.i30_radar = CP.carFingerprint == CAR.HYUNDAI_I30_2026
+    self.i30_idle_updates = 0
     if self.stinger_2022:
       self.stinger_2022_decoder = Stinger2022ObjectDecoder()
       self.stinger_2022_objects: dict[int, Stinger2022CandidateObject] = {}
@@ -259,6 +267,20 @@ class RadarInterface(RadarInterfaceBase):
     self.rcp = get_radar_can_parser(CP, camera_family)
 
   def update(self, can_strings):
+    rr = self._update_radar(can_strings)
+    if not self.i30_radar or self.radar_off_can:
+      return rr
+
+    # Factory cruise does not use these tracks. Losing them must not disengage steering:
+    # keep publishing empty tracks at 20 Hz, so radard falls back to vision leads.
+    self.i30_idle_updates = 0 if rr is not None else self.i30_idle_updates + 1
+    lost = self.i30_idle_updates >= I30_RADAR_IDLE_UPDATES and self.i30_idle_updates % 5 == 0
+    if lost or (rr is not None and rr.errors.canError):
+      self.pts.clear()
+      return structs.RadarData()
+    return rr
+
+  def _update_radar(self, can_strings):
     if self.radar_off_can or (self.rcp is None):
       return super().update(None)
 
