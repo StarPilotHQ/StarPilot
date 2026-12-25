@@ -44,6 +44,9 @@ POSITION_GAIN = 0.5
 POSITION_MAX_JERK = 0.1
 POSITION_TRACKING_ERROR = 0.1
 POSITION_ACQUIRE_ERROR = 0.2
+SOFT_RELEASE_JERK = 1.0  # m/s^3, same rate as MAX_CORRECTION_JERK
+SOFT_RELEASE_DT = 0.01  # guard_applied() runs once per 100 Hz controls cycle
+SOFT_HIGHWAY_TRIM = 0.5
 
 
 class ControlMode(StrEnum):
@@ -284,7 +287,7 @@ def _damp_centering_reinforcement(correction: float, base: float, speed: float, 
 
 class LaneCenteringController:
   def __init__(self, *, body: BodyDimensions | None = None, body_required: bool = False,
-               damp_centered_highway: bool = False) -> None:
+               damp_centered_highway: bool = False, soft_release: bool = False) -> None:
     self._correction = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
@@ -295,10 +298,13 @@ class LaneCenteringController:
     self._body = body
     self._body_required = body_required
     self._damp_centered_highway = damp_centered_highway
+    self._soft_release = soft_release
+    self._last_guarded_correction = 0.0
     self._clearance_observation = None
 
   def reset(self) -> None:
     self._correction = 0.0
+    self._last_guarded_correction = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
     self._position_clock = 0.0
@@ -368,10 +374,19 @@ class LaneCenteringController:
     if allowed != delta:
       if checked_delay is None or not 0. <= checked_delay <= 1. or allowed != tracked:
         self._correction *= abs(allowed / delta)
+      elif self._soft_release and self._body is None and allowed * delta >= 0. and abs(allowed) < abs(delta) and speed > 0.:
+        # Same guard decision, but the rejected part leaves at a bounded rate instead of in one cycle.
+        # What update() released since the last call counts toward that rate.
+        previous = self._last_guarded_correction
+        released = abs(previous) - abs(self._correction) if previous * self._correction > 0. else 0.
+        cut = min(abs(delta - allowed), max(0., SOFT_RELEASE_JERK * SOFT_RELEASE_DT / speed / speed - released))
+        allowed = delta - math.copysign(cut, delta)
+        self._correction = math.copysign(max(0., abs(self._correction) - cut), self._correction)
       else:
         retained = max(0., abs(self._correction) - abs(delta - allowed))
         self._correction = math.copysign(retained, self._correction)
       self._position_trim = clip_scalar(self._position_trim, -abs(allowed) * speed * speed, abs(allowed) * speed * speed)
+    self._last_guarded_correction = self._correction
     final = base + allowed
     self._remember_command(final)
     return final
@@ -472,6 +487,8 @@ class LaneCenteringController:
               (error * tracking_error <= 0. or abs(tracking_error) <= POSITION_TRACKING_ERROR)):
             limit = MAX_CORRECTION * speed * speed
             rate = clip_scalar(error * POSITION_GAIN * weight * strength / STRENGTH_BASELINE, -POSITION_MAX_JERK, POSITION_MAX_JERK)
+            if self._soft_release:
+              rate *= 1.0 - SOFT_HIGHWAY_TRIM * clip_scalar((speed - 18.0) / 3.0, 0.0, 1.0)
             self._position_trim = clip_scalar(self._position_trim + rate * dt, -limit, limit)
           if self._damp_centered_highway and self._tracker.side is None:
             highway = clip_scalar((speed - 18.0) / 3.0, 0.0, 1.0)
