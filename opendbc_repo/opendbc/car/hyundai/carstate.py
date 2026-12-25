@@ -37,6 +37,8 @@ ButtonType = structs.CarState.ButtonEvent.Type
 PREV_BUTTON_SAMPLES = 8
 CLUSTER_SAMPLE_RATE = 20  # frames
 STANDSTILL_THRESHOLD = 12 * 0.03125
+ISG_ENGINE_STOPPED = 1  # LVR12 CF_Lvr_IsgState "activated"
+ISG_RESTART_GRACE_FRAMES = 20  # the i30 MDPS clears ToiUnavail 70 to 120 ms after the engine restarts
 IONIQ_6_BSM_MAX_AGE_NS = 200_000_000
 IONIQ_6_BSM_LEFT_MASK = 0x10
 IONIQ_6_BSM_RIGHT_MASK = 0x08
@@ -162,6 +164,7 @@ class CarState(CarStateBase):
     # The refresh Elantra has a qualified camera sign source.
     self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
                               CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
+    self.isg_steer_grace_frames = 0
     self.dashboard_stop_sign = None
     self.drive_mode = None
     self.ioniq6_bsm_sources = (Ioniq6BlindspotSources()
@@ -360,6 +363,22 @@ class CarState(CarStateBase):
       gear = cp.vl["LVR12"]["CF_Lvr_Gear"]
 
     ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear))
+
+    # The MDPS reports steering as unavailable while Idle Stop and Go has the engine off.
+    if self.CP.carFingerprint == CAR.HYUNDAI_I30_2026:
+      mdps = cp.vl["MDPS12"]
+      now = cp.last_nonempty_nanos
+      if (ret.standstill and not self.CP.steerAtStandstill and mdps["CF_Mdps_ToiUnavail"] and
+          not mdps["CF_Mdps_ToiFlt"] and not mdps["CF_Mdps_ToiActive"] and
+          max(1, now - 50_000_000) <= cp.ts_nanos.get("LVR12", {}).get("CF_Lvr_IsgState", 0) <= now):
+        if cp.vl["LVR12"]["CF_Lvr_IsgState"] == ISG_ENGINE_STOPPED:
+          self.isg_steer_grace_frames = ISG_RESTART_GRACE_FRAMES
+        elif self.isg_steer_grace_frames > 0:
+          self.isg_steer_grace_frames -= 1
+        if self.isg_steer_grace_frames > 0:
+          ret.steerFaultTemporary = False
+      else:
+        self.isg_steer_grace_frames = 0
 
     if not is_blended(self.CP) and (not self.CP.openpilotLongitudinalControl or self.CP.flags & HyundaiFlags.CAMERA_SCC):
       if non_scc:
