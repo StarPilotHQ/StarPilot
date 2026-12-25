@@ -24,6 +24,7 @@ MOVING_MPS = 5.                 # a Google route asked for faster than this star
 TRAFFIC_EVERY_NS = 450_000_000_000  # Google's traffic corrects the arrival time this often (one Pro request)
 TRAFFIC_MIN_M = 2000.           # ...but not this close to the destination
 TRAFFIC_MATCH_M = 500.          # Google's answer must be for about the same remaining distance
+SLOW_ROUTE_NS = 4_000_000_000   # a route request open this long asks the iPhone for one (Wi-Fi without internet)
 OFF_ROUTE_NS = 2_000_000_000    # off the route this long reroutes
 SLOW_OFF_ROUTE_NS = 8_000_000_000  # ...or this long when slower than SLOW_MPS (garages, lots)
 JOINED_M = 25.                  # this close to the line, the car has joined the route
@@ -78,7 +79,8 @@ class RouteRuntime:
     self.parked_revision = None
     self.phone_trip = None
     self.phone_route = None
-    self.phone_dropped = False
+    self.fetch_started = 0
+    self.unroutable = False
 
   def update(self, now_ns: int, position, drive_id: int) -> dict:
     if position is not None:
@@ -109,7 +111,8 @@ class RouteRuntime:
       self.preview_only = False
       self.retry_after = self.off_route_since = self.arrived_since = 0
       self.phone_trip = self.phone_route = None
-      self.phone_dropped = False
+      self.unroutable = False
+      self.fetch_started = now_ns
     # A saved origin can draw a preview, but a fresh fix must calculate its own route.
     if position is not None and self.preview_only:
       self.route, self.routes = None, []
@@ -133,8 +136,7 @@ class RouteRuntime:
         if self.routes:
           self.owner.record_routes(settings['revision'], self.routes)
         self.retry_after = now_ns + 30_000_000_000 if route is None else 0
-        if route is not None:
-          self.phone_dropped = False
+        self.unroutable = route is None
       self.future = None
     if base_status == 'waitingForLocation':
       self._adopt_phone_trip(settings)
@@ -149,26 +151,29 @@ class RouteRuntime:
       self.route = selected_route
     if base_status != 'waitingForLocation':
       return result
-    unavailable = self.retry_after > now_ns or self.phone_dropped
+    if self.future is not None and now_ns - self.fetch_started >= SLOW_ROUTE_NS:
+      self.unroutable = True
     if position is None:
       if self.route is not None:
         result['route'] = self.route.preview()
       else:
         saved = self.owner.position_store.read()
         if saved is not None:
-          result['status'] = 'routeUnavailable' if unavailable else 'routing'
+          result['status'] = 'routeUnavailable' if self.unroutable else 'routing'
           if self.future is None and now_ns >= self.retry_after:
             self.preview_only = True
             self.fetch_key = self.key
+            self.fetch_started = now_ns
             self.future = self.executor.submit(*self._fetcher(credentials), (saved['longitude'], saved['latitude']),
                                                settings['destination'], None if credentials[1] else saved.get('bearing'), exclusions)
       return result
     stamp, coordinates, speed, bearing = position
     result['locationMonoTime'] = stamp
     if self.route is None:
-      result['status'] = 'routeUnavailable' if unavailable else 'routing'
+      result['status'] = 'routeUnavailable' if self.unroutable else 'routing'
       if self.future is None and now_ns >= self.retry_after:
         self.fetch_key = self.key
+        self.fetch_started = now_ns
         moving = speed is not None and speed >= MOVING_MPS
         self.future = self.executor.submit(*self._fetcher(credentials), coordinates, settings['destination'],
                                            bearing if moving or not credentials[1] else None, exclusions)
@@ -186,10 +191,10 @@ class RouteRuntime:
       if self.route is self.phone_route:
         self.owner.drop_phone_trip(self.phone_trip)
         self.phone_route = None
-        self.phone_dropped = True
+        self.unroutable = True
       self.route = None
       self.routes = []
-      result['status'] = 'routeUnavailable' if self.phone_dropped else 'routing'
+      result['status'] = 'routeUnavailable' if self.unroutable else 'routing'
       return result
     arrived = self.arrived_since and now_ns - self.arrived_since >= ARRIVED_NS
     self._traffic_eta(now_ns, credentials[1], coordinates, speed, bearing, settings['destination'], exclusions, progress.instruction)
@@ -214,7 +219,7 @@ class RouteRuntime:
     self.fetch_key = None
     self.preview_only = False
     self.retry_after = self.off_route_since = self.arrived_since = 0
-    self.phone_dropped = False
+    self.unroutable = False
     self.routes_revision = None
 
   def _may_reroute(self, coordinates, progress, destination) -> bool:
