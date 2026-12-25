@@ -686,6 +686,22 @@ def test_phone_route_takes_over_when_comma_cannot_route_and_hands_back_off_route
   assert at(20, (.006, .008))['status'] == 'guiding' and runtime.route is runtime.phone_route
 
 
+def test_a_hanging_route_request_asks_for_the_phone_route_and_retries_do_not_hide_it(tmp_path, route):
+  owner, executor = configured(tmp_path), Executor()
+  runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
+  def at(t):
+    return runtime.update(t * 1_000_000_000, (t * 1_000_000_000 - 1_000_000, (.001, 0.), 15., 90.), 1_000_000_000)
+  assert at(10)['status'] == 'routing' and at(13)['status'] == 'routing'
+  assert at(14)['status'] == 'routeUnavailable' and len(executor.jobs) == 1
+  executor.jobs[0].set_exception(OSError('no name server'))
+  assert at(15)['status'] == 'routeUnavailable'
+  assert at(46)['status'] == 'routeUnavailable' and len(executor.jobs) == 2, 'comma keeps trying'
+  send_phone_route(owner)
+  assert at(47)['status'] == 'guiding'
+  executor.jobs[1].set_result(route)
+  assert at(48)['status'] == 'guiding' and runtime.route is runtime.phone_route
+
+
 def test_phone_route_survives_a_new_drive(tmp_path):
   owner, executor = configured(tmp_path), Executor()
   runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
