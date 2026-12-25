@@ -10,9 +10,9 @@ from openpilot.starpilot.system.starport.identity import EXPIRY_WARNING_DAYS
 from openpilot.starpilot.system.starport.projection_exit import ProjectionExit
 from openpilot.starpilot.system.starport.projection_geometry import FALLBACK_VIEWPORT
 from openpilot.starpilot.system.starport.projection_map_lease import MapLeaseWriter
-from openpilot.starpilot.drive_state.forward import FORWARD_GEARS, GearShifter
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
 from openpilot.starpilot.system.starport.kiapilot import kiapilot_ui_enabled
-from openpilot.starpilot.system.starport.kiapilot.hud import KiaPilotStarPortUI, build_bottom_pill_data
+from openpilot.starpilot.system.starport.kiapilot.controller import KiaPilotController
 from openpilot.starpilot.system.starport.projection_notifications import ProjectionNotificationFeed, ToastPainter, toast_visible
 
 CERTIFICATE_NOTICE_NS = 10_000_000_000  # how long the expiry heads-up stays at the start of a drive
@@ -262,13 +262,19 @@ class ProjectionOnroad:
         self.favorites.map_rect = lambda: self._map_placement() if self.map is not None else None
         self._resources.callback(self.favorites.close)
       self.kiapilot = None
-      if kiapilot_ui_enabled():
-        self.kiapilot = KiaPilotStarPortUI(
-          self.width,
-          self.height,
-          favorites_owner_getter=lambda: getattr(self.favorites, 'owner', None),
-          on_exit_car=lambda: self.native_focus(),
-          on_favorite_tap=self._kiapilot_favorite_tap,
+      if (
+        kiapilot_ui_enabled()
+        and getattr(native, 'alert_size', None) is not None
+        and getattr(getattr(native, 'font_role', None), 'BOLD', None) is not None
+        and getattr(self.fonts, 'measure', None) is not None
+      ):
+        self.kiapilot = KiaPilotController(
+          native,
+          self.fonts,
+          width=int(self.width),
+          height=int(self.height),
+          on_select_destination=self._kiapilot_select_destination,
+          on_quick_action=self._kiapilot_quick_action,
         )
         self._resources.callback(self.kiapilot.close)
     except BaseException:
@@ -566,8 +572,38 @@ class ProjectionOnroad:
       self.native.rl.unload_texture(self._standby_logo)
       self._standby_logo = None
 
-  def _kiapilot_favorite_tap(self, key: str) -> None:
-    """Trigger Home or Work favorite navigation directly from KiaPilot Home or Onroad buttons."""
+  def _kiapilot_select_destination(self, place) -> None:
+    """Route a selected search destination to NavigationOwner."""
+    if self.favorites is None or place is None:
+      return
+    owner = getattr(self.favorites, 'owner', None)
+    if owner is None:
+      return
+    try:
+      doc = owner.read_routing()
+      if not isinstance(doc, dict) or not (doc.get('enabled') and doc.get('token')):
+        return
+      payload = {
+        'id': getattr(place, 'place_id', ''),
+        'name': getattr(place, 'label', getattr(place, 'title', '')),
+        'address': getattr(place, 'subtitle', ''),
+        'latitude': getattr(place, 'latitude', None),
+        'longitude': getattr(place, 'longitude', None),
+      }
+      select_place = getattr(owner, 'select_place', None)
+      if callable(select_place):
+        select_place(payload, doc['revision'], lambda: True)
+      else:
+        owner.select(payload, doc['revision'], lambda: True)
+      self.favorites.refresh(force=True)
+    except Exception:
+      pass
+
+  def _kiapilot_quick_action(self, action: str) -> None:
+    """Handle KiaPilot HUD & EV6 Home quick actions (Exit, End nav, Home, Work)."""
+    if action == 'exit_car':
+      self.native_focus()
+      return
     if self.favorites is None:
       return
     owner = getattr(self.favorites, 'owner', None)
@@ -577,17 +613,21 @@ class ProjectionOnroad:
       doc = owner.read_routing()
       if not isinstance(doc, dict):
         return
-      label = key.removeprefix('nav_')
-      if doc.get('destination') is not None:
+      if action == 'end_nav':
+        if doc.get('destination') is not None:
+          owner.clear(doc['revision'], lambda: True)
+          self.favorites.refresh(force=True)
+        return
+      if action in ('nav_home', 'nav_work'):
+        label = action.removeprefix('nav_')
         place = next((row for row in doc.get('favorites', []) if row.get('label') == label), None)
-        if place is not None and doc['destination'].get('id') == place.get('id'):
+        if doc.get('destination') is not None and place is not None and doc['destination'].get('id') == place.get('id'):
           owner.clear(doc['revision'], lambda: True)
           self.favorites.refresh(force=True)
           return
-      place = next((row for row in doc.get('favorites', []) if row.get('label') == label), None)
-      if place is not None and doc.get('enabled') and doc.get('token'):
-        owner.select(place, doc['revision'], lambda: True)
-        self.favorites.refresh(force=True)
+        if place is not None and doc.get('enabled') and doc.get('token'):
+          owner.select(place, doc['revision'], lambda: True)
+          self.favorites.refresh(force=True)
     except Exception:
       pass
 
@@ -595,22 +635,6 @@ class ProjectionOnroad:
     ui = self.native.ui_state
     self.camera_stream = None
     now_ns = time.monotonic_ns()
-    car = self.native.display_message(ui.sm, 'carState', now_ns, after_frame=ui.started_frame) if ui.started else None
-    engaged = bool(getattr(car, 'cruiseState', None) and getattr(car.cruiseState, 'enabled', False)) if car is not None else False
-    if self.kiapilot is not None:
-      mode = self.kiapilot.update_mode(ui_started=bool(ui.started), car_state=car, park_gear_value=GearShifter.park, engaged=engaged)
-      if mode in ('recap', 'home'):
-        self._state = None
-        if self.favorites is not None:
-          self.favorites.cancel()
-        if mode == 'recap':
-          self.kiapilot.render_parked_recap(self.native.rl, self.fonts, self.native.font_role)
-        else:
-          self.kiapilot.render_home(self.native.rl, self.fonts, self.native.font_role)
-        self._notification_toast(now_ns)
-        self.exit.draw(self.exit.document_placement(self.customization))
-        return
-
     if ui.started:
       timer_enabled = bool((self.customization or {}).get('widgets', {}).get('stopped_timer', {}).get('enabled', False))
       # The car screen has its own widget toggles; without this, location follows the comma's layout.
@@ -638,31 +662,25 @@ class ProjectionOnroad:
       self._state = self._with_mode_notice(state, now_ns)
       if self._slc_input is not None:
         self._state = self._slc_input.present(self._state)
+      if self.kiapilot is not None and self.kiapilot.will_replace_onroad(real_alert=real_alert, now_ns=now_ns):
+        if self.favorites is not None:
+          self.favorites.cancel()
+        self.kiapilot.render_onroad(self._state, real_alert=real_alert, now_ns=now_ns)
+        self._notification_toast(now_ns, alert=real_alert)
+        self.exit.draw(self.exit.document_placement(self.customization))
+        return
       self.onroad.render(self._state)
       if self.kiapilot is not None:
         doc = self.favorites.document if self.favorites is not None else None
         nav_active = bool(doc and doc.get('destination'))
         from openpilot.starpilot.system.starport.projection_favorites import destination_label
         active_fav = destination_label(doc) if nav_active else ''
-        v_ego = float(getattr(car, 'vEgo', 0.0) or 0.0) if car is not None else 0.0
-        set_spd = getattr(getattr(car, 'cruiseState', None), 'speed', None) if car is not None else None
-        sl_state = getattr(self._state, 'speed_limit', None)
-        sl_mps = getattr(sl_state, 'limit_mps', None) if sl_state is not None else None
-        sl_off = float(getattr(sl_state, 'offset_mps', 0.0) or 0.0) if sl_state is not None else 0.0
-        pill = build_bottom_pill_data(
-          speed_mps=v_ego,
-          set_speed_mps=set_spd,
-          speed_limit_mps=sl_mps,
-          speed_limit_offset_mps=sl_off,
-          road_name=str(getattr(self._state, 'road_name', '') or ''),
-          traffic_minutes=self.kiapilot.tracker.traffic_jam_minutes,
-          lateral_engaged=bool(getattr(self._state, 'engaged', engaged)),
-          longitudinal_engaged=engaged,
-        )
-        self.kiapilot.render_onroad_chrome(
-          self.native.rl, self.fonts, self.native.font_role, pill,
-          nav_active=nav_active, active_favorite=active_fav,
-          alert_active=(real_alert.size != self.native.alert_size.NONE),
+        self.kiapilot.render_onroad(
+          self._state,
+          real_alert=real_alert,
+          now_ns=now_ns,
+          nav_active=nav_active,
+          active_favorite=active_fav,
         )
       else:
         self.fonts.draw('StarPilot', self.native.font_role.BRAND, 30, self.width - 210, self.height - 90)
@@ -680,7 +698,10 @@ class ProjectionOnroad:
         self._set_pip_showing(False)
       if getattr(self.onroad, "uniden", None):
         self.onroad.uniden.feed.set_enabled(False)
-      self._standby()
+      if self.kiapilot is not None:
+        self.kiapilot.render_standby(now_ns)
+      else:
+        self._standby()
       self._notification_toast(time.monotonic_ns())
       self.exit.draw(self.exit.document_placement(self.customization))
 
@@ -708,11 +729,13 @@ class ProjectionOnroad:
     placed = self.exit.document_placement(self.customization)
     for event in events:
       x, y = event.x * self.width, event.y * self.height
-      if self.kiapilot is not None and self.kiapilot.handle_touch(event.kind, x, y):
+      if self.exit.touch(event.kind, x, y, placed):
+        if self.kiapilot is not None:
+          self.kiapilot.cancel_touch()
         if self.favorites is not None:
           self.favorites.cancel()
         continue
-      if self.exit.touch(event.kind, x, y, placed):
+      if self.kiapilot is not None and self.kiapilot.handle_touch(event.kind, x, y):
         if self.favorites is not None:
           self.favorites.cancel()
         continue
@@ -793,6 +816,8 @@ class ProjectionOnroad:
     if getattr(self.onroad, 'uniden', None):
       self.onroad.uniden.touch('cancel', 0, 0, None)
     self.exit.cancel()
+    if self.kiapilot is not None:
+      self.kiapilot.cancel_touch()
     if self.now_playing_touch is not None:
       self.now_playing_touch.cancel()
     if self._slc_input is not None:

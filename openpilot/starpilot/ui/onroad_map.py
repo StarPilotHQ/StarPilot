@@ -286,10 +286,9 @@ def route_guidance(route, request: CanvasRequest, latitude: float):
   reach = 8.0 + 17.0 * width_scale / 2
   traffic_segments = getattr(request, "traffic_segments", None)
   if traffic_segments:
-    from openpilot.starpilot.system.starport.kiapilot.traffic_route import ROUTE_CASING
     vis_pts, vis_off = visible_runs(points, (-reach, -reach, request.side + reach, request.side + reach))
     casing_strip = line_strip(vis_pts, vis_off, 12.0 * width_scale / 2, bounds)
-    layers = [(premultiplied(ROUTE_CASING), casing_strip)] if len(casing_strip) else []
+    layers = [(premultiplied(CASING), casing_strip)] if len(casing_strip) else []
     for seg in traffic_segments:
       seg_pts = points[seg.start_idx:seg.end_idx + 1]
       if len(seg_pts) < 2:

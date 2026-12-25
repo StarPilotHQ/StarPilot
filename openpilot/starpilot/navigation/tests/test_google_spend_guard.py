@@ -29,3 +29,9 @@ def test_every_budget_stops_at_99_percent(tmp_path):
   }
   for name, (budget, month, day) in expected.items():
     assert (budget.month_limit, budget.day_limit) == (month, day), name
+
+
+def test_enterprise_routes_budget_stops_at_99_percent(tmp_path):
+  assert routes.FREE_ENTERPRISE_ROUTES == 1_000
+  budget = routes.enterprise_budget(tmp_path)
+  assert (budget.month_limit, budget.day_limit) == (990, None)

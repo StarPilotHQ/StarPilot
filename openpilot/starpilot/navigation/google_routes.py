@@ -24,6 +24,7 @@ ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 # Full rules in the banner above STOP_FRACTION in google_tiles.py; pinned by test_google_spend_guard.py.
 FREE_ROUTES = 5_000           # Compute Routes Pro: traffic-aware routing and the car's heading
 FREE_ESSENTIAL_ROUTES = 10_000  # Compute Routes Essentials: no traffic, no heading
+FREE_ENTERPRISE_ROUTES = 1_000  # Compute Routes Enterprise: TRAFFIC_ON_POLYLINE / speedReadingIntervals (990/mo cap)
 TRAFFIC_MASK = "routes.duration,routes.distanceMeters"
 PRO_ROUTES_PER_HOUR = 20      # past this many traffic-aware routes in an hour (off-route loops), reroutes use free routes
 FIELD_MASK = ",".join((
@@ -101,6 +102,10 @@ def essentials_budget(root: Path | None = None) -> GoogleBudget:
   return GoogleBudget(root, file="routes-essentials-usage.json", month_free=FREE_ESSENTIAL_ROUTES, day_free=None)
 
 
+def enterprise_budget(root: Path | None = None) -> GoogleBudget:
+  return GoogleBudget(root, file="routes-enterprise-usage.json", month_free=FREE_ENTERPRISE_ROUTES, day_free=None)
+
+
 def write_route_status(root: Path, failure: str | None) -> None:
   try:
     root.mkdir(parents=True, exist_ok=True)
@@ -164,7 +169,8 @@ def seconds(value) -> float:
 
 def mapbox_shape(route: dict) -> dict:
   """One Google route in the shape NavigationRoute reads; step times are scaled to the traffic-aware total."""
-  coordinates = thin(decode_polyline(route["polyline"]["encodedPolyline"]))
+  raw_points = decode_polyline(route["polyline"]["encodedPolyline"])
+  coordinates = thin(raw_points)
   total = seconds(route["duration"])
   google_steps = route["legs"][0]["steps"]
   static = [seconds(step.get("staticDuration", "0s")) for step in google_steps]
@@ -180,20 +186,29 @@ def mapbox_shape(route: dict) -> dict:
     steps.append({"distance": step.get("distanceMeters", 0), "duration": duration * scale,
                   "maneuver": {"type": kind, "modifier": side, "instruction": text}})
   steps.append({"distance": 0, "duration": 0, "maneuver": {"type": "arrive", "modifier": "straight", "instruction": "Arrive at your destination"}})
-  return {"geometry": {"coordinates": coordinates}, "legs": [{"steps": steps}], "distance": route["distanceMeters"], "duration": total}
+  shaped: dict = {"geometry": {"coordinates": coordinates}, "legs": [{"steps": steps}], "distance": route["distanceMeters"], "duration": total}
+  advisory = route.get("travelAdvisory")
+  raw_intervals = advisory.get("speedReadingIntervals") if isinstance(advisory, dict) else None
+  if isinstance(raw_intervals, list) and raw_intervals:
+    from openpilot.starpilot.system.starport.kiapilot.traffic_route import remap_intervals
+    shaped["traffic_intervals"] = remap_intervals(raw_intervals, len(raw_points), limit=MAX_POINTS)
+  return shaped
 
 
 def request_body(position, destination: dict, bearing: float | None, exclusions: tuple[str, ...], alternatives: bool = True,
-                 traffic: bool = False) -> dict:
+                 traffic: bool = False, traffic_on_polyline: bool = False) -> dict:
   location: dict = {"latLng": {"latitude": position[1], "longitude": position[0]}}
   if bearing is not None and math.isfinite(bearing):
     location["heading"] = int(bearing % 360)
   origin = {"location": location}
-  return {"origin": origin, "destination": {"location": {"latLng": {"latitude": destination["latitude"], "longitude": destination["longitude"]}}},
-          "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE" if traffic else "TRAFFIC_UNAWARE",
-          "computeAlternativeRoutes": alternatives, "languageCode": "en-US",
-          "polylineQuality": "HIGH_QUALITY",
-          "routeModifiers": {AVOID[name]: True for name in exclusions if name in AVOID}}
+  body: dict = {"origin": origin, "destination": {"location": {"latLng": {"latitude": destination["latitude"], "longitude": destination["longitude"]}}},
+                "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE" if traffic else "TRAFFIC_UNAWARE",
+                "computeAlternativeRoutes": alternatives, "languageCode": "en-US",
+                "polylineQuality": "HIGH_QUALITY",
+                "routeModifiers": {AVOID[name]: True for name in exclusions if name in AVOID}}
+  if traffic and traffic_on_polyline:
+    body["extraComputations"] = ["TRAFFIC_ON_POLYLINE"]
+  return body
 
 
 def _post(http, key: str, body: dict, mask: str, timeout) -> list:
@@ -217,11 +232,18 @@ def _post(http, key: str, body: dict, mask: str, timeout) -> list:
   return rows
 
 
-def compute_routes(http, key: str, body: dict, timeout=TIMEOUT) -> list[NavigationRoute]:
+def compute_routes(http, key: str, body: dict, timeout=TIMEOUT, traffic_on_polyline: bool = False) -> list[NavigationRoute]:
   """Up to three routes, or GoogleRoutesFailed saying why not."""
-  rows = _post(http, key, body, FIELD_MASK, timeout)
+  use_polyline_traffic = traffic_on_polyline and body.get("routingPreference") == "TRAFFIC_AWARE"
+  mask = f"{FIELD_MASK},routes.travelAdvisory.speedReadingIntervals" if use_polyline_traffic else FIELD_MASK
+  rows = _post(http, key, body, mask, timeout)
   try:
-    routes = [NavigationRoute(mapbox_shape(row)) for row in rows[:3]]
+    routes = []
+    for row in rows[:3]:
+      shaped = mapbox_shape(row)
+      route = NavigationRoute(shaped)
+      route.traffic_intervals = shaped.get("traffic_intervals", ())
+      routes.append(route)
   except (ValidationError, ValueError, KeyError, TypeError, IndexError, AttributeError):
     raise GoogleRoutesFailed(FAILURE_SERVER) from None
   if not routes:
@@ -232,10 +254,12 @@ def compute_routes(http, key: str, body: dict, timeout=TIMEOUT) -> list[Navigati
 class GoogleRouteEngine:
   """Traffic-aware Pro routes, falling back to Essentials once the Pro or hourly reroute limit is used up."""
 
-  def __init__(self, session, budget: GoogleBudget, essentials: GoogleBudget, clock=time.monotonic):
+  def __init__(self, session, budget: GoogleBudget, essentials: GoogleBudget, clock=time.monotonic,
+               enterprise: GoogleBudget | None = None):
     self.session = session
     self.budget = budget
     self.essentials = essentials
+    self.enterprise = enterprise
     self.clock = clock
     self._pro_routes: deque[float] = deque()
 
@@ -244,13 +268,22 @@ class GoogleRouteEngine:
     now = self.clock()
     while self._pro_routes and now - self._pro_routes[0] > 3600:
       self._pro_routes.popleft()
-    pro = len(self._pro_routes) < PRO_ROUTES_PER_HOUR and self.budget.spend()
-    if pro:
+    traffic_on_polyline = False
+    pro_eligible = len(self._pro_routes) < PRO_ROUTES_PER_HOUR
+    if pro_eligible and self.enterprise is not None and self.enterprise.spend():
+      pro = True
+      traffic_on_polyline = True
       self._pro_routes.append(now)
-    elif not self.essentials.spend():
+    elif pro_eligible and self.budget.spend():
+      pro = True
+      self._pro_routes.append(now)
+    elif self.essentials.spend():
+      pro = False
+    else:
       raise GoogleRoutesFailed(FAILURE_BUDGET)
-    body = request_body(position, destination, bearing if pro else None, exclusions, traffic=pro)
-    routes = compute_routes(self.session, key, body)
+    body = request_body(position, destination, bearing if pro else None, exclusions, traffic=pro,
+                        traffic_on_polyline=traffic_on_polyline)
+    routes = compute_routes(self.session, key, body, traffic_on_polyline=traffic_on_polyline)
     for route in routes:
       route.traffic_aware = pro
     routes[0].alternatives = routes
