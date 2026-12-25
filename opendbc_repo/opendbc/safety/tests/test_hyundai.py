@@ -614,6 +614,21 @@ class TestHyundaiI30StockCruiseSafety(unittest.TestCase):
     self.safety.set_timer(30_001)
     self.assertFalse(self.safety.safety_tx_hook(self._lkas(0, 1, torque=1, request=True)))
 
+  def test_steering_limits(self):
+    self._engage_stock_cruise()
+    for count in (0, 1):
+      self.assertTrue(self.safety.safety_rx_hook(self._lkas(2, count)))
+
+    def allowed(torque, last):
+      self.safety.set_desired_torque_last(last)
+      self.safety.set_rt_torque_last(last)
+      return self.safety.safety_tx_hook(self._lkas(0, 0, torque=torque, request=True))
+
+    for sign in (-1, 1):
+      for torque, last, expected in ((320, 317, True), (321, 320, False), (3, 0, True), (4, 0, False)):
+        with self.subTest(torque=sign * torque, last=sign * last):
+          self.assertEqual(allowed(sign * torque, sign * last), expected)
+
   def test_forwarding_releases_when_camera_or_topology_conflicts(self):
     self._engage_stock_cruise()
     for count in (0, 1):
