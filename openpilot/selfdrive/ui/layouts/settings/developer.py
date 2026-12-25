@@ -40,6 +40,13 @@ DESCRIPTIONS = {
 }
 
 
+
+def _volvo_v40_alpha_long_warning() -> str:
+  """What Alpha Longitudinal turns on for the Volvo V40 (handoff 0.61), shown in the toggle and its confirmation."""
+  from openpilot.starpilot.car.volvo.vehicle_settings import ALPHA_LONG_WARNING, is_v40
+  cp = ui_state.CP
+  return " " + ALPHA_LONG_WARNING if cp is not None and is_v40(cp.carFingerprint) else ""
+
 class DeveloperLayout(Widget):
   def __init__(self, on_open_arabesque: Callable | None = None, arabesque_available: Callable[[], bool] = lambda: False):
     super().__init__()
@@ -88,7 +95,7 @@ class DeveloperLayout(Widget):
 
     self._alpha_long_toggle = toggle_item(
       lambda: tr("openpilot Longitudinal Control (Alpha)"),
-      description=lambda: tr(DESCRIPTIONS["alpha_longitudinal"]),
+      description=lambda: tr(DESCRIPTIONS["alpha_longitudinal"]) + _volvo_v40_alpha_long_warning(),
       initial_state=self._params.get_bool("AlphaLongitudinalEnabled"),
       callback=self._on_alpha_long_enabled,
       enabled=lambda: ui_state.is_offroad(),
@@ -152,7 +159,7 @@ class DeveloperLayout(Widget):
     cp = ui_state.CP
     if cp is not None:
       alpha_avail = (meb_settings_capable(cp) if cp.brand == 'volkswagen' and cp.carFingerprint in MEB_CARS
-                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp))
+                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp) or cp.brand == 'volvo')
       if not alpha_avail or (self._is_release and not (meb_settings_capable(cp) or ford_release_long_available(cp))):
         self._alpha_long_toggle.set_visible(False)
       else:
@@ -231,7 +238,7 @@ class DeveloperLayout(Widget):
           cp = ui_state.CP
           if (not ui_state.is_offroad() or cp is None or
               not (meb_settings_capable(cp) if cp.brand == 'volkswagen' and cp.carFingerprint in MEB_CARS
-                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp)) or
+                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp) or cp.brand == 'volvo') or
               self._is_release and not (meb_settings_capable(cp) or ford_release_long_available(cp))):
             self._alpha_long_toggle.action_item.set_state(False)
             return
