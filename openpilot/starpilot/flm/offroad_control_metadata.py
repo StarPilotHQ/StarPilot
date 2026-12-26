@@ -39,31 +39,53 @@ class RecordedControlMetadata:
   stage_schema_revision: str = ''
   replay_inputs: tuple = ()
   route_configured_coordinates: tuple = ()
+  tracking_baseline: tuple = ()
+
+
+def _tracking_baseline(row, schema, values, receipt):
+  # Match the immutable torque fields in original_context_receipts. Keep the
+  # exact baseline for replay and separate any unproven change in statistics.
+  from openpilot.starpilot.flm.native_refinement_wire import FIELD, decode
+
+  if (schema_base(schema) != 'torque-selected-stage-snapshot-v1' or row.manual or not row.nativeRequired
+      or len(values) < 7 or values[1] <= 0 or values[5:7] != (-values[0] * values[1], values[0] * values[1])):
+    return ()
+  try:
+    proof = decode(receipt)
+  except ValueError:
+    return ()
+  if proof.after != values[1:4] or not 0 <= row.controlMonoTime - proof.source_ns <= 500_000_000 or proof.applied_ns > row.controlMonoTime:
+    return ()
+  return (FIELD, values[0], values[4], *values[7:])
 
 
 def _inhibited_inputs(row, schema):
-  # Only two original flags are needed here; full replay stays a separate check.
+  # Read only inhibition flags and the compact native receipt.
   configured = configured_schema(schema)
   if not configured and (not row.limited or schema.split('@', 1)[0] != 'torque-selected-stage-snapshot-v1'):
-    return ()
-  from openpilot.starpilot.flm.native_refinement_wire import EXTENDED_INPUTS
+    return (), None
+  from openpilot.starpilot.flm.native_refinement_wire import EXTENDED_INPUTS, FIELD
 
   if len(row.replayInputs) > EXTENDED_INPUTS:
-    return ()
+    return (), None
+  receipt = None
   inputs = {}
   for value in row.replayInputs:
     name = str(value.name)
+    if name == FIELD:
+      receipt = str(value.text) if receipt is None and value.which() == 'text' else ''
+      continue
     if name not in (('active', 'safety_limited', 'curvature_limited') if configured else ('active', 'safety_limited')):
       continue
     kind = value.which()
     if name in inputs or kind not in ('number', 'boolean'):
-      return ()
+      return (), None
     number = float(value.number) if kind == 'number' else float(value.boolean)
     if number not in (0.0, 1.0):
-      return ()
+      return (), None
     inputs[name] = number
   required = {'active', 'safety_limited', 'curvature_limited'} if configured else {'active', 'safety_limited'}
-  return tuple(inputs.items()) if required <= set(inputs) else ()
+  return (tuple(inputs.items()), receipt) if required <= set(inputs) else ((), None)
 
 
 def read_control_metadata(event):
@@ -91,7 +113,7 @@ def read_control_metadata(event):
     if '@route-' in schema or len(row.stageValues) > 40 or any(str(v.name).startswith('route.') for v in row.stageValues):
       raise ValueError('Unknown/overbound route metadata')
     coordinates, route_revision, scope, configured = (), '', '', ()
-  inputs = _inhibited_inputs(row, schema)
+  inputs, receipt = _inhibited_inputs(row, schema)
   configuration_values(coordinates, configured, inputs)
   return RecordedControlMetadata(
     int(row.controlMonoTime),
@@ -120,4 +142,5 @@ def read_control_metadata(event):
     stage_schema_revision=schema,
     replay_inputs=inputs,
     route_configured_coordinates=configured,
+    tracking_baseline=_tracking_baseline(row, schema, values, receipt) if receipt else (),
   )

@@ -75,6 +75,19 @@ def zstd_recording(root, counter, *, fault=None, **kwargs):
 
 
 class TestRouteFaultIsolation(unittest.TestCase):
+  def test_completion_clock_requires_consistent_original_pair_for_scheduling_jitter(self):
+    from openpilot.starpilot.flm.offroad_route import completion_clock_valid
+
+    clock = (20_000_000_000, 1_800_000_000_000_000_000)
+    prior = (10_000_000_000, clock[1] - 10_000_000_000)
+    self.assertTrue(completion_clock_valid(30_000_000_000, clock, None))
+    self.assertTrue(completion_clock_valid(30_320_000_000, clock, prior))
+    self.assertFalse(completion_clock_valid(30_320_000_000, clock, None))
+    self.assertFalse(completion_clock_valid(30_320_000_000, clock, (prior[0], prior[1] + 500_000_000)))
+    self.assertFalse(completion_clock_valid(30_320_000_000, clock, clock))
+    self.assertFalse(completion_clock_valid(32_000_000_001, clock, prior))
+    self.assertFalse(completion_clock_valid(19_999_999_999, clock, prior))
+
   def test_short_verified_windows_survive_a_later_bookended_baseline(self):
     from openpilot.starpilot.flm import offroad_processor as processor
     from openpilot.starpilot.flm.offroad_evidence import RoutePoint

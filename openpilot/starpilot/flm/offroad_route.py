@@ -247,6 +247,19 @@ def _reading_progress(callback, phase, completed, total):
       pass  # Optional display reporting cannot invalidate original recording evidence.
 
 
+def completion_clock_valid(end, clock, previous):
+  age = end - clock[0]
+  if age <= 10_000_000_000:
+    return age >= 0
+  # timed sleeps 10 s after GPS and can spend another 1.2 s reading the car clock.
+  # Accept bounded scheduling jitter only with two consistent original clock samples.
+  if previous is None or age > 12_000_000_000:
+    return False
+  elapsed = clock[0] - previous[0]
+  return (0 < previous[0] and 9_000_000_000 <= elapsed <= 12_000_000_000 and
+          abs(clock[1] - previous[1] - elapsed) <= 100_000_000)
+
+
 @route_reader
 def walk_completed_route(root, route, *, permitted, consume, on_progress=None):
   """Process complete segments one at a time, then revalidate all source identities.
@@ -268,7 +281,7 @@ def walk_completed_route(root, route, *, permitted, consume, on_progress=None):
   cp_hash = None
   source_start = None
   source_end = 0
-  last_clock = None
+  previous_clock = last_clock = None
   contexts = set()
   ended = False
 
@@ -314,7 +327,7 @@ def walk_completed_route(root, route, *, permitted, consume, on_progress=None):
           if value.version == 1:
             contexts.add((str(value.controllerMode), str(value.controllerRevision), str(value.baselineRevision)))
         elif kind == 'clocks' and event.valid and int(event.clocks.wallTimeNanos) > 946684800_000_000_000:
-          last_clock = (stamp, int(event.clocks.wallTimeNanos))
+          previous_clock, last_clock = last_clock, (stamp, int(event.clocks.wallTimeNanos))
         elif kind == 'sentinel' and str(event.sentinel.type) == 'endOfRoute':
           if number != len(names) - 1:
             raise ValueError('Route ended before its final original segment')
@@ -330,7 +343,7 @@ def walk_completed_route(root, route, *, permitted, consume, on_progress=None):
     raise ValueError('Original drive-end marker is missing')
   if cp_hash is None or source_start is None or not source_start < source_end:
     raise ValueError('Original recorded vehicle identity or timestamps are missing')
-  if last_clock is None or not 0 <= source_end - last_clock[0] <= 10_000_000_000:
+  if last_clock is None or not completion_clock_valid(source_end, last_clock, previous_clock):
     raise ValueError('Original completion wall-clock evidence unavailable')
   if set(names) != _route_names(root, route_id, allowed):
     raise ValueError('Route changed after analysis')
