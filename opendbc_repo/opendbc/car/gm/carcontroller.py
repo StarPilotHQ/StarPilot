@@ -103,7 +103,14 @@ def bolt_euv_demands(accel: float, speed: float, orientation_ned, mass: float,
   brake_switch = int(round(np.interp(speed, [0.5, 10.0], [6150, 5610])))
   if acc_tune:
     brake_switch = acc_tune_limits(speed, 2., brake_switch, 6150)[1]
-  brake_accel = min((scaled_torque - brake_switch) / (tire_radius * mass), 0.0)
+  torque_scale = tire_radius * mass
+  brake_accel = (scaled_torque - brake_switch) / torque_scale
+  if not acc_tune and brake_switch < 5650 and scaled_torque < 5650:
+    # Start friction at the same -500 regen request used while braking. Blend
+    # through moderate demand and return to the original curve for hard stops.
+    gap = (5650 - brake_switch) / torque_scale
+    brake_accel -= gap * float(np.interp(brake_accel, [-1.5, -0.5, 0.], [0., 2., 1.]))
+    gas = -500
   brake = int(round(np.interp(brake_accel, [-4.0, 0.0], [max_brake, 0])))
   return (-500 if brake > 0 else gas), brake
 
