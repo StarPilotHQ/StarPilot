@@ -419,7 +419,9 @@ class HardwareComma(HardwareBase):
       if status.get("Name", "").strip() != "spi0" or status.get("PPid", "").strip() != "2":
         raise ValueError("Expected a kernel SPI worker")
       subprocess.check_call(["sudo", "taskset", "-pc", "3", pid])
-      subprocess.check_call(["sudo", "chrt", "-f", "-p", "1", pid])
+      # plannerd and radard (CTRL_LOW, 51) also run on core 3. Below them, a CAN read can wait out a whole
+      # planner cycle for this worker. Stay under pandad (54).
+      subprocess.check_call(["sudo", "chrt", "-f", "-p", "52", pid])
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
       print(str(e))
 

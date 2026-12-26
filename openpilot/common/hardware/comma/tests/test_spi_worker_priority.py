@@ -1,6 +1,7 @@
 """Exercise real hardware startup without importing hardware/native modules."""
 import ast
 from pathlib import Path
+import re
 import subprocess
 from types import SimpleNamespace
 import unittest
@@ -31,29 +32,39 @@ def startup(device="mici", pid="322\n", status="Name:\tspi0\nPPid:\t2\n"):
 
 
 class TestSpiWorkerPriority(unittest.TestCase):
-  def test_spi_worker_keeps_existing_priority_on_every_device(self):
+  def test_spi_worker_priority_on_every_device(self):
     for device in ("tici", "tizi", "mici", "unknown"):
       with self.subTest(device=device):
         initialize, events = startup(device)
         initialize()
-        self.assertIn(call(["sudo", "chrt", "-f", "-p", "1", "322"]), events.command.call_args_list)
+        self.assertIn(call(["sudo", "chrt", "-f", "-p", "52", "322"]), events.command.call_args_list)
 
-  def test_usb_device_keeps_existing_worker_priority(self):
+  def test_usb_device_uses_the_same_worker_priority(self):
     initialize, events = startup("tici")
     initialize()
-    self.assertIn(call(["sudo", "chrt", "-f", "-p", "1", "322"]), events.command.call_args_list)
+    self.assertIn(call(["sudo", "chrt", "-f", "-p", "52", "322"]), events.command.call_args_list)
 
-  def test_unknown_device_does_not_receive_high_priority(self):
+  def test_unknown_device_uses_the_same_worker_priority(self):
     initialize, events = startup("unknown")
     initialize()
-    self.assertIn(call(["sudo", "chrt", "-f", "-p", "1", "322"]), events.command.call_args_list)
+    self.assertIn(call(["sudo", "chrt", "-f", "-p", "52", "322"]), events.command.call_args_list)
+
+  def test_worker_runs_above_the_planner_and_below_pandad(self):
+    from openpilot.common.realtime import Priority
+    root = SOURCE.parents[3]
+    pandad = int(re.search(r"set_realtime_priority\((\d+)\)", (root / "selfdrive/pandad/main.cc").read_text()).group(1))
+    initialize, events = startup()
+    initialize()
+    worker = next(int(c.args[0][4]) for c in events.command.call_args_list if c.args[0][1] == "chrt")
+    self.assertLess(Priority.CTRL_LOW, worker)
+    self.assertLess(worker, pandad)
 
   def test_affinity_succeeds_before_priority_is_applied(self):
     initialize, events = startup()
     initialize()
     self.assertEqual(events.command.call_args_list,
                      [call(["sudo", "taskset", "-pc", "3", "322"]),
-                      call(["sudo", "chrt", "-f", "-p", "1", "322"])])
+                      call(["sudo", "chrt", "-f", "-p", "52", "322"])])
 
   def test_lookup_uses_exact_thread_name(self):
     initialize, events = startup()
