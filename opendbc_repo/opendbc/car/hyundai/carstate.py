@@ -1,3 +1,4 @@
+from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.generic_hda2_startup import carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
@@ -71,6 +72,8 @@ def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, st
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.use_escc = escc.selected(CP)
+    self.escc_msg = None
     self.kona_label_pedal_guard = CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or early_kona_ev_label_profile(CP)
     self.non_scc_cruise_signals = (get_non_scc_cruise_signals(CP.flags, CP.carFingerprint, CP.carFw)
                                    if CP.flags & HyundaiFlags.NON_SCC else None)
@@ -409,7 +412,12 @@ class CarState(CarStateBase):
       else:
         self.isg_steer_grace_frames = 0
 
-    if not blended and (not self.CP.openpilotLongitudinalControl or camera_scc):
+    if self.use_escc:
+      self.escc_msg = escc.sample(cp)
+      if self.escc_msg is not None:
+        ret.stockAeb = escc.braking(self.escc_msg)
+        ret.stockFcw = bool(self.escc_msg["CF_VSM_Warn_SCC12"] or self.escc_msg["CF_VSM_Warn_FCA11"]) and not ret.stockAeb
+    elif not blended and (not self.CP.openpilotLongitudinalControl or camera_scc):
       if non_scc:
         if not flags & HyundaiFlags.NON_SCC_NO_FCA.value:
           fca_parser = cp if flags & HyundaiFlags.NON_SCC_RADAR_FCA.value else cp_cam
@@ -980,6 +988,8 @@ class CarState(CarStateBase):
       msgs.extend((name, 0) for name in {available_msg, enabled_msg, speed_msg})
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))
+    if self.use_escc:
+      msgs.append(("ESCC", 50))
     if CP.carFingerprint == CAR.GENESIS_G70 and CP.openpilotLongitudinalControl:
       msgs.extend((name, math.nan) for name in ("SCC11", "SCC12", "FCA11"))
     pt_signals = None
@@ -1021,6 +1031,9 @@ class CarState(CarStateBase):
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, 2),
     }
 
+    if self.use_escc:
+      parsers[Bus.pt].message_states[escc.ADDRESS].require_exact_size = True
+      parsers[Bus.pt].message_states[escc.ADDRESS].timeout_threshold = escc.MAX_AGE_NS
     if self.can_limit_sources:
       parsers[Bus.pt].message_states[0x544].require_exact_size = True
     if ray_pedal_enabled(CP):

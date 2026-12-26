@@ -223,6 +223,9 @@ class VehicleStartupPreferences:
     prepare_meb_stock(cp, self.disable_bolt_long or self.vw_stock_long)
     from opendbc.car.hyundai.software_cruise import prepare as prepare_hyundai_software_cruise
     prepare_hyundai_software_cruise(cp, self.hyundai_software_cruise)
+    if cp.brand == "hyundai":
+      from opendbc.car.hyundai import escc
+      cp = escc.prepare(cp, fingerprints, self.hyundai_software_cruise)
     from opendbc.car.subaru.software_cruise import prepare
     cp = prepare(cp, self.subaru_software_cruise)
     from opendbc.car.subaru.sng import prepare as prepare_sng

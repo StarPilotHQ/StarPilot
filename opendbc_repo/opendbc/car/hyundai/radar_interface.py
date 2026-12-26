@@ -5,6 +5,7 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import RadarInterfaceBase
+from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import (CAR, DBC, HyundaiFlags, HYUNDAI_MRR35_RADAR_DBC, HYUNDAI_MRR30_RADAR_DBC,
                                         HYUNDAI_GV70_RADAR_DBC, HYUNDAI_G90_RADAR_DBC, is_blended)
@@ -247,6 +248,14 @@ def radar_message_range(CP, camera_family: int = 0) -> tuple[int, int]:
 class RadarInterface(RadarInterfaceBase):
   def __init__(self, CP, *, camera_family: int = 0):
     super().__init__(CP)
+    self.use_escc = escc.selected(CP)
+    if self.use_escc:
+      self.rcp = CANParser(DBC[CP.carFingerprint][Bus.pt], [("ESCC", 50)], 0)
+      self.rcp.message_states[escc.ADDRESS].require_exact_size = True
+      self.rcp.message_states[escc.ADDRESS].timeout_threshold = escc.MAX_AGE_NS
+      self.trigger_msg = escc.ADDRESS
+      self.radar_off_can = False
+      return
     self.camera_family = camera_family
     self.updated_messages = set()
     self.start_addr, self.msg_count = radar_message_range(CP, camera_family)
@@ -271,6 +280,8 @@ class RadarInterface(RadarInterfaceBase):
     self.rcp = get_radar_can_parser(CP, camera_family)
 
   def update(self, can_strings):
+    if self.use_escc:
+      return escc.update_lead(self, can_strings)
     rr = self._update_radar(can_strings)
     if not self.i30_radar or self.radar_off_can:
       return rr

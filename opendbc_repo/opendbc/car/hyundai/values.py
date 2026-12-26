@@ -87,6 +87,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_ALT_BUTTONS = 32
   ALT_LIMITS = 64
   CANFD_LKA_STEER_MSG_ALT = 128
+  ESCC = 128  # classic radar-only safety mode
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CCNC = 1024
