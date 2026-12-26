@@ -136,6 +136,10 @@ class NidecInterceptor:
       if CS.out.aEgo > CarControllerParams.NIDEC_ACCEL_MAX:
         excess = np.interp(CS.out.aEgo, [CarControllerParams.NIDEC_ACCEL_MAX, ACCEL_MAX_TAKEOFF], [0., 1.])
         gas_mult *= 1. - weight * excess
-    self.command = float(np.clip(gas_mult * (gas * gas_factor - brake + wind_brake * wind_factor * 3.0 / 4.0),
+    drag = wind_brake * wind_factor * .75
+    if self.odyssey and gas <= 0.:
+      # Fade learned drag compensation to zero at the brake cutoff, including brake hysteresis.
+      drag = 0. if brake_applied else drag - brake * max(0., wind_factor * .75 - 1.)
+    self.command = float(np.clip(gas_mult * (gas * gas_factor - brake + drag),
                                  0.0, 1.0)) if CC.longActive else 0.0
     return self.command
