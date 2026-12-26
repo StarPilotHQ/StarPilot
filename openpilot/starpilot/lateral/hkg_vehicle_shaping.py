@@ -256,6 +256,10 @@ TUCSON_4TH_GEN_CENTER_TAPER_SPEED_WIDTH = 1.5
 
 TUCSON_4TH_GEN_FRICTION_THRESHOLD_GAIN = 0.28
 
+# Torque this EPS needs to hold a steady 1 m/s², relative to 1 / latAccelFactor
+TUCSON_CW020_FF_SPEED_BP = [6.0, 8.0, 10.0, 12.0, 15.0, 18.0]
+TUCSON_CW020_FF_SCALE_V = [1.55, 1.25, 1.15, 0.88, 0.67, 0.60]
+
 KIA_FORTE_BASE_LAT_ACCEL_FACTOR_MULT = 1.05
 
 KIA_FORTE_FF_REDUCTION_LEFT = 0.05
@@ -976,6 +980,9 @@ def _tucson_4th_gen_center_weights(desired_lateral_accel: float, v_ego: float) -
 def get_tucson_4th_gen_center_taper_scale(desired_lateral_accel: float, v_ego: float) -> float:
   speed_weight, center_weight = _tucson_4th_gen_center_weights(desired_lateral_accel, v_ego)
   return 1.0 - (TUCSON_4TH_GEN_CENTER_TAPER_MAX * speed_weight * center_weight)
+
+def get_tucson_cw020_ff_scale(v_ego: float) -> float:
+  return float(np.interp(v_ego, TUCSON_CW020_FF_SPEED_BP, TUCSON_CW020_FF_SCALE_V))
 
 def get_tucson_4th_gen_friction_threshold(v_ego: float, desired_lateral_accel: float = 0.0,
                                           desired_lateral_jerk: float = 0.0) -> float:
