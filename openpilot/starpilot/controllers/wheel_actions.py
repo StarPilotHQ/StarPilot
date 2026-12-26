@@ -25,6 +25,7 @@ KEYS = ("LKASButtonControl", "MainCruiseButtonControl", "DistanceButtonControl",
         "LongStarButtonControl", "VeryLongStarButtonControl", "LeftPaddleButtonControl")
 PADDLE_KEY = "LeftPaddleButtonControl"
 LIFETIME_NS = 250_000_000
+GM_DISTANCE_MENU_NS = 3_500_000_000
 SESSION = re.compile(r"[0-9a-f]{32}\Z")
 DELIVERED_ACTIONS = frozenset((1, 2, 6, 7, 8, 10, 11, 12, 13, 14, SCREEN_OFF_ACTION))
 DEFAULTS = {"DistanceButtonControl": 1, "VeryLongDistanceButtonControl": 6}
@@ -167,6 +168,7 @@ class WheelPublisher:
     self.paddle_armed = False
     self.last_heartbeat = 0
     self.checked_ns = 0
+    self.gm_distance_menu_until_ns = 0
     self.media_sample_state = None
     self.suppress_distance_release = False
     initial = capture(params) if params is not None else None
@@ -217,6 +219,7 @@ class WheelPublisher:
       self.cancel_tracker = ButtonTracker()
       self.main_tracker = ButtonTracker()
       self.mapping = None
+      self.gm_distance_menu_until_ns = 0
       self.paddle_held = self.paddle_armed = False
       return ()
     if not self.initial_axis_read:
@@ -227,6 +230,7 @@ class WheelPublisher:
       self.cancel_tracker = ButtonTracker()
       self.main_tracker = ButtonTracker()
       self.paddle_held = self.paddle_armed = False
+      self.gm_distance_menu_until_ns = 0
       self.drive, self.mapping = drive_id, mapping
     gestures = [(key_for(gesture), gesture) for gesture in self.tracker.observe(
       state, media if media is not None and ioniq6_media_eligible(cp) else None)]
@@ -280,10 +284,19 @@ class WheelPublisher:
         self.tracker = ButtonTracker()
         self.cancel_tracker = ButtonTracker()
         self.main_tracker = ButtonTracker()
+        self.gm_distance_menu_until_ns = 0
         self.mapping = current
         return ()
     if len(commands) > 1:
       return ()
+    if (commands and cp.brand == 'gm' and commands[0][0] in BUTTON_KEYS[Button.DISTANCE] and
+        commands[0][1] == ACTIONS["Cycle personality"]):
+      from opendbc.car.gm.values import GMFlags
+      if not cp.flags & GMFlags.NO_CAMERA:
+        # The first press opens the factory gap display. Repeats refresh it.
+        if now_ns >= self.gm_distance_menu_until_ns:
+          commands.clear()
+        self.gm_distance_menu_until_ns = now_ns + GM_DISTANCE_MENU_NS
     if not commands and now_ns - self.last_heartbeat >= 100_000_000:
       commands.append(("", 0))
       self.last_heartbeat = now_ns
