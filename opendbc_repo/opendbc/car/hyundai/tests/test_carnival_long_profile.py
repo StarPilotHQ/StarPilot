@@ -49,3 +49,26 @@ def test_takeover_health_binds_physical_sources_not_removed_scc():
   assert not parser.message_states[0x1A0].frequency > 0
   for address in (0x100,0x175,0xA0,0xEA):
     assert parser.message_states[address].frequency > 0
+
+
+def test_camera_scc_hybrid_long_aol():
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.generic_hda2_startup import carnival_long
+
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x130: 16, 0x1AA: 16, 0xFA: 8})
+  cp = CarInterface.get_params(CAR.KIA_CARNIVAL_HEV_4TH_GEN, fp, [], True, False, False)
+  assert cp.safetyConfigs[0].safetyParam == 0x42E
+  assert qualified_long(cp) and not qualified_long(cp, marked_only=True)
+  assert not carnival_long(cp)
+  cp.safetyConfigs[0].safetyParam = 0xC2E
+  assert not qualified_long(cp)
+  cp.alternativeExperience = 32
+  assert qualified_long(cp, marked_only=True) and not carnival_long(cp)
+  for word in (0x42E, 0xC0E, 0xC2C, 0x2C2E, 0x28B6):
+    cp.safetyConfigs[0].safetyParam = word
+    assert not qualified_long(cp)
+  cp.safetyConfigs[0].safetyParam = 0xC2E
+  cp.flags ^= HyundaiFlags.CANFD_ALT_BUTTONS.value
+  assert not qualified_long(cp)

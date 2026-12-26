@@ -207,7 +207,14 @@ def qualified_long(cp, *, marked_only=False):
     if word != 0x20B0:
       return False
   elif cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
-    if word != 0x20B2 or not cp.alphaLongitudinalAvailable:
+    if not cp.alphaLongitudinalAvailable:
+      return False
+    # The camera-SCC HEV uses the Carnival alternate RESUME bit only with stock cruise.
+    if (word == 0x242A and len(cp.safetyConfigs) == 1 and
+        cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.HYBRID | HyundaiFlags.CCNC |
+                     HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ALT_BUTTONS)):
+      word = 0x42A
+    elif word != 0x20B2:
       return False
   elif cp.carFingerprint in GENERIC_HDA2_CARS:
     if word is None or not cp.alphaLongitudinalAvailable:
