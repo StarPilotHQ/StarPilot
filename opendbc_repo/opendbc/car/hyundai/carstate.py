@@ -934,6 +934,8 @@ class CarState(CarStateBase):
       msgs.extend((name, 0) for name in {available_msg, enabled_msg, speed_msg})
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))
+    if CP.carFingerprint == CAR.GENESIS_G70 and CP.openpilotLongitudinalControl:
+      msgs.extend((name, math.nan) for name in ("SCC11", "SCC12", "FCA11"))
     pt_signals = None
     g90_long = CP.carFingerprint == CAR.GENESIS_G90 and CP.openpilotLongitudinalControl
     if (g90_long or (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl)) and not (

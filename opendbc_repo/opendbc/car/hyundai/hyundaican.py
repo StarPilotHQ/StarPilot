@@ -16,6 +16,9 @@ _LEGACY_FCA_EXCLUDED = int(HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC)
 
 
 def uses_legacy_fca11(CP):
+  if CP.carFingerprint == CAR.GENESIS_G70:
+    from opendbc.car.hyundai.legacy_long_aol import qualified
+    return qualified(CP)
   radar = _LEGACY_FCA_RADARS.get(CP.carFingerprint)
   if radar is None:
     return False
@@ -249,7 +252,8 @@ def create_acc_commands(packer, enabled, accel, upper_jerk, idx, hud_control, se
                         JerkUpperLimit=upper_jerk * 0.1)
   if lead_data is not None:
     scc14_values.update(ObjGap=lead_data.object_gap, ObjDistStat=lead_data.object_rel_gap)
-  commands.append(packer.make_can_msg("SCC14", 0, scc14_values))
+  if CP.carFingerprint != CAR.GENESIS_G70:
+    commands.append(packer.make_can_msg("SCC14", 0, scc14_values))
 
   # Only send FCA11 on cars where it exists on the bus
   # On Camera SCC cars, FCA11 is not disabled, so we forward stock FCA11 back to the car forward hooks
@@ -287,7 +291,7 @@ def create_acc_opt(packer, CP):
 
   # TODO: this needs to be detected and conditionally sent on unsupported long cars
   # On Camera SCC cars, FCA12 is not disabled, so we forward stock FCA12 back to the car forward hooks
-  if not (CP.flags & HyundaiFlags.CAMERA_SCC):
+  if CP.carFingerprint != CAR.GENESIS_G70 and not (CP.flags & HyundaiFlags.CAMERA_SCC):
     fca12_values = {
       "FCA_DrvSetState": 2,
       "FCA_USM": 1, # AEB disabled

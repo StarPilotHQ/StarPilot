@@ -20,7 +20,31 @@ from openpilot.selfdrive.car.card import Car
 from openpilot.starpilot.aol.tests.test_classic_long_profiles import params as classic_params
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 
-CARS = (CAR.GENESIS_G90, CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID, CAR.GENESIS_G80)
+CARS = (CAR.GENESIS_G90, CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID, CAR.GENESIS_G80, CAR.GENESIS_G70)
+
+
+def g70_params(*, radar=True, release=False, extra=None):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.legacy_long_aol import G70_RADAR
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x38D: 8, 0x420: 8, 0x421: 8, 0x4F1: 4, 0x50C: 8})
+  fp[2][0x340] = 8
+  if extra is not None:
+    fp[0][extra] = 8
+  fw = [structs.CarParams.CarFw(ecu="fwdRadar", address=0x7D0, fwVersion=G70_RADAR)] if radar else []
+  cp = CarInterface.get_params(CAR.GENESIS_G70, fp, fw, True, release, False)
+  cp.carFw = fw
+  return cp
+
+
+def test_g70_stock_and_unverified_profiles():
+  from opendbc.car.hyundai.legacy_long_aol import candidate
+  stock = g70_params()
+  assert stock.alphaLongitudinalAvailable and candidate(stock, requested=False) is None
+  assert stock.pcmCruise and not stock.openpilotLongitudinalControl
+  for cp in (g70_params(radar=False), g70_params(release=True), g70_params(extra=0x389), g70_params(extra=0x483)):
+    assert not cp.alphaLongitudinalAvailable and candidate(cp, requested=True) is None
+    assert cp.pcmCruise and not cp.openpilotLongitudinalControl
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -99,7 +123,8 @@ def test_actual_card_defers_classic_disable_until_inactive_producers_are_ready(i
     for key in ('OpenpilotEnabledToggle', 'AlwaysOnLateral', 'AlphaLongitudinalEnabled'):
       saved.put_bool(key, True, block=True)
     holder = VehicleStartupOwner()
-    prepared = holder.prepare(classic_params(identity, lda=True), CarInterface, (list, send), requested=True, admission=admitted, defer_until_controls=True)
+    stock = g70_params() if identity == CAR.GENESIS_G70 else classic_params(identity, lda=True)
+    prepared = holder.prepare(stock, CarInterface, (list, send), requested=True, admission=admitted, defer_until_controls=True)
     owner = holder.owner
     assert owner is not None
     owner.clock, owner.keeper_factory = lambda: now[0] / 1e9, ManualKeeper
@@ -152,6 +177,8 @@ def test_actual_card_defers_classic_disable_until_inactive_producers_are_ready(i
       for tick in range(401, 411):
         now[0] += 10_000_000
         frames = classic_frames(card.CI, tick)
+        if identity == CAR.GENESIS_G70:
+          frames = [frame for frame in frames if frame[0] not in (0x38D, 0x420, 0x421)]
         state = card.CI.update([(now[0], frames)])
         native.set_timer(tick * 10_000)
         for a, d, b in frames:
@@ -168,7 +195,17 @@ def test_actual_card_defers_classic_disable_until_inactive_producers_are_ready(i
       with patch.object(card, 'publish_sendcan', side_effect=publish):
         card.controls_update(state, command, initialize_only=True)
       assert {0x420, 0x421} <= {a for a, _, b in captured if b == 0}
+      if identity == CAR.GENESIS_G70:
+        assert not {0x389, 0x483} & {addr for addr, _, _ in captured}
+        fca = next(dat for addr, dat, _ in captured if addr == 0x38D)
+        assert not sum(sum(divmod(byte, 16)) for byte in fca) % 16
+        assert not fca[1] and not fca[2] & 0x10 and not fca[3] & 0x80
       assert owner.handed_off and now[0] - disabled_at < 300_000_000
+      if identity == CAR.GENESIS_G70:
+        now[0] += 10_000_000
+        card.CI.update([(now[0], [(0x38D, bytes.fromhex("00008800000000b5"), 0)])])
+        assert not owner.sources_current(card.CI, now[0])
+        assert owner.radar_conflict
       assert not native.get_controls_allowed() and native.aol_get_permission_mask() == 0
       assert card.CP.to_dict() == before
     finally:

@@ -5,7 +5,7 @@ import time
 
 from opendbc.car import Bus
 from opendbc.can.parser import MAX_BAD_COUNTER
-from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.ecu_startup import Outcome, PreparedParams
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup
 from opendbc.car.hyundai.g90_startup import G90Startup
@@ -24,6 +24,7 @@ class LegacyLongStartup(G90Startup):
       raise ValueError('Legacy LONG candidate differs from exact stock configuration')
     ContinuousECUStartup.__init__(self, cp, callbacks, address=0x7d0, bus=0, label='Legacy LONG')
     self.stock_cp = stock_cp.as_reader().as_builder()
+    self.radar_conflict = False
 
   def continuity_required(self):
     return required(self.cp)
@@ -43,6 +44,25 @@ class LegacyLongStartup(G90Startup):
     if not ci.CS.out.canValid or ci.CS.out.canTimeout:
       return False
     parser = ci.can_parsers[Bus.pt]
+    if ci.CP.carFingerprint == CAR.GENESIS_G70:
+      if self.radar_conflict:
+        return False
+      # Verify live stock sources before requesting takeover, then require three quiet periods.
+      for addr in (0x420, 0x421, 0x38D):
+        source = parser.message_states.get(addr)
+        if source is None or not source.timestamps:
+          return False
+        last = source.timestamps[-1]
+        if self.outcome is Outcome.PENDING:
+          if not 0 <= now_ns - last < 60_000_000:
+            return False
+        elif last > self.floor_ns:
+          self.radar_conflict = True
+          if self.keeper is not None:
+            self.keeper.event.set()
+          return False
+      if self.outcome is Outcome.SENT_UNCONFIRMED and now_ns - self.floor_ns < 60_000_000:
+        return False
     gas = 'E_EMS11' if ci.CP.flags & HyundaiFlags.HYBRID else 'EMS16'
     for name in (gas, 'WHL_SPD11', 'TCS13', 'MDPS12', 'CLU11'):
       source = parser.message_states.get(parser.dbc.name_to_msg[name].address)

@@ -476,6 +476,14 @@ class CarInterface(CarInterfaceBase):
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
       ret.alphaLongitudinalAvailable = not is_release and topology_owned(ret)
+      if candidate == CAR.GENESIS_G70:
+        from opendbc.car.hyundai.legacy_long_aol import g70_radar_matches
+        ret.alphaLongitudinalAvailable &= (
+          g70_radar_matches(car_fw) and fingerprint[2].get(0x340) == 8 and fingerprint[0].get(0x4F1) == 4 and
+          all(fingerprint[0].get(addr) == 8 for addr in (0x38D, 0x420, 0x421, 0x50C)) and
+          not any(addr in fingerprint[0] for addr in (0x389, 0x483)) and
+          not any(addr in fingerprint[2] for addr in (0x38D, 0x420, 0x421))
+        )
 
     from opendbc.car.hyundai.gv60_startup import select_profile as gv60_select_profile
     gv60_select_profile(ret, is_release=is_release)
