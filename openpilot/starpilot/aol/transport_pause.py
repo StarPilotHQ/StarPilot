@@ -1531,6 +1531,9 @@ class TransportPauseFeedback(HondaTransportPause):
         axis.faultEventMonoTime == int(sm.logMonoTime['onroadEvents'])):
         from openpilot.starpilot.car.gm.aol import main_off_idle_native_baseline
         main_off = main_off_idle_native_baseline(cp, cs, axis, native, sm['onroadEvents'], producer=intent_producer_session)
+        if brand == 'ford':
+          from openpilot.starpilot.car.ford.aol import main_off_idle_native_baseline as ford_main_off_idle
+          main_off = ford_main_off_idle(cp, cs, axis, native, sm['onroadEvents'], producer=intent_producer_session)
         if brand == 'hyundai':
           from openpilot.starpilot.car.hyundai.aol import _mixed_hda2_stock
           # Clear withdrawal only at verified MAIN-off idle before next press. No arming or native grant.
