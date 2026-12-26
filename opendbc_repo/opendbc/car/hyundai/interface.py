@@ -492,7 +492,7 @@ class CarInterface(CarInterfaceBase):
       ret.alphaLongitudinalAvailable = False
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
-      ret.radarUnavailable = True
+      ret.radarUnavailable = not camera_radar_track_family(ret, fingerprint, car_fw)
       ret.autoResumeSng = False
       ret.flags &= ~HyundaiFlags.SEND_LFA.value
       ret.minSteerSpeed = 0.0
