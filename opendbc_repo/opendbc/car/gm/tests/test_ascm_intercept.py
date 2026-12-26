@@ -46,6 +46,10 @@ class TestAscmIntercept(unittest.TestCase):
                 packer.make_can_msg('ASCMLKASteeringCmd', 2, {}),
                 packer.make_can_msg('ASCMActiveCruiseControlStatus', 2, {}),
                 packer.make_can_msg('AEBCmd', 2, {})]
+    if ci.CP.safetyConfigs[0].safetyParam == 0xE403:
+      sensor = bytes([1, 55, 2, 88, tick % 16])
+      packets += [(0x201, sensor + bytes([gmcan.pedal_crc(sensor)]), 0), (0xF1, bytes(6), 0),
+                  (0x2FF, bytes([1, 0, 0, 0]), 0)]
     eps_packets = []
     if (tick % 10 == 0 if emit_eps is None else emit_eps) and not eps_missing:
       pscm = packer.make_can_msg('PSCMStatus', 0, {'LKATorqueDeliveredStatus': status,
@@ -91,6 +95,31 @@ class TestAscmIntercept(unittest.TestCase):
       cs = self.authority_frame(ci, packer, tick, status=0)
     self.assertTrue(cs.steerFaultTemporary)
     self.assertTrue(authority.latched)
+
+  def test_volt_ascm_pedal_cancel_delayed_inactive_status(self):
+    from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
+
+    cp = volt_ascm_pedal_params(be=False, sascm=True)
+    self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xE403)
+    for recovered in (True, False):
+      with self.subTest(recovered=recovered):
+        ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+        authority = ci.CS.steering_authority
+        for tick in range(30):
+          self.authority_frame(ci, packer, tick)
+        self.assertTrue(authority.seen_active)
+        # Cancel held for 180 ms. The EPS still reports active through the release.
+        for tick in range(30, 60):
+          self.authority_frame(ci, packer, tick, button=CruiseButtons.CANCEL if tick < 48 else CruiseButtons.UNPRESS,
+                               active=tick != 51)
+          self.assertTrue(authority.cancel_pause_ns)
+        for tick in range(60, 96):
+          status = 1 if tick < 70 or recovered and tick >= 80 else 0
+          cs = self.authority_frame(ci, packer, tick, status=status)
+          if tick < 90:
+            self.assertFalse(cs.steerFaultTemporary)
+        self.assertEqual(authority.latched, not recovered)
+        self.assertEqual(authority.seen_active, recovered)
 
   def test_volt_steering_loss_requires_driver_rearm(self):
     for reset in ('regen', 'brake', 'cancel', 'set', 'main'):
