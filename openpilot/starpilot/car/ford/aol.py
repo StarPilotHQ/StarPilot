@@ -99,6 +99,26 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
     return False
 
 
+def main_off_idle_native_baseline(cp, cs, axis, native, events, *, producer):
+  """MAIN off leaves no axis to acknowledge. A verified idle ends a prior transport fault, never arms or grants."""
+  from openpilot.cereal import log
+  gears = structs.CarState.GearShifter
+  return bool(qualified(cp, marked_only=True) and cs.canValid and not cs.canTimeout and
+    not cs.cruiseState.available and not cs.cruiseState.enabled and not cs.buttonEvents and
+    not cs.steerFaultTemporary and not cs.steerFaultPermanent and not cs.accFaulted and not cs.vehicleSensorsInvalid and
+    not cs.steeringDisengage and not cs.doorOpen and not cs.seatbeltUnlatched and
+    cs.gearShifter in (gears.drive, gears.sport, gears.low) and
+    producer and str(axis.intentProducerSessionId) == producer and str(axis.mode) == 'off' and
+    not axis.desiredLateral and not axis.desiredLongitudinal and not axis.lateralActive and not axis.longitudinalActive and
+    native is not None and native.pandaInventory and
+    not native.requestedLateral and not native.lateralAllowed and
+    not native.requestedLongitudinal and not native.longitudinalAllowed and
+    not any(event.immediateDisable or event.softDisable or event.userDisable and not (
+      event.name in (log.OnroadEvent.EventName.wrongCarMode, log.OnroadEvent.EventName.pcmDisable) or
+      event.name == log.OnroadEvent.EventName.pedalPressed and (cs.brakePressed or cs.regenBraking))
+      for event in events))
+
+
 def ordinary_axis_request_allowed(cp, cs):
   return qualified(cp, marked_only=True) and cs.canValid and not cs.canTimeout and not cs.steerFaultPermanent
 
