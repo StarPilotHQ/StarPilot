@@ -115,7 +115,8 @@ def stock_alert(kind):
     alert = Alert('Brake Now', 'Pedal-less ACC canceled', log.SelfdriveState.AlertStatus.critical,
                   log.SelfdriveState.AlertSize.mid, Priority.HIGHEST, VisualAlert.brakePressed,
                   log.SelfdriveState.AudibleAlert.warningImmediate, 2.0)
-    alert.event_type = ET.WARNING
+    # Keep the two-second brake warning visible after the cruise disable.
+    alert.event_type = ET.PERMANENT
   elif kind == 'notArmed':
     alert = NormalPermanentAlert('Arm Stock Cruise to Enable Speed Control')
     alert.event_type = ET.PERMANENT
