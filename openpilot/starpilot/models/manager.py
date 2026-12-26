@@ -882,7 +882,9 @@ class ModelManager:
       raise ModelError("Unknown model action")
 
   def _refresh_jetlink(self) -> None:
-    if self.jetlink is None or not self.jetlink.chooses_big():
+    with self.lock:
+      owner = self.jetlink_owner()
+    if not owner.chooses_big():
       return
     try:
       from jetlink.registry.index import fetch_index
