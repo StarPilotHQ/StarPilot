@@ -25,6 +25,9 @@ button_crc = mk_crc8_fun(CRC8J1850, init_crc=0x97, xor_out=0x97)
 
 
 class Adjustment:
+  step_ns = STEP_NS
+  adjustment_ns = ADJUSTMENT_NS
+
   def __init__(self, *, retry_missed_step=False):
     self.retry_missed_step = retry_missed_step
     self.retried = False
@@ -60,7 +63,7 @@ class Adjustment:
     elif self.identity != identity:
       self.identity = None
       return None
-    if now > self.last_action + ADJUSTMENT_NS or speed not in (self.expected, self.previous):
+    if now > self.last_action + self.adjustment_ns or speed not in (self.expected, self.previous):
       self.identity = None
       return None
     expired = self.awaiting and now > self.sent_at + ACK_NS
@@ -79,7 +82,7 @@ class Adjustment:
     if not retry:
       self.awaiting = False
       self.previous = speed
-    if not send_window or now - self.sent_at < STEP_NS:
+    if not send_window or now - self.sent_at < self.step_ns:
       return None
     # A wheel counter batched with SCC can be about to roll over before SET reaches Panda.
     # Prefer a separate wheel sample, but bound the wait when both 50 Hz streams stay aligned.
@@ -181,6 +184,9 @@ def configure(card):
       read_saved(card.params, 'SafeMode', 8) not in ((None, True), (b'0', True))):
     return None
   card.CP.safetyConfigs[owner].safetyParam |= STOCK_SLC_MARKER
+  if card.CP.carFingerprint == CAR.HYUNDAI_I30_2026:
+    from openpilot.starpilot.car.hyundai.i30_stock_slc import I30Adjustment
+    return I30Adjustment()
   return Adjustment(retry_missed_step=(card.CP.carFingerprint == CAR.HYUNDAI_IONIQ_5 and
                                       card.CP.alternativeExperience == 0 and
                                       card.CP.safetyConfigs[owner].safetyParam == 0x1811))

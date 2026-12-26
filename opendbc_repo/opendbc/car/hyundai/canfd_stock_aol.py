@@ -3,7 +3,9 @@
 from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.canfd_owner import STOCK_SLC_BASE_WORDS, STOCK_SLC_WORDS, config_index, stock_cruise_base_param
+from opendbc.car.hyundai.canfd_owner import STOCK_SLC_BASE_WORDS, STOCK_SLC_MARKER, STOCK_SLC_WORDS, config_index, stock_cruise_base_param
+
+I30_STOCK_WORD = 0x6200  # classic camera SCC factory cruise
 
 # Integer masks avoid constructing IntFlag objects in live 100 Hz admission checks.
 _FLAG_CANFD = HyundaiFlags.CANFD.value
@@ -114,6 +116,11 @@ def qualified(cp, *, marked_only=False):
 
 
 def stock_slc_owner(cp):
+  if cp is not None and cp.brand == 'hyundai' and cp.carFingerprint == CAR.HYUNDAI_I30_2026:
+    i30 = (cp.pcmCruise and not cp.openpilotLongitudinalControl and cp.alternativeExperience == 0 and
+           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.hyundai and
+           cp.safetyConfigs[0].safetyParam in (I30_STOCK_WORD, I30_STOCK_WORD | STOCK_SLC_MARKER))
+    return 0 if i30 else None
   if cp is None or cp.brand != 'hyundai' or not cp.pcmCruise or cp.openpilotLongitudinalControl:
     return None
   word = _base_word(cp)
@@ -130,6 +137,8 @@ def stock_slc_eligible(cp):
 
 def stock_slc_selected(cp):
   owner = stock_slc_owner(cp)
+  if owner is not None and cp.carFingerprint == CAR.HYUNDAI_I30_2026:
+    return cp.safetyConfigs[owner].safetyParam == I30_STOCK_WORD | STOCK_SLC_MARKER
   return owner is not None and cp.safetyConfigs[owner].safetyParam in STOCK_SLC_WORDS
 
 
