@@ -42,7 +42,7 @@ def params(identity, alpha=False, present=False, pedal=False, removed=False, met
 def fixture(identity, removed=False, metric=False, alpha=False, present=False):
   cp = params(identity, removed=removed, metric=metric, alpha=alpha, present=present)
   ci = CarInterface(cp)
-  ci.CC.bolt_cc_metric = metric
+  ci.CC.gm_cc_metric = metric
   return cp, ci, CANPacker(DBC[identity][Bus.pt])
 
 

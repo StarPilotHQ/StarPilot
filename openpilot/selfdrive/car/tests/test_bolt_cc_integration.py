@@ -63,7 +63,7 @@ class TestBoltCcControls(unittest.TestCase):
         ci.CC.frame = 104
         with patch('openpilot.selfdrive.car.card.time.monotonic', return_value=1.001):
           card.controls_update(out, cc.as_reader())
-        self.assertEqual(ci.CC.bolt_cc_metric, initial)
+        self.assertEqual(ci.CC.gm_cc_metric, initial)
         frames = card.publish_sendcan.call_args.args[0]
         buttons = [m for m in frames if m[0] == 0x1e1]
         self.assertEqual(len(buttons), 0 if initial else 1)
@@ -75,7 +75,7 @@ class TestBoltCcControls(unittest.TestCase):
         self.assertEqual(card.is_metric, not initial)
         with patch('openpilot.selfdrive.car.card.time.monotonic', return_value=1.002):
           card.controls_update(out, cc.as_reader())
-        self.assertEqual(ci.CC.bolt_cc_metric, not initial)
+        self.assertEqual(ci.CC.gm_cc_metric, not initial)
 
   def test_actual_longcontrol_bolt_policy_and_pedal_neighbor(self):
     from opendbc.car import structs

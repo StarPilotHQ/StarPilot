@@ -78,7 +78,7 @@ class TestGMControlsStartup(unittest.TestCase):
     from opendbc.car.gm.fingerprints import FINGERPRINTS
     from opendbc.car.gm.values import ORDINARY_CC_WORD, XT5_CC_WORD, is_ordinary_cc_profile, is_ordinary_cc_stock_profile
     identities = (CAR.CADILLAC_CT6_CC, CAR.CADILLAC_XT5_CC, CAR.CHEVROLET_EQUINOX_CC,
-                  CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.CHEVROLET_MALIBU_CC)
+                  CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TAHOE_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.CHEVROLET_MALIBU_CC)
     for identity, disable in itertools.product(identities, (False, True)):
       with self.subTest(identity=identity, disable=disable), OpenpilotPrefix(), \
            patch.dict(os.environ, {'SIMULATION': '1'}):

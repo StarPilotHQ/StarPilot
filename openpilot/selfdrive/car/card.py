@@ -65,7 +65,6 @@ from opendbc.car.gm.aol import qualified_gm
 from openpilot.starpilot.aol.vehicle import native_bootstrap_supported
 from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
 from opendbc.car.gm.ordinary_cc import control_transport_required as gm_cc_transport_required
-from opendbc.car.gm.values import is_volt_cc_longitudinal
 from openpilot.starpilot.curve_speed.status import observation as curve_observation
 from openpilot.starpilot.longitudinal.toyota_output_policy import CLOCK_PAIR_MAX_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.longitudinal.cruise_intervals import read_cruise_intervals
@@ -352,9 +351,10 @@ class Car(VehicleKeepalive):
     self.volt_cc_selected = gm_cc_transport_required(self.CP)
     self.volt_cc_boot_offset_ns = None
     self.volt_cc_source_floor_ns = 0
-    volt_cc_services = (('deviceState',) if self.volt_cc_selected else ()) + (
-      ('longitudinalPlan',) if is_volt_cc_longitudinal(self.CP) else ())
-    missing_cc_services = [name for name in volt_cc_services if name not in subscribed_services]
+    gm_cc_buttons = getattr(self.CI.CC, "gm_cc_buttons", False)
+    gm_cc_services = (('deviceState',) if self.volt_cc_selected else ()) + (
+      ('longitudinalPlan',) if gm_cc_buttons else ())
+    missing_cc_services = [name for name in gm_cc_services if name not in subscribed_services]
     if missing_cc_services:
       subscribed_services.extend(missing_cc_services)
       self.sm = messaging.SubMaster(subscribed_services, ignore_alive=missing_cc_services, ignore_valid=missing_cc_services,
@@ -1539,16 +1539,16 @@ class Car(VehicleKeepalive):
         return False
     self.volt_cc_drive_id = drive_id
     self.volt_cc_now_boot_ns = boot_ns
-    self.volt_cc_now_mono_ns = now_ns
+    self.gm_cc_now_mono_ns = now_ns
     return True
 
-  def volt_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
+  def gm_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
     sm = self.sm
     name = 'longitudinalPlan'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
       return False
     source_ns, receipt_ns = int(sm.logMonoTime[name]), int(sm.recv_time[name] * 1e9)
-    now_ns = self.volt_cc_now_mono_ns
+    now_ns = self.gm_cc_now_mono_ns
     if not after_ns < source_ns <= sm.logMonoTime['carControl'] or not source_ns <= receipt_ns <= now_ns:
       return False
     if now_ns - source_ns > 150_000_000:
@@ -1563,12 +1563,12 @@ class Car(VehicleKeepalive):
         return False
     return bool(plan.shouldStop or source in ('lead0', 'lead1', 'lead2', 'e2e'))
 
-  def volt_cc_curve_ceiling(self, after_ns: int):
+  def gm_cc_curve_ceiling(self, after_ns: int):
     sm = self.sm
     name = 'slcState'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
       return None
-    now_ns = self.volt_cc_now_mono_ns
+    now_ns = self.gm_cc_now_mono_ns
     if not after_ns < sm.logMonoTime[name] <= now_ns:
       return None
     state = sm[name]
@@ -1624,22 +1624,22 @@ class Car(VehicleKeepalive):
         return
       if physical.button_credit_ns - self.volt_cc_boot_offset_ns <= max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns):
         self.CI.CC.volt_cc_consumed_source_ns = physical.button_credit_ns
-      self.CI.CC.volt_cc_metric = self.is_metric
-      after_ns = max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns)
-      self.CI.CC.volt_cc_speed_ceiling_mps = (slc_physical.active_ceiling(
-        self.sm, self.volt_cc_now_mono_ns,
+
+    if getattr(self.CI.CC, 'gm_cc_buttons', False):
+      controller = self.CI.CC
+      controller.gm_cc_metric = self.is_metric
+      if self.volt_cc_selected:
+        after_ns = max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns)
+      else:
+        self.gm_cc_now_mono_ns = time.monotonic_ns()
+        after_ns = self.volt_cc_source_floor_ns
+      ceiling = (slc_physical.active_ceiling(
+        self.sm, self.gm_cc_now_mono_ns,
         after_ns=max(after_ns, getattr(self, 'slc_source_floor_ns', 0)))
         if getattr(self, 'slc_control_enabled', False) else None)
-      if getattr(self.CI.CC, 'volt_cc_long', False):
-        controller = self.CI.CC
-        curve_ceiling = self.volt_cc_curve_ceiling(after_ns)
-        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns, CS, curve_ceiling)
-        if curve_ceiling is not None:
-          slc_ceiling = controller.volt_cc_speed_ceiling_mps
-          controller.volt_cc_speed_ceiling_mps = curve_ceiling if slc_ceiling is None else min(slc_ceiling, curve_ceiling)
-
-    if getattr(self.CI.CC, "bolt_cc_profile", False):
-      self.CI.CC.bolt_cc_metric = self.is_metric
+      curve = self.gm_cc_curve_ceiling(after_ns)
+      controller.gm_cc_adjustment_active = self.gm_cc_plan_adjustment(after_ns, CS, curve)
+      controller.gm_cc_speed_ceiling_mps = curve if ceiling is None else ceiling if curve is None else min(ceiling, curve)
 
     from opendbc.car.hyundai.generic_hda2_startup import GenericHDA2Startup
     from opendbc.car.hyundai.ecu_startup import Outcome

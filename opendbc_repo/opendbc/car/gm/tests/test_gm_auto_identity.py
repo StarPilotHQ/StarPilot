@@ -6,6 +6,7 @@ from opendbc.car.gm.tests import test_bolt_auto_fingerprint_pure as fingerprint_
 
 
 EXPECTED = {
+  'gm.CHEVROLET_TAHOE_CC': 'b95dc442eb396d964fc303389dfefe689f518cb67d40db852fd16d5edb70d1ee',
   'gm.CHEVROLET_BOLT_CC_2017': '84a0177d0dfb1e3710a4e7b8abdb8fbbc4407c5596c1a14f10071c387279c03d',
   'gm.CHEVROLET_EQUINOX_CC': 'c9f20c9e63f76d1270d315775088e68b6b11f0472f18283164e887fe328cd0f7',
   'gm.CHEVROLET_SUBURBAN_CC': '7ce113446702764109bdad71e722479017d2d1fbf9bd73d68d540db9404d0e37',

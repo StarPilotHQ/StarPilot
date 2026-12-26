@@ -3,7 +3,8 @@ import numpy as np
 
 from opendbc.car.gm.tests.test_ascm_intercept import params
 from opendbc.car.gm.values import CAR, ORDINARY_CC_CAR, XT5_CC_WORD, is_ordinary_cc_profile, CruiseButtons, GMFlags
-from opendbc.car.gm.ordinary_cc import button_request, ButtonCadence, policy_for
+from opendbc.car.gm.cc_longitudinal import gm_cc_button_request
+from opendbc.car.gm.ordinary_cc import ButtonCadence, policy_for
 from opendbc.car.gm.feature_capabilities import longitudinal_supported
 from opendbc.car.gm.lateral import lane_centering_supported
 from opendbc.car.gm.aol import qualified_gm
@@ -89,7 +90,7 @@ class TestOrdinaryCc(unittest.TestCase):
       self.assertEqual(cp.safetyConfigs[0].safetyModel, structs.CarParams.SafetyModel.noOutput)
 
   def test_actual_final_configuration_and_shared_owners(self):
-    self.assertEqual(len(ORDINARY_CC_CAR), 8)
+    self.assertEqual(len(ORDINARY_CC_CAR), 9)
     for identity in ORDINARY_CC_CAR:
       for release in (False, True):
         for alpha in (False, True):
@@ -152,9 +153,27 @@ class TestOrdinaryCc(unittest.TestCase):
       self.assertTrue(states[0].canValid, identity)
       self.assertTrue(states[1].canValid, identity)
 
+  def test_no_lead_deadzone_at_max(self):
+    from opendbc.car.gm.bolt_cc import BoltCcOwner, BoltCcProfile, IDS
+    for metric in (False, True):
+      for accel, cap, lead, expected in (
+        (-.25, 100., False, CruiseButtons.INIT),
+        (.5, 100., False, CruiseButtons.INIT),
+        (-.5, 100., True, CruiseButtons.DECEL_SET),
+        (-.25, 90., False, CruiseButtons.DECEL_SET),
+        (.5, 105., False, CruiseButtons.RES_ACCEL),
+        (-1., 100., True, CruiseButtons.DECEL_SET),
+      ):
+        args = (100. / 3.6, 100. / 3.6, accel)
+        self.assertEqual(gm_cc_button_request(*args, cap, lead, metric, min_enable=10.73)[0], expected)
+        for identity in IDS:
+          owner = BoltCcOwner(BoltCcProfile(identity))
+          self.assertEqual(owner.request(*args, metric, cruise_kph=cap, adjustment_active=lead)[0], expected)
+      self.assertEqual(gm_cc_button_request(11., 11., -2., 39.6, False, metric, min_enable=10.73)[0], CruiseButtons.CANCEL)
+
   def test_button_request_and_observed_counter_burst(self):
-    self.assertEqual(button_request(20, 19, .4, 10.72896, True)[0], CruiseButtons.RES_ACCEL)
-    self.assertEqual(button_request(20, 22, -.4, 10.72896, True)[0], CruiseButtons.DECEL_SET)
+    self.assertEqual(gm_cc_button_request(20, 19, .4, 0., False, True, min_enable=10.72896)[0], CruiseButtons.RES_ACCEL)
+    self.assertEqual(gm_cc_button_request(20, 22, -.4, 0., False, True, min_enable=10.72896)[0], CruiseButtons.DECEL_SET)
     cadence = ButtonCadence(True)
     self.assertFalse(cadence.ready(30, 0, CruiseButtons.RES_ACCEL, .2))
     self.assertTrue(cadence.ready(31, 0, CruiseButtons.RES_ACCEL, .2))
@@ -492,7 +511,7 @@ class TestOrdinaryCc(unittest.TestCase):
         card.volt_cc_source_floor_ns = 0
         with patch.object(card, 'volt_cc_control_current', return_value=True):
           card.controls_update(structs.CarState(canValid=False), structs.CarControl())
-        self.assertTrue(ci.CC.volt_cc_metric)
+        self.assertTrue(ci.CC.gm_cc_metric)
 
 
 def malibu_hybrid_params(*, pedal=False, removed=False, alternate=False, radar=False, release=False):

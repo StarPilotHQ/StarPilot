@@ -1,25 +1,10 @@
-"""Ordinary conventional-cruise button law and observed-counter cadence."""
+"""Conventional-cruise transport and observed-counter cadence."""
 
 from dataclasses import dataclass
 
-from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.values import CAR, CruiseButtons, is_ordinary_cc_profile, is_volt_cc_longitudinal, malibu_hybrid_profile
 from opendbc.car.gm.longitudinal import GMOrdinaryLongitudinalPolicy, _GMDefaultStopPolicy
 from opendbc.car.gm.cc_longitudinal import VoltCcEvidence
-
-
-def button_request(speed, stock_speed, accel, min_enable, metric):
-  units = CV.MS_TO_KPH if metric else CV.MS_TO_MPH
-  stock = int(round(stock_speed * units))
-  desired = int(round((speed * 1.01 + 3 * accel) * units))
-  rate = 1.0 if abs(accel) <= .15 else .2
-  if min_enable - desired / units > 3.25:
-    return CruiseButtons.CANCEL, rate, 0
-  if desired < stock and stock > min_enable * units + 1:
-    return CruiseButtons.DECEL_SET, rate, stock - 1
-  if desired > stock:
-    return CruiseButtons.RES_ACCEL, rate, stock + 1
-  return CruiseButtons.INIT, rate, stock
 
 
 class ButtonCadence:

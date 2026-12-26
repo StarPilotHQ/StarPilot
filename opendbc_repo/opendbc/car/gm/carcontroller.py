@@ -20,8 +20,8 @@ from opendbc.car.gm.conventional_pedal_command import ConventionalPedalCommand
 from opendbc.car.gm.aol import lateral_request as aol_lateral_request, qualified_gm
 from opendbc.car.gm.conventional_pedal import (sources_current as conventional_pedal_sources_current,
                                                cancel_sources_current as conventional_pedal_cancel_sources_current)
-from opendbc.car.gm.ordinary_cc import PhysicalObservation, ButtonCadence, button_request as ordinary_button_request
-from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, button_request, volt_cc_forward_gear
+from opendbc.car.gm.ordinary_cc import PhysicalObservation, ButtonCadence
+from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, gm_cc_button_request, volt_cc_forward_gear
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButtons, GMFlags, GMSafetyFlags,
                                    is_volt_gateway_alternate_brake, is_volt_gateway_longitudinal, is_volt_gateway_profile, is_volt_ascm_longitudinal,
@@ -377,14 +377,16 @@ class CarController(CarControllerBase):
                           camera_removed=self.CP.safetyConfigs[0].safetyParam == BOLT_CC_WORDS[self.CP.carFingerprint][1]))
                           if self.bolt_cc_profile else None)
     self.bolt_cc_last_cruise_source = self.bolt_cc_last_button_source = 0
-    self.bolt_cc_metric = False
+    self.gm_cc_buttons = self.CP.openpilotLongitudinalControl and (
+      self.volt_cc_long or self.ordinary_cc_profile or self.bolt_cc_profile or
+      (self.hybrid_profile is not None and not self.hybrid_profile.pedal))
     self.bolt_cc_last_camera_source = 0
     self.volt_cc_prev_enabled = False
     self.volt_cc_cancel_pending = False
     self.volt_cc_last_cancel_frame = 0
-    self.volt_cc_metric = False
-    self.volt_cc_speed_ceiling_mps = None
-    self.volt_cc_adjustment_active = False
+    self.gm_cc_metric = False
+    self.gm_cc_speed_ceiling_mps = None
+    self.gm_cc_adjustment_active = False
     self.volt_cc_last_button_frame = 0
     self.volt_cc_last_direction_frame = None
     self.volt_cc_consumed_source_ns = 0
@@ -598,6 +600,11 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     hud_alert = hud_control.visualAlert
+    if self.gm_cc_buttons:
+      cruise_kph = CS.out.vCruise
+      if self.gm_cc_speed_ceiling_mps is not None:
+        cruise_kph = min(cruise_kph, self.gm_cc_speed_ceiling_mps * CV.MS_TO_KPH)
+      adjustment_active = bool(hud_control.leadVisible or self.gm_cc_adjustment_active)
     hud_v_cruise = hud_control.setSpeed
     if hud_v_cruise > 70:
       hud_v_cruise = 0
@@ -807,10 +814,11 @@ class CarController(CarControllerBase):
         action = "cancel"
       elif (profile.longitudinal and not profile.pedal and CC.longActive and hybrid_drive_ready and
             CS.out.vEgo >= self.CP.minEnableSpeed and self.frame % 4 == 0):
-        button, rate, self.apply_speed = ordinary_button_request(
-          CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric, min_enable=self.CP.minEnableSpeed)
         action = {CruiseButtons.RES_ACCEL: "resume", CruiseButtons.DECEL_SET: "set", CruiseButtons.CANCEL: "cancel"}.get(button)
-        interval_ns = int(rate * 1e9) + 1
+        if action is not None:
+          interval_ns = int(rate * 1e9) + 1
       elif (profile.longitudinal and not profile.pedal and CC.enabled and CS.out.gasPressed and
             self.frame % 52 == 0 and CC.hudControl.setSpeed > CS.out.vEgo > CS.out.cruiseState.speed and
             hybrid_sources_ready and not CS.out.brakePressed and not CS.out.regenBraking):
@@ -1456,7 +1464,8 @@ class CarController(CarControllerBase):
                                  drive=CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low),
                                  brake=CS.out.brakePressed or CS.out.regenBraking, gas=CS.out.gasPressed,
                                  sources_current=bolt_sources_fresh and CS.out.canValid and not CS.out.canTimeout,
-                                 metric=self.bolt_cc_metric, hud_speed=hud_v_cruise)
+                                 metric=self.gm_cc_metric, hud_speed=hud_v_cruise,
+                                 cruise_kph=cruise_kph, adjustment_active=adjustment_active)
           if request:
             can_sends.append(request)
         else:
@@ -1530,19 +1539,16 @@ class CarController(CarControllerBase):
         if not self.ordinary_cc_profile:
           self.volt_cc_consumed_source_ns = physical.button_credit_ns if isinstance(physical, VoltCcPhysical) else 0
       elif self.ordinary_cc_profile and (self.frame % 4 == 0 or self.CP.carFingerprint == CAR.CADILLAC_XT4_CC):
-        button, rate, self.apply_speed = ordinary_button_request(
-          CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric, min_enable=self.CP.minEnableSpeed)
         source_ns = physical.button_credit_ns
         if (source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns and
             self.ordinary_cc_cadence.ready(self.frame, CS.buttons_counter, button, rate)):
           self.volt_cc_consumed_source_ns = source_ns
           can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, button))
       elif self.frame % 4 == 0:
-        cruise_kph = CS.out.vCruise
-        if self.volt_cc_speed_ceiling_mps is not None:
-          cruise_kph = min(cruise_kph, self.volt_cc_speed_ceiling_mps * CV.MS_TO_KPH)
-        button, rate = button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
-                                      bool(CC.hudControl.leadVisible or self.volt_cc_adjustment_active), self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric)
         source_ns = physical.button_credit_ns
         if ((self.frame - self.volt_cc_last_button_frame) * DT_CTRL > rate and
             source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns):
