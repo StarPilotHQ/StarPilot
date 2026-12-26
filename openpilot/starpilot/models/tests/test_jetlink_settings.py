@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import json
 import tempfile
 from pathlib import Path
+from unittest import mock
 import unittest
 
 from jetlink.openpilot import Status
@@ -188,6 +189,47 @@ class TestJetlinkSettings(unittest.TestCase):
         manager.action("active", {"profile": "big", "model": "lebowski3"})
       self.assertNotIn("JetlinkModel", self.params.values)
 
+  def test_refresh_initializes_jetlink_owner_before_checking_chooses_big(self):
+    from jetlink.registry.index import INDEX_URL
+    from openpilot.starpilot.models.catalog import MANIFEST_VERSION
+    index_body = json.dumps({
+      "schema": 1,
+      "onnx": {ONNX: {"size": 100}},
+      "refs": {"a" * 40: {"method": "weights", "oid": ONNX, "size": 100}},
+      "models": [{"name": "Fairy Tale Model v1.1 (November 20, 2026)", "oid": ONNX, "ref": "a" * 40, "size": 100}],
+    }).encode()
+    catalog_body = json.dumps({**json.loads(CATALOG_PATH.read_text()), "manifest_version": MANIFEST_VERSION}).encode()
+
+    class Response:
+      def __init__(self, body):
+        self._body = body
+      def __enter__(self):
+        return self
+      def __exit__(self, *args):
+        return False
+      def read(self, size=-1):
+        return self._body if size < 0 else self._body[:size]
+
+    requested = []
+    def opener(url, timeout=0):
+      requested.append(url)
+      return Response(index_body if url == INDEX_URL else catalog_body)
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      manager = ModelManager(root=root, parked=lambda: True, gpu_present=lambda: False, opener=opener)
+      with mock.patch("openpilot.starpilot.models.jetlink_settings.JetlinkSettings", return_value=self.owner):
+        manager._refresh()
+        self.assertNotIn(INDEX_URL, requested)
+        self.assertFalse((root / "jetlink" / "index.json").exists())
+
+        self.owner.configure({"mode": "usb"})
+        manager.jetlink = None
+        manager._refresh()
+        self.assertIn(INDEX_URL, requested)
+        self.assertTrue((root / "jetlink" / "index.json").exists())
+        self.assertEqual([m["sha256"] for m in manager.jetlink_catalog.models()], [ONNX])
+
 class TestJetsonVersions(unittest.TestCase):
   def test_version_by_onnx_then_name(self):
     from openpilot.starpilot.models.jetlink_catalog import catalog_versions, name_key
@@ -201,4 +243,3 @@ class TestJetsonVersions(unittest.TestCase):
     self.assertEqual(by_name.get(name_key("Fairy Tale Model v1.1")), "v16")
     self.assertNotIn("impala", by_name)
     self.assertIsNone(by_name["twin"])
-
