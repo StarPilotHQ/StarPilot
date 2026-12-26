@@ -29,6 +29,7 @@ def usb_case(source, request):
 def native_template(tmp_path_factory, request):
   tmp_path = tmp_path_factory.mktemp('siren-native')
   main = (ROOT / 'panda/board/main.c').read_text()
+  handoff = main[main.index('  powered_handoff = (mode_copy'):main.index('  parked_heartbeat = false;')]
   tick = main[main.index('// go into SILENT'):main.index('\nint main(void)')]
   comms = (ROOT / 'panda/board/main_comms.h').read_text()
   cases = ''.join(usb_case(comms, r) for r in ('f3', 'f5', 'f6'))
@@ -117,7 +118,16 @@ bool panda_ignition_line(void) { return ignition_line; }
 bool is_car_safety_mode(uint16_t mode) {
  return mode != SAFETY_SILENT && mode != SAFETY_NOOUTPUT && mode != SAFETY_ALLOUTPUT && mode != SAFETY_ELM327;
 }
-void set_safety_mode(uint16_t mode, uint16_t param) { set_safety_hooks(mode, param); }
+void set_safety_mode(uint16_t mode, uint16_t param) {
+ uint16_t mode_copy = mode;
+''' + handoff + r'''
+ set_safety_hooks(mode, param);
+}
+void test_shutdown(bool powered, bool started) {
+ voltage = powered ? 12000U : 5000U;
+ ignition_line = started;
+ set_safety_mode(SAFETY_NOOUTPUT, 0U);
+}
 void set_power_save_state(bool enabled) { power_save_enabled = enabled; }
 ''' + tick + r'''
 void test_control(uint16_t request, uint16_t param1, uint16_t param2) {
@@ -172,6 +182,7 @@ def native(tmp_path, native_template):
   io = ctypes.CDLL(str(lib))
   io.test_control.argtypes = [ctypes.c_uint16] * 3
   io.test_usb.argtypes = [ctypes.c_uint16, ctypes.c_uint16]
+  io.test_shutdown.argtypes = [ctypes.c_bool, ctypes.c_bool]
   io.test_tick.argtypes = [ctypes.c_bool, ctypes.c_bool]
   io.test_siren.restype = ctypes.c_bool
   io.test_heartbeat_lost.restype = ctypes.c_bool
@@ -442,7 +453,12 @@ def test_idle_lateral_shutdown(native, case):
   kona_shutdown(native, case, idle=True)
 
 
-def kona_shutdown(native, case, idle=False):
+@pytest.mark.parametrize('case', ['handoff', 'cut', 'key_on', 'missing_command', 'stale_command', 'moving_command', 'long_command'])
+def test_steering_at_shutdown(native, case):
+  kona_shutdown(native, case, idle=True, steering=True)
+
+
+def kona_shutdown(native, case, idle=False, steering=False):
   safety, io = native
   safety.init_tests()
   assert safety.set_safety_hooks(28, 0x0C09) == 0
@@ -465,12 +481,12 @@ def kona_shutdown(native, case, idle=False):
       if active or case != 'lost_heartbeat':
         parked = gear == 0 and case not in ('missing_gear', 'rolling')
         index = 2 if idle and case != 'steering' and tick >= 2 else int(parked)
-        io.test_control(0xf3, int(active or case == 'armed'), index)
-      io.test_usb(0xf5, 3 if case == 'long' else int(active))
+        io.test_control(0xf3, int(active or case == 'armed'), 4 if steering else index)
+      io.test_usb(0xf5, 3 if case in ('long', 'long_command') else int(active))
       if active or case != 'missing_gear':
         rx('ACCELERATOR', 0, {'GEAR': gear, 'ACCELERATOR_PEDAL': int(case == 'gas')}, case == 'bad_crc' and not active and sample == 4)
       rx('TCS', 0, {'DriverBraking': int(case not in ('no_brake', 'brake_up'))})
-      rx('WHEEL_SPEEDS', 0, {'WHL_SpdRRVal': 5 if case == 'motion' else 0.03125 if case == 'rolling' and sample == 5 else 0})
+      rx('WHEEL_SPEEDS', 0, {'WHL_SpdRRVal': 5 if case in ('motion', 'moving_command') else 0.03125 if case == 'rolling' and sample == 5 else 0})
       rx('MDPS', 0, {})
       rx('CRUISE_BUTTONS', 0, {'ADAPTIVE_CRUISE_MAIN_BTN': int(active and sample == 6 and (not idle or tick == 0))})
       rx('SCC_CONTROL', 2, {})
@@ -479,13 +495,17 @@ def kona_shutdown(native, case, idle=False):
     io.test_tick(True, True)
     assert io.test_faults() == 0
 
+  if steering and case != 'missing_command':
+    if case == 'stale_command':
+      safety.set_timer(1000000 + tick * 125000 + 610000)
+    io.test_shutdown(case != 'cut', case == 'key_on')
   alarms = []
   for index in range(48):
     safety.set_timer(1000000 + (tick + index + 1) * 125000 + 110000)
     stale = case == 'stale' and index < 4
-    io.test_tick(case == 'still_powered' or stale, case == 'ignition_on' or stale)
+    io.test_tick(case in ('still_powered', 'missing_command') or stale, case in ('ignition_on', 'key_on') or stale)
     alarms.append(io.test_siren())
-  assert any(alarms) == (case not in ('park', 'idle'))
+  assert any(alarms) == (case not in ('park', 'idle', 'handoff'))
 
 
 @pytest.mark.parametrize('word', [73, 585, 4169, 4681])

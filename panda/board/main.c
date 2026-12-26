@@ -51,6 +51,10 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   #endif
   idle_shutdown = (mode_copy == SAFETY_NOOUTPUT) && (faults == 0U) && !panda_ignition_line() && !ignition_can &&
                   (current_board->read_voltage_mV() < 6000U) && idle_at_power_loss(heartbeat_tick_counter);
+  powered_handoff = (mode_copy == SAFETY_NOOUTPUT) && (faults == 0U) && !heartbeat_lost && !heartbeat_disabled &&
+                    !panda_ignition_line() && !ignition_can && (current_board->read_voltage_mV() >= 10000U) &&
+                    braked_shutdown_ready(heartbeat_tick_counter);
+  braked_steering = false;
   idle_lateral = false;
   axes_withdrawn = false;
   idle_ticks = 0U;
@@ -205,9 +209,15 @@ static void tick_handler(void) {
       park_ticks = 0U;
     }
 
-    // A braked, idle lateral latch is not a driving command. Require
-    // independent stationary CAN evidence before ignition and supply fall.
-    if (!idle_lateral || vehicle_moving || !brake_pressed || gas_pressed || controls_allowed ||
+    // Retire only the prior engagement after the requested mode took effect.
+    // Never interrupt a siren or clear an alarm on an uncommanded power loss.
+    if (powered_handoff) {
+      if ((current_safety_mode == SAFETY_NOOUTPUT) && !native_fault && !panda_ignition_line() && !ignition_can) {
+        alarm_armed = false;
+      }
+      powered_handoff = false;
+    }
+    if ((!idle_lateral && !braked_steering) || vehicle_moving || !brake_pressed || gas_pressed || controls_allowed ||
         native_fault || (permission > 1U)) {
       idle_ticks = 0U;
       if (is_car_safety_mode(current_safety_mode) || native_fault) {

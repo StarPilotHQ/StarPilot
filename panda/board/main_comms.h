@@ -451,9 +451,13 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       {
         heartbeat_counter = 0U;
         heartbeat_tick_counter = 0U;
+        if (braked_steering && (req->param2 != 4U)) {
+          idle_ticks = 0U;
+        }
         idle_lateral = (req->param1 == 1U) && (req->param2 == 2U);
         axes_withdrawn = (req->param2 == 3U) || ((req->param1 == 1U) && (req->param2 == 0U));
-        if (!idle_lateral) {
+        braked_steering = (req->param1 == 1U) && (req->param2 == 4U);
+        if (!idle_lateral && !braked_steering) {
           idle_ticks = 0U;
         }
         parked_heartbeat = (req->param1 == 0U) && (req->param2 == 1U);

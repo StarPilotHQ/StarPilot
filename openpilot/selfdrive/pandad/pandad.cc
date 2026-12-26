@@ -330,20 +330,22 @@ static bool parked_for_shutdown(cereal::CarState::Reader car, uint64_t timestamp
          wheels.getFl() == 0.0f && wheels.getFr() == 0.0f && wheels.getRl() == 0.0f && wheels.getRr() == 0.0f;
 }
 
-// Only describe idle output. The safety heartbeat and axis requests are unchanged.
+// State 4 reports a braked lateral request with steering still active.
+// It requires a powered ignition-off handoff, never just a power cut.
 static uint16_t idle_shutdown_state(cereal::CarState::Reader car, cereal::CarControl::Reader control,
                                     uint64_t car_ns, uint64_t control_ns, uint64_t now, uint8_t mask) {
   if (!car.getCanValid() || car_ns == 0 || car_ns > now || now - car_ns > 100000000ULL ||
       control_ns == 0 || control_ns > now || now - control_ns > 100000000ULL ||
-      control.getEnabled() || control.getLatActive() || control.getLongActive()) return 0;
+      control.getEnabled() || control.getLongActive()) return 0;
   if (mask == 0) {
+    if (control.getLatActive()) return 0;
     return car.getGearShifter() == cereal::CarState::GearShifter::PARK ||
            car.getGearShifter() == cereal::CarState::GearShifter::UNKNOWN ? 0 : 3;
   }
   constexpr float one_mph = 0.44704f;
   return mask == 1 && car.getBrakePressed() && !car.getGasPressed() &&
          car.getVEgo() > -one_mph && car.getVEgo() < one_mph &&
-         car.getVEgoRaw() > -one_mph && car.getVEgoRaw() < one_mph ? 2 : 0;
+         car.getVEgoRaw() > -one_mph && car.getVEgoRaw() < one_mph ? (control.getLatActive() ? 4 : 2) : 0;
 }
 
 void process_panda_state(std::vector<Panda *> &pandas, PubMaster *pm, bool engaged, bool is_onroad,

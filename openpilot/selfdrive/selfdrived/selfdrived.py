@@ -168,10 +168,12 @@ def idle_aol_shutdown(sm, CS, car_ns: int, now_ns: int) -> bool:
       return False
   control = sm['carControl']
   pandas = sm['pandaStates']
-  return (not sm['deviceState'].started and not control.enabled and not control.latActive and not control.longActive and
-          len(pandas) > 0 and all(not p.ignitionLine and not p.ignitionCan and not p.controlsAllowed and
-                                  not p.heartbeatLost and not p.safetyRxChecksInvalid and not p.faults for p in pandas) and
-          0 < pandas[0].voltage < 6000)
+  if sm['deviceState'].started or control.enabled or control.longActive or not pandas:
+    return False
+  powered_handoff = all(p.voltage >= 10000 and p.safetyModel == SafetyModel.noOutput for p in pandas)
+  return ((powered_handoff or (not control.latActive and 0 < pandas[0].voltage < 6000)) and
+          all(not p.ignitionLine and not p.ignitionCan and not p.controlsAllowed and
+              not p.heartbeatLost and not p.safetyRxChecksInvalid and not p.faults for p in pandas))
 
 
 class SelfdriveD:

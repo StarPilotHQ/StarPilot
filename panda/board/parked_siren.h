@@ -3,6 +3,8 @@
 // Heartbeat index is advisory only. Never change the engagement bit or permissions.
 static volatile bool idle_shutdown = false;
 static volatile bool idle_lateral = false;
+static volatile bool braked_steering = false;
+static volatile bool powered_handoff = false;
 static volatile bool axes_withdrawn = false;
 static volatile uint8_t idle_ticks = 0U;
 static volatile bool parked_heartbeat = false;
@@ -13,6 +15,14 @@ static volatile uint8_t park_ticks = 0U;
 static bool idle_at_power_loss(uint32_t ticks) {
   return (idle_ticks == 3U) && (ticks <= 2U) && idle_lateral && !vehicle_moving &&
          brake_pressed && !gas_pressed && !controls_allowed && (aol_host_axis_mask <= 1U) && !relay_malfunction;
+}
+
+// A live steering request needs positive evidence of shutdown. The
+// NO_OUTPUT command must arrive with ignition off and supply still healthy.
+static bool braked_shutdown_ready(uint32_t ticks) {
+  return braked_steering && (idle_ticks == 3U) && (ticks <= 1U) &&
+         !vehicle_moving && brake_pressed && !gas_pressed && !controls_allowed &&
+         (aol_host_axis_mask == 1U) && !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy();
 }
 
 // The host supplies decoded Park. Independently require healthy native RX,
