@@ -1204,6 +1204,12 @@ def is_blended_alpha(CP) -> bool:
   return safety.safetyModel == CarParams.SafetyModel.hyundai and safety.safetyParam == (0x2014 if hdaii else 0x2004)
 
 
+def tucson_cw020(fingerprint, car_fw) -> bool:
+  """2024 Tucson with the Santa Cruz camera and EPS, which turn the car more for the same torque."""
+  return fingerprint == CAR.HYUNDAI_TUCSON_4TH_GEN and any(
+    fw.ecu == Ecu.fwdCamera and fw.address == 0x7c4 and b"99211-CW020" in fw.fwVersion for fw in car_fw)
+
+
 def niro_hda2_alpha_disables_bsm(cp):
   return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and cp.openpilotLongitudinalControl and
           bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and not cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)

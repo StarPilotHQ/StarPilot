@@ -1,6 +1,6 @@
 import numpy as np
 
-from opendbc.car.hyundai.values import CAR, HyundaiFlags
+from opendbc.car.hyundai.values import CAR, HyundaiFlags, tucson_cw020
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
@@ -57,13 +57,17 @@ PROFILES = {
     1,
   ),
   'tucson_4th_gen': (frozenset((CAR.HYUNDAI_TUCSON_4TH_GEN,)), 1),
+  'tucson_cw020': (frozenset(), 1),  # same platform, selected by firmware in policy_for
   'kona_non_scc': (frozenset((CAR.HYUNDAI_KONA_NON_SCC,)), 1),
   'kona_ev_2022': (frozenset((CAR.HYUNDAI_KONA_EV_2022,)), 1),
 }
 
 
 def policy_for(cp):
-  return next((key for key, (cars, _) in PROFILES.items() if supported_torque_cp(cp, cars)), None)
+  profile = next((key for key, (cars, _) in PROFILES.items() if supported_torque_cp(cp, cars)), None)
+  if profile == 'tucson_4th_gen' and tucson_cw020(cp.carFingerprint, cp.carFw):
+    return 'tucson_cw020'
+  return profile
 
 
 class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
@@ -194,6 +198,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       return value
     if self.profile == 'kia_carnival':
       return value * shaping.get_kia_carnival_unwind_ff_scale(setpoint, measurement, jerk, speed)
+    if self.profile == 'tucson_cw020':
+      return value * shaping.get_tucson_cw020_ff_scale(speed)
     return value
 
   def friction_context(self, setpoint, jerk, measurement, speed):
