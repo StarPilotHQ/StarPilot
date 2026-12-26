@@ -6,7 +6,7 @@ then authors ACC_CONTROL plus the radar's other periodic messages (the "look-ali
 camera and the dash expect from it.
 
 Startup order (see CarInterface.init and CarController):
-  1. init(), still in the ELM327 safety mode: clear stored DTCs only. Silencing the radar from here raced the
+  1. init(), still in the ELM327 safety mode: read and log stored DTCs only. Silencing the radar from here raced the
      safety-mode switch, and whenever the switch took longer than ~110 ms after the radar went silent the brake
      module latched CRUISE_FAULT (accFaulted) for the whole drive.
   2. Car safety mode, relay open: CarController sends the extended-session and CommunicationControl requests until
@@ -18,6 +18,11 @@ Engagement follows the handover (CanfdRadarTracker): cruise is unavailable until
 handover that fails (the relay never opens, or the radar is still transmitting HANDOVER_TIMEOUT_FRAMES after it
 does) or is lost (the radar transmits again afterwards) latches a cruise fault for the drive. After a fault the
 radar is left to the car: no more disable requests or tester present, so it returns to stock operation.
+
+A cruise fault that the brake module raises during the handover or just after it counts as a failed takeover too. It
+is latched for the drive, but the replacement messages keep running: the radar coming back would trip the panda's relay
+check, which also stops the camera's messages. For the same reason stock ACC is not handed back mid-drive. StarPilot
+turns alpha longitudinal off instead, so the next start is stock (starpilot/car/honda/takeover_fallback.py).
 """
 import math
 from dataclasses import dataclass, field
@@ -44,6 +49,8 @@ CANFD_LONG_AOL = int(HondaSafetyFlags.AOL_BOSCH_LONG)
 # UDS requests to the radar (0x18DAB0F1), allowed by the panda only in this profile
 RADAR_DIAG_ADDR = 0x18DAB0F1
 RADAR_EXT_DIAG_SESSION = b'\x02\x10\x03\x00\x00\x00\x00\x00'
+# ECUs asked for their stored DTCs at startup: the radar, the camera and the brake module (which may not answer here)
+CANFD_DTC_ADDRS = (RADAR_DIAG_ADDR, 0x18DAB5F1, 0x18DA28F1)
 RADAR_COM_CONT_DISABLE = b'\x03\x28\x83\x03\x00\x00\x00\x00'  # disableRxAndTx, 0x80 suppresses the response
 
 # Radar MUX banks: 1-10, 17-26, 33-42, 49-58. Each bank is a fresh sweep of path points.
@@ -64,6 +71,9 @@ class CanfdDashContent:
 # car safety mode is set, a fraction of a second after CarState starts; 10 s without it means it never will.
 HANDOVER_TIMEOUT_FRAMES = 300
 RELAY_TIMEOUT_FRAMES = 1000
+# CarState frames after the handover in which a new brake module fault is put down to it. The fault it is known for comes
+# ~0.16 s after the radar goes silent.
+BRAKE_FAULT_WINDOW_FRAMES = 500
 # CarState frames with the camera never seen before the relay is assumed open (see CanfdRadarTracker.update)
 RELAY_ASSUME_OPEN_FRAMES = 500
 
@@ -73,6 +83,7 @@ class HandoverFault:
   RELAY_CLOSED = "relay_closed"   # the camera's STEERING_CONTROL never left the PT bus
   RADAR_ACTIVE = "radar_active"   # the radar kept transmitting after the disable attempts
   RADAR_RETURNED = "radar_returned"  # the radar transmitted again after the handover
+  BRAKE_FAULT = "brake_fault"     # the brake module raised a cruise fault during or just after the handover
 
 
 def qualified(cp) -> bool:
@@ -119,6 +130,27 @@ class CanfdRadarTracker:
     self.relay_open_frames = 0
     self.handover_complete = False
     self.handover_fault = HandoverFault.NONE
+    self.frames_since_handover = 0
+    self.brake_fault_before = False  # the brake module was already faulted before the radar was touched
+    self.brake_fault = False         # latched: it faulted because of the takeover
+
+  @property
+  def takeover_failure(self) -> str:
+    """Why openpilot could not take over from the radar, latched for the drive, or an empty string."""
+    return self.handover_fault or (HandoverFault.BRAKE_FAULT if self.brake_fault else HandoverFault.NONE)
+
+  def observe_brake_fault(self, faulted: bool):
+    """The brake module's cruise fault bit, once per frame after update()."""
+    if not self.relay_open:
+      self.brake_fault_before = faulted
+      return
+    if self.brake_fault_before:
+      self.brake_fault_before = faulted  # the car's own fault, not the takeover's
+      return
+    if faulted and not self.takeover_failure and self.frames_since_handover <= BRAKE_FAULT_WINDOW_FRAMES:
+      self.brake_fault = True
+      carlog.warning("Honda CAN FD long: brake module cruise fault %.2f s after the radar handover",
+                     self.frames_since_handover / 100)
 
   @staticmethod
   def _tick(seen: bool, counter: int) -> int:
@@ -167,6 +199,7 @@ class CanfdRadarTracker:
     if self.handover_fault:
       return
     if self.handover_complete:
+      self.frames_since_handover += 1
       if self.stock_acc_alive:
         self._fault(HandoverFault.RADAR_RETURNED)
       return

@@ -114,8 +114,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
       OpenpilotPrefix(),
       patch('opendbc.car.honda.interface.disable_ecu', return_value=True),
       # These wait on time.monotonic, which this test holds still
-      patch('opendbc.car.honda.interface.clear_all_dtcs'),
-      patch('opendbc.car.honda.interface.clear_ecu_dtcs'),
+      patch('opendbc.car.honda.interface.log_dtcs'),
       patch.dict(os.environ, {'SIMULATION': '1', 'AOL_REPLAY_RUNTIME': '0', 'FINGERPRINT': '', 'SKIP_FW_QUERY': '', 'DISABLE_FW_CACHE': '1'}),
     ):
       saved = Params()

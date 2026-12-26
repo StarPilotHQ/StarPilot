@@ -16,9 +16,10 @@ condition happens (see the end), and keep the route.
 
 ## Before the drive
 
-1. **Read and save every stored fault code with a scan tool, before installing the device.** On every startup with
-   alpha long, openpilot clears the stored fault codes on all ECUs on the powertrain and camera buses, including
-   genuine ones (`CarInterface.init`). They are not logged first. Read them again after the drive.
+1. **Read and save every stored fault code with a scan tool, before installing the device,** and again after the drive.
+   openpilot never clears codes. At startup it reads the radar's, the camera's and the brake module's and logs them
+   (`stored DTCs ...`), but the brake module may not answer on the buses the device can reach, so its codes need the
+   scan tool.
 2. Run a development build, not a prebuilt release: the 11G long profile is debug-only.
 3. **Check that the Panda runs firmware with the 11G long safety.** The device uses the Panda firmware stored in the
    repo (`panda/board/obj`), not firmware built from source, and flashes it on the first start. In the log, find
@@ -36,7 +37,7 @@ For every stage, the route name and the approximate time of anything notable. Th
 
 | What | Where in the log |
 |---|---|
-| Takeover result | `logMessage`: `Honda CAN FD long: radar handover complete X s after the relay opened`, or `... radar handover fault: relay_closed / radar_active / radar_returned` |
+| Takeover result | `logMessage`: `Honda CAN FD long: radar handover complete X s after the relay opened`, or `... radar handover fault: relay_closed / radar_active / radar_returned`, or `... brake module cruise fault X s after the radar handover` |
 | Cruise fault | `carState.accFaulted`, `carState.cruiseState.available` |
 | What openpilot asked for | `carControl.actuators.accel`, `carControl.actuators.longControlState`, `longitudinalPlan` targets |
 | What the car did | `carState.vEgo`, `carState.aEgo` |
@@ -55,8 +56,11 @@ cycle (car off, doors closed, about 1 min) in between.
 - **Collect:** the three handover times. The fault limits are 3 s from the relay opening to the radar going silent
   (`HANDOVER_TIMEOUT_FRAMES`) and 10 s for the relay (`RELAY_TIMEOUT_FRAMES`). Both are estimates: if the real time is
   anywhere near 3 s, stop and report it before driving.
-- **If a fault appears:** note which of the three it was. The radar is handed back to the car, so stock cruise
-  should work for the rest of that drive. Check that too.
+- **If a fault appears:** note which it was. openpilot shows a cruise fault for the rest of that drive; don't count on
+  stock cruise until the next start. If the fault came from the takeover and lasted 3 s, Alpha Longitudinal is now off
+  in the settings, and the next start must be on Honda ACC and say so ("Using Honda ACC"). Check that too.
+- **Codes must not build up:** compare the scan-tool codes after these starts, and again after several drives on
+  different days, with the list from before. A lost-communication code for the radar means the takeover gap is noticed.
 
 ## Stage 2: back to stock
 

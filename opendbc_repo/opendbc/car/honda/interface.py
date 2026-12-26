@@ -5,8 +5,8 @@ import numpy as np
 from opendbc.can.dbc import DBC as CANDBC
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.disable_ecu import disable_ecu, clear_all_dtcs, clear_ecu_dtcs
-from opendbc.car.honda.canfd_longitudinal import CANFD_LONG_CARS
+from opendbc.car.disable_ecu import disable_ecu
+from opendbc.car.honda.canfd_longitudinal import CANFD_DTC_ADDRS, CANFD_LONG_CARS
 from opendbc.car.honda.hondacan import CanBus
 from opendbc.car.honda.values import CarControllerParams, HondaFlags, CAR, HondaSafetyFlags, MANUAL_TRANS_CARS, MODIFIED_EPS_FW, DBC, \
                                      is_accord_eps_angle_loop_fw
@@ -15,6 +15,7 @@ from opendbc.car.honda.carcontroller import CarController
 from opendbc.car.honda.carstate import CarState
 from opendbc.car.honda.radar_interface import RadarInterface
 from opendbc.car.interfaces import CarInterfaceBase
+from opendbc.car.read_dtcs import log_dtcs
 
 TransmissionType = structs.CarParams.TransmissionType
 RADARLESS_PORTS = frozenset((CAR.HONDA_FIT_4G, CAR.ACURA_INTEGRA, CAR.ACURA_ADX))
@@ -299,19 +300,13 @@ class CarInterface(CarInterfaceBase):
   def init(CP, can_recv, can_send, communication_control=None):
     if CP.flags & HondaFlags.BOSCH and not (CP.flags & HondaFlags.BOSCH_RADARLESS) and CP.openpilotLongitudinalControl:
       if communication_control is None and CP.flags & HondaFlags.BOSCH_CANFD:
-        # CAN FD: only clear DTCs here; the radar silencing itself is deferred to CarController until the relay is
-        # confirmed open. init() runs while the panda is still in the ELM327 safety mode, and silencing the radar
-        # from here raced the safety-mode switch: openpilot's replacement ACC_CONTROL stream was blocked until the
-        # switch landed, and whenever that took longer than ~110 ms the brake module latched CRUISE_FAULT.
+        # CAN FD: the radar silencing is deferred to CarController until the relay is confirmed open. init() runs while
+        # the panda is still in the ELM327 safety mode, and silencing the radar from here raced the safety-mode switch:
+        # openpilot's replacement ACC_CONTROL stream was blocked until the switch landed.
         #
-        # The brake module latches a radar lost-communication DTC when the radar goes silent for more than ~0.1 s
-        # at cutover, and the DTC matures over trips (two-trip detection): once confirmed from a previous drive, the
-        # next comm-loss detection trips BRAKE_MODULE.CRUISE_FAULT ~0.16 s after the radar is silenced. So stored
-        # DTCs are broadcast-cleared on the powertrain and camera buses every drive, and the radar's own stored DTCs
-        # too, before the radar is silenced (a DTC clear can take an ECU several hundred ms).
-        # NOTE: this erases stored DTCs on every ECU on those buses, genuine ones included.
-        clear_all_dtcs(can_send, [CanBus(CP).pt, CanBus(CP).camera])
-        clear_ecu_dtcs(can_recv, can_send, bus=CanBus(CP).pt, addr=0x18DAB0F1)
+        # Stored DTCs are only read and logged, never cleared: they belong to the car, and a fault they cause has to
+        # stay visible.
+        log_dtcs(can_recv, can_send, CanBus(CP).pt, CANFD_DTC_ADDRS)
         return
       # 0x80 silences response
       if communication_control is None:

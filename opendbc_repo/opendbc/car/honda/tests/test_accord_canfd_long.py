@@ -1,19 +1,22 @@
 """Accord 11G (Bosch CAN FD) openpilot longitudinal: profile, startup and the deferred radar handover."""
 import math
+import time
 
 import numpy as np
 import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
+from opendbc.car.can_definitions import CanData
 from opendbc.car.honda import lane_path
-from opendbc.car.honda.canfd_longitudinal import (HANDOVER_TIMEOUT_FRAMES, RELAY_TIMEOUT_FRAMES, HandoverFault,
+from opendbc.car.honda.canfd_longitudinal import (BRAKE_FAULT_WINDOW_FRAMES, CANFD_DTC_ADDRS, HANDOVER_TIMEOUT_FRAMES, RELAY_TIMEOUT_FRAMES, HandoverFault,
                                                   CanfdBoschLongitudinal, CanfdDashContent, CanfdRadarTracker,
                                                   RADAR_COM_CONT_DISABLE, RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, get_wind_brake_mps2,
                                                   qualified)
 from opendbc.car.honda.hud_objects import LAT_SCALE, HudObjectAuthor, ModelLead
 from opendbc.car.honda.interface import CarInterface
-from opendbc.car.honda.values import CAR, DBC, CarControllerParams
+from opendbc.car.honda.values import CAR, DBC, CarControllerParams, HondaFlags
+from opendbc.car.read_dtcs import log_dtcs, parse_dtcs
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 
@@ -54,22 +57,62 @@ def test_other_canfd_hondas_stay_without_alpha_long():
   assert not cp.alphaLongitudinalAvailable and not cp.openpilotLongitudinalControl
 
 
-def test_init_only_clears_dtcs(monkeypatch):
-  cp = final_cp()
-  calls = []
-  monkeypatch.setattr("opendbc.car.honda.interface.clear_all_dtcs", lambda send, buses: calls.append(("all", tuple(buses))))
-  monkeypatch.setattr("opendbc.car.honda.interface.clear_ecu_dtcs",
-                      lambda recv, send, bus, addr: calls.append(("ecu", bus, addr)))
-  monkeypatch.setattr("opendbc.car.honda.interface.disable_ecu", lambda *args, **kwargs: calls.append(("disable",)))
-  CarInterface.init(cp, lambda *args, **kwargs: [], lambda msgs: None)
-  assert calls == [("all", (0, 2)), ("ecu", 0, RADAR_DIAG_ADDR)]
+class DiagBus:
+  """Answers UDS single frames per physical address, and records everything openpilot sends."""
+
+  def __init__(self, answers):
+    self.answers = answers
+    self.sent = []
+    self.pending = []
+
+  def send(self, msgs):
+    for msg in msgs:
+      self.sent.append((msg.address, bytes(msg.dat), msg.src))
+      if bytes(msg.dat[1:3]) == b'\x19\x02' and msg.address in self.answers:
+        rx_addr = 0x18DAF100 | ((msg.address >> 8) & 0xFF)
+        self.pending += [CanData(rx_addr, dat, msg.src) for dat in self.answers[msg.address]]
+
+  def recv(self, wait_for_one=False):
+    out, self.pending = self.pending, []
+    return [out] if out else []
+
+
+def test_init_reads_dtcs_and_never_clears_or_silences():
+  # radar: one stored code, camera: none, brake module: no answer
+  bus = DiagBus({RADAR_DIAG_ADDR: [b'\x07\x59\x02\xff\xc1\x29\x00\x2f'], 0x18DAB5F1: [b'\x03\x59\x02\xff' + b'\x00' * 4]})
+  assert log_dtcs(bus.recv, bus.send, 0, CANFD_DTC_ADDRS, timeout=0.02) == {RADAR_DIAG_ADDR: [("U0129-00", 0x2F)], 0x18DAB5F1: []}
+
+  bus.sent.clear()
+  start = time.monotonic()
+  CarInterface.init(final_cp(), bus.recv, bus.send)
+  assert time.monotonic() - start < 1.5
+  assert {(addr, src) for addr, _, src in bus.sent} == {(addr, 0) for addr in CANFD_DTC_ADDRS}
+  # nothing but the read request: no session change, no 0x14 clear, no 0x28 communication control, no broadcast
+  assert {dat for _, dat, _ in bus.sent} == {b'\x03\x19\x02\xff\x00\x00\x00\x00'}
+
+
+def test_a_failed_dtc_read_never_stops_startup():
+  def broken(*args, **kwargs):
+    raise RuntimeError("no CAN")
+  assert log_dtcs(broken, lambda msgs: None, 0, CANFD_DTC_ADDRS) == {}
+  silent = DiagBus({})
+  start = time.monotonic()
+  CarInterface.init(final_cp(), silent.recv, silent.send)
+  assert time.monotonic() - start < 1.5
+
+
+def test_dtc_records():
+  assert parse_dtcs(b'\xff') == []
+  assert parse_dtcs(b'\xff\x51\x00\x11\x08\x92\x34\x56\x40') == [("C1100-11", 0x08), ("B1234-56", 0x40)]
+  assert parse_dtcs(b'\xff\xc1\x00\x00\x2f\x00\x00\x00\x00\x00') == [("U0100-00", 0x2F)]  # zero padding
 
 
 class Car:
   """CarInterface fed with a stock-radar / camera / relay timeline."""
 
-  def __init__(self):
-    self.ci = CarInterface(final_cp())
+  def __init__(self, cp=None):
+    self.ci = CarInterface(cp if cp is not None else final_cp())
+    self.brake_fault = False
     self.packer = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt])
     self.frame = 0
     self.stock_radar = True
@@ -86,6 +129,10 @@ class Car:
       msgs.append(pk("STEERING_CONTROL", 0, {"COUNTER": self.frame % 4}))
     if self.stock_radar and self.frame % 2 == 0:
       msgs.append(pk("ACC_CONTROL", 0, {"COUNTER": (self.frame // 2) % 4}))
+    if self.frame % 2 == 0:
+      msgs.append(pk("HYBRID_BRAKE_ERROR", 0, {"BRAKE_ERROR_1": int(self.brake_fault)}))
+      msgs.append(pk("STANDSTILL", 0, {"BRAKE_ERROR_1": int(self.brake_fault)}))
+      msgs.append(pk("BRAKE_MODULE", 0, {"CRUISE_FAULT": int(self.brake_fault)}))
     # the radar's tick references keep running while its data messages are disabled
     if self.frame % 20 == 0:
       self.counter = (self.counter + 1) % 4
@@ -497,6 +544,80 @@ def test_radar_already_silent_completes_once_the_relay_opens():
     car.step()
   assert car.ci.CS.canfd_radar.handover_complete
   assert car.out.cruiseState.available and not car.out.accFaulted
+
+
+def hybrid_cp():
+  cp = final_cp()
+  cp.flags |= int(HondaFlags.HYBRID)
+  return cp
+
+
+CARS = pytest.mark.parametrize("make_cp", (final_cp, hybrid_cp, lambda: final_cp(alternate_brake=True)), ids=("gas", "hybrid", "alt_brake"))
+
+
+def _take_over(car):
+  _open_relay(car)
+  for _ in range(20):
+    car.step()
+  car.stock_radar = False
+  for _ in range(10):
+    car.step()
+  assert car.ci.CS.canfd_radar.handover_complete
+
+
+@CARS
+def test_brake_fault_at_startup_is_reported_from_the_first_frames(make_cp):
+  # e.g. a code left over from earlier: never hidden, and never put down to this takeover
+  car = Car(make_cp())
+  car.brake_fault = True
+  for _ in range(3):  # the parser follows a message from the frame after it is first read
+    car.step()
+  assert car.out.accFaulted
+  _open_relay(car)
+  assert car.out.accFaulted
+  for _ in range(20):
+    car.step()
+  car.stock_radar = False
+  for _ in range(1500):  # past the 10 s it used to be hidden for
+    car.step()
+    assert car.out.accFaulted
+  tracker = car.ci.CS.canfd_radar
+  assert tracker.handover_complete and not tracker.takeover_failure
+  # the car takes its own fault back: so does openpilot
+  car.brake_fault = False
+  for _ in range(5):
+    car.step()
+  assert not car.out.accFaulted and car.out.cruiseState.available
+
+
+@CARS
+def test_brake_fault_from_the_takeover_is_latched_as_a_failed_takeover(make_cp):
+  car = Car(make_cp())
+  _take_over(car)
+  assert not car.out.accFaulted
+  car.brake_fault = True
+  for _ in range(3):
+    car.step()
+  tracker = car.ci.CS.canfd_radar
+  assert car.out.accFaulted and tracker.takeover_failure == HandoverFault.BRAKE_FAULT
+  car.brake_fault = False
+  sent = set()
+  for _ in range(200):
+    sent |= {addr for addr, _, _ in car.step()}
+    assert car.out.accFaulted
+  # the radar stays quiet and its messages keep coming, so the panda keeps passing the camera's
+  assert 0x1DF in sent and RADAR_DIAG_ADDR in sent and tracker.handover_complete
+
+
+def test_later_brake_fault_is_the_cars_own():
+  car = Car(hybrid_cp())
+  _take_over(car)
+  for _ in range(BRAKE_FAULT_WINDOW_FRAMES + 5):
+    car.step()
+  car.brake_fault = True
+  for _ in range(3):
+    car.step()
+  assert car.out.accFaulted and not car.ci.CS.canfd_radar.takeover_failure
 
 
 @pytest.mark.parametrize("alt_brake", (False, True))

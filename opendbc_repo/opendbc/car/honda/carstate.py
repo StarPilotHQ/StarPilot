@@ -63,9 +63,6 @@ class CarState(CarStateBase):
 
     # Accord 11G openpilot longitudinal (CAN FD): radar handover state, read by the carcontroller
     self.canfd_radar = CanfdRadarTracker() if canfd_long_qualified(CP) else None
-    # The radar disable leaves the brake module needing a few seconds after startup to clear prior faults
-    self.initial_acc_fault_cleared = False
-    self.initial_acc_fault_cleared_timer = int(10 / DT_CTRL)
 
     # Hybrid deceleration paddles: stock ACC cancels itself on a pull, openpilot longitudinal has to do the same
     self.has_regen_paddles = (self.canfd_radar is not None and bool(CP.flags & HondaFlags.HYBRID) and
@@ -257,21 +254,14 @@ class CarState(CarStateBase):
     ret.cruiseState.available = bool(cp.vl[self.car_state_scm_msg]["MAIN_ON"])
 
     if self.canfd_radar is not None:
-      # Faults left over from before the radar handover take a few seconds to clear after startup. accFaulted is not
-      # reversible until offroad, so hold engagement off through cruiseState.available instead during that window.
-      if ret.accFaulted:
-        if not self.initial_acc_fault_cleared:
-          ret.accFaulted = False
-          ret.cruiseState.available = False
-      elif self.initial_acc_fault_cleared_timer == 0:
-        self.initial_acc_fault_cleared = True
-      self.initial_acc_fault_cleared_timer = max(0, self.initial_acc_fault_cleared_timer - 1)
+      # The brake module's own fault is always reported as it is, at startup too
+      self.canfd_radar.observe_brake_fault(ret.accFaulted)
 
       # Engagement follows the radar handover: until openpilot authors ACC_CONTROL nobody would act on its
       # longitudinal commands, so hold engagement off; a failed or lost handover is a cruise fault for the drive
       if not self.canfd_radar.handover_complete:
         ret.cruiseState.available = False
-      if self.canfd_radar.handover_fault:
+      if self.canfd_radar.takeover_failure:
         ret.accFaulted = True
 
     if self.CP.flags & HondaFlags.BOSCH:
