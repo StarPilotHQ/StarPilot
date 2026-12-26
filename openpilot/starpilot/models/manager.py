@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog, catalog_versions, name_key
+from openpilot.starpilot.models.jetlink_catalog import MAX_INDEX, JetlinkCatalog, catalog_versions, name_key
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
@@ -881,7 +881,22 @@ class ModelManager:
         return {"message": "Downloaded model deleted"}
       raise ModelError("Unknown model action")
 
+  def _refresh_jetlink(self) -> None:
+    if self.jetlink is None or not self.jetlink.chooses_big():
+      return
+    try:
+      from jetlink.registry.index import fetch_index
+      data, _ = fetch_index(opener=self.opener)
+      path = self.root / "jetlink" / "index.json"
+      encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True).encode()
+      if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_INDEX and path.read_bytes() == encoded:
+        return
+      atomic_json(path, data)
+    except Exception:
+      logging.warning("Jetlink model index refresh failed", exc_info=True)
+
   def _refresh(self) -> None:
+    self._refresh_jetlink()
     url = f"{RESOURCE_URL}/manifests/model_names_v{MANIFEST_VERSION}.json"
     with self.opener(url, timeout=30) as response:
       raw = response.read(MAX_MANIFEST + 1)
