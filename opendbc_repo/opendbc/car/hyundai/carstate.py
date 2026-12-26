@@ -375,8 +375,8 @@ class CarState(CarStateBase):
 
     ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear))
 
-    # On the refresh Stinger ISG temporarily removes assist while the engine is stopped.
-    if self.CP.carFingerprint == CAR.KIA_STINGER_2022:
+    # Idle Stop and Go temporarily removes assist while the engine is stopped.
+    if self.CP.carFingerprint in (CAR.KIA_STINGER_2022, CAR.HYUNDAI_I30_2026):
       mdps = cp.vl["MDPS12"]
       now = cp.last_nonempty_nanos
       if (ret.standstill and not self.CP.steerAtStandstill and mdps["CF_Mdps_ToiUnavail"] and
