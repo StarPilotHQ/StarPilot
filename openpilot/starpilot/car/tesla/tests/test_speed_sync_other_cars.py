@@ -239,7 +239,7 @@ GATES = {
     'if self.CC is not None and self.CC.speed_sync is not None:',
   ],
   'opendbc_repo/opendbc/car/tesla/carstate.py': [
-    'if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y): update_dashboard_limit(',
+    'if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and not hw4_gen2: update_dashboard_limit(',
   ],
 }
 # Every line of the files all cars share that uses the selection or the switch, apart from imports, definitions and

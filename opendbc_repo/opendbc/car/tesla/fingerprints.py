@@ -28,6 +28,7 @@ FW_VERSIONS = {
       b'TeMYG4_Main_0.0.0 (77),E4H015.04.5',
       b'TeMYG4_Main_0.0.0 (77),E4HP015.04.5',
       b'TeMYG4_Main_0.0.0 (78),E4HP015.05.0',
+      b'TeMYG4_Main_0.0.0 (92),E4HP015.09.2',
       b'TeMYG4_SingleECU_0.0.0 (33),E4S014.27',
       b'TeMYG4_Main_0.0.0 (78),E4H015.05.0',
       b'TeMYG4_Main_0.0.0 (78),E4015.06.0',
@@ -44,6 +45,7 @@ FW_VERSIONS = {
       b'TeM3_E014p10_0.0.0 (24),Y002.21.2',
       b'TeM3_E014p10_0.0.0 (24),YP002.21.2',
       b'TeM3_E014p10_0.0.0 (35),Y002.22.2',
+      b'TeM3_E014p10_0.0.0 (35),YP002.22.2',
       b'TeM3_ES014p11_0.0.0 (16),YS002.17',
       b'TeM3_ES014p11_0.0.0 (25),YS002.19.0',
       b'TeMYG4_DCS_Update_0.0.0 (13),Y4002.27.1',
@@ -59,8 +61,10 @@ FW_VERSIONS = {
       b'TeMYG4_Main_0.0.0 (78),Y4OC003.08.1',
       b'TeMYG4_SingleECU_0.0.0 (28),Y4S002.23.0',
       b'TeMYG4_SingleECU_0.0.0 (33),Y4S002.26',
+      b'TeMYG4_Main_0.0.0 (78),Y4OC.E80.003.07.0',  # HW4.5 Model Y (bfayers)
       b'TeMYG4_Main_0.0.0 (87),Y4003.09.3',
       b'TeMYG4_Main_0.0.0 (92),Y4003.10.2',
+      b'\x01\x0113\x04\x00\x01\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\xff\xff',  # 2026+ Model Y (HW4 gen2), DID 0xF181
     ],
   },
   CAR.TESLA_MODEL_X: {
