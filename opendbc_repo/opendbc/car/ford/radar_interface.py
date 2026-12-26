@@ -26,6 +26,7 @@ STEER_ASSIST_BRIDGE_FRAMES = 20
 STEER_ASSIST_BRIDGE_DIST = 3.
 RAW_VREL_MATCH_DIST, RAW_VREL_MATCH_LATERAL = 1.5, 1.5
 RAW_VREL_MAX_JUMP = 5.  # roadside clutter beside a moving lead reads about -v_ego
+RAW_VREL_MIN_NOT_CLOSING = -3.  # Ford reports 0 (not closing): a raw echo that closes faster is a Doppler alias (-29.8 m/s)
 
 RAW_RADAR_MSG_COUNT = 22
 RAW_RADAR_LAST_ADDR = DELPHI_MRR_RADAR_START_ADDR + RAW_RADAR_MSG_COUNT - 1
@@ -378,6 +379,7 @@ class RadarInterface(RadarInterfaceBase):
       return fallback
     matches = [p for p in self.raw.pts if abs(p.dRel - distance) < max(RAW_VREL_MATCH_DIST, .1 * distance) and
                abs(p.yRel - y_rel) < RAW_VREL_MATCH_LATERAL and
+               p.vRel > RAW_VREL_MIN_NOT_CLOSING and
                (last_v_rel is None or abs(p.vRel - last_v_rel) < RAW_VREL_MAX_JUMP)]
     if not matches:
       return fallback
