@@ -667,15 +667,31 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
       tx = false;
     }
   }
-  // Exact reached ADRV source supplies only the packer's checksum and counter.
+  // Palisade HDA II: retain the original neutral frame, or allow only motion with no radar target.
   if (hyundai_blended_alpha && (msg->addr == 0x51U)) {
-    for (unsigned int i = 3U; i < 32U; i++) {
-      if (msg->data[i] != 0U) {
+    if (msg->data[3] == 0U) {
+      for (unsigned int i = 4U; i < 32U; i++) {
+        if (msg->data[i] != 0U) {
+          tx = false;
+        }
+      }
+    } else {
+      const unsigned int speed = GET_BYTES_LE(msg, 8, 2);
+      const unsigned int radius = GET_BYTES_LE(msg, 12, 2);
+      const bool engaged = msg->data[28] == 0x50U;
+      const bool radius_ok = (speed == 0U) ? (radius == 8192U) : ((radius >= 10U) && (radius <= 16374U) && (radius != 8192U));
+      const unsigned int status = (engaged && (speed >= 30U)) ? 2U : 0U;
+      if (!hyundai_blended_hda2 || ((msg->data[3] != 8U) && (msg->data[3] != 9U)) ||
+          (speed > 10000U) || !radius_ok || (GET_BYTES_LE(msg, 10, 2) != 0U) ||
+          (GET_BYTES_LE(msg, 14, 2) != 65535U) || (GET_BYTES_LE(msg, 16, 2) != status) ||
+          (msg->data[18] != (0x80U | (speed / 100U))) || (GET_BYTES_LE(msg, 19, 4) != 0xFFE003FFU) ||
+          (GET_BYTES_LE(msg, 23, 4) != 0x1F400000U) || (msg->data[27] != 0U) ||
+          (GET_BYTES_LE(msg, 28, 4) != (engaged ? 0x50U : 0x10U))) {
         tx = false;
       }
     }
   }
-  // Radar auxiliary payloads are fixed source bytes; no arbitrary new fields.
+  // Only the gap and two neighboring-car display slots may vary from the fixed auxiliary payloads.
   if (hyundai_blended_alpha && ((msg->addr == 0x363U) || (msg->addr == 0x398U) ||
       (msg->addr == 0x399U) || (msg->addr == 0x39AU) || (msg->addr == 0x39BU) ||
       (msg->addr == 0x39CU) || (msg->addr == 0x43AU))) {
@@ -695,6 +711,27 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
     } else if (msg->addr == 0x43AU) {
       expected[2] = 7U;
     } else {
+    }
+    if (hyundai_blended_hda2 && blended_adrv_counter_seen && (msg->data[0] == hyundai_blended_fca_checksum(msg)) && ((msg->data[1] >> 4U) < 15U)) {
+      if (msg->addr == 0x398U) {
+        const uint8_t gap = msg->data[5];
+        if ((gap == 0x4DU) || (gap == 0x55U) || (gap == 0x65U)) {
+          expected[5] = gap;
+        }
+      } else if ((msg->addr == 0x399U) || (msg->addr == 0x39AU)) {
+        const bool left = msg->addr == 0x399U;
+        const unsigned int slot = left ? (GET_BYTES_LE(msg, 3, 4) >> 7U) : GET_BYTES_LE(msg, 2, 3);
+        const unsigned int distance = slot & 0x3FFU;
+        if (((slot & ~0x3FFU) == 0x8F000U) && (distance > 0U) && (distance <= 800U) &&
+            (!left || ((msg->data[3] & 0x7FU) == 0U))) {
+          const unsigned int start = left ? 3U : 2U;
+          for (unsigned int i = start; i < (left ? 7U : 5U); i++) {
+            expected[i] = msg->data[i];
+          }
+        }
+      } else {
+        // Other auxiliary frames stay fixed.
+      }
     }
     if ((msg->data[1] & 0xFU) != expected[1]) {
       tx = false;

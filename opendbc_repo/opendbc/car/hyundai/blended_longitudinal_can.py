@@ -1,4 +1,8 @@
 """Mixed longitudinal CAN message builders."""
+import math
+
+from opendbc.car import structs
+from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.car.hyundai.hyundaican import hyundai_checksum
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags
@@ -111,7 +115,100 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
   return commands
 
 
-def create_radar_aux_messages(packer, CAN, frame, hda2=False):
+# Adapted from yufeng66/opendbc ce8837831fe4500b38969611daac8e2362592403, Hyundai Palisade HDA II.
+ADRV_0x51_RADIUS_MIN = 10
+ADRV_0x51_RADIUS_STRAIGHT = 8191
+ADRV_0x51_RADIUS_STOPPED = -8192
+ADRV_0x51_ACC_MOVING_SPEED = 30  # 0.01 m/s
+# The ADRV smooths the yaw rate behind its path radius (bytes 12-13). A 0.2 s low-pass on ESP12 YAW_RATE came closer to the ADRV's own
+# radius in every speed band (stock cruise drives, 2026-12-23; median curvature error in curves: above 8 m/s 4.2e-4 -> 2.4e-4 1/m,
+# below 8 m/s 40e-4 -> 13e-4 1/m)
+ADRV_0x51_RADIUS_YAW_TAU = 0.2  # s
+ADRV_0x51_FORWARD_GEARS = (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport,
+                           structs.CarState.GearShifter.low, structs.CarState.GearShifter.manumatic)
+
+
+def _clip_int(x: float, lo: int, hi: int) -> int:
+  return max(lo, min(hi, int(round(x))))
+
+
+def adrv_0x51_can_canfd_blended_data(counter: int, forward_gear: bool, reverse_gear: bool, speed: float,
+                                     yaw_rate_deg: float, steer_angle_deg: float, acc_engaged: bool,
+                                     radius_yaw_rate_deg: float | None = None) -> bytes:
+  # speed in m/s (not signed), yaw rate in deg/s and steering angle in deg, both left-positive as on ESP12 / SAS11
+  # radius_yaw_rate_deg: the yaw rate for the path radius only (bytes 12-13), None = yaw_rate_deg; bytes 4-5 always carry yaw_rate_deg
+  yaw = _clip_int(yaw_rate_deg * 100., -0x8000, 0x7FFF)
+  radius_yaw = yaw if radius_yaw_rate_deg is None else _clip_int(radius_yaw_rate_deg * 100., -0x8000, 0x7FFF)
+  steer = _clip_int(steer_angle_deg * 10., -0x8000, 0x7FFF)
+  spd = _clip_int(speed * 100., 0, 0xFFFF)
+
+  if spd == 0:
+    radius = ADRV_0x51_RADIUS_STOPPED
+  elif radius_yaw == 0:
+    radius = ADRV_0x51_RADIUS_STRAIGHT
+  else:
+    r = (-spd if reverse_gear else spd) / 100. / math.radians(radius_yaw / 100.)
+    radius = int(math.copysign(min(max(abs(round(r)), ADRV_0x51_RADIUS_MIN), ADRV_0x51_RADIUS_STRAIGHT), r))
+
+  dat = bytearray(32)
+  dat[2] = counter & 0xFF
+  dat[3] = 0x09 if forward_gear else 0x08
+  dat[4:6] = yaw.to_bytes(2, 'little', signed=True)
+  dat[6:8] = steer.to_bytes(2, 'little', signed=True)
+  dat[8:10] = spd.to_bytes(2, 'little')
+  dat[12:14] = (radius & 0x3FFF).to_bytes(2, 'little')
+  dat[14] = 0xFF  # no target
+  dat[15] = 0xFF  # no target
+  dat[16] = 0x02 if acc_engaged and spd >= ADRV_0x51_ACC_MOVING_SPEED else 0x00  # the ADRV clears it at a stop
+  dat[18] = 0x80 | min(spd // 100, 0x7F)  # bit 7: lowest bit of the target distance (none = all ones)
+  dat[19] = 0xFF  # target distance: none
+  dat[20] = 0x03  # target distance (bits 0-1): none; target relative speed (bits 2-7): 0
+  dat[21] = 0xE0  # target relative speed (bits 0-4): 0
+  dat[22] = 0xFF
+  dat[25] = 0x40
+  dat[26] = 0x1F
+  dat[28] = 0x50 if acc_engaged else 0x10
+
+  crc = hkg_can_fd_checksum(0x51, None, dat)
+  dat[0:2] = crc.to_bytes(2, 'little')
+  return bytes(dat)
+
+
+RADAR_0x398_GAP_BASE = 0x45
+RADAR_0x398_GAP_DEFAULT = 0x5D  # bar 3, what this emulation sent before it carried the bar (and for a bar outside 1-4)
+
+
+# The car ahead in a neighbor lane, one slot in 0x399 (left) and one in 0x39a (right): distance in 0.1 m (10 bits, 0 = no car), and with a car
+# bits 12-15 and 19 of the slot set, as in the car's own frames
+SIDE_CAR_PRESENT = 0xF << 12 | 1 << 19
+
+
+def side_car_slot(distance: float) -> int:
+  raw = _clip_int(distance * 10., 0, 0x3FF)
+  return raw | SIDE_CAR_PRESENT if raw else 0
+
+
+def side_car_frame_values(left: float, right: float, bit_19: bool) -> tuple[dict, dict]:
+  # the payload bytes 2-7 of 0x399 (slot at bit 31, bit 17 always set, bit 19 unknown) and 0x39a (slot at bit 16, byte 7 always 0xFF)
+  dat_399 = (side_car_slot(left) << 31 | (0x0A if bit_19 else 0x02) << 16).to_bytes(8, 'little')
+  dat_39a = (side_car_slot(right) << 16 | 0xFF << 56).to_bytes(8, 'little')
+  return {f"BYTE{i}": dat_399[i] for i in range(2, 8)}, {f"BYTE{i}": dat_39a[i] for i in range(2, 8)}
+
+
+def side_distances(tracks, curvature):
+  # yufeng66 stock_acc/side_cars.py. Only the display consumes these distances.
+  left = right = 80.
+  for d, y in tracks:
+    if 0. < d < 80.:
+      offset = y - curvature * min(d, 50.) ** 2 / 2
+      if 1.8 < offset < 4.5:
+        left = min(left, d)
+      elif -4.5 < offset < -1.8:
+        right = min(right, d)
+  return left if left < 80. else 0., right if right < 80. else 0.
+
+
+def create_radar_aux_messages(packer, CAN, frame, hda2=False, *, bars=0, sides=None):
   commands = []
 
   message_specs = (
@@ -131,14 +228,24 @@ def create_radar_aux_messages(packer, CAN, frame, hda2=False):
     if frame % freq != 0:
       continue
 
-    msg_values = values | {"COUNTER": frame % (0xF if hda2 else 0x10)}
+    counter = frame % (0xF if hda2 else 0x10)
+    if hda2 and addr == "RADAR_0x398" and bars in (1, 2, 3, 4):
+      values = values | {"BYTE5": RADAR_0x398_GAP_BASE | (bars << 3)}
+    if hda2 and sides is not None and addr in ("RADAR_0x399", "RADAR_0x39a"):
+      values = side_car_frame_values(*sides, False)[int(addr == "RADAR_0x39a")]
+      counter = frame // freq % 0xF
+    msg_values = values | {"COUNTER": counter}
     msg_values["CHECKSUM"] = create_checksum_can_canfd_blended(packer, CAN.ECAN, addr, msg_values)
     commands.append(packer.make_can_msg(addr, CAN.ECAN, msg_values))
 
   return commands
 
 
-
-def create_blended_adrv_messages(packer, CAN, frame):
-  # Exact reached original create_adrv_messages(..., blended_hda2=True) branch.
-  return [packer.make_can_msg("ADRV_0x51", CAN.ACAN, {})]
+def create_blended_adrv_messages(packer, CAN, frame, CS=None, engaged=False):
+  msg = packer.make_can_msg("ADRV_0x51", CAN.ACAN, {})
+  if CS is None or not getattr(CS, 'adrv_current', False):
+    return [msg]
+  gear = CS.out.gearShifter
+  data = adrv_0x51_can_canfd_blended_data(msg[1][2], gear in ADRV_0x51_FORWARD_GEARS, gear == structs.CarState.GearShifter.reverse,
+                                         CS.adrv_speed, CS.adrv_yaw_rate, CS.out.steeringAngleDeg, engaged, CS.adrv_radius_yaw_rate)
+  return [(msg[0], data, msg[2])]

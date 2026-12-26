@@ -217,6 +217,8 @@ def get_radar_can_parser(CP, camera_family: int = 0):
   selected = ({name: ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED') for name, _ in messages} if mrr35 else None)
   if mrr30 or gv70:
     track_fields = tuple(f'{slot}_{field}' for slot in (1, 2) for field in ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED'))
+    if gv70 and blended_track_radar(CP) and CP.openpilotLongitudinalControl:
+      track_fields += ("1_MOTION_STATE", "2_MOTION_STATE")
     selected = {name: track_fields for name, _ in messages}
   elif g90 or radar_dbc(CP, camera_family) == "hyundai_kia_mando_front_radar_generated":
     selected = {name: ('STATE', 'AZIMUTH', 'LONG_DIST', 'REL_SPEED') for name, _ in messages}
@@ -264,6 +266,7 @@ class RadarInterface(RadarInterfaceBase):
       self.v_ego = 0.0
     self.trigger_msg = self.start_addr + (RADAR_MSG_COUNT if self.g90 else self.msg_count) - 1
 
+    self.palisade_state = None
     self.radar_off_can = CP.radarUnavailable
     self.rcp = get_radar_can_parser(CP, camera_family)
 
@@ -377,6 +380,8 @@ class RadarInterface(RadarInterfaceBase):
 
     if self.mrr30 or self.gv70:
       trigger_time = self.rcp.ts_nanos[self.trigger_msg]["1_LONG_DIST"]
+      if self.palisade_state is not None:
+        self.palisade_state.adrv_tracks = (trigger_time, []) if self.rcp.can_valid else (0, ())
       camera_tracks = self.camera_family == 1
       cycle_ns = MRR35_RADAR_CYCLE_NS if camera_tracks else GV70_RADAR_CYCLE_NS if self.gv70 else MRR30_RADAR_CYCLE_NS
       valid_states = (2, 3) if camera_tracks else (3, 4)
@@ -400,6 +405,8 @@ class RadarInterface(RadarInterfaceBase):
             point.dRel = msg[f"{index}_LONG_DIST"]
             point.yRel = self.camera_radar_sign * msg[f"{index}_LAT_DIST"]
             point.vRel = msg[f"{index}_REL_SPEED"]
+            if self.palisade_state is not None and self.rcp.can_valid and msg[f"{index}_MOTION_STATE"] == 2:
+              self.palisade_state.adrv_tracks[1].append((point.dRel, point.yRel))
           elif track_key in self.pts:
             del self.pts[track_key]
         continue

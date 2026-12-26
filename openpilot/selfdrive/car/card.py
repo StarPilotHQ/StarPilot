@@ -344,6 +344,10 @@ class Car(VehicleKeepalive):
         raise ValueError('explicit car interface requires a radar interface')
       self.RI = RI
 
+    if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_PALISADE_2023 and self.CP.openpilotLongitudinalControl and
+        not self.CP.radarUnavailable and getattr(self.RI, "gv70", False)):
+      self.RI.palisade_state = self.CI.CS
+
     self.pending_lamp_update = None if REPLAY else lamp_detection.pending_update(self.params, self.CP)
     self.volt_cc_selected = gm_cc_transport_required(self.CP)
     self.volt_cc_boot_offset_ns = None

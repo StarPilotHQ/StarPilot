@@ -183,6 +183,9 @@ class CarState(CarStateBase):
     self.cluster_speed_counter = CLUSTER_SAMPLE_RATE
 
     self.params = CarControllerParams(CP)
+    self.adrv_current = False
+    self.adrv_radius_yaw_rate = None
+    self.adrv_tracks = (0, ())
     self.blended_camera_current = False
     self.blended_camera_updated = False
     self.ray_pedal_valid = False
@@ -298,6 +301,21 @@ class CarState(CarStateBase):
     ret.vEgoCluster = self.cluster_speed * speed_conv
 
     ret.steeringAngleDeg = cp.vl["SAS11"]["SAS_Angle"]
+    if blended and self.CP.openpilotLongitudinalControl and flags & HyundaiFlags.CANFD_LKA_STEER_MSG and not self.CP.radarUnavailable:
+      esp = cp.vl["ESP12"]
+      self.adrv_now = cp._last_update_nanos
+      self.adrv_current = (cp.can_valid and not (esp["YAW_RATE_STAT"] or esp["YAW_RATE_DIAG"]) and
+                           all(0 < stamp <= self.adrv_now <= stamp + 60_000_000 for stamp in
+                               (cp.ts_nanos["ESP12"]["YAW_RATE"], cp.ts_nanos["WHL_SPD11"]["WHL_SPD_RL"], cp.ts_nanos["SAS11"]["SAS_Angle"])))
+      if self.adrv_current:
+        self.adrv_speed = (cp.vl["WHL_SPD11"]["WHL_SPD_RL"] + cp.vl["WHL_SPD11"]["WHL_SPD_RR"]) * .5 * CV.KPH_TO_MS
+        self.adrv_yaw_rate = esp["YAW_RATE"]
+        if self.adrv_radius_yaw_rate is None:
+          self.adrv_radius_yaw_rate = self.adrv_yaw_rate
+        else:
+          self.adrv_radius_yaw_rate += (self.adrv_yaw_rate - self.adrv_radius_yaw_rate) / 21.
+      else:
+        self.adrv_radius_yaw_rate = None
     ret.steeringRateDeg = cp.vl["SAS11"]["SAS_Speed"]
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(
       50, cp.vl["CGW1"]["CF_Gway_TurnSigLh"], cp.vl["CGW1"]["CF_Gway_TurnSigRh"])
