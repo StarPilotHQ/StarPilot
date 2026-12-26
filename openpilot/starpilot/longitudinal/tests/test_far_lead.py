@@ -209,3 +209,25 @@ def test_camera_only_ford():
   cp = interfaces["FORD_ESCAPE_MK4_5"].get_params("FORD_ESCAPE_MK4_5", gen_empty_fingerprint(), [], True, False, False)
   assert cp.openpilotLongitudinalControl and not cp.radarUnavailable
   assert profile(cp) is None
+
+
+@pytest.mark.parametrize("existing", ["leadOne", "leadTwo"])
+def test_distant_track_qualifies_behind_normal_lead(frame, existing):
+  step, _, _ = frame
+  for i in range(12):
+    state = step(i, distance=188. - .5 * i, existing=existing)
+    assert getattr(state, existing).dRel == 80.
+    assert state.leadOne.present == (existing == "leadOne")
+  assert not step(12, distance=182.).leadOne.present
+  assert not step(13, distance=181.5).leadOne.present
+  assert step(14, distance=181.).leadOne.radarTrackId == 23
+
+
+def test_no_prequalification_outside_lane_horizon_or_after_loss(frame):
+  step, _, _ = frame
+  for i in range(20):
+    assert not step(i, distance=226. - .5 * i).leadOne.present
+  for i in range(20, 32):
+    step(i, distance=195. - .5 * i, existing="leadTwo")
+  assert not step(32, include=False).leadOne.present
+  assert not any(step(i, distance=195. - .5 * i).leadOne.present for i in range(33, 43))

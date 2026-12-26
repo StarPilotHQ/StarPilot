@@ -80,12 +80,13 @@ class FarLead:
     self.lateral_scale = lateral_scale
     self.history = {}
     self.last_stamp = 0
+    self.last_normal_stamp = 0
     self.confirmed = None
 
   def update(self, sm, tracks, state, valid, clocks, radar_to_camera):
     previous, self.history = self.history, {}
     confirmed, self.confirmed = self.confirmed, None
-    if not valid or clocks is None or state.leadOne.present or state.leadTwo.present or any(state.radarErrors.to_dict().values()):
+    if not valid or clocks is None or any(state.radarErrors.to_dict().values()):
       return
     now, boot, skew = clocks
     model, cs = sm["modelV2"], sm["carState"]
@@ -99,6 +100,12 @@ class FarLead:
       return
     if stamp < self.last_stamp:
       return
+    # Prequalify distant traffic behind a normal lead without filling brief dropouts.
+    normal = state.leadOne.present or state.leadTwo.present
+    if normal:
+      self.last_normal_stamp = stamp
+      if not any(t.dRel > 150. for t in tracks.values()):
+        return
     if stamp - self.last_stamp > 125_000_000:
       previous = {}
     self.last_stamp = stamp
@@ -110,6 +117,8 @@ class FarLead:
     closest = None
     anchor = None
     for track in tracks.values():
+      if normal and track.dRel <= 150.:
+        continue
       old = previous.get(track.identifier)
       if not getattr(track, "measured", True) and (old is None or old[1] != stamp):
         continue
@@ -142,7 +151,7 @@ class FarLead:
       if count >= 10 and stamp - since >= 500_000_000 and (closest is None or track.dRel < closest.dRel):
         closest = track
         anchor = y if inside else confirmed[1]
-    if closest is not None:
+    if closest is not None and not normal and stamp - self.last_normal_stamp >= 150_000_000:
       self.confirmed = closest.identifier, anchor
       lead = closest.get_RadarState()
       lead["yRel"] = closest.yRel * self.lateral_scale
