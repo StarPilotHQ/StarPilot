@@ -158,7 +158,8 @@ class CarInterface(CarInterfaceBase):
       # measured on alpha long drives: aEgo follows the accel command 0.14-0.44 s later (median ~0.2 s, aEgo filter
       # included); classic Bosch uses 0.5
       ret.longitudinalActuatorDelay = 0.25
-      ret.steerActuatorDelay = 0.3
+      # lagd starts from this + 0.2 s and learned 0.27-0.30 s on every drive
+      ret.steerActuatorDelay = 0.1
       ret.lateralTuning.init("pid")
       ret.lateralTuning.pid.kf = 0.000035
       ret.lateralTuning.pid.kpBP = [0.0]
