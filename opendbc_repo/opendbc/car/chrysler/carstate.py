@@ -118,7 +118,7 @@ class CarState(CarStateBase):
       self.das_3 = dict(cp_das3.vl["DAS_3"])
       self.jeep_driver_cancel = bool(buttons["ACC_Cancel"])
       self.das_3_timestamp = cp_das3.ts_nanos["DAS_3"]["COUNTER"]
-      if self.CP.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE and not wk2_2019_long:
+      if (self.CP.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE and not wk2_2019_long) or wk2_2019_long:
         ret.brakeHoldActive = self.brake_hold
 
     # WK2 2019 alpha-long only: software cruise from stalk; stock ACC_ACTIVE is not the owner.

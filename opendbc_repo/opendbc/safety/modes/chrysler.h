@@ -29,10 +29,14 @@ static bool chrysler_oem_fcw;
 // The remaining envelope constants live in chrysler_tx_hook, their only user.
 static const unsigned int CHRYSLER_LONG_DECEL_MIN = 2558U;        // -3.50 m/s^2 (floor)
 static uint32_t chrysler_long_hold_tx_time;
-// One StarPilot DAS_3 per stock radar frame, and only after the stock frame has left the bus.
+// One StarPilot DAS_3 per stock radar frame, inside the 3-16 ms gap after the stock frame.
 static bool chrysler_long_tx_done;
+static bool chrysler_hold_tx_done;
 static bool chrysler_hold_stock_seen;
-static const uint32_t CHRYSLER_LONG_GAP_MIN_US = 2000U;
+static const uint32_t CHRYSLER_LONG_GAP_MIN_US = 3000U;
+// Reject a late frame before it meets the next 20 ms radar slot. The Dec 25-26 alpha-long
+// echoes landed at 17-20 ms and bus 0 went error-passive; successful brake-hold echoes landed near 10 ms.
+static const uint32_t CHRYSLER_LONG_GAP_MAX_US = 16000U;
 // WK2 alpha long: the camera's LKAS_COMMAND/DAS_6 reach the EPS and cluster whenever openpilot
 // is not sending its own (startup, CAN errors, a stalled host), so the factory lane keeping
 // takes over instead of the EPS faulting on a missing steering command.
@@ -93,8 +97,9 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
       chrysler_hold_stock_timestamp = microsecond_timer_get();
       const unsigned int stock_counter = msg->data[6] >> 4;
       const unsigned int previous_counter = chrysler_hold_stock[6] >> 4;
-      if (chrysler_long_control && (!chrysler_hold_stock_seen || (stock_counter != previous_counter))) {
+      if ((chrysler_long_control || chrysler_jeep_hold) && (!chrysler_hold_stock_seen || (stock_counter != previous_counter))) {
         chrysler_long_tx_done = false;
+        chrysler_hold_tx_done = false;
       }
       chrysler_hold_stock_seen = true;
       const bool previous_active = (chrysler_hold_stock[2] & 0x20U) != 0U;
@@ -275,7 +280,7 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
       const uint32_t now = microsecond_timer_get();
       const uint32_t stock_age = safety_get_ts_elapsed(now, chrysler_hold_stock_timestamp);
       const bool stock_fresh = stock_age <= 100000U;
-      const bool in_gap = stock_age >= CHRYSLER_LONG_GAP_MIN_US;
+      const bool in_gap = (stock_age >= CHRYSLER_LONG_GAP_MIN_US) && (stock_age <= CHRYSLER_LONG_GAP_MAX_US);
       // Disengaged standstill hold: only the -2.0 m/s^2 ACC_STANDSTILL frame, so a
       // released factory stop can be bridged without opening the whole envelope.
       const bool standstill_hold = !controls_allowed && !vehicle_moving && !gas_pressed && !brake_pressed &&
@@ -299,12 +304,19 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
         chrysler_long_hold_tx_time = now;
       }
     } else {
+      const uint32_t hold_now = microsecond_timer_get();
+      const uint32_t hold_age = safety_get_ts_elapsed(hold_now, chrysler_hold_stock_timestamp);
+      const bool hold_gap = (hold_age >= CHRYSLER_LONG_GAP_MIN_US) && (hold_age <= CHRYSLER_LONG_GAP_MAX_US);
       tx &= chrysler_hold_armed && chrysler_hold_ready() && ((chrysler_hold_stock[2] & 0x20U) == 0U) &&
+            hold_gap && !chrysler_hold_tx_done &&
             (raw_decel >= 2661U) && (raw_decel <= 3173U) && counter_ok &&
             (msg->data[0] == (chrysler_hold_stock[0] & 0x1FU)) && (msg->data[1] == chrysler_hold_stock[1]) &&
             ((msg->data[2] & 0xF0U) == ((chrysler_hold_stock[2] & 0x80U) | 0x30U)) &&
             (msg->data[4] == 0x12U) && (msg->data[5] == (chrysler_hold_stock[5] & 0xC0U)) &&
             ((msg->data[6] & 0xFU) == (chrysler_hold_stock[6] & 1U)) && crc_ok;
+      if (tx) {
+        chrysler_hold_tx_done = true;
+      }
     }
   }
 
@@ -339,6 +351,7 @@ static safety_config chrysler_init(uint16_t param) {
   chrysler_hold_stock_timestamp = 0U;
   chrysler_long_hold_tx_time = 0U;
   chrysler_long_tx_done = true;
+  chrysler_hold_tx_done = true;
   chrysler_hold_stock_seen = false;
   chrysler_lkas_tx_seen = false;
   chrysler_lkas_tx_time = 0U;

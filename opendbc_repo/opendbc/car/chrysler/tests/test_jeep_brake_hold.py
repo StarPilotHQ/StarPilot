@@ -50,8 +50,10 @@ class PhysicalCan:
 
 
 def apply_at_boot(ci, command, now):
-  with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=now):
-    return ci.apply(command.as_reader(), now)
+  # DAS_3 hold TX waits until the stock frame is at least 3 ms old.
+  tx_now = now + 8_000_000
+  with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=tx_now):
+    return ci.apply(command.as_reader(), tx_now)
 
 
 class TestJeepBrakeHold(unittest.TestCase):
@@ -107,11 +109,14 @@ class TestJeepBrakeHold(unittest.TestCase):
         ci.update([(now, stream.frames(tick, active=False))])
         _, frames = apply_at_boot(ci, cc, now)
         hold = [frame for frame in frames if frame[0] == 0x1F4]
+        stock = ci.CS.das_3
+        if int(stock['COUNTER']) == previous:
+          self.assertEqual(hold, [])
+          continue
         self.assertEqual(len(hold), 1)
         decoder.update([(now, hold)])
         parsed = decoder.vl['DAS_3']
-        stock = ci.CS.das_3
-        self.assertEqual(parsed['COUNTER'], (int(stock['COUNTER']) + (2 if int(stock['COUNTER']) != previous else 3)) % 16)
+        self.assertEqual(parsed['COUNTER'], (int(stock['COUNTER']) + 2) % 16)
         for name in ('ENGINE_TORQUE_REQUEST', 'DISABLE_FUEL_SHUTOFF', 'COLLISION_BRK_PREP', 'ACC_FAULTED'):
           self.assertEqual(parsed[name], stock[name])
         for name, expected in {
@@ -214,11 +219,30 @@ class TestJeepBrakeHold(unittest.TestCase):
     self.assertFalse(ci.CS.brake_hold)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in frames))
 
+  def test_live_hold_waits_until_the_gap_opens(self):
+    ci, stream, cc = self.ready()
+    source = 100_200_000_000
+    ci.update([(source, stream.frames(20, active=False))])
+    clock = {"now": source + 2_700_000}
+
+    def read_clock(_clock_id=None):
+      return clock["now"]
+
+    def advance(seconds):
+      clock["now"] += int(seconds * 1e9)
+
+    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', side_effect=read_clock), \
+         patch('opendbc.car.chrysler.carcontroller.time.sleep', side_effect=advance):
+      _, frames = ci.apply(cc.as_reader(), source)
+    self.assertTrue(ci.CS.brake_hold)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in frames), 1)
+    self.assertGreaterEqual(clock["now"] - source, 3_000_000)
+
   def test_original_can_boot_age_is_independent_of_controller_monotonic_time(self):
     ci, stream, cc = self.ready()
     boot_ns = 100_200_000_000
     ci.update([(boot_ns, stream.frames(20, active=False))])
-    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=boot_ns):
+    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=boot_ns + 8_000_000):
       _, frames = ci.apply(cc.as_reader(), boot_ns - 9_000_000_000)
     self.assertTrue(ci.CS.brake_hold)
     self.assertTrue(any(frame[0] == 0x1F4 for frame in frames))
@@ -239,5 +263,5 @@ class TestJeepBrakeHold(unittest.TestCase):
       source = 100_200_000_000
       ci.update([(source, stream.frames(20, active=False))])
       with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', side_effect=AssertionError('no host clock in original-time replay')):
-        _, frames = ci.apply(cc.as_reader(), source)
+        _, frames = ci.apply(cc.as_reader(), source + 8_000_000)
       self.assertTrue(any(frame[0] == 0x1F4 for frame in frames))

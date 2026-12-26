@@ -64,6 +64,7 @@
   "LateralControllerSelection",
   "LateralResumeDelay",
   "LeadApproachBuffer",
+  "JeepWk2RadarAssist",
   "LeadDepartingAlert",
   "LeadInfo",
   "LongPitch",

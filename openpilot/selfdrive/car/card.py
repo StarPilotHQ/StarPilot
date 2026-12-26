@@ -121,9 +121,10 @@ class Car(VehicleKeepalive):
     self.curve_replay = os.getenv('CURVE_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'curve')
     self.aol_replay = os.getenv('AOL_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'aol')
     self.conditional_replay = os.getenv('CONDITIONAL_MODE_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'conditional')
-    subscribed_services = ['pandaStates', 'carControl', 'onroadEvents', 'deviceState', 'autoSteeringLearning']
+    subscribed_services = ['pandaStates', 'carControl', 'onroadEvents', 'deviceState', 'autoSteeringLearning', 'selfdriveState']
     if self.params.get_bool('SubaruRedneckCruise') or self.params.get_bool('SubaruSNG'):
-      subscribed_services.extend(('longitudinalPlan', 'selfdriveState'))
+      subscribed_services.extend(service for service in ('longitudinalPlan', 'selfdriveState')
+                                 if service not in subscribed_services)
     if self.aol_replay:
       subscribed_services.extend(service for service in ('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState')
                                  if service not in subscribed_services)
@@ -1894,6 +1895,13 @@ class Car(VehicleKeepalive):
       if (getattr(self, 'vw_lead_radar', None) is not None and
           self.CI.CC.frame % self.CI.CC.CCP.ACC_HUD_STEP == 0):
         self.CI.CC.hud_lead_distance_m = self._vw_lead_distance(CC, now_nanos)
+      # If selfdrived dies, controlsd can keep publishing the last longActive. Drop WK2 alpha-long
+      # actuation so stock ACC owns speed again; lateral stays with the last steering command.
+      if (getattr(self, 'wk2_can_health', None) is not None and CC.longActive and
+          not (self.sm.seen.get('selfdriveState') and self.sm.alive['selfdriveState'] and self.sm.valid['selfdriveState'])):
+        limited = CC.as_builder()
+        limited.longActive = False
+        CC = limited.as_reader()
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:

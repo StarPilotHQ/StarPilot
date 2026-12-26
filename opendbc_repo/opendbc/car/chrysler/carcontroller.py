@@ -11,7 +11,7 @@ from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.brake_hold import brake_hold_supported, create_das_3_command
 from opendbc.car.chrysler.pacifica_eco import PacificaHybridEcoPacer, pacifica_hybrid_eco_mph
-from opendbc.car.chrysler.wk2_das3_tx import Das3TxMode, effective_das3_tx_mode
+from opendbc.car.chrysler.wk2_das3_tx import DAS3_GAP_MAX_NS, DAS3_GAP_MIN_NS, Das3TxMode, effective_das3_tx_mode
 from opendbc.car.chrysler.values import (
   CUSW_CARS, RAM_CARS, RAM_DT, WK2_2019, CarControllerParams, ChryslerFlags,
   WK2_2019_BRAKE_ENTER, WK2_2019_BRAKE_EXIT, WK2_2019_STANDSTILL_DECEL,
@@ -37,7 +37,7 @@ class CarController(CarControllerBase):
     self.jeep_hold_replay = "REPLAY" in os.environ
     self.jeep_decel = -2.0
     self.last_das_3_counter = -1
-    # Gap-timed DAS_3: arm on the stock frame, transmit on the next 10 ms cycle (mid 20 ms stock period).
+    # Gap-timed DAS_3: one frame per stock counter, requested once the stock frame is 3-12 ms old.
     self.das3_gap_pending = False
     self.jeep_hold_cancelled = False
     self.jeep_cruise_was_active = False
@@ -224,7 +224,8 @@ class CarController(CarControllerBase):
     counter = int(CS.das_3["COUNTER"])
     changed = counter != self.last_das_3_counter
     self.last_das_3_counter = counter
-    send_gap = self._das3_gap_ready(changed)
+    if changed:
+      self.das3_gap_pending = True
 
     # Engaged: our DAS_3 follows each stock radar frame on bus 0 (the radar cannot be blocked).
     # Disengaged: stock ACC keeps the bus until it releases a standstill, then this hold bridges it.
@@ -233,7 +234,7 @@ class CarController(CarControllerBase):
     if not long_active:
       self.accel_last = 0.0
       self.jeep_long_braking = False
-      self._disengaged_standstill_hold(CC, CS, can_sends, send_gap, stock)
+      self._disengaged_standstill_hold(CC, CS, can_sends, stock, now_boot_ns)
       self._log_long_state("disengaged standstill hold" if CS.brake_hold else "disengaged")
       return
     self.jeep_long_standstill_hold = False
@@ -289,7 +290,7 @@ class CarController(CarControllerBase):
     torque = float(max(self.params.TORQUE_MIN, min(self.params.TORQUE_MAX, torque)))
 
     # One DAS_3 per stock radar frame, placed in the inter-frame gap so it does not collide with the radar.
-    if send_gap:
+    if self._das3_gap_send_ready(CS, now_boot_ns):
       can_sends.append(chryslercan.create_das_3_long_command(
         self.packer, 2, stock,
         braking=self.jeep_long_braking, accel=accel, torque=torque, stopping=stopping, starting=starting,
@@ -298,15 +299,43 @@ class CarController(CarControllerBase):
     if starting and self.frame % 10 == 0:
       can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, 0, resume=True))
 
-  def _das3_gap_ready(self, changed):
-    """Arm TX on a new stock frame; send on the following control cycle, inside the 20 ms gap."""
-    if changed:
-      self.das3_gap_pending = True
+  def _das3_now_ns(self, replay_now_ns):
+    if self.jeep_hold_replay:
+      return replay_now_ns
+    clock = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
+    return time.clock_gettime_ns(clock)
+
+  def _das3_await_gap(self, CS, now_boot_ns):
+    """Wait only until a pending stock frame is 3 ms old. Replay keeps the passed clock."""
+    if self.jeep_hold_replay or not self.das3_gap_pending or CS.das_3_timestamp <= 0:
+      return now_boot_ns
+    age_ns = now_boot_ns - CS.das_3_timestamp
+    if not 0 <= age_ns < DAS3_GAP_MIN_NS:
+      return now_boot_ns
+    deadline_ns = CS.das_3_timestamp + DAS3_GAP_MIN_NS
+    # A stuck clock must not stall card. The stock period is 20 ms, so a few ms is enough.
+    stop_ns = now_boot_ns + DAS3_GAP_MIN_NS + 2_000_000
+    while now_boot_ns < deadline_ns and now_boot_ns < stop_ns:
+      time.sleep(min(deadline_ns - now_boot_ns, 500_000) / 1e9)
+      now_boot_ns = self._das3_now_ns(now_boot_ns)
+    return now_boot_ns
+
+  def _das3_gap_ready(self, age_ns):
+    """Send once while the pending stock frame is 3-12 ms old.
+
+    A cycle that is still too early stays pending. A cycle that is already past the window drops
+    this counter instead of transmitting late.
+    """
+    if not self.das3_gap_pending:
       return False
-    if self.das3_gap_pending:
-      self.das3_gap_pending = False
-      return True
-    return False
+    if age_ns < DAS3_GAP_MIN_NS:
+      return False
+    self.das3_gap_pending = False
+    return age_ns <= DAS3_GAP_MAX_NS
+
+  def _das3_gap_send_ready(self, CS, now_boot_ns):
+    now_boot_ns = self._das3_await_gap(CS, now_boot_ns)
+    return self._das3_gap_ready(now_boot_ns - CS.das_3_timestamp)
 
   def _log_long_state(self, state):
     """Edge-triggered so post-drive analysis sees every yield, floor and hold without per-frame spam."""
@@ -314,7 +343,7 @@ class CarController(CarControllerBase):
       carlog.warning(f"wk2 long: {self.jeep_long_state} -> {state}")
       self.jeep_long_state = state
 
-  def _disengaged_standstill_hold(self, CC, CS, can_sends, send_gap, stock):
+  def _disengaged_standstill_hold(self, CC, CS, can_sends, stock, now_boot_ns):
     """Bridge the factory 2 s ACC stop timeout while alpha long is selected but not engaged."""
     out = CS.out
     cancel = bool(CC.cruiseControl.cancel or CS.jeep_driver_cancel)
@@ -332,7 +361,7 @@ class CarController(CarControllerBase):
       CS.brake_hold = False
       return
     CS.brake_hold = True
-    if send_gap:
+    if self._das3_gap_send_ready(CS, now_boot_ns):
       can_sends.append(chryslercan.create_das_3_long_command(
         self.packer, 2, stock,
         braking=True, accel=WK2_2019_STANDSTILL_DECEL, torque=self.params.TORQUE_MIN,
@@ -357,6 +386,8 @@ class CarController(CarControllerBase):
     counter = int(CS.das_3["COUNTER"])
     changed = counter != self.last_das_3_counter
     self.last_das_3_counter = counter
+    if changed:
+      self.das3_gap_pending = True
     active = CS.out.cruiseState.enabled
     if active and not self.jeep_cruise_was_active:
       self.jeep_hold_cancelled = False
@@ -380,6 +411,7 @@ class CarController(CarControllerBase):
     if CS.out.cruiseState.enabled:
       self.jeep_decel = max(-3.0, min(-0.5, min(self.jeep_decel, decel)))
       return
-    can_sends.append(create_das_3_command(self.packer, 2 if changed else 3, self.jeep_decel, CS.das_3))
+    if self._das3_gap_send_ready(CS, now_boot_ns):
+      can_sends.append(create_das_3_command(self.packer, 2, self.jeep_decel, CS.das_3))
     if self.frame % 10 == 0:
       can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, 0, resume=True))

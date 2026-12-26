@@ -3,6 +3,7 @@
 import math
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from opendbc.can import CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
@@ -162,11 +163,12 @@ class TestJeepWk2LongController(unittest.TestCase):
     CC.actuators.accel = accel
     CC.actuators.longControlState = state
     sends = []
-    # New stock counter arms TX; the next 10 ms cycle sends it in the inter-frame gap.
+    # Stock just arrived: too early to TX. 8 ms later the frame is inside the gap.
+    CS.das_3_timestamp = NOW_NS
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.controller.frame += 1
     sends = []
-    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 8_000_000, sends)
     self.controller.frame += 1
     self.stock['COUNTER'] = (int(self.stock['COUNTER']) + 1) % 16
     das_3 = [s for s in sends if s[0] == 0x1F4]
@@ -236,11 +238,61 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "do not TX on the stock slot")
     sends = []
-    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 8_000_000, sends)
     self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
     sends = []
-    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 9_000_000, sends)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "no second TX for the same counter")
+    sends = []
+    CS.das_3 = dict(self.stock, COUNTER=(int(self.stock['COUNTER']) + 1) % 16)
+    CS.das_3_timestamp = NOW_NS + 20_000_000
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 34_000_000, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "do not TX 14 ms after stock")
+
+  def test_measured_phase_sends_once_the_gap_opens(self):
+    # Dec 25-26 engages first saw DAS_3 about 2.7 ms after the radar frame. The next 10 ms
+    # cycle was already past the 12 ms host ceiling, so that counter has to send on this cycle.
+    CS = SimpleNamespace(
+      das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0,
+      out=structs.CarState(canValid=True, vEgo=5.0, standstill=False),
+    )
+    CC = structs.CarControl(enabled=True, longActive=True)
+    CC.actuators.accel = 0.5
+    CC.actuators.longControlState = LongCtrlState.pid
+    self.controller.accel_last = 0.5
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 2_700_000, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), "2.7 ms is still inside the stock slot margin")
+    self.assertTrue(self.controller.das3_gap_pending)
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 3_200_000, sends)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
+
+  def test_live_gap_waits_until_three_ms_instead_of_the_next_cycle(self):
+    self.controller.jeep_hold_replay = False
+    clock = {"now": NOW_NS + 2_700_000}
+
+    def read_clock(_clock_id=None):
+      return clock["now"]
+
+    def advance(seconds):
+      clock["now"] += int(seconds * 1e9)
+
+    CS = SimpleNamespace(
+      das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0,
+      out=structs.CarState(canValid=True, vEgo=5.0, standstill=False),
+    )
+    CC = structs.CarControl(enabled=True, longActive=True)
+    CC.actuators.accel = 0.5
+    CC.actuators.longControlState = LongCtrlState.pid
+    self.controller.accel_last = 0.5
+    sends = []
+    with patch("opendbc.car.chrysler.carcontroller.time.clock_gettime_ns", side_effect=read_clock), \
+         patch("opendbc.car.chrysler.carcontroller.time.sleep", side_effect=advance):
+      self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
+    self.assertGreaterEqual(clock["now"] - NOW_NS, 3_000_000)
+    self.assertLessEqual(clock["now"] - NOW_NS, 12_000_000)
 
   def test_yields_to_oem_collision_handling(self):
     self.assertIsNone(self.step(0.5, accel_last=0.5, stock_fcw=True)[0])
@@ -353,11 +405,12 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
     self.assertTrue(self.controller.jeep_long_standstill_hold)
     CS.das_3 = dict(self.stock, ACC_ACTIVE=0, COUNTER=6)
+    CS.das_3_timestamp = NOW_NS
     sends = []
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
     sends = []
-    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 8_000_000, sends)
     self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
     self.assertTrue(CS.brake_hold)
 
@@ -381,7 +434,7 @@ class TestJeepWk2LongController(unittest.TestCase):
       controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
       self.assertFalse(any(frame[0] == 0x1F4 for frame in sends), state)
       sends = []
-      controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+      controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 8_000_000, sends)
       self.assertTrue(any(frame[0] == 0x1F4 for frame in sends), state)
       self.stock['COUNTER'] = (int(self.stock['COUNTER']) + 1) % 16
 
@@ -402,7 +455,7 @@ class TestJeepWk2LongController(unittest.TestCase):
     controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
     sends = []
-    controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS + 8_000_000, sends)
     self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
     self.assertTrue(CS.brake_hold)
 

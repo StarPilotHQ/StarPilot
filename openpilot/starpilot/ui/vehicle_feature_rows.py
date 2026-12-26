@@ -65,6 +65,13 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
                          configurable and parked and self.authority("vehicle") and self.authority("parked_preferences"),
                          "Retains a cruise-controlled stop until you press a pedal or cancel cruise. Applies after the next startup")
     rows.append(replace(row, available=row.available and self._readable("JeepBrakeHold"), capability=jeep_capability))
+  wk2_radar_capability = self._wk2_radar_capability()
+  if wk2_radar_capability is not None:
+    row = self._bool_row("JeepWk2RadarAssist", "Jeep Radar Assist",
+                         configurable and parked and self.authority("parked_preferences"),
+                         "On uses the Jeep radar to refine camera leads. Off uses camera leads only. " +
+                         "The radar still sends factory speed commands either way. Applies after the next startup.")
+    rows.append(replace(row, available=row.available and self._readable("JeepWk2RadarAssist"), capability=wk2_radar_capability))
   pacifica_eco_capability = self._pacifica_eco_capability()
   if pacifica_eco_capability is not None:
     from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MAX_MPH, PACIFICA_HYBRID_ECO_MIN_MPH

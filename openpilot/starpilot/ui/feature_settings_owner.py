@@ -473,6 +473,27 @@ class FeatureSettingsOwner:
     except (AttributeError, TypeError, ValueError):
       return None
 
+  def _wk2_radar_capability(self):
+    cp = self.vehicle_params()
+    try:
+      from opendbc.car.chrysler.values import WK2_2019
+      if cp is None or cp.carFingerprint not in WK2_2019 or not cp.alphaLongitudinalAvailable:
+        return None
+      return (str(cp.carFingerprint), int(cp.flags), bool(cp.alphaLongitudinalAvailable),
+              str(cp.carVin) if cp.carVin else None)
+    except (AttributeError, TypeError, ValueError):
+      return None
+
+  def _apply_wk2_radar(self, request):
+    if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
+      return False
+    def authorized():
+      return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
+              request.capability is not None and request.capability == self._wk2_radar_capability() and
+              self.authority("parked_preferences") and request.expected in (None, b"0", b"1"))
+    return commit_exact(self.params, key="JeepWk2RadarAssist", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".wk2-radar-").verified
+
   def _apply_jeep_hold(self, request):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
@@ -954,6 +975,7 @@ class FeatureSettingsOwner:
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
           self._toyota_dash_gap_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
+          self._wk2_radar_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
@@ -1511,6 +1533,8 @@ class FeatureSettingsOwner:
       return self._apply_mqb_cluster_takeover(request)
     if key == "JeepBrakeHold":
       return self._apply_jeep_hold(request)
+    if key == "JeepWk2RadarAssist":
+      return self._apply_wk2_radar(request)
     if key in ("PacificaHybridEcoEnabled", "PacificaHybridEcoMaxFutureSpeed"):
       return self._apply_pacifica_eco(request)
     if key == "AlphaLongitudinalEnabled":

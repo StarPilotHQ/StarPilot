@@ -145,6 +145,9 @@ class TestChryslerLongDefaultControl(ChryslerLongHarness, unittest.TestCase):
     self.safety.set_timer(tick * 10_000 + 3_000)
     self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))), 'second TX same counter')
+    self.feed_stock(tick + 1)
+    self.safety.set_timer((tick + 1) * 10_000 + 18_000)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))), 'late TX meets the next radar slot')
 
   def test_resume_engages_when_acc_main_is_on(self):
     self.warm()

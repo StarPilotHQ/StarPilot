@@ -106,7 +106,12 @@ class Events:
         if et in types:
           alert = self.event_rules[e][et]
           if not isinstance(alert, Alert):
-            alert = alert(*callback_args)
+            try:
+              alert = alert(*callback_args)
+            except Exception:
+              # A broken alert must not kill selfdrived. The Dec 25-26 alpha-long crashes were
+              # lead.status on cereal LeadData, which has present and no status.
+              continue
 
           if DT_CTRL * (self.event_counters[e] + 1) >= alert.creation_delay:
             alert.alert_type = f"{EVENT_NAME[e]}/{et}"
@@ -387,7 +392,7 @@ def wk2_can_long_yield_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
   from opendbc.car.chrysler.can_health import yield_urgent
   lead = sm['radarState'].leadOne
   urgent = yield_urgent(CS.vEgo, CS.aEgo, sm['longitudinalPlan'].aTarget,
-                        float(lead.dRel) if lead.status else None, float(lead.vRel) if lead.status else 0.0)
+                        float(lead.dRel) if lead.present else None, float(lead.vRel) if lead.present else 0.0)
   if urgent:
     return Alert("BRAKE: ALPHA LONG OFF",
                  "CAN bus errors: you control speed now",

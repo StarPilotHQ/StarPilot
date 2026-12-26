@@ -29,6 +29,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ToyotaDashDistanceSync", {PERSISTENT, BOOL, "0"}},
     {"ToyotaEnhancedBsm", {PERSISTENT, BOOL, "0"}},
     {"JeepBrakeHold", {PERSISTENT, BOOL, "0"}},
+    {"JeepWk2RadarAssist", {PERSISTENT, BOOL, "1"}},
     {"PacificaHybridEcoMaxFutureSpeed", {PERSISTENT, INT, "0"}},
     {"ToyotaRadarMode", {PERSISTENT, INT, "0"}},
     {"RemoteStartBootsComma", {PERSISTENT, BOOL, "0"}},

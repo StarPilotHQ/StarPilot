@@ -1,6 +1,6 @@
 # Wave 0 bench / road gate (P1 + P2)
 
-Status: **OPEN. Not run.** Nothing below is a passing result; every box is for Alexey to tick with evidence.
+Status: **OPEN. Not passed.** The 2026-12-25/26 road drives engaged alpha long and failed bus health: late DAS_3 echoes, error-passive, and selfdrived crashes. The 2026-12-27 build changes the gap window and still needs this gate. Nothing below is a passing result; every box is for Alexey to tick with evidence.
 Wave 1 (stories 4+) stays off until this is recorded
 (`WAVE0_ROAD_GATE_RECORDED` in `opendbc_repo/opendbc/car/chrysler/wk2_das3_tx.py`, read via `wk2_capability_enabled()`).
 P3 stock-set SoT is already on: StarPilot mirrors DAS_4 and does not let SLC rewrite SET.
@@ -10,8 +10,8 @@ P5 CEM debounce stays gated. P6 follow-policy pack is shipped as a selectable do
 
 | Piece | Default | Where |
 | --- | --- | --- |
-| `Wk2Das3TxMode` | **legacy**: StarPilot owns DAS_3 while healthy. One frame per stock counter, sent on the next 10 ms cycle (inter-frame gap) | `wk2_das3_tx.py`, `carcontroller.py`, `chrysler.h` |
-| `legacy` | shipped control path, with gap timing and panda one-TX-per-counter / 2 ms gap / stock+2 only | same |
+| `Wk2Das3TxMode` | **legacy**: StarPilot owns DAS_3 while healthy. One frame per stock counter, requested 3–12 ms after the stock frame | `wk2_das3_tx.py`, `carcontroller.py`, `chrysler.h` |
+| `legacy` | shipped control path, with gap timing and panda one-TX-per-counter / 3–16 ms gap / stock+2 only | same |
 | `gap_timed` | implemented on the same TX path as shipped legacy | `GAP_TIMED_IMPLEMENTED = True` |
 | P1 bus-0 latch + watchdog | stock takes DAS_3 back on OEM FCW / ACC fault / degraded bus 0 | Story 1 |
 | Capability gate | `P5_CEM_DEBOUNCE` stays off until `WAVE0_ROAD_GATE_RECORDED`. P3 and P6 are on. | `wk2_das3_tx.py`, `wk2_defaults.py` |
@@ -24,7 +24,7 @@ and auto-resumes when the lead moves. Lateral, buttons, radar parsing, events an
 
 - [ ] Build and flash panda from this tree **without** `BENCH_BUILD_WK2_DAS3_LEGACY`. Version string has no `-WK2LEGACY`.
 - [ ] Host `wk2_das3_tx.BENCH_BUILD` is `False`; `effective_das3_tx_mode()` is `legacy`.
-- [ ] Panda: `chrysler_das3_yield_always` is false; DAS_3 TX is one frame per stock counter, ≥2 ms after the stock frame, counter stock+2 only.
+- [ ] Panda: `chrysler_das3_yield_always` is false; DAS_3 TX is one frame per stock counter, 3–16 ms after the stock frame, counter stock+2 only.
 - [ ] Car on, alpha long selected, engage via stalk: radar 0x1F4 stays ~50/s and StarPilot adds one gap-timed frame per stock counter (no 99/s storm, no same-slot collision).
 - [ ] Engage/cancel via stalk still toggles `controls_allowed`; steering torque still reaches the EPS; HUD/alerts normal.
 
@@ -58,7 +58,7 @@ Bench or lifted-car brake test, stock radar 0x1F4 still transmitting:
 
 ## Automated coverage (what the tests do and do not prove)
 
-Proven in software: shipped legacy TX is one DAS_3 per stock counter in the inter-frame gap; panda rejects a second TX,
-a TX inside 2 ms, and any counter other than stock+2; OEM FCW / ACC fault / bus-0 degradation still yield to stock;
+Proven in software: shipped legacy TX is one DAS_3 per stock counter, requested 3–12 ms after stock; panda rejects a second TX,
+a TX before 3 ms or after 16 ms, and any counter other than stock+2; OEM FCW / ACC fault / bus-0 degradation still yield to stock;
 RES/SET engage; standstill hold is restored; stock DAS_4 is the SET source of truth; P5 reports off; P6 pack writes once
 on a generic WK2 profile document. **Not proven:** real-bus collision behaviour, ECM obedience, any road behaviour.

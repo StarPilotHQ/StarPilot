@@ -2,9 +2,13 @@
 
 The radar transmits DAS_3 on bus 0 and cannot be blocked, so every DAS_3 we send is a second
 transmitter on the same ID. The Dec 13 storm was ~99 frames/s against the stock 50/s, with our
-frames landing on the radar slot. StarPilot now sends one DAS_3 per stock counter, on the next
-10 ms control cycle (the inter-frame gap), and yields DAS_3 only when stock collision handling,
-an ACC fault, or the bus-0 CAN health watchdog asks for it.
+frames landing on the radar slot. The Dec 25-26 drives waited one extra 10 ms cycle, then the
+~5.5 ms panda path put the frame on the wire at the next radar slot and bus 0 went error-passive.
+StarPilot now sends one DAS_3 per stock counter once the stock frame is 3-12 ms old. The Dec 25-26
+control phase first saw that frame about 2.7 ms later, so a cycle that is still early waits only
+until the 3 ms gap opens. Waiting for the next 10 ms cycle landed past the host ceiling and dropped
+the command. DAS_3 is yielded only when stock collision handling, an ACC fault, or the bus-0 CAN
+health watchdog asks for it.
 
 Mode (`Wk2Das3TxMode`):
   legacy     SHIPPED DEFAULT. StarPilot owns DAS_3 while healthy. Gap-timed, one frame per stock counter.
@@ -12,7 +16,7 @@ Mode (`Wk2Das3TxMode`):
   gap_timed  Same TX discipline as the shipped legacy path. Kept as a named mode.
 
 CAN health, OEM FCW, and ACC faults still hand DAS_3 back to stock. That is the only stock takeover.
-Panda also rejects a DAS_3 that arrives within 2 ms of the stock frame, a second TX for the same
+Panda also rejects a DAS_3 outside the 3-16 ms gap after the stock frame, a second TX for the same
 stock counter, and any counter other than stock+2.
 """
 
@@ -34,8 +38,15 @@ class Das3TxMode(StrEnum):
 # The mode this build asks for. Source constant on purpose: no Param, no env var.
 REQUESTED_MODE = Das3TxMode.LEGACY
 
-# Gap timing is implemented on the shipped TX path (one frame per stock counter, next 10 ms cycle).
+# Gap timing is implemented on the shipped TX path (one frame per stock counter, 3-12 ms after stock).
 GAP_TIMED_IMPLEMENTED = True
+
+# Host request window. Measured sendcan-to-echo latency is about 5.5 ms, so a request in this
+# window lands on the wire inside the 20 ms stock period. Panda allows a slightly later arrival
+# because the request reaches it after the host decides. A first sighting under 3 ms waits out
+# the remainder of this minimum instead of deferring to the next control cycle.
+DAS3_GAP_MIN_NS = 3_000_000
+DAS3_GAP_MAX_NS = 12_000_000
 
 # P5 stays gated: 7.1.3 no longer lets CEM override experimentalMode, so the
 # Dec 13 cem_stop brake-step path is gone. P6 is shipped as a selectable pack.

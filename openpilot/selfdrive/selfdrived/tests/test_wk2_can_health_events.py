@@ -17,7 +17,7 @@ AlertStatus = log.SelfdriveState.AlertStatus
 
 
 def sm(a_target=0.0, lead=None):
-  lead = lead or SimpleNamespace(status=False, dRel=0.0, vRel=0.0)
+  lead = lead or SimpleNamespace(present=False, dRel=0.0, vRel=0.0)
   return {'radarState': SimpleNamespace(leadOne=lead), 'longitudinalPlan': SimpleNamespace(aTarget=a_target)}
 
 
@@ -54,12 +54,12 @@ class TestWk2CanHealthEvents(unittest.TestCase):
     calm = alert_for(ET.PERMANENT)
     self.assertEqual(calm.alert_status, AlertStatus.userPrompt)
     for kwargs in ({'a_target': -2.0}, {'a_ego': -2.0},
-                   {'lead': SimpleNamespace(status=True, dRel=20.0, vRel=0.0)},
-                   {'lead': SimpleNamespace(status=True, dRel=30.0, vRel=-10.0)}):
+                   {'lead': SimpleNamespace(present=True, dRel=20.0, vRel=0.0)},
+                   {'lead': SimpleNamespace(present=True, dRel=30.0, vRel=-10.0)}):
       urgent = alert_for(ET.PERMANENT, **kwargs)
       self.assertEqual(urgent.alert_status, AlertStatus.critical, kwargs)
       self.assertGreater(urgent.priority, calm.priority, kwargs)
-    far = alert_for(ET.PERMANENT, lead=SimpleNamespace(status=True, dRel=80.0, vRel=-1.0))
+    far = alert_for(ET.PERMANENT, lead=SimpleNamespace(present=True, dRel=80.0, vRel=-1.0))
     self.assertEqual(far.alert_status, AlertStatus.userPrompt)
 
   def test_tri_state_long_only_latch_keeps_the_system_enabled(self):

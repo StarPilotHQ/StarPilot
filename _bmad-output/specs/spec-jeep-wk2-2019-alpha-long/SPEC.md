@@ -76,7 +76,7 @@ Device with alpha long on engages OP long in a controlled area using vision+rada
 This branch is rebased onto **StarPilot 7.1.3** (`stable` `fe2b7d289`, `DISPLAY_VERSION=7.1.3`). Pacifica Hybrid Eco, Camry highway damping, and 7.1 Chrysler AOL / brake-hold plumbing stay as 7.1.3 shipped them. WK2-only flags remain `LONG_CONTROL=32` and `ALPHA_LONG_AVAILABLE=128`.
 
 Shipped DAS_3 path:
-- StarPilot owns DAS_3 while bus 0 is healthy. One `0x1F4` per stock radar counter, sent on the next 10 ms cycle (inter-frame gap). Panda rejects a TX inside 2 ms of the stock frame, a second TX for the same counter, and any counter other than stock+2.
+- StarPilot owns DAS_3 while bus 0 is healthy. One `0x1F4` per stock radar counter, requested once the stock frame is 3–12 ms old. A first sighting under 3 ms waits only until that gap opens. Panda accepts the frame from 3 ms to 16 ms after the stock frame, rejects a second TX for the same counter, and rejects any counter other than stock+2.
 - Stock ACC takes DAS_3 back only for OEM FCW / `COLLISION_BRK_PREP`, an ACC fault, or the bus-0 CAN health latch (`wk2CanLongYield` / `wk2CanBusLost`).
 - SET+, SET−, and RES engage. Stock DAS_4 is the SET source of truth: HUD/`speedCluster` mirror the cluster set, and SLC may only lower a planner ceiling.
 - EU cluster speed comes from `UNKNOWN_340` `SPEED_DIGITAL` as kph. The planner converts the cluster set into wheel-speed space with the observed cluster/wheel ratio.
@@ -85,8 +85,28 @@ Shipped DAS_3 path:
 - P6 follow-policy pack is written once at WK2 fingerprint while saved profiles are still the generic native/eco document. Named Close/Medium/Far now rise with speed; `legacy_*` keeps the old flat gaps. Reset to Native restores StarPilot Default following and Comfort deceleration.
 - Comma four uses the 7.1.3 paired H7 panda. Bus-0 error IRQs latch CAN health on both safety engines so the next DAS_3 decision cannot disagree and trip the redundancy fault.
 
-Off-car comma four come-up on 2026-12-21 reached 7.1.3, fingerprinted `JEEP_GRAND_CHEROKEE_2019_EU_CRD`, and stayed offroad with ignition off. Live fingerprint, onroad, and control-when-commanded still need the next ignition-on smoke. Wave 0 (`wave0-bench-gate.md`) is still open.
+Comma four parked smoke on 2026-12-21: off-car come-up reached 7.1.3 and stayed offroad with ignition off. The first ignition-on start fingerprinted `JEEP_GRAND_CHEROKEE_2019_EU_CRD` and went onroad, then host CAN delivery failed (`canValid` false, `CAN Bus Disconnected`). After the car was turned off, pandad recovered and reflashed the debug panda. The second parked start held: exact EU CRD fingerprint, alpha long on, Chrysler safety 9/32, P6 pack written, live DAS_3 `0x1F4`, `canValid` true, no alert. ACC stayed off, so SET/RES engage and control-when-commanded were not run. Wave 0 (`wave0-bench-gate.md`) is still open.
 
 CI gap: `log.capnp` adds core `EventName` values `wk2CanLongYield @107` and `wk2CanBusLost @108`. Schema policy pins `log.capnp` and forbids those core additions. Runtime alerts work. The policy-compliant fix is to drop the core `EventName` additions, carry WK2 health on an existing custom carrier, and keep driver alerts on existing EventNames with WK2 wording. Do not relax `schema-policy.json`.
 
-PR stays **draft** until (4) and the Wave 0 road gate are done.
+## 2026-12-25/26 road smoke and 2026-12-27 deploy
+
+Comma four road drives on 2026-12-25 and 2026-12-26 (MSK) used the 2026-12-21 gap path: one DAS_3 on the next 10 ms cycle, panda minimum 2 ms, no late ceiling. That path failed the road gate.
+
+- Alpha long on crashed selfdrived three times: 2026-12-25 02:37:48 (route 51 deleted), 2026-12-26 17:57:16 (route `0000005f`, engage about 24.7 s at about 51 km/h), and 18:08:54 (route `00000060`, engage about 1.4 s at about 68 km/h). Each crash was `lead.status` on cereal `LeadData`, which has `present` and no `status`. After selfdrived died, `carControl.longActive` stayed true and the UI asked for a reboot while stock ACC continued.
+- Accepted alpha-long echoes landed about 17–20 ms after the stock radar frame. Bus 0 went error-passive. Route `00000060` accepted 69 of 71 TX frames and still tripped in 1.4 s.
+- Route `0000005f` rubberbanded: lead about 23 m, speed 51 → 33.5 → 42 km/h. Stock ACC stayed active and commanded torque up to 463 Nm while StarPilot was braking. Early TX was mostly blocked, so the ESC saw mixed commanders.
+- Alpha long off kept lateral control and stock ACC. Route `00000061` ran about 34.6 min with TEC 0. Route `00000063` ran about 85 min.
+- With alpha long off, the first lead stop held. On a later stop the lead moved a little and stopped again: hold re-armed, stock ACC dropped about 0.9 s later, TEC reached 161 / error-passive, and the car crept. The first hold on that drive kept TEC 0.
+- Lead-departing chimed with stock ACC off. The radar still sends factory DAS_3 at 50 Hz with ACC off, and with Jeep Radar Assist off.
+
+Fixes now in this tree, deployed to the comma four on 2026-12-27 and not yet road-tested:
+- Yield alert uses `lead.present`. A broken alert callback is skipped so selfdrived stays up. If WK2 alpha long is active and `selfdriveState` is not seen, alive, and valid, card clears `longActive` only.
+- Host TX waits until the stock frame is 3 ms old, then sends once inside 3–12 ms. Replay keeps the passed clock and does not sleep. Pending is kept until a cycle actually transmits, so a hold can still send on the same counter.
+- Panda accepts DAS_3 from 3 ms to 16 ms after stock, and brake-hold TX is one frame per stock counter inside that same window. Hold publishes `brakeHoldActive` while alpha long is selected.
+- Lead-departing sounds only while cruise, brake hold, or `longActive` is keeping the car stopped.
+- Jeep Radar Assist (`JeepWk2RadarAssist`, default on) chooses the lead source. Off sets `radarUnavailable` and uses camera leads only. Neither setting stops the radar DAS_3 transmitter. Full removal of the second DAS_3 sender needs a hardware intercept between the radar and the car bus.
+
+2026-12-27 comma four deploy: tree `local/wk2-gap-smoke-2026-12-27`, panda `DEV-b77db902`, alpha long on, experimental mode on, brake hold on, radar assist on, updates disabled. After reboot the device was offroad, ignition off, panda faults 0, UI/manager/pandad running. On-road SET/RES, gap timing, second-stop hold, and start-and-go are still unproven on this build.
+
+PR stays **draft** until the next alpha-long road smoke and the Wave 0 road gate are done.
