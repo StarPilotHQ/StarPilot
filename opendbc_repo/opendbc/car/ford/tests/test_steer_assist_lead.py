@@ -88,6 +88,23 @@ class TestSteerAssistLead(unittest.TestCase):
     pts = driver.step(20., raw=[(20., -10.)])
     self.assertAlmostEqual(pts[0].vRel, 0., delta=.3)
 
+  def test_lightning_new_target_never_takes_the_doppler_alias(self):
+    # Real event: the radar shows a car that drives away a second time, 29.8 m/s slower. The Ford target came back with
+    # relative speed 0 (not closing) and took the alias: a full brake on a free road.
+    for echoes in ([-21.3, 8.6], [8.6, -21.3], [-21.3]):
+      driver = SteerAssistDriver(CAR.FORD_F_150_LIGHTNING_MK1)
+      for k in range(8):
+        driver.step(None, raw=[(80. + .43 * k, v) for v in echoes])
+      for k in range(8, 14):
+        pts = driver.step(80. + .43 * k, raw=[(80. + .43 * k, v) for v in echoes])
+        self.assertGreater(pts[0].vRel, -.1)
+
+  def test_lightning_keeps_the_ford_closing_speed(self):
+    driver = SteerAssistDriver(CAR.FORD_F_150_LIGHTNING_MK1)
+    for k in range(8):
+      pts = driver.step(60. - .5 * k, rel_v=-10., raw=[(60. - .5 * k, -10.)])
+    self.assertAlmostEqual(pts[0].vRel, -10., delta=.1)
+
   def test_stationary_clutter_short_of_a_departing_lead_is_not_its_speed(self):
     driver = SteerAssistDriver(CAR.FORD_F_150_LIGHTNING_MK1)
     for _ in range(8):
