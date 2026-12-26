@@ -258,10 +258,14 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       return value
     low = (interp(speed, (1., 2.2, 4.5, 7.), (0., 1., 1., 0.)) * interp(demand, (.08, .30), (1., 0.)) *
            interp(correcting, (-.003, .006), (1., 0.)))
-    road = interp(speed, (14., 18., 24., 27.), (0., 1., 1., 0.)) * interp(demand, (.90, 1.45), (1., 0.))
-    weight = ((low + road) * interp(activity, (.4, 1.2), (0., 1.)) * interp(abs(correcting), (.18, .36), (1., 0.)) *
-              interp(abs(jerk), (.35, .85), (1., 0.)))
-    return value - copysign(min(.85 * growth, .12) * weight, value)
+    shallow = interp(demand, (.90, 1.45), (1., 0.))
+    road = interp(speed, (14., 18., 24., 27.), (0., 1., 1., 0.)) * shallow
+    trim = min(.85 * growth, .12) * (low + road) * interp(activity, (.4, 1.2), (0., 1.))
+    # Crossfade to stronger damping only for rapid highway corrections.
+    highway = interp(speed, (24., 27., 36., 38.), (0., 1., 1., 0.)) * shallow
+    trim += min(.85 * growth, .18) * highway * interp(activity, (1., 1.8), (0., 1.))
+    weight = interp(abs(correcting), (.18, .36), (1., 0.)) * interp(abs(jerk), (.35, .85), (1., 0.))
+    return value - copysign(trim * weight, value)
 
   def _sienna_output(self, value, setpoint, speed):
     ramp = self.sienna_ramp
