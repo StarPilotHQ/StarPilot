@@ -1,4 +1,3 @@
-import json
 import math
 import os
 import time
@@ -209,13 +208,6 @@ class CarController(CarControllerBase):
     self.c1_pa_v_max = 0.
     self.c1_pa_req_peak = 0
     self.c1_pa_stopbit_frame = None  # the last frame OP sent a 0x160 with the stopping bit (volvo_c1.h: OP's own stop)
-    self.c1_ss2s_on = False  # C1_SS2S_FLAG: write C1_PA_STATUS_FILE for the stop-sign 2 s shadow
-    self.c1_pas_last = None  # the status last written (without its time)
-    self.c1_pas_frame = None  # the frame it was written
-    self.c1_pas_prep_t = None  # CLOCK_MONOTONIC when the current window's PREP began
-    self.c1_pas_stopbit = None  # the camera's own 0x160: stopping bit / flag B, last seen
-    self.c1_pas_flag_b = None
-    self._c1_alert_file(CarControllerParams.C1_PA_STATUS_FILE, False)
     self.c1_pa_spoof_sel = "28c"  # the override spoof's signal from C1_OP_PULLAWAY_SPOOF_FLAG, read with the flags ...
     self.c1_pa_spoof = "off"  # ... and latched when a window opens
     self.c1_pa_spoof_on = False  # sending the spoof now (from the release until a bound fails, once per window)
@@ -1194,41 +1186,6 @@ class CarController(CarControllerBase):
     elif p0 > self.c1_hd_base and not self.c1_hd_rise:
       self.c1_hd_base = min(p0, self.c1_hd_base + 1)  # the hold's slow creep (route 92: 96 -> 139 in 38 s), not a ramp
 
-  def _c1_pa_status(self, CS, request_frames) -> None:
-    """C1_PA_STATUS_FILE for the stop-sign 2 s shadow (controlsd, another process): the pull-away window's state and the
-    gates only the car side sees (BrakeHold, the camera's own stopping bit and hydraulic flag B, its 0x30 target, `calm`).
-    Written on a change and every C1_PA_STATUS_REFRESH_FRAMES while C1_SS2S_FLAG is on; logging only, it changes nothing."""
-    CCP = CarControllerParams
-    if self.c1_pa_check_frame == self.frame:  # read with the pull-away's own flags
-      self.c1_ss2s_on = os.path.exists(CCP.C1_SS2S_FLAG)
-    if not self.c1_ss2s_on:
-      if self.c1_pas_last is not None:
-        self.c1_pas_last = self.c1_pas_frame = None
-        self._c1_alert_file(CCP.C1_PA_STATUS_FILE, False)
-      return
-    if request_frames:
-      self.c1_pas_stopbit = all(int(f["Byte_0"]) & 0x08 for f in request_frames)
-      self.c1_pas_flag_b = any(f["ACC_BrakeRequest_B"] for f in request_frames)
-    window = self.c1_pa_state in ("prep", "release", "drive")
-    if self.c1_pa_state != "prep":
-      self.c1_pas_prep_t = None
-    elif self.c1_pas_prep_t is None:
-      self.c1_pas_prep_t = time.monotonic() - (self.frame - self.c1_pa_frame) * DT_CTRL
-    calm = self.c1_pa_cam_bad_frame is None or self.frame - self.c1_pa_cam_bad_frame > 2 * CCP.C1_PA_RX_MAX_AGE_FRAMES
-    status = {"state": self.c1_pa_state, "window": window, "prep_t": self.c1_pas_prep_t,
-              "hold": bool(getattr(CS, "c1_brake_hold", False)), "stopbit": self.c1_pas_stopbit, "flag_b": self.c1_pas_flag_b,
-              "calm": calm, "cam_target": bool(getattr(CS, "c1_cam_target", False))}
-    if status == self.c1_pas_last and self.frame - self.c1_pas_frame < CCP.C1_PA_STATUS_REFRESH_FRAMES:
-      return
-    self.c1_pas_last, self.c1_pas_frame = status, self.frame
-    try:
-      tmp = CCP.C1_PA_STATUS_FILE + ".tmp"
-      with open(tmp, "w") as f:
-        json.dump({**status, "t": round(time.monotonic(), 3)}, f)
-      os.replace(tmp, CCP.C1_PA_STATUS_FILE)  # atomic: the reader never sees half a file
-    except OSError:
-      pass  # no /dev/shm (a Mac test run)
-
   @staticmethod
   def _c1_resume_pressed(CS) -> bool:
     # the driver's Resume press (CarState's edge). Not c1_button_frames: those carry only C1_BUTTON_STOCK_SIGNALS, without
@@ -1456,7 +1413,6 @@ class CarController(CarControllerBase):
     request_frames, mode_frames = CS.c1_stock_acc_request_frames, CS.c1_stock_acc_mode_frames
     cam_active = getattr(CS, "c1_cam_acc_active", False)
     pa_sends = self._c1_pullaway(CC, CS, request_frames, mode_frames)
-    self._c1_pa_status(CS, request_frames)
     if pa_sends is not None:
       return pa_sends
     # Capture the camera's last clean ACTIVE templates (not braking) while it is engaged, for the takeover hold replay:

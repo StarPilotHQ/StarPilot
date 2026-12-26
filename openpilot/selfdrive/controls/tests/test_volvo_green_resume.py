@@ -142,7 +142,7 @@ def test_a_sure_sign_still_blocks_and_vision_still_fails_closed():
 
 def test_green_resume_file_is_its_own_and_atomic(tmp_path):
   assert CCP.C1_GREEN_RESUME_FLAG == "/data/volvo_c1_green_resume"
-  assert CCP.C1_GREEN_RESUME_FLAG not in (CCP.C1_SS2S_FLAG, CCP.C1_SS2S_ACTUATE_FLAG, CCP.C1_OP_PULLAWAY_FLAG)
+  assert CCP.C1_GREEN_RESUME_FLAG != CCP.C1_OP_PULLAWAY_FLAG
   from openpilot.selfdrive.controls.lib.volvo_resume_shadow import RESUME_ASSIST_FLAG
   assert CCP.C1_GREEN_RESUME_FLAG != RESUME_ASSIST_FLAG
   f = GreenResumeFile(str(tmp_path / "green"))

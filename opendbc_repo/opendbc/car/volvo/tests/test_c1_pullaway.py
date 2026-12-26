@@ -5,7 +5,7 @@ creeps at idle and accelerates on the traction of the 0x280 it gets. Every 0x160
 import pytest
 
 from opendbc.can import CANPacker
-from opendbc.car import Bus, structs
+from opendbc.car import structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.volvo.interface import CarInterface
 from opendbc.car.volvo.values import CAR, CarControllerParams as CCP, VolvoSafetyFlags
@@ -68,9 +68,6 @@ class Bench:
     self.press_gas_file = tmp_path / "volvo_c1_press_gas"
     monkeypatch.setattr(CCP, "C1_PRESS_GAS_ALERT_FILE", str(self.press_gas_file))
     monkeypatch.setattr(CCP, "C1_OP_STOP_FILE", str(tmp_path / "volvo_c1_op_stop"))
-    self.ss2s_flag, self.status_file = tmp_path / "volvo_c1_ss2s", tmp_path / "volvo_c1_pa_status"
-    monkeypatch.setattr(CCP, "C1_SS2S_FLAG", str(self.ss2s_flag))
-    monkeypatch.setattr(CCP, "C1_PA_STATUS_FILE", str(self.status_file))
     self.green_flag, self.green_file = tmp_path / "volvo_c1_green_resume", tmp_path / "volvo_c1_green_resume_shm"
     monkeypatch.setattr(CCP, "C1_GREEN_RESUME_FLAG", str(self.green_flag))
     monkeypatch.setattr(CCP, "C1_GREEN_RESUME_FILE", str(self.green_file))
@@ -865,43 +862,3 @@ def test_no_press_gas_without_a_resume(bench):
   b.cam_request = bits(CAM_REQUEST, 5, set_=0x20)
   b.run(6.0)
   assert not b.press_gas_file.exists()
-
-
-# The stop-sign 2 s shadow (controlsd) reads the window and the camera/BCM gates from C1_PA_STATUS_FILE
-def status(b: Bench) -> dict:
-  import json
-  return json.loads(b.status_file.read_text())
-
-
-def test_status_file_follows_the_window_only_with_the_shadow_on(bench):
-  b = bench()
-  b.ss2s_flag.touch()
-  b.arm()
-  b.run(0.1)
-  st = status(b)
-  assert st["state"] == "prep" and st["hold"] and st["stopbit"] and st["calm"] and not st["flag_b"] and not st["cam_target"]
-  assert st["prep_t"] is not None and st["t"] >= st["prep_t"]
-  b.fsm0 = bits(CAM_ACTIVE, 7, set_=0x01)  # 0x30 8f: the camera has a target
-  b.run(0.1)
-  assert status(b)["cam_target"]
-  b.ss2s_flag.unlink()
-  b.run(CCP.C1_BRAKE_TEST_FLAG_CHECK_FRAMES * 0.01 + 0.1)
-  assert not b.status_file.exists()  # the shadow off: no file
-  assert_clean(b)
-
-
-def test_status_file_shows_a_stuck_flag_b(bench):
-  # route 7f at 447-468 s: flag B all hold, no window
-  b = bench()
-  b.ss2s_flag.touch()
-  b.cam_request = bits(CAM_REQUEST, 5, set_=0x20)
-  b.run(3.0)
-  st = status(b)
-  assert st["state"] == "idle" and st["flag_b"] and not st["calm"] and st["hold"] and st["prep_t"] is None
-
-
-def test_no_status_file_without_the_shadow(bench):
-  b = bench()
-  b.arm()
-  b.run(1.5)
-  assert not b.status_file.exists()
