@@ -231,3 +231,62 @@ def test_no_prequalification_outside_lane_horizon_or_after_loss(frame):
     step(i, distance=195. - .5 * i, existing="leadTwo")
   assert not step(32, include=False).leadOne.present
   assert not any(step(i, distance=195. - .5 * i).leadOne.present for i in range(33, 43))
+
+
+def extended_position(model):
+  xs = [10. * i for i in range(ModelConstants.IDX_N)]
+  model.position = SimpleNamespace(x=xs, y=[0.] * len(xs), yStd=[.4] * len(xs))
+  return model.position
+
+
+def test_path_only_confirmation_and_lane_handoff(frame):
+  step, model, _ = frame
+  extended_position(model)
+  for i in range(20):
+    assert not step(i, distance=202. - .5 * i).leadOne.present
+  assert step(20, distance=192.).leadOne.present
+  assert step(21, distance=191.5, existing='leadTwo').leadTwo.present
+  assert not step(22, distance=191.).leadOne.present
+  assert not step(23, distance=190.5).leadOne.present
+  assert step(24, distance=190.).leadOne.present
+  assert not step(25, distance=189.5, lateral=2.).leadOne.present
+
+
+@pytest.mark.parametrize('problem', ['short', 'uncertain', 'missing', 'nan', 'reversed', 'offset', 'diverging', 'adjacent', 'range', 'frozen'])
+def test_path_extension_refuses_unsupported_targets(frame, problem):
+  step, model, _ = frame
+  pos = extended_position(model)
+  lateral = 0.
+  if problem == 'short':
+    model.laneLines[1].x = [x * .95 for x in model.laneLines[1].x]
+  elif problem == 'uncertain':
+    pos.yStd = [.61] * len(pos.x)
+  elif problem == 'missing':
+    pos.yStd = []
+  elif problem == 'nan':
+    pos.y[22] = float('nan')
+  elif problem == 'reversed':
+    pos.x[22] = pos.x[21]
+  elif problem == 'offset':
+    pos.y = [.6] * len(pos.x)
+  elif problem == 'diverging':
+    pos.y = [min(3., max(0., (x - 195.) * .2)) for x in pos.x]
+    lateral = -3.
+  elif problem == 'adjacent':
+    lateral = 1.3
+  for i in range(25):
+    distance = 245. if problem == 'range' else 226.
+    assert not step(i, distance=distance - i * .5, lateral=lateral, frozen=problem == 'frozen').leadOne.present
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_path_tracks_lane_direction_on_bends(frame, side):
+  step, model, _ = frame
+  pos = extended_position(model)
+  for line in model.laneLines:
+    line.y = [y + side * x * x / 10000. for x, y in zip(line.x, line.y, strict=True)]
+  pos.y = [side * x * x / 10000. for x in pos.x]
+  for i in range(21):
+    distance = 225. - .5 * i
+    lead = step(i, distance=distance, lateral=-side * (distance + RADAR_TO_CAMERA) ** 2 / 10000.).leadOne
+  assert lead.present
