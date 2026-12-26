@@ -1,3 +1,4 @@
+from collections import defaultdict
 from enum import IntFlag
 from dataclasses import dataclass, field
 
@@ -12,9 +13,11 @@ Ecu = CarParams.Ecu
 class ChryslerSafetyFlags(IntFlag):
   RAM_DT = 1
   RAM_HD = 2
-  AOL_PACIFICA_HYBRID_SET_GUARD = 8
   JEEP_BRAKE_HOLD = 4
+  AOL_PACIFICA_HYBRID_SET_GUARD = 8
   PACIFICA_HYBRID_ECO = 16
+  # WK2 2019-21 alpha long only. Distinct from brake-hold (4) and Pacifica Eco (16).
+  LONG_CONTROL = 32
 
 
 class ChryslerFlags(IntFlag):
@@ -23,6 +26,9 @@ class ChryslerFlags(IntFlag):
   HAS_BSM = 2  # blind spot monitoring
   STEERING_SPEED_BYPASS = 4
   JEEP_BRAKE_HOLD_AVAILABLE = 8
+  # WK2 2019-21 fingerprints: admits alpha longitudinal (DAS_3 OP long).
+  # Bit 128: bits 4–6 (16/32/64) are Pacifica Hybrid Eco mph in cp.flags.
+  ALPHA_LONG_AVAILABLE = 128
 
 
 @dataclass
@@ -83,9 +89,15 @@ class CAR(Platforms):
     ChryslerCarSpecs(mass=1778., wheelbase=2.71, steerRatio=16.7),
   )
 
-  JEEP_GRAND_CHEROKEE_2019 = ChryslerPlatformConfig(  # includes 2020 Trailhawk
+  JEEP_GRAND_CHEROKEE_2019 = ChryslerPlatformConfig(  # US 3.6 Pentastar; includes 2020 Trailhawk
     [ChryslerCarDocs("Jeep Grand Cherokee 2019-21")],
-    JEEP_GRAND_CHEROKEE.specs,
+    # us_36_gas profile: Limited 4WD curb. Other 3.6 trims share 353 Nm.
+    ChryslerCarSpecs(mass=2153., wheelbase=2.915, steerRatio=16.7),
+  )
+  JEEP_GRAND_CHEROKEE_2019_EU_CRD = ChryslerPlatformConfig(
+    [ChryslerCarDocs("Jeep Grand Cherokee 3.0 CRD (Europe only) 2019-21")],
+    # eu_crd_overland_air profile: Overland air Masse fahrbereit + OEM 570 Nm.
+    ChryslerCarSpecs(mass=2522., wheelbase=2.915, steerRatio=16.7),
   )
 
   # Ram
@@ -104,10 +116,37 @@ class CAR(Platforms):
   )
 
 
+# WK2 2019-21 long helpers. Variant ceilings come from wk2 profiles; accel/FF from platform.
+WK2_2019_ACCEL_MIN = -3.5
+WK2_2019_ACCEL_MAX = 2.0
+WK2_2019_TORQUE_MIN = -52.0
+WK2_2019_ACC_DECEL_IDLE = 4.0
+WK2_2019_STANDSTILL_DECEL = -2.0
+WK2_2019_LONG_STEP = 1
+WK2_2019_EU_DIESEL_ENGINE_FW = frozenset({b'68422857AD'})
+WK2_2019_BRAKE_ENTER = -0.1
+WK2_2019_BRAKE_EXIT = 0.1
+WK2_2019_TORQUE_SPEED_BP = [0., 11., 17.]
+WK2_2019_TORQUE_BASE_V = [55., 71., 124.]
+WK2_2019_TORQUE_GAIN_V = [100., 130., 165.]
+
+# Defined before CarControllerParams so fingerprint membership is available at import.
+WK2_2019 = frozenset({CAR.JEEP_GRAND_CHEROKEE_2019, CAR.JEEP_GRAND_CHEROKEE_2019_EU_CRD})
+
+
 class CarControllerParams:
   def __init__(self, CP):
     self.STEER_STEP = 2  # 50 Hz
     self.STEER_ERROR_MAX = 80
+    # Longitudinal limits exist only for WK2 2019-21 alpha-long; other fingerprints leave these unset.
+    if CP.carFingerprint in WK2_2019:
+      from opendbc.car.chrysler.wk2 import long_limits_for
+      limits = long_limits_for(CP)
+      self.ACCEL_MIN = limits.accel_min
+      self.ACCEL_MAX = limits.accel_max
+      self.TORQUE_MIN = limits.torque_min
+      self.TORQUE_MAX = limits.torque_max
+      self.LONG_STEP = limits.long_step
     if CP.carFingerprint in RAM_HD:
       self.STEER_DELTA_UP = 14
       self.STEER_DELTA_DOWN = 14
@@ -151,6 +190,44 @@ CHRYSLER_SOFTWARE_VERSION_RESPONSE = bytes([uds.SERVICE_TYPE.READ_DATA_BY_IDENTI
 
 CHRYSLER_RX_OFFSET = -0x280
 
+# Same ECUs the generic fuzzy match ignores: shared between models
+FUZZY_EXCLUDE_ECUS = (Ecu.fwdCamera, Ecu.fwdRadar, Ecu.eps, Ecu.debug)
+
+
+def match_fw_to_car_fuzzy(live_fw_versions, vin, offline_fw_versions) -> set[str]:
+  """WK2 2019 is split by powertrain, so its chassis FW is unique to neither variant and the generic
+  fuzzy match finds nothing. Match the WK2 family as one car, then pick the variant by engine FW."""
+  candidates = defaultdict(set)
+  for platform, fw_by_addr in offline_fw_versions.items():
+    for (ecu, addr, sub_addr), fws in fw_by_addr.items():
+      if ecu not in FUZZY_EXCLUDE_ECUS:
+        for fw in fws:
+          candidates[(addr, sub_addr, fw)].add("WK2" if platform in WK2_2019 else platform)
+
+  matched_ecus = set()
+  for (addr, sub_addr), versions in live_fw_versions.items():
+    for fw in versions:
+      found = candidates.get((addr, sub_addr, fw), set())
+      if len(found) == 1:
+        if found != {"WK2"}:
+          return set()
+        matched_ecus.add((addr, sub_addr))
+  if len(matched_ecus) < 2:
+    return set()
+
+  # The variant needs an engine response; an unknown engine FW keeps the US platform, as before the EU CRD split
+  eu_engine = {(addr, sub_addr): set(fws) for (ecu, addr, sub_addr), fws in
+               offline_fw_versions[CAR.JEEP_GRAND_CHEROKEE_2019_EU_CRD].items() if ecu == Ecu.engine}
+  us_engine = {(addr, sub_addr): set(fws) for (ecu, addr, sub_addr), fws in
+               offline_fw_versions[CAR.JEEP_GRAND_CHEROKEE_2019].items() if ecu == Ecu.engine}
+  engine_fw = {fw for key, versions in live_fw_versions.items() if key in eu_engine.keys() | us_engine.keys() for fw in versions}
+  if not engine_fw:
+    return set()
+  eu_only = set().union(*eu_engine.values()) - set().union(*us_engine.values())
+  eu_crd = bool(engine_fw & eu_only)
+  return {CAR.JEEP_GRAND_CHEROKEE_2019_EU_CRD if eu_crd else CAR.JEEP_GRAND_CHEROKEE_2019}
+
+
 FW_QUERY_CONFIG = FwQueryConfig(
   fw_version_regex=br"[A-Z0-9_]{10} ?",
   requests=[
@@ -177,6 +254,7 @@ FW_QUERY_CONFIG = FwQueryConfig(
   extra_ecus=[
     (Ecu.abs, 0x7e4, None),  # alt address for abs on hybrids, NOTE: not on all hybrid platforms
   ],
+  match_fw_to_car_fuzzy=match_fw_to_car_fuzzy,
 )
 
 DBC = CAR.create_dbc_map()

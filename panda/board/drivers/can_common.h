@@ -17,6 +17,22 @@ uint32_t safety_rx_invalid = 0;
 uint32_t tx_buffer_overflow = 0;
 uint32_t rx_buffer_overflow = 0;
 
+// Bus-0 error IRQs update safety immediately. Paired H7 firmware must latch both engines,
+// otherwise the next DAS_3 decision disagrees and the redundancy fault drops all controls.
+static void board_safety_can_health_update(uint8_t bus, uint8_t tec, bool error_passive, bool bus_off) {
+#if defined(STM32H7) || defined(PAIRED_SAFETY)
+  safety_access_open();
+#endif
+#ifdef PAIRED_SAFETY
+  paired_can_health_update(bus, tec, error_passive, bus_off);
+#else
+  safety_can_health_update(bus, tec, error_passive, bus_off);
+#endif
+#if defined(STM32H7) || defined(PAIRED_SAFETY)
+  safety_access_close();
+#endif
+}
+
 can_health_t can_health[PANDA_CAN_CNT] = {{0}, {0}, {0}};
 
 bool can_silent = true;

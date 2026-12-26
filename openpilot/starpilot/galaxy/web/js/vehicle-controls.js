@@ -223,7 +223,7 @@ export const VehicleControlsPage = {
               <strong>{{ state.data.reported?.label || 'Not available' }}</strong>
               <p v-if="state.data.reported?.origin === 'manual'">This runtime used a manual selection, not automatic detection.</p>
               <p>This is the last runtime report, not current physical vehicle confirmation.</p></div></div>
-          <p v-if="!state.data.parked" class="gx-note">Changes require fresh parked vehicle evidence.</p>
+          <GxNotice v-if="!state.data.parked" tone="warn" icon="bi-lock">Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle.</GxNotice>
           <div class="gx-row"><div class="gx-row__info"><span class="gx-row__label">Auto Detection</span></div>
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Auto Detection" :checked="autoDetection"
               :disabled="!state.data.parked || !state.data.readable" @change="changeAutoDetection"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>

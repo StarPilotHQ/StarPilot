@@ -50,8 +50,10 @@ class PhysicalCan:
 
 
 def apply_at_boot(ci, command, now):
-  with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=now):
-    return ci.apply(command.as_reader(), now)
+  # DAS_3 hold TX waits until the stock frame is at least 3 ms old.
+  tx_now = now + 8_000_000
+  with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=tx_now):
+    return ci.apply(command.as_reader(), tx_now)
 
 
 class TestJeepBrakeHold(unittest.TestCase):
@@ -78,19 +80,26 @@ class TestJeepBrakeHold(unittest.TestCase):
 
   def test_two_exact_platforms_stock_ownership_default_off_and_siblings(self):
     for candidate in CAR:
-      for release in (False, True):
-        cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], True, release, False)
-        expected = candidate in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019)
-        self.assertEqual(brake_hold_supported(cp), expected)
+      for alpha_long, release in ((False, False), (False, True), (True, False), (True, True)):
+        cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], alpha_long, release, False)
+        # WK2 2019 alpha-long (non-release) takes DAS_3 ownership; hold stays stock-ACC-only.
+        from opendbc.car.chrysler.values import WK2_2019
+        wk2_alpha = (candidate in WK2_2019 and alpha_long and not release)
+        jeep = candidate == CAR.JEEP_GRAND_CHEROKEE or candidate in WK2_2019
+        expected_hold = jeep and not wk2_alpha
+        self.assertEqual(brake_hold_supported(cp), expected_hold, (candidate, alpha_long, release))
+        self.assertEqual(cp.openpilotLongitudinalControl, wk2_alpha)
+        self.assertEqual(cp.pcmCruise, not wk2_alpha)
         before = cp.to_dict()
         apply_brake_hold(cp, True)
-        self.assertEqual(cp.safetyConfigs[0].safetyParam, 4 if expected else before['safetyConfigs'][0]['safetyParam'])
-        self.assertFalse(cp.openpilotLongitudinalControl)
-        self.assertTrue(cp.pcmCruise)
+        self.assertEqual(cp.safetyConfigs[0].safetyParam,
+                         4 if expected_hold else before['safetyConfigs'][0]['safetyParam'])
         apply_brake_hold(cp, False)
         self.assertEqual(cp.to_dict(), before)
 
   def test_real_parser_copied_fields_decel_counter_wrap_and_repeat(self):
+    # Physical hold TX is identical across WK2 fingerprints; exercise the two
+    # historical platforms (EU CRD shares the same DAS_3 hold path via WK2_2019).
     for candidate in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019):
       ci, stream, cc = self.ready(candidate)
       decoder = CANParser(DBC[candidate][Bus.pt], [('DAS_3', 0)], 0)
@@ -100,11 +109,14 @@ class TestJeepBrakeHold(unittest.TestCase):
         ci.update([(now, stream.frames(tick, active=False))])
         _, frames = apply_at_boot(ci, cc, now)
         hold = [frame for frame in frames if frame[0] == 0x1F4]
+        stock = ci.CS.das_3
+        if int(stock['COUNTER']) == previous:
+          self.assertEqual(hold, [])
+          continue
         self.assertEqual(len(hold), 1)
         decoder.update([(now, hold)])
         parsed = decoder.vl['DAS_3']
-        stock = ci.CS.das_3
-        self.assertEqual(parsed['COUNTER'], (int(stock['COUNTER']) + (2 if int(stock['COUNTER']) != previous else 3)) % 16)
+        self.assertEqual(parsed['COUNTER'], (int(stock['COUNTER']) + 2) % 16)
         for name in ('ENGINE_TORQUE_REQUEST', 'DISABLE_FUEL_SHUTOFF', 'COLLISION_BRK_PREP', 'ACC_FAULTED'):
           self.assertEqual(parsed[name], stock[name])
         for name, expected in {
@@ -182,7 +194,8 @@ class TestJeepBrakeHold(unittest.TestCase):
   def test_actual_factory_default_off_and_siblings_emit_no_hold(self):
     for candidate in CAR:
       for requested in (False, True):
-        if requested and candidate in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019):
+        from opendbc.car.chrysler.values import WK2_2019
+        if requested and (candidate == CAR.JEEP_GRAND_CHEROKEE or candidate in WK2_2019):
           continue
         ci = CarInterface(params(candidate, enabled=requested))
         stream = PhysicalCan(ci)
@@ -206,11 +219,30 @@ class TestJeepBrakeHold(unittest.TestCase):
     self.assertFalse(ci.CS.brake_hold)
     self.assertFalse(any(frame[0] == 0x1F4 for frame in frames))
 
+  def test_live_hold_waits_until_the_gap_opens(self):
+    ci, stream, cc = self.ready()
+    source = 100_200_000_000
+    ci.update([(source, stream.frames(20, active=False))])
+    clock = {"now": source + 2_700_000}
+
+    def read_clock(_clock_id=None):
+      return clock["now"]
+
+    def advance(seconds):
+      clock["now"] += int(seconds * 1e9)
+
+    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', side_effect=read_clock), \
+         patch('opendbc.car.chrysler.carcontroller.time.sleep', side_effect=advance):
+      _, frames = ci.apply(cc.as_reader(), source)
+    self.assertTrue(ci.CS.brake_hold)
+    self.assertEqual(sum(frame[0] == 0x1F4 for frame in frames), 1)
+    self.assertGreaterEqual(clock["now"] - source, 3_000_000)
+
   def test_original_can_boot_age_is_independent_of_controller_monotonic_time(self):
     ci, stream, cc = self.ready()
     boot_ns = 100_200_000_000
     ci.update([(boot_ns, stream.frames(20, active=False))])
-    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=boot_ns):
+    with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', return_value=boot_ns + 8_000_000):
       _, frames = ci.apply(cc.as_reader(), boot_ns - 9_000_000_000)
     self.assertTrue(ci.CS.brake_hold)
     self.assertTrue(any(frame[0] == 0x1F4 for frame in frames))
@@ -231,5 +263,5 @@ class TestJeepBrakeHold(unittest.TestCase):
       source = 100_200_000_000
       ci.update([(source, stream.frames(20, active=False))])
       with patch('opendbc.car.chrysler.carcontroller.time.clock_gettime_ns', side_effect=AssertionError('no host clock in original-time replay')):
-        _, frames = ci.apply(cc.as_reader(), source)
+        _, frames = ci.apply(cc.as_reader(), source + 8_000_000)
       self.assertTrue(any(frame[0] == 0x1F4 for frame in frames))

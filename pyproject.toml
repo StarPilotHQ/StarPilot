@@ -71,6 +71,7 @@ testing = [
   "coverage",   # line coverage
   "ruff",       # linting
   "codespell",  # spellcheck
+  "hypothesis>=6.148.9",  # WK2 radar-assist property tests
 ]
 
 tools = [

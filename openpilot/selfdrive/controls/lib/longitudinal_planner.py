@@ -205,6 +205,8 @@ class LongitudinalPlanner:
     self.vision_stop_buffer = vision_stop_owner(CP)
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
+    from openpilot.starpilot.car.chrysler.stationary_object import owner_for as jeep_stationary_owner
+    self.jeep_stationary_cap = jeep_stationary_owner(CP, STOP_DISTANCE)
 
   def update(self, sm, *, cruise_ceiling: CruiseCeiling | None = None,
              profile_tuning: ProfileTuning | None = None, curve_ceiling: CurveCeiling | None = None,
@@ -254,6 +256,11 @@ class LongitudinalPlanner:
       if car_state.vCruise != V_CRUISE_UNSET:
         # Only the selected speed; curve, navigation and the other ceilings below stay in true speed
         v_cruise = self.dash_speed.planner_target(v_cruise)
+    else:
+      from opendbc.car.chrysler.software_cruise import planner_target_mps, selected as chrysler_stock_set_selected
+      if chrysler_stock_set_selected(self.CP) and sm['carState'].vCruise != V_CRUISE_UNSET:
+        car_state = sm['carState']
+        v_cruise = planner_target_mps(v_cruise, car_state.vEgo, car_state.vEgoCluster)
     # The selected speed before any ceiling (on a Tesla, the dash-corrected one): the checks below that ask "is the
     # target the driver's own speed?" compare against this, so the dash correction doesn't switch them off
     selected_mps = v_cruise
@@ -380,6 +387,12 @@ class LongitudinalPlanner:
                      "ev6_default": ev6_default, "compensation_m": compensation, "mpc_input_m": stopped_gap + compensation})
       self.last_gap_setting = gap_setting
       self.next_gap_log_ns = sample_now_ns + 5_000_000_000
+    stationary_acceleration_cap = None
+    if self.jeep_stationary_cap is not None:
+      stationary_acceleration_cap = self.jeep_stationary_cap.sample(
+        sm, now_ns=sample_now_ns, drive_id=drive_id, active=profile_eligible and not reset_state)
+      if stationary_acceleration_cap is not None:
+        acceleration_cap = stationary_acceleration_cap if acceleration_cap is None else min(acceleration_cap, stationary_acceleration_cap)
     self.mpc.update(sm['radarState'], personality=personality,
                     follow_seconds=follow if follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
@@ -738,6 +751,8 @@ class LongitudinalPlanner:
         v_ego=float(v_ego), mpc_target=float(output_a_target_mpc),
         model_target=float(output_a_target_e2e) if e2e_active else None,
         cruise_target=float(self.a_cruise))
+    if stationary_acceleration_cap is not None:
+      output_a_target = min(output_a_target, stationary_acceleration_cap)
     if self.ford_stop_approach is not None:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),

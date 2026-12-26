@@ -36,6 +36,7 @@ class VehicleStartupPreferences:
   toyota_enhanced_bsm: bool = field(default=False, kw_only=True)
   toyota_sng: bool = field(default=False, kw_only=True)
   jeep_brake_hold: bool = field(default=False, kw_only=True)
+  jeep_wk2_radar_assist: bool = field(default=True, kw_only=True)
   pacifica_hybrid_eco_mph: int = field(default=0, kw_only=True)
   turn_assist: bool = False
   gm_long_pitch: bool = True
@@ -102,6 +103,9 @@ class VehicleStartupPreferences:
       toyota = bool(enabled and requested and readable and safe in (None, b"0"))
       jeep_hold = bool(enabled and read_saved(params, "JeepBrakeHold", 8) == (b"1", True) and
                        readable and safe in (None, b"0"))
+      radar_raw, radar_assist_readable = read_saved(params, "JeepWk2RadarAssist", 8)
+      # Unset keeps the current alpha-long radar aide. Off is the visual-only test path.
+      jeep_radar = bool(radar_assist_readable and radar_raw in (None, b"1"))
       from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH
       eco_raw, eco_readable = read_saved(params, "PacificaHybridEcoMaxFutureSpeed", 8)
       active_eco_values = {str(mph).encode(): mph for mph in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)}
@@ -154,6 +158,7 @@ class VehicleStartupPreferences:
                                         read_saved(params, "ToyotaEnhancedBsm", 8) == (b"1", True)),
                toyota_sng=bool(enabled and readable and safe in (None, b"0") and
                                read_saved(params, "SNGHack", 8) == (b"1", True)), jeep_brake_hold=jeep_hold,
+               jeep_wk2_radar_assist=jeep_radar,
                pacifica_hybrid_eco_mph=pacifica_eco,
                gm_longitudinal_tune=selected_tune(params, enabled=enabled),
                toyota_lock_doors=bool(enabled and readable and safe in (None, b"0") and
@@ -171,6 +176,14 @@ class VehicleStartupPreferences:
                tesla_preap_no_pedal=bool(enabled and readable and safe in (None, b"0") and
                                         read_saved(params, "NAPNoPedalACCEnabled", 8) == (b"1", True)),
                tesla_preap_radar=radar, tesla_preap_pedal=pedal)
+
+  def _prepare_wk2_radar(self, cp) -> None:
+    # Lead source only. The radar keeps transmitting DAS_3 either way.
+    if not getattr(cp, "openpilotLongitudinalControl", False):
+      return
+    from opendbc.car.chrysler.values import WK2_2019
+    if cp.carFingerprint in WK2_2019 and not self.jeep_wk2_radar_assist:
+      cp.radarUnavailable = True
 
   def _prepare_honda_radar(self, cp) -> None:
     if cp.brand != "honda":
@@ -242,6 +255,7 @@ class VehicleStartupPreferences:
     from opendbc.car.tesla.speed_sync import prepare as prepare_speed_sync
     prepare_speed_sync(cp, self.tesla_speed_sync)
     self._prepare_honda_radar(cp)
+    self._prepare_wk2_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
     from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
@@ -299,6 +313,7 @@ class VehicleStartupPreferences:
     from opendbc.car.tesla.speed_sync import prepare as prepare_speed_sync
     prepare_speed_sync(cp, self.tesla_speed_sync)
     self._prepare_honda_radar(cp)
+    self._prepare_wk2_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
     from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco

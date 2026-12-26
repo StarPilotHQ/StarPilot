@@ -47,6 +47,8 @@ class TestJeepBrakeHoldSafety(unittest.TestCase):
     ]:
       self.assertTrue(self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg(name, 0, values))))
     self.safety.safety_tick()
+    # Hold TX is gap-timed: 5 ms after the stock DAS_3, inside the 3-16 ms window.
+    self.safety.set_timer(tick * 10_000 + 5_000)
 
   def ready(self):
     self.select()
@@ -62,8 +64,10 @@ class TestJeepBrakeHoldSafety(unittest.TestCase):
 
   def test_physical_acc_braking_arms_retention_and_disengaged_resume(self):
     self.ready()
-    for offset in (2, 3):
-      self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(offset))))
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(2))))
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.hold(3))), 'second TX same counter')
+    self.feed(21, active=False)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(3))))
     button = self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Resume': 1})
     self.assertTrue(self.safety.safety_tx_hook(self.packet(button)))
     for name in ('ACC_Cancel', 'ACC_Resume'):
@@ -85,8 +89,9 @@ class TestJeepBrakeHoldSafety(unittest.TestCase):
 
   def test_decel_counter_checksum_bus_length_and_copied_field_denials(self):
     self.ready()
-    for decel in (-3.0, -0.5):
-      self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(decel=decel))))
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(decel=-3.0))))
+    self.feed(21, active=False)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.hold(decel=-0.5))))
     for decel in (-3.01, -0.49, 0.0, 1.0):
       self.assertFalse(self.safety.safety_tx_hook(self.packet(self.hold(decel=decel))))
     for offset in (0, 1, 4):

@@ -32,6 +32,7 @@ typedef struct {
   bool (*configure)(uint16_t, uint16_t, bool);
   void (*tick)(uint32_t);
   bool (*matches)(bool, uint16_t, uint16_t, bool);
+  void (*health)(uint8_t, uint8_t, bool, bool);
 } SafetyEngine;
 
 extern const SafetyEngine dual_secondary;

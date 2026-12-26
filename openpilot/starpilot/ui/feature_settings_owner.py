@@ -38,7 +38,7 @@ from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SE
 from openpilot.starpilot.longitudinal.profile_document import (
   ACCELERATION_SPEEDS_MPH, CURVE_BOUNDS,
   DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, PERSONALITY_PROFILES_PARAM, default_personality_profiles, FOLLOWING_SPEEDS_MPH,
-  is_ev_fingerprint, is_truck_fingerprint,
+  is_ev_fingerprint, is_truck_fingerprint, native_profile_document,
   personality_reference_curves, serialize_personality_profiles,
   synchronise_profile_document_enabled,
 )
@@ -472,6 +472,27 @@ class FeatureSettingsOwner:
               str(cp.carVin) if cp.carVin else None)
     except (AttributeError, TypeError, ValueError):
       return None
+
+  def _wk2_radar_capability(self):
+    cp = self.vehicle_params()
+    try:
+      from opendbc.car.chrysler.values import WK2_2019
+      if cp is None or cp.carFingerprint not in WK2_2019 or not cp.alphaLongitudinalAvailable:
+        return None
+      return (str(cp.carFingerprint), int(cp.flags), bool(cp.alphaLongitudinalAvailable),
+              str(cp.carVin) if cp.carVin else None)
+    except (AttributeError, TypeError, ValueError):
+      return None
+
+  def _apply_wk2_radar(self, request):
+    if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
+      return False
+    def authorized():
+      return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
+              request.capability is not None and request.capability == self._wk2_radar_capability() and
+              self.authority("parked_preferences") and request.expected in (None, b"0", b"1"))
+    return commit_exact(self.params, key="JeepWk2RadarAssist", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".wk2-radar-").verified
 
   def _apply_jeep_hold(self, request):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
@@ -954,6 +975,7 @@ class FeatureSettingsOwner:
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
           self._toyota_dash_gap_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
+          self._wk2_radar_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
@@ -1276,6 +1298,11 @@ class FeatureSettingsOwner:
                                available=parked and allowed and health.values[PERSONALITY_PROFILES_PARAM].readable,
                                reason="Resets saved curves and presets" if health.values[PERSONALITY_PROFILES_PARAM].readable else
                                       "Saved document unreadable or too large", level=SettingLevel.ADVANCED))
+      else:
+        rows.append(FeatureRow("reset_native_profiles", "Reset to Native", "", raw,
+                               available=parked and allowed and health.values[PERSONALITY_PROFILES_PARAM].readable,
+                               reason="Restores StarPilot Default following, Comfort deceleration, and turns custom profiles off.",
+                               level=SettingLevel.ADVANCED))
     elif page == FeaturePage.TRAFFIC:
       level = SettingLevel.ADVANCED
       title = "Traffic Profile"
@@ -1506,6 +1533,8 @@ class FeatureSettingsOwner:
       return self._apply_mqb_cluster_takeover(request)
     if key == "JeepBrakeHold":
       return self._apply_jeep_hold(request)
+    if key == "JeepWk2RadarAssist":
+      return self._apply_wk2_radar(request)
     if key in ("PacificaHybridEcoEnabled", "PacificaHybridEcoMaxFutureSpeed"):
       return self._apply_pacifica_eco(request)
     if key == "AlphaLongitudinalEnabled":
@@ -1560,7 +1589,7 @@ class FeatureSettingsOwner:
       return self.slc_offsets.apply(request)
     if is_long_confirm_action(key):
       return self.long_profiles.apply(request)
-    if key == "reset_profiles":
+    if key in ("reset_profiles", "reset_native_profiles"):
       source_key = PERSONALITY_PROFILES_PARAM
       group = "long"
       if not self.authority("parked_preferences"):
@@ -1643,6 +1672,18 @@ class FeatureSettingsOwner:
           return False
         encoded = serialize_personality_profiles(default_personality_profiles(False, is_truck_fingerprint(fingerprint)), False,
                                                  is_truck_fingerprint(fingerprint), enabled=False)
+      elif key == "reset_native_profiles":
+        if not request.confirmation or not self._document()[2]:
+          return False
+        fingerprint = self.vehicle_fingerprint()
+        if not fingerprint:
+          return False
+        enabled, master_source, enabled_valid = self._value("CustomPersonalities")
+        if not enabled_valid or enabled not in ("0", "1"):
+          return False
+        encoded = serialize_personality_profiles(
+          native_profile_document()["profiles"], False, is_truck_fingerprint(fingerprint), enabled=False,
+          selected_deceleration_profile=DEFAULT_DECELERATION_PROFILE)
       elif key == "CustomPersonalities":
         if request.value not in ("On", "Off") or (request.value == "On" and
                                                   self._raw(PERSONALITY_PROFILES_PARAM) != request.related_source):
@@ -1774,7 +1815,7 @@ class FeatureSettingsOwner:
       if ((request.vehicle_fingerprint is not None if key in ("ShowSpeedLimits", "AlwaysAllowUploads") else
            self.vehicle_fingerprint() != request.vehicle_fingerprint) or
           not self.authority(group) or self._raw(source_key) != request.expected or
-          key == "reset_profiles" and not self.authority("parked_preferences") or
+          key in ("reset_profiles", "reset_native_profiles") and not self.authority("parked_preferences") or
           not self._readable(source_key)):
         return False
       if key == "SpeedLimitController" and request.value == "On" and not self.slc_offsets.ready_to_enable():
@@ -1788,8 +1829,9 @@ class FeatureSettingsOwner:
         if not self._readable(source_key) or (request.value != "Off" or key not in ("AlwaysOnLateral",)) and\
            any(not self._readable(name) for name, _ in request.dependencies):
           return False
-      if key == "reset_profiles":
-        if self._raw("CustomPersonalities") != master_source or self._document()[2]:
+      if key in ("reset_profiles", "reset_native_profiles"):
+        document_valid = self._document()[2]
+        if self._raw("CustomPersonalities") != master_source or (document_valid if key == "reset_profiles" else not document_valid):
           return False
         if enabled == "1":
           self.params.put_bool("CustomPersonalities", False, block=True)

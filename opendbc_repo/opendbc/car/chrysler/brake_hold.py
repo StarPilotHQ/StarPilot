@@ -3,9 +3,9 @@
 
 def brake_hold_supported(cp):
   from opendbc.car import structs
-  from opendbc.car.chrysler.values import CAR, ChryslerFlags
+  from opendbc.car.chrysler.values import CAR, WK2_2019, ChryslerFlags
   return bool(cp is not None and cp.brand == "chrysler" and
-              cp.carFingerprint in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019) and
+              (cp.carFingerprint == CAR.JEEP_GRAND_CHEROKEE or cp.carFingerprint in WK2_2019) and
               cp.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE and cp.pcmCruise and
               not cp.openpilotLongitudinalControl and not cp.passive and not cp.dashcamOnly and not cp.notCar and
               len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.chrysler and

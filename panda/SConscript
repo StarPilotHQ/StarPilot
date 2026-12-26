@@ -30,6 +30,16 @@ if fault_injection == "1":
   common_flags += ["-DPANDA_FAULT_INJECTION"]
   BUILD_TYPE += "-FAULTTEST"
 
+# Historical bench flag. Shipped panda already allows WK2 DAS_3 TX on a healthy bus; the define is a no-op kept
+# so existing safety tests that compile with WK2_DAS3_TX_LEGACY_BENCH still build.
+if os.getenv("BENCH_BUILD_WK2_DAS3_LEGACY", "0") not in ("0", "1"):
+  raise ValueError("BENCH_BUILD_WK2_DAS3_LEGACY must be 0 or 1")
+if os.getenv("BENCH_BUILD_WK2_DAS3_LEGACY", "0") == "1":
+  if not BUILD_TYPE.startswith("DEBUG"):
+    raise ValueError("WK2 legacy DAS_3 TX requires a dedicated debug bench build")
+  common_flags += ["-DWK2_DAS3_TX_LEGACY_BENCH"]
+  BUILD_TYPE += "-WK2LEGACY"
+
 def objcopy(source, target, env, for_signature):
     return '$OBJCOPY -O binary %s %s' % (source[0], target[0])
 

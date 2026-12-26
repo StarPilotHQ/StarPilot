@@ -1,0 +1,54 @@
+# generated: 12-13-2026 18:12
+# project: StarPilot
+# project_key: SP-WK2-2026-12-13
+# tracking_system: file-system
+# story_location: "_bmad-output/specs/spec-2026-12-13-route-log-analysis/stories.yaml"
+# fix_plan: "_bmad-output/specs/spec-2026-12-13-route-log-analysis/FIX-PLAN.md"
+# approved: Alexey 2026-12-13 (with P11)
+
+last_updated: 12-13-2026 19:10
+project: StarPilot
+project_key: SP-WK2-2026-12-13
+tracking_system: file-system
+story_location: "_bmad-output/specs/spec-2026-12-13-route-log-analysis"
+
+development_status:
+  epic-wave0-can-and-banner: in-progress
+  1-p1-can-watchdog-yield: review
+  2-p2-das3-tx-yield: review  # done_checkpoint: STOP - Alexey bench/road per synthesis/wave0-bench-gate.md before Wave 1 (story 4+)
+  3-p11-banner-autodismiss: review
+  epic-wave0-retrospective: optional
+
+  epic-wave1-cruise-sot: backlog
+  4-p3-stock-acc-set-sot: backlog
+  epic-wave1-retrospective: optional
+
+  epic-wave2-engagement-cem: backlog
+  5-p4-engagement-visibility: backlog
+  6-p5-cem-debounce: backlog
+  epic-wave2-retrospective: optional
+
+  epic-wave3-follow-accel: backlog
+  7-p6-follow-policy-pack: backlog
+  8-p7-wk2-accel-loop: backlog
+  epic-wave3-retrospective: optional
+
+  epic-later: backlog
+  9-p8-vision-slc: backlog
+  10-p9-optional-hardening: backlog
+  11-p10-housekeeping: backlog
+  epic-later-retrospective: optional
+
+action_items:
+  - epic: wave0
+    action: "After stories 1–2: bench/road gate (0 bus-off; default yield); then unlock Wave 1 flags"
+    owner: Alexey
+    status: open
+  - epic: wave0
+    action: "Story 2 done_checkpoint: do NOT start Wave 1 until bench/road gate (wave0-bench-gate.md A+B) is recorded and WAVE0_ROAD_GATE_RECORDED is flipped in its own commit"
+    owner: Alexey
+    status: open
+  - epic: wave0
+    action: "Decide gap_timed vs permanent yield only after bench ECM obedience evidence"
+    owner: Alexey
+    status: open

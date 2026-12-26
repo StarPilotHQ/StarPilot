@@ -103,6 +103,12 @@ static void run_tick(uint32_t now) {
   safety_tick();
 }
 
+#ifdef SECONDARY_SAFETY
+static void run_health(uint8_t bus, uint8_t tec, bool error_passive, bool bus_off) {
+  safety_can_health_update(bus, tec, error_passive, bus_off);
+}
+#endif
+
 static const SafetyField state_fields[] = {
   {&controls_allowed, sizeof(controls_allowed)},
   {&relay_malfunction, sizeof(relay_malfunction)},
@@ -144,6 +150,7 @@ static const SafetyField state_fields[] = {
   {&aol_optional_release_capable, sizeof(aol_optional_release_capable)},
   {&aol_host_axis_mask, sizeof(aol_host_axis_mask)},
   {&aol_host_request_ts, sizeof(aol_host_request_ts)},
+  {&can_bus0_degraded, sizeof(can_bus0_degraded)},
 };
 
 #ifdef SECONDARY_SAFETY
@@ -158,5 +165,6 @@ const SafetyEngine dual_secondary = {
   .heartbeat = set_engaged, .check_heartbeat = check_engaged, .experience = set_experience,
   .request = run_request, .permissions = read_permissions, .requests = read_requests,
   .configure = tesla_preap_pedal_config_word, .tick = run_tick, .matches = same_authority,
+  .health = run_health,
 };
 #endif

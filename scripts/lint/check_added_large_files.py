@@ -19,6 +19,7 @@ LARGE_TEXT_FILES = frozenset((
   'openpilot/starpilot/galaxy/web/css/galaxy.css',
   # shortcut: these existing modules bypass 120 KiB; split when their responsibilities warrant it.
   'openpilot/selfdrive/selfdrived/selfdrived.py',
+  'openpilot/selfdrive/car/card.py',
   'openpilot/starpilot/galaxy/server.py',
   'openpilot/starpilot/galaxy/web/js/onroad-layout.js',
   'openpilot/cereal/gen/cpp/car.capnp.c++',

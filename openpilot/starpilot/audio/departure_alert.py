@@ -125,6 +125,18 @@ class DepartureNotifications:
         self.projector = None
         self.episode.reset()
         return (0, 0)
+      # Lead-departing is a stopped-cruise notice. With ACC off the driver is already in control,
+      # and the Dec 26 drives chimed "Lead Vehicle Departing" while stock ACC was inactive.
+      held = bool(car.cruiseState.enabled or car.brakeHoldActive)
+      if not held:
+        try:
+          held = bool(sm['carControl'].longActive)
+        except (AttributeError, KeyError, TypeError):
+          held = False
+      if not held:
+        self.projector = None
+        self.episode.reset()
+        return (0, 0)
       if drive != self.drive:
         self.drive, self.projector = drive, None
         self.episode.reset()

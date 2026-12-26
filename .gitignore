@@ -148,3 +148,6 @@ openpilot/starpilot/ui/native/_ribbon.cpp
 
 # Bundled VASM DSP runtime required by the spot-monitor backend.
 !starpilot/assets/vision_models/vasm/*.so
+
+# Local Cursor agent / MCP config (never commit)
+.cursor/
