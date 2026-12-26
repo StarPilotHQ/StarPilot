@@ -19,10 +19,15 @@ INVALID_STATUSES = {0, 6}
 # Consecutive valid frames before a track is published
 MIN_VALID_CNT = 3
 
+# The only signals update() reads. Decoding all 12 of each track's 64 frames was a quarter of card's time on the device
+# (handoff 0.42: py-spy of card replaying route 95), and the parser clears every decoded signal's series each 100 Hz step
+TRACK_SIGNALS = ("CAN_TX_TRACK_STATUS", "CAN_TX_TRACK_RANGE", "CAN_TX_TRACK_ANGLE", "CAN_TX_TRACK_RANGE_RATE")
+
 
 def _create_radar_can_parser(CP) -> CANParser:
   messages = [(name, 20) for name in DELPHI_ESR_TRACK_NAMES]
-  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, CANBUS.body)
+  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, CANBUS.body,
+                   signals={name: TRACK_SIGNALS for name in DELPHI_ESR_TRACK_NAMES})
 
 
 class RadarInterface(RadarInterfaceBase):

@@ -64,6 +64,7 @@ from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
 from openpilot.starpilot.feature_capabilities import longitudinal_supported as feature_longitudinal_supported
 from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, LEGACY_KEYS
@@ -247,7 +248,9 @@ class FeatureSettingsOwner:
       ('Off', 'On') if valid else (), default_value='Off', capability=capability, vehicle_fingerprint=self.vehicle_fingerprint(),
       available=valid and parked and self.authority('parked_preferences') and self.authority('preferences'),
       reason='Let StarPilot control acceleration and braking instead of factory ACC. ' +
-             'Takes effect next drive. May disable factory Automatic Emergency Braking.', level=SettingLevel.SIMPLE),)
+             'Takes effect next drive. May disable factory Automatic Emergency Braking.' +
+             (' ' + volvo_vehicle_settings.ALPHA_LONG_WARNING if volvo_vehicle_settings.is_v40(self.vehicle_fingerprint()) else ''),
+      level=SettingLevel.SIMPLE),)
 
   def _apply_alpha_long(self, request):
     from openpilot.starpilot.saved_document import commit_exact
@@ -1533,6 +1536,8 @@ class FeatureSettingsOwner:
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
       return subaru_software_cruise.apply(self, request)
+    if key in volvo_vehicle_settings.KEYS:
+      return volvo_vehicle_settings.apply(self, request)
     if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode"):
       return self._apply_gm_stop(request)
     if key == "LongPitch":

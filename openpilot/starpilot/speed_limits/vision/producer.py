@@ -232,7 +232,8 @@ def _run(cleanup: ExitStack) -> None:
     if cv2 is not None:
       cv2.setNumThreads(1)
     is_metric = params.get_bool('IsMetric')
-    core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0])
+    # A right-hand-drive car keeps left: its signs can stand on the left as well as the right
+    core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0], left_hand_traffic=params.get_bool('IsRhdDetected'))
     if (close := getattr(core, 'close', None)) is not None:
       cleanup.callback(close)
     core.set_coexistence(coexistence)
@@ -257,6 +258,8 @@ def _run(cleanup: ExitStack) -> None:
       if core is not None:
         core.set_coexistence(coexistence)
       last_placement_check = now
+      if core is not None:
+        core.left_hand_traffic = params.get_bool('IsRhdDetected')
       current_tasks = _requested_tasks(params)
       if current_tasks != tasks:
         tasks = current_tasks

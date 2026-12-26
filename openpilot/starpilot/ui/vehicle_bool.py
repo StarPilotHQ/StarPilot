@@ -2,6 +2,7 @@
 
 from openpilot.starpilot.car.hyundai.settings import AEB_ICON_KEYS
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 
 VEHICLE_BOOL_KEYS = frozenset((*AEB_ICON_KEYS.values(),
                               MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
@@ -9,7 +10,7 @@ VEHICLE_BOOL_KEYS = frozenset((*AEB_ICON_KEYS.values(),
                               "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
-                              "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
+                              "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN")) | volvo_vehicle_settings.KEYS
 
 
 def confirmation_question(request):
@@ -23,13 +24,18 @@ def confirmation_question(request):
     return ("I understand that hiding the icon does not restore automatic emergency braking (AEB). " +
             "AEB remains disabled with Alpha Long. Hide the icon after restart?" if request.value == "On" else
             "Show the AEB off icon after restart?")
+  if request.key in volvo_vehicle_settings.KEYS:
+    return volvo_vehicle_settings.confirmation_question(request)
   if request.key == "KonaRadarTesting":
     if request.vehicle_fingerprint == "KIA_EV6_2025":
       return f"{verb} the parked Alpha Long startup test? Keep the car in Park and out of READY until the test finishes."
     return f"{verb} Radar Testing after restart? StarPilot steering and speed control will be off for the entire drive."
   if request.key == "AlphaLongitudinalEnabled":
-    return (f"{verb} Alpha Longitudinal after the next startup? StarPilot will request speed control instead of factory ACC. " +
-            "Automatic Emergency Braking may be disabled; exact startup checks still apply.")
+    question = (f"{verb} Alpha Longitudinal after the next startup? StarPilot will request speed control instead of factory ACC. " +
+                "Automatic Emergency Braking may be disabled; exact startup checks still apply.")
+    if request.value == "On" and volvo_vehicle_settings.is_v40(getattr(request, "vehicle_fingerprint", None)):
+      question += " " + volvo_vehicle_settings.ALPHA_LONG_WARNING
+    return question
   if request.key == MUTE_CLUSTER_TAKEOVER:
     return ("Mute the cluster takeover chime and message after the next startup?" if request.value == "On" else
             "Restore the cluster takeover chime and message after the next startup?")

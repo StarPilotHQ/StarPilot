@@ -1436,8 +1436,9 @@ class Startup:
 class AcceleratedSignCore(TrafficSignModelCore):
   """Keep the producer's normal observation and fallback behavior."""
 
-  def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
-    super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
+  def __init__(self, *, is_metric: bool, speed_enabled: bool = True, left_hand_traffic: bool = False):
+    # the producer passes left_hand_traffic (RHD cars); without it here the core never built (route 86: no stop signs)
+    super().__init__(is_metric=is_metric, speed_enabled=speed_enabled, left_hand_traffic=left_hand_traffic)
     self._startup: Startup | None = None
     self._disabled = not supported(is_metric)
     self._coexistence = False

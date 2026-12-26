@@ -3,7 +3,8 @@ from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.volvo.carcontroller import CarController
 from opendbc.car.volvo.carstate import CarState
 from opendbc.car.volvo.radar_interface import RadarInterface
-from opendbc.car.volvo.values import CAR, DBC, VolvoC1PlatformConfig, VolvoEUCDPlatformConfig, VolvoSafetyFlags
+from opendbc.car.volvo.values import CAR, DBC, CarControllerParams, VolvoC1PlatformConfig, VolvoEUCDPlatformConfig, VolvoSafetyFlags, \
+  volvo_c1_feature_on
 
 TransmissionType = structs.CarParams.TransmissionType
 
@@ -45,6 +46,22 @@ class CarInterface(CarInterfaceBase):
     c1 = isinstance(platform, VolvoC1PlatformConfig)
     eucd = isinstance(platform, VolvoEUCDPlatformConfig)
     safety_param = VolvoSafetyFlags.C1.value if c1 else VolvoSafetyFlags.EUCD.value if eucd else 0
+    if c1 and alpha_long:
+      # brake-test branch: panda also allows OP's own light braking, used only by the button-triggered test
+      safety_param |= VolvoSafetyFlags.C1_LONG.value | VolvoSafetyFlags.C1_BRAKE_TEST.value
+      # the retired test toggles' files go at every car start (C1_RETIRED_FLAGS)
+      import os as _os
+      for path in CarControllerParams.C1_RETIRED_FLAGS:
+        try:
+          _os.remove(path)
+        except OSError:
+          pass
+      # The takeover (param 114: FSM AEB off for OP's own stop below 25 km/h until the 33 km/h resync) is part of the Alpha
+      # Longitudinal core (C1_ALPHA_LONG_CORE, handoff 0.61), so it wins; the dormant 178 pull-away is never selected with it
+      if volvo_c1_feature_on(CarControllerParams.C1_OP_TAKEOVER_FLAG):
+        safety_param |= VolvoSafetyFlags.C1_TAKEOVER.value
+      elif _os.path.exists(CarControllerParams.C1_OP_PULLAWAY_FLAG):
+        safety_param |= VolvoSafetyFlags.C1_PULLAWAY.value
     ret.safetyConfigs = [get_safety_config(SAFETY_VOLVO, safety_param)]
     ret.dashcamOnly = False
     ret.steerActuatorDelay = 0.2 if (c1 or eucd) else 0.3
@@ -54,13 +71,20 @@ class CarInterface(CarInterfaceBase):
     ret.steerAtStandstill = not c1
     ret.steerControlType = structs.CarParams.SteerControlType.angle
     ret.radarUnavailable = Bus.radar not in DBC[candidate]
-    ret.alphaLongitudinalAvailable = eucd
+    ret.alphaLongitudinalAvailable = eucd or c1
     if eucd:
       # OP long: stock ACC engages and owns the set speed; OP replaces FSM3
       ret.openpilotLongitudinalControl = alpha_long
       if ret.openpilotLongitudinalControl:
         ret.longitudinalActuatorDelay = 0.5  # FSM3 accel to aEgo delay
         # Integral-only accel loop, the car brakes short of OP's request (route 89d)
+        ret.longitudinalTuning.kiBP = [0.]
+        ret.longitudinalTuning.kiV = [0.2]
+    elif c1:
+      # V40 OP long, drive and coast (step 2a's braking is off): stock ACC engages, owns the set speed and keeps the brakes
+      ret.openpilotLongitudinalControl = alpha_long
+      if ret.openpilotLongitudinalControl:
+        ret.longitudinalActuatorDelay = 0.4  # 0x160 request leads aEgo by 0.2-0.4 s in drive
         ret.longitudinalTuning.kiBP = [0.]
         ret.longitudinalTuning.kiV = [0.2]
     ret.pcmCruise = True

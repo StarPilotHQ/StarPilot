@@ -510,6 +510,11 @@ class Car(VehicleKeepalive):
     self.slc_control_enabled = self.slc_replay and self.slc_configuration[1].enabled
     self.slc_match_on_engage = self.slc_transport_available and self.read_slc_match_on_engage()
     self.slc_source_floor_ns = 0
+    self.volvo_plan = None
+    if self.CP.carFingerprint == 'VOLVO_V40' and self.CP.openpilotLongitudinalControl:
+      from openpilot.selfdrive.controls.lib.volvo_stop_braking import V40PlanInput
+      self.volvo_plan = V40PlanInput()
+
     # Separate display subscriber so radar loss cannot affect Card's control health checks.
     self.vw_lead_radar = (messaging.SubMaster(['radarState'])
                           if getattr(self.CI.CC, 'lead_icon', None) is not None else None)
@@ -1870,6 +1875,8 @@ class Car(VehicleKeepalive):
       if (getattr(self, 'vw_lead_radar', None) is not None and
           self.CI.CC.frame % self.CI.CC.CCP.ACC_HUD_STEP == 0):
         self.CI.CC.hud_lead_distance_m = self._vw_lead_distance(CC, now_nanos)
+      if getattr(self, 'volvo_plan', None) is not None:
+        self.CI.CC.c1_plan = self.volvo_plan.update(time.monotonic_ns(), CS.vEgo, CC.actuators.accel)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
@@ -1981,19 +1988,23 @@ class Car(VehicleKeepalive):
     return 0.
 
   def params_thread(self, evt):
+    # Stays on card's core 4 at its RT priority: this thread shares card's GIL, so on a slower or preemptible core it
+    # stalls the 100 Hz loop past AOL's 30 ms carState lease (commIssue, routes 97/98). Handoff 0.43
     next_cruise_read = 0.0
     while not evt.is_set():
       settings_worker = getattr(self, 'conditional_settings_worker', None)
       if settings_worker is not None:
         settings_worker.refresh(time.monotonic_ns())
-      self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       if self.aol_card_intent is not None:
         self.aol_card_intent.settings = read_settings(self.params)
       subaru_aol.sync_legacy_card_aol(self)
       now = time.monotonic()
       if now >= next_cruise_read:
+        if getattr(self, "volvo_plan", None) is not None:
+          self.volvo_plan.signals.reload(now)
+        self.is_metric = self.params.get_bool("IsMetric")  # display units and the set speed's start: 1 s is plenty
+        self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
         self.v_cruise_helper.low_speed_on_set = self.params.get_bool(LOW_SPEED_CRUISE_ON_SET)
         self.slc_requested_configuration = self.read_slc_configuration()
         if getattr(self, 'slc_transport_available', False):
