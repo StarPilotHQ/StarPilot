@@ -307,7 +307,7 @@ class Car(VehicleKeepalive):
         startup_requested = alpha_long_allowed
         if candidate == HYUNDAI_CAR.KIA_CARNIVAL_2025 and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
-          cp, startup_requested = carnival_startup(cp, startup_requested)
+          cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
           from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
           wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
@@ -1677,6 +1677,11 @@ class Car(VehicleKeepalive):
         inactive = not (CC.enabled or CC.latActive or CC.longActive or CC.actuators.torque != 0.0 or CC.actuators.accel != 0.0)
         sources = classic.sources_current(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME))
         if not current or not inactive or not sources or CS.accFaulted or CS.cruiseState.enabled or not self.startup_diagnostic_admission():
+          self.publish_sendcan([], valid=False)
+          return
+        # The driver may have shifted out of Park during initialization. Leave factory ADAS untouched.
+        if (isinstance(classic, GenericHDA2Startup) and self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025 and
+            (not CS.standstill or CS.gearShifter != car.CarState.GearShifter.park)):
           self.publish_sendcan([], valid=False)
           return
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)

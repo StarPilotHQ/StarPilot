@@ -28,9 +28,11 @@ from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
                                                       (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x2CB6),
                                                       (CAR.KIA_NIRO_EV_2ND_GEN, 0x95, 0x1895)])
 @pytest.mark.parametrize("scenario", (
-  "parked_refusal", "healthy_suppressed", "healthy_positive", "stale_control", "active_control", "missing_source",
+  "left_park", "parked_refusal", "healthy_suppressed", "healthy_positive", "stale_control", "active_control", "missing_source",
   "native_mode", "cruise_fault", "stock_engaged", "disable_negative", "disable_malformed", "restore_failure", "publisher_failure"))
 def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, unmarked, marked, scenario):
+  if scenario == "left_park" and platform != CAR.KIA_CARNIVAL_2025:
+    pytest.skip("Gas Carnival startup only")
   if platform == CAR.KIA_NIRO_EV_2ND_GEN:
     stock = niro_interface(True, b"\xf1\x00SG2 ADRV 1.00 1.05 220609").CP
   elif platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
@@ -77,6 +79,8 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
             return {(0x730, None): b"\x7f\x28\x22"}
           muted[0] = True
           if scenario in ("disable_negative", "restore_failure"):
+            if platform == CAR.KIA_CARNIVAL_2025:  # 0x22 in Park is tested separately above
+              return {(0x730, None): b"\x7f\x28\x31"}
             return {(0x730, None): b"\x7f\x28\x22"}
           if scenario == "disable_malformed":
             return {(0x730, None): b"\x68"}
@@ -131,7 +135,8 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       # Explicit synthetic delayed producer: stock has not been told to stop.
       for tick in range(1, 701):
         now[0] += 10_000_000
-        frames = source_frames(card.CI, tick, parked=scenario == "parked_refusal")
+        parked = scenario == "parked_refusal" or (platform == CAR.KIA_CARNIVAL_2025 and scenario != "left_park")
+        frames = source_frames(card.CI, tick, parked=parked)
         state = card.CI.update([(now[0], [f for f in frames if f[0] not in excluded])])
       assert state.canValid and not state.canTimeout and not state.accFaulted
       assert not requests and not muted[0] and startup.keeper is None
@@ -279,3 +284,31 @@ def test_refused_takeover_preserves_exact_stock_aol_and_sends_no_disable():
       assert startup.outcome is Outcome.STOCK_UNTOUCHED and startup.keeper is None
     finally:
       startup.close()
+
+
+@pytest.mark.parametrize("condition", ("park", "drive", "missing", "stale"))
+def test_gas_carnival_selects_stock_before_publication_unless_parked(condition):
+  from opendbc.car.hyundai.ecu_startup import stock_copy
+  from opendbc.car.hyundai.ioniq6_handoff import TimestampedCanPacket
+  from openpilot.starpilot.car.hyundai import carnival_startup
+
+  cp = params(CAR.KIA_CARNIVAL_2025, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
+  ci = CarInterface(stock_copy(cp))
+  ci.update([])  # register lazy CAN subscriptions before generating synthetic factory frames
+  now = 100_000_000_000
+  tick = 0
+
+  def receive(wait):
+    nonlocal tick
+    tick += 1
+    if condition == "missing":
+      return []
+    stamp = now + tick * 10_000_000 - (1_000_000_000 if condition == "stale" else 0)
+    return [TimestampedCanPacket(source_frames(ci, tick, parked=condition != "drive"), stamp)]
+
+  with OpenpilotPrefix(), patch("time.clock_gettime_ns", side_effect=lambda _: now + tick * 10_000_000):
+    assert carnival_startup(cp, False, receive) == (cp, False) and tick == 0
+    selected, requested = carnival_startup(cp, True, receive)
+    assert requested == (condition == "park")
+    assert selected.to_dict() == (cp if requested else ci.CP).to_dict()
+    assert cp.openpilotLongitudinalControl
