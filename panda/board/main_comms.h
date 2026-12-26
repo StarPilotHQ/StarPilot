@@ -451,6 +451,10 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       {
         heartbeat_counter = 0U;
         heartbeat_tick_counter = 0U;
+        parked_heartbeat = (req->param1 == 0U) && (req->param2 == 1U);
+        if (!parked_heartbeat) {
+          park_ticks = 0U;
+        }
         heartbeat_lost = false;
         heartbeat_disabled = false;
 #ifdef PAIRED_SAFETY

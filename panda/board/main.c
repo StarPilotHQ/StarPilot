@@ -32,6 +32,7 @@
 
 #include "board/can_comms.h"
 
+#include "board/parked_siren.h"
 #include "board/main_comms.h"
 #ifdef STM32H7
 #include "board/drivers/self_test.h"
@@ -48,10 +49,8 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   #if defined(STM32H7) || defined(PAIRED_SAFETY)
   safety_access_open();
   #endif
-  #ifdef BOARD_PARKED_SIREN_H
-  park_samples = 0U;
+  parked_heartbeat = false;
   park_ticks = 0U;
-  #endif
 #ifdef PAIRED_SAFETY
   int err = paired_setup(mode_copy, param);
 #else
@@ -180,21 +179,23 @@ static void tick_handler(void) {
     } else {
     }
 
-    #ifdef BOARD_PARKED_SIREN_H
-    // Retire only the residual window after a healthy, powered disarm.
-    // Never cancel an alarm already in progress.
-    if (parked_siren_profile()) {
-      const bool healthy_host = !warning_engaged && !heartbeat_engaged && !heartbeat_lost &&
-                                !heartbeat_disabled && (heartbeat_tick_counter == 1U) && (faults == 0U) &&
-                                (controls_allowed_countdown > 0U) && panda_ignition_line() &&
-                                (current_board->read_voltage_mV() >= 10000U);
+    // End only residual warning history. Never cancel a running siren.
+    if (parked_heartbeat && !warning_engaged && !heartbeat_engaged && !heartbeat_lost &&
+        !heartbeat_disabled && (heartbeat_tick_counter == 1U) && (faults == 0U) &&
+        (controls_allowed_countdown > 0U) && is_car_safety_mode(current_safety_mode) &&
+        (panda_ignition_line() || ignition_can) && (current_board->read_voltage_mV() >= 10000U)) {
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
       safety_access_open();
-      if (confirmed_park_shutdown(healthy_host)) {
+      #endif
+      if (confirmed_park_shutdown()) {
         controls_allowed_countdown = 0U;
       }
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
       safety_access_close();
+      #endif
+    } else {
+      park_ticks = 0U;
     }
-    #endif
 
     // start the siren early on power loss
     if ((controls_allowed_countdown > 0U) && (heartbeat_tick_counter > 2U) && (current_board->read_voltage_mV() < 6000U)) {

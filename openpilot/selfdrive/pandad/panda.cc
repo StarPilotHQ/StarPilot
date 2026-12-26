@@ -201,8 +201,8 @@ void Panda::enable_deepsleep() {
   handle->control_write(0xfb, 0, 0);
 }
 
-void Panda::send_heartbeat(bool engaged) {
-  handle->control_write(0xf3, engaged, 0);
+void Panda::send_heartbeat(bool engaged, bool parked) {
+  handle->control_write(0xf3, engaged, !engaged && parked);
 }
 
 bool Panda::matches_preap_pedal(const std::array<uint16_t, 24> &words) {

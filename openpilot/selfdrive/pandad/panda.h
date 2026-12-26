@@ -80,7 +80,7 @@ public:
   std::optional<std::string> get_serial();
   void set_power_saving(bool power_saving);
   void enable_deepsleep();
-  void send_heartbeat(bool engaged);
+  void send_heartbeat(bool engaged, bool parked);
   bool set_aol_axis_request(uint8_t axis_mask);
   bool stage_preap_pedal(const std::array<uint16_t, 24> &words);
   bool matches_preap_pedal(const std::array<uint16_t, 24> &words);

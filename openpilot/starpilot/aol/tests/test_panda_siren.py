@@ -47,12 +47,13 @@ def native_template(tmp_path_factory, request):
   faults += fault_impl[fault_impl.index('uint8_t fault_status'):fault_impl.index('#endif  // BOARD_SYS_FAULTS_H')]
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
+uint32_t safety_rx_invalid;
 #include "panda/board/parked_siren.h"
 #define safety_access_open() ((void)0)
 #define safety_access_close() ((void)0)
 bool test_rx(const CANPacket_t *msg) {
   bool valid = safety_rx_hook(msg);
-  observe_park_rx(msg, valid);
+  safety_rx_invalid += valid ? 0U : 1U;
   return valid;
 }
 uint32_t board_microsecond_timer_get(void) { return microsecond_timer_get(); }
@@ -119,13 +120,14 @@ bool is_car_safety_mode(uint16_t mode) {
 void set_safety_mode(uint16_t mode, uint16_t param) { set_safety_hooks(mode, param); }
 void set_power_save_state(bool enabled) { power_save_enabled = enabled; }
 ''' + tick + r'''
-void test_usb(uint16_t request, uint16_t param1) {
- struct { uint16_t param1; } packet = {param1}, *req = &packet;
+void test_control(uint16_t request, uint16_t param1, uint16_t param2) {
+ struct { uint16_t param1, param2; } packet = {param1, param2}, *req = &packet;
  switch (request) {
 ''' + cases + r'''
  default: abort();
  }
 }
+void test_usb(uint16_t request, uint16_t param1) { test_control(request, param1, 0U); }
 bool test_heartbeat_lost(void) { return heartbeat_lost; }
 void test_native_init(void) {
  init_interrupts(true);
@@ -168,6 +170,7 @@ def native(tmp_path, native_template):
   shutil.copyfile(native_template, lib)
   safety = libsafety_py.ffi.dlopen(str(lib))
   io = ctypes.CDLL(str(lib))
+  io.test_control.argtypes = [ctypes.c_uint16] * 3
   io.test_usb.argtypes = [ctypes.c_uint16, ctypes.c_uint16]
   io.test_tick.argtypes = [ctypes.c_bool, ctypes.c_bool]
   io.test_siren.restype = ctypes.c_bool
@@ -186,22 +189,22 @@ def host(tmp_path_factory):
   assert decision_match is not None
   decision = decision_match[0]
   panda = (ROOT / 'openpilot/selfdrive/pandad/panda.cc').read_text()
-  send_match = re.search(r'void Panda::send_heartbeat\(bool engaged\) \{.*?\n\}', panda, re.S)
+  send_match = re.search(r'void Panda::send_heartbeat\(bool engaged, bool parked\) \{.*?\n\}', panda, re.S)
   assert send_match is not None
   send = send_match[0]
   code = r'''
 #include "openpilot/starpilot/car/toyota/aol_policy.h"
-uint16_t usb_request, usb_value;
+uint16_t usb_request, usb_value, usb_index;
 const AolProfileRegistry registry{&TOYOTA_AOL_PROFILE, 1U};
 AolAxisNegotiator negotiator(registry);
 AolWritePlan pending;
 aol_safety_health_t snapshot;
-struct Handle { int control_write(uint16_t r, uint16_t v, uint16_t unused) {
- (void)unused; usb_request = r; usb_value = v; return 0; }} storage, *handle = &storage;
+struct Handle { int control_write(uint16_t r, uint16_t v, uint16_t index) {
+ usb_index = index; usb_request = r; usb_value = v; return 0; }} storage, *handle = &storage;
 ''' + send.replace('Panda::', '') + r'''
 extern "C" void host_reset(void) { negotiator = AolAxisNegotiator(registry); }
 extern "C" uint64_t host_heartbeat(uint16_t word, uint8_t native_request, uint8_t native_permission,
- uint64_t now, uint8_t mask, bool retain, bool engaged, bool aol_write_ok) {
+ uint64_t now, uint8_t mask, bool retain, bool engaged, bool aol_write_ok, bool parked) {
  snapshot = {AOL_SAFETY_PROTOCOL_MAGIC, AOL_SAFETY_PROTOCOL_VERSION, native_request,
              native_permission, 2U, word, 1U};
  AolAxisInput axis{true, true, "siren-session", now, now + 100000000ULL, now,
@@ -209,8 +212,8 @@ extern "C" uint64_t host_heartbeat(uint16_t word, uint8_t native_request, uint8_
  auto plan = negotiator.prepare(snapshot, axis, now, 2U);
  pending = plan;
 ''' + decision + r'''
- send_heartbeat(engaged);
- return (uint64_t(plan.request_mask) << 32) | (uint32_t(usb_request) << 16) | usb_value;
+ send_heartbeat(engaged, parked);
+ return (uint64_t(usb_index) << 48) | (uint64_t(plan.request_mask) << 32) | (uint32_t(usb_request) << 16) | usb_value;
 }
 extern "C" void host_complete(uint8_t native_request, uint8_t native_permission) {
  snapshot.request_mask = native_request;
@@ -225,7 +228,7 @@ extern "C" void host_complete(uint8_t native_request, uint8_t native_permission)
                   str(source), '-o', str(lib)], check=True)
   dll = ctypes.CDLL(str(lib))
   dll.host_heartbeat.argtypes = [ctypes.c_uint16, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint64,
-                                 ctypes.c_uint8, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
+                                 ctypes.c_uint8, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
   dll.host_heartbeat.restype = ctypes.c_uint64
   dll.host_complete.argtypes = [ctypes.c_uint8, ctypes.c_uint8]
   return dll
@@ -248,7 +251,7 @@ class Loop:
     assert self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 0, data))
 
   def step(self, *, gear='drive', cruise=False, main=True, mask=1, retain=True,
-           powered=True, started=True, heartbeat=True, ordinary=False, no_output=False):
+           powered=True, started=True, heartbeat=True, ordinary=False, no_output=False, brake=False, parked=False):
     # Synthetic CAN at 5 ms, host negotiation/heartbeat at the actual 10 Hz,
     # and the production timer IRQ at 8 Hz.
     for _ in range(25):
@@ -257,14 +260,14 @@ class Loop:
       if heartbeat and (self.time - 1_005_000) % 100_000 == 0:
         packed = self.host.host_heartbeat(self.word, self.safety.aol_get_request_mask(),
                                           self.safety.aol_get_permission_mask(), self.time * 1000,
-                                          mask, retain, ordinary, True)
-        self.io.test_usb(0xf5, packed >> 32)
-        self.io.test_usb((packed >> 16) & 0xffff, packed & 0xffff)
+                                          mask, retain, ordinary, True, parked)
+        self.io.test_usb(0xf5, (packed >> 32) & 0xffff)
+        self.io.test_control((packed >> 16) & 0xffff, packed & 0xffff, packed >> 48)
         self.host.host_complete(self.safety.aol_get_request_mask(), self.safety.aol_get_permission_mask())
       self.rx(0xAA, bytes([0x1A, 0x6F] * 4))
       self.rx(0x260, bytes(8), True)
       self.rx(0x1D2, bytes([16 | (32 if cruise else 0)]) + bytes(7), True)
-      self.rx(0x226, bytes(8))
+      self.rx(0x226, bytes(4) + bytes([32 if brake else 0]) + bytes(3))
       self.rx(0x1D3, bytes([0, 128 if main else 0]) + bytes(6), True)
       self.rx(0x620, bytes(8))
       self.rx(0x262, bytes(3) + bytes([2]) + bytes(4), True)
@@ -451,7 +454,8 @@ def test_kona_park_shutdown(native, case):
     for sample in range(12):
       safety.set_timer(1000000 + tick * 125000 + sample * 10000)
       if active or case != 'lost_heartbeat':
-        io.test_usb(0xf3, int(active or case == 'armed'))
+        parked = gear == 0 and case not in ('missing_gear', 'rolling')
+        io.test_control(0xf3, int(active or case == 'armed'), int(parked))
       io.test_usb(0xf5, int(active))
       if active or case != 'missing_gear':
         rx('ACCELERATOR', 0, {'GEAR': gear}, case == 'bad_crc' and not active and sample == 4)
@@ -469,4 +473,17 @@ def test_kona_park_shutdown(native, case):
   for _ in range(24):
     io.test_tick(False, False)
     alarms.append(io.test_siren())
+  assert any(alarms) == (case != 'park')
+
+
+@pytest.mark.parametrize('word', [73, 585, 4169, 4681])
+@pytest.mark.parametrize('case', ['park', 'legacy', 'brake_released', 'interrupted'])
+def test_shared_park_shutdown(native, host, word, case):
+  loop = Loop(native, host, word)
+  loop.step(cruise=True)
+  assert loop.safety.aol_get_permission_mask() & 1
+  for tick in range(13):
+    parked = case != 'legacy' and not (case == 'interrupted' and tick == 6)
+    assert not loop.step(gear='park', mask=0, retain=False, brake=case != 'brake_released', parked=parked)
+  alarms = [loop.step(gear='park', mask=0, retain=False, heartbeat=False, powered=False, started=False) for _ in range(8)]
   assert any(alarms) == (case != 'park')
