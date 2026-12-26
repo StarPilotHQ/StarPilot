@@ -31,16 +31,16 @@ def selected(cp):
               cp.safetyConfigs[0].safetyParam & MARKER and eligible(cp))
 
 
-def prepare(cp, fingerprints, enabled):
-  # Alpha Long owns engagement. Redneck Cruise selects the radar harness instead of ECU disable.
+def prepare(cp, fingerprints):
+  # Alpha Long is the only opt-in. The module identifies itself on the powertrain bus.
   if not cp.openpilotLongitudinalControl or not eligible(cp):
     return cp
   bus = fingerprints.get(0, {}) if isinstance(fingerprints, dict) else {}
   # A working interceptor owns the factory SCC stream. A live competing sender must stay stock.
-  if enabled and bus.get(ADDRESS) == 8 and not any(addr in bus for addr in (0x420, 0x421, 0x389, 0x50A)):
+  if bus.get(ADDRESS) == 8 and not any(addr in bus for addr in (0x420, 0x421, 0x389, 0x50A)):
     cp.safetyConfigs[0].safetyParam |= MARKER
     cp.radarUnavailable = False
-  elif enabled or ADDRESS in bus:
+  elif isinstance(fingerprints, dict) and any(ADDRESS in messages for messages in fingerprints.values()):
     from opendbc.car.hyundai.ecu_startup import stock_copy
     stock = stock_copy(cp)
     stock.safetyConfigs[0].safetyParam &= ~MARKER

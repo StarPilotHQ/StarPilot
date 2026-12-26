@@ -225,7 +225,7 @@ class VehicleStartupPreferences:
     prepare_hyundai_software_cruise(cp, self.hyundai_software_cruise)
     if cp.brand == "hyundai":
       from opendbc.car.hyundai import escc
-      cp = escc.prepare(cp, fingerprints, self.hyundai_software_cruise)
+      cp = escc.prepare(cp, fingerprints)
     from opendbc.car.subaru.software_cruise import prepare
     cp = prepare(cp, self.subaru_software_cruise)
     from opendbc.car.subaru.sng import prepare as prepare_sng

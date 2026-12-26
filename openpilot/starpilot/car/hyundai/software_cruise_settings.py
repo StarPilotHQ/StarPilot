@@ -1,8 +1,7 @@
-"""Parked Redneck Cruise preference for classic Hyundai ESCC and conventional cruise."""
+"""Parked Redneck Cruise preference for conventional-cruise Hyundai profiles."""
 
 from dataclasses import replace
 
-from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.software_cruise import eligible, selected
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -18,11 +17,7 @@ def slc_configurable(cp, params):
 def capability(owner):
   cp = owner.vehicle_params()
   selection = read_selection(owner.params)
-  if not selection.readable or not selection.valid:
-    return None
-  if escc.eligible(cp):
-    return str(cp.carFingerprint), str(cp.brand), selection.raw, "escc"
-  return (str(cp.carFingerprint), str(cp.brand), selection.raw) if eligible(cp) else None
+  return (str(cp.carFingerprint), str(cp.brand), selection.raw) if eligible(cp) and selection.readable and selection.valid else None
 
 
 def apply(owner, request):
@@ -53,8 +48,6 @@ def rows(owner, parked):
   identity = capability(owner)
   if identity is None:
     return ()
-  description = ("Use the ESCC radar harness with Alpha Long after restart. Requires the module on the radar bus. "
-                 "Without it, cruise stays factory." if identity[-1] == "escc" else
-                 "Adjusts factory cruise speed using Resume and Set. Applies after the next startup.")
-  row = owner._bool_row(KEY, "Redneck Cruise", parked and owner.authority("parked_preferences"), description)
+  row = owner._bool_row(KEY, "Redneck Cruise", parked and owner.authority("parked_preferences"),
+                        "Adjusts factory cruise speed using Resume and Set. Applies after the next startup.")
   return (replace(row, available=row.available and owner._readable(KEY), capability=identity),)

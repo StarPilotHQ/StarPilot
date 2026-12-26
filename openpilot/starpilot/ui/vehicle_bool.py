@@ -54,8 +54,6 @@ def confirmation_question(request):
   if request.key == "SLCCruiseAdjustments":
     return f"{verb} SLC Cruise Adjustments after the next startup? Factory ACC keeps control of the pedals."
   if request.key == "RedneckCruise":
-    if request.capability and request.capability[-1] == "escc":
-      return f"{verb} Redneck Cruise after restart? With the ESCC harness and Alpha Long enabled, StarPilot controls acceleration and braking."
     return f"{verb} Redneck Cruise after the next startup? Factory cruise keeps control of the pedals."
   if request.key == "SubaruRedneckCruise":
     return f"{verb} software cruise after the next startup? Stock ACC keeps pedal control."

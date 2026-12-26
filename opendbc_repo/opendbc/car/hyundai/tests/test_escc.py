@@ -1,5 +1,4 @@
 from collections import Counter
-from dataclasses import replace
 
 import pytest
 
@@ -13,7 +12,6 @@ from opendbc.car.hyundai.values import CAR
 from opendbc.safety.tests.libsafety import libsafety_py as lib
 from openpilot.common.params import Params
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-from openpilot.starpilot.ui.feature_settings_state import row_change
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 
 PACKER = CANPacker("hyundai_can_generated")
@@ -22,14 +20,14 @@ MSG = dict(ACC_ObjStatus=1, ObjValid=1, ACC_ObjDist=23.4, ACC_ObjRelSpd=-3.2, AC
            CF_VSM_Warn_FCA11=0, CR_VSM_DecCmd_FCA11=0.)
 
 
-def profile(*, car=CAR.HYUNDAI_SONATA, alpha=True, enabled=True, size=8, bus=0, lda=False):
+def profile(*, car=CAR.HYUNDAI_SONATA, alpha=True, size=8, bus=0, lda=False):
   fp = gen_empty_fingerprint()
   if size:
     fp[bus][escc.ADDRESS] = size
   if lda:
     fp[0][0x391] = 8
   cp = CarInterface.get_params(car, fp, [], alpha, False, False)
-  return escc.prepare(cp, fp, enabled)
+  return escc.prepare(cp, fp)
 
 
 def native(cp):
@@ -49,21 +47,23 @@ def scc(cp, msg, accel=0.):
                                         escc_msg=msg)[1]
 
 
-def test_parked_setting_and_actual_preferences(tmp_path):
+@pytest.mark.parametrize("saved", [None, False, True])
+def test_automatic_detection_is_independent_of_button_cruise(tmp_path, saved):
   params = Params(str(tmp_path))
-  cp = profile(alpha=False)
-  owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: cp.carFingerprint,
-                               vehicle_params=lambda: cp, configuration_vehicle=lambda: True)
-  rows = owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=True).rows
-  row = next(r for r in rows if r.key == "RedneckCruise")
-  assert row.label == "Redneck Cruise" and row.default_value == row.value == "Off"
-  from openpilot.starpilot.ui.vehicle_bool import confirmation_question
-  request = row_change(row)
-  assert "ESCC" in confirmation_question(request) and "StarPilot controls acceleration and braking" in confirmation_question(request)
-  assert not owner.apply(request)
-  assert owner.apply(replace(request, confirmation=True))
+  if saved is not None:
+    params.put_bool("RedneckCruise", saved, block=True)
   prefs = VehicleStartupPreferences.read(params, enabled=True)
-  cp = prefs.prepare(profile(enabled=False, size=0), fingerprints={0: {escc.ADDRESS: 8}})
+  fp = {0: {escc.ADDRESS: 8}}
+  stock = prefs.prepare(profile(alpha=False), fingerprints=fp)
+  assert stock.pcmCruise and not escc.selected(stock)
+  ordinary = prefs.prepare(profile(size=0), fingerprints={0: {}})
+  assert not escc.selected(ordinary) and CarInterface.startup_required(ordinary)
+  cp = prefs.prepare(profile(size=0), fingerprints=fp)
+  for car in (stock, cp):
+    owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: car.carFingerprint,
+                                 vehicle_params=lambda: car, configuration_vehicle=lambda: True)
+    rows = owner.snapshot("vehicle", parked=True, system_long=car.openpilotLongitudinalControl, lateral_context=True, metric=True).rows
+    assert not any(row.key == "RedneckCruise" for row in rows)
   assert escc.selected(cp) and not cp.radarUnavailable
   assert not CarInterface.startup_required(cp)
   assert CarInterface.startup_owner(cp, None, requested=True) is None
@@ -71,14 +71,14 @@ def test_parked_setting_and_actual_preferences(tmp_path):
   CarInterface.deinit(cp, None, None)
 
 
-def test_requires_both_choices_and_correct_hardware():
-  for cp in (profile(alpha=False), profile(size=0), profile(size=7), profile(bus=2), profile(enabled=False)):
+def test_requires_alpha_long_and_correct_hardware():
+  for cp in (profile(alpha=False), profile(size=7), profile(bus=2)):
     assert not escc.selected(cp) and cp.pcmCruise and not cp.openpilotLongitudinalControl
     assert not cp.safetyConfigs[0].safetyParam & escc.MARKER
   for address in (0x420, 0x421, 0x389, 0x50A):
-    stock = escc.prepare(profile(), {0: {escc.ADDRESS: 8, address: 8}}, True)
+    stock = escc.prepare(profile(), {0: {escc.ADDRESS: 8, address: 8}})
     assert stock.pcmCruise and not stock.openpilotLongitudinalControl and not stock.safetyConfigs[0].safetyParam & escc.MARKER
-  ordinary = profile(enabled=False, size=0)
+  ordinary = profile(size=0)
   assert not escc.selected(ordinary) and ordinary.openpilotLongitudinalControl and CarInterface.startup_required(ordinary)
   for car in (CAR.KIA_FORTE_2019_NON_SCC, CAR.KIA_EV6, CAR.HYUNDAI_ELANTRA_HEV_2024, CAR.HYUNDAI_KONA_EV_2022):
     assert not escc.eligible(profile(car=car))
@@ -141,7 +141,7 @@ def test_only_fresh_physical_braking_may_be_relayed(aol, lda):
   assert not s.safety_tx_hook(lib.make_CANPacket(0x4A2, 0, bytes(2)))
   s.set_timer(61_001)
   assert not s.safety_tx_hook(out)
-  assert not native(profile(enabled=False, size=0)).safety_tx_hook(out)
+  assert not native(profile(size=0)).safety_tx_hook(out)
 
 
 def test_no_lead_and_malformed_or_lost_source():
