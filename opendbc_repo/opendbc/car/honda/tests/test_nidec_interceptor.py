@@ -19,6 +19,8 @@ IDENTITIES = (
 
 def factory(identity, *, bus=0, length=6, sensor=True):
   fp = gen_empty_fingerprint()
+  if identity == CAR.HONDA_FIT:
+    fp[0][0x191] = 8   # the CVT Fit: with no gearbox message it is the manual one (MANUAL_TRANS_CARS)
   if sensor:
     fp[bus][0x201] = length
   return CarInterface.get_params(identity, fp, [], False, False, False)

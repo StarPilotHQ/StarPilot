@@ -22,6 +22,8 @@ enum {
   HONDA_STOCK_TWN = 0x0400U,
   HONDA_STOCK_TJA = 0x0800U,
   HONDA_STOCK_ALT_LONG = 0x1000U,
+  // Nidec manual (param 1028, the manual Fit): no gearbox message exists, so 0x1A6 REVERSE_LIGHT stands in for the gear
+  HONDA_STOCK_MANUAL = 0x2000U,
 };
 
 static bool honda_stock_aol_flag(uint16_t bit) {
@@ -49,7 +51,19 @@ static RxCheck *honda_stock_aol_eps_check(void) {
 }
 
 static RxCheck *honda_stock_aol_gear_check(void) {
-  return (honda_stock_aol_eps_index < 7U) ? &honda_rx_workspace[honda_stock_aol_eps_index + 1U] : NULL;
+  return ((honda_stock_aol_eps_index < 7U) && !honda_stock_aol_flag(HONDA_STOCK_MANUAL)) ?
+    &honda_rx_workspace[honda_stock_aol_eps_index + 1U] : NULL;
+}
+
+// The gear source is seen and fresh. A manual's is 0x1A6, the MAIN source, whose own 300 ms deadline
+// honda_stock_aol_sources_current already applies.
+static bool honda_stock_aol_gear_current(uint32_t now) {
+  bool current = honda_stock_aol_flag(HONDA_STOCK_MANUAL);
+  if (honda_stock_aol_gear_check() != NULL) {
+    current = rx_status[honda_stock_aol_eps_index + 1U].msg_seen &&
+      (safety_get_ts_elapsed(now, rx_status[honda_stock_aol_eps_index + 1U].last_timestamp) <= 300000U);
+  }
+  return current;
 }
 
 static void honda_stock_aol_clear(void) {
@@ -79,6 +93,7 @@ static void honda_stock_aol_reset(void) {
   honda_stock_aol_set_flag(HONDA_STOCK_TWN, false);
   honda_stock_aol_set_flag(HONDA_STOCK_TJA, false);
   honda_stock_aol_set_flag(HONDA_STOCK_ALT_LONG, false);
+  honda_stock_aol_set_flag(HONDA_STOCK_MANUAL, false);
   honda_stock_aol_eps = 0U;
   honda_stock_aol_main_ts = 0U;
   honda_stock_aol_eps_index = 8U;
@@ -90,11 +105,10 @@ static void honda_stock_aol_host_request(uint8_t mask) {
 
 static bool honda_stock_aol_sources_current(void) {
   bool current = false;
-  if ((honda_stock_aol_eps_check() != NULL) && (honda_stock_aol_gear_check() != NULL)) {
+  if (honda_stock_aol_eps_check() != NULL) {
     const uint32_t now = microsecond_timer_get();
-    current = rx_status[honda_stock_aol_eps_index].msg_seen && rx_status[honda_stock_aol_eps_index + 1U].msg_seen &&
+    current = rx_status[honda_stock_aol_eps_index].msg_seen && honda_stock_aol_gear_current(now) &&
       (safety_get_ts_elapsed(now, rx_status[honda_stock_aol_eps_index].last_timestamp) <= 300000U) &&
-      (safety_get_ts_elapsed(now, rx_status[honda_stock_aol_eps_index + 1U].last_timestamp) <= 300000U) &&
       (safety_get_ts_elapsed(now, honda_stock_aol_main_ts) <= 300000U) &&
       (!honda_interceptor || (honda_interceptor_sensor_seen && honda_interceptor_sensor_valid &&
        (safety_get_ts_elapsed(now, honda_interceptor_sensor_us) <= 200000U)));
@@ -178,6 +192,9 @@ static void honda_stock_aol_rx(const CANPacket_t *msg, unsigned int pt_bus, bool
     if (msg_matches(msg, main_addr, pt_bus, 8U)) {
       const bool main_on = GET_BIT(msg, honda_stock_aol_flag(HONDA_STOCK_ALT_MAIN) ? 47U : 28U);
       honda_stock_aol_main_ts = microsecond_timer_get();
+      if (honda_stock_aol_flag(HONDA_STOCK_MANUAL)) {
+        honda_stock_aol_set_flag(HONDA_STOCK_DRIVE, !GET_BIT(msg, 18U));  // REVERSE_LIGHT
+      }
       if (!main_on) {
         honda_stock_aol_clear();
         honda_stock_aol_set_flag(HONDA_STOCK_MAIN_NEUTRAL, true);
@@ -251,7 +268,7 @@ static safety_config honda_copy_rx(const RxCheck *source, unsigned int count, sa
 
 static safety_config honda_stock_aol_configure(uint16_t param, bool nidec, bool alt_main, unsigned int pt_bus, safety_config ret) {
   honda_stock_aol_reset();
-  bool valid = nidec ? ((param == 0U) || (param == 4U) || (param == 260U) || (param == 544U) || (param == 548U) || (param == 804U)) :
+  bool valid = nidec ? ((param == 0U) || (param == 4U) || (param == 260U) || (param == 544U) || (param == 548U) || (param == 804U) || (param == 1028U)) :
     ((param == 0U) || (param == 1U) || (param == 8U) || (param == 9U) || (param == 16U) || (param == 17U) || (param == 80U) || (param == 81U) || (param == 512U) || (param == 513U));
 #ifdef ALLOW_DEBUG
   valid = valid || (!nidec && ((param == 10U) || (param == 8202U) || (param == 8203U) || (param == 11U) || (param == 1058U) || (param == 1059U) || (param == 1570U) || (param == 1571U) || (param == 2082U) || (param == 2083U) || (param == 2211U)));
@@ -260,6 +277,7 @@ static safety_config honda_stock_aol_configure(uint16_t param, bool nidec, bool 
     (ret.rx_checks_len >= 3) && (ret.rx_checks_len <= 6) && (pt_bus <= 1U));
   honda_stock_aol_set_flag(HONDA_STOCK_ALT_MAIN, alt_main);
   honda_stock_aol_set_flag(HONDA_STOCK_TWN, nidec && ((param == 260U) || (param == 804U)));
+  honda_stock_aol_set_flag(HONDA_STOCK_MANUAL, nidec && alt_main && (param == 1028U));
   honda_stock_aol_set_flag(HONDA_STOCK_TJA, !nidec && ((param == 512U) || (param == 513U) || (param == 1570U) || (param == 1571U)));
   honda_stock_aol_set_flag(HONDA_STOCK_ALT_LONG, !nidec && ((param == 1058U) || (param == 1059U) || (param == 1570U) || (param == 1571U)));
   if (honda_stock_aol_flag(HONDA_STOCK_ENABLED) && (ret.rx_checks_len <= 6) && (pt_bus <= 1U)) {
@@ -291,12 +309,14 @@ static safety_config honda_stock_aol_configure(uint16_t param, bool nidec, bool 
       honda_rx_workspace[count].msg[1] = (CanMsgCheck){0};
       honda_rx_workspace[count].msg[2] = (CanMsgCheck){0};
     }
-    honda_rx_workspace[count + 1U] = gear[pt_bus];
+    if (!honda_stock_aol_flag(HONDA_STOCK_MANUAL)) {
+      honda_rx_workspace[count + 1U] = gear[pt_bus];
+    }
     if (honda_stock_aol_flag(HONDA_STOCK_TJA) || honda_stock_aol_flag(HONDA_STOCK_ALT_LONG) || (!nidec && ((param == 16U) || (param == 17U) || (param == 80U) || (param == 81U)))) {
       honda_rx_workspace[count + 1U].msg[2] = (CanMsgCheck){0};
     }
     honda_stock_aol_eps_index = (uint8_t)count;
-    ret.rx_checks_len = count + 2U;
+    ret.rx_checks_len = honda_stock_aol_flag(HONDA_STOCK_MANUAL) ? (count + 1U) : (count + 2U);
     static const AolSafetyPolicy policy = {
       .reset = honda_stock_aol_reset,
       .host_request = honda_stock_aol_host_request,

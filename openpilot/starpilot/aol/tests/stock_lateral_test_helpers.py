@@ -294,11 +294,12 @@ def _honda_family_callers(self, full_op=True):
   sd, controls, step = self._authority_callers(full_op, cp=cp, genuine_events=True)
   self.assertTrue(sd.aol_replay)
   self.assertIn('aolIntentWire', sd.sm.services)
-  from opendbc.car.honda.stock_aol import qualified
+  from opendbc.car.honda.stock_aol import manual_aol, qualified
   from openpilot.selfdrive.selfdrived.events import ET
 
   self.assertTrue(qualified(card.CP, marked_only=True))
-  self.assertIn(card.CP.transmissionType, (car.CarParams.TransmissionType.automatic, car.CarParams.TransmissionType.cvt))
+  if not manual_aol(card.CP):   # the manual Fit is the only Honda with AOL and no gearbox message
+    self.assertIn(card.CP.transmissionType, (car.CarParams.TransmissionType.automatic, car.CarParams.TransmissionType.cvt))
   rules = sd.events.event_rules[log.OnroadEvent.EventName.cruiseDisabled]
   self.assertIn(ET.USER_DISABLE, rules)
   self.assertNotIn(ET.IMMEDIATE_DISABLE, rules)
