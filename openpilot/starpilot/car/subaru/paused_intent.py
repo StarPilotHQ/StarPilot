@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from math import isfinite
 
-from opendbc.car import structs
+from opendbc.car import Bus, structs
 from opendbc.car.subaru.stock_aol import qualified
 from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
 from openpilot.cereal import log
@@ -21,8 +21,12 @@ class StoppedIntentProof:
 
 
 def stopped_state(cp, state):
+  return state.canValid and _stopped_inputs(cp, state)
+
+
+def _stopped_inputs(cp, state):
   return bool(cp.carFingerprint == CAR.SUBARU_IMPREZA_2020 and qualified(cp, marked_only=True) and
-    state.canValid and not state.canTimeout and state.standstill and state.vEgoRaw == 0. and
+    not state.canTimeout and state.standstill and state.vEgoRaw == 0. and
     isfinite(state.vEgo) and isfinite(state.vEgoRaw) and
     state.gearShifter == structs.CarState.GearShifter.drive and state.cruiseState.available and
     not state.cruiseState.enabled and not state.gasPressed and not state.regenBraking and
@@ -359,3 +363,93 @@ def retain_pending_restriction_recovery(feedback, sm, cp, state, axis, stamp, no
     return False
   feedback.pending_event = feedback.temporary_eps_event_ns = 0
   return True
+
+
+@dataclass
+class StoppedCanPause:
+  stamp: int
+  session: str
+  producer: str
+  inventory: tuple
+  counter: int
+  last_invalid: int = 0
+  saw_error: bool = False
+  recovered: bool = False
+
+
+def observe_stopped_can(card, state, now_ns, *, fault_active, veto):
+  """Remember only prior driver intent. CAN errors still revoke the latch and all authority."""
+  from openpilot.starpilot.aol.transport_pause import _configured_transport_native
+  intent, sm, cp = card.aol_card_intent, card.sm, card.CP
+  prior = getattr(intent, '_stopped_can', None)
+  intent._stopped_can = None
+  if (veto or not state.brakePressed or not _stopped_inputs(cp, state) or
+      cp.safetyConfigs[0].safetyParam not in (4096, 4104) or not intent.settings.enabled or intent.pause_lateral or intent.pause_longitudinal or
+      intent._calibration_inhibit or intent._calibration_rearm_required):
+    return
+  feedback = card.aol_transport_feedback
+  axis = sm['aolAxisState']
+  session, producer = str(axis.sessionId), card.slc_producer_session
+  event_ns = int(sm.logMonoTime['onroadEvents'])
+  if (not session or not producer or not axis.qualified or str(axis.faultSessionId) != session or
+      not sm.seen['aolAxisState'] or not sm.alive['aolAxisState'] or
+      not 0 < sm.logMonoTime['aolAxisState'] == axis.observedMonoTime <= now_ns <= axis.validUntilMonoTime or
+      axis.validUntilMonoTime - axis.observedMonoTime != AXIS_MAX_AGE_NS or
+      any((axis.desiredLateral, axis.desiredLongitudinal, axis.lateralActive, axis.longitudinalActive)) or
+      not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
+      not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000):
+    return
+  names = log.OnroadEvent.EventName
+  events = {e.name.raw for e in sm['onroadEvents']} - {names.preEnableStandstill, names.pcmDisable}
+  if (events - {names.canError, names.commIssue, names.locationdTemporaryError} or
+      any(e.enable or e.immediateDisable and e.name != names.canError or e.userDisable and e.name != names.pcmDisable
+          for e in sm['onroadEvents'])):
+    return
+  native = _configured_transport_native(sm, cp, session, now_ns)
+  if not native_off(native):
+    return
+  inventory = native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)
+  pt = card.CI.can_parsers[Bus.pt]
+  samples = pt.vl_all['CruiseControl']
+  counter = int(pt.vl['CruiseControl']['COUNTER'])
+  reason = str(axis.faultReason)
+  healthy = (state.canValid and not events and not fault_active and not intent._fault_inhibit and
+             not feedback.failed and feedback.healthy_feedback_ns == now_ns and feedback.session == session and
+             feedback.healthy_inventory == inventory and sm.valid['aolAxisState'] and reason == 'none' and
+             axis.nativeAcknowledged and str(axis.mode) == 'off' and axis.intentProducerSessionId == producer and
+             axis.faultEventMonoTime == event_ns and 0 < axis.sourceCarStateMonoTime <= axis.observedMonoTime and
+             now_ns - axis.sourceCarStateMonoTime <= AXIS_MAX_AGE_NS)
+  if intent.allowed_latch:
+    if healthy and feedback.ever_lateral_active:
+      intent._stopped_can = StoppedCanPause(now_ns, session, producer, inventory, counter)
+    return
+  if (prior is None or (session, producer, inventory) != (prior.session, prior.producer, prior.inventory) or
+      not 0 < now_ns - prior.stamp <= 2 * SAFETY_MAX_AGE_NS or
+      reason not in ('none', 'critical', 'availabilityPause') or
+      (axis.intentProducerSessionId != producer and (reason != 'critical' or axis.intentProducerSessionId)) or
+      (reason != 'critical' and not sm.valid['aolAxisState']) or
+      not all(samples['Cruise_On']) or any(samples['Cruise_Activated'])):
+    return
+  # Never infer a continuous MAIN signal across missing cruise frames.
+  for value in samples['COUNTER']:
+    if value != (prior.counter + 1) % 16:
+      return
+    prior.counter = int(value)
+  # At most one lease for CAN loss, then one for a fresh, acknowledged OFF poll.
+  if not state.canValid:
+    if prior.recovered or now_ns - prior.stamp > SAFETY_MAX_AGE_NS:
+      return
+    prior.last_invalid = now_ns
+  elif not prior.last_invalid or now_ns - prior.last_invalid > SAFETY_MAX_AGE_NS:
+    return
+  elif not prior.recovered:
+    prior.recovered = True
+  if names.canError in events and event_ns > prior.stamp:
+    prior.saw_error = True
+  if reason == 'critical' and (names.canError not in events or axis.faultEventMonoTime != event_ns):
+    return
+  if (healthy and prior.saw_error and event_ns > prior.last_invalid and axis.sourceCarStateMonoTime > prior.last_invalid and
+      native.observedMonoTime > prior.last_invalid and prior.last_invalid < pt.ts_nanos['CruiseControl']['Cruise_On'] <= now_ns):
+    intent.allowed_latch = True
+    return
+  intent._stopped_can = prior

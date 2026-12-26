@@ -868,6 +868,10 @@ class Car(VehicleKeepalive):
         applied = self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
                                                                   fault_active=fault_active, native_rejection_ns=rejection_ns)
         cloudlog.event('controller_aol_intent', applied=applied)
+      if self.CP.brand == 'subaru':
+        from openpilot.starpilot.car.subaru.paused_intent import observe_stopped_can
+        observe_stopped_can(self, CS, now_ns, fault_active=fault_active,
+                            veto=host_enabled or host_control_enabled or controller_aol_toggle or rejection_ns or cancel_source_ns)
       if preap_aol:
         self.CI.CS.preap_lateral_authorized = preap_card.lateral_authorized(
           CS, self.CI.CS.preap.engagement, self.aol_card_intent, native, host_enabled, fault_active)
@@ -1211,6 +1215,10 @@ class Car(VehicleKeepalive):
       if self.aol_card_intent is not None:
         allowed_latch, pause_lateral, pause_longitudinal = self.aol_card_intent.output(CS)
         lateral_armed = self.aol_card_intent.allowed_latch
+        if brand == 'subaru' and CS.canValid and not lateral_armed:
+          stopped_can = getattr(self.aol_card_intent, '_stopped_can', None)
+          # Retain only the paused indication on fresh, valid carState. Never request an axis.
+          lateral_armed = bool(stopped_can and stopped_can.recovered and stopped_can.saw_error)
         paddle_denial = getattr(getattr(self, 'aol_transport_feedback', None), 'subaru_paddle_denial', None)
         if paddle_denial and not paddle_denial[3]:
           allowed_latch = False
