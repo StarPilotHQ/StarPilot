@@ -2,7 +2,7 @@
 
 Hardware IO is modeled. The compiled tick, timer/interrupt health checks, fault
 recording and USB cases are extracted verbatim from production sources, and
-permissions come from real Toyota CAN RX hooks.
+permissions come from real Toyota and Hyundai CAN RX hooks.
 """
 import ctypes
 import re
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from opendbc.can import CANPacker
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_toyota_secoc_aol import checksum
 
@@ -46,6 +47,14 @@ def native_template(tmp_path_factory, request):
   faults += fault_impl[fault_impl.index('uint8_t fault_status'):fault_impl.index('#endif  // BOARD_SYS_FAULTS_H')]
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
+#include "panda/board/parked_siren.h"
+#define safety_access_open() ((void)0)
+#define safety_access_close() ((void)0)
+bool test_rx(const CANPacket_t *msg) {
+  bool valid = safety_rx_hook(msg);
+  observe_park_rx(msg, valid);
+  return valid;
+}
 uint32_t board_microsecond_timer_get(void) { return microsecond_timer_get(); }
 uint32_t heartbeat_counter, heartbeat_tick_counter, uptime_cnt, ignition_can_cnt, wake_on_can_cnt;
 uint32_t voltage = 12000U;
@@ -147,7 +156,7 @@ bool test_siren(void) { return siren_output; }
   path.write_text(code)
   lib = tmp_path / 'siren.so'
   subprocess.run(['cc', '-shared', '-fPIC', '-std=gnu11', '-Wall', '-Werror',
-                  *([] if request.param else ['-DALLOW_DEBUG']), '-I', str(ROOT / 'opendbc_repo'),
+                  *([] if request.param else ['-DALLOW_DEBUG']), '-I', str(ROOT), '-I', str(ROOT / 'opendbc_repo'),
                   str(path), '-o', str(lib)], check=True)
   return lib
 
@@ -417,3 +426,47 @@ def test_bad_timer_period_records_fault(native):
     if tick < 24:
       assert io.test_faults() == 0  # Two successive bad periods are required.
   assert io.test_faults() == (1 << 29)  # FAULT_TIMER
+
+
+@pytest.mark.parametrize('case', ['park', 'drive', 'reverse', 'rolling', 'no_brake', 'missing_gear', 'armed',
+                                  'lost_heartbeat', 'early_loss', 'reengage', 'bad_crc'])
+def test_kona_park_shutdown(native, case):
+  safety, io = native
+  safety.init_tests()
+  assert safety.set_safety_hooks(28, 0x0C09) == 0
+  packer = CANPacker('hyundai_canfd_generated')
+  io.test_rx.argtypes = [ctypes.c_void_p]
+  io.test_rx.restype = ctypes.c_bool
+
+  def rx(name, bus, values, corrupt=False):
+    addr, data, _ = packer.make_can_msg(name, bus, values)
+    if corrupt:
+      data = bytes([data[0] ^ 1]) + data[1:]
+    packet = libsafety_py.make_CANPacket(addr, bus, data)
+    assert io.test_rx(int(libsafety_py.ffi.cast('uintptr_t', packet))) != corrupt
+
+  for tick in range(2 + (8 if case == 'early_loss' else 17)):
+    active = tick < 2 or (case == 'reengage' and tick == 18)
+    gear = 5 if active or case == 'drive' else (7 if case == 'reverse' else 0)
+    for sample in range(12):
+      safety.set_timer(1000000 + tick * 125000 + sample * 10000)
+      if active or case != 'lost_heartbeat':
+        io.test_usb(0xf3, int(active or case == 'armed'))
+      io.test_usb(0xf5, int(active))
+      if active or case != 'missing_gear':
+        rx('ACCELERATOR', 0, {'GEAR': gear}, case == 'bad_crc' and not active and sample == 4)
+      rx('TCS', 0, {'DriverBraking': int(case != 'no_brake')})
+      rx('WHEEL_SPEEDS', 0, {'WHL_SpdRRVal': 0.03125 if case == 'rolling' and sample == 5 else 0})
+      rx('MDPS', 0, {})
+      rx('CRUISE_BUTTONS', 0, {'ADAPTIVE_CRUISE_MAIN_BTN': int(active and sample == 6)})
+      rx('SCC_CONTROL', 2, {})
+    if active:
+      assert safety.aol_get_permission_mask() == 1
+    io.test_tick(True, True)
+    assert io.test_faults() == 0
+
+  alarms = []
+  for _ in range(24):
+    io.test_tick(False, False)
+    alarms.append(io.test_siren())
+  assert any(alarms) == (case != 'park')

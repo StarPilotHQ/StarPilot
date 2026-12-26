@@ -2,6 +2,9 @@
 #define BOARD_DRIVERS_FDCAN_H
 
 #include "board/drivers/drivers.h"
+#ifndef PANDA_BODY
+#include "board/parked_siren.h"
+#endif
 
 FDCAN_GlobalTypeDef *cans[PANDA_CAN_CNT] = {FDCAN1, FDCAN2, FDCAN3};
 
@@ -263,10 +266,14 @@ static void can_rx(uint8_t can_number) {
 
     #endif
 #ifdef PAIRED_SAFETY
-    safety_rx_invalid += paired_rx(&to_push) ? 0U : 1U;
+    const bool rx_valid = paired_rx(&to_push);
 #else
-    safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
+    const bool rx_valid = safety_rx_hook(&to_push);
 #endif
+    safety_rx_invalid += rx_valid ? 0U : 1U;
+    #ifndef PANDA_BODY
+    observe_park_rx(&to_push, rx_valid);
+    #endif
     #ifdef STM32H7
     mpu_safety_close();
     #endif
