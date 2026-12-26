@@ -1556,9 +1556,10 @@ class Car(VehicleKeepalive):
     plan = sm[name]
     source = str(plan.longitudinalPlanSource)
     if source == 'e2e' and not (plan.hasLead or plan.shouldStop or plan.fcw) and plan.allowThrottle and curve_ceiling is None:
-      # E2E can own a steady cruise. Don't let a negative controller correction
-      # step SET below MAX when the plan loses less than 1 km/h over 2.5 s.
-      if (0. < CS.vCruise < 255. and 0. <= CS.vCruise - CS.vEgo * CV.MS_TO_KPH <= 2. * CV.MPH_TO_KPH and
+      # Ignore sub-1 km/h corrections over 2.5 s during setpoint rounding
+      # and catch-up after a MAX increase. Keep larger overspeed corrections.
+      gap_kph = CS.vCruise - CS.vEgo * CV.MS_TO_KPH
+      if (0. < CS.vCruise < 255. and -.5 * CV.MPH_TO_KPH <= gap_kph <= 4. * CV.MPH_TO_KPH and
           plan.aTarget > -CV.KPH_TO_MS / 2.5):
         return False
     return bool(plan.shouldStop or source in ('lead0', 'lead1', 'lead2', 'e2e'))

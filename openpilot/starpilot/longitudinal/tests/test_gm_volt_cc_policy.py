@@ -258,20 +258,22 @@ class TestVoltCc(unittest.TestCase):
     for change in ({}, {'hasLead': True}, {'shouldStop': True}, {'fcw': True}, {'allowThrottle': False},
                    {'aTarget': -.3}, {'longitudinalPlanSource': 'lead0'}):
       plan = messaging.new_message('longitudinalPlan').longitudinalPlan
-      plan.longitudinalPlanSource, plan.aTarget, plan.allowThrottle = 'e2e', .01, True
+      plan.longitudinalPlanSource, plan.aTarget, plan.allowThrottle = 'e2e', -.08, True
       plan.from_dict(change)
       sm.data['longitudinalPlan'] = plan
-      for curve in (None, 14.):
-        adjusted = card.gm_cc_plan_adjustment(0, cs, curve)
-        for metric in (True, False):
-          button, _ = gm_cc_button_request(cs.vEgo, 60 / 3.6, -.846, cs.vCruise, adjusted, metric)
-          self.assertEqual(button, CruiseButtons.DECEL_SET if change or curve else CruiseButtons.INIT)
-        if not change and curve is None:
-          self.assertEqual(gm_cc_button_request(cs.vEgo, 59 / 3.6, .5, 60., adjusted, True)[0], CruiseButtons.RES_ACCEL)
-          self.assertEqual(gm_cc_button_request(cs.vEgo, 60 / 3.6, -.846, 50., adjusted, True)[0], CruiseButtons.DECEL_SET)
-          cs.vEgo = 62 / 3.6
-          self.assertTrue(card.gm_cc_plan_adjustment(0, cs, None))
-          cs.vEgo = 59.23 / 3.6
+      for speed in (59.23, 60.6, 54.):
+        cs.vEgo = speed / 3.6
+        for curve in (None, 14.):
+          adjusted = card.gm_cc_plan_adjustment(0, cs, curve)
+          for metric in (True, False):
+            button, _ = gm_cc_button_request(cs.vEgo, 60 / 3.6, -.846, cs.vCruise, adjusted, metric)
+            self.assertEqual(button, CruiseButtons.DECEL_SET if change or curve else CruiseButtons.INIT)
+          if not change and curve is None:
+            self.assertEqual(gm_cc_button_request(cs.vEgo, 59 / 3.6, .5, 60., adjusted, True)[0], CruiseButtons.RES_ACCEL)
+            self.assertEqual(gm_cc_button_request(cs.vEgo, 60 / 3.6, -.846, 50., adjusted, True)[0], CruiseButtons.DECEL_SET)
+      for speed in (62., 52.):
+        cs.vEgo = speed / 3.6
+        self.assertTrue(card.gm_cc_plan_adjustment(0, cs, None))
 
   def test_fresh_planner_and_speed_caps_reach_cruise_down_without_changing_driver_set(self):
     for metric in (False, True):
