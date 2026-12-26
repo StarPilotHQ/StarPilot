@@ -24,6 +24,8 @@ from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 
 
 @pytest.mark.parametrize("platform,unmarked,marked", [(CAR.KIA_CARNIVAL_2025, 0x20B4, 0x28B4),
+                                                      (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x28B6),
+                                                      (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x2CB6),
                                                       (CAR.KIA_NIRO_EV_2ND_GEN, 0x95, 0x1895)])
 @pytest.mark.parametrize("scenario", (
   "parked_refusal", "healthy_suppressed", "healthy_positive", "stale_control", "active_control", "missing_source",
@@ -31,6 +33,13 @@ from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, unmarked, marked, scenario):
   if platform == CAR.KIA_NIRO_EV_2ND_GEN:
     stock = niro_interface(True, b"\xf1\x00SG2 ADRV 1.00 1.05 220609").CP
+  elif platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+    from opendbc.car import gen_empty_fingerprint
+    fp = gen_empty_fingerprint()
+    fp[1].update({0x1AA: 16, 0x130: 32, 0x105: 32, 0x175: 24, 0xA0: 24, 0xEA: 24, 0x1A0: 32, 0xFA: 8})
+    fp[2].update({0x110: 32, 0x362: 32})
+    fw = [structs.CarParams.CarFw(ecu='adas', address=0x730, bus=1)]
+    stock = CarInterface.get_params(platform, fp, fw, True, False, False)
   else:
     stock = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
   assert stock.safetyConfigs[0].safetyParam == unmarked and qualified_long(stock)
@@ -101,6 +110,8 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
     saved = Params()
     for key in ("OpenpilotEnabledToggle", "AlwaysOnLateral", "AlphaLongitudinalEnabled"):
       saved.put_bool(key, True, block=True)
+    if marked == 0x2CB6:
+      saved.put("MainCruiseButtonControl", 16, block=True)
     holder = VehicleStartupOwner()
     prepared = holder.prepare(stock, CarInterface, (list, send), requested=True,
                               admission=lambda: True,
@@ -160,13 +171,14 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
               assert saved.get_bool("AlphaLongitudinalEnabled") and not saved.get_bool("OnroadCycleRequested")
         assert saved.get_bool("AlphaLongitudinalEnabled") and saved.get_bool("OnroadCycleRequested")
         from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
-        fresh = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
+        fresh = (CarInterface.get_params(platform, fp, fw, True, False, False) if platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN else
+                 params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True))
         for _ in range(2):
           with patch("openpilot.common.swaglog.cloudlog.event") as event:
             fallback, requested = carnival_startup(fresh, True)
             event.assert_called_once_with("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22)
           assert not requested and fallback.pcmCruise and not fallback.openpilotLongitudinalControl
-          assert fallback.alphaLongitudinalAvailable and fallback.safetyConfigs[0].safetyParam == 0x20B0
+          assert fallback.alphaLongitudinalAvailable and fallback.safetyConfigs[0].safetyParam == unmarked - 4
           assert CarInterface.startup_owner(fallback, (list, send), requested=requested) is None
         carnival_stock_hold().unlink()
         with patch("openpilot.common.swaglog.cloudlog.event") as event:

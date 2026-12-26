@@ -458,6 +458,9 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_sportage_standby(self.CP, self.sm['pandaStates'])
+      if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN and not is_release:
+        from openpilot.starpilot.car.hyundai.aol import configure_carnival_main
+        configure_carnival_main(self.CI, self.aol_card_intent, self.params)
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)

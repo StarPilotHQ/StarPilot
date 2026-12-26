@@ -36,7 +36,7 @@ def niro_requires_factory_cruise(cp, car_fw):
 
 def carnival_long(cp):
   return (cp.carFingerprint in (CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN) and qualified_long(cp) and
-          cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4, 0x20B6, 0x28B6))
+          cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4, 0x20B6, 0x28B6, 0x2CB6))
 
 
 def deferred_long(cp):
@@ -102,6 +102,9 @@ class GenericHDA2Startup(RadarHDA2Startup):
     configs[0]['safetyParam'] |= 0x800
     if long_aol:
       expected['alternativeExperience'] = 32
+      from opendbc.car.hyundai.canfd_stock_aol import CARNIVAL_MAIN_SET
+      if configs[0]['safetyParam'] == 0x28B6 and ci.CP.safetyConfigs[0].safetyParam == CARNIVAL_MAIN_SET:
+        configs[0]['safetyParam'] = CARNIVAL_MAIN_SET
     if ci.CP.to_dict() != expected:
       raise RuntimeError('Ordinary HDA-II finalization changed unrelated CarParams')
     if long_aol and ci.CP.safetyConfigs[0].safetyParam == 0x895:
@@ -150,7 +153,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
       # A negative reply is not evidence of restored stock control. Never
       # reuse the published LONG configuration for a factory cruise session.
       if (self.disable_attempted and self.conditions_rejected and
-          ci.CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and ci.CP.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4) and
+          carnival_long(ci.CP) and
           ci.CS.out.gearShifter == CarState.GearShifter.park and ci.CS.out.standstill):
         self.outcome = Outcome.STOCK_RESTART_PENDING
         self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)

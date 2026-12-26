@@ -14,7 +14,7 @@ from opendbc.car.hyundai.canfd_camera_lead import CANFDCameraLead
 from opendbc.car.hyundai.torque_ev_scc import eligible as torque_ev_scc_eligible
 from opendbc.car.hyundai.ev9_longitudinal import qualified as ev9_long_qualified
 from opendbc.car.hyundai.canfd_angle_aol import qualified as angle_aol_qualified
-from opendbc.car.hyundai.long_buttons import LongCruiseButtons, qualified as long_buttons_qualified
+from opendbc.car.hyundai.long_buttons import CarnivalMain, LongCruiseButtons, qualified as long_buttons_qualified
 from collections import deque
 import copy
 import math
@@ -689,7 +689,11 @@ class CarState(CarStateBase):
         and now - self.ev6_aol_sample_stamp_ns <= source.timeout_threshold)
       values = cp.vl_all[self.cruise_btns_msg_canfd]
       self.ev6_aol_samples = tuple(zip(values['ADAPTIVE_CRUISE_MAIN_BTN'], values['LDA_BTN'], values['CRUISE_BUTTONS'], strict=True))
-    if self.long_buttons is not None:
+    if isinstance(self.long_buttons, CarnivalMain):
+      self.long_buttons.update(cp.vl_all[self.cruise_btns_msg_canfd], cp._last_update_nanos,
+                               cp.can_valid and ret.cruiseState.available and not ret.brakePressed and
+                               ret.gearShifter == structs.CarState.GearShifter.drive and not ret.standstill)
+    elif self.long_buttons is not None:
       values = cp.vl_all[self.cruise_btns_msg_canfd]
       self.long_buttons.observe(zip(values['ADAPTIVE_CRUISE_MAIN_BTN'], values['NORMAL_CRUISE_MAIN_BTN'],
                                     values['CRUISE_BUTTONS'], strict=True))
@@ -721,6 +725,8 @@ class CarState(CarStateBase):
                         *create_button_events(self.lda_button, prev_lda_button, {1: ButtonType.lkas}),
                         *create_button_events(self.left_paddle, prev_left_paddle, {1: ButtonType.altButton2})]
 
+    if isinstance(self.long_buttons, CarnivalMain) and self.long_buttons.cancel:
+      ret.buttonEvents = [*ret.buttonEvents, structs.CarState.ButtonEvent(type=ButtonType.cancel, pressed=True)]
     ret.blockPcmEnable = not self.recent_button_interaction()
 
     # The front camera's posted sign is distinct from SCC set speed and from

@@ -13,7 +13,7 @@ from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 RETIRED_MODE_ACTION = 5
 SCREEN_OFF_ACTION = 15
 ACTIONS = {
-  "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
+  "Set cruise speed": 16, "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
   "Traffic mode": 6, "Switchback Mode": 7, "Bookmark": 8,
   "Toggle AOL": 9, "Adopt speed limit": 10, "Quick Select 1": 11, "Quick Select 2": 12,
   "Quick Select 3": 13, "Pulse and glide": 14, "Toggle Screen Off": SCREEN_OFF_ACTION,

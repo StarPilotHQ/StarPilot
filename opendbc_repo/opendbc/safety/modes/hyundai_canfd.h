@@ -124,6 +124,15 @@ static bool hyundai_interceptor_emergency(void) {
 #define HYUNDAI_IONIQ5_PE_LONG_PARAM 0x5495U
 static bool hyundai_canfd_ccnc_ev_long = false;
 static bool hyundai_canfd_wind_long = false;
+static struct {
+  bool enabled;
+  bool seen;
+  bool neutral;
+  bool pending;
+  uint8_t counter;
+  uint32_t timestamp;
+  uint32_t press;
+} carnival_main;
 static bool hyundai_canfd_pe_long = false;
 static uint8_t hyundai_ev9_inactive_accel_count = 0U;
 static bool hyundai_angle_aol_enabled = false;
@@ -898,6 +907,38 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     const int main_policy = hyundai_canfd_wind_long ? HYUNDAI_MAIN_ENGAGE : (hyundai_canfd_ccnc_ev_long ? (hyundai_canfd_pe_long ? HYUNDAI_MAIN_WITHDRAW : HYUNDAI_MAIN_TRACK) : HYUNDAI_MAIN_NONE);
     const bool normal_main_button = hyundai_canfd_ccnc_ev_long && GET_BIT(msg, 21U);
     hyundai_common_cruise_buttons_check(cruise_button, main_button, normal_main_button, main_policy);
+    // Factory-style MAIN is opt-in. A held, stale or mixed gesture cannot request longitudinal control.
+    if (carnival_main.enabled) {
+      const uint32_t now = microsecond_timer_get();
+      const uint32_t dt = safety_get_ts_elapsed(now, carnival_main.timestamp);
+      const bool fresh = carnival_main.seen && (dt > 0U) && (dt <= 100000U) &&
+                         hyundai_canfd_button_counter_follows(carnival_main.counter, msg->data[2], 0xFFU);
+      const bool clean = (GET_LEN(msg) == 16U) && !lkas_button && !GET_BIT(msg, 41U) &&
+                         (cruise_button == HYUNDAI_BTN_NONE) && !brake_pressed && vehicle_moving &&
+                         (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x041DU)) &&
+                         !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy();
+      if (!fresh || !clean) {
+        carnival_main.pending = false;
+      } else if (main_button && carnival_main.neutral) {
+        carnival_main.pending = !previous_controls_allowed;
+        carnival_main.press = now;
+      } else if (!main_button && carnival_main.pending) {
+        const uint32_t held = safety_get_ts_elapsed(now, carnival_main.press);
+        if ((held >= 30000U) && (held <= 500000U) && !controls_allowed) {
+          enter_controls();
+        }
+        carnival_main.pending = false;
+      } else {
+        // Wait for release.
+      }
+      if (main_button) {
+        controls_allowed = false;
+      }
+      carnival_main.neutral = clean && !main_button;
+      carnival_main.seen = true;
+      carnival_main.counter = msg->data[2];
+      carnival_main.timestamp = now;
+    }
     if ((hyundai_stock_torque_aol || hyundai_canfd_ioniq6_long || hyundai_ev9_long_aol ||
          (aol_optional_release_capable && !aol_optional_release_policy)) && aol_ioniq6_long) {
       static uint8_t aol_ioniq6_enable_counter = 0U;
@@ -1043,6 +1084,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   // brake press
   if (msg_matches(msg, 0x175U, pt_bus)) {
     brake_pressed = GET_BIT(msg, 81U);
+    if (carnival_main.enabled && brake_pressed) {
+      carnival_main.pending = false;
+      carnival_main.neutral = false;
+    }
   }
 
   // vehicle moving
@@ -2933,6 +2978,16 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
 
 static safety_config hyundai_canfd_init(uint16_t supplied_param) {
   uint16_t raw_param = supplied_param;
+  carnival_main.enabled = false;
+  carnival_main.seen = false;
+  carnival_main.neutral = false;
+  carnival_main.pending = false;
+#if defined(ALLOW_DEBUG) && !defined(PANDA_BODY)
+  if ((supplied_param == 0x2CB6U) && ((unsigned int)alternative_experience == 32U)) {
+    carnival_main.enabled = true;
+    raw_param = 0x28B6U;
+  }
+#endif
 #if defined(ALLOW_DEBUG) && !defined(STM32F4)
   hyundai_sportage_standby_feedback = false;
 #endif

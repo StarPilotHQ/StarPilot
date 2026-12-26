@@ -113,3 +113,40 @@ class TestCarnivalLongAol(unittest.TestCase):
       frame = self.packer.make_can_msg('TCS', bus, {'COUNTER': 7, 'DriverBraking': True})
       assert self.safety.safety_rx_hook(self.packet(frame))
       assert self.safety.aol_get_permission_mask() == 1
+
+  def test_hybrid_main_set_needs_a_clean_moving_gesture(self):
+    for scenario in ('tap', 'old', 'stock', 'cancel', 'brake', 'held', 'gap', 'bad_crc', 'normal_main', 'stopped', 'lda'):
+      word = {'old': 0x28B6, 'stock': 0x28B2}.get(scenario, 0x2CB6)
+      self.mode(word, 0 if scenario == 'stock' else 32)
+      if self.release:
+        if word == 0x2CB6:
+          assert not self.safety.safety_config_valid()
+        continue
+      self.healthy(word)
+      self.safety.set_aol_test_heartbeat(True)
+      self.safety.aol_set_host_request(3)
+      if scenario != 'stopped':
+        speeds = dict.fromkeys(('WHL_SpdFLVal', 'WHL_SpdFRVal', 'WHL_SpdRLVal', 'WHL_SpdRRVal'), 36.)
+        assert self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg('WHEEL_SPEEDS', 1, {'COUNTER': 7, **speeds})))
+      for tick in range(4):
+        self.safety.set_timer(1_020_000 + tick * 20_000 + (150_000 if scenario == 'gap' and tick == 3 else 0))
+        main = int(tick in (1, 2) or scenario == 'held' and tick == 0)
+        frame = self.packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {
+          'COUNTER': 7 + tick, 'ADAPTIVE_CRUISE_MAIN_BTN': main, 'NORMAL_CRUISE_MAIN_BTN': int(scenario == 'normal_main' and tick == 2),
+          'LDA_BTN': int(scenario == 'lda' and tick == 2), 'CRUISE_BUTTONS': 4 if scenario == 'cancel' and tick == 2 else 0,
+        })
+        if scenario == 'bad_crc' and tick == 2:
+          frame = (frame[0], bytes([frame[1][0] ^ 1]) + frame[1][1:], 1)
+        self.safety.safety_rx_hook(self.packet(frame))
+        if scenario == 'brake' and tick == 2:
+          for counter in (7, 8):
+            brake = self.packer.make_can_msg('TCS', 1, {'COUNTER': counter, 'DriverBraking': counter == 7})
+            assert self.safety.safety_rx_hook(self.packet(brake))
+        assert bool(self.safety.get_controls_allowed()) == (scenario == 'tap' and tick == 3), (scenario, tick)
+      if scenario == 'tap':
+        self.safety.aol_set_host_request(3)
+        assert self.safety.aol_get_permission_mask() == 3
+        cancel = self.packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'COUNTER': 11, 'CRUISE_BUTTONS': 4})
+        assert self.safety.safety_rx_hook(self.packet(cancel))
+        assert not self.safety.get_controls_allowed()
+        assert self.safety.aol_get_permission_mask() == 1

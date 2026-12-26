@@ -670,3 +670,15 @@ def retain_stopped_eps_arm(feedback, sm, cp, cs, axis, now_ns, *, latched, arm_n
     return False
   feedback._stopped_eps_arm = (*binding, inventory, now_ns)
   return True
+
+
+def configure_carnival_main(ci, intent, params):
+  from opendbc.car.hyundai.canfd_stock_aol import CARNIVAL_MAIN_SET, carnival_main_available
+  from opendbc.car.hyundai.long_buttons import CarnivalMain
+  from openpilot.starpilot.saved_source import read_saved
+
+  if (intent is not None and intent.settings.enabled and carnival_main_available(ci.CP) and
+      read_saved(params, 'MainCruiseButtonControl', 8) == (b'16', True)):
+    ci.CP.safetyConfigs[0].safetyParam = CARNIVAL_MAIN_SET
+    ci.CS.long_buttons = CarnivalMain()
+    intent.default_main_toggle = False

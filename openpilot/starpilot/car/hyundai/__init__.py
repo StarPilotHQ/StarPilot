@@ -16,8 +16,8 @@ def carnival_startup(cp, requested):
   from opendbc.car.hyundai.ecu_startup import stock_copy
   from opendbc.car.hyundai.generic_hda2_startup import qualified
   from opendbc.car.hyundai.values import CAR
-  if (requested and cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and qualified(cp) and
-      cp.safetyConfigs[0].safetyParam == 0x20B4 and carnival_stock_hold().exists()):
+  if (requested and len(cp.safetyConfigs) == 1 and (cp.carFingerprint, cp.safetyConfigs[0].safetyParam) in (
+      (CAR.KIA_CARNIVAL_2025, 0x20B4), (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6)) and qualified(cp) and carnival_stock_hold().exists()):
     # The refusal and factory SCC recovery happened in a separate, often unuploaded route.
     from openpilot.common.swaglog import cloudlog
     cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22)

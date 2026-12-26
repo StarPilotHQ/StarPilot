@@ -84,3 +84,40 @@ class LongCruiseButtons:
     if self.track_main:
       return bool(source_available and self.main_on and not self.normal_held and not self.normal_seen)
     return bool(source_available and not self.adaptive_held and not self.normal_held and not self.main_seen)
+
+
+class CarnivalMain(LongCruiseButtons):
+  """Only a clean, short MAIN release can set speed. CANCEL always remains CANCEL."""
+  def __init__(self):
+    super().__init__(track_main=False)
+    self.neutral = False
+    self.start_ns = 0
+    self.last_ns = 0
+    self.counter = -1
+    self.cancel = False
+
+  def update(self, values, now, ready):
+    samples = list(zip(values['ADAPTIVE_CRUISE_MAIN_BTN'], values['NORMAL_CRUISE_MAIN_BTN'],
+                       values['CRUISE_BUTTONS'], strict=True))
+    held = self.adaptive_held
+    self.observe(samples)
+    self.cancel = False
+    if not ready or now - self.last_ns > 100_000_000:
+      self.neutral = False
+      self.start_ns = 0
+    for (main, normal, button), lkas, count in zip(samples, values['LDA_BTN'], values['COUNTER'], strict=True):
+      fresh = count == (self.counter + 1) % 256 and 0 < now - self.last_ns <= 100_000_000
+      self.last_ns, self.counter = now, count
+      clean = ready and not (normal or button or lkas)
+      if not clean or not fresh or len(samples) != 1:
+        self.start_ns = 0
+      if main and not held:
+        self.cancel = self.engaged
+        if clean and fresh and self.neutral and not self.engaged and len(samples) == 1:
+          self.start_ns = now
+      if not main:
+        if held and self.start_ns and 30_000_000 <= now - self.start_ns <= 500_000_000:
+          self.button_enable = True
+        self.start_ns = 0
+      self.neutral = clean and not main
+      held = main
