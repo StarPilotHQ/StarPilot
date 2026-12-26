@@ -74,6 +74,8 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     can_sends = []
+    # The local pedal sample can precede the next controls update by a transmit cycle.
+    mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (CS.out.gasPressed or CS.out.parkingBrake)
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
     lat_active = CC.latActive and not mqb_acc_fault
 
@@ -165,12 +167,13 @@ class CarController(CarControllerBase):
                                                            CS.out.vEgoRaw * CV.MS_TO_KPH, CS.travel_assist_available))
 
         else:
-          long_active = CC.longActive and not mqb_acc_fault
+          long_active = CC.longActive and not (mqb_acc_fault or mqb_override)
+          allow_transition = long_active if self.mqb_hud else True
           esp_hold = CS.esp_hold_confirmation and not mqb_acc_fault
-          stopping = actuators.longControlState == LongCtrlState.stopping and not mqb_acc_fault
+          stopping = allow_transition and actuators.longControlState == LongCtrlState.stopping
           acc_control = self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
           accel = float(np.clip(actuators.accel, self.CCP.ACCEL_MIN, min(ACCEL_MAX_TAKEOFF, 3.0)) if long_active else 0)
-          starting = not mqb_acc_fault and actuators.longControlState == LongCtrlState.pid and (esp_hold or CS.out.vEgo < 0.25)
+          starting = allow_transition and actuators.longControlState == LongCtrlState.pid and (esp_hold or CS.out.vEgo < 0.25)
           can_sends.extend(self.CCS.create_acc_accel_control(self.packer_pt, self.CAN.pt, CS.acc_type, long_active, accel,
                                                              acc_control, stopping, starting, esp_hold))
 
@@ -215,7 +218,7 @@ class CarController(CarControllerBase):
           icon_position = self.lead_icon.update(self.hud_lead_distance_m if lead_visible else 0., CS.out.vEgo)
         if lead_visible:
           lead_distance = icon_position if CS.upscale_lead_car_signal and icon_position > 0 else (512 if CS.upscale_lead_car_signal else 8)
-        acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive)
+        acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive and not mqb_override)
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset
         set_speed = hud_control.setSpeed * CV.MS_TO_KPH
