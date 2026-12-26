@@ -20,6 +20,12 @@ def test_actual_pedal_factory_card_and_reconstructed_controller_keep_the_sender(
   from openpilot.selfdrive.car.card import Car
   from openpilot.starpilot.car.honda.aol import native_accepts_cp
   original = factory(identity)
+  if identity == CAR.HONDA_CLARITY:
+    from opendbc.car import gen_empty_fingerprint
+    fp = gen_empty_fingerprint()
+    fp[0].update({0x184: 8, 0x201: 6, 0x1A3: 8})
+    original = CarInterface.get_params(identity, fp, [], False, False, False)
+    assert original.safetyConfigs[0].safetyParam == 96
   assert pedal_qualified(original) and qualified(original)
   base = original.safetyConfigs[0].safetyParam
   for enabled in (False, True):
@@ -49,6 +55,7 @@ def test_actual_pedal_factory_card_and_reconstructed_controller_keep_the_sender(
 
 CASES = (
   ('pedal', 1, 544, 0, 'honda_civic_touring_2016_can_generated', False, 'GEARBOX_CVT', 4),
+  ('clarity', 1, 608, 0, 'honda_clarity_hybrid_2018_can_generated', False, 'GEARBOX_AUTO', 4),
   ('pedal-alt', 1, 548, 0, 'acura_ilx_2016_can_generated', True, 'GEARBOX_AUTO', 4),
   ('pedal-twn', 1, 804, 0, 'honda_odyssey_twn_2018_generated', True, 'GEARBOX_AUTO', 4),
 )
