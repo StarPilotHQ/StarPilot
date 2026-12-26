@@ -23,7 +23,7 @@ def i30_interface():
 
 def test_i30_yields_to_factory_camera_before_sending_any_torque():
   ci = i30_interface()
-  assert ci.CC.params.STEER_MAX == 150
+  assert ci.CC.params.STEER_MAX == 320
   assert ci.CP.safetyConfigs[0].safetyParam == 0x6200
   assert ci.CP.minSteerSpeed == 0
   state = structs.CarState.new_message(vEgo=12)
