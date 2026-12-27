@@ -4,7 +4,12 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
 source "$DIR/launch_env.sh"
 
-if [ -f "$DIR/scripts/branch-migration.json" ]; then
+function ground_control_trial {
+  [[ "${GROUND_CONTROL_TRIAL_SOCKET:-}" == /run/ground-control-trial/trial-*/ui.sock ]] &&
+    [[ "${GROUND_CONTROL_TRIAL_TOKEN:-}" =~ ^[a-f0-9]{64}$ ]]
+}
+
+if ! ground_control_trial && [ -f "$DIR/scripts/branch-migration.json" ]; then
   python3 "$DIR/scripts/branch_migration.py" --repo "$DIR" || echo "Branch migration deferred; keeping installed software."
 fi
 
@@ -26,8 +31,14 @@ function agnos_init {
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
   rm -f /data/scons_cache/config.lock
 
-  # set success flag for current boot slot
-  sudo abctl --set_success
+  if ground_control_trial; then
+    if [ "$(cat /VERSION)" != "$AGNOS_VERSION" ]; then
+      echo "Ground Control trial reached an unexpected AGNOS version."
+      return 1
+    fi
+  else
+    sudo abctl --set_success
+  fi
 
   # Some images ship an empty, root-owned model directory. Leave existing data untouched.
   if [ -d /data/models ] && [ ! -L /data/models ] && [ ! -w /data/models ] &&
@@ -131,7 +142,7 @@ function launch {
   # 2. The FINALIZED consistent file has to exist, indicating there's an update
   #    that completed successfully and synced to disk.
 
-  if [ -f "${DIR}/.overlay_init" ]; then
+  if ! ground_control_trial && [ -f "${DIR}/.overlay_init" ]; then
     find "${DIR}/.git" -newer "${DIR}/.overlay_init" | grep -q '.' 2> /dev/null
     if [ $? -eq 0 ]; then
       echo "${DIR} has been modified, skipping overlay update installation"
@@ -176,7 +187,7 @@ function launch {
   # hardware specific init
   if [ -f /AGNOS ]; then
     agnos_init || return $?
-    if ! "$DIR/scripts/install_boot_logo.sh"; then
+    if ! ground_control_trial && ! "$DIR/scripts/install_boot_logo.sh"; then
       echo "StarPilot boot image update failed; continuing startup."
     fi
   fi
