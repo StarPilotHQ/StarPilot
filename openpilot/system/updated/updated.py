@@ -26,6 +26,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.software.update_control import UpdaterControlError, UpdaterControlServer
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, download_permitted
+from openpilot.starpilot.software import zerog_compat
 from openpilot.starpilot.software.fast_update import (
   CONFLICT_WARNING, FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
   validate_legacy_return,
@@ -362,6 +363,7 @@ def validate_update_revision(repo: str, revision: str, branch: str) -> bool:
     raise ValueError('Source tree contains reserved update readiness marker')
   manifest_entry = git('ls-tree', revision, '--', 'upstream-sync.json').strip()
   commit = git('rev-parse', '--verify', f'{revision}^{{commit}}').strip()
+  zerog_compat.check_revision(git, commit)
   if not manifest_entry and commit in TRUSTED_LEGACY_RELEASES.get(branch, ()):
     validate_legacy_return(git, revision, branch)
     launch = git('show', f'{revision}:launch_env.sh')

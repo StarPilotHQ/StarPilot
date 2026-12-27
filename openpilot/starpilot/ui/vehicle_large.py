@@ -15,11 +15,16 @@ class VehicleLarge:
     self.session = session
     # This next-startup preference also works offroad without vehicle telemetry.
     self.owner = VehicleSelectionOwner(session.adapter.ui_state.params, session.adapter.ui_state.is_offroad)
+    self._refresh_catalog()
+
+  def _refresh_catalog(self):
     self.catalog = self.owner.choices()
     self.labels = {choice.platform: choice.label for choice in self.catalog}
 
   def rows(self) -> tuple[FeatureRow, ...]:
     saved = self.owner.snapshot()
+    if saved.platform and saved.platform not in self.labels:
+      self._refresh_catalog()
     cp = self.session.adapter.ui_state.CP
     reported = self.labels.get(getattr(cp, "carFingerprint", None), "Not detected") if not getattr(cp, "notCar", False) else "Not detected"
     selected = (self.labels.get(saved.platform, "Auto detection") if saved.valid else
@@ -29,6 +34,7 @@ class VehicleLarge:
                        reason="Applies at next startup" if self.owner.authorized() else "Offroad state required to save"))
 
   def open(self, expected: bytes | None) -> None:
+    self._refresh_catalog()
     from openpilot.system.ui.lib.application import gui_app
     from openpilot.system.ui.widgets import DialogResult
     from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog

@@ -5094,3 +5094,57 @@
 .gx-category-picker__option[data-highlighted="true"] { background: var(--glass-active-bg); }
 .gx-category-picker__option[aria-selected="true"] { color: var(--on-primary-container); font-weight: var(--fw-bold); }
 }
+
+@layer views {
+  .zg { display:grid; gap:20px; max-width:1100px; margin:auto; overflow-wrap:anywhere; }
+  .zg h1,.zg h2,.zg h3,.zg p,.zg dl { margin:0; }
+  .zg h1 { font-size:1.9rem; letter-spacing:-.05em; }
+  .zg h2 { font-size:1.32rem; }
+  .zg .gx-btn { width:fit-content; max-width:100%; gap:8px; }
+  .zg-confirm,.zg .gx-alert { overflow-wrap:anywhere; }
+  .zg-confirm code,.zg .gx-alert code { display:block; font-size:.82rem; margin:6px 0 12px; }
+  .zg-confirm label { display:flex; gap:12px; align-items:center; padding-block:14px; cursor:pointer; }
+  .zg-confirm input { width:21px; height:21px; flex-shrink:0; accent-color:var(--primary); }
+  .zg-head,.zg-brand,.zg-tabs,.zg-row,.zg-bottom,.zg-search,.zg-search label { display:flex; align-items:center; gap:12px; }
+  .zg-head,.zg-bottom { justify-content:space-between; }
+  .zg-row { flex-wrap:wrap; }
+  .zg-brand i { font-size:1.7rem; color:var(--primary-hover); }
+  .zg-tabs { border-bottom:1px solid var(--glass-border); gap:clamp(10px,3vw,36px); }
+  .zg-tabs button { background:none; font-weight:600; color:var(--on-surface-variant); border:0; border-bottom:3px solid transparent; padding:10px 0 14px; cursor:pointer; }
+  .zg-tabs button[aria-pressed=true] { color:var(--on-surface); border-color:var(--primary); }
+  .zg-tabs small,.zg-chip { background:var(--primary-container); color:var(--primary-hover); border-radius:12px; padding:4px 9px; margin-left:4px; font-size:.83rem; }
+  .zg-search label,.zg-search select { min-width:0; background:var(--surface-container); border-radius:14px; border:1px solid var(--glass-border); padding:0 14px; height:48px; color:var(--on-surface-variant); }
+  .zg-search label,.zg-search input { flex:1; }
+  .zg-search input { border:0; min-width:0; background:none; color:var(--on-surface); }
+  .zg-search select option { background:var(--background); }
+  .zg-panel { display:flex; flex-direction:column; align-items:flex-start; gap:14px; padding:22px; background:var(--surface); border:1px solid var(--glass-border); border-radius:var(--radius-lg); min-width:0; }
+  .zg-panel label,.zg-panel .gx-field { width:100%; }
+  .zg-panel .gx-field { margin-top:8px; }
+  .zg-panel p,.zg-tile,.zg-panel dt { line-height:1.5; font-size:.94rem; color:var(--on-surface-variant); }
+  .zg-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(295px,100%),1fr)); gap:18px; }
+  .zg-tile { text-align:left; gap:8px; cursor:pointer; transition:background var(--motion-fast); }
+  .zg-tile:hover { background:var(--glass-bg-hover); border-color:var(--primary); }
+  .zg-tile strong { font-size:1.23rem; color:var(--on-surface); }
+  .zg-art,.zg-gallery { display:flex; border-radius:14px; overflow:auto; width:100%; margin-bottom:8px; background:radial-gradient(ellipse at bottom,#6336a5,#20194a); color:#c9baff; }
+  .zg-art { aspect-ratio:2.4; align-items:center; justify-content:center; font-size:3rem; }
+  .zg img { width:100%; min-width:100%; object-fit:contain; }
+  .zg-art img { height:100%; }
+  .zg-gallery img { max-height:270px; }
+  .zg-bottom { margin-top:auto; width:100%; padding-top:14px; color:var(--primary-hover); }
+  .zg-good { color:var(--success); }
+  .zg-detail dl { display:grid; grid-template-columns:auto 1fr; gap:10px 22px; }
+  .zg-detail dd { margin:0; }
+  .zg-detail details { width:100%; border-top:1px solid var(--glass-border); padding-top:16px; }
+  .zg summary { cursor:pointer; }
+  .zg code { display:block; margin-top:9px; color:var(--secondary); }
+  .zg-empty { text-align:center; align-items:center; padding-block:48px; }
+  .zg-empty>i { font-size:2.5rem; color:var(--primary-hover); }
+  @media (max-width:560px) {
+    .zg { gap:14px; }
+    .zg-tabs { justify-content:space-between; font-size:.88rem; gap:5px; }
+    .zg-panel { padding:16px; }
+    .zg h1 { font-size:1.55rem; }
+    .zg-search { gap:7px; font-size:.88rem; }
+    .zg-search select { padding:0 6px; }
+  }
+}

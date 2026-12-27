@@ -317,6 +317,10 @@ class SoundPackLoader:
                   for candidate in dict.fromkeys((LEGACY_NAMES.get(filename, filename), filename))) if directory else ()
     paths += tuple(self.stock.parent / "sounds_starpilot" / BUILTIN_FILES[filename]
                    for filename in filenames if filename in BUILTIN_FILES)
+    from openpilot.starpilot.zerog import asset
+    engage = asset("engage.wav") if self.root == PACK_ROOT else None
+    if engage:
+      paths += (engage,)
     metadata = []
     for path in paths:
       try:
@@ -324,7 +328,7 @@ class SoundPackLoader:
         metadata.append((stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
       except OSError:
         metadata.append(None)
-    signature = (raw, directory, filenames, tuple(metadata))
+    signature = (raw, directory, filenames, tuple(metadata), engage)
     if signature == self.signature:
       return None
     result = {}
@@ -356,6 +360,11 @@ class SoundPackLoader:
             break
           except (OSError, EOFError, ValueError, wave.Error):
             pass
+      if engage and filename == "engage.wav":
+        try:
+          selected = read_wav(engage)
+        except (OSError, EOFError, ValueError, wave.Error):
+          pass
       result[filename] = selected
     self.signature = signature
     return result

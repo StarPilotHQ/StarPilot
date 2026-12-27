@@ -137,7 +137,9 @@ function launch {
       echo "${DIR} has been modified, skipping overlay update installation"
     else
       if update_is_ready "${STAGING_ROOT}/finalized/.overlay_consistent"; then
-        if ! staged_os_is_compatible "${STAGING_ROOT}/finalized"; then
+        if [ -e /data/starpilot/zerog/state.json ] && ! PYTHONPATH="$DIR" python3 "$DIR/openpilot/starpilot/software/zerog_compat.py" "${STAGING_ROOT}/finalized"; then
+          echo "ZeroG compatibility check failed. Keeping installed software."
+        elif ! staged_os_is_compatible "${STAGING_ROOT}/finalized"; then
           echo "Staged update requires a different or unverified AGNOS version; skipping installation."
         elif [ ! -d /data/safe_staging/old_openpilot ]; then
           echo "Valid overlay update found, installing"

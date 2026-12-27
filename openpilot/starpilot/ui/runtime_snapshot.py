@@ -4,6 +4,7 @@ No message default, missing drive history, or old onroad message is presented as
 an observed value. This module has no transport construction or write path.
 """
 
+from openpilot.starpilot.zerog import themed
 from openpilot.starpilot.ui.onroad_customization import STOPPED_TIMER_WIDGET, default_document, placement, read_customization
 # Temporary old-route replay compatibility; remove with the marked hook below.
 from openpilot.starpilot.ui.old_starpilot_route_shim import speed_limit_fallback
@@ -493,7 +494,7 @@ class RuntimeSnapshotAdapter:
     self._last_mode = mode
     if (self._appearance_read_ns is None or now_ns < self._appearance_read_ns or
         now_ns - self._appearance_read_ns >= 1_000_000_000):
-      self._customization_value = read_customization(self.ui_state.params)
+      self._customization_value = themed(read_customization(self.ui_state.params))
       rotation_raw, rotation_readable = read_rotation(self.ui_state.params)
       self._customization_value['layouts']['large']['steering_wheel'].pop('rotate', None)
       if rotation_readable and rotation_raw == b'1':

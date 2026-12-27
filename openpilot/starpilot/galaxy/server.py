@@ -878,6 +878,34 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           pass
       return delegated
 
+    def zerog_request(self, payload=None):
+      from openpilot.starpilot.galaxy.zerog import Invalid, manage
+      identity = self.settings_session()
+      if identity is None:
+        self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+
+      def allowed():
+        return self.settings_session() == identity and parked()
+
+      def vehicle():
+        cp = pairing_authority.sample().cp if pairing_authority else None
+        return str(cp.carFingerprint) if cp is not None and not cp.notCar else None
+
+      try:
+        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot())
+      except Invalid as error:
+        self.json(409, {'error': str(error)})
+      except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):
+        self.json(400, {'error': 'Invalid ZeroG manifest or package.'})
+      except (OSError, RuntimeError):
+        self.json(503, {'error': 'ZeroG storage or download unavailable.'})
+      else:
+        if self.settings_session() == identity:
+          self.json(200, result)
+        else:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+
     def do_GET(self):
       if not self.local_request():
         return
@@ -1668,6 +1696,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/zerog':
+        self.zerog_request()
       elif path == '/api/sounds':
         if not self.require_session():
           return
@@ -1950,6 +1980,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
+                      '/api/zerog',
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
@@ -1961,7 +1992,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       if (path.startswith(('/api/companion/', '/api/replay/', '/api/recordings/', '/api/connect/', '/api/cameras/', '/api/settings/', '/api/maps/',
                            '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
-                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
+                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/zerog', '/api/software/',
                            '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
           not self.require_session()):
         return
@@ -2835,6 +2866,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return
       if path == '/api/drive-state/action':
         change_drive_state(self, payload, effect_lock, drive_owner)
+        return
+      if path == '/api/zerog':
+        if type(payload) is not dict:
+          self.json(400, {'error': 'Invalid ZeroG request'})
+        else:
+          self.zerog_request(payload)
         return
       if path.startswith('/api/sounds/'):
         identity = self.settings_session()

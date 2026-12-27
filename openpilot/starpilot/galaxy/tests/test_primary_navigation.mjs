@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { NAV } from '../web/js/bottom-nav.js'
 import { CONTROL_CATEGORIES } from '../web/js/settings.js'
 
-assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'Routes'])
+assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG', 'Routes'])
 assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup"])
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
@@ -15,7 +15,7 @@ assert.match(app, /<nav class="gx-bottom-bar" aria-label="Primary navigation">/)
 assert.match(app, /class="gx-bottom-bar__home"[^\n]*:aria-current="route\.path === '\/' \? 'page' : null"/, 'Home is the round button beside the wheel')
 assert.match(app, /<ControlsCategorySelector[^\n]*:selected="mobileCategoryId\(barCategory\)" :resting="mobileCategoryId\(restingCategory\)"[^\n]*@select="selectBarCategory"/)
 assert.match(app, /if \(category\.path\) this\.go\(category\.path\)\s+else if \(categoryBar\.page\) categoryBar\.page\.select\(category\)\s+else this\.go\("\/controls\/category\/" \+ category\.id\)/, 'the wheel opens primary destinations or switches settings categories')
-assert.match(app, /\["\/system", "\/navigation", "\/recordings"\]/, 'Updates, Navigation and Routes lead the bottom bar')
+assert.match(app, /\["\/system", "\/navigation", "\/recordings", "\/zerog"\]/, 'Updates, Navigation, Routes and ZeroG lead the bottom bar')
 assert.match(app, /MOBILE_CATEGORIES = \[\.\.\.MOBILE_DESTINATIONS, \.\.\.CONTROL_CATEGORIES\.filter\(category => category\.id !== "navigation"\)\]/, 'the bottom bar lists Navigation once')
 assert.match(css, /@media \(max-width: 767px\)\s*\{\s*\.gx-appbar \.gx-appbar__menu \{ display: none; \}/, 'mobile uses the bottom bar')
 assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\.gx-back-btn \{ display: none; \}\s*\.gx-bottom-bar \{ display: none; \}/, 'desktop uses the menu')

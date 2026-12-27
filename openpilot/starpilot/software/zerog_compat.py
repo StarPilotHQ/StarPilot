@@ -1,0 +1,125 @@
+"""Check a pinned target without importing or running anything from it."""
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from openpilot.starpilot.galaxy.zerog_source import compatibility, git as local_git
+from openpilot.starpilot.zerog import ROOT, read_state
+
+API = "openpilot/starpilot/zerog_api.json"
+BRAND = "openpilot/starpilot/ui/brand.py"
+REPO = Path(__file__).resolve().parents[3]
+
+
+@contextmanager
+def exclusive(error):
+  # Galaxy and fast checkout run in separate processes in the installed tree.
+  fd = os.open(REPO, os.O_RDONLY | os.O_DIRECTORY)
+  try:
+    try:
+      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+      raise error("StarPilot or ZeroG is updating. Try again shortly.") from None
+    yield
+  finally:
+    os.close(fd)
+
+
+def identity(state):
+  return hashlib.sha256(json.dumps(state["installed"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def blocked(root, state):
+  try:
+    report = json.loads((root / "blocked.json").read_bytes())
+    return report if report["installed"] == identity(state) else None
+  except (FileNotFoundError, ValueError, TypeError, KeyError):
+    return None
+
+
+def dependencies(item, git, target):
+  required = item.get("requires", {})
+  if required:
+    rows = git("ls-tree", "-z", target, "--", *required).split("\0")
+    actual = {r.split("\t", 1)[1]: r.split()[2] for r in rows if r.startswith(("100644 blob ", "100755 blob "))}
+    changed = [p for p, sha in required.items() if actual.get(p) != sha]
+    if changed:
+      return "Required files changed or missing", changed
+  if item["kind"] == "Source":
+    if not re.fullmatch("[a-f0-9]{40}", item["base"]):
+      raise ValueError("Missing source base")
+    try:
+      delta = set(git("diff", "--name-only", "--no-renames", "-z", item["base"], target, "--").split("\0")) - {""}
+    except subprocess.CalledProcessError:
+      return "Source base unavailable. Check the port against this release", []
+    paths = {f["path"] for f in item["files"] if not f["path"].startswith("pictures/")} | set(item.get("deleted", []))
+    status, changes = compatibility(paths, delta)
+    if changes:
+      return status, changes
+  return "", []
+
+
+def local_reader(repo):
+  def git(*args):
+    return local_git(repo, *args, env=dict(os.environ, GIT_NO_LAZY_FETCH="1")).decode()
+  return git
+
+
+def check_revision(git, target, root=None):
+  root = ROOT if root is None else root
+  state = read_state(root)
+  if not isinstance(state["installed"], list) or not isinstance(state["active"], dict) or any(
+      not isinstance(i, dict) or type(i.get("enabled")) is not bool or not all(isinstance(i.get(k), str) for k in ("kind", "name", "id", "source"))
+      for i in state["installed"]):
+    raise ValueError("Cannot verify ZeroG state. Update stopped.")
+  enabled = [i for i in state["installed"] if i["enabled"]]
+  if state["active"] and not enabled:
+    raise ValueError("Inconsistent ZeroG state. Update stopped.")
+  if not enabled:
+    return
+  target = git("rev-parse", "--verify", target + "^{commit}").strip()
+  if not re.fullmatch("[0-9a-f]{40}", target):
+    raise ValueError("Cannot identify ZeroG update target")
+  api = {}
+  if git("ls-tree", target, "--", API).startswith("100644 blob "):
+    api = json.loads(git("show", target + ":" + API))
+    if type(api) is not dict or any(type(v) is not int for v in api.values()):
+      raise ValueError("Invalid ZeroG compatibility data. Update stopped.")
+  conflicts = []
+  for item in enabled:
+    if api.get(item["kind"]) != item.get("api", 1):
+      reason, paths = "This release doesn't support this module format", []
+    else:
+      reason, paths = dependencies(item, git, target)
+    if reason:
+      conflicts.append({"source": item["source"], "id": item["id"], "name": item["name"], "reason": reason, "paths": paths[:6]})
+  path = root / "blocked.json"
+  if not conflicts:
+    path.unlink(missing_ok=True)
+    return
+  version = target[:10]
+  if git("ls-tree", target, "--", BRAND).startswith("100644 blob "):
+    match = re.search(r"""^DISPLAY_VERSION = ["']([0-9]+\.[0-9]+\.[0-9]+)["']""", git("show", target + ":" + BRAND), re.MULTILINE)
+    if match:
+      version = match[1]
+  report = {"installed": identity(state), "version": version, "target": target, "conflicts": conflicts}
+  with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as tmp:
+    try:
+      json.dump(report, tmp)
+      tmp.flush()
+      os.fsync(tmp.fileno())
+      os.replace(tmp.name, path)
+    finally:
+      Path(tmp.name).unlink(missing_ok=True)
+  raise ValueError(f'ZeroG: {conflicts[0]["name"]} is incompatible with StarPilot {version}. Review and disable incompatible modules in ZeroG to continue.')
+
+
+if __name__ == "__main__":
+  check_revision(local_reader(sys.argv[1]), "HEAD")
