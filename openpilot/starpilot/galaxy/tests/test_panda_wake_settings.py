@@ -242,7 +242,14 @@ def test_supported_hardware_uses_existing_alternate_firmware(setup, monkeypatch,
       return b'image'
 
     def is_internal(self):
-      return True
+      return hardware != 'RED_PANDA'
+
+    def is_connected_spi(self):
+      return hardware in ('TRES', 'CUATRO')
+
+    def health(self):
+      assert hardware == 'CUATRO' and protocol_ok
+      return {'ignition_line': False, 'ignition_can': False, 'controls_allowed': False, 'faults': 0}
 
     def get_version(self):
       return 'fixture'
@@ -256,6 +263,9 @@ def test_supported_hardware_uses_existing_alternate_firmware(setup, monkeypatch,
     def close(self):
       pass
 
+  # Run the internal CUATRO signature and health checks on desktop hosts as well.
+  device = {'CUATRO': 'mici', 'TRES': 'tizi', 'DOS': 'tici'}.get(hardware, 'pc')
+  monkeypatch.setattr(pandad, 'HARDWARE', SimpleNamespace(get_device_type=lambda: device))
   monkeypatch.setattr(pandad, 'Panda', FakePanda)
   monkeypatch.setattr(pandad, 'FW_PATH', firmware)
   app = 'panda.bin.signed' if getattr(Panda, 'HW_TYPE_' + hardware) in Panda.F4_DEVICES else 'panda_h7.bin.signed'

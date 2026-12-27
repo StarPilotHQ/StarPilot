@@ -43,6 +43,21 @@ class TestOffroadConfigurationPages(unittest.TestCase):
     for key in ('CarParams', 'CarParamsPersistent', 'CarParamsCache'):
       self.assertFalse(Path(self.params.get_param_path(key)).exists(), key)
 
+  def test_remote_climate_row_follows_hardware_and_selection(self):
+    # Compare both UI contexts and image availability without reading or installing real firmware.
+    label = 'Remote Climate Boots Comma'
+    for kind, ready in (('pc', True), ('mici', True), ('mici', False)):
+      with (self.subTest(kind=kind, ready=ready),
+            patch('openpilot.starpilot.ui.panda_wake_feature.HARDWARE') as device,
+            patch('openpilot.starpilot.ui.panda_wake_feature.firmware_ready', return_value=ready)):
+        device.get_device_type.return_value = kind
+        for selection in (None, 'HYUNDAI_IONIQ_6'):
+          self.params.put('VehicleSelection', json.loads(encode(selection)), block=True)
+          rows = self.editable_inventory(self.page('vehicle'))
+          expected = [(label, ready, ('Off', 'On'), 0.0, 0.0, 0.0)] if kind == 'mici' and selection else []
+          self.assertEqual([row for row in rows if row[0] == label], expected)
+          self.assert_no_car_cache()
+
   def test_every_registered_page_matches_manual_configuration_without_cache(self):
     for alpha in (False, True):
       with self.subTest(alpha=alpha):
@@ -62,6 +77,15 @@ class TestOffroadConfigurationPages(unittest.TestCase):
               self.assertEqual([row[1] for row in expected[:2]], [False, False])
               self.assertEqual([row[1] for row in current[:2]], [True, True])
               expected = [(row[0], True, *row[2:]) for row in expected[:2]] + expected[2:]
+            if name == 'vehicle':
+              # Manual Galaxy profiles on comma hardware also offer an ignition-firmware action.
+              # The saved native catalogue has no such action. The separate test checks its gates.
+              from openpilot.common.hardware import HARDWARE
+              if HARDWARE.get_device_type() in ('tici', 'tizi', 'mici'):
+                label = 'Remote Climate Boots Comma'
+                self.assertNotIn(label, [row[0] for row in expected])
+                self.assertEqual([row[2:] for row in current if row[0] == label], [(('Off', 'On'), 0.0, 0.0, 0.0)])
+                current = [row for row in current if row[0] != label]
             if name == 'profiles':
               # Saved configuration uses the native catalog; this preference is Galaxy-only.
               label = 'Disengage on Accelerator Pedal'
