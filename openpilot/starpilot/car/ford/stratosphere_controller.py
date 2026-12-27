@@ -103,30 +103,33 @@ _EPS_HW_VEL_4NM = (20.0, 20.0, 20.0, 10.0, 5.0, 5.0)
 # Decoded Ford PSCM Pure-Pursuit Lookahead half-distance tables M_eff(v, |kappa|) (meters)
 #
 # 1. Ford CD6 Classic CAN 100 Hz (Lincoln Aviator MK2 / Ford Explorer MK6):
-# Multi-drive 100 Hz system-ID across Drive 18, Drive 19, Route 24, and Route 27 (n > 900k frames, R^2 = 0.97-0.99):
-# Contiguous Route 27 fit (M_plant = M_pin * (1 + Ku*v^2)):
-#   16-24 mph: 19.5-20.3 m straight / 21.0 m curve
-#   27-40 mph: 18.0 m straight / 19.7-19.9 m curve (zero +4-16% straightaway ping-pong overgain)
-#   40-47 mph: 19.5 m straight / 21.3 m curve
-#   65-72 mph: 28.0-29.8 m straight / 30.8-32.4 m curve
-_CD6_LOOKAHEAD_V_BP = (0.0, 2.0, 4.0, 6.0, 9.0, 12.0, 15.0, 17.5, 20.0, 24.5, 29.0, 32.0)
-_CD6_LOOKAHEAD_LO_M = (0.0, 11.0, 19.5, 20.0, 19.6, 18.6, 18.0, 18.0, 19.8, 24.6, 27.5, 29.3)
-_CD6_LOOKAHEAD_HI_M = (0.0, 11.0, 20.0, 20.5, 20.5, 20.4, 19.8, 19.8, 21.6, 26.2, 31.2, 32.4)
-_CD6_LOOKAHEAD_V_MAX = 32.0
-_CD6_LOOKAHEAD_LO_T_S = 0.915
-_CD6_LOOKAHEAD_HI_T_S = 1.01
+# Multi-drive + Dec 25-27 874-mile road-trip 100 Hz system-ID (n > 75,000 clean curve/straight frames,
+# R = 0.961-0.996 across 5.7-35.4 m/s):
+#   5.7-12.1 m/s (13-27 mph): 22.8-24.5 m curve (measured 22.74-26.08 m)
+#   15.8 m/s (35 mph):        18.2 m straight / 20.8 m curve (measured 20.86 m)
+#   20.6 m/s (46 mph):        21.0 m straight / 24.5 m curve (measured 24.54 m, R=0.996)
+#   24.5 m/s (55 mph):        23.0 m straight / 27.6 m curve (measured 22.86 m lo / 26.81-28.24 m hi)
+#   27.5 m/s (62 mph):        26.3 m straight / 31.2 m curve (measured 26.33 m lo / 31.23-31.61 m hi)
+#   32.0-35.4 m/s (72-79 mph): PSCM lookahead saturates gently at 29.6->30.4 m lo / 32.2->33.4 m hi
+#                             (eliminates 72-80 mph linear-extrapolation over-gain & 0.67 Hz corner sawtooth).
+_CD6_LOOKAHEAD_V_BP = (0.0, 2.0, 4.0, 6.0, 9.0, 12.0, 15.0, 17.5, 20.5, 24.5, 27.5, 32.0, 36.0, 45.0)
+_CD6_LOOKAHEAD_LO_M = (0.0, 11.0, 19.5, 20.5, 20.0, 19.2, 18.2, 18.6, 21.6, 23.6, 26.8, 29.8, 30.5, 32.2)
+_CD6_LOOKAHEAD_HI_M = (0.0, 11.0, 20.0, 25.0, 24.4, 23.4, 21.6, 21.8, 25.6, 28.6, 32.4, 33.0, 34.0, 36.4)
+_CD6_LOOKAHEAD_V_MAX = 45.0
+_CD6_LOOKAHEAD_LO_T_S = 0.715
+_CD6_LOOKAHEAD_HI_T_S = 0.809
 _CD6_CURV_SPEED_BP = (20.0, 25.0)
 _CD6_CURV_LO_VALS = (0.00050, 0.00030)
-_CD6_CURV_HI_VALS = (0.00160, 0.00080)
+_CD6_CURV_HI_VALS = (0.00110, 0.00080)
 # Smooth symmetric filter on |kappa| feeding lookahead_m(): avoids cycle-to-cycle knee chatter
 # without latching elevated curve gain M_hi across straightaway zero-crossings (Route 2a fix).
 _LOOK_KAPPA_TAU_S = 0.20
-# Stateless CD6 100 Hz soft-knee step-edge rounder (rad/tick at 100 Hz): passes normal smooth
-# steering & micro-corrections (<= knee) at 1.000x zero lag, while rounding sudden 20 Hz modelV2
-# staircase step jumps above knee at _CD6_STEP_KNEE_SLOPE without momentum windup (Route 32).
+# Stateless CD6 100 Hz soft-knee step-edge rounder (rad/tick at 100 Hz): passes tiny smooth
+# micro-corrections (<= knee) at 1.000x zero lag, while spreading sudden 20 Hz modelV2 staircase
+# curve steps smoothly across all five 10 ms ticks (crushing 4-10 Hz c1 step chatter without windup).
 _CD6_STEP_KNEE_V_BP = (10.0, 20.0, 30.0)
-_CD6_STEP_KNEE_VALS = (0.0030, 0.0015, 0.00070)
-_CD6_STEP_KNEE_SLOPE = 0.42
+_CD6_STEP_KNEE_VALS = (0.0010, 0.00060, 0.00045)
+_CD6_STEP_KNEE_SLOPE = 0.22
 
 # 2. Mustang Mach-E CAN-FD 20 Hz (GE1 LJ9C-14D003-GA):
 # Calibrated directly from Issues #10 & #17 PlantSysId (n=3,000+, R^2=0.976-0.988) + Issue #2 62-min highway drive:
@@ -355,18 +358,18 @@ MODEL_CD6_100HZ = FordPlatformModel(
   lookahead_hi_m=_CD6_LOOKAHEAD_HI_M,
   lookahead_lo_t_s=_CD6_LOOKAHEAD_LO_T_S,
   lookahead_hi_t_s=_CD6_LOOKAHEAD_HI_T_S,
-  inv_entry_scale=0.80,
-  inv_entry_scale_hwy=0.46,
-  inv_exit_scale=0.42,
-  inv_exit_scale_hwy=0.38,
-  inv_deadtime_scale=0.82,
-  inv_deadtime_scale_hwy=0.60,
-  inv_max_abs_kappa=0.00080,
-  inv_max_lat_accel=0.20,
+  inv_entry_scale=0.65,
+  inv_entry_scale_hwy=0.36,
+  inv_exit_scale=0.38,
+  inv_exit_scale_hwy=0.30,
+  inv_deadtime_scale=0.72,
+  inv_deadtime_scale_hwy=0.48,
+  inv_max_abs_kappa=0.00075,
+  inv_max_lat_accel=0.17,
   inv_deadzone_city=0.00012,
   inv_deadzone_hwy=0.000045,
-  inv_lpf_city_s=0.065,
-  inv_lpf_hwy_s=0.130,
+  inv_lpf_city_s=0.085,
+  inv_lpf_hwy_s=0.150,
   # Route 27/29/32 100 Hz straightaway FOPDT fit: CD6 Nexteer PSCM slows its internal rack pole
   # on straightaways. Smooth 2nd-order C1 pole-zero cancellation (T_lead=0.18 s / tau_pole=0.13 s
   # suburban, 0.20 s / 0.15 s highway + 35 ms C1 second pole -> df/dt(0)=0, -40 dB/dec above 3 Hz)

@@ -102,8 +102,8 @@ class AviatorPlantConfig:
   # - Tire relaxation lag (0x07E -> unbiased 0x091 yaw): ~100 ms (L_yaw + tau = 440-460 ms)
   # Stored in full chassis-yaw frame so subtracting pinion_sensor_offset_s=0.10 s recovers exact pinion L.
   speed_bp_mps: tuple[float, ...] = (6.0, 10.0, 15.0, 22.0, 30.0)
-  dead_time_s: tuple[float, ...] = (0.33, 0.32, 0.32, 0.31, 0.31)
-  tau_s: tuple[float, ...] = (0.12, 0.13, 0.13, 0.13, 0.14)
+  dead_time_s: tuple[float, ...] = (0.33, 0.32, 0.30, 0.30, 0.30)
+  tau_s: tuple[float, ...] = (0.11, 0.11, 0.11, 0.11, 0.12)
   # Blend weight on live lagd lateralDelay (clamped within +-0.08 s of nominal schedule)
   lagd_blend: float = 0.35
   lagd_max_dev_s: float = 0.08
@@ -669,11 +669,11 @@ class AviatorPingPongDamper:
         alpha_cdc = self.dt / (2.0 + self.dt)
         self._curve_dc += alpha_cdc * (val - self._curve_dc)
       ac_c = val - self._curve_dc
-      curve_thresh = _interp_1d(v_ego, (18.0, 26.0), (0.00024, 0.00016))
+      curve_thresh = _interp_1d(v_ego, (18.0, 26.0), (0.00020, 0.00012))
       if abs(ac_c) >= curve_thresh:
         c_sign = 1 if ac_c > 0.0 else -1
         if self._curve_last_sign != 0 and c_sign != self._curve_last_sign:
-          if not self._curve_reversals or (self._t_s - self._curve_reversals[-1]) >= 0.55:
+          if not self._curve_reversals or (self._t_s - self._curve_reversals[-1]) >= 0.35:
             self._curve_reversals.append(self._t_s)
         self._curve_last_sign = c_sign
       while self._curve_reversals and (self._t_s - self._curve_reversals[0]) > 8.5:
@@ -709,7 +709,7 @@ class AviatorPingPongDamper:
       else:
         self._non_straight_s = 0.0
       if curve_eligible and self.curve_hunt_intensity > 0.0 and self._curve_dc is not None:
-        return self._curve_dc + (val - self._curve_dc) * (1.0 - 0.28 * self.curve_hunt_intensity)
+        return self._curve_dc + (val - self._curve_dc) * (1.0 - 0.34 * self.curve_hunt_intensity)
       return val
 
     self._non_straight_s = 0.0

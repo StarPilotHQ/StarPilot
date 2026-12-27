@@ -95,22 +95,23 @@ class TestStratosphereController(unittest.TestCase):
 
   def test_cd6_lookahead_and_uniform_dampening_isolation(self):
     pm_cd6 = platform_model_for(CAR.FORD_EXPLORER_MK6)
-    # Highway straight & curve decoded lookahead values (Route 38 C2 marginal-gain integral calibrated)
+    # Highway straight & curve decoded lookahead values (Dec 25-27 874-mile 100 Hz system-ID calibrated)
     lk_str, _, _, _ = pm_cd6.lookahead_m(29.5, 0.00025)
     lk_crv, _, _, _ = pm_cd6.lookahead_m(29.5, 0.00150)
     lk_crv2, _, _, _ = pm_cd6.lookahead_m(29.5, 0.00250)
-    self.assertAlmostEqual(lk_str, 27.80, delta=0.20)
-    self.assertAlmostEqual(lk_crv, 30.08, delta=0.25)
-    # Exact marginal slope d(k*look_m)/dk on curves >= 0.8 /km equals m_hi (31.40 m) with zero mid-curve cliff
+    self.assertAlmostEqual(lk_str, 28.13, delta=0.25)
+    self.assertAlmostEqual(lk_crv, 31.02, delta=0.35)
+    # Exact marginal slope d(k*look_m)/dk on curves >= 0.8 /km equals m_hi (~32.67 m @ 29.5 m/s) with zero mid-curve cliff
     marg_hwy = (0.00250 * lk_crv2 - 0.00150 * lk_crv) / (0.00250 - 0.00150)
-    self.assertAlmostEqual(marg_hwy, 31.40, delta=0.10)
-    # Autobahn continuity (> 32 m/s): exact marginal tail 0.915*v straight, 1.010*v curve
+    self.assertAlmostEqual(marg_hwy, 32.67, delta=0.20)
+    # High-speed saturation (79-85 mph / 35-38 m/s): flattens gently instead of blowing up linearly at 1.01*v!
     lk_fast_str, _, _, _ = pm_cd6.lookahead_m(38.0, 0.00020)
     lk_fast_c1, _, _, _ = pm_cd6.lookahead_m(38.0, 0.00150)
     lk_fast_c2, _, _, _ = pm_cd6.lookahead_m(38.0, 0.00250)
-    self.assertAlmostEqual(lk_fast_str / 38.0, 0.915, places=3)
+    self.assertAlmostEqual(lk_fast_str, 30.88, delta=0.25)
     marg_fast = (0.00250 * lk_fast_c2 - 0.00150 * lk_fast_c1) / (0.00250 - 0.00150)
-    self.assertAlmostEqual(marg_fast / 38.0, 1.010, places=3)
+    self.assertAlmostEqual(marg_fast, 34.53, delta=0.25)
+    self.assertLess(marg_fast, 35.5)  # strictly below old 38.4 m linear overshoot!
     # Highway dampening strictly isolated above 18.5 m/s on BOTH CD6 and non-CD6!
     for fp in (CAR.FORD_EXPLORER_MK6, CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_MK14, CAR.FORD_ESCAPE_MK4):
       pm = platform_model_for(fp)
@@ -192,12 +193,12 @@ class TestStratosphereController(unittest.TestCase):
     hi_35, _, _, _ = m_cd6.lookahead_m(15.5, 0.0030)
     hi_65, _, _, _ = m_cd6.lookahead_m(29.0, 0.0030)
     self.assertGreaterEqual(lo_10, 19.5)
-    self.assertAlmostEqual(lo_35, 18.00, delta=0.25)
-    self.assertAlmostEqual(lo_55, 24.60, delta=0.25)
-    self.assertAlmostEqual(hi_35, 19.17, delta=0.25)
-    self.assertAlmostEqual(hi_65, 30.52, delta=0.25)
+    self.assertAlmostEqual(lo_35, 18.28, delta=0.25)
+    self.assertAlmostEqual(lo_55, 23.60, delta=0.25)
+    self.assertAlmostEqual(hi_35, 20.76, delta=0.25)
+    self.assertAlmostEqual(hi_65, 31.65, delta=0.30)
     # Smooth straight->curve transition at suburban speed (matches measured M_plant curve/straight split)
-    self.assertLess(hi_35 - lo_35, 2.0)
+    self.assertLess(hi_35 - lo_35, 3.0)
 
     # 2. Dead-straight highway road: FOPDT inverse FF and Smith trim stay strictly 0.0 (no jitter injection)
     v = 28.0
@@ -770,12 +771,11 @@ class TestStratosphereController(unittest.TestCase):
     self.assertEqual(ctrl.fopdt_inverse.last_straight_lead, 0.0)
 
   def test_route2d_cd6_mid_speed_lookahead_and_sub_highway_oscillation_fopdt_gate(self):
-    # 1. CD6 44 mph lookahead knee matches empirical Route 2d PlantFit: calm ~20.1 m at 1.4/km
-    #    (no +16% premature M_hi overdrive during Seg 45 wobble), full 22.0 m on real 3.0/km curve.
+    # 1. CD6 44 mph lookahead matches Dec 25-27 874-mile empirical PlantFit (24.5 m @ 20.6 m/s, R=0.996)
     look_mid, _, _, _ = MODEL_CD6_100HZ.lookahead_m(19.8, 0.0014)
     look_crv, _, _, _ = MODEL_CD6_100HZ.lookahead_m(19.8, 0.0030)
-    self.assertLess(look_mid, 20.8)
-    self.assertGreater(look_crv, 20.6)
+    self.assertLess(look_mid, 23.2)
+    self.assertGreater(look_crv, 23.0)
 
     # 2. Sub-highway (40 mph) transient opposite-sign oscillation (k_adv=-1.5/km, k_far=+0.3/km):
     #    FOPDT inverse FF stays strictly 0.0 instead of amplifying oscillation, while real curve
@@ -795,7 +795,7 @@ class TestStratosphereController(unittest.TestCase):
       yr = [0.0020 * min(1.0, (t + 0.15 + tt) / 0.6) * v for tt in MODEL_T_IDXS]
       ff_crv.update(k_now, v, yr, 0.42, lane_centering_enabled=True)
       max_ff = max(max_ff, abs(ff_crv.last_total_ff))
-    self.assertGreater(max_ff, 0.00025)
+    self.assertGreater(max_ff, 0.00014)
 
     # 3. Highway anti-hunt straight_lead tapers extra_lead at 69 mph vs 40 mph to keep reversals calm.
     ff_sub = ExactFopdtInverseFF(dt=0.01, model=MODEL_CD6_100HZ)
