@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 import threading
 
-from openpilot.starpilot.car.hyundai.software_cruise_settings import slc_configurable
+from openpilot.starpilot.car.hyundai.settings import slc_configurable
 from openpilot.starpilot.speed_limits import offset_document as od
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, SLC_OFFSET_KEYS
 from openpilot.starpilot.saved_source import read_saved

@@ -25,6 +25,12 @@ def supports_long_configuration(cp) -> bool:
               (supports_ioniq6_configuration(cp) or cp.alphaLongitudinalAvailable or cp.openpilotLongitudinalControl))
 
 
+def slc_configurable(cp, params) -> bool:
+  """Allow setup for either supported cruise owner without selecting it for driving."""
+  from openpilot.starpilot.car.hyundai import software_cruise_settings, stock_slc_settings
+  return software_cruise_settings.slc_configurable(cp, params) or stock_slc_settings.slc_configurable(cp, params)
+
+
 def configuration_wheel_policy(cp) -> WheelSettingsPolicy | None:
   return WheelSettingsPolicy() if supports_ioniq6_configuration(cp) else None
 

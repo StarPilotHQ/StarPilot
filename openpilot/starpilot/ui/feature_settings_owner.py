@@ -1121,8 +1121,8 @@ class FeatureSettingsOwner:
     elif page == FeaturePage.SLC:
       cp = self.vehicle_params()
       button_cruise = hyundai_software_cruise.slc_configurable(cp, self.params)
-      slc_available = system_long if cp is None else (self.longitudinal_available() or button_cruise or
-                                                       stock_slc_settings.slc_configurable(cp, self.params))
+      factory_slc = getattr(cp, "brand", None) == "hyundai" and stock_slc_settings.slc_configurable(cp, self.params)
+      slc_available = system_long if cp is None else (self.longitudinal_available() or button_cruise or factory_slc)
       system_long = slc_available and self.authority("slc")
       allowed = configurable and system_long
       offsets_ready, offset_rows = self.slc_offsets.rows(allowed, repair_allowed=parked and allowed)
@@ -1137,6 +1137,8 @@ class FeatureSettingsOwner:
         control_reason = "Park to configure Speed Limit Controller"
       elif not offsets_ready:
         control_reason = "Repair invalid saved speed-limit offsets or units before enabling control"
+      elif factory_slc:
+        control_reason = "Request SET changes on factory ACC for accepted limits plus offsets"
       else:
         control_reason = "Follow accepted limits plus offsets, up to your SET speed"
       control_row = self._bool_row("SpeedLimitController", "Speed Limit Controller",

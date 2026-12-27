@@ -134,7 +134,7 @@ def _qualified(ctx: AuthorityContext, group: str, *, params=None) -> bool:
     if group in ("conditional", "conditional_wheel", "long_output"):
       return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal) and not cp.notCar and not cp.dashcamOnly and not cp.passive)
     if group == "slc":
-      from openpilot.starpilot.car.hyundai.software_cruise_settings import slc_configurable
+      from openpilot.starpilot.car.hyundai.settings import slc_configurable
       return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal or slc_configurable(cp, params)) and
                   not cp.notCar and not cp.dashcamOnly and not cp.passive)
     if group == "long":
@@ -840,13 +840,12 @@ class SettingsGateway:
     return self._alpha_off_recent
 
   def _alpha_marks(self, page: str, ctx: AuthorityContext):
-    from openpilot.starpilot.car.hyundai import software_cruise_settings, stock_slc_settings
+    from openpilot.starpilot.car.hyundai.settings import slc_configurable
     state = self._page_state(page, ctx)
     if not self.alpha_long_off(ctx):
       return state, frozenset(), {}, False
     # Only an independent cruise path can provide speed-limit control while Alpha is inactive.
-    slc = page == "slc" and (software_cruise_settings.slc_configurable(ctx.cp, self.params) or
-                             stock_slc_settings.slc_configurable(ctx.cp, self.params))
+    slc = page == "slc" and slc_configurable(ctx.cp, self.params)
     rows, locked, choices = _alpha_long_rows(page, ctx.cp, state.rows, slc_available=slc)
     return replace(state, rows=rows), locked, choices, True
 
