@@ -5,8 +5,6 @@ from pathlib import Path
 # Served dynamically or preview-only; never part of the files an app caches.
 EXCLUDED = ('data/runtime.json',)
 
-_cache: dict[str, tuple[tuple, dict]] = {}
-
 
 def _commit() -> str | None:
   try:
@@ -28,12 +26,7 @@ def web_manifest(web: Path) -> dict:
     relative = path.relative_to(web).as_posix()
     if not _wanted(relative):
       continue
-    stat = path.stat()
-    identity = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-    cached = _cache.get(str(path))
-    if cached is None or cached[0] != identity:
-      body = path.read_bytes()
-      cached = (identity, {'path': relative, 'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()})
-      _cache[str(path)] = cached
-    files.append(cached[1])
+    # A same-size rewrite can retain the inode and mtime. Hash the bytes the companion can download.
+    body = path.read_bytes()
+    files.append({'path': relative, 'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()})
   return {'schema': 1, 'commit': _commit(), 'files': files}

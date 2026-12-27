@@ -2,6 +2,7 @@ from contextlib import closing
 import gzip
 import hashlib
 import http.client
+import os
 import re
 from pathlib import Path
 import tempfile
@@ -80,6 +81,38 @@ class TestWebAssets(unittest.TestCase):
     self.assertEqual(self.request(first + 'js/app.js')[0], 404)
     self.assertEqual(self.request(fresh.prefix + 'js/app.js')[2], b'export const build = "new";\n')
     self.assertEqual(WebAssets(self.root).prefix, fresh.prefix)
+
+  def test_preserved_timestamp_and_size_cannot_reuse_a_warm_script(self):
+    module = self.root / 'js/app.js'
+    old = self.assets.prefix + 'js/app.js'
+    before = module.stat()
+    status, headers, body = self.request(old)
+    self.assertEqual((status, body), (200, b'export const build = "old";\n'))
+    module.write_bytes(b'export const build = "new";\n')
+    os.utime(module, ns=(before.st_atime_ns, before.st_mtime_ns))
+    self.assertEqual((before.st_ino, before.st_mtime_ns, before.st_size),
+                     (module.stat().st_ino, module.stat().st_mtime_ns, module.stat().st_size))
+    self.assertEqual(self.request(old, {'If-None-Match': headers['ETag']})[0], 404)
+    self.assertEqual(self.request('/js/app.js')[2], module.read_bytes())
+    self.assets = WebAssets(self.root)
+    new = self.assets.prefix + 'js/app.js'
+    self.assertNotEqual(old, new)
+    self.assertEqual(self.request(old)[0], 404)
+    status, updated, body = self.request(new, {'If-None-Match': headers['ETag']})
+    self.assertEqual((status, body), (200, module.read_bytes()))
+    self.assertNotEqual(updated['ETag'], headers['ETag'])
+
+  def test_manifest_tracks_same_size_rewrite_with_preserved_mtime(self):
+    module = self.root / 'js/app.js'
+
+    def script_hash():
+      return next(entry['sha256'] for entry in web_manifest(self.root)['files'] if entry['path'] == 'js/app.js')
+
+    info = module.stat()
+    self.assertEqual(script_hash(), hashlib.sha256(module.read_bytes()).hexdigest())
+    module.write_bytes(b'export const build = "new";\n')
+    os.utime(module, ns=(info.st_atime_ns, info.st_mtime_ns))
+    self.assertEqual(script_hash(), hashlib.sha256(module.read_bytes()).hexdigest())
 
   def test_etag_gzip_head_and_unversioned_compatibility(self):
     path = self.assets.prefix + 'js/boot.js'

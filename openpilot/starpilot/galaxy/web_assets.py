@@ -1,6 +1,5 @@
 """Keep each browser module graph on one Galaxy build without touching authentication."""
 
-from functools import lru_cache
 import hashlib
 from pathlib import Path
 import re
@@ -14,24 +13,23 @@ def _identity(info):
   return info.st_ino, info.st_mtime_ns, info.st_size
 
 
-@lru_cache(maxsize=4)
-def _revision(files):
-  digest = hashlib.sha256()
-  for relative, path, _identity in files:
-    digest.update(relative.encode() + b'\0')
-    digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
-  return digest.hexdigest()[:24]
-
-
 class WebAssets:
   def __init__(self, root):
     self.root = Path(root).resolve()
-    files = []
+    # On the C4 two different same-length modules can have identical inode
+    # and mtime. Bind both the revision and each allowed response to bytes.
+    self.identities = {}
+    self.etags = {}
+    digest = hashlib.sha256()
     for path in sorted(self.root.rglob('*')):
       if path.is_file() and path.resolve().is_relative_to(self.root):
-        files.append((path.relative_to(self.root).as_posix(), str(path), _identity(path.stat())))
-    self.identities = {relative: identity for relative, _, identity in files}
-    self.prefix = '/_assets/' + _revision(tuple(files)) + '/'
+        relative = path.relative_to(self.root).as_posix()
+        self.identities[relative] = _identity(path.stat())
+        content = hashlib.sha256(path.read_bytes())
+        self.etags[relative] = '"' + content.hexdigest() + '"'
+        digest.update(relative.encode() + b'\0')
+        digest.update(content.digest())
+    self.prefix = '/_assets/' + digest.hexdigest()[:24] + '/'
 
   def serve(self, handler, path):
     versioned = path.startswith('/_assets/')
@@ -57,8 +55,8 @@ class WebAssets:
       if versioned and self.identities.get(unquote(relative)) != identity:
         handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
         return
-      body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), identity)
-      if versioned and _identity(target.stat()) != identity:
+      body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), target.read_bytes())
+      if versioned and (_identity(target.stat()) != identity or self.etags.get(unquote(relative)) != plain_etag):
         handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
         return
       if path == '/':
