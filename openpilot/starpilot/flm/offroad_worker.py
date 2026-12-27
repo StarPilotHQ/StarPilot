@@ -5,6 +5,7 @@ a native permission, physical causal proof, or a thirty-parameter identification
 """
 
 from dataclasses import asdict, replace
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -620,13 +621,17 @@ def recent_findings(cache, results, display):
   if latest.get('status') not in ('collecting', 'ready_for_next_drive', 'accepted_after_drive', 'retained_after_drive', 'rolled_back'):
     return display
 
-  def source(value):
-    document = cache.get(value['assessment_sha256'])
+  # Each setting can point to the same multi-megabyte report. Keep only
+  # verified identity fields for this display pass. A new pass reopens
+  # and rechecks the files, even if the checkpoints have not changed.
+  missing = object()
+
+  @lru_cache(maxsize=2 * (MAX_CHECKPOINTS + 1))
+  def identity(digest):
+    document = cache.get(digest)
     assessment = document['assessment']
     receipt = assessment['route']
-    if (document['kind'] not in ('completed_assessment', 'partial_assessment')
-        or document['kind'] == 'partial_assessment' and value.get('partial_drive') is not True
-        or receipt['route_id'] != value['completed_route'] or receipt['source_sha256'] != value['source_sha256']):
+    if document['kind'] not in ('completed_assessment', 'partial_assessment'):
       raise ValueError('Source-bound recent findings required')
     scope = RouteScope(**assessment['current_scope']).validate()
     if receipt['cp_sha256'] != scope.cp_sha256:
@@ -635,11 +640,21 @@ def recent_findings(cache, results, display):
     stamp = receipt.get('last_intact_wall_ns') if partial else receipt.get('completed_wall_ns')
     if type(stamp) is not int or stamp <= 0:
       raise ValueError('Original recent-drive chronology required')
-    vehicle = assessment.get('vehicle', value.get('vehicle'))
+    return (scope, partial, stamp, assessment.get('review_settings_sha256'), assessment.get('vehicle', missing),
+            receipt['route_id'], receipt['source_sha256'])
+
+  def source(value, *, linked=False):
+    scope, partial, stamp, settings, vehicle, route, recording = identity(value['assessment_sha256'])
+    # References may be malformed even when their target is valid. Check
+    # every link separately. A carried finding uses its original kind.
+    if ((partial and not linked and value.get('partial_drive') is not True)
+        or route != value['completed_route'] or recording != value['source_sha256']):
+      raise ValueError('Source-bound recent findings required')
+    if vehicle is missing:
+      vehicle = value.get('vehicle')
     if vehicle is not None and value.get('vehicle') != vehicle:
       raise ValueError('Recent finding vehicle fingerprint changed')
-    return scope, partial, stamp, assessment.get('review_settings_sha256'), vehicle
-
+    return scope, partial, stamp, settings, vehicle
   try:
     current_scope, _, _, current_settings, current_vehicle = source(latest)
     if 'configured_values' in latest:
@@ -692,9 +707,7 @@ def recent_findings(cache, results, display):
           continue
         routes = dict(value.get('recommendation_sources', ()))
         origin = dict(value, assessment_sha256=links[0][1], source_sha256=links[0][2], completed_route=routes[name]) if links else value
-        if links:
-          origin['partial_drive'] = cache.get(links[0][1])['kind'] == 'partial_assessment'
-        origin_scope, origin_partial, _, origin_settings, origin_vehicle = source(origin)
+        origin_scope, origin_partial, _, origin_settings, origin_vehicle = source(origin, linked=bool(links))
         if not is_compatible(origin_scope, origin_settings, origin_vehicle):
           continue
       except (KeyError, OSError, TypeError, ValueError):

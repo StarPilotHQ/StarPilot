@@ -27,6 +27,29 @@ def partial(review, result):
   return dict(result, partial_drive=True, assessment_sha256=review.cache.put(dict(document, kind='partial_assessment')))
 
 
+def test_report_reuses_identity_but_rereads_on_next_pass(review):
+  driving = partial(review, review.driving)
+  pending = recent_findings(review.cache, [review.latest, driving], review.latest)
+  assert len(pending['recommendations']) > 1
+  with patch.object(review.cache, 'get', wraps=review.cache.get) as read:
+    result = recent_findings(review.cache, [pending, driving], pending)
+    assert result['recommendations'] == pending['recommendations']
+    assert sorted(call.args[0] for call in read.call_args_list) == sorted([pending['assessment_sha256'], driving['assessment_sha256']])
+  with patch.object(review.cache, 'get', side_effect=ValueError('Content changed')) as read:
+    assert recent_findings(review.cache, [pending], {}) == {}
+    read.assert_called_once_with(pending['assessment_sha256'])
+
+
+def test_report_rechecks_each_reference_even_for_a_shared_digest(review):
+  pending = recent_findings(review.cache, [review.latest, review.driving], review.latest)
+  valid, invalid = pending['recommendation_assessments'][:2]
+  assert valid[1] == invalid[1]
+  invalid[2] = '0' * 64
+  result = recent_findings(review.cache, [pending], pending)
+  retained = [row['parameter'] for row in result['recommendations']]
+  assert valid[0] in retained and invalid[0] not in retained
+
+
 def test_pending_partial_findings_survive_backlog_and_cache_retirement(review):
   first = partial(review, review.driving)
   pending = recent_findings(review.cache, [first], first)
