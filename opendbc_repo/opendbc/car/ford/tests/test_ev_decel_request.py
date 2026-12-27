@@ -41,10 +41,17 @@ class TestEvDecelRequest(unittest.TestCase):
       self.assertEqual(parser.vl["ACCDATA"]["AccBrkPrchg_B_Rq"], int(precharge))
       self.assertEqual(parser.vl["ACCDATA"]["AccBrkDecel_B_Rq"], int(decel))
 
-  def test_only_the_ford_evs_split_the_bits(self):
+  def test_only_lightning_splits_the_bits_and_uphill_raw_accel_engages_decel(self):
+    # Issue #41: restrict split EvDecelRequest (AccBrkPrchg=1 / AccBrkDecel=0 + deep negative AccPrpl)
+    # strictly to F-150 Lightning; 2021 Mustang Mach-E stays on stock-safe AccPrpl >= -0.50 regen band.
     for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_MK14):
       cp = params(candidate)
-      self.assertEqual(CarController(DBC[candidate], cp).decel_request is not None, candidate in FORD_EV_CARS)
+      self.assertEqual(CarController(DBC[candidate], cp).decel_request is not None,
+                       candidate == CAR.FORD_F_150_LIGHTNING_MK1)
+    # On Lightning uphill stops (raw accel = -0.85 < EV_DECEL_ON while pitch-compensated = -0.30 > EV_DECEL_ON),
+    # EvDecelRequest MUST engage AccBrkDecel_B_Rq instead of leaving decel=0 with deep negative AccPrpl.
+    req = EvDecelRequest()
+    self.assertTrue(req.update(-0.30, coast_allowed=True, brake_request=True, long_active=True, accel=-0.85))
 
 
 if __name__ == "__main__":

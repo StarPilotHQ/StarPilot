@@ -126,13 +126,57 @@ class LongControl:
       if self.extension is not None:
         a_target = self.extension.target(a_target, CS, should_stop, self.last_output_accel, context)
       error = a_target - CS.aEgo
-      feedforward, extension_freeze = a_target, False
+      feedforward, extension_freeze, ford_freeze = a_target, False, False
+      if getattr(self.CP, 'brand', '') == 'ford':
+        if CS.standstill and a_target > 0.0:
+          # Ford ABS Auto-Hold keeps VehStop=1 (aEgo=0) for ~0.6-0.8 s during launch release;
+          # freezing pid.i prevents +0.4 m/s^2 integrator windup from catapulting the car at 1 mph.
+          ford_freeze = True
+          if self.pid.i > 0.0:
+            self.pid.i = 0.0
+        elif (CS.standstill or CS.vEgo < 0.5) and a_target <= 0.0:
+          # At stop achievement, KF1D aEgo lags negative (-1.5..-0.8 m/s^2) while a_target eases to 0.0;
+          # prevent positive PID integrator hangover from commanding forward push after stopping (Issue #27).
+          if self.pid.i > 0.0:
+            self.pid.i = 0.0
+          if error > 0.0:
+            ford_freeze = True
+        elif not CS.standstill and a_target > 0.0:
+          # Prevent Ford twin-turbo/10-speed spool lag and RPM shift lifts from winding pid.i
+          # to +0.5..+0.86 m/s^2 (Route 4b Seg 1 & 2), which caused +1.85..+2.00 m/s^2 lunges
+          # and 10R60 1st/2nd gear hangs. Ford PCM natively compensates road pitch on AccPrpl_A_Rq.
+          if error > 0.55 and CS.aEgo < 0.4 * a_target and a_target > 0.4:
+            ford_freeze = True
+          if self.pid.i > 0.20:
+            self.pid.i = 0.20
+          if error > 0.0 and self.pid.i >= 0.20:
+            ford_freeze = True
+          elif error < -0.10 and self.pid.i > 0.0:
+            self.pid.i = max(0.0, self.pid.i - 1.5 * DT_CTRL)
+            ford_freeze = True
+        elif not CS.standstill and a_target < -0.5:
+          # Prevent Ford hydraulic brake-booster / KF1D lag (~0.35 s) from winding pid.i to -0.45 m/s^2
+          # and overshooting a_target on firm stops (Drive 3b Seg 9 & 42), while preserving full
+          # emergency authority whenever real braking falls seriously short (CS.aEgo - a_target > 0.8 m/s^2).
+          if self.pid.i > 0.0:
+            self.pid.i = max(0.0, self.pid.i - 2.0 * DT_CTRL)
+          if error < 0.0 and error > -0.8 and self.pid.i <= -0.20:
+            ford_freeze = True
+            self.pid.i = max(self.pid.i, -0.20)
+          elif error > 0.15 and self.pid.i < 0.0:
+            # Unwind negative brake integrator promptly as braking eases so brakes release cleanly.
+            self.pid.i = min(0.0, self.pid.i + 1.2 * DT_CTRL)
+        elif not CS.standstill and a_target <= 0.0 and self.pid.i > 0.0:
+          # Dump positive acceleration integral promptly when planner eases off throttle.
+          self.pid.i = max(0.0, self.pid.i - 2.0 * DT_CTRL)
+          if error > 0.0:
+            ford_freeze = True
       if self.extension is not None:
         feedforward, extension_freeze = self.extension.prepare_pid(
           self.pid, a_target, error, CS, self.last_output_accel, accel_limits, should_stop, context)
       # freeze_integrator: the caller's hold, e.g. a Tesla request carried on under the accelerator (controlsd)
       output_accel = self.pid.update(error, speed=CS.vEgo, feedforward=feedforward,
-                                     freeze_integrator=freeze_integrator or extension_freeze)
+                                     freeze_integrator=freeze_integrator or ford_freeze or extension_freeze)
       if self.extension is not None:
         output_accel = self.extension.shape_output(output_accel, a_target, error, CS, self.last_output_accel,
                                                   previous_state, should_stop, context)

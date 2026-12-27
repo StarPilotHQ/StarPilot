@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import replace
 import math
+import time
 from typing import TYPE_CHECKING, cast
 import numpy as np
 
@@ -81,6 +82,69 @@ def encode(value) -> bytes:
   return (b"1" if value else b"0") if isinstance(value, bool) else str(value).encode()
 
 
+RADAR_MAX_AGE_NS = 100_000_000  # Two periods of the 20 Hz radarState service
+
+
+def _extract_radar_leads(
+  sm, now_ns: int | None = None,
+) -> tuple[bool, tuple[float, float, float] | None, tuple[float, float, float] | None]:
+  """Read fresh, fault-free radarState leadOne/leadTwo tuples; fails closed when unavailable or stale."""
+  seen = getattr(sm, "seen", None)
+  alive = getattr(sm, "alive", None)
+  valid = getattr(sm, "valid", None)
+  log_mono = getattr(sm, "logMonoTime", None)
+  recv_time = getattr(sm, "recv_time", None)
+  if not (isinstance(seen, dict) and isinstance(alive, dict) and isinstance(valid, dict) and
+          isinstance(log_mono, dict) and isinstance(recv_time, dict)):
+    return False, None, None
+  if not (bool(seen.get("radarState", False)) and bool(alive.get("radarState", False)) and
+          bool(valid.get("radarState", False))):
+    return False, None, None
+  now = time.monotonic_ns() if now_ns is None else int(now_ns)
+  raw_msg_ns = log_mono.get("radarState")
+  raw_recv_s = recv_time.get("radarState")
+  if raw_msg_ns is None or raw_recv_s is None:
+    return False, None, None
+  try:
+    msg_ns = int(raw_msg_ns)
+    recv_s = float(raw_recv_s)
+  except (TypeError, ValueError):
+    return False, None, None
+  if not math.isfinite(recv_s) or recv_s <= 0.0:
+    return False, None, None
+  recv_ns = int(recv_s * 1e9)
+  if not (0 < msg_ns <= now and now - msg_ns <= RADAR_MAX_AGE_NS):
+    return False, None, None
+  if not (0 < recv_ns <= now and now - recv_ns <= RADAR_MAX_AGE_NS):
+    return False, None, None
+  rs = sm["radarState"]
+  errors = getattr(rs, "radarErrors", None)
+  if errors is not None and (
+    getattr(errors, "canError", False) or getattr(errors, "radarFault", False) or
+    getattr(errors, "wrongConfig", False) or getattr(errors, "radarUnavailableTemporary", False)
+  ):
+    return False, None, None
+  lead = getattr(rs, "leadOne", None)
+  lead_one = (float(lead.dRel), float(lead.vRel), float(lead.vLead)) if (lead is not None and lead.present) else None
+  lead2 = getattr(rs, "leadTwo", None)
+  lead_two = (float(lead2.dRel), float(lead2.vRel), float(lead2.vLead)) if (lead2 is not None and lead2.present) else None
+  return True, lead_one, lead_two
+
+
+class FordRadarInputs:
+  """Card-owned radarState lead feed for Ford openpilot longitudinal launch and following guards."""
+
+  def __init__(self):
+    self.sm = messaging.SubMaster(["radarState"])
+    self.radar_valid = False
+    self.lead_one: tuple[float, float, float] | None = None
+    self.lead_two: tuple[float, float, float] | None = None
+
+  def update(self) -> None:
+    self.sm.update(0)
+    self.radar_valid, self.lead_one, self.lead_two = _extract_radar_leads(self.sm)
+
+
 class BluePilotInputs:
   """Card-owned: this frame's model and vehicle-parameter inputs, and the per-frame settings (BP_LATERAL_PARAMS)."""
 
@@ -89,9 +153,12 @@ class BluePilotInputs:
     self.cp = cp
     self.controller_choice = FordController.BLUEPILOT_CURVATURE
     self.current_inputs_valid = False
+    self.radar_valid = False
+    self.lead_one: tuple[float, float, float] | None = None
+    self.lead_two: tuple[float, float, float] | None = None
     self._model_packet = None
     self._model_arrays: dict[str, list[float]] = {}
-    self.sm = messaging.SubMaster(["modelV2", "vehicleParameters", "lateralDelay"])
+    self.sm = messaging.SubMaster(["modelV2", "vehicleParameters", "lateralDelay", "radarState"])
     self.frames = 0
     self.settings = []
     self.unknown_keys = set()
@@ -130,6 +197,7 @@ class BluePilotInputs:
     if self.frames % SETTINGS_REFRESH_FRAMES == 0:
       self.controller_choice, self.settings = self.pending_settings
     self.frames += 1
+    self.radar_valid, self.lead_one, self.lead_two = _extract_radar_leads(self.sm)
 
     frame = FrameInputs(params=self.settings)
     li, md, vp = frame.lateralInputs, self.sm["modelV2"], self.sm["vehicleParameters"]
