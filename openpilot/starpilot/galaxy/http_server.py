@@ -9,7 +9,6 @@ import hashlib
 from ipaddress import IPv4Address, ip_address, ip_network
 import json
 import mimetypes
-from pathlib import Path
 import threading
 import time
 from urllib.parse import urlsplit
@@ -228,8 +227,8 @@ JSON_GZIP_MIN = 1024
 
 
 @lru_cache(maxsize=128)
-def static_asset(path: str, identity: tuple[int, int, int]):
-  body = Path(path).read_bytes()
+def static_asset(path: str, body: bytes):
+  """Cache encoding by the bytes served, even when two writes have identical stat metadata."""
   content_type = mimetypes.guess_type(path)[0] or 'application/octet-stream'
   compressible = content_type.startswith('text/') or content_type in ('application/javascript', 'application/json', 'image/svg+xml')
   packed = gzip.compress(body, compresslevel=5, mtime=0) if compressible and len(body) > 1024 else body
