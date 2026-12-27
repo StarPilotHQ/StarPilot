@@ -48,6 +48,8 @@ def main():
   cores = {0, 1, 2, 7} if background_ui else {5}
   display_nice = 5 if background_ui else 0
   main_thread_configured = False
+  boot = os.environ.get("STARPILOT_ZEROG_BOOT")
+  startup_frames = 0
   if background_ui:
     drop_realtime()
     os.setpriority(os.PRIO_PROCESS, 0, display_nice)
@@ -102,6 +104,16 @@ def main():
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:
+        if boot:
+          # This loop resumes only after the previous frame was presented.
+          startup_frames += 1
+          if startup_frames >= 6:
+            from openpilot.starpilot.zerog import ROOT, display_ready
+            try:
+              display_ready(ROOT, boot)
+            except OSError:
+              pass
+            boot = None
         if camera_core_ui and not main_thread_configured:
           # Display work stays below real-time driving and audio playback.
           drop_realtime()

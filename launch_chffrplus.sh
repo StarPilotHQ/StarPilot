@@ -186,12 +186,32 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # Only a verified slot name may change the vehicle imports for this boot.
+  unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_BOOT
+  if [ -f /data/starpilot/zerog/state.json ]; then
+    local token slot
+    read -r token slot <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
+    if [[ "$token" =~ ^[a-f0-9]{32}$ ]]; then
+      export STARPILOT_ZEROG_BOOT="$token"
+      python3 -B -m openpilot.starpilot.zerog watch "$token" &
+    fi
+    if [[ "$slot" =~ ^[a-f0-9]{64}$ ]]; then
+      export STARPILOT_ZEROG_SLOT="$slot"
+      export PYTHONDONTWRITEBYTECODE=1
+      export PYTHONPATH="/data/starpilot/zerog/ports/$slot/opendbc_repo:$PYTHONPATH"
+    fi
+  fi
+
   # start manager
   cd openpilot/system/manager
   if [ ! -f "$DIR/prebuilt" ]; then
     ./build.py
   fi
-  ./manager.py
+  if ! ./manager.py && [ -n "${STARPILOT_ZEROG_BOOT:-}" ]; then
+    # Import-time crashes happen before manager can start its own traceback window.
+    unset STARPILOT_ZEROG_SLOT
+    PYTHONPATH="$DIR" python3 "$DIR/openpilot/system/ui/text.py" "StarPilot failed to start with ZeroG enabled. Try Safe Mode."
+  fi
 
   # if broken, keep on screen error
   while true; do sleep 1; done

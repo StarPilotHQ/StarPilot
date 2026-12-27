@@ -1,13 +1,41 @@
-"""Data-only runtime for ZeroG. The Galaxy installer owns the atomic state file."""
+"""ZeroG runtime and early boot recovery. Keep this independent of vehicle imports."""
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import re
 import stat
+import time
+import secrets
 
 ROOT = Path("/data/starpilot/zerog")
 MAX_STATE = 256 * 1024
 EMPTY = {"sources": [], "installed": [], "active": {}}
+
+
+def safe_mode(root=ROOT):
+  return (root / "safe-mode").is_file()
+
+
+def request_safe_mode(root=ROOT):
+  # Independent of Galaxy, the active port, and even a readable state.json.
+  root.mkdir(mode=0o700, parents=True, exist_ok=True)
+  if root.is_symlink():
+    raise ValueError("Invalid ZeroG directory")
+  fd = os.open(root / "safe-mode", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+  try:
+    os.fsync(fd)
+  finally:
+    os.close(fd)
+  sync_dir(root)
+
+
+def sync_dir(root):
+  fd = os.open(root, os.O_DIRECTORY | os.O_RDONLY)
+  try:
+    os.fsync(fd)
+  finally:
+    os.close(fd)
 
 
 def read_state(root):
@@ -19,8 +47,13 @@ def read_state(root):
   if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_STATE:
     raise ValueError("Invalid ZeroG state")
   state = json.loads(path.read_bytes())
-  if type(state) is not dict or state.keys() != EMPTY.keys():
+  if type(state) is not dict or not EMPTY.keys() <= state.keys() <= EMPTY.keys() | {"hidden", "native"}:
     raise ValueError("Unknown ZeroG state format")
+  if safe_mode(root):
+    for item in state["installed"]:
+      item["enabled"] = False
+    state["active"] = {}
+    state.pop("native", None)
   return state
 
 
@@ -32,6 +65,8 @@ def _active(root, identity):
 
 def active(root=ROOT):
   try:
+    if safe_mode(root):
+      return {}
     info = (root / "state.json").lstat()
     return _active(root, (info.st_ino, info.st_ctime_ns, info.st_size))
   except (OSError, ValueError, TypeError, RecursionError):
@@ -62,3 +97,63 @@ def themed(document, root=ROOT):
     return merged
   except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
     return document
+
+
+def start_attempt(root):
+  """Arm before importing a port. A power cut or hung display cannot erase this marker."""
+  marker = root / "starting"
+  if marker.exists():
+    request_safe_mode(root)
+    marker.unlink()
+    sync_dir(root)
+  if safe_mode(root):
+    return ""
+  state = read_state(root)
+  if not state["active"] and not any(i.get("slot") and i["enabled"] for i in state["installed"]):
+    return ""
+  token = secrets.token_hex(16)
+  with marker.open("x") as f:
+    f.write(token)
+    f.flush()
+    os.fsync(f.fileno())
+  sync_dir(root)
+  return token
+
+
+def pending(root, token):
+  try:
+    return bool(token) and (root / "starting").read_text() == token
+  except FileNotFoundError:
+    return False
+
+
+def display_ready(root, token):
+  if pending(root, token):
+    (root / "starting").unlink()
+
+
+def watch_start(root, token, timeout=90):
+  # Run in the stock Python environment, separately from manager and the normal UI.
+  deadline = time.monotonic() + timeout
+  while pending(root, token):
+    if time.monotonic() >= deadline:
+      if (root / "traceback").is_file() and (root / "traceback").read_text() == token:
+        return False
+      # Do not cover a driving screen. The next boot will recover even without a display.
+      params = Path(os.environ.get("PARAMS_ROOT", "/data/params")) / "d"
+      for name in ("IsOnroad", "IsEngaged"):
+        try:
+          if (params / name).read_bytes() == b"1":
+            return False
+        except FileNotFoundError:
+          pass
+      return pending(root, token)
+    time.sleep(1)
+  return False
+
+
+if __name__ == "__main__":
+  import sys
+  if sys.argv[1] == "watch" and watch_start(ROOT, sys.argv[2]):
+    screen = Path(__file__).resolve().parents[1] / "system/ui/text.py"
+    os.execv(sys.executable, [sys.executable, str(screen), "StarPilot is taking too long to start. Park before using Safe Mode."])

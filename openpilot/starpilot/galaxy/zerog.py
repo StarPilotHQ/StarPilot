@@ -1,4 +1,4 @@
-"""Public ZeroG catalogs. Fetch immutable files, never execute repository code."""
+"""Public ZeroG catalogs. Only locally approved native ports may run."""
 import base64
 import hashlib
 import io
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -15,8 +16,10 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 import wave
 
+from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.software import zerog_compat as compat
-from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state
+from openpilot.starpilot.software import zerog_native as native
+from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, sync_dir
 
 SLUG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}"
 REV = r"[0-9a-f]{40}"
@@ -109,6 +112,11 @@ def raw_url(source, path):
 def package(source, item):
   module = item["id"]
   require(re.fullmatch(SLUG, module) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", label(item["version"], 48)))
+  prerelease = "-" in item["version"] or source.get("branch") == "beta"
+  channel = item.get("channel", "beta" if prerelease else "stable")
+  experimental = item.get("experimental", False)
+  require(channel in ("stable", "beta") and (not prerelease or channel == "beta"), "Invalid release channel")
+  require(type(experimental) is bool, "Experimental must be true or false")
   files = item["files"]
   deleted = item.get("deleted", [])
   require(isinstance(deleted, list) and len(deleted) <= 256 and (not deleted or item.get("base")))
@@ -143,8 +151,10 @@ def package(source, item):
   host = source["host"]
   prefix = "tree" if host == "github" else "-/tree"
   url = f'https://{host}.com/{source["project"]}/{prefix}/{source["commit"]}/modules/{module}'
-  return {"id": module, "name": label(item["name"]), "author": label(item["author"]), "description": label(item["description"], 600),
+  return {"manifest": digest(encode(item)), "id": module, "name": label(item["name"]), "author": label(item["author"]),
+          "description": label(item["description"], 600),
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
+          "channel": channel, "experimental": experimental,
           "deleted": deleted, "requires": requires,
           "changes": changes, "files": files, "kind": kind, "url": url, "size": sum(f["size"] for f in files), "base": base,
           "pictures": [raw_url(source, f"modules/{module}/files/{pic}") for pic in pictures]}
@@ -189,6 +199,10 @@ def catalog(host, project, branch, get, *, approval=None):
   if approval is not None:
     confirm_owner(approval, source)
   index = decode(get(raw_url(source, "zerog.json"), 256 * 1024))
+  return read_catalog(source, index, get)
+
+
+def read_catalog(source, index, get):
   modules = index["modules"]
   require(index["format"] == 1 and type(modules) is list and 1 <= len(modules) <= 64, "Invalid ZeroG catalog")
   source["name"] = label(index["name"])
@@ -264,7 +278,9 @@ def resolve(installed):
 
 def load_catalog(root, sha):
   if sha == "default":
-    return decode(Path(__file__).with_name("zerog_default.json").read_bytes())
+    sha = "default-" + trust.key("github", "firestar5683/ZeroG", "main")
+  if sha.startswith("default-"):
+    return decode(trust.DEFAULT.read_bytes())[sha[8:]]
   require(re.fullmatch("[0-9a-f]{64}", sha))
   raw = (root / (sha + ".json")).read_bytes()
   require(digest(raw) == sha, "Corrupt ZeroG catalog")
@@ -274,6 +290,33 @@ def load_catalog(root, sha):
 def confirm_owner(payload, source, module="", commit=""):
   key = f'{source["host"]}.com/{source["project"]}@{commit or source["commit"]}#{module}'
   require(payload.get("trust") == key, "Confirm you trust the repository owner and this revision.")
+
+
+def confirm_release(payload, item):
+  if item.get("channel") == "beta":
+    require(payload.get("beta") is True, "Confirm you want this beta release.")
+  if item.get("experimental"):
+    require(payload.get("experimental") is True, "Confirm you want this experimental package.")
+
+
+def listing(source, bundled, entries):
+  # A manually cached catalog may predate the starter list. Keep the reviewed
+  # revision for each curated package and never extend approval to its siblings.
+  sid = source["id"]
+  curated = bundled.get(sid)
+  packages = {pkg["id"]: dict(pkg) for pkg in source["packages"]}
+  if curated and curated is not source:
+    for pkg in curated["packages"]:
+      packages[pkg["id"]] = dict(pkg, commit=curated["commit"])
+  for pkg in packages.values():
+    pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
+    pin = trust.approval(dict(pkg, source=sid), entries)
+    pkg["trusted"] = bool(pin)
+    if pkg["kind"] == "Source" and pin and pin.get("native"):
+      pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
+      if pin["native"]["dashcam"]:
+        pkg["changes"].append("Dashcam Mode only")
+  return dict(source, packages=list(packages.values()))
 
 
 def check_inputs(item):
@@ -287,6 +330,13 @@ def check_inputs(item):
 
 def clean(root, state):
   retained = set(state["sources"]) | {v for i in state["installed"] for v in i["assets"].values() if type(v) is str}
+  ports = root / "ports"
+  if ports.is_dir() and not ports.is_symlink():
+    keep = {i.get("slot") for i in state["installed"]} | {(state.get("native", {}).get("good") or {}).get("slot")}
+    keep.add(state.get("native", {}).get("trial"))
+    for path in ports.iterdir():
+      if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
+        shutil.rmtree(path)
   for file in root.iterdir():
     if re.fullmatch(r"[0-9a-f]{64}\.(json|wav|png)", file.name) and file.stem not in retained:
       file.unlink(missing_ok=True)
@@ -297,12 +347,33 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
   cleanup = False
   try:
     state = read_state(root)
-    if not (root / "state.json").exists():
-      state["sources"] = ["default"]
-    sources = [load_catalog(root, sha) for sha in state["sources"]]
-    catalogs = {s["id"]: sha for s, sha in zip(sources, state["sources"], strict=True)}
+    bundled = decode(trust.DEFAULT.read_bytes())
+    if "hidden" not in state:
+      legacy = trust.key("github", "firestar5683/ZeroG", "main")
+      state["hidden"] = [legacy] if (root / "state.json").exists() and "default" not in state["sources"] else []
+    catalogs = {}
+    sources = []
     installed = state["installed"]
+    for sha in state["sources"]:
+      if sha == "default" or sha.startswith("default-"):
+        continue
+      source = load_catalog(root, sha)
+      catalogs[source["id"]] = sha
+      sources.append(source)
+    for sid, source in bundled.items():
+      if sid not in state["hidden"] and sid not in catalogs:
+        sources.append(source)
+        catalogs[sid] = "default-" + sid
+    for sid in {row["source"] for row in installed} - catalogs.keys():
+      # A retired listing must never prevent disabling or uninstalling a local copy.
+      sources.append({"id": sid, "name": "Retired source", "project": "", "host": "", "commit": "", "branch": "", "packages": []})
+      catalogs[sid] = "default-" + sid
+    entries = trust.pins()
+    sources = [listing(src, bundled, entries) for src in sources]
     message = ""
+    recovery = safe_mode(root)
+    old_native = encode(state.get("native"))
+    old_port = native.selected(state)
     old_vehicle = state["active"].get("vehicle.json")
     if payload is not None:
       require(allowed(), "Park before managing ZeroG.")
@@ -317,7 +388,11 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
         return fetch(url, limit, allowed, deadline)
 
       action = payload["action"]
-      if action in ("inspect", "add", "refresh"):
+      require(not recovery or action == "leaveSafeMode", "Exit Safe Mode first. Your modules will stay disabled.")
+      if action == "leaveSafeMode":
+        require(recovery, "Safe Mode is already off.")
+        message = "Safe Mode is off. All modules are still disabled."
+      elif action in ("inspect", "add", "refresh"):
         if action != "refresh":
           spec = source_ref(payload["host"], payload["ref"])
         else:
@@ -325,13 +400,24 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           spec = old["host"], old["project"], old["branch"]
         if action == "inspect":
           return {"source": resolve_source(*spec, get)}
-        updated = catalog(*spec, get, approval=payload if action == "add" else None)
-        sources = [s for s in sources if s["id"] != updated["id"]] + [updated]
-        require(len(sources) <= 12, "Remove a source before adding another.")
+        if action == "refresh" and catalogs[old["id"]].startswith("default-"):
+          require(old["id"] in bundled, "Source retired. Remove installed packages first.")
+          updated = bundled[old["id"]]
+        else:
+          updated = catalog(*spec, get, approval=payload if action == "add" else None)
+          if action == "add" and payload.get("shared"):
+            shared = lookup(updated["packages"], payload["id"])
+            require(payload["commit"] == updated["commit"] and payload["shared"] == shared["url"] + "#zerog=" + quote(updated["branch"], safe=""),
+                    "This package link has changed. Ask for a new link.")
+          if updated["id"] in state["hidden"]:
+            state["hidden"].remove(updated["id"])
+        sources = [s for s in sources if s["id"] != updated["id"]] + [listing(updated, bundled, entries)]
+        require(len(sources) <= 12 + len(bundled), "Remove a source before adding another.")
         raw = encode(updated)
         require(len(raw) <= 512 * 1024, "Catalog too large")
-        catalogs[updated["id"]] = digest(raw)
-        save(root / (digest(raw) + ".json"), raw, allowed)
+        if updated is not bundled.get(updated["id"]):
+          catalogs[updated["id"]] = digest(raw)
+          save(root / (digest(raw) + ".json"), raw, allowed)
         message = f'{updated["name"]} · {len(updated["packages"])} packages'
       elif action == "disableBlocked":
         report = compat.blocked(root, state)
@@ -349,18 +435,32 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
         if action == "remove":
           require(not any(i["source"] == sid for i in installed), "Uninstall this source’s modules first.")
           sources.remove(source)
-        elif action in ("install", "track"):
+          if sid in bundled and sid not in state["hidden"]:
+            state["hidden"].append(sid)
+        elif action in ("install", "track", "rebuild"):
           p = lookup(source["packages"], payload["id"])
           require((p["kind"] == "Source") == (action == "track"), "Source packages can only be tracked.")
+          source = dict(source, commit=p.get("commit", source["commit"]))
           confirm_owner(payload, source, p["id"])
+          confirm_release(payload, p)
           check_inputs(p)
           require(not p["vehicles"] or vehicle() in p["vehicles"], "This package needs a matching vehicle.")
           old_item = next((i for i in installed if (i["source"], i["id"]) == (sid, p["id"])), None)
+          if action == "rebuild":
+            require(p["kind"] == "Port" and old_item and old_item.get("manifest") == p["manifest"], "Rebuild needs the same approved port.")
           assets = {}
-          if old_item:
+          if old_item and action != "rebuild":
             require(old_item["version"] != p["version"], "The publisher must change the version to update this package.")
             require((old_item["kind"] == "Source") == (p["kind"] == "Source"), "Module type changed. Review and uninstall the old copy first.")
-          for f in p["files"] if action == "install" else []:
+          if p["kind"] == "Port":
+            require(not any(i.get("slot") and i is not old_item for i in installed), "Uninstall the other native port first.")
+            require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
+            p = dict(p, source=sid, project=source["project"], host=source["host"], commit=source["commit"])
+            try:
+              native.stage(root, p, get, allowed, rebuild=action == "rebuild")
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+              raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
+          for f in p["files"] if action == "install" and p["kind"] != "Port" else []:
             path = f["path"]
             if path.startswith("pictures/"):
               continue
@@ -374,6 +474,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           installed.append(dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
                                 enabled=old_item["enabled"] if old_item else True))
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
+          if p["kind"] == "Port":
+            message = "Panda built and port checks passed. Release firmware retained." if action == "rebuild" else "Port checks passed."
         else:
           item = lookup(installed, payload["id"], sid)
           if action == "uninstall":
@@ -382,26 +484,47 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
             require(action in ("enable", "disable"))
             require(action != "enable" or not item["vehicles"] or vehicle() in item["vehicles"], "Vehicle mismatch.")
             if action == "enable":
+              require(source["project"], "This source has been retired.")
               confirm_owner(payload, source, item["id"], item["commit"])
+              confirm_release(payload, item)
               check_inputs(item)
+              if item.get("slot"):
+                try:
+                  native.check_slot(root, item)
+                except (ValueError, OSError, subprocess.SubprocessError) as e:
+                  raise Invalid("Port needs a rebuild or a compatible package.") from e
             item["enabled"] = action == "enable"
+      if old_port and not native.selected(state) and selection:
+        saved = selection()
+        require(saved.readable and saved.valid and saved.platform not in old_port["platforms"],
+                "Switch to Auto in Vehicle Settings before disabling this port.")
+      if native.summary(state)["pending"]:
+        message = "Restart while parked to apply the vehicle change."
       state["sources"] = [catalogs[s["id"]] for s in sources]
       state["active"] = resolve(installed)
       raw = encode(state)
       require(len(raw) <= MAX_STATE, "ZeroG storage limit reached")
       with compat.exclusive(Invalid):
+        require(encode(read_state(root).get("native")) == old_native, "Port state changed during startup. Reload ZeroG.")
         if action == "disableBlocked":
           require(compat.blocked(root, read_state(root)) == report, "Update changed. Check again.")
         if old_vehicle and state["active"].get("vehicle.json") != old_vehicle and selection is not None:
           selected = selection()
           require(selected.readable and selected.valid and selected.platform != old_vehicle["platform"],
                   "Switch to Auto in Vehicle Settings before changing this port.")
+        require(safe_mode(root) == recovery, "Safe Mode changed. Reload ZeroG.")
         save(root / "state.json", raw, allowed)
+        sync_dir(root)
+        if action == "leaveSafeMode":
+          (root / "safe-mode").unlink()
+          sync_dir(root)
     pictures = {(s["id"], p["id"], p["version"]): p["pictures"] for s in sources for p in s["packages"]}
     current = [{k: v for k, v in i.items() if k != "assets"} for i in installed]
     for item in current:
+      item["trusted"] = bool(trust.approval(item))
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
-    return {"revision": digest(encode(state)), "sources": sources, "installed": current,
+    return {"safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),
+            "sources": sources, "installed": current,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:
     raise Invalid("Invalid audio file") from e

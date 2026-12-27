@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
+import os
 import re
 import sys
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.common.hardware import HARDWARE, PC
-from openpilot.system.ui.lib.application import BIG_UI, gui_app
+from openpilot.starpilot.zerog import ROOT, request_safe_mode
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button, ButtonStyle
 
-if BIG_UI:
+if gui_app.big_ui():
   MARGIN = 50
   SPACING = 40
   FONT_SIZE = 72
@@ -57,7 +59,12 @@ def wrap_text(text, font_size, max_width):
 class TextWindow(Widget):
   def __init__(self, text: str):
     super().__init__()
-    self._textarea_rect = rl.Rectangle(MARGIN, MARGIN, gui_app.width - MARGIN * 2, gui_app.height - MARGIN * 2)
+    self._confirming = False
+    self._original_text = text
+    self._safe = None
+    if (ROOT / "state.json").exists():
+      self._safe = Button("Safe Mode", click_callback=self._on_safe, button_style=ButtonStyle.PRIMARY, font_size=FONT_SIZE, text_padding=6)
+    self._textarea_rect = rl.Rectangle(MARGIN, MARGIN, gui_app.width - MARGIN * 2, gui_app.height - MARGIN * 2 - BUTTON_SIZE.y - 10)
     self._wrapped_lines = wrap_text(text, FONT_SIZE, self._textarea_rect.width - 20)
     self._content_rect = rl.Rectangle(0, 0, self._textarea_rect.width - 20, len(self._wrapped_lines) * LINE_HEIGHT)
     self._scroll_panel = GuiScrollPanel()
@@ -66,8 +73,33 @@ class TextWindow(Widget):
     button_text = "Exit" if PC else "Reboot"
     self._button = Button(button_text, click_callback=self._on_button_clicked, button_style=ButtonStyle.TRANSPARENT_WHITE_BORDER, font_size=FONT_SIZE)
 
-  @staticmethod
-  def _on_button_clicked():
+  def _show(self, text):
+    self._wrapped_lines = wrap_text(text, FONT_SIZE, self._textarea_rect.width - 20)
+    self._content_rect.height = len(self._wrapped_lines) * LINE_HEIGHT
+    self._scroll_panel = GuiScrollPanel()
+
+  def _on_safe(self):
+    if not self._confirming:
+      self._confirming = True
+      self._safe.set_text("Disable & reboot")
+      self._button.set_text("Cancel")
+      self._show("Park first. Disable all ZeroG modules and restart? Your downloads and settings will be kept.")
+      return
+    try:
+      request_safe_mode()
+    except (OSError, ValueError):
+      self._show("Could not save Safe Mode. Tap Disable & reboot to retry.")
+      return
+    self._confirming = False
+    self._on_button_clicked()
+
+  def _on_button_clicked(self):
+    if self._confirming:
+      self._confirming = False
+      self._button.set_text("Exit" if PC else "Reboot")
+      self._safe.set_text("Safe Mode")
+      self._show(self._original_text)
+      return
     gui_app.request_close()
     if not PC:
       HARDWARE.reboot()
@@ -84,11 +116,19 @@ class TextWindow(Widget):
 
     button_bounds = rl.Rectangle(rect.width - MARGIN - BUTTON_SIZE.x - SPACING, rect.height - MARGIN - BUTTON_SIZE.y, BUTTON_SIZE.x, BUTTON_SIZE.y)
     self._button.render(button_bounds)
+    if self._safe is not None:
+      width = min(2 * BUTTON_SIZE.x, button_bounds.x - MARGIN - SPACING)
+      self._safe.render(rl.Rectangle(MARGIN, button_bounds.y, width, BUTTON_SIZE.y))
 
 
 if __name__ == "__main__":
   text = sys.argv[1] if len(sys.argv) > 1 else DEMO_TEXT
   gui_app.init_window("Text Viewer")
   text_window = TextWindow(text)
+  if token := os.environ.get("STARPILOT_ZEROG_BOOT"):
+    try:
+      (ROOT / "traceback").write_text(token)
+    except OSError:
+      pass
   for _ in gui_app.render():
     text_window.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))

@@ -1,0 +1,29 @@
+[
+  {
+    "host": "github",
+    "project": "firestar5683/ZeroG",
+    "branch": "main",
+    "commit": "3b41c6f04c0f24921a5b6ef969ece7e97d8483a9",
+    "packages": {
+      "crayon-catastrophe": {
+        "version": "1.1.0",
+        "sha256": "5c7d482d280091af965cf34c1abf52a4916cec69faadaf0ad4a035192ddd37f7"
+      },
+      "dodge-intrepid": {
+        "version": "1.0.0",
+        "sha256": "e0a5052f5cbf5f8ae02311e0168c0c8dd9bfbdeae17b6aa95e15bd32098625cc",
+        "native": {
+          "opendbc": "1ad6b535aa02d0deea288e10faac278272db8bb2",
+          "platforms": [
+            "DODGE_INTREPID_2003"
+          ],
+          "dashcam": true
+        }
+      },
+      "sad-trombone": {
+        "version": "1.0.1",
+        "sha256": "551b2f91cdfe0ad0a2d63b0a405e1c50fa84317a459722e39d0a296aad6df228"
+      }
+    }
+  }
+]

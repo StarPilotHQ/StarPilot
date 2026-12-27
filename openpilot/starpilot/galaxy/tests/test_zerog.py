@@ -149,7 +149,7 @@ class TestZeroG(TestCase):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
     self.assertEqual(packages["crayon-catastrophe"]["kind"], "Theme")
     self.assertEqual(packages["sad-trombone"]["kind"], "Sound")
-    self.assertEqual(packages["dodge-intrepid"]["kind"], "Vehicle")
+    self.assertEqual(packages["dodge-intrepid"]["kind"], "Port")
 
   def test_watch_does_not_install_source(self):
     with mock.patch.object(zg.compat, "local_reader", return_value=lambda *args: ""):
@@ -165,3 +165,35 @@ class TestZeroG(TestCase):
       zg.manage({"action": "reset", "revision": self.state["revision"]}, lambda: True, lambda: None, self.root,
                 selection=lambda: mock.Mock(platform=current["platform"], valid=True, readable=True))
     self.assertEqual(runtime.active(self.root)["vehicle.json"], current)
+
+  def test_beta_and_experimental_need_explicit_consent(self):
+    data = zg.decode(self.data["zerog.json"])
+    pkg = data["modules"][0]
+    pkg.update(channel="beta", experimental=True)
+    self.data["zerog.json"] = zg.encode(data)
+    self.run_action("refresh", source=self.source)
+    args = {"source": self.source, "id": "vehicle"}
+    with self.assertRaisesRegex(zg.Invalid, "beta"):
+      self.run_action("install", **args)
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      self.run_action("install", beta=True, experimental="true", **args)
+    self.run_action("install", beta=True, experimental=True, **args)
+    self.run_action("disable", **args)
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      self.run_action("enable", beta=True, **args)
+    self.assertFalse(self.run_action()["installed"][0]["enabled"])
+    pkg.pop("channel")
+    pkg["version"] = "1.1.0-beta.1"
+    self.assertEqual(zg.package(self.state["sources"][0], pkg)["channel"], "beta")
+    pkg["channel"] = "stable"
+    with self.assertRaisesRegex(zg.Invalid, "channel"):
+      zg.package(self.state["sources"][0], pkg)
+
+  def test_shared_package_must_match_owner_commit_branch_and_id(self):
+    url = "https://github.com/example/ZeroG/tree/" + "1" * 40 + "/modules/test#zerog=branch"
+    args = {"host": "github", "ref": "example/branch", "commit": "1" * 40, "id": "test", "trust": "github.com/example/ZeroG@" + "1" * 40 + "#"}
+    for link in (url.replace("example", "other"), url.replace("test", "vehicle"), url + "2", url.replace("1", "2")):
+      with self.assertRaisesRegex(zg.Invalid, "link"):
+        self.run_action("add", shared=link, **args)
+    self.run_action("add", shared=url, **args)
+    self.assertFalse(self.state["installed"])

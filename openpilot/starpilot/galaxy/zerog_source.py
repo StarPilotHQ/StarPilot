@@ -78,7 +78,11 @@ def export(repo, base, tip, output):
     raise ValueError("Invalid module ID")
   files = []
   deleted = []
+  requires = {}
   for p in sorted(paths):
+    old = git(repo, "ls-tree", base, "--", p)
+    if old and p.startswith(("opendbc_repo/opendbc/car/", "opendbc_repo/opendbc/dbc/")):
+      requires[p] = old.split()[2].decode()
     row = git(repo, "ls-tree", tip, "--", p)
     if not row:
       deleted.append(p)
@@ -89,6 +93,8 @@ def export(repo, base, tip, output):
   name = git(repo, "show", "-s", "--format=%s", tip).decode().strip()
   metadata = {"id": output.name, "name": name[:96], "version": "0.1.0", "description": name[:600], "base": base, "revision": tip,
               "author": git(repo, "show", "-s", "--format=%an", tip).decode().strip(), "deleted": deleted}
+  if requires:
+    metadata["requires"] = requires
   output.mkdir(parents=True)
   for p, content, executable in files:
     path = output / "files" / p
@@ -126,6 +132,8 @@ def compose(repo, modules, target, output):
         if not path.is_file():
           continue
         p = path.relative_to(directory / "files").as_posix()
+        if p.startswith("pictures/"):
+          continue
         if generated(p) or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", v) for v in p.split("/")):
           raise ValueError(f"Unsupported module file {p}")
         paths.add(p)

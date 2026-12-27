@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import compatibility, git as local_git
 from openpilot.starpilot.zerog import ROOT, read_state
 
@@ -82,6 +83,8 @@ def check_revision(git, target, root=None):
   enabled = [i for i in state["installed"] if i["enabled"]]
   if state["active"] and not enabled:
     raise ValueError("Inconsistent ZeroG state. Update stopped.")
+  if state.get("native", {}).get("trial"):
+    raise ValueError("ZeroG: Wait for the new port's startup checks before updating.")
   if not enabled:
     return
   target = git("rev-parse", "--verify", target + "^{commit}").strip()
@@ -96,6 +99,15 @@ def check_revision(git, target, root=None):
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
+    elif item["kind"] == "Port":
+      pin = None
+      if git("ls-tree", target, "--", trust.LIST).startswith("100644 blob "):
+        pin = trust.approval(item, json.loads(git("show", target + ":" + trust.LIST)))
+      tree = git("rev-parse", target + ":opendbc_repo/opendbc").strip()
+      if not pin or pin.get("native", {}).get("opendbc") != tree or tree != item.get("tree"):
+        reason, paths = "This port needs a compatible build for the new release", ["opendbc_repo/opendbc"]
+      else:
+        reason, paths = dependencies(item, git, target)
     else:
       reason, paths = dependencies(item, git, target)
     if reason:
