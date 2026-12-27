@@ -12,7 +12,7 @@ class VehicleStartupOwner:
     self.owner = owner
     self.send_lock = threading.Lock()
 
-  def prepare(self, cp, interface, callbacks, *, requested, admission, defer_until_controls=False):
+  def prepare(self, cp, interface, callbacks, *, requested, admission, defer_until_controls=False, ready_reset=False):
     factory = getattr(interface, 'startup_owner', None)
     if factory is None:
       return cp
@@ -25,6 +25,8 @@ class VehicleStartupOwner:
       return cp
     # Register before any ECU request so a partially constructed Card can close.
     self.owner = owner
+    if ready_reset:
+      owner.ready_reset = True
     prepare = getattr(owner, 'prepare_when_controls_ready', owner.prepare) if defer_until_controls else owner.prepare
     return prepare(admission=admission)
 

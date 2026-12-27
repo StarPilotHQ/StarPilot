@@ -304,6 +304,7 @@ class Car(VehicleKeepalive):
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
         startup_requested = alpha_long_allowed
+        ready_reset = False
         if candidate == HYUNDAI_CAR.KIA_CARNIVAL_2025 and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
           cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
@@ -313,6 +314,8 @@ class Car(VehicleKeepalive):
           if wind_available:
             cp.alphaLongitudinalAvailable = True
           startup_requested = wind_available and alpha_long_allowed
+          from openpilot.starpilot.car.hyundai import carnival_stock_hold
+          ready_reset = startup_requested and not carnival_stock_hold().exists()
         if cp.brand == 'subaru':
           from openpilot.starpilot.car.subaru.alpha_long import prepare_closed_course
           cp = prepare_closed_course(cp, alpha_long_allowed and not REPLAY)
@@ -320,7 +323,7 @@ class Car(VehicleKeepalive):
         cp = prepare_ford_release_long(cp, self.params, is_release=is_release, enabled=openpilot_enabled_toggle)
         prepared = self.vehicle_startup.prepare(cp, interfaces[candidate], self.can_callbacks,
                                             requested=startup_requested,
-                                            admission=self.startup_diagnostic_admission, defer_until_controls=True)
+                                            admission=self.startup_diagnostic_admission, defer_until_controls=True, ready_reset=ready_reset)
         wind_reason = getattr(self.vehicle_startup.owner, 'wind_precheck_reason', None)
         if wind_reason is not None:
           cloudlog.event("wind_alpha_long_precheck", reason=wind_reason, alpha_long=prepared.openpilotLongitudinalControl)
@@ -1650,6 +1653,10 @@ class Car(VehicleKeepalive):
     if isinstance(startup_owner, GenericHDA2Startup) and startup_owner.outcome is Outcome.STOCK_RESTART_PENDING:
       self.publish_sendcan([], valid=False)
       return
+    from opendbc.car.hyundai.ioniq5pe_startup import Phase, WindPendingStartup
+    if isinstance(startup_owner, WindPendingStartup) and startup_owner.owner.phase is Phase.STOCK_RESTART:
+      self.publish_sendcan([], valid=False)
+      return
     if initialize_only and (pending_hda2 or
                             (self.mixed_startup_keepalive() and (startup_owner is None or startup_owner.pending_target))):
       # Fresh disabled controls alone are insufficient: finish the host's
@@ -1697,10 +1704,17 @@ class Car(VehicleKeepalive):
                    0 < int(self.sm.recv_time['carControl'] * 1e9) <= now and now - int(self.sm.recv_time['carControl'] * 1e9) <= 150_000_000)
         inactive = not (CC.enabled or CC.latActive or CC.longActive or CC.actuators.torque != 0.0 or CC.actuators.accel != 0.0)
         sources = mixed.sources_current(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME))
-        if not current or not inactive or not sources:
+        wind_reset = isinstance(mixed, WindPendingStartup) and mixed.vehicle_ready
+        if not wind_reset and (not current or not inactive or not sources):
           self.publish_sendcan([], valid=False)
           return
-        mixed.commit_pending(self.CI, sources_current=sources, control_current=current)
+        mixed.commit_pending(self.CI, sources_current=sources, control_current=current and inactive)
+        if wind_reset and mixed.reset_result is not None:
+          cloudlog.event("wind_ready_reset", result=mixed.reset_result, attempts=mixed.reset_attempts,
+                         reset_acknowledged=getattr(mixed, 'reset_acknowledged', None), quiet_failure=mixed.quiet_failure)
+        if wind_reset and not mixed.owner.active():
+          self.publish_sendcan([], valid=False)
+          return
       elif self.ioniq6_long_prearmed:
         if self.ioniq6_long_lost or not self.ioniq6_panda_diagnostic_ready():
           self.publish_sendcan([], valid=False)

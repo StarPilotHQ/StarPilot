@@ -64,10 +64,15 @@ class WindReadySource(PEReadySource):
   def __init__(self):
     super().__init__()
     self.cruise = WindCruiseAvailability()
+    self.parked = False
     self.reason = "ready_state_unverified"
 
   def update(self, packets, now_boot_ns):
     super().update(packets, now_boot_ns)
+    for _, frames in packets:
+      for address, data, bus in frames:
+        if address == self.address and bus == 1:
+          self.parked = len(data) == self.length and data[24] & 7 == 0
     self.cruise.update(packets, now_boot_ns)
 
   def current(self, now_boot_ns, floor_ns, max_age_ns):
