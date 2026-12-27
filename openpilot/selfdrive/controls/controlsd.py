@@ -150,8 +150,10 @@ class Controls:
     self.volkswagen_smoothing = ControlSmoothing(self.CP)
     from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
     from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
+    from openpilot.starpilot.car.tesla.model_smoothing import seconds as preap_smoothing
     self.kona_smoothing = kona_smoothing(self.CP)
     self.bolt_smoothing = bolt_smoothing(self.CP)
+    self.preap_smoothing = preap_smoothing(self.CP)
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
     self.hyundai_lateral_fault = LateralFaultLatch(self.CP.carFingerprint)
@@ -756,7 +758,7 @@ class Controls:
     from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
 
     lat_delay = (self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(v_ego, control_maximum(self)) +
-                 kona_tau + getattr(self, "bolt_smoothing", 0.))
+                 kona_tau + getattr(self, "bolt_smoothing", 0.) + getattr(self, "preap_smoothing", 0.))
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
       if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:

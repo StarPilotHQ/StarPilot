@@ -277,6 +277,9 @@ class SelfdriveD:
     self.requested_experimental_mode = False
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
+    from openpilot.starpilot.car.tesla.follow_dial import capable as tesla_dial_capable
+    self.tesla_dial_capable = tesla_dial_capable(self.CP)
+    self.tesla_dial_position = 0
     self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
     self.dm_lockout_set = False
@@ -848,12 +851,31 @@ class SelfdriveD:
     if getattr(self, 'toyota_dashboard_gap', False):
       self.update_toyota_dash_personality()
     elif self.CP.openpilotLongitudinalControl:
+      if getattr(self, 'tesla_dial_capable', False):
+        self.update_tesla_dial_personality()
       for sample, _ in samples:
         if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in sample.buttonEvents):
           self.personality = (self.personality - 1) % 3
           self.params.put('LongitudinalPersonality', self.personality)
           self.events.add(EventName.personalityChanged)
 
+
+  def update_tesla_dial_personality(self):
+    """Pre-AP stalk dial: a new position selects its personality. A setting changed elsewhere holds until the dial moves."""
+    from openpilot.starpilot.car.tesla.follow_dial import dial_personality
+    if not self.sm.valid['starpilotCarState']:
+      return
+    position = int(self.sm['starpilotCarState'].preapFollowDial)
+    personality = dial_personality(position)
+    if personality is None or position == self.tesla_dial_position:
+      return
+    first = self.tesla_dial_position == 0
+    self.tesla_dial_position = position
+    if personality != self.personality:
+      self.personality = self._personality_param = personality
+      self.params.put('LongitudinalPersonality', personality)
+      if not first:
+        self.events.add(EventName.personalityChanged)
 
   def update_toyota_dash_personality(self):
     now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()

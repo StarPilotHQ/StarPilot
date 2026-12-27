@@ -146,15 +146,6 @@ def input_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0) -
   return _message_at_age(sm, service, now_ns, after_frame, max_age_ns)
 
 
-def _follow_dial(message: Any | None) -> int:
-  """Tesla pre-AP stalk distance dial from a fresh starpilotCarState, 0 when absent."""
-  try:
-    position = int(message.preapFollowDial) if message is not None else 0
-  except (AttributeError, TypeError, ValueError):
-    return 0
-  return position if 1 <= position <= 7 else 0
-
-
 def display_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0) -> Any | None:
   """Allow a bounded UI frame gap without extending control-action freshness."""
   max_age_ns = 200_000_000
@@ -1023,7 +1014,6 @@ class RuntimeSnapshotAdapter:
                          extra_boost_mps2=extra_boost if (extra_boost_valid and display_car_valid and
                                                              not display_car.brakePressed) else 0.,
                          personality=list(Personality).index(persona),
-                         follow_dial=_follow_dial(drive_mode_source),
                          lead_detected=display_lead,
                          gas_pressed_override=bool(display_events is not None and any(
                            e.name == log.OnroadEvent.EventName.gasPressedOverride for e in display_events)),
