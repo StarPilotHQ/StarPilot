@@ -273,8 +273,12 @@ class TransportPauseFeedback(HondaTransportPause):
     tesla_cancel_health = bool(tesla_health_current and not cs.cruiseState.enabled and not cs.brakePressed and not cs.gasPressed and
       native is not None and native.observedMonoTime == self.lateral_native_ns and
       0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS)
+    ford_gas_cancel_health = bool(ford_cancel_health and ford_cancel_event and not cs.brakePressed and any(
+      event.name == log.OnroadEvent.EventName.gasPressedOverride and event.overrideLongitudinal and
+      not (event.immediateDisable or event.softDisable or event.userDisable)
+      for event in sm['onroadEvents']))
     health_before_grant = bool(((ford_withdrawal or classic_brake or tesla_health_current) and cs.brakePressed or volkswagen_withdrawal or
-      ford_cancel_health or tesla_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal) and
+      ford_cancel_health or tesla_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal or ford_gas_cancel_health) and
       native is not None and native.sourcePandaStatesMonoTime > 0 and
       native.sourcePandaStatesMonoTime < int(sm.logMonoTime['pandaStates']) and
       all(not slot.controlsAllowed for slot, config in zip(sm['pandaStates'], cp.safetyConfigs, strict=True)
