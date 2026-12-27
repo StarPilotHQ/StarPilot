@@ -137,7 +137,7 @@ def query_ioniq6_adas(can_recv: CanRecvCallable, can_send: CanSendCallable, requ
       return payload is not None and len(payload) in (0, 4)
     if request in (b"\x28\x01\x01", b"\x28\x00\x01") and response == bytes((0x68, request[1])):
       return payload == b""
-    if request == b"\x11\x01" and response == b"\x51\x01":
+    if request in (b"\x11\x01", b"\x11\x03") and response == bytes((0x51, request[1])):
       return payload is not None
     return False
   except Exception:

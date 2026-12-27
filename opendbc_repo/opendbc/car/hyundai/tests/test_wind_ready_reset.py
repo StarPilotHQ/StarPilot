@@ -75,11 +75,14 @@ class Vehicle:
       if request == b'\x3e\x80':
         continue
       self.requests.append(request)
-      if request == b'\x11\x01':
-        if self.scenario == 'reset_refused':
+      if request == b'\x11\x03':
+        answer = b'\x7f\x11\x12'
+      elif request == b'\x11\x01':
+        if self.scenario == 'reset_refused' or self.scenario == 'needs_session' and not self.session:
           answer = b'\x7f\x11\x22'
         else:
           answer = b'\x51\x01'
+          self.session = False
           self.boot_at = self.now + (6_000_000_000 if self.scenario == 'slow_boot' else 700_000_000)
       elif request in (b'\x10\x03', b'\x10\x01'):
         self.session = request == b'\x10\x03'
@@ -112,7 +115,7 @@ def update_sm(card, vehicle, command):
 
 
 @pytest.mark.parametrize('scenario', (
-  'accepted', 'braking', 'refused', 'reset_refused', 'slow_boot', 'still_transmitting', 'left_park_before', 'left_park_during',
+  'accepted', 'needs_session', 'braking', 'refused', 'reset_refused', 'slow_boot', 'still_transmitting', 'left_park_before', 'left_park_during',
   'cruise_fault', 'started_in_drive', 'disabled'))
 def test_ready_reset_takes_over_or_returns_to_factory_cruise(scenario):
   vehicle = Vehicle(scenario)
@@ -181,10 +184,14 @@ def test_ready_reset_takes_over_or_returns_to_factory_cruise(scenario):
         card.controls_update(state, command)
         if not owner.pending_target:
           break
-    taken = scenario in ('accepted', 'braking')
+    taken = scenario in ('accepted', 'needs_session', 'braking')
     assert owner.owner.phase is (Phase.OWNED if taken else Phase.STOCK_RESTART)
     assert card.CP.to_dict() == published and card.ci_initialized == taken
-    assert vehicle.requests.count(b'\x11\x01') == (scenario not in ('left_park_before', 'cruise_fault'))
+    resets = 0 if scenario in ('left_park_before', 'cruise_fault') else 2 if scenario in ('needs_session', 'reset_refused') else 1
+    assert vehicle.requests.count(b'\x11\x01') == resets
+    assert vehicle.requests.count(b'\x11\x03') == (scenario == 'reset_refused')
+    if scenario == 'reset_refused':
+      assert owner.replies == {'1101': '7f1122', '1003': '5003003201f4', '10031101': '7f1122', '10031103': '7f1112', '280101': '7f2822'}
     assert (vehicle.now - begin) / 1e9 < (21 if scenario == 'cruise_fault' else 6)
     if taken:
       assert vehicle.quiet and owner.reset_result == 'owned' and owner.reset_acknowledged
@@ -216,5 +223,6 @@ def test_ready_reset_takes_over_or_returns_to_factory_cruise(scenario):
     assert saved.get_bool('OnroadCycleRequested') and carnival_stock_hold().exists()
     assert not vehicle.sent and not vehicle.quiet and saved.get_bool('AlphaLongitudinalEnabled')
     assert (vehicle.now - waited >= 5_500_000_000) == owner.session_attempted
+    assert carnival_stock_hold().read_text() == (repr(owner.replies) if owner.replies else '')
     holder.close()
     carnival_stock_hold().unlink()

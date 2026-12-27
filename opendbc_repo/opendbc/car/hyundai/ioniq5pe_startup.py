@@ -463,6 +463,7 @@ class PEPendingStartup:
 
 class WindPendingStartup(PEPendingStartup):
   RESET_SECONDS = 5.
+  RESETS = ((False, 0x01), (True, 0x01), (True, 0x03))
   WAIT_SECONDS = 20.
   SESSION_EXPIRY_NS = 5_500_000_000
 
@@ -472,6 +473,9 @@ class WindPendingStartup(PEPendingStartup):
     self.reset_at = self.waiting_since = None
     self.reset_result = None
     self.reset_attempts = 0
+    self.resets = list(self.RESETS)
+    self.reset_acknowledged = False
+    self.replies = {}
     self.stock_monitor = None
     self.stock_floor_ns = 0
 
@@ -532,21 +536,33 @@ class WindPendingStartup(PEPendingStartup):
 
   def _reset_and_disable(self, ci):
     recv, send = self.callbacks
+    asked = label = None
 
     def observed(wait_for_one=False):
       packets = recv(wait_for_one=wait_for_one)
+      for packet in packets:
+        for address, data, bus in packet:
+          if asked is not None and (address, bus) == (0x738, 1) and 0 < data[0] < 8:
+            answer = bytes(data[1:1 + data[0]])
+            if answer[0] == asked[0] + 0x40 or answer[:2] == bytes((0x7f, asked[0])):
+              self.replies[label] = answer.hex()
       stamped = [(stamp, list(packet)) for packet in packets if (stamp := getattr(packet, 'log_mono_time_ns', 0)) > 0]
       if stamped:
         ci.update(stamped)
       return packets
 
-    def query(request, response):
+    def query(request, response, session=''):
+      nonlocal asked, label
+      asked, label = request, session + request.hex()
+      self.replies.setdefault(label, None)
       return self.exchange(observed, send, request, response, timeout=.06) is True
 
-    if self.reset_at is None:
+    if self.resets and not self.reset_acknowledged:
+      extended, kind = self.resets.pop(0)
       self.session_attempted = True
       self.reset_at = self.clock()
-      self.reset_acknowledged = query(b'\x11\x01', b'\x51\x01')
+      if not extended or query(b'\x10\x03', b'\x50\x03'):
+        self.reset_acknowledged = query(bytes((0x11, kind)), bytes((0x51, kind)), '1003' if extended else '')
       return False
     self.reset_attempts += 1
     if not query(b'\x10\x03', b'\x50\x03'):

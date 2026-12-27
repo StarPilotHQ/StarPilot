@@ -315,7 +315,10 @@ class Car(VehicleKeepalive):
             cp.alphaLongitudinalAvailable = True
           startup_requested = wind_available and alpha_long_allowed
           from openpilot.starpilot.car.hyundai import carnival_stock_hold
-          ready_reset = startup_requested and not carnival_stock_hold().exists()
+          hold = carnival_stock_hold()
+          ready_reset = startup_requested and not hold.exists()
+          if startup_requested and not ready_reset:
+            cloudlog.event("wind_ready_reset_refused", replies=hold.read_text())
         if cp.brand == 'subaru':
           from openpilot.starpilot.car.subaru.alpha_long import prepare_closed_course
           cp = prepare_closed_course(cp, alpha_long_allowed and not REPLAY)
@@ -1711,7 +1714,7 @@ class Car(VehicleKeepalive):
         mixed.commit_pending(self.CI, sources_current=sources, control_current=current and inactive)
         if wind_reset and mixed.reset_result is not None:
           cloudlog.event("wind_ready_reset", result=mixed.reset_result, attempts=mixed.reset_attempts,
-                         reset_acknowledged=getattr(mixed, 'reset_acknowledged', None), quiet_failure=mixed.quiet_failure)
+                         reset_acknowledged=mixed.reset_acknowledged, quiet_failure=mixed.quiet_failure, replies=mixed.replies)
         if wind_reset and not mixed.owner.active():
           self.publish_sendcan([], valid=False)
           return
@@ -1952,6 +1955,8 @@ class Car(VehicleKeepalive):
           from openpilot.starpilot.car.hyundai import carnival_stock_hold
           try:
             carnival_stock_hold().touch(mode=0o600)
+            if getattr(owner, 'replies', None):
+              carnival_stock_hold().write_text(repr(owner.replies))
           except OSError:
             cloudlog.exception("Cannot hold Carnival on stock cruise for this ignition")
             owner.stock_monitor = None
