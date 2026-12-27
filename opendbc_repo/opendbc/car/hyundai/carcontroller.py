@@ -177,6 +177,7 @@ class CarController(CarControllerBase):
     self.ev9_lead_inputs = None
     self.ev9_legacy_envelope = LegacyAngleEnvelope() if self.ev9_longitudinal is not None or self.pe_longitudinal is not None else None
     self.ev9_angle_filter = FirstOrderFilter(0.0, 0.2, DT_CTRL) if self.ev9_longitudinal is not None or self.pe_longitudinal is not None else None
+    self.wind_torque_filter = FirstOrderFilter(0.0, 0.1, DT_CTRL) if self.pe_longitudinal is not None and CP.carFingerprint == CAR.KIA_EV6_2025 else None
     self.ioniq6_accel_request = None
     self.ioniq6_lead_inputs = None
     self.torque_ev_scc_enabled = torque_ev_scc_eligible(CP)
@@ -749,7 +750,13 @@ class CarController(CarControllerBase):
       # Exact typed EV9 safety envelope is an additional bound, not a new tune.
       self.apply_angle_last = apply_steer_angle_limits_vm(angle, self.apply_angle_last, safety_speed, measured,
                                                         active, self.params, self.angle_vm)
-      self.angle_gain_last = angle_torque_reduction_gain(CS.out.steeringTorque, CS.out.vEgoRaw, active, self.angle_gain_last)
+      driver_torque = CS.out.steeringTorque
+      if self.wind_torque_filter is not None:
+        # the column sensor rings while the EPS turns the wheel
+        filtered_torque = self.wind_torque_filter.update(driver_torque)
+        if active and not CS.out.steeringPressed and abs(driver_torque) < self.params.STEER_THRESHOLD:
+          driver_torque = filtered_torque
+      self.angle_gain_last = angle_torque_reduction_gain(driver_torque, CS.out.vEgoRaw, active, self.angle_gain_last)
       if not active:
         self.ev9_angle_filter.x = self.apply_angle_last
       # Native checks health even for an inactive CB; do not emit stale measurements.
