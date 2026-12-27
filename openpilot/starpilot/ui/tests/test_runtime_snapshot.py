@@ -25,8 +25,10 @@ from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.shell import ShellMode
 
 
-NOW = 10_000_000_000
 BOOT_OFFSET_NS = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)) - time.monotonic_ns()
+# Some hosts measure monotonic time and the boot-time fallback from different
+# epochs. Keep the synthetic timestamp positive in both domains after sleep.
+NOW = 10_000_000_000 - min(0, BOOT_OFFSET_NS)
 
 
 class RuntimeSnapshotAdapter(NativeRuntimeSnapshotAdapter):
