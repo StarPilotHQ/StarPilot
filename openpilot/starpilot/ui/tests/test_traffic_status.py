@@ -22,11 +22,10 @@ from openpilot.starpilot.ui.onroad import OnroadView, axis_status_color
 from openpilot.starpilot.ui.presentation import FontRole, Profile
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter
 from openpilot.starpilot.ui.shell import ShellMode
-from openpilot.starpilot.ui.tests.test_runtime_snapshot import ui_fake, BOOT_OFFSET_NS
+from openpilot.starpilot.ui.tests.test_runtime_snapshot import BOOT_OFFSET_NS, NOW, ui_fake
 from openpilot.starpilot.ui.traffic_status import TrafficDisplayProjector
 
 
-NOW = 10_000_000_000
 BOOT = NOW + 2_000_000_000
 DRIVE = NOW - 1_000_000_000
 SESSION = 'a' * 32
