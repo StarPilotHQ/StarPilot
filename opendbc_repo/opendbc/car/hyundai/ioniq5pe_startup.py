@@ -23,7 +23,6 @@ class Phase(Enum):
   OWNED = 'owned'
   RESTORED = 'restored'
   ABORT = 'abort'
-  STOCK_RESTART = 'stock_restart'
 
 
 PE_REPLACED_ECAN = frozenset((0xCB, 0x12A, 0x1A0, 0x1E0, 0x1BA, 0x1E5, 0x160, 0x161,
@@ -72,8 +71,6 @@ def _configuration_bytes(cp):
 
 class PEPendingStartup:
   ready_source = PEReadySource
-  vehicle_ready = False
-  quiet_seconds = PARSER_TIMEOUT_PERIODS / STOCK_SCC_HZ
   first_replacement_ids = ((0x1A0, 1, 32), (0x100, 0, 24), (0xCB, 1, 24))
 
   @staticmethod
@@ -209,7 +206,7 @@ class PEPendingStartup:
 
     start = self.clock()
     self.quiet_failure = None
-    deadline = start + self.quiet_seconds
+    deadline = start + PARSER_TIMEOUT_PERIODS / STOCK_SCC_HZ
     while self.clock() < deadline:
       if self.clock() < start:
         self.quiet_failure = {'reason': 'clock_reversal'}
@@ -276,7 +273,7 @@ class PEPendingStartup:
     parser = ci.can_parsers[Bus.pt]
     accelerator = parser.message_states[parser.dbc.name_to_msg['ACCELERATOR'].address]
     ready = ci.CS.pe_ready.current(self.boot_clock(), self.prepared_floor_ns, accelerator.timeout_threshold)
-    if ready is not self.vehicle_ready:
+    if ready is not False:
       self.pending_target = False
       self.fault = 'PE Ready/unknown before takeover; abort published target without ECU mutation'
       self.owner.phase = Phase.ABORT
@@ -360,7 +357,7 @@ class PEPendingStartup:
   def after_state(self, *, ci, state, now_ns, control_enabled, control_current, pandas,
                   panda_log_ns, panda_recv_ns, panda_current):
     self.emission_current = False
-    if self.pending_target or self.owner.phase is Phase.STOCK_RESTART:
+    if self.pending_target:
       state.buttonEnable = False
       state.blockPcmEnable = True
       return
@@ -462,35 +459,9 @@ class PEPendingStartup:
 
 
 class WindPendingStartup(PEPendingStartup):
-  RESET_SECONDS = 5.
-  RESETS = ((False, 0x01), (True, 0x01), (True, 0x03))
-  WAIT_SECONDS = 20.
-  SESSION_EXPIRY_NS = 5_500_000_000
-
-  def __init__(self, *args, **kwargs):
-    super().__init__(*args, **kwargs)
-    self.ready_reset = False
-    self.reset_at = self.waiting_since = None
-    self.reset_result = None
-    self.reset_attempts = 0
-    self.resets = list(self.RESETS)
-    self.reset_acknowledged = False
-    self.replies = {}
-    self.stock_monitor = None
-    self.stock_floor_ns = 0
-
   def ready_source(self):
     self.wind_ready_observer = WindReadySource()
     return self.wind_ready_observer
-
-  def _ready_probe(self):
-    ready = super()._ready_probe()
-    observer = self.wind_ready_observer
-    if self.ready_reset and ready is True and observer.parked:
-      self.vehicle_ready = True
-      self.quiet_seconds = .4
-      return False
-    return ready
 
   def prepare(self, *, admission):
     prepared = super().prepare(admission=admission)
@@ -499,126 +470,13 @@ class WindPendingStartup(PEPendingStartup):
     return prepared
 
   def sources_current(self, ci, now_ns, *, floor_ns=None):
-    if self.pending_target and not self.vehicle_ready and ci.CS.out.accFaulted:
+    if self.pending_target and ci.CS.out.accFaulted:
       return False
     return super().sources_current(ci, now_ns, floor_ns=floor_ns)
-
-  def _restart_on_stock(self, ci, result):
-    self.reset_result = result
-    self.pending_target = False
-    if self.session_attempted:
-      try:
-        if self.diagnostic_admission() is True:
-          if self.takeover_attempted:
-            self._query(b'\x28\x00\x01', b'\x68\x00')
-          self._query(b'\x10\x01', b'\x50\x01')
-      except Exception:
-        pass
-    self.fault = None
-    self.owner.phase = Phase.STOCK_RESTART
-    self.stock_floor_ns = self.boot_clock()
-    self.stock_monitor = type(ci)(copy_cp(self.stock_cp))
-
-  def stock_restart_ready(self, can_list, now_ns):
-    if self.owner.phase is not Phase.STOCK_RESTART or self.closed or self.stock_monitor is None:
-      return False
-    state = self.stock_monitor.update(can_list)
-    expiry = self.SESSION_EXPIRY_NS if self.session_attempted else 0
-    if now_ns - self.stock_floor_ns < expiry or not state.canValid or state.canTimeout or state.cruiseState.enabled:
-      return False
-    parser = self.stock_monitor.can_parsers[Bus.pt]
-    scc = parser.message_states.get(parser.dbc.name_to_msg['SCC_CONTROL'].address)
-    if (scc is None or not scc.timestamps or scc.counter_fail >= MAX_BAD_COUNTER or
-        not self.stock_floor_ns + expiry < scc.timestamps[-1] <= now_ns or now_ns - scc.timestamps[-1] > 100_000_000):
-      return False
-    self.restored = True
-    return True
-
-  def _reset_and_disable(self, ci):
-    recv, send = self.callbacks
-    asked = label = None
-
-    def observed(wait_for_one=False):
-      packets = recv(wait_for_one=wait_for_one)
-      for packet in packets:
-        for address, data, bus in packet:
-          if asked is not None and (address, bus) == (0x738, 1) and 0 < data[0] < 8:
-            answer = bytes(data[1:1 + data[0]])
-            if answer[0] == asked[0] + 0x40 or answer[:2] == bytes((0x7f, asked[0])):
-              self.replies[label] = answer.hex()
-      stamped = [(stamp, list(packet)) for packet in packets if (stamp := getattr(packet, 'log_mono_time_ns', 0)) > 0]
-      if stamped:
-        ci.update(stamped)
-      return packets
-
-    def query(request, response, session=''):
-      nonlocal asked, label
-      asked, label = request, session + request.hex()
-      self.replies.setdefault(label, None)
-      return self.exchange(observed, send, request, response, timeout=.06) is True
-
-    if self.resets and not self.reset_acknowledged:
-      extended, kind = self.resets.pop(0)
-      self.session_attempted = True
-      self.reset_at = self.clock()
-      if not extended or query(b'\x10\x03', b'\x50\x03'):
-        self.reset_acknowledged = query(bytes((0x11, kind)), bytes((0x51, kind)), '1003' if extended else '')
-      return False
-    self.reset_attempts += 1
-    if not query(b'\x10\x03', b'\x50\x03'):
-      return False
-    self.started_at = self.clock()
-    self.takeover_attempted = True
-    return query(b'\x28\x01\x01', b'\x68\x01')
-
-  def _commit_ready(self, ci, *, sources_current, control_current):
-    from opendbc.car import structs
-
-    if (not self.pending_target or not self.owner.published or ci is not self.configured_ci or not self.prepared_for(ci.CP)):
-      raise RuntimeError('Wind takeover requires the sealed pending target')
-    now = self.clock()
-    if self.waiting_since is None:
-      self.waiting_since = now
-    state = ci.CS.out
-    if state.gearShifter != structs.CarState.GearShifter.park or not state.standstill:
-      self._restart_on_stock(ci, 'left_park')
-      return
-    if self.reset_at is not None and now - self.reset_at >= self.RESET_SECONDS:
-      self._restart_on_stock(ci, 'takeover_refused')
-      return
-    parser = ci.can_parsers[Bus.pt]
-    accelerator = parser.message_states[parser.dbc.name_to_msg['ACCELERATOR'].address]
-    ready = ci.CS.pe_ready.current(self.boot_clock(), self.prepared_floor_ns, accelerator.timeout_threshold)
-    if (sources_current is not True or control_current is not True or self.diagnostic_admission() is not True or
-        ready is not True or self.reset_at is None and state.accFaulted):
-      if now - self.waiting_since >= self.WAIT_SECONDS:
-        self._restart_on_stock(ci, 'inputs_unavailable')
-      return
-    try:
-      if not self._reset_and_disable(ci):
-        return
-      ack_floor_ns = self.boot_clock()
-      if not self._confirm_quiet(ci, ack_floor_ns):
-        raise RuntimeError(f'Wind reset takeover not quiet: {self.quiet_failure}')
-      self.owner.phase = Phase.OWNED
-      self.source_floor_ns = self.boot_clock()
-      self._tester()
-      self.check()
-      self.thread = self.thread_factory(target=self._loop, name='pe-startup-tester', daemon=True)
-      self.thread.start()
-      self.pending_target = False
-      self.reset_result = 'owned'
-    except Exception:
-      self.stop_event.set()
-      if self.thread is not None and getattr(self.thread, 'ident', None) is None:
-        self.thread = None
-      self._restart_on_stock(ci, 'takeover_failed')
 
   def commit_pending(self, ci, **kwargs):
     from opendbc.car import structs
 
-    if self.vehicle_ready:
-      return self._commit_ready(ci, **kwargs)
     state = ci.CS.out
     if state.gearShifter != structs.CarState.GearShifter.park or not state.standstill or state.brakePressed:
       raise RuntimeError('Wind takeover requires Park and standstill')

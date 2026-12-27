@@ -124,7 +124,7 @@ class ObservingCanRecv:
 
 
 def query_ioniq6_adas(can_recv: CanRecvCallable, can_send: CanSendCallable, request: bytes, response: bytes,
-                      *, ecan_bus: int = IONIQ6_ECAN_BUS, timeout: float = 0.15) -> bool:
+                      *, ecan_bus: int = IONIQ6_ECAN_BUS) -> bool:
   """Validate the service-specific positive response from 0x738 on E-CAN.
 
   DiagnosticSessionControl may include four P2/P2* timing bytes after 0x50 xx;
@@ -132,13 +132,11 @@ def query_ioniq6_adas(can_recv: CanRecvCallable, can_send: CanSendCallable, requ
   """
   try:
     query = IsoTpParallelQuery(can_send, can_recv, _ecan_bus(ecan_bus), [IONIQ6_ADAS_ADDR], [request], [response])
-    payload = query.get_data(timeout, total_timeout=0.25).get((IONIQ6_ADAS_ADDR, None))
+    payload = query.get_data(0.15, total_timeout=0.25).get((IONIQ6_ADAS_ADDR, None))
     if request in (b"\x10\x03", b"\x10\x01") and response == bytes((0x50, request[1])):
       return payload is not None and len(payload) in (0, 4)
     if request in (b"\x28\x01\x01", b"\x28\x00\x01") and response == bytes((0x68, request[1])):
       return payload == b""
-    if request in (b"\x11\x01", b"\x11\x03") and response == bytes((0x51, request[1])):
-      return payload is not None
     return False
   except Exception:
     return False
