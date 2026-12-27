@@ -3,6 +3,7 @@ import argparse
 import math
 import os
 import subprocess
+import tempfile
 
 
 LARGE_TEXT_FILES = frozenset((
@@ -40,13 +41,18 @@ def binary_files(filenames: list[str]) -> set[str]:
   if not filenames:
     return set()
 
-  result = subprocess.run(
-    ("git", "check-attr", "text", "-z", "--stdin"),
-    input="\0".join(filenames),
-    check=True,
-    capture_output=True,
-    text=True,
-  )
+  # Git can fill the output pipe while the parent is still writing paths
+  # on macOS. Give Git a complete input file so both sides can make progress.
+  with tempfile.TemporaryFile() as paths:
+    paths.write(os.fsencode("\0".join(filenames)))
+    paths.seek(0)
+    result = subprocess.run(
+      ("git", "check-attr", "text", "-z", "--stdin"),
+      stdin=paths,
+      check=True,
+      capture_output=True,
+      text=True,
+    )
   fields = result.stdout.rstrip("\0").split("\0") if result.stdout else []
   return {fields[i] for i in range(0, len(fields), 3) if fields[i + 2] == "unset"}
 

@@ -1,5 +1,7 @@
+from contextlib import chdir
 import importlib.util
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -56,6 +58,15 @@ class LargeFilePolicyTest(unittest.TestCase):
     self.assertEqual(self.check(name, 100 * 1024 * 1024 + 1), 1)
     self.assertEqual(self.check(name, 350000, pointer=True), 1)
     self.assertEqual(self.check('openpilot/starpilot/galaxy/web/css/arbitrary.css', 350000), 1)
+
+  def test_git_attributes_for_large_path_list(self):
+    # Both the NUL-separated input and Git's response exceed a pipe buffer.
+    with tempfile.TemporaryDirectory() as directory:
+      subprocess.run(['git', 'init', '-q'], cwd=directory, check=True)
+      Path(directory, '.gitattributes').write_text('*.png -text\n*.py text\n')
+      paths = [f'folder with spaces/resource {i}.png' for i in range(10000)]
+      with chdir(directory):
+        self.assertEqual(policy.binary_files(['first.py', *paths, 'last.py']), set(paths))
 
   def test_binary_classification_does_not_bypass_hard_guards(self):
     self.assertEqual(self.check('native.so', 500000, binary=True), 0)
