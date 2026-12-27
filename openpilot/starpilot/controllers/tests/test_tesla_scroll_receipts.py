@@ -7,7 +7,6 @@ None of this metadata ever creates, repeats or alters a speed action.
 """
 from dataclasses import replace
 import json
-import time
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -233,13 +232,13 @@ def test_can_stamped_ahead_of_the_boot_clock_or_too_old_is_not_decoded(rig):
 
 class Boot:
   """The boot clock card and the screen read, set by the test."""
-  CLOCK_BOOTTIME = time.CLOCK_BOOTTIME
+  CLOCK_BOOTTIME = object()
 
   def __init__(self, now):
     self.now = now
 
   def clock_gettime_ns(self, clock):
-    assert clock == time.CLOCK_BOOTTIME
+    assert clock is self.CLOCK_BOOTTIME
     return self.now
 
 
