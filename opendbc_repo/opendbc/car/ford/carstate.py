@@ -140,9 +140,9 @@ class CarState(CarStateBase):
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > CarControllerParams.STEER_DRIVER_ALLOWANCE, 5)
     ret.steerFaultTemporary = epas["EPAS_Failure"] == 1
     ret.steerFaultPermanent = epas["EPAS_Failure"] in (2, 3)
-    self.eps_module_stat = int(epas["SteMdule_D_Stat"])
-    self.eps_current_amps = float(epas["SteMdule_I_Est"])
-    self.eps_voltage_v = float(epas["SteMdule_U_Meas"])
+    self.eps_module_stat = int(epas.get("SteMdule_D_Stat", 2))
+    self.eps_current_amps = float(epas.get("SteMdule_I_Est", 0.0))
+    self.eps_voltage_v = float(epas.get("SteMdule_U_Meas", 0.0))
     ret.espDisabled = cp.vl["Cluster_Info1_FD1"]["DrvSlipCtlMde_D_Rq"] != 0  # 0 is default mode
     # the PSCM stops lane assist (LaActAvail_D_Actl -> 0) when ABS is active.
     # On Ford EVs (Mach-E / F-150 Lightning), blended regen/eBooster can briefly pulse AbsActv_B_Actl
