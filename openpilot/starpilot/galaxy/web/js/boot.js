@@ -1,9 +1,11 @@
 import { savedUpdateRestart } from "./update-restart.js"
 import { claimBootRetry, clearBootRetry, requestJson } from "./startup.js"
 import { bootScreenMode, dismissBootScreen, showBootScreen, showRestartScreen } from "./boot-screen.js"
+import { applyBrandDocument, brandPreference } from "./brand.js"
 
+applyBrandDocument()
 if (savedUpdateRestart()) showRestartScreen()
-const FAILURE = "Galaxy could not finish opening. Check your connection and try again."
+const failureMessage = () => `${brandPreference.current.appName} could not finish opening. Check your connection and try again.`
 let probe = null, sawOffline = false, opened = false, importFailed = false
 function reloadWhenBack() {
   if (probe !== null || opened) return
@@ -14,15 +16,15 @@ function reloadWhenBack() {
       if (opened) return
       if (online && (sawOffline || (importFailed && claimBootRetry()))) location.reload()
       else if (!online || !importFailed) { sawOffline ||= !online; reloadWhenBack() }
-      else showBootScreen("failed", FAILURE, true)
+      else showBootScreen("failed", failureMessage(), true)
     }), 3000)
 }
 function failed() {
   reloadWhenBack()
-  if (bootScreenMode() === "opening") showBootScreen("failed", FAILURE, true)
+  if (bootScreenMode() === "opening") showBootScreen("failed", failureMessage(), true)
 }
 const slow = setTimeout(() => {
-  if (bootScreenMode() === "opening") showBootScreen("opening", "Still opening Galaxy…", true)
+  if (bootScreenMode() === "opening") showBootScreen("opening", `Still opening ${brandPreference.current.appName}…`, true)
 }, 10000)
 const timer = setTimeout(failed, globalThis.StarPilotApp?.bluetooth?.() ? 120000 : 30000)
 // Local pages use their local origin; public pages use the authenticated tunnel.

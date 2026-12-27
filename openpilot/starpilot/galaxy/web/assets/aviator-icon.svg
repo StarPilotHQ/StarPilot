@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1a3d"/>
+      <stop offset="56%" stop-color="#0e74cc"/>
+      <stop offset="100%" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="42%">
+      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="squircle">
+      <path d="M80 0C119 0 137 0 149 11C160 23 160 41 160 80C160 119 160 137 149 149C137 160 119 160 80 160C41 160 23 160 11 149C0 137 0 119 0 80C0 41 0 23 11 11C23 0 41 0 80 0Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="160" height="160" fill="url(#sky)"/>
+    <rect width="160" height="160" fill="url(#glow)"/>
+    <!-- Soft back cumulus layer -->
+    <g fill="#e0f2fe" opacity="0.62">
+      <ellipse cx="22" cy="128" rx="34" ry="20"/>
+      <ellipse cx="58" cy="123" rx="38" ry="24"/>
+      <ellipse cx="104" cy="122" rx="40" ry="25"/>
+      <ellipse cx="142" cy="129" rx="34" ry="22"/>
+    </g>
+    <!-- Foreground sunlit cloud horizon -->
+    <g fill="#fff" opacity="0.95">
+      <ellipse cx="14" cy="142" rx="34" ry="22"/>
+      <ellipse cx="50" cy="138" rx="38" ry="24"/>
+      <ellipse cx="88" cy="135" rx="38" ry="26"/>
+      <ellipse cx="126" cy="139" rx="36" ry="24"/>
+      <ellipse cx="154" cy="144" rx="30" ry="21"/>
+      <rect x="0" y="140" width="160" height="22"/>
+    </g>
+    <!-- Aviator wings + comma medallion -->
+    <g transform="translate(8 30) scale(0.60)" fill="#fff">
+      <path d="M90 42 C82 32 70 28 54 28 L8 28 C14 38 22 44 36 44 L76 44 C82 44 86 46 89 50 Z"/>
+      <path d="M88 53 L32 53 C38 62 46 67 58 67 L84 67 C86 62 87 57 88 53 Z"/>
+      <path d="M86 72 L54 72 C60 80 68 84 79 84 L92 84 C89 80 87 76 86 72 Z"/>
+      <path d="M150 42 C158 32 170 28 186 28 L232 28 C226 38 218 44 204 44 L164 44 C158 44 154 46 151 50 Z"/>
+      <path d="M152 53 L208 53 C202 62 194 67 182 67 L156 67 C154 62 153 57 152 53 Z"/>
+      <path d="M154 72 L186 72 C180 80 172 84 161 84 L148 84 C151 80 153 76 154 72 Z"/>
+      <path fill-rule="evenodd" d="M120 22 A38 38 0 1 0 120 98 A38 38 0 1 0 120 22 Z M120 31 A29 29 0 1 1 120 89 A29 29 0 1 1 120 31 Z"/>
+      <path d="M114 43 L127 43 L127 59 C127 70 121 76 112 79 L110 72 C116 70 119 66 119 60 L114 60 Z"/>
+    </g>
+  </g>
+</svg>

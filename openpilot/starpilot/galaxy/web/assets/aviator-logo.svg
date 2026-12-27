@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">
+  <g fill="#fff">
+    <!-- Left swept pilot wing (3 feathers) -->
+    <path d="M90 42 C82 32 70 28 54 28 L8 28 C14 38 22 44 36 44 L76 44 C82 44 86 46 89 50 Z"/>
+    <path d="M88 53 L32 53 C38 62 46 67 58 67 L84 67 C86 62 87 57 88 53 Z"/>
+    <path d="M86 72 L54 72 C60 80 68 84 79 84 L92 84 C89 80 87 76 86 72 Z"/>
+    <!-- Right swept pilot wing (3 feathers, exact mirror) -->
+    <path d="M150 42 C158 32 170 28 186 28 L232 28 C226 38 218 44 204 44 L164 44 C158 44 154 46 151 50 Z"/>
+    <path d="M152 53 L208 53 C202 62 194 67 182 67 L156 67 C154 62 153 57 152 53 Z"/>
+    <path d="M154 72 L186 72 C180 80 172 84 161 84 L148 84 C151 80 153 76 154 72 Z"/>
+    <!-- Center circular medallion ring -->
+    <path fill-rule="evenodd" d="M120 22 A38 38 0 1 0 120 98 A38 38 0 1 0 120 22 Z M120 31 A29 29 0 1 1 120 89 A29 29 0 1 1 120 31 Z"/>
+    <!-- Signature comma emblem inside medallion -->
+    <path d="M114 43 L127 43 L127 59 C127 70 121 76 112 79 L110 72 C116 70 119 66 119 60 L114 60 Z"/>
+  </g>
+</svg>
