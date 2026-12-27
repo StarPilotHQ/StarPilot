@@ -4,7 +4,7 @@ import math
 import tempfile
 from unittest.mock import patch
 
-from openpilot.starpilot.longitudinal.enhanced_stop_braking import current_braking, distance_target, model_approach_target
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import current_braking, distance_target, model_approach_target, smooth_handoff_target
 
 BASE = 100_000_000_000
 NOW = BASE+1_000_000_000
@@ -61,6 +61,17 @@ class ForceStopBrakingTests(TestCase):
     self.assertEqual(distance_target(4.,0.,12.,-1.),-3.5)
     self.assertEqual(distance_target(0.,0.,0.,.5),0.)
 
+  def test_issue21c_walking_pace_final_foot_never_slams_min_accel(self):
+    # Issue #21c: at walking pace in the final foot (<= 0.6 m/s = 1.3 mph), 1/max(remaining, 0.01)
+    # must stay smoothly bounded at -1.25 m/s^2 instead of snapping to -3.5 m/s^2.
+    self.assertGreaterEqual(distance_target(0.6, -0.8, 0.52, 0.25, existing_brake=True), -1.25)
+    self.assertGreaterEqual(distance_target(0.6, 0.0, 0.50, 0.25, existing_brake=False), -1.25)
+    self.assertLessEqual(distance_target(0.6, -0.8, 0.52, 0.25, existing_brake=True), -0.4)
+    # Smoothly ramps authority back up between 0.6 and 1.8 m/s and retains full -3.5 m/s^2 at >= 1.8 m/s
+    mid = distance_target(1.2, 0.0, 0.50, 0.25, existing_brake=False)
+    self.assertAlmostEqual(mid, -2.375, places=4)
+    self.assertEqual(distance_target(1.8, 0.0, 0.50, 0.25, existing_brake=False), -3.5)
+
   def test_model_stop_handoff_softens_only_while_there_is_braking_reserve(self):
     speed, accel, delay = 15.2, -.88, .55
     distance = 87.
@@ -71,6 +82,57 @@ class ForceStopBrakingTests(TestCase):
     self.assertEqual(model_approach_target(target, -.91, speed, accel, distance, delay, None, .05), target)
     close = distance_target(speed, accel, 60., delay)
     self.assertEqual(model_approach_target(close, -.91, speed, accel, 60., delay, 0., .05), close)
+
+  def test_cycle14_smooth_handoff_target_progressive_slew_and_early_envelope(self):
+    # 1. Comfortable approach (should_stop=False): stays completely silent (None) so strong models stop cleanly.
+    self.assertIsNone(smooth_handoff_target(8.5, -2.0, 22.0, 0.20, -2.0, 0.05, should_stop=False))
+    # 2. Late-braking hot approach (v=10.1 m/s at 14.0 m): activates smooth early safety envelope instead of waiting for 4.5 m cliff!
+    early = smooth_handoff_target(10.1, -2.0, 14.0, 0.20, -2.2, 0.05, should_stop=False)
+    self.assertIsNotNone(early)
+    assert early is not None
+    self.assertLess(early, -2.2)
+    self.assertGreaterEqual(early, -2.2 - 3.4 * 0.05 - 1e-6)
+    # 3. Handoff at v >= 2.5 m/s (old slew-bypass bug): progressive jerk limit prevents 1-tick -2.60 -> -3.50 slam!
+    handoff = smooth_handoff_target(5.5, -2.6, 3.7, 0.20, -2.6, 0.05, should_stop=True)
+    self.assertIsNotNone(handoff)
+    assert handoff is not None
+    self.assertGreaterEqual(handoff, -2.6 - 4.5 * 0.05 - 1e-6)
+    self.assertGreater(handoff, -3.5)
+    # 4. FCW still retains immediate un-slewed emergency authority.
+    self.assertEqual(smooth_handoff_target(5.5, -2.6, 3.7, 0.20, -2.6, 0.05, should_stop=True, fcw=True), -3.5)
+
+  def test_cycle17_stop_sign_anti_pumping_ieee754_and_bidirectional_slew(self):
+    """Issue #24a: no IEEE-754 zero-collapse and bidirectional jerk limiting prevents 1 Hz brake pumping."""
+    # 1. IEEE-754 guard: speed + (-speed/delay)*delay == +1.4e-17 must never return 0.0 m/s^2.
+    for v_cm in range(6, 120):
+      v = v_cm * 0.01
+      cmd = distance_target(v, -v / 0.20 - 0.5, 3.0, 0.20, existing_brake=True)
+      self.assertLessEqual(cmd, -0.4)
+    # 2. Post-handoff upward brake release must be smoothly slew-limited (no -1.80 -> -0.17 dump).
+    up = smooth_handoff_target(1.8, -1.8, 4.4, 0.20, -1.8, 0.05, should_stop=True)
+    self.assertIsNotNone(up)
+    assert up is not None
+    self.assertLessEqual(up, -1.8 + 1.5 * 0.05 + 1e-6)
+    # 3. Approach envelope uses monotone kinematic demand (no a_ego feedback ON/OFF chatter).
+    v, d, a_real, a_kf, a_prev = 12.0, 32.0, 0.0, 0.0, 0.0
+    dt, q, on_off, was_on = 0.05, [0.0, 0.0, 0.0], 0, False
+    for _ in range(220):
+      if v <= 0.05:
+        break
+      should_stop = d <= 4.5
+      sh = smooth_handoff_target(v, a_kf, max(0.0, d * 0.93 - 0.15), 0.20, a_prev, dt, should_stop=should_stop)
+      if not should_stop and (sh is not None) != was_on:
+        on_off += 1
+      was_on = sh is not None
+      a_cmd = sh if (should_stop and sh is not None) else (min(-2.0, sh) if sh is not None else -2.0)
+      q.append(a_cmd)
+      a_real += (dt / (0.22 + dt)) * (q.pop(0) - a_real)
+      a_kf += (dt / (0.10 + dt)) * (a_real - a_kf)
+      v = max(0.0, v + a_real * dt)
+      d -= v * dt
+      a_prev = a_cmd
+    self.assertLessEqual(on_off, 2)
+    self.assertGreater(d, 0.0)
 
 
 class NativeForceStopBrakingTests(TestCase):

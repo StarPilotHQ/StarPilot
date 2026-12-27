@@ -40,7 +40,13 @@ class PersonalityAccelBoost:
         not np.isfinite(pos.t[-1]) or pos.t[-1] <= 0.0 or not np.isfinite(sm['carState'].vEgo)):
       self.reset()
       return output_a_target_e2e
-    plan_ahead = pos.x[-1] / pos.t[-1] - max(sm['carState'].vEgo, 1.0)
+    # Compare the 10 s vision horizon speed against the model's own initial vision speed velocity.x[0]
+    # when finite and sane (same reference frame as position.x), avoiding SUV/truck vision-speed scale
+    # bias (-0.4..-0.8 m/s on tall windshields) that otherwise falsely zeroes PLAN_GATE on open roads.
+    vel_x = sm['modelV2'].velocity.x
+    v_ego = float(sm['carState'].vEgo)
+    v_ref = float(vel_x[0]) if (len(vel_x) and np.isfinite(vel_x[0]) and abs(float(vel_x[0]) - v_ego) < 3.0) else v_ego
+    plan_ahead = pos.x[-1] / pos.t[-1] - max(v_ref, 1.0)
     self.plan_ahead_filter.update(plan_ahead)
     gate = np.interp(self.plan_ahead_filter.x, PLAN_GATE, [0.0, 1.0]) if curve_offset == 0.0 else 0.0  # clear road ahead, none while slowing for a curve
     self.bias_filter.x = min(self.bias_filter.x, bias * gate)  # drop at once when a slowdown shows up in the plan

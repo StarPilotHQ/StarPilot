@@ -6,12 +6,15 @@ import time
 
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.realtime import DT_MDL
+from openpilot.starpilot.curve_speed.extra_prefs import ESP_LATCH_NS, SLIPPERY_WEATHER_REDUCTION, read_ford_slippery_mode
+from openpilot.starpilot.curve_speed.map_preview import map_ahead_preview
 from openpilot.starpilot.curve_speed.runtime import Frame, INPUT_MAX_AGE_NS, MODEL_MAX_AGE_NS, Runtime
 from openpilot.starpilot.curve_speed.target import CurveProfile
 from openpilot.starpilot.lead_tracking import FILTER_THRESHOLD, FILTER_TIME_S, LeadDetector
 
 CLOCK_PAIR_MAX_SKEW_NS = 5_000_000
 LEAD_WARMUP_FRAMES = math.ceil(math.log(1 - FILTER_THRESHOLD) / math.log(1 - DT_MDL / (FILTER_TIME_S + DT_MDL)))
+FORD_CD6_FINGERPRINTS = frozenset(('LINCOLN_AVIATOR_MK2', 'FORD_EXPLORER_MK6'))
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -62,8 +65,8 @@ class CurveHost:
   """Planner-owned candidate/status shell; no Params writes or plan publication."""
 
   def __init__(self, document: object = None, *, enabled: bool = False, no_lead: bool = False,
-               clock_pair=clock_pair_ns, replay: bool = False):
-    self.runtime = Runtime(document, enabled=enabled, no_lead=no_lead)
+               clock_pair=clock_pair_ns, replay: bool = False, prior_scale: float = 1.0):
+    self.runtime = Runtime(document, enabled=enabled, no_lead=no_lead, prior_scale=prior_scale)
     self.clock_pair = clock_pair
     self.replay = replay
     self.boot_offset_ns: int | None = None
@@ -73,12 +76,20 @@ class CurveHost:
     self.lead_drive_id = 0
     self.previous_long_active = False
     self.previous_active_headway: float | None = None
+    self.slippery_enabled = True
+    self.esp_latch_until_ns = 0
+    self._ford_slippery_read_ns = -1_000_000_000
+    self._ford_slippery_active = False
+    self.active_weather_reduction = 0.0
 
   def _reset_leads(self) -> None:
     self.leads.reset()
     self.lead_samples = 0
     self.previous_long_active = False
     self.previous_active_headway = None
+    self.esp_latch_until_ns = 0
+    self._ford_slippery_active = False
+    self.active_weather_reduction = 0.0
 
   def sample(self, sm, CP, now_ns: int, *, drive_id: int = 0, event=None, follow_time_s: float | None = None,
              cruise_ceiling_mps: float | None = None):
@@ -92,6 +103,7 @@ class CurveHost:
       self._reset_leads()
     if drive_id:
       self.lead_drive_id = drive_id
+    pair = None
     if not self.replay:
       pair = self.clock_pair()
       if pair is None or any(type(value) is not int or value <= 0 for value in pair):
@@ -154,4 +166,39 @@ class CurveHost:
                                         observed.tracked is not None else None)
       except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
         self._reset_leads()
+    weather_reduction = 0.0
+    if self.slippery_enabled:
+      if frame.inputs_fresh and frame.ego_mps > 3.0:
+        try:
+          if bool(getattr(sm['carState'], 'espActive', False)):
+            self.esp_latch_until_ns = now_ns + ESP_LATCH_NS
+        except (KeyError, AttributeError, TypeError):
+          pass
+      if self.esp_latch_until_ns > now_ns + ESP_LATCH_NS:
+        self.esp_latch_until_ns = 0
+      if now_ns < self.esp_latch_until_ns:
+        weather_reduction = SLIPPERY_WEATHER_REDUCTION
+      if not self.replay and str(getattr(CP, 'carFingerprint', '')) in FORD_CD6_FINGERPRINTS:
+        if now_ns < self._ford_slippery_read_ns or now_ns - self._ford_slippery_read_ns >= 1_000_000_000:
+          self._ford_slippery_read_ns = now_ns
+          self._ford_slippery_active = read_ford_slippery_mode(now_ns)
+        if self._ford_slippery_active:
+          weather_reduction = max(weather_reduction, SLIPPERY_WEATHER_REDUCTION)
+    else:
+      self.esp_latch_until_ns = 0
+      self._ford_slippery_active = False
+    self.active_weather_reduction = weather_reduction
+    map_profile = None
+    map_speed_cap = None
+    if self.runtime.map_ahead_enabled and frame.inputs_fresh and frame.profile is not None:
+      boot_now_ns = pair[1] if (not self.replay and pair is not None) else None
+      eff_weather = max(self.runtime.weather_reduction, weather_reduction)
+      map_profile, map_speed_cap = map_ahead_preview(
+        sm, now_ns, boot_now_ns=boot_now_ns, model_ns=frame.model_ns,
+        comfort_scale=self.runtime.comfort_scale, weather_reduction=eff_weather,
+      )
+    if weather_reduction > 0.0 or map_profile is not None or map_speed_cap is not None:
+      frame = replace(frame, map_profile=map_profile, map_speed_cap_mps=map_speed_cap,
+                      map_speed_cap_scaled=(map_speed_cap is not None),
+                      weather_reduction=weather_reduction)
     return self.runtime.step(frame, event=event)

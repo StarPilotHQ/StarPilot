@@ -128,9 +128,9 @@ _BRAKING_PRESET_CURVES = {
 # its editable 10 mph grid; sampling named presets onto that grid is only for
 # first-use Custom conversion and graph previews, not runtime interpolation.
 FOLLOWING_PRESET_CURVES = {
-  "close": (1.25, 1.0),
-  "medium": (1.45, 1.2),
-  "far": (1.6, 1.4),
+  "close": (0.80, 0.85),
+  "medium": (1.10, 1.15),
+  "far": (1.40, 1.45),
   "traffic": (0.75, 1.6),
   "legacy_close": (1.25, 1.25),
   "legacy_medium": (1.45, 1.45),

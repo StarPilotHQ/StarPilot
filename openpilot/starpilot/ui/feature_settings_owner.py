@@ -104,6 +104,16 @@ from openpilot.starpilot.curve_speed.preferences import (
   DOCUMENT_LIMIT as CURVE_DOCUMENT_LIMIT, read_learning,
 )
 from openpilot.starpilot.curve_speed.actions import ACTION_KEYS as CURVE_ACTION_KEYS, apply_learning, learning_snapshot
+from openpilot.starpilot.curve_speed.extra_prefs import (
+  COMFORT_CHOICES as CURVE_COMFORT_CHOICES,
+  COMFORT_KEY as CURVE_COMFORT_KEY,
+  DEFAULT_COMFORT as CURVE_DEFAULT_COMFORT,
+  EXTRA_KEYS as CURVE_EXTRA_KEYS,
+  MAP_AHEAD_KEY as CURVE_MAP_AHEAD_KEY,
+  SLIPPERY_KEY as CURVE_SLIPPERY_KEY,
+  read_extra_prefs as read_curve_extra_prefs,
+  write_extra_prefs as write_curve_extra_prefs,
+)
 from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_cruise_capability
 
 
@@ -696,6 +706,9 @@ class FeatureSettingsOwner:
       return "0"
     if key in SLC_OFFSET_KEYS or key in ("ForceStopDistanceOffset", *ADVANCE_KEYS):
       return "0"
+    from openpilot.starpilot.longitudinal.lead_coast import FACTORY_FOLLOW_DEFAULTS
+    if key in FACTORY_FOLLOW_DEFAULTS:
+      return str(FACTORY_FOLLOW_DEFAULTS[key])
     value = self.params.get_default_value(key)
     return str(value) if value is not None else ""
 
@@ -984,6 +997,7 @@ class FeatureSettingsOwner:
       vehicle_cp = self.vehicle_params()
       curve_supported = feature_longitudinal_supported(vehicle_cp)
       learning = learning_snapshot(self.params)
+      extra = read_curve_extra_prefs(self.params)
       document_raw = self._raw(CURVE_DOCUMENT_KEY)
       dependencies = ((CURVE_DOCUMENT_KEY, document_raw),)
       if document_raw is None:
@@ -995,6 +1009,39 @@ class FeatureSettingsOwner:
                                  "Invalid saved learning; turn off without changing it" if not learning.valid else
                                  "Adjusts speed for curves while StarPilot controls acceleration and braking" if allowed and curve_supported else
                                  "Curve Speed control is not supported for this vehicle yet" if allowed else master_row.reason))
+      rows.append(FeatureRow(CURVE_COMFORT_KEY, "Cornering Comfort",
+                             extra.prefs.comfort if extra.valid else "Invalid saved value",
+                             extra.raw,
+                             CURVE_COMFORT_CHOICES if extra.valid else (),
+                             available=allowed and extra.readable,
+                             repair_value=CURVE_DEFAULT_COMFORT if extra.readable and not extra.valid else "",
+                             default_value=CURVE_DEFAULT_COMFORT,
+                             reason=("Saved preference unreadable or too large" if not extra.readable else
+                                     "Invalid saved value; select Normal to repair" if not extra.valid else
+                                     "Scales target cornering force for Curve Speed Controller and Gentle Curve Slowdown"
+                                     if allowed else "Unavailable with the current vehicle or feature settings")))
+      rows.append(FeatureRow(CURVE_SLIPPERY_KEY, "Slippery Road Slowdown",
+                             ("On" if extra.prefs.slippery else "Off") if extra.valid else "Invalid saved value",
+                             extra.raw,
+                             ("Off", "On") if extra.valid else (),
+                             available=allowed and extra.readable,
+                             repair_value="On" if extra.readable and not extra.valid else "",
+                             default_value="On",
+                             reason=("Saved preference unreadable or too large" if not extra.readable else
+                                     "Invalid saved value; select On to repair" if not extra.valid else
+                                     "Reduces cornering speed after ABS/ESC activity or in Ford Slippery and Deep Conditions drive modes"
+                                     if allowed else "Unavailable with the current vehicle or feature settings")))
+      rows.append(FeatureRow(CURVE_MAP_AHEAD_KEY, "Map-Ahead Curve Preview",
+                             ("On" if extra.prefs.map_ahead else "Off") if extra.valid else "Invalid saved value",
+                             extra.raw,
+                             ("Off", "On") if extra.valid else (),
+                             available=allowed and extra.readable,
+                             repair_value="On" if extra.readable and not extra.valid else "",
+                             default_value="On",
+                             reason=("Saved preference unreadable or too large" if not extra.readable else
+                                     "Invalid saved value; select On to repair" if not extra.valid else
+                                     "Uses active navigation routes and offline map advisories to slow early for blind curves"
+                                     if allowed else "Unavailable with the current vehicle or feature settings")))
       no_lead_row = self._bool_row(CURVE_NO_LEAD_KEY, "Pause while following a lead", allowed and learning.valid)
       rows.append(replace(no_lead_row, dependencies=dependencies,
                           reason=no_lead_row.reason if no_lead_row.value not in ("On", "Off") else
@@ -1015,6 +1062,14 @@ class FeatureSettingsOwner:
                              f"{learning.comfort:.2f} m/s²" if learning.has_samples and learning.comfort is not None else
                              "No learned samples" if learning.valid else "Unavailable",
                              reason="Saved calibration, not a live reading" if learning.valid else learning.reason))
+      rows.append(FeatureRow("curve_pretrain", "Learn from Recent Drives", "", learning.sources[0][1],
+                             available=parked and allowed and learning.pretrainable,
+                             reason=("Scans recent closed drive logs for manual cornering without a lead vehicle"
+                                     if parked and allowed and learning.pretrainable else
+                                     "Invalid saved learning; reset before pre-training" if not learning.valid else
+                                     "Park to pre-train from recent drives" if not parked else
+                                     "Saved learning is currently in use"),
+                             vehicle_fingerprint=self.vehicle_fingerprint(), dependencies=learning.sources))
       rows.append(FeatureRow("curve_reset", "Reset Saved Curve Learning", "", learning.sources[0][1],
                              available=parked and allowed and learning.resettable,
                              reason="" if learning.resettable else "No saved learning" if learning.valid and not learning.has_samples else
@@ -1352,8 +1407,9 @@ class FeatureSettingsOwner:
           elif category == "braking":
             default_curve = [TRAFFIC_CRUISE_BRAKE_MAGNITUDE] * len(ACCELERATION_SPEEDS_MPH)
           else:
+            from openpilot.starpilot.longitudinal.lead_coast import FACTORY_FOLLOW_DEFAULTS
             low = float(self.params.get_default_value("TrafficFollow"))
-            high = float(self.params.get_default_value("AggressiveFollow"))
+            high = float(FACTORY_FOLLOW_DEFAULTS.get("AggressiveFollow", self.params.get_default_value("AggressiveFollow")))
             default_curve = [low + (high - low) * min(speed * MPH_TO_MPS / 25.0, 1.0)
                              for speed in FOLLOWING_SPEEDS_MPH]
           for index, speed in enumerate(range(0, 91, 10)):
@@ -1529,6 +1585,32 @@ class FeatureSettingsOwner:
       return apply_cruise(self, request)
     if key.startswith("conditional:"):
       return self.conditional.apply(request)
+    if key in CURVE_EXTRA_KEYS:
+      if (not request.vehicle_fingerprint or request.related_source is not None or
+          request.display_unit or request.direction or request.dependencies):
+        return False
+      def authorized_extra() -> bool:
+        return self.vehicle_fingerprint() == request.vehicle_fingerprint and self.authority("long")
+      if not authorized_extra():
+        return False
+      extra = read_curve_extra_prefs(self.params)
+      if not extra.readable or extra.raw != request.expected:
+        return False
+      if key == CURVE_COMFORT_KEY:
+        if request.value not in CURVE_COMFORT_CHOICES:
+          return False
+        updated = replace(extra.prefs, comfort=request.value)
+      elif key == CURVE_SLIPPERY_KEY:
+        if request.value not in ("Off", "On"):
+          return False
+        updated = replace(extra.prefs, slippery=request.value == "On")
+      elif key == CURVE_MAP_AHEAD_KEY:
+        if request.value not in ("Off", "On"):
+          return False
+        updated = replace(extra.prefs, map_ahead=request.value == "On")
+      else:
+        return False
+      return write_curve_extra_prefs(self.params, updated, expected=request.expected, authorized=authorized_extra)
     if key in CURVE_ACTION_KEYS:
       if not request.confirmation or request.value != "confirm" or not request.vehicle_fingerprint:
         return False
@@ -1538,9 +1620,10 @@ class FeatureSettingsOwner:
       if not authorized():
         return False
       learning = learning_snapshot(self.params)
+      eligible = learning.resettable if key == "curve_reset" else learning.pretrainable
       if (not learning.readable or learning.sources != request.dependencies or
           learning.sources[0][1] != request.expected or
-          not learning.resettable):
+          not eligible):
         return False
       result = apply_learning(self.params, key, request.dependencies, authorized=authorized)
       return result.committed and result.reason == "saved"

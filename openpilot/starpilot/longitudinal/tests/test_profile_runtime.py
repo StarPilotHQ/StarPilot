@@ -66,7 +66,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     settings = read_traffic_settings(self.params)
     self.assertTrue(settings.valid)
     self.assertFalse(settings.profile_enabled)
-    for speed, expected in ((0.0, 0.75), (12.5, 1.0), (25.0, 1.25), (30.0, 1.25)):
+    for speed, expected in ((0.0, 0.75), (12.5, 0.775), (25.0, 0.80), (30.0, 0.80)):
       with self.subTest(speed=speed):
         tuning = resolve(settings, log.LongitudinalPersonality.aggressive, speed, self.cp, traffic_mode=True)
         assert tuning is not None
@@ -83,7 +83,7 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertAlmostEqual(required_float(tuning.acceleration_max), expected)
     host = ProfileHost(self.params)
     self.assertAlmostEqual(require_value(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
-                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 1.0)
+                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 0.775)
     self.assertIsNone(host.sample(1_010_000_000, log.LongitudinalPersonality.aggressive,
                                   12.5, self.cp, traffic_mode=None))
     self.assertIsNone(ProfileSmoother().sample(None, log.LongitudinalPersonality.standard, 0.05, traffic_mode=None))
@@ -256,11 +256,11 @@ class ProfileRuntimeTests(unittest.TestCase):
     self.assertIsNone(smoother.applied)
     ordinary = host.sample(1_020_000_000, log.LongitudinalPersonality.standard, 45 * 0.44704, self.cp, traffic_mode=False)
     assert ordinary is not None
-    self.assertAlmostEqual(ordinary.follow_seconds, 1.45)
+    self.assertAlmostEqual(ordinary.follow_seconds, 1.10)
     self.params.put('TrafficFollow', 0.5, block=True)
     half_second = host.sample(1_030_000_000, log.LongitudinalPersonality.standard, 12.5, self.cp, traffic_mode=True)
     assert half_second is not None
-    self.assertAlmostEqual(half_second.follow_seconds, 0.875)
+    self.assertAlmostEqual(half_second.follow_seconds, 0.65)
 
   def test_traffic_smoother_rejects_invalid_target_and_starts_from_native_personality(self):
     smoother = ProfileSmoother()
@@ -269,8 +269,8 @@ class ProfileRuntimeTests(unittest.TestCase):
     assert target is not None
     first = smoother.sample(target, log.LongitudinalPersonality.standard, 0.05, traffic_mode=True)
     assert first is not None
-    self.assertAlmostEqual(first.follow_seconds, 1.40)  # Ordinary standard starts at 1.45 s.
-    self.assertGreaterEqual(first.follow_seconds, min(1.45, target.follow_seconds))
+    self.assertAlmostEqual(first.follow_seconds, 1.10)  # Ordinary standard starts at 1.15 s.
+    self.assertGreaterEqual(first.follow_seconds, min(1.15, target.follow_seconds))
     invalid = ProfileTuning('traffic', 0.49, 1.0, 1.0, 1.0, 1.0, 1.0)
     self.assertIsNone(smoother.sample(invalid, log.LongitudinalPersonality.standard, 0.05,
                                       traffic_mode=True))
@@ -300,7 +300,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     else:
       self.fail('fresh Traffic OFF did not converge to the ordinary native profile')
     self.assertIsNone(smoother.applied)
-    self.assertAlmostEqual(previous, 1.45, delta=0.05)
+    self.assertAlmostEqual(previous, 1.15, delta=0.05)
 
     for _ in range(20):
       active = smoother.sample(traffic, log.LongitudinalPersonality.standard, 0.05, traffic_mode=True)
@@ -568,7 +568,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     # independently against the same native acados solver and message inputs.
     golden = {
       'ordinary': (0.9333333333333333, 0.9333333333333333, '0', 20.74389339004308),
-      'lead': (-2.7921389094943962, 0.9333333333333333, '1', 17.200449813861578),
+      'lead': (-2.559365962759345, 0.9333333333333333, '1', 17.47635003884678),
       'e2e': (-2.0, 1.4933333333333327, '4', 17.883714999983308),
       # Upstream #39574 preserves full braking during a force-decel request.
       'force': (-1.2, -1.2, '0', 19.159553191798594),
