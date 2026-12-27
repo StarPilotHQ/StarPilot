@@ -25,7 +25,9 @@ MIN_STD_SANITY_CHECK = 1e-5  # m or rad
 MAX_FILTER_REWIND_TIME = 0.8  # s
 MAX_SENSOR_TIME_DIFF = 0.1  # s
 YAWRATE_CROSS_ERR_CHECK_FACTOR = 30
-INPUT_INVALID_LIMIT = 2.0 # 1 (camodo) / 9 (sensor) bad input[s] ignored
+GYRO_CROSS_CHECK_RESET_COUNT = 150  # ~1.5 s @ 100 Hz consecutive bias-deadlock rejections (well after disengagement)
+GYRO_CROSS_CHECK_RESET_COOLDOWN = 10.0  # s minimum between gyro-bias deadlock filter resets
+INPUT_INVALID_LIMIT = 10.0  # 0.5 s of bad inputs at the 20 Hz reference rate
 INPUT_INVALID_RECOVERY = 10.0 # ~10 secs to resume after exceeding allowed bad inputs by one
 POSENET_STD_INITIAL_VALUE = 10.0
 POSENET_STD_HIST_HALF = 20
@@ -62,6 +64,8 @@ class LocationEstimator:
     self.car_speed = 0.0
     self.camodo_yawrate_distribution = np.array([0.0, 10.0])  # mean, std
     self.device_from_calib = np.eye(3)
+    self.gyro_cross_check_failures = 0
+    self.last_gyro_reset_t = -math.inf
 
     obs_kinds = [ObservationKind.PHONE_ACCEL, ObservationKind.PHONE_GYRO, ObservationKind.CAMERA_ODO_ROTATION, ObservationKind.CAMERA_ODO_TRANSLATION]
     self.observations = {kind: np.zeros(3, dtype=np.float32) for kind in obs_kinds}
@@ -69,6 +73,7 @@ class LocationEstimator:
 
   def reset(self, t: float | None, x_initial: np.ndarray = PoseKalman.initial_x, P_initial: np.ndarray = PoseKalman.initial_P):
     self.kf.init_state(x_initial, covs=P_initial, filter_time=t)
+    self.gyro_cross_check_failures = 0
 
   def _validate_sensor_source(self, source: log.SensorEventData.SensorSource):
     # some segments have two IMUs, ignore the second one
@@ -136,9 +141,25 @@ class LocationEstimator:
       gyro_camodo_yawrate_err = abs((meas[2] - gyro_bias[2]) - self.camodo_yawrate_distribution[0])
       gyro_camodo_yawrate_err_threshold = YAWRATE_CROSS_ERR_CHECK_FACTOR * self.camodo_yawrate_distribution[1]
       gyro_valid = gyro_camodo_yawrate_err < gyro_camodo_yawrate_err_threshold
+      gyro_norm = float(np.sqrt(meas.dot(meas)))
 
-      if np.sqrt(meas.dot(meas)) >= ROTATION_SANITY_CHECK or not gyro_valid:
+      if not math.isfinite(gyro_norm) or gyro_norm >= ROTATION_SANITY_CHECK:
+        self.gyro_cross_check_failures = 0
         return HandleLogResult.INPUT_INVALID
+      if not gyro_valid:
+        # Break cold-boot stale GYRO_BIAS Catch-22 deadlock (Comma 4 / mici; openpilot#36970, Issues #39/#40):
+        # if physically sane raw gyro disagrees with confident cameraOdometry for >= 1.5 s (well after
+        # safe disengagement at 0.5 s), reset the filter so GYRO_BIAS can re-converge without rebooting.
+        if self.camodo_yawrate_distribution[1] < 1.0:
+          self.gyro_cross_check_failures += 1
+          if (self.gyro_cross_check_failures >= GYRO_CROSS_CHECK_RESET_COUNT and
+              (sensor_time - self.last_gyro_reset_t) >= GYRO_CROSS_CHECK_RESET_COOLDOWN):
+            cloudlog.warning("Gyroscope cross-check deadlocked against stale gyro bias, resetting kalman filter")
+            self.last_gyro_reset_t = sensor_time
+            self.reset(sensor_time)
+        return HandleLogResult.INPUT_INVALID
+
+      self.gyro_cross_check_failures = 0
 
       gyro_res = self.kf.predict_and_observe(sensor_time, ObservationKind.PHONE_GYRO, meas)
       if gyro_res is not None:
@@ -320,10 +341,10 @@ def main():
 
           if res == HandleLogResult.TIMING_INVALID:
             cloudlog.warning(f"Observation {which} ignored due to failed timing check")
-            observation_input_invalid[which] += 1
+            observation_input_invalid[which] = min(observation_input_invalid[which] + 1, input_invalid_limit[which] + 1)
           elif res == HandleLogResult.INPUT_INVALID:
             cloudlog.warning(f"Observation {which} ignored due to failed sanity check")
-            observation_input_invalid[which] += 1
+            observation_input_invalid[which] = min(observation_input_invalid[which] + 1, input_invalid_limit[which] + 1)
           elif res == HandleLogResult.SUCCESS:
             observation_input_invalid[which] *= input_invalid_decay[which]
     else:
