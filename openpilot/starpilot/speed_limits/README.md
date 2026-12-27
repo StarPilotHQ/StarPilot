@@ -1,14 +1,23 @@
 # Speed Limit Controller
 
-SLC supplies a speed-limit cap beneath the driver's cruise SET. The planner uses
-the lower of SET and the accepted limit plus its configured offset, converted into
-physical-speed coordinates once. Accepting a limit never rewrites SET (one exception:
-the [Tesla set-speed rule](#tesla-set-speed-rule)). Native PCM
-cruise owns its setpoint; non-PCM software cruise and the dedicated Subaru software
-cruise mode retain their existing owners. Automatic SLC requires system longitudinal
-control. Lead, curve, stop and actuator safety constraints retain their existing owners.
+With system longitudinal control, SLC normally supplies a speed-limit cap beneath
+the driver's cruise SET. The planner uses the lower of SET and the accepted limit
+plus its configured offset, converted into physical-speed coordinates once.
+See [Hyundai factory ACC](#hyundai-factory-acc) and the [Tesla set-speed
+rule](#tesla-set-speed-rule) for cases where an accepted limit can change SET.
+Non-PCM software cruise and the dedicated Subaru software cruise mode retain their
+existing owners. Lead, curve, stop and actuator constraints retain their existing owners.
 SLC works with either the StarPilot or upstream longitudinal planner. The StarPilot planner
 eases braking after an overshoot past the cap; the upstream planner keeps its native response.
+
+## Hyundai factory ACC
+
+For an eligible Hyundai CAN-FD profile, turn on **SLC Cruise Adjustments** in
+Vehicle while parked. Then open **Speed Limit Controller** on the device or in
+Galaxy to set the switch and offsets. These are saved preferences. Vehicle startup
+must still admit the factory ACC adjustment path before it can request a change
+to SET. Factory ACC retains acceleration and braking. This does not require
+Alpha Longitudinal or expose the separate Match Speed Limit on Engage setting.
 
 ## Tesla set-speed rule
 
@@ -40,8 +49,7 @@ owns a software SET that is mirrored to the car, and SLC writes that SET instead
   current limit. If the preview is withdrawn before the car reaches it, acceptance returns to the
   road's limit and that is written back.
 
-With the switch off, and on every other car, none of this applies: SLC caps beneath SET as the
-rest of this document describes.
+With Tesla dashboard sync off, the normal Tesla speed cap applies.
 
 ## New limits and adoption
 

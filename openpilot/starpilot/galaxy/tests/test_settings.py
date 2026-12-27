@@ -177,6 +177,80 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.assertFalse(self.gateway.confirm(intent['intent'], self.session, self.generation))
     self.assertTrue(self.params.get_bool('AlwaysOnLateral'))
 
+  def test_factory_acc_slc_preferences_follow_vehicle_selection(self):
+    from openpilot.starpilot.car.hyundai.tests.test_stock_slc_actions import car_params
+
+    cp = car_params(False)
+    raw = cp.as_reader().as_builder().to_bytes()
+    self.context.value = AuthorityContext(True, cp, raw)
+    self.params.put_bool('IsMetric', True, block=True)
+
+    def controller(page):
+      return next(i for i, row in enumerate(page['rows']) if row['label'] == 'Speed Limit Controller')
+
+    page = self.page('slc')
+    self.assertFalse(page['rows'][controller(page)]['available'])
+    Path(self.params.get_param_path('SLCCruiseAdjustments')).write_bytes(b'invalid')
+    page = self.page('slc')
+    self.assertFalse(page['rows'][controller(page)]['available'])
+    self.params.put_bool('SLCCruiseAdjustments', True, block=True)
+    page = self.page('slc')
+    index = controller(page)
+    self.assertTrue(page['rows'][index]['available'])
+    self.assertIn('factory ACC', page['rows'][index]['reason'])
+    self.assertFalse(any(row['label'] == 'Match Speed Limit on Engage' for row in page['rows']))
+    offset = next(i for i, row in enumerate(page['rows']) if row['label'].endswith('offset'))
+    edit = self.gateway.preview(page['view'], offset, 0, self.session, self.generation, value=1)
+    before = self.params.get('SLCOffsetSchedule')
+    self.params.put_bool('SLCCruiseAdjustments', False, block=True)
+    self.assertFalse(self.gateway.confirm(edit['intent'], self.session, self.generation))
+    self.assertEqual(self.params.get('SLCOffsetSchedule'), before)
+
+    self.params.put_bool('SLCCruiseAdjustments', True, block=True)
+    page = self.page('slc')
+    index = controller(page)
+    intent = self.gateway.preview(page['view'], index, 0, self.session, self.generation, value='On')
+    self.params.put_bool('SLCCruiseAdjustments', False, block=True)
+    self.assertFalse(self.gateway.confirm(intent['intent'], self.session, self.generation))
+    self.assertFalse(self.params.get_bool('SpeedLimitController'))
+
+    self.params.put_bool('SLCCruiseAdjustments', True, block=True)
+    page = self.page('slc')
+    intent = self.gateway.preview(page['view'], controller(page), 0, self.session, self.generation, value='On')
+    self.assertTrue(self.gateway.confirm(intent['intent'], self.session, self.generation))
+    self.assertTrue(self.params.get_bool('SpeedLimitController'))
+    self.assertFalse(self.params.get_bool('AlphaLongitudinalEnabled'))
+    self.assertFalse(cp.openpilotLongitudinalControl)
+    self.assertEqual(cp.as_reader().as_builder().to_bytes(), raw)
+
+  def test_factory_acc_preferences_do_not_qualify_an_inactive_vehicle(self):
+    from openpilot.starpilot.car.hyundai.tests.test_stock_slc_actions import car_params
+
+    self.params.put_bool('SLCCruiseAdjustments', True, block=True)
+    self.params.put_bool('IsMetric', True, block=True)
+    for flag in ('notCar', 'dashcamOnly', 'passive'):
+      with self.subTest(flag=flag):
+        cp = car_params(True)
+        setattr(cp, flag, True)
+        self.context.value = AuthorityContext(True, cp, cp.as_reader().as_builder().to_bytes())
+        targets = [row for row in self.page('slc')['rows'] if row['label'] == 'Speed Limit Controller' or row['label'].endswith('offset')]
+        self.assertFalse(any(row['available'] for row in targets))
+
+  def test_factory_acc_slc_selected_profile_can_edit_saved_offsets(self):
+    from openpilot.starpilot.car.hyundai.tests.test_stock_slc_actions import car_params
+
+    cp = car_params(True)
+    raw = cp.as_reader().as_builder().to_bytes()
+    self.context.value = AuthorityContext(True, cp, raw)
+    self.params.put_bool('IsMetric', True, block=True)
+    page = self.page('slc')
+    index = next(i for i, row in enumerate(page['rows']) if row['label'].endswith('offset'))
+    self.assertTrue(page['rows'][index]['available'])
+    intent = self.gateway.preview(page['view'], index, 0, self.session, self.generation, value=1)
+    self.assertTrue(self.gateway.confirm(intent['intent'], self.session, self.generation))
+    self.assertFalse(cp.openpilotLongitudinalControl)
+    self.assertEqual(cp.as_reader().as_builder().to_bytes(), raw)
+
   def test_redneck_cruise_allows_slc_setup_before_next_startup(self):
     from opendbc.car.hyundai.interface import CarInterface
     from opendbc.car.hyundai.software_cruise import prepare, selected
