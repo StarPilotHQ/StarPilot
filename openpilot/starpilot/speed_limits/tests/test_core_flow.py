@@ -394,6 +394,26 @@ def test_driver_and_limit_changes_preserve_override_rules(drive, change, stopped
   assert tick(runtime, sm, cp, 4).result.ceiling.speed_mps == expected
 
 
+def test_auto_accepted_lower_speed_limit_clears_prior_pedal_override(drive):
+  # Issue #30 regression: with confirmation Off (auto-accept) and SPEED_REACHED pedal override,
+  # a previous gas tap must NOT permanently latch and ignore subsequent lower speed-limit signs.
+  sm, cp = drive
+  runtime = controller()
+  assert tick(runtime, sm, cp, 0).result.ceiling.speed_mps == 25.
+  sm['carState'].vEgo = sm['carState'].vEgoCluster = 27.
+  sm['carState'].gasPressed = True
+  assert tick(runtime, sm, cp, 1).result.ceiling.speed_mps == 27.
+  sm['carState'].gasPressed = False
+  held = tick(runtime, sm, cp, 2)
+  assert held.result.ceiling.speed_mps == 27.
+  assert held.message.slcState.driverOverrideActive
+  # Driving into a new lower 20 m/s zone auto-accepts and clears the prior pedal override immediately.
+  sm['slcDashboardObservation'].speedMps = 20.
+  lowered = tick(runtime, sm, cp, 3)
+  assert lowered.result.ceiling.speed_mps == 20.
+  assert not lowered.message.slcState.driverOverrideActive
+
+
 @pytest.mark.parametrize('mode', [PedalOverride.SPEED_REACHED, PedalOverride.SET_SPEED])
 def test_explicit_accept_blocks_override_until_the_held_pedal_is_released(drive, mode):
   sm, cp = drive
