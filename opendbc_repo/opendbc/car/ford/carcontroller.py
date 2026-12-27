@@ -2,8 +2,10 @@ import math
 import numpy as np
 from opendbc.car import ACCEL_MAX_TAKEOFF
 from opendbc.can import CANPacker
+from opendbc.bluepilot_lateral.core.values_ext import BP_ANGLE_LIMITS_100HZ, FORD_CD6_CARS
 from opendbc.bluepilot_lateral.hosts.starpilot.lateral import BluePilotLateral, FrameInputs  # BluePilot
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, apply_hysteresis, structs
+from opendbc.car.lateral import apply_std_steer_angle_limits
 from opendbc.car.ford import fordcan
 from opendbc.car.ford.aol import qualified as qualified_aol
 from opendbc.car.ford.stock_cruise import FordStockCruiseButton, qualified as stock_switch_qualified
@@ -253,16 +255,19 @@ class CarController(CarControllerBase):
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.camera, CS.buttons_stock_values, tja_toggle=True))
 
     ### lateral control ###
-    # send steer msg at 20Hz
+    # send steer msg at 20Hz (100Hz for CD6 Explorer MK6 / Lincoln Aviator MK2 whenever Panda
+    # latched ford_bp_100hz at startup, including mid-drive fallback if disable_BP_lat_UI flips).
+    cd6_100hz_latched = bool(self.bp.bp_lateral_allowed and self.CP.carFingerprint in FORD_CD6_CARS)
+    steer_step = 1 if cd6_100hz_latched else CarControllerParams.STEER_STEP
     if (self.frame % CarControllerParams.STEER_STEP) == 0 and self.CP.flags & FordFlags.LKA_STEERING:
       # Preserve the stock LMC heartbeat without requesting lateral action.
       can_sends.append(fordcan.create_lat_ctl_msg(self.packer, self.CAN, False, 0., 0., 0., 0.,
                                                   stock_lmc=CS.lateral_motion_control))
-    elif bp_active and (self.frame % CarControllerParams.STEER_STEP) == 0:  # BluePilot
+    elif bp_active and (self.frame % steer_step) == 0:  # BluePilot
       lat_sends, self.apply_curvature_last = self.bp.step_lateral(CC, CS, actuators, self.apply_curvature_last)
       can_sends.extend(lat_sends)
       self.lat_ui_owned |= CC.latActive
-    elif (self.frame % CarControllerParams.STEER_STEP) == 0:
+    elif (self.frame % steer_step) == 0:
       # Bronco and some other cars consistently overshoot curv requests
       # Apply some deadzone + smoothing convergence to avoid oscillations
       if self.CP.carFingerprint in (CAR.FORD_BRONCO_SPORT_MK1, CAR.FORD_F_150_MK14):
@@ -272,13 +277,22 @@ class CarController(CarControllerBase):
         apply_curvature = actuators.curvature
 
       # apply rate limits, curvature error limit, and clip to signal range
-      current_curvature = -CS.out.yawRate / max(CS.out.vEgoRaw, 0.1)
+      current_curvature = (
+        self.bp.inputs.get_current_curvature(CS) if cd6_100hz_latched
+        else (-CS.out.yawRate / max(CS.out.vEgoRaw, 0.1))
+      )
       # No blending at low speed due to lack of torque wind-up and inaccurate current curvature
       if CS.out.vEgoRaw > 9:
         apply_curvature = float(np.clip(apply_curvature, current_curvature - CarControllerParams.CURVATURE_ERROR,
                                         current_curvature + CarControllerParams.CURVATURE_ERROR))
-      apply_curvature = CarControllerParams.CURVATURE_LIMITS.apply_limits(apply_curvature, self.apply_curvature_last, CS.out.vEgoRaw,
-                                                                          0., CC.latActive, CarControllerParams.STEER_STEP)
+      if cd6_100hz_latched:
+        apply_curvature = apply_std_steer_angle_limits(
+          apply_curvature, self.apply_curvature_last, CS.out.vEgoRaw, 0., CC.latActive, BP_ANGLE_LIMITS_100HZ,
+        )
+      else:
+        apply_curvature = CarControllerParams.CURVATURE_LIMITS.apply_limits(
+          apply_curvature, self.apply_curvature_last, CS.out.vEgoRaw, 0., CC.latActive, CarControllerParams.STEER_STEP,
+        )
       self.apply_curvature_last = apply_curvature
       self.lat_ui_owned |= CC.latActive
 

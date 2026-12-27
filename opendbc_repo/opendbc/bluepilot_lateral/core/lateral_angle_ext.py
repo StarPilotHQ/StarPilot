@@ -41,7 +41,7 @@ from .lateral_curv_ext import LateralResult
 from .lane_center_trim import LaneCenterTrim
 from .values_ext import (
   ANGLE_GAIN_CAN, ANGLE_GAIN_CANFD_BOF, ANGLE_GAIN_CANFD_BOF_CARS, ANGLE_GAIN_CANFD_SUV, ANGLE_GAIN_CANFD_SUV_CARS,
-  BP_ANGLE_LIMITS, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
+  BP_ANGLE_LIMITS, BP_ANGLE_LIMITS_100HZ, FORD_CD6_CARS, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
 )
 from .values_ext import MODEL_T_IDXS
 from ..params.manifest import default, value
@@ -134,6 +134,11 @@ ANGLE_SETTINGS = (
 class LateralAngleExt:
   def __init__(self, CP, inputs, shared):
     self.CP = CP
+    self._is_cd6 = getattr(CP, 'carFingerprint', '') in FORD_CD6_CARS
+    self._steer_dt = DT_CTRL if self._is_cd6 else _STEER_DT
+    self._cadence_scale = self._steer_dt / _STEER_DT
+    self._stall_blip_frames = int(round(0.30 / self._steer_dt))
+    self._angle_limits = BP_ANGLE_LIMITS_100HZ if self._is_cd6 else BP_ANGLE_LIMITS
     # the user settings (updated from the host's params each frame), at their defaults until then
     for attr, key in ANGLE_SETTINGS:
       setattr(self, attr, default(key))
@@ -258,7 +263,7 @@ class LateralAngleExt:
     # On release, no jump seed: path_angle_last is 0, so the normal flow below ramps the command
     # back in through the soft ROC -- generous at human-turn speeds.
     self.angle_human_turn_active = self.shared.human_turn_detector.update(
-      True, CS.out.steeringPressed, CS.out.steeringAngleDeg)
+      True, CS.out.steeringPressed, CS.out.steeringAngleDeg, dt=self._steer_dt)
     if self.angle_human_turn_active:
       self.shared.path_angle_last = 0.0
       self.bp_path_angle_final = 0.0
@@ -298,12 +303,12 @@ class LateralAngleExt:
     # hand-off, while the car is straight and the command small, instead of waiting for the
     # reactive stall detector below to watch the car miss the next curve first.
     if CS.out.steeringPressed:
-      self.press_timer_s += _STEER_DT
+      self.press_timer_s += self._steer_dt
     else:
       if (self.press_timer_s >= _PRESS_BLIP_MIN_S and self.stall_blip_cooldown_s <= 0.0
           and self.stall_blip_frames_left <= 0
           and abs(self.shared.path_angle_last) < _BLIP_MAX_PATH_ANGLE):
-        self.stall_blip_frames_left = _STALL_BLIP_FRAMES
+        self.stall_blip_frames_left = self._stall_blip_frames
       self.press_timer_s = 0.0
 
     # Stall-blip pulse in progress: hold lateral inactive (mode 0, all-zero signals -- the same
@@ -397,7 +402,7 @@ class LateralAngleExt:
     # that same real-world trigger rate on this branch's actual 20Hz cadence; unscaled it fired at
     # 0.04 (1/m)/s, collapsing the model blend on mild straightening instead of genuine exits.
     # Same bug class and fix as _PSCM_SAT_UNWIND_RATE and _soft_roc above.
-    _desired_falling = abs(desired_curvature) < abs(self._desired_curvature_last) - 0.010
+    _desired_falling = abs(desired_curvature) < abs(self._desired_curvature_last) - (0.010 * self._cadence_scale)
     _on_exit_near_limit = not _kappa_entering and (_pscm_lim >= 1 or _in_hard_sat or _desired_falling)
     b_blend = float(clip(b * 0.25, 0.0, 1.0)) if _on_exit_near_limit else b
     requested_curvature = predicted_curvature * b_blend + desired_curvature * (1.0 - b_blend)
@@ -431,7 +436,7 @@ class LateralAngleExt:
     kappa_cmd = self.lane_center_trim.update(
       kappa_cmd, self.inputs.model, v_ego, self.enable_lane_positioning_ang,
       self.custom_path_offset_ang, self.lane_centering_strength_ang,
-      CC.latActive, self.lane_change)
+      CC.latActive, self.lane_change, dt=self._steer_dt)
 
     # BluePilot: clip kappa_cmd to current_curvature (measured, from yaw rate) +- CURVATURE_ERROR,
     # mirroring lateral_curv_ext.py's apply_ford_curvature_limits_ext exactly (same formula, same
@@ -473,14 +478,15 @@ class LateralAngleExt:
     # Hard saturation (_in_hard_sat): block increases AND rate-limit decreases to _PSCM_SAT_UNWIND_RATE.
     #   Without the decrease cap, model+planner drop path_angle at ~0.36 rad/s at a sharp apex,
     #   driving desired steering 30°+ ahead of actual while the PSCM is pinned, causing a snap when released.
+    _sat_unwind = _PSCM_SAT_UNWIND_RATE * self._cadence_scale
     if _in_hard_sat:
       _last = self.shared.path_angle_last
       _last_mag = abs(_last)
       _curr_mag = abs(path_angle)
       if _curr_mag > _last_mag:  # magnitude growing — block
         path_angle = _last
-      elif _last_mag - _curr_mag > _PSCM_SAT_UNWIND_RATE:  # decreasing too fast — rate-limit
-        _limited_mag = _last_mag - _PSCM_SAT_UNWIND_RATE
+      elif _last_mag - _curr_mag > _sat_unwind:  # decreasing too fast — rate-limit
+        _limited_mag = _last_mag - _sat_unwind
         path_angle = float(_limited_mag if _last >= 0 else -_limited_mag)
     elif _pscm_lim >= 1:  # LimitClose (F150/non-angle-mode only): block increases only
       path_angle = float(clip(path_angle, -abs(self.shared.path_angle_last), abs(self.shared.path_angle_last)))
@@ -496,7 +502,7 @@ class LateralAngleExt:
     # scaled x5 from the original [0.011, 0.011, 0.0085, 0.0018] to restore the same real-world rate
     # (63/63/49/10 deg/s at v=9-10/15/25) on this branch's actual 20Hz cadence. See ford.h's
     # FORD_PATH_ANGLE_LIMITS, which must mirror this scaling (x1.02 looser) to stay a true backstop.
-    _soft_roc = float(interp(v_ego, [9., 10., 15., 25.], [0.055, 0.055, 0.0425, 0.009]))
+    _soft_roc = float(interp(v_ego, [9., 10., 15., 25.], [0.055, 0.055, 0.0425, 0.009])) * self._cadence_scale
     _path_angle_pre_roc = path_angle
     path_angle = float(clip(path_angle,
                             self.shared.path_angle_last - _soft_roc,
@@ -529,7 +535,7 @@ class LateralAngleExt:
     # ROC (apply_std_steer_angle_limits)? kappa_cmd is already error-clipped above (same clip
     # curvature mode applies), so only the rate-of-change portion remains to simulate here.
     _equiv_curv_rl = apply_std_steer_angle_limits(kappa_cmd, self.sim_curvature_last, v_ego,
-                                                  CS.out.steeringAngleDeg, CC.latActive, BP_ANGLE_LIMITS)
+                                                  CS.out.steeringAngleDeg, CC.latActive, self._angle_limits)
     self.bp_curvature_rate_limited = bool(abs(_equiv_curv_rl - kappa_cmd) > 1e-9)
     self.sim_curvature_last = float(_equiv_curv_rl)
 
@@ -538,17 +544,17 @@ class LateralAngleExt:
     # clip's tolerance while the clip was actually binding for _STALL_HOLD_S accumulated seconds.
     # devLim flickers mid-stall (~63% duty on the diagnosis route), so off frames hold the
     # accumulator rather than resetting it; a closed gap or driver press ends the episode.
-    self.stall_blip_cooldown_s = max(0.0, self.stall_blip_cooldown_s - _STEER_DT)
+    self.stall_blip_cooldown_s = max(0.0, self.stall_blip_cooldown_s - self._steer_dt)
     _stall_gap = desired_curvature - current_curvature
     _stalled = (not CS.out.steeringPressed and not self.lane_change and v_ego > 9.0
                 and abs(_stall_gap) > _STALL_GAP_MIN
                 and abs(desired_curvature) > abs(current_curvature))
     if _stalled:
       if self.shared.bp_curvature_deviation_limited and self.stall_blip_cooldown_s <= 0.0:
-        self.stall_blip_hold_s += _STEER_DT
+        self.stall_blip_hold_s += self._steer_dt
       if (self.stall_blip_hold_s >= _STALL_HOLD_S and self.stall_blip_count < _STALL_MAX_BLIPS
           and abs(self.shared.path_angle_last) < _BLIP_MAX_PATH_ANGLE):
-        self.stall_blip_frames_left = _STALL_BLIP_FRAMES
+        self.stall_blip_frames_left = self._stall_blip_frames
         self.stall_blip_hold_s = 0.0
         self.stall_blip_count += 1
     else:

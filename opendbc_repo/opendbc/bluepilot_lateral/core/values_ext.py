@@ -35,6 +35,7 @@ FORD_HOST_ONLY_PLATFORMS: frozenset[str] = frozenset({
   "FORD_EDGE_MK2",     # StarPilot
   "FORD_MONDEO_MK5",   # BP7, StarPilot
   "FORD_TRANSIT_MK5",  # StarPilot
+  "LINCOLN_AVIATOR_MK2",
 })
 # No pinion geometry row, so no STEER_ANGLE_CURVATURE (the setting no-ops and the yaw source is kept):
 FORD_NO_PINION_PLATFORMS: frozenset[str] = frozenset({
@@ -59,7 +60,13 @@ FORD_PINION_GEOMETRY_INDEX = {
   "FORD_MONDEO_MK5": 10,
   "FORD_MUSTANG_MACH_E_MK1": 11,
   "FORD_RANGER_MK2": 12,
+  "LINCOLN_AVIATOR_MK2": 13,
 }
+
+FORD_CD6_CARS = frozenset({
+  "LINCOLN_AVIATOR_MK2",
+  "FORD_EXPLORER_MK6",
+})
 
 
 def ford_safety_param(CP: structs.CarParams, params_dict: dict[str, str]) -> int:
@@ -83,11 +90,14 @@ def ford_safety_param(CP: structs.CarParams, params_dict: dict[str, str]) -> int
     # The pinion-sourced measurement is a BP lateral feature: its wider error band and the
     # Python side's yaw-vs-pinion handling only line up on the BP path, so it is off whenever
     # BP lateral is off (ford_bp_init enforces the same on the panda).
+    geometry_index = FORD_PINION_GEOMETRY_INDEX.get(CP.carFingerprint)
     steer_angle_curvature = bp_lateral and startup_value(params_dict, "FordPrefSteerAngleCurvature")
-    if steer_angle_curvature:
-      geometry_index = FORD_PINION_GEOMETRY_INDEX.get(CP.carFingerprint)
-      if geometry_index is not None:
-        bits |= FordSafetyFlagsSP.STEER_ANGLE_CURVATURE | (geometry_index << FORD_PINION_GEOMETRY_SHIFT)
+    if steer_angle_curvature and geometry_index is not None:
+      bits |= FordSafetyFlagsSP.STEER_ANGLE_CURVATURE | (geometry_index << FORD_PINION_GEOMETRY_SHIFT)
+    elif bp_lateral and CP.carFingerprint in FORD_CD6_CARS and geometry_index is not None:
+      # Encode CD6 geometry index (Explorer=5, Aviator=13) without STEER_ANGLE_CURVATURE so Panda
+      # activates 100 Hz 0x3D3 limits while keeping stock yaw curvature unless pinion mode is enabled.
+      bits |= geometry_index << FORD_PINION_GEOMETRY_SHIFT
   return bits
 
 
@@ -119,6 +129,11 @@ BP_ANGLE_LIMITS = AngleSteeringLimits(
   0.02,  # Max curvature for steering command, m^-1
   _BP_ANGLE_RATE_UP,
   _BP_ANGLE_RATE_DOWN,
+)
+BP_ANGLE_LIMITS_100HZ = AngleSteeringLimits(
+  0.02,
+  ([5, 16, 25], [0.0005, 0.00024, 0.000016]),
+  ([5, 16, 25], [0.0005, 0.00028, 0.000036]),
 )
 
 
