@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { PlotsFeed, PlotsPage, PlotGraph, MAX_POINTS, appendPlotSample, chartGeometry, matchQuality, seriesPoints, validatePlotPayload } from '../web/js/plots.js'
+import { PlotsFeed, PlotsPage, PlotGraph, LivePlot, MAX_POINTS, appendPlotSample, chartGeometry, matchQuality, seriesPoints, validatePlotPayload } from '../web/js/plots.js'
 
 const values = () => ({ desiredLateralAccel: .2, actualLateralAccel: .18, desiredLongitudinalAccel: .3,
   actualLongitudinalAccel: .28, lateralP: .1, lateralI: .02, lateralD: null, lateralF: .08,
@@ -223,14 +223,31 @@ const render = compile(PlotsPage.template)
 const chart = chartGeometry([{ ...values(), at: 1000 }, { ...values(), desiredLateralAccel: .3, at: 2500 }],
   ['desiredLateralAccel', 'actualLateralAccel'])
 const context = { embedded: false, mode: 'local', status: 'current', data: payload(1), paused: false, advanced: false, error: '',
-  lateralChart: chart, longChart: chart, lateralTermsChart: chart, longTermsChart: chart,
+  history: [], statusLabel: 'Live',
   lateralQuality: { label: 'Good', detail: '8 samples' }, longQuality: { label: 'Fair', detail: '8 samples' },
   source: (source) => source, label: (number) => String(number), togglePause: () => {}, }
 const rendered = JSON.stringify(render(context, []))
 assert.match(rendered, /Lateral acceleration/)
 assert.match(rendered, /Longitudinal acceleration/)
 assert.match(rendered, /Good/)
-assert.match(rendered, /−1.5 s/)
+assert.match(rendered, /desiredLateralAccel/)
+assert.match(JSON.stringify(render({ ...context, advanced: true }, [])), /lateralD/)
+assert.equal(typeof compile(LivePlot.template), 'function')
+const filteredPlot = { ...LivePlot.data(), signals: { p: 'P', i: 'I', d: 'D', f: 'F' },
+  history: [{ at: 0, p: 10, i: 1, d: 2, f: 3 }, { at: 750, p: 8, i: 0, d: 1, f: 2 }] }
+const geometry = () => LivePlot.computed.chart.call(filteredPlot)
+const toggle = key => LivePlot.methods.toggle.call(filteredPlot, key)
+assert.equal(geometry().top, '10.00')
+toggle('p')
+assert.equal(geometry().top, '3.00')
+assert.deepEqual(geometry().paths.map(paths => paths.length), [0, 1, 1, 1])
+toggle('d')
+toggle('i')
+toggle('f')
+assert.deepEqual(geometry().paths.map(paths => paths.length), [0, 0, 0, 1])
+toggle('p')
+assert.equal(geometry().top, '10.00')
+assert.deepEqual(LivePlot.data().hidden, [])
 const graphRender = compile(PlotGraph.template)
 const graph = JSON.stringify(graphRender({ chart, title: 'Lateral acceleration history', terms: false, startLabel: null, endLabel: 'Latest' }, []))
 assert.match(graph, /0.30/)

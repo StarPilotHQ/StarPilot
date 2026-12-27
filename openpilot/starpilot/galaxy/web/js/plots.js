@@ -199,15 +199,66 @@ export const PlotGraph = {
   </svg>`,
 }
 
-export const PlotLegend = {
-  name: 'PlotLegend',
-  props: { items: { type: Array, required: true } },
-  template: `<ul class="gx-plot-legend" aria-hidden="true"><li v-for="item in items" :key="item[0]"><svg viewBox="0 0 28 8"><line x1="2" y1="4" x2="26" y2="4" :class="item[0]" /></svg>{{ item[1] }}</li></ul>`,
+export const LivePlot = {
+  name: 'LivePlot',
+  components: { PlotGraph, GxIconButton },
+  props: {
+    title: String, history: Array, signals: Object, terms: Boolean, status: String, unit: String,
+  },
+  data: () => ({ hidden: [], target: null }),
+  computed: {
+    chart() {
+      // Keep the original series slots for colors and dashes, but scale only visible lines.
+      const keys = Object.keys(this.signals)
+      const chart = chartGeometry(this.history, keys.filter(key => !this.hidden.includes(key)))
+      let index = 0
+      return { ...chart, paths: keys.map(key => this.hidden.includes(key) ? [] : chart.paths[index++]) }
+    },
+  },
+  methods: {
+    toggle(key) {
+      if (this.hidden.includes(key)) this.hidden = this.hidden.filter(item => item !== key)
+      else if (this.hidden.length < Object.keys(this.signals).length - 1) this.hidden.push(key)
+    },
+    expand() {
+      this.target = this.$refs.dialog
+      this.target.showModal()
+      this.$nextTick(() => this.target?.querySelector('button')?.focus())
+    },
+    restore() {
+      this.target = null
+      this.$nextTick(() => this.$refs.controls?.querySelector('button:last-child')?.focus())
+    },
+  },
+  template: `
+    <div class="gx-live-plot">
+      <dialog ref="dialog" class="gx-plot-full" :aria-label="title" @close="restore"></dialog>
+      <Teleport :to="target || 'body'" :disabled="!target">
+        <div v-if="target" class="gx-plot-heading">
+          <div><strong>{{ title }}</strong> · {{ unit }}<div class="gx-note">{{ status }}</div></div>
+          <GxIconButton label="Exit fullscreen" icon="bi-fullscreen-exit" @click="target.close()" />
+        </div>
+        <div class="gx-plot-area">
+          <div v-if="chart.valid" class="gx-plot-range"><span>{{ chart.top }}</span><span>{{ chart.bottom }}</span></div>
+          <PlotGraph :chart="chart" :terms="terms" :title="title" viewBox="48 18 576 114" preserveAspectRatio="none" />
+          <div v-if="chart.valid" class="gx-plot-time"><span>{{ chart.from }}</span><span>Latest</span></div>
+          <span v-else class="gx-plot-empty">No samples</span>
+        </div>
+        <div class="gx-plot-legend" ref="controls" role="group" :aria-label="title + ' series'">
+          <button v-for="(label, key, i) in signals" :key="key" type="button" :aria-pressed="!hidden.includes(key)"
+            :disabled="hidden.length === Object.keys(signals).length - 1 && !hidden.includes(key)" @click="toggle(key)">
+            <svg viewBox="0 0 28 8" aria-hidden="true"><line x1="2" y1="4" x2="26" y2="4"
+              :class="terms ? 'gx-plot-term-' + i : i === 0 ? 'gx-plot-desired' : 'gx-plot-actual'" /></svg>{{ label }}
+          </button>
+          <GxIconButton v-if="!target" :label="'Fullscreen: ' + title" icon="bi-fullscreen" @click="expand" />
+        </div>
+      </Teleport>
+    </div>`,
 }
 
 export const PlotsPage = {
   name: 'PlotsPage',
-  components: { GxState, PlotGraph, PlotLegend, GxIconButton },
+  components: { GxState, LivePlot, GxIconButton },
   props: { embedded: { type: Boolean, default: false }, active: { type: Boolean, default: true }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   data: () => ({ status: 'idle', data: null, history: [], error: '', paused: false, advanced: false }),
   created() { this.feed = new PlotsFeed({ publish: (update) => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
@@ -227,10 +278,10 @@ export const PlotsPage = {
   computed: {
     lateralQuality() { return matchQuality(this.history, 'desiredLateralAccel', 'actualLateralAccel', { minSpeed: 0.5, minDemand: 0.008, great: 0.15, good: 0.30, fair: 0.50, activeKey: 'lateralControlActive' }) },
     longQuality() { return matchQuality(this.history, 'desiredLongitudinalAccel', 'actualLongitudinalAccel', { minDemand: 0.05, great: 0.32, good: 0.52, fair: 0.78, activeKey: 'longitudinalControlActive', warnError: .52, severeError: .90 }) },
-    lateralChart() { return chartGeometry(this.history, ['desiredLateralAccel', 'actualLateralAccel']) },
-    longChart() { return chartGeometry(this.history, ['desiredLongitudinalAccel', 'actualLongitudinalAccel']) },
-    lateralTermsChart() { return chartGeometry(this.history, ['lateralP', 'lateralI', 'lateralD', 'lateralF']) },
-    longTermsChart() { return chartGeometry(this.history, ['longitudinalP', 'longitudinalI', 'longitudinalF']) },
+    statusLabel() {
+      return this.paused ? 'Paused' : this.data?.bootStabilizing ? 'Starting vehicle systems' : this.status === 'current' ? 'Live'
+        : this.status === 'stale' ? 'Reconnecting · last received values' : this.status === 'unavailable' ? 'Unavailable' : 'Connecting'
+    },
   },
   methods: {
     togglePause() { this.paused = !this.paused; this.feed.setPaused(this.paused) },
@@ -246,22 +297,24 @@ export const PlotsPage = {
       <template v-else>
         <div class="gx-plots__toolbar"><GxIconButton :label="paused ? 'Resume live plots' : 'Pause live plots'" :icon="paused ? 'bi-play-fill' : 'bi-pause-fill'" @click="togglePause" />
           <button type="button" class="gx-btn gx-btn--tonal" :aria-pressed="advanced" @click="advanced=!advanced">{{ advanced ? 'Hide' : 'Show' }} controller terms</button>
-          <span class="gx-plots__status" role="status">{{ paused ? 'Paused' : data?.bootStabilizing ? 'Starting vehicle systems' : status === 'current' ? 'Live' : status === 'stale' ? 'Reconnecting · last received values' : status === 'unavailable' ? 'Unavailable' : 'Connecting' }}</span></div>
+          <span class="gx-plots__status" role="status">{{ statusLabel }}</span></div>
         <p class="gx-note gx-plots__hint" role="status">{{ !paused && error ? error : 'Missing samples leave a gap in the graph.' }}</p>
         <div class="gx-plots__grid">
           <section class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-graph-up" aria-hidden="true"></i><span class="gx-section__title">Lateral Acceleration</span></div><p class="gx-note gx-plots__source">Desired / actual · m/s² · {{ source(data?.values?.lateralSource) }}</p>
-            <plot-graph :chart="lateralChart" title="Lateral acceleration history" /><PlotLegend :items="[['gx-plot-desired', 'Desired'], ['gx-plot-actual', 'Actual']]" />
+            <LivePlot :history="history" :status="statusLabel" title="Lateral acceleration" unit="m/s²" :signals="{ desiredLateralAccel: 'Desired', actualLateralAccel: 'Actual' }" />
             <dl class="gx-plots__readout"><div><dt>Desired</dt><dd>{{ label(data?.values?.desiredLateralAccel) }}</dd></div><div><dt>Actual</dt><dd>{{ label(data?.values?.actualLateralAccel) }}</dd></div></dl>
             <p class="gx-note gx-plots__source">Speed source: {{ source(data?.values?.speedSource) }}</p>
             <p class="gx-plots__match">30 s match: <strong>{{ !data || data?.bootStabilizing ? 'N/A' : lateralQuality.label }}</strong> · {{ data?.bootStabilizing ? 'Waiting for startup to settle' : status !== 'current' ? 'Last received window' : lateralQuality.detail }}</p></section>
           <section class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i><span class="gx-section__title">Longitudinal Acceleration</span></div><p class="gx-note gx-plots__source">Target / measured · m/s² · {{ source(data?.values?.longitudinalSource) }}; measured from {{ data?.values?.poseFresh ? 'device motion' : 'unavailable motion source' }}</p>
-            <plot-graph :chart="longChart" title="Longitudinal acceleration history" /><PlotLegend :items="[['gx-plot-desired', 'Target'], ['gx-plot-actual', 'Measured']]" />
+            <LivePlot :history="history" :status="statusLabel" title="Longitudinal acceleration" unit="m/s²" :signals="{ desiredLongitudinalAccel: 'Target', actualLongitudinalAccel: 'Measured' }" />
             <dl class="gx-plots__readout"><div><dt>Target</dt><dd>{{ label(data?.values?.desiredLongitudinalAccel) }}</dd></div><div><dt>Measured</dt><dd>{{ label(data?.values?.actualLongitudinalAccel) }}</dd></div></dl>
             <p class="gx-plots__match">30 s match: <strong>{{ !data || data?.bootStabilizing ? 'N/A' : longQuality.label }}</strong> · {{ data?.bootStabilizing ? 'Waiting for startup to settle' : status !== 'current' ? 'Last received window' : longQuality.detail }}</p></section>
           <section v-if="advanced" class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Lateral Controller Terms</span></div><p class="gx-note gx-plots__source">P / I / D / F · controller output units · {{ source(data?.values?.lateralTermsSource) }}</p>
-            <plot-graph :chart="lateralTermsChart" title="Lateral controller terms" :terms="true" /><PlotLegend :items="[['gx-plot-term-0', 'P'], ['gx-plot-term-1', 'I'], ['gx-plot-term-2', 'D'], ['gx-plot-term-3', 'F']]" /></section>
+            <LivePlot :history="history" :status="statusLabel" title="Lateral controller terms" unit="controller output" terms
+              :signals="{ lateralP: 'P', lateralI: 'I', lateralD: 'D', lateralF: 'F' }" /></section>
           <section v-if="advanced" class="gx-card gx-plots__panel gx-card--flush-header"><div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Longitudinal Controller Terms</span></div><p class="gx-note gx-plots__source">P / I / F · m/s² · {{ source(data?.values?.longitudinalTermsSource) }}</p>
-            <plot-graph :chart="longTermsChart" title="Longitudinal controller terms" :terms="true" /><PlotLegend :items="[['gx-plot-term-0', 'P'], ['gx-plot-term-1', 'I'], ['gx-plot-term-2', 'F']]" /></section>
+            <LivePlot :history="history" :status="statusLabel" title="Longitudinal controller terms" unit="m/s²" terms
+              :signals="{ longitudinalP: 'P', longitudinalI: 'I', longitudinalF: 'F' }" /></section>
         </div><p class="gx-note">Missing or stale sources are never plotted as zero.</p>
       </template>
     </div>`,

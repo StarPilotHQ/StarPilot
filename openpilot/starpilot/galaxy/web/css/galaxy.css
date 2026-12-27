@@ -887,7 +887,39 @@
   .gx-plots .gx-plot-term-2 { stroke-dasharray: 2 4; }
   .gx-plots .gx-plot-term-3 { stroke-dasharray: 10 4 2 4; }
   .gx-plot-legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: var(--sp-1) 0 0; padding: 0; list-style: none; color: var(--on-surface-variant); font-size: var(--fs-sm); }
-  .gx-plot-legend li { display: inline-flex; align-items: center; gap: 6px; }
+  .gx-plot-legend { align-items: center; gap: .3rem; }
+  .gx-plot-legend button[aria-pressed] {
+    display: inline-flex; align-items: center; gap: .3rem; min-height: 44px;
+    font: inherit; color: var(--on-surface); padding: 0 .4rem; cursor: pointer;
+    border-radius: .45rem; border: 1px solid var(--outline); background: var(--surface);
+  }
+  .gx-plot-legend button[aria-pressed="false"] { opacity: .55; text-decoration: line-through; background: transparent; }
+  .gx-plot-legend button:disabled { cursor: default; }
+  .gx-plot-legend .gx-icon-btn { margin-inline-start: auto; }
+  .gx-plot-area {
+    display: grid; grid-template-columns: minmax(3.5em, auto) 1fr; grid-template-rows: 1fr auto;
+    gap: .5rem; padding: .8rem .5rem .4rem 0; height: clamp(15rem, 34dvh, 24rem);
+    font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--on-surface-variant);
+  }
+  .gx-plot-area > svg { grid-area: 1 / 2; height: 100%; min-height: 0; min-width: 0; overflow: visible; border-radius: 0; }
+  .gx-plot-area .gx-plot-label { display: none; }
+  .gx-plot-range, .gx-plot-time, .gx-plot-heading { display: flex; justify-content: space-between; }
+  .gx-plot-range { grid-area: 1 / 1; flex-direction: column; align-items: end; margin-block: -.55em; }
+  .gx-plot-time { grid-area: 2 / 2; }
+  .gx-plot-empty { grid-area: 1 / 2; place-self: center; }
+  .gx-plot-heading { align-items: center; gap: .5rem; }
+  body:has(.gx-plot-full[open]) { overflow: hidden; }
+  .gx-plot-full[open] {
+    display: grid; grid-template-rows: auto minmax(8rem, 1fr) auto;
+    width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; border: none;
+    background: var(--background); color: var(--on-surface); font: inherit;
+    padding: max(.5rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right))
+             max(.5rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
+  }
+  .gx-plot-full .gx-plot-area { height: auto; grid-template-rows: minmax(0, 1fr) auto; }
+  .gx-plot-full .gx-plot-legend { justify-content: center; }
+  .gx-live-plot:has(dialog[open]) { min-height: clamp(15rem, 34dvh, 24rem); }
+  .gx-plot-full::backdrop { background: var(--background); }
   .gx-plots__panel .gx-plot-legend svg { width: 28px; height: 8px; min-height: 0; background: none; border-radius: 0; }
   .gx-plot-legend line { stroke-width: 2.5; stroke-linecap: round; }
   .gx-underlay {
