@@ -68,12 +68,12 @@ def test_manual_allowlist_and_actual_gearbox_source(candidate, source):
     fingerprint[bus][msg.address] = msg.size
   cp = CarInterface.get_params(candidate, fingerprint, [], False, False, False)
   expected = structs.CarParams.TransmissionType.automatic
-  if candidate in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022) and not any(addr in fingerprint[bus] for addr in (0x191, 0x1A3)):
+  if candidate in (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA) and not any(addr in fingerprint[bus] for addr in (0x191, 0x1A3)):
     expected = structs.CarParams.TransmissionType.manual
   elif 0x191 in fingerprint[bus] and candidate != CAR.ACURA_RDX:
     expected = structs.CarParams.TransmissionType.cvt
   assert cp.transmissionType == expected
-  assert MANUAL_TRANS_CARS == frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022))
+  assert MANUAL_TRANS_CARS == frozenset((CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.ACURA_INTEGRA))
 
 @pytest.mark.parametrize("candidate", (CAR.HONDA_CRV_SA, CAR.HONDA_ACCORD_9G))
 def test_named_188_automatic_source_uses_real_gear_decoder(candidate):
