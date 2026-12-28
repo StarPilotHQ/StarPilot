@@ -557,9 +557,9 @@ class FeatureSettingsOwner:
                         temp_prefix=".toyota-sng-").verified
 
   def _nav_head_capability(self):
-    from openpilot.starpilot.navigation.intent import corolla_routing
+    from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
     cp = self.vehicle_params()
-    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if corolla_routing(cp) else None
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None and corolla_eligible(cp) else None
 
   def _apply_nav_head(self, request, key="NavHeadDisplay"):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
