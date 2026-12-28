@@ -45,6 +45,43 @@ def blocked(root, state):
     return None
 
 
+def relationship_issues(installed, excluded=()):
+  """Return unsatisfied packages, including dependents, within each source's own namespace."""
+  if not any(p.get("depends") or p.get("conflicts") for p in installed):
+    return {}
+  active = {(p["source"], p["id"]): p for p in installed if p["enabled"] and p["kind"] != "Source"}
+  rejected = set(excluded)
+  problems = {}
+  visiting = set()
+  checked = set()
+
+  def check(key):
+    if key in checked:
+      return key not in problems
+    if key in visiting:
+      problems[key] = "Circular module dependency"
+      return False
+    visiting.add(key)
+    item = active[key]
+    for name, version in item.get("depends", {}).items():
+      dep = (key[0], name)
+      if dep not in active or dep in rejected or active[dep]["version"] != version or not check(dep):
+        problems.setdefault(key, f'Requires {name} {version} from the same source. Install and enable it first.')
+        break
+    for name in item.get("conflicts", []):
+      other = (key[0], name)
+      if other in active and other not in rejected:
+        problems[key] = f"Conflicts with {name}. Disable one of these packages first."
+        break
+    visiting.remove(key)
+    checked.add(key)
+    return key not in problems
+
+  for key in active.keys() - rejected:
+    check(key)
+  return problems
+
+
 def dependencies(item, git, target):
   required = item.get("requires", {})
   if required:
@@ -99,6 +136,10 @@ def check_revision(git, target, root=None):
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
+    elif (item.get("depends") or item.get("conflicts")) and api.get("Relationships") != 1:
+      reason, paths = "This release cannot check package dependencies", []
+    elif item.get("starboard") and api.get("StarBoard") != 1:
+      reason, paths = "This release does not support StarBoard layers", []
     elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
       reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
     elif item["kind"] == "Port" and "port" in item:
@@ -119,6 +160,11 @@ def check_revision(git, target, root=None):
       reason, paths = dependencies(item, git, target)
     if reason:
       conflicts.append({"source": item["source"], "id": item["id"], "name": item["name"], "reason": reason, "paths": paths[:6]})
+  excluded = {(row["source"], row["id"]) for row in conflicts}
+  affected = relationship_issues(enabled, excluded)
+  for item in enabled:
+    if reason := affected.get((item["source"], item["id"])):
+      conflicts.append({"source": item["source"], "id": item["id"], "name": item["name"], "reason": reason, "paths": []})
   path = root / "blocked.json"
   if not conflicts:
     path.unlink(missing_ok=True)

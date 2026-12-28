@@ -120,7 +120,33 @@ static void test_manual_mqb_startup_poll() {
   }
 }
 
+static void test_mqb_long_wakeup() {
+  for (uint16_t param : {9U, 25U, 41U, 0x49U, 0x59U, 0x69U}) {
+    const AolWritePlan lat{true, 1U, false};
+    aol_safety_health_t status{AOL_SAFETY_PROTOCOL_MAGIC, AOL_SAFETY_PROTOCOL_VERSION,
+                               1U, 0U, VOLKSWAGEN_LONG_AOL_PROFILE.mode, param, 1U};
+    const AolOutcome idle{true, status, "drive"};
+    assert(volkswagen_watch_long_request(true, true, lat, idle));
+    assert(volkswagen_watch_long_request(true, true, {true, 0U, false}, idle));
+    assert(!volkswagen_watch_long_request(false, true, lat, idle));
+    assert(!volkswagen_watch_long_request(true, false, lat, idle));
+    assert(!volkswagen_watch_long_request(true, true, {}, idle));
+    assert(!volkswagen_watch_long_request(true, true, {true, 3U, false}, idle));
+    assert(!volkswagen_watch_long_request(true, true, lat, {}));
+    assert(!volkswagen_watch_long_request(true, true, lat, {true, status, ""}));
+    status.request_mask = 3U;
+    assert(!volkswagen_watch_long_request(true, true, lat, {true, status, "drive"}));
+    status.request_mask = 1U;
+    status.safety_mode = VOLKSWAGEN_PQ_AOL_PROFILE.mode;
+    assert(!volkswagen_watch_long_request(true, true, lat, {true, status, "drive"}));
+    status.safety_mode = VOLKSWAGEN_STOCK_AOL_PROFILE.mode;
+    status.safety_param = 8U;
+    assert(!volkswagen_watch_long_request(true, true, lat, {true, status, "drive"}));
+  }
+}
+
 int main() {
+  test_mqb_long_wakeup();
   test_manual_mqb_startup_poll();
   for (uint32_t word = 0U; word <= 65535U; word++) {
     auto subaru = status();

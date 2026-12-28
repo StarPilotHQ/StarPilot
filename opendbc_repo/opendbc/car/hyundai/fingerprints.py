@@ -3,6 +3,7 @@ from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.values import CAR, CARNIVAL_2027_CAMERA_FW, EV6_2026_HDA2_CAMERA_FW, EV6_2026_HDA2_RADAR_FW
 
 Ecu = CarParams.Ecu
+SORENTO_MES_CAMERA_FW = b'\xf1\x00MQ4 MFC  AT MES LHD 1.01 1.04 99210-P2500 231127'
 
 # The existence of SCC or RDR in the fwdRadar FW usually determines the radar's function,
 # i.e. if it sends the SCC messages or if another ECU like the camera or ADAS Driving ECU does
@@ -146,6 +147,7 @@ FW_VERSIONS = {
   CAR.KIA_SORENTO_2024: {
     (Ecu.fwdCamera, 0x7c4, None): [
       b'\xf1\x00MQ4 MFC  AT AUS RHD 1.01 1.04 99210-P2550 231127',
+      SORENTO_MES_CAMERA_FW,
     ],
     (Ecu.fwdRadar, 0x7d0, None): [
       b'\xf1\x00MQ4_ RDR -----      1.00 1.01 99110-P2500         ',

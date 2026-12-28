@@ -66,7 +66,9 @@ class TestMqbHold(unittest.TestCase):
     control.actuators.accel = -0.8
     controller = CarController(DBC[cp.carFingerprint], cp)
     for mode, hold, expected in (("stopping", False, 1), ("stopping", True, 3), ("pid", True, 4)):
-      for veto in ("gas", "park", "inactive", None):
+      for veto in ("gas", "park", "brake", "inactive", None):
+        state.out.brakePressed = veto == "brake"
+        state.out.standstill = veto != "brake"
         state.esp_hold_confirmation = hold
         state.out.gasPressed = veto == "gas"
         state.out.parkingBrake = veto == "park"
@@ -368,6 +370,32 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
 
 
 class TestMqbEpsForwarding(unittest.TestCase):
+  def test_mqb_hud_resumes_on_first_owned_steering_frame(self):
+    for alpha in (False, True):
+      for aol in (False, True):
+        fingerprint = {bus: {} for bus in range(8)}
+        fingerprint[0][0xAD] = fingerprint[1][0xFD] = fingerprint[2][0x126] = 8
+        cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+        controller = CarController(DBC[cp.carFingerprint], cp)
+        if aol:
+          cp.safetyConfigs[-1].safetyParam |= 8
+          cp.alternativeExperience = 32
+        state = CarState(cp)
+        state.out = state.update(state.get_can_parsers(cp)).as_reader()
+        control = structs.CarControl()
+        hud_frames = []
+        for frame in range(51):
+          control.latActive = frame < 30
+          control.actuators.torque = 0. if 8 <= frame < 16 else .01
+          _, sent = controller.update(control.as_reader(), state, frame * 10_000_000)
+          if any(addr == 0x397 for addr, _, _ in sent):
+            hud_frames.append(frame)
+            if aol:
+              hca = next(data for addr, data, _ in sent if addr == 0x126)
+              self.assertTrue(int.from_bytes(hca, "little") >> 16 & 511)
+              self.assertTrue(hca[3] & 0x40)
+        self.assertEqual(hud_frames, [0, 16, 26] if aol else [0, 10, 20, 30, 40, 50])
+
   def test_gateway_eps_source_follows_steering_ownership(self):
     for alpha in (False, True):
       for aol in (False, True):
@@ -388,8 +416,9 @@ class TestMqbEpsForwarding(unittest.TestCase):
             state.out = cs.as_reader()
             control = structs.CarControl(latActive=active)
             control.actuators.torque = torque
-            controller.frame = 0
-            _, sent = controller.update(control.as_reader(), state, 1_000_000_000)
+            # Advance to the next HUD slot so each case exercises a due transmission.
+            controller.frame = ((controller.frame + controller.CCP.LDW_STEP - 1) // controller.CCP.LDW_STEP) * controller.CCP.LDW_STEP
+            _, sent = controller.update(control.as_reader(), state, 1_000_000_000 + controller.frame * 10_000_000)
             owns = active and torque != 0 and not (alpha and fault)
             self.assertEqual(sum(addr == 0x9F and bus == 2 for addr, _, bus in sent), int(not aol or owns))
             self.assertEqual(sum(addr == 0x397 and bus == 0 for addr, _, bus in sent), int(not aol or owns))
@@ -431,7 +460,8 @@ class TestVolkswagenMqbLeadIcon(unittest.TestCase):
     CP = CarInterface.get_params(CAR.VOLKSWAGEN_GOLF_MK7, {bus: {} for bus in range(8)}, [], True, False, False)
     controller = CarController(DBC[CP.carFingerprint], CP)
     controller.frame = controller.CCP.ACC_HUD_STEP * 200  # a frame that sends ACC_02, after the 1 s display delay
-    CS = SimpleNamespace(out=SimpleNamespace(gasPressed=False, parkingBrake=False, standstill=False, cruiseState=SimpleNamespace(available=True),
+    CS = SimpleNamespace(out=SimpleNamespace(gasPressed=False, parkingBrake=False, brakePressed=False, standstill=False,
+                                             cruiseState=SimpleNamespace(available=True),
                                              accFaulted=False, steeringPressed=False, steeringTorque=0.0, vEgo=10.0, vEgoRaw=10.0),
                          upscale_lead_car_signal=upscale, ldw_stock_values={}, gra_stock_values={"COUNTER": 0},
                          acc_type=0, esp_hold_confirmation=False, eps_stock_values={}, stock_acc_lead_index=0)

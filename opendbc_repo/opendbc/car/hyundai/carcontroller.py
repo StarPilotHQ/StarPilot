@@ -1044,8 +1044,9 @@ class CarController(CarControllerBase):
             self.CP, CS.out.brakePressed, CC.latActive, stock_fallback=self.gv70_stock_fallback):
           # Here we send ACC message to cancel, not buttons. Don't delay
           if self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
-            can_sends.append(hyundaicanfd.create_acc_cancel(self.packer, self.CP, self.CAN, CS.cruise_info))
-            self.last_button_frame = self.frame
+            if not (self.CP.carFingerprint == CAR.KIA_SORENTO_2024 and lka_steering):
+              can_sends.append(hyundaicanfd.create_acc_cancel(self.packer, self.CP, self.CAN, CS.cruise_info))
+              self.last_button_frame = self.frame
           elif self.cancel_counter > CANCEL_BUTTON_DELAY_FRAMES:
             can_sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.CANCEL))
 

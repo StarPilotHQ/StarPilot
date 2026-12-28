@@ -304,7 +304,7 @@ class Car(VehicleKeepalive):
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
         startup_requested = alpha_long_allowed
-        if candidate == HYUNDAI_CAR.KIA_CARNIVAL_2025 and not REPLAY:
+        if candidate in (HYUNDAI_CAR.KIA_CARNIVAL_2025, HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN) and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
           cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
@@ -1685,9 +1685,16 @@ class Car(VehicleKeepalive):
             (not CS.standstill or CS.gearShifter != car.CarState.GearShifter.park)):
           self.publish_sendcan([], valid=False)
           return
+        request_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
+        if classic.outcome is Outcome.PENDING:
+          self.publish_sendcan([], valid=False)
+          return
         if classic.outcome is Outcome.STOCK_RESTART_PENDING:
-          cloudlog.error("Carnival ADAS rejected Alpha Long (0x22), waiting for factory cruise in Park")
+          if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025:
+            from openpilot.starpilot.car.hyundai import carnival_request_snapshot
+            self.carnival_request = carnival_request_snapshot(CS, getattr(self, "_deferred_radar_can", None), request_ns)
+          cloudlog.error("Carnival takeover unconfirmed, waiting for factory cruise in Park")
           self.publish_sendcan([], valid=False)
           return
       elif mixed is not None and mixed.pending_target:
@@ -1931,6 +1938,8 @@ class Car(VehicleKeepalive):
     if self.vehicle_startup.owner is not None:
       self.vehicle_startup.maintain(configured=self.startup_panda_configured())
       owner = self.vehicle_startup.owner
+      if getattr(owner, 'carnival_can', None) is not None:
+        owner.observe_carnival_can(self._deferred_radar_can, time.clock_gettime_ns(time.CLOCK_BOOTTIME), CS)
       if not self.ci_initialized and getattr(owner, 'stock_monitor', None) is not None:
         if (owner.stock_restart_ready(self._deferred_radar_can, time.clock_gettime_ns(time.CLOCK_BOOTTIME)) and
             self.startup_diagnostic_admission()):
@@ -1942,6 +1951,13 @@ class Car(VehicleKeepalive):
             cloudlog.exception("Cannot hold Carnival on stock cruise for this ignition")
             owner.stock_monitor = None
           else:
+            if getattr(self, "carnival_request", None):
+              try:
+                with carnival_stock_hold().open("r+") as hold:
+                  hold.write(self.carnival_request)
+                  hold.truncate()
+              except OSError:
+                cloudlog.exception("Cannot record Carnival refusal context")
             self.params.put_bool("OnroadCycleRequested", True, block=True)
             owner.stock_monitor = None
     self.state_publish(CS, RD)

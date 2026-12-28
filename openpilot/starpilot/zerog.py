@@ -49,6 +49,11 @@ def read_state(root):
   state = json.loads(path.read_bytes())
   if type(state) is not dict or not EMPTY.keys() <= state.keys() <= EMPTY.keys() | {"hidden", "native"}:
     raise ValueError("Unknown ZeroG state format")
+  if (type(state["active"]) is not dict or type(state.get("native", {})) is not dict or
+      any(type(items) is not list or not all(isinstance(v, str) for v in items) for items in (state["sources"], state.get("hidden", []))) or
+      type(state["installed"]) is not list or any(type(i) is not dict or type(i.get("enabled")) is not bool or
+      not all(isinstance(i.get(k), str) for k in ("id", "source", "name", "kind")) for i in state["installed"])):
+    raise ValueError("Damaged ZeroG package list")
   if safe_mode(root):
     for item in state["installed"]:
       item["enabled"] = False
@@ -105,9 +110,23 @@ def themed(document, root=ROOT):
   from openpilot.starpilot.ui.onroad_customization import validate_document
   try:
     theme = active(root).get("theme.json")
-    if not theme:
+    layers = active(root).get("starboard", [])
+    if not theme and not layers:
       return document
-    merged = validate_document({**document, **{k: theme[k] for k in ("palette", "widgetColors", "roadColors") if k in theme}})
+    merged = {**document, **{k: theme[k] for k in ("palette", "widgetColors", "roadColors") if theme and k in theme}}
+    for layer in layers:
+      if "palette" in layer:
+        merged["palette"] = {**merged["palette"], **layer["palette"]}
+      for key in ("roadColors", "widgetColors"):
+        if key not in layer:
+          continue
+        profiles = dict(merged[key])
+        for profile, overrides in layer[key].items():
+          if key == "widgetColors":
+            overrides = {name: {**profiles[profile].get(name, {}), **colors} for name, colors in overrides.items()}
+          profiles[profile] = {**profiles[profile], **overrides}
+        merged[key] = profiles
+    merged = validate_document(merged)
     if sticker := asset("sticker.png", root):
       merged["zeroGSticker"] = str(sticker)
     return merged
@@ -124,7 +143,11 @@ def start_attempt(root):
     sync_dir(root)
   if safe_mode(root):
     return ""
-  state = read_state(root)
+  try:
+    state = read_state(root)
+  except (ValueError, RecursionError):
+    request_safe_mode(root)
+    return ""
   if not state["active"] and not any(i.get("slot") and i["enabled"] for i in state["installed"]):
     return ""
   token = secrets.token_hex(16)

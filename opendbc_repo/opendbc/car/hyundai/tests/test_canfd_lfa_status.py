@@ -1304,8 +1304,9 @@ def test_sportage_standby_profile_keeps_display_and_native_authority(panda_type,
   assert ci.CS.stock_lfa_status.sportage_hybrid_handoff
 
 
-@pytest.mark.parametrize('failure', (None, 'host', 'eps', 'camera', 'counter', 'crc', 'inactive', 'early', 'late', 'wrong_profile'))
-def test_ev6_stock_camera_release_requires_continuous_healthy_steering(clock, failure):
+@pytest.mark.parametrize('delay_ms', (70, 80, 100, 110, 120, 140, 150, 160))
+@pytest.mark.parametrize('failure', (None, 'host', 'eps', 'camera', 'counter', 'crc', 'inactive', 'wrong_profile'))
+def test_ev6_stock_camera_release_requires_continuous_healthy_steering(clock, failure, delay_ms):
   cp = params(CAR.KIA_EV6)
   cp.flags = 0x2808
   cp.alternativeExperience = 0
@@ -1314,7 +1315,7 @@ def test_ev6_stock_camera_release_requires_continuous_healthy_steering(clock, fa
   source = ci.CS.stock_lfa_status
   assert source.ev6_stock == (failure != 'wrong_profile')
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
-  end = 30 + {'early': 11, 'late': 16}.get(failure, 14)
+  end = 30 + delay_ms // 10
   for tick in range(end + 3):
     clock[0] += 10_000_000
     warning = tick >= end
@@ -1329,7 +1330,7 @@ def test_ev6_stock_camera_release_requires_continuous_healthy_steering(clock, fa
     source.update([(clock[0], [mdps, cam])])
     owned = source.owns_display_status(not (tick == 35 and failure == 'inactive'), clock[0],
                                        healthy=not (tick == 35 and failure == 'host'))
-    assert owned == (warning and failure is None)
+    assert owned == (warning and failure is None and 80 <= delay_ms <= 150)
 
 
 @pytest.mark.parametrize('enabled', (False, True))

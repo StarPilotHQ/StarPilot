@@ -615,7 +615,7 @@ def newer_original_refusal(cache, receipt, scope, values):
 def recent_findings(cache, results, display):
   """Keep compatible provisional findings; never merge save decisions or evidence counts."""
   from openpilot.starpilot.flm.offroad_surface import route_bounds, route_values
-  from openpilot.starpilot.flm.review_settings import same_review_controller
+  from openpilot.starpilot.flm.review_settings import review_evidence_start, same_review_controller
 
   latest = results[0]
   if latest.get('status') not in ('collecting', 'ready_for_next_drive', 'accepted_after_drive', 'retained_after_drive', 'rolled_back'):
@@ -639,10 +639,10 @@ def recent_findings(cache, results, display):
     vehicle = assessment.get('vehicle', value.get('vehicle'))
     if vehicle is not None and value.get('vehicle') != vehicle:
       raise ValueError('Recent finding vehicle fingerprint changed')
-    return scope, partial, stamp, assessment.get('review_settings_sha256'), vehicle, assessment.get('recommendation_policy')
+    return scope, partial, stamp, assessment.get('review_settings_sha256'), vehicle, assessment.get('recommendation_policy'), review_evidence_start(assessment)
 
   try:
-    current_scope, _, _, current_settings, current_vehicle, _ = source(latest)
+    current_scope, _, _, current_settings, current_vehicle, _, _ = source(latest)
     if 'configured_values' in latest:
       current = route_values(latest['configured_values'])
     elif 'review_values' in latest:
@@ -663,7 +663,7 @@ def recent_findings(cache, results, display):
   compatible = []
   for index, value in enumerate(results[:MAX_CHECKPOINTS + 1]):
     try:
-      scope, partial, stamp, settings, vehicle, _ = source(value)
+      scope, partial, stamp, settings, vehicle, _, _ = source(value)
     except (KeyError, OSError, TypeError, ValueError):
       continue
     if is_compatible(scope, settings, vehicle):
@@ -695,8 +695,10 @@ def recent_findings(cache, results, display):
         origin = dict(value, assessment_sha256=links[0][1], source_sha256=links[0][2], completed_route=routes[name]) if links else value
         if links:
           origin['partial_drive'] = cache.get(links[0][1])['kind'] == 'partial_assessment'
-        origin_scope, origin_partial, _, origin_settings, origin_vehicle, origin_policy = source(origin)
-        if origin_partial and current[name] != 0 and origin_policy != 'recorded_baseline_v1':
+        origin_scope, origin_partial, _, origin_settings, origin_vehicle, origin_policy, started = source(origin)
+        if started <= latest.get('accepted_at_ns', {}).get(name, -1):
+          continue
+        if origin_partial and current[name] != 0 and origin_policy not in ('recorded_baseline_v1', 'recorded_baseline_v2'):
           continue  # Older partial reports may contain steps rebased onto a saved value.
         if not is_compatible(origin_scope, origin_settings, origin_vehicle):
           continue
@@ -1039,6 +1041,7 @@ class OffroadWorker:
       manual = selected_manual(cp, self.params)
       locked = {} if manual is None else {name: value for name, value in manual.values if name in manual.locked}
       state['locked'] = locked
+      state['accepted_at_ns'] = {} if manual is None else dict(manual.accepted_at_ns)
       state['starting'] = {} if manual is None else manual.starting_values
       current = dict(ZERO) | state['starting'] if row is None else dict(row['values'])
       if any(current[name] != value for name, value in locked.items()):
@@ -1047,7 +1050,10 @@ class OffroadWorker:
 
     if self.on_analysis is not None:
       self.on_analysis()
-    options: dict[str, Any] = {} if self.evidence_bank is None else {'evidence_bank': self.evidence_bank, 'history_identity': self._history_identity}
+    options: dict[str, Any] = {} if self.evidence_bank is None else {
+      'evidence_bank': self.evidence_bank, 'history_identity': self._history_identity,
+      'fresh_history_after': lambda: max(state.get('accepted_at_ns', {}).values(), default=0),
+    }
     def progress(value):
       if self.on_progress is not None:
         self.on_progress({**value, 'recording_position': position, 'recording_total': len(queue)})
@@ -1135,7 +1141,7 @@ class OffroadWorker:
                       partial_segments=[len(assessment.receipt.decoded_segments), len(assessment.receipt.segments)],
                       omitted_segments=[list(row) for row in assessment.receipt.omitted_segments])
     report = assessment.report()
-    report.update(policy=POLICY, recommendation_policy='recorded_baseline_v1', road_improvement_confirmed=False, vehicle=recorded['vehicle'])
+    report.update(policy=POLICY, recommendation_policy='recorded_baseline_v2', road_improvement_confirmed=False, vehicle=recorded['vehicle'])
     if scope is not None:
       report['current_scope'] = scope.document()
     locked = state.get('locked', {})
@@ -1155,7 +1161,18 @@ class OffroadWorker:
         self.pending_failure_data = None
         return result
 
-    recorded['recommendations'] = recorded_recommendations(assessment, current, report)
+    from openpilot.starpilot.flm.review_settings import review_evidence_start
+
+    cutoffs = state.get('accepted_at_ns', {})
+    recorded['accepted_at_ns'] = cutoffs
+    started = review_evidence_start(report)
+    waiting = {name for name, cutoff in cutoffs.items() if started <= cutoff}
+    recorded['settings_waiting_for_a_new_drive'] = len(waiting)
+
+    def available_recommendations():
+      return [r for r in recorded_recommendations(assessment, current, report) if r['parameter'] not in locked and r['parameter'] not in waiting]
+
+    recorded['recommendations'] = available_recommendations()
 
     if scope is None:
       recommendations = [r for r in recorded['recommendations'] if r['parameter'] not in locked]
@@ -1274,7 +1291,7 @@ class OffroadWorker:
 
 
     def recommendations_ready():
-      recorded['recommendations'] = [r for r in recorded_recommendations(assessment, current, report) if r['parameter'] not in locked]
+      recorded['recommendations'] = available_recommendations()
       recorded['manual_locked_parameters'] = list(locked)
       if partial:
         for recommendation in recorded['recommendations']:
@@ -1285,7 +1302,8 @@ class OffroadWorker:
 
     recommendations_ready()
     choices = [(group, cohort, proposal) for group, cohort, proposal in choices
-               if all(proposal['values'][name] == value for name, value in locked.items())]
+               if all(proposal['values'][name] == value for name, value in locked.items())
+               and all(proposal['values'][name] == current[name] for name in waiting)]
     if partial:
       recommendations = recorded['recommendations']
       result = {**recorded, 'status': 'collecting', 'reason': 'partial_drive_provisional_only',
@@ -1294,6 +1312,8 @@ class OffroadWorker:
                 'configuration_changed': False, 'actual_application_proven': False, 'road_improvement_confirmed': False,
                 'recommendations': recommendations, 'recommendation_count': len(recommendations),
                 'assessment_sha256': self.cache.put({'kind': 'partial_assessment', 'assessment': report})}
+      if waiting and not recommendations:
+        result['reason'] = 'waiting_for_new_drive_after_acceptance'
       if row is not None:
         result.update(configured_values=dict(row['values']), configuration_state=row['state'],
                       saved_adjustments=sum(value != 0 for value in row['values'].values()))
@@ -1586,6 +1606,7 @@ class OffroadWorker:
         ]
     diagnostics = [(g, c, c['proposal']) for g in assessment.diagnostic_groups for c in g['cohorts'] if c.get('proposal') is not None]
     diagnostics.sort(key=lambda v: (-v[1]['whole_windows'], v[1]['cohort'], v[0]['original_tracking_context_sha256']))
+    diagnostics = [row for row in diagnostics if row[2]['parameter'].removeprefix('stable:') not in waiting]
     if offered is None:
       if diagnostics:
         _, c, v = diagnostics[0]
@@ -1597,6 +1618,9 @@ class OffroadWorker:
         }
         if status == 'collecting':
           reason = 'recorded_tracking_suggestion_not_yet_qualified_for_automatic_application'
+    if offered is not None and offered.get('parameter', '').removeprefix('stable:') in waiting:
+      offered = None
+    profile_suggestions = [row for row in profile_suggestions if row.get('parameter', '').removeprefix('stable:') not in waiting]
     if status == 'collecting' and offered is None:
       proofs = report.get('stable_profile_reports', ())
       if any(p.get('coordinate_candidates') for p in report.get('observed_profile_reports', ())):
@@ -1621,7 +1645,9 @@ class OffroadWorker:
       'recorded_tracking': report.get('recorded_tracking'),
       'skipped_routes': [*self.skipped_routes, *getattr(assessment, 'route_skips', ())][:16],
       'suggestion_count': len(diagnostics) + len(profile_suggestions),
-      'recommendations': [r for r in recorded_recommendations(assessment, current, report) if r['parameter'] not in locked],
+      'recommendations': available_recommendations(),
+      'accepted_at_ns': cutoffs,
+      'settings_waiting_for_a_new_drive': len(waiting),
       'manual_locked_parameters': list(locked),
       'suggestions': profile_suggestions
       + [
@@ -1644,8 +1670,11 @@ class OffroadWorker:
       result['configuration_state'] = configured['state']
       result['recommendations'] = [r for r in result['recommendations'] if r['target'] is None or r['target'] != configured['values'][r['parameter']]]
     result['recommendation_count'] = len(result['recommendations'])
-    if not result['recommendation_count'] and result['reason'] == 'recorded_tracking_suggestion_not_yet_qualified_for_automatic_application':
-      result['reason'] = 'no_consistent_adjustment_in_completed_drive'
+    if not result['recommendation_count'] and status == 'collecting':
+      if waiting:
+        result['reason'] = 'waiting_for_new_drive_after_acceptance'
+      elif result['reason'] == 'recorded_tracking_suggestion_not_yet_qualified_for_automatic_application':
+        result['reason'] = 'no_consistent_adjustment_in_completed_drive'
     # A new started/changed source cannot be marked processed under its new ID.
     if not authorized():
       raise ValueError('Offroad source changed before checkpoint')

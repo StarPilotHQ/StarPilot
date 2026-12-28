@@ -129,7 +129,9 @@ class TorqueFeature:
     values = dict(saved.values) if saved is not None else dict.fromkeys(NAMES, 0.)
     values[name] = float(request.value) / 100
     automatic = None if saved is None or saved.automatic is None else tuple(n for n in saved.automatic if n != name)
-    manual = ManualCoordinates(current, tuple((n, values[n]) for n in values), '' if saved is None else saved.compatibility, automatic).validate()
+    cutoffs = () if saved is None else tuple(row for row in saved.accepted_at_ns if row[0] != name)
+    manual = ManualCoordinates(current, tuple((n, values[n]) for n in values),
+                               '' if saved is None else saved.compatibility, automatic, cutoffs).validate()
     return {**profiles, fingerprint: replace(prior, manual_coordinates=manual if any(values.values()) else None)}
 
   def _factor_editable(self, fingerprint: str) -> bool:

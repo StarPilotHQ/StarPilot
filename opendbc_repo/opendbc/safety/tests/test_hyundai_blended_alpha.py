@@ -163,6 +163,34 @@ class TestHyundaiBlendedAlpha(unittest.TestCase):
     return self.packer.make_can_msg_safety('CLU11', self.bus,
       {'CF_Clu_CruiseSwState': value, 'CF_Clu_AliveCnt1': counter})
 
+  def test_gas_override_speed_adjustment_requires_existing_engagement(self):
+    for hda2 in (False, True):
+      for button in (1, 2):
+        for inhibit in ('none', 'inactive', 'no_request', 'stale', 'cancel', 'brake', 'relay'):
+          with self.subTest(hda2=hda2, button=button, inhibit=inhibit):
+            self.select(hda2)
+            self.assertTrue(self.safety.safety_rx_hook(self.tcs(False)))
+            if inhibit != 'inactive':
+              self.assertTrue(self.safety.safety_rx_hook(self.button(2, 0)))
+              self.assertTrue(self.safety.safety_rx_hook(self.button(0, 1)))
+              self.assertTrue(self.safety.get_controls_allowed())
+            self.assertTrue(self.safety.safety_rx_hook(self.tcs(inhibit != 'no_request', 1)))
+            gas = self.packer.make_can_msg_safety('EMS16', self.bus, {'CF_Ems_AclAct': 1}, fix_checksum=checksum)
+            self.assertTrue(self.safety.safety_rx_hook(gas))
+            self.assertTrue(self.safety.safety_rx_hook(self.button(button, 2)))
+            if inhibit == 'stale':
+              self.safety.set_timer(100001)
+            elif inhibit == 'brake':
+              brake = self.packer.make_can_msg_safety('TCS13', self.bus, {'DriverOverride': 2, 'AliveCounterTCS': 2}, fix_checksum=checksum)
+              self.assertTrue(self.safety.safety_rx_hook(brake))
+            elif inhibit == 'relay':
+              self.safety.set_relay_malfunction(True)
+            self.assertTrue(self.safety.safety_rx_hook(self.button(4 if inhibit == 'cancel' else 0, 3)))
+            self.assertEqual(self.safety.get_controls_allowed(), inhibit == 'none')
+            for accel in (-0.1, 0.1):
+              packet = self.packer.make_can_msg_safety('SCC11', self.bus, {'aReqRaw': accel, 'aReqValue': accel})
+              self.assertFalse(self.safety.safety_tx_hook(packet))
+
   def test_cancel_enable_pair_and_active_stop_do_not_use_stale_stock_flag(self):
     for hda2 in (False, True):
       self.select(hda2)

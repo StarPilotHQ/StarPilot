@@ -113,6 +113,7 @@ def _review(worker, job):
   from openpilot.starpilot.flm.learned_lifecycle import decode
   from openpilot.starpilot.flm.manual_coordinates import selected_manual
   from openpilot.starpilot.flm.offroad_partial import analyze_partial
+  from openpilot.starpilot.flm.review_settings import review_evidence_start
   from openpilot.starpilot.flm.offroad_store import KEY, MAX_BYTES as SETTINGS_BYTES, NAMESPACE
   from openpilot.starpilot.flm.offroad_worker import (
     SETTINGS, ZERO, VehicleIdentityUnavailable, observed_profile_reports, recorded_recommendations, recorded_source_contract,
@@ -176,8 +177,10 @@ def _review(worker, job):
       report['observed_profile_reports'] = observed_profile_reports(
         assessment, worker.root, current, scope, worker.params, selector=selector, raw_observed=observed, permitted=worker.permitted,
       )
+  started = review_evidence_start(report)
+  cutoffs = {} if manual is None else dict(manual.accepted_at_ns)
   findings = [row for row in recorded_recommendations(assessment, current, report)
-              if row['parameter'] not in locked and row['target'] is not None]
+              if row['parameter'] not in locked and row['target'] is not None and started > cutoffs.get(row['parameter'], -1)]
   if preference() != choice or settings() != before or not worker.permitted():
     raise ValueError('Vehicle setup changed during review')
   return {'findings': findings, 'model': next(iter(models)) if len(models) == 1 else None}

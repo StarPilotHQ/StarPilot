@@ -2590,18 +2590,18 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     if (hyundai_canfd_lka_steer_msg) {
       // *** LKA steering checks ***
       // E-CAN is on bus 1, SCC messages are sent on cars with ADRV ECU.
-      // Does not use the alt buttons message
       static const RxCheck hyundai_canfd_lka_steer_msg_rx_checks[] = {
         HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(1)
         HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
       };
-      static RxCheck hyundai_canfd_lka_steer_msg_carnival_rx_checks[] = {
+      static RxCheck hyundai_canfd_lka_steer_msg_alt_buttons_rx_checks[] = {
         HYUNDAI_CANFD_ALT_BUTTONS_RX_CHECKS(1)
         HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
       };
 
-      if (hyundai_canfd_carnival_alt_resume) {
-        SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_carnival_rx_checks, ret);
+      // The petrol Sorento receives 0x1AA on E-CAN without Carnival's resume permission.
+      if (hyundai_canfd_carnival_alt_resume || (param == 0x0030U) || (param == 0x00B0U)) {
+        SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_buttons_rx_checks, ret);
       } else {
         SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_rx_checks, ret);
       }

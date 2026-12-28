@@ -75,17 +75,20 @@ class NidecInterceptor:
       raise ValueError("Honda interceptor requires its admitted Nidec profile")
     self.hybrid_brake = cp.carFingerprint == CAR.HONDA_CLARITY and bool(cp.flags & HondaFlags.HYBRID)
     self.odyssey = odyssey_pedal(cp)
+    self.ridgeline = cp.carFingerprint == CAR.HONDA_RIDGELINE
+    # At 31 m/s the Ridgeline needs about .37 pedal to hold speed.
+    self.wind_limit = 3.75 if self.ridgeline else 5.0
     self.command = 0.0
     self.set_factors(1.0, 1.0)
 
   def set_factors(self, gas, wind):
     self.bosch_gas_factor = float(gas) if math.isfinite(gas) and 0.1 <= gas <= 3.0 else 1.0
-    self.bosch_wind_factor = float(wind) if math.isfinite(wind) and 0.1 <= wind <= 5.0 else 1.0
+    self.bosch_wind_factor = min(float(wind), self.wind_limit) if math.isfinite(wind) and 0.1 <= wind <= 5.0 else 1.0
     self.bosch_wind_factor_before_brake = self.bosch_wind_factor
 
   def update(self, CC, CS, gas, brake, wind_brake, *, brake_applied=False):
     # Brake hysteresis can hold a nonzero command after the raw request drops below drag.
-    if (self.hybrid_brake and brake_applied) or ((self.odyssey or self.hybrid_brake) and
+    if ((self.hybrid_brake or self.ridgeline) and brake_applied) or ((self.odyssey or self.hybrid_brake or self.ridgeline) and
        (not CC.longActive or CS.out.gasPressed or CS.out.brakePressed or brake > wind_brake)):
       # Learned drag compensation must not command pedal against braking or driver override.
       self.command = 0.0
@@ -96,13 +99,18 @@ class NidecInterceptor:
     if not launch and not CS.out.gasPressed and CC.actuators.longControlState == LongCtrlState.pid:
       if gas_error != 0.0 and gas > 0.0:
         self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / 150.0 * (gas * 4.8), 0.1, 3.0))
-      if gas_error != 0.0 and not CS.out.brakePressed and CS.out.vEgo > 0.0:
-        wind_adjust = 1.0 + (wind_brake * 4.8) / 1000.0
+      # A negative request can still drive the pedal against drag. Learn down at steady
+      # cruise, without treating a slowdown or a fully released pedal as excess drag.
+      coast = self.ridgeline and gas <= 0.
+      learn_coast = (coast and CS.out.vEgo >= 10. and abs(CS.out.aEgo) < .4 and gas_error < -.05 and
+                     brake < min(wind_brake, wind_brake * self.bosch_wind_factor * .75))
+      if gas_error != 0.0 and not CS.out.brakePressed and CS.out.vEgo > 0.0 and (not coast or learn_coast):
+        wind_adjust = 1.0 + (wind_brake * 4.8) / (5000. if learn_coast else 1000.)
         if gas_error > 0.0:
-          self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * wind_adjust, 0.1, 5.0))
+          self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * wind_adjust, 0.1, self.wind_limit))
         else:
-          self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor / wind_adjust, 0.1, 5.0))
-      if gas <= 0.0:
+          self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor / wind_adjust, 0.1, self.wind_limit))
+      if gas <= 0.0 and not self.ridgeline:
         self.bosch_wind_factor = max(self.bosch_wind_factor, self.bosch_wind_factor_before_brake)
       else:
         self.bosch_wind_factor_before_brake = self.bosch_wind_factor
@@ -137,7 +145,7 @@ class NidecInterceptor:
         excess = np.interp(CS.out.aEgo, [CarControllerParams.NIDEC_ACCEL_MAX, ACCEL_MAX_TAKEOFF], [0., 1.])
         gas_mult *= 1. - weight * excess
     drag = wind_brake * wind_factor * .75
-    if self.odyssey and gas <= 0.:
+    if (self.odyssey or self.ridgeline) and gas <= 0.:
       # Fade learned drag compensation to zero at the brake cutoff, including brake hysteresis.
       drag = 0. if brake_applied else drag - brake * max(0., wind_factor * .75 - 1.)
     self.command = float(np.clip(gas_mult * (gas * gas_factor - brake + drag),

@@ -1,9 +1,87 @@
+import { applyStarBoard } from "./starboard.js"
 import { switchRow } from "./galaxy-setting-row.js"
 import { GxNotice } from "./notice.js"
 import { GxDialog } from "./dialog.js"
 
+// Color studies use the package's validated values. Nothing in the store preview writes a setting.
+export const StarBoardPreview = {
+  props: { pkg: Object, tile: Boolean, save: Function, locked: Boolean },
+  data: () => ({ choice: "" }),
+  computed: {
+    styles() { return this.pkg.starboard.styles },
+    uid() { return "sb-" + this.pkg.source + "-" + this.pkg.id },
+    selected() {
+      const name = this.save ? this.pkg.settingValues?.sbStyle : this.choice
+      return this.styles.find(s => s.name === name) || this.styles[0]
+    },
+    colors() {
+      const pick = key => {
+        const v = this.save && this.pkg.settingValues?.[key]
+        return v === "Leave unchanged" ? {} : this.styles.find(s => s.name === v) || this.selected
+      }
+      const palette = pick("sbPanels").palette || {}
+      const road = pick("sbRoad").roadColors?.large || {}
+      const widgets = pick("sbWidgets").widgetColors?.large || {}
+      return { fill: palette.cardFill || "#11141A", text: palette.text || "#FFFFFF", edge: palette.cardBorder || "#CFD7E3",
+        number: widgets.current_speed?.text || palette.text || "#FFFFFF", path: road.path || "#30FF9C",
+        stripe: road.pathEdge || "#85FFAD", line: road.laneLines || "#FFFFFF" }
+    },
+  },
+  methods: {
+    select(style) {
+      if (this.save) {
+        const index = this.pkg.settings.findIndex(s => s.id === "sbStyle")
+        if (index >= 0 && !this.locked) this.save(index, style.name)
+      } else this.choice = style.name
+    },
+  },
+  template: `
+    <div class="zg-board" :class="{ 'zg-board--tile': tile }">
+      <svg viewBox="0 0 640 248" role="img" :aria-label="selected.name + ' color preview'" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient :id="uid+'-sky'" x2="0" y2="1">
+            <stop stop-color="#0D1026"/><stop offset=".66" :stop-color="colors.fill"/><stop offset="1" :stop-color="colors.number"/>
+          </linearGradient>
+          <radialGradient :id="uid+'-mist'">
+            <stop :stop-color="colors.number" stop-opacity=".55"/><stop offset="1" :stop-color="colors.path" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient :id="uid+'-track'" x2="0" y2="1">
+            <stop :stop-color="colors.path"/><stop offset="1" :stop-color="colors.path" stop-opacity=".45"/>
+          </linearGradient>
+        </defs>
+        <rect width="640" height="248" fill="#0B1021"/>
+        <rect width="640" height="161" :fill="'url(#'+uid+'-sky)'"/>
+        <ellipse cx="342" cy="151" rx="335" ry="154" :fill="'url(#'+uid+'-mist)'"/>
+        <circle v-for="i in 85" :key="i" :cx="i*139%641" :cy="i*i*73%134" :r="i%7===0 ? 1.45 : .75"
+          :opacity=".28+(i%5)*.14" fill="#FAFAFF"/>
+        <circle cx="490" cy="86" r="44" :fill="colors.number" opacity=".22"/>
+        <path d="M458 56a44 44 0 0 1 63 61c19-33-25-74-63-61" :fill="colors.text"/>
+        <ellipse cx="490" cy="86" rx="73" ry="8.5" fill="none" :stroke="colors.edge" stroke-width="2" transform="rotate(-19 490 86)"/>
+        <path d="M0 146L97 79 163 137 229 105 314 149 368 130 391 140 454 111 499 141 562 96 640 120V187H0Z" :fill="colors.path" opacity=".32"/>
+        <path d="M0 119L92 96 166 143 216 128 311 160 415 154 475 126 501 139 596 83 640 101V248H0Z" fill="#121627"/>
+        <path d="M0 141L94 124 211 168 346 162 485 159 586 136 640 155V248H0Z" fill="#080B16"/>
+        <path d="M26 248Q136 186 360 158L395 158Q486 185 640 248" fill="#20263A"/>
+        <path d="M103 248Q201 186 367 158M574 248Q442 178 391 158" stroke-width="3" :stroke="colors.line" fill="none" opacity=".8"/>
+        <path d="M231 250Q254 184 373 158H383Q369 190 409 250" :fill="'url(#'+uid+'-track)'" :stroke="colors.stripe" stroke-width="3"/>
+        <g text-anchor="middle" font-weight="600">
+          <rect x="24" y="24" width="82" height="98" rx="20" :fill="colors.fill" :stroke="colors.edge" stroke-width="2"/>
+          <text x="65" y="53" font-size="16" :fill="colors.text">MAX</text>
+          <text x="65" y="99" font-size="39" :fill="colors.text">65</text>
+          <text x="320" y="96" font-size="90" font-weight="700" letter-spacing="-4" :fill="colors.number">62</text>
+          <text x="320" y="122" font-size="20" :fill="colors.text">mph</text>
+        </g>
+      </svg>
+      <div v-if="!tile && styles.length > 1" class="zg-styles" :aria-label="save ? 'Choose style' : 'Preview style'" role="group">
+        <button type="button" v-for="s in styles" :key="s.name" :aria-pressed="selected===s" :disabled="locked"
+          :style="{'--swatch': s.palette.cardBorder, '--base': s.palette.cardFill}" @click="select(s)">
+          <span aria-hidden="true"><i v-if="selected===s" class="bi bi-check-lg"></i></span>{{s.name}}
+        </button>
+      </div>
+    </div>`,
+}
+
 export const ZeroGPage = {
-  components: { GxNotice, GxDialog },
+  components: { GxNotice, GxDialog, StarBoardPreview },
   props: { unauthorized: Function, settingsOnly: Boolean },
   data: () => ({ expandedKey: null, tab: "Browse", host: "github", refText: "", search: "", filter: "All", selected: "", pending: null,
     showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
@@ -32,7 +110,7 @@ export const ZeroGPage = {
         [p.name, p.author, p.description, ...p.vehicles].join(" ").toLowerCase().includes(this.search.trim().toLowerCase()))
     },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
-    locked() { return !!this.busy || !!this.state.safeMode || !this.state.parked },
+    locked() { return !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
   mounted() { this.run() },
   methods: {
@@ -52,6 +130,14 @@ export const ZeroGPage = {
       const next = s.type === "toggle" ? value === "On" : s.type === "slider" ? Number(value) : value
       await this.run("setting", { source: pkg.source, id: pkg.id, key: s.id, value: next })
       return !this.error && this.installed(pkg)?.settingValues?.[s.id] === next
+    },
+    relations(pkg) {
+      const installed = this.state.installed.filter(p => p.source === pkg.source && p.enabled && p.kind !== "Source")
+      return [...Object.entries(pkg.depends || {}).map(([id, version]) => ({
+        id, label: id + " " + version, ok: installed.some(p => p.id === id && p.version === version), type: "Requires",
+      })), ...(pkg.conflicts || []).map(id => ({
+        id, label: id, ok: !installed.some(p => p.id === id), type: "Conflicts with",
+      }))]
     },
     expanded(pkg) { return this.expandedKey === null ? this.key(pkg) === this.key(this.configurable[0]) : this.expandedKey === this.key(pkg) },
     key(p) { return p.source + "/" + p.id },
@@ -105,7 +191,10 @@ export const ZeroGPage = {
         uninstall: "Uninstall", remove: "Remove source", reset: "Disable all modules", disableBlocked: "Disable incompatible modules and continue" }[action]
       const beta = access && pkg.channel === "beta"
       const experimental = access && pkg.experimental
-      this.pending = { action, args, access, beta, experimental, port: access && pkg.port ? pkg.manifest : null,
+      const unlisted = action === "install" && pkg.testedOn?.length && this.state.starpilotVersion &&
+        !pkg.testedOn.includes(this.state.starpilotVersion)
+      this.pending = { action, args, access, beta, experimental, testedOn: unlisted ? pkg.testedOn : null,
+        port: access && pkg.port ? pkg.manifest : null,
         firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: question + (pkg.name ? " " + pkg.name : "") + "?",
         message: action === "rebuild" && !pkg.port ? "Rebuild the Panda application from this StarPilot release and check the port again. This won’t flash the board." :
           access ? "v" + pkg.version + " · " + pkg.changes.join(", ") :
@@ -146,6 +235,7 @@ export const ZeroGPage = {
           return
         }
         this.state = data
+        applyStarBoard(data.accent)
         if (action === "disableBlocked") location.hash = "#/system"
         if (action === "add") {
           this.refText = ""
@@ -171,7 +261,16 @@ export const ZeroGPage = {
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
       <p role="status" v-if="busy || message" class="gx-note">{{busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message}}</p>
       <GxNotice v-if="state.parked === false">Park to make changes. <button class="gx-btn gx-btn--text" @click="run()">Check again</button></GxNotice>
-      <GxNotice v-if="state.safeMode" title="ZeroG Safe Mode" tone="warn">
+      <GxNotice v-if="state.damaged" title="ZeroG can’t read your package list" tone="danger">
+        <span v-if="!state.safeMode">Restart while parked to enter ZeroG Safe Mode.</span>
+        <span v-else-if="!state.local">Connect directly to the device to recover ZeroG.</span>
+        <span v-else>Safe Mode is on. You can start with an empty list and add your packages again.</span>
+        <template v-if="state.local && state.safeMode" #actions>
+          <button class="gx-btn gx-btn--tonal" :disabled="!!busy || !state.parked"
+            @click="pending={action:'repair',args:{},title:'Start over in ZeroG?',message:'This saves the damaged list on the device and clears your ZeroG packages and sources. Your StarPilot settings stay as they are.'}">Recover ZeroG…</button>
+        </template>
+      </GxNotice>
+      <GxNotice v-else-if="state.safeMode" title="ZeroG Safe Mode" tone="warn">
         All modules are disabled. Leaving Safe Mode keeps them off until you enable them individually.
         <template #actions><button class="gx-btn gx-btn--tonal" :disabled="!!busy || !state.parked" @click="run('leaveSafeMode')">Exit Safe Mode</button></template>
       </GxNotice>
@@ -218,10 +317,12 @@ export const ZeroGPage = {
       <template v-else-if="current">
         <button class="gx-btn gx-btn--text" @click="selected=shareLink=''"><i aria-hidden="true" class="bi bi-arrow-left"></i> {{tab}}</button>
         <article class="zg-panel zg-detail">
-          <div v-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
+          <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="current" />
+          <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p>{{current.description}}</p>
+          <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
             <a class="gx-link" href="#/controls/page/data">Data &amp; Connections</a>
@@ -231,6 +332,12 @@ export const ZeroGPage = {
             This version may break features or prevent startup. Check the release notes first.
           </GxNotice>
           <span v-if="current.trusted" class="zg-good"><i class="bi bi-patch-check" aria-hidden="true"></i> Trusted package · This version is on StarPilot’s list.</span>
+          <div v-if="current.depends || current.conflicts" class="zg-row">
+            <span v-for="r in relations(current)" :key="r.id" class="zg-chip">
+              <i :class="r.ok ? 'bi bi-check-circle zg-good' : 'bi bi-exclamation-triangle'" aria-hidden="true"></i>
+              {{r.type}} {{r.label}} · {{r.ok ? 'OK' : 'Check installed packages'}}
+            </span>
+          </div>
           <GxNotice v-if="current.port" tone="danger" title="External vehicle software">
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
             <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
@@ -273,9 +380,11 @@ export const ZeroGPage = {
         <label v-if="tab==='Browse' && packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta"> Show betas</label>
         <div class="zg-grid" v-if="rows.length">
           <button v-for="p in rows" :key="key(p)" class="zg-panel zg-tile" @click="selected=key(p)">
-            <span class="zg-art"><img v-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt=""><i v-else class="bi" :class="p.kind==='Sound'?'bi-soundwave':'bi-box-seam'"></i></span>
+            <StarBoardPreview v-if="p.starboard" :pkg="p" tile />
+            <span v-else class="zg-art"><img v-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt=""><i v-else class="bi" :class="p.kind==='Sound'?'bi-soundwave':'bi-box-seam'"></i></span>
             <span class="zg-row"><small>{{p.kind}} · v{{p.version}}{{p.channel==='beta'?' · Beta':''}}{{p.experimental?' · Experimental':''}}</small><small v-if="installed(p)" class="zg-good">{{installed(p).enabled?(p.kind==='Source'?'Tracking':'Enabled'):'Disabled'}}</small></span>
             <strong>{{p.name}} <i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></strong><span>{{p.description}}</span>
+            <small v-if="p.testedOn?.length">Author tested on StarPilot {{p.testedOn.join(', ')}}</small>
             <span class="zg-bottom"><span>{{p.author}}</span><i aria-hidden="true" class="bi bi-arrow-right"></i></span>
           </button>
         </div>
@@ -289,6 +398,10 @@ export const ZeroGPage = {
       <GxDialog v-if="pending" labelledby="zg-confirm" alert class="zg-confirm" @close="pending=null">
         <h3 id="zg-confirm">{{pending.title}}</h3>
         <p>{{pending.message}}</p>
+        <GxNotice v-if="pending.testedOn" tone="warn" title="Heads up">
+          You’re on StarPilot {{state.starpilotVersion}}. The author only listed {{pending.testedOn.join(', ')}} as tested.
+          You can still try it.
+        </GxNotice>
         <template v-if="pending.access">
           <a class="gx-link" target="_blank" rel="noopener noreferrer" :href="'https://'+pending.access.repo">{{pending.access.repo}}</a>
           <code>{{pending.access.branch}} · {{pending.access.commit}}</code>
@@ -300,7 +413,7 @@ export const ZeroGPage = {
         </template>
         <template #actions>
           <button class="gx-btn gx-btn--text" @click="pending=null">Cancel</button>
-          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="locked || (pending.access && !pending.trusted) || (pending.port && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
+          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="(pending.action==='repair' ? busy || !state.parked : locked) || (pending.access && !pending.trusted) || (pending.port && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
         </template>
       </GxDialog>
     </section>`

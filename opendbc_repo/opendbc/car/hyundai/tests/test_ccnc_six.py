@@ -63,6 +63,44 @@ class TestCcncSix(unittest.TestCase):
       _, matches = match_fw_to_car(mixed, "", log=False)
       self.assertNotIn(car, matches)
 
+  def test_middle_east_sorento_stock_scc(self):
+    fw = [
+      CarParams.CarFw(ecu=CarParams.Ecu.fwdCamera, address=0x7c4, brand="hyundai",
+                      fwVersion=b'\xf1\x00MQ4 MFC  AT MES LHD 1.01 1.04 99210-P2500 231127'),
+      CarParams.CarFw(ecu=CarParams.Ecu.fwdRadar, address=0x7d0, brand="hyundai",
+                      fwVersion=b'\xf1\x00MQ4_ RDR -----      1.00 1.01 99110-P2500         '),
+      CarParams.CarFw(ecu=CarParams.Ecu.adas, address=0x730, bus=1, brand="hyundai"),
+    ]
+    self.assertEqual(match_fw_to_car(fw, "", log=False), (True, {CAR.KIA_SORENTO_2024}))
+    fp = gen_empty_fingerprint()
+    fp[1].update({0x1AA: 16, 0x1A0: 32, 0x100: 32, 0x40: 32})
+    for steering, length, word in ((0x50, 16, 0x30), (0x110, 32, 0xB0)):
+      fp[2] = {steering: length}
+      cp = CarInterface.get_params(CAR.KIA_SORENTO_2024, fp, fw, True, False, False)
+      self.assertTrue(cp.pcmCruise)
+      self.assertFalse(cp.dashcamOnly or cp.alphaLongitudinalAvailable or cp.openpilotLongitudinalControl)
+      self.assertFalse(CarInterface.startup_required(cp))
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, word)
+      ci = CarInterface(cp)
+      self.assertIn(0x1AA, ci.can_parsers[Bus.pt].message_states)
+      self.assertNotIn(0x1CF, ci.can_parsers[Bus.pt].message_states)
+      packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+      safety = libsafety_py.libsafety
+      self.assertEqual(safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, word), 0)
+      safety.init_tests()
+      for name in ("ACCELERATOR_BRAKE_ALT", "TCS", "WHEEL_SPEEDS", "MDPS", "SCC_CONTROL", "CRUISE_BUTTONS", "CRUISE_BUTTONS_ALT"):
+        addr, data, bus = packer.make_can_msg(name, 1, {})
+        self.assertTrue(safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, bus, data)))
+        self.assertEqual(safety.safety_config_valid(), name == "CRUISE_BUTTONS_ALT")
+      self.assertFalse(safety.safety_tx_hook(libsafety_py.make_CANPacket(0x730, 1, bytes.fromhex("023e800000000000"))))
+      self.assertFalse(safety.safety_tx_hook(libsafety_py.make_CANPacket(0x1AA, 1, bytes(16))))
+
+    for buttons in ({}, {0x1AA: 8}, {0x1CF: 8, 0x1AA: 16}):
+      fp[1] = buttons
+      cp = CarInterface.get_params(CAR.KIA_SORENTO_2024, fp, fw, True, False, False)
+      self.assertTrue(cp.dashcamOnly and cp.pcmCruise)
+      self.assertFalse(cp.alphaLongitudinalAvailable or cp.openpilotLongitudinalControl)
+
   def test_six_topology_and_stock_ownership(self):
     for car in SIX:
       for hda2 in (False, True):
