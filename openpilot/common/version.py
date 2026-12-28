@@ -101,9 +101,18 @@ class BuildMetadata:
 
   @property
   def standard_startup(self) -> bool:
-    starpilot_origins = ('github.com/starpilothq/starpilot', 'github.com/firestar5683/starpilot', 'gitlab.com/starpilothq/starpilot')
-    if self.openpilot.git_normalized_origin.lower() in starpilot_origins:
-      return self.channel in ('stable', 'StarPilot', 'Dom', 'testing')
+    # The startup reminder is independent of release trust and update eligibility.
+    if self.channel == 'stable':
+      return True
+
+    from openpilot.starpilot.software.update_sources import official_origin
+
+    origin = self.openpilot.git_origin
+    # Packaged build metadata may already contain the normalized host/path.
+    if origin.lower().startswith(('github.com/', 'gitlab.com/')):
+      origin = 'https://' + origin
+    if official_origin(origin):
+      return self.channel in ('StarPilot', 'Dom', 'testing')
     return self.openpilot.comma_remote and self.tested_channel
 
   @property
