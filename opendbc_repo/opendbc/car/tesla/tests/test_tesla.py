@@ -35,7 +35,7 @@ Ecu = CarParams.Ecu
 #   platform=E  variant_code=4HP015  software_major=05  software_minor=0
 FW_RE = re.compile(
   rb'^(?P<unknown_prefix>.+),' +
-  rb'(?P<platform>[EYX])' +
+  rb'(?P<platform>[EYXS])' +
   rb'(?P<variant_code>\d?[A-Z]*\d{3})' +
   rb'\.(?P<software_major>\d+)' +
   rb'(?:\.(?P<software_minor>\d+))?$'
@@ -45,6 +45,7 @@ PLATFORM_TO_CAR = {
   b'E': CAR.TESLA_MODEL_3,
   b'Y': CAR.TESLA_MODEL_Y,
   b'X': CAR.TESLA_MODEL_X,
+  b'S': CAR.TESLA_MODEL_S_HW3,
 }
 
 

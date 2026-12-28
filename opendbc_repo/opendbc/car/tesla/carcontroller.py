@@ -28,7 +28,7 @@ class CarController(CarControllerBase):
     if CP.carFingerprint == CAR.TESLA_MODEL_S_PREAP:
       self.preap = PreAPStockCarController(dbc_names, CP)
       return
-    if CP.carFingerprint == CAR.TESLA_MODEL_S_HW1:
+    if CP.carFingerprint in (CAR.TESLA_MODEL_S_HW1, CAR.TESLA_MODEL_S_HW3):
       self.hw1 = HW1CarController(dbc_names, CP)
       return
     self.apply_angle_last = 0
@@ -87,7 +87,7 @@ class CarController(CarControllerBase):
       CS.preap.out = CS.out
       CS.preap.preap_lateral_authorized = CS.preap_lateral_authorized
       return self.preap.update(CC, CS.preap, now_nanos)
-    if self.CP.carFingerprint == CAR.TESLA_MODEL_S_HW1:
+    if self.CP.carFingerprint in (CAR.TESLA_MODEL_S_HW1, CAR.TESLA_MODEL_S_HW3):
       return self.hw1.update(CC, CS, now_nanos)
     actuators = CC.actuators
     can_sends = []

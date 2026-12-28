@@ -5,7 +5,7 @@ from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase, CarControllerBase
 from opendbc.car.lateral import apply_steer_angle_limits_vm
-from opendbc.car.tesla.values import DBC, GEAR_MAP, STEER_THRESHOLD, CarControllerParams, TeslaSafetyFlags
+from opendbc.car.tesla.values import CAR, DBC, GEAR_MAP, STEER_THRESHOLD, CarControllerParams, TeslaSafetyFlags
 from opendbc.car.tesla.teslacan_legacy import ModelSHW1CAN
 from opendbc.car.vehicle_model import VehicleModel
 
@@ -24,6 +24,9 @@ def get_hw1_params(ret, fingerprint, alpha_long):
 
 
 def get_hw1_can_parsers(CP):
+  if CP.carFingerprint == CAR.TESLA_MODEL_S_HW3:
+    from opendbc.car.tesla.raven import get_raven_can_parsers
+    return get_raven_can_parsers()
   dbc = DBC[CP.carFingerprint][Bus.party]
   return {
     Bus.party: CANParser(dbc, [], 0),
@@ -38,14 +41,17 @@ def get_hw1_can_parsers(CP):
 class HW1CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
-    self.can_defines = CANDefine(DBC[CP.carFingerprint][Bus.party]).dv
+    self.raven = CP.carFingerprint == CAR.TESLA_MODEL_S_HW3
+    self.can_defines = CANDefine(DBC[CP.carFingerprint][Bus.chassis]).dv.copy()
+    if self.raven:
+      self.can_defines.update(CANDefine(DBC[CP.carFingerprint][Bus.party]).dv)
     self.hands_on_level = 0
     self.das_control = {}
 
   def update(self, can_parsers):
     cp_ap_party = can_parsers[Bus.ap_party]
     cp_pt = can_parsers[Bus.pt]
-    cp_ap_pt = can_parsers[Bus.ap_party]
+    cp_ap_pt = can_parsers[Bus.adas] if self.raven else cp_ap_party
     cp_chassis = can_parsers[Bus.chassis]
     ret = structs.CarState()
 
@@ -58,7 +64,7 @@ class HW1CarState(CarStateBase):
     ret.brakePressed = cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] != 1
 
     # Steering wheel and EPAS status
-    epas_status = cp_chassis.vl["EPAS_sysStatus"]
+    epas_status = (can_parsers[Bus.party] if self.raven else cp_chassis).vl["EPAS_sysStatus"]
     self.hands_on_level = epas_status["EPAS_handsOnLevel"]
     ret.steeringAngleDeg = -epas_status["EPAS_internalSAS"]
     ret.steeringRateDeg = -cp_chassis.vl["STW_ANGLHP_STAT"]["StW_AnglHP_Spd"]
@@ -99,9 +105,10 @@ class HW1CarState(CarStateBase):
     ret.leftBlinker = cp_chassis.vl["GTW_carState"]["BC_indicatorLStatus"] == 1
     ret.rightBlinker = cp_chassis.vl["GTW_carState"]["BC_indicatorRStatus"] == 1
 
-    _ = cp_chassis.vl["SDM1"]
+    if not self.raven:
+      _ = cp_chassis.vl["SDM1"]
     _ = cp_chassis.vl["RCM_status"]
-    sd_time = cp_chassis.ts_nanos["SDM1"]["SDM_bcklDrivStatus"]
+    sd_time = 0 if self.raven else cp_chassis.ts_nanos["SDM1"]["SDM_bcklDrivStatus"]
     rcm_time = cp_chassis.ts_nanos["RCM_status"]["RCM_buckleDriverStatus"]
     if sd_time and cp_chassis._last_update_nanos - sd_time <= 1_000_000_000:
       ret.seatbeltUnlatched = cp_chassis.vl["SDM1"]["SDM_bcklDrivStatus"] != 1
@@ -120,11 +127,18 @@ class HW1CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
     self.codec = ModelSHW1CAN(CANPacker(dbc_names[Bus.party]))
+    self.raven = CP.carFingerprint == CAR.TESLA_MODEL_S_HW3
+    if self.raven:
+      self.codec.powertrain = CANPacker(dbc_names[Bus.pt])
     self.apply_angle_last = 0.
     self.VM = VehicleModel(CP)
 
   def update(self, CC, CS, now_nanos):
     sends = []
+    if self.raven and self.CP.dashcamOnly:
+      return CC.actuators.as_builder(), sends
+    if self.raven and self.frame % 10 == 0:
+      sends.append(self.codec.create_monitor(self.frame // 10))
     lat_active = CC.latActive and CS.hands_on_level < 3
     if self.frame % 2 == 0:
       self.apply_angle_last = apply_steer_angle_limits_vm(CC.actuators.steeringAngleDeg, self.apply_angle_last,

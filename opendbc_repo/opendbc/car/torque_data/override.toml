@@ -172,6 +172,7 @@ legend = ["LAT_ACCEL_FACTOR", "MAX_LAT_ACCEL_MEASURED", "FRICTION"]
 "TOYOTA_MATRIX_RETROFIT" = [4.05, 1.84, 0.10]
 
 "TESLA_MODEL_S_HW1" = [nan, 2.5, nan]
+"TESLA_MODEL_S_HW3" = [nan, 2.5, nan]
 
 "VOLVO_V40" = [1.5, 1.5, 0.1]
 "VOLVO_V60" = [1.5, 1.5, 0.1]
