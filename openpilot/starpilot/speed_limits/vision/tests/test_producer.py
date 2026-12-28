@@ -767,9 +767,9 @@ class TestVisionProducer(unittest.TestCase):
         messages = []
         with patch('msgq.visionipc.VisionIpcClient', camera), \
              patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
-             patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=lambda _, e: messages.append(e))), \
+             patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=lambda _, e, out=messages: out.append(e))), \
              patch.object(producer, 'VisionModelCore', return_value=core), \
-             patch.object(producer, '_camera_buffer', side_effect=lambda _: next(buffers)), \
+             patch.object(producer, '_camera_buffer', side_effect=lambda _, it=buffers: next(it)), \
              patch.object(producer, '_convert_camera_buffer', side_effect=lambda b: (np.zeros((2, 2, 3)), *b[1:])), \
              patch.object(producer, 'clock_pair_ns', side_effect=self.clock_pairs(clocks)), \
              patch.object(producer.time, 'sleep'), \

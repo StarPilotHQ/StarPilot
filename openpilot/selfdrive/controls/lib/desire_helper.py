@@ -73,8 +73,9 @@ class DesireHelper:
       self.lane_change_performed = True
 
     # only count steering presses that start after engaging
-    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
-    self.prev_steering_pressed = carstate.steeringPressed
+    cs_steering_pressed = bool(getattr(carstate, "steeringPressed", False))
+    self.steering_pressed = lateral_active and cs_steering_pressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = cs_steering_pressed
 
     if not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
