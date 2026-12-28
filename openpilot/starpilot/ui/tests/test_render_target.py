@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from unittest import SkipTest
 
 import numpy as np
@@ -10,9 +11,26 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.render_target import load_render_target
 
 
-def test_software_readback_keeps_colors_orientation_and_current_target():
+@contextmanager
+def software_window(request=None):
+  """Reuse one hidden window on macOS. Reopening the software backend can crash in InitWindow."""
+  owns_window = not rl.is_window_ready()
+  if owns_window:
+    rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+    rl.init_window(64, 64, "Raylib framebuffer readback")
+  try:
+    yield rl
+  finally:
+    if owns_window:
+      if sys.platform == "darwin" and request is not None:
+        request.session.addfinalizer(rl.close_window)
+      else:
+        rl.close_window()
+
+
+def test_software_readback_keeps_colors_orientation_and_current_target(request):
   if getattr(getattr(rl, "cpu", None), "software", False):
-    check_software_readback()
+    check_software_readback(request)
   elif os.getenv("STARPILOT_TEST_SOFTWARE_EGL") == "1":
     # Mesa tests overlay the older GLES wheel. Use the installed CPU wheel for this test.
     environment = {**os.environ, "PYTHONPATH": BASEDIR}
@@ -22,12 +40,13 @@ def test_software_readback_keeps_colors_orientation_and_current_target():
     raise SkipTest("software renderer unavailable")
 
 
-def check_software_readback():
+def check_software_readback(request=None):
   assert getattr(getattr(rl, "cpu", None), "software", False)
-  owns_window = not rl.is_window_ready()
-  if owns_window:
-    rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
-    rl.init_window(64, 48, "Raylib framebuffer readback")
+  with software_window(request):
+    _check_targets()
+
+
+def _check_targets():
   first = rl.load_render_texture(12, 9)
   second = rl.load_render_texture(12, 9)
   try:
@@ -58,8 +77,6 @@ def check_software_readback():
   finally:
     rl.unload_render_texture(first)
     rl.unload_render_texture(second)
-    if owns_window:
-      rl.close_window()
 
 
 if __name__ == "__main__":
