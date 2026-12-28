@@ -40,6 +40,8 @@ unrecorded_route_gaps = {
 # FIXME: add routes for these cars
 non_tested_cars = [
   MOCK.MOCK,
+  FORD.LINCOLN_AVIATOR_MK2,
+  FORD.LINCOLN_NAVIGATOR_MK4,
   GM.CHEVROLET_SUBURBAN,
   HYUNDAI.HYUNDAI_PALISADE_2023,
   HYUNDAI.HYUNDAI_IONIQ_5_PE,
