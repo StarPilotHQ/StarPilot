@@ -5,7 +5,7 @@ from opendbc.car.pedal import supported_pedal_detected
 from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate, kona_ev_non_scc_candidate
-from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.fingerprints import FW_VERSIONS, SORENTO_MES_CAMERA_FW
 from opendbc.car.hyundai.ccnc_ev_stock import EV6_HDA2_STOCK_PARAM
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.non_scc_aol import NON_SCC_IDS
@@ -229,6 +229,15 @@ class CarInterface(CarInterfaceBase):
           ret.flags |= HyundaiFlags.CANFD_CAMERA_SCC.value
         if ret.flags & HyundaiFlags.CANFD_ANGLE_STEERING and candidate != CAR.KIA_EV6_2025 and 0xCB in fingerprint[CAN.CAM]:
           ret.flags |= HyundaiFlags.SEND_LFA.value
+
+      # The Middle East Sorento uses the ADAS ECU for steering and retains factory SCC.
+      if candidate == CAR.KIA_SORENTO_2024 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == SORENTO_MES_CAMERA_FW for fw in car_fw):
+        ret.alphaLongitudinalAvailable = False
+        if (lka_steering and fingerprint[CAN.ECAN].get(0x1AA) == 16 and 0x1CF not in fingerprint[CAN.ECAN] and
+            not ret.flags & HyundaiFlags.HYBRID):
+          ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
+        else:
+          ret.dashcamOnly = True
 
       # The Sportage 2026 identity is documented only without HDA II. A
       # hybrid fuel source belongs to its separate HEV identity.

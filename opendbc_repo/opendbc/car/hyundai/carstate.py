@@ -840,7 +840,8 @@ class CarState(CarStateBase):
     elif not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING and CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CARNIVAL_ALT_RESUME:
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_aol_qualified
-    if stock_aol_qualified(CP):
+    if stock_aol_qualified(CP) or (CP.carFingerprint == CAR.KIA_SORENTO_2024 and CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and
+                                   CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       msgs = [(name, frequency) for name, frequency in msgs if name != "CRUISE_BUTTONS_ALT"]
       msgs.append(("CRUISE_BUTTONS_ALT", 50 if CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS else math.nan))
     if CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING:
