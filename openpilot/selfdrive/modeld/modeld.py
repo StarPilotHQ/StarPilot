@@ -67,12 +67,12 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
-from openpilot.starpilot.navigation.intent import ONCOMING_SIDE, TurnIntent, matching_turn_signal, route_turn_signal
+from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, oncoming_side, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
-from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
-from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
-from openpilot.starpilot.navigation.turn_reminder import TurnReminder, supported as turn_reminder_supported
+from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead
+from openpilot.starpilot.navigation.signal_turn_side import SideTurn
+from openpilot.starpilot.navigation.turn_reminder import TurnReminder
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
 from openpilot.starpilot.models.runner import CatalogModelState, load_verified_model
 from openpilot.starpilot.models.chronos import ChronosModelState, light_warp_matrix
@@ -599,11 +599,11 @@ def main(demo=False):
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
   DH = DesireHelper(runtime_lane_policy)
-  signal_stop = StopAhead() if signal_stop_supported(CP) else None
+  signal_stop = StopAhead() if navigation_turn.steering_capable else None
   stop_ahead = False
-  signal_side = SideTurn() if side_turn_supported(CP) else None
+  signal_side = SideTurn() if navigation_turn.steering_capable else None
   side_turn = False
-  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if turn_reminder_supported(CP) else None
+  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if navigation_turn.steering_capable else None
   turn_probs = (0.0, 0.0)
   live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
@@ -839,7 +839,8 @@ def main(demo=False):
       turn_ahead = not request and forecast_turn(modelv2_send.modelV2, direction)
       if turn_ahead:
         evidence = LaneEvidence.UNAVAILABLE
-      if (evidence != LaneEvidence.UNAVAILABLE and not request and navigation_turn.corolla and direction == ONCOMING_SIDE and
+      oncoming = oncoming_side(is_rhd)
+      if (evidence != LaneEvidence.UNAVAILABLE and not request and direction == oncoming and
           slowing_signal(car_state)):
         evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
@@ -854,9 +855,9 @@ def main(demo=False):
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
-                navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.corolla and navigation_turn.automatic_turn_enabled),
+                navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
-                turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla,
+                turn_signal=route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
                                               model_guided=nav_inputs is not None and nav_inputs.map_given))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction

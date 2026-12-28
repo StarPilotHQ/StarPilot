@@ -1,10 +1,9 @@
-"""Corolla: re-send a signaled turn to the model when it drops the turn before the car has turned."""
+"""Re-send a signaled turn to the model when it drops the turn before the car has turned."""
 
 import math
 
 from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
 TURNS = (log.Desire.turnLeft, log.Desire.turnRight)
 SEEN_PROB = 0.6
@@ -12,10 +11,6 @@ DROPPED_PROB = 0.3
 MAX_TURNED_DEG = 30.0
 MIN_SPEED = 0.5
 MAX_SPEED = 20 * CV.MPH_TO_MS
-
-
-def supported(cp) -> bool:
-  return corolla_eligible(cp)
 
 
 class TurnReminder:

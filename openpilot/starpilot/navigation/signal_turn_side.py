@@ -1,17 +1,12 @@
-"""Corolla: a signal toward a side with no lane while slowing is a turn, not a lane change."""
+"""A signal toward a side with no lane while slowing is a turn, not a lane change."""
 
 import math
 
-from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
 MIN_LANE_ROOM_M = 2.0
 MAX_SPEED_MPS = 14.0
 MAX_ACCEL = -0.3
 CONFIRM_FRAMES = 10
-
-
-def supported(cp) -> bool:
-  return corolla_eligible(cp)
 
 
 def side_room(model, direction: int) -> float | None:

@@ -102,6 +102,9 @@ def test_live_gate_and_blinker_dismissal(route):
   assert prompt() is None
   ui.params.put_bool('NavAutoDrive', True, block=True)
   ui.CP = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  assert prompt().cue == 'autoLeft'
+  ui.CP = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  ui.CP.dashcamOnly = True
   assert prompt() is None
 
 

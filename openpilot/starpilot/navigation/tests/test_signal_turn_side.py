@@ -1,8 +1,6 @@
 from types import SimpleNamespace as NS
 
-from opendbc.car.toyota.interface import CarInterface
-from opendbc.car.toyota.values import CAR, ToyotaFlags
-from openpilot.starpilot.navigation.signal_turn_side import CONFIRM_FRAMES, SideTurn, side_room, supported
+from openpilot.starpilot.navigation.signal_turn_side import CONFIRM_FRAMES, SideTurn, side_room
 
 
 def model(left_line=-1.8, right_line=1.8, left_edge=-5.5, right_edge=5.5):
@@ -13,15 +11,6 @@ def model(left_line=-1.8, right_line=1.8, left_edge=-5.5, right_edge=5.5):
 def run(frame, frames=CONFIRM_FRAMES, v=11.0, a=-0.6, left=False, right=True, standstill=False):
   side = SideTurn()
   return [side.update(frame, v, a, left, right, standstill) for _ in range(frames)]
-
-
-def test_only_non_hybrid_corolla():
-  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
-  cp.openpilotLongitudinalControl = True
-  assert supported(cp)
-  cp.flags |= int(ToyotaFlags.HYBRID)
-  assert not supported(cp)
-  assert not supported(CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2))
 
 
 def test_room_is_measured_on_the_signaled_side():

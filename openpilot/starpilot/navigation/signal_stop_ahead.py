@@ -1,18 +1,13 @@
-"""Corolla: hold signal turn guidance while the model plan is stopping ahead."""
+"""Hold signal turn guidance while the model plan is stopping ahead."""
 
 import math
 
-from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
 ENTER_END_SPEED_MPS = 3.0
 EXIT_END_SPEED_MPS = 5.0
 EXIT_FRAMES = 10
 MIN_SPEED_MPS = 1.0
 COMMITTED_TURN_DEG = 45.0
-
-
-def supported(cp) -> bool:
-  return corolla_eligible(cp)
 
 
 class StopAhead:

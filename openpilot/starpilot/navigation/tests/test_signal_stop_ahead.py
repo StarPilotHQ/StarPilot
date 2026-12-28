@@ -1,5 +1,4 @@
-from opendbc.car import structs
-from openpilot.starpilot.navigation.signal_stop_ahead import COMMITTED_TURN_DEG, EXIT_FRAMES, StopAhead, supported
+from openpilot.starpilot.navigation.signal_stop_ahead import COMMITTED_TURN_DEG, EXIT_FRAMES, StopAhead
 
 
 def test_holds_through_stop_and_releases_on_go():
@@ -30,7 +29,3 @@ def test_committed_turn_never_holds():
   assert not owner.update(1., 8., -COMMITTED_TURN_DEG)
   assert not owner.update(1., 8., COMMITTED_TURN_DEG + 20.)
   assert owner.update(1., 8., 5.)
-
-
-def test_corolla_gas_only():
-  assert not supported(structs.CarParams.new_message(carFingerprint='HYUNDAI_IONIQ_6', brand='hyundai'))

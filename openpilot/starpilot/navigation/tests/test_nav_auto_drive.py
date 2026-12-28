@@ -47,20 +47,36 @@ def select(r, now=NOW, desire=D.none, supported=True, model_stop=False, **kwargs
   return r.owner.select(r.sm, now, desire, supported=supported, model_stop=model_stop, **kwargs)
 
 
-@pytest.mark.parametrize('gate', ['off', 'hybrid', 'other', 'passive'])
+@pytest.mark.parametrize('gate', ['off', 'passive', 'dashcam'])
 def test_opt_in_and_vehicle(route, gate):
   if gate == 'off':
     route.params.put_bool('NavAutoDrive', False, block=True)
-  elif gate == 'hybrid':
-    route.cp.flags |= int(ToyotaFlags.HYBRID)
   elif gate == 'passive':
     route.cp.passive = True
   else:
-    route.cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+    route.cp.dashcamOnly = True
   route.owner = TurnIntent(route.params, route.cp.as_reader())
   assert select(route) == D.none
   route.step.maneuverType = 'fork'
   assert select(route) == D.none
+
+
+@pytest.mark.parametrize('car', ['hybrid', 'camry'])
+def test_other_cars_get_route_help(route, car):
+  if car == 'hybrid':
+    route.cp.flags |= int(ToyotaFlags.HYBRID)
+  else:
+    route.cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  route.owner = TurnIntent(route.params, route.cp.as_reader())
+  assert select(route) == D.turnRight
+
+
+def test_lane_requests_need_blind_spot_sensors(route):
+  assert route.owner.has_bsm
+  camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  assert not TurnIntent(route.params, camry.as_reader()).has_bsm
+  assert TurnIntent(route.params, NS(brand='hyundai', enableBsm=True, flags=0)).has_bsm
+  assert not TurnIntent(route.params, NS(brand='hyundai', enableBsm=False, flags=2)).has_bsm
 
 
 @pytest.mark.parametrize('side,expected', [('left', D.turnLeft), ('sharpLeft', D.turnLeft), ('right', D.turnRight),

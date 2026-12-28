@@ -90,7 +90,7 @@ class Soundd:
   explicit_chime_volumes = frozenset()
 
   comma_speaker_muted = False
-  _corolla = False
+  _route_chimes = False
   navigation_chimes: NavigationChimes | None = None
 
   def __init__(self, params=None, pack_root=PACK_ROOT):
@@ -191,9 +191,8 @@ class Soundd:
       from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
       with car.CarParams.from_bytes(cp_bytes) as cp:
         self.axis_alerts.suppress_lateral = cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}
-        if cp.brand == 'toyota':
-          from openpilot.starpilot.navigation.intent import corolla_routing
-          self._corolla = corolla_routing(cp)
+        from openpilot.starpilot.navigation.intent import route_capable
+        self._route_chimes = route_capable(cp)
       self._cp_checked = True
 
   def refresh_saved_volumes(self, now: float) -> None:
@@ -203,7 +202,7 @@ class Soundd:
     self.volume_read_at = now
     self.slc_chime_enabled = self.volume_params.get_bool("SLCConfirmationChime")
     self._refresh_car_fingerprint()
-    if self._corolla:
+    if self._route_chimes:
       if not self.volume_params.get_bool('NavAutoDrive'):
         self.navigation_chimes = None
       elif self.navigation_chimes is None:

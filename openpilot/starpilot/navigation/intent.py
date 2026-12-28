@@ -32,15 +32,29 @@ ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
 ROUTE_SIGNAL_RANGE_M = 150.
 ROUNDABOUT_AUTO_MPH = 18.
-ONCOMING_SIDE = -1  # left, where traffic keeps right
 NO_SPEEDUP_RANGE_M = 100.
 LANE_OVERRIDE_RANGE_M = 1500.
 LANE_CUE_HOLD_NS = 2_000_000_000
 _corolla_cache: tuple = (None, False)
+_capable_cache: tuple = (None, False)
+
+
+def oncoming_side(rhd: bool) -> int:
+  """The side with oncoming traffic: left where traffic keeps right."""
+  return 1 if rhd else -1
+
+
+def route_capable(cp) -> bool:
+  """Automatic route driving, route lane prompts and route chimes need a car openpilot steers."""
+  global _capable_cache
+  if _capable_cache[0] is not cp:
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    _capable_cache = (cp, steering_capable(cp))
+  return _capable_cache[1]
 
 
 def corolla_routing(cp) -> bool:
-  """Automatic route driving, route lane prompts and route turn signals are Corolla TSS2 only."""
+  """Values measured on the Corolla TSS2 steering rack apply to that car only."""
   global _corolla_cache
   if _corolla_cache[0] is not cp:
     from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
@@ -186,7 +200,7 @@ def route_side_curvature(model, direction: int) -> float | None:
 
 def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, *,
                traveled: float = 0., distance: float | None = None,
-               auto_drive: bool = False, model=None, model_guided: bool = False) -> float | None:
+               auto_drive: bool = False, model=None, model_guided: bool = False, torque_hold: bool = False) -> float | None:
   target = turn_target(maneuver, min_steer_speed, auto_drive=auto_drive, model_guided=model_guided)
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
@@ -196,7 +210,8 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
     from openpilot.starpilot.longitudinal.corolla_turn_speed import MAX_LATERAL_ACCEL, MIN_CURVATURE, holdable_speed
     curvature = route_side_curvature(model, direction)
     if curvature is not None and curvature >= MIN_CURVATURE:
-      target = max(min_steer_speed, min(target, holdable_speed(curvature, MAX_LATERAL_ACCEL)))
+      holdable = holdable_speed(curvature, MAX_LATERAL_ACCEL) if torque_hold else math.sqrt(MAX_LATERAL_ACCEL / curvature)
+      target = max(min_steer_speed, min(target, holdable))
   approach_decel, settling_distance = approach_profile(maneuver)
   if valid_slowdown_percent(slowdown_percent) and slowdown_percent != DEFAULT_SLOWDOWN_PERCENT:
     # Distance scale is .25 at 0%, 1 at 50%, and 2 at 100%. Keep the
@@ -221,7 +236,7 @@ def declined(nav, cs, distance: float) -> bool:
 
 def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT,
                    auto_drive: bool = False, model_guided: bool = False) -> float | None:
-  auto_drive = auto_drive and corolla_routing(CP)
+  auto_drive = auto_drive and route_capable(CP)
   nav = current_instruction(sm, now_ns)
   if nav is None:
     return None
@@ -248,7 +263,7 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
       continue
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
-                        auto_drive=auto_drive, model=turn_model, model_guided=model_guided)
+                        auto_drive=auto_drive, model=turn_model, model_guided=model_guided, torque_hold=corolla_routing(CP))
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
   hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided and not skip else None
@@ -278,13 +293,13 @@ def matching_turn_signal(sm, now_ns: int, *, supported: bool) -> bool:
   return bool(turn_side(nav, instruction, cs) and within_turn_window(cs.vEgo, distance))
 
 
-def route_turn_signal(sm, now_ns: int, *, corolla: bool, model_guided: bool = False) -> bool:
+def route_turn_signal(sm, now_ns: int, *, oncoming: int = -1, model_guided: bool = False) -> bool:
   """The driver's signal for the routed turn just ahead is only a turn signal where a lane move on it is unsafe.
 
-  Left: the lane on that side may be oncoming. Right: only inside the turn window, where a lane change would take the
+  Oncoming side: the lane there may be oncoming. Other side: only inside the turn window, where a lane change would take the
   place of the route turn, and not while a model that has the route map is steering. Elsewhere it asks for the lane.
   """
-  nav = current_instruction(sm, now_ns) if corolla else None
+  nav = current_instruction(sm, now_ns)
   if nav is None:
     return False
   cs, instruction = sm['carState'], nav.instruction
@@ -294,7 +309,7 @@ def route_turn_signal(sm, now_ns: int, *, corolla: bool, model_guided: bool = Fa
   distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
   if not direction or signal != direction or not math.isfinite(distance):
     return False
-  if direction == ONCOMING_SIDE:
+  if direction == oncoming:
     return 0 <= distance <= ROUTE_SIGNAL_RANGE_M
   return not model_guided and within_turn_window(cs.vEgo, distance)
 
@@ -331,7 +346,7 @@ def lane_suggestion(nav, instruction, cs, cc, distance, model, now_ns: int = 0) 
 
 def turn_cue(sm, CP, now_ns: int, *, turn_initiation: bool = True, auto_drive: bool = False, model=None) -> str:
   """Display only: what route advice is doing or waiting for. Model turn support and stop holds are not visible here."""
-  auto_drive = auto_drive and corolla_routing(CP)
+  auto_drive = auto_drive and route_capable(CP)
   nav = current_instruction(sm, now_ns)
   if nav is None:
     return ''
@@ -349,7 +364,7 @@ def turn_cue(sm, CP, now_ns: int, *, turn_initiation: bool = True, auto_drive: b
       if direction and _cue_override.update(maneuver_key(nav), cs, now_ns, direction, True, distance):
         direction = 0
       # The signal cancels itself partway through the turn; nothing is asked of the driver once the wheel is over.
-      turning = corolla_routing(CP) and cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
+      turning = cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
       if (direction and not turning and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
           not (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
         return 'autoLeft' if direction < 0 else 'autoRight'
@@ -426,9 +441,10 @@ class TurnIntent:
     self.departure_sample = None
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
-    self.corolla = corolla_routing(cp)
-    self.auto_drive = TurnInitiationPreference(params, 'NavAutoDrive') if self.corolla and params is not None else None
-    self.has_bsm = self.corolla and bool(getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM) and getattr(cp, 'enableBsm', True)
+    self.auto_drive = TurnInitiationPreference(params, 'NavAutoDrive') if self.steering_capable and params is not None else None
+    toyota = getattr(cp, 'brand', None) == 'toyota'
+    self.has_bsm = bool(cp is not None and getattr(cp, 'enableBsm', toyota) and
+                        (not toyota or getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM))
     self.lane_request = 0
     self.approach_direction = 0
     self.approach_turn = False
