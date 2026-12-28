@@ -8,8 +8,9 @@ from functools import cached_property
 import os
 os.environ['GMMU'] = '0' # for chestnut fast loading, noop for qcom
 os.environ.setdefault('AM_POWER_LIMIT', '100')
-from openpilot.starpilot.models.runtime_bridge.runtime import prepare as prepare_model_runtime, selected_legacy
-prepare_model_runtime('driving')
+from openpilot.starpilot.models.runtime_bridge.runtime import selected_legacy
+from openpilot.starpilot.models.runtime_bridge import native
+NATIVE_SMALL = native.prepare('driving')
 from tinygrad.device import Buffer, Device
 from tinygrad.dtype import DType, dtypes
 if selected_legacy():
@@ -390,14 +391,18 @@ def main(demo=False):
   # a Jetson, PC or phone on the port looks like a chestnut to cable_connected(): the cable counts with Jetlink off only
   chestnut_available = chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected())
   recovery_small_only = os.getenv("STARPILOT_MODELD_RECOVERY_SMALL_ONLY") == "1"
-  selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
+  if NATIVE_SMALL:
+    from openpilot.starpilot.models.manager import RuntimeSelection
+    selection = RuntimeSelection(small_id=DEFAULT_SMALL, small_version='v16', big_id='', allow_big=False)
+  else:
+    selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
   requested_model_id = requested_runtime_id(chestnut_available)
   from openpilot.starpilot.models.laboratory import freeze_request
   from openpilot.starpilot.models.laboratory_runner import LaboratoryPair, load_laboratory_pair
   from openpilot.starpilot.models.runtime_bridge.runtime import bind_laboratory_request
   from openpilot.starpilot.models.manager import ROOT as MODEL_ROOT
   laboratory_request = None
-  if chestnut_available and not recovery_small_only:
+  if chestnut_available and not recovery_small_only and not NATIVE_SMALL:
     try:
       laboratory_request = freeze_request(MODEL_ROOT)
       if laboratory_request is not None:
@@ -462,6 +467,9 @@ def main(demo=False):
   coherent_warp = jetlink_adapter.coherent_warp()
 
   def load_small():
+    if NATIVE_SMALL:
+      from openpilot.starpilot.models.runtime_bridge.baked import driving
+      return (*driving(cam_w, cam_h), False)
     if selection.small_path is not None:
       try:
         selected, prepared = load_verified_model(cam_w, cam_h,
