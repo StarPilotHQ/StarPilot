@@ -556,7 +556,7 @@ def main(demo=False):
   ) else []
   navigation_turn = TurnIntent(params, CP)
   experimental_nav = navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns())
-  if navigation_turn.has_bsm and experimental_nav:
+  if experimental_nav:
     road_context_services.append('mapdOut')
   personality_services = ["selfdriveState", "slcState"] if any(
     getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []

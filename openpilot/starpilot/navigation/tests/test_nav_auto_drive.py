@@ -71,7 +71,7 @@ def test_other_cars_get_route_help(route, car):
   assert select(route) == D.turnRight
 
 
-def test_lane_requests_need_blind_spot_sensors(route):
+def test_blind_spot_sensors_are_read_per_brand(route):
   assert route.owner.has_bsm
   camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
   assert not TurnIntent(route.params, camry.as_reader()).has_bsm
@@ -100,6 +100,19 @@ def test_a_car_with_blind_spot_sensors_gets_a_lane_request_only_with_the_switch_
   assert route.owner.lane_request == 1
   route.params.put_bool('NavAutoDrive', False, block=True)
   route.owner = TurnIntent(route.params, cp.as_reader())
+  select(route)
+  assert route.owner.lane_request == 0
+
+
+def test_a_car_without_blind_spot_sensors_gets_a_lane_request_for_the_driver_to_signal(route):
+  camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  route.step.distanceMeters = 200.
+  route.owner = TurnIntent(route.params, camry.as_reader())
+  assert not route.owner.has_bsm
+  select(route)
+  assert route.owner.lane_request == 1
+  route.params.put_bool('NavAutoDrive', False, block=True)
+  route.owner = TurnIntent(route.params, camry.as_reader())
   select(route)
   assert route.owner.lane_request == 0
 
@@ -266,15 +279,12 @@ def test_lane_approach(route, kind, speed, distance, expected):
   assert route.owner.lane_request == expected
 
 
-@pytest.mark.parametrize('gate', ['bsm', 'off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
+@pytest.mark.parametrize('gate', ['off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
                                   'stop', 'stale', 'lat', 'noSide'])
 def test_lane_request_gates(armed, route, gate):
   route.cs.vEgo = 27.
   route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'fork', 'slightLeft', 600.
-  if gate == 'bsm':
-    route.cp.flags &= ~int(ToyotaFlags.HAS_BSM)
-    route.owner = TurnIntent(route.params, route.cp.as_reader())
-  elif gate == 'off':
+  if gate == 'off':
     route.params.put_bool('NavAutoDrive', False, block=True)
   elif gate == 'stop':
     route.sm['longitudinalPlan'].shouldStop = True

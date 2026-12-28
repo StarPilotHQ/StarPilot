@@ -541,7 +541,7 @@ class TurnIntent:
     if (self.held_for_stop(sm, nav, now_ns, model_stop, on_route=True) or stop_ahead or self.override.cancelled or
         not sm['carControl'].latActive or cs.standstill or cs.vEgo <= 0 or (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
       return current_desire
-    if self.has_bsm and distance > max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M):
+    if distance > max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M):
       self.lane_request = direction
     if current_desire != log.Desire.none:
       return current_desire
