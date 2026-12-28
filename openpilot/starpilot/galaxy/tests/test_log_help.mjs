@@ -12,6 +12,7 @@ compile(LogHelp.template, { decodeEntities: v => v.replaceAll("&amp;", "&") })
 compile(Logs.template, { decodeEntities: v => v.replaceAll("&amp;", "&") })
 assert.ok(LogHelp.template.includes("https://firestar.link/discord"))
 assert.ok(LogHelp.template.includes("Individual session files"))
+assert.ok(LogHelp.template.includes("Nav model logs"))
 assert.ok(!LogHelp.template.includes("Connecting via"))
 assert.ok(!LogHelp.template.includes("Driving behavior report"))
 

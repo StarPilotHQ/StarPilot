@@ -816,6 +816,32 @@ class TestVendoredUpdate(unittest.TestCase):
       self.assertEqual(obj.stat().st_ino, final.stat().st_ino)
     self.assertFalse(any(command[:2] == ['git', 'gc'] for command in self.commands))
 
+  def test_zerog_conflict_stops_background_staging_and_rechecks_before_activation(self):
+    compat = self.updated.zerog_compat
+    root = self.root / "zerog"
+    root.mkdir()
+    honda = "opendbc_repo/opendbc/safety/modes/honda.h"
+    for name, text in ((compat.API, '{"Source":1}'), (compat.BRAND, 'DISPLAY_VERSION = "7.1.6"'), (honda, "changed code")):
+      (self.source / name).parent.mkdir(parents=True, exist_ok=True)
+      (self.source / name).write_text(text)
+    target = self.commit_source("Update Honda")
+    item = {"id": "honda", "name": "Honda module", "kind": "Source", "base": self.initial_commit, "source": "example",
+            "enabled": True, "files": [{"path": honda}]}
+    state = root / "state.json"
+    with patch.object(compat, "ROOT", root):
+      state.write_text(json.dumps({"installed": [item], "active": {}, "sources": []}))
+      with self.assertRaisesRegex(ValueError, "Honda module is incompatible"):
+        self.updater.fetch_update(background=True)
+      self.assertEqual(self.git(self.merged, "rev-parse", "HEAD"), self.initial_commit)
+      self.assertFalse((self.finalized / ".overlay_consistent").exists())
+      self.updated.handle_agnos_update.assert_not_called()
+      self.assertEqual(json.loads((root / "blocked.json").read_text())["target"], target)
+      state.unlink()
+      self.assertTrue(self.updater.fetch_update(background=True))
+      state.write_text(json.dumps({"installed": [item], "active": {}, "sources": []}))
+      with self.assertRaisesRegex(ValueError, "Honda module is incompatible"):
+        self.updated.validate_update_revision(str(self.finalized), "HEAD", BRANCH)
+
   def test_invalid_manifest_rejected_before_checkout(self):
     self.manifest["schema_version"] = 999
     self.write_manifest()

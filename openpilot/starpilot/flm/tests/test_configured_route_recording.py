@@ -116,3 +116,30 @@ def test_static_route_encoding_preserves_scope_and_signed_zero():
   assert wire(row).as_builder().to_bytes() != wire(signed).as_builder().to_bytes()
   with pytest.raises(ValueError):
     recording.encode(replace(row, route_configuration_scope='x' * 64))
+
+
+def test_native_refinements_share_only_the_statistical_torque_baseline():
+  import base64
+  import struct
+  from openpilot.starpilot.flm.native_refinement_wire import FIELD, FORMAT, PREFIX
+
+  original = replace(control(), native_required=True)
+
+  def sample(factor, *, age=1, **changes):
+    stamp = original.control_ns - age
+    tune = (factor, 0., .125)
+    raw = struct.pack(FORMAT, 1, stamp, stamp, 0, .01, *tune, 2., 0., .125, *tune)
+    inputs = original.replay_inputs + ((FIELD, PREFIX + base64.b64encode(raw).decode()),)
+    row = replace(original, baseline_values=(1., *tune, 0., -factor, factor, .5), replay_inputs=inputs)
+    return read_control_metadata(wire(replace(row, **changes)))
+
+  a, b = sample(2.), sample(2.125)
+  assert a.tracking_baseline == b.tracking_baseline == (FIELD, 1., 0., .5)
+  assert a.baseline_values != b.baseline_values
+  assert sample(2., baseline_values=(*a.baseline_values[:-1], .6)).tracking_baseline != a.tracking_baseline
+  assert not sample(2., baseline_values=b.baseline_values).tracking_baseline
+  assert not sample(2., baseline_values=(*a.baseline_values[:5], -1., 2., .5)).tracking_baseline
+  assert not sample(2., replay_inputs=original.replay_inputs).tracking_baseline
+  assert not sample(2., manual=True).tracking_baseline
+  assert not sample(2., age=-1).tracking_baseline
+  assert not sample(2., age=500_000_001).tracking_baseline

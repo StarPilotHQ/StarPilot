@@ -135,7 +135,7 @@ def test_native_planner_stopped_release_and_off_trajectory_equivalence(selected_
       assert enabled.output_a_target <= selected_cap
     if (native.output_should_stop and not enabled.output_should_stop and
         enabled.output_a_target > native.output_a_target and
-        enabled.output_a_target >= (.35 if selected_cap is None else selected_cap)):
+        enabled.output_a_target >= (.35 if selected_cap is None else min(.35, selected_cap) if family == 'toyota' else selected_cap)):
       released = True
   assert released  # Old partial port cannot release a stopped normal-ACC plan.
 
@@ -311,6 +311,26 @@ def test_maximum_breakaway_exception_is_exact_highlander_tss2(fingerprint, maxim
   lead = replace(frame().leads[0], distance=5., speed=1., acceleration=.5)
   selected = replace(frame(leads=(lead,), acceleration_max=3.5), maximum_breakaway=observed.maximum_breakaway)
   assert LeadTakeoff().step(True, selected, .2, False) == (3.5 if maximum else .25, False)
+
+
+@pytest.mark.parametrize('hybrid', [False, True])
+def test_gas_corolla_keeps_departure_floor_without_maximum_pulse(hybrid):
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR, ToyotaFlags
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  cp.openpilotLongitudinalControl = True
+  if hybrid:
+    cp.flags |= int(ToyotaFlags.HYBRID)
+  sm = NativeFrame()
+  sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
+  sm['carState'].vEgo, sm['carState'].standstill = 0., True
+  observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
+                     now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
+  assert observed is not None and observed.maximum_breakaway is hybrid
+  lead = replace(frame().leads[0], distance=5., speed=1., acceleration=.5)
+  selected = replace(frame(leads=(lead,), acceleration_max=3.5), maximum_breakaway=observed.maximum_breakaway)
+  assert LeadTakeoff().step(True, selected, .2, False) == (3.5 if hybrid else .25, False)
 
 
 def test_every_other_registered_platform_retains_maximum_breakaway():
@@ -575,3 +595,44 @@ def test_vision_queue_requires_live_clearance(change):
   assert result == (.18, False)
   final = replace(queue_frame(17, track_id=-1, radar=False), model_accel=.12)
   assert policy.step(False, replace(final, **change), .12, False) == (.12, False)
+
+
+@pytest.mark.parametrize('angle,gap', [(10.8, 6.), (8.9, 6.4)])
+@pytest.mark.parametrize('veto', ['none', 'off', 'turn', 'path', 'angle', 'raw', 'gap', 'vision', 'brake', 'light', 'confidence', 'model', 'target'])
+def test_straight_radar_departure(tmp_path, angle, gap, veto):
+  from openpilot.common.params import Params
+  from opendbc.car.honda.interface import CarInterface
+  from opendbc.car.honda.values import CAR
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
+  from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
+
+  cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
+  cp.openpilotLongitudinalControl = True
+  owner = EnhancedStopRuntime(Params(str(tmp_path)))
+  policy = LeadTakeoff()
+  enabled = veto != 'off'
+  for tick in range(18):
+    sm = StopFrame(tick, horizon=65., stopped=True)
+    sm['selfdriveState'].enabled = True
+    car, model, lead = sm['carState'], sm['modelV2'], sm['radarState'].leadOne
+    car.steeringAngleDeg = 20. if veto == 'angle' else angle
+    car.vEgo, car.vEgoRaw = -2e-6, .1 if veto == 'raw' else 0.
+    car.leftBlinker = veto == 'turn'
+    car.brakePressed = veto == 'brake'
+    model.action.shouldStop = True
+    model.action.desiredAcceleration = -.1 if veto == 'model' else .05
+    if veto == 'path':
+      model.position.y = [i * .1 for i in range(33)]
+    lead.present, lead.radar, lead.radarTrackId, lead.modelProb = True, veto != 'vision', 42, .99
+    lead.dRel = (7. if veto == 'gap' else gap) + max(0, tick - 4) * .09
+    lead.vLead, lead.aLeadK = (0., 0.) if tick < 4 else (1.8, .5)
+    model.leadsV3 = [{'prob': .7 if veto == 'confidence' else .99, 'x': [lead.dRel + 1.52], 'y': [0.], 'v': [1.2]}]
+    if veto == 'light' and tick == 5:
+      owner.light.committed = True
+    now = sm.stamp + 1_000_000
+    plan = owner.sample(sm, cp, now_ns=now, now_boot_ns=now + 2_000_000_000,
+                        drive_id=STOP_DRIVE, follow_seconds=1.45, traffic_mode=False, takeoff_enabled=enabled)
+    current = project(sm, cp, now_ns=now, drive_id=STOP_DRIVE, stop_plan=plan, acceleration_max=2., mpc_accel=.35, follow_seconds=1.45)
+    target = -.1 if veto == 'target' else .05
+    output = policy.step(enabled, current, target, True)
+    assert output == ((.18, False) if veto == 'none' and tick >= 12 else (target, True))

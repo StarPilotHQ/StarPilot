@@ -4,6 +4,7 @@ No message default, missing drive history, or old onroad message is presented as
 an observed value. This module has no transport construction or write path.
 """
 
+from openpilot.starpilot.zerog import themed
 from openpilot.starpilot.ui.onroad_customization import STOPPED_TIMER_WIDGET, default_document, placement, read_customization
 # Temporary old-route replay compatibility; remove with the marked hook below.
 from openpilot.starpilot.ui.old_starpilot_route_shim import speed_limit_fallback
@@ -59,7 +60,7 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirm
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.navigation.wire import SteadyDistance
-from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -493,7 +494,7 @@ class RuntimeSnapshotAdapter:
     self._last_mode = mode
     if (self._appearance_read_ns is None or now_ns < self._appearance_read_ns or
         now_ns - self._appearance_read_ns >= 1_000_000_000):
-      self._customization_value = read_customization(self.ui_state.params)
+      self._customization_value = themed(read_customization(self.ui_state.params))
       rotation_raw, rotation_readable = read_rotation(self.ui_state.params)
       self._customization_value['layouts']['large']['steering_wheel'].pop('rotate', None)
       if rotation_readable and rotation_raw == b'1':
@@ -589,9 +590,21 @@ class RuntimeSnapshotAdapter:
         if destination:
           displayed_navigation = official_navigation_display(instruction, route, destination=destination, drive_id=drive_id)
     if displayed_navigation is not None and not displayed_navigation.key[0].startswith('comma:'):
-      from openpilot.starpilot.navigation.intent import turn_cue
-      cue = turn_cue(sm, ui.CP, now_ns, turn_initiation=self._turn_initiation) if ui.CP is not None else ''
+      from openpilot.starpilot.navigation.intent import instruction_distance, maneuver_key, turn_cue
+      try:
+        auto_drive = bool(params.get_bool('NavAutoDrive'))
+      except Exception:
+        auto_drive = False
+      cue = (turn_cue(sm, ui.CP, now_ns, turn_initiation=self._turn_initiation, auto_drive=auto_drive, model=display_model)
+             if ui.CP is not None else '')
       displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
+      if displayed_navigation.signal_side:
+        # Use the same fix and speed as turn_cue, including between route updates.
+        speed = sm['carState'].vEgo
+        distance = instruction_distance(navigation, navigation.instruction, speed, now_ns, advance=True)
+        displayed_navigation = replace(displayed_navigation, distance_m=displayed_navigation.distance_m if is_phone_navigation(navigation) else distance,
+                                       maneuver_key=maneuver_key(navigation),
+                                       turn_imminent=cue in AUTO_TURNS and 0 < distance <= 2 * speed)
 
     long_active = bool(control.longActive) if control is not None else False
     system_long = bool(long_active and controls is not None and str(controls.longControlState) != "off" and

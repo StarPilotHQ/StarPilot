@@ -79,6 +79,58 @@ class TestFastUpdate(unittest.TestCase):
     arguments.update(kwargs)
     return owner.fast_update(self.repo, 'Dom', **arguments)
 
+  def test_zerog_honda_conflict_requires_target_bound_disable_before_update(self):
+    from openpilot.starpilot.galaxy import zerog as zg
+    from openpilot.starpilot.software import zerog_compat as compat
+    root = Path(self.temp.name) / "zerog"
+    root.mkdir()
+    honda = "opendbc_repo/opendbc/safety/modes/honda.h"
+    (self.remote / honda).parent.mkdir(parents=True, exist_ok=True)
+    (self.remote / honda).write_text("upstream change")
+    (self.remote / compat.API).write_text('{"Vehicle":1,"Theme":1,"Source":1}')
+    (self.remote / compat.BRAND).write_text('DISPLAY_VERSION = "7.1.6"')
+    self.git(self.remote, "add", ".")
+    self.git(self.remote, "commit", "-m", "change Honda")
+    self.receipt_commit()
+    target = self.git(self.remote, "rev-parse", "HEAD")
+    source = zg.load_catalog(root, "default")["id"]
+    port = {'id': "honda", 'name': "Honda Port", 'kind': "Source", 'base': self.previous, 'files': [{"path": honda}], 'enabled': True,
+                'source': source, 'assets': {}, 'version': "1.0.0"}
+    theme = {'id': "neon", 'name': "Neon", 'kind': "Theme", 'enabled': True, 'source': source, 'assets': {}, 'version': "1.0.0"}
+    state = {'installed': [port, theme], 'active': {}, 'sources': ["default"]}
+    (root / "state.json").write_bytes(zg.encode(state))
+    (self.repo / "local-only").write_text("keep")
+    with patch.object(compat, "ROOT", root):
+      with self.assertRaisesRegex(owner.FastUpdateError, "Honda Port is incompatible with StarPilot 7.1.6"):
+        self.update()
+      self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), self.previous)
+      self.assertEqual((root / "state.json").read_bytes(), zg.encode(state))
+      self.assertFalse(self.invalidations)
+      self.assertFalse(self.params.calls)
+      args = (lambda: True, lambda: None, root)
+      page = zg.manage(None, *args)
+      self.assertEqual(page["blocked"]["conflicts"][0]["paths"], [honda])
+      body = {'action': "disableBlocked", 'target': self.previous, 'revision': page["revision"]}
+      with self.assertRaises(zg.Invalid):
+        zg.manage(body, *args)
+      page = zg.manage(dict(body, target=target), *args)
+      self.assertEqual([row["enabled"] for row in page["installed"]], [False, True])
+      self.assertIsNone(page["blocked"])
+      self.assertEqual(self.update(), "reboot-requested")
+      self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), target)
+      self.assertEqual((self.repo / "local-only").read_text(), "keep")
+
+  def test_zerog_pre_api_target_blocked_until_disabled(self):
+    from openpilot.starpilot.software import zerog_compat as compat
+    root = Path(self.temp.name) / "zerog"
+    root.mkdir()
+    enabled = {'id': "car", 'name': "Intrepid", 'kind': "Vehicle", 'source': "demo", 'enabled': True}
+    (root / "state.json").write_text(json.dumps({'installed': [enabled], 'active': {}, 'sources': []}))
+    with patch.object(compat, "ROOT", root):
+      with self.assertRaisesRegex(owner.FastUpdateError, "Intrepid is incompatible"):
+        self.update()
+      self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), self.previous)
+
   def test_selected_downloaded_version_installs_without_contacting_origin(self):
     self.git(self.repo, 'fetch', 'origin', 'Dom')
     self.git(self.repo, 'update-ref', 'refs/starpilot/recent/Dom', self.target)

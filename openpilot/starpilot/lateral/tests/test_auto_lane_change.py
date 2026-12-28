@@ -214,6 +214,20 @@ class TestAutoLaneChange(unittest.TestCase):
     self.assertFalse(adjacent_lane_available(frame, -1, -0.1))
     self.assertFalse(adjacent_lane_available(frame, -1, 4.573))
 
+  def test_unseen_far_line_needs_room_for_the_car_up_to_the_road_edge(self):
+    shoulder = model()
+    shoulder.laneLines[3], shoulder.roadEdges[1], shoulder.laneLineProbs[3] = line(3.6), line(3.9), 0.0
+    self.assertFalse(adjacent_lane_available(shoulder, 1, 1.2192))
+    self.assertTrue(adjacent_lane_available(shoulder, 1, 0.0))
+    shoulder.laneLineProbs[3] = 0.9
+    self.assertTrue(adjacent_lane_available(shoulder, 1, 1.2192))
+    opening = model()
+    opening.laneLines[3], opening.roadEdges[1], opening.laneLineProbs[3] = line(4.4), line(4.5), 0.0
+    self.assertTrue(adjacent_lane_available(opening, 1, 1.2192))
+    mirrored = model()
+    mirrored.laneLines[0], mirrored.roadEdges[0], mirrored.laneLineProbs[0] = line(-3.6), line(-3.9), 0.0
+    self.assertFalse(adjacent_lane_available(mirrored, -1, 1.2192))
+
   def test_width_geometry_rejects_malformed_coordinates_and_metadata(self):
     for defect in ("nan", "infinite", "short", "reversed_x", "missing_edge", "bad_probability", "negative_std"):
       with self.subTest(defect=defect):

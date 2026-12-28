@@ -74,6 +74,12 @@ ROI_WINDOWS = (
   {"bounds": (0.45, 0.00, 1.00, 0.82), "min_confidence": 0.06},
 )
 
+
+def mirrored_bounds(bounds):
+  """The same window on the other side of the frame."""
+  left, top, right, bottom = bounds
+  return (1.0 - right, top, 1.0 - left, bottom)
+
 REGULATORY_WHITE_VALUE_MIN = 135
 
 REGULATORY_WHITE_SAT_MAX = 70
@@ -785,26 +791,31 @@ class VisionModelCore:
         US_DETECTOR_MIN_CONFIDENCE,
       ))
 
-    # A second pass on a focused right-side ROI materially improves small U.S. sign reads.
+    # A second pass on a focused right-side ROI materially improves small U.S. sign reads. Where traffic keeps left
+    # (left_hand_traffic, e.g. Australia), signs stand on the left, the right or both, so the mirrored window on the
+    # left is searched too (about twice the detector time).
     if DETECTOR_CLASSIFIER_REGION_MODE in ("right_roi", "full_and_right_roi"):
-      bounds = ROI_WINDOWS[-1]["bounds"]
+      right_bounds = ROI_WINDOWS[-1]["bounds"]
       minimum = ROI_WINDOWS[-1]["min_confidence"]
-      assert isinstance(bounds, tuple) and isinstance(minimum, (int, float))
-      left_ratio, top_ratio, right_ratio, bottom_ratio = bounds
-      left = int(frame_width * left_ratio)
-      top = int(frame_height * top_ratio)
-      right = int(frame_width * right_ratio)
-      bottom = int(frame_height * bottom_ratio)
-      roi = frame_bgr[top:bottom, left:right]
-      if roi.size > 0:
-        candidates.extend(self._collect_detector_classifier_proposals_from_region(
-          roi,
-          left,
-          top,
-          frame_width,
-          frame_height,
-          max(float(minimum), US_DETECTOR_MIN_CONFIDENCE),
-        ))
+      assert isinstance(right_bounds, tuple) and isinstance(minimum, (int, float))
+      windows = [right_bounds]
+      if getattr(self, 'left_hand_traffic', False):
+        windows.append(mirrored_bounds(right_bounds))
+      for left_ratio, top_ratio, right_ratio, bottom_ratio in windows:
+        left = int(frame_width * left_ratio)
+        top = int(frame_height * top_ratio)
+        right = int(frame_width * right_ratio)
+        bottom = int(frame_height * bottom_ratio)
+        roi = frame_bgr[top:bottom, left:right]
+        if roi.size > 0:
+          candidates.extend(self._collect_detector_classifier_proposals_from_region(
+            roi,
+            left,
+            top,
+            frame_width,
+            frame_height,
+            max(float(minimum), US_DETECTOR_MIN_CONFIDENCE),
+          ))
 
     return sorted(candidates, reverse=True)[:MODEL_PROPOSAL_MAX_COUNT]
 

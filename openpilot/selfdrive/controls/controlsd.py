@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import math
 import importlib
 import os
@@ -24,12 +25,15 @@ from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
 from opendbc.car.vehicle_model import VehicleModel
+from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.lateral_controller_factory import create_lateral_controller
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.volvo_resume_shadow import RESUME_ASSIST_ENABLED, ResumeAssistFlag, VolvoResumeShadow
+from openpilot.selfdrive.controls.lib.volvo_pullaway_shadow import GreenResumeFile, StopSignGuard, VolvoPullawayShadow, driver_attentive
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import CalibratedAttitude, PoseCalibrator
 from openpilot.starpilot.car.hyundai.lateral_fault import LateralFaultLatch
@@ -112,7 +116,8 @@ def cruise_cancel_requested(cp, cs, cc):
   if not cs.cruiseState.enabled:
     return False
   if not cc.enabled:
-    return True
+    return cp.brand != "volvo" or cp.openpilotLongitudinalControl or not volvo_c1_stock_acc_owns_cruise(
+      cp.carFingerprint, cp.pcmCruise, cc.enabled)
   if cp.pcmCruise:
     return False
   # Pre-AP pedal-less ACC adjusts the factory cruise setpoint, so it needs cruise running.
@@ -188,6 +193,21 @@ class Controls:
     self.longitudinal_inputs = LongitudinalInputs(self.CP, self.params, lambda: self.sm)
     from opendbc.car.hyundai.software_cruise import selected as software_cruise_selected
     self.hyundai_software_cruise = software_cruise_selected(self.CP)
+    # Volvo V40 stop-and-go Resume (see volvo_resume_shadow.py). The radar lead is optional: the shadow only logs
+    # and requests a Resume when it is there.
+    volvo_v40 = self.CP.carFingerprint == VOLVO_CAR.VOLVO_V40 and self.CP.pcmCruise
+    self.volvo_v40 = volvo_v40
+    self.volvo_resume_shadow = VolvoResumeShadow() if volvo_v40 else None
+    from opendbc.car.volvo.values import CarControllerParams as VolvoCCP
+    self.volvo_resume_assist_flag = ResumeAssistFlag(VolvoCCP.C1_RESUME_ASSIST_FLAG,
+                                                     alpha_long=volvo_v40 and self.CP.openpilotLongitudinalControl)
+    # Green-light pull-away shadow (see volvo_pullaway_shadow.py): when an automatic pull-away would go, logged only
+    self.volvo_pullaway_shadow = VolvoPullawayShadow() if volvo_v40 else None
+    # Green-light virtual Resume (C1_GREEN_RESUME_FLAG: Alpha Longitudinal core, handoff 0.61): the shadow's planner_would_go with nothing blocking
+    # and no lead becomes Resume Assist's Resume request; the car side sends it only in the pull-away's PREP
+    self.volvo_green_resume_flag = ResumeAssistFlag(VolvoCCP.C1_GREEN_RESUME_FLAG, alpha_long=volvo_v40 and self.CP.openpilotLongitudinalControl)
+    self.volvo_green_resume_file = GreenResumeFile(VolvoCCP.C1_GREEN_RESUME_FILE)
+    self.volvo_green_sign_guard = StopSignGuard()
 
     services = [
       'lateralDelay',
@@ -207,7 +227,9 @@ class Controls:
     ] + (['aolAxisState', 'aolSafetyWire'] if self.aol_replay or self.ordinary_axis_ack_required else [])
     optional = list(
       dict.fromkeys(
-        self.longitudinal_inputs.optional_services + ['starpilotCarState', 'deviceState', 'autoSteeringLearning', 'starpilotSteeringTracking', 'pandaStates']
+        self.longitudinal_inputs.optional_services + ['starpilotCarState', 'deviceState', 'autoSteeringLearning', 'starpilotSteeringTracking', 'pandaStates'] +
+        (['radarState', 'slcState', 'starpilotLongitudinalPlan', 'radarTracks', 'slcVisionObservation']
+         if volvo_v40 else [])
       )
     )
     if optional:
@@ -1003,6 +1025,99 @@ class Controls:
       cycle_timing.mark()
     return CC, lac_log
 
+  def update_volvo_pullaway_shadow(self, CS):
+    try:
+      name = 'starpilotLongitudinalPlan'
+      fresh = self.sm.seen[name] and time.monotonic() - self.sm.recv_time[name] < 0.25
+      lead = self.sm['radarState'].leadOne if self.sm.seen['radarState'] else None
+      lead_present = bool(lead is not None and lead.present)
+      dms = self.sm['driverMonitoringState']
+      resume_pressed = any(be.type == car.CarState.ButtonEvent.Type.resumeCruise and be.pressed for be in CS.buttonEvents)
+      for event in self.volvo_pullaway_shadow.update(time.monotonic(), bool(CS.standstill and CS.cruiseState.enabled),
+                                                     bool(fresh and self.sm[name].departureAlertKind == 1), lead_present,
+                                                     float(lead.dRel) if lead_present else 0., bool(CS.brakePressed),
+                                                     bool(CS.gasPressed), driver_attentive(dms), resume_pressed,
+                                                     bool(CS.cruiseState.enabled),
+                                                     model_stop=not self.sm.all_checks(['modelV2', 'longitudinalPlan']) or
+                                                                bool(self.sm['modelV2'].action.shouldStop),
+                                                     planner_stop=bool(self.sm.seen['longitudinalPlan'] and
+                                                                       self.sm['longitudinalPlan'].shouldStop)):
+        event['radar'] = bool(lead_present and lead.radar)
+        cloudlog.info("volvo_pullaway_shadow " + json.dumps(event))
+    except Exception:
+      # logging only: a bug here must never disturb the controls loop
+      cloudlog.exception("volvo_pullaway_shadow failed, disabled")
+      self.volvo_pullaway_shadow = None
+
+  def update_volvo_stop_sign_guard(self, CS):
+    """Every cycle, before Resume Assist and the green light read it (fail-closed: no valid stop-sign vision = blocks)."""
+    try:
+      now = time.monotonic()
+      if self.sm.updated['slcVisionObservation']:
+        signs = self.sm['slcVisionObservation'].vision.stopSigns
+        self.volvo_green_sign_guard.update(now, float(CS.vEgo), str(signs.status), [d.confidence for d in signs.detections])
+      else:
+        self.volvo_green_sign_guard.update(now, float(CS.vEgo))
+    except Exception:
+      cloudlog.exception("volvo_stop_sign_guard failed")  # never updated again = always blocks (fail-closed)
+
+  def update_volvo_green_resume(self, CC, CS):
+    # Alpha Longitudinal core (handoff 0.61): Resume Assist and the stop-sign 2 s shadow never turn it on. A request that is the
+    # green light's alone is marked in C1_GREEN_RESUME_FILE first; without the mark nothing is requested
+    try:
+      now = time.monotonic()
+      if self.volvo_green_resume_flag is None or not self.volvo_green_resume_flag.enabled(now):
+        return
+      guard = self.volvo_green_sign_guard
+      lead = self.sm['radarState'].leadOne if self.sm.seen['radarState'] else None
+      go, events = self.volvo_pullaway_shadow.green_resume(now, bool(lead is not None and lead.present), bool(CS.brakePressed),
+                                                           bool(CS.gasPressed),
+                                                           driver_attentive(self.sm['driverMonitoringState']),
+                                                           guard.blocks(now))
+      for event in events:
+        cloudlog.info("volvo_pullaway_shadow " + json.dumps(event))
+      if go and not CC.cruiseControl.resume and self.volvo_green_resume_file.mark(now):
+        CC.cruiseControl.resume = True
+    except Exception:
+      cloudlog.exception("volvo_green_resume failed, disabled")
+      self.volvo_green_resume_flag = None  # off for the rest of the drive
+
+  def update_volvo_resume(self, CC, CS):
+    # V40 Resume Assist: the radar-based request (the same ESR track that was stopped ahead, handoff 0.49 F1) with the E4
+    # gates (handoff 0.62). The car side and volvo_c1.h gate it again.
+    try:
+      lead = self.sm['radarState'].leadOne if self.sm.seen['radarState'] else None
+      resume_pressed = any(be.type == car.CarState.ButtonEvent.Type.resumeCruise and be.pressed for be in CS.buttonEvents)
+      now = time.monotonic()
+      # E4 (handoff 0.62): a Resume only with the path clear (no planner or model stop = no red light / stop line ahead, no
+      # stop sign) and the driver attentive; the shadow also needs the same in-lane track < 15 m tracked into the stop
+      path_block = ("planner_stop" if self.sm['longitudinalPlan'].shouldStop else
+                    "model_stop" if self.sm['modelV2'].action.shouldStop else
+                    self.volvo_green_sign_guard.blocks(now))
+      for event in self.volvo_resume_shadow.update(now, bool(CS.standstill), bool(CS.cruiseState.enabled),
+                                                   bool(lead is not None and lead.present), float(lead.dRel if lead else 0.),
+                                                   float(lead.vLead if lead else 0.), resume_pressed,
+                                                   float(CS.vEgo), bool(CS.gasPressed),
+                                                   int(lead.radarTrackId) if lead is not None and lead.present and lead.radar
+                                                   else -1,
+                                                   y_rel=float(lead.yRel) if lead is not None and lead.present else None,
+                                                   attentive=driver_attentive(self.sm['driverMonitoringState']),
+                                                   path_block=path_block):
+        # Which sensor the lead came from: an ESR track (radar, with its id) or the camera alone
+        event['radar'] = bool(lead is not None and lead.present and lead.radar)
+        event['track'] = int(lead.radarTrackId) if lead is not None and lead.present and lead.radar else -1
+        cloudlog.info("volvo_resume_shadow " + json.dumps(event))
+    except Exception:
+      # A bug here must never disturb the controls loop
+      cloudlog.exception("volvo_resume_shadow failed, disabled")
+      self.volvo_resume_shadow = None
+      CC.cruiseControl.resume = False
+      return
+    # E4 Resume Assist (handoff 0.62): part of the Alpha Longitudinal core; the car side adds the camera's lock (0x30 8f +
+    # 0x270 lead all hold) and volvo_c1.h its own Resume gate
+    CC.cruiseControl.resume = bool(RESUME_ASSIST_ENABLED and self.volvo_resume_shadow.resume_requested and
+                                   self.volvo_resume_assist_flag.enabled(time.monotonic()))
+
   def publish(self, CC, lac_log):
     publish_timing = getattr(self, 'publish_cycle_timing', None)
     if publish_timing is not None:
@@ -1025,6 +1140,14 @@ class Controls:
       cruise.resume = self.LoC.extension.qualify_resume(
         cruise.resume, preferences=self.vehicle_startup_preferences, inputs=self.longitudinal_inputs
       )
+    if getattr(self, 'volvo_v40', False):
+      self.update_volvo_stop_sign_guard(CS)  # Resume Assist's and the green light's path gate, fed every cycle
+    if getattr(self, 'volvo_resume_shadow', None) is not None:
+      self.update_volvo_resume(CC, CS)
+    if getattr(self, 'volvo_pullaway_shadow', None) is not None:
+      self.update_volvo_pullaway_shadow(CS)
+      if getattr(self, 'volvo_pullaway_shadow', None) is not None:
+        self.update_volvo_green_resume(CC, CS)
 
     hudControl = CC.hudControl
     hudControl.setSpeed = float(CS.vCruiseCluster * CV.KPH_TO_MS)

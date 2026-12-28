@@ -331,3 +331,18 @@ def test_odyssey_pedal_after_breakaway():
   assert assist(1., .45, 1.2) == pytest.approx(.15)
   cc.actuators.longControlState = "starting"
   assert assist(.55, .45, 1.35) == pytest.approx(.15 * .55)
+
+
+@pytest.mark.parametrize("factor", (.5, 1., 3.874, 5.))
+def test_odyssey_coast_pedal_is_continuous(factor):
+  owner = NidecInterceptor(factory(CAR.HONDA_ODYSSEY))
+  owner.set_factors(3., factor)
+  cc = structs.CarControl(longActive=True)
+  cs = SimpleNamespace(out=SimpleNamespace(vEgo=33., aEgo=0., gasPressed=False, brakePressed=False))
+  wind = .14
+  commands = [owner.update(cc, cs, 0., i / 1000., wind) for i in range(151)]
+  assert commands[0] == pytest.approx(wind * factor * .75)
+  assert commands[140:] == pytest.approx([0.] * 11)
+  assert all(0. <= a - b <= .00376 for a, b in zip(commands[:-1], commands[1:], strict=True))
+  assert owner.update(cc, cs, 0., .13, wind, brake_applied=True) == 0.
+  assert owner.update(cc, cs, .05, 0., wind) == pytest.approx(.15 + wind * factor * .75)

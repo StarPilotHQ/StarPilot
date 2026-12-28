@@ -463,6 +463,9 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 
 	lanes := s.CurrentWay.Way.Lanes()
 	output.SetLanes(uint8(lanes))
+	if err := s.setLaneHints(output); err != nil {
+		return nil, err
+	}
 
 	output.SetTileLoaded(s.Data.Loaded)
 
@@ -491,4 +494,58 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 		output.SetNextSpeedLimitDistance(0)
 	}
 	return msg, nil
+}
+
+func (s *State) setLaneHints(out custom.MapdOut) error {
+	current := &s.CurrentWay
+	w := current.Way.Way
+	forward := current.OnWay.IsForward
+	total := int(w.Lanes())
+	shared := int(w.LanesBothWays())
+	count, opposite := int(w.LanesForward()), int(w.LanesBackward())
+	if !forward {
+		count, opposite = opposite, count
+	}
+	if w.Id() <= 0 || total == 0 {
+		return nil
+	}
+	if w.OneWay() {
+		if !forward || opposite != 0 || shared != 0 || (count != 0 && count != total) {
+			return nil
+		}
+	} else if count == 0 || opposite == 0 || count+opposite+shared != total {
+		return nil
+	}
+	out.SetDirectionalLanes(uint8(count))
+	if !w.HasTurnLanes() {
+		return nil
+	}
+	turns, ok := maps.ReadTurnLanes(w)
+	if !ok {
+		return nil
+	}
+	tag := turns.Forward
+	if !forward {
+		tag = turns.Backward
+	}
+	if w.OneWay() {
+		if turns.Backward != "" || (turns.Generic != "" && tag != "" && turns.Generic != tag) {
+			return nil
+		}
+		if tag == "" {
+			tag = turns.Generic
+		}
+	}
+	if tag == "" {
+		return nil
+	}
+	size, err := out.Message().TotalSize()
+	if err != nil || !cereal.FitsQueue(int64(size)+int64(len(tag))+1, ms.QUEUE_SIZE_SMALL) {
+		return nil
+	}
+	if err := out.SetTurnLanes(tag); err != nil {
+		return err
+	}
+	out.SetTurnLanesAtNextJunction(len(s.NavigationBranches) > 0 && current.EndPosition.Equals(s.NavigationBranches[0].junction))
+	return nil
 }

@@ -116,6 +116,24 @@ class TestModelPage(unittest.TestCase):
       self.assertEqual(session.model_snapshot.call_count, 2)
 
 
+class TestNavAwareFamily(unittest.TestCase):
+  def test_nav_models_get_their_own_family_and_lead_the_big_list(self):
+    from openpilot.starpilot.ui.umbra.model_family import family
+
+    nav = {"value": "n16", "label": "N16 Nav", "requiresGpu": True, "selectable": True, "navAware": True, "released": "2026-10-15"}
+    newer = {"value": "newer", "label": "Newer", "requiresGpu": True, "selectable": True, "released": "2026-12-01"}
+    small = {"value": "small", "label": "Small", "requiresGpu": False, "selectable": True, "released": "2026-12-10"}
+    self.assertEqual(family(nav), "nav")
+    self.assertIsNone(family(newer))
+    self.assertEqual(family(nav | {"series": "Polaris Series"}), "polaris")
+    data = {"models": [newer, small, nav]}
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "big")], ["n16", "newer"])
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date_oldest", "big")], ["n16", "newer"])
+    best = nav | {"value": "n16t", "label": "N16 Nav T", "navRecommended": True, "released": "2026-12-20"}
+    self.assertEqual([m["value"] for m in model_catalog_rows({"models": [newer, nav, best]}, "date_oldest", "big")], ["n16t", "n16", "newer"])
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "")], ["small", "newer", "n16"])
+
+
 class TestModelManager(unittest.TestCase):
   def setUp(self):
     self.small = {"value": "small", "label": "Small", "installed": True, "selectable": True, "requiresGpu": False}

@@ -8,7 +8,7 @@ import time
 
 from openpilot.starpilot.flm.log_decode import decode_full_rlog_segment, LogDecodeError, LogDecodeCancelled
 from openpilot.starpilot.flm.offroad_route import (
-  LOCAL_ID, MAX_SEGMENTS, MAX_TOTAL_BYTES, MAX_ANALYSIS_SECONDS, RETAIN, PartialRouteReceipt,
+  completion_clock_valid, LOCAL_ID, MAX_SEGMENTS, MAX_TOTAL_BYTES, MAX_ANALYSIS_SECONDS, RETAIN, PartialRouteReceipt,
   RouteInputError, RouteInputCancelled, route_reader, source_revisions, _reading_progress,
 )
 from openpilot.starpilot.galaxy.drive_analysis import _route_names, _closed_source, _Incomplete
@@ -108,6 +108,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None, on_
           omitted.append((number, 'Original segment bytes already reviewed'))
           continue
         events = decode_full_rlog_segment(raw, codec, cancelled=lambda: not allowed(), retain=RETAIN)
+        previous_clock = None
         cp, start, end, clock, endings = None, None, 0, None, []
         for event in events:
           kind, stamp = event.which(), int(event.logMonoTime)
@@ -119,7 +120,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None, on_
               raise RouteInputError(route_id, 'Original partial vehicle changed')
             cp = actual
           elif kind == 'clocks' and event.valid and int(event.clocks.wallTimeNanos) > 946684800_000_000_000:
-            clock = stamp, int(event.clocks.wallTimeNanos)
+            previous_clock, clock = clock, (stamp, int(event.clocks.wallTimeNanos))
           elif kind == 'sentinel' and str(event.sentinel.type) in ('endOfSegment', 'endOfRoute'):
             endings.append(str(event.sentinel.type))
           if kind not in ('initData', 'carParams', 'sentinel') and stamp > 0:
@@ -127,7 +128,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None, on_
             end = max(end, stamp)
         if selected_segment is None and 'endOfRoute' in endings and number != len(route['segments']) - 1:
           raise RouteInputError(route_id, 'Route ended before its final original segment')
-        if cp is None or start is None or start >= end or len(endings) != 1 or clock is None or not 0 <= end - clock[0] <= 10_000_000_000:
+        if cp is None or start is None or start >= end or len(endings) != 1 or clock is None or not completion_clock_valid(end, clock, previous_clock):
           raise LogDecodeError('Segment has no complete identity, closing record or clock')
         if not current() or not allowed():
           raise RouteInputCancelled('Partial source changed or review cancelled')
@@ -170,7 +171,7 @@ def analyze_partial(root, route_id, previous, *, permitted, on_progress=None, se
   inputs = collect_route_inputs(root, route, permitted=permitted, walker=partial(walk_partial_route, on_segment=on_segment),
                                 isolate_segments=True, on_progress=on_progress)
   _reading_progress(on_progress, 'checking', inputs.counts['original_segments_reviewed'], len(inputs.receipt.segments))
-  inputs.counts.update(evidence_drives=0, evidence_windows=0)
+  inputs.counts.update(evidence_drives=0, evidence_windows=0, history_skipped_partial=1)
   assessment = _assess_inputs(route, inputs, previous, permitted=permitted)
   if before is not None and (source_revisions(root, route) != before or not permitted()):
     raise RouteInputCancelled('Selected segment changed before review completed')

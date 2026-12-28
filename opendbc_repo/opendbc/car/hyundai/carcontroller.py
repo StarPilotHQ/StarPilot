@@ -1,3 +1,4 @@
+from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
 from opendbc.car.hyundai.ioniq5pe_longitudinal import PELongitudinalPolicy
 from opendbc.car.hyundai import ioniq5pe_long_sender
@@ -123,6 +124,7 @@ class CarController(CarControllerBase):
     self.params = CarControllerParams(CP)
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.cluster_loss_ticks = 0
+    self.use_escc = escc.selected(CP)
     self.legacy_fca11 = hyundaican.uses_legacy_fca11(CP)
     self.angle_limit_counter = 0
     self.ioniq6_angle_start_ns = 0
@@ -175,6 +177,7 @@ class CarController(CarControllerBase):
     self.ev9_lead_inputs = None
     self.ev9_legacy_envelope = LegacyAngleEnvelope() if self.ev9_longitudinal is not None or self.pe_longitudinal is not None else None
     self.ev9_angle_filter = FirstOrderFilter(0.0, 0.2, DT_CTRL) if self.ev9_longitudinal is not None or self.pe_longitudinal is not None else None
+    self.wind_torque_filter = FirstOrderFilter(0.0, 0.1, DT_CTRL) if self.pe_longitudinal is not None and CP.carFingerprint == CAR.KIA_EV6_2025 else None
     self.ioniq6_accel_request = None
     self.ioniq6_lead_inputs = None
     self.torque_ev_scc_enabled = torque_ev_scc_eligible(CP)
@@ -356,7 +359,7 @@ class CarController(CarControllerBase):
     # tester present - w/ no response (keeps relevant ECU disabled)
     if (self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC) and
         self.CP.openpilotLongitudinalControl and not self._ray_pedal and self.blended_longitudinal is None and
-        getattr(self, 'interceptor', None) is None):
+        getattr(self, 'interceptor', None) is None and not self.use_escc):
       # for longitudinal control, either radar or ADAS driving ECU
       addr, bus = 0x7d0, self.CAN.ECAN if self.CP.flags & HyundaiFlags.CANFD else 0
       if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:
@@ -529,6 +532,8 @@ class CarController(CarControllerBase):
       can_sends.extend(self.blended_longitudinal.commands(self.frame, CC, CS, accel, stopping, set_speed_in_units))
 
     # Only replacement counters advance during a cluster outage. Keep diagnostics on the normal clock.
+    if self.use_escc and CS.escc_msg is None:
+      return can_sends
     acc_frame = self.frame + self.cluster_loss_ticks
     if acc_frame % 2 == 0 and self.CP.openpilotLongitudinalControl and not self._ray_pedal and self.blended_longitudinal is None:
       # TODO: unclear if this is needed
@@ -537,6 +542,7 @@ class CarController(CarControllerBase):
       can_sends.extend(hyundaican.create_acc_commands(self.packer, CC.enabled, accel, jerk, acc_frame // 2,
                                                       hud_control, set_speed_in_units, stopping,
                                                       CC.cruiseControl.override, use_fca, self.CP, lead_data=lead_data, legacy_fca11=self.legacy_fca11,
+                                                      escc_msg=CS.escc_msg if self.use_escc else None,
                                                       legacy_scc14=self.legacy_fca11 and self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV))
 
     # 20 Hz LFA MFA message
@@ -555,7 +561,7 @@ class CarController(CarControllerBase):
       can_sends.extend(hyundaican.create_acc_opt(self.packer, self.CP))
 
     # 2 Hz front radar options
-    if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self._ray_pedal and self.blended_longitudinal is None:
+    if self.frame % 50 == 0 and self.CP.openpilotLongitudinalControl and not self.use_escc and not self._ray_pedal and self.blended_longitudinal is None:
       can_sends.append(hyundaican.create_frt_radar_opt(self.packer))
 
     return can_sends
@@ -744,7 +750,13 @@ class CarController(CarControllerBase):
       # Exact typed EV9 safety envelope is an additional bound, not a new tune.
       self.apply_angle_last = apply_steer_angle_limits_vm(angle, self.apply_angle_last, safety_speed, measured,
                                                         active, self.params, self.angle_vm)
-      self.angle_gain_last = angle_torque_reduction_gain(CS.out.steeringTorque, CS.out.vEgoRaw, active, self.angle_gain_last)
+      driver_torque = CS.out.steeringTorque
+      if self.wind_torque_filter is not None:
+        # the column sensor rings while the EPS turns the wheel
+        filtered_torque = self.wind_torque_filter.update(driver_torque)
+        if active and not CS.out.steeringPressed and abs(driver_torque) < self.params.STEER_THRESHOLD:
+          driver_torque = filtered_torque
+      self.angle_gain_last = angle_torque_reduction_gain(driver_torque, CS.out.vEgoRaw, active, self.angle_gain_last)
       if not active:
         self.ev9_angle_filter.x = self.apply_angle_last
       # Native checks health even for an inactive CB; do not emit stale measurements.
@@ -808,7 +820,7 @@ class CarController(CarControllerBase):
     else:
       steering_status_active = CC.enabled
       if ((self.CP.carFingerprint in (CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN) and
-           self.CP.safetyConfigs[-1].safetyParam in (0x28B4, 0x28B6)) or
+           self.CP.safetyConfigs[-1].safetyParam in (0x28B4, 0x28B6, 0x2CB6)) or
           self.ioniq6_stock_aol_status or self.canfd_torque_aol_status or (self.ioniq6_longitudinal is not None and
                                  self.CP.safetyConfigs[-1].safetyParam in (0x8815, 0x8895))):
         # AOL may steer while ordinary cruise engagement remains off.

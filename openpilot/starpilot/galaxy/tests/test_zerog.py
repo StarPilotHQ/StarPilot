@@ -1,0 +1,312 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, mock
+import wave
+
+from openpilot.starpilot import zerog as runtime
+from openpilot.starpilot.galaxy import zerog as zg
+
+
+class TestZeroG(TestCase):
+  def setUp(self):
+    tmp = TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.root = Path(tmp.name)
+    self.parked = True
+    self.data = {}
+    self.update("1.0.0")
+    self.state = self.run_action()
+    self.run_action("add", host="github", ref="example/branch")
+    self.source = self.state["sources"][-1]["id"]
+
+  def update(self, version):
+    files = {name: [{"path": path, "size": len(data), "sha256": zg.digest(data)}] for name, path, data in (
+      ("vehicle", "vehicle.json", zg.encode({"make": "Dodge", "model": "Intrepid", "year": 2003, "mode": "dashcam"})),
+      ("test", "theme.json", zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})),
+      ("source", "opendbc_repo/opendbc/safety/modes/honda.h", b"example"),
+    )}
+    self.data["vehicle.json"] = zg.encode({"make": "Dodge", "model": "Intrepid", "year": 2003, "mode": "dashcam"})
+    self.data["theme.json"] = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
+    self.data["branch"] = zg.encode({"commit": {"sha": "1" * 40}})
+    modules = [{"id": k, "author": "Example", "name": k, "description": "Example", "version": version, "files": f,
+                    "base": "2" * 40 if k == "source" else ""} for k, f in files.items()]
+    self.data["zerog.json"] = zg.encode({"format": 1, "name": "Test", "modules": modules})
+
+  def run_action(self, action="", **kwargs):
+    def get(url, *_):
+      return self.data[url.split("/")[-1]]
+    if action in ("install", "enable", "add", "track"):
+      kwargs.setdefault("trust", "github.com/example/ZeroG@" + "1" * 40 + "#" + kwargs.get("id", ""))
+    p = dict(action=action, revision=kwargs.pop("revision", self.state["revision"]), **kwargs) if action else None
+    self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
+    return self.state
+
+  def test_pinned_update_and_recovery(self):
+    from openpilot.starpilot.ui.onroad_customization import default_document
+    original = default_document()
+    self.run_action("install", source=self.source, id="test")
+    self.assertEqual(runtime.themed(original, self.root)["palette"]["text"], "#FFFF00FF")
+    self.update("2.0.0")
+    self.run_action("refresh", source=self.source)
+    self.assertEqual(self.state["installed"][0]["version"], "1.0.0")
+    self.run_action("install", source=self.source, id="test")
+    self.assertEqual(self.state["installed"][0]["version"], "2.0.0")
+    self.run_action("reset")
+    self.assertEqual(runtime.themed(original, self.root), original)
+    self.run_action("uninstall", source=self.source, id="test")
+    self.run_action("remove", source=self.source)
+    self.run_action("remove", source=self.state["sources"][0]["id"])
+    self.assertFalse(self.run_action()["sources"])
+
+  def test_dashcam_registration_and_stale_selection(self):
+    from openpilot.starpilot import vehicle_selection as vs
+    from opendbc.car.mock.interface import CarInterface
+    from opendbc.car import gen_empty_fingerprint
+    self.run_action("install", source=self.source, id="vehicle")
+    with mock.patch.object(runtime, "active", side_effect=lambda: runtime.read_state(self.root)["active"]):
+      choice = vs.dashcam_choice()
+      assert choice
+      self.assertIn(choice, vs.choices())
+      saved = vs.encode(choice.platform)
+      with mock.patch.object(vs, "read_saved", return_value=(saved, True)):
+        self.assertEqual(vs.startup_candidate(None), "MOCK")
+        self.assertEqual(vs.startup_candidate(None, developer_fingerprint=True), "MOCK")
+        cp = CarInterface.get_params(vs.startup_candidate(None), gen_empty_fingerprint(), [], True, False, False)
+        self.assertTrue(cp.dashcamOnly)
+        self.run_action("uninstall", source=self.source, id="vehicle")
+        self.assertNotIn(choice, vs.choices())
+        self.assertEqual(vs.startup_candidate(None), "MOCK")
+
+  def test_reject_mutation_when_revoked_corrupt_conflicting_or_executable(self):
+    self.parked = False
+    with self.assertRaises(zg.Invalid):
+      self.run_action("install", source=self.source, id="test")
+    self.parked = True
+    with self.assertRaises(zg.Invalid):
+      self.run_action("install", source=self.source, id="source")
+    self.data["theme.json"] += b" "
+    with self.assertRaises(zg.Invalid):
+      self.run_action("install", source=self.source, id="test")
+    self.assertEqual(runtime.active(self.root), {})
+    with self.assertRaises(zg.Invalid):
+      zg.resolve([{"enabled": True, "assets": {"theme.json": {}}}] * 2)
+    with self.assertRaises(zg.Invalid):
+      zg.manage({"action": "reset", "revision": "old"}, lambda: True, lambda: None, self.root)
+    with self.assertRaises(zg.Invalid):
+      zg.validate_asset("vehicle.json", self.data["vehicle.json"].replace(b"dashcam", b"active"), self.root, lambda: True)
+
+  def test_hosts_and_path_validation(self):
+    self.assertEqual(zg.source_ref("github", "me"), ("github", "me/ZeroG", ""))
+    self.assertEqual(zg.source_ref("github", "me/custom@beta"), ("github", "me/custom", "beta"))
+    self.assertEqual(zg.source_ref("github", "https://gitlab.com/a/b/repo/-/tree/name"), ("gitlab", "a/b/repo", "name"))
+    for ref in ("https://localhost/evil", "a/..", "https://github.com@other.org/a/b", "a/b@../c", "a//b"):
+      with self.assertRaises(zg.Invalid):
+        zg.source_ref("github", ref)
+    with self.assertRaises(zg.Invalid):
+      zg.decode(b'{"a":1,"a":2}')
+
+  def test_engage_only(self):
+    from openpilot.starpilot.audio.sound_pack import SoundPackLoader
+    for path, sample in (("engage.wav", 10), ("warning.wav", 20), ("custom.wav", 30)):
+      with wave.open(str(self.root / path), "wb") as w:
+        w.setparams((1, 2, 48000, 0, "NONE", ""))
+        w.writeframes(sample.to_bytes(2, "little") * 64)
+    loader = SoundPackLoader(mock.Mock(), self.root)
+    with mock.patch("openpilot.starpilot.audio.sound_pack.read_selection", return_value=(b"stock", "stock", True)):
+      baseline = loader.refresh(("engage.wav", "warning.wav"), 0)
+      with mock.patch.object(runtime, "asset", return_value=self.root / "custom.wav"):
+        changed = loader.refresh(("engage.wav", "warning.wav"), 2)
+        self.assertIs(baseline["warning.wav"], changed["warning.wav"])
+        self.assertNotEqual(baseline["engage.wav"][0], changed["engage.wav"][0])
+
+  def test_owner_required_and_revision_bound(self):
+    for trust in (None, "github.com/ExampleAuthor", "gitlab.com/example/ZeroG@" + "1" * 40 + "#test",
+                  "github.com/example/ZeroG@" + "2" * 40 + "#test"):
+      with self.assertRaisesRegex(zg.Invalid, "trust"):
+        self.run_action("install", source=self.source, id="test", trust=trust)
+    self.run_action("install", source=self.source, id="test")
+    self.run_action("disable", source=self.source, id="test")
+    with self.assertRaisesRegex(zg.Invalid, "trust"):
+      self.run_action("enable", source=self.source, id="test", trust=None)
+    self.update("1.1.0")
+    self.run_action("refresh", source=self.source)
+    with self.assertRaisesRegex(zg.Invalid, "trust"):
+      self.run_action("install", source=self.source, id="test", trust=None)
+    self.assertFalse(self.run_action()["installed"][0]["enabled"])
+
+  def test_gitlab_pin(self):
+    self.data["branch"] = zg.encode({"commit": {"id": "a" * 40}})
+    urls = []
+    def get(url, *_):
+      urls.append(url)
+      return self.data[url.split("/")[-1]]
+    source = zg.catalog("gitlab", "group/team/ZeroG", "branch", get)
+    self.assertIn("/projects/group%2Fteam%2FZeroG/repository/branches/branch", urls[0])
+    self.assertIn("/-/raw/" + "a" * 40 + "/zerog.json", urls[1])
+    self.assertEqual(source["host"], "gitlab")
+
+  def test_independent_theme_and_sound(self):
+    packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
+    self.assertEqual(packages["crayon-catastrophe"]["kind"], "Theme")
+    self.assertEqual(packages["sad-trombone"]["kind"], "Sound")
+    self.assertEqual(packages["dodge-intrepid"]["kind"], "Port")
+
+  def test_watch_does_not_install_source(self):
+    with mock.patch.object(zg.compat, "local_reader", return_value=lambda *args: ""):
+      self.run_action("track", source=self.source, id="source")
+    self.assertFalse(runtime.active(self.root))
+    self.assertFalse((self.root / "opendbc_repo").exists())
+    self.assertTrue(self.state["installed"][0]["enabled"])
+
+  def test_selected_port_must_be_deselected(self):
+    self.run_action("install", source=self.source, id="vehicle")
+    current = runtime.active(self.root)["vehicle.json"]
+    with self.assertRaisesRegex(zg.Invalid, "Auto"):
+      zg.manage({"action": "reset", "revision": self.state["revision"]}, lambda: True, lambda: None, self.root,
+                selection=lambda: mock.Mock(platform=current["platform"], valid=True, readable=True))
+    self.assertEqual(runtime.active(self.root)["vehicle.json"], current)
+
+  def test_beta_and_experimental_need_explicit_consent(self):
+    data = zg.decode(self.data["zerog.json"])
+    pkg = data["modules"][0]
+    pkg.update(channel="beta", experimental=True)
+    self.data["zerog.json"] = zg.encode(data)
+    self.run_action("refresh", source=self.source)
+    args = {"source": self.source, "id": "vehicle"}
+    with self.assertRaisesRegex(zg.Invalid, "beta"):
+      self.run_action("install", **args)
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      self.run_action("install", beta=True, experimental="true", **args)
+    self.run_action("install", beta=True, experimental=True, **args)
+    self.run_action("disable", **args)
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      self.run_action("enable", beta=True, **args)
+    self.assertFalse(self.run_action()["installed"][0]["enabled"])
+    pkg.pop("channel")
+    pkg["version"] = "1.1.0-beta.1"
+    self.assertEqual(zg.package(self.state["sources"][0], pkg)["channel"], "beta")
+    pkg["channel"] = "stable"
+    with self.assertRaisesRegex(zg.Invalid, "channel"):
+      zg.package(self.state["sources"][0], pkg)
+
+  def test_shared_package_must_match_owner_commit_branch_and_id(self):
+    url = "https://github.com/example/ZeroG/tree/" + "1" * 40 + "/modules/test#zerog=branch"
+    args = {"host": "github", "ref": "example/branch", "commit": "1" * 40, "id": "test", "trust": "github.com/example/ZeroG@" + "1" * 40 + "#"}
+    for link in (url.replace("example", "other"), url.replace("test", "vehicle"), url + "2", url.replace("1", "2")):
+      with self.assertRaisesRegex(zg.Invalid, "link"):
+        self.run_action("add", shared=link, **args)
+    self.run_action("add", shared=url, **args)
+    self.assertFalse(self.state["installed"])
+
+  def test_module_preferences_are_scoped_validated_and_preserved(self):
+    fields = [
+      {"id": "showBadge", "label": "Show badge", "type": "toggle", "default": True},
+      {"id": "color", "label": "Color", "type": "select", "choices": ["Red", "Blue"], "default": "Red"},
+      {"id": "size", "label": "Size", "type": "slider", "min": 0, "max": 10, "step": 2, "default": 4},
+    ]
+    def catalog(version):
+      self.update(version)
+      data = zg.decode(self.data["zerog.json"])
+      for mod in data["modules"][:2]:
+        mod["settings"] = fields
+      self.data["zerog.json"] = zg.encode(data)
+      self.run_action("refresh", source=self.source)
+
+    def settings(module="test"):
+      return runtime.module_settings(module, source=self.source, root=self.root)
+
+    catalog("1.1.0")
+    item = {"id": "test", "source": self.source}
+    self.run_action("install", **item)
+    self.run_action("install", source=self.source, id="vehicle")
+    before = self.state["revision"]
+    self.run_action("setting", **item, key="showBadge", value=False)
+    self.run_action("setting", **item, key="size", value=8)
+    self.run_action("setting", **item, key="color", value="Blue")
+    self.assertEqual(settings(), {"showBadge": False, "size": 8, "color": "Blue"})
+    self.assertTrue(settings("vehicle")["showBadge"])
+    self.assertEqual(runtime.module_settings("test", source="other", root=self.root), {})
+    original = (self.root / "state.json").read_bytes()
+    for key, value in [("size", True), ("size", 7), ("size", 12), ("color", "Green"), ("showBadge", 1), ("IsOnroad", False)]:
+      with self.assertRaises(zg.Invalid):
+        self.run_action("setting", **item, key=key, value=value)
+    with self.assertRaisesRegex(zg.Invalid, "Reload"):
+      self.run_action("setting", **item, key="size", value=2, revision=before)
+    self.parked = False
+    with self.assertRaisesRegex(zg.Invalid, "Park"):
+      self.run_action("setting", **item, key="size", value=2)
+    self.assertEqual((self.root / "state.json").read_bytes(), original)
+    self.parked = True
+    self.run_action("disable", **item)
+    self.assertEqual(settings(), {})
+    self.run_action("enable", **item)
+    self.assertFalse(settings()["showBadge"])
+    fields[2]["max"] = 6
+    catalog("1.2.0")
+    self.run_action("install", **item)
+    self.assertEqual(settings(), {"showBadge": False, "size": 4, "color": "Blue"})
+    self.run_action("uninstall", **item)
+    self.assertEqual(settings(), {})
+    self.run_action("install", **item)
+    self.assertTrue(settings()["showBadge"])
+    runtime.request_safe_mode(self.root)
+    self.assertEqual(settings(), {})
+    self.run_action()
+    with self.assertRaisesRegex(zg.Invalid, "Safe Mode"):
+      self.run_action("setting", **item, key="size", value=2)
+
+  def test_modules_cannot_register_native_settings_or_unbounded_controls(self):
+    toggle = {"type": "toggle", "id": "light", "label": "Light", "default": False}
+    for bad in [[toggle, toggle], [dict(toggle, param="IsOnroad")], [dict(toggle, id="../escape")], [dict(toggle, type="html")],
+                [dict(toggle, type="slider", min=0, max=10, step=0)], [dict(toggle, type="select", choices=["On", "On"])]]:
+      with self.assertRaises(zg.Invalid):
+        zg.settings_schema(bad)
+
+  def test_existing_sticker_can_be_hidden_without_losing_theme(self):
+    assets = {"theme.json": {"palette": {}}, "sticker.png": "a" * 64}
+    item = {"enabled": True, "assets": assets, "settingValues": {"showSticker": False}}
+    self.assertEqual(zg.resolve([item]), {"theme.json": assets["theme.json"]})
+    item["settingValues"]["showSticker"] = True
+    self.assertEqual(zg.resolve([item]), assets)
+
+  def test_provider_requirement_never_switches_an_account_or_enables_with_pending_switch(self):
+    from openpilot.starpilot.connect import provider
+    data = zg.decode(self.data["zerog.json"])
+    data["modules"][1]["requiredProvider"] = "konik"
+    self.data["zerog.json"] = zg.encode(data)
+    with self.assertRaisesRegex(zg.Invalid, "format 2"):
+      self.run_action("refresh", source=self.source)
+    data["format"] = 2
+    data["modules"][1]["requiredProvider"] = "https://invalid.invalid"
+    self.data["zerog.json"] = zg.encode(data)
+    with self.assertRaisesRegex(zg.Invalid, "Unsupported cloud"):
+      self.run_action("refresh", source=self.source)
+    data["modules"][1]["requiredProvider"] = "konik"
+    self.data["zerog.json"] = zg.encode(data)
+    self.run_action("refresh", source=self.source)
+    cloud = self.root / "connect"
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=cloud))
+    item = {"source": self.source, "id": "test"}
+    self.run_action("install", source=self.source, id="vehicle")
+    with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+      self.run_action("install", **item)
+    self.assertFalse(cloud.exists())
+    for active, selected in [("comma", "konik"), ("konik", "comma")]:
+      provider._write(cloud / "provider.json", {"active": active, "selected": selected, "requestedBoot": "old"})
+      with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+        self.run_action("install", **item)
+    provider._write(cloud / "provider.json", {"active": "konik", "selected": "konik", "requestedBoot": "old"})
+    self.run_action("install", **item)
+    self.assertIn("theme.json", runtime.active(self.root))
+    self.assertIn("Konik", self.state["installed"][-1]["changes"][-1])
+    self.run_action("disable", **item)
+    provider._write(cloud / "switch.json", {"target": "comma"})
+    with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+      self.run_action("enable", **item)
+    (cloud / "switch.json").unlink()
+    self.run_action("enable", **item)
+    provider.select_provider("comma", provider.status()["revision"], lambda: True, boot=lambda: "old")
+    self.assertIsNone(zg.native.activate(self.root))
+    self.assertEqual(set(runtime.active(self.root)), {"vehicle.json"})
+    self.assertFalse(self.run_action()["installed"][-1]["enabled"])
+    self.assertEqual(provider.configuration()["selected"], "comma")

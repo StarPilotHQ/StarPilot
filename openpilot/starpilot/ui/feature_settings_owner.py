@@ -64,6 +64,7 @@ from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
 from openpilot.starpilot.feature_capabilities import longitudinal_supported as feature_longitudinal_supported
 from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, LEGACY_KEYS
@@ -247,7 +248,9 @@ class FeatureSettingsOwner:
       ('Off', 'On') if valid else (), default_value='Off', capability=capability, vehicle_fingerprint=self.vehicle_fingerprint(),
       available=valid and parked and self.authority('parked_preferences') and self.authority('preferences'),
       reason='Let StarPilot control acceleration and braking instead of factory ACC. ' +
-             'Takes effect next drive. May disable factory Automatic Emergency Braking.', level=SettingLevel.SIMPLE),)
+             'Takes effect next drive. May disable factory Automatic Emergency Braking.' +
+             (' ' + volvo_vehicle_settings.ALPHA_LONG_WARNING if volvo_vehicle_settings.is_v40(self.vehicle_fingerprint()) else ''),
+      level=SettingLevel.SIMPLE),)
 
   def _apply_alpha_long(self, request):
     from openpilot.starpilot.saved_document import commit_exact
@@ -552,6 +555,33 @@ class FeatureSettingsOwner:
     return commit_exact(self.params, key="SNGHack", max_bytes=8, expected=request.expected,
                         raw=b"1" if request.value == "On" else b"0", authorized=authorized,
                         temp_prefix=".toyota-sng-").verified
+
+  def _nav_head_capability(self):
+    from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None and corolla_eligible(cp) else None
+
+  def _nav_model_capability(self):
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None else None
+
+  def _nav_auto_drive_capability(self):
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if steering_capable(cp) else None
+
+  def _apply_nav_head(self, request, key="NavHeadDisplay"):
+    capability = {"NavHeadDisplay": self._nav_head_capability, "NavAutoDrive": self._nav_auto_drive_capability}.get(key, self._nav_model_capability)
+    if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
+      return False
+
+    def authorized():
+      return (self.authority("parked_preferences") and request.expected in (None, b"0", b"1") and
+              bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
+              request.capability is not None and request.capability == capability())
+
+    return commit_exact(self.params, key=key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".nav-head-").verified
 
   def _toyota_dash_gap_capability(self):
     from openpilot.starpilot.car.toyota.gap_personality import supported
@@ -976,7 +1006,7 @@ class FeatureSettingsOwner:
       if (kona_radar_capability(self) is not None or
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
-          self._toyota_dash_gap_capability() is not None or
+          self._toyota_dash_gap_capability() is not None or self._nav_model_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or
@@ -1533,6 +1563,8 @@ class FeatureSettingsOwner:
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
       return subaru_software_cruise.apply(self, request)
+    if key in volvo_vehicle_settings.KEYS:
+      return volvo_vehicle_settings.apply(self, request)
     if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode"):
       return self._apply_gm_stop(request)
     if key == "LongPitch":
@@ -1553,6 +1585,8 @@ class FeatureSettingsOwner:
       return self._apply_vehicle_preference(request, self._toyota_dash_gap_capability)
     if key in ("ToyotaFarRadarLead", "EarlyRadarLead") and request.capability and request.capability[-1] == key:
       return self._apply_vehicle_preference(request, self._far_lead_capability)
+    if key in ("NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand", "NavAutoDrive"):
+      return self._apply_nav_head(request, key)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":

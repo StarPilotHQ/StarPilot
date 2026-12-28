@@ -108,3 +108,36 @@ def test_missing_radar_remains_unavailable_in_admitted_candidate():
   candidate = candidate_from_stock(params(), alpha_requested=True, native_qualified=True)
   assert candidate is not None and candidate.radarUnavailable
   assert get_radar_can_parser(candidate) is not None
+
+
+def test_palisade_motion_and_neighbor_display():
+  from opendbc.car.hyundai import blended_longitudinal_can as can
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.tests.test_palisade_2023 import feed
+
+  cp = candidate_from_stock(params(dict.fromkeys(range(0x210, 0x220), 32)), alpha_requested=True, native_qualified=True)
+  ci = CarInterface(cp)
+  for tick in range(20):
+    feed(ci, tick)
+  assert ci.CS.adrv_current
+  radar = RadarInterface(cp)
+  radar.palisade_state = ci.CS
+  packer = CANPacker(HYUNDAI_GV70_RADAR_DBC)
+  bank = frames()
+  bank[0] = packer.make_can_msg('RADAR_TRACK_210', 0, {
+    '1_STATE': 3, '1_MOTION_STATE': 2, '1_LONG_DIST': 15., '1_LAT_DIST': 3.,
+    '2_STATE': 4, '2_MOTION_STATE': 2, '2_LONG_DIST': 32., '2_LAT_DIST': -3.5,
+  })
+  result = radar.update((1_190_000_000, bank))
+  assert not result.errors.canError
+  stamp, moving = ci.CS.adrv_tracks
+  assert stamp == 1_190_000_000
+  assert can.side_distances(moving, 0.) == (15., 32.)
+  assert can.side_distances(moving, .01) == (15., 0.)
+  assert can.side_distances([(90., 2.), (21., 0.)], 0.) == (0., 0.)
+  pt = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  msg = can.create_blended_adrv_messages(pt, CanBus(cp), 0, ci.CS, False)[0]
+  assert msg[0] == 0x51 and msg[2] == 0 and msg[1][12:14] == b'\x00\x20'
+  assert msg[1][28] == 0x10
+  ci.CS.adrv_current = False
+  assert can.create_blended_adrv_messages(pt, CanBus(cp), 1, ci.CS, False)[0][1][3:] == bytes(29)

@@ -43,6 +43,7 @@ class VehicleCompact(NavScroller):
 
   def show_event(self):
     super().show_event()
+    self.choices = self.owner.choices()
     self.selection = self.owner.snapshot()
     self._populate()
 
@@ -74,6 +75,7 @@ class VehicleCompact(NavScroller):
     self._scroller.add_widgets(cards)
 
   def _open_makes(self):
+    self.choices = self.owner.choices()
     groups: dict[str, list[VehicleChoice]] = defaultdict(list)
     for choice in self.choices:
       groups[str(choice.make).lower()].append(choice)

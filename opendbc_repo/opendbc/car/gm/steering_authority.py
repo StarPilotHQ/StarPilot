@@ -23,7 +23,7 @@ class SteeringAuthority:
   def __init__(self, CP: structs.CarParams):
     self.enabled = monitored_profile(CP)
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
-    self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) == 0x4E07
+    self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) in (0x4E07, 0xE403)
     self.cancel_pause_ns = 0
     self.min_speed = CP.minSteerSpeed
     self.latched = False

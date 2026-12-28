@@ -44616,3 +44616,1716 @@ msgstr "{}〜{} km/h のオフセット"
 
 msgid "{}–{} mph offset"
 msgstr "{}〜{} mph のオフセット"
+
+msgid " Always be ready to brake."
+msgstr " 常にブレーキを踏めるようにしてください。"
+
+msgid " · depends on {}"
+msgstr " · {} に依存"
+
+msgid ") or over Wi-Fi (the comma's hotspot or the same network). Music pairing isn't needed."
+msgstr "）または Wi-Fi（comma の Wi-Fi アクセスポイントか同じネットワーク）で接続します。音楽用のペアリングは不要です。"
+
+msgid ", and follow the pairing steps."
+msgstr "。あとは画面の手順に従ってペアリングします。"
+
+msgid ", and turn on"
+msgstr "、次をオンにします:"
+
+msgid ", open categories"
+msgstr "、カテゴリー一覧を開く"
+
+msgid ", set up the app's Bluetooth pairing."
+msgstr "で、アプリの Bluetooth ペアリングを設定します。"
+
+msgid ", tap"
+msgstr "で次をタップ:"
+
+msgid ", then tap"
+msgstr "。次をタップ:"
+
+msgid ". Both are needed."
+msgstr "。両方とも必要です。"
+
+msgid ". It's a separate switch."
+msgstr "。これは別のスイッチです。"
+
+msgid "A Bluetooth device is required"
+msgstr "Bluetooth デバイスの指定が必要です"
+
+msgid "ACC cancelled by the camera: brake"
+msgstr "カメラが ACC を解除：ブレーキを踏んでください"
+
+msgid "AOL not measured"
+msgstr "AOL 未計測"
+
+msgid "Acceleration, braking, and following profiles"
+msgstr "加速・ブレーキ・車間プロファイル"
+
+msgid "Accept Speed Limit"
+msgstr "制限速度を承認"
+
+msgid "Active Big model"
+msgstr "使用中の Big モデル"
+
+msgid "Active driving model"
+msgstr "使用中の運転モデル"
+
+msgid "Add an offline area"
+msgstr "オフラインエリアを追加"
+
+msgid "Adjust alert volumes and manage sound packs"
+msgstr "アラート音量の調整とサウンドパックの管理"
+
+msgid "After restart, pull the cruise stalk twice within 0.4 s for ACC. One pull steers only. Regen only. You must brake."
+msgstr "再起動後、クルーズレバーを0.4秒以内に2回引くと ACC になります。1回だけ引くとステアリング制御のみです。減速は回生のみです。ブレーキは自分で踏んでください。"
+
+msgid "Alert Volumes"
+msgstr "アラート音量"
+
+msgid "Alert volume chimes sound packs"
+msgstr "アラート、音量、チャイム、サウンドパック"
+
+msgid "Alerts on this phone"
+msgstr "このスマートフォンでアラートを受け取る"
+
+msgid "Alerts stop until you enroll again."
+msgstr "再登録するまで、アラートは届かなくなります。"
+
+msgid "Allow notification access"
+msgstr "通知へのアクセスを許可"
+
+msgid "Allow this proxy?"
+msgstr "このプロキシを許可しますか？"
+
+msgid "Already at the limit."
+msgstr "これ以上は変更できません。"
+
+msgid "Already connected to this network."
+msgstr "すでにこのネットワークに接続しています。"
+
+msgid "Already on the comma"
+msgstr "comma に保存済み"
+
+msgid "Already on the first page."
+msgstr "すでに最初のページです。"
+
+msgid "Already on the last page."
+msgstr "すでに最後のページです。"
+
+msgid "Already selected."
+msgstr "すでに選択されています。"
+
+msgid "Already selected. Choose another option."
+msgstr "すでに選択されています。別の項目を選んでください。"
+
+msgid "Already set up Phone music?"
+msgstr "すでに Phone music を設定済みですか？"
+
+msgid "An active comma route overrides these updates."
+msgstr "comma で案内中のルートがある場合は、この更新よりそちらが優先されます。"
+
+msgid "Another phone is pairing for notifications"
+msgstr "別のスマートフォンが通知用にペアリング中です"
+
+msgid "App download reminder"
+msgstr "アプリのダウンロード案内"
+
+msgid "Apps"
+msgstr "アプリ"
+
+msgid "Apps appear here after they send a notification. Messaging apps start on; others start off."
+msgstr "通知を送ったアプリがここに表示されます。メッセージアプリは最初からオン、それ以外は最初はオフです。"
+
+msgid "Assign controller buttons to driving actions."
+msgstr "コントローラーボタンに運転操作を割り当てます。"
+
+msgid "Auto Brake Hold (alpha)"
+msgstr "オートブレーキホールド（アルファ版）"
+
+msgid "Auto Resume for stopsigns"
+msgstr "一時停止標識からの自動発進"
+
+msgid "Auto starts from a 50% baseline and follows cabin noise."
+msgstr "「自動」は 50% を基準に始まり、車内の騒音に合わせて変わります。"
+
+msgid "Automatically holds the brake at 0 km/h in D after 0.4 s with your foot on the brake (requires ACC main switch on). Releases on gas or brake tap. Volvo hardware max hold is ~4 min (240-250 s); a warning alert sounds at 200 s."
+msgstr "D レンジで 0 km/h のとき、ブレーキを踏んだまま0.4秒たつと、自動でブレーキを保持します（ACC のメインスイッチをオンにしておく必要があります）。アクセルを踏むか、ブレーキを軽く踏むと解除されます。Volvo のハードウェアで保持できるのは最長で約4分（240〜250秒）で、200秒で警告アラートが鳴ります。"
+
+msgid "Avg"
+msgstr "平均"
+
+msgid "Avg speed"
+msgstr "平均速度"
+
+msgid "Back up, restore or reset toggles"
+msgstr "設定のバックアップ、復元、リセット"
+
+msgid "Backup (Active Small)"
+msgstr "予備（使用中の Small）"
+
+msgid "Backup model"
+msgstr "予備のモデル"
+
+msgid "Big model hardware"
+msgstr "Big モデルの実行ハードウェア"
+
+msgid "Blind spot"
+msgstr "死角に車両あり"
+
+msgid "Bluetooth is busy. Wait for the current operation to finish."
+msgstr "Bluetooth は処理中です。現在の処理が終わるまでお待ちください。"
+
+msgid "Bluetooth is off. Turn on StarPort to enable it when prompted, or use Connections → Bluetooth."
+msgstr "Bluetooth はオフです。StarPort をオンにして案内に従って有効にするか、Connections → Bluetooth から有効にしてください。"
+
+msgid "Bluetooth pairing is unavailable"
+msgstr "Bluetooth のペアリングを利用できません"
+
+msgid "Bluetooth support is not installed on this device."
+msgstr "このデバイスには Bluetooth のサポートがインストールされていません。"
+
+msgid "Border & Motion"
+msgstr "枠とアニメーション"
+
+msgid "Brake Hold Ending Soon"
+msgstr "ブレーキホールドがまもなく終了"
+
+msgid "Brake hold releases in seconds"
+msgstr "数秒でブレーキホールドが解除されます"
+
+msgid "Breadcrumb"
+msgstr "パンくずリスト"
+
+msgid "Brightness & Timeouts"
+msgstr "明るさとタイムアウト"
+
+msgid "Broadcasting"
+msgstr "発信中"
+
+msgid "Browser Preferences"
+msgstr "ブラウザーの設定"
+
+msgid "Building on Jetson"
+msgstr "Jetson でビルド中"
+
+msgid "Building · {}"
+msgstr "ビルド中 · {}"
+
+msgid "Built on the Jetson"
+msgstr "Jetson でビルド済み"
+
+msgid "Buttons learned for"
+msgstr "学習済みのボタン："
+
+msgid "Cabin Camera Recording & Uploads"
+msgstr "車内カメラの録画とアップロード"
+
+msgid "Cabin camera recording is locked by device policy."
+msgstr "車内カメラの録画は、デバイスのポリシーによりロックされています。"
+
+msgid "Camera Settings"
+msgstr "カメラ設定"
+
+msgid "Can be turned on only while parked"
+msgstr "駐車中のみオンにできます"
+
+msgid "Cannot read Bluetooth power. Reopen settings and try again."
+msgstr "Bluetooth の電源状態を読み取れません。設定を開き直して、もう一度お試しください。"
+
+msgid "Change Limit Confirmation Mode"
+msgstr "制限速度の確認モードを切り替え"
+
+msgid "Changed Settings"
+msgstr "変更された設定"
+
+msgid "Check SASCM harness installation"
+msgstr "SASCM ハーネスの取り付けを確認してください"
+
+msgid "Check both sharing switches are on."
+msgstr "共有のスイッチが両方ともオンか確認してください。"
+
+msgid "Check for an available update first."
+msgstr "先に、利用できるアップデートがあるか確認してください。"
+
+msgid "Checking Bluetooth. Wait for the adapter status and try again."
+msgstr "Bluetooth を確認中です。アダプターの状態が表示されるまで待ってから、もう一度お試しください。"
+
+msgid "Choose a version below to change it."
+msgstr "変更するには、下でバージョンを選んでください。"
+
+msgid "Choose shortcuts for your driving screen"
+msgstr "走行画面のショートカットを選択"
+
+msgid "Chooses which version of the driving model this personality uses. Model default follows the model's own choice."
+msgstr "このパーソナリティで使う運転モデルのバージョンを選びます。「モデルのデフォルト」では、モデル自体の選択に従います。"
+
+msgid "Clear Big"
+msgstr "Big をクリア"
+
+msgid "Close the driver camera and wait for Offroad to change driving side."
+msgstr "ハンドル位置を変更するには、ドライバーカメラを閉じて、停車中の状態になるまでお待ちください。"
+
+msgid "Close the driver camera and wait for Offroad to reset driver monitoring."
+msgstr "ドライバーモニタリングをリセットするには、ドライバーカメラを閉じて、停車中になるまでお待ちください。"
+
+msgid "Colored border signals and how much they animate."
+msgstr "色付きの枠による表示と、そのアニメーションの度合い。"
+
+msgid "Comma is not ready to pair"
+msgstr "comma はペアリングの準備ができていません"
+
+msgid "Common actions"
+msgstr "よく使う操作"
+
+msgid "Community favorite"
+msgstr "コミュニティのお気に入り"
+
+msgid "Configure cloud services and remote access"
+msgstr "クラウドサービスとリモートアクセスを設定"
+
+msgid "Configure lane-change assistance, signal timing, steering pace and following gap. Changes apply during this drive. Pace and trigger changes wait until the current signal and maneuver end. Turning lane changes off cancels one in progress."
+msgstr "車線変更の支援、ウインカーのタイミング、ステアリングの速さ、車間距離を設定します。変更は今回のドライブ中に反映されます。ペースとトリガーの変更は、現在のウインカー操作と車線変更が終わってから反映されます。車線変更をオフにすると、進行中の車線変更は中止されます。"
+
+msgid "Connect a recognized vehicle first."
+msgstr "先に車両に接続し、車両が認識されるまでお待ちください。"
+
+msgid "Connect with the Galaxy app's Bluetooth pairing ("
+msgstr "Galaxy アプリの Bluetooth ペアリング（"
+
+msgid "Connecting to Jetson"
+msgstr "Jetson に接続中"
+
+msgid "Connects over the Galaxy app's Bluetooth pairing or Wi-Fi."
+msgstr "Galaxy アプリの Bluetooth ペアリングまたは Wi-Fi で接続します。"
+
+msgid "Cooling"
+msgstr "冷却"
+
+msgid "Copy report"
+msgstr "レポートをコピー"
+
+msgid "Crashes"
+msgstr "クラッシュ"
+
+msgid "Curve Speed Control"
+msgstr "カーブ速度制御"
+
+msgid "Curve-speed choices"
+msgstr "カーブ速度の設定"
+
+msgid "Delete all"
+msgstr "すべて削除"
+
+msgid "Delete all Sentry events?"
+msgstr "Sentry のイベントをすべて削除しますか？"
+
+msgid "Delete all crash reports?"
+msgstr "すべてのクラッシュレポートを削除しますか？"
+
+msgid "Delete this"
+msgstr "これを削除"
+
+msgid "Detector setup, alert colors, rules and lockouts."
+msgstr "探知機のセットアップ、アラートの色、ルール、ロックアウトを設定します。"
+
+msgid "Device service unavailable. Reopen Device settings."
+msgstr "デバイスのサービスを利用できません。「デバイス」の設定を開き直してください。"
+
+msgid "Device settings"
+msgstr "デバイスの設定"
+
+msgid "Direct IP access stays available."
+msgstr "IP アドレスでの直接アクセスは引き続き利用できます。"
+
+msgid "Disengage before changing this setting."
+msgstr "この設定を変更するには解除してください。"
+
+msgid "Disengage to change recording."
+msgstr "録画の設定を変更するには解除してください。"
+
+msgid "Disengage to reset calibration."
+msgstr "キャリブレーションをリセットするには解除してください。"
+
+msgid "Distance per day ({}) · {}"
+msgstr "1日あたりの距離（{}） · {}"
+
+msgid "Download stalled"
+msgstr "ダウンロードが停滞"
+
+msgid "Download your area here"
+msgstr "ここで走行エリアをダウンロード"
+
+msgid "Drive State"
+msgstr "走行状態"
+
+msgid "Drive this much above or below the accepted limit in each speed range."
+msgstr "速度区間ごとに、採用された制限速度に対してこの分だけ速く、または遅く走行します。"
+
+msgid "Driver camera recording is locked by policy."
+msgstr "ドライバーカメラの録画は、ポリシーによりロックされています。"
+
+msgid "Driver monitoring is locked on this device."
+msgstr "このデバイスでは、ドライバーモニタリングの設定は固定されています。"
+
+msgid "Driving Feel"
+msgstr "走行フィーリング"
+
+msgid "Driving Screen & Indicators"
+msgstr "走行画面と表示"
+
+msgid "Driving personality requires openpilot longitudinal control."
+msgstr "運転パーソナリティには openpilot の縦方向制御が必要です。"
+
+msgid "ECM kept ACC: lockout in 2 s"
+msgstr "ECM が ACC を維持：2秒後にロックアウト"
+
+msgid "Each new signal beeps briefly, then mutes. It warns again if it reaches the strength you pick. Laser is never muted."
+msgstr "新しい信号ごとに短くビープ音を鳴らしてから、ミュートします。選んだ強度に達すると再び警告します。レーザーはミュートされません。"
+
+msgid "Early Radar Lead (Experimental)"
+msgstr "レーダーによる先行車の早期検出（実験的）"
+
+msgid "Edit speed and following curves"
+msgstr "速度と車間のカーブを編集"
+
+msgid "Enable Bluetooth and open BT Pairing on the detector. Close other apps connected to it. After pairing, select it in"
+msgstr "探知機で Bluetooth を有効にし、「BT Pairing」を開いてください。探知機に接続しているほかのアプリは閉じてください。ペアリング後、次の画面で探知機を選択してください："
+
+msgid "Enroll"
+msgstr "登録"
+
+msgid "Enroll with this relay?"
+msgstr "このリレーに登録しますか？"
+
+msgid "Enrolling shares your phone destinations and alert details with the relay operator."
+msgstr "登録すると、スマートフォンの通知先とアラートの詳細がリレーの運営者と共有されます。"
+
+msgid "Enter at least {} characters to continue."
+msgstr "続けるには、{}文字以上入力してください。"
+
+msgid "Erase StarPilot data"
+msgstr "StarPilot のデータを消去"
+
+msgid "Erase requested. Galaxy will disconnect during cleanup and restart."
+msgstr "消去を要求しました。クリーンアップと再起動の間、Galaxy の接続は切れます。"
+
+msgid "Every saved event and photo is removed. This cannot be undone."
+msgstr "保存済みのイベントと写真がすべて削除されます。この操作は元に戻せません。"
+
+msgid "Excluded"
+msgstr "除外"
+
+msgid "Exit fullscreen"
+msgstr "全画面表示を終了"
+
+msgid "Experimental fixes for {} screens."
+msgstr "{} の画面向けの試験的な修正です。"
+
+msgid "Experimental test for a car that only takes H.265. Sends every frame as a keyframe and logs the car's acknowledgments. H.264 cars are not affected."
+msgstr "H.265 しか受け付けない車向けの試験的なテストです。すべてのフレームをキーフレームとして送信し、車からの確認応答をログに記録します。H.264 の車には影響しません。"
+
+msgid "Experimental test for a car that only takes H.265. Uses the car's 1080x1920 screen mode instead of 720x1280 when it offers one. Needs Allow H.265 video on. H.264 cars are not affected."
+msgstr "H.265 しか受け付けない車向けの試験的なテストです。車が 1080x1920 の画面モードに対応していれば、720x1280 の代わりにそれを使います。「H.265 の映像を許可」をオンにする必要があります。H.264 の車には影響しません。"
+
+msgid "Experimental. For a car that sees the comma over USB but never starts Android Auto. Presents the comma to the car as an Android phone until the car asks for Android Auto, as a phone plugged into its port does."
+msgstr "試験的な機能です。USB で comma を認識するものの Android Auto を開始しない車向けです。車のポートに差し込んだスマートフォンと同じように、車が Android Auto を要求するまで comma を Android スマートフォンとして車に認識させます。"
+
+msgid "Experimental. For a car that shows video but never acknowledges it, so the picture freezes and reconnects every few seconds. Sends video without waiting for acknowledgments, on H.264 or H.265."
+msgstr "試験的な機能です。映像は表示するものの確認応答を返さないため、数秒ごとに画面が固まって再接続する車向けです。H.264 または H.265 で、確認応答を待たずに映像を送信します。"
+
+msgid "Experimental. For a car that stays on its own screen over USB, or shows Bluetooth connecting. Connects hands-free to the car and sends the Bluetooth pairing request before asking for the screen, as a phone does. Pair the comma in the car's Bluetooth menu first. It may take the car's hands-free link from your phone."
+msgstr "試験的な機能です。USB で接続しても車側の画面のままになる車や、Bluetooth の接続中と表示される車向けです。スマートフォンと同じように、車とハンズフリーで接続し、画面を要求する前に Bluetooth のペアリング要求を送信します。先に車の Bluetooth メニューで comma をペアリングしてください。車とスマートフォンのハンズフリー接続が comma に切り替わる場合があります。"
+
+msgid "Experimental. For a wireless adapter that hands over its Wi-Fi but then refuses the connection, as if it is still starting up. Keeps trying for up to a minute instead of about 15 seconds."
+msgstr "試験的な機能です。Wi-Fi の情報は渡すものの、まだ起動中であるかのように接続を拒否するワイヤレスアダプター向けです。約15秒ではなく、最大1分間接続を試み続けます。"
+
+msgid "Experimental. Join the car's Wi-Fi on a second interface so the comma stays on home Wi-Fi or your phone hotspot during wireless StarPort."
+msgstr "試験的な機能です。2つ目のインターフェースで車の Wi-Fi に接続し、comma が自宅の Wi-Fi またはスマホのテザリングにつながったまま、ワイヤレス StarPort を使えるようにします。"
+
+msgid "Experimental. Only for a car that offers H.265 and no H.264 video. Cars that offer H.264 are not affected."
+msgstr "試験的な機能です。H.265 の映像のみに対応し、H.264 に対応していない車向けです。H.264 に対応した車には影響しません。"
+
+msgid "Experimental. {}"
+msgstr "試験的な機能です。{}"
+
+msgid "FLM could not verify the parked steering setup for this drive."
+msgstr "このドライブについて、駐車中に設定したステアリング構成を FLM が確認できませんでした。"
+
+msgid "Fetch"
+msgstr "取得"
+
+msgid "Fetching version metadata…"
+msgstr "バージョン情報を取得中…"
+
+msgid "Finalize"
+msgstr "仕上げ"
+
+msgid "Find a page or tool to pin"
+msgstr "ピン留めするページやツールを検索"
+
+msgid "Find a page to pin"
+msgstr "ピン留めするページを検索"
+
+msgid "Finish or cancel the current pairing before changing Bluetooth."
+msgstr "Bluetooth の設定を変更する前に、進行中のペアリングを完了するかキャンセルしてください。"
+
+msgid "Finish pairing on comma first"
+msgstr "先に comma でペアリングを完了してください"
+
+msgid "Follow, jerk, and profile curves"
+msgstr "車間・ジャーク・プロファイルカーブ"
+
+msgid "For cars that don't start Android Auto over the cable."
+msgstr "ケーブル接続で Android Auto が起動しない車向けです。"
+
+msgid "For dongles that are slow or fail to connect."
+msgstr "接続が遅い、または接続に失敗するドングル向けです。"
+
+msgid "For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive."
+msgstr "トラブルシューティング用です。StarPilot の機能を制限します。次のドライブで純正のクルーズコントロールに戻ることがあります。"
+
+msgid "For turn-by-turn, also turn on"
+msgstr "ターンバイターン案内を使うには、次もオンにします:"
+
+msgid "Forget the car on the comma: Connections → Bluetooth → Forget."
+msgstr "comma 側で車を登録解除します：Connections → Bluetooth →「登録解除」。"
+
+msgid "Forget the relay on this comma?"
+msgstr "この comma でリレーを登録解除しますか？"
+
+msgid "Fullscreen video"
+msgstr "動画を全画面表示"
+
+msgid "Galaxy Access & App"
+msgstr "Galaxy のアクセスとアプリ"
+
+msgid "Galaxy hotspot"
+msgstr "Galaxy の Wi-Fi アクセスポイント"
+
+msgid "Galaxy is already paired."
+msgstr "Galaxy はすでにペアリング済みです。"
+
+msgid "Galaxy will accept requests from this proxy and HTTPS origin. Proxy access requires your Galaxy password."
+msgstr "Galaxy は、このプロキシと HTTPS オリジンからのリクエストを受け付けます。プロキシ経由のアクセスには Galaxy のパスワードが必要です。"
+
+msgid "Gap Closing"
+msgstr "車間を詰める"
+
+msgid "General"
+msgstr "一般"
+
+msgid "Get Help"
+msgstr "サポートを受ける"
+
+msgid "Getting relay credentials from Cloudflare. Try again in a few seconds."
+msgstr "Cloudflare からリレーの認証情報を取得中です。数秒後にもう一度お試しください。"
+
+msgid "Glanceable directions while navigating"
+msgstr "ひと目でわかるルート案内（Glanceable directions while navigating）"
+
+msgid "Glass highlight"
+msgstr "ガラスのハイライト"
+
+msgid "Global Presets"
+msgstr "全体のプリセット"
+
+msgid "Google Maps must be off screen; turns arrive now and then, over Bluetooth only, not Wi-Fi."
+msgstr "Google マップが画面に表示されていない必要があります。右左折の情報はときどき届き、Wi-Fi ではなく Bluetooth でのみ受信します。"
+
+msgid "Google Maps only."
+msgstr "Google マップのみ。"
+
+msgid "Google Maps only. Android: steady. iPhone: now and then, with Google Maps off screen. Waze and Apple Maps aren't supported."
+msgstr "Google マップのみ。Android：安定して受信します。iPhone：Google マップが画面に表示されていないときに、ときどき受信します。Waze と Apple マップには対応していません。"
+
+msgid "Google maps and routes need both keys. Phone guidance needs the Galaxy app on Android or the StarPilot BT app on iPhone."
+msgstr "Google の地図とルートには両方のキーが必要です。スマホの案内には、Android では Galaxy アプリ、iPhone では StarPilot BT アプリが必要です。"
+
+msgid "H.265 video options and tests."
+msgstr "H.265 の映像に関するオプションとテストです。"
+
+msgid "HELD"
+msgstr "維持"
+
+msgid "HOLD THE BRAKE NOW"
+msgstr "今すぐブレーキを踏み続けてください"
+
+msgid "Hide AEB Off Icon"
+msgstr "AEB オフのアイコンを非表示"
+
+msgid "Hide while moving"
+msgstr "走行中は非表示"
+
+msgid "Hides the orange icon after restart. Automatic emergency braking remains disabled with Alpha Long."
+msgstr "再起動後、オレンジ色のアイコンを非表示にします。Alpha Long では、自動緊急ブレーキは無効のままです。"
+
+msgid "Hold the Brake"
+msgstr "ブレーキを踏み続けてください"
+
+msgid "Home shortcuts"
+msgstr "ホームのショートカット"
+
+msgid "Home shows six shortcuts. Your pinned pages come first in this order, and the pages you visit most fill the rest."
+msgstr "ホームにはショートカットが6つ表示されます。ピン留めしたページがこの順で先頭に並び、残りはよく開くページで埋まります。"
+
+msgid "Home shows the six pages you visit most. Pin up to six to keep specific ones there instead."
+msgstr "ホームには、よく開くページが6つ表示されます。特定のページを常に表示するには、最大6つまでピン留めしてください。"
+
+msgid "How phone guidance works"
+msgstr "スマホの案内のしくみ"
+
+msgid "I understand that hiding the icon does not restore automatic emergency braking (AEB). AEB remains disabled with Alpha Long. Hide the icon after restart?"
+msgstr "アイコンを非表示にしても、自動緊急ブレーキ（AEB）は元に戻らないことを理解しています。Alpha Long では AEB は無効のままです。再起動後にアイコンを非表示にしますか？"
+
+msgid "If sharing stops in the background, set"
+msgstr "バックグラウンドで共有が止まる場合は、同じメニューの"
+
+msgid "If you tapped Don't Allow, open iPhone Settings → Bluetooth, tap ⓘ next to comma and turn on"
+msgstr "「許可しない」をタップした場合は、iPhone の設定 → Bluetooth を開き、comma の横の ⓘ をタップして次をオンにします:"
+
+msgid "Ignores speed limits below this speed when detected by the camera. Off accepts all detected speeds."
+msgstr "カメラで検出した制限速度のうち、この速度未満のものを無視します。「オフ」では検出したすべての速度を受け入れます。"
+
+msgid "Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default."
+msgstr "信号での停止動作を改善し、検出した一時停止標識で自動的に停止します。デフォルトでは、発進は手動で行います。"
+
+msgid "In Google Maps, allow notifications with"
+msgstr "Google マップで通知を許可し、次をオンにします:"
+
+msgid "In the Android list that opens, tap Galaxy, turn on"
+msgstr "開いた Android の一覧で Galaxy をタップし、次をオンにします:"
+
+msgid "In the Galaxy app, open"
+msgstr "Galaxy アプリで次を開きます:"
+
+msgid "In the StarPilot app."
+msgstr "（StarPilot アプリで）。"
+
+msgid "In the phone app."
+msgstr "（スマホアプリで）。"
+
+msgid "In the same menu to Unrestricted."
+msgstr "を「制限なし」に設定してください。"
+
+msgid "Incoming notifications"
+msgstr "受信した通知"
+
+msgid "Invalid border animation preference"
+msgstr "枠のアニメーションの設定が正しくありません"
+
+msgid "Invalid camera highlight preference"
+msgstr "カメラのハイライトの設定が正しくありません"
+
+msgid "Invalid iPhone subscription"
+msgstr "iPhone の購読情報が正しくありません"
+
+msgid "Invalid monotonic age"
+msgstr "モノトニック時刻の経過時間が無効です"
+
+msgid "Invalid navigation instruction"
+msgstr "ナビゲーションの案内が正しくありません"
+
+msgid "Invalid navigation lanes"
+msgstr "ナビゲーションの車線情報が正しくありません"
+
+msgid "Invalid navigation session"
+msgstr "ナビゲーションのセッションが正しくありません"
+
+msgid "Invalid navigation source"
+msgstr "ナビゲーションの取得元が正しくありません"
+
+msgid "Invalid navigation step"
+msgstr "ナビゲーションの案内ステップが正しくありません"
+
+msgid "Invalid navigation totals"
+msgstr "ナビゲーションの残り距離・時間が正しくありません"
+
+msgid "Invalid notification age"
+msgstr "通知の経過時間が正しくありません"
+
+msgid "Invalid notification app"
+msgstr "通知のアプリが正しくありません"
+
+msgid "Invalid notification app choice"
+msgstr "通知するアプリの選択が正しくありません"
+
+msgid "Invalid notification category"
+msgstr "通知のカテゴリーが正しくありません"
+
+msgid "Invalid notification settings"
+msgstr "通知の設定が正しくありません"
+
+msgid "Invalid notification source"
+msgstr "通知の送信元が正しくありません"
+
+msgid "Invalid phone notification settings"
+msgstr "スマホの通知の設定が無効です"
+
+msgid "Invalid road or exit"
+msgstr "道路名または出口が正しくありません"
+
+msgid "Invalid serverMonoTimeNs"
+msgstr "serverMonoTimeNs が無効です"
+
+msgid "Invalid sessionId"
+msgstr "sessionId が無効です"
+
+msgid "Its photos are removed. This cannot be undone."
+msgstr "このイベントの写真も削除されます。この操作は元に戻せません。"
+
+msgid "Jetlink runs models from its own list; choose one under Jetson"
+msgstr "Jetlink は独自のリストにあるモデルを実行します。Jetson のモデルから選んでください"
+
+msgid "Jetlink's model list isn't on the comma yet. It downloads when Jetlink is on and the comma is online."
+msgstr "Jetlink のモデル一覧はまだ comma にありません。Jetlink がオンで、comma がオンラインのときにダウンロードされます。"
+
+msgid "Jetson downloading"
+msgstr "Jetson がダウンロード中"
+
+msgid "Keep the gradient without sweeps or glow. Overrides Reduce."
+msgstr "流れる光と発光をなくし、グラデーションだけを残します。「枠のアニメーションを減らす」より優先されます。"
+
+msgid "Keeps the gradient without sweeps or glow. Overrides Reduce."
+msgstr "流れる光と発光をなくし、グラデーションだけを残します。「枠のアニメーションを減らす」より優先されます。"
+
+msgid "Lane centering fades in above this speed. The setting applies on all roads."
+msgstr "この速度を超えると、レーンセンタリングが徐々に効き始めます。この設定はすべての道路に適用されます。"
+
+msgid "Lane-change choices"
+msgstr "車線変更の設定"
+
+msgid "Last Drive"
+msgstr "前回のドライブ"
+
+msgid "Learned Calibration"
+msgstr "学習済みのキャリブレーション"
+
+msgid "Let StarPilot slow for moving vehicles ahead before camera confirmation at highway speeds. False detections can cause unexpected braking. Inactive with vision-only ACC. Applies next drive."
+msgstr "高速域で、カメラが確認する前でも、前方を走る車両に対して StarPilot が減速できるようにします。誤検出により、予期しないブレーキがかかることがあります。カメラ映像のみの ACC では動作しません。次のドライブから反映されます。"
+
+msgid "Light wheel with brake lights"
+msgstr "ブレーキランプに連動してステアリングアイコンを点灯"
+
+msgid "Limits & Prompts"
+msgstr "制限速度の適用と確認"
+
+msgid "Live Activities"
+msgstr "ライブアクティビティ"
+
+msgid "Live Plots"
+msgstr "ライブグラフ"
+
+msgid "Live guidance starts once GPS is acquired"
+msgstr "GPS を捕捉するとリアルタイムの案内が始まります"
+
+msgid "Loading on Jetson"
+msgstr "Jetson で読み込み中"
+
+msgid "Loading phone notification settings…"
+msgstr "スマホの通知の設定を読み込み中…"
+
+msgid "Loading settings…"
+msgstr "設定を読み込み中…"
+
+msgid "Locks out a fixed source after separate trips past it (3 for X and K, 5 for Ka and Laser). Patrol spots and unusually strong signals still alert."
+msgstr "固定の発信源を別々の走行で通過すると（X と K は3回、Ka とレーザーは5回）、ロックアウトします。取り締まり地点と、通常より強い信号では引き続きアラートが鳴ります。"
+
+msgid "Logs & Help"
+msgstr "ログとヘルプ"
+
+msgid "Make a U-turn"
+msgstr "U ターン"
+
+msgid "Make the comma act as parked or driving for testing."
+msgstr "テストのために、comma を駐車中または走行中として動作させます。"
+
+msgid "Manage microphone audio and cabin camera video for driver monitoring"
+msgstr "マイクの音声と、ドライバーモニタリング用の車内カメラの映像を管理"
+
+msgid "Manage preferences for this browser"
+msgstr "このブラウザーの設定を管理"
+
+msgid "Map widget"
+msgstr "地図ウィジェット"
+
+msgid "Mapbox ready"
+msgstr "Mapbox 準備完了"
+
+msgid "Mapbox tiles"
+msgstr "Mapbox タイル"
+
+msgid "Merge"
+msgstr "合流"
+
+msgid "Message text shows only when Galaxy is opened locally"
+msgstr "メッセージの本文は、Galaxy をローカルで開いたときだけ表示されます"
+
+msgid "Messages"
+msgstr "メッセージ"
+
+msgid "Messaging"
+msgstr "メッセージアプリ"
+
+msgid "Microphone Recording"
+msgstr "マイク録音"
+
+msgid "Minimum centering speed"
+msgstr "レーンセンタリングの最低速度"
+
+msgid "Missing location session"
+msgstr "位置情報のセッションがありません"
+
+msgid "Missing or stale sources are never plotted as zero."
+msgstr "欠落したデータや古いデータを0として描画することはありません。"
+
+msgid "Model action unavailable. Check compatibility and refresh the catalog."
+msgstr "このモデル操作は利用できません。互換性を確認し、カタログを更新してください。"
+
+msgid "Model default ({})"
+msgstr "モデルのデフォルト（{}）"
+
+msgid "Model default lets the driving model pick for this personality."
+msgstr "「モデルのデフォルト」では、このパーソナリティでの選択を運転モデルに任せます。"
+
+msgid "Model pair is on, so Small/Big selections are saved as fallback choices."
+msgstr "モデルペアがオンのため、Small/Big の選択は代わりの候補として保存されます。"
+
+msgid "Model pairs run both models on the comma or Chestnut; Jetlink runs one model on the Jetson"
+msgstr "モデルペアでは comma または Chestnut で両方のモデルを実行します。Jetlink では Jetson で1つのモデルだけを実行します"
+
+msgid "Models a Jetson can run over Jetlink. The comma copies the one you pick to the Jetson, which builds it."
+msgstr "Jetlink 経由で Jetson が実行できるモデルです。選んだモデルを comma が Jetson にコピーし、Jetson がビルドします。"
+
+msgid "Models a Jetson can run over Jetlink. Turn on Jetlink above to use one."
+msgstr "Jetlink 経由で Jetson が実行できるモデルです。使うには、上の Jetlink をオンにしてください。"
+
+msgid "Models built for Chestnut."
+msgstr "Chestnut 向けにビルドされたモデルです。"
+
+msgid "Models built for Chestnut. No Chestnut is detected; downloads are kept for later."
+msgstr "Chestnut 向けにビルドされたモデルです。Chestnut が検出されていないため、ダウンロードしたモデルは後で使えるように保持されます。"
+
+msgid "Models, downloads, Jetlink and Model Laboratory"
+msgstr "モデル、ダウンロード、Jetlink、モデルラボ"
+
+msgid "Monitor"
+msgstr "モニター"
+
+msgid "Mutes the beep at or under the posted limit plus your margin. Strong sudden signals still beep. Needs a known limit and GPS."
+msgstr "制限速度にマージンを加えた速度以下で走行している間は、ビープ音をミュートします。急に強くなった信号ではビープ音が鳴ります。制限速度が判明していることと、GPS が必要です。"
+
+msgid "Nav Settings"
+msgstr "ナビの設定"
+
+msgid "Nav Setup"
+msgstr "ナビのセットアップ"
+
+msgid "Navigation observation expired"
+msgstr "ナビゲーションの情報が古くなっています"
+
+msgid "Navigation off"
+msgstr "ナビゲーションはオフ"
+
+msgid "Needs Mapbox key"
+msgstr "Mapbox キーが必要"
+
+msgid "Needs Share notifications and Share navigation on in the Android app, or Phone notifications paired on iPhone. iPhone works over Bluetooth only; Android over Bluetooth or Wi-Fi. No route line on the map; an active comma route takes priority."
+msgstr "Android アプリで Share notifications と Share navigation をオンにするか、iPhone でスマホの通知をペアリングする必要があります。iPhone は Bluetooth のみ、Android は Bluetooth または Wi-Fi で受信します。地図にルートの線は表示されません。comma で案内中のルートがある場合はそちらが優先されます。"
+
+msgid "Network out of range. Move closer or choose a different network."
+msgstr "ネットワークの電波が届きません。近づくか、別のネットワークを選んでください。"
+
+msgid "New message"
+msgstr "新しいメッセージ"
+
+msgid "Next start"
+msgstr "次回の起動時"
+
+msgid "No Bluetooth adapter detected. Check the adapter and try again."
+msgstr "Bluetooth アダプターが検出されません。アダプターを確認して、もう一度お試しください。"
+
+msgid "No current reading"
+msgstr "現在の観測値がありません"
+
+msgid "No drives yet"
+msgstr "ドライブはまだありません"
+
+msgid "No missing models are available to download. Refresh the catalog to check again."
+msgstr "ダウンロードできる未取得のモデルはありません。カタログを更新して、もう一度確認してください。"
+
+msgid "No segments available. Choose another route."
+msgstr "利用できるセグメントがありません。別のルートを選んでください。"
+
+msgid "No speed limit to confirm"
+msgstr "確認する制限速度はありません"
+
+msgid "Not available here"
+msgstr "ここでは利用できません"
+
+msgid "Not checked for updates yet."
+msgstr "まだアップデートを確認していません。"
+
+msgid "Not seeing turns?"
+msgstr "右左折が表示されませんか？"
+
+msgid "Not shown: arrived too late"
+msgstr "未表示：届くのが遅すぎました"
+
+msgid "Not shown: not a messaging app; turn it on under Apps"
+msgstr "未表示：メッセージアプリではありません。「アプリ」でオンにしてください"
+
+msgid "Not shown: phone notifications are off"
+msgstr "未表示：スマホの通知はオフです"
+
+msgid "Not shown: this app is off"
+msgstr "未表示：このアプリはオフです"
+
+msgid "Not working?"
+msgstr "うまくいきませんか？"
+
+msgid "Nothing else matches."
+msgstr "ほかに一致するものはありません。"
+
+msgid "Nothing yet. Send a test or text yourself; it shows here as it arrives."
+msgstr "まだ何もありません。テスト通知を送るか、自分宛てにメッセージを送ってください。届くとここに表示されます。"
+
+msgid "Notification has no sender or text"
+msgstr "通知に送信者も本文もありません"
+
+msgid "Notification pairing is unavailable"
+msgstr "通知用のペアリングを利用できません"
+
+msgid "OP stopped at the line"
+msgstr "openpilot が停止線で停止しました"
+
+msgid "Off adopts new limits automatically. Both, Higher only, and Lower only prompt relative to the last accepted limit. + accepts and − declines within 30 seconds. Accepting a higher limit still respects your cruise SET ceiling."
+msgstr "「オフ」では新しい制限速度を自動で採用します。「両方」「上昇時のみ」「低下時のみ」では、最後に採用した制限速度と比べて確認を求めます。30秒以内に + で承認、− で拒否します。高い制限速度を承認しても、クルーズの SET 速度を超えることはありません。"
+
+msgid "Offline road data for speed limits, curve speeds and confirming navigation turns. Download another region to add coverage."
+msgstr "制限速度、カーブ速度、ナビゲーションの曲がり角の確認に使うオフラインの道路データです。対応範囲を広げるには、別の地域をダウンロードしてください。"
+
+msgid "Offsets"
+msgstr "オフセット"
+
+msgid "On screen · {} s"
+msgstr "表示中 · 残り{}秒"
+
+msgid "On the Jetson"
+msgstr "Jetson で"
+
+msgid "On the Volvo V40, Alpha Longitudinal also turns on openpilot braking behind a lead and for stop signs and red lights, openpilot's own stop and hold at the line, and hands-off stop and go (it drives off again after your Resume or at a green light). For openpilot's own stop below 25 km/h with no car ahead, the camera's automatic emergency braking is OFF until ACC re-engages above about 33 km/h; City Safety stays on. Resume Assist presses Resume when the car queued right in front of you pulls away, only with the camera locked on it, nothing stopping ahead and you watching the road. Always be ready to brake."
+msgstr "Volvo V40 では、Alpha Longitudinal をオンにすると、先行車・一時停止標識・赤信号に対する openpilot のブレーキ、openpilot 自身による停止線での停止と保持、ハンズオフのストップ＆ゴー（リジュームを押すか、信号が青になると再発進）もオンになります。前方に車がいない状態で openpilot が自ら停止するとき、25 km/h 未満では、ACC が約 33 km/h 以上で再び作動するまで、カメラの自動緊急ブレーキがオフになります。City Safety はオンのままです。リジュームアシストは、すぐ前に並んで停止している車が発進したときにリジュームを押します。ただし、カメラがその車を捉えていて、前方に止まる理由がなく、運転者が道路を見ている場合に限ります。常にブレーキを踏めるようにしてください。"
+
+msgid "On the app's Settings page, scroll down to"
+msgstr "アプリの設定ページを下にスクロールし、"
+
+msgid "On the comma screen and Android Auto for 8 seconds, then deleted. With phone directions on, the last 200 iPhone Google Maps and Apple Maps alerts are kept on the comma to help improve directions."
+msgstr "comma の画面と Android Auto に8秒間表示したあと削除します。スマホのルート案内がオンのときは、案内の改善に役立てるため、iPhone の Google マップと Apple マップの通知を直近200件まで comma に保存します。"
+
+msgid "On, allow"
+msgstr "。次も許可します:"
+
+msgid "Once OpenStreetMap maps confirm a turn, Turn slowdown distance applies with openpilot longitudinal, and with the blinker on, Automatic Turn Initiation can start the turn."
+msgstr "OpenStreetMap の地図で右左折が確認されると、openpilot の縦方向制御では「右左折前の減速距離」が適用され、ウインカーを出していれば「右左折の自動開始」で右左折を開始できます。"
+
+msgid "One sweep per state change. Boost and curve glows still play."
+msgstr "状態が変わるたびに光が1回だけ流れます。Boost とカーブの発光は引き続き表示されます。"
+
+msgid "Only add lane centering above a chosen speed. Normal steering assistance stays available below it."
+msgstr "選んだ速度以上でのみレーンセンタリングを加えます。それより低い速度でも、通常のステアリング支援は使えます。"
+
+msgid "Only show them while stopped"
+msgstr "停止中のみ表示"
+
+msgid "Open the StarPilot app and connect it to your comma over Wi-Fi."
+msgstr "StarPilot アプリを開き、Wi-Fi で comma に接続します。"
+
+msgid "OpenStreetMap maps"
+msgstr "OpenStreetMap の地図"
+
+msgid "OpenStreetMap maps error"
+msgstr "OpenStreetMap の地図のエラー"
+
+msgid "Optional Alerts"
+msgstr "オプションのアラート"
+
+msgid "Overrides Reduce. Keeps the gradient, side indicators and widget bar movement without sweeps or glow."
+msgstr "「枠のアニメーションを減らす」より優先されます。グラデーション、側面のインジケーター、ウィジェットバーの動きは残し、流れる光や発光はなくします。"
+
+msgid "Pair Galaxy before trying to unpair it."
+msgstr "Galaxy はペアリングされていないため、解除できません。"
+
+msgid "Pair the selected detector again on the Bluetooth page."
+msgstr "Bluetooth ページで、選択した探知機をもう一度ペアリングしてください。"
+
+msgid "Park the vehicle to change recording settings."
+msgstr "録画・録音の設定を変更するには、車を駐車してください。"
+
+msgid "Park the vehicle to edit curves."
+msgstr "カーブを編集するには、車を駐車してください。"
+
+msgid "Partial"
+msgstr "一部のみ"
+
+msgid "Performance notes"
+msgstr "パフォーマンスに関する注意"
+
+msgid "Personality selection is unavailable in Safe Mode."
+msgstr "セーフモードではパーソナリティを選択できません。"
+
+msgid "Phone guidance uses the instruction and distance provided by the notification. Downloaded OpenStreetMap maps can cross-check upcoming turns when available; missing or uncertain map data does not hide guidance. Missing distance and ETA stay unknown. Mapbox tiles aren't used for this."
+msgstr "スマホの案内は、通知に含まれる案内文と距離を使います。ダウンロード済みの OpenStreetMap の地図があれば、この先の右左折を照合できます。地図データがない、または不確かな場合でも、案内は非表示になりません。距離や到着予定が通知にない場合は不明のままです。これには Mapbox のタイルを使いません。"
+
+msgid "Phone is not connected"
+msgstr "スマートフォンが接続されていません"
+
+msgid "Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn."
+msgstr "スマホのナビの右左折は、この地図と照合されます。確認できた右左折では車が減速し、ウインカーを出していれば右左折を開始できます。"
+
+msgid "Phone navigation must be on or off"
+msgstr "スマホのナビゲーションのオン・オフの指定が正しくありません"
+
+msgid "Phone navigation requires a direct local connection"
+msgstr "スマートフォンのナビゲーションを使うには、ローカルでの直接接続が必要です"
+
+msgid "Phone notification"
+msgstr "スマホ通知"
+
+msgid "Phone notification settings are unavailable"
+msgstr "スマートフォンの通知設定を利用できません"
+
+msgid "Phone notifications"
+msgstr "スマホの通知"
+
+msgid "Phone notifications are unavailable"
+msgstr "スマートフォンの通知を利用できません"
+
+msgid "Phone notifications require a direct local connection"
+msgstr "スマートフォンの通知を使うには、ローカルでの直接接続が必要です"
+
+msgid "Phone route ended"
+msgstr "スマホのルート案内が終了"
+
+msgid "Phone went quiet"
+msgstr "スマホからの受信なし"
+
+msgid "Picked; it becomes active once the Jetson has built it"
+msgstr "選択済みです。Jetson でのビルドが終わると使用中になります"
+
+msgid "Pin to Home"
+msgstr "ホームにピン留め"
+
+msgid "Pinned ({} of {})"
+msgstr "ピン留め済み（{}/{}）"
+
+msgid "Pinned shortcuts"
+msgstr "ピン留めしたショートカット"
+
+msgid "Planner Overrides"
+msgstr "プランナーの上書き"
+
+msgid "Play a chime when a new speed limit needs your confirmation. Automatic changes stay silent."
+msgstr "新しい制限速度の確認が必要なときにチャイムを鳴らします。自動で変わるときは鳴りません。"
+
+msgid "Plays a chime when a new speed limit needs your confirmation. Automatic changes stay silent."
+msgstr "新しい制限速度の確認が必要なときにチャイムを鳴らします。自動で変更されるときは鳴りません。"
+
+msgid "Plays one sweep per change and keeps the border glow."
+msgstr "変化のたびに流れる光を1回だけ再生し、枠の発光はそのまま残します。"
+
+msgid "Press Gas to Move"
+msgstr "アクセルを踏んで発進してください"
+
+msgid "Press the brake: the car lets go at ~4 min"
+msgstr "ブレーキを踏んでください：約4分で車がホールドを解除します"
+
+msgid "Random"
+msgstr "ランダム"
+
+msgid "Reboot status is unavailable"
+msgstr "再起動の状態を取得できません"
+
+msgid "Receiving directions"
+msgstr "ルート案内を受信中"
+
+msgid "Reconnecting…"
+msgstr "再接続中…"
+
+msgid "Recording & Uploads"
+msgstr "録画・録音とアップロード"
+
+msgid "Records cabin video for upload to help improve driver monitoring. Applies next drive."
+msgstr "ドライバーモニタリングの改善に協力するため、車内の映像を録画してアップロードします。次のドライブから反映されます。"
+
+msgid "Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive."
+msgstr "ドライブ中のマイク音声を録音します。アップロードしたドライブレコーダー映像に会話が含まれる場合があります。次のドライブから反映されます。"
+
+msgid "Reduce border animations"
+msgstr "枠のアニメーションを減らす"
+
+msgid "Reject Speed Limit"
+msgstr "制限速度を拒否"
+
+msgid "Remove API key?"
+msgstr "API キーを削除しますか？"
+
+msgid "Remove the relay?"
+msgstr "リレーを削除しますか？"
+
+msgid "Remove this lockout?"
+msgstr "このロックアウトを削除しますか？"
+
+msgid "Replaces Small/Big at the next start"
+msgstr "次回の起動から Small/Big の代わりに使います"
+
+msgid "Requires a recognized vehicle with openpilot longitudinal control."
+msgstr "openpilot の縦方向制御を使う、認識済みの車両が必要です。"
+
+msgid "Reset All"
+msgstr "すべてリセット"
+
+msgid "Reset turn slowdown distance to default"
+msgstr "右左折前の減速距離をデフォルトに戻す"
+
+msgid "Restart was canceled before the update installed."
+msgstr "アップデートのインストール前に再起動がキャンセルされました。"
+
+msgid "Resume can't release this hold"
+msgstr "このホールドはリジュームでは解除できません"
+
+msgid "Review and reset settings that differ from defaults"
+msgstr "デフォルトから変更された設定を確認してリセット"
+
+msgid "Revoke"
+msgstr "取り消す"
+
+msgid "Revoke relay access?"
+msgstr "リレーのアクセス権を取り消しますか？"
+
+msgid "Rotate"
+msgstr "再発行"
+
+msgid "Rotate the relay credential?"
+msgstr "リレーの認証情報を再発行しますか？"
+
+msgid "Roundabout"
+msgstr "ロータリー"
+
+msgid "Routes you start from Galaxy, planned by Mapbox or Google. Phone guidance works without this."
+msgstr "Galaxy から開始するルートで、Mapbox または Google が経路を計算します。スマホの案内はこれがオフでも使えます。"
+
+msgid "Safe Mode is managed automatically."
+msgstr "セーフモードは自動で管理されます。"
+
+msgid "Save Me status is unavailable"
+msgstr "Save Me の状態を取得できません"
+
+msgid "Saved history"
+msgstr "保存済みの履歴"
+
+msgid "Saved setting unavailable."
+msgstr "保存済みの設定を利用できません。"
+
+msgid "Saves Mapbox road lines on your comma so the map widget keeps drawing roads with no cell signal. Speed limits and phone navigation don't use these. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi."
+msgstr "Mapbox の道路線を comma に保存し、モバイル回線の電波がなくても地図ウィジェットに道路を描画できるようにします。制限速度とスマホのナビではこれを使いません。Google マップのタイルはインターネット接続が必要でオフライン保存できないため、この道路線が常に補完します。ダウンロードは Wi-Fi 接続時に行われます。"
+
+msgid "Screen Sleep"
+msgstr "画面のスリープ"
+
+msgid "Screen layout"
+msgstr "画面レイアウト"
+
+msgid "Searching for Wi-Fi. Wait for networks to appear."
+msgstr "Wi-Fi を検索中です。ネットワークが表示されるまでお待ちください。"
+
+msgid "See you soon!"
+msgstr "またあとでね！"
+
+msgid "Select a different model and restart before deleting the active model."
+msgstr "使用中のモデルを削除するには、先に別のモデルを選んで再起動してください。"
+
+msgid "Select a temporary drive state"
+msgstr "一時的な走行状態を選択"
+
+msgid "Select all"
+msgstr "すべて選択"
+
+msgid "Send test notification"
+msgstr "テスト通知を送信"
+
+msgid "Sending to Jetson"
+msgstr "Jetson に送信中"
+
+msgid "Sentry settings"
+msgstr "Sentry の設定"
+
+msgid "Set cruise speed"
+msgstr "設定速度を変更"
+
+msgid "Set it up on"
+msgstr "設定はこちら:"
+
+msgid "Set up"
+msgstr "設定"
+
+msgid "Set up a phone"
+msgstr "スマホのセットアップ"
+
+msgid "Set up remote access and install the app."
+msgstr "リモートアクセスを設定し、アプリをインストールします。"
+
+msgid "Set up your Google key"
+msgstr "Google キーを設定"
+
+msgid "Set up your Mapbox key"
+msgstr "Mapbox キーを設定"
+
+msgid "Sets the minimum detected width of the adjacent lane for an automatic lane change. Narrower or uncertain lanes need a nudge."
+msgstr "自動車線変更に必要な、検出された隣接車線の最小幅を設定します。これより狭い車線や判別できない車線では、ステアリング操作が必要です。"
+
+msgid "Setting"
+msgstr "設定"
+
+msgid "Settings Backup & Restore"
+msgstr "設定のバックアップと復元"
+
+msgid "Settings categories"
+msgstr "設定のカテゴリー"
+
+msgid "Settings category"
+msgstr "設定のカテゴリー"
+
+msgid "Share System Notifications"
+msgstr "システム通知を共有"
+
+msgid "Show Lead Indicator"
+msgstr "先行車インジケーターを表示"
+
+msgid "Show Non-Default Values or Reset to Default"
+msgstr "デフォルト以外の値を表示、またはデフォルトに戻す"
+
+msgid "Show phone notifications"
+msgstr "スマホの通知を表示"
+
+msgid "Show the AEB off icon after restart?"
+msgstr "再起動後に AEB オフのアイコンを表示しますか？"
+
+msgid "Shown on screen"
+msgstr "画面に表示済み"
+
+msgid "Shows experimental fixes for specific cars and dongles, each with its own switch. Turn off to use the standard connection for every car."
+msgstr "特定の車やドングル向けの試験的な修正を、それぞれ専用のスイッチ付きで表示します。オフにすると、すべての車で標準の接続方法を使います。"
+
+msgid "Shows what was detected and sent."
+msgstr "で、検出・送信された内容を確認できます。"
+
+msgid "Signal left"
+msgstr "左ウインカーを出す"
+
+msgid "Signal right"
+msgstr "右ウインカーを出す"
+
+msgid "Signal to turn"
+msgstr "ウインカーを出す"
+
+msgid "Single model only"
+msgstr "単一モデル専用"
+
+msgid "Slowing for turn"
+msgstr "右左折のため減速中"
+
+msgid "Sources"
+msgstr "取得元"
+
+msgid "Speed Limit Changed Alert"
+msgstr "制限速度の変更アラート"
+
+msgid "Speed Limit Control"
+msgstr "速度制限制御"
+
+msgid "Speed Limit Signs"
+msgstr "制限速度標識"
+
+msgid "Speed limits and navigation"
+msgstr "制限速度とナビゲーション"
+
+msgid "Stalled — still working"
+msgstr "停滞中（処理は継続中）"
+
+msgid "StarPilot test notification"
+msgstr "StarPilot のテスト通知"
+
+msgid "StarPort Options"
+msgstr "StarPort のオプション"
+
+msgid "Start navigation in Google Maps."
+msgstr "Google マップでナビを開始します。"
+
+msgid "Start navigation, then lock the phone or switch apps."
+msgstr "ナビを開始してから、スマートフォンをロックするか別のアプリに切り替えます。"
+
+msgid "Steering behavior"
+msgstr "ステアリングの動作"
+
+msgid "Steering tune and vehicle source"
+msgstr "ステアリング調整と車両ソースの選択"
+
+msgid "Step {} of {}"
+msgstr "ステップ {}/{}"
+
+msgid "Stop to"
+msgstr "停車して"
+
+msgid "Stop to open"
+msgstr "停車して開く"
+
+msgid "Sweep once per change. Border glows still play."
+msgstr "変化のたびに流れる光を1回だけ再生します。枠の発光はそのまま表示されます。"
+
+msgid "TAP THE BRAKE NOW"
+msgstr "今すぐブレーキを軽く踏んでください"
+
+msgid "Take a camera snapshot"
+msgstr "カメラのスナップショットを撮影"
+
+msgid "Take exit"
+msgstr "出口へ進む"
+
+msgid "Take ramp"
+msgstr "ランプへ進む"
+
+msgid "Temporarily reduces following time during a lane change when the lane and lead gap are clear. Requires StarPilot speed control."
+msgstr "車線と先行車との間隔に余裕があるとき、車線変更中だけ車間時間を短くします。StarPilot の速度制御が必要です。"
+
+msgid "Test from "
+msgstr "テスト送信元: "
+
+msgid "Test from Galaxy. Phone messages will show here."
+msgstr "Galaxy からのテストです。スマートフォンのメッセージはここに表示されます。"
+
+msgid "Test from your Android phone. Notifications are working."
+msgstr "Android スマートフォンからのテストです。通知は正常に動作しています。"
+
+msgid "Test from your iPhone. Notifications are working."
+msgstr "iPhone からのテストです。通知は正常に動作しています。"
+
+msgid "The Jetson downloads it if it doesn't have it"
+msgstr "Jetson にない場合は Jetson がダウンロードします"
+
+msgid "The Navigation page"
+msgstr "「ナビゲーション」ページ"
+
+msgid "The change applies after the next start."
+msgstr "変更は次回の起動後に反映されます。"
+
+msgid "The comma could not change Wi-Fi right now."
+msgstr "今は comma の Wi-Fi を切り替えられませんでした。"
+
+msgid "The current controller differs from the one used for this finding. Review a drive made with the current setup."
+msgstr "現在のコントローラーは、この検出結果で使われたものと異なります。現在の構成で走行したドライブを確認してください。"
+
+msgid "The key is stored on this comma and never shown again."
+msgstr "キーはこの comma に保存され、今後は表示されません。"
+
+msgid "The last update check could not be confirmed. Check for updates again."
+msgstr "前回のアップデート確認が完了したかどうかを確かめられませんでした。もう一度アップデートを確認してください。"
+
+msgid "The soft shine on the round camera bubble."
+msgstr "丸いカメラ表示に入る柔らかな光沢です。"
+
+msgid "The stock confidence ball replaces the slowdown icon on the road."
+msgstr "路面上の減速アイコンの代わりに、標準の信頼度ボールを表示します。"
+
+msgid "The test was not shown. Try again."
+msgstr "テスト通知は表示されませんでした。もう一度お試しください。"
+
+msgid "Theme Maker"
+msgstr "テーマメーカー"
+
+msgid "This comma"
+msgstr "この comma"
+
+msgid "This comma gets a new relay credential."
+msgstr "この comma に新しいリレーの認証情報が発行されます。"
+
+msgid "This deletes the saved copy. The active key stays in place."
+msgstr "保存したコピーを削除します。アクティブなキーはそのまま残ります。"
+
+msgid "This device does not support eSIM. Use Wi-Fi to connect."
+msgstr "このデバイスは eSIM に対応していません。Wi-Fi で接続してください。"
+
+msgid "This drive belongs to a different vehicle."
+msgstr "このドライブは別の車両のものです。"
+
+msgid "This drive used a different steering controller. Findings need a drive with the current setup."
+msgstr "このドライブでは別のステアリングコントローラーが使われていました。検出結果を得るには、現在の構成でのドライブが必要です。"
+
+msgid "This drive used different steering settings. Findings need a drive with the current setup."
+msgstr "このドライブでは別のステアリング設定が使われていました。検出結果を得るには、現在の構成でのドライブが必要です。"
+
+msgid "This eSIM action is locked. Check your cellular plan."
+msgstr "この eSIM の操作はロックされています。モバイル回線のプランを確認してください。"
+
+msgid "This eSIM is already active."
+msgstr "この eSIM はすでに有効です。"
+
+msgid "This key is used from the next start."
+msgstr "このキーは次回の起動から使われます。"
+
+msgid "This model is already active."
+msgstr "このモデルはすでに使用中です。"
+
+msgid "This older partial-drive finding needs a fresh review. No adjustment was saved."
+msgstr "ドライブの一部から得た以前の検出結果のため、あらためて確認が必要です。調整は保存されていません。"
+
+msgid "This only clears it here. A copied credential is not revoked."
+msgstr "この comma 上の登録だけを消去します。コピーされた認証情報は無効になりません。"
+
+msgid "This option is unavailable. Check its requirements in Settings."
+msgstr "この項目は利用できません。設定で利用条件を確認してください。"
+
+msgid "This setting is locked by device policy."
+msgstr "この設定はデバイスのポリシーで固定されています。"
+
+msgid "This version is unavailable. Choose another version."
+msgstr "このバージョンは利用できません。別のバージョンを選んでください。"
+
+msgid "Time Sensitive"
+msgstr "即時通知"
+
+msgid "Time on road"
+msgstr "走行時間"
+
+msgid "Tips and connection logs"
+msgstr "ヒントと接続ログ"
+
+msgid "To check everything works, tap"
+msgstr "すべて動作するか確かめるには、次をタップします:"
+
+msgid "Torque"
+msgstr "トルク"
+
+msgid "Troubleshooting"
+msgstr "トラブルシューティング"
+
+msgid "Try Reconnecting Now"
+msgstr "今すぐ再接続を試す"
+
+msgid "Tuning"
+msgstr "チューニング"
+
+msgid "Turn"
+msgstr "曲がる"
+
+msgid "Turn assist"
+msgstr "右左折アシスト"
+
+msgid "Turn off Auto Brake Hold? You press Set yourself at a stop again."
+msgstr "オートブレーキホールドをオフにしますか？停止時には、再び自分でセットを押すことになります。"
+
+msgid "Turn off Auto Detection to choose a vehicle yourself."
+msgstr "車両を自分で選ぶには、「自動検出」をオフにしてください。"
+
+msgid "Turn off Model Randomizer to choose a model."
+msgstr "モデルを選ぶには、「モデルのランダム選択」をオフにしてください。"
+
+msgid "Turn off Safe Mode? Saved StarPilot features, including supported acceleration and braking control, may resume on the next drive."
+msgstr "セーフモードをオフにしますか？対応する加減速の制御を含め、保存済みの StarPilot の機能が次のドライブから再開される場合があります。"
+
+msgid "Turn off auto lock?"
+msgstr "自動ロックをオフにしますか？"
+
+msgid "Turn off auto unlock?"
+msgstr "自動アンロックをオフにしますか？"
+
+msgid "Turn off border animations"
+msgstr "枠のアニメーションをオフにする"
+
+msgid "Turn off model pair"
+msgstr "モデルペアをオフにする"
+
+msgid "Turn off remote access?"
+msgstr "リモートアクセスをオフにしますか？"
+
+msgid "Turn off reverse proxy?"
+msgstr "リバースプロキシをオフにしますか？"
+
+msgid "Turn off the car and wait for Offroad before changing this setting."
+msgstr "この設定を変更する前に、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to change Bluetooth."
+msgstr "Bluetooth の設定を変更するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to change border animations."
+msgstr "枠のアニメーションを変更するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to change developer settings."
+msgstr "開発者向けの設定を変更するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to change this model setting."
+msgstr "このモデルの設定を変更するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to change this setting."
+msgstr "この設定を変更するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to manage pairing."
+msgstr "ペアリングを管理するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to manage updates."
+msgstr "アップデートを管理するには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the car and wait for Offroad to select a vehicle."
+msgstr "車両を選ぶには、車の電源を切り、停車中の状態になるまでお待ちください。"
+
+msgid "Turn off the hotspot and connect to Wi-Fi to change metering."
+msgstr "従量制の設定を変更するには、テザリングをオフにして Wi-Fi に接続してください。"
+
+msgid "Turn on Bluetooth before connecting a device."
+msgstr "デバイスを接続する前に、Bluetooth をオンにしてください。"
+
+msgid "Turn on Jetlink to use this on a Jetson"
+msgstr "Jetson で使うには Jetlink をオンにしてください"
+
+msgid "Turn on Navigation"
+msgstr "ナビゲーションをオンにする"
+
+msgid "Turn on Navigation to search for a destination."
+msgstr "目的地を検索するには、「ナビゲーション」をオンにしてください。"
+
+msgid "Turn on Show phone notifications first."
+msgstr "先に「スマホの通知を表示」をオンにしてください。"
+
+msgid "Turn on Volvo V40 Auto Brake Hold (alpha)? "
+msgstr "Volvo V40 のオートブレーキホールド（アルファ版）をオンにしますか？ "
+
+msgid "Turn on auto lock?"
+msgstr "自動ロックをオンにしますか？"
+
+msgid "Turn on auto unlock?"
+msgstr "自動アンロックをオンにしますか？"
+
+msgid "Turn on the car and wait for vehicle identification."
+msgstr "車の電源を入れて、車両が識別されるまでお待ちください。"
+
+msgid "Turn ready"
+msgstr "右左折の準備完了"
+
+msgid "Turn-by-turn from the phone works with Google Maps only."
+msgstr "スマホからのターンバイターン案内は Google マップでのみ使えます。"
+
+msgid "Turns show without offline maps. For the car to slow for turns and start them, download your area in"
+msgstr "右左折の案内はオフライン地図がなくても表示されます。右左折で車が減速し、右左折を開始できるようにするには、走行エリアを次でダウンロードしてください:"
+
+msgid "Turns the wheel red when the car reports its brake lights are on. Replaces acceleration colors."
+msgstr "車がブレーキランプの点灯を伝えたときに、ステアリングアイコンを赤くします。加速の色表示の代わりになります。"
+
+msgid "Unexpected navigation fields"
+msgstr "ナビゲーションのデータに想定外の項目があります"
+
+msgid "Unexpected notification fields"
+msgstr "通知のデータに想定外の項目があります"
+
+msgid "Unknown notification app"
+msgstr "不明な通知アプリです"
+
+msgid "Unpin"
+msgstr "ピン留めを解除"
+
+msgid "Unpin a shortcut to add another."
+msgstr "ほかのショートカットを追加するには、どれかのピン留めを解除してください。"
+
+msgid "Unpin all"
+msgstr "すべてのピン留めを解除"
+
+msgid "Unresponsive data unavailable"
+msgstr "無反応のデータなし"
+
+msgid "Unsupported security. Choose a different network."
+msgstr "未対応のセキュリティです。別のネットワークを選んでください。"
+
+msgid "Update controls are unavailable until the device confirms it is parked."
+msgstr "デバイスが駐車中であることを確認できるまで、アップデートの操作は利用できません。"
+
+msgid "Update settings are unavailable"
+msgstr "アップデートの設定を利用できません"
+
+msgid "Use minimum speed"
+msgstr "最低速度を使用"
+
+msgid "Use model pair"
+msgstr "モデルペアを使用"
+
+msgid "Use navigation from phone"
+msgstr "スマホのナビを使用"
+
+msgid "Use on Jetson"
+msgstr "Jetson で使用"
+
+msgid "Use on Jetson · {}"
+msgstr "Jetson で使用 · {}"
+
+msgid "Used for directions"
+msgstr "ルート案内に使用"
+
+msgid "Uses last saved location, needs internet"
+msgstr "最後に保存した位置を使用（インターネット接続が必要）"
+
+msgid "Vehicle selection and preferences"
+msgstr "車両の選択と設定"
+
+msgid "Verify"
+msgstr "確認"
+
+msgid "View cable setup"
+msgstr "ケーブルの説明を見る"
+
+msgid "View live driving data"
+msgstr "ライブの走行データを表示"
+
+msgid "Wait for Wi-Fi to finish connecting."
+msgstr "Wi-Fi の接続が完了するまでお待ちください。"
+
+msgid "Wait for Wi-Fi to forget this network."
+msgstr "このネットワークの登録解除が終わるまでお待ちください。"
+
+msgid "Wait for cellular service and check eSIM availability."
+msgstr "モバイル回線が使えるようになるまで待ち、eSIM を利用できるか確認してください。"
+
+msgid "Wait for pairing to finish."
+msgstr "ペアリングが終わるまでお待ちください。"
+
+msgid "Wait for replay to finish loading."
+msgstr "リプレイの読み込みが終わるまでお待ちください。"
+
+msgid "Wait for replay to load while parked."
+msgstr "駐車したまま、リプレイの読み込みが終わるまでお待ちください。"
+
+msgid "Wait for the SSH key request to finish."
+msgstr "SSH キーの取得が終わるまでお待ちください。"
+
+msgid "Wait for the cellular operation to finish."
+msgstr "モバイル回線の処理が終わるまでお待ちください。"
+
+msgid "Wait for the current model download to finish."
+msgstr "現在のモデルのダウンロードが終わるまでお待ちください。"
+
+msgid "Wait for the current reset or drive transition to finish."
+msgstr "現在のリセット、または走行中・停車中の切り替えが終わるまでお待ちください。"
+
+msgid "Wait for the hotspot change to finish."
+msgstr "テザリングの切り替えが終わるまでお待ちください。"
+
+msgid "Wait for the network operation to finish."
+msgstr "ネットワークの処理が終わるまでお待ちください。"
+
+msgid "Wait for the reset or drive transition to finish."
+msgstr "リセットまたは走行状態の切り替えが終わるまでお待ちください。"
+
+msgid "Wait for the updater to finish and try again."
+msgstr "アップデーターの処理が終わるまで待ってから、もう一度お試しください。"
+
+msgid "Wait for the updater to finish."
+msgstr "アップデーターの処理が終わるまでお待ちください。"
+
+msgid "Waiting for Jetson"
+msgstr "Jetson を待機中"
+
+msgid "Waiting for Offroad status. Try again once the car is off."
+msgstr "停車中の状態になるのを待っています。車の電源を切ってから、もう一度お試しください。"
+
+msgid "Waiting for next direction"
+msgstr "次の案内を待機中"
+
+msgid "Waiting for the phone · nothing received yet"
+msgstr "スマホを待機中 · まだ何も受信していません"
+
+msgid "Want Google Maps turns here?\nLock your iPhone or switch apps."
+msgstr "Google マップの案内をここに表示しますか？\niPhone をロックするか、別のアプリに切り替えてください。"
+
+msgid "Waze and Apple Maps aren't supported. No Mapbox key needed; an active comma route takes priority."
+msgstr "Waze と Apple マップには対応していません。Mapbox キーは不要です。comma で案内中のルートがある場合はそちらが優先されます。"
+
+msgid "What StarPilot has learned about how you take curves."
+msgstr "カーブでの運転の仕方について、StarPilot が学習した内容。"
+
+msgid "Wheel & Controllers"
+msgstr "ステアリングスイッチとコントローラー"
+
+msgid "When Android asks for notification permission, tap Galaxy, turn on"
+msgstr "Android から通知の権限を求められたら、Galaxy をタップして次をオンにします:"
+
+msgid "Wi-Fi changes are restricted. Check connectivity permissions."
+msgstr "Wi-Fi の変更は制限されています。接続の権限を確認してください。"
+
+msgid "Widget Stack"
+msgstr "ウィジェットスタック"
+
+msgid "Will alert again."
+msgstr "は再びアラートが鳴るようになります。"
+
+msgid "You may need to forget comma under iPhone Settings → Bluetooth, then set up Phone notifications again."
+msgstr "iPhone の設定 → Bluetooth で comma の登録を解除してから、スマホの通知を設定し直す必要があるかもしれません。"
+
+msgid "Your phone destinations and alert details are shared with the relay operator."
+msgstr "スマートフォンの通知先とアラートの詳細が、リレーの運営者と共有されます。"
+
+msgid "avg speed"
+msgstr "平均速度"
+
+msgid "in the StarPilot app."
+msgstr "（StarPilot アプリで）。"
+
+msgid "in the phone app."
+msgstr "（スマホアプリで）。"
+
+msgid "in the same menu to Unrestricted."
+msgstr "を「制限なし」に設定してください。"
+
+msgid "light wheel with brake lights"
+msgstr "ブレーキランプに連動してステアリングアイコンを点灯"
+
+msgid "on the Jetson"
+msgstr "Jetson で"
+
+msgid "on, allow"
+msgstr "。次も許可します:"
+
+msgid "reduce border animations"
+msgstr "枠のアニメーションを減らす"
+
+msgid "replaces Small/Big at the next start"
+msgstr "次回の起動から Small/Big の代わりに使います"
+
+msgid "shows what was detected and sent."
+msgstr "で、検出・送信された内容を確認できます。"
+
+msgid "the Navigation page"
+msgstr "「ナビゲーション」ページ"
+
+msgid "turn off border animations"
+msgstr "枠のアニメーションをオフにする"
+
+msgid "will alert again."
+msgstr "は再びアラートが鳴るようになります。"
+
+msgid "{} early radar detection after the next startup? Incorrect detections may cause unexpected braking."
+msgstr "次回の起動後、レーダーによる先行車の早期検出を「{}」にしますか？誤検出により、予期しないブレーキがかかることがあります。"
+
+msgid "{} min ago"
+msgstr "{}分前"
+
+msgid "{} s ago"
+msgstr "{}秒前"
+
+msgid "{} · {}s ago"
+msgstr "{} · {}秒前"
+
+msgid "~{}m{} left"
+msgstr "残り約 {}m{}"
+
+msgid "~{}s left"
+msgstr "残り約 {}s"
+
+msgid "· {} | {} min left"
+msgstr "· 残り {} | {}分"

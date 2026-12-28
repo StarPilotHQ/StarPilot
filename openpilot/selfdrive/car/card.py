@@ -65,7 +65,6 @@ from opendbc.car.gm.aol import qualified_gm
 from openpilot.starpilot.aol.vehicle import native_bootstrap_supported
 from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
 from opendbc.car.gm.ordinary_cc import control_transport_required as gm_cc_transport_required
-from opendbc.car.gm.values import is_volt_cc_longitudinal
 from openpilot.starpilot.curve_speed.status import observation as curve_observation
 from openpilot.starpilot.longitudinal.toyota_output_policy import CLOCK_PAIR_MAX_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.longitudinal.cruise_intervals import read_cruise_intervals
@@ -307,7 +306,7 @@ class Car(VehicleKeepalive):
         startup_requested = alpha_long_allowed
         if candidate == HYUNDAI_CAR.KIA_CARNIVAL_2025 and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
-          cp, startup_requested = carnival_startup(cp, startup_requested)
+          cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
           from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
           wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
@@ -344,13 +343,18 @@ class Car(VehicleKeepalive):
         raise ValueError('explicit car interface requires a radar interface')
       self.RI = RI
 
+    if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_PALISADE_2023 and self.CP.openpilotLongitudinalControl and
+        not self.CP.radarUnavailable and getattr(self.RI, "gv70", False)):
+      self.RI.palisade_state = self.CI.CS
+
     self.pending_lamp_update = None if REPLAY else lamp_detection.pending_update(self.params, self.CP)
     self.volt_cc_selected = gm_cc_transport_required(self.CP)
     self.volt_cc_boot_offset_ns = None
     self.volt_cc_source_floor_ns = 0
-    volt_cc_services = (('deviceState',) if self.volt_cc_selected else ()) + (
-      ('longitudinalPlan',) if is_volt_cc_longitudinal(self.CP) else ())
-    missing_cc_services = [name for name in volt_cc_services if name not in subscribed_services]
+    gm_cc_buttons = getattr(self.CI.CC, "gm_cc_buttons", False)
+    gm_cc_services = (('deviceState',) if self.volt_cc_selected else ()) + (
+      ('longitudinalPlan',) if gm_cc_buttons else ())
+    missing_cc_services = [name for name in gm_cc_services if name not in subscribed_services]
     if missing_cc_services:
       subscribed_services.extend(missing_cc_services)
       self.sm = messaging.SubMaster(subscribed_services, ignore_alive=missing_cc_services, ignore_valid=missing_cc_services,
@@ -458,6 +462,9 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_sportage_standby(self.CP, self.sm['pandaStates'])
+      if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN and not is_release:
+        from openpilot.starpilot.car.hyundai.aol import configure_carnival_main
+        configure_carnival_main(self.CI, self.aol_card_intent, self.params)
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)
@@ -507,6 +514,11 @@ class Car(VehicleKeepalive):
     self.slc_control_enabled = self.slc_replay and self.slc_configuration[1].enabled
     self.slc_match_on_engage = self.slc_transport_available and self.read_slc_match_on_engage()
     self.slc_source_floor_ns = 0
+    self.volvo_plan = None
+    if self.CP.carFingerprint == 'VOLVO_V40' and self.CP.openpilotLongitudinalControl:
+      from openpilot.selfdrive.controls.lib.volvo_stop_braking import V40PlanInput
+      self.volvo_plan = V40PlanInput()
+
     # Separate display subscriber so radar loss cannot affect Card's control health checks.
     self.vw_lead_radar = (messaging.SubMaster(['radarState'])
                           if getattr(self.CI.CC, 'lead_icon', None) is not None else None)
@@ -868,6 +880,10 @@ class Car(VehicleKeepalive):
         applied = self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
                                                                   fault_active=fault_active, native_rejection_ns=rejection_ns)
         cloudlog.event('controller_aol_intent', applied=applied)
+      if self.CP.brand == 'subaru':
+        from openpilot.starpilot.car.subaru.paused_intent import observe_stopped_can
+        observe_stopped_can(self, CS, now_ns, fault_active=fault_active,
+                            veto=host_enabled or host_control_enabled or controller_aol_toggle or rejection_ns or cancel_source_ns)
       if preap_aol:
         self.CI.CS.preap_lateral_authorized = preap_card.lateral_authorized(
           CS, self.CI.CS.preap.engagement, self.aol_card_intent, native, host_enabled, fault_active)
@@ -1211,6 +1227,10 @@ class Car(VehicleKeepalive):
       if self.aol_card_intent is not None:
         allowed_latch, pause_lateral, pause_longitudinal = self.aol_card_intent.output(CS)
         lateral_armed = self.aol_card_intent.allowed_latch
+        if brand == 'subaru' and CS.canValid and not lateral_armed:
+          stopped_can = getattr(self.aol_card_intent, '_stopped_can', None)
+          # Retain only the paused indication on fresh, valid carState. Never request an axis.
+          lateral_armed = bool(stopped_can and stopped_can.recovered and stopped_can.saw_error)
         paddle_denial = getattr(getattr(self, 'aol_transport_feedback', None), 'subaru_paddle_denial', None)
         if paddle_denial and not paddle_denial[3]:
           allowed_latch = False
@@ -1519,16 +1539,16 @@ class Car(VehicleKeepalive):
         return False
     self.volt_cc_drive_id = drive_id
     self.volt_cc_now_boot_ns = boot_ns
-    self.volt_cc_now_mono_ns = now_ns
+    self.gm_cc_now_mono_ns = now_ns
     return True
 
-  def volt_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
+  def gm_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
     sm = self.sm
     name = 'longitudinalPlan'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
       return False
     source_ns, receipt_ns = int(sm.logMonoTime[name]), int(sm.recv_time[name] * 1e9)
-    now_ns = self.volt_cc_now_mono_ns
+    now_ns = self.gm_cc_now_mono_ns
     if not after_ns < source_ns <= sm.logMonoTime['carControl'] or not source_ns <= receipt_ns <= now_ns:
       return False
     if now_ns - source_ns > 150_000_000:
@@ -1536,19 +1556,20 @@ class Car(VehicleKeepalive):
     plan = sm[name]
     source = str(plan.longitudinalPlanSource)
     if source == 'e2e' and not (plan.hasLead or plan.shouldStop or plan.fcw) and plan.allowThrottle and curve_ceiling is None:
-      # E2E can own a steady cruise. Don't let a negative controller correction
-      # step SET below MAX when the plan loses less than 1 km/h over 2.5 s.
-      if (0. < CS.vCruise < 255. and 0. <= CS.vCruise - CS.vEgo * CV.MS_TO_KPH <= 2. * CV.MPH_TO_KPH and
+      # Ignore sub-1 km/h corrections over 2.5 s during setpoint rounding
+      # and catch-up after a MAX increase. Keep larger overspeed corrections.
+      gap_kph = CS.vCruise - CS.vEgo * CV.MS_TO_KPH
+      if (0. < CS.vCruise < 255. and -.5 * CV.MPH_TO_KPH <= gap_kph <= 4. * CV.MPH_TO_KPH and
           plan.aTarget > -CV.KPH_TO_MS / 2.5):
         return False
     return bool(plan.shouldStop or source in ('lead0', 'lead1', 'lead2', 'e2e'))
 
-  def volt_cc_curve_ceiling(self, after_ns: int):
+  def gm_cc_curve_ceiling(self, after_ns: int):
     sm = self.sm
     name = 'slcState'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
       return None
-    now_ns = self.volt_cc_now_mono_ns
+    now_ns = self.gm_cc_now_mono_ns
     if not after_ns < sm.logMonoTime[name] <= now_ns:
       return None
     state = sm[name]
@@ -1604,22 +1625,22 @@ class Car(VehicleKeepalive):
         return
       if physical.button_credit_ns - self.volt_cc_boot_offset_ns <= max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns):
         self.CI.CC.volt_cc_consumed_source_ns = physical.button_credit_ns
-      self.CI.CC.volt_cc_metric = self.is_metric
-      after_ns = max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns)
-      self.CI.CC.volt_cc_speed_ceiling_mps = (slc_physical.active_ceiling(
-        self.sm, self.volt_cc_now_mono_ns,
+
+    if getattr(self.CI.CC, 'gm_cc_buttons', False):
+      controller = self.CI.CC
+      controller.gm_cc_metric = self.is_metric
+      if self.volt_cc_selected:
+        after_ns = max(self.volt_cc_drive_id, self.volt_cc_source_floor_ns)
+      else:
+        self.gm_cc_now_mono_ns = time.monotonic_ns()
+        after_ns = self.volt_cc_source_floor_ns
+      ceiling = (slc_physical.active_ceiling(
+        self.sm, self.gm_cc_now_mono_ns,
         after_ns=max(after_ns, getattr(self, 'slc_source_floor_ns', 0)))
         if getattr(self, 'slc_control_enabled', False) else None)
-      if getattr(self.CI.CC, 'volt_cc_long', False):
-        controller = self.CI.CC
-        curve_ceiling = self.volt_cc_curve_ceiling(after_ns)
-        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns, CS, curve_ceiling)
-        if curve_ceiling is not None:
-          slc_ceiling = controller.volt_cc_speed_ceiling_mps
-          controller.volt_cc_speed_ceiling_mps = curve_ceiling if slc_ceiling is None else min(slc_ceiling, curve_ceiling)
-
-    if getattr(self.CI.CC, "bolt_cc_profile", False):
-      self.CI.CC.bolt_cc_metric = self.is_metric
+      curve = self.gm_cc_curve_ceiling(after_ns)
+      controller.gm_cc_adjustment_active = self.gm_cc_plan_adjustment(after_ns, CS, curve)
+      controller.gm_cc_speed_ceiling_mps = curve if ceiling is None else ceiling if curve is None else min(ceiling, curve)
 
     from opendbc.car.hyundai.generic_hda2_startup import GenericHDA2Startup
     from opendbc.car.hyundai.ecu_startup import Outcome
@@ -1657,6 +1678,11 @@ class Car(VehicleKeepalive):
         inactive = not (CC.enabled or CC.latActive or CC.longActive or CC.actuators.torque != 0.0 or CC.actuators.accel != 0.0)
         sources = classic.sources_current(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME))
         if not current or not inactive or not sources or CS.accFaulted or CS.cruiseState.enabled or not self.startup_diagnostic_admission():
+          self.publish_sendcan([], valid=False)
+          return
+        # The driver may have shifted out of Park during initialization. Leave factory ADAS untouched.
+        if (isinstance(classic, GenericHDA2Startup) and self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025 and
+            (not CS.standstill or CS.gearShifter != car.CarState.GearShifter.park)):
           self.publish_sendcan([], valid=False)
           return
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
@@ -1859,6 +1885,8 @@ class Car(VehicleKeepalive):
       if (getattr(self, 'vw_lead_radar', None) is not None and
           self.CI.CC.frame % self.CI.CC.CCP.ACC_HUD_STEP == 0):
         self.CI.CC.hud_lead_distance_m = self._vw_lead_distance(CC, now_nanos)
+      if getattr(self, 'volvo_plan', None) is not None:
+        self.CI.CC.c1_plan = self.volvo_plan.update(time.monotonic_ns(), CS.vEgo, CC.actuators.accel)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
@@ -1970,19 +1998,23 @@ class Car(VehicleKeepalive):
     return 0.
 
   def params_thread(self, evt):
+    # Stays on card's core 4 at its RT priority: this thread shares card's GIL, so on a slower or preemptible core it
+    # stalls the 100 Hz loop past AOL's 30 ms carState lease (commIssue, routes 97/98). Handoff 0.43
     next_cruise_read = 0.0
     while not evt.is_set():
       settings_worker = getattr(self, 'conditional_settings_worker', None)
       if settings_worker is not None:
         settings_worker.refresh(time.monotonic_ns())
-      self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       if self.aol_card_intent is not None:
         self.aol_card_intent.settings = read_settings(self.params)
       subaru_aol.sync_legacy_card_aol(self)
       now = time.monotonic()
       if now >= next_cruise_read:
+        if getattr(self, "volvo_plan", None) is not None:
+          self.volvo_plan.signals.reload(now)
+        self.is_metric = self.params.get_bool("IsMetric")  # display units and the set speed's start: 1 s is plenty
+        self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
         self.v_cruise_helper.low_speed_on_set = self.params.get_bool(LOW_SPEED_CRUISE_ON_SET)
         self.slc_requested_configuration = self.read_slc_configuration()
         if getattr(self, 'slc_transport_available', False):

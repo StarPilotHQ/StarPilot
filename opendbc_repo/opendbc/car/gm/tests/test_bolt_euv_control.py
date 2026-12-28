@@ -5,12 +5,12 @@ import unittest
 
 import numpy as np
 from opendbc.car import structs
-from opendbc.car.gm.carcontroller import CarController
+from opendbc.car.gm.carcontroller import CarController, bolt_euv_demands
 from opendbc.car.gm.tests.test_ascm_intercept import params
 from opendbc.car.gm.values import CAR, DBC, is_bolt_euv_longitudinal
 
 
-def original_demand(cp, active, speed, accel, state, resume, pitch, *, standstill=False):
+def original_demand(cp, active, speed, accel, state, resume, pitch, *, standstill=False, blend=True):
   # Original 6cae0ce camera path, with the hold demand as a floor while rolling.
   if not active:
     return 5650, 0
@@ -27,6 +27,10 @@ def original_demand(cp, active, speed, accel, state, resume, pitch, *, standstil
   raw = int(round(np.clip(torque, 5610, 8848)))
   switch = int(round(np.interp(speed, [0.5, 10.0], [6150, 5610])))
   brake_accel = min((torque - switch) / (radius * cp.mass), 0.0)
+  if blend and switch < 5650 and torque < 5650:
+    raw = 5650
+    weight = max(0., min(1. - 2. * brake_accel, 3. + 2. * brake_accel))
+    brake_accel = (torque - switch - weight * (5650 - switch)) / (radius * cp.mass)
   brake = int(round(np.interp(brake_accel, [-4.0, 0.0], [400, 0])))
   if hold:
     brake = max(25, brake)
@@ -110,7 +114,25 @@ class TestBoltEuvControl(unittest.TestCase):
       self.assertEqual(stock.safetyConfigs[0].safetyParam, 5)
       self.assertEqual(stock.alphaLongitudinalAvailable, not release)
 
-  def test_continuous_original_physical_demand_and_bytes(self):
+  def test_factory_acc_brake_blend(self):
+    cp = params(CAR.CHEVROLET_BOLT_ACC_2022_2023, alpha=True)
+    for speed in (5., 9., 9.5, 10., 13., 20., 35.):
+      previous = (2698, 0)
+      for step in range(401):
+        accel = -step / 100.
+        gas, brake = bolt_euv_demands(accel, speed, None, cp.mass, cp.wheelbase, 400)
+        raw, old_brake = original_demand(cp, True, speed, accel, 'pid', False, 0., blend=False)
+        self.assertLessEqual(gas, previous[0])
+        self.assertGreaterEqual(brake, previous[1])
+        self.assertLessEqual(brake - previous[1], 2)
+        self.assertTrue(0 <= brake - old_brake <= 13)
+        if speed <= 9. or old_brake >= 150 or raw > 5650:
+          self.assertEqual((gas, brake), (raw - 6150, old_brake))
+        if brake:
+          self.assertEqual(gas, -500)
+        previous = gas, brake
+
+  def test_continuous_physical_demand_and_bytes(self):
     for alpha in (False, True):
       for alignment in range(4):
         cp = params(CAR.CHEVROLET_BOLT_EUV, alpha=alpha)

@@ -16,6 +16,8 @@ from openpilot.common.params import Params
 from openpilot.starpilot.aol.wire import INTENT_SERVICE
 from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AOL_ENGAGE_VOLUME, AUTO, VOLUMES, effective_volume, read_volume
 from openpilot.starpilot.audio.axis_alerts import AxisAlerts
+from openpilot.starpilot.audio.navigation_chime import NavigationChimes
+from openpilot.starpilot.navigation import nav_log
 from openpilot.starpilot.audio.sound_pack import PACK_ROOT, SoundPackLoader, migrate_removed_selection
 from openpilot.starpilot.speed_limits.physical_actions import pending_confirmation
 
@@ -88,6 +90,8 @@ class Soundd:
   explicit_chime_volumes = frozenset()
 
   comma_speaker_muted = False
+  _route_chimes = False
+  navigation_chimes: NavigationChimes | None = None
 
   def __init__(self, params=None, pack_root=PACK_ROOT):
     self.volume_params = params if params is not None else Params()
@@ -187,6 +191,8 @@ class Soundd:
       from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
       with car.CarParams.from_bytes(cp_bytes) as cp:
         self.axis_alerts.suppress_lateral = cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}
+        from openpilot.starpilot.navigation.intent import route_capable
+        self._route_chimes = route_capable(cp)
       self._cp_checked = True
 
   def refresh_saved_volumes(self, now: float) -> None:
@@ -196,6 +202,14 @@ class Soundd:
     self.volume_read_at = now
     self.slc_chime_enabled = self.volume_params.get_bool("SLCConfirmationChime")
     self._refresh_car_fingerprint()
+    if self._route_chimes:
+      if not self.volume_params.get_bool('NavAutoDrive'):
+        self.navigation_chimes = None
+      elif self.navigation_chimes is None:
+        try:
+          self.navigation_chimes = NavigationChimes()
+        except messaging.IpcError:
+          pass  # Optional chimes must never prevent the normal alerts from playing.
     saved = {key: read_volume(self.volume_params, key) for key, _, _ in VOLUMES}
     saved["DisengageVolume"] = read_volume(self.volume_params, "DisengageVolume")
     self.saved_volumes = {key: volume.value for key, volume in saved.items()}
@@ -283,6 +297,12 @@ class Soundd:
         self.update_alert(new_alert, chime_volume=self.axis_alerts.chime_volume)
       else:
         self.update_alert(new_alert)
+      # Never interrupt native alerts, axis chimes or their waveform tails.
+      if self.navigation_chimes is not None and self.current_alert == AudibleAlert.none:
+        chime = self.navigation_chimes.poll(now_ns)
+        if chime != AudibleAlert.none:
+          self.update_alert(chime, chime_volume="PromptVolume")
+          nav_log.post("soundd", "chime", gated=True, sound=str(chime))
     elif check_selfdrive_timeout_alert(sm):
       self.warning_mute_allowed = False
       self.update_alert(AudibleAlert.warningImmediate)

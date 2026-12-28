@@ -75,17 +75,35 @@ def selected(params, cp) -> float:
   return 0.
 
 
+def _path_extension(position, geometry):
+  # Require the path to agree with the last predicted lane corridor. Its
+  # direction is a veto on a diverging plan, never a substitute for the plan.
+  lx, ly, rx, ry = geometry
+  px, py, std = tuple(position.x), tuple(position.y), tuple(position.yStd)
+  if (not len(px) == len(py) == len(std) == len(lx) or px[0] > 192. or
+      not all(math.isfinite(v) for v in px + py + std) or any(v < 0. for v in std) or
+      any(b <= a for a, b in zip(px, px[1:], strict=False))):
+    return None
+  left, right = _at(lx, ly, 192.), _at(rx, ry, 192.)
+  center = (left + right) / 2.
+  if not (2.6 <= right - left <= 4.5 and abs(_at(px, py, 192.) - center) <= .5):
+    return None
+  previous = (_at(lx, ly, 172.) + _at(rx, ry, 172.)) / 2.
+  return px, py, std, center, (center - previous) / 20.
+
+
 class FarLead:
   def __init__(self, lateral_scale=1.):
     self.lateral_scale = lateral_scale
     self.history = {}
     self.last_stamp = 0
+    self.last_normal_stamp = 0
     self.confirmed = None
 
   def update(self, sm, tracks, state, valid, clocks, radar_to_camera):
     previous, self.history = self.history, {}
     confirmed, self.confirmed = self.confirmed, None
-    if not valid or clocks is None or state.leadOne.present or state.leadTwo.present or any(state.radarErrors.to_dict().values()):
+    if not valid or clocks is None or any(state.radarErrors.to_dict().values()):
       return
     now, boot, skew = clocks
     model, cs = sm["modelV2"], sm["carState"]
@@ -99,6 +117,12 @@ class FarLead:
       return
     if stamp < self.last_stamp:
       return
+    # Prequalify distant traffic behind a normal lead without filling brief dropouts.
+    normal = state.leadOne.present or state.leadTwo.present
+    if normal:
+      self.last_normal_stamp = stamp
+      if not any(t.dRel > 150. for t in tracks.values()):
+        return
     if stamp - self.last_stamp > 125_000_000:
       previous = {}
     self.last_stamp = stamp
@@ -106,10 +130,16 @@ class FarLead:
     if geometry is None:
       return
     lx, ly, rx, ry = geometry
-    end = min(lx[-1], rx[-1], model.position.x[-1], 192.)
+    line_end = min(lx[-1], rx[-1], 192.)
+    end = min(model.position.x[-1], 230.)
+    path = None
+    if line_end == 192. and end > line_end and any(line_end < t.dRel + radar_to_camera <= end for t in tracks.values()):
+      path = _path_extension(model.position, geometry)
     closest = None
     anchor = None
     for track in tracks.values():
+      if normal and track.dRel <= 150.:
+        continue
       old = previous.get(track.identifier)
       if not getattr(track, "measured", True) and (old is None or old[1] != stamp):
         continue
@@ -118,15 +148,25 @@ class FarLead:
       if not (50. < track.dRel and x <= end and track.vRel < 0. and min(track.vLead, track.vLeadK) > 10. / 3.6 and
               all(math.isfinite(v) for v in (track.vRel, track.vLead, track.vLeadK, track.aLeadK, track.aLeadTau.x))):
         continue
-      left, right = _at(lx, ly, x), _at(rx, ry, x)
-      if not (2.6 <= right - left <= 4.5 and left < -y < right):
-        continue
-      # Lane predictions can move around a steady return. Only retain a live, in-lane
-      # track near its last well-inside position while the lane boundary fluctuates.
-      inside = left + .5 < -y < right - .5
-      if not inside and not (confirmed and confirmed[0] == track.identifier and track.identifier in previous and
-                             abs(y - confirmed[1]) < .5):
-        continue
+      beyond = x > line_end
+      if beyond:
+        if path is None:
+          continue
+        px, py, std, center, slope = path
+        target = _at(px, py, x)
+        if not (0. < _at(px, std, x) <= .6 and abs(target - (center + slope * (x - 192.))) <= 1.2 and abs(-y - target) <= 1.2):
+          continue
+        inside = True
+      else:
+        left, right = _at(lx, ly, x), _at(rx, ry, x)
+        if not (2.6 <= right - left <= 4.5 and left < -y < right):
+          continue
+        # Lane predictions can move around a steady return. Only retain a live, in-lane
+        # track near its last well-inside position while the lane boundary fluctuates.
+        inside = left + .5 < -y < right - .5
+        if not inside and not (confirmed and confirmed[0] == track.identifier and track.identifier in previous and
+                               abs(y - confirmed[1]) < .5):
+          continue
       # Count distinct radar observations. Model updates can reuse the same radar packet.
       since, last, count, distance, speed, lateral, moved = old or (stamp, stamp, 1, track.dRel, track.vRel, y, stamp)
       if stamp > last:
@@ -139,10 +179,11 @@ class FarLead:
           continue
         count += 1
       self.history[track.identifier] = since, stamp, count, track.dRel, track.vRel, y, moved
-      if count >= 10 and stamp - since >= 500_000_000 and (closest is None or track.dRel < closest.dRel):
+      if (count >= (20 if beyond else 10) and stamp - since >= (1_000_000_000 if beyond else 500_000_000) and
+          (closest is None or track.dRel < closest.dRel)):
         closest = track
         anchor = y if inside else confirmed[1]
-    if closest is not None:
+    if closest is not None and not normal and stamp - self.last_normal_stamp >= 150_000_000:
       self.confirmed = closest.identifier, anchor
       lead = closest.get_RadarState()
       lead["yRel"] = closest.yRel * self.lateral_scale

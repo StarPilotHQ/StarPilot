@@ -102,7 +102,8 @@ class TrafficSignModelCore(model.VisionModelCore):
   _speed_face_filter: SpeedFaceVerifier | None = None
   _stop_face_filter: StopFaceVerifier | None = None
 
-  def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
+  def __init__(self, *, is_metric: bool, speed_enabled: bool = True, left_hand_traffic: bool = False):
+    self.left_hand_traffic = left_hand_traffic  # also search the mirrored left window (see model.mirrored_bounds)
     self._tiny_candidate = None
     self._tiny_recovery = False
     self.stop_detections: tuple[StopDetection, ...] = ()

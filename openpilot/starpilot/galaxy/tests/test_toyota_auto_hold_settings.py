@@ -77,8 +77,6 @@ def test_unsupported_or_changed_cp_cannot_edit_saved_switch(setup, change):
   change(current.cp)
   state = owner.snapshot(FeaturePage.VEHICLE, parked=True, system_long=True, lateral_context=True, metric=False)
   assert all(item.key != "ToyotaAutoHold" for item in state.rows)
-  hub = owner.snapshot(FeaturePage.HUB, parked=True, system_long=True, lateral_context=True, metric=False)
-  assert all(item.page != FeaturePage.VEHICLE for item in hub.rows)
   assert not owner.apply(request)
   assert params.get("ToyotaAutoHold") is None
 

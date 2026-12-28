@@ -546,7 +546,7 @@ assert.equal(brakeRows[0].row.label, "Disengage AOL on Brake")
   assert.equal(timers.size, 0)
   const device = SETTINGS_SECTIONS.find(section => section.id === "device")
   const rows = SettingsPage.computed.visibleRows.call({initialPage:'hub', activeSection:device, state:{query:'', data:{page:'hub',rows:[]}}})
-  assert.deepEqual(rows.map(({row})=>row.page), ['power','browser_preferences','localization','developer'])
+  assert.deepEqual(rows.map(({row})=>row.page), ['power','recording','browser_preferences','localization','developer'])
   feed.stop()
 }
 

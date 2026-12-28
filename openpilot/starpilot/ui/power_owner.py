@@ -10,9 +10,10 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSet
 ENABLED = "power:enabled"
 HOURS = "power:hours"
 VOLTS = "power:volts"
+PARK = "power:offroad_in_park"
 POWER_DESCRIPTION = ("Stock uses the standard shutdown policy. Custom limits use the maximum parked time and voltage cutoff below; " +
                      "other protections can shut down earlier.")
-POWER_KEYS = frozenset((ENABLED, HOURS, VOLTS))
+POWER_KEYS = frozenset((ENABLED, HOURS, VOLTS, PARK))
 HOUR_CHOICES = tuple(f"{hour} h" for hour in range(1, 31))
 VOLT_CHOICES = tuple(f"{tenths / 10:.1f} V" for tenths in range(118, 126))
 
@@ -26,6 +27,9 @@ def power_row_change(row: FeatureRow, direction: int = 1) -> FeatureSettingsRequ
 
 
 def confirm_question(request: FeatureSettingsRequest) -> str:
+  if request.key == PARK:
+    return ("Go off-road after 3 seconds in Park while disengaged? Driving services need time to restart after shifting out of Park."
+            if request.value == "On" else "Stop switching off-road automatically in Park?")
   if request.key == ENABLED:
     if request.value == "Custom limits":
       policy = decode(request.expected) if request.expected is not None else PowerPolicy()
@@ -40,9 +44,10 @@ def confirm_question(request: FeatureSettingsRequest) -> str:
 
 
 class PowerOwner:
-  def __init__(self, params, parked: Callable[[], bool]):
+  def __init__(self, params, parked: Callable[[], bool], *, vehicle_params=lambda: None):
     self.params = params
     self.parked = parked
+    self.vehicle_params = vehicle_params
 
   def snapshot(self) -> FeatureSettingsState:
     saved = read_saved(self.params)
@@ -64,6 +69,11 @@ class PowerOwner:
     initial = PowerPolicy()
     defaults = {ENABLED: 'Stock', HOURS: f'{initial.delay_hours} h', VOLTS: f'{initial.cutoff_tenths / 10:.1f} V'}
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
+    if getattr(self.vehicle_params(), "brand", None) != "tesla":
+      rows += (FeatureRow(PARK, "Off-road in Park", "On" if policy.offroad_in_park else "Off",
+                          source=saved.raw, choices=("Off", "On"), default_value="Off",
+                          available=parked and saved.readable and saved.valid,
+                          reason="Go off-road after 3 seconds in Park while disengaged. Shifting out of Park restarts driving services on supported cars."),)
     return FeatureSettingsState(page="power", title="Parked Power",
                                 subtitle="Saved limits for automatic offroad shutdown.", rows=rows, parked=parked)
 
@@ -78,6 +88,8 @@ class PowerOwner:
       return replace(policy, enabled=request.value == "Custom limits")
     if not saved.valid:
       return None
+    if request.key == PARK and request.value in ("Off", "On"):
+      return replace(policy, offroad_in_park=request.value == "On")
     if request.key == HOURS and request.value in HOUR_CHOICES:
       return replace(policy, delay_hours=int(request.value[:-2]))
     if request.key == VOLTS and request.value in VOLT_CHOICES:

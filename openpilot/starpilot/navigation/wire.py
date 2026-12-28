@@ -1,3 +1,5 @@
+import re
+
 VERSION = 2
 PHONE_SOURCE_PREFIX = 'phone:'
 IPHONE_SOURCE = 'iphoneGoogleMaps'
@@ -22,6 +24,23 @@ class SteadyDistance:
         distance = held
     self.key, self.value, self.at = key, distance, now_ns
     return distance
+
+
+BRANCH_PHRASES = ((re.compile(r'(?:keep|stay|bear)\s+(?:to\s+the\s+)?(?:left|right)\b|stay\s+on\b'), 'fork'),
+                  (re.compile(r'merge\s+(?:onto|into|left|right)\b'), 'merge'))
+
+
+def maneuver_kind(kind: str, *texts: str) -> str:
+  """A route step that says keep left, stay on or merge onto is a fork or merge on the road, never a turn,
+  whatever type the map gave it. Road names alone (Bear Creek Rd) never change a turn."""
+  if kind != 'turn':
+    return kind
+  for text in texts:
+    lowered = text.strip().lower() if isinstance(text, str) else ''
+    for phrase, branch in BRANCH_PHRASES:
+      if phrase.match(lowered):
+        return branch
+  return kind
 
 
 def is_phone_navigation(state):

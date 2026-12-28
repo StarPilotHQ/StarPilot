@@ -65,6 +65,9 @@ class VehicleSelectionGateway:
     return hashlib.sha256(token.encode('ascii')).digest()
 
   def page(self, token: str, generation: bytes) -> dict:
+    catalog = self.owner.choices()
+    by_platform = {str(choice.platform): choice for choice in catalog}
+    self.by_platform = by_platform
     saved = self.owner.snapshot()
     parked = self.context.parked()
     reported = None
@@ -72,8 +75,8 @@ class VehicleSelectionGateway:
       runtime_vehicle = getattr(self.context, 'runtime_vehicle', None)
       cp = runtime_vehicle()[0] if callable(runtime_vehicle) else self.context.sample().cp
       platform = str(cp.carFingerprint) if cp is not None else ''
-      if not cp.notCar and platform in self.by_platform:
-        choice = self.by_platform[platform]
+      if not cp.notCar and platform in by_platform:
+        choice = by_platform[platform]
         origin = str(getattr(cp, 'fingerprintSource', 'unknown'))
         reported = {'platform': platform, 'make': str(choice.make), 'label': str(choice.label),
                     'origin': 'manual' if origin == 'fixed' else 'detected' if origin in ('can', 'fw') else 'unknown'}
@@ -87,7 +90,7 @@ class VehicleSelectionGateway:
           self.views.pop(next(iter(self.views)))
         view = secrets.token_urlsafe(24)
         self.views[view] = _View(self._session(token), generation, saved.raw, saved.valid, self.clock() + self.TTL_SECONDS)
-    selected = self.by_platform.get(str(saved.platform)) if saved.valid and saved.platform is not None else None
+    selected = by_platform.get(str(saved.platform)) if saved.valid and saved.platform is not None else None
     return {'version': 1, 'parked': parked, 'readable': saved.readable, 'valid': saved.valid,
             'selected': str(saved.platform) if selected is not None else None,
             'selectedLabel': str(selected.label) if selected is not None else 'Auto detection' if saved.valid else
@@ -96,10 +99,11 @@ class VehicleSelectionGateway:
                              'invalid' if saved.readable else 'unavailable',
             'reported': reported, 'view': view,
             'choices': [{'platform': str(choice.platform), 'make': str(choice.make), 'label': str(choice.label)}
-                        for choice in self.catalog]}
+                        for choice in catalog]}
 
   def preview(self, view_id: str, platform: str | None, token: str, generation: bytes) -> dict:
-    if platform is not None and (type(platform) is not str or platform not in self.by_platform):
+    by_platform = self.by_platform
+    if platform is not None and (type(platform) is not str or platform not in by_platform):
       raise ValueError('Invalid vehicle')
     with self.lock:
       self._clean()
@@ -117,7 +121,7 @@ class VehicleSelectionGateway:
         self.intents.pop(next(iter(self.intents)))
       intent = secrets.token_urlsafe(24)
       self.intents[intent] = _Intent(view.session, generation, view.raw, platform, self.clock() + self.TTL_SECONDS)
-    label = self.by_platform[platform].label if platform is not None else 'Auto detection'
+    label = by_platform[platform].label if platform is not None else 'Auto detection'
     return {'intent': intent, 'question': f'Save {label} for the next start?', 'selected': platform, 'label': str(label)}
 
   def confirm(self, intent_id: str, token: str, generation: bytes, *, session_valid=lambda: True) -> bool:

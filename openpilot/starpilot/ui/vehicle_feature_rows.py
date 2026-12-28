@@ -3,6 +3,7 @@ from dataclasses import replace
 
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, SettingLevel
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 from openpilot.starpilot.ui.ford_rear_fog_feature import FordRearFogFeature
@@ -39,6 +40,28 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
                        "Hold the brake for over one second at a complete stop with cruise main on and cruise disengaged. " +
                        "Holds until you press the gas; normal cruise stop-and-go is unchanged. Applies after the next startup.")
   rows.extend([replace(row, available=row.available and self._readable("ToyotaAutoHold"), capability=capability)] if capability is not None else [])
+  nav_head = self._nav_head_capability()
+  if nav_head is not None:
+    row = self._bool_row("NavHeadDisplay", "Nav Head Display", parked and self.authority("parked_preferences"),
+                         "Show the predicted navigation path in cyan. Display only. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable("NavHeadDisplay"), capability=nav_head))
+  nav_model = self._nav_model_capability()
+  if nav_model is not None:
+    row = self._bool_row("NavModelInputs", "Experimental Navigation", parked and self.authority("parked_preferences"),
+                         "Show navigation driving models and their maps, and give those models your route and next turn. " +
+                         "Changes steering and speed with those models only. Needs an external GPU. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable("NavModelInputs"), capability=nav_model))
+    if self._value("NavModelInputs")[0] == "1":
+      row = self._bool_row("NavModelTurnCommand", "Navigation Model Turn Command", parked and self.authority("parked_preferences"),
+                           "Also give the model the next turn and its distance. " +
+                           "It slows more for turns with it. Off gives the route map only. Applies next drive.")
+      rows.append(replace(row, available=row.available and self._readable("NavModelTurnCommand"), capability=nav_model))
+  auto_drive = self._nav_auto_drive_capability()
+  if auto_drive is not None:
+    row = self._bool_row("NavAutoDrive", "Nav Auto Drive", parked and self.authority("parked_preferences"),
+                         "With a route set, steer through its turns, forks and exits, slow for them and prompt the lane to take. " +
+                         "Lane requests need blind spot sensors. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable("NavAutoDrive"), capability=auto_drive))
   gap_capability = self._toyota_dash_gap_capability()
   if gap_capability is not None:
     row = self._bool_row("ToyotaDashDistanceSync", "Match Toyota Dash Distance", configurable and parked and self.authority("parked_preferences"),
@@ -184,6 +207,7 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
   rows.extend(hyundai_software_cruise.rows(self, parked))
   rows.extend(stock_slc_settings.rows(self, parked))
   rows.extend(subaru_software_cruise.rows(self, parked))
+  rows.extend(volvo_vehicle_settings.rows(self, parked))
   sng_capability = self._gm_stop_capability("VoltSNG")
   if sng_capability is not None:
     row = self._bool_row("VoltSNG", "Volt Stop-and-Go Assistance", parked and self.authority("parked_preferences"),

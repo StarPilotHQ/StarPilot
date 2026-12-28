@@ -273,6 +273,11 @@
     },
     {
       "family": "gm",
+      "id": "CHEVROLET_TAHOE_CC",
+      "source_declaration": "source_only"
+    },
+    {
+      "family": "gm",
       "id": "CHEVROLET_TRAILBLAZER",
       "source_declaration": "same_declaration"
     },

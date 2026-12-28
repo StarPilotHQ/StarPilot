@@ -122,7 +122,13 @@ class CarState(CarStateBase):
     brake_pedal_pressed = bool(pt_cp.vl["Motor_14"]["MO_Fahrer_bremst"])
     brake_pressure_detected = bool(pt_cp.vl["ESP_05"]["ESP_Fahrer_bremst"])
     ret.brakePressed = brake_pedal_pressed or brake_pressure_detected
-    ret.parkingBrake = bool(pt_cp.vl["Kombi_01"]["KBI_Handbremse"])  # FIXME: need to include an EPB check as well
+    ret.parkingBrake = bool(pt_cp.vl["Kombi_01"]["KBI_Handbremse"])
+    # The electronic brake can be clamped while the cluster handbrake bit is clear.
+    # ESP Auto Hold and the parking motor in transition are separate states.
+    if self.CP.openpilotLongitudinalControl and self.CP.networkLocation == NetworkLocation.gateway and ret.vEgoRaw == 0:
+      epb = pt_cp.vl["EPB_01"]
+      if epb["EPB_Status"] == 1 and epb["EPB_Spannkraft"] > 0:
+        ret.parkingBrake = True
 
     ret.doorOpen = any([pt_cp.vl["Gateway_72"]["ZV_FT_offen"],
                         pt_cp.vl["Gateway_72"]["ZV_BT_offen"],
@@ -464,6 +470,8 @@ class CarState(CarStateBase):
       pt_messages += [
         ("Blinkmodi_02", 1)  # From J519 BCM (sent at 1Hz when no lights active, 50Hz when active)
       ]
+      if CP.openpilotLongitudinalControl and CP.networkLocation == NetworkLocation.gateway:
+        pt_messages.append(("EPB_01", float("nan")))  # Optional on cars with a mechanical handbrake
     if CP.flags & VolkswagenFlags.STOCK_HCA_PRESENT:
       cam_messages += [
         ("HCA_01", 1),  # From R242 Driver assistance camera, 50Hz if steering/1Hz if not

@@ -25,7 +25,7 @@ class LaboratoryHttpTest(unittest.TestCase):
     root = Path(temporary.name)
     self.manifest = json.loads(CATALOG_PATH.read_text())
     atomic_json(root / 'models' / 'catalog.json', self.manifest)
-    manager = ModelManager(root=root / 'models', parked=lambda: True, gpu_present=lambda: False)
+    manager = ModelManager(root=root / 'models', parked=lambda: True, gpu_present=lambda: False, nav_enabled=lambda: True)
     self.addCleanup(manager.close)
     self.access = GalaxyAccessOwner(root / 'access')
     self.pairing = RemotePairing(root / 'pairing')

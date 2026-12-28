@@ -8,7 +8,7 @@ The official upstream source fonts are licensed under Noto-OFL.txt.
 NotoSansCJKjp-Regular.otf
 Source: https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf
 Source SHA-256: 68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5
-Subset SHA-256: ce8af58c60bb1d724a104d3aa0de6b938e2ac98a9255bb0ff7d418c767adf48b
+Subset SHA-256: 4be64ea0484fd4ec5b447e1fcbef38fb914ea90889e28dd2ee84b00758ed48ac
 
 NotoSansCJKkr-Regular.otf
 Source: https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf

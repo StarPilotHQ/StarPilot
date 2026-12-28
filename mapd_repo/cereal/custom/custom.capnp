@@ -300,6 +300,9 @@ struct MapdOut @0xa4f1eb3323f5f582 {
   # Optional local junction geometry from the matched road and the same GPS fix.
   # Corroboration only: not a route, turn legality, or control authority.
   navigationBranches @38 :List(NavigationBranch);
+  directionalLanes @39 :UInt8;
+  turnLanes @40 :Text;
+  turnLanesAtNextJunction @41 :Bool;
 
   struct NavigationBranch {
     wayId @0 :Int64;

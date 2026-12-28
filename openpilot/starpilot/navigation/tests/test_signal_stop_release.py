@@ -136,6 +136,17 @@ def test_completed_stop_never_bypasses_remaining_admission(case, guard):
 
 
 @pytest.mark.parametrize('right', [False, True])
+def test_stop_ahead_holds_signal_turn_until_it_clears(case, right):
+  owner, sm = case
+  cs = sm['carState']
+  cs.leftBlinker, cs.rightBlinker, cs.vEgo = not right, right, 8.
+  expected = log.Desire.turnRight if right else log.Desire.turnLeft
+  with matching_forecast(owner, sm, NOW):
+    assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=True) == log.Desire.none
+    assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=False) == expected
+
+
+@pytest.mark.parametrize('right', [False, True])
 @pytest.mark.parametrize('guard', [None, 'other_car', 'model', 'plan', 'rolling', 'stale', 'reverse', 'brakePressed',
                                    'steeringPressed', 'steeringDisengage', 'steerFaultTemporary', 'steerFaultPermanent',
                                    'blindspot', 'gasReleased', 'changed', 'invalid'])

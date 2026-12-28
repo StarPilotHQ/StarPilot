@@ -19,9 +19,11 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from http.client import HTTPException
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.jetlink_catalog import JetlinkCatalog, catalog_versions, name_key
+from openpilot.starpilot.models.nav_models import NAV_INFO, NAV_LOCKED, NAV_MODELS, NAV_RECOMMENDED, nav_models_enabled
+from openpilot.starpilot.models.jetlink_catalog import MAX_INDEX, JetlinkCatalog, catalog_versions, name_key
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
@@ -82,6 +84,17 @@ def atomic_json(path: Path, value: dict) -> None:
     os.replace(name, path)
   finally:
     Path(name).unlink(missing_ok=True)
+
+
+def save_if_changed(path: Path, value: dict, limit: int) -> None:
+  """Replacing an identical file invalidates the caches keyed on it in every process."""
+  try:
+    if path.is_file() and not path.is_symlink() and path.stat().st_size <= limit and path.read_bytes() == json.dumps(
+        value, ensure_ascii=False, allow_nan=False, sort_keys=True).encode():
+      return
+  except OSError:
+    pass
+  atomic_json(path, value)
 
 
 @contextmanager
@@ -295,6 +308,21 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
     return None
 
 
+BASE_URL = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~/-]*)?\Z")
+
+
+def download_base(model_id: str, generation: str = GENERATION) -> str:
+  """Where a model's files are fetched from: a base named by its bundled catalog row, or the shared bucket."""
+  try:
+    rows = read_json(CATALOG_PATH)["models"]
+    base = next((row.get("artifact_base_url") for row in rows if row.get("id") == model_id), None)
+  except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    base = None
+  if isinstance(base, str) and len(base) <= 512 and BASE_URL.fullmatch(base):
+    return base.rstrip("/")
+  return f"{RESOURCE_URL}/models/{generation}/{model_id}"
+
+
 def jetlink_active_big(listed: list[dict], pick: dict | None) -> tuple[str, str]:
   """Active Big while Jetlink runs the big model: the Jetlink model it was told to run, and what none means,
   the Jetlink app's choice, named when it is one the comma's Jetlink list does not have."""
@@ -341,7 +369,8 @@ def randomize_next_start(chestnut_available: bool, *, root: Path = ROOT, chooser
     profile = "big" if chestnut_available and prefs["big"] else "small"
     entries = catalog(root)
     blocked = set(prefs["blacklistedModels"])
-    choices = [mid for mid in entries if mid not in blocked and
+    nav = nav_models_enabled()
+    choices = [mid for mid in entries if mid not in blocked and (nav or mid not in NAV_MODELS) and
                entries[mid].get("uses_external_gpu", False) == (profile == "big") and verified_artifact(mid, entries, root) is not None]
     if profile == "small" and DEFAULT_SMALL not in blocked and DEFAULT_SMALL not in choices and shipped_default() is not None:
       choices.append(DEFAULT_SMALL)
@@ -379,8 +408,10 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
 class ModelManager:
   def __init__(self, *, root: Path = ROOT, parked: Callable[[], bool] | None = None,
                download_allowed: Callable[[], bool] | None = None, gpu_present: Callable[[], bool] | None = None,
-               opener=urlopen, jetlink=None, refresh_catalog: bool = False):
+               opener=urlopen, jetlink=None, refresh_catalog: bool = False,
+               nav_enabled: Callable[[], bool] = nav_models_enabled):
     self.root, self.opener = root, opener
+    self.nav_enabled = nav_enabled
     self.refresh_catalog = refresh_catalog
     self.last_refresh_attempt: float | None = None
     self.jetlink = jetlink
@@ -672,13 +703,17 @@ class ModelManager:
       active_big, big_none = (jetlink_active_big(listed, owner.pick()) if jetlink_big else
                               (prefs["big"], "None — always use Active Small"))
       models = []
+      nav = self.nav_enabled()
       for mid, row in entries.items():
+        if mid in NAV_MODELS and not nav and mid != prefs["big"]:
+          continue
         installed, checking = self._snapshot_installed(mid, row)
         requires_gpu = bool(row.get("uses_external_gpu"))
         published = "artifact_sha256" in row
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
-                       "upstreamMaster": row.get("op_master") is True,
+                       "upstreamMaster": row.get("op_master") is True, "navAware": mid in NAV_MODELS, "navInfo": NAV_INFO.get(mid, ""),
+                       "navRecommended": mid == NAV_RECOMMENDED,
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,
@@ -776,6 +811,8 @@ class ModelManager:
         if action == "download" and (set(payload) - {"model", "allowGpuWithoutGpu", "variant"} or
                                      not isinstance(payload.get("model"), str) or payload["model"] not in catalog(self.root)):
           raise ModelError("Unknown model download")
+        if action == "download" and payload["model"] in NAV_MODELS and not self.nav_enabled():
+          raise ModelError(NAV_LOCKED)
         if action == "download_all" and (set(payload) - {"allowGpuWithoutGpu", "smallOnly"} or
                                          "smallOnly" in payload and type(payload["smallOnly"]) is not bool):
           raise ModelError("Invalid bulk download request")
@@ -836,6 +873,8 @@ class ModelManager:
         if preferences(self.root)["randomizer"]:
           raise ModelError("Turn Model Randomizer off before choosing a model")
         mid, profile, entries = payload["model"], payload["profile"], catalog(self.root)
+        if mid in NAV_MODELS and not self.nav_enabled():
+          raise ModelError(NAV_LOCKED)
         # Jetlink runs a model from its own list, so it needs no download here
         jetlink = profile == "big" and self.jetlink_owner().chooses_big()
         listed = {m["id"]: m for m in self.jetlink_catalog.models()} if jetlink else {}
@@ -882,7 +921,26 @@ class ModelManager:
         return {"message": "Downloaded model deleted"}
       raise ModelError("Unknown model action")
 
+  def _refresh_jetlink(self) -> None:
+    with self.lock:
+      owner = self.jetlink_owner()
+    if not owner.chooses_big():
+      return
+    try:
+      from jetlink.registry.index import RegistryError, fetch_index
+    except ImportError:
+      logging.exception("Jetlink is unavailable; its model index was not refreshed")
+      return
+    try:
+      data, _ = fetch_index(opener=self.opener)
+      if len(json.dumps(data, ensure_ascii=False).encode()) > MAX_INDEX:
+        raise ValueError("Jetlink model index is too large")
+      save_if_changed(self.root / "jetlink" / "index.json", data, MAX_INDEX)
+    except (RegistryError, HTTPException, OSError, ValueError):
+      logging.warning("Jetlink model index refresh failed", exc_info=True)
+
   def _refresh(self) -> None:
+    self._refresh_jetlink()
     url = f"{RESOURCE_URL}/manifests/model_names_v{MANIFEST_VERSION}.json"
     with self.opener(url, timeout=30) as response:
       raw = response.read(MAX_MANIFEST + 1)
@@ -890,15 +948,7 @@ class ModelManager:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
     validate_manifest(data, online=True)
-    path = self.root / "catalog.json"
-    # Replacing an identical file invalidates catalog and model-name caches in every process.
-    try:
-      if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_MANIFEST and path.read_bytes() == json.dumps(
-          data, ensure_ascii=False, allow_nan=False, sort_keys=True).encode():
-        return
-    except OSError:
-      pass
-    atomic_json(path, data)
+    save_if_changed(self.root / "catalog.json", data, MAX_MANIFEST)
 
   def _work(self, action: str, payload: dict, lock) -> None:
     failed = True
@@ -910,8 +960,9 @@ class ModelManager:
       self._check_cancelled()
       entries = catalog(self.root)
       variant = payload.get("variant", "standard")
+      nav = self.nav_enabled()
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
-            if "artifact_sha256" in row and (not row.get("uses_external_gpu") or
+            if (nav or mid not in NAV_MODELS) and "artifact_sha256" in row and (not row.get("uses_external_gpu") or
               not payload.get("smallOnly") and (self.gpu_present() or payload.get("allowGpuWithoutGpu")))]
       if action != "refresh_manifest":
         variants = {mid: ('standard', 'amd') if variant == 'amd' and 'artifact_sha256' in entries[mid] else (variant,) for mid in ids}
@@ -951,7 +1002,7 @@ class ModelManager:
       with os.fdopen(fd, "wb") as out:
         for piece in pieces:
           generation = 'v25' if entry.get('_source_contract') == 'dom_v25_protocol5' else GENERATION
-          with self.opener(f"{RESOURCE_URL}/models/{generation}/{mid}/{piece}", timeout=30) as response:
+          with self.opener(f"{download_base(mid, generation)}/{piece}", timeout=30) as response:
             while data := response.read(1024 * 1024):
               self._check_cancelled()
               received += len(data)

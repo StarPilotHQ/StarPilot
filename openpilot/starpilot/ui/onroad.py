@@ -43,7 +43,7 @@ from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, is_personality_notice, manual_slc_confirmation, slc_action_occludes
 from openpilot.starpilot.ui.onroad_stopped_timer import duration_color, duration_text, timer_size
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
-from openpilot.starpilot.ui.onroad_navigation import NavigationCard
+from openpilot.starpilot.ui.onroad_navigation import NavigationCard, render_signal_prompt
 from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorites
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
@@ -231,6 +231,32 @@ class OnroadView:
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
       self._compact(state)
+    if prompt := state.signal_prompt:
+      size = self.fonts.profile.size if self.fonts.profile == Profile.COMPACT else self.projection_viewport or (state.viewport_width, 1080)
+      render_signal_prompt(self.fonts, prompt, state.metric, *size)
+
+  def _sticker(self, state, width, height):
+    path = state.customization.get("zeroGSticker")
+    if path != getattr(self, "_sticker_path", None):
+      self._clear_sticker()
+      self._sticker_path = path
+      if path:
+        try:
+          texture = rl.load_texture(path)
+          if texture.id:
+            self._sticker_texture = texture
+        except (OSError, RuntimeError, ValueError):
+          pass
+    texture = getattr(self, "_sticker_texture", None)
+    if texture is not None and state.alert.size == AlertSize.NONE and not state.alert.critical:
+      size = int(height * .10)
+      target = rl.Rectangle((width - size * 3) // 2, int(height * .04), size * 3, size)
+      rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), target, rl.Vector2(0, 0), 0, rl.WHITE)
+
+  def _clear_sticker(self):
+    if texture := getattr(self, "_sticker_texture", None):
+      rl.unload_texture(texture)
+    self._sticker_texture = self._sticker_path = None
 
   def _slc_actions(self, state: OnroadState) -> None:
     sign = self.unified_speed.sign if self.fonts.profile == Profile.LARGE else self.compact_hud._speed_limit_widget
@@ -362,7 +388,8 @@ class OnroadView:
       self._weather_client = WeatherClient()
     render_weather(self.fonts, state, self._weather_client, center_shift)
 
-  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None, prepared_pip=None, sign_covered=False):
+  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, stock_rect=None, only_widget=None, late_rail=None,
+                       prepared_pip=None, sign_covered=False):
     profile = str(self.fonts.profile)
     large = profile == "large"
     width = self.projection_viewport[0] if self.projection_viewport else state.viewport_width
@@ -482,6 +509,8 @@ class OnroadView:
       elif self.background_layer is not None:
         self.background_layer(road, state)
       draw_top_scrim(road)
+      if not self.projection_viewport:
+        self._sticker(state, width, height)
       if state.horizon_layout:
         feather_height = road.height * .46
         horizon.draw_art('bottom-feather.png', rl.Rectangle(road.x, road.y + road.height - feather_height, road.width, feather_height))
@@ -677,6 +706,8 @@ class OnroadView:
       if not opaque:
         fade = self._prepare_compact_fade()
         rl.draw_texture_pro(fade, rl.Rectangle(0, 0, fade.width, fade.height), frame, rl.Vector2(0, 0), 0, rl.WHITE)
+      if not driver_camera:
+        self._sticker(state, 536, 240)
       # Keep the floating rail above ordinary notices throughout their fade.
       late_rail = [] if (ordered and motion and motion.floating and not state.alert.critical and state.alert.size != AlertSize.FULL
                          and (state.alert.size != AlertSize.NONE or self.alert.fading)) else None
@@ -780,6 +811,7 @@ class OnroadView:
                       headless_context=getattr(self.fonts, '_headless_context', False))
 
   def close(self) -> None:
+    self._clear_sticker()
     self.status_edge.close()
     self.quick_select_layer = None
     gui_app.remove_render_prepare(self._corner_cache.prepare)

@@ -386,6 +386,7 @@ int main() {
       for (const uint16_t limits : {0U, 64U}) {
         for (const uint16_t lda : {0U, 2048U}) {
           long_expected |= word == (0x0404U | gas | limits | lda);
+          long_expected |= word == (0x0484U | gas | limits | lda);  // ESCC radar harness
         }
       }
     }

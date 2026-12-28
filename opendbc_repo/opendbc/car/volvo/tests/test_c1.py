@@ -17,32 +17,91 @@ def params(alpha=False, release=False):
   return CarInterface._get_params(cp, CAR.VOLVO_V40, {0: {}, 1: {}, 2: {}}, [], alpha, release, False)
 
 
-def feed(parsers, time=1000000000, torque=10):
+FSM5_60 = bytes.fromhex("cb2f00080caa2000")
+
+
+def feed(parsers, time=1000000000, torque=10, fsm5=FSM5_60, buttons=None, acc_active=1):
   packer = CANPacker('volvo_v40_2017_pt')
   messages = [
     packer.make_can_msg('VehicleSpeed1', 0, {'VehicleSpeed': 72}),
-    packer.make_can_msg('CCButtons', 0, {'ACCResumeBtn': 1}),
+    packer.make_can_msg('CCButtons', 0, {'ACCResumeBtn': 1} if buttons is None else buttons),
     packer.make_can_msg('PSCM1', 0, {'SteeringAngleServo': 12.5, 'LKATorque': torque}),
     packer.make_can_msg('PedalandBrake', 0, {'AccPedal': 5.1, 'BrakePedalActive': 1}),
     packer.make_can_msg('TCM0', 0, {'GearShifter': 3}),
     packer.make_can_msg('ACC', 0, {'SpeedTargetACC': 100}),
     packer.make_can_msg('MiscCarInfo', 0, {'TurnSignal': 1}),
-    packer.make_can_msg('FSM0', 2, {'ACCStatusOnOff': 1, 'ACCStatusActive': 1}),
+    packer.make_can_msg('BrakeMessages', 0, {'BrakeStatus': 0, 'BrakeHold': 0}),
+    packer.make_can_msg('CEM0', 0, {'LKA_State': 1}),
+    packer.make_can_msg('FSM0', 2, {'ACCStatusOnOff': 1, 'ACCStatusActive': acc_active}),
     packer.make_can_msg('FSM1', 2, {}),
+    (0x355, fsm5, 2),  # FSM5 as the camera sent it (route 00000016): SpeedSign 12 x 5 = 60 km/h
   ]
   for parser in parsers.values():
     parser.update([(time, messages)])
 
 
 class TestVolvoC1Host(unittest.TestCase):
-  def test_c1_params_preserve_stock_long(self):
+  def test_c1_acc_brake_pressure_grace(self):
+    # route 0000001b at 89.3 s: ACC (or OP) braking ends, the status clears, the pressure bits stay up a moment
+    packer = CANPacker('volvo_v40_2017_pt')
+    cp = params()
+    cs = CarState(cp)
+    parsers = cs.get_can_parsers(cp)
+
+    def step(i, status, pressure, acc_active=True):
+      feed(parsers, 1000000000 + i * 10000000)
+      for parser in parsers.values():
+        parser.update([(1000000000 + i * 10000000 + 1, [
+          packer.make_can_msg('BrakeMessages', 0, {'BrakeStatus': status}),
+          packer.make_can_msg('PedalandBrake', 0, {'BrakePedalActive': int(pressure)}),
+          packer.make_can_msg('FSM0', 2, {'ACCStatusOnOff': 1, 'ACCStatusActive': int(acc_active)}),
+        ])])
+      return cs.update(parsers).brakePressed
+
+    assert not step(0, 5, True)
+    assert not any(step(i, 0, True) for i in range(1, 101))  # 1 s at 100 Hz
+    assert step(101, 0, True)
+    assert not step(102, 5, True)
+    assert step(103, 0, True, acc_active=False)  # the driver's tap cancels ACC: no grace
+
+  def test_c1_brake_hold_is_only_the_hold_flag(self):
+    # ACC braking (status 5) or its transition (status 1) isn't a hold; only the hold flag is
+    packer = CANPacker('volvo_v40_2017_pt')
+    for status, hold, expected in [(5, 0, False), (1, 0, False), (0, 0, False), (1, 1, True), (0, 1, True)]:
+      with self.subTest(status=status, hold=hold):
+        cp = params()
+        cs = CarState(cp)
+        parsers = cs.get_can_parsers(cp)
+        feed(parsers)
+        for parser in parsers.values():
+          parser.update([(1000000001, [packer.make_can_msg('BrakeMessages', 0, {'BrakeStatus': status, 'BrakeHold': hold})])])
+        assert cs.update(parsers).brakeHoldActive == expected
+
+  def test_c1_fsm_road_sign_is_the_dashboard_speed_limit(self):
+    from opendbc.car.dashboard_speed_limit import Status
+    # route 00000016 FSM5 frames: 40, 50 and 60 km/h signs, and a frame with no sign
+    for time, frame, status, kph in [(1, "cb2f220808aa2000", Status.VALID, 40), (2, "cf2f2b080a552000", Status.VALID, 50),
+                                     (3, "cb2f00080caa2000", Status.VALID, 60), (4, "cb2f00080c402000", Status.VALID, 60),
+                                     (5, "cb2f000800552000", Status.ABSENT, 0)]:
+      with self.subTest(frame=frame):
+        cp = params()
+        cs = CarState(cp)
+        parsers = cs.get_can_parsers(cp)
+        feed(parsers, time * 1000000000, fsm5=bytes.fromhex(frame))
+        cs.update(parsers)
+        assert cs.dashboard_limit.observation.status == status
+        if status == Status.VALID:
+          assert cs.dashboard_limit.observation.speed_mps == pytest.approx(kph / 3.6)
+
+  def test_c1_params_stock_long_unless_alpha(self):
     for alpha in [False, True]:
       for release in [False, True]:
         with self.subTest(alpha=alpha, release=release):
           cp = params(alpha, release)
-          assert (cp.safetyConfigs[0].safetyModel, cp.safetyConfigs[0].safetyParam) == (structs.CarParams.SafetyModel.volvo, 2)
-          assert not cp.openpilotLongitudinalControl and (not cp.alphaLongitudinalAvailable)
-          assert cp.pcmCruise and cp.radarUnavailable
+          # brake-test branch: C1 | LONG | BRAKE_TEST
+          assert (cp.safetyConfigs[0].safetyModel, cp.safetyConfigs[0].safetyParam) == (structs.CarParams.SafetyModel.volvo, 50 if alpha else 2)
+          assert cp.openpilotLongitudinalControl == alpha and cp.alphaLongitudinalAvailable
+          assert cp.pcmCruise and not cp.radarUnavailable  # Delphi ESR on bus 1
           assert cp.steerControlType == structs.CarParams.SteerControlType.angle
           assert cp.minSteerSpeed == pytest.approx(1 / 3.6)
           assert cp.steerActuatorDelay == pytest.approx(0.2)
@@ -62,6 +121,7 @@ class TestVolvoC1Host(unittest.TestCase):
     assert ret.cruiseState.available and ret.cruiseState.enabled
     assert ret.cruiseState.speed == pytest.approx(100 / 3.6)
     assert ret.leftBlinker and (not ret.rightBlinker)
+    assert cs.c1_lka_on and cs.c1_aol_allowed and not cs.c1_brake_hold
     assert len(ret.buttonEvents) == 1 and ret.buttonEvents[0].pressed
     assert not ret.steeringPressed and (not ret.doorOpen) and (not ret.seatbeltUnlatched)
     assert not ret.steerFaultTemporary and (not ret.steerFaultPermanent)
@@ -70,6 +130,25 @@ class TestVolvoC1Host(unittest.TestCase):
         parser.update([(3000000000 + index * 10000000, [])])
         _ = parser.can_valid
     assert not all(parser.can_valid for parser in parsers.values())
+
+  def test_c1_plus_is_accel_while_acc_is_active(self):
+    # "+" (ACCSetBtn) raises the set speed while ACC is active and accepts a pending SLC limit, which needs accelCruise
+    ButtonType = structs.CarState.ButtonEvent.Type
+    for acc_active, expected in ((1, ButtonType.accelCruise), (0, ButtonType.setCruise)):
+      cs = CarState(params())
+      parsers = cs.get_can_parsers(params())
+      t = 1000000000
+      events = []
+      for buttons, active in (({}, acc_active), ({'ACCSetBtn': 1}, acc_active), ({'ACCSetBtn': 1}, 1), ({}, 1)):
+        t += 20000000
+        feed(parsers, time=t, buttons=buttons, acc_active=active)
+        events += [(be.type, be.pressed) for be in cs.update(parsers).buttonEvents]
+      # press and release keep the type chosen at the press, even when ACC engages on it
+      assert events == [(expected, True), (expected, False)], (acc_active, events)
+    minus = CarState(params())
+    parsers = minus.get_can_parsers(params())
+    feed(parsers, buttons={'ACCMinusBtn': 1})
+    assert [(be.type, be.pressed) for be in minus.update(parsers).buttonEvents] == [(ButtonType.decelCruise, True)]
 
   def test_c1_recovery_and_cancel_cadence_are_distinct(self):
     cp = params()
@@ -185,7 +264,9 @@ def test_c1_carstate_decodes_vehicle_and_cruise_signals():
   assert ret.leftBlinker and not ret.rightBlinker
   assert len(ret.buttonEvents) == 2
   assert any(event.type == ButtonType.cancel and event.pressed for event in ret.buttonEvents)
-  assert any(event.type == ButtonType.setCruise and event.pressed for event in ret.buttonEvents)
+  # c1v40: with ACC active the V40's Set (+) raises the set speed, so it is accelCruise (route 00000021: as setCruise
+  # a pending Speed Limit Controller limit was ignored); setCruise only while ACC is off
+  assert any(event.type == ButtonType.accelCruise and event.pressed for event in ret.buttonEvents)
 
   release = packer.make_can_msg("CCButtons", 0, {})
   packets = [(2_000_000, [_can_data(release)])]
@@ -194,12 +275,14 @@ def test_c1_carstate_decodes_vehicle_and_cruise_signals():
   ret = cs.update(parsers)
   assert len(ret.buttonEvents) == 2
   assert any(event.type == ButtonType.cancel and not event.pressed for event in ret.buttonEvents)
-  assert any(event.type == ButtonType.setCruise and not event.pressed for event in ret.buttonEvents)
+  assert any(event.type == ButtonType.accelCruise and not event.pressed for event in ret.buttonEvents)
 
 
 def _c1_state():
   return SimpleNamespace(
-    out=SimpleNamespace(steeringAngleDeg=10.0, vEgo=12.0, vEgoRaw=12.0),
+    # c1v40's controller also reads the cruise state, standstill and pedals (the Resume burst, OP long's handoff)
+    out=SimpleNamespace(steeringAngleDeg=10.0, vEgo=12.0, vEgoRaw=12.0, standstill=False, gasPressed=False, brakePressed=False,
+                        cruiseState=SimpleNamespace(enabled=False)),
     c1_lka_torque=5,
     c1_msg_pscm=_stock_messages(DBC[CAR.VOLVO_V40][Bus.pt], ["PSCM1"])["PSCM1"],
   )
@@ -211,7 +294,8 @@ def test_c1_controller_emits_checked_steering_and_pscm_relay():
   cc = SimpleNamespace(
     latActive=True,
     actuators=_Actuators(),
-    cruiseControl=SimpleNamespace(cancel=False),
+    cruiseControl=SimpleNamespace(cancel=False, resume=False),
+    longActive=False,
   )
 
   actuators, can_sends = controller.update(cc, _c1_state(), 0)
@@ -229,7 +313,8 @@ def test_c1_controller_sends_only_cancel_button():
   cc = SimpleNamespace(
     latActive=False,
     actuators=_Actuators(),
-    cruiseControl=SimpleNamespace(cancel=True),
+    cruiseControl=SimpleNamespace(cancel=True, resume=False),
+    longActive=False,
   )
 
   _, can_sends = controller.update(cc, _c1_state(), 0)
@@ -247,7 +332,8 @@ def test_c1_controller_temporarily_drops_steering_on_zero_torque_fault():
   cc = SimpleNamespace(
     latActive=True,
     actuators=_Actuators(),
-    cruiseControl=SimpleNamespace(cancel=False),
+    cruiseControl=SimpleNamespace(cancel=False, resume=False),
+    longActive=False,
   )
 
   directions = []
@@ -262,3 +348,27 @@ def test_c1_controller_temporarily_drops_steering_on_zero_torque_fault():
     _, can_sends = controller.update(cc, cs, 0)
   fsm = next(msg for msg in can_sends if msg[0] == 0xD0)
   assert fsm[1][7] & 0x3 == 3
+
+
+def _gap_events(held_s):
+  cp = params()
+  cs = CarState(cp)
+  parsers = cs.get_can_parsers(cp)
+  events, t = [], 1_000_000_000
+  for frame in range(int((held_s + 0.5) * 100) + 40):
+    t += 10_000_000
+    pressed = 20 <= frame < 20 + int(held_s * 100)
+    feed(parsers, time=t, buttons={'TimeGapDecreaseBtn': 1} if pressed else {})
+    out = cs.update(parsers)
+    events += [(frame, e.pressed) for e in out.buttonEvents if e.type == structs.CarState.ButtonEvent.Type.gapAdjustCruise]
+  return events
+
+
+@pytest.mark.parametrize("held_s, short", [(1.69, True), (0.3, True), (2.39, False), (3.29, False)])
+def test_distance_button_tap_and_hold(held_s, short):
+  # route 0000003a: the car keeps a tap's bit on 1.69 s, so every tap was a long press. A tap is now a press and a
+  # release one update apart (StarPilot's short press); a hold is a press from 1.8 s on (long 0.5 s later)
+  events = _gap_events(held_s)
+  assert [p for _, p in events] == [True, False]
+  gap = events[1][0] - events[0][0]
+  assert (gap == 1) if short else (gap >= 50)

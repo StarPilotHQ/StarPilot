@@ -206,6 +206,30 @@ class Batch(list):
   log_mono_time_ns = 3_000_000
 
 
+@pytest.mark.parametrize('torque,pressed,low,high', (
+  (lambda i: 160. if i // 12 % 2 else -160., False, .7, .85),
+  (lambda i: 200., False, .4, .6),
+  (lambda i: -600., True, 0., .2),
+))
+def test_wind_turn_gain_ignores_sensor_ringing_but_yields_to_driver(torque, pressed, low, high):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out.canValid = True
+  ci.CS.out.gearShifter = structs.CarState.GearShifter.drive
+  ci.CS.out.vEgo = ci.CS.out.vEgoRaw = 8.
+  control = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  for frame in range(400):
+    ringing = frame >= 250
+    ci.CS.out.steeringTorque = torque(frame) if ringing else 0.
+    ci.CS.out.steeringPressed = pressed and ringing
+    ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    if frame == 249:
+      assert ci.CC.angle_gain_last == pytest.approx(.848)
+    if frame >= 330:
+      assert low <= ci.CC.angle_gain_last <= high
+
+
 @pytest.mark.parametrize("live", [False, True])
 def test_restore_requires_actual_fresh_factory_scc(live):
   cp = stock()

@@ -28,7 +28,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDX
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.navigation.intent import NAVIGATION_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
+from openpilot.starpilot.navigation.intent import NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
 from openpilot.starpilot.car.tesla.preap_adaptive import startup_owner as preap_adaptive_owner
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop, planner_cost_owner, far_follow_owner
@@ -141,7 +141,8 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
 
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, clock_ns: Callable[[], int] = time.monotonic_ns, *,
-               developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.):
+               developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.,
+               navigation_auto_drive: bool = False):
     self.CP = CP
     self.last_gap_setting = None
     self.next_gap_log_ns = 0
@@ -151,6 +152,8 @@ class LongitudinalPlanner:
                        if tesla_dash_speed.enabled(CP) else None)
     tuning = developer_tuning or {}
     self.navigation_slowdown_percent = navigation_slowdown_percent
+    self.navigation_auto_drive = navigation_auto_drive
+    self.navigation_model_guided = False
     self.downhill_surplus_mps = downhill_surplus_mps
     self.action_delay_override = tuning.get("delay")
     self.stop_speed = tuning.get("stop_speed", .3)
@@ -278,6 +281,11 @@ class LongitudinalPlanner:
 
     # Reset current state when not engaged, or user is controlling the speed
     reset_state = long_control_off if self.CP.openpilotLongitudinalControl else not sm['selfdriveState'].enabled
+    # Shadow mode, Volvo V40: lateral-only, stock ACC drives. Keep the planner running whenever stock ACC is active, even
+    # with OP not engaged, so longitudinalPlan logs what OP would command next to stock ACC (radar lead in radarState).
+    # Nothing is sent to the car: the V40 has no OP longitudinal, so longActive stays false.
+    if self.CP.carFingerprint == 'VOLVO_V40' and self.CP.pcmCruise and sm['carState'].cruiseState.enabled:
+      reset_state = False
     # PCM cruise speed may be updated a few cycles later, check if initialized
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
     reset_state = reset_state or not v_cruise_initialized
@@ -408,7 +416,9 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = False
     if curve.effective_mps is not None:
       v_cruise = curve.effective_mps
-    navigation_target = (navigation_ceiling(sm, self.CP, sample_now_ns, v_cruise, slowdown_percent=self.navigation_slowdown_percent)
+    model_guided = self.navigation_model_guided and sm['selfdriveState'].experimentalMode
+    navigation_target = (navigation_ceiling(sm, self.CP, sample_now_ns, v_cruise, slowdown_percent=self.navigation_slowdown_percent,
+                                         auto_drive=self.navigation_auto_drive, model_guided=model_guided)
                          if profile_eligible else None)
     if navigation_target is not None:
       v_cruise = min(v_cruise, navigation_target)
@@ -493,10 +503,10 @@ class LongitudinalPlanner:
       global_floor = min(global_floor, A_CRUISE_MIN)
     if navigation_target is not None and not force_decel:
       # A later turn approach must remain reachable with a soft cruise profile.
-      global_floor = min(global_floor, -NAVIGATION_BRAKE_MAGNITUDE)
+      global_floor = min(global_floor, -NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE)
       if cruise_profile is not None:
         cruise_profile = replace(cruise_profile, cruise_brake_magnitude=max(cruise_profile.cruise_brake_magnitude,
-                                                                          NAVIGATION_BRAKE_MAGNITUDE))
+                                                                          NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE))
     if selected_acceleration is not None and cruise_profile is not None:
       # The selected curve owns acceleration; following/jerks retain their owner.
       cruise_profile = replace(cruise_profile, acceleration_max=selected_acceleration)
@@ -524,7 +534,8 @@ class LongitudinalPlanner:
         limit = min(v_cruise + self.downhill_surplus_mps, V_CRUISE_MAX * CV.KPH_TO_MS)
         downhill_error = downhill_speed_error(v_cruise, v_ego, cs.aEgo, orientation[1], limit=limit, delay=action_t)
         if downhill_error is not None and navigation_ceiling(
-            sm, self.CP, sample_now_ns, limit + .25, slowdown_percent=self.navigation_slowdown_percent) is not None:
+            sm, self.CP, sample_now_ns, limit + .25, slowdown_percent=self.navigation_slowdown_percent,
+            auto_drive=self.navigation_auto_drive, model_guided=model_guided) is not None:
           downhill_error = None
     cruise_seed = self.a_cruise
     speed_step = False
@@ -711,6 +722,7 @@ class LongitudinalPlanner:
         sm, self.CP, now_ns=sample_now_ns, drive_id=takeoff_drive_id, stop_plan=self.force_stop_plan,
         acceleration_max=takeoff_max, mpc_accel=output_a_target_mpc, follow_seconds=float(self.mpc.params[0, 4]),
         blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or curve_offset < 0.0 or
+                     (self.force_stop_plan.straight_departure and (output_should_stop_mpc or cruise_should_stop)) or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
         faster_lead_takeoff, takeoff_frame, output_a_target, self.output_should_stop)

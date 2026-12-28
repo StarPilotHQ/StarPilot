@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 import math
 
+from opendbc.car.gm.cc_longitudinal import gm_cc_button_request
+
 IDS = ('CHEVROLET_BOLT_CC_2017', 'CHEVROLET_BOLT_CC_2018_2021', 'CHEVROLET_BOLT_CC_2022_2023')
 ACC_ID = 'CHEVROLET_BOLT_ACC_2022_2023_PEDAL'
 MIN_SPEED = 24 * 0.44704
@@ -38,10 +40,6 @@ class BoltCcOwner:
     self.profile = profile
     self.frame = 0
     self.last_send = 0
-    self.last_direction = 0
-    self.last_direction_frame = -151
-    self.pending = 0
-    self.pending_frame = 0
     self.credit = None
     self.last_counter = None
     self.last_button_stamp = 0
@@ -87,38 +85,8 @@ class BoltCcOwner:
     self.credit = (counter, stamp)
     return True
 
-  def request(self, speed, stock_speed, accel, metric=False):
-    if not all(math.isfinite(x) for x in (speed, stock_speed, accel)):
-      return 0, math.inf
-    convert = 3.6 if metric else 1 / 0.44704
-    setpoint = int(round(stock_speed * convert))
-    projected = (speed * 1.01 + 3 * accel) * convert
-    desired = int(round(projected))
-    deadband = 0.0 if self.profile.adaptive_stock else 0.75 * (1.609344 if metric else 1.0)
-    comparison = desired if self.profile.adaptive_stock else projected
-    rate = 1.0 if abs(accel) <= 0.15 else 0.2
-    if MIN_SPEED - desired / convert > 3.25:
-      button = 6
-    elif comparison < setpoint - deadband and setpoint > MIN_SPEED * convert + 1:
-      button = 3
-    elif comparison > setpoint + deadband:
-      button = 2
-    else:
-      button = 0
-    if self.profile.adaptive_stock:
-      return button, rate
-    if button not in (2, 3):
-      self.pending = 0
-      return button, rate
-    if self.last_direction == 3 and button == 2 and (self.frame - self.last_direction_frame) * 0.01 <= 1.5:
-      if self.pending != button:
-        self.pending = button
-        self.pending_frame = self.frame
-        return 0, rate
-      if (self.frame - self.pending_frame) * 0.01 < 0.6:
-        return 0, rate
-    self.pending = 0
-    return button, rate
+  def request(self, speed, stock_speed, accel, metric=False, *, cruise_kph=0., adjustment_active=False):
+    return gm_cc_button_request(speed, stock_speed, accel, cruise_kph, adjustment_active, metric, min_enable=MIN_SPEED)
 
   def update(
     self,
@@ -135,6 +103,8 @@ class BoltCcOwner:
     sources_current=True,
     metric=False,
     hud_speed=None,
+    cruise_kph=0.,
+    adjustment_active=False,
   ):
     self.frame += 1
     stock_active = self.camera_active if self.profile.camera_required else self.cruise_active
@@ -188,7 +158,7 @@ class BoltCcOwner:
       return None
     if self.frame % 4:
       return None
-    button, rate = self.request(speed, stock_speed, accel, metric)
+    button, rate = self.request(speed, stock_speed, accel, metric, cruise_kph=cruise_kph, adjustment_active=adjustment_active)
     if not button or (self.frame - self.last_send) * 0.01 <= rate:
       return None
     # Helper CANCEL uses projected speed only after the actual-speed caller floor.
@@ -197,9 +167,6 @@ class BoltCcOwner:
     counter, stamp = self.credit
     self.credit = None
     self.last_send = self.frame
-    if button in (2, 3):
-      self.last_direction = button
-      self.last_direction_frame = self.frame
     return (0x1E1, button_bytes(button, (counter + 1) % 4), 0)
 
 

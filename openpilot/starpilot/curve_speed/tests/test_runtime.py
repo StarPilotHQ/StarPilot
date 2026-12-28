@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 from openpilot.starpilot.curve_speed.runtime import DriverEvent, Frame, Runtime
 from openpilot.starpilot.curve_speed.status import StatusPublisher, observation
-from openpilot.starpilot.curve_speed.target import CurveProfile
+from openpilot.starpilot.curve_speed.target import ComfortShape, CurveProfile, evaluate
 
 
 BASE = 10_000_000_000
@@ -26,6 +26,31 @@ def arm_selected(rt: Runtime) -> None:
 
 
 class TestCurveRuntime(unittest.TestCase):
+  def test_vehicle_comfort_shape_owns_the_envelope(self):
+    shape = ComfortShape((0.0026, 0.006), (2.0, 1.8))
+    learned, shaped = Runtime(enabled=True), Runtime(enabled=True)
+    shaped.comfort_shape = shape
+    for n in range(1, 60):
+      now = BASE + n * 50_000_000
+      profile = CurveProfile((0.0, 0.0015), (0.0, 20.0), now, (35.0, 35.0))
+      item = frame(n, profile=profile, cruise_mps=37.0, ego_mps=35.0, measured_curvature=0.0)
+      before, after = learned.step(item), shaped.step(item)
+      assert before.candidate_mps == evaluate(profile, learned.curve, 37.0).speed_mps
+      assert after.candidate_mps == evaluate(profile, shape, 37.0).speed_mps
+    assert before.ceiling_mps is not None and before.ceiling_mps < 35.0
+    assert after.ceiling_mps is None and after.candidate_mps is not None and after.candidate_mps >= 36.5
+
+  def test_runaway_plan_points_do_not_lower_the_ceiling(self):
+    runaway, reachable = Runtime(enabled=True), Runtime(enabled=True)
+    for n in range(1, 60):
+      now = BASE + n * 50_000_000
+      far = runaway.step(frame(n, profile=CurveProfile((0.0, 0.01), (0.0, 150.0), now, (35.0, 41.0)), cruise_mps=37.0,
+                               ego_mps=35.0, measured_curvature=0.0))
+      real = reachable.step(frame(n, profile=CurveProfile((0.0, 0.01), (0.0, 150.0), now, (35.0, 39.0)), cruise_mps=37.0,
+                                  ego_mps=35.0, measured_curvature=0.0))
+    assert far.candidate_mps == 37.0 and far.ceiling_mps is None
+    assert real.ceiling_mps is not None and real.ceiling_mps < 35.0
+
   def test_clear_road_cruise_raise_is_not_a_ceiling(self):
     rt = Runtime(enabled=True)
     cruise = 15.0

@@ -61,6 +61,57 @@ class Harness:
     assert self.step() == Mode.OFFROAD
 
 
+@pytest.mark.parametrize('wake', ['drive', 'stale', 'disabled', 'manual'])
+def test_offroad_in_park(monkeypatch, tmp_path, wake):
+  from openpilot.starpilot.power.offroad_preferences import KEY, PowerPolicy, to_value
+  from openpilot.starpilot.tests.test_parked_vehicle import CANFixture
+
+  h = Harness(monkeypatch, enabled=False)
+  can = CANFixture(monkeypatch)
+  h.params.get.return_value = can.reader.cp.as_builder().to_bytes()
+  params = Params(str(tmp_path))
+  h.params.get_param_path.side_effect = params.get_param_path
+  h.owner.refresh_preference()
+  for _ in range(35):
+    assert h.step() == Mode.AUTO
+  params.put(KEY, to_value(PowerPolicy(offroad_in_park=True)), block=True)
+  h.owner.refresh_preference()
+  h.control.latActive = True
+  for _ in range(35):
+    assert h.step() == Mode.AUTO
+  h.control.latActive = False
+  h.park()
+  assert h.step(started=False, no_output=False) == Mode.OFFROAD
+  assert h.owner.reader is None
+  h.now = can.now + 2_000_000_000 - TICK
+  assert h.step(started=False) == Mode.OFFROAD
+  for _ in range(15):
+    for _ in range(10):
+      can.now += TICK // 10
+      can.queue.append(can.event().as_reader())
+    assert h.step(started=False) == Mode.OFFROAD
+  reader = h.owner.reader
+  assert reader.sample is not None
+  if wake == 'drive':
+    can.now += TICK
+    can.queue.append(can.event(gear=can.drive).as_reader())
+  elif wake == 'stale':
+    h.now += 3 * TICK
+  elif wake == 'disabled':
+    params.put(KEY, to_value(PowerPolicy()), block=True)
+    h.owner.refresh_preference()
+  mode = Mode.ONROAD if wake == 'manual' else Mode.AUTO
+  assert h.step(started=False, mode=mode) == mode
+  assert reader.closed
+  if wake == 'stale':
+    for _ in range(35):
+      assert h.step() == Mode.AUTO
+    h.car_state.gearShifter = 'drive'
+    assert h.step() == Mode.AUTO
+    h.car_state.gearShifter = 'park'
+    h.park()
+
+
 @pytest.mark.parametrize('gear', [2, 4])
 def test_park_dwell_and_automatic_resume_use_existing_offroad_path(monkeypatch, gear):
   h = Harness(monkeypatch)

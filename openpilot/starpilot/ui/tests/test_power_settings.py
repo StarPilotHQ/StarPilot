@@ -14,7 +14,7 @@ from openpilot.common.params import Params
 from openpilot.starpilot.power.offroad_preferences import KEY, PowerPolicy, decode, effective, encode, read_saved
 from openpilot.starpilot.ui.feature_settings_state import FeatureInput, FeatureSettingsRequest, row_change
 from openpilot.starpilot.ui.feature_settings_state import FeatureUiAction, value_buttons
-from openpilot.starpilot.ui.power_owner import ENABLED, HOURS, VOLTS, PowerOwner, confirm_question, power_row_change
+from openpilot.starpilot.ui.power_owner import ENABLED, HOURS, PARK, VOLTS, PowerOwner, confirm_question, power_row_change
 from openpilot.starpilot.ui.display_owner import DisplayOwner
 from openpilot.starpilot.ui.power_compact import PowerCompact
 from openpilot.starpilot.ui.presentation import Profile
@@ -51,6 +51,15 @@ class PowerSettingsTests(unittest.TestCase):
     self.assertIsNone(read_saved(self.params).raw)
     self.assertFalse(self.path.exists())
     self.assertEqual(legacy.read_bytes(), b"9")
+
+  def test_offroad_in_park_independent_of_shutdown_limits(self):
+    self.assertEqual(self.row(PARK).value, "Off")
+    self.assertTrue(self.owner.apply(self.request(PARK)))
+    self.assertEqual(read_saved(self.params).policy, PowerPolicy(offroad_in_park=True))
+    self.assertEqual(effective(read_saved(self.params)), PowerPolicy())
+    self.assertTrue(self.owner.apply(self.request(PARK)))
+    self.assertEqual(read_saved(self.params).policy, PowerPolicy())
+    self.assertIsNone(decode(encode(PowerPolicy(offroad_in_park=True)).replace(b'true', b'1')))
 
   def test_codec_rejects_noncanonical_shapes_and_nonregular_or_oversized_files(self):
     policy = PowerPolicy(True, 6, 123)
@@ -301,7 +310,7 @@ class PowerSettingsTests(unittest.TestCase):
       compact.open()
       page = pushed.call_args.args[0]
       active.return_value = page
-      self.assertEqual(len(page._scroller.items), 4)
+      self.assertEqual(len(page._scroller.items), 5)
       page._scroller.items[1].click()
       dialog = pushed.call_args.args[0]
       dialog._callback(DialogResult.CONFIRM)

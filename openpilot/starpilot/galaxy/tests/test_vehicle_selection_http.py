@@ -36,7 +36,7 @@ class VehicleSelectionHttpTest(unittest.TestCase):
     self.gateway = VehicleSelectionGateway(self.params, self.context)
     access = GalaxyAccessOwner(Path(temporary.name) / 'access')
     self.assertTrue(access.configure('password123', lambda: True))
-    self.server = make_server(port=0, owner=access, vehicle_selection=self.gateway)
+    self.server = make_server(port=0, owner=access, vehicle_selection=self.gateway, parked=self.context.parked)
     self.worker = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
     self.worker.start()
     self.addCleanup(self.stop)
@@ -63,6 +63,48 @@ class VehicleSelectionHttpTest(unittest.TestCase):
     code, _, headers = self.request('/api/auth/login', {'password': 'password123'})
     self.assertEqual(code, 200)
     return headers['Set-Cookie'].split(';', 1)[0]
+
+  def test_zerog_intrepid_selection_requires_auth_parking_and_owner_trust(self):
+    from openpilot.starpilot.galaxy import zerog as zg
+    from openpilot.starpilot import zerog as runtime
+    from openpilot.starpilot.vehicle_selection import startup_candidate
+    url = '/api/zerog'
+    self.assertEqual(self.request(url)[0], 401)
+    cookie = self.login()
+    manage = zg.manage
+    with tempfile.TemporaryDirectory() as folder:
+      root = Path(folder)
+      def local(*args, **kwargs):
+        return manage(*args, root=root, fetch=lambda *_: data, **kwargs)
+      data = b'{\n  "make": "Dodge",\n  "model": "Intrepid",\n  "year": 2003,\n  "mode": "dashcam"\n}\n'
+      # Older installs used the data-only Intrepid registration. Keep testing its upgrade path.
+      source = zg.load_catalog(root, "default")
+      legacy = zg.lookup(source["packages"], "dodge-intrepid")
+      legacy.update(kind="Vehicle", manifest="", requires={}, base="", version="0.3.0",
+                    files=[{"path": "vehicle.json", "size": len(data), "sha256": zg.digest(data)}])
+      default = root / "default.json"
+      default.write_bytes(zg.encode({source["id"]: source}))
+      with patch.object(zg.trust, "DEFAULT", default), patch.object(zg, "manage", local), \
+           patch.object(runtime, "active", side_effect=lambda: runtime.read_state(root)["active"]):
+        code, page, _ = self.request(url, cookie=cookie)
+        self.assertEqual(code, 200)
+        source = page['sources'][0]
+        payload = {"action": "install", "revision": page["revision"], "source": source["id"], "id": "dodge-intrepid"}
+        self.assertEqual(self.request(url, payload, cookie)[0], 409)
+        payload["trust"] = "github.com/firestar5683/ZeroG@" + source["commit"] + "#dodge-intrepid"
+        self.context.allowed = False
+        self.assertEqual(self.request(url, payload, cookie)[0], 409)
+        self.context.allowed = True
+        code, result, _ = self.request(url, payload, cookie)
+        self.assertEqual(code, 200, result.get('error'))
+        vs = '/api/vehicle-selection'
+        page = self.request(vs, cookie=cookie)[1]
+        choice = next(c for c in page['choices'] if c['platform'].startswith('ZEROG_'))
+        self.assertIn("Intrepid", choice["label"])
+        intent = self.request(vs + '/preview', {'view': page['view'], 'platform': choice['platform']}, cookie)[1]
+        self.assertEqual(self.request(vs + '/confirm', {'intent': intent['intent'], 'confirmed': True}, cookie)[0], 200)
+        self.assertEqual(startup_candidate(self.params), "MOCK")
+        self.assertEqual(self.request(url, {"action": "reset", "revision": result["revision"]}, cookie)[0], 409)
 
   def test_authenticated_auto_manual_confirmation_and_reported_identity(self):
     self.assertEqual(self.request('/api/vehicle-selection')[0], 401)

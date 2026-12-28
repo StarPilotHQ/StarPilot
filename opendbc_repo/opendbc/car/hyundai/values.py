@@ -54,9 +54,9 @@ class CarControllerParams:
       self.STEER_DELTA_DOWN = 3
 
     elif CP.carFingerprint == CAR.HYUNDAI_I30_2026:
-      self.STEER_MAX = 150
-      self.STEER_DELTA_UP = 2
-      self.STEER_DELTA_DOWN = 3
+      self.STEER_MAX = 320
+      self.STEER_DELTA_UP = 3
+      self.STEER_DELTA_DOWN = 7
 
     elif CP.flags & HyundaiFlags.ALT_LIMITS_2:
       self.STEER_MAX = 170
@@ -87,6 +87,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_ALT_BUTTONS = 32
   ALT_LIMITS = 64
   CANFD_LKA_STEER_MSG_ALT = 128
+  ESCC = 128  # classic radar-only safety mode
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CCNC = 1024

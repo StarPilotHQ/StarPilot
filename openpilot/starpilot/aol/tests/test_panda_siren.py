@@ -2,7 +2,7 @@
 
 Hardware IO is modeled. The compiled tick, timer/interrupt health checks, fault
 recording and USB cases are extracted verbatim from production sources, and
-permissions come from real Toyota CAN RX hooks.
+permissions come from real Toyota and Hyundai CAN RX hooks.
 """
 import ctypes
 import re
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from opendbc.can import CANPacker
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_toyota_secoc_aol import checksum
 
@@ -28,6 +29,7 @@ def usb_case(source, request):
 def native_template(tmp_path_factory, request):
   tmp_path = tmp_path_factory.mktemp('siren-native')
   main = (ROOT / 'panda/board/main.c').read_text()
+  handoff = main[main.index('  powered_handoff = (mode_copy'):main.index('  parked_heartbeat = false;')]
   tick = main[main.index('// go into SILENT'):main.index('\nint main(void)')]
   comms = (ROOT / 'panda/board/main_comms.h').read_text()
   cases = ''.join(usb_case(comms, r) for r in ('f3', 'f5', 'f6'))
@@ -46,6 +48,15 @@ def native_template(tmp_path_factory, request):
   faults += fault_impl[fault_impl.index('uint8_t fault_status'):fault_impl.index('#endif  // BOARD_SYS_FAULTS_H')]
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
+uint32_t safety_rx_invalid;
+#include "panda/board/parked_siren.h"
+#define safety_access_open() ((void)0)
+#define safety_access_close() ((void)0)
+bool test_rx(const CANPacket_t *msg) {
+  bool valid = safety_rx_hook(msg);
+  safety_rx_invalid += valid ? 0U : 1U;
+  return valid;
+}
 uint32_t board_microsecond_timer_get(void) { return microsecond_timer_get(); }
 uint32_t heartbeat_counter, heartbeat_tick_counter, uptime_cnt, ignition_can_cnt, wake_on_can_cnt;
 uint32_t voltage = 12000U;
@@ -107,16 +118,26 @@ bool panda_ignition_line(void) { return ignition_line; }
 bool is_car_safety_mode(uint16_t mode) {
  return mode != SAFETY_SILENT && mode != SAFETY_NOOUTPUT && mode != SAFETY_ALLOUTPUT && mode != SAFETY_ELM327;
 }
-void set_safety_mode(uint16_t mode, uint16_t param) { set_safety_hooks(mode, param); }
+void set_safety_mode(uint16_t mode, uint16_t param) {
+ uint16_t mode_copy = mode;
+''' + handoff + r'''
+ set_safety_hooks(mode, param);
+}
+void test_shutdown(bool powered, bool started) {
+ voltage = powered ? 12000U : 5000U;
+ ignition_line = started;
+ set_safety_mode(SAFETY_NOOUTPUT, 0U);
+}
 void set_power_save_state(bool enabled) { power_save_enabled = enabled; }
 ''' + tick + r'''
-void test_usb(uint16_t request, uint16_t param1) {
- struct { uint16_t param1; } packet = {param1}, *req = &packet;
+void test_control(uint16_t request, uint16_t param1, uint16_t param2) {
+ struct { uint16_t param1, param2; } packet = {param1, param2}, *req = &packet;
  switch (request) {
 ''' + cases + r'''
  default: abort();
  }
 }
+void test_usb(uint16_t request, uint16_t param1) { test_control(request, param1, 0U); }
 bool test_heartbeat_lost(void) { return heartbeat_lost; }
 void test_native_init(void) {
  init_interrupts(true);
@@ -147,7 +168,7 @@ bool test_siren(void) { return siren_output; }
   path.write_text(code)
   lib = tmp_path / 'siren.so'
   subprocess.run(['cc', '-shared', '-fPIC', '-std=gnu11', '-Wall', '-Werror',
-                  *([] if request.param else ['-DALLOW_DEBUG']), '-I', str(ROOT / 'opendbc_repo'),
+                  *([] if request.param else ['-DALLOW_DEBUG']), '-I', str(ROOT), '-I', str(ROOT / 'opendbc_repo'),
                   str(path), '-o', str(lib)], check=True)
   return lib
 
@@ -159,7 +180,9 @@ def native(tmp_path, native_template):
   shutil.copyfile(native_template, lib)
   safety = libsafety_py.ffi.dlopen(str(lib))
   io = ctypes.CDLL(str(lib))
+  io.test_control.argtypes = [ctypes.c_uint16] * 3
   io.test_usb.argtypes = [ctypes.c_uint16, ctypes.c_uint16]
+  io.test_shutdown.argtypes = [ctypes.c_bool, ctypes.c_bool]
   io.test_tick.argtypes = [ctypes.c_bool, ctypes.c_bool]
   io.test_siren.restype = ctypes.c_bool
   io.test_heartbeat_lost.restype = ctypes.c_bool
@@ -177,22 +200,22 @@ def host(tmp_path_factory):
   assert decision_match is not None
   decision = decision_match[0]
   panda = (ROOT / 'openpilot/selfdrive/pandad/panda.cc').read_text()
-  send_match = re.search(r'void Panda::send_heartbeat\(bool engaged\) \{.*?\n\}', panda, re.S)
+  send_match = re.search(r'void Panda::send_heartbeat\(bool engaged, uint16_t shutdown_state\) \{.*?\n\}', panda, re.S)
   assert send_match is not None
   send = send_match[0]
   code = r'''
 #include "openpilot/starpilot/car/toyota/aol_policy.h"
-uint16_t usb_request, usb_value;
+uint16_t usb_request, usb_value, usb_index;
 const AolProfileRegistry registry{&TOYOTA_AOL_PROFILE, 1U};
 AolAxisNegotiator negotiator(registry);
 AolWritePlan pending;
 aol_safety_health_t snapshot;
-struct Handle { int control_write(uint16_t r, uint16_t v, uint16_t unused) {
- (void)unused; usb_request = r; usb_value = v; return 0; }} storage, *handle = &storage;
+struct Handle { int control_write(uint16_t r, uint16_t v, uint16_t index) {
+ usb_index = index; usb_request = r; usb_value = v; return 0; }} storage, *handle = &storage;
 ''' + send.replace('Panda::', '') + r'''
 extern "C" void host_reset(void) { negotiator = AolAxisNegotiator(registry); }
 extern "C" uint64_t host_heartbeat(uint16_t word, uint8_t native_request, uint8_t native_permission,
- uint64_t now, uint8_t mask, bool retain, bool engaged, bool aol_write_ok) {
+ uint64_t now, uint8_t mask, bool retain, bool engaged, bool aol_write_ok, bool parked) {
  snapshot = {AOL_SAFETY_PROTOCOL_MAGIC, AOL_SAFETY_PROTOCOL_VERSION, native_request,
              native_permission, 2U, word, 1U};
  AolAxisInput axis{true, true, "siren-session", now, now + 100000000ULL, now,
@@ -200,8 +223,8 @@ extern "C" uint64_t host_heartbeat(uint16_t word, uint8_t native_request, uint8_
  auto plan = negotiator.prepare(snapshot, axis, now, 2U);
  pending = plan;
 ''' + decision + r'''
- send_heartbeat(engaged);
- return (uint64_t(plan.request_mask) << 32) | (uint32_t(usb_request) << 16) | usb_value;
+ send_heartbeat(engaged, parked);
+ return (uint64_t(usb_index) << 48) | (uint64_t(plan.request_mask) << 32) | (uint32_t(usb_request) << 16) | usb_value;
 }
 extern "C" void host_complete(uint8_t native_request, uint8_t native_permission) {
  snapshot.request_mask = native_request;
@@ -216,7 +239,7 @@ extern "C" void host_complete(uint8_t native_request, uint8_t native_permission)
                   str(source), '-o', str(lib)], check=True)
   dll = ctypes.CDLL(str(lib))
   dll.host_heartbeat.argtypes = [ctypes.c_uint16, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint64,
-                                 ctypes.c_uint8, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
+                                 ctypes.c_uint8, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
   dll.host_heartbeat.restype = ctypes.c_uint64
   dll.host_complete.argtypes = [ctypes.c_uint8, ctypes.c_uint8]
   return dll
@@ -239,7 +262,7 @@ class Loop:
     assert self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 0, data))
 
   def step(self, *, gear='drive', cruise=False, main=True, mask=1, retain=True,
-           powered=True, started=True, heartbeat=True, ordinary=False, no_output=False):
+           powered=True, started=True, heartbeat=True, ordinary=False, no_output=False, brake=False, parked=False, withdrawn=False):
     # Synthetic CAN at 5 ms, host negotiation/heartbeat at the actual 10 Hz,
     # and the production timer IRQ at 8 Hz.
     for _ in range(25):
@@ -248,14 +271,14 @@ class Loop:
       if heartbeat and (self.time - 1_005_000) % 100_000 == 0:
         packed = self.host.host_heartbeat(self.word, self.safety.aol_get_request_mask(),
                                           self.safety.aol_get_permission_mask(), self.time * 1000,
-                                          mask, retain, ordinary, True)
-        self.io.test_usb(0xf5, packed >> 32)
-        self.io.test_usb((packed >> 16) & 0xffff, packed & 0xffff)
+                                          mask, retain, ordinary, True, parked)
+        self.io.test_usb(0xf5, (packed >> 32) & 0xffff)
+        self.io.test_control((packed >> 16) & 0xffff, packed & 0xffff, 3 if withdrawn else packed >> 48)
         self.host.host_complete(self.safety.aol_get_request_mask(), self.safety.aol_get_permission_mask())
       self.rx(0xAA, bytes([0x1A, 0x6F] * 4))
       self.rx(0x260, bytes(8), True)
       self.rx(0x1D2, bytes([16 | (32 if cruise else 0)]) + bytes(7), True)
-      self.rx(0x226, bytes(8))
+      self.rx(0x226, bytes(4) + bytes([32 if brake else 0]) + bytes(3))
       self.rx(0x1D3, bytes([0, 128 if main else 0]) + bytes(6), True)
       self.rx(0x620, bytes(8))
       self.rx(0x262, bytes(3) + bytes([2]) + bytes(4), True)
@@ -300,7 +323,7 @@ def test_last_active_loss_still_warns(native, host, word, loss):
 
 
 @pytest.mark.parametrize('word', [73, 585, 4169, 4681])
-def test_last_active_window_expires_without_disarming(native, host, word):
+def test_armed_pause_does_not_rearm_warning(native, host, word):
   loop = Loop(native, host, word)
   loop.step(cruise=True)
   assert loop.safety.aol_get_permission_mask() & 1
@@ -310,8 +333,8 @@ def test_last_active_window_expires_without_disarming(native, host, word):
 
 
 @pytest.mark.parametrize('word,mask', [(73, 1), (73, 2), (73, 3), (585, 1), (4169, 2), (4681, 1)])
-@pytest.mark.parametrize('paused_ticks,expected', [(0, True), (36, True), (40, False)])
-def test_exact_last_authority_window(native, host, word, mask, paused_ticks, expected):
+@pytest.mark.parametrize('paused_ticks,expected', [(0, True), (1, False), (36, False), (40, False)])
+def test_fresh_pause_replaces_last_authority(native, host, word, mask, paused_ticks, expected):
   loop = Loop(native, host, word)
   loop.step(gear='park', mask=0)
   loop.step(cruise=True, mask=mask)
@@ -371,12 +394,12 @@ def test_armed_pause_drive_resume_restores_warning(native, host, word):
 
 
 @pytest.mark.parametrize('word', [73, 585])
-def test_main_off_workaround_expires_last_activity(native, host, word):
+def test_main_off_confirmed_withdrawal(native, host, word):
   loop = Loop(native, host, word)
   loop.step(cruise=True, mask=3)
   assert loop.safety.aol_get_permission_mask() & 1
   for _ in range(40):
-    assert not loop.step(main=False, cruise=False, mask=0, retain=False)
+    assert not loop.step(main=False, cruise=False, mask=0, retain=False, withdrawn=True)
   assert not any(loop.step(main=False, heartbeat=False, powered=False, started=False) for _ in range(24))
 
 
@@ -417,3 +440,92 @@ def test_bad_timer_period_records_fault(native):
     if tick < 24:
       assert io.test_faults() == 0  # Two successive bad periods are required.
   assert io.test_faults() == (1 << 29)  # FAULT_TIMER
+
+
+@pytest.mark.parametrize('case', ['park', 'drive', 'reverse', 'rolling', 'no_brake', 'missing_gear', 'armed',
+                                  'lost_heartbeat', 'early_loss', 'reengage', 'bad_crc'])
+def test_kona_park_shutdown(native, case):
+  kona_shutdown(native, case)
+
+
+@pytest.mark.parametrize('case', ['idle', 'still_powered', 'ignition_on', 'steering', 'gas', 'brake_up', 'motion', 'long', 'stale'])
+def test_idle_lateral_shutdown(native, case):
+  kona_shutdown(native, case, idle=True)
+
+
+@pytest.mark.parametrize('case', ['handoff', 'cut', 'key_on', 'missing_command', 'stale_command', 'moving_command', 'long_command'])
+def test_steering_at_shutdown(native, case):
+  kona_shutdown(native, case, idle=True, steering=True)
+
+
+def kona_shutdown(native, case, idle=False, steering=False):
+  safety, io = native
+  safety.init_tests()
+  assert safety.set_safety_hooks(28, 0x0C09) == 0
+  packer = CANPacker('hyundai_canfd_generated')
+  io.test_rx.argtypes = [ctypes.c_void_p]
+  io.test_rx.restype = ctypes.c_bool
+
+  def rx(name, bus, values, corrupt=False):
+    addr, data, _ = packer.make_can_msg(name, bus, values)
+    if corrupt:
+      data = bytes([data[0] ^ 1]) + data[1:]
+    packet = libsafety_py.make_CANPacket(addr, bus, data)
+    assert io.test_rx(int(libsafety_py.ffi.cast('uintptr_t', packet))) != corrupt
+
+  for tick in range(2 + (8 if case == 'early_loss' else 17)):
+    active = idle or tick < 2 or (case == 'reengage' and tick == 18)
+    gear = 5 if active or case == 'drive' else (7 if case == 'reverse' else 0)
+    for sample in range(12):
+      safety.set_timer(1000000 + tick * 125000 + sample * 10000)
+      if active or case != 'lost_heartbeat':
+        parked = gear == 0 and case not in ('missing_gear', 'rolling')
+        index = 2 if idle and case != 'steering' and tick >= 2 else int(parked)
+        io.test_control(0xf3, int(active or case == 'armed'), 4 if steering else index)
+      io.test_usb(0xf5, 3 if case in ('long', 'long_command') else int(active))
+      if active or case != 'missing_gear':
+        rx('ACCELERATOR', 0, {'GEAR': gear, 'ACCELERATOR_PEDAL': int(case == 'gas')}, case == 'bad_crc' and not active and sample == 4)
+      rx('TCS', 0, {'DriverBraking': int(case not in ('no_brake', 'brake_up'))})
+      rx('WHEEL_SPEEDS', 0, {'WHL_SpdRRVal': 5 if case in ('motion', 'moving_command') else 0.03125 if case == 'rolling' and sample == 5 else 0})
+      rx('MDPS', 0, {})
+      rx('CRUISE_BUTTONS', 0, {'ADAPTIVE_CRUISE_MAIN_BTN': int(active and sample == 6 and (not idle or tick == 0))})
+      rx('SCC_CONTROL', 2, {})
+    if active and case != 'gas':
+      assert safety.aol_get_permission_mask() == 1
+    io.test_tick(True, True)
+    assert io.test_faults() == 0
+
+  if steering and case != 'missing_command':
+    if case == 'stale_command':
+      safety.set_timer(1000000 + tick * 125000 + 610000)
+    io.test_shutdown(case != 'cut', case == 'key_on')
+  alarms = []
+  for index in range(48):
+    safety.set_timer(1000000 + (tick + index + 1) * 125000 + 110000)
+    stale = case == 'stale' and index < 4
+    io.test_tick(case in ('still_powered', 'missing_command') or stale, case in ('ignition_on', 'key_on') or stale)
+    alarms.append(io.test_siren())
+  assert any(alarms) == (case not in ('park', 'idle', 'handoff'))
+
+
+@pytest.mark.parametrize('word', [73, 585, 4169, 4681])
+@pytest.mark.parametrize('case', ['park', 'legacy', 'brake_released', 'interrupted'])
+def test_shared_park_shutdown(native, host, word, case):
+  loop = Loop(native, host, word)
+  loop.step(cruise=True)
+  assert loop.safety.aol_get_permission_mask() & 1
+  for tick in range(13):
+    parked = case != 'legacy' and not (case == 'interrupted' and tick == 6)
+    assert not loop.step(gear='park', mask=0, retain=False, brake=case != 'brake_released', parked=parked)
+  alarms = [loop.step(gear='park', mask=0, retain=False, heartbeat=False, powered=False, started=False) for _ in range(8)]
+  assert any(alarms) == (case != 'park')
+
+
+def test_ordinary_heartbeat_disarm_has_no_warning_tail(native, host):
+  loop = Loop(native, host, 73)
+  loop.safety.set_alternative_experience(0)
+  assert loop.safety.set_safety_hooks(2, 73) == 0
+  loop.step(cruise=True, ordinary=True, retain=False, mask=0)
+  assert loop.safety.get_controls_allowed()
+  loop.step(cruise=False, ordinary=False, retain=False, mask=0)
+  assert not any(loop.step(heartbeat=False, powered=False, started=False, mask=0) for _ in range(24))

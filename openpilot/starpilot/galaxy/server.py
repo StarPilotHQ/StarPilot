@@ -29,6 +29,7 @@ from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing,
 from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
+from openpilot.starpilot.galaxy.home_link import MAX_PUBLISH, HomeMailbox, home_status, navigation_view, predicted_destination
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
 from openpilot.starpilot.galaxy.drive_history import DriveHistory, DriveHistoryUnavailable, SegmentInUse, SegmentMissing, recording_details
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
@@ -105,7 +106,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 model_manager=None, layouts=None, favorites=None,
                 sounds=None, software_operations=None, drive_stats=None, layout_preview_socket=None, controllers_socket=None,
                 remote_pairing=None, parked=None, camera_snapshot=None, clock=time.monotonic, starport_setup=None,
-                starport_client=None, navigation=None, offline_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
+                starport_client=None, navigation=None, offline_maps=None, nav_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
                 spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
@@ -275,6 +276,21 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.weather_source = weather_source
       return weather_source.sample()
   vehicle_display = DeviceStateSource(evidence_source)
+  home_mailbox = HomeMailbox()
+
+  def read_home_status():
+    def part(read):
+      try:
+        value = read()
+        return value if isinstance(value, dict) else {}
+      except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+        return {}
+    def prediction():
+      return predicted_destination(navigation_owner().root)
+    return home_status(device=device_identity.value(), vehicle=part(vehicle_display.sample),
+                       navigation=part(lambda: navigation_view(navigation_owner())), prediction=part(prediction) or None,
+                       system=part((monitor_summary or monitor_source).sample), drives=part(lambda: statistics_owner().last_drive()),
+                       requests=home_mailbox.pending())
 
   def context_source(params):
     from openpilot.starpilot.galaxy.settings import LiveContextSource
@@ -373,6 +389,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         from openpilot.starpilot.navigation.offline_owner import OfflineMapsOwner
         offline_maps_source = OfflineMapsOwner(position=lambda: navigation_owner().position_store.read())
       return offline_maps_source
+
+  nav_maps_source = nav_maps
+
+  def nav_maps_owner():
+    nonlocal nav_maps_source
+    with navigation_lock:
+      if nav_maps_source is None:
+        from openpilot.common.params import Params
+        from openpilot.starpilot.navigation.nav_maps import NavMapsOwner
+        nav_maps_source = NavMapsOwner(parked=context_source(Params()).parked)
+      return nav_maps_source
 
   def statistics_owner():
     nonlocal drive_stats_source
@@ -878,6 +905,34 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           pass
       return delegated
 
+    def zerog_request(self, payload=None):
+      from openpilot.starpilot.galaxy.zerog import Invalid, manage
+      identity = self.settings_session()
+      if identity is None:
+        self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+
+      def allowed():
+        return self.settings_session() == identity and parked()
+
+      def vehicle():
+        cp = pairing_authority.sample().cp if pairing_authority else None
+        return str(cp.carFingerprint) if cp is not None and not cp.notCar else None
+
+      try:
+        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot(), local=self.direct_local())
+      except Invalid as error:
+        self.json(409, {'error': str(error)})
+      except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):
+        self.json(400, {'error': 'Invalid ZeroG manifest or package.'})
+      except (OSError, RuntimeError):
+        self.json(503, {'error': 'ZeroG storage or download unavailable.'})
+      else:
+        if self.settings_session() == identity:
+          self.json(200, result)
+        else:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+
     def do_GET(self):
       if not self.local_request():
         return
@@ -1225,6 +1280,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/navigation/model-maps':
+        if not self.require_session():
+          return
+        try:
+          result = nav_maps_owner().snapshot()
+        except (OSError, ValueError, RuntimeError):
+          self.json(503, {'error': 'Nav model maps are unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path == '/api/navigation/status':
         if not self.require_session():
           return
@@ -1462,6 +1527,18 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           result = drive_owner().snapshot()
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/home/status':
+        if self.require_session():
+          status = read_home_status()
+          if self.require_session():
+            self.json(200, status)
+      elif path == '/api/home/box':
+        if self.require_session():
+          try:
+            query = parse_qs(urlsplit(self.path).query, max_num_fields=1)
+            self.json(200, home_mailbox.box(query.get('phone', [''])[0]))
+          except ValueError:
+            self.json(400, {'error': 'Invalid phone'})
       elif path == '/api/device/state':
         if self.require_session():
           state = vehicle_display.sample()
@@ -1668,6 +1745,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/zerog':
+        self.zerog_request()
       elif path == '/api/sounds':
         if not self.require_session():
           return
@@ -1950,19 +2029,21 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
+                      '/api/zerog',
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
-                      '/api/drive-state/action',
+                      '/api/navigation/model-maps',
+                      '/api/drive-state/action', '/api/home/publish', '/api/home/request',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
         return
       if (path.startswith(('/api/companion/', '/api/replay/', '/api/recordings/', '/api/connect/', '/api/cameras/', '/api/settings/', '/api/maps/',
                            '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
-                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
-                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
+                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/zerog', '/api/software/',
+                           '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/home/', '/api/sentry/', '/api/crash-reports/')) and
           not self.require_session()):
         return
       if self.headers.get('Transfer-Encoding') is not None or \
@@ -1973,7 +2054,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         size = int(self.headers.get('Content-Length', ''))
       except ValueError:
         size = -1
-      max_size = (256 * 1024 if path == '/api/settings/restore' else 320 * 1024 if path == '/api/navigation/phone-trip' else
+      max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
+                  320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
                   17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else
                   16384 if path == '/api/companion/notification' else 4096)
@@ -2100,6 +2182,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return
       if path.startswith('/api/replay/'):
         replay_api.post(self, path, payload)
+        return
+      if path in ('/api/home/publish', '/api/home/request'):
+        try:
+          self.json(200, home_mailbox.publish(payload) if path.endswith('/publish') else home_mailbox.request(payload))
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except LookupError as error:
+          self.json(409, {'error': str(error), 'code': 'home_offline'})
+        except BlockingIOError as error:
+          self.json(429, {'error': str(error)})
         return
       if path == '/api/companion/navigation':
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():
@@ -2368,6 +2460,27 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': str(error)})
         except OSError:
           self.json(503, {'error': 'Offline maps could not be saved. Try again shortly.'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/navigation/model-maps':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        from openpilot.starpilot.navigation.nav_maps import NavMapError
+        try:
+          with effect_lock:
+            result = nav_maps_owner().action(payload)
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except NavMapError as error:
+          self.json(error.status, {'error': str(error)})
+        except OSError:
+          self.json(503, {'error': 'Nav model maps could not be changed. Try again shortly.'})
         else:
           if self.settings_session() == identity:
             self.json(200, result)
@@ -2835,6 +2948,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return
       if path == '/api/drive-state/action':
         change_drive_state(self, payload, effect_lock, drive_owner)
+        return
+      if path == '/api/zerog':
+        if type(payload) is not dict:
+          self.json(400, {'error': 'Invalid ZeroG request'})
+        else:
+          self.zerog_request(payload)
         return
       if path.startswith('/api/sounds/'):
         identity = self.settings_session()

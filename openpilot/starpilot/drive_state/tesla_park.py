@@ -1,9 +1,10 @@
-"""Park-only automatic use of the drive-state resolver on supported Teslas."""
+"""Park-only automatic use of the drive-state resolver."""
 
 import time
 
 from openpilot.starpilot.drive_state.resolver import Mode
 from openpilot.starpilot.parked_evidence import PANDA_TTL_NS
+from openpilot.starpilot.power.offroad_preferences import read_saved
 
 PARAM = "TeslaParkOffroad"
 PLATFORMS = frozenset(("TESLA_MODEL_3", "TESLA_MODEL_Y", "TESLA_MODEL_X"))
@@ -20,6 +21,10 @@ class TeslaParkOffroad:
   def __init__(self, params):
     self.params = params
     self.enabled = False
+    self.generic_enabled = False
+    self.parked_cp = self.reader = None
+    self.deadline = 0
+    self.wait_for_shift = False
     self.messages = None
     self.can = None
     self.park_since = None
@@ -33,8 +38,12 @@ class TeslaParkOffroad:
 
   def refresh_preference(self):
     self.enabled = self.params.get_bool(PARAM)
+    self.generic_enabled = read_saved(self.params).policy.offroad_in_park
 
   def _reset(self):
+    if self.reader is not None:
+      self.reader.close()
+    self.reader = self.parked_cp = None
     self.park_since = self.ignition_off_since = None
     self.can = None
     self.wake_gear = self.gear_counter = None
@@ -56,19 +65,55 @@ class TeslaParkOffroad:
     if not (sm.all_alive() and sm.all_valid()) or any(not 0 <= now - sm.logMonoTime[name] <= PANDA_TTL_NS for name in sm.services):
       return False
     cs, sd, cc = sm['carState'], sm['selfdriveState'], sm['carControl']
+    if cs.canValid and not cs.canTimeout and str(cs.gearShifter) in ('drive', 'reverse', 'neutral'):
+      self.wait_for_shift = False
     if (not cs.canValid or cs.canTimeout or not cs.standstill or cs.gearShifter != car.CarState.GearShifter.park or
         sd.enabled or sd.active or cc.enabled or cc.latActive or cc.longActive):
       return False
+    if self.wait_for_shift:
+      return False
+    if self.generic_enabled:
+      from openpilot.starpilot.parked_vehicle import stationary
+      if not stationary(cs):
+        return False
     if self.park_since is not None and now - self.park_since < PARK_HOLD_NS:
       return True
     try:
       raw = self.params.get("CarParams")
       if raw and len(raw) < 1024 * 1024:
         with car.CarParams.from_bytes(raw) as cp:
-          return supported(cp)
+          if cp.brand == 'tesla':
+            return self.enabled and supported(cp)
+          if self.generic_enabled and not cp.notCar:
+            from opendbc.car.values import PLATFORMS as vehicles
+            if cp.carFingerprint in vehicles:
+              if self.park_since is not None:
+                self.parked_cp = cp.as_builder().as_reader()
+              return True
     except (KjException, OSError, RuntimeError, ValueError):
       return False
     return False
+
+  def _still_parked(self, now, started, pandas):
+    # Wait for normal shutdown before decoding CAN. Never latch on a missing signal.
+    if started or not pandas or any(str(p.safetyModel) != "noOutput" or p.controlsAllowed for p in pandas):
+      return self.reader is None and now < self.deadline
+    try:
+      from openpilot.starpilot.parked_vehicle import ParkedVehicleReader, MAX_AGE_NS
+      if self.reader is None:
+        self.reader = ParkedVehicleReader(self.parked_cp)
+        self.deadline = now + 1_000_000_000
+      self.reader.poll()
+      sample = self.reader.sample
+      if sample is None:
+        state = self.reader.state.out
+        return now < self.deadline and not (state.canValid and str(state.gearShifter) not in ('unknown', 'park'))
+      self.deadline = 0
+      return 0 <= time.clock_gettime_ns(time.CLOCK_BOOTTIME) - sample.source_boot_ns <= MAX_AGE_NS
+    except Exception:
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.exception("Park monitoring unavailable; returning to automatic drive state")
+      return False
 
   def _wake_ready(self):
     from openpilot.cereal import messaging
@@ -105,12 +150,23 @@ class TeslaParkOffroad:
             self.autopark in IDLE_AUTOPARK)
 
   def effective_mode(self, mode, *, started, ignition, panda_current, pandas):
-    if not self.enabled or mode != Mode.AUTO:
+    if not self.generic_enabled or (panda_current and not ignition):
+      self.wait_for_shift = False
+    if not (self.enabled or self.generic_enabled) or mode != Mode.AUTO:
       self._reset()
       self.messages = None
       return mode
     now = time.monotonic_ns()
+    if self.parked_cp is not None:
+      if self.generic_enabled and ignition and panda_current and self._still_parked(now, started, pandas):
+        return Mode.OFFROAD
+      self.wait_for_shift = ignition and self.generic_enabled
+      self._reset()
+      return mode
     if self.can is not None:
+      if not self.enabled:
+        self._reset()
+        return mode
       if panda_current and ignition:
         self.ignition_off_since = None
         if self._wake_ready() and pandas and all(str(p.safetyModel) == "noOutput" and not p.controlsAllowed for p in pandas):
@@ -128,8 +184,11 @@ class TeslaParkOffroad:
     elif self.park_since is None:
       self.park_since = now
     elif now - self.park_since >= PARK_HOLD_NS:
-      from openpilot.cereal import messaging
-      self.can = messaging.sub_sock('can')
+      if self.parked_cp is not None:
+        self.deadline = now + PARK_HOLD_NS
+      else:
+        from openpilot.cereal import messaging
+        self.can = messaging.sub_sock('can')
       self.messages = None
       return Mode.OFFROAD
     return mode

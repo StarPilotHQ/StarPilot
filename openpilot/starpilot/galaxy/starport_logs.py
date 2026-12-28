@@ -13,6 +13,7 @@ from pathlib import Path
 
 from openpilot.starpilot.system.starport import compat_report
 from openpilot.starpilot.system.starport import identity as identity_store
+from openpilot.starpilot.navigation import nav_log
 
 MAX_FILE_BYTES = 8 << 20  # a session log is normally well under 1 MiB; the renderer logs rotate at 256 KiB
 
@@ -41,11 +42,12 @@ class StarPortLogs:
     if not self.directory.is_dir():
       return []
     extras = [self.directory / name for name in compat_report.EXTRA_LOGS]
-    return compat_report.session_logs(self.directory) + [path for path in extras if path.is_file() and not path.is_symlink()]
+    return (compat_report.session_logs(self.directory) + [path for path in extras if path.is_file() and not path.is_symlink()]
+            + nav_log.files(self.directory))
 
   def list(self) -> dict:
     try:
-      sessions, others = [], []
+      sessions, others, nav_model = [], [], []
       for path in self._files():
         info = path.stat()
         item = {"name": path.name, "size": info.st_size, "modifiedAt": int(info.st_mtime)}
@@ -54,11 +56,13 @@ class StarPortLogs:
           item.update(outcome=report.get("outcome") or "", started=report.get("started") or "",
                       transport=report.get("transport") or "", trigger=report.get("trigger") or "", car=_car(report))
           sessions.append(item)
+        elif nav_log.FILE_NAME.fullmatch(path.name):
+          nav_model.append(item)
         else:
           others.append(item)
     except OSError:
       raise LogsUnavailable from None
-    return {"schemaVersion": 1, "sessions": sessions, "others": others}
+    return {"schemaVersion": 1, "sessions": sessions, "others": others, "navModel": nav_model}
 
   def file(self, name: str) -> tuple[str, bytes]:
     path = next((path for path in self._files() if path.name == name), None)

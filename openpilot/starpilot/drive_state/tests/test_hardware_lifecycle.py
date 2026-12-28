@@ -277,7 +277,8 @@ def test_forced_onroad_startup_blocked_uses_nominal_hardware_cadence_and_keeps_e
     (106, True, True, True), (107, True, True, False),
     (108, False, True, True), (109, False, True, False),
   ):
-    values.update(sm=NS(frame=frame, updated={'pandaStates': True}, valid={'pandaStates': True}), pandaStates=[object()],
+    values.update(sm=NS(frame=frame, updated={'pandaStates': True}, valid={'pandaStates': True}),
+                  pandaStates=[NS(pandaType='unknown')], log=NS(PandaState=NS(PandaType=NS(unknown='unknown'))),
                   onroad_conditions={'ignition': ignition, 'not_onroad_cycle': ready, 'device_temp_good': True})
     exec(code, values)
     assert values['ign_edge'] == expected
