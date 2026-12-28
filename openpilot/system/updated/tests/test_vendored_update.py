@@ -162,6 +162,14 @@ class TestVendoredUpdate(unittest.TestCase):
     self.updated.handle_agnos_update.assert_not_called()
     self.assertFalse(self.updater.params.values["UpdateAvailable"])
 
+  def test_reboot_requires_the_staged_branch_and_commit(self):
+    for branch, commit, expected in ((BRANCH, self.initial_commit, "complete"), ("other", self.initial_commit, "error"),
+                                     (BRANCH, "1" * 40, "error")):
+      self.updater.params.put("UpdaterFastState", {"stage": "rebooting", "restartCommit": commit,
+                                                   "operation": {"state": "complete", "target": branch}})
+      self.updated.recover_fast_state(self.updater.params)
+      self.assertEqual(self.updater.params.get("UpdaterFastState")["stage"], expected)
+
   def test_emergency_fetch_restores_official_origin_in_finalized_tree(self):
     from openpilot.starpilot.software.update_sources import GITHUB
 

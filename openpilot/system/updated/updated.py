@@ -517,6 +517,7 @@ class Updater:
       validate_update_revision(FINALIZED, 'HEAD', self.get_branch(FINALIZED))
       if not idle() or not parked() or self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
         return False
+      self._write_progress(restartCommit=self.get_commit_hash(FINALIZED))
       self.progress('rebooting', 'Update ready. Restarting device...')
       self.params.put_bool('DoReboot', True, block=True)
       return True
@@ -540,7 +541,7 @@ class Updater:
     if self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
       raise UpdaterControlError('Updates disabled or restart pending')
     self._write_progress(operation=new_operation(action, branch or self.target_branch, selected_commit, commit),
-                         stage='preparing', detail='Update request accepted.', percent=None, background=background)
+                         stage='preparing', restartCommit=None, detail='Update request accepted.', percent=None, background=background)
 
   def finish_operation(self, error=None):
     with self._progress_lock:
@@ -936,6 +937,7 @@ class Updater:
     admitted()
     self.params.put_bool("UpdateAvailable", True, block=True)
     self.params.put("UpdaterState", "updating...", block=True)
+    self._write_progress(restartCommit=self.get_commit_hash(FINALIZED))
     progress("rebooting", "Update installed. Restarting device.")
     self.params.put_bool("DoReboot", True, block=True)
     return "reboot-requested"
@@ -984,7 +986,7 @@ class Updater:
     if check_forward:
       def lineage_git(*args):
         return run(['git', *args], OVERLAY_MERGED)
-      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit):
+      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit, source=self._update_source):
         raise FastUpdateError('This update host has no verified forward update for the installed branch')
     # Validate before checkout or executing any target code. Legacy returns are
     # restricted to known release branches and must already support this OS.
@@ -1044,6 +1046,14 @@ def recover_fast_state(params):
   if state.get('check', {}).get('state') == 'checking':
     state['check'] = {**state['check'], 'state': 'error', 'completedAt': time.monotonic(),
                       'detail': 'Metadata check was interrupted when the updater restarted. Retry the check.'}
+  if state.get('stage') == 'rebooting' and isinstance(request, dict) and request.get('state') == 'complete':
+    expected = state.pop('restartCommit', None) or request.get('selectedCommit')
+    try:
+      if (expected and run(['git', 'rev-parse', 'HEAD'], BASEDIR).strip() == expected and
+          run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], BASEDIR).strip() == request.get('target')):
+        state.update(stage='complete', detail='Update installed successfully.')
+    except (OSError, subprocess.SubprocessError):
+      cloudlog.exception('Unable to verify the installed update after restart')
   if state.get('stage') not in ('complete', 'error'):
     state.update(version=1, stage='error',
                  detail='Update process restarted before completion; check the installed version and retry.')

@@ -277,6 +277,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     history_limit = MAX_COMMITS if selected_commit is not None else RECENT_VERSION_LIMIT
     notify('fetching', f'Fetching {"recent versions" if recent else "latest shallow commit"} on {branch}...')
     origin = git('remote', 'get-url', 'origin').strip()
+    source = None
     check_forward = False
     if official_origin(origin):
       source, _, check_forward = update_source(origin, lambda url: git('ls-remote', '--heads', url, f'refs/heads/{branch}'))
@@ -287,7 +288,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     git('fetch', '--progress', f'--depth={depth}', '--filter=blob:none',
         '--no-tags', '--no-recurse-submodules', 'origin', f'refs/heads/{branch}')
     target = git('rev-parse', 'FETCH_HEAD^{commit}').strip()
-    if check_forward and not update_is_forward(git, previous, target):
+    if check_forward and not update_is_forward(git, previous, target, source=source):
       raise FastUpdateError('This update host has no verified forward update for the installed branch')
     if recent:
       members = git('log', '--first-parent', f'-{history_limit}', '--format=%H', target, '--').splitlines()
