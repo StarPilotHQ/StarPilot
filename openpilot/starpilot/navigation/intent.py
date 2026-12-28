@@ -25,6 +25,7 @@ KEEP_DISTANCE_M = 300.
 HIGHWAY_SPEED = 20.
 STOP_LEFT_MPS = 3.  # faster than this after a stop, a new stop request is a new approach
 ARRIVE_MPH = 10.
+ARRIVE_BRAKE = .8
 TURN_KINDS = ('turn', 'end of road')
 OVERRIDE_ARM_NS = 1_000_000_000
 STEER_OVERRIDE_NS = 300_000_000
@@ -178,6 +179,11 @@ def approach_profile(maneuver) -> tuple[float, float]:
   return (.75, 20.) if ordinary else (.45, 8.)
 
 
+def arrive_brake(speed: float, distance: float) -> float:
+  """Gentle braking for the destination, and more only when a late notice needs it."""
+  return max(ARRIVE_BRAKE, (speed ** 2 - (ARRIVE_MPH * CV.MPH_TO_MS) ** 2) / (2. * max(distance, 1.)))
+
+
 def route_side_curvature(model, direction: int) -> float | None:
   """Largest planned curvature toward the route side over the next 4 s, held over two model steps."""
   from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -264,6 +270,8 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
                         auto_drive=auto_drive, model=turn_model, model_guided=model_guided, torque_hold=corolla_routing(CP))
+    if target is not None and kind_of(instruction) == 'arrive' and instruction.maneuverModifier != 'uturn':
+      target = max(target, cs.vEgo - arrive_brake(cs.vEgo, (instruction.distanceMeters if distance is None else distance) - traveled))
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
   hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided and not skip else None

@@ -250,6 +250,18 @@ def test_cue_asks_nothing_once_the_wheel_is_over(route, side, angle):
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) == ('autoLeft' if side == 'left' else 'autoRight')
 
 
+@pytest.mark.parametrize('kind,speed,expected', [('arrive', 6.9, 6.1), ('arrive', 5.8, 5.655), ('arrive', 11.2, 9.694)])
+def test_a_late_arrival_notice_brakes_gently(route, kind, speed, expected):
+  from openpilot.starpilot.navigation import intent
+  route.sm['carControl'].longActive = True
+  route.sm.alive['modelV2'] = False
+  route.cs.vEgo, route.step.distanceMeters = speed, 35.
+  route.step.maneuverType, route.step.maneuverModifier = kind, 'left'
+  route.nav.locationMonoTime = NOW
+  route.nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 15., auto_drive=True, model_guided=False) == pytest.approx(expected, abs=.01)
+
+
 def test_signal_away_from_a_routed_turn_ends_its_slowdown(route, monkeypatch):
   from openpilot.starpilot.navigation import intent
   route.sm['carControl'].longActive = True
