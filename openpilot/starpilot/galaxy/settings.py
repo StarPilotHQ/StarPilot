@@ -691,6 +691,14 @@ class SettingsGateway:
         self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
       return ctx
 
+  def navigation_setup(self) -> dict:
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    from openpilot.starpilot.navigation.nav_model_feed import enabled
+    from openpilot.starpilot.navigation.intent import TurnIntent
+    ctx = self._read_context()
+    return {"enabled": enabled(self.params), "parked": bool(ctx.parked), "supported": steering_capable(ctx.cp) if ctx.cp is not None else None,
+            "blindSpot": TurnIntent(cp=ctx.cp).has_bsm if ctx.cp is not None else None}
+
   def _child_pages(self, ctx: AuthorityContext) -> dict:
     """Sub-menu pages built for badges and visibility, kept briefly for the same vehicle state."""
     if not self.share_reads:

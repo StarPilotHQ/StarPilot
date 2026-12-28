@@ -7,6 +7,7 @@ import { abortable, connectionError } from "./polling.js"
 import { NavigationMap } from "./navigation-map.js"
 import { MapOperationsPanel } from "./map-operations.js"
 import { NavModelMapsPanel } from "./nav-model-maps.js"
+import { ExperimentalNavigationPanel } from "./experimental-navigation.js"
 import { OfflineRoadMapsPanel } from "./offline-road-maps.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
@@ -319,7 +320,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, NavModelMapsPanel, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, ExperimentalNavigationPanel, NavModelMapsPanel, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -365,7 +366,8 @@ export const NavigationPage = {
       const source = this.data?.location?.lastKnown ? null : GPS_NAMES[this.data?.location?.source]
       return source ? `GPS: ${source}` : "GPS: No fix"
     },
-    tabs: () => [{ view: "destination", section: "route", label: "Destination" }, { view: "maps", section: "maps", label: "Offline Maps" }, { view: "setup", section: "setup", label: "Setup" }],
+    tabs: () => [{ view: "destination", section: "route", label: "Destination" }, { view: "maps", section: "maps", label: "Offline Maps" }, { view: "setup", section: "setup", label: "Setup" },
+      { view: "experimental", section: "experimental", label: "Drive" }],
     keyStatus() {
       if (this.mode !== "local" || !this.data) return null
       if (this.stale) return { label: "Reconnecting…", tone: "warn" }
@@ -730,6 +732,7 @@ export const NavigationPage = {
           <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
         </div>
       </div>
+      <section v-if="view === 'experimental'" ref="section_experimental"><ExperimentalNavigationPanel :mode="mode" :unauthorized="unauthorized" /></section>
       <section v-if="view === 'setup'" ref="section_setup" class="gx-navigation__setup">
         <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>

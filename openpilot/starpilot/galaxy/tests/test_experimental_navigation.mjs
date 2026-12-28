@@ -1,0 +1,68 @@
+import assert from "node:assert/strict"
+import { compile } from "../web/vendor/vue/vue.esm-browser.js"
+import { ExperimentalNavigationPanel, navModels, validSetup } from "../web/js/experimental-navigation.js"
+import { NavigationPage } from "../web/js/navigation.js"
+
+const setup = (extra = {}) => ({ enabled: false, parked: true, supported: true, blindSpot: true, ...extra })
+const model = (value, extra = {}) => ({ value, label: value, navAware: true, requiresGpu: true, navRecommended: false, installed: false, downloadAvailable: true, artifactSize: 1, ...extra })
+const manager = (extra = {}) => ({ gpuAvailable: true, activeBigModel: "other", downloading: false, refreshing: false, jobId: "j", capabilities: { download: true },
+  models: [model("n16"), model("n16u", { navRecommended: true }), model("other", { navAware: false })], ...extra })
+
+assert.equal(validSetup(setup()), true)
+assert.equal(validSetup(setup({ supported: null, blindSpot: null })), true)
+for (const bad of [null, {}, setup({ enabled: 1 }), setup({ parked: null }), setup({ blindSpot: "yes" })]) assert.equal(validSetup(bad), false)
+assert.deepEqual(navModels(manager()).map((item) => item.value), ["n16u", "n16"])
+
+const { computed } = ExperimentalNavigationPanel
+const chosen = manager({ activeBigModel: "n16u", models: [model("n16u", { installed: true })] })
+assert.equal(computed.selected.call({ models: navModels(chosen), manager: chosen }).value, "n16u")
+const missing = manager({ activeBigModel: "n16u" })
+assert.equal(computed.selected.call({ models: navModels(missing), manager: missing }), null, "a selected model still needs its download")
+assert.equal(computed.left.call({ enabled: true, gpu: true, selected: null, mapReady: false }), 2)
+assert.equal(computed.left.call({ enabled: true, gpu: true, selected: {}, mapReady: true }), 0)
+
+const sent = [], answers = {}
+globalThis.fetch = async (url, options = {}) => {
+  sent.push([url, options.body ? JSON.parse(options.body) : null])
+  const { status = 200, body = {} } = answers[url] || {}
+  return { ok: status === 200, status, json: async () => body }
+}
+const last = (end) => sent.findLast(([url]) => url.endsWith(end))[1]
+let signedOut = 0
+const panel = { ...ExperimentalNavigationPanel.data(), ...ExperimentalNavigationPanel.methods, gpu: true, active: true, poller: { start() { }, stop() { } }, unauthorized: () => signedOut++ }
+answers["./api/navigation/experimental"] = { body: setup() }
+answers["./api/models/manager"] = { body: manager() }
+await panel.load()
+assert.equal(panel.setup.enabled, false)
+
+answers["./api/settings/pages/vehicle"] = { body: { view: "v", rows: [{ id: "x" }, { id: "NavAutoDrive", available: true, value: "Off" }] } }
+answers["./api/settings/preview"] = { body: { intent: "i" } }
+answers["./api/settings/confirm"] = { body: { saved: true } }
+await panel.save(true)
+assert.deepEqual(last("/preview"), { view: "v", row: 1, value: "On" })
+assert.deepEqual(last("/confirm"), { intent: "i", confirmed: true })
+assert.equal(panel.error, "")
+
+answers["./api/settings/pages/vehicle"].body.rows[1].available = false
+const before = sent.length
+await panel.save(true)
+assert.equal(sent.slice(before).some(([url]) => url.endsWith("/preview")), false, "a locked row is never saved")
+
+await panel.download({ value: "n16u" })
+assert.deepEqual(last("/download"), { model: "n16u" })
+panel.gpu = false
+await panel.download({ value: "n16u" })
+assert.deepEqual(last("/download"), { model: "n16u", allowGpuWithoutGpu: true })
+answers["./api/models/active"] = { status: 409, body: { error: "Turn Model Randomizer off before choosing a model" } }
+await panel.use({ value: "n16u" })
+assert.deepEqual(last("/active"), { profile: "big", model: "n16u" })
+assert.equal(panel.modelError, "Turn Model Randomizer off before choosing a model")
+answers["./api/models/manager"] = { status: 401 }
+await panel.load()
+assert.equal(signedOut, 1)
+
+const decodeEntities = (value) => value.replaceAll("&amp;", "&")
+compile(ExperimentalNavigationPanel.template, { decodeEntities })
+compile(NavigationPage.template, { decodeEntities })
+assert.ok(NavigationPage.components.ExperimentalNavigationPanel)
+process.exit(0)

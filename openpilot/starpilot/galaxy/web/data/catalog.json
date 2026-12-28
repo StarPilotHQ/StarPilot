@@ -161,6 +161,13 @@
           "tab": "setup",
           "description": "Keys, map and route sources, and GPS",
           "icon": "bi-gear"
+        },
+        {
+          "name": "Experimental Navigation",
+          "path": "/navigation/experimental",
+          "tab": "experimental",
+          "description": "Drive your route, with navigation models and their maps",
+          "icon": "bi-sign-turn-right"
         }
       ]
     },

@@ -26,7 +26,9 @@ export function jobLabel(job) {
 export const NavModelMapsPanel = {
   name: "NavModelMapsPanel",
   components: { GxNotice },
-  props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
+  props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
+    embedded: { type: Boolean, default: false } },
+  emits: ["update"],
   data: () => ({ data: null, busy: false, error: "", search: "", confirmDelete: null }),
   created() {
     this.generation = 0
@@ -66,6 +68,7 @@ export const NavModelMapsPanel = {
       if (!response.ok) throw new Error(data?.error || "Nav model maps are unavailable. Try again shortly.")
       if (!validNavMaps(data)) throw new Error("Nav model maps returned an unexpected answer. Reload to try again.")
       this.data = data
+      this.$emit?.("update", data)
       this.error = ""
     },
     async load() {
@@ -82,10 +85,10 @@ export const NavModelMapsPanel = {
     },
   },
   template: `
-    <section v-if="mode === 'local' && data?.supported" class="gx-card gx-map-manager gx-card--flush-header" aria-label="Nav model maps">
-      <div class="gx-section__header"><i class="bi bi-signpost-split" aria-hidden="true"></i><h2 class="gx-section__title">Nav Model Maps</h2></div>
+    <section v-if="mode === 'local' && data?.supported" :class="embedded ? '' : 'gx-card gx-map-manager gx-card--flush-header'" aria-label="Nav model maps">
+      <div v-if="!embedded" class="gx-section__header"><i class="bi bi-signpost-split" aria-hidden="true"></i><h2 class="gx-section__title">Nav Model Maps</h2></div>
       <div class="gx-map-manager__body">
-        <p class="gx-note">Navigation driving models, such as Hairpin, need a road map to follow your route. Download each place you drive in. No map key is needed, and the maps work without internet.</p>
+        <p v-if="!embedded" class="gx-note">Navigation driving models, such as Hairpin, need a road map to follow your route. Download each place you drive in. No map key is needed, and the maps work without internet.</p>
         <GxNotice tone="danger" v-if="error || data.error">{{ error || data.error }}</GxNotice>
         <p v-if="!data.parked" class="gx-note">Park your car to download or remove maps.</p>
         <div v-if="data.job" class="gx-map-manager__picker" role="status">
