@@ -41,6 +41,28 @@ class TestZeroG(TestCase):
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
 
+  def test_author_tested_releases_are_optional_and_pinned_per_package_version(self):
+    from openpilot.starpilot.ui.brand import DISPLAY_VERSION
+    self.assertEqual(self.state["starpilotVersion"], DISPLAY_VERSION)
+    index = zg.decode(self.data["zerog.json"])
+    source = self.state["sources"][-1]
+    self.assertNotIn("testedOn", zg.lookup(source["packages"], "test"))
+    package = zg.lookup(index["modules"], "test")
+    for bad in ("7.1.5", None, ["7.1"], [True], ["7.1.5", "7.1.5"], ["7.1.5+"], ["<script>"], [f"7.1.{n}" for n in range(33)]):
+      with self.assertRaisesRegex(zg.Invalid, "testedOn"):
+        zg.package(source, dict(package, testedOn=bad))
+    package["testedOn"] = ["6.7.9", "6.8.0"]
+    self.data["zerog.json"] = zg.encode(index)
+    self.run_action("refresh", source=self.source)
+    self.run_action("install", source=self.source, id="test")
+    self.assertEqual(self.state["installed"][0]["testedOn"], ["6.7.9", "6.8.0"])
+    package.update(version="1.1.0", testedOn=[DISPLAY_VERSION])
+    self.data["zerog.json"] = zg.encode(index)
+    self.run_action("refresh", source=self.source)
+    self.assertEqual(self.state["installed"][0]["testedOn"], ["6.7.9", "6.8.0"])
+    self.run_action("install", source=self.source, id="test")
+    self.assertEqual(self.state["installed"][0]["testedOn"], [DISPLAY_VERSION])
+
   def test_pinned_update_and_recovery(self):
     from openpilot.starpilot.ui.onroad_customization import default_document
     original = default_document()

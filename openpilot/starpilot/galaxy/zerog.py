@@ -19,6 +19,7 @@ import wave
 from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.software import zerog_compat as compat
 from openpilot.starpilot.software import zerog_native as native
+from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, sync_dir
 
 SLUG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}"
@@ -182,6 +183,10 @@ def package(source, item):
     require(all(re.fullmatch(SLUG, p) for p in path.split("/")) and path not in paths, "Invalid or duplicate file path")
     paths.add(path)
     require(re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) and type(f["size"]) is int and 0 <= f["size"] <= LIMITS.get(path, 64 << 20))
+  tested = item.get("testedOn", [])
+  require(type(tested) is list and len(tested) <= 32 and
+          all(type(v) is str and len(v) <= 24 and re.fullmatch(r"[1-9][0-9]*[.][0-9]+[.][0-9]+", v) for v in tested) and
+          len(set(tested)) == len(tested), "testedOn must list unique StarPilot releases, such as 7.1.5")
   vehicles = item.get("vehicles", [])
   pictures = item.get("pictures", [])
   require(isinstance(vehicles, list) and len(vehicles) <= 256 and isinstance(pictures, list) and len(pictures) <= 6)
@@ -223,6 +228,7 @@ def package(source, item):
   return {"manifest": digest(encode(item)), "id": module, "name": label(item["name"]), "author": label(item["author"]),
           "description": label(item["description"], 600),
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
+          **({"testedOn": tested} if tested else {}),
           "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
           **({"requiredProvider": item["requiredProvider"]} if "requiredProvider" in item else {}),
           **({"port": item["port"]} if "port" in item else {}),
@@ -630,7 +636,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       item["trusted"] = bool(trust.approval(item))
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
     return {"safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),
-            "sources": sources, "installed": current,
+            "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:
     raise Invalid("Invalid audio file") from e

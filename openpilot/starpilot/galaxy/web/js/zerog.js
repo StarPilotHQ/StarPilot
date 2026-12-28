@@ -105,7 +105,10 @@ export const ZeroGPage = {
         uninstall: "Uninstall", remove: "Remove source", reset: "Disable all modules", disableBlocked: "Disable incompatible modules and continue" }[action]
       const beta = access && pkg.channel === "beta"
       const experimental = access && pkg.experimental
-      this.pending = { action, args, access, beta, experimental, port: access && pkg.port ? pkg.manifest : null,
+      const unlisted = action === "install" && pkg.testedOn?.length && this.state.starpilotVersion &&
+        !pkg.testedOn.includes(this.state.starpilotVersion)
+      this.pending = { action, args, access, beta, experimental, testedOn: unlisted ? pkg.testedOn : null,
+        port: access && pkg.port ? pkg.manifest : null,
         firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: question + (pkg.name ? " " + pkg.name : "") + "?",
         message: action === "rebuild" && !pkg.port ? "Rebuild the Panda application from this StarPilot release and check the port again. This won’t flash the board." :
           access ? "v" + pkg.version + " · " + pkg.changes.join(", ") :
@@ -222,6 +225,7 @@ export const ZeroGPage = {
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p>{{current.description}}</p>
+          <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
             <a class="gx-link" href="#/controls/page/data">Data &amp; Connections</a>
@@ -276,6 +280,7 @@ export const ZeroGPage = {
             <span class="zg-art"><img v-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt=""><i v-else class="bi" :class="p.kind==='Sound'?'bi-soundwave':'bi-box-seam'"></i></span>
             <span class="zg-row"><small>{{p.kind}} · v{{p.version}}{{p.channel==='beta'?' · Beta':''}}{{p.experimental?' · Experimental':''}}</small><small v-if="installed(p)" class="zg-good">{{installed(p).enabled?(p.kind==='Source'?'Tracking':'Enabled'):'Disabled'}}</small></span>
             <strong>{{p.name}} <i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></strong><span>{{p.description}}</span>
+            <small v-if="p.testedOn?.length">Author tested on StarPilot {{p.testedOn.join(', ')}}</small>
             <span class="zg-bottom"><span>{{p.author}}</span><i aria-hidden="true" class="bi bi-arrow-right"></i></span>
           </button>
         </div>
@@ -289,6 +294,10 @@ export const ZeroGPage = {
       <GxDialog v-if="pending" labelledby="zg-confirm" alert class="zg-confirm" @close="pending=null">
         <h3 id="zg-confirm">{{pending.title}}</h3>
         <p>{{pending.message}}</p>
+        <GxNotice v-if="pending.testedOn" tone="warn" title="Heads up">
+          You’re on StarPilot {{state.starpilotVersion}}. The author only listed {{pending.testedOn.join(', ')}} as tested.
+          You can still try it.
+        </GxNotice>
         <template v-if="pending.access">
           <a class="gx-link" target="_blank" rel="noopener noreferrer" :href="'https://'+pending.access.repo">{{pending.access.repo}}</a>
           <code>{{pending.access.branch}} · {{pending.access.commit}}</code>
