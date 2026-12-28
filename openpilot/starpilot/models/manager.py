@@ -393,6 +393,7 @@ class ModelManager:
     self.lock = threading.RLock()
     self.cancelled = threading.Event()
     self.worker: threading.Thread | None = None
+    self._job_scope = threading.local()
     self.progress = ""
     self.downloading = ""
     self.download_all = False
@@ -418,12 +419,18 @@ class ModelManager:
     except (OSError, ModelError):
       pass
 
+  def _job_catalog(self) -> dict[str, dict]:
+    # Only the download thread owns this validated snapshot. Concurrent UI and
+    # cancellation callers still consult the current on-disk catalog.
+    entries = getattr(self._job_scope, "entries", None)
+    return catalog(self.root) if entries is None else entries
+
   def _read_job(self) -> dict:
     try:
       job = read_json(self.root / ".download-job.json", 16384)
       if (job.get("schemaVersion") == 1 and isinstance(job.get("jobId"), str) and
           re.fullmatch(r"[0-9a-f]{32}", job["jobId"]) and job.get("state") in ("running", "completed", "failed", "interrupted") and
-          (job.get("model") == "" or job.get("model") in catalog(self.root)) and isinstance(job.get("progress"), str) and
+          (job.get("model") == "" or job.get("model") in self._job_catalog()) and isinstance(job.get("progress"), str) and
           type(job.get("downloadAll")) is bool and type(job.get("cancelRequested")) is bool and
           job.get("variant", "standard") in ("standard", "amd")):
         return job
@@ -908,6 +915,7 @@ class ModelManager:
       self._refresh()
       self._check_cancelled()
       entries = catalog(self.root)
+      self._job_scope.entries = entries
       variant = payload.get("variant", "standard")
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
             if "artifact_sha256" in row and (not row.get("uses_external_gpu") or
@@ -930,6 +938,7 @@ class ModelManager:
       failed = True
       self.progress = str(error) or "Model download failed"
     finally:
+      self._job_scope.entries = None
       self._finish_job(lock, failed)
 
   def _download(self, mid: str, entry: dict, variant: str = "standard") -> None:
@@ -941,7 +950,7 @@ class ModelManager:
     if shutil.disk_usage(self.root).free < size + 256 * 1024 * 1024:
       raise ModelError("Not enough storage for this model")
     filename = destination.name
-    display_name = catalog(self.root)[mid]["name"]
+    display_name = self._job_catalog()[mid]["name"]
     pieces = [filename] if chunks == 0 else [f"{filename}.chunk{i:02d}of{chunks:02d}" for i in range(1, chunks+1)]
     fd, temp = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
     try:
