@@ -157,6 +157,25 @@ def wait_for_internal_panda(timeout: int = 15) -> bool:
     time.sleep(0.01)
 
 
+def wake_internal_panda(timeout: float = 5.0, running=lambda: True) -> bool:
+  HARDWARE.reset_internal_panda()
+  if not wait_for_internal_panda():
+    return False
+  if HARDWARE.get_device_type() == "tici":
+    return True
+  deadline = time.monotonic() + timeout
+  while running():
+    # An external USB Panda can appear before the internal SPI board.
+    if Panda.spi_list():
+      return True
+    if PandaDFU.list():
+      return False
+    if time.monotonic() >= deadline:
+      return False
+    time.sleep(0.05)
+  return False
+
+
 def main() -> None:
   # signal pandad to close the relay and exit
   def signal_handler(signum, frame):
@@ -189,7 +208,11 @@ def main() -> None:
     try:
       slot = os.environ["STARPILOT_ZEROG_SLOT"]
       device = HARDWARE.get_device_type()
-      if not wait_for_internal_panda() or PandaDFU.list():
+      if not wake_internal_panda(running=lambda: not do_exit):
+        if do_exit:
+          return
+        raise PandaProtocolMismatch("Panda recovery requires release firmware")
+      if PandaDFU.list():
         raise PandaProtocolMismatch("Panda recovery requires release firmware")
       choice = startup_choice(Params())
       if device == "tici" and Path("/data/starpilot-c3-paired").is_file():
