@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from tools.diagnostics.performance import Distribution
+from tools.diagnostics.zerog import Segment
 
 
 SERVICES = {"longitudinalPlan", "carControl", "carState", "selfdriveState"}
@@ -56,12 +57,15 @@ def analyze(messages, *, max_gap_s=0.25, context_age_s=0.5):
   intervals = {name: Distribution() for name in SIGNALS.values()}
   delta_rates = {name: Distribution() for name in SIGNALS.values()}
   pedal_context = Counter()
+  zerog = Segment()
 
   for message in messages:
     try:
       service = message.which()
     except (AttributeError, RuntimeError):
       continue
+    if service in ("initData", "managerState", "procLog"):
+      zerog.add(message)
     if service not in SERVICES:
       continue
     counts[service] += 1
@@ -135,7 +139,8 @@ def analyze(messages, *, max_gap_s=0.25, context_age_s=0.5):
         delta_rates[signal].add((value - prior[1]) / elapsed)
     previous[service] = (timestamp, value, mode)
 
-  return {"limits": {"maxContinuousGapSeconds": max_gap_s, "maxContextAgeSeconds": context_age_s},
+  return {"zeroG": zerog.report(),
+          "limits": {"maxContinuousGapSeconds": max_gap_s, "maxContextAgeSeconds": context_age_s},
           "messageCounts": dict(counts), "transitions": dict(transitions), "pedalContextSamples": dict(pedal_context),
           "rejectedPairsOrSamples": dict(rejected),
           "signals": {name: {"valuesMps2": samples[name].summary(),
@@ -159,7 +164,7 @@ def main():
                      "kind": "qlog_decimated" if "qlog" in path.name else "rlog_segment"}
   root = Path(__file__).resolve().parents[2]
   report["sourceHashes"] = {name: _sha(root / name) for name in (
-    "tools/diagnostics/longitudinal.py", "openpilot/cereal/log.capnp", "opendbc_repo/opendbc/car/car.capnp")}
+    "tools/diagnostics/longitudinal.py", "tools/diagnostics/zerog.py", "openpilot/cereal/log.capnp", "opendbc_repo/opendbc/car/car.capnp")}
   report["provenance"] = {"plannerATarget": "longitudinalPlan.aTarget planner target, m/s²",
                           "commandAccel": "carControl.actuators.accel command, m/s²",
                           "aEgoEstimate": "carState.aEgo speed-derived vehicle estimate, m/s²",

@@ -19,6 +19,21 @@ No deployment or device connection is performed by these commands. Run from the 
 
 `--pid 1234` adds a local process to the manager-reported running PIDs and may be repeated. When no manager message is available, only explicit PIDs are sampled. No process is launched or scanned by name. Process names from manager are recorded as `requestedName`, alongside the kernel's `comm`, PID, and start ticks.
 
+## Check ZeroG before tuning a route
+
+Pass the local qlog or rlog files from the drive in segment order. Use one copy of each segment.
+
+```sh
+./dev python -m tools.diagnostics.zerog --require-stock /path/to/route/*/qlog.zst
+```
+
+Each line reports one input, numbered from zero. The command exits nonzero if any segment needs review or the StarPilot revision changes. Leave off `--require-stock` to inspect a modified route. The longitudinal report includes the same segment check under `zeroG`.
+
+- Read `holdStockTuning` and `reasons` first. Get a new baseline if a vehicle or system module may be affecting the drive. Disable it, restart while parked and check the next recording. A pending change, dirty checkout, Safe Mode, missing metadata or a saved torque override also needs review. An override may belong to a different vehicle. A clear result only covers these checks. Verify the actual vehicle, installed revision and applied tuning separately.
+- The segment header stores `initData.commands["starpilot.settings.v1"].zeroG`. Use the module ID, source ID, version, commit and manifest hash to identify the exact package. `enabled` and `settings` are saved preferences. For a native port, `running` matches the slot selected at launch. Compare the running, trial and confirmed slots when a restart or rollback is in question. `firmwareRequested` records the launch request. Check Panda telemetry for the actual device state. A tracked source runs no code.
+- Check `moduleResources` for a package's own processes and `processes` for shared hosts, PID changes, peak resident memory and sample coverage. A new Python entry point in the running system package must match the observed process title. Changing an existing process doesn't make the whole process its own. Themes share the UI process. Sounds share the sound process. Never add shared totals to a module's CPU.
+- CPU is the change in `procLog` user and system seconds divided by elapsed seconds, with 100% equal to one core. The peak is the highest sampled interval average. The reader needs consecutive samples of the same PID and start time within 45 seconds. Missing CPU is unknown. Qlogs normally sample every 30 seconds. Use an rlog for shorter spikes and compare with the same setup and module disabled to estimate shared costs. Panda CPU is outside these host counters.
+
 ## Limits and output
 
 Defaults are 30 seconds at 20 polls per second. Duration is limited to 0.1–120 seconds, rate to 1–50 Hz, processes to 64 per poll, and retained process instances to 256. Samples stay in memory until one final report is written; there are no per-frame file writes. Slow polls skip schedule slots instead of creating catch-up bursts. The report includes actual duration, poll intervals, missed scheduled polls, and truncation counters. Existing output files are refused.

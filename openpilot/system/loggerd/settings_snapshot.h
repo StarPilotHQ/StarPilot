@@ -3,6 +3,7 @@
 #include <cmath>
 #include <initializer_list>
 #include "system/loggerd/model_metadata.h"
+#include "system/loggerd/zerog_snapshot.h"
 
 // Saved preferences only. Never copy a full Params document or use this for replay control.
 namespace logger_settings {
@@ -96,8 +97,10 @@ inline Json controls(const Json &doc) {
   return out;
 }
 
-inline Json snapshot(const std::string &root) {
+inline Json snapshot(const std::string &root, const std::string &zerog_root = "/data/starpilot/zerog") {
   Json::object saved;
+  const char *slot = std::getenv("STARPILOT_ZEROG_SLOT");
+  saved["zeroG"] = logger_zerog::snapshot(zerog_root, slot ? slot : "", std::getenv("STARPILOT_ZEROG_FIRMWARE") != nullptr);
   for (auto key : {"CurveSpeedController", "CurveSpeedControllerNoLead", "GentleCurveSlowdown",
                    "ShowCSCStatus", "StarPortEnabled", "MapdShadowEnabled"}) {
     const auto raw = read_bounded(root + "/" + key, 1);
