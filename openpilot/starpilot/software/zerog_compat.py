@@ -101,6 +101,11 @@ def check_revision(git, target, root=None):
       reason, paths = "This release doesn't support this module format", []
     elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
       reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
+    elif item["kind"] == "Port" and "port" in item:
+      if api.get("ExternalPort") != 1 or target != item["base"]:
+        reason, paths = "External port needs a build for this StarPilot revision", []
+      else:
+        reason, paths = dependencies(item, git, target)
     elif item["kind"] == "Port":
       pin = None
       if git("ls-tree", target, "--", trust.LIST).startswith("100644 blob "):

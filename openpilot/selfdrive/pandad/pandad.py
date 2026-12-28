@@ -170,17 +170,47 @@ def main() -> None:
   do_exit = False
   signal.signal(signal.SIGINT, signal_handler)
 
+  external = os.environ.get("STARPILOT_ZEROG_FIRMWARE")
   # check health for lost heartbeat
   try:
     if wait_for_internal_panda(timeout=0):
       for s in Panda.list():
-        with Panda(s) as p:
+        with (Panda(s, disable_checks=False) if external else Panda(s)) as p:
           health = p.health()
           if p.is_internal() and health["heartbeat_lost"]:
             Params().put_bool("PandaHeartbeatLost", True, block=True)
             cloudlog.event("heartbeat lost", deviceState=health)
   except Exception:
     cloudlog.exception("pandad.uncaught_exception")
+
+  if external:
+    from openpilot.starpilot.software import zerog_firmware
+    from openpilot.starpilot.zerog import ROOT, request_safe_mode
+    try:
+      slot = os.environ["STARPILOT_ZEROG_SLOT"]
+      device = HARDWARE.get_device_type()
+      if not wait_for_internal_panda() or PandaDFU.list():
+        raise PandaProtocolMismatch("Panda recovery requires release firmware")
+      choice = startup_choice(Params())
+      if device == "tici" and Path("/data/starpilot-c3-paired").is_file():
+        choice = replace(choice, paired_f4=True)
+      cwd, boards = zerog_firmware.prepare(ROOT, slot, Panda, device, choice, PACKET_VERSIONS, lambda: not do_exit)
+      if do_exit:
+        return
+      os.environ["MANAGER_DAEMON"] = "pandad"
+      # Native Panda::up_to_date reads ../../../panda/board/obj from this same verified slot.
+      process = subprocess.Popen([os.path.join(BASEDIR, "openpilot/selfdrive/pandad/pandad"), *boards],
+                                 cwd=cwd, env=firmware_environment(boards))
+      zerog_firmware.handoff(ROOT, slot, len(boards))
+      process.wait()
+    except Exception:
+      cloudlog.exception("ZeroG firmware verification failed. Restart while parked to restore release firmware.")
+      if process is not None and process.poll() is None:
+        process.send_signal(signal.SIGINT)
+        process.wait()
+      if not do_exit:
+        request_safe_mode(ROOT)
+    return
 
   count = 0
   legacy_migration_attempted = False

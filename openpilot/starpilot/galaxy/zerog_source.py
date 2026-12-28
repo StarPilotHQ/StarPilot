@@ -81,7 +81,7 @@ def export(repo, base, tip, output):
   requires = {}
   for p in sorted(paths):
     old = git(repo, "ls-tree", base, "--", p)
-    if old and p.startswith(("opendbc_repo/opendbc/car/", "opendbc_repo/opendbc/dbc/")):
+    if old and p.startswith(("opendbc_repo/opendbc/", "openpilot/starpilot/car/")):
       requires[p] = old.split()[2].decode()
     row = git(repo, "ls-tree", tip, "--", p)
     if not row:
@@ -159,6 +159,38 @@ def compose(repo, modules, target, output):
     return {"target": target, "modules": reports, "patchBytes": len(merged)}
 
 
+def firmware_receipts(repo, directory, profiles):
+  """Build from a local developer checkout. Never run module build scripts."""
+  import io
+  import shutil
+  import tarfile
+  from openpilot.starpilot.software.zerog_native import DBC, build_panda, supported, valid_profile
+  base = revision(repo, "HEAD")
+  manifest = json.loads((directory / "module.json").read_bytes())
+  if manifest["base"] != base or not profiles or not all(valid_profile(name) for name in profiles):
+    raise ValueError("Check out the module's exact StarPilot base and specify supported Panda profiles")
+  with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", base, "--", DBC, "panda", "upstream-sync.json"))) as archive:
+      archive.extractall(work, filter="data")
+    shutil.rmtree(work / "panda/board/obj")
+    files = directory / "files"
+    for path in files.rglob("*"):
+      name = path.relative_to(files).as_posix()
+      if path.is_symlink():
+        raise ValueError("Unsupported link in module")
+      if not path.is_file() or name.startswith("pictures/"):
+        continue
+      if not supported(name, True):
+        raise ValueError(f"Unsupported native source file {name}")
+      if name.startswith(DBC + "/safety/"):
+        shutil.copyfile(path, work / name)
+    env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
+           "PYTHONPATH": os.pathsep.join([str(work / "opendbc_repo"), str(repo)]), "GIT_WORK_TREE": tmp,
+           "GIT_DIR": git(repo, "rev-parse", "--absolute-git-dir").decode().strip(), "GIT_OPTIONAL_LOCKS": "0"}
+    return {key: build_panda(work, env, lambda: True, key) for key in sorted(set(profiles))}
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -171,10 +203,15 @@ def main():
   build.add_argument("target")
   build.add_argument("modules", nargs="+", type=Path)
   build.add_argument("--output", type=Path)
+  firmware = commands.add_parser("firmware")
+  firmware.add_argument("module", type=Path)
+  firmware.add_argument("profiles", nargs="+")
   args = parser.parse_args()
   try:
     if args.action == "export":
       result = export(args.repo, args.base, args.revision, args.output)
+    elif args.action == "firmware":
+      result = firmware_receipts(args.repo, args.module, args.profiles)
     else:
       result = compose(args.repo, args.modules, args.target, args.output)
     print(json.dumps(result, indent=2))

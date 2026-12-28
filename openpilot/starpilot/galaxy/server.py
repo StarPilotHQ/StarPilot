@@ -893,7 +893,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return str(cp.carFingerprint) if cp is not None and not cp.notCar else None
 
       try:
-        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot())
+        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot(), local=self.direct_local())
       except Invalid as error:
         self.json(409, {'error': str(error)})
       except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):

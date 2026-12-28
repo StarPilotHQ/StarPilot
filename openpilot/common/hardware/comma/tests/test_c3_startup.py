@@ -157,6 +157,10 @@ def test_pandad_enumeration_and_recovery(device, failure):
   process.wait.side_effect = KeyboardInterrupt()
   launch = Mock(return_value=process)
   namespace: dict = {'Panda': panda, 'PandaDFU': dfu,
+               'Path': lambda _: SimpleNamespace(is_file=lambda: False),
+               'McuType': SimpleNamespace(H7=SimpleNamespace(config=SimpleNamespace(app_fn='panda_h7.bin.signed'))),
+               'FW_PATH': 'firmware', 'firmware_path': Mock(return_value='image'),
+               'migrate_legacy_tres_firmware': Mock(return_value=None),
                'HARDWARE': SimpleNamespace(get_device_type=lambda: device, reset_internal_panda=events.reset,
                                            recover_internal_panda=events.recover),
                'time': SimpleNamespace(sleep=events.sleep), 'cloudlog': Mock(), 'signal': Mock(),
@@ -167,6 +171,8 @@ def test_pandad_enumeration_and_recovery(device, failure):
                'firmware_environment': Mock(return_value={'verified': True}),
                'os': SimpleNamespace(environ={}, path=SimpleNamespace(join=lambda *parts: '/'.join(parts)))}
   exec(compile(ast.Module(body=functions, type_ignores=[]), str(pandad_path), 'exec'), namespace)
+  # Bound retries if the simulated hardware doesn't provide a required method.
+  namespace['cloudlog'].exception.side_effect = [None, None, KeyboardInterrupt()]
   with pytest.raises(KeyboardInterrupt):
     namespace['main']()
 
@@ -181,6 +187,8 @@ def test_pandad_enumeration_and_recovery(device, failure):
     if failure == 'dfu':
       expected += [call.dfu_recover(), call.sleep(1), *wait]
     expected += [call.list()]
+    if reset == call.reset() and device == 'tizi' and failure in ('missing', 'wait'):
+      expected += [call.reset(), call.sleep(0.5)]
   assert events.mock_calls == expected
   if failure == 'dfu':
     dfu.assert_called_once_with('dfu')
@@ -188,7 +196,7 @@ def test_pandad_enumeration_and_recovery(device, failure):
     flash.assert_not_called()
     launch.assert_not_called()
   else:
-    assert flash.call_args_list == [call('serial', 'choice')] * (2 if failure == 'protocol' else 1)
+    assert flash.call_args_list == [call('serial', 'choice', bootstub_repairs=set())] * (2 if failure == 'protocol' else 1)
     launch.assert_called_once_with(['./pandad', 'serial'], cwd='base/openpilot/selfdrive/pandad', env={'verified': True})
 
 
