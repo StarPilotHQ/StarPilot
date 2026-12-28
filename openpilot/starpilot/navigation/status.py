@@ -4,7 +4,8 @@ from openpilot.starpilot.parked_evidence import RESUME_SKEW_NS
 
 from openpilot.starpilot.navigation.wire import navigation_state
 
-from openpilot.starpilot.gps.source import GPS_SERVICES, GPS_SOURCES, SOURCE_NAMES, SOURCE_SERVICES, bearing, gps_mode, gps_priority, max_age_ns, observation
+from openpilot.starpilot.gps.source import (GPS_SERVICES, GPS_SOURCES, NATIVE_SOURCES, SOURCE_NAMES, SOURCE_SERVICES, bearing, gps_mode, gps_priority,
+                                            max_age_ns, observation, phone_overrules)
 
 
 def boot_time_ns():
@@ -73,10 +74,13 @@ class NavigationStatusSource:
       return None
     candidates = []
     mode = gps_mode()
+    native = [fix for name in NATIVE_SOURCES if (fix := observation(self.sm, name, after)) is not None]
+    overruled = (mode == "backup" and bool(native) and
+                 phone_overrules(max(native, key=lambda fix: fix[0]), observation(self.sm, "phoneGps", after), after))
     for service in GPS_SOURCES:
       try:
         priority = gps_priority(service, mode)
-        fix = None if priority is None else observation(self.sm, service, after)
+        fix = None if priority is None or (overruled and service != "phoneGps") else observation(self.sm, service, after)
         if fix is None:
           continue
         stamp, gps = fix

@@ -22,6 +22,7 @@ FIX = {"latitude": 40., "longitude": -110., "horizontalAccuracy": 5., "ageMs": 3
 @pytest.fixture(autouse=True)
 def isolated_handoff(tmp_path, monkeypatch):
   monkeypatch.setitem(globals(), "PATH", tmp_path / "phone_gps.json")
+  monkeypatch.setattr(source, "_overruled", [False])
 
 
 class Messages:
@@ -84,6 +85,41 @@ def test_phone_is_used_only_without_another_fix():
   native.gpsLocation = {"source": "qcomdiag", "hasFix": True, "horizontalAccuracy": 5., "longitude": -90., "latitude": 30.}
   sm.send("gpsLocation", native)
   assert select_location(sm, NOW)[1].longitude == -90.
+
+
+def comma_fix(sm, east_m, accuracy, now=NOW):
+  """A comma fix this far east of where the phone's fix has driven to by then."""
+  native = messaging.new_message("gpsLocation", valid=True, logMonoTime=now - 10_000_000)
+  driven = FIX["speed"] * (.3 - .01)
+  native.gpsLocation = {"source": "qcomdiag", "hasFix": True, "horizontalAccuracy": accuracy, "latitude": FIX["latitude"],
+                        "longitude": FIX["longitude"] + (driven + east_m) / (111194.9 * math.cos(math.radians(FIX["latitude"])))}
+  sm.send("gpsLocation", native)
+
+
+def test_accurate_phone_overrules_a_comma_fix_far_from_it():
+  sm = Messages()
+  publish(sm)
+  comma_fix(sm, 4., 13.)
+  assert select_source(sm, NOW)[0] == "comma"
+  comma_fix(sm, 80., 13.)
+  assert select_source(sm, NOW)[0] == "phone" and select_location(sm, NOW)[1].longitude == FIX["longitude"]
+  assert select_source(sm, NOW, "comma")[0] == "comma"
+  comma_fix(sm, 22., 13.)  # stays with the phone until the two agree again
+  assert select_source(sm, NOW)[0] == "phone"
+  comma_fix(sm, 10., 13.)
+  assert select_source(sm, NOW)[0] == "comma"
+  comma_fix(sm, 22., 13.)
+  assert select_source(sm, NOW)[0] == "comma"
+
+
+def test_comma_fix_stands_against_a_worse_or_old_phone_fix():
+  sm = Messages()
+  publish(sm, {**FIX, "horizontalAccuracy": 20.})
+  comma_fix(sm, 80., 4.)
+  assert select_source(sm, NOW)[0] == "comma"
+  publish(sm)
+  comma_fix(sm, 80., 13., NOW + 3_000_000_000)
+  assert select_source(sm, NOW + 3_000_000_000)[0] == "comma"
 
 
 def test_phone_fix_is_held_through_sparse_updates_then_expires():
