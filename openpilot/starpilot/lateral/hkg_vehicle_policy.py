@@ -75,6 +75,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.canfd = bool(cp.flags & HyundaiFlags.CANFD)
     self.ioniq_5_hda2 = self.profile == 'ioniq_5' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.ioniq_5_low_speed_feedback = False
+    self.ioniq_5_limit_fraction = FirstOrderFilter(0., .45, parent.dt) if self.ioniq_5_hda2 else None
+    self.ioniq_5_arc = 0.
     self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     ev6_hda1 = self.profile == 'kia_ev6' and not self.ev6_hda2 and bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)
     self.ev6_curve_active = False
@@ -109,6 +111,13 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       self.ioniq_5_hda2 and active and 2.5 < cs.vEgo < 12. and not (curvature_limited or self.steering_pressed or
                                                                self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
     )
+    if self.ioniq_5_hda2:
+      self.ioniq_5_arc = 0.
+      if (not active or cs.vEgo <= 22. or abs(self.future_lateral_accel) <= .4 or
+          self.steering_pressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
+        self.ioniq_5_limit_fraction.x = 0.
+      else:
+        self.ioniq_5_limit_fraction.update(float(safety_limited))
     if self.ioniq_5_hda1_ff is not None:
       if not active or self.steering_pressed or self.previous_pressed or cs.vEgo <= 12.0:
         self.ioniq_5_hda1_ff.initialized = False
@@ -142,6 +151,13 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         correction = float(np.clip(self.ioniq_5_hda1_ff.x - self.future_lateral_accel, -0.24, 0.24))
         value += weight * correction
       ff_scale = shaping.get_ioniq_5_ff_scale(setpoint, jerk, speed)
+      # Repeated rate limiting can put alternating turn-in and unwind gains out of phase with the rack.
+      # Blend the gain, never the command, so a changing path still gets an immediate response.
+      if self.ioniq_5_hda2 and self.ioniq_5_limit_fraction.x > .35 and setpoint * self.future_lateral_accel > 0.:
+        demand = min(abs(setpoint), abs(self.future_lateral_accel))
+        self.ioniq_5_arc = (np.interp(self.ioniq_5_limit_fraction.x, (.35, .75), (0., 1.)) *
+                            np.interp(speed, (22., 25.), (0., 1.)) * np.interp(demand, (.4, .85), (0., 1.)))
+        ff_scale += self.ioniq_5_arc * (.86 - ff_scale)
       if (self.ioniq_5_hda2 and 17.0 < speed < 23.0 and 1.25 < abs(setpoint) < 2.65
           and jerk != 0.0 and not (self.steering_pressed or self.previous_pressed)):
         ramp_speed = float(np.interp(speed, [17.0, 18.5, 21.0, 23.0], [0.0, 1.0, 1.0, 0.0]))
@@ -269,6 +285,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     return (base, 1.0)
 
   def pid_error_context(self, error, setpoint, speed):
+    if self.ioniq_5_arc:
+      return error * (1. - .60 * self.ioniq_5_arc)
     if self.ioniq_5_low_speed_feedback:
       speed_weight = np.interp(speed, (2.5, 5., 9.5, 12.), (0., 1., 1., 0.))
       demand = max(abs(setpoint), abs(self.future_lateral_accel))

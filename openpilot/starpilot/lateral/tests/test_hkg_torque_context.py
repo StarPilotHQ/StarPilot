@@ -208,7 +208,7 @@ def test_ioniq5_hda1_feedforward_damps_transients_and_reseeds_on_override(op_lon
   policy = controller.starpilot_extension.policy
   vm = VehicleModel(cp)
   params = SimpleNamespace(angleOffsetDeg=0., roll=0.)
-  state = SimpleNamespace(vEgo=30., steeringAngleDeg=0., steeringPressed=False)
+  state = SimpleNamespace(vEgo=30., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
   original = shaping.get_ioniq_5_ff_scale(.5, 0., 30.) * shaping.get_ioniq_5_center_taper_scale(.5, 30.)
 
   def tick(target, active=True):
@@ -227,3 +227,42 @@ def test_ioniq5_hda1_feedforward_damps_transients_and_reseeds_on_override(op_lon
   assert tick(.5) == pytest.approx(1.)
   tick(.5, active=False)
   assert tick(-.5) == pytest.approx(1.)
+
+
+@pytest.mark.parametrize('sign', (-1., 1.))
+def test_ioniq5_hda2_sustained_limit_damping(sign):
+  car = CAR.HYUNDAI_IONIQ_5
+  cp = interfaces[car].get_non_essential_params(car)
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG)
+  ctrl = LatControlTorque(cp.as_reader(), interfaces[car](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = ctrl.starpilot_extension.policy
+  vm = VehicleModel(cp)
+  params = SimpleNamespace(angleOffsetDeg=0., roll=0.)
+  cs = SimpleNamespace(vEgo=27., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
+
+  def tick(limited, demand=1.5):
+    ctrl.update(True, cs, vm, params, limited, sign * demand / cs.vEgo**2, False, .26)
+
+  def swing():
+    return abs(policy.feedforward_context(sign, sign * 1.5, sign, sign, cs.vEgo) -
+               policy.feedforward_context(sign, sign * 1.5, -sign, sign, cs.vEgo))
+
+  for _ in range(100):
+    tick(False)
+  original = swing()
+  tick(True)
+  assert swing() == original > 0.
+  for _ in range(100):
+    tick(True)
+  assert swing() < .1 * original
+  assert 0. < policy.pid_error_context(1., sign * 1.5, cs.vEgo) < 1.
+  for key in ('steeringPressed', 'leftBlinker', 'rightBlinker'):
+    setattr(cs, key, True)
+    tick(True)
+    assert swing() == original
+    assert policy.pid_error_context(1., sign * 1.5, cs.vEgo) == 1.
+    setattr(cs, key, False)
+    for _ in range(100):
+      tick(True)
+  tick(True, 0.)
+  assert swing() == original
