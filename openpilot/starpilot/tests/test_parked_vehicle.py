@@ -136,3 +136,78 @@ def test_constructor_never_creates_interface_controller_or_publisher(monkeypatch
   reader.close()
   with pytest.raises(ValueError):
     vehicle.ParkedVehicleReader(NS(carFingerprint='unknown', notCar=False, brand='hyundai'))
+
+
+def test_slow_periodic_gear_message_stays_ready_until_stale_or_shifted(monkeypatch):
+  """Simulate cars with 1 Hz gear frames (e.g. Toyota Prius GEAR_PACKET) while wheels run at 100 Hz."""
+  from opendbc.car import structs
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR
+
+  now = 10_000_000_000
+  queue = deque()
+  monkeypatch.setattr(vehicle.time, 'monotonic_ns', lambda: now)
+  monkeypatch.setattr(vehicle.time, 'clock_gettime_ns', lambda _: now + 2_000_000_000)
+  monkeypatch.setattr(messaging, 'sub_sock', Mock())
+  monkeypatch.setattr(messaging, 'recv_one_or_none', lambda _: queue.popleft() if queue else None)
+  rack = structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.eps, address=0x7A1, bus=0, brand='toyota',
+                                 fwVersion=b'8965B47070' + bytes(6))
+  cp = CarInterface.get_params(CAR.TOYOTA_PRIUS_RETROFIT, {0: {}, 1: {}, 2: {}}, [rack], False, False, False)
+  reader = vehicle.ParkedVehicleReader(cp.as_reader())
+  try:
+    packers = {bus: CANPacker(parser.dbc_name) for bus, parser in reader.parsers.items()}
+    reader.state.update(reader.parsers)
+    park = next(v for v, t in reader.state.shifter_values.items() if t == 'P')
+    drive = next(v for v, t in reader.state.shifter_values.items() if t == 'D')
+
+    def emit(tick, *, include_gear=True, gear=None, omit_wheels=False):
+      nonlocal now
+      now += 10_000_000
+      frames = []
+      for bus, parser in reader.parsers.items():
+        for state in tuple(parser.message_states.values()):
+          if state.name == 'GEAR_PACKET' and not include_gear:
+            continue
+          if state.name == 'WHEEL_SPEEDS' and omit_wheels:
+            continue
+          vals = {}
+          if state.name == 'GEAR_PACKET':
+            vals['GEAR'] = park if gear is None else gear
+          elif state.name == 'WHEEL_SPEEDS':
+            vals = dict.fromkeys(('WHEEL_SPEED_FL', 'WHEEL_SPEED_FR', 'WHEEL_SPEED_RL', 'WHEEL_SPEED_RR'), 0)
+          elif state.name == 'PCM_CRUISE':
+            vals['GAS_RELEASED'] = 1
+          addr, data, src = packers[bus].make_can_msg(state.name, parser.bus, vals)
+          frames.append({'address': addr, 'dat': data, 'src': src})
+      event = messaging.new_message('can', len(frames), valid=True)
+      event.logMonoTime = now + 2_000_000_000
+      event.can = frames
+      queue.append(event.as_reader())
+      reader.poll()
+
+    # Run 4 seconds: GEAR_PACKET at 1 Hz, everything else at 100 Hz.
+    for tick in range(400):
+      emit(tick, include_gear=(tick % 100 == 0))
+      if tick >= 150:
+        assert reader.ready(now, now + 2_000_000_000), f'dropped at tick {tick}'
+
+    # Omitting fast WHEEL_SPEEDS for > 250 ms still drops ready immediately.
+    for tick in range(400, 427):
+      emit(tick, include_gear=(tick % 100 == 0), omit_wheels=True)
+    assert not reader.ready(now, now + 2_000_000_000)
+
+    # Restore wheels & gear, then verify omitting 1 Hz GEAR_PACKET for > 1.5 s drops ready.
+    for tick in range(427, 460):
+      emit(tick, include_gear=(tick % 100 == 0))
+    emit(460, include_gear=True)
+    for tick in range(461, 615):
+      emit(tick, include_gear=False)
+    assert not reader.ready(now, now + 2_000_000_000)
+
+    # Restore and verify immediate wake on shift to Drive.
+    emit(615, include_gear=True, gear=park)
+    assert reader.sample is not None
+    emit(616, include_gear=True, gear=drive)
+    assert not reader.ready(now, now + 2_000_000_000)
+  finally:
+    reader.close()

@@ -15,9 +15,22 @@ from opendbc.car.can_definitions import CanData
 from opendbc.car.values import PLATFORMS
 
 MAX_AGE_NS = 250_000_000
-MAX_PACKETS = 32
+SLOW_MESSAGE_MAX_AGE_NS = 2_000_000_000
+MAX_PACKETS = 128
 MAX_FRAMES = 512
 DWELL_NS = 1_000_000_000
+
+
+def message_max_age_ns(message) -> int:
+  """Allow slower periodic signals (e.g. 1 Hz gear frames) while keeping fast ones at MAX_AGE_NS."""
+  freq = message.frequency
+  if freq < 1e-5 and len(message.timestamps) >= 3:
+    dt_ns = message.timestamps[-1] - message.timestamps[0]
+    if dt_ns > MAX_AGE_NS:
+      freq = (len(message.timestamps) - 1) / (dt_ns * 1e-9)
+  if freq >= 1e-5:
+    return max(MAX_AGE_NS, min(SLOW_MESSAGE_MAX_AGE_NS, round(1.5e9 / freq)))
+  return SLOW_MESSAGE_MAX_AGE_NS
 
 
 @dataclass(frozen=True)
@@ -59,9 +72,13 @@ class ParkedVehicleReader:
     if self.closed:
       return ()
     samples = []
+    saw_packet = False
+    boot = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     for _ in range(MAX_PACKETS):
       message = messaging.recv_one_or_none(self.socket)
       if message is None:
+        if saw_packet and boot - self.last_source_ns > MAX_AGE_NS:
+          raise ValueError('CAN observation is stale')
         return tuple(samples)
       # Sample AFTER receiving: a publisher may commit a new packet during recv.
       received = time.monotonic_ns()
@@ -69,9 +86,10 @@ class ParkedVehicleReader:
       stamp = int(message.logMonoTime)
       if stamp <= self.after_boot_ns:
         continue
-      if (not message.valid or stamp <= self.last_source_ns or not 0 <= boot - stamp <= MAX_AGE_NS or
+      if (not message.valid or stamp <= self.last_source_ns or stamp > boot or
           len(message.can) > MAX_FRAMES):
         raise ValueError('CAN observation is stale, invalid or out of order')
+      saw_packet = True
       self.last_source_ns = stamp
       packets = [(stamp, [CanData(int(frame.address), bytes(frame.dat), int(frame.src)) for frame in message.can])]
       for parser in self.parsers.values():
@@ -81,11 +99,12 @@ class ParkedVehicleReader:
       state.canTimeout = any(parser.bus_timeout for parser in self.parsers.values())
       self.state.out = state
       # Parser can_valid intentionally tolerates a few failures and learns some
-      # frequencies. The game additionally requires fresh actual required frames;
-      # receiving unrelated CAN cannot keep a remembered Park/zero speed alive.
+      # frequencies. Additionally require actual required frames to stay fresh
+      # relative to their own broadcast period (250 ms for fast signals, capped
+      # at 2 s for 1 Hz signals such as Toyota GEAR_PACKET).
       required = [message for parser in self.parsers.values() for message in parser.message_states.values() if not message.ignore_alive]
       fresh = bool(required) and all(message.timestamps and
-                                    0 <= stamp - message.timestamps[-1] <= MAX_AGE_NS for message in required)
+                                    0 <= stamp - message.timestamps[-1] <= message_max_age_ns(message) for message in required)
       if not stationary(state) or not fresh:
         self.sample = None
         self.since_ns = None
