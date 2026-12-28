@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 import os
 import base64
-from openpilot.starpilot.models.runtime_bridge.runtime import prepare as prepare_model_runtime
-prepare_model_runtime('monitoring')
+from openpilot.starpilot.models.runtime_bridge import native
+NATIVE_MONITORING = native.prepare('monitoring')
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, load_oob
 from tinygrad.tensor import Tensor
 import time
@@ -129,7 +129,11 @@ def main():
   assert cam_w is not None and cam_h is not None
   cloudlog.warning(f"connected with buffer size: {vipc_client.buffer_len}")
 
-  model = ModelState(cam_w, cam_h)
+  if NATIVE_MONITORING:
+    from openpilot.starpilot.models.runtime_bridge.baked import Monitoring
+    model = Monitoring(cam_w, cam_h)
+  else:
+    model = ModelState(cam_w, cam_h)
   cloudlog.warning("models loaded, dmonitoringmodeld starting")
 
   sm = SubMaster(["extrinsicsCalibration"])
