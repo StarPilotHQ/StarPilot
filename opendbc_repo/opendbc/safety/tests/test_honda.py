@@ -504,6 +504,11 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         values = {"GAS_COMMAND": self.NO_GAS, "ACCEL_COMMAND": 0, **aeb_signals}
         msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
         self.assertFalse(self._tx(msg), msg=aeb_signals)
+      # AEB_BRAKING is the top bit of a 4-bit field that stock AEB sets. The other three have no DBC signal
+      for bit in (44, 45, 46):
+        msg = self._send_gas_brake_msg(self.NO_GAS, 0)
+        msg[0].data[bit // 8] |= 1 << (bit % 8)
+        self.assertFalse(self._tx(msg), msg=bit)
       self.assertTrue(self._tx(self._send_gas_brake_msg(self.NO_GAS, 0)))
 
 

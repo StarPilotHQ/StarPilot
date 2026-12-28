@@ -322,6 +322,7 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     violation |= GET_BIT(msg, 33U);  // AEB_STATUS
     violation |= GET_BIT(msg, 43U);  // AEB_PREPARE
     violation |= GET_BIT(msg, 47U);  // AEB_BRAKING
+    violation |= (msg->data[5] & 0x70U) != 0U;  // other bits of the 4-bit field topped by AEB_BRAKING, set by stock AEB
     if (violation) {
       tx = false;
     }

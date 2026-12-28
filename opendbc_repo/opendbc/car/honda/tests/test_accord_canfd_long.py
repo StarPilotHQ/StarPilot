@@ -706,6 +706,31 @@ def test_always_on_lateral_on_the_long_profile_follows_the_stock_11g_rules(alt_b
     safety.init_tests()
 
 
+@pytest.mark.parametrize("word", (82, 83, 114, 115))
+def test_long_profile_never_sends_stock_aeb_bits(word):
+  from opendbc.safety.tests.libsafety import libsafety_py
+
+  safety = libsafety_py.libsafety
+  packer = CANPacker(DBC[CAR.HONDA_ACCORD_11G][Bus.pt])
+  address, payload, bus = packer.make_can_msg("ACC_CONTROL", 0, {"GAS_COMMAND": -30000, "ACCEL_COMMAND": 0})
+  safety.init_tests()
+  # 114/115 are the Always On Lateral words, which need its alternative experience
+  safety.set_alternative_experience(word & 32)
+  try:
+    assert safety.set_safety_hooks(structs.CarParams.SafetyModel.hondaBosch, word) == 0
+    for controls_allowed in (False, True):
+      safety.set_controls_allowed(controls_allowed)
+      # AEB_STATUS, AEB_PREPARE, then the 4-bit field that ends in AEB_BRAKING
+      for bit in (33, 43, 44, 45, 46, 47):
+        data = bytearray(payload)
+        data[bit // 8] |= 1 << (bit % 8)
+        assert not safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, bytes(data))), (controls_allowed, bit)
+      assert safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, payload)), controls_allowed
+  finally:
+    safety.set_alternative_experience(0)
+    safety.init_tests()
+
+
 DASH_SIGNALS = (("LANE_PATH", 0), ("HUD_OBJECTS", 0), ("RADAR_LEAD", 0))
 
 
