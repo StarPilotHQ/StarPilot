@@ -46,7 +46,8 @@ from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_targ
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
-from openpilot.starpilot.longitudinal.corolla_approach import curve_brake_magnitude as corolla_curve_brake
+from openpilot.starpilot.longitudinal.corolla_approach import (curve_brake_magnitude as corolla_curve_brake,
+                                                              navigation_brake_magnitude as corolla_navigation_brake)
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
@@ -196,6 +197,7 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_status = "absent"
     self.last_curve_ceiling_applied = False
     self.curve_brake_magnitude = corolla_curve_brake(CP) or abs(A_CRUISE_MIN)
+    self.navigation_brake_magnitude = corolla_navigation_brake(CP) or NAVIGATION_BRAKE_MAGNITUDE
     self.profile_smoother = ProfileSmoother()
     self.last_profile: AppliedProfile | None = None
     self.force_stop_plan = StopPlan()
@@ -505,10 +507,10 @@ class LongitudinalPlanner:
       global_floor = min(global_floor, -self.curve_brake_magnitude)
     if navigation_target is not None and not force_decel:
       # A later turn approach must remain reachable with a soft cruise profile.
-      global_floor = min(global_floor, -NAVIGATION_BRAKE_MAGNITUDE)
+      global_floor = min(global_floor, -self.navigation_brake_magnitude)
       if cruise_profile is not None:
         cruise_profile = replace(cruise_profile, cruise_brake_magnitude=max(cruise_profile.cruise_brake_magnitude,
-                                                                          NAVIGATION_BRAKE_MAGNITUDE))
+                                                                          self.navigation_brake_magnitude))
     if selected_acceleration is not None and cruise_profile is not None:
       # The selected curve owns acceleration; following/jerks retain their owner.
       cruise_profile = replace(cruise_profile, acceleration_max=selected_acceleration)
