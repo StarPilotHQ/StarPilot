@@ -267,17 +267,17 @@ export const ZeroGPage = {
       this.error = this.message = ""
       try {
         if (action === "refreshAll") {
-          const sources = this.sources
+          const sources = [{ default: true, name: "ZeroG store" }, ...this.sources.filter(s => !s.default)]
           const failed = []
           for (const [index, source] of sources.entries()) {
             this.progress = "Checking " + (index + 1) + " of " + sources.length + " · " + source.name
             try {
-              const data = await this.requestState("refresh", { source: source.id })
+              const data = source.default ? await this.requestState("refreshStore") : await this.requestState("refresh", { source: source.id })
               if (!data) return
               this.state = data
               if (!data.parked || data.safeMode || data.damaged) return
             } catch (e) {
-              failed.push(source.project + "@" + source.branch)
+              failed.push(source.default ? source.name : source.project + "@" + source.branch)
             }
           }
           this.message = "Checked " + (sources.length - failed.length) + " of " + sources.length + " sources. " +
@@ -286,8 +286,15 @@ export const ZeroGPage = {
           if (failed.length) this.error = "Couldn’t refresh " + failed.join(", ") + ". Try again under Sources."
           return
         }
-        const data = await this.requestState(action, args)
+        let data = await this.requestState(action, args)
         if (!data) return
+        if (!action && !this.settingsOnly && data.storeDue && data.parked && !data.safeMode && !data.damaged) {
+          this.state = data
+          this.progress = "Checking the ZeroG store…"
+          const updated = await this.requestState("refreshStore")
+          if (!updated) return
+          data = { ...updated, message: data.message }
+        }
         if (action === "inspect") {
           if (args.shared && args.commit !== data.source.commit) throw new Error("This branch has changed. Ask for a new package link.")
           this.pending = { action: "add", args, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
@@ -368,11 +375,11 @@ export const ZeroGPage = {
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
         <div class="zg-head zg-wrap"><h2>Your sources</h2>
-          <button v-if="sources.length" class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refreshAll')"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Check all sources</button>
+          <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refreshAll')"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Check all sources</button>
         </div>
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host}}.com/{{s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
-          <div class="zg-row"><button v-if="s.project" class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refresh',{source:s.id})">Check for updates</button>
+          <div class="zg-row"><button v-if="s.project" class="gx-btn gx-btn--tonal" :disabled="locked" @click="s.default ? run('refreshStore') : run('refresh',{source:s.id})">Check for updates</button>
           <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('remove',{source:s.id,name:s.name})">Remove</button></div>
         </div>
       </template>
@@ -438,7 +445,7 @@ export const ZeroGPage = {
       <template v-else>
         <div v-if="tab==='Updates'" class="zg-head zg-wrap">
           <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
-          <button v-if="sources.length" :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
+          <button :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
         <template v-if="tab==='Browse' && packages.length">
           <div class="zg-search" @input="limit=pageSize">

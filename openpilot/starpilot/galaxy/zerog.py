@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 import wave
 
-from openpilot.starpilot.galaxy import zerog_trust as trust
+from openpilot.starpilot.galaxy import zerog_store as store, zerog_trust as trust
 from openpilot.starpilot.software import zerog_compat as compat
 from openpilot.starpilot.software import zerog_native as native
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
@@ -311,6 +311,10 @@ def catalog(host, project, branch, get, *, approval=None):
 
 
 def read_catalog(source, index, get):
+  return with_previews(parse_catalog(source, index), get)
+
+
+def parse_catalog(source, index):
   modules = index["modules"]
   require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
@@ -325,7 +329,7 @@ def read_catalog(source, index, get):
   source["name"] = label(index["name"])
   source["packages"] = [package(source, item) for item in modules]
   require(len({p["id"] for p in source["packages"]}) == len(modules), "Duplicate module ID")
-  return with_previews(source, get)
+  return source
 
 
 def save(path, raw, allowed):
@@ -453,9 +457,11 @@ def listing(source, bundled, entries):
       packages[pkg["id"]] = dict(pkg, commit=curated["commit"])
   for pkg in packages.values():
     pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
-    pin = trust.approval(dict(pkg, source=sid), entries)
-    pkg["trusted"] = bool(pin)
-    if pkg["kind"] == "Source" and pin and pin.get("native"):
+    item = dict(pkg, source=sid, commit=pkg.get("commit", source["commit"]))
+    pkg["trusted"] = bool(trust.approval(item, entries))
+    # Store approval can list a port, but only this release can grant native access.
+    pin = trust.approval(item) if pkg["kind"] == "Source" and pkg["trusted"] else None
+    if pin and pin.get("native"):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
       if pin["native"]["dashcam"]:
         pkg["changes"].append("Dashcam Mode only")
@@ -527,10 +533,19 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         state = read_state(root)
       payload = None
       message = "Saved the damaged list on this device. Exit Safe Mode to add your packages again."
-    bundled = decode(trust.DEFAULT.read_bytes())
+    bundled, entries, serial, due = store.load(root)
     if "hidden" not in state:
       legacy = trust.key("github", "firestar5683/ZeroG", "main")
       state["hidden"] = [legacy] if (root / "state.json").exists() and "default" not in state["sources"] else []
+    def revision():
+      return digest(encode([state, serial] if serial else state))
+
+    if payload is not None and payload.get("action") == "refreshStore":
+      require(not safe_mode(root), "Exit Safe Mode first.")
+      require(payload.get("revision") == revision(), "Catalog changed. Reload ZeroG.")
+      bundled, entries, serial, due = store.refresh(root, serial, allowed)
+      payload = None
+      message = "ZeroG store updated."
     catalogs = {}
     sources = []
     installed = state["installed"]
@@ -552,7 +567,6 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       # A retired listing must never prevent disabling or uninstalling a local copy.
       sources.append({"id": sid, "name": "Retired source", "project": "", "host": "", "commit": "", "branch": "", "packages": []})
       catalogs[sid] = "default-" + sid
-    entries = trust.pins()
     sources = [listing(src, bundled, entries) for src in sources]
     recovery = safe_mode(root)
     old_native = encode(state.get("native"))
@@ -560,7 +574,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     old_vehicle = state["active"].get("vehicle.json")
     if payload is not None:
       require(allowed(), "Park before managing ZeroG.")
-      require(payload["revision"] == digest(encode(state)), "Catalog changed. Reload ZeroG.")
+      require(payload["revision"] == revision(), "Catalog changed. Reload ZeroG.")
       root.mkdir(parents=True, mode=0o700, exist_ok=True)
       require(not root.is_symlink())
       cleanup = True
@@ -744,9 +758,12 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     for item, original in zip(current, installed, strict=True):
       item["settings"] = module_rows(original) if item["kind"] != "Source" else []
       item["settingValues"] = module_values(original, original)
-      item["trusted"] = bool(trust.approval(item))
+      item["trusted"] = bool(trust.approval(item, entries))
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
-    return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),
+    for source in sources:
+      source["default"] = catalogs[source["id"]].startswith("default-")
+    return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state),
+            "revision": revision(), "storeDue": due,
             "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:
