@@ -19,6 +19,7 @@ DELPHI_MRR_RADAR_MSG_COUNT = 64
 DELPHI_MRR_RADAR_RANGE_COVERAGE = {0: 42, 1: 164, 2: 45, 3: 175}  # scan index to detection range (m)
 DELPHI_MRR_MIN_LONG_RANGE_DIST = 30  # meters
 DELPHI_MRR_CLUSTER_THRESHOLD = 5  # meters, lateral distance and relative velocity are weighted
+DELPHI_MRR_RADAR_UNAVAILABLE_HOLD_FRAMES = 33  # BluePilot: ~1 s hold after Reverse -> Drive un-freeze
 STEER_ASSIST_DATA_ADDR = 0x3D7
 STEER_ASSIST_RATE_HZ = 20
 STEER_ASSIST_MIN_SAMPLES = 4  # distance is in 0.1 m steps, 2 m/s per frame
@@ -265,7 +266,12 @@ class RadarInterface(RadarInterfaceBase):
     self.radar = DBC[CP.carFingerprint].get(Bus.radar)
     self.scan_index_invalid_cnt = 0
     self.radar_unavailable_cnt = 0
+    self.radar_absent_cnt = 0
+    self.radar_working = False
+    self._radar_absent_logged = False
     self.prev_headerScanIndex = 0
+    self.short_scan_seen = False
+    self.radar_unavailable_hold_frames = 0  # BluePilot: CD6 Reverse -> Drive radar hold
     if CP.radarUnavailable:
       self.rcp = None
     elif self.radar == RADAR.DELPHI_ESR:
@@ -292,8 +298,23 @@ class RadarInterface(RadarInterfaceBase):
       self.raw.update(can_strings)
 
     if self.trigger_msg not in self.updated_messages:
+      # BluePilot #170: detect a permanently silent radar bus (~5 s at 100 Hz) on a Ford that
+      # fingerprinted as radar-equipped but physically lacks ACC/radar hardware. A radar_working
+      # latch guarantees a radar that worked and later dropped out never trips this detector.
+      if not self.radar_working:
+        self.radar_absent_cnt += 1
+        if self.radar_absent_cnt >= 500:
+          if not self._radar_absent_logged:
+            self._radar_absent_logged = True
+            from opendbc.car.carlog import carlog
+            carlog.warning("Ford radar bus silent for 5 s — vehicle may not have ACC/radar hardware")
+          ret = structs.RadarData()
+          ret.errors.wrongConfig = True
+          return ret
       return None
     self.updated_messages.clear()
+    self.radar_working = True
+    self.radar_absent_cnt = 0
 
     ret = structs.RadarData()
     if not self.rcp.can_valid:
@@ -316,21 +337,26 @@ class RadarInterface(RadarInterfaceBase):
       self._update_generic_steer_assist()
       return
     msg = self.rcp.vl["Steer_Assist_Data"]
-    if not self.rcp.can_valid or msg["CmbbObjConfdnc_D_Stat"] <= 0 or msg["CmbbObjDistLong_L_Actl"] <= 0:
+    dist = msg["CmbbObjDistLong_L_Actl"]
+    vel = msg["CmbbObjRelLong_V_Actl"]
+    if not self.rcp.can_valid or msg["CmbbObjConfdnc_D_Stat"] <= 0 or dist <= 0 or dist >= 102.15 or vel >= 0.05:
       self.pts.pop(0, None)
       return
     if 0 not in self.pts:
       self.pts[0] = structs.RadarData.RadarPoint()
       self.pts[0].trackId = self.track_id
       self.track_id += 1
-    self.pts[0].dRel = msg["CmbbObjDistLong_L_Actl"]
+    self.pts[0].dRel = dist
     self.pts[0].yRel = 0.
-    self.pts[0].vRel = msg["CmbbObjRelLong_V_Actl"]
+    self.pts[0].vRel = vel
 
   def _update_generic_steer_assist(self):
-    # Preserve source-owned camera leads with current health and distance gates.
+    # Preserve source-owned camera leads with current health, sentinel, and distance gates.
     msg = self.rcp.vl["Steer_Assist_Data"]
-    if not self.rcp.can_valid or msg["CmbbObjConfdnc_D_Stat"] <= 0 or msg["CmbbObjDistLong_L_Actl"] <= 0:
+    distance = msg["CmbbObjDistLong_L_Actl"]
+    y_rel = msg["CmbbObjDistLat_L_Actl"]
+    if (not self.rcp.can_valid or msg["CmbbObjConfdnc_D_Stat"] <= 0 or
+        distance <= 0 or distance >= 102.15 or y_rel >= 25.45):
       lost = self.pts.pop(0, None)
       if lost is not None:
         self.lost_point, self.lost_frames = lost, 0
@@ -339,8 +365,6 @@ class RadarInterface(RadarInterfaceBase):
         self.lost_point = None
         self.v_rel_history.clear()
       return
-    distance = msg["CmbbObjDistLong_L_Actl"]
-    y_rel = msg["CmbbObjDistLat_L_Actl"]
     velocity = msg["CmbbObjRelLong_V_Actl"]
     previous = self.pts.get(0)
     frames = 1
@@ -423,12 +447,28 @@ class RadarInterface(RadarInterfaceBase):
       self.pts.clear()
       self.points.clear()
       self.clusters.clear()
+      self.short_scan_seen = False
+      ret.errors.radarUnavailableTemporary = True
+      self.radar_unavailable_hold_frames = DELPHI_MRR_RADAR_UNAVAILABLE_HOLD_FRAMES
+      return True
+
+    # BluePilot: on CD6 Explorer/Aviator Delphi MRR, scan index un-freezes 0.6-0.9 s before valid
+    # detections return after Reverse -> Drive. Hold radarUnavailableTemporary to prevent glitches.
+    if self.radar_unavailable_hold_frames > 0:
+      self.radar_unavailable_hold_frames -= 1
+      self.pts.clear()
+      self.points.clear()
+      self.clusters.clear()
+      self.short_scan_seen = False
       ret.errors.radarUnavailableTemporary = True
       return True
 
-    # Use points with Doppler coverage of +-60 m/s, reduces similar points
-    if headerScanIndex not in (2, 3):
-      return False
+    # Use both scan pairs: (0, 1) [+-71 m/s Doppler] and (2, 3) [+-60 m/s Doppler] so radar
+    # publishes at 16.67 Hz (60 ms, matching ret.radarDelay) instead of 8.33 Hz (120 ms).
+    # Clear any partial-pair points at the start of each short-range scan (0 or 2).
+    if headerScanIndex in (0, 2):
+      self.points.clear()
+      self.short_scan_seen = True
 
     if DELPHI_MRR_RADAR_RANGE_COVERAGE[headerScanIndex] != int(self.rcp.vl["MRR_Header_SensorCoverage"]["CAN_RANGE_COVERAGE"]):
       self.scan_index_invalid_cnt += 1
@@ -466,9 +506,14 @@ class RadarInterface(RadarInterfaceBase):
 
         self.points.append([dRel, yRel * 2, distRate * 2])
 
-    # Cluster and publish using stored points once we've cycled through all 4 scan modes
-    if headerScanIndex != 3:
+    # Cluster and publish after each complete short+long scan pair (0->1 and 2->3) for 16.67 Hz cadence.
+    # Never publish an unpaired long-range scan (1 or 3 without a preceding 0 or 2) that would wipe <30 m tracks.
+    if headerScanIndex not in (1, 3):
       return False
+    if not self.short_scan_seen:
+      self.points.clear()
+      return False
+    self.short_scan_seen = False
 
     # Cluster points from this cycle against the centroids from the previous cycle
     prev_keys = [[p.dRel, p.yRel * 2, p.vRel * 2] for p in self.clusters]

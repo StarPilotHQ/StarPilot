@@ -21,6 +21,29 @@ class CarInterface(CarInterfaceBase):
   DRIVABLE_GEARS = (structs.CarState.GearShifter.low, structs.CarState.GearShifter.manumatic)
 
   @staticmethod
+  def get_lateral_body_dimensions(cp):
+    # Official OEM exterior body dimensions (width excl. mirrors, length, height) in meters
+    # for road-edge clearance bounding in Lane Centering across all 16 Ford & Lincoln platforms.
+    return {
+      CAR.LINCOLN_AVIATOR_MK2: (2.022, 5.062, 1.773),
+      CAR.FORD_EXPLORER_MK6: (2.004, 5.049, 1.778),
+      CAR.FORD_F_150_MK14: (2.029, 5.885, 1.961),
+      CAR.FORD_F_150_LIGHTNING_MK1: (2.032, 5.911, 1.989),
+      CAR.FORD_MUSTANG_MACH_E_MK1: (1.882, 4.714, 1.626),
+      CAR.FORD_EXPEDITION_MK4: (2.029, 5.334, 1.946),
+      CAR.LINCOLN_NAVIGATOR_MK4: (2.029, 5.334, 1.938),
+      CAR.FORD_RANGER_MK2: (1.918, 5.350, 1.890),
+      CAR.FORD_ESCAPE_MK4: (1.882, 4.585, 1.679),
+      CAR.FORD_ESCAPE_MK4_5: (1.882, 4.585, 1.679),
+      CAR.FORD_BRONCO_SPORT_MK1: (1.887, 4.387, 1.783),
+      CAR.FORD_MAVERICK_MK1: (1.844, 5.072, 1.745),
+      CAR.FORD_FOCUS_MK4: (1.825, 4.378, 1.452),
+      CAR.FORD_EDGE_MK2: (1.928, 4.796, 1.735),
+      CAR.FORD_MONDEO_MK5: (1.852, 4.871, 1.482),
+      CAR.FORD_TRANSIT_MK5: (2.065, 5.532, 2.093),
+    }.get(cp.carFingerprint)
+
+  @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed, *, faster_takeoffs=False):
     # PCM doesn't allow acceleration near cruise_speed,
     # so limit limits of pid to prevent windup
@@ -109,6 +132,7 @@ class CarInterface(CarInterfaceBase):
     ret.minSteerSpeed = 0.
 
     ret.autoResumeSng = ret.minEnableSpeed == -1.
-    ret.centerToFront = ret.wheelbase * 0.44
+    if candidate != CAR.LINCOLN_AVIATOR_MK2:
+      ret.centerToFront = ret.wheelbase * 0.44
 
     return ret

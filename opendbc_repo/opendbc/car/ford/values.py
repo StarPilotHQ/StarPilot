@@ -6,6 +6,7 @@ from enum import Enum, IntFlag
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms, uds
 from opendbc.car.lateral import CurvatureSteeringLimits
 from opendbc.car.structs import CarParams
+from opendbc.car.vin import is_valid_vin
 from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, LiveFwVersions, OfflineFwVersions, Request, StdQueries, p16
 
@@ -89,6 +90,8 @@ class FordCarDocs(CarDocs):
 
     if CP.carFingerprint in (CAR.FORD_F_150_MK14, CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_EXPEDITION_MK4):
       self.setup_video = "https://www.youtube.com/watch?v=MewJc9LYp9M"
+    elif CP.carFingerprint == CAR.LINCOLN_NAVIGATOR_MK4:
+      self.setup_video = "https://www.youtube.com/watch?v=CZsjGJOTj8E"
 
 
 @dataclass
@@ -164,13 +167,25 @@ class CAR(Platforms):
   FORD_EXPLORER_MK6 = FordPlatformConfig(
     [
       FordCarDocs("Ford Explorer 2020-24", hybrid=True),  # Hybrid: Limited and Platinum only
-      FordCarDocs("Lincoln Aviator 2020-24", "Co-Pilot360 Plus", plug_in_hybrid=True),  # Hybrid: Grand Touring only
     ],
     CarSpecs(mass=2050, wheelbase=3.025, steerRatio=16.8),
+  )
+  LINCOLN_AVIATOR_MK2 = FordPlatformConfig(
+    [
+      FordCarDocs("Lincoln Aviator 2020-24", "Co-Pilot360 Plus", plug_in_hybrid=True),  # Hybrid: Grand Touring only
+    ],
+    # 2020 Lincoln Aviator Reserve AWD (3.0L TT V6, CD6 / U611): ~2220 kg curb weight, ~52/48 weight balance
+    CarSpecs(mass=2220, wheelbase=3.025, steerRatio=16.8, centerToFrontRatio=0.48),
   )
   FORD_EXPEDITION_MK4 = FordCANFDPlatformConfig(
     [FordCarDocs("Ford Expedition 2022-24", "Co-Pilot360 Assist 2.0", hybrid=False)],
     CarSpecs(mass=2000, wheelbase=3.69, steerRatio=17.0),
+    dbc_dict={Bus.pt: 'ford_lincoln_base_pt', Bus.radar: RADAR.STEER_ASSIST_DATA},
+  )
+  LINCOLN_NAVIGATOR_MK4 = FordCANFDPlatformConfig(
+    [FordCarDocs("Lincoln Navigator 2022-23", "Lincoln Co-Pilot360 2.0")],
+    # Standard-wheelbase Navigator (2022-23); Navigator L has a longer wheelbase.
+    CarSpecs(mass=2742, wheelbase=3.1115, steerRatio=19.6),
     dbc_dict={Bus.pt: 'ford_lincoln_base_pt', Bus.radar: RADAR.STEER_ASSIST_DATA},
   )
   FORD_F_150_MK14 = FordCANFDPlatformConfig(
@@ -279,6 +294,15 @@ def match_fw_to_car_fuzzy(live_fw_versions: LiveFwVersions, vin: str, offline_fw
 
     # If all live ECUs pass all checks for candidate, add it as a match
     if valid_expected_ecus.issubset(valid_found_ecus):
+      if is_valid_vin(vin):
+        if candidate == CAR.LINCOLN_AVIATOR_MK2 and not vin.startswith("5LM"):
+          continue
+        if candidate == CAR.FORD_EXPLORER_MK6 and vin.startswith("5LM"):
+          continue
+        if candidate == CAR.LINCOLN_NAVIGATOR_MK4 and not vin.startswith("5LM"):
+          continue
+        if candidate == CAR.FORD_EXPEDITION_MK4 and vin.startswith("5LM"):
+          continue
       candidates.add(candidate)
 
   return candidates
@@ -354,6 +378,30 @@ DBC = CAR.create_dbc_map()
 # StarPilot's Ford families: openpilot longitudinal is an explicit choice on these, and AOL, the stock
 # cruise switch and the cluster/radar handling key off the family rather than a safety-param profile
 FORD_CLASSIC_CARS = frozenset({CAR.FORD_BRONCO_SPORT_MK1, CAR.FORD_ESCAPE_MK4, CAR.FORD_FOCUS_MK4,
-                               CAR.FORD_MAVERICK_MK1, CAR.FORD_EXPLORER_MK6})
-FORD_CANFD_CARS = frozenset({CAR.FORD_ESCAPE_MK4_5, CAR.FORD_EXPEDITION_MK4, CAR.FORD_F_150_MK14,
-                             CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_RANGER_MK2, CAR.FORD_MUSTANG_MACH_E_MK1})
+                               CAR.FORD_MAVERICK_MK1, CAR.FORD_EXPLORER_MK6, CAR.LINCOLN_AVIATOR_MK2})
+FORD_CANFD_CARS = frozenset({CAR.FORD_ESCAPE_MK4_5, CAR.FORD_EXPEDITION_MK4, CAR.LINCOLN_NAVIGATOR_MK4,
+                             CAR.FORD_F_150_MK14, CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_RANGER_MK2,
+                             CAR.FORD_MUSTANG_MACH_E_MK1})
+# Shared CD6 RWD/AWD platform (U611 Lincoln Aviator MK2 & U625 Ford Explorer MK6):
+# identical Nexteer T3T6 PSCM FW, Delphi MRR radar, 3.025 m wheelbase, 16.8 steer ratio, and 10R60 transmission.
+FORD_CD6_CARS = frozenset({CAR.FORD_EXPLORER_MK6, CAR.LINCOLN_AVIATOR_MK2})
+# Forensically verified Nexteer RH850 T3T6 & CD6 REPS platforms (Ford T3T6 firmware + PSCM 14D003 FW):
+# CD6 (L1MC/M1MC/P1MC/R1MC), P702 F-150 (ML3V/MB3C), P702E Lightning (NL38/RL38),
+# U553 Expedition & U554 Navigator (NL14), and T6/P703 Ranger (NB3C/RB3C/NL14).
+# Excludes C2 (Escape/Bronco Sport/Focus/Maverick), GE1 (Mach-E), CD4 (Edge/Mondeo), and V363 (Transit).
+FORD_NEXTEER_T3T6_CD6_CARS = frozenset({
+  CAR.LINCOLN_AVIATOR_MK2,
+  CAR.FORD_EXPLORER_MK6,
+  CAR.FORD_F_150_MK14,
+  CAR.FORD_F_150_LIGHTNING_MK1,
+  CAR.FORD_EXPEDITION_MK4,
+  CAR.LINCOLN_NAVIGATOR_MK4,
+  CAR.FORD_RANGER_MK2,
+})
+# All-electric single-speed Ford platforms (no automatic transmission shift schedule).
+FORD_EV_CARS = frozenset({
+  CAR.FORD_MUSTANG_MACH_E_MK1,
+  CAR.FORD_F_150_LIGHTNING_MK1,
+})
+# All angle/curvature-steering Ford & Lincoln platforms (0x3D3 / 0x3D6), explicitly excluding LKA_STEERING (Transit MK5).
+FORD_ANGLE_CARS = frozenset(car for car in CAR if not (int(car.config.flags) & int(FordFlags.LKA_STEERING)))

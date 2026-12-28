@@ -46,6 +46,10 @@ def choices() -> tuple[VehicleChoice, ...]:
       label = "Subaru Crosstrek 2018-19"
     elif platform == "HYUNDAI_ELANTRA_HEV_2024":
       label = "Hyundai Elantra Hybrid 2024-2026"
+    elif platform == "LINCOLN_AVIATOR_MK2":
+      label = "Lincoln Aviator 2020-24"
+    elif platform == "LINCOLN_NAVIGATOR_MK4":
+      label = "Lincoln Navigator 2022-23"
     elif platform == "HYUNDAI_TUCSON_4TH_GEN":
       label = "Hyundai Tucson 2022-24"
     result.append(VehicleChoice(platform, make, label))
