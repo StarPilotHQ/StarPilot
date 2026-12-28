@@ -88,6 +88,9 @@ class ProjectionPrimeState:
     except (TypeError, ValueError):
       return False
 
+  def get_pairing_url(self) -> str:
+    raise RuntimeError('Pairing requires the live device')
+
   def start(self) -> None:
     pass
 

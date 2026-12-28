@@ -4,7 +4,8 @@ import requests
 import threading
 import time
 
-from openpilot.common.api import api_get
+from openpilot.common.api import Api, api_get
+from openpilot.starpilot.connect.provider import active_provider
 from openpilot.common.params import Params
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
@@ -100,6 +101,18 @@ class PrimeState:
         self.set_provider(provider, email)
     except Exception as e:
       cloudlog.error(f"Failed to fetch pairing provider: {e}")
+
+  def get_pairing_url(self) -> str:
+    provider = active_provider()
+    if provider.name not in ('comma', 'konik'):
+      raise RuntimeError('Cloud provider is unavailable')
+    try:
+      dongle_id = self._params.get("DongleId") or ""
+      token = Api(dongle_id).get_token({'pair': True})
+    except Exception:
+      cloudlog.exception("Failed to get pairing token")
+      token = ""
+    return f"{provider.web}/?pair={token}"
 
   def set_type(self, prime_type: PrimeType) -> None:
     with self._lock:
