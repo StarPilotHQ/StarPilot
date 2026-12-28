@@ -14,6 +14,8 @@ from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
 SERVICE = 'starpilotNavigation'
 MAX_AGE_NS = 2_500_000_000
 NAVIGATION_BRAKE_MAGNITUDE = 1.0
+# A turn announced late, or reached too fast, may brake harder than a planned approach to still make the turn speed.
+NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE = 1.5
 TARGET_MPH = {'uturn': 5., 'sharpLeft': 10., 'sharpRight': 10., 'left': 14., 'right': 14.}
 # A model that is being fed the route slows for the turn itself; these only catch a turn it missed.
 MODEL_GUIDED_MPH = TARGET_MPH | {'sharpLeft': 14., 'sharpRight': 14., 'left': 20., 'right': 20.}

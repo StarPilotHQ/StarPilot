@@ -295,8 +295,8 @@ def test_native_navigation_approach_has_braking_capacity_without_changing_cruise
              patch.object(module, 'get_cruise_accel', wraps=module.get_cruise_accel) as cruise:
           planner.update(frame, now_ns=now, drive_id=DRIVE, traffic_mode=False, global_braking_response=response)
         if guided:
-          assert cruise.call_args.kwargs['base_brake_floor'] <= -1.
-          assert planner.a_cruise >= -max(1., {'sport': 2.4, 'standard': 1.2}.get(response, 0.))
+          assert cruise.call_args.kwargs['base_brake_floor'] <= -1.5
+          assert planner.a_cruise >= -max(1.5, {'sport': 2.4, 'standard': 1.2}.get(response, 0.))
         else:
           assert cruise.call_args.kwargs['base_brake_floor'] == -{None: .5, 'eco': .6, 'standard': 1.2, 'sport': 2.4}[response]
 
@@ -663,3 +663,34 @@ def test_auto_drive_does_not_speed_up_close_to_the_turn(sm, corolla, distance, v
   ceiling = cruise_ceiling(sm, CP, NOW, 30., auto_drive=True)
   assert ceiling == pytest.approx(min(profile, expected) if expected is not None else profile)
   assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(turn_speed(nav.instruction, 0.))
+
+
+def test_a_late_turn_may_brake_harder_than_a_planned_approach_on_every_car():
+  from unittest.mock import patch
+  from opendbc.car.honda.interface import CarInterface as Honda
+  from opendbc.car.honda.values import CAR as HONDA
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  from opendbc.car.toyota.interface import CarInterface as Toyota
+  from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
+  from openpilot.selfdrive.controls.lib import longitudinal_planner as module
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame, NOW as FRAME_NOW, DRIVE
+  hybrid = Toyota.get_non_essential_params(TOYOTA.TOYOTA_COROLLA_TSS2)
+  hybrid.flags |= int(ToyotaFlags.HYBRID)
+  cars = (Toyota.get_non_essential_params(TOYOTA.TOYOTA_COROLLA_TSS2), hybrid, Hyundai.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6),
+          Honda.get_non_essential_params(HONDA.HONDA_CIVIC))
+  for cp in cars:
+    cp.openpilotLongitudinalControl = True
+    for ceiling, floor in ((10., -1.5), (19.4, -.6)):
+      planner = module.LongitudinalPlanner(cp, init_v=20.)
+      lowest = 0.
+      for tick in range(60):
+        frame = Frame()
+        now = FRAME_NOW + tick * 50_000_000
+        frame['carState'].vEgo = 20.
+        frame['carState'].gearShifter = 'drive'
+        frame.logMonoTime = dict.fromkeys(frame, now)
+        with patch.object(module, 'navigation_ceiling', return_value=ceiling):
+          planner.update(frame, now_ns=now, drive_id=DRIVE, traffic_mode=False)
+        lowest = min(lowest, float(planner.a_cruise))
+      assert lowest == pytest.approx(floor, abs=1e-6)

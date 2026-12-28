@@ -28,7 +28,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDX
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.navigation.intent import NAVIGATION_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
+from openpilot.starpilot.navigation.intent import NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
 from openpilot.starpilot.car.tesla.preap_adaptive import startup_owner as preap_adaptive_owner
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop, planner_cost_owner, far_follow_owner
@@ -46,8 +46,6 @@ from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_targ
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
-from openpilot.starpilot.longitudinal.corolla_approach import (curve_brake_magnitude as corolla_curve_brake,
-                                                              navigation_brake_magnitude as corolla_navigation_brake)
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
@@ -60,6 +58,7 @@ A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
 J_CRUISE_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MIN = -0.5
+A_CURVE_MIN = -1.2
 A_FORCE_DECEL_MIN = -1.2
 CRUISE_ACCEL_RESPONSE_TIME = 2.0
 MODEL_Y_SPEED_STEP_JERK = 0.25
@@ -196,8 +195,6 @@ class LongitudinalPlanner:
     self.last_cruise_ceiling_status = "absent"
     self.last_curve_ceiling_status = "absent"
     self.last_curve_ceiling_applied = False
-    self.curve_brake_magnitude = corolla_curve_brake(CP) or abs(A_CRUISE_MIN)
-    self.navigation_brake_magnitude = corolla_navigation_brake(CP) or NAVIGATION_BRAKE_MAGNITUDE
     self.profile_smoother = ProfileSmoother()
     self.last_profile: AppliedProfile | None = None
     self.force_stop_plan = StopPlan()
@@ -502,15 +499,15 @@ class LongitudinalPlanner:
     elif curve.effective_mps is not None and cruise_profile is not None:
       # Curve approach retains native braking when the saved cruise response is softer.
       cruise_profile = replace(cruise_profile, cruise_brake_magnitude=max(cruise_profile.cruise_brake_magnitude,
-                                                                          self.curve_brake_magnitude))
+                                                                          abs(A_CURVE_MIN)))
     if curve.effective_mps is not None:
-      global_floor = min(global_floor, -self.curve_brake_magnitude)
+      global_floor = min(global_floor, A_CURVE_MIN)
     if navigation_target is not None and not force_decel:
       # A later turn approach must remain reachable with a soft cruise profile.
-      global_floor = min(global_floor, -self.navigation_brake_magnitude)
+      global_floor = min(global_floor, -NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE)
       if cruise_profile is not None:
         cruise_profile = replace(cruise_profile, cruise_brake_magnitude=max(cruise_profile.cruise_brake_magnitude,
-                                                                          self.navigation_brake_magnitude))
+                                                                          NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE))
     if selected_acceleration is not None and cruise_profile is not None:
       # The selected curve owns acceleration; following/jerks retain their owner.
       cruise_profile = replace(cruise_profile, acceleration_max=selected_acceleration)
