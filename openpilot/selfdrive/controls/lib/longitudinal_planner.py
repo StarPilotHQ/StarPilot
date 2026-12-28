@@ -58,7 +58,6 @@ A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
 J_CRUISE_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MIN = -0.5
-A_CURVE_MIN = -1.2
 A_FORCE_DECEL_MIN = -1.2
 CRUISE_ACCEL_RESPONSE_TIME = 2.0
 MODEL_Y_SPEED_STEP_JERK = 0.25
@@ -499,9 +498,9 @@ class LongitudinalPlanner:
     elif curve.effective_mps is not None and cruise_profile is not None:
       # Curve approach retains native braking when the saved cruise response is softer.
       cruise_profile = replace(cruise_profile, cruise_brake_magnitude=max(cruise_profile.cruise_brake_magnitude,
-                                                                          abs(A_CURVE_MIN)))
+                                                                          abs(A_CRUISE_MIN)))
     if curve.effective_mps is not None:
-      global_floor = min(global_floor, A_CURVE_MIN)
+      global_floor = min(global_floor, A_CRUISE_MIN)
     if navigation_target is not None and not force_decel:
       # A later turn approach must remain reachable with a soft cruise profile.
       global_floor = min(global_floor, -NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE)
