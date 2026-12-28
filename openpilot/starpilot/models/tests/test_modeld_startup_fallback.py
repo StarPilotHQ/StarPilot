@@ -164,7 +164,7 @@ def test_observed_availability_and_big_eligibility(monkeypatch, present, cable, 
   params = Mock()
   env: dict = {"chestnut_present": Mock(return_value=present), "cable_connected": Mock(return_value=cable), "usb_host_connected": Mock(return_value=False),
          "chestnut_compiled": Mock(return_value=compiled), "Params": lambda: params,
-         "jetlink_adapter": SimpleNamespace(link_on=lambda: link)}
+         "jetlink_adapter": SimpleNamespace(holds_port=lambda: link)}
   execute(body[start:end], env)
   available = present or (cable and not link)
   manager.resolve_runtime.assert_called_once_with(chestnut_available=available, randomize=True)

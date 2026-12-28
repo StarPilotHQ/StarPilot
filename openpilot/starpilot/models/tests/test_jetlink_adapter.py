@@ -2,7 +2,7 @@ import ast
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -46,6 +46,71 @@ def test_interface_keys():
   # choice a fresh Jetson gets the Jetlink app's or jetlink's default, and a newer app choice is written back here
   assert op.keys.big_model == "JetlinkModel"
   assert op.keys.catalog is None and op.keys.select is None
+  assert op.keys.fetch == "JetlinkFetch"
+
+
+def test_a_params_library_without_the_download_key_only_hides_the_download():
+  from openpilot.common.params import UnknownKeyName
+  old = Mock(check_key=Mock(side_effect=UnknownKeyName(b"JetlinkFetch")), put=Mock(side_effect=UnknownKeyName),
+             remove=Mock(side_effect=UnknownKeyName), get=Mock(side_effect=UnknownKeyName))
+  op = adapter.adapter()
+  with patch.object(type(op), "_params", lambda self: old):
+    op.put(op.keys.fetch, {"state": "downloading"})
+    op.remove(op.keys.fetch)
+    assert op.get(op.keys.fetch) is None
+    old.put.assert_not_called()
+    old.remove.assert_not_called()
+    # any other missing key is still an error
+    with pytest.raises(UnknownKeyName):
+      op.put(op.keys.progress, {})
+
+
+def test_the_download_key_reaches_the_params():
+  op = adapter.adapter()
+  op.put(op.keys.fetch, {"state": "offline"}, block=True)
+  assert op.get(op.keys.fetch) == {"state": "offline"}
+  op.remove(op.keys.fetch)
+  assert op.get(op.keys.fetch) is None
+
+
+class FakeCameraClient:
+  streams: set[int] = set()
+  connects = True
+
+  def __init__(self, name, stream, conflate):
+    self.args = (name, stream, conflate)
+
+  @classmethod
+  def available_streams(cls, name, block):
+    return cls.streams
+
+  def connect(self, blocking):
+    return self.connects
+
+
+def camera_clients(streams, legacy=True, connects=True):
+  fake = type("Client", (FakeCameraClient,), {"streams": streams, "connects": connects})
+  with patch("openpilot.starpilot.models.runtime_bridge.runtime.selected_legacy", return_value=legacy), \
+       patch("msgq.visionipc.VisionIpcClient", fake), patch.object(adapter, "CAMERA_CONNECT_S", 0.):
+    return adapter.adapter().camera_clients()
+
+
+def test_the_early_warp_reads_the_cameras_modeld_pairs():
+  from openpilot.cereal.visionipc import VisionStreamType
+  narrow, wide = VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD
+  main, extra = camera_clients({narrow, wide})
+  assert (main.args, extra.args) == (("camerad", narrow, True), ("camerad", wide, True))
+  main, extra = camera_clients({wide})  # one road camera: the same client twice, as modeld reuses its buffer
+  assert main is extra and main.args == ("camerad", wide, True)
+  assert camera_clients(set()) is None
+  assert camera_clients({narrow, wide}, connects=False) is None
+
+
+def test_no_early_warp_through_the_small_models_warp():
+  # off legacy9d the link's warp is the small model's JIT, which a hand-back may run while an early frame is in it
+  with patch("msgq.visionipc.VisionIpcClient", side_effect=AssertionError("no cameras for it")):
+    with patch("openpilot.starpilot.models.runtime_bridge.runtime.selected_legacy", return_value=False):
+      assert adapter.adapter().camera_clients() is None
 
 
 def test_guard_answers_link_off_without_a_usable_jetlink():
@@ -66,6 +131,18 @@ def test_guard_answers_link_off_without_a_usable_jetlink():
     assert hooks.shutdown_step(True) and not hooks.shutdown_step(False)
   finally:
     adapter.hooks.cache_clear()
+
+
+@pytest.mark.parametrize("mode,on,port", [(None, False, False), ("0", False, False), ("1", True, True), ("2", True, True),
+                                         ("3", True, False), ("4", False, False), ("", False, False)])
+def test_the_setting(monkeypatch, tmp_path, mode, on, port):
+  # 3 is Wi-Fi to an iPhone's hotspot: the link is on, and the comma's USB-C port is free
+  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
+  monkeypatch.setenv("OPENPILOT_PREFIX", "jetlink-test")
+  (tmp_path / "jetlink-test").mkdir()
+  if mode is not None:
+    (tmp_path / "jetlink-test/JetlinkMode").write_text(mode)
+  assert (adapter.link_on(), adapter.holds_port()) == (on, port)
 
 
 @pytest.mark.parametrize("mode", [None, "0", "1"])

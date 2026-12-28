@@ -194,7 +194,7 @@ def test_coherent_allocation_requires_both_kernel_flags_before_replacing_output(
   from jetlink.openpilot.warp import COHERENT_WRITEBACK, make_coherent
   memory = NS(meta=[NS(flags=COHERENT_WRITEBACK if accepted else 0)])
   device = NS(_gpu_alloc=Mock(return_value=memory), _gpu_free=Mock())
-  buffer = Mock(device="QCOM", nbytes=384)
+  buffer = Mock(device="QCOM", nbytes=384, _base=None)
   with patch("tinygrad.device.Device", {"QCOM": device}):
     if accepted:
       make_coherent(buffer)

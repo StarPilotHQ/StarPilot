@@ -15,6 +15,10 @@ LATENCY_FRESH_S = 3.
 RUNNING = {'ready': 'ready', 'joining': 'connecting', 'retrying': 'connecting'}
 # progress codes (jetlink.openpilot.status.PROGRESS_CODES) while the big model is fetched or built
 BUILDING = ('downloading', 'download', 'upload', 'patch', 'parse', 'convert', 'compile', 'build')
+# the other states of the comma's own download (jetlink.openpilot.fetch), as a progress code and its line
+DOWNLOAD_STATES = {'verifying': ('downloading', 'checking the download'), 'retrying': ('download_stalled', 'download stalled, retrying'),
+                   'offline': ('offline', 'waiting for internet to download the model'),
+                   'failed': ('download_failed', 'download failed, retrying later')}
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,20 @@ def read_latency(path=LATENCY_RECORD) -> float | None:
     return None
 
 
+def download_progress(status) -> dict:
+  """The comma's own download of the picked model (jetlink's Status.fetch) as a progress record in jetlink's codes, or
+  {}. It runs beside the link, driving too, so jetlink keeps it apart from Status.progress."""
+  fetch = getattr(status, 'fetch', None)
+  if not isinstance(fetch, dict):
+    return {}
+  got, total = fetch.get('got') or 0, fetch.get('total') or 0
+  progress = {'frac': got / total if total else 0., 'args': {'got_mb': got >> 20, 'total_mb': total >> 20}}
+  if fetch.get('state') == 'downloading':
+    return {**progress, 'code': 'downloading', 'msg': f"downloading {got >> 20} of {total >> 20} MB"}
+  code, msg = DOWNLOAD_STATES.get(fetch.get('state'), DOWNLOAD_STATES['failed'])
+  return {**progress, 'code': code, 'msg': msg}
+
+
 def read_status() -> JetlinkStatus:
   from openpilot.starpilot.models.jetlink_adapter import hooks, link_on
   if not link_on():
@@ -73,19 +91,20 @@ def read_status() -> JetlinkStatus:
     return JetlinkStatus(state='unavailable')
   if not status.enabled:
     return JetlinkStatus()  # a Chestnut is fitted
-  device = 'iPhone' if status.mode == 'ios' else 'Computer'
+  device = 'iPhone' if status.mode in ('ios', 'wifi') else 'Computer'
   port = status.port_state if status.port_state in ('connected', 'device') else None
   raw_model = getattr(status, 'active_model', None) or getattr(status, 'model', None)
   model = raw_model if isinstance(raw_model, str) else ''
-  if not status.present:
+  # over Wi-Fi nothing is on the port, and only modeld's record says a phone answers
+  if not status.present and not (status.mode == 'wifi' and status.running in ('ready', 'running')):
     return JetlinkStatus(device, 'disconnected', port=port, model=model)
   if status.active:
     return JetlinkStatus(device, 'active', read_latency(), port, model=model)
   if status.reason:
     return JetlinkStatus(device, 'unavailable', port=port, model=model)
-  progress = status.progress if isinstance(status.progress, dict) else {}  # only while provisioning or joining
+  codes = [record.get('code') for record in (status.progress, download_progress(status)) if isinstance(record, dict)]
   return JetlinkStatus(device, RUNNING.get(status.running, 'ready' if status.ready else 'connected'), port=port,
-                       offer=status.running == 'ready', building=not status.ready and progress.get('code') in BUILDING,
+                       offer=status.running == 'ready', building=not status.ready and any(code in BUILDING for code in codes),
                        model=model)
 
 

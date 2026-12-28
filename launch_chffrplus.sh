@@ -175,6 +175,8 @@ function launch {
 
   # hardware specific init
   if [ -f /AGNOS ]; then
+    # with Jetlink on, draw nothing from its USB-C port from boot; its owner starts about 20 s later
+    sudo -n bash jetlink/comma/jetlink-root.sh boot /data/params/d/JetlinkMode &
     agnos_init || return $?
     if ! "$DIR/scripts/install_boot_logo.sh"; then
       echo "StarPilot boot image update failed; continuing startup."

@@ -103,7 +103,7 @@ def jetlink_blocker() -> str:
   try:
     from openpilot.common.params import Params
     mode = Params().get("JetlinkMode")
-    if type(mode) is int and mode in (1, 2, 3):
+    if type(mode) is int and mode in (1, 2):  # over Wi-Fi (3) Jetlink leaves the port alone
       return "Turn off Jetlink to use wired Android Auto"
   except Exception:
     pass

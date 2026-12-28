@@ -50,6 +50,13 @@ def test_off_reads_nothing_of_jetlink():
   ({'running': 'ready', 'model': 'ResFit', 'active_model': None},
    JetlinkStatus('Computer', 'ready', port='connected', offer=True, model='ResFit')),
   ({'enabled': False}, JetlinkStatus()),
+  # the comma's own download runs beside the link's progress
+  ({'progress': {'code': 'connecting'}, 'fetch': {'state': 'downloading', 'got': 1, 'total': 2}},
+   JetlinkStatus('Computer', 'connected', port='connected', building=True)),
+  ({'fetch': {'state': 'offline', 'got': 0, 'total': 2}}, JetlinkStatus('Computer', 'connected', port='connected')),
+  # over Wi-Fi the port is empty, and modeld's record says whether a phone answers
+  ({'mode': 'wifi', 'present': False, 'port_state': 'empty', 'running': 'running', 'active': True}, JetlinkStatus('iPhone', 'active', 24.6)),
+  ({'mode': 'wifi', 'present': False, 'port_state': 'empty', 'running': 'joining'}, JetlinkStatus('iPhone', 'disconnected')),
 ])
 def test_states(kw, expected):
   assert read(status(**kw)) == expected

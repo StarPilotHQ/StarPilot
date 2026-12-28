@@ -18,6 +18,12 @@ AOL_AXES = ("desiredLateral", "desiredLongitudinal", "lateralActive", "longitudi
 # how long after AOL's reader is built an intent not yet heard counts as armed: its first polls run before the
 # subscription connects, though card publishes the intent at 100 Hz
 AOL_GRACE_S = 1.
+# how long the early warp's camera clients may take to connect; without them each frame is warped as modeld brings it
+CAMERA_CONNECT_S = 5.
+# JetlinkMode's values with the link on, and those that take the comma's USB-C port: Wi-Fi to an iPhone's hotspot (3),
+# set over SSH only, leaves the port alone
+LINK_ON = ("1", "2", "3")
+PORT_MODES = ("1", "2")
 # CatalogModelState's per-frame camera input, not history
 FRAME_INPUTS = ("mapped_gpu_image",)
 
@@ -69,7 +75,7 @@ def _adapter_class():
     # sizes it, jetlink writes a newer choice made in its app into it, and with none runs the app's choice or its
     # default model
     KEYS = Keys(link="JetlinkMode", offroad="IsOffroad", progress="JetlinkProgress", spec="JetlinkSpec",
-                big_model="JetlinkModel", charge_phone="JetlinkChargePhone")
+                big_model="JetlinkModel", charge_phone="JetlinkChargePhone", fetch="JetlinkFetch")
     IN_CONTROL_SERVICES = ("carControl", "selfdriveState")
     _aol = None
     _aol_since = 0.
@@ -78,7 +84,19 @@ def _adapter_class():
       from openpilot.starpilot.models.manager import ROOT
       return ROOT
 
+    def _registered(self, key) -> bool:
+      # A prebuilt params library not yet regenerated lacks JetlinkFetch: the comma's download of a model then runs
+      # unseen, instead of logging a failed write at every percent. The guard can go once the library knows the key.
+      from openpilot.common.params import UnknownKeyName
+      try:
+        self._params().check_key(key)
+      except UnknownKeyName:
+        return False
+      return True
+
     def put(self, key, value, *, block=False):
+      if key == self.KEYS.fetch and not self._registered(key):
+        return
       super().put(key, value, block=block)
       # the Jetson has built this model's engine, so the comma's copy of its ONNX is no longer needed
       if key == self.KEYS.spec and isinstance(value, dict) and value.get("ready") is True:
@@ -86,6 +104,10 @@ def _adapter_class():
           drop_comma_copy(self.model_root(), value.get("sha256"))
         except OSError:
           self.log.exception("jetlink: could not remove the comma's copy of the built model")
+
+    def remove(self, key):
+      if key != self.KEYS.fetch or self._registered(key):
+        super().remove(key)
 
     def engaged(self, sm) -> bool:
       # openpilot, or aol_in_control(); Stock.in_control() answers True if this raises. AOL's reader is built and
@@ -119,6 +141,30 @@ def _adapter_class():
       self.log.warning("jetlink: the link sends the small model's warp (%s, %d bytes a frame, %s)",
                        small.camera_warp_descriptor.output_shape, warp.output.nbytes, warp.sending)
       return warp
+
+    def camera_clients(self):
+      # The cameras as modeld pairs them, for Jetlink to warp and send each frame before camerad publishes it. Only
+      # with a warp of the link's own (model_warp's None): off legacy9d it shares the small model's JIT, and a
+      # hand-back can run that model while an early frame is still in it.
+      from openpilot.starpilot.models.runtime_bridge.runtime import selected_legacy
+      if not selected_legacy():
+        return None
+      from msgq.visionipc import VisionIpcClient
+      from openpilot.cereal.visionipc import VisionStreamType
+      available = VisionIpcClient.available_streams("camerad", False)
+      if not available:
+        return None
+      streams = [VisionStreamType.VISION_STREAM_WIDE_ROAD]
+      if VisionStreamType.VISION_STREAM_NARROW_ROAD in available:
+        streams.insert(0, VisionStreamType.VISION_STREAM_NARROW_ROAD)
+      clients = [VisionIpcClient("camerad", stream, True) for stream in streams]
+      deadline = time.monotonic() + CAMERA_CONNECT_S
+      for client in clients:
+        while not client.connect(False):
+          if time.monotonic() > deadline:
+            return None
+          time.sleep(0.05)
+      return clients[0], clients[-1]
 
     def small_reset(self, small):
       # Clear history in place so the captured model keeps the same GPU buffers.
@@ -177,16 +223,25 @@ def main():
   _adapter_class().main()
 
 
-def link_on() -> bool:
+def _setting() -> str:
   """The Jetlink setting, read as a file, so it works with no jetlink at all."""
   prefix = os.environ.get("OPENPILOT_PREFIX", "")
   root = os.environ.get("PARAMS_ROOT") or ("/data/params" if os.path.isfile("/AGNOS") else
                                            os.path.expanduser(f"~/.comma{prefix}/params"))
   try:
     with open(os.path.join(root, os.environ.get("OPENPILOT_PREFIX", "d"), "JetlinkMode")) as f:
-      return f.read().strip() in ("1", "2")
+      return f.read().strip()
   except OSError:
-    return False
+    return ""
+
+
+def link_on() -> bool:
+  return _setting() in LINK_ON
+
+
+def holds_port() -> bool:
+  """Does the link take the comma's USB-C port?"""
+  return _setting() in PORT_MODES
 
 
 def coherent_warp():
