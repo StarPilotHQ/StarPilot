@@ -178,6 +178,8 @@ class GalaxyAccessFlow:
     self._url_next_check = now + 1.0
     if self._wifi_manager is None:
       self._wifi_manager = WifiManager()
+      self._wifi_manager.set_active(False)
+    self._wifi_manager.process_callbacks()
     self._url_cache = connection_url(self._wifi_manager.ipv4_address)
     return self._url_cache
 
