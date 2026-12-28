@@ -1,4 +1,3 @@
-from typing import Any
 import json
 import os
 import subprocess
@@ -8,10 +7,10 @@ import time
 
 import pytest
 
-from openpilot.starpilot.system.starport import car_interface, network
+from openpilot.starpilot.system.starport import car_interface
 from openpilot.starpilot.system.starport.bootstrap import WifiCredentials
 from openpilot.starpilot.system.starport.car_interface import DedicatedInterface, DedicatedLease
-from openpilot.starpilot.system.starport.network import DedicatedUnavailable, JoinTimeout, NetworkError, NetworkLease
+from openpilot.starpilot.system.starport.network import DedicatedUnavailable, JoinTimeout, NetworkError
 
 
 class Log:
@@ -292,132 +291,6 @@ def test_session_stop_cancels_a_slow_aa0_setup():
   assert "wifi_dedicated_unavailable" not in log.names()
 
 
-class FakeNM:
-  def __init__(self, devices=None, autoconnect=True, overlap=False, appears_after=0, state=30):
-    self.devices = devices if devices is not None else {"/dev/wlan0": "wlan0", "/dev/aa0": "aa0"}
-    self.state = state
-    self.autoconnect = autoconnect
-    self.overlap = overlap
-    self.appears_after = appears_after  # GetDevices calls before NetworkManager lists aa0
-    self.calls = []
-    self.set = []
-
-  def call(self, path, interface, member, signature=None, body=(), timeout=10.0):
-    self.calls.append(member)
-    if member == "GetDevices":
-      if self.appears_after:
-        self.appears_after -= 1
-        return [[path for path, name in self.devices.items() if name != "aa0"]]
-      return [list(self.devices)]
-    if member == "AddAndActivateConnection2":
-      return ["/settings/aa", "/active/aa"]
-    if member == "GetSettings":
-      return [{"connection": {"id": ("s", "home")}}]
-    return []
-
-  def get(self, path, interface, name):
-    if name == "Interface":
-      return self.devices[path]
-    if name == "Ip4Config":
-      return {"/active/aa": "/ip4/aa", "/dev/aa0": "/ip4/aa", "/dev/wlan0": "/ip4/home"}.get(path, "/")
-    if name == "AddressData":
-      if path == "/ip4/home":
-        return [{"address": ("s", "192.168.180.40" if self.overlap else "192.168.35.249"), "prefix": ("u", 24)}]
-      return [{"address": ("s", "192.168.180.183"), "prefix": ("u", 24)}]
-    if name == "Frequency":
-      return 5745 if path == "/ap/aa0" else 2437
-    if name == "Strength":
-      return 55
-    return {"WirelessEnabled": True, "DeviceType": 2, "ActiveConnection": "/active/home", "State": self.state if path.startswith("/dev") else 2,
-            "Autoconnect": self.autoconnect, "Connection": "/settings/home", "ActiveAccessPoint": "/ap/" + path.rsplit("/", 1)[-1]}[name]
-
-  def set_property(self, path, interface, name, signature, value):
-    self.set.append((path, name, value))
-    self.autoconnect = value
-
-
-def nm_lease(nm, dedicated=True, monkeypatch=None):
-  lease: Any = NetworkLease(Log(), "aa0", dedicated=dedicated)
-  lease._call, lease._get, lease._set = nm.call, nm.get, nm.set_property
-  lease._delete_stale_profiles = lambda: None  # test double
-  lease.router = type("R", (), {"close": lambda self: None})()
-  return lease
-
-
-def test_dedicated_network_lease_leaves_home_wifi_alone(monkeypatch):
-  nm = FakeNM(autoconnect=False)
-  lease = nm_lease(nm)
-  assert lease.acquire(credentials(), timeout=2.0) == "192.168.180.183"
-  assert lease.previous_connection == ""
-  lease.release(restore=True)
-  assert "ActivateConnection" not in nm.calls
-
-
-def test_dedicated_network_lease_turns_off_autoconnect_before_joining():
-  nm = FakeNM(autoconnect=True)
-  lease = nm_lease(nm)
-  lease.acquire(credentials(), timeout=2.0)
-  assert nm.set == [("/dev/aa0", "Autoconnect", False)]
-  assert nm.calls.index("AddAndActivateConnection2") > 0
-  joined = dict(lease.log.events)["wifi_joined"]
-  assert joined["freq"] == 5745 and joined["wlan0_freq"] == 2437 and joined["wlan0_state"] == 30
-
-
-def test_dedicated_network_lease_waits_for_networkmanager_to_list_aa0(monkeypatch):
-  monkeypatch.setattr(time, "sleep", lambda _: None)
-  nm = FakeNM(autoconnect=False, appears_after=3)
-  lease = nm_lease(nm)
-  lease.prepare_device()
-  assert lease.device_path == "/dev/aa0" and lease.device_ready
-  assert "wifi_scan_requested" in lease.log.names()  # aa0 learns the car's access point before the join
-  lease.acquire(credentials(), timeout=2.0)
-  assert nm.calls.count("AddAndActivateConnection2") == nm.calls.count("RequestScan") == 1
-  assert nm.calls.index("RequestScan") < nm.calls.index("AddAndActivateConnection2")
-
-
-def test_dedicated_network_lease_never_falls_back_to_another_device(monkeypatch):
-  monkeypatch.setattr(network, "DEVICE_READY_TIMEOUT_S", 0.3)
-  nm = FakeNM(devices={"/dev/wlan0": "wlan0"}, autoconnect=False)
-  lease = nm_lease(nm)
-  with pytest.raises(DedicatedUnavailable):
-    lease.acquire(credentials(), timeout=2.0)
-  assert lease.interface == "aa0" and "wifi_retry_without_bssid" not in lease.log.names()
-
-
-def test_dedicated_network_lease_rejects_overlapping_subnet_without_a_second_join():
-  nm = FakeNM(autoconnect=False, overlap=True)
-  lease = nm_lease(nm)
-  with pytest.raises(DedicatedUnavailable, match="overlaps"):
-    lease.acquire(credentials(), timeout=2.0)
-  assert "wifi_subnet_overlap" in lease.log.names()
-  assert nm.calls.count("AddAndActivateConnection2") == 1
-
-
-@pytest.mark.parametrize("state, held, disconnected", [(30, True, False), (120, True, False), (50, True, True), (100, False, False)])
-def test_hold_autoconnect_on_lost_home_wifi(tmp_path, state, held, disconnected):
-  nm = FakeNM(state=state)
-  lease: Any = NetworkLease(Log(), "wlan0")
-  lease._call, lease._get, lease._set = nm.call, nm.get, nm.set_property
-  lease.router = type("R", (), {"close": lambda self: None})()
-  lease.marker = tmp_path / "paused.json"
-  lease.rejoin_marker = tmp_path / "rejoin.json"
-  assert lease.hold_autoconnect() is held
-  assert ("Disconnect" in nm.calls) is disconnected
-  assert nm.set == ([("/dev/wlan0", "Autoconnect", False)] if held else [])
-  # NetworkManager blocks a network stopped mid-join, so only that one is noted for a rejoin
-  assert lease.rejoin_marker.exists() is disconnected
-  if disconnected:
-    assert json.loads(lease.rejoin_marker.read_text())["connections"] == ["/settings/home"]
-  lease.release(restore=True)
-  assert nm.autoconnect and not lease.marker.exists()
-
-
-def test_legacy_lease_still_falls_back():
-  lease = nm_lease(FakeNM(devices={"/dev/wlan0": "wlan0"}), dedicated=False)
-  lease.acquire(credentials(), timeout=2.0)
-  assert lease.interface == "wlan0" and lease.previous_connection == "/settings/home"
-
-
 def worker(script):
   def popen(args, **kwargs):
     assert args[:2] == ["sudo", "-n"] and args[-1] == "openpilot.starpilot.system.starport.car_interface"
@@ -553,7 +426,6 @@ def identity(tmp_path_factory):
 
 
 def test_daemon_saves_and_reports_the_dedicated_wifi_choice(identity, tmp_path, monkeypatch):
-  import json
   from openpilot.starpilot.system.starport import daemon, identity as identity_store
   from openpilot.starpilot.system.starport.tests.test_starport import make_supervisor
   import openpilot.common.params as params

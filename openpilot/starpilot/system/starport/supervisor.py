@@ -44,7 +44,6 @@ from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_
 
 BACKOFF_SECONDS = (2.0, 4.0, 8.0, 15.0, 30.0)
 STABLE_SESSION_SECONDS = 30.0
-WIFI_RECOVER_RETRY_S = 30.0
 DEDICATED_STRIKES = 2         # sessions where aa0 failed but wlan0 joined, before a car stays on wlan0
 PEER_STOP_RETRY_SECONDS = 10.0
 FRAME_MAX_AGE = 0.5          # never send a UI frame older than this
@@ -164,7 +163,6 @@ class Supervisor:
     self._projection_enabled = projection_enabled
     self._lease_factory = lease_factory
     self._dedicated_strikes: dict[str, int] = {}
-    self._wifi_recover_at = 0.0
     self._bt_client = bluetooth_client
     self._frame_path = frame_path
     self._lock = threading.RLock()
@@ -739,7 +737,6 @@ class Supervisor:
   def maintain(self, now: float | None = None) -> None:
     """Periodic housekeeping from the daemon thread: pairing window, auto-connect."""
     now = time.monotonic() if now is None else now
-    self.recover_wifi(now)
     owner = self._shared_bluetooth_owner
     if not self._projection_enabled():
       self._set(error='Android Auto was disabled')
@@ -1521,7 +1518,6 @@ class Supervisor:
       except Exception as error:
         self.log("wifi_release_failed", error=str(error))
       self._count_dedicated(lease)
-      self._wifi_recover_at = 0.0  # if the restore above failed, housekeeping retries it
       try:
         self._release_phone()
       except Exception as error:
@@ -1873,19 +1869,6 @@ class Supervisor:
         self.log("usb_cleanup_failed", step=name, error=str(error))
     if errors and not failed:
       raise errors[0]
-
-  def recover_wifi(self, now: float | None = None) -> None:
-    """Turn wlan0 autoconnect back on and rejoin a network a session stopped. Retried while idle until done."""
-    now = time.monotonic() if now is None else now
-    if now < self._wifi_recover_at or self._session_alive():
-      return
-    from openpilot.starpilot.system.starport import network
-    try:
-      done = network.recover_autoconnect(self.log) and network.rejoin_interrupted(self.log)
-    except Exception as error:
-      self.log("wifi_autoconnect_recover_failed", error=str(error))
-      done = False
-    self._wifi_recover_at = float("inf") if done else now + WIFI_RECOVER_RETRY_S
 
   def recover_usb(self) -> None:
     """At startup: undo a wired session a crash interrupted, so the car stops seeing a dead accessory

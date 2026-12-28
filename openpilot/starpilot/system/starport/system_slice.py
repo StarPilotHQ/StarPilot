@@ -32,11 +32,12 @@ def commands(start: float, end: float) -> dict[str, list[str]]:
   journal = ["nice", "-n", "19", "journalctl", "--no-pager", "-q", "-o", "short-iso-precise", "--utc",
              "--since", _timestamp(start - MARGIN_S), "--until", _timestamp(end + MARGIN_S), "-n", "2000"]
   return {
-    "network": [*journal, "-u", "NetworkManager", "-u", "wpa_supplicant"],
+    "network": [*journal, "-t", "networkd", "-t", "wpa_supplicant"],
     "bluetooth": [*journal, "-u", "bluetooth"],
     "kernel": [*journal, "-k"],
-    "wifi_link": ["nice", "-n", "19", "nmcli", "-t", "-f", "DEVICE,ACTIVE,CHAN,FREQ,SIGNAL", "device", "wifi", "list", "--rescan", "no"],
-    "devices": ["nice", "-n", "19", "nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"],
+    "wifi_link": ["nice", "-n", "19", "wpa_cli", "-i", "wlan0", "signal_poll"],
+    "car_link": ["nice", "-n", "19", "wpa_cli", "-i", "aa0", "signal_poll"],
+    "devices": ["nice", "-n", "19", "sh", "-c", "grep . /sys/class/net/*/operstate"],
     "processes": ["nice", "-n", "19", "ps", "-eo", "pid,psr,ni,pcpu,pmem,rss,etime,stat,comm", "--sort=-pcpu"],
   }
 

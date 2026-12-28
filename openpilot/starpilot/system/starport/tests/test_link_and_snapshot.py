@@ -2,13 +2,14 @@
 
 import io
 import json
-import threading
 import time
 import zipfile
+from typing import Any
 
 from openpilot.starpilot.system.starport import compat_report, system_snapshot
 from openpilot.starpilot.system.starport.network import NetworkError, NetworkLease
 from openpilot.starpilot.system.starport.supervisor import LinkWatch, _where
+from openpilot.starpilot.system.tests.fake_networkd import FakeNetworkd
 
 
 class Recorder:
@@ -32,7 +33,7 @@ def wait_until(condition, timeout=2.0):
 
 
 class SlowLease:
-  """NetworkManager not answering: jeepney's Future.result raises a bare TimeoutError."""
+  """networkd not answering."""
   def __init__(self):
     self.calls = 0
 
@@ -53,7 +54,7 @@ class DroppedLease:
 
 class SilentSignalLease(DroppedLease):
   def signal(self):
-    raise NetworkError("NetworkManager unavailable")
+    raise NetworkError("networkd is not running")
 
 
 def test_link_check_timeout_is_logged_with_its_location_but_does_not_end_the_session():
@@ -105,31 +106,15 @@ def test_report_does_not_blame_the_car_screen_when_projection_was_showing():
   assert "dropped_on_car_screen_after_s" not in compat_report.summarize(events)["wifi"]
 
 
-def test_real_lease_preserves_unknown_dbus_state_and_serializes_release(monkeypatch):
-  lease = NetworkLease(Recorder())
-  lease.active_path = "/active/test"
-  entered, resume = threading.Event(), threading.Event()
-
-  def failing_get(*_):
-    entered.set()
-    assert resume.wait(2)
-    raise NetworkError("NetworkManager unavailable")
-
-  monkeypatch.setattr(lease, "_get", failing_get)
+def test_real_lease_keeps_the_session_when_networkd_does_not_answer():
+  networkd: Any = FakeNetworkd()
+  networkd.down = True
   log = Recorder()
-  watch = LinkWatch(lease, log).start()
+  watch = LinkWatch(NetworkLease(Recorder(), client=networkd), log).start()
   try:
-    assert entered.wait(2)
-    # Cleanup cannot close the router underneath an in-flight check.
-    acquired = lease._lock.acquire(blocking=False)
-    if acquired:
-      lease._lock.release()
-    assert not acquired
-    resume.set()
     assert wait_until(lambda: log.named("link_check_failed"))
     assert watch.lost == ""
   finally:
-    resume.set()
     watch.stop()
     watch._thread.join(2)
 
