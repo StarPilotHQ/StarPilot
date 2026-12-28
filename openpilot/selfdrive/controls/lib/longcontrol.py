@@ -145,11 +145,12 @@ class LongControl:
           # Prevent Ford twin-turbo/10-speed spool lag and RPM shift lifts from winding pid.i
           # to +0.5..+0.86 m/s^2 (Route 4b Seg 1 & 2), which caused +1.85..+2.00 m/s^2 lunges
           # and 10R60 1st/2nd gear hangs. Ford PCM natively compensates road pitch on AccPrpl_A_Rq.
-          if error > 0.55 and CS.aEgo < 0.4 * a_target and a_target > 0.4:
+          if error > 0.55 and CS.aEgo < 0.4 * a_target and a_target > 0.45:
             ford_freeze = True
-          if self.pid.i > 0.20:
-            self.pid.i = 0.20
-          if error > 0.0 and self.pid.i >= 0.20:
+          i_pos_cap = 0.20 if a_target > 0.45 else 0.35
+          if self.pid.i > i_pos_cap:
+            self.pid.i = i_pos_cap
+          if error > 0.0 and self.pid.i >= i_pos_cap:
             ford_freeze = True
           elif error < -0.10 and self.pid.i > 0.0:
             self.pid.i = max(0.0, self.pid.i - 1.5 * DT_CTRL)
@@ -166,7 +167,7 @@ class LongControl:
           elif error > 0.15 and self.pid.i < 0.0:
             # Unwind negative brake integrator promptly as braking eases so brakes release cleanly.
             self.pid.i = min(0.0, self.pid.i + 1.2 * DT_CTRL)
-        elif not CS.standstill and a_target <= 0.0 and self.pid.i > 0.0:
+        elif not CS.standstill and a_target <= -0.02 and self.pid.i > 0.0:
           # Dump positive acceleration integral promptly when planner eases off throttle.
           self.pid.i = max(0.0, self.pid.i - 2.0 * DT_CTRL)
           if error > 0.0:

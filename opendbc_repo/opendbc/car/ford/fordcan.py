@@ -29,9 +29,9 @@ def create_lka_msg(packer, CAN: CanBus, active=False, apply_angle=0., direction=
   Frequency is 33Hz.
   """
 
-  values = {"LaRefAng_No_Req": 0., "LaCurvature_No_Calc": 0.}
+  values = {}
   if transit:
-    values["LdwActvIntns_D_Req"] = 3
+    values = {"LaRefAng_No_Req": 0., "LaCurvature_No_Calc": 0., "LdwActvIntns_D_Req": 3}
   if active:
     # 5.8 degrees rounds outside native raw 24..4072 at 0.05 mrad/count.
     values = {

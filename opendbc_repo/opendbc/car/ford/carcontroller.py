@@ -327,165 +327,6 @@ def apply_ford_ev_standstill_launch_slew(
   return slewed, slewed
 
 
-def apply_ford_ice_rpm_shift_guard(gas: float, engine_rpm: float, v_ego: float, car_fingerprint: str) -> float:
-  """Prevent Ford 10-speed ICE automatic transmissions from hanging in a low gear near redline under OP long.
-
-  Below ~49 mph (22 m/s), normal shifts complete well below 3,200 RPM. If engine RPM climbs past
-  3,500 RPM under positive ACC propulsion demand, smoothly taper AccPrpl_A_Rq toward 0.25 m/s^2 by
-  4,200 RPM so the PCM/TCM always receives a clean torque-lift upshift opportunity.
-  Ignores > 8,500 RPM DBC fault sentinels (0x1FFF = 16,382 RPM) and non-10-speed/hybrid/EV platforms.
-  """
-  if (car_fingerprint not in FORD_10SPEED_ICE_CARS or gas <= 0.25 or v_ego >= 22.0 or
-      not math.isfinite(engine_rpm) or engine_rpm > 8500.0):
-    return float(gas)
-  if engine_rpm <= 3500.0:
-    return float(gas)
-  rpm_cap = float(np.interp(engine_rpm, [3500.0, 4200.0], [CarControllerParams.ACCEL_MAX, 0.25]))
-  return float(min(gas, rpm_cap))
-
-
-class FordIceRpmShiftGuard:
-  """Stateful zero-torque lift-off upshift guard for Ford 10R60/10R80 ICE transmissions under OP long.
-
-  Route 2d telemetry (Seg 40/46 1st-gear 4,208 RPM hangs + Seg 15 2nd-gear 3,440 RPM hang) proved:
-  1. Sending full +2.00 m/s^2 AccPrpl_A_Rq in 1st gear (> 2,550 RPM) trips the 10R60's WOT/sport
-     1->2 hold threshold (~4,200 RPM), while <= +1.85 m/s^2 shifts cleanly at ~2,630 RPM.
-  2. A 0.45 s lift is too short for 3.0L EcoBoost boost/PCM torque decay (~0.40-0.45 s to reach
-     aEgo <= 0) plus TCM clutch swap (~0.25-0.40 s). Holding INACTIVE_GAS up to 0.95 s (while still
-     exiting IMMEDIATELY the instant RPM drops >= 400 RPM) gives the TCM a complete upshift window.
-  3. Moderate-load 2nd/3rd-gear hangs (Seg 15 @ 28 mph / 3,440 RPM under +0.74 m/s^2) need a lower
-     trigger (~2,950-3,150 RPM) than brisk full-throttle 1st-gear launches (3,300 RPM).
-  4. Never throttle AccPrpl_A_Rq into the +0.25..+1.10 m/s^2 hang trap below 4,300 RPM between lifts.
-  """
-
-  HANG_CONFIRM_HI_S = 0.32
-  HANG_CONFIRM_MOD_S = 0.55
-  LIFT_MAX_S = 1.25
-  RAMP_BACK_S = 0.50
-  POST_LIFT_CAP_S = 1.50
-  POST_LIFT_GAS_CAP = 1.15
-  COOLDOWN_S = 0.85
-  RPM_SHIFT_DROP = 400.0
-  MAX_SPEED_MPS = 28.0
-  FIRST_GEAR_WOT_CAP = 1.75
-  FIRST_GEAR_WOT_MAX_V = 14.5
-  FIRST_GEAR_WOT_RPM = 2450.0
-
-  def __init__(self) -> None:
-    self.reset()
-
-  def reset(self) -> None:
-    self._hang_s = 0.0
-    self._lift_s = 0.0
-    self._lift_peak_rpm = 0.0
-    self._lift_rpm_target = 0.0
-    self._ramp_s = 0.0
-    self._post_lift_cap_s = 0.0
-    self._cooldown_s = 0.0
-
-  @property
-  def lifting(self) -> bool:
-    return self._lift_s > 0.0
-
-  def update(
-    self,
-    gas: float,
-    engine_rpm: float,
-    v_ego: float,
-    car_fingerprint: str,
-    *,
-    long_active: bool,
-    stopping: bool,
-    gas_pressed: bool,
-    brake_pressed: bool,
-    dt: float = CarControllerParams.ACC_CONTROL_STEP * DT_CTRL,
-  ) -> float:
-    if (car_fingerprint not in FORD_10SPEED_ICE_CARS or not long_active or stopping or
-        gas_pressed or brake_pressed or not math.isfinite(gas) or not math.isfinite(v_ego)):
-      self.reset()
-      return float(gas)
-
-    if not math.isfinite(engine_rpm) or engine_rpm <= 300.0 or engine_rpm > 8500.0:
-      self._hang_s = 0.0
-      self._lift_s = 0.0
-      return float(gas)
-
-    if self._cooldown_s > 0.0:
-      self._cooldown_s = max(0.0, self._cooldown_s - dt)
-    if self._post_lift_cap_s > 0.0:
-      self._post_lift_cap_s = max(0.0, self._post_lift_cap_s - dt)
-
-    # Active zero-torque lift-off pulse: drop AccPrpl_A_Rq to INACTIVE_GAS (zero braking) until
-    # the TCM completes the upshift (RPM drops >= 400 below peak/trigger) or LIFT_MAX_S elapses.
-    if self._lift_s > 0.0:
-      if gas <= 0.0:
-        self._lift_s = 0.0
-        self._hang_s = 0.0
-        return float(gas)
-      self._lift_s = max(0.0, self._lift_s - dt)
-      if engine_rpm > self._lift_peak_rpm:
-        self._lift_peak_rpm = float(engine_rpm)
-        self._lift_rpm_target = max(self._lift_rpm_target, self._lift_peak_rpm - self.RPM_SHIFT_DROP)
-      if engine_rpm <= self._lift_rpm_target or self._lift_s <= 0.0:
-        self._lift_s = 0.0
-        self._hang_s = 0.0
-        self._ramp_s = self.RAMP_BACK_S
-        self._post_lift_cap_s = self.POST_LIFT_CAP_S
-        self._cooldown_s = self.COOLDOWN_S
-      else:
-        return float(CarControllerParams.INACTIVE_GAS)
-
-    # Post-shift torque cap prevents slamming +1.5..+1.85 m/s^2 right back into the same hung gear
-    # after a lift-off (Route 4b Seg 1 double-lift bucking fix).
-    if self._post_lift_cap_s > 0.0 and gas > self.POST_LIFT_GAS_CAP:
-      gas = self.POST_LIFT_GAS_CAP
-
-    # Smooth post-shift torque re-application so there is no driveline clunk after upshift.
-    if self._ramp_s > 0.0:
-      self._ramp_s = max(0.0, self._ramp_s - dt)
-      if gas > 0.0:
-        frac = 1.0 - (self._ramp_s / self.RAMP_BACK_S)
-        gas = float(gas) * max(0.0, min(1.0, frac))
-
-    if gas <= 0.0 or v_ego >= self.MAX_SPEED_MPS:
-      self._hang_s = 0.0
-      return float(gas)
-
-    # Preventative 1st-gear WOT cap (speed-based, active even below 2,450 RPM):
-    # Route 4b Seg 1 showed +1.95..+2.00 m/s^2 at 6-12 mph (1,500-2,300 RPM) trips 10R60's WOT
-    # shift-hold map and locks 1st gear all the way to 19 mph / 3,620 RPM. Keeping 1st gear <= 1.55-1.65
-    # delivers a crisp launch with clean ~2,500 RPM 1->2 upshift and zero gear hang.
-    if v_ego < 8.0:
-      low_gear_cap = float(np.interp(max(0.0, v_ego), [3.0, 6.0, 8.0], [1.55, 1.60, 1.70]))
-      if gas > low_gear_cap:
-        gas = low_gear_cap
-    elif v_ego < self.FIRST_GEAR_WOT_MAX_V and engine_rpm >= self.FIRST_GEAR_WOT_RPM and gas > self.FIRST_GEAR_WOT_CAP:
-      gas = self.FIRST_GEAR_WOT_CAP
-
-    # Dual-regime RPM trigger: brisk full-load launches use 3,150+ RPM; moderate-load 2nd/3rd-gear
-    # acceleration (gas <= 1.25 m/s^2) triggers earlier at 2,850-3,050 RPM (Route 4b / Seg 15 fix).
-    hi_load_frac = float(np.clip((gas - 1.20) / (1.45 - 1.20), 0.0, 1.0))
-    rpm_hi = float(np.interp(v_ego, [14.0, 20.0, self.MAX_SPEED_MPS], [3150.0, 3300.0, 3800.0]))
-    rpm_mod = float(np.interp(v_ego, [14.0, 20.0, 23.0, self.MAX_SPEED_MPS], [2850.0, 3050.0, 3350.0, 3800.0]))
-    rpm_trigger = rpm_mod + hi_load_frac * (rpm_hi - rpm_mod)
-    confirm_s = self.HANG_CONFIRM_MOD_S + hi_load_frac * (self.HANG_CONFIRM_HI_S - self.HANG_CONFIRM_MOD_S)
-
-    if engine_rpm >= rpm_trigger and self._cooldown_s <= 0.0:
-      self._hang_s += dt
-      if self._hang_s >= confirm_s:
-        self._lift_s = self.LIFT_MAX_S
-        self._lift_peak_rpm = float(engine_rpm)
-        self._lift_rpm_target = min(rpm_trigger, float(engine_rpm)) - self.RPM_SHIFT_DROP
-        self._hang_s = 0.0
-        return float(CarControllerParams.INACTIVE_GAS)
-    else:
-      self._hang_s = max(0.0, self._hang_s - 2.0 * dt)
-
-    # Emergency redline protection only (> 4,300 RPM); do NOT throttle into the +0.5..+1.1 m/s^2
-    # death-trap between lifts at 3,500-4,200 RPM (Route 2d Seg 40/46).
-    if engine_rpm > 4300.0:
-      return apply_ford_ice_rpm_shift_guard(gas, engine_rpm, v_ego, car_fingerprint)
-    return float(gas)
 
 
 class FordEpsTurnCoastGuard:
@@ -732,7 +573,6 @@ class CarController(CarControllerBase):
     self.accel = 0.0
     self.gas = 0.0
     self.launch_gas_last = 0.0
-    self.rpm_shift_guard = FordIceRpmShiftGuard()
     self.eps_turn_coast_guard = FordEpsTurnCoastGuard()
     self.manual_turn_coast_guard = FordManualTurnCoastGuard()
     self.bp_speed_allow = False
@@ -897,11 +737,6 @@ class CarController(CarControllerBase):
       gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, ACCEL_MAX_TAKEOFF))
       manual_turn_coast = False
       if CC.longActive:
-        gas = self.rpm_shift_guard.update(
-          gas, getattr(CS, "engine_rpm", 0.0), CS.out.vEgo, self.CP.carFingerprint,
-          long_active=bool(CC.longActive), stopping=stopping,
-          gas_pressed=bool(CS.out.gasPressed), brake_pressed=bool(CS.out.brakePressed),
-        )
         gas = self.eps_turn_coast_guard.update(
           gas, CS.out.vEgo, float(actuators.curvature), int(getattr(CS, "lat_ctl_lim_stat", 0)),
           self.CP.carFingerprint,
@@ -942,7 +777,6 @@ class CarController(CarControllerBase):
           )
 
       else:
-        self.rpm_shift_guard.reset()
         self.eps_turn_coast_guard.reset()
         self.manual_turn_coast_guard.reset()
         self.launch_gas_last = 0.0
