@@ -7,7 +7,7 @@ from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.toyota.interface import CarInterface as Toyota
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.common.params import Params
-from openpilot.starpilot.navigation import nav_head_channel, nav_model_feed
+from openpilot.starpilot.navigation import nav_model_feed
 from openpilot.starpilot.navigation.intent import TurnIntent
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, row_change
@@ -44,15 +44,14 @@ def test_one_switch_off_by_default_turns_all_of_it_on(cp, tmp_path):
   assert switch.value == "On"
 
 
-def test_the_removed_switches_turn_nothing_on(tmp_path, monkeypatch):
-  monkeypatch.delenv("NAV_HEAD_DISPLAY", raising=False)
+def test_the_removed_switches_turn_nothing_on(tmp_path):
   cp = Toyota.get_non_essential_params(TOYOTA.TOYOTA_COROLLA_TSS2)
   params, owner = make(cp, tmp_path)
   for key in ("NavModelInputs", "NavHeadDisplay"):
     params.put_bool(key, True, block=True)
   switch, = navigation_rows(owner)
   assert switch.value == "Off"
-  assert not nav_model_feed.enabled(params) and not nav_head_channel.enabled(params)
+  assert not nav_model_feed.enabled(params)
   assert not TurnIntent(params, cp).auto_drive.sample(NOW)
 
 

@@ -25,7 +25,6 @@ from openpilot.starpilot.models.nav_models import nav_models_enabled
 ORIGIN = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/nav-maps/v1"
 ROOT = Path("/data/media/0/starpilot/nav-maps")
 BROKEN = (OSError, EOFError, zlib.error, sqlite3.Error)
-COPIED = Path("/data/media/0/starpilot/navhead/gta_z15.sqlite")  # copied over by hand before maps could be downloaded
 INDEX_VERSION = 1
 MAX_INDEX = 256 * 1024
 MAX_REGIONS = 500
@@ -132,9 +131,8 @@ class NavMapArchive:
       archive.close()
 
 
-def open_maps(root: Path = ROOT, copied: Path = COPIED) -> NavMapArchive | None:
-  paths = [row["path"] for row in installed(root).values()]
-  archive = NavMapArchive([*paths, copied] if copied.is_file() else paths)
+def open_maps(root: Path = ROOT) -> NavMapArchive | None:
+  archive = NavMapArchive([row["path"] for row in installed(root).values()])
   return archive if archive.maps else None
 
 

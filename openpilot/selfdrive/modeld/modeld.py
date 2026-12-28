@@ -65,7 +65,6 @@ from openpilot.starpilot.car.tesla.model_smoothing import seconds as preap_smoot
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
-from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, oncoming_side, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
@@ -567,7 +566,6 @@ def main(demo=False):
 
   publish_state = PublishState()
   params = Params()
-  nav_features = nav_head_channel.feature_socket(params)
   nav_inputs = ModelFeed.open(params, model)
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
@@ -889,8 +887,6 @@ def main(demo=False):
         pm.send('laneChangeAssistWire', lane_status_msg)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
-      if nav_features is not None and run_count % 5 == 0:
-        nav_head_channel.send_features(nav_features, model_output, meta_main, v_ego)
     else:
       creep_turn_state = 0.
       creep_departure = False
