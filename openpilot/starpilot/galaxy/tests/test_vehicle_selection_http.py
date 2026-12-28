@@ -196,3 +196,27 @@ class VehicleSelectionHttpTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+  def test_system_module_needs_direct_parked_session(self):
+    from openpilot.starpilot.galaxy import zerog as zg
+    endpoint = '/api/zerog/module'
+    data = {'id': 'port', 'action': 'read', 'data': {}}
+    with patch.object(zg.native, 'module_request', return_value={'ok': True}) as handler:
+      self.assertEqual(self.request(endpoint, data)[0], 401)
+      cookie = self.login()
+      self.context.allowed = False
+      self.assertEqual(self.request(endpoint, data, cookie)[0], 403)
+      self.context.allowed = True
+      with patch('openpilot.starpilot.galaxy.server.direct_local_connection', return_value=False):
+        self.assertIn(self.request(endpoint, data, cookie)[0], (401, 403))
+      for bad in (dict(data, action='../port'), dict(data, path='handler'), dict(data, data=[])):
+        self.assertEqual(self.request(endpoint, bad, cookie)[0], 400)
+      self.assertEqual(self.request(endpoint, dict(data, data={'value': 'a' * 18000}), cookie)[0], 413)
+      handler.assert_not_called()
+      self.assertEqual(self.request(endpoint, data, cookie)[:2], (200, {'ok': True}))
+      handler.assert_called_once()
+      handler.side_effect = ValueError('private failure')
+      status, response, _ = self.request(endpoint, data, cookie)
+      self.assertEqual(status, 409)
+      self.assertNotIn('private', str(response))
+      self.assertEqual(self.request(endpoint, cookie=cookie)[0], 404)

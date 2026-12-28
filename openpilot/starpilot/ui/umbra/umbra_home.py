@@ -5,6 +5,7 @@ from openpilot.starpilot.ui.presentation import FontRole
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.system.ui.lib.application import gui_app
 from .umbra_motion import layers, END
+from . import menu_theme
 from .menu_theme import skin, SECONDARY, INK
 
 ICON_PURPLE = rl.Color(201, 174, 255, 255)
@@ -43,13 +44,15 @@ def install_home():
       rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(x, y, w, h), rl.Vector2(0, 0), 0, tint)
 
     base, icons, logo = layers(getattr(self, 'umbra_elapsed', END))
+    themed = menu_theme.panels is not None
+    glow = menu_theme.panels[1] if themed else (255, 255, 255)
     if logo == 255:
-      rl.draw_texture_ex(skin('umbra-rest'), rl.Vector2(0, 0), 0, 1, rl.WHITE)
+      rl.draw_texture_ex(skin('umbra-rest', themed), rl.Vector2(0, 0), 0, 1, rl.Color(*glow, 255))
     else:
       rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
       if logo:
         drift = 12 * (1 - logo / 255)
-        image(skin('flash-eclipse'), 267.5 + drift, -87.5, 455, 227.5, rl.Color(255, 255, 255, logo))
+        image(skin('flash-eclipse', themed), 267.5 + drift, -87.5, 455, 227.5, rl.Color(*glow, logo))
 
     def fit_size(text, size, width, role=FontRole.MEDIUM):
       while size > 15 and self._measure(text, role, size).width > width:
@@ -65,8 +68,9 @@ def install_home():
       self._text(text, role, size, x, y, INK)
       return self._measure(text, role, size).width
 
+    accent = rl.Color(*glow, 255) if themed else ICON_PURPLE
     brand_y = 7
-    self._text('StarPilot', FontRole.BRAND, 26, 22, brand_y, ICON_PURPLE)
+    self._text('StarPilot', FontRole.BRAND, 26, 22, brand_y, accent)
     branch = state.branch.lower() if state.branch.lower() in ('testing', 'stable') else state.branch
     version = ' · '.join(value for value in (state.version, branch) if value)
     if version:
@@ -77,8 +81,8 @@ def install_home():
 
     def chevron(x, y):
       tip = rl.Vector2(x + 5, y)
-      rl.draw_line_ex(rl.Vector2(x, y - 5), tip, 2, ICON_PURPLE)
-      rl.draw_line_ex(tip, rl.Vector2(x, y + 5), 2, ICON_PURPLE)
+      rl.draw_line_ex(rl.Vector2(x, y - 5), tip, 2, accent)
+      rl.draw_line_ex(tip, rl.Vector2(x, y + 5), 2, accent)
 
     if state.model_label:
       width = fit(state.model_label, 36, 326, 21, 47, FontRole.BOLD)
@@ -100,6 +104,9 @@ def install_home():
       (8, 'Settings', ICON_PURPLE, 'icons_mici/settings.png'),
       (272, 'Updates', SECONDARY, 'icons_mici/settings/device/update.png'),
     ):
+      if menu_theme.panels:
+        menu_theme.panel(rl.Rectangle(x, 134, 256, 50), secondary=x > 8, radius=.56)
+        tint = accent
       image(gui_app.texture(asset, 30, 30), x + 17, 145, 30, 30, tint)
       self._text(title, FontRole.BOLD, 25, x + 60, 143, INK)
     if base < 255:

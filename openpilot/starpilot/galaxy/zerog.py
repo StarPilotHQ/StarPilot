@@ -236,10 +236,17 @@ def package(source, item):
     kind = "Port"
     changes = ["External vehicle software", "Restart required",
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if item["port"].get("system"):
+      changes[0] = "Complete StarPilot system build"
+      if mode := item["port"].get("safetyMode"):
+        changes.append("Registers a new Panda safety mode: " + mode)
+      if native.zerog_system.MODULE_API in payload:
+        changes.append("Handles local Galaxy requests while parked")
+      changes.append("Can change startup, services, settings and driving behavior for every vehicle")
     if any(native.controller(path) for path in payload):
       changes.append("Replaces shared driving code for all vehicles")
     if native.BOARD_MAIN in payload:
-      changes.append("Changes Panda board startup")
+      changes.append("Changes Panda board initialization or bus selection" if item["port"].get("system") else "Changes Panda board startup")
     if item["port"]["dashcam"]:
       changes.append("Dashcam Mode only")
   changes.extend(f"Requires {name} {version}" for name, version in depends.items())
@@ -305,9 +312,13 @@ def catalog(host, project, branch, get, *, approval=None):
 
 def read_catalog(source, index, get):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 6 or not any(isinstance(m.get("port"), dict) and "safetyMode" in m["port"] for m in modules),
+          "New safety modes need catalog format 6")
+  require(index["format"] >= 5 or not any(isinstance(m.get("port"), dict) and "system" in m["port"] for m in modules),
+          "System packages need catalog format 5")
   require(index["format"] >= 4 or not any("depends" in m or "conflicts" in m for m in modules), "Package relationships need catalog format 4")
   require(index["format"] >= 3 or not any("port" in m for m in modules), "External ports need catalog format 3")
   require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
@@ -422,6 +433,8 @@ def confirm_owner(payload, source, module="", commit=""):
 def confirm_release(payload, item, local):
   if "port" in item:
     require(local, "External ports require a direct local Galaxy connection.")
+    if item["port"].get("system"):
+      require(payload.get("system") == item["manifest"], "Review and authorize the complete system package.")
     require(payload.get("port") == item["manifest"], "Confirm this exact external port and its firmware changes.")
   if item.get("channel") == "beta":
     require(payload.get("beta") is True, "Confirm you want this beta release.")
@@ -466,12 +479,23 @@ def clean(root, state):
   if ports.is_dir() and not ports.is_symlink():
     keep = {i.get("slot") for i in state["installed"]} | {(state.get("native", {}).get("good") or {}).get("slot")}
     keep.add(state.get("native", {}).get("trial"))
+    keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
     for path in ports.iterdir():
       if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
         shutil.rmtree(path)
   for file in root.iterdir():
     if re.fullmatch(r"[0-9a-f]{64}\.(json|wav|png)", file.name) and file.stem not in retained:
       file.unlink(missing_ok=True)
+
+
+def module_request(payload, allowed):
+  require(type(payload) is dict and set(payload) == {"id", "action", "data"} and type(payload["data"]) is dict and
+          all(type(payload[k]) is str and re.fullmatch(SLUG, payload[k]) for k in ("id", "action")), "Invalid module request")
+  require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
+  try:
+    return native.module_request(payload, allowed)
+  finally:
+    LOCK.release()
 
 
 def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False):
@@ -616,7 +640,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
                          [dict(p, source=sid, enabled=old_item["enabled"] if old_item else True)])
           if p["kind"] == "Port":
             if "port" in p:
-              deadline = time.monotonic() + 180
+              deadline = time.monotonic() + (900 if p["port"].get("system") else 180)
               p = dict(p, consent=p["manifest"])
             require(not any(i.get("slot") and i is not old_item for i in installed), "Uninstall the other native port first.")
             require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
@@ -648,7 +672,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
             message = "Port checks passed."
-            if action == "rebuild" and not p.get("port", {}).get("firmware"):
+            if p.get("port", {}).get("system"):
+              message = "System build verified. Restart while parked to try it."
+            elif action == "rebuild" and not p.get("port", {}).get("firmware"):
               message = "Panda built and port checks passed. Release firmware retained."
         else:
           item = lookup(installed, payload["id"], sid)
@@ -683,7 +709,10 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         require(saved.readable and saved.valid and saved.platform not in old_port["platforms"],
                 "Switch to Auto in Vehicle Settings before disabling this port.")
       if native.summary(state)["pending"]:
-        message = "Restart while parked to apply the vehicle change."
+        if (native.selected(state) or {}).get("port", {}).get("system"):
+          message = "Restart while parked to apply the system package."
+        else:
+          message = "Restart while parked to apply the vehicle change."
         if (native.selected(state) or {}).get("port", {}).get("firmware"):
           message = "Build verified. Reboot with the vehicle off. Keep power connected while Panda updates."
       state["sources"] = [catalogs[s["id"]] for s in sources]
@@ -700,7 +729,11 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
                   "Switch to Auto in Vehicle Settings before changing this port.")
         require(safe_mode(root) == recovery, "Safe Mode changed. Reload ZeroG.")
         if action in ("install", "rebuild", "enable"):
-          require(native.provider_ready(p if action != "enable" else item), native.PROVIDER_MESSAGE)
+          candidate = item if action == "enable" else p
+          require(native.provider_ready(candidate), native.PROVIDER_MESSAGE)
+          if candidate.get("port", {}).get("system"):
+            require(compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == candidate["base"],
+                    "StarPilot changed during installation. Reload ZeroG and rebuild.")
         save(root / "state.json", raw, allowed)
         sync_dir(root)
         if action == "leaveSafeMode":
