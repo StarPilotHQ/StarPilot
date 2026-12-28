@@ -44,13 +44,15 @@ def install_home():
       rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(x, y, w, h), rl.Vector2(0, 0), 0, tint)
 
     base, icons, logo = layers(getattr(self, 'umbra_elapsed', END))
+    themed = menu_theme.panels is not None
+    glow = menu_theme.panels[1] if themed else (255, 255, 255)
     if logo == 255:
-      rl.draw_texture_ex(skin('umbra-rest'), rl.Vector2(0, 0), 0, 1, rl.WHITE)
+      rl.draw_texture_ex(skin('umbra-rest', themed), rl.Vector2(0, 0), 0, 1, rl.Color(*glow, 255))
     else:
       rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
       if logo:
         drift = 12 * (1 - logo / 255)
-        image(skin('flash-eclipse'), 267.5 + drift, -87.5, 455, 227.5, rl.Color(255, 255, 255, logo))
+        image(skin('flash-eclipse', themed), 267.5 + drift, -87.5, 455, 227.5, rl.Color(*glow, logo))
 
     def fit_size(text, size, width, role=FontRole.MEDIUM):
       while size > 15 and self._measure(text, role, size).width > width:
@@ -66,7 +68,7 @@ def install_home():
       self._text(text, role, size, x, y, INK)
       return self._measure(text, role, size).width
 
-    accent = rl.Color(*menu_theme.panels[1], 255) if menu_theme.panels else ICON_PURPLE
+    accent = rl.Color(*glow, 255) if themed else ICON_PURPLE
     brand_y = 7
     self._text('StarPilot', FontRole.BRAND, 26, 22, brand_y, accent)
     branch = state.branch.lower() if state.branch.lower() in ('testing', 'stable') else state.branch
