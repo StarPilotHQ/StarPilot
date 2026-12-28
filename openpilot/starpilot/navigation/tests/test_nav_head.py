@@ -16,7 +16,8 @@ from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE, RouteTracker
 from openpilot.selfdrive.navigation.tests.test_navigation import road_tile
 from openpilot.starpilot.navigation import nav_head_channel as channel
 from openpilot.starpilot.navigation.navhead_model import NavHead
-from openpilot.starpilot.navigation.navheadd import Predictor, SQLiteArchive, model_inputs, overloaded
+from openpilot.starpilot.navigation.nav_maps import SQLiteArchive
+from openpilot.starpilot.navigation.navheadd import Predictor, model_inputs, overloaded
 
 NOW = 10_000_000_000
 CENTER = np.array([180 / 32768, -180 / 32768])

@@ -1,5 +1,4 @@
 """Low-priority navigation path overlay. Only the UI consumes its output."""
-import gzip
 import math
 import os
 import sqlite3
@@ -18,35 +17,16 @@ from openpilot.selfdrive.navigation.renderer import MapRenderer
 from openpilot.selfdrive.navigation.route import RouteTracker, local_meters
 from openpilot.starpilot.gps.source import GPS_SERVICES
 from openpilot.starpilot.navigation import nav_head_channel as channel
+from openpilot.starpilot.navigation.nav_maps import open_maps
 from openpilot.starpilot.navigation.navhead_model import NavHead, aux_vec
 from openpilot.starpilot.navigation.runtime import location
 from openpilot.starpilot.navigation.wire import navigation_state
 
 ROOT = Path('/data/media/0/starpilot/navhead')
-TILES = ROOT / 'gta_z15.sqlite'
 WEIGHTS = ROOT / 'navhead_w16.npz'
 LOGS = ROOT / 'log'
 FEATURE_AGE_NS = 300_000_000
 GPS_AGE_NS = 1_000_000_000
-
-
-class SQLiteArchive:
-  min_zoom = max_zoom = 15
-
-  def __init__(self, path: Path):
-    self.db = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)
-
-  def get(self, z, x, y):
-    if z != self.min_zoom:
-      return None
-    row = self.db.execute('SELECT d FROM t WHERE z=? AND x=? AND y=?', (int(z), int(x), int(y))).fetchone()
-    return gzip.decompress(row[0]) if row else None
-
-  def prefetch(self, tiles):
-    pass
-
-  def close(self):
-    self.db.close()
 
 
 def model_inputs(renderer, tracker, gps, bearing, speed):
@@ -112,10 +92,10 @@ def main():
   os.nice(19)
   with suppress(OSError):
     set_core_affinity([0, 1, 2])
-  while not (TILES.is_file() and WEIGHTS.is_file()):
+  while not WEIGHTS.is_file() or (maps := open_maps()) is None:
     time.sleep(30)
 
-  with closing(SQLiteArchive(TILES)) as archive:
+  with closing(maps) as archive:
     predictor = Predictor(MapRenderer(archive), NavHead(WEIGHTS))
     frame_log = channel.FrameLog(LOGS)
     features = messaging.sub_sock(channel.ENDPOINT, conflate=True, timeout=1000)

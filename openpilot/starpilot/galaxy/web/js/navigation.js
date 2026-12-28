@@ -6,6 +6,7 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { abortable, connectionError } from "./polling.js"
 import { NavigationMap } from "./navigation-map.js"
 import { MapOperationsPanel } from "./map-operations.js"
+import { NavModelMapsPanel } from "./nav-model-maps.js"
 import { OfflineRoadMapsPanel } from "./offline-road-maps.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
@@ -318,7 +319,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, NavModelMapsPanel, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -723,6 +724,7 @@ export const NavigationPage = {
       </section>
       <div v-if="view === 'maps'" ref="section_maps" class="gx-navigation__offline">
         <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" @key-rejected="keyRejected = $event" />
+        <NavModelMapsPanel :mode="mode" :unauthorized="unauthorized" />
         <div ref="osmMaps" tabindex="-1" class="gx-navigation__map-group" :class="{ 'gx-navigation__map-group--spotlight': spotlight }">
           <GxNotice v-if="spotlight" icon="bi-stars" title="Download your area here">Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn.</GxNotice>
           <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />

@@ -10,7 +10,7 @@ from openpilot.selfdrive.navigation.renderer import MapRenderer
 from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE
 from openpilot.selfdrive.navigation.tests.test_navigation import road_tile
 from openpilot.starpilot.navigation import nav_model_feed as feed
-from openpilot.starpilot.navigation.navheadd import SQLiteArchive
+from openpilot.starpilot.navigation.nav_maps import SQLiteArchive
 from openpilot.starpilot.navigation.navmapd import MapFeed
 
 NOW = 10_000_000_000

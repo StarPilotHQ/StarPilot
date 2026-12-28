@@ -15,7 +15,7 @@ from openpilot.starpilot.gps.source import GPS_SERVICES
 from openpilot.starpilot.models.receipt import read_receipt
 from openpilot.starpilot.navigation import nav_log, nav_model_feed as feed
 from openpilot.starpilot.navigation.drawn_route import DrawnRoute, move
-from openpilot.starpilot.navigation.navheadd import TILES, SQLiteArchive
+from openpilot.starpilot.navigation.nav_maps import open_maps
 from openpilot.starpilot.navigation.runtime import location
 from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
 
@@ -141,10 +141,10 @@ def main():
   os.nice(10)
   with suppress(OSError):
     set_core_affinity([0, 1, 2])
-  while not TILES.is_file():
+  while (downloaded := open_maps()) is None:
     time.sleep(30)
 
-  with closing(SQLiteArchive(TILES)) as archive:
+  with closing(downloaded) as archive:
     maps = MapFeed(MapRenderer(archive), feed.command_enabled(Params()))
     sock = messaging.pub_sock(feed.ENDPOINT)
     sm = messaging.SubMaster([*GPS_SERVICES, 'mapdOut'])

@@ -721,6 +721,7 @@
   .gx-map-manager__region:last-child { border-bottom: 0; }
   .gx-map-manager__region small { display: block; margin-top: 4px; color: var(--on-surface-variant); }
   .gx-map-manager__region .gx-btn { flex-shrink: 0; }
+  .gx-map-manager__regions summary { padding: 12px 16px; cursor: pointer; }
   @media (max-width: 640px) {
     .gx-card.gx-settings__header, .gx-card.gx-settings__row, .gx-card.gx-settings__dialog, .gx-card.gx-vasm__editor, .gx-map-manager { padding: 16px; }
     .gx-map-manager__region { align-items: flex-start; flex-direction: column; }
