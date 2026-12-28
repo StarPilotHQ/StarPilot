@@ -9,7 +9,20 @@ from openpilot.common.hardware.usb import CHESTNUT_USB_PRODUCT, USB_DEVICES_PATH
 MODELS_DIR = Path(__file__).resolve().parent / 'models'
 
 
+def load_model(name: str, chestnut: bool = False):
+  if AGNOS:
+    raise RuntimeError('Device models require the verified runtime')
+  from tinygrad import Context
+  from tinygrad_repo.examples.openpilot.helpers import load_artifact, retarget
+  with Context(DEV='USB+AMD:LLVM' if chestnut else 'METAL' if sys.platform == 'darwin' else 'CPU:LLVM'):
+    artifact = load_artifact(MODELS_DIR / f'{"big_" if chestnut else ""}{name}_tinygrad.safetensors')
+    if chestnut:
+      retarget(artifact['run'])
+    return artifact
+
 def modeld_pkl_path(chestnut: bool):
+  if not AGNOS:
+    return MODELS_DIR / f'{"big_" if chestnut else ""}driving_tinygrad.safetensors'
   prefix = 'big_' if chestnut else ''
   path = MODELS_DIR / f'{prefix}driving_tinygrad.pkl'
   return materialize_file_chunked(path) if path.is_file() or Path(f'{path}.chunkmanifest').exists() else path
@@ -39,6 +52,9 @@ def chestnut_present() -> bool:
 
 def chestnut_compiled() -> bool:
   path = modeld_pkl_path(chestnut=True)
+  if not AGNOS:
+    return path.is_file() and path.stat().st_size > 1024 and all(
+      (MODELS_DIR / f'big_driving_warp_{size}_tinygrad.safetensors').is_file() for size in ('1344x760', '1928x1208'))
   # the big model is only built for releases, in a dev checkout it's a git LFS pointer
   return path.is_file() and path.stat().st_size > 1024 and all(
     (MODELS_DIR / f'big_driving_warp_{size}_tinygrad.pkl').is_file() for size in ('1344x760', '1928x1208'))

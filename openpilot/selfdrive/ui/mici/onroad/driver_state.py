@@ -4,6 +4,7 @@ import numpy as np
 import math
 from openpilot.cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.monitoring.policy import DRIVER_MONITOR_SETTINGS
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -12,6 +13,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 AlertSize = log.SelfdriveState.AlertSize
 
 DEBUG = False
+NATURAL_YAW = DRIVER_MONITOR_SETTINGS()._YAW_NATURAL_OFFSET
 
 # TODO: Only left for DM preview, remove
 LOOKING_CENTER_THRESHOLD_UPPER = math.radians(6)
@@ -175,9 +177,9 @@ class DriverStateRenderer(Widget):
     vision = dm_state.visionPolicyState
     pose = vision.pose
     self._face_detected = vision.faceDetected
-    self._awareness_unfull = self.effective_active and vision.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
-    self._face_pitch = pose.pitch + math.radians(6)  # calib or DM pose is not accurate, add a fake upward pitch to bias forward
-    self._face_yaw = pose.yaw * (1 if self._is_rhd else -1)  # undo sign flip in face_orientation_from_model to match UI convention
+    self._awareness_unfull = self.effective_active and not self._force_active and vision.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
+    self._face_pitch = pose.pitch + math.radians(10)  # calib or DM pose is not accurate, add a fake upward pitch to bias forward
+    self._face_yaw = (pose.yaw - NATURAL_YAW) * (1 if self._is_rhd else -1)  # undo sign flip in face_orientation_from_model to match UI convention
 
     driverstate = sm["driverStateV2"]
     driver_data = driverstate.rightDriverData if self._is_rhd else driverstate.leftDriverData

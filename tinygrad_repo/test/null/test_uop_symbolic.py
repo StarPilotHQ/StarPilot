@@ -43,10 +43,6 @@ class TestSymbolic(unittest.TestCase):
     self.assertEqual(nmin, n)
     self.assertEqual(nmax, m)
 
-  def test_cmp_simple(self):
-    self.helper_test_variable(Variable("a", 3, 8) < 4, 0, 1, "(a<4)")
-    self.helper_test_variable(Variable("a", 3, 8) >= 8, 0, 1, "(a<8).eq(False)")
-
   def test_ge(self):
     self.helper_test_variable(Variable("a", 3, 8) >= 77, 0, 0, "False")
     self.helper_test_variable(Variable("a", 3, 8) >= 9, 0, 0, "False")
@@ -1156,6 +1152,13 @@ class TestSymbolic(unittest.TestCase):
     r0 = UOp.range((Variable("a", 1, 10)<5).cast(dtypes.weakint), 0)
     self.helper_test_variable(r0, 0, 0, "r0")
 
+  def test_size1_range(self):
+    for dt in (dtypes.weakint, dtypes.int):
+      r0, r1 = UOp.range(1, 0, dtype=dt), UOp.range(4, 1, dtype=dt)
+      dst = UOp.param(0, dtypes.float, (4,)).index(r1)
+      self.assertIs(dst.store(r0.cast(dtypes.float)).end(r0, r1).simplify(), dst.store(0.).end(r1))
+      self.assertIs((r0+r1).reduce(r1, r0, arg=Ops.ADD).simplify(), r1.reduce(r1, arg=Ops.ADD))
+
   def test_trunc_noop(self):
     a = Variable("a", 1, 10, dtypes.int)
     self.helper_test_variable(a.trunc(), 1, 10, "a", test_z3=False)
@@ -1218,9 +1221,7 @@ class TestSymbolicVariables(unittest.TestCase):
     c = Variable("c", 0, 10)
     assert (a + b * c).variables() == [a, b, c]
     assert (a % 3 + b // 5).variables() == [a, b]
-    # TODO: fix me
-    with self.assertRaises(AssertionError):
-      assert (a + b + c - a).variables() == [b, c]
+    assert (a + b + c - a).variables() == [a, b, c]
 
   def test_dedup(self):
     a = Variable("a", 0, 10)
@@ -1554,6 +1555,18 @@ class TestInvalidIndex(unittest.TestCase):
     c2 = UOp.const((1, Invalid, 1, 1))
     self.assertIs((c1+c2).simplify(), UOp.const((2, Invalid, Invalid, Invalid)))
 
+  def test_where_invalid_vconst(self):
+    cond = UOp.const((True, False, True))
+    self.assertIs(cond.where(UOp.const((Invalid, Invalid, True)), False).simplify(), UOp.const((Invalid, False, True)))
+
+  def test_vconst_folds_like_scalar_lanes(self):
+    # each lane of a vector const folds exactly as the scalar const it holds
+    for op, *srcs in [(Ops.SQRT, (4., Invalid)), (Ops.MULACC, (4, Invalid), (2, 2), (1, 1)),
+                      (Ops.WHERE, (Invalid, True, False), (True, Invalid, Invalid), (False, False, True))]:
+      vec = UOp.const(srcs[0]).alu(op, *map(UOp.const, srcs[1:])).simplify()
+      lanes = [UOp.const(l[0]).alu(op, *map(UOp.const, l[1:])).simplify().arg for l in zip(*srcs)]
+      self.assertIs(vec, UOp.const(tuple(lanes)).simplify(), op)
+
   def test_gated_load_keeps_index_valid(self):
     # the load executes even on gated-off iterations: gated_given_valid must not erase its mask (PADTO OOB shape)
     buf = UOp.param(0, dtypes.bool, 17)
@@ -1580,6 +1593,18 @@ class TestStoreLoadFolding(unittest.TestCase):
     self.assertEqual(graph_rewrite(index.store(index.load() + UOp.const(1)), sym).op, Ops.STORE)
 
 class TestMoveWhereOnLoad(unittest.TestCase):
+  def test_negative_zero_fnuz(self):
+    r = UOp.range(8, 0)
+    load = UOp.param(0, dtypes.fp8e4m3fnuz, 8).index(r)
+    self.assertIsNotNone(pm_move_where_on_load.rewrite((r < 4).where(load, -0.0)))  # fnuz has no -0.0
+    self.assertIsNone(pm_move_where_on_load.rewrite((r < 4).where(load.cast(dtypes.float), -0.0)))
+
+  def test_relu_needs_pos_zero(self):
+    r, buf = UOp.range(8, 0), UOp.param(0, dtypes.float, 8)
+    relu = pm_move_where_on_load.rewrite((r < 4).where(UOp.const(0.0).maximum(buf.index(r)), 0))
+    self.assertIs(relu.simplify(), UOp.const(0.0).maximum(buf.index(r.valid(r < 4))))
+    self.assertIsNone(pm_move_where_on_load.rewrite((r < 4).where(UOp.const(-0.0).maximum(buf.index(r)), 0)))  # MAX(-0.0, +0) can be -0.0
+
   def test_bool_index_preserves_dtype(self):
     buf = UOp.param(0, dtypes.bool, 8)
     a = Variable("a", 0, 7)

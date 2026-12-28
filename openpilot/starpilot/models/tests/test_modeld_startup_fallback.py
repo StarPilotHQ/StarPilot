@@ -125,6 +125,7 @@ def execute(statements, env):
     raise SystemExit(code)
   env.setdefault("os", SimpleNamespace(getenv=lambda key: None, _exit=exit_process))
   env.setdefault("recovery_small_only", False)
+  env.setdefault("NATIVE_SMALL", False)
   env.setdefault("coherent_warp", None)
   env.setdefault("laboratory_request", None)
   from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
@@ -437,3 +438,5 @@ def test_fallback_releases_only_chestnut_dependencies(opened):
   for name in opened:
     assert unrelated in devices[name].pending
     assert (amd in devices[name].pending) is ("AMD" not in opened)
+    del devices[name].pending
+  drop()

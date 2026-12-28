@@ -27,7 +27,7 @@ def cp_for(profile):
   if profile.startswith('prius'):
     fp, fw = sources(CAR.TOYOTA_PRIUS, '2FF4', 'EPS73_8965B47070')
     cp = CarInterface.get_params(CAR.TOYOTA_PRIUS, fp, fw, True, False, False)
-    assert cp.safetyConfigs[0].safetyParam == 0xD049
+    assert cp.safetyConfigs[0].safetyParam == 0xD036
     if profile.endswith('stock'):
       assert prius_advert_filter.prepare_stock(cp)
     return cp

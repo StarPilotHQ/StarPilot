@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('model_parts_owner', SOURCE / 'openpilot/common/file_chunker.py')
+assert spec is not None and spec.loader is not None
 parts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parts)
 
@@ -128,10 +129,13 @@ class TestModelParts(unittest.TestCase):
     self.package()
     helper = SOURCE / 'openpilot/selfdrive/modeld/helpers.py'
     tree = ast.parse(helper.read_text())
-    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ('modeld_pkl_path', 'load_oob')]
-    namespace = {'MODELS_DIR': self.target.parent, 'Path': Path, 'file_chunked_exists': parts.file_chunked_exists,
+    functions: list[ast.stmt] = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ('modeld_pkl_path', 'load_oob')]
+    namespace: dict[str, object] = {'MODELS_DIR': self.target.parent, 'Path': Path, 'file_chunked_exists': parts.file_chunked_exists,
                  'materialize_file_chunked': parts.materialize_file_chunked, 'AGNOS': True, 'sys': sys}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(helper), 'exec'), namespace)
+    resolve = namespace['modeld_pkl_path']
+    load_oob = namespace['load_oob']
+    assert callable(resolve) and callable(load_oob)
     captured = []
     def load_pickle(path, out_of_band):
       self.assertTrue(out_of_band)
@@ -144,13 +148,13 @@ class TestModelParts(unittest.TestCase):
                'openpilot.starpilot.models.runtime_bridge.runtime': types.SimpleNamespace(
                  selected_legacy=lambda: True, load_oob=lambda path, chestnut: load_pickle(path, out_of_band=True))}
     with patch.object(parts, 'CHUNK_SIZE', 256), patch.dict(sys.modules, modules):
-      resolved = namespace['modeld_pkl_path'](False)
+      resolved = resolve(False)
       self.assertTrue(resolved.is_file())  # actual receipt capture happens after this resolver
-      self.assertEqual(namespace['load_oob'](self.target), self.data[251:270])
+      self.assertEqual(load_oob(self.target), self.data[251:270])
       self.assertEqual(captured, [resolved])
       with patch.object(modules['openpilot.starpilot.models.runtime_bridge.runtime'], 'selected_legacy', return_value=False):
         with self.assertRaisesRegex(RuntimeError, 'Prepare the model runtime'):
-          namespace['load_oob'](self.target)
+          load_oob(self.target)
       self.assertEqual(captured, [resolved])
     self.assertFalse((self.target.parent / 'big_driving_tinygrad.pkl').exists())
 
@@ -192,12 +196,17 @@ class TestModelParts(unittest.TestCase):
     Path(f'{self.target}.chunkmanifest').write_text('0')
     helper = SOURCE / 'openpilot/selfdrive/modeld/helpers.py'
     tree = ast.parse(helper.read_text())
-    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'modeld_pkl_path']
-    namespace = {'MODELS_DIR': self.target.parent, 'Path': Path, 'materialize_file_chunked': parts.materialize_file_chunked}
+    functions: list[ast.stmt] = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'modeld_pkl_path']
+    namespace: dict[str, object] = {'MODELS_DIR': self.target.parent, 'Path': Path, 'materialize_file_chunked': parts.materialize_file_chunked, 'AGNOS': True}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(helper), 'exec'), namespace)
+    resolve = namespace['modeld_pkl_path']
+    assert callable(resolve)
     with self.assertRaises(ValueError):
-      namespace['modeld_pkl_path'](False)
-    self.assertEqual(namespace['modeld_pkl_path'](True), self.target.parent / 'big_driving_tinygrad.pkl')
+      resolve(False)
+    self.assertEqual(resolve(True), self.target.parent / 'big_driving_tinygrad.pkl')
+    namespace['AGNOS'] = False
+    self.assertEqual(resolve(False), self.target.parent / 'driving_tinygrad.safetensors')
+    self.assertEqual(resolve(True), self.target.parent / 'big_driving_tinygrad.safetensors')
 
   def test_packaging_refuses_excessive_count_before_creating_parts(self):
     with patch.object(parts, 'CHUNK_SIZE', 1):

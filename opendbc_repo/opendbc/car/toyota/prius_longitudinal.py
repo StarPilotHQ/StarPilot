@@ -25,8 +25,8 @@ def configured(cp):
           not cp.passive and cp.steerControlType == structs.CarParams.SteerControlType.torque and
           cp.flags & ~int(ToyotaFlags.ZSS) == int(ToyotaFlags.HYBRID | ToyotaFlags.LONG_FILTER | ToyotaFlags.RAISED_ACCEL_LIMIT) and
           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.toyota and
-          cp.safetyConfigs[0].safetyParam in (0x8049, 0x8249) and
-          cp.openpilotLongitudinalControl == (cp.safetyConfigs[0].safetyParam == 0x8049))
+          cp.safetyConfigs[0].safetyParam in (0x8036, 0x8236) and
+          cp.openpilotLongitudinalControl == (cp.safetyConfigs[0].safetyParam == 0x8036))
 
 
 def eps73_status_configured(cp):
@@ -37,7 +37,7 @@ def eps73_status_configured(cp):
 def _eps73_status_configured(cp):
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
-  return configured(cp) and cp.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) and cp.safetyConfigs[0].safetyParam in (0x8049, 0x8249)
+  return configured(cp) and cp.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) and cp.safetyConfigs[0].safetyParam in (0x8036, 0x8236)
 
 
 def enabled(cp):
@@ -58,7 +58,7 @@ def prepare_stock(cp):
   if not configured(cp):
     return False
   cp.openpilotLongitudinalControl = False
-  cp.safetyConfigs[0].safetyParam = 0x8249
+  cp.safetyConfigs[0].safetyParam = 0x8236
   cp.autoResumeSng = False
   return True
 

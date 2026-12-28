@@ -124,9 +124,7 @@ class _Scroller(Widget):
 
     # FIXME: the padding correction doesn't seem correct
     scroll_offset = self.scroll_panel.get_offset() - pos
-    if smooth and self._snap_items and not block_interrupt and not block_widget_interaction:
-      self.scroll_panel.snap_to(scroll_offset)
-    elif smooth:
+    if smooth:
       self._scrolling_to_filter.x = self.scroll_panel.get_offset()
       self._scrolling_to = scroll_offset, block_interrupt, block_widget_interaction
     else:
@@ -134,7 +132,7 @@ class _Scroller(Widget):
 
   @property
   def is_auto_scrolling(self) -> bool:
-    return self._scrolling_to[0] is not None or self.scroll_panel.has_snap_target
+    return self._scrolling_to[0] is not None
 
   @property
   def items(self) -> list[Widget]:
@@ -190,7 +188,7 @@ class _Scroller(Widget):
     scroll_enabled = self._scroll_enabled() if callable(self._scroll_enabled) else self._scroll_enabled
     self.scroll_panel.set_enabled(scroll_enabled and self.enabled and not self._scrolling_to[1])
 
-    # Snap items to center. Skipped while scroll_to() is animating
+    # Snap closest item to center. Skipped while scroll_to() is animating
     snap_points: list[float] | None = None
     if self._snap_items and visible_items and self._scrolling_to[0] is None:
       center = self._rect.width / 2

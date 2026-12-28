@@ -64,7 +64,7 @@ class TestGalaxyConnection(unittest.TestCase):
   def test_native_wifi_address_updates_without_credentials(self):
     with tempfile.TemporaryDirectory() as directory:
       flow = GalaxyAccessFlow(GalaxyAccessOwner(Path(directory)), lambda: True)
-      wifi = SimpleNamespace(ipv4_address="192.168.1.111", stop=Mock())
+      wifi = SimpleNamespace(ipv4_address="192.168.1.111", stop=Mock(), set_active=Mock(), process_callbacks=Mock())
       with patch("openpilot.starpilot.ui.galaxy_access.WifiManager", return_value=wifi) as provider, \
            patch("openpilot.starpilot.ui.galaxy_access.time.monotonic", side_effect=[1.0, 1.5, 2.1]):
         self.assertEqual(flow._url(), "http://192.168.1.111:8082/#/")

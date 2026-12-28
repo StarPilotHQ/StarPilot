@@ -7,35 +7,30 @@ from tinygrad.uop.ops import UOp, UPat, PatternMatcher, promo_dtype
 from tinygrad.renderer import Renderer
 from tinygrad.helpers import unwrap, Target
 
-def vreg(slot:int, dtype:DType, choices:tuple[UOp, ...], name:str="vreg") -> tuple[UOp, ...]:
-  return UOp.param(slot, dtype, name=name, addrspace=AddrSpace.REG), UOp(Ops.STACK, src=choices)
-
-class IselContext:
-  def __init__(self): self.reg_n = itertools.count()
-  def vreg(self, dtype:DType, choices:tuple[UOp, ...]): return vreg(next(self.reg_n), dtype, choices)
-
 # the registers an ins defines exist in the src of NATIVE, with additional definitions in an AFTER
 def regs(u:UOp) -> tuple[UOp, ...]:
-  if u.op is Ops.BUFFER and u.addrspace is AddrSpace.REG: return regbuf_reg(u)
+  if u.op is Ops.BUFFER and u.addrspace is AddrSpace.REG: return (regbuf_reg(u),)
   if u.op is not Ops.CALL: return ()
   src = u.body.src[0]
-  return src.src if src.op is Ops.AFTER else (src,)
+  ret = src.src if src.op is Ops.AFTER and src.src[1].op is not Ops.PARAM else (src,)
+  return tuple(r.src[0] if r.op is Ops.CAST else r for r in ret)
 
 def vdef(u:UOp) -> UOp|None:
   # a BITCAST or CAST that survives isel is no instruction, it reads the register of its source
   if u.op in {Ops.AFTER, Ops.BITCAST, Ops.CAST}: return vdef(u.src[0])
-  operands = regs(u)
-  return operands[0] if operands and operands[0].addrspace is AddrSpace.REG else None
+  if not (operands:=regs(u)): return None
+  return operands[0].src[1] if operands[0].op is Ops.AFTER else operands[0] if operands[0].addrspace is AddrSpace.REG else None
 
-def rdef(u:UOp) -> UOp|None: return physical_reg(p) if (p:=vdef(u)) is not None else None
+def rdef(u:UOp) -> UOp: return unwrap(p if (p:=vdef(u)) in physical_regs else None)
 
 def register_choices(u:UOp) -> dict[UOp, tuple[UOp, ...]]:
   operands = regs(u)
-  return {p:(r,) if (r:=physical_reg(p)) is not None else operands[i+1].src
-          for i,p in enumerate(operands) if p.op in (Ops.PARAM, Ops.BUFFER) and p.addrspace is AddrSpace.REG}
+  return {p.src[1] if p.op is Ops.AFTER else p:(p.src[0].src if p.op is Ops.AFTER else (p,))
+          for p in operands if p.op is Ops.AFTER or p in physical_regs}
 
 class LinearContext:
-  def __init__(self, ren:'ISARenderer'): self.ren, self.stack_size = ren, 0
+  def __init__(self, ren:'ISARenderer', uops:list[UOp]):
+    self.ren, self.stack_size, self.vregs = ren, 0, itertools.count(min([0]+[p.arg.slot for u in uops for p in register_choices(u)])-1, -1)
   def insert_linearized(self, uops:list[UOp]) -> list[UOp]: return uops
   def assign_spill_slot(self, r:UOp) -> int: raise NotImplementedError("arch specific")
 
@@ -127,8 +122,6 @@ class X86GroupOp:
                X86Ops.VPEXTRW, X86Ops.VPEXTRD, X86Ops.VPINSRW, X86Ops.VPINSRD, X86Ops.VCVTPS2PH}
 
 # ***** X86 legalization *****
-def is_regbuf(x:UOp) -> bool: return x.without_after.addrspace is AddrSpace.REG and x.max_numel() == 1
-
 extra_matcher = PatternMatcher([
   # bool CMPNE is XOR, bool CMPEQ is XOR+XOR, bool CMPLT is XOR+AND
   (UPat.var('x', dtypes.bool).alu(Ops.CMPNE, UPat.var('y')), lambda x,y: x^y),
@@ -142,9 +135,12 @@ extra_matcher = PatternMatcher([
   (UPat.var("y", (dtypes.bool,)+dtypes.int8s+dtypes.int16s).cast(dtypes.floats, name="x"), lambda y,x: y.cast(dtypes.int32).cast(x.dtype)),
   # int/float casts only for signed int
   (UPat.var("y", dtypes.uint32).cast(dtypes.floats, name="x"), lambda y,x: y.cast(dtypes.int64).cast(x.dtype)),
-  # casting uint64 to float requires special handling
+  (UPat.var("y", dtypes.floats).cast(dtypes.uint32, name="x"), lambda y,x: y.cast(dtypes.int64).cast(x.dtype)),
+  # casting uint64 to float and back requires special handling
   (UPat.var("y", dtypes.uint64).cast(dtypes.floats, name="x"), lambda y,x:
    (y < 2**63).where(y.cast(dtypes.int64).cast(x.dtype), ((y >> 1) | (y & 1)).cast(dtypes.int64).cast(x.dtype) * 2)),
+  (UPat.var("y", dtypes.floats).cast(dtypes.uint64, name="x"), lambda y,x:
+   (y < 2**63).where(y.cast(dtypes.int64).cast(x.dtype), (y - 2**63).cast(dtypes.int64).cast(x.dtype) + 2**63)),
   # no int8 mul or cmove, cast to int16
   (UPat.var("a", dtypes.int8s) * UPat.var("b"), lambda a,b: (a.cast(dtypes.int16) * b.cast(dtypes.int16)).cast(a.dtype)),
   (UPat.var("m").where(UPat.var("a", (dtypes.bool,)+dtypes.int8s), UPat.var("b")),
@@ -163,9 +159,11 @@ extra_matcher = PatternMatcher([
   # TODO: add support for mod, requires support for accessing the 2nd+ reg of a multi output instruction
   (UPat(Ops.TRUNCMOD, src=(UPat.var("x"), UPat.var("y"))), lambda x,y: x - y * x.alu(Ops.TRUNCDIV, y)),
   (UPat(Ops.INDEX, name="addr").load(UPat.var("alt"), UPat.var("gate")),
-    lambda addr,alt,gate: gate.where(addr.load(), alt) if is_regbuf(addr.src[0]) else None),
+    lambda addr,alt,gate: gate.where(addr.load(), alt) if addr.src[0].addrspace is AddrSpace.REG else None),
   (UPat(Ops.INDEX, name="addr").store(UPat.var("val"), UPat.var("gate")),
-    lambda addr,val,gate: addr.store(gate.where(val, addr.load())) if is_regbuf(addr.src[0]) else None),
+    lambda addr,val,gate: addr.store(gate.where(val, addr.load())) if addr.src[0].addrspace is AddrSpace.REG else None),
+  # vector BUFFERs get modeled in scratch space
+  (UPat(Ops.BUFFER, name="x"), lambda x: scratch_buffer(x.dtype, n, x.arg.slot) if x.addrspace is AddrSpace.REG and (n:=x.max_numel())>1 else None),
 ])
 
 # ***** X86 pre instruction selection *****
@@ -185,108 +183,103 @@ def gated_store(ctx:itertools.count, addr:UOp, gate:UOp, val:UOp):
 
 # legalize the new style graph for isel. NOTE: this runs after the spec is verified, some of these rewrites violate it
 pre_isel_matcher = PatternMatcher([
-  # vector BUFFERs get modeled in scratch space
-  (UPat(Ops.BUFFER, name="x"),
-   lambda ctx,x: scratch_buffer(x.dtype, n, next(ctx)) if x.addrspace is AddrSpace.REG and (n:=x.max_numel()) > 1 else None),
+  # canonicalize REG buffer slots
+  (UPat(Ops.BUFFER, name="x"), lambda ctx,x: UOp.placeholder(x.shape, x.dtype, next(ctx), AddrSpace.REG)
+   if x.addrspace is AddrSpace.REG and x.arg.slot >= 0 else None),
   # gated load/store become a conditional move on the address, the load/store are unconditional
   (UPat((Ops.INDEX, Ops.SHRINK), name="addr").load(UPat.var("alt"), UPat.var("gate"), name="x"), gated_load),
   (UPat((Ops.INDEX, Ops.SHRINK), name="addr").store(UPat.var("val"), UPat.var("gate")), gated_store),
 ])
 
 # ***** X86 registers *****
-GPR = tuple(UOp.placeholder((1,), dtypes.uint64, i, AddrSpace.REG, name=n) for i,n in
-            enumerate(("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", *(f"r{i}" for i in range(8, 16)))))
+# register slot domain: <0=virtual, 0-15=GPR, 16-31=XMM
+GPR = tuple(UOp.placeholder((1,), dtypes.uint64, i, AddrSpace.REG) for i in range(16))
 RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI = GPR[:8]
-XMM = tuple(UOp.placeholder((1,), dtypes.uint64, i, AddrSpace.REG, name=f"xmm{i}") for i in range(16))
+XMM = tuple(UOp.placeholder((1,), dtypes.uint64, i+len(GPR), AddrSpace.REG) for i in range(16))
 physical_regs = frozenset(GPR+XMM)
-def physical_reg(u:UOp) -> UOp|None:
-  # NOTE: this is not the architectural dtype, it's the widest dtype we use
-  r = UOp.placeholder((1,), dtypes.uint64, u.arg.slot, AddrSpace.REG, name=u.arg.name)
-  return r if r in physical_regs else None
 # gprs you can write to
 WGPR = tuple(r for r in GPR if r is not RSP)
-
+# four bit register encoding within each GPR/XMM bank
+REG_MASK = 0xf
 CALLEE_SAVED = (RBX, RBP, GPR[12], GPR[13], GPR[14], GPR[15])
 
 # ***** X86 instruction selection *****
-# a register buffer is its own virtual register, identified by its buffer slot
-def regbuf_reg(x:UOp) -> tuple[UOp, ...]:
-  if physical_reg(x) is not None: return (x,)
-  return vreg(x.arg.slot, x.dtype, XMM if x.dtype in dtypes.floats else WGPR, name="buffer")
+def vreg(slot:int, dtype:DType, choices:tuple[UOp, ...]) -> UOp: return UOp.stack(*choices).after(UOp.param(slot, dtype, addrspace=AddrSpace.REG))
+# a register buffer is its own virtual register, identified by a negative buffer slot
+def regbuf_reg(x:UOp) -> UOp: return x if x in physical_regs else vreg(x.arg.slot, x.dtype, XMM if x.dtype in dtypes.floats else WGPR)
 
-# a value moved into a register constrained to cons
-def pin(ctx:IselContext, x:UOp, cons:tuple[UOp, ...]) -> UOp: return UOp.ins(X86Ops.MOV, (x,), x.dtype, *ctx.vreg(x.dtype, cons))
-def base(x:UOp, i:int) -> UOp: return s.src[0] if (s:=x.src[i]).op is Ops.INDEX else s
-def lane(x:UOp, i:int) -> int: return s.src[1].src[0].val if (s:=x.src[i]).op is Ops.INDEX else 0
 def to_int(dt:DType): return {dtypes.float16: dtypes.int16, dtypes.float32: dtypes.int32, dtypes.float64: dtypes.int64}[dt]
 def is_imm(x:UOp) -> bool: return x.op is Ops.CAST and x.src[0].op is Ops.CONST and x.dtype not in dtypes.floats
 def to_imm(c:UOp) -> UOp|None:
   if not (c.op is Ops.CAST and (v:=c.src[0]).op is Ops.CONST): return None
   if c.dtype in dtypes.int64s: return UOp.cconst(v.val, dtypes.i32) if not v.overflows(dtypes.i32) else None
-  if c.dtype in dtypes.ints+(dtypes.bool,): return UOp.cconst(v.val, c.dtype)
-  return None
+  return c if c.dtype in dtypes.ints+(dtypes.bool,) else None
 # the flag path, which only an integer comparison can take: an x86 float compare sets carry, zero and parity together when an
 # operand is NaN, so a NaN reads as "below" and as "equal", and it clears sign and overflow, so nothing reads as "less"
-def cmp(x:UOp) -> UOp:
-  if x.src[0].dtype in dtypes.floats: raise RuntimeError(f"no flag compare for {x.src[0].dtype}, a float gate must be a mask")
-  return UOp.ins(X86Ops.CMP, x.src, dtypes.void) if (i:=to_imm(x.src[1])) is None else UOp.ins(X86Ops.CMPi, (x.src[0], i), dtypes.void)
+def cmp(a:UOp, b:UOp) -> UOp:
+  if a.dtype in dtypes.floats: raise RuntimeError(f"no flag compare for {a.dtype}, a float gate must be a mask")
+  return a.ins(X86Ops.CMP, b, dtype=dtypes.void) if (i:=to_imm(b)) is None else a.ins(X86Ops.CMPi, i, dtype=dtypes.void)
 
 # comparisons that produce masks, the mask has the width of the operands
 def mask(x:UOp) -> UOp:
   dt, v = x.src[0].dtype, UOp.cconst({Ops.CMPLT: 1, Ops.CMPNE: 4, Ops.CMPEQ: 0}[x.op], dtypes.u8)
-  return UOp.ins(X86Ops.VCMPSS if dt is dtypes.float32 else X86Ops.VCMPSD, x.src + (v,), dt)
+  return x.src[0].ins(X86Ops.VCMPSS if dt is dtypes.float32 else X86Ops.VCMPSD, x.src[1], v)
 
-def test_gate(m:UOp) -> UOp: return UOp.ins(X86Ops.CMPi, (m.cast(dtypes.int), UOp.cconst(0, dtypes.i32)), dtypes.void)
+def test_gate(m:UOp) -> UOp: return m.cast(dtypes.int).ins(X86Ops.CMPi, UOp.cconst(0, dtypes.i32), dtype=dtypes.void)
 
 # vinsertps xmm2, xmm0, xmm1, imm
 # inserts any 32 bit element in xmm1 into any position in xmm0 according to immm, result is written to xmm2
 # this is the fallback slow case for when you can't match more a powerful shuffle
 def vinsertps(x:UOp) -> UOp:
   def _insert(ret:UOp, i:int) -> UOp:
-    s, v = base(x, i), lane(x, i)
-    return UOp.ins(X86Ops.VINSERTPS, (ret, s, UOp.cconst(v << 6 | i << 4, dtypes.u8)), x.dtype)
+    s, v = (s.src[0], s.src[1].src[0].val) if (s:=x.src[i]).op is Ops.INDEX else (s, 0)
+    return ret.ins(X86Ops.VINSERTPS, s, UOp.cconst(v << 6 | i << 4, dtypes.u8), dtype=x.dtype)
   return functools.reduce(_insert, range(len(x.src)), UOp(Ops.NOOP))
 
 # vpinsrd xmm2, xmm0, eax, imm
 # inserts the element in eax into any position in xmm0, result is written to xmm2 according to imm
 def vpins(x:UOp, srcs:tuple[UOp, ...]) -> UOp:
   op = {2: X86Ops.VPINSRW, 4: X86Ops.VPINSRD}[x.dtype.itemsize]
-  return functools.reduce(lambda ret,i: UOp.ins(op, (ret, srcs[i], UOp.cconst(i, dtypes.u8)), x.dtype), range(len(srcs)), UOp(Ops.NOOP))
+  return functools.reduce(lambda ret,i: ret.ins(op, srcs[i], UOp.cconst(i, dtypes.u8), dtype=x.dtype), range(len(srcs)), UOp(Ops.NOOP))
 
-def idiv(ctx:IselContext, x:UOp) -> UOp:
+def idiv(x:UOp, y:UOp) -> UOp:
   op = X86Ops.DIV if x.dtype in dtypes.uints else X86Ops.IDIV
-  val = UOp.cconst(0, x.dtype) if x.dtype in dtypes.uints else x.src[0] >> UOp.cconst(x.dtype.itemsize*8-1, x.dtype)
-  ext = [] if x.dtype in dtypes.int8s else [pin(ctx, val, (RDX,))]
+  val = UOp.cconst(0, x.dtype) if x.dtype in dtypes.uints else x >> UOp.cconst(x.dtype.itemsize*8-1, x.dtype)
+  ext = [] if x.dtype in dtypes.int8s else [val.ins(X86Ops.MOV, regs=(UOp.stack(RDX),))]
   dividend_dtype = dtypes.int16 if x.dtype in dtypes.int8s else x.dtype
-  dividend = pin(ctx, x.src[0].cast(dividend_dtype), (RAX,))
-  defs = (RAX, RDX) if ext else (RAX,)
-  divisor = pin(ctx, x.src[1], tuple(r for r in WGPR if r not in (RAX, RDX)))
-  idiv = UOp.ins(op, (dividend, divisor) + tuple(ext), x.dtype, *defs)
-  # this move "cleanses" the register constraints (rax/rdx) of idiv
-  return UOp.ins(X86Ops.MOV, (idiv,), x.dtype)
+  dividend = x.cast(dividend_dtype).ins(X86Ops.MOV, regs=(UOp.stack(RAX),))
+  defs = (UOp.stack(RAX),) + ((UOp.stack(RDX),) if ext else ())
+  divisor = y.ins(X86Ops.MOV, regs=(UOp.stack(*tuple(r for r in WGPR if r not in (RAX, RDX))),))
+  return dividend.ins(op, divisor, *ext, dtype=x.dtype, regs=defs).ins(X86Ops.MOV)
 
 # a variable shift count implicitly reads cl so it goes in rcx, the shifted value can't be in rcx
-def shift(ctx:IselContext, x:UOp, op:X86Ops) -> UOp:
-  val = pin(ctx, x.src[0], tuple(r for r in WGPR if r is not RCX))
-  cnt = pin(ctx, x.src[1], (RCX,))
-  return UOp.ins(op, (val, cnt), x.dtype)
+def shift(op:X86Ops, a:UOp, b:UOp) -> UOp:
+  val = a.ins(X86Ops.MOV, regs=(UOp.stack(*tuple(r for r in WGPR if r is not RCX)),))
+  cnt = b.ins(X86Ops.MOV, regs=(UOp.stack(RCX),))
+  return val.ins(op, cnt)
 
-def fold_address(x:UOp) -> tuple[UOp, UOp, UOp, UOp]:
+def fold_address(x:UOp) -> tuple[UOp, UOp, UOp]:
   def _disp(v:int) -> UOp: return UOp.cconst(v, dtypes.i8 if dtypes.i8.min <= v <= dtypes.i8.max else dtypes.i32)
   def _cast(v:UOp) -> UOp: return v.cast(dtypes.int64) if v.vmin < 0 else v.cast(dtypes.uint32) if v.dtype.itemsize < 4 else v
-  if x.op not in {Ops.INDEX, Ops.SHRINK}: return (x, UOp.cconst(0, dtypes.u64), _disp(0), UOp.cconst(x.dtype.itemsize, dtypes.u32))
+  if x.op not in {Ops.INDEX, Ops.SHRINK}: return (UOp.cconst(0, dtypes.u64), _disp(0), UOp.cconst(x.dtype.itemsize, dtypes.u32))
   base, idx = x.src[0], x.src[1]
   scale = 1 if base in (RSP, RDI) else base.dtype.itemsize
   sz = UOp.cconst(base.dtype.itemsize, dtypes.u32)
   if idx.op is Ops.ADD and is_imm(c:=idx.src[1]) and dtypes.i32.min <= (disp:=c.src[0].val * scale) <= dtypes.i32.max:
-    return (base, _cast(idx.src[0]), _disp(disp), sz)
+    return (_cast(idx.src[0]), _disp(disp), sz)
   if is_imm(idx):
     v = idx.src[0].val
-    if dtypes.i32.min <= (disp:=v*scale) <= dtypes.i32.max: return (base, UOp.cconst(0, dtypes.u64), _disp(disp), sz)
-    return (base, mov_op(UOp.cconst(v, dtypes.i64 if v < 0 else dtypes.u64)), _disp(0), sz)
-  return (base, _cast(idx), _disp(0), sz)
+    if dtypes.i32.min <= (disp:=v*scale) <= dtypes.i32.max: return (UOp.cconst(0, dtypes.u64), _disp(disp), sz)
+    return (mov_op(UOp.cconst(v, dtypes.i64 if v < 0 else dtypes.u64)), _disp(0), sz)
+  return (_cast(idx), _disp(0), sz)
 
-def lea(x:UOp) -> UOp: return UOp.ins(X86Ops.LEA, fold_address(x), dtypes.uint64)
+def addr_base(x:UOp) -> UOp:
+  if x.op in {Ops.INDEX, Ops.SHRINK}: return x.src[0]
+  # gated loads and stores use WHERE
+  assert x.without_after.op in {Ops.BUFFER, Ops.WHERE} or x.body.arg.code is X86Ops.LEA, f"invalid op for address base {x.op}"
+  return x
+
+def lea(x:UOp) -> UOp: return x.src[0].ins(X86Ops.LEA, *fold_address(x), dtype=dtypes.uint64)
 
 GPR_DEST_OPS = {X86Ops.VPEXTRW, X86Ops.VPEXTRD, X86Ops.VCVTTSS2SI, X86Ops.VCVTTSD2SI, X86Ops.VMOVDm, X86Ops.VMOVQm}
 XMM_OPS = {op for op in X86Ops if op.name.startswith('V')} - GPR_DEST_OPS
@@ -301,22 +294,24 @@ def _xmm_sz(x: UOp) -> X86Ops:
   if bits >= 8: return X86Ops.VMOVSD
   return X86Ops.VMOVSS
 
-def alloc_vregs(ctx:IselContext, x:UOp) -> UOp|None:
-  # no register definition
-  if x.dtype is dtypes.void: return None
-  if (dst:=vdef(x)) is not None:
-    # already allocated vregs
-    if physical_reg(dst) is None: return None
-    defs = tuple(p for choices in register_choices(x).values() for p in ctx.vreg(x.dtype, choices))
-  else: defs = ctx.vreg(x.dtype, XMM if x.dtype in dtypes.floats or x.body.arg.code in XMM_OPS else WGPR)
-  return UOp.ins(x.body.arg.code, x.src_without_body, x.dtype, *defs)
+def alloc_vregs(ctx:LinearContext, x:UOp) -> tuple[UOp, list[UOp]]:
+  if x.body.arg.code in {X86Ops.CMP, X86Ops.CMPi}: return x, []
+  defs = list(regs(x))
+  # non void CALLs need an output REG
+  if x.dtype is not dtypes.void:
+    # constrained definitions need virtual registers with their requested physical register choices in STACK
+    if defs[0].op is Ops.STACK: defs = [vreg(next(ctx.vregs), x.dtype, r.src) for r in defs]
+    # no explicit REG dst was specified, allocate a virtual one
+    elif vdef(x) is None: defs = [vreg(next(ctx.vregs), x.dtype, XMM if x.dtype in dtypes.floats or x.body.arg.code in XMM_OPS else WGPR)]
+  ret = x.src[1].ins(x.body.arg.code, *x.src[2:], dtype=x.dtype, regs=tuple(defs))
+  return ret, [ret.src[-1], ret] if x.body.arg.code in X86GroupOp.ReadFlags else [ret]
 
 def copy_op(dt:DType) -> X86Ops:
   return {dtypes.float16:X86Ops.VMOVSS, dtypes.float32:X86Ops.VMOVSS, dtypes.float64:X86Ops.VMOVSD, dtypes.bool:X86Ops.MOVZX}.get(dt, X86Ops.MOV)
 
 def mov_op(s:UOp) -> UOp:
   if s.op is Ops.AFTER: return s.replace(src=(mov_op(s.src[0]),)+s.src[1:])
-  return UOp.ins(X86Ops.MOVABS if s.dtype in dtypes.int64s else X86Ops.MOVi, (UOp.cconst(s.src[0].val, s.dtype),), s.dtype) if is_imm(s) else s
+  return s.ins(X86Ops.MOVABS if s.dtype in dtypes.int64s else X86Ops.MOVi) if is_imm(s) else s
 
 def load_const(x:UOp) -> UOp:
   op, n = x.body.arg.code, len(x.src_without_body)
@@ -328,7 +323,7 @@ def load_const(x:UOp) -> UOp:
   return x.replace(src=(x.body,)+tuple(s if i in immediate and is_imm(s) else mov_op(s) for i,s in enumerate(x.src_without_body)))
 
 isel_matcher = PatternMatcher([
-  (UPat().backedge(UPat(), UPat.var("m", dtypes.bool), name="x"), lambda x,m: UOp.ins(X86Ops.JNE, (x.src[1], x.src[0], test_gate(m)), x.dtype)),
+  (UPat.var("x").backedge(UPat.var("y"), UPat.var("m", dtypes.bool)), lambda x,y,m: y.ins(X86Ops.JNE, x, test_gate(m), dtype=dtypes.void)),
   # function abi constraints
   (UPat(Ops.PARAM), lambda: RDI),
   (UPat(Ops.REFPARAM, name="x"), lambda x: x.src[1]),
@@ -340,125 +335,121 @@ isel_matcher = PatternMatcher([
    UOp.cconst(struct.unpack((dt:=to_int(x.dtype)).fmt, struct.pack(x.dtype.fmt, c.val))[0], dt).bitcast(x.dtype)),
   # conditional moves that use masks, the mask has the width of the values
   (UPat(GroupOp.Comparison, src=(UPat(dtype=dtypes.float32), UPat()), name="m").where(UPat.var("a", dtypes.float32), UPat.var("b")), lambda m,a,b:
-   UOp.ins(X86Ops.VBLENDVPS, (b, a, mask(m)), a.dtype)),
+   b.ins(X86Ops.VBLENDVPS, a, mask(m))),
   (UPat(GroupOp.Comparison, src=(UPat(dtype=dtypes.float64), UPat()), name="m").where(UPat.var("a", dtypes.float64), UPat.var("b")), lambda m,a,b:
-   UOp.ins(X86Ops.VBLENDVPD, (b, a, mask(m)), a.dtype)),
+   b.ins(X86Ops.VBLENDVPD, a, mask(m))),
   # in this case we have a mask producing comparison whose user expects a bool, mask & 1 is 0 or 1 so the cast to bool is its low byte
   (UPat(GroupOp.Comparison, src=(UPat.var("y", (dtypes.float32, dtypes.float64)), UPat()), name="x"), lambda y,x:
    (mask(x).bitcast(dt:=to_int(y.dtype)) & UOp.cconst(1, dt)).cast(dtypes.bool)),
   # conditional moves use materialized boolean values
-  (UPat.var("m", dtypes.bool).where(UPat.var("a"), UPat.var("b")), lambda m,a,b: UOp.ins(X86Ops.CMOVNE, (b, a, test_gate(m)), a.dtype)),
+  (UPat.var("m", dtypes.bool).where(UPat.var("a"), UPat.var("b")), lambda m,a,b: b.ins(X86Ops.CMOVNE, a, test_gate(m))),
   # comparisons materialize their result in a register
-  (UPat(Ops.CMPLT, src=(UPat(dtype=dtypes.uints), UPat()), name="x"), lambda x: UOp.ins(X86Ops.SETB, (cmp(x),), x.dtype)),
-  (UPat(Ops.CMPLT, name="x"), lambda x: UOp.ins(X86Ops.SETL, (cmp(x),), x.dtype)),
-  (UPat(Ops.CMPEQ, name="x"), lambda x: UOp.ins(X86Ops.SETE, (cmp(x),), x.dtype)),
-  (UPat(Ops.CMPNE, name="x"), lambda x: UOp.ins(X86Ops.SETNE, (cmp(x),), x.dtype)),
+  (UPat(Ops.CMPLT, src=(UPat(dtype=dtypes.uints), UPat()), name="x"), lambda x: cmp(*x.src).ins(X86Ops.SETB, dtype=x.dtype)),
+  (UPat(Ops.CMPLT, name="x"), lambda x: cmp(*x.src).ins(X86Ops.SETL, dtype=x.dtype)),
+  (UPat(Ops.CMPEQ, name="x"), lambda x: cmp(*x.src).ins(X86Ops.SETE, dtype=x.dtype)),
+  (UPat(Ops.CMPNE, name="x"), lambda x: cmp(*x.src).ins(X86Ops.SETNE, dtype=x.dtype)),
   # float unary
-  (UPat.var("y", dtypes.float32).sqrt(), lambda y: UOp.ins(X86Ops.VSQRTSS, (y, y), y.dtype)),
-  (UPat.var("y", dtypes.float64).sqrt(), lambda y: UOp.ins(X86Ops.VSQRTSD, (y, y), y.dtype)),
-  (UPat.var("y", dtypes.float32).trunc(), lambda y: UOp.ins(X86Ops.VROUNDSS, (y, y, UOp.cconst(3, dtypes.u8)), y.dtype)),
-  (UPat.var("y", dtypes.float64).trunc(), lambda y: UOp.ins(X86Ops.VROUNDSD, (y, y, UOp.cconst(3, dtypes.u8)), y.dtype)),
+  (UPat.var("y", dtypes.float32).sqrt(), lambda y: y.ins(X86Ops.VSQRTSS, y)),
+  (UPat.var("y", dtypes.float64).sqrt(), lambda y: y.ins(X86Ops.VSQRTSD, y)),
+  (UPat.var("y", dtypes.float32).trunc(), lambda y: y.ins(X86Ops.VROUNDSS, y, UOp.cconst(3, dtypes.u8))),
+  (UPat.var("y", dtypes.float64).trunc(), lambda y: y.ins(X86Ops.VROUNDSD, y, UOp.cconst(3, dtypes.u8))),
   # for float16 we route the srcs through gprs, this is suboptimal for values in xmms, in that case we want vpunpcklwd
   (UPat(Ops.STACK, dtypes.float16, name="x"), lambda x: vpins(x, tuple(s.bitcast(dtypes.int16) for s in x.src))),
   (UPat(Ops.STACK, dtypes.float32, name="x"), vinsertps),
   (UPat(Ops.STACK, dtypes.int32s, name="x"), lambda x: vpins(x, x.src)),
   # INDEX on a vector register value extracts a single element
-  (UPat.var("y", dtypes.int32s).index(UPat.cvar("c").cast(), name="x"),
-   lambda y,c,x: UOp.ins(X86Ops.VPEXTRD, (y, UOp.cconst(c.val, dtypes.u8)), x.dtype) if _is_vec_xmm(y) else None),
-  (UPat.var("y", dtypes.floats).index(UPat.cvar("c").cast(), name="x"),
-   lambda y,c,x: UOp.ins(X86Ops.VPSRLDQ, (y, UOp.cconst(c.val * x.dtype.itemsize, dtypes.u8)), x.dtype) if _is_vec_xmm(y) else None),
+  (UPat.var("y", dtypes.int32s).index(UPat.cvar("c").cast()),
+   lambda y,c: y.ins(X86Ops.VPEXTRD, UOp.cconst(c.val, dtypes.u8)) if _is_vec_xmm(y) else None),
+  (UPat.var("y", dtypes.floats).index(UPat.cvar("c").cast()),
+   lambda y,c: y.ins(X86Ops.VPSRLDQ, UOp.cconst(c.val * y.dtype.itemsize, dtypes.u8)) if _is_vec_xmm(y) else None),
   # int binary
-  ((UPat(dtype=dtypes.ints).alu(Ops.TRUNCDIV, UPat())).named("x"), idiv),
+  (UPat.var("x", dtypes.ints).alu(Ops.TRUNCDIV, UPat.var("y")), idiv),
   # int binary with immediate
-  (UPat.var("a", dtypes.ints) << UPat.cvar("c").cast(), lambda a,c: UOp.ins(X86Ops.SHLi, (a, UOp.cconst(c.val & 0xff, dtypes.u8)), a.dtype)),
-  (UPat.var("a", dtypes.uints) >> UPat.cvar("c").cast(), lambda a,c: UOp.ins(X86Ops.SHRi, (a, UOp.cconst(c.val & 0xff, dtypes.u8)), a.dtype)),
-  (UPat.var("a", dtypes.sints) >> UPat.cvar("c").cast(), lambda a,c: UOp.ins(X86Ops.SARi, (a, UOp.cconst(c.val & 0xff, dtypes.u8)), a.dtype)),
-  (UPat.var("a", dtypes.ints) + UPat.cvar().cast(name="c"),
-   lambda a,c: UOp.ins(X86Ops.ADDi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
-  (UPat.var("a", dtypes.ints) * UPat.cvar().cast(name="c"),
-   lambda a,c: UOp.ins(X86Ops.IMULi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) & UPat.cvar().cast(name="c"),
-   lambda a,c: UOp.ins(X86Ops.ANDi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) | UPat.cvar().cast(name="c"),
-   lambda a,c: UOp.ins(X86Ops.ORi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) ^ UPat.cvar().cast(name="c"),
-   lambda a,c: UOp.ins(X86Ops.XORi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
+  (UPat.var("a", dtypes.ints) << UPat.cvar("c").cast(), lambda a,c: a.ins(X86Ops.SHLi, UOp.cconst(c.val & 0xff, dtypes.u8))),
+  (UPat.var("a", dtypes.uints) >> UPat.cvar("c").cast(), lambda a,c: a.ins(X86Ops.SHRi, UOp.cconst(c.val & 0xff, dtypes.u8))),
+  (UPat.var("a", dtypes.sints) >> UPat.cvar("c").cast(), lambda a,c: a.ins(X86Ops.SARi, UOp.cconst(c.val & 0xff, dtypes.u8))),
+  (UPat.var("a", dtypes.ints) + UPat.cvar().cast(name="c"), lambda a,c: a.ins(X86Ops.ADDi, i) if (i:=to_imm(c)) is not None else None),
+  (UPat.var("a", dtypes.ints) * UPat.cvar().cast(name="c"), lambda a,c: a.ins(X86Ops.IMULi, i) if (i:=to_imm(c)) is not None else None),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) & UPat.cvar().cast(name="c"), lambda a,c: a.ins(X86Ops.ANDi, i) if (i:=to_imm(c)) is not None else None),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) | UPat.cvar().cast(name="c"), lambda a,c: a.ins(X86Ops.ORi, i) if (i:=to_imm(c)) is not None else None),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) ^ UPat.cvar().cast(name="c"), lambda a,c: a.ins(X86Ops.XORi, i) if (i:=to_imm(c)) is not None else None),
   (UPat(Ops.SUB, dtypes.ints, (UPat.var("a"), UPat.cvar().cast(name="c"))),
-   lambda a,c: UOp.ins(X86Ops.SUBi, (a, i), a.dtype) if (i:=to_imm(c)) is not None else None),
+   lambda a,c: a.ins(X86Ops.SUBi, i) if (i:=to_imm(c)) is not None else None),
   # int binary with register
-  ((UPat(dtype=dtypes.ints) << UPat()).named("x"), lambda ctx,x: shift(ctx, x, X86Ops.SHL)),
-  ((UPat(dtype=dtypes.uints) >> UPat()).named("x"), lambda ctx,x: shift(ctx, x, X86Ops.SHR)),
-  ((UPat(dtype=dtypes.sints) >> UPat()).named("x"), lambda ctx,x: shift(ctx, x, X86Ops.SAR)),
-  (UPat.var("a", dtypes.ints) + UPat.var("b"), lambda a,b: UOp.ins(X86Ops.ADD, (a, b), a.dtype)),
-  (UPat.var("a", dtypes.ints) * UPat.var("b"), lambda a,b: UOp.ins(X86Ops.IMUL, (a, b), a.dtype)),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) & UPat.var("b"), lambda a,b: UOp.ins(X86Ops.AND, (a, b), a.dtype)),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) | UPat.var("b"), lambda a,b: UOp.ins(X86Ops.OR, (a, b), a.dtype)),
-  (UPat.var("a", dtypes.ints+(dtypes.bool,)) ^ UPat.var("b"), lambda a,b: UOp.ins(X86Ops.XOR, (a, b), a.dtype)),
-  (UPat(Ops.SUB, dtypes.ints, (UPat.var("a"), UPat.var("b"))), lambda a,b: UOp.ins(X86Ops.SUB, (a, b), a.dtype)),
+  (UPat.var("a", dtypes.ints) << UPat.var("b"), lambda a,b: shift(X86Ops.SHL, a, b)),
+  (UPat.var("a", dtypes.uints) >> UPat.var("b"), lambda a,b: shift(X86Ops.SHR, a, b)),
+  (UPat.var("a", dtypes.sints) >> UPat.var("b"), lambda a,b: shift(X86Ops.SAR, a, b)),
+  (UPat.var("a", dtypes.ints) + UPat.var("b"), lambda a,b: a.ins(X86Ops.ADD, b)),
+  (UPat.var("a", dtypes.ints) * UPat.var("b"), lambda a,b: a.ins(X86Ops.IMUL, b)),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) & UPat.var("b"), lambda a,b: a.ins(X86Ops.AND, b)),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) | UPat.var("b"), lambda a,b: a.ins(X86Ops.OR, b)),
+  (UPat.var("a", dtypes.ints+(dtypes.bool,)) ^ UPat.var("b"), lambda a,b: a.ins(X86Ops.XOR, b)),
+  (UPat(Ops.SUB, dtypes.ints, (UPat.var("a"), UPat.var("b"))), lambda a,b: a.ins(X86Ops.SUB, b)),
   # float binary
-  ((UPat(dtype=dtypes.float32) + UPat()).named("x"), lambda x: UOp.ins(X86Ops.VADDSS, x.src, x.dtype)),
-  ((UPat(dtype=dtypes.float64) + UPat()).named("x"), lambda x: UOp.ins(X86Ops.VADDSD, x.src, x.dtype)),
-  ((UPat(dtype=dtypes.float32) * UPat()).named("x"), lambda x: UOp.ins(X86Ops.VMULSS, x.src, x.dtype)),
-  ((UPat(dtype=dtypes.float64) * UPat()).named("x"), lambda x: UOp.ins(X86Ops.VMULSD, x.src, x.dtype)),
-  (UPat(Ops.SUB, dtypes.float32, name="x"), lambda x: UOp.ins(X86Ops.VSUBSS, x.src, x.dtype)),
-  (UPat(Ops.SUB, dtypes.float64, name="x"), lambda x: UOp.ins(X86Ops.VSUBSD, x.src, x.dtype)),
-  (UPat(Ops.FDIV, dtypes.float32, name="x"), lambda x: UOp.ins(X86Ops.VDIVSS, x.src, x.dtype)),
-  (UPat(Ops.FDIV, dtypes.float64, name="x"), lambda x: UOp.ins(X86Ops.VDIVSD, x.src, x.dtype)),
+  (UPat.var("a", dtypes.float32) + UPat.var("b"), lambda a,b: a.ins(X86Ops.VADDSS, b)),
+  (UPat.var("a", dtypes.float64) + UPat.var("b"), lambda a,b: a.ins(X86Ops.VADDSD, b)),
+  (UPat.var("a", dtypes.float32) * UPat.var("b"), lambda a,b: a.ins(X86Ops.VMULSS, b)),
+  (UPat.var("a", dtypes.float64) * UPat.var("b"), lambda a,b: a.ins(X86Ops.VMULSD, b)),
+  (UPat(Ops.SUB, dtypes.float32, (UPat.var("a"), UPat.var("b"))), lambda a,b: a.ins(X86Ops.VSUBSS, b)),
+  (UPat(Ops.SUB, dtypes.float64, (UPat.var("a"), UPat.var("b"))), lambda a,b: a.ins(X86Ops.VSUBSD, b)),
+  (UPat(Ops.FDIV, dtypes.float32, (UPat.var("a"), UPat.var("b"))), lambda a,b: a.ins(X86Ops.VDIVSS, b)),
+  (UPat(Ops.FDIV, dtypes.float64, (UPat.var("a"), UPat.var("b"))), lambda a,b: a.ins(X86Ops.VDIVSD, b)),
   # casts
-  (UPat(dtype=dtypes.float32).cast(dtypes.float16, name="x"), lambda x: UOp.ins(X86Ops.VCVTPS2PH, x.src + (UOp.cconst(4, dtypes.u8),), x.dtype)),
-  (UPat(dtype=dtypes.float16).cast(dtypes.float32, name="x"), lambda x: UOp.ins(X86Ops.VCVTPH2PS, x.src, x.dtype)),
-  (UPat(dtype=dtypes.float32).cast(dtypes.int32s+dtypes.int64s, name="x"), lambda x: UOp.ins(X86Ops.VCVTTSS2SI, x.src, x.dtype)),
-  (UPat(dtype=dtypes.float64).cast(dtypes.int32s+dtypes.int64s, name="x"), lambda x: UOp.ins(X86Ops.VCVTTSD2SI, x.src, x.dtype)),
-  (UPat.var("y", dtypes.float32).cast(dtypes.float64, name="x"), lambda y,x: UOp.ins(X86Ops.VCVTSS2SD, (y, y), x.dtype)),
-  (UPat.var("y", dtypes.float64).cast(dtypes.float32, name="x"), lambda y,x: UOp.ins(X86Ops.VCVTSD2SS, (y, y), x.dtype)),
-  (UPat.var("y", (dtypes.int32, dtypes.int64)).cast(dtypes.float32, name="x"), lambda y,x: UOp.ins(X86Ops.VCVTSI2SS, (UOp(Ops.NOOP), y), x.dtype)),
-  (UPat.var("y", (dtypes.int32, dtypes.int64)).cast(dtypes.float64, name="x"), lambda y,x: UOp.ins(X86Ops.VCVTSI2SD, (UOp(Ops.NOOP), y), x.dtype)),
-  (UPat(dtype=(dtypes.uint8, dtypes.uint16, dtypes.bool)).cast(dtypes.ints, name="x"), lambda x:
-   UOp.ins(X86Ops.MOVZX, x.src, x.dtype) if x.src[0].dtype.itemsize < x.dtype.itemsize else None),
-  (UPat(dtype=dtypes.int32).cast(dtypes.int64s, name="x"), lambda x: UOp.ins(X86Ops.MOVSXD, x.src, x.dtype)),
-  (UPat(dtype=dtypes.sints).cast(dtypes.ints, name="x"),
-   lambda x: UOp.ins(X86Ops.MOVSX, x.src, x.dtype) if x.src[0].dtype.itemsize < x.dtype.itemsize else None),
+  (UPat.var("y", dtypes.float32).cast(dtypes.float16, name="x"), lambda y,x: y.ins(X86Ops.VCVTPS2PH, UOp.cconst(4, dtypes.u8), dtype=x.dtype)),
+  (UPat.var("y", dtypes.float16).cast(dtypes.float32, name="x"), lambda y,x: y.ins(X86Ops.VCVTPH2PS, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float32).cast(dtypes.int32s+dtypes.int64s, name="x"), lambda y,x: y.ins(X86Ops.VCVTTSS2SI, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float64).cast(dtypes.int32s+dtypes.int64s, name="x"), lambda y,x: y.ins(X86Ops.VCVTTSD2SI, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float32).cast(dtypes.float64, name="x"), lambda y,x: y.ins(X86Ops.VCVTSS2SD, y, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float64).cast(dtypes.float32, name="x"), lambda y,x: y.ins(X86Ops.VCVTSD2SS, y, dtype=x.dtype)),
+  (UPat.var("y", (dtypes.int32, dtypes.int64)).cast(dtypes.float32, name="x"), lambda y,x: UOp(Ops.NOOP).ins(X86Ops.VCVTSI2SS, y, dtype=x.dtype)),
+  (UPat.var("y", (dtypes.int32, dtypes.int64)).cast(dtypes.float64, name="x"), lambda y,x: UOp(Ops.NOOP).ins(X86Ops.VCVTSI2SD, y, dtype=x.dtype)),
+  (UPat.var("y", (dtypes.uint8, dtypes.uint16, dtypes.bool)).cast(dtypes.ints, name="x"), lambda y,x:
+   y.ins(X86Ops.MOVZX, dtype=x.dtype) if y.dtype.itemsize < x.dtype.itemsize else None),
+  (UPat.var("y", dtypes.int32).cast(dtypes.int64s, name="x"), lambda y,x: y.ins(X86Ops.MOVSXD, dtype=x.dtype)),
+  (UPat.var("y", dtypes.sints).cast(dtypes.ints, name="x"),
+   lambda y,x: y.ins(X86Ops.MOVSX, dtype=x.dtype) if y.dtype.itemsize < x.dtype.itemsize else None),
   # narrowing is a real move. any 32-bit write zeroes the upper half, so widening a uint32 is free, like a same width cast
-  (UPat(dtype=dtypes.ints).cast(dtypes.ints, name="x"),
-   lambda x: UOp.ins(X86Ops.MOV, x.src, x.dtype) if x.src[0].dtype.itemsize > x.dtype.itemsize else None),
+  (UPat.var("y", dtypes.ints).cast(dtypes.ints, name="x"),
+   lambda y,x: y.ins(X86Ops.MOV, dtype=x.dtype) if y.dtype.itemsize > x.dtype.itemsize else None),
   # bitcasts between scalar floats and ints
-  (UPat.var("y", dtypes.float16).bitcast(dtypes.int16s).named("x"), lambda y,x: UOp.ins(X86Ops.VPEXTRW, (y, UOp.cconst(0, dtypes.u8)), x.dtype)),
+  (UPat.var("y", dtypes.float16).bitcast(dtypes.int16s).named("x"), lambda y,x: y.ins(X86Ops.VPEXTRW, UOp.cconst(0, dtypes.u8), dtype=x.dtype)),
   (UPat(dtype=dtypes.int16s).bitcast(dtypes.float16).named("x"), lambda x: vpins(x, x.src)),
-  (UPat(dtype=dtypes.int32s).bitcast(dtypes.float32).named("x"), lambda x: UOp.ins(X86Ops.VMOVD, x.src, x.dtype)),
-  (UPat(dtype=dtypes.int64s).bitcast(dtypes.float64).named("x"), lambda x: UOp.ins(X86Ops.VMOVQ, x.src, x.dtype)),
-  (UPat(dtype=dtypes.float32).bitcast(dtypes.int32s).named("x"), lambda x: UOp.ins(X86Ops.VMOVDm, x.src, x.dtype)),
-  (UPat(dtype=dtypes.float64).bitcast(dtypes.int64s).named("x"), lambda x: UOp.ins(X86Ops.VMOVQm, x.src, x.dtype)),
+  (UPat.var("y", dtypes.int32s).bitcast(dtypes.float32).named("x"), lambda x,y: y.ins(X86Ops.VMOVD, dtype=x.dtype)),
+  (UPat.var("y", dtypes.int64s).bitcast(dtypes.float64).named("x"), lambda x,y: y.ins(X86Ops.VMOVQ, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float32).bitcast(dtypes.int32s).named("x"), lambda x,y: y.ins(X86Ops.VMOVDm, dtype=x.dtype)),
+  (UPat.var("y", dtypes.float64).bitcast(dtypes.int64s).named("x"), lambda x,y: y.ins(X86Ops.VMOVQm, dtype=x.dtype)),
   (UPat.var("a").store(UPat.var("val")), lambda a,val:
-    UOp(Ops.STACK).after(UOp.ins(copy_op(val.dtype), (val.after(buf),), buf.dtype, *regbuf_reg(buf.without_after)))
-    if is_regbuf((buf := a.src[0] if a.op is Ops.INDEX else a)) else None),
-  (UPat.var("a").load().named("x"), lambda a,x:
-    UOp.ins(copy_op(x.dtype), (buf,), x.dtype) if is_regbuf((buf:=a.src[0] if a.op is Ops.INDEX else a)) else None),
+   UOp(Ops.NOOP).after(val.after(buf).ins(copy_op(val.dtype), regs=(regbuf_reg(buf.without_after),)))
+   if (buf := a.src[0] if a.op is Ops.INDEX else a).addrspace is AddrSpace.REG else None),
   # index on a buffer (or the stack pointer) computes an address, addresses are 64bit values
   (UPat((Ops.INDEX, Ops.SHRINK), name="x"), lambda x: lea(x) if not _is_vec_xmm(x.src[0]) and x.addrspace is not AddrSpace.REG else None),
   # TODO: fuse stores, very few cases -- store cmp becomes setcc, store gep int becomes vpextr, store bitcast to int becomes vmovd/q
   # load, store
-  (UPat(Ops.LOAD, dtypes.floats, src=(UPat(name="a"),), name="x"), lambda x,a: None if a.addrspace is AddrSpace.REG else
-   UOp.ins(X86Ops.VPINSRW, (UOp(Ops.NOOP),) + fold_address(a) + (UOp.cconst(0, dtypes.u8),), x.dtype) if x.max_numel() * x.dtype.itemsize == 2 else
-   UOp.ins(_xmm_sz(x), fold_address(a), x.dtype)),
-  (UPat(Ops.LOAD, dtypes.ints+(dtypes.bool,), src=(UPat(name="a"),), name="x"), lambda x,a: None if a.addrspace is AddrSpace.REG else
-   UOp.ins(X86Ops.MOV, fold_address(a), x.dtype) if x.max_numel() == 1 else UOp.ins(_xmm_sz(x), fold_address(a), x.dtype)),
-  (UPat.var("a").store(UPat.var("b", dtypes.floats), name="x"), lambda a,b,x: None if a.addrspace is AddrSpace.REG else
-   UOp.ins(X86Ops.VPEXTRW, fold_address(a) + (b, UOp.cconst(0, dtypes.u8)), x.dtype) if b.max_numel() * b.dtype.itemsize == 2 else
-   UOp.ins(X86Ops[_xmm_sz(b).name+"m"], fold_address(a) + (b,), x.dtype)),
-  (UPat.var("a").store(UPat.var("b", dtypes.ints+(dtypes.bool,)), name="x"), lambda a,b,x: None if a.addrspace is AddrSpace.REG else
-   UOp.ins(X86Ops[_xmm_sz(b).name+"m"], fold_address(a) + (b,), x.dtype) if b.max_numel() > 1 else
-   UOp.ins(X86Ops.MOVm, fold_address(a) + (b,), x.dtype) if (i:=to_imm(b)) is None else UOp.ins(X86Ops.MOVi, fold_address(a) + (i,), x.dtype)),
+  (UPat.var("a").load(), lambda a: buf.ins(copy_op(a.dtype)) if (buf:=a.src[0] if a.op is Ops.INDEX else a).addrspace is AddrSpace.REG else None),
+  (UPat.var("a").load(dtype=dtypes.floats, name="x"), lambda x,a:
+   UOp(Ops.NOOP).ins(X86Ops.VPINSRW, addr_base(a), *fold_address(a), UOp.cconst(0, dtypes.u8), dtype=x.dtype)
+   if x.max_numel() * x.dtype.itemsize == 2 else addr_base(a).ins(_xmm_sz(x), *fold_address(a))),
+  (UPat.var("a").load(dtype=dtypes.ints+(dtypes.bool,), name="x"), lambda x,a:
+   addr_base(a).ins(X86Ops.MOV if x.max_numel() == 1 else _xmm_sz(x), *fold_address(a))),
+  (UPat.var("a").store(UPat.var("b", dtypes.floats), name="x"), lambda a,b,x:
+   addr_base(a).ins(X86Ops.VPEXTRW, *fold_address(a), b, UOp.cconst(0, dtypes.u8), dtype=x.dtype) if b.max_numel() * b.dtype.itemsize == 2 else
+   addr_base(a).ins(X86Ops[_xmm_sz(b).name+"m"], *fold_address(a), b, dtype=x.dtype)),
+  (UPat.var("a").store(UPat.var("b", dtypes.ints+(dtypes.bool,)), name="x"), lambda a,b,x:
+   addr_base(a).ins(X86Ops[_xmm_sz(b).name+"m"], *fold_address(a), b, dtype=x.dtype) if b.max_numel() > 1 else
+   addr_base(a).ins(X86Ops.MOVm, *fold_address(a), b, dtype=x.dtype) if (i:=to_imm(b)) is None else
+   addr_base(a).ins(X86Ops.MOVi, *fold_address(a), i, dtype=x.dtype)),
+  # a const loop bound that is not an imm32 is moved to a register
+  (UPat(Ops.RANGE, src=(UPat.var("b"),), name="x"), lambda x,b:
+   x.replace(src=(mov_op(b),)) if is_imm(v:=b.without_after) and to_imm(v) is None else None),
   # move const to registers for instructions that don't support immediate operands
   (UPat(Ops.CALL, name="x"), load_const),
-  # allocate virtual registers
-  (UPat(Ops.CALL, name="x"), alloc_vregs),
 ])
 
 # ***** pre register allocation *****
 class X86LinearContext(LinearContext):
   # stack alloc/dealloc and callee saved handling
   def insert_linearized(self, uops:list[UOp]) -> list[UOp]:
-    before, after, used = [], [], {rdef(u) for u in uops}
+    before, after, used = [], [], {vdef(u) for u in uops} & physical_regs
     for r in CALLEE_SAVED:
       if r in used:
         slot = self.assign_spill_slot(r)
@@ -466,8 +457,8 @@ class X86LinearContext(LinearContext):
         after.append(self.ren.fill(slot,r,r))
 
     if self.stack_size > 0:
-      before.insert(0, UOp.ins(X86Ops.SUBi, (RSP, UOp.cconst(self.stack_size, dtypes.i32)), dtypes.u64, RSP))
-      after.append(UOp.ins(X86Ops.ADDi, (RSP, UOp.cconst(self.stack_size, dtypes.i32)), dtypes.u64, RSP))
+      before.insert(0, RSP.ins(X86Ops.SUBi, UOp.cconst(self.stack_size, dtypes.i32), regs=(RSP,)))
+      after.append(RSP.ins(X86Ops.ADDi, UOp.cconst(self.stack_size, dtypes.i32), regs=(RSP,)))
     return before + uops[:-1] + after + [uops[-1]]
 
   def assign_spill_slot(self, r:UOp) -> int:
@@ -478,32 +469,31 @@ class X86LinearContext(LinearContext):
 
 # the element size of loads and stores is already captured by fold_address before stack buffers become 64-bit pointers
 def alloc_buffer(ctx:X86LinearContext, x:UOp):
-  dst = vreg(ctx.stack_size, dtypes.uint64, WGPR, name="stack")
-  nx = UOp.ins(X86Ops.LEA, fold_address(RSP.index(UOp.cconst(ctx.stack_size, dtypes.uint32))), dtypes.uint64, *dst)
+  dst = vreg(next(ctx.vregs), dtypes.uint64, WGPR)
+  nx = RSP.ins(X86Ops.LEA, *fold_address(RSP.index(UOp.cconst(ctx.stack_size, dtypes.uint32))), regs=(dst,))
   ctx.stack_size += x.max_numel() * x.dtype.itemsize
   return nx, [RSP, nx]
 
 # TODO: control flow should be overhauled so that this isn't necessary
 # a LABEL marks its src: the start of a loop its RANGE, the exit of a loop the start LABEL. a jump's first src is what its LABEL marks
-def label(x:UOp) -> UOp: return UOp.ins(X86Ops.LABEL, (x,), dtypes.void)
+def label(x:UOp) -> UOp: return x.ins(X86Ops.LABEL, dtype=dtypes.void)
 
-# a loop's LABEL follows its RANGE. a bounded RANGE's index is a register named by the RANGE, 0 before the loop, compared to the bound
+# a loop's LABEL follows its RANGE. a bounded RANGE's index is 0 before the loop, compared to the bound
 # after the LABEL and incremented before the END, the body reads it as AFTER(index, RANGE)
-def lower_range(x:UOp) -> tuple[UOp, list[UOp]]:
+def lower_range(ctx:LinearContext, x:UOp) -> tuple[UOp, list[UOp]]:
   if x.dtype is dtypes.void: return x, [x, label(x)]
   bound = x.src[0].without_after
-  idx = UOp.ins(X86Ops.MOVi, (UOp.cconst(0, x.dtype),), x.dtype, *vreg(0, x.dtype, WGPR, name=x.key.hex()))
-  cmp = UOp.ins(X86Ops.CMPi if is_imm(bound) else X86Ops.CMP, (idx, bound), dtypes.void)
-  return idx.after(x), [idx, x, start:=label(x), cmp, UOp.ins(X86Ops.JGE, (start, cmp), dtypes.void)]
+  idx = UOp.cconst(0, dtypes.i32).ins(X86Ops.MOVi, dtype=x.dtype, regs=(vreg(next(ctx.vregs), x.dtype, WGPR),))
+  return idx.after(x), [idx, x, start:=label(x), c:=cmp(idx, bound), start.ins(X86Ops.JGE, c)]
 
 def lower_end(x:UOp, c:UOp) -> tuple[UOp, list[UOp]]:
-  inc = UOp.ins(X86Ops.ADDi, (c, UOp.cconst(1, c.dtype)), c.dtype, *regs(c.src[0]))
+  inc = c.ins(X86Ops.ADDi, UOp.cconst(1, dtypes.i32), regs=regs(c.src[0]))
   return (end:=x.replace(src=(x.src[0], c.src[1]))), [inc, end]
 
 pre_regalloc_matcher = PatternMatcher([
   (UPat(Ops.BUFFER, name="x"), lambda ctx,x: alloc_buffer(ctx,x) if x.addrspace is not AddrSpace.REG else None),
-  (UPat(Ops.CALL, name="x"), lambda x: (x, []) if x.body.arg.code in {X86Ops.CMP, X86Ops.CMPi} else
-   (x, [x.src[-1], x]) if x.body.arg.code in X86GroupOp.ReadFlags else None),
+  # allocate virtual registers
+  (UPat(Ops.CALL, name="x"), alloc_vregs),
   (UPat(Ops.RANGE, name="x"), lower_range),
   (UPat(Ops.END, src=(UPat(), UPat(Ops.AFTER, name="c")), name="x"), lower_end),
 ])
@@ -511,12 +501,13 @@ pre_regalloc_matcher = PatternMatcher([
 # ***** post register allocation *****
 # final rewrite to match the isa spec
 post_regalloc_matcher = PatternMatcher([
-  (UPat(Ops.SINK, name="x"), lambda x: (x, [UOp.ins(X86Ops.RET, x.src, x.dtype)])),
+  (UPat(Ops.SINK, name="x"), lambda x: (x, [x.ins(X86Ops.RET, *x.src, dtype=x.dtype)])),
   # an END jumps back to its loop's LABEL and labels the loop's exit
-  (UPat(Ops.END, name="x"), lambda x: (x, [UOp.ins(X86Ops.JMP, (x.src[1],), dtypes.void), label(label(x.src[1]))])),
+  (UPat(Ops.END, name="x"), lambda x: (x, [x.src[1].ins(X86Ops.JMP, dtype=dtypes.void), label(label(x.src[1]))])),
   # rewrite two address instructions to two address form, if reused src wasn't coalesced insert a move
   (UPat(Ops.CALL, name="x"), lambda ctx,x: (nx:=x.replace(src=(x.body,)+x.src[2:]),
    [ctx.ren.copy(x.src[1], rdef(x)), nx] if rdef(x) is not rdef(x.src[1]) else [nx]) if x.body.arg.code in X86GroupOp.TwoAddress else None),
+  (UPat(tuple(set(Ops)-{Ops.CALL}), name="x"), lambda x: (x, [])),
 ])
 
 # ***** X86 instruction encoding *****
@@ -526,9 +517,9 @@ def encode(x:UOp, opc:int, reg:int|None=None, pp:int=0, sel:int=0, we:int=0) -> 
               vvvv_uop:UOp|None=None, imm_uop:UOp|None=None) -> bytes:
     nonlocal reg, opc
     # get the encoding values of the different fields
-    reg = unwrap(rdef(reg_uop)).arg.slot if reg_uop is not None else unwrap(reg)
-    rm = unwrap(rdef(rm_uop)).arg.slot
-    idx = unwrap(rdef(idx_uop)).arg.slot if idx_uop is not None and rdef(idx_uop) is not None else 4
+    reg = rdef(reg_uop).arg.slot & REG_MASK if reg_uop is not None else unwrap(reg)
+    rm = rdef(rm_uop).arg.slot & REG_MASK
+    idx = rdef(idx_uop).arg.slot & REG_MASK if idx_uop is not None and not is_imm(idx_uop) else 4
     # for a memory operand the rm size is the element size carried by the address, otherwise it's the size of the value in the register
     rm_sz = scale_uop.src[0].val if scale_uop is not None else rm_uop.dtype.itemsize
     reg_sz = reg_uop.dtype.itemsize if reg_uop is not None else 0
@@ -540,9 +531,9 @@ def encode(x:UOp, opc:int, reg:int|None=None, pp:int=0, sel:int=0, we:int=0) -> 
     # r extends reg field, x extends index field, b extends rm or base field
     r, _x, b = reg >> 3, idx >> 3, rm >> 3
     if sel: # VEX bytes
-      vvvv = (vd.arg.slot if (vd:=rdef(vvvv_uop)) is not None else reg) if vvvv_uop is not None else 0
-      if sel == 1 and _x == b == we == 0: inst += bytes([0xC5, (~r & 0b1) << 7 | (~vvvv & 0b1111) << 3 | pp])
-      else: inst += bytes([0xC4, (~r & 0b1) << 7 | (~_x & 0b1) << 6 | (~b & 0b1) << 5 | sel, we << 7 | (~vvvv & 0b1111) << 3 | pp])
+      vvvv = (rdef(vvvv_uop).arg.slot & REG_MASK if vvvv_uop.op is not Ops.NOOP else reg) if vvvv_uop is not None else 0
+      if sel == 1 and _x == b == we == 0: inst += bytes([0xC5, (~r & 0b1) << 7 | (~vvvv & REG_MASK) << 3 | pp])
+      else: inst += bytes([0xC4, (~r & 0b1) << 7 | (~_x & 0b1) << 6 | (~b & 0b1) << 5 | sel, we << 7 | (~vvvv & REG_MASK) << 3 | pp])
     else: # optional PREFIX and REX bytes
       # PREFIX byte signaling 16 bit variant of instruction
       if sz == 2: inst += bytes([0x66])
@@ -585,7 +576,7 @@ def encode(x:UOp, opc:int, reg:int|None=None, pp:int=0, sel:int=0, we:int=0) -> 
     # IMM byte
     if imm_uop is not None:
       if is_imm(imm_uop): inst += struct.pack(unwrap(imm_uop.dtype.fmt), imm_uop.src[0].val)
-      elif (r:=rdef(imm_uop)) is not None: inst += bytes([(r.arg.slot & 0b1111) << 4 | 0b0000])
+      elif imm_uop.op is not Ops.NOOP: inst += bytes([(rdef(imm_uop).arg.slot & REG_MASK) << 4 | 0b0000])
     return inst
 
   # get the encoding structure of the uop
@@ -619,7 +610,7 @@ def encode(x:UOp, opc:int, reg:int|None=None, pp:int=0, sel:int=0, we:int=0) -> 
 encodings = {
   # moves
   X86Ops.MOVABS: lambda x:
-   bytes([0x48 | (slot:=unwrap(rdef(x)).arg.slot) >> 3, 0xB8 + (slot & 7)]) + struct.pack(x.dtype.fmt, x.src[1].src[0].val),
+   bytes([0x48 | (slot:=rdef(x).arg.slot & REG_MASK) >> 3, 0xB8 + (slot & 7)]) + struct.pack(x.dtype.fmt, x.src[1].src[0].val),
   X86Ops.MOV: lambda x: encode(x, 0x8B), X86Ops.MOVi: lambda x: encode(x, 0xC7, reg=0),
   X86Ops.MOVm: lambda x: encode(x, 0x89), X86Ops.LEA: lambda x: encode(x, 0x8D),
   X86Ops.VMOVSS: lambda x: encode(x, 0x10, pp=2, sel=1), X86Ops.VMOVSSm: lambda x: encode(x, 0x11, pp=2, sel=1),
@@ -694,23 +685,22 @@ class X86Renderer(ISARenderer):
     from tinygrad.runtime.support.compiler_cpu import X86Compiler
     self.compiler = X86Compiler()
   def is_two_address(self, x:UOp) -> bool: return x.op is Ops.CALL and x.body.arg.code in X86GroupOp.TwoAddress
-  def copy(self, x:UOp, reg:UOp) -> UOp: return UOp.ins(X86Ops.MOV, (x,), x.dtype, reg)
+  def copy(self, x:UOp, reg:UOp) -> UOp: return x.ins(X86Ops.MOV, regs=(reg,))
 
   def spill(self, spill_slot:int, x:UOp) -> UOp:
-    op = X86Ops.VMOVUPSm if rdef(x) in XMM else X86Ops.MOVm
     disp = UOp.cconst(spill_slot, dtypes.int32)
-    return UOp.ins(op, fold_address(RSP.index(disp)) + (x,), dtypes.void)
+    return RSP.ins(X86Ops.VMOVUPSm if rdef(x) in XMM else X86Ops.MOVm, *fold_address(RSP.index(disp)), x, dtype=dtypes.void)
 
   def fill(self, spill_slot:int, x:UOp, reg:UOp) -> UOp:
     disp = UOp.cconst(spill_slot, dtypes.int32)
-    return UOp.ins(X86Ops.VMOVUPS if reg in XMM else X86Ops.MOV, fold_address(RSP.index(disp)), x.dtype, reg)
+    return RSP.ins(X86Ops.VMOVUPS if reg in XMM else X86Ops.MOV, *fold_address(RSP.index(disp)), dtype=x.dtype, regs=(reg,))
 
-  def render(self, uops:list[UOp]) -> str:
+  def asm(self, prg:UOp) -> bytes:
+    uops = prg.src[1].src
     targets: dict[UOp, int] = {}
     jumps: dict[UOp, int] = {}
     binary = bytearray()
     for u in uops:
-      if u.op is not Ops.CALL: continue
       if u.body.arg.code is X86Ops.LABEL:
         targets[u.src[1]] = len(binary)
         continue
@@ -721,6 +711,6 @@ class X86Renderer(ISARenderer):
     # fixup jump targets now that encoding size is known
     for u in uops:
       if (t:=jumps.get(u)) is not None: binary[t-4:t] = (targets[u.src[1]] - t).to_bytes(4, 'little', signed=True)
-    return binary.hex()
+    return bytes(binary)
 
   def supported_dtypes(self): return {d for d in super().supported_dtypes() if d not in dtypes.fp8s+(dtypes.bfloat16,)}

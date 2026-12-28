@@ -1,17 +1,26 @@
 """Shared compilation and input allocation for model and warp artifacts."""
-import io, pathlib, pickle, shutil, struct, time, tempfile
+import io, pathlib, pickle, shutil, struct, tempfile
+from tinygrad.device import Buffer
+import json, time
 import numpy as np
 from typing import Callable
 from tinygrad import Tensor, Device, Context
-from tinygrad.device import Buffer
+from tinygrad.engine.jit import jit_save, jit_load
 from tinygrad.uop.ops import PatternMatcher, UPat, Ops, graph_rewrite
-from tinygrad.nn.state import get_parameters
+from tinygrad.nn.state import get_parameters, safe_load_metadata
+from tinygrad.codegen.compile import lower_and_compile
 
 def allocate_inputs(input_specs, initialize=None):
   """Initialize inputs before copying to devices."""
   arrays = {name: np.zeros(shape, dtype=dtype) for name, (shape, dtype, _) in input_specs.items()}
   if initialize is not None: initialize(arrays)
   return {name: Tensor(arrays[name], device=device).realize() for name, (_, _, device) in input_specs.items()}
+
+def save_artifact(path, run, **metadata): jit_save(run, path, metadata={k:json.dumps(v) for k,v in metadata.items()})
+
+def load_artifact(path):
+  metadata = safe_load_metadata(path)[2]['__metadata__']
+  return {'run': jit_load(path)} | {k:json.loads(v) for k,v in metadata.items() if k != 'jit'}
 
 def dump_pickle(obj, path):
   with tempfile.TemporaryFile(dir=".") as buffers:
@@ -25,6 +34,14 @@ def dump_pickle(obj, path):
       return b.nbytes, off
 
     p = pickle.Pickler(opcodes)
+    from tinygrad.engine.jit import _TinyJit
+    def reduce_jit(jit):
+      if jit.captured is None: raise ValueError("Cannot serialize an uncaptured JIT")
+      return _TinyJit, (None, jit.captured)
+    def reduce_host_buffer(buf):
+      if buf.device != "NPY": raise ValueError("Unexpected non-host buffer")
+      return Buffer, ("NPY", buf.nbytes, None, None, bytes(buf.as_memoryview()))
+    p.dispatch_table = {_TinyJit: reduce_jit, Buffer: reduce_host_buffer}
     p.persistent_id = persistent_id
     p.dump(obj)
     with open(path, "wb") as f:
@@ -62,4 +79,6 @@ pm_retargetable = PatternMatcher([
   (UPat(Ops.PROGRAM, src=(UPat(), UPat(), UPat(), UPat()), name="p"), lambda p: p.replace(src=p.src[:-1]) if p.arg.target.device == "CPU" else None)
 ])
 
-def make_retargetable(jit): jit.captured._linear = graph_rewrite(jit.captured._linear, pm_retargetable, walk=True, enter_calls=True)
+def make_retargetable(jit): jit.captured = graph_rewrite(jit.captured, pm_retargetable, walk=True, enter_calls=True)
+
+def retarget(jit): jit.captured = jit.captured.replace(src=(lower_and_compile(jit.captured.src[0]), *jit.captured.src[1:]))

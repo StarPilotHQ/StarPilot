@@ -33,7 +33,7 @@ def test_actual_prius_retrofit_stock_lifecycle(scenario, host_heartbeat_bridge):
   def on_state(tick, host, cs):
     cp = host.CP
     assert cp.carFingerprint == CAR.TOYOTA_PRIUS_RETROFIT
-    assert cp.safetyConfigs[0].safetyParam == 585 and cp.flags == int(ToyotaFlags.HYBRID)
+    assert cp.safetyConfigs[0].safetyParam == 566 and cp.flags == int(ToyotaFlags.HYBRID)
     assert cp.pcmCruise and not cp.openpilotLongitudinalControl
     assert cp.steerActuatorDelay == struct.unpack('<f', struct.pack('<f', .14))[0]
     assert cp.lateralTuning.torque.steeringAngleDeadzoneDeg == struct.unpack('<f', struct.pack('<f', .3))[0]
@@ -66,14 +66,14 @@ def test_actual_prius_retrofit_stock_lifecycle(scenario, host_heartbeat_bridge):
       assert cs.cruiseState.enabled and cc.enabled and cc.latActive
     if scenario == 'saved-long-off' and tick >= 310:
       assert not host.CP.openpilotLongitudinalControl and not cc.longActive
-      assert host.CP.safetyConfigs[0].safetyParam == 585
+      assert host.CP.safetyConfigs[0].safetyParam == 566
 
   fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.eps, address=0x7A1,
                               fwVersion=b'8965B47070' + bytes(6), brand='toyota', bus=0)]
   actual_scenario = 'physical' if scenario == 'physical' else 'off' if scenario == 'saved-long-off' else 'nominal'
   helpers.run_case(True, actual_scenario, candidate=CAR.TOYOTA_PRIUS_RETROFIT,
                    bridge=host_heartbeat_bridge, input_clock=True, aol=scenario != 'ordinary-cruise',
-                   sdsu_words=(585, 585), firmware_override=fw, fingerprint_frames=([(address, data, bus) for bus in (0, 2) for address, data in
+                   sdsu_words=(566, 566), firmware_override=fw, fingerprint_frames=([(address, data, bus) for bus in (0, 2) for address, data in
                      ((0x343, bytes(8)), (0x4CB, bytes(8)), (0x201, bytes.fromhex('01f003dc5dd6')))]
                      if scenario == 'mirrored-pedal' else []), manual_selection=True,
                    physical_frames=physical, on_state=on_state, on_sample=observe)

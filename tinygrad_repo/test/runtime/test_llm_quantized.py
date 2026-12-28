@@ -126,10 +126,9 @@ class TestQ8Quantize(QuantLinearMixin, unittest.TestCase):
     linear = Linear(256, 16, bias=False)
     linear.weight = ggml_data_to_tensor(raw, 16 * 256, 8).reshape(16, 256)
     x = rng.normal(size=(2, 256)).astype(np.float32)
-    with patch("tinygrad.llm.model._load_kernel", return_value=None):
+    with patch("tinygrad.llm.ops._get_kernel", return_value=None):
       np.testing.assert_allclose(linear(Tensor(x)).numpy(), x @ weight.T, rtol=1e-4, atol=1e-4)
 
-  @unittest.skipIf(Device.DEFAULT == "WEBGPU", "slow on WEBGPU")
   def test_quant_linear_fallback(self):
     if amd_custom_kernels_supported(Tensor.empty(1).device): self.skipTest("run with SLOP=0")
     # per-type dequant math on the generic path is covered by test_gguf, check fallback dispatch with Q4_K here
@@ -207,14 +206,6 @@ class TestBlockFP8(unittest.TestCase):
     if fnuz: w, scale = e4m3fn_to_fnuz(w, scale)
     layer.weight, layer.weight_scale_inv, layer.weight_block_size = w, scale, (4, 8)
     return layer, x, bits, scales, selected
-
-  def test_routed_experts(self):
-    if not self.formats: self.skipTest('requires native FP8')
-    for fnuz in self.formats:
-      with self.subTest(fnuz=fnuz):
-        layer, x, bits, scales, selected = self._routed_experts(fnuz)
-        expected = fp8_reference(x[..., None, :], bits[selected], scales[selected], (4, 8), fnuz).squeeze(-2)
-        np.testing.assert_allclose(layer(Tensor(selected), Tensor(x)).numpy(), expected, atol=2e-6, rtol=2e-5)
 
   def test_routed_experts_jit(self):
     if not self.formats: self.skipTest('requires native FP8')

@@ -335,6 +335,16 @@ class TestHyundaiSafety(HyundaiButtonBase, common.CarSafetyTest, common.DriverTo
     values = {"CR_Lkas_StrToqReq": torque, "CF_Lkas_ActToi": steer_req}
     return self.packer.make_can_msg_safety("LKAS11", 0, values)
 
+  def test_other_gas_msgs_ignored(self):
+    flags = self.safety.get_current_safety_param()
+    # E_EMS11 shares the gas RX slot, but is only parsed with the EV or hybrid gas flags
+    if not (flags & (HyundaiSafetyFlags.EV_GAS | HyundaiSafetyFlags.HYBRID_GAS)):
+      self.assertTrue(self._rx(self.packer.make_can_msg_safety("E_EMS11", 0, {"Accel_Pedal_Pos": 1, "CR_Vcu_AccPedDep_Pos": 1})))
+      self.assertFalse(self.safety.get_gas_pressed_prev())
+    if flags & (HyundaiSafetyFlags.EV_GAS | HyundaiSafetyFlags.HYBRID_GAS | HyundaiSafetyFlags.FCEV_GAS):
+      self.assertTrue(self._rx(self.packer.make_can_msg_safety("EMS16", 0, {"CF_Ems_AclAct": 1}, fix_checksum=checksum)))
+      self.assertFalse(self.safety.get_gas_pressed_prev())
+
 
 class TestHyundaiSafetyAltLimits(TestHyundaiSafety):
   SAFETY_PARAM = HyundaiSafetyFlags.ALT_LIMITS
@@ -362,6 +372,14 @@ class TestHyundaiSafetyFCEV(TestHyundaiSafety):
   def _user_gas_msg(self, gas):
     values = {"ACCELERATOR_PEDAL": gas}
     return self.packer.make_can_msg_safety("FCEV_ACCELERATOR", 0, values)
+
+  def test_ice_gas_cannot_clear_fcev_pedal(self):
+    self.assertTrue(self._rx(self._user_gas_msg(1)))
+    self.assertTrue(self.safety.get_gas_pressed_prev())
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("EMS16", 0, {"CF_Ems_AclAct": 0}, fix_checksum=checksum)))
+    self.assertTrue(self.safety.get_gas_pressed_prev())
+    self.assertTrue(self._rx(self._user_gas_msg(0)))
+    self.assertFalse(self.safety.get_gas_pressed_prev())
 
 
 class TestHyundaiLegacySafety(TestHyundaiSafety):

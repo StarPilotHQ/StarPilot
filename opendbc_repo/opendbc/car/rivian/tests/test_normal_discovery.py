@@ -20,8 +20,8 @@ FRAMES = [CanData(address, bytes.fromhex(data), bus) for bus, address, data in (
 EPS_FW = b'R1TS_v4.5.1(69),4.5.1\x00'
 
 
-@pytest.mark.parametrize('eps_responds', [True, False])
-def test_rivian_discovery_keeps_normal_can_wiring(eps_responds):
+@pytest.mark.parametrize('eps_fw, expected_exact', [(EPS_FW, True), (b'R1TS_unknown', False), (None, False)])
+def test_rivian_discovery_keeps_normal_can_wiring(eps_fw, expected_exact):
   switches = []
   queries = []
 
@@ -32,12 +32,12 @@ def test_rivian_discovery_keeps_normal_can_wiring(eps_responds):
       self.request = requests[-1]
 
     def get_data(self, timeout):
-      if not eps_responds:
+      if not eps_fw:
         return {}
       if self.request == StdQueries.UDS_VIN_REQUEST:
         return {(0x733, None): b'7FCTGAAA0PN000000'}
       if self.request == StdQueries.SUPPLIER_SOFTWARE_VERSION_REQUEST:
-        return {(0x733, None): EPS_FW}
+        return {(0x733, None): eps_fw}
       return {}
 
   with patch.object(vin, 'IsoTpParallelQuery', Query), patch.object(fw_versions, 'IsoTpParallelQuery', Query), \
@@ -51,11 +51,11 @@ def test_rivian_discovery_keeps_normal_can_wiring(eps_responds):
   assert set(queries) == {0}
   present.assert_not_called()
   generic_query.assert_not_called()
-  if eps_responds:
+  if eps_fw:
     assert car == CAR.RIVIAN_R1
     assert source == structs.CarParams.FingerprintSource.fw
-    assert not exact
-    assert [(fw.address, fw.responseAddress, fw.bus, fw.fwVersion) for fw in firmware] == [(0x733, 0x773, 0, EPS_FW)]
+    assert exact == expected_exact
+    assert [(fw.address, fw.responseAddress, fw.bus, fw.fwVersion) for fw in firmware] == [(0x733, 0x773, 0, eps_fw)]
   else:
     assert car is None
     assert not firmware

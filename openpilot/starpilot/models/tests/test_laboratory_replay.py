@@ -72,6 +72,12 @@ class TestAdmittedReplay(unittest.TestCase):
   def test_replaced_uop_uses_original_validation(self):
     x, jit, replay = self.ready()
     x.uop = Tensor(np.arange(9, dtype=np.float32) + 17).realize().uop
+    with self.assertRaises(JitError):
+      jit(x=x)
+    with self.assertRaises(JitError):
+      replay(x=x)
+    self.assertEqual(len(replay.cache), 0)
+    x.uop = Tensor(np.arange(8, dtype=np.float32) + 17).realize().uop
     from tinygrad.engine import jit as module
     expected = jit(x=x).numpy().copy()
     with patch.object(module, '_prepare_jit_inputs', wraps=module._prepare_jit_inputs) as prepare:
@@ -98,7 +104,7 @@ class TestAdmittedReplay(unittest.TestCase):
   def test_failed_native_call_does_not_increment_or_retain_bindings(self):
     x, jit, replay = self.ready()
     count = jit.cnt
-    with patch.object(type(jit.captured), '__call__', side_effect=RuntimeError('native failure')):
+    with patch.object(type(jit), 'run', side_effect=RuntimeError('native failure')):
       with self.assertRaisesRegex(RuntimeError, 'native failure'):
         replay(x=x)
     self.assertEqual(jit.cnt, count)
@@ -173,7 +179,8 @@ class TestAdmittedReplay(unittest.TestCase):
 
   def test_mutated_capture_contract_is_not_hidden_by_cache(self):
     x, jit, replay = self.ready()
-    jit.captured.expected_names = ['other']
+    linear, expected, held, ret = jit.captured.src
+    jit.captured = jit.captured.replace(src=(linear, expected.replace(arg=('other',)), held, ret))
     count = jit.cnt
     with self.assertRaises(JitError):
       replay(x=x)
@@ -183,10 +190,9 @@ class TestAdmittedReplay(unittest.TestCase):
   def test_replaced_capture_linear_invalidates_bindings(self):
     x, jit, replay = self.ready()
     from tinygrad.engine import jit as module
-    original = jit.captured._linear
-    jit.captured._linear = original.replace(src=(*original.src, *original.src))
-    self.assertIsNot(jit.captured._linear, original)
-    jit.captured.__dict__.pop('linear', None)
+    original, *rest = jit.captured.src
+    jit.captured = jit.captured.replace(src=(original.replace(src=(*original.src, *original.src)), *rest))
+    self.assertIsNot(jit.captured.src[0], original)
     with patch.object(module, '_prepare_jit_inputs', wraps=module._prepare_jit_inputs) as prepare:
       np.testing.assert_array_equal(replay(x=x).numpy(), np.arange(8) + 1)
       self.assertGreaterEqual(prepare.call_count, 1)

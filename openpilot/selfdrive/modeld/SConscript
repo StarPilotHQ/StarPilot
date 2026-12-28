@@ -69,10 +69,13 @@ compiler = str(Path(compiler_tree.abspath) / 'examples/openpilot')
 # build on all cores
 taskset = 'taskset -c 0-7 ' if arch == 'comma_arm64' else ''
 
+extension = 'pkl' if arch == 'comma_arm64' else 'safetensors'
+serialization = '--out-of-band ' if arch == 'comma_arm64' else ''
+
 def compile_model(onnx_path, pkl_path):
   onnx_path, target_pkl_path = File(onnx_path).abspath, File(pkl_path).abspath
   cmd = (f'{tg_flags} {mac_brew_string} {taskset}python3 "{compiler}/compile_onnx.py" '
-         f'"{onnx_path}" "{target_pkl_path}" --out-of-band --benchmark-runs 1')
+         f'"{onnx_path}" "{target_pkl_path}" {serialization}--benchmark-runs 1')
   node = lenv.Command(
     target_pkl_path,
     tinygrad_files + [onnx_path, Value(cmd)],
@@ -85,11 +88,11 @@ def compile_model(onnx_path, pkl_path):
   if laptop_qcom_import:
     lenv.AlwaysBuild(node)
 
-compile_model('models/dmonitoring_model.onnx', 'models/dmonitoring_model_tinygrad.pkl')
+compile_model('models/dmonitoring_model.onnx', f'models/dmonitoring_model_tinygrad.{extension}')
 
 model_w, model_h = MEDMODEL_INPUT_SIZE
 for cam_w, cam_h in camera_configs:
-  warp_pkl_path = File(f"models/driving_warp_{cam_w}x{cam_h}_tinygrad.pkl").abspath
+  warp_pkl_path = File(f"models/driving_warp_{cam_w}x{cam_h}_tinygrad.{extension}").abspath
   stride, y_height, uv_height, _ = get_nv12_info(cam_w, cam_h)
   cmd = (f'{tg_flags} {mac_brew_string} {taskset}python3 "{compiler}/compile_warp.py" '
          f'--frame {cam_w},{cam_h},{stride},{y_height},{uv_height},{stride * (y_height + uv_height)} '
@@ -101,7 +104,7 @@ for cam_w, cam_h in camera_configs:
 
 dm_w, dm_h = DM_INPUT_SIZE
 for cam_w, cam_h in camera_configs:
-  dm_pkl_path = File(f"models/dm_warp_{cam_w}x{cam_h}_tinygrad.pkl").abspath
+  dm_pkl_path = File(f"models/dm_warp_{cam_w}x{cam_h}_tinygrad.{extension}").abspath
   stride, y_height, uv_height, frame_size = get_nv12_info(cam_w, cam_h)
   cmd = (f'{tg_flags} {mac_brew_string} python3 "{compiler}/compile_warp.py" '
          f'--frame {cam_w},{cam_h},{stride},{y_height},{uv_height},{frame_size} --warp-to {dm_w}x{dm_h} '

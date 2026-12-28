@@ -1,7 +1,7 @@
 import unittest, pytest, weakref
 from tinygrad import dtypes, Variable
 from tinygrad.dtype import AddrSpace
-from tinygrad.uop.ops import Ops, UOp, UPat, PatternMatcher, graph_rewrite, AxisType, broadcast_axes, KernelInfo, StageOpts
+from tinygrad.uop.ops import Ops, UOp, UPat, PatternMatcher, graph_rewrite, AxisType, broadcast_axes, KernelInfo
 from tinygrad.uop.symbolic import sym
 from tinygrad.codegen.simplify import pm_reduce_collapse
 from test.helpers import full_rewrite, to_uops_list
@@ -227,7 +227,27 @@ class TestUOpGraph(unittest.TestCase):
     alu = (ld<1).cast(dtypes.bool)
     out = d0.index(idx).store(alu)
     uops = to_uops_list([out])
-    self.assertEqual(len([x for x in uops if x.op is Ops.CAST and x.src[0].op is not Ops.CONST]), 0)
+    self.assertEqual([(x.dtype, x.src[0].op) for x in uops if x.op is Ops.CAST and x.src[0].op is not Ops.CONST], [(dtypes.uint8, Ops.CMPLT)])
+
+  def test_bool_load_through_pointer_bitcast(self):
+    ld = UOp.param(0, dtypes.uint32, 4).bitcast(dtypes.bool)[1].load()
+    uops = to_uops_list([UOp.param(1, dtypes.int, 1)[0].store(ld.cast(dtypes.int))])
+    self.assertEqual([(u.dtype, u.src[0].src[0].op, u.src[0].src[0].shape) for u in uops if u.op is Ops.LOAD], [(dtypes.uint8, Ops.BITCAST, (16,))])
+
+  def test_bool_param_with_another_consumer(self):
+    p = UOp.param(0, dtypes.bool, 4)
+    uops = to_uops_list([UOp.native("callback").call(p[0]), UOp.param(1, dtypes.int, 1)[0].store(p[1].load().cast(dtypes.int))])
+    self.assertEqual([u.dtype for u in uops if u.op is Ops.PARAM and u.arg.slot == 0], [dtypes.uint8])
+
+  def test_bool_view_with_another_consumer(self):
+    p = UOp.param(0, dtypes.uint32, 1).bitcast(dtypes.bool)
+    uops = to_uops_list([UOp.native("callback").call(p[0]), UOp.param(1, dtypes.int, 1)[0].store(p[1].load().cast(dtypes.int))])
+    self.assertEqual([u.dtype for u in uops if u.op is Ops.BITCAST], [dtypes.uint8])
+
+  def test_bool_reg_buffer(self):
+    p = UOp.alloc((2,), dtypes.bool, slot=1, addrspace=AddrSpace.REG)
+    uops = to_uops_list([UOp.param(0, dtypes.int, 1)[0].store(p.after(p[0].store(True))[0].load().cast(dtypes.int))])
+    self.assertEqual([u.dtype for u in uops if u.op is Ops.BUFFER], [dtypes.uint8])
 
   def test_double_cast_fold(self):
     d0 = UOp.param(0, dtypes.float, 1)
@@ -368,7 +388,7 @@ class TestUOpGraph(unittest.TestCase):
     self.assertNotIn(r, e.ranges)
     group = UOp.group(e, None, e)
     self.assertIs(group, UOp(Ops.STACK).after(e, e))
-    self.assertIs(group.simplify(), UOp(Ops.STACK).after(e))
+    self.assertIs(group.simplify(), UOp(Ops.STACK))
 
     a = c.after(e)
     self.assertNotIn(r, a.ranges)
@@ -435,22 +455,6 @@ class TestMovementOps(unittest.TestCase):
     result = graph_rewrite(src.reshape((2, 3, 2)).index(UOp.range(2, 0)), pm_mops, name="test")
     self.assertEqual(result.op, Ops.INDEX)
     self.assertEqual(result.src[0].op, Ops.RESHAPE)
-
-class TestConstStage(unittest.TestCase):
-  def test_const_stage_with_multiple_ranges(self):
-    """Test CONST.STAGE with multiple ranges is also folded."""
-    from tinygrad.codegen.rangeify import pm_const_buffer_folding
-    c = UOp.const(3.14)
-    r1 = UOp.range(3, 0)
-    r2 = UOp.range(4, 1)
-    stage_with_ranges = c.stage(r1, r2, arg=StageOpts(device=None))
-    self.assertEqual(len(stage_with_ranges.src), 3)  # const + 2 ranges
-
-    result = graph_rewrite(stage_with_ranges, pm_const_buffer_folding, name='test')
-    # STAGE should be removed
-    self.assertNotEqual(result.op, Ops.STAGE)
-    const_vals = [u.val for u in result.toposort() if u.op is Ops.CONST and u.dtype is dtypes.weakfloat]
-    self.assertIn(3.14, const_vals)
 
 class TestUOpGetItem(unittest.TestCase):
   def _placeholder(self, shape, dtype=dtypes.half):

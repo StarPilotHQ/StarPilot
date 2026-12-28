@@ -583,6 +583,20 @@ class TestExp(unittest.TestCase):
     self.assertGreater(result, 1e20)
 
 
+class TestVGPRIndexing(unittest.TestCase):
+  """VGPR indexing (v_movrel*/v_swaprel): VGPRs addressed by register number plus M0."""
+
+  def test_v_movrels_b32(self):
+    """V_MOVRELS_B32 reads VGPR[src0 + M0]."""
+    st = run_program([v_mov_b32_e32(v[3], 7), s_mov_b32(M0, 2), v_movrels_b32_e32(v[0], v[1])], n_lanes=1)
+    self.assertEqual(st.vgpr[0][0], 7)
+
+  def test_v_swaprel_b32_partial_exec(self):
+    """V_SWAPREL_B32 swaps VGPR[src0 + M0[9:0]] and VGPR[vdst + M0[25:16]] in active lanes only."""
+    st = run_program([v_mov_b32_e32(v[4], v[255]), v_mov_b32_e32(v[6], 9), s_mov_b32(M0, (5 << 16) | 2), s_mov_b32(EXEC_LO, 0b0101),
+                      v_swaprel_b32_e32(v[1], v[2])], n_lanes=4)
+    self.assertEqual([(st.vgpr[lane][4], st.vgpr[lane][6]) for lane in range(4)], [(9, 0), (1, 9), (9, 2), (3, 9)])
+
 class TestReadFirstLane(unittest.TestCase):
   """Tests for V_READFIRSTLANE_B32."""
 
@@ -1374,29 +1388,23 @@ class TestReciprocalF16(unittest.TestCase):
 
   def test_v_rcp_f16_one(self):
     """V_RCP_F16: 1/1.0 = 1.0"""
-    import struct
-    def f16_to_bits(f): return struct.unpack('<H', struct.pack('<e', f))[0]
-    def bits_to_f16(b): return struct.unpack('<e', struct.pack('<H', b))[0]
     instructions = [
       # Load f16 1.0 into low 16 bits of v[0]
-      v_mov_b32_e32(v[0], f16_to_bits(1.0)),
+      v_mov_b32_e32(v[0], f32_to_f16(1.0)),
       v_rcp_f16_e32(v[1], v[0]),
     ]
     st = run_program(instructions, n_lanes=1)
-    result = bits_to_f16(st.vgpr[0][1] & 0xFFFF)
+    result = f16(st.vgpr[0][1] & 0xFFFF)
     self.assertAlmostEqual(result, 1.0, places=2, msg="1/1.0 should be 1.0")
 
   def test_v_rcp_f16_four(self):
     """V_RCP_F16: 1/4.0 = 0.25"""
-    import struct
-    def f16_to_bits(f): return struct.unpack('<H', struct.pack('<e', f))[0]
-    def bits_to_f16(b): return struct.unpack('<e', struct.pack('<H', b))[0]
     instructions = [
-      v_mov_b32_e32(v[0], f16_to_bits(4.0)),
+      v_mov_b32_e32(v[0], f32_to_f16(4.0)),
       v_rcp_f16_e32(v[1], v[0]),
     ]
     st = run_program(instructions, n_lanes=1)
-    result = bits_to_f16(st.vgpr[0][1] & 0xFFFF)
+    result = f16(st.vgpr[0][1] & 0xFFFF)
     self.assertAlmostEqual(result, 0.25, places=2, msg="1/4.0 should be 0.25")
 
 

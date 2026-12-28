@@ -28,6 +28,9 @@ END_FRAME = 60
 
 CHESTNUT = "--chestnut" in sys.argv
 
+DRIVING_MODEL = "big driving model" if CHESTNUT else "small driving model"
+DM_MODEL = "driver monitoring model"
+
 SEND_EXTRA_INPUTS = bool(int(os.getenv("SEND_EXTRA_INPUTS", "0")))
 
 DATA_TOKEN = os.getenv("CI_ARTIFACTS_TOKEN","")
@@ -86,7 +89,7 @@ def generate_report(proposed, master, tmp, commit):
                     ], "driverStateV2")
 
   return [plot(map(v[0], get_event(proposed, event)), \
-               map(v[0], get_event(master, event)), f"{v[1]}_{'chestnut' if CHESTNUT else 'tici'}_{commit[:7]}", tmp) \
+               map(v[0], get_event(master, event)), f"{v[1]}_{'chestnut' if CHESTNUT else 'tici'}_{commit[:7]}", tmp) + (event,) \
                for v,event in ([*ModelV2_Plots] + [*DriverStateV2_Plots])]
 
 def create_table(title, files, link, open_table=False):
@@ -103,7 +106,15 @@ def create_table(title, files, link, open_table=False):
   table = "".join(table)
   return table
 
-def comment_replay_report(proposed, master, full_logs):
+def compare_models(reference, proposed, tolerance, ignore):
+  diffs = {}
+  for model, is_dm in ((DRIVING_MODEL, False), (DM_MODEL, True)):
+    ref, new = ([m for m in log if (m.which() == "driverStateV2") == is_dm] for log in (reference, proposed))
+    diffs[model] = compare_logs(ref, new, tolerance=tolerance, ignore_fields=ignore)
+  return diffs
+
+
+def comment_replay_report(proposed, master, full_logs, diffs):
   with tempfile.TemporaryDirectory() as tmp:
     PR_BRANCH = os.getenv("GIT_BRANCH","")
     model_type = "chestnut" if CHESTNUT else "tici"
@@ -128,8 +139,11 @@ def comment_replay_report(proposed, master, full_logs):
     link = GITHUB.get_bucket_link(DATA_BUCKET)
     diff_plots = create_table("Model Replay Differences", diff_files, link, open_table=True)
     all_plots = create_table("All Model Replay Plots", files, link)
-    model_title = "Big model (Chestnut)" if CHESTNUT else "Small model"
-    comment = f"<h2>Model Replay: {model_title}</h2>ref for commit {commit}: {link}/{log_name}" + diff_plots + all_plots
+    summary = []
+    for model, event in ((DRIVING_MODEL, "modelV2"), (DM_MODEL, "driverStateV2")):
+      changed = [not same for _, same, e in files if e == event]
+      summary.append(f"{model}: " + (f"{sum(changed)} of {len(changed)} plots changed" if diffs[model] else "no diff"))
+    comment = f"<h2>Model Replay: {', '.join(summary)}</h2>ref for commit {commit}: {link}/{log_name}" + diff_plots + all_plots
     GITHUB.comment_on_pr(comment, PR_BRANCH, "commaci-public", True, comment_marker=f"_model_{model_type}_")
 
 def trim_logs(logs, start_frame, end_frame, frs_types, include_all_types):
@@ -292,13 +306,13 @@ if __name__ == "__main__":
           for field in ('x', 'y', 'z', 't'):
             ignore.append(f'modelV2.roadEdges.{i}.{field}')
       tolerance = .3 if PC else None
-      results: Any = {TEST_ROUTE: {}}
-      log_paths: Any = {TEST_ROUTE: {"models": {'ref': log_fn, 'new': log_fn}}}
-      results[TEST_ROUTE]["models"] = compare_logs(cmp_log, log_msgs, tolerance=tolerance, ignore_fields=ignore)
+      diffs = compare_models(cmp_log, log_msgs, tolerance, ignore)
+      results: Any = {TEST_ROUTE: diffs}
+      log_paths: Any = {TEST_ROUTE: {model: {'ref': log_fn, 'new': log_fn} for model in diffs}}
       diff_short, diff_long, failed = format_diff(results, log_paths, 'master')
 
       if "CI" in os.environ:
-        comment_replay_report(log_msgs, cmp_log, log_msgs)
+        comment_replay_report(log_msgs, cmp_log, log_msgs, diffs)
         failed = False
         print(diff_long)
       print('-------------\n'*5)

@@ -178,3 +178,40 @@ def test_standby_requires_both_official_hosts_to_fail(monkeypatch, enabled):
       update_source(GITHUB, probe)
     assert error.value is mirror_error
     assert ordered == [GITHUB, GITLAB, 'lookup']
+
+
+def test_only_primary_recovers_a_newer_rewritten_release(tmp_path, monkeypatch):
+  def git(*args):
+    return subprocess.check_output(['git', '-C', str(tmp_path), *args], text=True).strip()
+
+  git('init', '-q')
+  git('config', 'user.name', 'Test')
+  git('config', 'user.email', 'test@example.invalid')
+  git('commit', '--allow-empty', '-qm', 'shared')
+  base = git('rev-parse', 'HEAD')
+  brand = tmp_path / 'openpilot/starpilot/ui/brand.py'
+
+  def release(version, date):
+    brand.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv('GIT_COMMITTER_DATE', f'{date} +0000')
+    brand.write_text(f'DISPLAY_VERSION = "{version}"\n')
+    git('add', '.')
+    git('commit', '--allow-empty', '-qm', version)
+    return git('rev-parse', 'HEAD')
+
+  installed = release('7.1.9', 1700000001)
+  git('checkout', '--detach', base)
+  for version, date in [('7.1.8', 1700000002), ('7.1.9', 1700000002), ('7.1.10', 1700000000), ('invalid', 1700000003)]:
+    assert not update_is_forward(git, installed, release(version, date), source=GITHUB)
+  target = release('7.1.10', 1700000004)
+  assert update_is_forward(git, installed, target, source=GITHUB)
+  assert not update_is_forward(git, target, installed, source=GITHUB)
+  for host in (GITLAB, EMERGENCY):
+    assert not update_is_forward(git, installed, target, source=host)
+
+
+def test_unrelated_shallow_ref_does_not_cause_endless_fetches():
+  git = MagicMock(side_effect=[subprocess.CalledProcessError(1, 'merge-base'), 'true', '25', '',
+                               subprocess.CalledProcessError(1, 'merge-base'), 'true', '25'])
+  assert not update_is_forward(git, 'installed', 'target')
+  assert sum(call.args[0] == 'fetch' for call in git.call_args_list) == 1

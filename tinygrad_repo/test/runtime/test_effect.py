@@ -7,6 +7,19 @@ from tinygrad.codegen.opt import Opt, OptOps, KernelOptError
 from tinygrad.helpers import Context
 
 class TestEffectRetention(unittest.TestCase):
+  def test_collapsed_reduce_keeps_store_dependency(self):
+    def gated(a:UOp, w:UOp): return (r:=UOp.range(4, 0)).eq(2).where(a.after(w, r)[r].load(), 0).reduce(r, arg=Ops.ADD)
+    def bound(a:UOp, w:UOp): return a[(r:=UOp.range(UOp.const(1).after(w), 0))+2].load().reduce(r, arg=Ops.ADD)
+    def index(a:UOp, w:UOp): return (r:=UOp.range(4, 0)).eq(2).where(a[r+UOp.const(0).after(w)].load(), 0).reduce(r, arg=Ops.ADD)
+    def shared(a:UOp, w:UOp):
+      v = a.after(w)[0].load()
+      return ((r:=UOp.range(4, 0)).eq(2).where(a.after(v, r)[r].load(), 0)+v).reduce(r, arg=Ops.ADD) - 4
+    for fxn in (gated, bound, index, shared):
+      with self.subTest(fxn=fxn.__name__):
+        def kernel(a:UOp, b:UOp): return b[0].store(fxn(a, a[2].store(7))).sink(arg=KernelInfo(opts_to_apply=()))
+        out = Tensor.custom_kernel(Tensor([1, 2, 3, 4]).realize(), Tensor([-1]).realize(), fxn=kernel)[1]
+        self.assertEqual(out.tolist(), [7])
+
   def test_unused_reduce_dependency(self):
     for value in (UOp.const(2), UOp.const((1, 2, 3, 4)).reshape((2, 2))):
       with self.subTest(shape=value.shape):
@@ -145,6 +158,15 @@ class TestEffectRetention(unittest.TestCase):
       a, b, _ = Tensor.custom_kernel(Tensor([0]).contiguous(), Tensor([-9]).contiguous(), Tensor([0, 29]).contiguous(), fxn=kernel)
       Tensor.realize(a, b)
       self.assertEqual(b.tolist(), [0])
+
+  def test_after_gated_read_nested_gate(self):
+    def kernel(O:UOp, F:UOp, S:UOp, C:UOp):
+      return O[0].store(C[UOp.const(1).valid(F[0]).after(S[0].store(77)).valid(F[1])]).sink(arg=KernelInfo())
+    for f in ([False, True], [True, False]):
+      o, _, s, _ = Tensor.custom_kernel(Tensor([-9]).contiguous(), Tensor(f).contiguous(), Tensor([0]).contiguous(), Tensor([7, 29]).contiguous(),
+                                        fxn=kernel)
+      Tensor.realize(o, s)
+      self.assertEqual((o.tolist(), s.tolist()), ([0], [77]))
 
 class TestEffectOrder(unittest.TestCase):
   def test_snapshot_before_overwrite(self):

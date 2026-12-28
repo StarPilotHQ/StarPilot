@@ -61,9 +61,24 @@ def update_source(origin, probe):
     return source, probe(source), True
 
 
-def update_is_forward(git, installed, target):
+def _newer_release(git, installed, target):
+  # A rewritten Testing branch can lose the GitLab commit even after its changes
+  # landed on GitHub. Only cross that fork for a later, higher primary release.
+  def release(commit):
+    brand = git('show', f'{commit}:openpilot/starpilot/ui/brand.py')
+    versions = re.findall(r'^DISPLAY_VERSION = "([1-9][0-9]{0,8}\.[0-9]{1,9}\.[0-9]{1,9})"$', brand, re.MULTILINE)
+    return tuple(map(int, versions[0].split('.'))) if len(versions) == 1 else None
+
+  old, new = release(installed), release(target)
+  if not old or not new or new <= old:
+    return False
+  return int(git('show', '-s', '--format=%ct', target)) > int(git('show', '-s', '--format=%ct', installed))
+
+
+def update_is_forward(git, installed, target, *, source=None):
   if installed == target:
     return True
+  previous_count = None
   deepen = 100
   while True:
     try:
@@ -73,8 +88,22 @@ def update_is_forward(git, installed, target):
       if e.returncode != 1:
         raise
 
+    if source == GITHUB:
+      try:
+        base = git('merge-base', installed, target).strip()
+      except subprocess.CalledProcessError as e:
+        if e.returncode != 1:
+          raise
+      else:
+        return base != target and _newer_release(git, installed, target)
+
     if git('rev-parse', '--is-shallow-repository').strip() != 'true':
       return False
+    # An unrelated shallow ref can keep the whole repository marked shallow forever.
+    count = git('rev-list', '--count', installed, target).strip()
+    if count == previous_count:
+      return False
+    previous_count = count
     git('fetch', f'--deepen={deepen}', '--filter=blob:none',
         '--no-tags', '--no-recurse-submodules', 'origin', target)
     deepen *= 2

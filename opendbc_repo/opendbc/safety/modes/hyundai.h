@@ -404,7 +404,7 @@ static void hyundai_rx_hook(const CANPacket_t *msg) {
     } else if ((msg->addr == 0x91U) && hyundai_fcev_gas_signal) {
       gas_pressed = msg->data[6] != 0U;
     } else if ((msg->addr == 0x260U) && !hyundai_ev_gas_signal && !hyundai_hybrid_gas_signal &&
-               !((classic_scc_aol_enabled || hyundai_escc) && hyundai_fcev_gas_signal)) {
+               !hyundai_fcev_gas_signal) {
       gas_pressed = (msg->data[7] >> 6) != 0U;
     } else {
     }
