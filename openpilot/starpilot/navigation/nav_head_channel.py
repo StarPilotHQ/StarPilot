@@ -15,11 +15,7 @@ SNAPSHOT_SIZE = SNAPSHOT_HEADER.size + (20 * 3 + 3 + 1) * 4
 
 
 def enabled(params) -> bool:
-  from openpilot.common.params import UnknownKeyName
-  try:
-    return params.get_bool('NavHeadDisplay')
-  except (UnknownKeyName, OSError, RuntimeError):
-    return False
+  return os.environ.get('NAV_HEAD_DISPLAY') == '1'
 
 
 def feature_socket(params):

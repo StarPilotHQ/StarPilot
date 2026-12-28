@@ -556,7 +556,8 @@ def main(demo=False):
     isinstance(running, ChronosModelState) and running.has_road_context for running in (model, small_model)
   ) else []
   navigation_turn = TurnIntent(params, CP)
-  if navigation_turn.has_bsm and navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns()):
+  experimental_nav = navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns())
+  if navigation_turn.has_bsm and experimental_nav:
     road_context_services.append('mapdOut')
   personality_services = ["selfdriveState", "slcState"] if any(
     getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
@@ -599,11 +600,11 @@ def main(demo=False):
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
   DH = DesireHelper(runtime_lane_policy)
-  signal_stop = StopAhead() if navigation_turn.steering_capable else None
+  signal_stop = StopAhead() if experimental_nav else None
   stop_ahead = False
-  signal_side = SideTurn() if navigation_turn.steering_capable else None
+  signal_side = SideTurn() if experimental_nav else None
   side_turn = False
-  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if navigation_turn.steering_capable else None
+  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if experimental_nav else None
   turn_probs = (0.0, 0.0)
   live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
@@ -857,7 +858,7 @@ def main(demo=False):
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
-                turn_signal=route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
+                turn_signal=experimental_nav and route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
                                               model_guided=nav_inputs is not None and nav_inputs.map_given))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from openpilot.cereal import log, messaging
-from openpilot.common.params import Params, UnknownKeyName
+from openpilot.common.params import Params
 from openpilot.selfdrive.navigation.renderer import MapRenderer
 from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE, RouteTracker
 from openpilot.selfdrive.navigation.tests.test_navigation import road_tile
@@ -86,11 +86,11 @@ def test_modeld_features_opt_in_and_best_effort(tmp_path, monkeypatch):
   params = Params(str(tmp_path))
   pub = Mock()
   monkeypatch.setattr(messaging, 'pub_sock', pub)
-  assert params.get_default_value('NavHeadDisplay') is False
+  monkeypatch.delenv('NAV_HEAD_DISPLAY', raising=False)
+  params.put_bool('NavAutoDrive', True, block=True)
   assert channel.feature_socket(params) is None
-  assert not channel.enabled(NS(get_bool=Mock(side_effect=UnknownKeyName)))
   pub.assert_not_called()
-  params.put_bool('NavHeadDisplay', True, block=True)
+  monkeypatch.setenv('NAV_HEAD_DISPLAY', '1')
   sock = channel.feature_socket(params)
   pub.assert_called_once_with('navHeadFeatures')
   meta = NS(frame_id=42, timestamp_eof=123)
@@ -198,30 +198,25 @@ def test_load_guard():
   assert overloaded(device, model)
 
 
-def test_parked_corolla_setting_and_process(tmp_path):
+def test_no_setting_and_the_process_stays_off(tmp_path, monkeypatch):
   from opendbc.car.toyota.interface import CarInterface
   from opendbc.car.toyota.values import CAR
   from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-  from openpilot.starpilot.ui.feature_settings_state import row_change
   from openpilot.system.manager.process_config import managed_processes
 
+  monkeypatch.delenv('NAV_HEAD_DISPLAY', raising=False)
   params = Params(str(tmp_path))
   cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
   cp.openpilotLongitudinalControl = True
   owner = FeatureSettingsOwner(params, lambda group: True, vehicle_fingerprint=lambda: cp.carFingerprint, vehicle_params=lambda: cp)
-  def row(parked):
-    state = owner.snapshot('vehicle', parked=parked, system_long=True, lateral_context=True, metric=True)
-    return next((r for r in state.rows if r.key == 'NavHeadDisplay'), None)
+  rows = owner.snapshot('vehicle', parked=True, system_long=True, lateral_context=True, metric=True).rows
+  assert not any(r.key == 'NavHeadDisplay' or 'Nav Head' in r.label for r in rows)
 
   run = managed_processes['navheadd'].should_run
-  assert not run(True, params, cp)
-  assert not row(False).available
-  request = row_change(row(True))
-  assert request.value == 'On' and not owner.apply(request)
-  assert owner.apply(replace(request, confirmation=True))
-  assert not run(True, params, cp)
   params.put_bool('ChestnutActive', True, block=True)
+  params.put_bool('NavHeadDisplay', True, block=True)
+  params.put_bool('NavAutoDrive', True, block=True)
+  assert not run(True, params, cp)
+  monkeypatch.setenv('NAV_HEAD_DISPLAY', '1')
   assert run(True, params, cp) and not run(False, params, cp)
-  request = replace(row_change(row(True)), confirmation=True)
-  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
-  assert row(True) is None and not owner.apply(request) and not run(True, params, cp)
+  assert not run(True, params, CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2))

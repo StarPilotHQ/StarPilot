@@ -364,7 +364,7 @@ def turn_cue(sm, CP, now_ns: int, *, turn_initiation: bool = True, auto_drive: b
       if direction and _cue_override.update(maneuver_key(nav), cs, now_ns, direction, True, distance):
         direction = 0
       # The signal cancels itself partway through the turn; nothing is asked of the driver once the wheel is over.
-      turning = cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
+      turning = auto_drive and cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
       if (direction and not turning and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
           not (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
         return 'autoLeft' if direction < 0 else 'autoRight'
