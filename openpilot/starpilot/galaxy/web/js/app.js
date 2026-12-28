@@ -138,7 +138,10 @@ createApp({
     barCategory() { return this.barPage ? this.barPage.selected : MOBILE_DESTINATIONS.find(item => this.isActive(item.path))?.id || categoryFor(route.path, { nav: NAV, categories: CONTROL_CATEGORIES, sections: SETTINGS_SECTIONS, destinations: this.destinations }) },
     currentTool() { return state.tools.find((tool) => this.isActive(tool.path)) },
     controlsPage() { return route.path.startsWith("/controls/page/") ? route.path.slice("/controls/page/".length) : "" },
-    controlsCategory() { return route.path.startsWith("/controls/category/") ? route.path.slice("/controls/category/".length) : "" },
+    controlsCategory() {
+      if (route.path.startsWith("/controls/category/zerog/")) return "zerog"
+      return route.path.startsWith("/controls/category/") ? route.path.slice("/controls/category/".length) : ""
+    },
     drivingSettingsPage() { return drivingPage(route.path) },
     deviceSettingsPage() { return devicePage(route.path) },
     pageName() {

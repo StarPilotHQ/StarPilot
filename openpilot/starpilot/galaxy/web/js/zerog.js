@@ -1,22 +1,21 @@
+import { route } from "./route-state.js"
 import { applyStarBoard } from "./starboard.js"
 import { switchRow } from "./galaxy-setting-row.js"
 import { GxNotice } from "./notice.js"
 import { GxDialog } from "./dialog.js"
 
-// Color studies use the package's validated values. Nothing in the store preview writes a setting.
 export const StarBoardPreview = {
   props: { pkg: Object, tile: Boolean, save: Function, locked: Boolean },
-  data: () => ({ choice: "" }),
   computed: {
     styles() { return this.pkg.starboard.styles },
     uid() { return "sb-" + this.pkg.source + "-" + this.pkg.id },
     selected() {
-      const name = this.save ? this.pkg.settingValues?.sbStyle : this.choice
+      const name = this.pkg.settingValues?.sbStyle
       return this.styles.find(s => s.name === name) || this.styles[0]
     },
     colors() {
       const pick = key => {
-        const v = this.save && this.pkg.settingValues?.[key]
+        const v = this.pkg.settingValues?.[key]
         return v === "Leave unchanged" ? {} : this.styles.find(s => s.name === v) || this.selected
       }
       const palette = pick("sbPanels").palette || {}
@@ -29,10 +28,8 @@ export const StarBoardPreview = {
   },
   methods: {
     select(style) {
-      if (this.save) {
-        const index = this.pkg.settings.findIndex(s => s.id === "sbStyle")
-        if (index >= 0 && !this.locked) this.save(index, style.name)
-      } else this.choice = style.name
+      const index = this.pkg.settings.findIndex(s => s.id === "sbStyle")
+      if (index >= 0 && !this.locked) this.save(index, style.name)
     },
   },
   template: `
@@ -71,7 +68,7 @@ export const StarBoardPreview = {
           <text x="320" y="122" font-size="20" :fill="colors.text">mph</text>
         </g>
       </svg>
-      <div v-if="!tile && styles.length > 1" class="zg-styles" :aria-label="save ? 'Choose style' : 'Preview style'" role="group">
+      <div v-if="save && styles.length > 1" class="zg-styles" aria-label="Choose style" role="group">
         <button type="button" v-for="s in styles" :key="s.name" :aria-pressed="selected===s" :disabled="locked"
           :style="{'--swatch': s.palette.cardBorder, '--base': s.palette.cardFill}" @click="select(s)">
           <span aria-hidden="true"><i v-if="selected===s" class="bi bi-check-lg"></i></span>{{s.name}}
@@ -92,10 +89,13 @@ export const ZeroGPage = {
     types() { return [...new Set(this.packages.map(p => this.typeName(p)))].sort() },
     pageSize() { return PAGE_SIZE },
     configurable() {
-      return this.state.installed.filter(p => p.kind !== "Source").map(p => {
+      const modules = this.state.installed.filter(p => p.kind !== "Source").map(p => {
         const source = this.state.sources.find(s => s.id === p.source)
         return { ...p, owner: source?.project ? source.project + "@" + source.branch : "Retired source" }
       })
+      const index = modules.findIndex(p => this.settingsPath(p) === route.path)
+      if (index > 0) modules.unshift(...modules.splice(index, 1))
+      return modules
     },
     packages() {
       return this.state.sources.flatMap(s => s.packages.map(p => ({ ...p, source: s.id, commit: p.commit || s.commit, repo: s.name, project: s.project })))
@@ -148,6 +148,11 @@ export const ZeroGPage = {
     },
     expanded(pkg) { return this.expandedKey === null ? this.key(pkg) === this.key(this.configurable[0]) : this.expandedKey === this.key(pkg) },
     key(p) { return p.source + "/" + p.id },
+    settingsPath(p) { return "/controls/category/zerog/" + this.key(p) },
+    preview(p) {
+      const installed = this.installed(p)
+      return installed?.starboard && installed.version === p.version ? installed : p
+    },
     installed(p) { return this.state.installed.find(i => this.key(i) === this.key(p)) },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
     open(tab) {
@@ -372,9 +377,14 @@ export const ZeroGPage = {
         </div>
       </template>
       <template v-else-if="current">
-        <button ref="back" class="gx-btn gx-btn--text" @click="backToList"><i aria-hidden="true" class="bi bi-arrow-left"></i> {{tab}}</button>
+        <div class="zg-head zg-wrap">
+          <button ref="back" class="gx-btn gx-btn--text" @click="backToList"><i aria-hidden="true" class="bi bi-arrow-left"></i> {{tab}}</button>
+          <a v-if="installed(current)?.settings?.length" :href="'#' + settingsPath(current)" class="gx-btn">
+            <i class="bi bi-sliders" aria-hidden="true"></i> Settings
+          </a>
+        </div>
         <article class="zg-panel zg-detail">
-          <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="current" />
+          <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="preview(current)" />
           <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
@@ -430,9 +440,6 @@ export const ZeroGPage = {
           <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
           <button v-if="sources.length" :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
-        <div v-if="tab==='Installed' && state.installed.length" class="zg-row">
-          <a href="#/controls/category/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-sliders" aria-hidden="true"></i> Module settings</a>
-          <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('reset',{})"><i aria-hidden="true" class="bi bi-shield"></i> Disable all modules</button></div>
         <template v-if="tab==='Browse' && packages.length">
           <div class="zg-search" @input="limit=pageSize">
             <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages, authors or vehicles" aria-label="Search packages, authors or vehicles"></label>
@@ -448,23 +455,28 @@ export const ZeroGPage = {
           </div>
         </template>
         <div class="zg-grid" v-if="rows.length">
-          <button v-for="p in rows.slice(0,limit)" :key="key(p)" ref="tiles" :data-key="key(p)" class="zg-tile" @click="details(p)">
-            <span class="zg-art" :data-kind="p.kind">
-              <StarBoardPreview v-if="p.starboard" :pkg="p" tile />
-              <img v-else-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt="">
-              <i v-else aria-hidden="true" class="bi" :class="icon(p)"></i>
-            </span>
-            <span class="zg-copy">
-              <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
-              <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
-              <span class="zg-description">{{p.description}}</span>
-              <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
-                <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
-                <span v-if="installed(p)" class="zg-good">{{installed(p).version!==p.version?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
+          <div v-for="p in rows.slice(0,limit)" :key="key(p)" class="zg-package">
+            <button ref="tiles" :data-key="key(p)" class="zg-tile" @click="details(p)">
+              <span class="zg-art" :data-kind="p.kind">
+                <StarBoardPreview v-if="p.starboard" :pkg="preview(p)" tile />
+                <img v-else-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt="">
+                <i v-else aria-hidden="true" class="bi" :class="icon(p)"></i>
               </span>
-            </span>
-            <i aria-hidden="true" class="bi bi-chevron-right"></i>
-          </button>
+              <span class="zg-copy">
+                <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
+                <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
+                <span class="zg-description">{{p.description}}</span>
+                <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
+                  <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
+                  <span v-if="installed(p)" class="zg-good">{{installed(p).version!==p.version?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
+                </span>
+              </span>
+              <i aria-hidden="true" class="bi bi-chevron-right"></i>
+            </button>
+            <a v-if="tab === 'Installed' && p.settings?.length" class="gx-btn gx-btn--tonal" :href="'#' + settingsPath(p)" :aria-label="p.name + ' settings'">
+              <i class="bi bi-sliders" aria-hidden="true"></i> Settings
+            </a>
+          </div>
           <button v-if="rows.length>limit" class="gx-btn gx-btn--tonal zg-more" @click="limit+=pageSize">Show more · {{rows.length-limit}} remaining</button>
         </div>
         <div v-else-if="!busy" class="zg-panel zg-empty">
@@ -473,6 +485,9 @@ export const ZeroGPage = {
           <button v-if="!state.sources.length" class="gx-btn" @click="open('Sources')">Add source</button>
           <button v-else class="gx-btn gx-btn--tonal" @click="open('Browse')">Browse all packages</button>
         </div>
+        <button v-if="tab==='Installed' && state.installed.length" class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('reset',{})">
+          <i aria-hidden="true" class="bi bi-shield"></i> Disable all modules
+        </button>
       </template>
       <GxDialog v-if="pending" labelledby="zg-confirm" alert class="zg-confirm" @close="pending=null">
         <h3 id="zg-confirm">{{pending.title}}</h3>
