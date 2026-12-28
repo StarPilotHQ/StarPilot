@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -477,7 +478,31 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
   require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
   cleanup = False
   try:
-    state = read_state(root)
+    message = ""
+    try:
+      state = read_state(root)
+    except (ValueError, RecursionError):
+      path = root / "state.json"
+      require(not root.is_symlink() and stat.S_ISREG(path.lstat().st_mode), "Check ZeroG storage before recovery.")
+
+      def damaged_revision():
+        info = path.lstat()
+        return digest(encode([info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]))
+
+      if payload is None:
+        return {"sources": [], "installed": [], "damaged": True, "local": local, "parked": allowed(),
+                "safeMode": safe_mode(root), "revision": damaged_revision(), "starpilotVersion": DISPLAY_VERSION}
+      with compat.exclusive(Invalid):
+        require(local and payload.get("action") == "repair" and safe_mode(root), "Use a direct connection in Safe Mode.")
+        require(payload.get("revision") == damaged_revision() and allowed(), "Park and reload ZeroG before recovery.")
+        # Keep the damaged file for diagnosis. Never run package cleanup on a failed read.
+        backup = root / ("damaged-" + payload["revision"] + ".json")
+        require(not os.path.lexists(backup), "A backup already exists. Check ZeroG storage.")
+        os.rename(path, backup)
+        sync_dir(root)
+        state = read_state(root)
+      payload = None
+      message = "Saved the damaged list on this device. Exit Safe Mode to add your packages again."
     bundled = decode(trust.DEFAULT.read_bytes())
     if "hidden" not in state:
       legacy = trust.key("github", "firestar5683/ZeroG", "main")
@@ -488,7 +513,11 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     for sha in state["sources"]:
       if sha == "default" or sha.startswith("default-"):
         continue
-      source = load_catalog(root, sha)
+      try:
+        source = load_catalog(root, sha)
+      except (FileNotFoundError, ValueError, RecursionError):
+        message = "A saved source is missing or damaged. Add it again to restore its listings."
+        continue
       catalogs[source["id"]] = sha
       sources.append(source)
     for sid, source in bundled.items():
@@ -501,7 +530,6 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       catalogs[sid] = "default-" + sid
     entries = trust.pins()
     sources = [listing(src, bundled, entries) for src in sources]
-    message = ""
     recovery = safe_mode(root)
     old_native = encode(state.get("native"))
     old_port = native.selected(state)

@@ -117,6 +117,57 @@ class TestZeroG(TestCase):
     with self.assertRaises(zg.Invalid):
       zg.validate_asset("vehicle.json", self.data["vehicle.json"].replace(b"dashcam", b"active"), self.root, lambda: True)
 
+  def test_missing_catalog_does_not_strand_installed_packages(self):
+    self.run_action("install", source=self.source, id="test")
+    cached = next(s for s in runtime.read_state(self.root)["sources"] if not s.startswith("default"))
+    path = self.root / (cached + ".json")
+    path.write_bytes(b"{}")
+    self.assertIn("damaged", self.run_action()["message"])
+    self.assertTrue(self.state["installed"][0]["enabled"])
+    path.unlink()
+    runtime.request_safe_mode(self.root)
+    self.assertTrue(self.run_action()["safeMode"])
+    self.run_action("leaveSafeMode")
+    self.assertFalse(self.state["installed"][0]["enabled"])
+    self.run_action("uninstall", source=self.source, id="test")
+    self.assertFalse(self.state["installed"])
+
+  def test_damaged_state_recovery_requires_safe_mode_local_owner_and_fresh_confirmation(self):
+    def manage(payload=None, local=True):
+      return zg.manage(payload, lambda: self.parked, lambda: None, self.root, local=local)
+
+    path = self.root / "state.json"
+    path.write_bytes(b'{"sources":[')
+    page = manage()
+    self.assertTrue(page["damaged"])
+    repair = {"action": "repair", "revision": page["revision"]}
+    with self.assertRaises(zg.Invalid):
+      manage(repair)
+    self.assertEqual(runtime.start_attempt(self.root), "")
+    self.assertTrue(runtime.safe_mode(self.root))
+    with self.assertRaises(zg.Invalid):
+      manage(repair, local=False)
+    self.parked = False
+    with self.assertRaises(zg.Invalid):
+      manage(repair)
+    self.parked = True
+    damaged = b'{"sources":[],"installed":null,"active":{}}'
+    path.write_bytes(damaged)
+    with self.assertRaises(zg.Invalid):
+      manage(repair)
+    self.assertEqual(path.read_bytes(), damaged)
+    repair["revision"] = manage()["revision"]
+    page = manage(repair)
+    self.assertTrue(page["safeMode"])
+    self.assertFalse(page["installed"])
+    self.assertEqual((self.root / ("damaged-" + repair["revision"] + ".json")).read_bytes(), damaged)
+    with self.assertRaises(zg.Invalid):
+      manage(repair)
+    page = manage({"action": "leaveSafeMode", "revision": page["revision"]})
+    self.assertFalse(page["safeMode"])
+    self.assertTrue(page["sources"])
+    self.assertFalse(runtime.active(self.root))
+
   def test_hosts_and_path_validation(self):
     self.assertEqual(zg.source_ref("github", "me"), ("github", "me/ZeroG", ""))
     self.assertEqual(zg.source_ref("github", "me/custom@beta"), ("github", "me/custom", "beta"))

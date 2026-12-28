@@ -110,7 +110,7 @@ export const ZeroGPage = {
         [p.name, p.author, p.description, ...p.vehicles].join(" ").toLowerCase().includes(this.search.trim().toLowerCase()))
     },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
-    locked() { return !!this.busy || !!this.state.safeMode || !this.state.parked },
+    locked() { return !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
   mounted() { this.run() },
   methods: {
@@ -261,7 +261,16 @@ export const ZeroGPage = {
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
       <p role="status" v-if="busy || message" class="gx-note">{{busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message}}</p>
       <GxNotice v-if="state.parked === false">Park to make changes. <button class="gx-btn gx-btn--text" @click="run()">Check again</button></GxNotice>
-      <GxNotice v-if="state.safeMode" title="ZeroG Safe Mode" tone="warn">
+      <GxNotice v-if="state.damaged" title="ZeroG can’t read your package list" tone="danger">
+        <span v-if="!state.safeMode">Restart while parked to enter ZeroG Safe Mode.</span>
+        <span v-else-if="!state.local">Connect directly to the device to recover ZeroG.</span>
+        <span v-else>Safe Mode is on. You can start with an empty list and add your packages again.</span>
+        <template v-if="state.local && state.safeMode" #actions>
+          <button class="gx-btn gx-btn--tonal" :disabled="!!busy || !state.parked"
+            @click="pending={action:'repair',args:{},title:'Start over in ZeroG?',message:'This saves the damaged list on the device and clears your ZeroG packages and sources. Your StarPilot settings stay as they are.'}">Recover ZeroG…</button>
+        </template>
+      </GxNotice>
+      <GxNotice v-else-if="state.safeMode" title="ZeroG Safe Mode" tone="warn">
         All modules are disabled. Leaving Safe Mode keeps them off until you enable them individually.
         <template #actions><button class="gx-btn gx-btn--tonal" :disabled="!!busy || !state.parked" @click="run('leaveSafeMode')">Exit Safe Mode</button></template>
       </GxNotice>
@@ -404,7 +413,7 @@ export const ZeroGPage = {
         </template>
         <template #actions>
           <button class="gx-btn gx-btn--text" @click="pending=null">Cancel</button>
-          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="locked || (pending.access && !pending.trusted) || (pending.port && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
+          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="(pending.action==='repair' ? busy || !state.parked : locked) || (pending.access && !pending.trusted) || (pending.port && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
         </template>
       </GxDialog>
     </section>`
