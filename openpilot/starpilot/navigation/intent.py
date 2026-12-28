@@ -28,8 +28,8 @@ OVERRIDE_ARM_NS = 1_000_000_000
 STEER_OVERRIDE_NS = 300_000_000
 ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
-TURN_BRAKE_RANGE_M = 90.
 ROUTE_SIGNAL_RANGE_M = 150.
+ROUNDABOUT_AUTO_MPH = 18.
 ONCOMING_SIDE = -1  # left, where traffic keeps right
 NO_SPEEDUP_RANGE_M = 100.
 LANE_OVERRIDE_RANGE_M = 1500.
@@ -147,7 +147,7 @@ def turn_target(maneuver, min_steer_speed: float, *, auto_drive: bool = False, m
   if modifier == 'uturn' or 'uturn' in kind or 'u-turn' in kind:
     target = 5.
   elif 'roundabout' in kind or 'rotary' in kind:
-    target = 12.
+    target = ROUNDABOUT_AUTO_MPH if auto_drive else 12.
   elif auto_drive and kind == 'arrive':
     target = ARRIVE_MPH
   if target is None:
@@ -372,14 +372,15 @@ def opposing_steer(cs, direction: int, turn: bool) -> bool:
   return bool(cs.steeringPressed and not (turn and cs.steeringTorque * -direction > 0))
 
 
-def instant_override(cs, direction: int, brake: bool = True) -> bool:
+def instant_override(cs, direction: int, turn: bool) -> bool:
   opposite = cs.rightBlinker if direction < 0 else cs.leftBlinker
-  return bool(opposite or cs.steeringDisengage or (brake and cs.brakePressed and cs.vEgo > 0.5))
+  return bool(opposite or cs.steeringDisengage or (not turn and cs.brakePressed and cs.vEgo > 0.5))
 
 
 class RouteOverride:
   """Cancels a route maneuver on a fresh driver override near it. Inputs and wheel angle still held
-  from the last maneuver, inputs far before this one, and brief steering touches do not count."""
+  from the last maneuver, inputs far before this one, brief steering touches and braking for a turn do
+  not count."""
 
   def __init__(self):
     self.key = None
@@ -391,7 +392,7 @@ class RouteOverride:
   def update(self, key, cs, now_ns: int, direction: int, turn: bool, distance: float | None) -> bool:
     if key != self.key:
       self.key, self.neutral_since, self.steer_since, self.armed, self.cancelled = key, None, None, False, False
-    instant = instant_override(cs, direction)
+    instant = instant_override(cs, direction, turn)
     steering = opposing_steer(cs, direction, turn)
     if not self.armed:
       if instant or cs.steeringPressed or not abs(cs.steeringAngleDeg) < ARM_ANGLE_DEG:
@@ -406,8 +407,6 @@ class RouteOverride:
       self.steer_since = now_ns
     held = self.steer_since is not None and now_ns - self.steer_since >= STEER_OVERRIDE_NS
     in_range = distance is None or 0 <= distance <= (TURN_OVERRIDE_RANGE_M if turn else LANE_OVERRIDE_RANGE_M)
-    if turn and distance is not None and distance > TURN_BRAKE_RANGE_M:
-      instant = instant_override(cs, direction, brake=False)
     if in_range and (instant or held):
       self.cancelled = True
     return self.cancelled

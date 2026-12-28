@@ -96,7 +96,7 @@ def test_window_and_freshness(route):
   assert select(route) == D.none
 
 
-@pytest.mark.parametrize('veto', ['steeringPressed', 'brakePressed', 'leftBlinker'])
+@pytest.mark.parametrize('veto', ['steeringPressed', 'leftBlinker'])
 def test_cancel_survives_countdown_refresh_and_dropout(armed, route, veto):
   route.step.remainingDistanceMeters = 400.
   assert select(route) == D.turnRight
@@ -412,15 +412,23 @@ def test_far_input_does_not_cancel_turn(armed, route):
   assert select(route) == D.turnRight
 
 
-@pytest.mark.parametrize('distance,cancels', [(250., False), (91., False), (90., True), (30., True)])
-def test_brake_cancels_turn_only_near_it(armed, route, distance, cancels):
+@pytest.mark.parametrize('distance', [250., 90., 30.])
+def test_brake_does_not_cancel_turn(armed, route, distance):
   route.step.distanceMeters = distance
   select(route)
   route.cs.brakePressed = True
   select(route)
   route.cs.brakePressed = False
   route.step.distanceMeters = 30.
-  assert select(route) == (D.none if cancels else D.turnRight)
+  assert select(route) == D.turnRight
+
+
+def test_roundabout_target_with_auto_drive():
+  from openpilot.common.constants import CV
+  from openpilot.starpilot.navigation.intent import turn_target
+  step = NS(maneuverType='roundabout', maneuverModifier='right', distanceMeters=8.)
+  assert turn_target(step, 0., auto_drive=True) == pytest.approx(18. * CV.MPH_TO_MS)
+  assert turn_target(step, 0.) == pytest.approx(12. * CV.MPH_TO_MS)
 
 
 def test_brake_at_standstill_does_not_cancel(armed, route):
