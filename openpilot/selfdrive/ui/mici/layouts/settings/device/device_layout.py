@@ -253,6 +253,7 @@ class DeviceLayoutMici(PagedActions):
 
   def show_event(self):
     super().show_event()
+    ui_state.prime_state.start_onroad_fetch_window()
     if not ui_state.prime_state.is_paired():
       self.set_shown_callback(self._pairing_button.trigger_grow_animation)
 
