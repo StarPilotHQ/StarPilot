@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ from openpilot.starpilot.navigation.road_tiles import (
   encode_road_tile, lat_lon, meters_per_tile, world_xy,
 )
 from openpilot.system.ui.lib.application import GL_VERSION
+from openpilot.system.ui.lib.display_translation import DisplayText
 
 SUPERSAMPLE = 1.5            # canvas pixels per screen pixel: edges are smoothed when it is scaled down
 RASTER_SUPERSAMPLE = 1.0     # Google's pictures gain nothing from it, and the canvas needs under half the memory
@@ -589,6 +591,7 @@ class MapOverlay:
     self._name_candidate = ''
     self._name_since = 0.0
     self._name_layout: tuple | None = None
+    self._name_font: rl.Font | None = None
     self._attribution_layout: tuple | None = None
     self._m_per_px = ZOOM_SLOW_M_PER_PX
     self._snap_index: int | None = None
@@ -666,11 +669,12 @@ class MapOverlay:
     self._m_per_px += (target_zoom - self._m_per_px) * min(1.0, dt * 0.8)
 
   def _track_name(self, name: str, now: float) -> None:
-    name = ' '.join(name.split())[:64]
+    name = unicodedata.normalize('NFC', ' '.join(name.split()))[:64]
     if name != self._name_candidate:
       self._name_candidate, self._name_since = name, now
-    if not name or now - self._name_since >= NAME_HOLD_S:
+    if name != self._name and (not name or now - self._name_since >= NAME_HOLD_S):
       self._name = name
+      self._name_layout = None
 
   def _route(self, route: tuple[tuple[float, float], ...]) -> None:
     if route is self._route_key:
@@ -1057,6 +1061,36 @@ class MapOverlay:
       self.fonts.draw(text, FontRole.MEDIUM, 26, rect.x + (rect.width - measured.width) / 2,
                       rect.y + rect.height * self._anchor + 40, rl.Color(225, 228, 238, round(200 * opacity)))
 
+  def _release_name_font(self) -> None:
+    if self._name_font is not None and (rl.is_window_ready() or getattr(self.fonts, "_headless_context", False)):
+      # The previous road can still be in a pending batch.
+      rl.rl_draw_render_batch_active()
+      rl.unload_font(self._name_font)
+    self._name_font = None
+
+  def _prepare_name_font(self, text: str) -> None:
+    """Keep map data out of the UI translation atlas, with one small cut for the current name."""
+    from openpilot.starpilot.ui.presentation import FontRole
+
+    self._release_name_font()
+    covers = getattr(self.fonts, "covers", None)
+    if text.isascii() or covers is None or covers(text, FontRole.MEDIUM):
+      return
+
+    directory = Path(__file__).parents[2] / "selfdrive/assets/fonts"
+    points = np.array(sorted(set(map(ord, text + ".?"))), dtype=np.int32)
+    for filename in ("Inter-Medium.ttf", "unifont.otf"):
+      font = rl.load_font_ex(str(directory / filename), 48, points, len(points))
+      if font.texture.id in (0, rl.get_font_default().texture.id):
+        continue
+      # Raylib skips unsupported glyphs. Try the wider bundled font before accepting missing letters.
+      if font.glyphCount == len(points) or (filename == "unifont.otf" and font.glyphCount > 0):
+        rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        rl.release_font_glyph_images(font)
+        self._name_font = font
+        return
+      rl.unload_font(font)
+
   def _draw_road_name(self, rect: rl.Rectangle) -> None:
     """Draw the current road below the car, independent of map opacity."""
     fonts = self.fonts
@@ -1065,19 +1099,32 @@ class MapOverlay:
     from openpilot.starpilot.ui.presentation import FontRole
     size = max(18, round(min(rect.width, rect.height) * 0.075))
     limit = rect.width * 0.8 - size
-    key = (self._name, size, round(limit))
+    # A name change invalidates the layout in _track_name. A resize alone can reuse the same font.
+    key = (size, round(limit))
+    if self._name_layout is None:
+      self._prepare_name_font(self._name)
     if self._name_layout is None or self._name_layout[0] != key:
-      text = self._name
-      while len(text) > 3 and fonts.measure(text, FontRole.MEDIUM, size).width > limit:
-        text = text[:-4] + "..." if text.endswith("...") else text[:-1] + "..."
-      self._name_layout = key, text, fonts.measure(text, FontRole.MEDIUM, size).width
+      def width(label: str) -> float:
+        if self._name_font is None:
+          return fonts.measure(label, FontRole.MEDIUM, size).width
+        return rl.measure_text_ex(self._name_font, label, size * fonts.profile.font_scale, 0).x  # noqa: TID251
+
+      text = DisplayText(self._name)
+      while len(text) > 3 and width(text) > limit:
+        text = DisplayText((text[:-4] if text.endswith("...") else text[:-1]) + "...")
+      self._name_layout = key, text, width(text)
     _, text, text_width = self._name_layout
     pad = size * 0.55
     pill = rl.Rectangle(rect.x + (rect.width - text_width) / 2 - pad, rect.y + rect.height * self._anchor + 38,
                         text_width + pad * 2, size * 1.55)
     rl.draw_rectangle_rounded(pill, 0.5, 8, rl.Color(15, 13, 23, 255))
     rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 1.5, rl.Color(150, 140, 200, 255))
-    fonts.draw(text, FontRole.MEDIUM, size, pill.x + pad, pill.y + size * 0.27, rl.Color(240, 242, 250, 255))
+    x, y, color = pill.x + pad, pill.y + size * 0.27, rl.Color(240, 242, 250, 255)
+    if self._name_font is None:
+      fonts.draw(text, FontRole.MEDIUM, size, x, y, color)
+    else:
+      draw = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
+      draw(self._name_font, text, rl.Vector2(x, y), size * fonts.profile.font_scale, 0, color)
 
   def _draw_attribution(self, rect: rl.Rectangle) -> None:
     """Google's name and data credit along the bottom edge, solid whatever the map's opacity."""
@@ -1179,6 +1226,8 @@ class MapOverlay:
     rl.draw_rectangle_rounded(fill, 1, 8, rl.Color(199, 174, 247, 255))
 
   def close(self) -> None:
+    self._release_name_font()
+    self._name_layout = None
     self.reader.close()
     if self.raster is not None:
       self.raster.close()
