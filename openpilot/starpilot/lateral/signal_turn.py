@@ -9,6 +9,16 @@ MAX_AGE_NS = 150_000_000
 CONFIRM_NS = 100_000_000
 MAX_SPEED_MPS = 14.
 FORECAST_TURN_PROB = .5
+SLOWING_SPEED = 14.
+SLOWING_ACCEL = -.5
+
+
+def slowing_signal(cs) -> bool:
+  """Slowing at city speed with the signal on reads as a turn or a turn lane."""
+  try:
+    return bool(0 <= cs.vEgo < SLOWING_SPEED and (cs.brakePressed or cs.aEgo < SLOWING_ACCEL))
+  except (AttributeError, TypeError):
+    return False
 
 
 def forecast_turn(model, direction: int) -> bool:

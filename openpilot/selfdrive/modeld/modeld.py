@@ -67,9 +67,9 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
-from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, route_turn_signal
+from openpilot.starpilot.navigation.intent import ONCOMING_SIDE, TurnIntent, matching_turn_signal, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
-from openpilot.starpilot.lateral.signal_turn import forecast_turn
+from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
 from openpilot.starpilot.navigation.turn_reminder import TurnReminder, supported as turn_reminder_supported
@@ -838,6 +838,9 @@ def main(demo=False):
         evidence = LaneEvidence.UNAVAILABLE
       turn_ahead = not request and forecast_turn(modelv2_send.modelV2, direction)
       if turn_ahead:
+        evidence = LaneEvidence.UNAVAILABLE
+      if (evidence != LaneEvidence.UNAVAILABLE and not request and navigation_turn.corolla and direction == ONCOMING_SIDE and
+          slowing_signal(car_state)):
         evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
