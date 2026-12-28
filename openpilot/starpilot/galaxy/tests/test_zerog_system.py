@@ -117,6 +117,26 @@ class TestSystemPackage(TestCase):
     compat.check_revision(reader, self.base, self.root)
     self.assertIsNone(compat.blocked(self.root, runtime.read_state(self.root)))
 
+  def test_process_imports_before_activation(self):
+    path = "openpilot/system/loggerd/uploader.py"
+    process = mock.Mock(module="openpilot.system.loggerd.uploader")
+    with mock.patch.object(system, "import_module", side_effect=ImportError("missing helper")) as load:
+      system.check_processes([process], ["openpilot/other.py"])
+      load.assert_not_called()
+      with self.assertRaisesRegex(ImportError, "missing helper"):
+        system.check_processes([process], [path])
+      with self.assertRaisesRegex(ImportError, "missing helper"):
+        system.check_processes([], ["openpilot/selfdrive/controls/plannerd.py"])
+    module = mock.Mock(__file__=str(Path.cwd() / path), main=None)
+    with mock.patch.object(system, "import_module", return_value=module):
+      with self.assertRaisesRegex(ValueError, "entry point"):
+        system.check_processes([process], [path])
+      module.main = lambda: None
+      system.check_processes([process], [path])
+      module.__file__ = str(self.repo / path)
+      with self.assertRaisesRegex(ValueError, "Wrong system"):
+        system.check_processes([process], [path])
+
   def test_stage_isolation_and_rollback(self):
     item = self.package()
     with mock.patch.object(native, "run_child") as run, mock.patch.object(native.shutil, "disk_usage", return_value=mock.Mock(free=10**10)):

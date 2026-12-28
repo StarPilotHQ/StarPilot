@@ -150,7 +150,7 @@ def run_child(args, cwd, env, allowed, timeout):
           process.wait()
 
 
-def preflight(platforms, dashcam, system=False):
+def preflight(platforms, dashcam, system=False, changed=()):
   import opendbc
   import openpilot.starpilot.car
   overlay = Path.cwd() / "openpilot/starpilot/car"
@@ -173,6 +173,7 @@ def preflight(platforms, dashcam, system=False):
     require(Path(BASEDIR).resolve() == Path.cwd(), "Wrong StarPilot runtime import")
     from openpilot.system.manager import manager
     require(Path(manager.__file__).resolve() == Path.cwd() / zerog_system.MANAGER and callable(manager.main), "Wrong manager import")
+    zerog_system.check_processes(manager.managed_processes.values(), changed)
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.values import PLATFORMS
   from openpilot.starpilot.vehicle_selection import choices
@@ -298,8 +299,10 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       env["PYTHONPATH"] = str(dest)
       env["STARPILOT_ZEROG_RELEASE"] = str(repo)
       zerog_system.build(dest, env, allowed, run_child)
-    run_child([sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])],
-              dest, env, allowed, 45)
+    check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])]
+    if system:
+      check.append(json.dumps([f["path"] for f in item["files"] if f["path"].endswith(".py")]))
+    run_child(check, dest, env, allowed, 45)
     if rebuild:
       if images:
         deps = safety_dependencies(repo, head, work, allowed)
@@ -423,7 +426,8 @@ def confirm(root, slot, board_count=None):
 
 if __name__ == "__main__":
   if sys.argv[1] in ("check", "system"):
-    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), sys.argv[1] == "system")
+    system = sys.argv[1] == "system"
+    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), system, json.loads(sys.argv[4]) if system else ())
   elif sys.argv[1] == "safety":
     safety_tests(json.loads(sys.argv[2]))
   elif sys.argv[1] == "boot":

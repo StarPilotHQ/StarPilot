@@ -1,9 +1,11 @@
 """Build an exact-release system package beside the running install. Only the launcher selects the new tree."""
 import hashlib
+from importlib import import_module
 import os
+from pathlib import Path
 import re
 
-from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, development_file, generated, git
+from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, development_file, generated, git
 
 # Bootstrap, recovery, updater and Panda verification always come from the release.
 PROTECTED = ("openpilot/starpilot/software/", "openpilot/starpilot/zerog", "openpilot/starpilot/galaxy/zerog",
@@ -62,6 +64,19 @@ def check_replacement(path, original, proposed):
       raise ValueError("Rebase manager on a StarPilot release with ZeroG startup confirmation")
     if proposed.count(original[start:end]) != 1 or b'port = os.environ.get("STARPILOT_ZEROG_SLOT")' not in proposed:
       raise ValueError("Keep ZeroG startup confirmation in manager")
+
+
+def check_processes(processes, changed):
+  # Import changed process entry points without starting the processes or connecting to the vehicle.
+  entries = {p.module for p in processes if getattr(p, "module", None)}
+  for path in changed:
+    name = path.removesuffix(".py").replace("/", ".")
+    if name in entries or controller(path):
+      module = import_module(name)
+      if Path(module.__file__).resolve() != Path.cwd() / path:
+        raise ValueError("Wrong system package import for " + name)
+      if (name in entries or "/lib/" not in path) and not callable(getattr(module, "main", None)):
+        raise ValueError("Missing process entry point for " + name)
 
 
 def checkout(repo, head, dest, work):
