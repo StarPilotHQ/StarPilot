@@ -47,11 +47,40 @@ def file_chunked_exists(path):
 
 
 def _digest_file(path):
-  digest = hashlib.sha256()
-  with Path(path).open('rb') as inp:
-    while block := inp.read(1024 * 1024):
-      digest.update(block)
-  return digest.hexdigest()
+  with open(path, 'rb') as inp:
+    return hashlib.file_digest(inp, 'sha256').hexdigest()
+
+
+def _verify_parts(parts, metadata, expected, out=None):
+  """Hash the exact blocks written to the private staging file, or verify without writing."""
+  digest, total = hashlib.sha256(), 0
+  buffer = memoryview(bytearray(256 * 1024))
+  for i, part in enumerate(parts):
+    # A one-part package has the same part and aggregate digest. Still check both declarations.
+    part_hash = hashlib.sha256() if metadata is not None and len(parts) > 1 else None
+    part_size = 0
+    with part.open('rb') as inp:
+      while size := inp.readinto(buffer):
+        if part_size + size > CHUNK_SIZE:
+          raise ValueError('invalid model part size')
+        block = buffer[:size]
+        if out is not None and out.write(block) != size:
+          raise OSError('short write while materializing model')
+        digest.update(block)
+        if part_hash is not None:
+          part_hash.update(block)
+        part_size += size
+    total += part_size
+    if metadata is not None:
+      checksum = (part_hash if part_hash is not None else digest).hexdigest()
+      if metadata['parts'][i] != {'bytes': part_size, 'sha256': checksum}:
+        raise ValueError('model part digest mismatch')
+  actual = digest.hexdigest()
+  if expected is not None and actual != expected:
+    raise ValueError('model digest mismatch')
+  if metadata is not None and total != metadata['bytes']:
+    raise ValueError('model size mismatch')
+  return actual, total
 
 
 def materialize_file_chunked(path, expected_sha256=None):
@@ -75,35 +104,17 @@ def materialize_file_chunked(path, expected_sha256=None):
       raise ValueError('model digest mismatch')
     expected_sha256 = metadata['sha256']
   cache = Path(f'{path}.unchunked')
-  digest, total = hashlib.sha256(), 0
-  for i, part in enumerate(entries[1:]):
-    part_hash, part_size = hashlib.sha256(), 0
-    with part.open('rb') as inp:
-      while block := inp.read(1024 * 1024):
-        digest.update(block)
-        part_hash.update(block)
-        part_size += len(block)
-    total += part_size
-    if metadata is not None and metadata['parts'][i] != {'bytes': part_size, 'sha256': part_hash.hexdigest()}:
-      raise ValueError('model part digest mismatch')
-  if expected_sha256 is not None and digest.hexdigest() != expected_sha256:
-    raise ValueError('model digest mismatch')
-  if metadata is not None and total != metadata['bytes']:
-    raise ValueError('model size mismatch')
-  if cache.is_file() and cache.stat().st_size == total and _digest_file(cache) == digest.hexdigest():
-    return cache
+  # Revalidate the source even on cache hits. Without a digest, retain the
+  # independent first pass to detect a change between verification and copying.
+  reusable = not cache.is_symlink() and cache.is_file()
+  if reusable or expected_sha256 is None:
+    expected_sha256, total = _verify_parts(entries[1:], metadata, expected_sha256)
+    if reusable and cache.stat().st_size == total and _digest_file(cache) == expected_sha256:
+      return cache
   fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
-  copied_digest, copied_size = hashlib.sha256(), 0
   try:
     with os.fdopen(fd, 'wb') as out:
-      for part in entries[1:]:
-        with part.open('rb') as inp:
-          while block := inp.read(1024 * 1024):
-            out.write(block)
-            copied_digest.update(block)
-            copied_size += len(block)
-    if copied_size != total or copied_digest.hexdigest() != digest.hexdigest():
-      raise ValueError('model parts changed during materialization')
+      _verify_parts(entries[1:], metadata, expected_sha256, out)
     os.replace(temporary, cache)
     return cache
   finally:
@@ -131,19 +142,29 @@ def package_file(path, destination):
     raise ValueError('model exceeds part count limit')
   destination.parent.mkdir(parents=True, exist_ok=True)
   digest, parts = hashlib.sha256(), []
-  with path.open('rb') as inp:
-    for i in range(count):
-      block = inp.read(CHUNK_SIZE)
-      digest.update(block)
-      destination.with_name(get_chunk_name(destination.name, i, count)).write_bytes(block)
-      parts.append({'bytes': len(block), 'sha256': hashlib.sha256(block).hexdigest()})
-  final_stat = path.stat()
-  unchanged = (source_stat.st_size, source_stat.st_mtime_ns, source_stat.st_ino) == (final_stat.st_size, final_stat.st_mtime_ns, final_stat.st_ino)
-  if not unchanged or sum(part['bytes'] for part in parts) != size:
-    raise ValueError('compiled model changed while packaging')
-  Path(f'{destination}.chunksha256').write_text(json.dumps({'bytes': size, 'sha256': digest.hexdigest(), 'parts': parts}, indent=2) + '\n')
-  Path(get_manifest_path(destination)).write_text(str(count))
-  active = {get_chunk_name(destination.name, i, count) for i in range(count)}
+  # Keep the currently published parts intact until the compiler output is verified.
+  with tempfile.TemporaryDirectory(prefix=f'.{destination.name}.', dir=destination.parent) as temp:
+    pending = Path(temp) / destination.name
+    names = [get_chunk_name(destination.name, i, count) for i in range(count)]
+    with path.open('rb') as inp:
+      for name in names:
+        block = inp.read(CHUNK_SIZE)
+        digest.update(block)
+        pending.with_name(name).write_bytes(block)
+        parts.append({'bytes': len(block), 'sha256': digest.hexdigest() if count == 1 else hashlib.sha256(block).hexdigest()})
+        del block
+    final_stat = path.stat()
+    unchanged = (source_stat.st_size, source_stat.st_mtime_ns, source_stat.st_ino) == (final_stat.st_size, final_stat.st_mtime_ns, final_stat.st_ino)
+    # Same-length rewrites can share a timestamp on the device filesystem.
+    if not unchanged or sum(part['bytes'] for part in parts) != size or _digest_file(path) != digest.hexdigest():
+      raise ValueError('compiled model changed while packaging')
+    sidecar = Path(f'{pending}.chunksha256')
+    sidecar.write_text(json.dumps({'bytes': size, 'sha256': digest.hexdigest(), 'parts': parts}, indent=2) + '\n')
+    manifest = Path(get_manifest_path(pending))
+    manifest.write_text(str(count))
+    for name in [*names, sidecar.name, manifest.name]:
+      os.replace(pending.with_name(name), destination.with_name(name))
+  active = set(names)
   for old in destination.parent.glob(destination.name + '.chunk*of*'):
     if old.name not in active and re.fullmatch(re.escape(destination.name) + r'\.chunk[0-9]{2,}of[0-9]{2,}', old.name):
       old.unlink()
