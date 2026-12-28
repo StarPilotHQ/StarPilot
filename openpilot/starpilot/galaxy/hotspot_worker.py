@@ -159,7 +159,9 @@ class HotspotBackend:
     reply = self.command([str(HOSTAPD_CLI), '-p', str(self.root / 'control'), '-i', INTERFACE, 'status'], check=False)
     lines = reply.stdout.splitlines() if reply.returncode == 0 else []
     channel = next((line.split('=', 1)[1] for line in lines if line.startswith('channel=')), '')
-    return {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    result = {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    clients = next((line.split('=', 1)[1] for line in lines if line.startswith('num_sta[0]=')), '')
+    return {**result, 'clients': int(clients)} if clients.isdigit() else result
 
   def _wireless(self, method):
     client = self.interfaces()
@@ -325,7 +327,8 @@ class HotspotController:
         return {'active': False, 'state': 'starting', 'reason': 'Waiting for the Wi-Fi access point.', 'channel': channel[1]}
       self.attempted = None
       self.failures = 0
-      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1]}
+      clients = {'clients': status['clients']} if 'clients' in status else {}
+      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1], **clients}
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
       if self.attempted is not None and dfs(self.attempted):
         self.refused.add(self.attempted[1])

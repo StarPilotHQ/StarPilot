@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from openpilot.starpilot.galaxy.hotspot import DEFAULT, HotspotSettings, atomic_json, hotspot_name, validate_config
+from openpilot.starpilot.galaxy.hotspot import DEFAULT, HotspotSettings, atomic_json, hotspot_name, unused, validate_config
 from openpilot.starpilot.galaxy import hotspot_worker
 from openpilot.starpilot.galaxy.hotspot_netlink import WirelessInterfaces, attribute, attributes
 from openpilot.starpilot.galaxy.hotspot_worker import (HOLD, STANDALONE_SETTLE_S, HotspotBackend, HotspotController, choose_channel,
@@ -513,3 +513,15 @@ def test_a_pause_request_expires_on_its_own_and_a_bad_file_never_pauses(tmp_path
   hotspot.clear_pause(path)
   hotspot.clear_pause(path)
   assert not path.exists()
+
+
+def test_hotspot_reports_whether_a_phone_is_on_it(tmp_path):
+  run = Mock(return_value=Mock(returncode=0, stdout='state=ENABLED\nchannel=149\nnum_sta_no_ht=0\nnum_sta[0]=2\n'))
+  assert HotspotBackend(root=tmp_path, run=run).ap_status() == {'ready': True, 'channel': 149, 'clients': 2}
+  status = tmp_path / 'status.json'
+  for value, expected in (({'active': True, 'clients': 0, 'updated': 95}, True), ({'active': True, 'clients': 1, 'updated': 95}, False),
+                          ({'active': True, 'clients': 0, 'updated': 80}, False), ({'active': True, 'updated': 95}, False),
+                          ({'active': False, 'clients': 0, 'updated': 95}, False)):
+    status.write_text(json.dumps(value))
+    assert unused(status, clock=lambda: 100) is expected
+  assert unused(tmp_path / 'missing.json') is False

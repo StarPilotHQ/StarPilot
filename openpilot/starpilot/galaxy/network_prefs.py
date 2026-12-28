@@ -322,8 +322,8 @@ class NetworkSettings:
       self.sleep(0.2)
     return True
 
-  def _with_hotspot_paused(self, effect) -> None:
-    paused = read_prefs(self.root)['pauseHotspot'] and self._pause_hotspot()
+  def _with_hotspot_paused(self, effect, always: bool = False) -> None:
+    paused = (always or read_prefs(self.root)['pauseHotspot']) and self._pause_hotspot()
     try:
       effect()
     finally:
@@ -450,13 +450,13 @@ class NetworkSettings:
       return self.snapshot(permitted(), fresh=True)
 
 
-def move_to(uuid: str, allowed, settings: NetworkSettings | None = None, spawn=start_thread) -> None:
+def move_to(uuid: str, allowed, settings: NetworkSettings | None = None, spawn=start_thread, always_pause: bool = False) -> None:
   """Join a saved network the way the Networks page does, off the caller's thread."""
   made = settings or NetworkSettings()
 
   def work():
     try:
-      made._with_hotspot_paused(partial(made._move_if, uuid, allowed))
+      made._with_hotspot_paused(partial(made._move_if, uuid, allowed), always_pause)
     except (OSError, ValueError):
       from openpilot.common.swaglog import cloudlog
       cloudlog.exception('wifi_move_failed')

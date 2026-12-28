@@ -172,6 +172,18 @@ def test_a_background_move_stands_the_hotspot_down_when_set_to(tmp_path, monkeyp
   assert events == ['pause', 'resume'] and joins(calls) == [['--wait', '15', 'connection', 'up', 'uuid', HOME, 'ifname', 'wlan0']]
 
 
+def test_a_rejoin_stands_the_hotspot_down_without_the_preference(tmp_path, monkeypatch):
+  calls, events, iface = [], [], tmp_path / 'galaxy0'
+  iface.touch()
+  monkeypatch.setattr(network_prefs.hotspot, 'request_pause', lambda seconds: (events.append('pause'), iface.unlink()))
+  monkeypatch.setattr(network_prefs.hotspot, 'clear_pause', lambda: events.append('resume'))
+  made = NetworkSettings(tmp_path, NetworkManagerCli(fake_run(calls)), Mock(), link=lambda: {'link': 'wifi'}, hotspot_iface=iface,
+                         car_iface=tmp_path / 'aa0', sleep=lambda _s: None)
+  assert network_prefs.read_prefs(tmp_path)['pauseHotspot'] is False
+  network_prefs.move_to(HOME, lambda: True, made, spawn=lambda work: work(), always_pause=True)
+  assert events == ['pause', 'resume'] and len(joins(calls)) == 1
+
+
 def test_a_background_move_rechecks_after_the_pause_and_logs_a_failure(tmp_path, monkeypatch):
   calls, works, logged = [], [], []
   car = tmp_path / 'aa0'
