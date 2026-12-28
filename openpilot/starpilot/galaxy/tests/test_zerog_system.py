@@ -198,3 +198,57 @@ class TestSystemPackage(TestCase):
                  branch.replace(b"MODE_A", b"1"), branch.replace(b"heartbeat_lost", b"heartbeat_disabled")):
       with self.assertRaises(ValueError):
         system.check_board(original, edit + original)
+
+  def test_system_ui_without_vehicle(self):
+    import io
+    import shutil
+    from PIL import Image
+    shutil.rmtree(self.layer / "files")
+    path = "openpilot/starpilot/galaxy/web/assets/icon.png"
+    image = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(image, "PNG")
+    raw = image.getvalue()
+    file = self.layer / "files" / path
+    file.parent.mkdir(parents=True)
+    file.write_bytes(raw)
+    source.pack_port(self.repo, [self.layer], self.out, self.meta, [], False, [], system=True)
+    self.assertEqual((self.out / "files" / path).read_bytes(), raw)
+    entry = json.loads((self.out / "module.json").read_bytes())
+    entry["files"] = [{"path": path, "size": len(raw), "sha256": zg.digest(raw)}]
+    row = zg.package({"host": "github", "project": "test", "commit": self.base}, entry)
+    self.assertEqual(native.validate_port(row)["platforms"], [])
+    row.update(consent=row["manifest"], enabled=True, assets={}, host="github", project="test", commit=self.base)
+    with mock.patch.object(native, "run_child"), mock.patch.object(system, "build"), \
+         mock.patch.object(native.shutil, "disk_usage", return_value=mock.Mock(free=10**10)):
+      native.stage(self.root, row, lambda *_: raw, lambda: True)
+      self.assertEqual((self.root / "ports" / row["slot"] / path).read_bytes(), raw)
+      broken = b"invalid"
+      row["files"][0].update(size=len(broken), sha256=zg.digest(broken))
+      with self.assertRaisesRegex(ValueError, "Invalid module asset"):
+        native.stage(self.root, row, lambda *_: broken, lambda: True)
+    for name in (self.name, "opendbc_repo/opendbc/car/values.py", "openpilot/selfdrive/controls/controlsd.py", system.MANAGER):
+      with self.assertRaisesRegex(ValueError, "platform"):
+        native.validate_port(dict(row, files=[{"path": name}]))
+    for fields in ({"dashcam": True}, {"firmware": {"panda_h7": "a" * 64}}):
+      with self.assertRaisesRegex(ValueError, "platform"):
+        native.validate_port(dict(row, port=dict(row["port"], **fields)))
+
+  def test_system_media_limits(self):
+    import io
+    import wave
+    sound = "openpilot/selfdrive/assets/sounds/chime.wav"
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+      file.setparams((1, 2, 48000, 0, "NONE", ""))
+      file.writeframes(b"\x00\x00" * 12)
+    source.validate_payload(sound, data.getvalue())
+    self.assertTrue(system.supported(sound, False))
+    item = self.package()
+    with self.assertRaisesRegex(ValueError, "release alert"):
+      native.validate_port(dict(item, files=[{"path": sound}], requires={sound: "a" * 40}))
+    self.assertFalse(system.supported("openpilot/system/manager/icon.png", True))
+    source.validate_payload(source.WEB_MANIFEST, b'{"scope":"./","id":"./","start_url":"./"}')
+    for path, raw in ((sound, data.getvalue()[:-3]), (source.WEB_MANIFEST, b'{"start_url":"/"}'),
+                      ("openpilot/starpilot/ui/card.jpg", data.getvalue()), ("openpilot/starpilot/ui/card.png", b"x" * (6 * 1024**2 + 1))):
+      with self.assertRaises(ValueError):
+        source.validate_payload(path, raw)

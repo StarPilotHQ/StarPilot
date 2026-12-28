@@ -89,7 +89,7 @@ export const ZeroGPage = {
     buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
-    types() { return [...new Set(this.packages.map(p => p.kind))].sort() },
+    types() { return [...new Set(this.packages.map(p => this.typeName(p)))].sort() },
     pageSize() { return PAGE_SIZE },
     configurable() {
       return this.state.installed.filter(p => p.kind !== "Source").map(p => {
@@ -112,7 +112,7 @@ export const ZeroGPage = {
     rows() {
       const items = this.tab === "Installed" ? this.state.installed : this.tab === "Updates" ? this.updates : this.visible
       const query = this.search.trim().toLowerCase()
-      return items.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || p.kind === this.filter) &&
+      return items.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || this.typeName(p) === this.filter) &&
         [p.name, p.author, p.project, p.description, ...p.vehicles].join(" ").toLowerCase().includes(query))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     },
@@ -165,7 +165,9 @@ export const ZeroGPage = {
       this.selected = this.shareLink = ""
       this.$nextTick(() => this.$refs.tiles?.find(el => el.dataset.key === key)?.focus())
     },
+    typeName(p) { return p.port?.system ? "System" : p.kind },
     icon(p) {
+      if (p.port?.system) return "bi-cpu"
       return { Sound: "bi-soundwave", Port: "bi-car-front", Vehicle: "bi-car-front", Theme: "bi-palette",
         Source: "bi-code-slash", Bundle: "bi-boxes" }[p.kind] || "bi-box-seam"
     },
@@ -397,9 +399,9 @@ export const ZeroGPage = {
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
             <p v-if="current.port.system">Builds a separate copy of StarPilot. Leave over 6 GiB free. This code can access your data and affect every vehicle.</p>
             <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
-            <p>StarPilot revision {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ')}}</p>
+            <p>StarPilot revision {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ') || 'All vehicles'}}</p>
           </GxNotice>
-          <GxNotice v-if="current.kind==='Port'">This installs native vehicle software on the next restart. If startup checks fail, restart again to roll back. Switch to Auto before disabling the port.</GxNotice>
+          <GxNotice v-if="current.kind==='Port'">This runs native software on the next restart. If startup checks fail, restart again to roll back. Switch to Auto before disabling the port.</GxNotice>
           <p v-if="current.kind==='Source'">Tracking checks the port against StarPilot updates. No source or firmware is installed.</p>
           <GxNotice v-if="current.kind==='Vehicle'">Dashcam Mode only. Select the vehicle in Vehicle Settings after installing. Return to Auto before uninstalling.</GxNotice>
           <strong class="zg-good" v-else-if="available(current) && current.kind !== 'Source' && current.kind !== 'Port'"><i aria-hidden="true" class="bi bi-check-circle"></i> {{current.vehicles.length?'Matches this vehicle':'All vehicles'}}</strong>
@@ -417,7 +419,7 @@ export const ZeroGPage = {
           </div>
           <label v-if="shareLink">Package link<input readonly class="gx-field" :value="shareLink" @focus="$event.target.select()"></label>
           <code v-if="current.kind==='Port' && state.native?.panda">Last Panda build · {{state.native.panda}}</code>
-          <a v-if="['Vehicle','Port'].includes(current.kind) && installed(current)?.enabled" class="gx-btn gx-btn--tonal" href="#/settings/vehicle">Open Vehicle Settings</a>
+          <a v-if="['Vehicle','Port'].includes(current.kind) && current.port?.platforms.length !== 0 && installed(current)?.enabled" class="gx-btn gx-btn--tonal" href="#/settings/vehicle">Open Vehicle Settings</a>
           <dl><dt>Vehicles</dt><dd>{{['Vehicle','Port'].includes(current.kind)?'See release notes':current.vehicles.join(', ') || 'All'}}</dd><dt>Access</dt><dd>{{current.changes.join(', ')}}</dd><dt>Download</dt><dd>{{Math.ceil(current.size/1024)}} KB</dd></dl>
           <details><summary>Source changes · {{current.files.length + (current.deleted?.length || 0)}}</summary><code v-for="f in current.files" :key="f.path">{{f.path}} · {{f.sha256.slice(0,10)}}</code><code v-for="path in current.deleted" :key="path">Delete {{path}}</code><code v-for="(sha,path) in current.requires" :key="path">Requires {{path}} · {{sha.slice(0,10)}}</code></details>
           <details v-if="current.notes"><summary>Release notes</summary><p>{{current.notes}}</p></details>
@@ -454,7 +456,7 @@ export const ZeroGPage = {
             </span>
             <span class="zg-copy">
               <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
-              <small>{{p.kind}} · {{p.author}} · v{{p.version}}</small>
+              <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
               <span class="zg-description">{{p.description}}</span>
               <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
                 <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>

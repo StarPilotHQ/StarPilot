@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
-from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_text
+from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_payload, validate_text as validate_text
 from openpilot.starpilot.software import zerog_compat as compat, zerog_system
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
@@ -61,7 +61,7 @@ def validate_port(item):
   fields = {"platforms", "dashcam", "firmware"} | ({"system"} if system else set())
   require(type(rule) is dict and set(rule) == fields, "Invalid external port")
   platforms = rule["platforms"]
-  require(type(rule["dashcam"]) is bool and type(platforms) is list and 0 < len(platforms) <= 64 and
+  require(type(rule["dashcam"]) is bool and type(platforms) is list and len(platforms) <= 64 and
           all(type(v) is str and re.fullmatch(r"[A-Z0-9_]{1,96}", v) for v in platforms) and
           len(set(platforms)) == len(platforms), "Invalid port platforms")
   images = rule["firmware"]
@@ -70,6 +70,11 @@ def validate_port(item):
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
+  if not platforms:
+    require(system and not rule["dashcam"] and not images and all(p.startswith((
+      "openpilot/starpilot/ui/", "openpilot/starpilot/galaxy/", "openpilot/selfdrive/assets/", "openpilot/selfdrive/ui/",
+      "openpilot/system/ui/")) for p in paths), "Provide a platform for vehicle, service or firmware changes")
+  require(not any(p.endswith(".wav") and p in item.get("requires", {}) for p in paths), "Add a new sound instead of replacing a release alert")
   accepts = zerog_system.supported if system else supported
   require(paths and all(accepts(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
   require(all(p in item.get("requires", {}) for p in paths if p == BOARD_MAIN or (not system and controller(p))),
@@ -179,7 +184,7 @@ def preflight(platforms, dashcam, system=False, changed=()):
   from openpilot.starpilot.vehicle_selection import choices
   require(Path(opendbc.__file__).resolve().is_relative_to(Path.cwd() / DBC), "Wrong opendbc import")
   available = {c.platform for c in choices()}
-  require(platforms and set(platforms) <= available, "The port did not register every vehicle")
+  require(available and (platforms or system) and set(platforms) <= available, "The port did not register every vehicle")
   for name in platforms:
     interface = interfaces[name]
     cp = interface.get_non_essential_params(name)
@@ -286,7 +291,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
                 "Port replacement base changed")
       raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
-      validate_text(name, raw)
+      validate_payload(name, raw)
       if system and name in (BOARD_MAIN, zerog_system.MANAGER):
         zerog_system.check_replacement(name, path.read_bytes(), raw)
       elif name == BOARD_MAIN:

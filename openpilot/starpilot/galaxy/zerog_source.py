@@ -27,6 +27,44 @@ def changed(repo, base, target):
 BOARD_MAIN = "panda/board/main.c"
 
 
+WEB_MANIFEST = "openpilot/starpilot/galaxy/web/manifest.webmanifest"
+
+
+def media_file(path):
+  if path.startswith(("openpilot/selfdrive/assets/sounds/", "openpilot/starpilot/galaxy/web/assets/")) and path.endswith(".wav"):
+    return True
+  return path.startswith(("openpilot/selfdrive/assets/", "openpilot/starpilot/ui/", "openpilot/starpilot/galaxy/web/assets/")) and path.endswith(
+    (".png", ".jpg", ".jpeg"))
+
+
+def validate_payload(name, raw):
+  if not media_file(name):
+    return validate_text(name, raw)
+
+  import io
+  import wave
+  from PIL import Image
+  try:
+    if len(raw) > 6 * 1024**2:
+      raise ValueError("Asset exceeds 6 MiB")
+    if name.endswith(".wav"):
+      with wave.open(io.BytesIO(raw)) as sound:
+        frames = sound.getnframes()
+        if (sound.getparams()[:3] != (1, 2, 48000) or not 0 < frames <= 480000 or
+            len(sound.readframes(frames)) != frames * 2):
+          raise ValueError("Use up to 10 seconds of 48 kHz mono 16-bit PCM")
+    else:
+      formats = ["PNG" if name.endswith(".png") else "JPEG"]
+      with Image.open(io.BytesIO(raw), formats=formats) as image:
+        if max(image.size) > 4096 or image.width * image.height > 4194304 or getattr(image, "is_animated", False):
+          raise ValueError("Use a single image up to 4096 pixels per side and 4 megapixels")
+        image.verify()
+      with Image.open(io.BytesIO(raw), formats=formats) as image:
+        image.load()
+  except (ValueError, OSError, SyntaxError, EOFError, wave.Error, Image.DecompressionBombError) as exc:
+    raise ValueError(f"Invalid module asset in {name}: {exc}") from exc
+
+
 def validate_text(name, raw):
   if b"\0" in raw:
     raise ValueError(f"Expected text source in {name}")
@@ -34,7 +72,7 @@ def validate_text(name, raw):
     text = raw.decode("utf-8")
     if name.endswith(".py"):
       compile(raw, name, "exec")
-    elif name.endswith(".json"):
+    elif name.endswith(".json") or name == WEB_MANIFEST:
       def invalid_number(value):
         raise ValueError("Non-finite JSON number")
 
@@ -44,7 +82,14 @@ def validate_text(name, raw):
           raise ValueError("Duplicate JSON key")
         return obj
 
-      json.loads(text, parse_constant=invalid_number, object_pairs_hook=unique)
+      data = json.loads(text, parse_constant=invalid_number, object_pairs_hook=unique)
+      if name == WEB_MANIFEST:
+        if not isinstance(data, dict) or any(data.get(k) != "./" for k in ("id", "scope", "start_url")):
+          raise ValueError("Keep the Galaxy app identity, launch URL and scope")
+        icons = data.get("icons", [])
+        if not isinstance(icons, list) or not all(isinstance(icon, dict) and isinstance(icon.get("src"), str) and
+            re.fullmatch(r"[.]/assets/[a-zA-Z0-9_-]+[.](?:png|svg|jpg)", icon["src"]) for icon in icons):
+          raise ValueError("Use local Galaxy icons")
     elif name.endswith(".toml"):
       import tomllib
       tomllib.loads(text)
@@ -326,7 +371,7 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       if row:
         spec["requires"][path] = row.split()[2].decode()
       raw = staged("show", ":" + path)
-      validate_text(path, raw)
+      validate_payload(path, raw)
       if system and path in (BOARD_MAIN, zerog_system.MANAGER):
         zerog_system.check_replacement(path, git(repo, "show", target + ":" + path), raw)
       elif path == BOARD_MAIN:
@@ -408,7 +453,7 @@ def main():
   pack.add_argument("modules", nargs="+", type=Path)
   pack.add_argument("--metadata", type=Path, required=True)
   pack.add_argument("--output", type=Path, required=True)
-  pack.add_argument("--platform", action="append", required=True)
+  pack.add_argument("--platform", action="append", default=[], help="Required for vehicle and firmware changes")
   pack.add_argument("--dashcam", action="store_true")
   pack.add_argument("--system", action="store_true", help="Rebuild the complete StarPilot runtime in a separate boot slot")
   pack.add_argument("--profile", action="append", default=[])

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, development_file, generated, git
+from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, WEB_MANIFEST, check_board_startup, controller, development_file, generated, git, media_file
 
 # Bootstrap, recovery, updater and Panda verification always come from the release.
 PROTECTED = ("openpilot/starpilot/software/", "openpilot/starpilot/zerog", "openpilot/starpilot/galaxy/zerog",
@@ -23,6 +23,8 @@ def supported(path, firmware):
     return False
   if path.startswith(("opendbc_repo/opendbc/safety/", "panda/")):
     return firmware and (path == BOARD_MAIN or bool(re.fullmatch(r"opendbc_repo/opendbc/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path)))
+  if path == WEB_MANIFEST or media_file(path):
+    return True
   if path.endswith("/aol_policy.h") and not firmware:
     return False
   return path == "opendbc_repo/MANIFEST.in" or (path.startswith(("openpilot/", "opendbc_repo/opendbc/")) and
