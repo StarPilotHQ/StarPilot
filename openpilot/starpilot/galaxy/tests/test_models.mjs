@@ -310,16 +310,16 @@ assert.deepEqual(tabsFor([{ requiresGpu: false }, { requiresGpu: false }, { requ
 assert.deepEqual(tabsFor([]), [['comma', 0], ['gpu', 0], ['both', 0]])
 assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: true }, { requiresGpu: false }]), [['comma', 1], ['gpu', 2], ['nav', 1], ['both', 3]])
 {
-  const nav = { value: "n16", requiresGpu: true, navAware: true, released: "2026-10-15" }
+  const nav = { value: "n16-nav", requiresGpu: true, navAware: true, released: "2026-10-15" }
   const newer = { value: "newer", requiresGpu: true, released: "2026-12-01" }
   const small = { value: "small", requiresGpu: false, navAware: true, released: "2026-01-01" }
   const list = [newer, small, nav].sort(MODEL_SORTS.release_date)
-  assert.deepEqual(list.map(m => m.value), ["n16", "newer", "small"])
+  assert.deepEqual(list.map(m => m.value), ["n16-nav", "newer", "small"])
   assert.equal(ModelsPage.methods.isNavAware(nav), true)
   assert.equal(ModelsPage.methods.isNavAware(newer), false)
   assert.match(ModelsPage.template, /gx-model-card--nav.*isNavAware\(m\)/)
   const best = { value: "n16t", requiresGpu: true, navAware: true, navRecommended: true, released: "2026-12-01" }
-  assert.deepEqual([nav, best].sort(MODEL_SORTS.release_date).map(m => m.value), ["n16t", "n16"])
+  assert.deepEqual([nav, best].sort(MODEL_SORTS.release_date).map(m => m.value), ["n16t", "n16-nav"])
   assert.equal((ModelsPage.template.match(/v-if="m\.navRecommended === true" class="gx-pill gx-nav-recommended"/g) || []).length, 2)
   assert.equal((ModelsPage.template.match(/v-if="isNavAware\(m\)" class="gx-pill gx-nav-badge"/g) || []).length, 2)
 }

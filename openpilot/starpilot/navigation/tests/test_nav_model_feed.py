@@ -347,7 +347,7 @@ def test_parked_setting_and_process_on_any_car(tmp_path, monkeypatch):
 def test_draws_only_for_a_loaded_nav_model(monkeypatch):
   from openpilot.starpilot.navigation import navmapd
   from openpilot.system.manager.process_health import ANCILLARY_PROCESSES
-  for load, expected in ((None, False), (NS(model_id='springbock'), False), (NS(model_id='n16'), True)):
+  for load, expected in ((None, False), (NS(model_id='springbock'), False), (NS(model_id='n16-nav'), True)):
     monkeypatch.setattr(navmapd, 'read_receipt', lambda load=load: load)
     assert navmapd.nav_model_loaded() is expected
   assert 'navmapd' in ANCILLARY_PROCESSES

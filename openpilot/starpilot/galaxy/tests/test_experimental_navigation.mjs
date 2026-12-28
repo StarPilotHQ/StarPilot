@@ -6,17 +6,17 @@ import { NavigationPage } from "../web/js/navigation.js"
 const setup = (extra = {}) => ({ enabled: false, parked: true, supported: true, blindSpot: true, ...extra })
 const model = (value, extra = {}) => ({ value, label: value, navAware: true, requiresGpu: true, navRecommended: false, installed: false, downloadAvailable: true, artifactSize: 1, ...extra })
 const manager = (extra = {}) => ({ gpuAvailable: true, activeBigModel: "other", downloading: false, refreshing: false, jobId: "j", capabilities: { download: true },
-  models: [model("n16"), model("n16u", { navRecommended: true }), model("other", { navAware: false })], ...extra })
+  models: [model("n16-nav"), model("hairpin", { navRecommended: true }), model("other", { navAware: false })], ...extra })
 
 assert.equal(validSetup(setup()), true)
 assert.equal(validSetup(setup({ supported: null, blindSpot: null })), true)
 for (const bad of [null, {}, setup({ enabled: 1 }), setup({ parked: null }), setup({ blindSpot: "yes" })]) assert.equal(validSetup(bad), false)
-assert.deepEqual(navModels(manager()).map((item) => item.value), ["n16u", "n16"])
+assert.deepEqual(navModels(manager()).map((item) => item.value), ["hairpin", "n16-nav"])
 
 const { computed } = ExperimentalNavigationPanel
-const chosen = manager({ activeBigModel: "n16u", models: [model("n16u", { installed: true })] })
-assert.equal(computed.selected.call({ models: navModels(chosen), manager: chosen }).value, "n16u")
-const missing = manager({ activeBigModel: "n16u" })
+const chosen = manager({ activeBigModel: "hairpin", models: [model("hairpin", { installed: true })] })
+assert.equal(computed.selected.call({ models: navModels(chosen), manager: chosen }).value, "hairpin")
+const missing = manager({ activeBigModel: "hairpin" })
 assert.equal(computed.selected.call({ models: navModels(missing), manager: missing }), null, "a selected model still needs its download")
 assert.equal(computed.left.call({ enabled: true, gpu: true, selected: null, mapReady: false }), 2)
 assert.equal(computed.left.call({ enabled: true, gpu: true, selected: {}, mapReady: true }), 0)
@@ -48,14 +48,14 @@ const before = sent.length
 await panel.save(true)
 assert.equal(sent.slice(before).some(([url]) => url.endsWith("/preview")), false, "a locked row is never saved")
 
-await panel.download({ value: "n16u" })
-assert.deepEqual(last("/download"), { model: "n16u" })
+await panel.download({ value: "hairpin" })
+assert.deepEqual(last("/download"), { model: "hairpin" })
 panel.gpu = false
-await panel.download({ value: "n16u" })
-assert.deepEqual(last("/download"), { model: "n16u", allowGpuWithoutGpu: true })
+await panel.download({ value: "hairpin" })
+assert.deepEqual(last("/download"), { model: "hairpin", allowGpuWithoutGpu: true })
 answers["./api/models/active"] = { status: 409, body: { error: "Turn Model Randomizer off before choosing a model" } }
-await panel.use({ value: "n16u" })
-assert.deepEqual(last("/active"), { profile: "big", model: "n16u" })
+await panel.use({ value: "hairpin" })
+assert.deepEqual(last("/active"), { profile: "big", model: "hairpin" })
 assert.equal(panel.modelError, "Turn Model Randomizer off before choosing a model")
 answers["./api/models/manager"] = { status: 401 }
 await panel.load()

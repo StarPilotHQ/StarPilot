@@ -51,9 +51,9 @@ class LaboratoryTest(unittest.TestCase):
 
   def test_nav_models_need_experimental_navigation(self):
     def listed():
-      return 'n16u' in {row['value'] for row in self.lab.snapshot()['models']}
+      return 'hairpin' in {row['value'] for row in self.lab.snapshot()['models']}
 
-    pair = {'enabled': True, 'lateralModel': 'n16u', 'longitudinalModel': 'gwm8223'}
+    pair = {'enabled': True, 'lateralModel': 'hairpin', 'longitudinalModel': 'gwm8223'}
     self.assertFalse(listed())
     with self.assertRaisesRegex(ModelError, 'Experimental Navigation'):
       self.lab.action('configure', pair)

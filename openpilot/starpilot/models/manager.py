@@ -51,6 +51,7 @@ RUNTIME_ARTIFACT_KEYS = {"min_runner_revision", "artifact_format", "artifact_sha
                          "artifact_chunk_count", "conversion_provenance", "validation"}
 
 
+RENAMED_MODELS = {"n16": "n16-nav", "n16u": "hairpin"}
 FAILURE_SHOWN_SECONDS = 600
 
 
@@ -341,6 +342,29 @@ class RuntimeSelection:
   big_sha256: str | None = None
 
 
+def carry_renamed_models(root: Path = ROOT) -> None:
+  """Keep the choice and download of a model whose id changed."""
+  if not any((root / old).is_dir() for old in RENAMED_MODELS) and not (root / "preferences.json").is_file():
+    return
+  try:
+    entries = model_entries(root)
+    with state_lock(root):
+      for old, new in RENAMED_MODELS.items():
+        source, target = root / old / f"{old}_driving_tinygrad.pkl", root / new / f"{new}_driving_tinygrad.pkl"
+        if old not in entries and new in entries and source.is_file() and not target.exists():
+          target.parent.mkdir(parents=True, exist_ok=True)
+          os.replace(source, target)
+      path = root / "preferences.json"
+      if not path.is_file():
+        return
+      saved = read_json(path, 16384)
+      new = RENAMED_MODELS.get(saved.get("big"))
+      if new in entries and saved["big"] not in entries:
+        atomic_json(path, {**saved, "big": new})
+  except (OSError, ValueError, TypeError):
+    logging.exception("Renamed models could not be carried over")
+
+
 def requested_runtime_id(chestnut_available: bool, *, root: Path = ROOT) -> str:
   prefs = preferences(root)
   return prefs["big"] if chestnut_available and prefs["big"] else prefs["small"]
@@ -366,6 +390,7 @@ def randomize_next_start(chestnut_available: bool, *, root: Path = ROOT, chooser
 
 
 def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: bool = False) -> RuntimeSelection:
+  carry_renamed_models(root)
   prefs = randomize_next_start(chestnut_available, root=root) if randomize else preferences(root)
   entries = catalog(root)
   small, big = prefs["small"], prefs["big"]
@@ -396,6 +421,7 @@ class ModelManager:
                opener=urlopen, jetlink=None, refresh_catalog: bool = False,
                nav_enabled: Callable[[], bool] = nav_models_enabled):
     self.root, self.opener = root, opener
+    carry_renamed_models(root)
     self.nav_enabled = nav_enabled
     self.refresh_catalog = refresh_catalog
     self.last_refresh_attempt: float | None = None
