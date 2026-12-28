@@ -105,3 +105,16 @@ def test_auto_hide_defaults_on_and_opt_out_pins_rail_and_sign():
   state.customization['autoHideWidgetBar'] = 0
   with pytest.raises(ValueError, match='widget bar'):
     validate_document(state.customization)
+
+
+def test_mode_switch_shows_the_new_moon_for_five_seconds():
+  m, state = RailMotion(), drive()
+  m.track(state, 'engaged', 'gibbous', 0.)
+  m.track(state, 'engaged', 'gibbous', 10.)
+  assert not m.open
+  m.track(state, 'engaged', 'chill', 11.)
+  assert m.open
+  m.track(state, 'engaged', 'chill', 15.9)
+  assert m.open
+  m.track(state, 'engaged', 'chill', 16.1)
+  assert not m.open
