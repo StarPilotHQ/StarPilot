@@ -12,25 +12,37 @@ from openpilot.starpilot.ui.render_target import load_render_target
 
 
 @contextmanager
-def software_window(request=None):
-  """Reuse one hidden window on macOS. Reopening the software backend can crash in InitWindow."""
-  owns_window = not rl.is_window_ready()
-  if owns_window:
+def software_context():
+  """Software Raylib on macOS needs a shapes texture, but no native window."""
+  if rl.is_window_ready():
+    yield rl
+    return
+  if sys.platform != "darwin":
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
-    rl.init_window(64, 64, "Raylib framebuffer readback")
+    rl.init_window(64, 48, "Raylib framebuffer readback")
+    try:
+      yield rl
+    finally:
+      rl.close_window()
+    return
+
+  rl.rlgl_init(64, 64)
+  rl.rl_set_framebuffer_width(64)
+  rl.rl_set_framebuffer_height(64)
+  white = rl.gen_image_color(4, 4, rl.WHITE)
+  texture = rl.load_texture_from_image(white)
+  rl.unload_image(white)
   try:
+    rl.set_shapes_texture(texture, rl.Rectangle(1, 1, 2, 2))
     yield rl
   finally:
-    if owns_window:
-      if sys.platform == "darwin" and request is not None:
-        request.session.addfinalizer(rl.close_window)
-      else:
-        rl.close_window()
+    rl.unload_texture(texture)
+    rl.rlgl_close()
 
 
-def test_software_readback_keeps_colors_orientation_and_current_target(request):
+def test_software_readback_keeps_colors_orientation_and_current_target():
   if getattr(getattr(rl, "cpu", None), "software", False):
-    check_software_readback(request)
+    check_software_readback()
   elif os.getenv("STARPILOT_TEST_SOFTWARE_EGL") == "1":
     # Mesa tests overlay the older GLES wheel. Use the installed CPU wheel for this test.
     environment = {**os.environ, "PYTHONPATH": BASEDIR}
@@ -40,9 +52,9 @@ def test_software_readback_keeps_colors_orientation_and_current_target(request):
     raise SkipTest("software renderer unavailable")
 
 
-def check_software_readback(request=None):
+def check_software_readback():
   assert getattr(getattr(rl, "cpu", None), "software", False)
-  with software_window(request):
+  with software_context():
     _check_targets()
 
 
