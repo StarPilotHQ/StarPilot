@@ -284,8 +284,9 @@ def test_native_navigation_approach_has_braking_capacity_without_changing_cruise
   cp = CarInterface.get_non_essential_params(CAR.HYUNDAI_IONIQ_6)
   cp.openpilotLongitudinalControl = True
   for response in (None, 'eco', 'standard', 'sport'):
-    for guided in (False, True):
-      planner = module.LongitudinalPlanner(cp, init_v=20.)
+    for guided, switch in ((False, False), (True, False), (True, True)):
+      planner = module.LongitudinalPlanner(cp, init_v=20., navigation_auto_drive=switch)
+      limit = 1.5 if switch else 1.
       for tick in range(30):
         frame = Frame()
         now = FRAME_NOW + tick * 50_000_000
@@ -296,8 +297,8 @@ def test_native_navigation_approach_has_braking_capacity_without_changing_cruise
              patch.object(module, 'get_cruise_accel', wraps=module.get_cruise_accel) as cruise:
           planner.update(frame, now_ns=now, drive_id=DRIVE, traffic_mode=False, global_braking_response=response)
         if guided:
-          assert cruise.call_args.kwargs['base_brake_floor'] <= -1.5
-          assert planner.a_cruise >= -max(1.5, {'sport': 2.4, 'standard': 1.2}.get(response, 0.))
+          assert cruise.call_args.kwargs['base_brake_floor'] <= -limit
+          assert planner.a_cruise >= -max(limit, {'sport': 2.4, 'standard': 1.2}.get(response, 0.))
         else:
           assert cruise.call_args.kwargs['base_brake_floor'] == -{None: .5, 'eco': .6, 'standard': 1.2, 'sport': 2.4}[response]
 
@@ -672,7 +673,7 @@ def test_auto_drive_does_not_speed_up_close_to_the_turn(sm, corolla, distance, v
   assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(turn_speed(nav.instruction, 0.))
 
 
-def test_a_late_turn_may_brake_harder_than_a_planned_approach_on_every_car():
+def test_a_late_turn_may_brake_harder_on_every_car_with_experimental_navigation_on():
   from unittest.mock import patch
   from opendbc.car.honda.interface import CarInterface as Honda
   from opendbc.car.honda.values import CAR as HONDA
@@ -688,8 +689,8 @@ def test_a_late_turn_may_brake_harder_than_a_planned_approach_on_every_car():
           Honda.get_non_essential_params(HONDA.HONDA_CIVIC))
   for cp in cars:
     cp.openpilotLongitudinalControl = True
-    for ceiling, floor in ((10., -1.5), (19.4, -.6)):
-      planner = module.LongitudinalPlanner(cp, init_v=20.)
+    for switch, ceiling, floor in ((True, 10., -1.5), (True, 19.4, -.6), (False, 10., -1.), (False, 19.4, -.6)):
+      planner = module.LongitudinalPlanner(cp, init_v=20., navigation_auto_drive=switch)
       lowest = 0.
       for tick in range(60):
         frame = Frame()

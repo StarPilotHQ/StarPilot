@@ -145,7 +145,7 @@ def main():
     time.sleep(30)
 
   with closing(downloaded) as archive:
-    maps = MapFeed(MapRenderer(archive), feed.command_enabled(Params()))
+    maps = MapFeed(MapRenderer(archive))
     sock = messaging.pub_sock(feed.ENDPOINT)
     sm = messaging.SubMaster([*GPS_SERVICES, 'mapdOut'])
     seen = notes = recorder = None

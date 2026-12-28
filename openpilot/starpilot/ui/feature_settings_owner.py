@@ -556,32 +556,22 @@ class FeatureSettingsOwner:
                         raw=b"1" if request.value == "On" else b"0", authorized=authorized,
                         temp_prefix=".toyota-sng-").verified
 
-  def _nav_head_capability(self):
-    from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
-    cp = self.vehicle_params()
-    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None and corolla_eligible(cp) else None
-
-  def _nav_model_capability(self):
-    cp = self.vehicle_params()
-    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None else None
-
-  def _nav_auto_drive_capability(self):
+  def _experimental_navigation_capability(self):
     from openpilot.starpilot.lateral.auto_lane_change import steering_capable
     cp = self.vehicle_params()
     return (cp.carFingerprint, cp.carVin, int(cp.flags)) if steering_capable(cp) else None
 
-  def _apply_nav_head(self, request, key="NavHeadDisplay"):
-    capability = {"NavHeadDisplay": self._nav_head_capability, "NavAutoDrive": self._nav_auto_drive_capability}.get(key, self._nav_model_capability)
+  def _apply_experimental_navigation(self, request):
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
 
     def authorized():
       return (self.authority("parked_preferences") and request.expected in (None, b"0", b"1") and
               bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
-              request.capability is not None and request.capability == capability())
+              request.capability is not None and request.capability == self._experimental_navigation_capability())
 
-    return commit_exact(self.params, key=key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
-                        expected=request.expected, authorized=authorized, temp_prefix=".nav-head-").verified
+    return commit_exact(self.params, key="NavAutoDrive", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".experimental-navigation-").verified
 
   def _toyota_dash_gap_capability(self):
     from openpilot.starpilot.car.toyota.gap_personality import supported
@@ -1006,7 +996,7 @@ class FeatureSettingsOwner:
       if (kona_radar_capability(self) is not None or
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
-          self._toyota_dash_gap_capability() is not None or self._nav_model_capability() is not None or
+          self._toyota_dash_gap_capability() is not None or self._experimental_navigation_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or
@@ -1585,8 +1575,8 @@ class FeatureSettingsOwner:
       return self._apply_vehicle_preference(request, self._toyota_dash_gap_capability)
     if key in ("ToyotaFarRadarLead", "EarlyRadarLead") and request.capability and request.capability[-1] == key:
       return self._apply_vehicle_preference(request, self._far_lead_capability)
-    if key in ("NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand", "NavAutoDrive"):
-      return self._apply_nav_head(request, key)
+    if key == "NavAutoDrive":
+      return self._apply_experimental_navigation(request)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":
