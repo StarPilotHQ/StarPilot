@@ -187,3 +187,25 @@ def test_existing_stock_startup_profiles_update_without_duplicate_units_source(i
       frames.append(packer.make_can_msg(name, bus, values))
     state = ci.update([(1_000_000_000 + tick * 10_000_000, frames)])
   assert state.canValid and not state.canTimeout
+
+
+def test_sorento_mes_stock_aol():
+  from opendbc.car.hyundai.fingerprints import SORENTO_MES_CAMERA_FW
+  C = structs.CarParams
+  fp = gen_empty_fingerprint()
+  fp[1].update({0x100: 32, 0x1AA: 16, 0x1A0: 32, 0x130: 16})
+  fp[2].update({0x110: 32, 0x362: 32})
+  fw = [C.CarFw(ecu=C.Ecu.fwdCamera, fwVersion=SORENTO_MES_CAMERA_FW, address=0x7c4, brand="hyundai"),
+        C.CarFw(ecu=C.Ecu.adas, address=0x730, bus=1)]
+  cp = CarInterface.get_params(CAR.KIA_SORENTO_2024, fp, fw, True, False, False)
+  assert cp.pcmCruise and not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable
+  assert cp.safetyConfigs[0].safetyParam == 0xB0 and qualified(cp) and not qualified(cp, marked_only=True)
+  policy = policy_for(cp)
+  assert policy.runtime_supported and policy.explicit_latch and policy.safety_param_addition == 0x800
+  cp.safetyConfigs[0].safetyParam |= policy.safety_param_addition
+  assert native_accepts_cp(cp, cp.safetyConfigs[0].safetyModel.raw, 0x8B0)
+  assert qualified(cp, marked_only=True) and not stock_slc_eligible(cp)
+  cp.carFingerprint = CAR.KIA_CARNIVAL_2025
+  assert not qualified(cp)
+  fp[1][0x1CF] = 8
+  assert not qualified(CarInterface.get_params(CAR.KIA_SORENTO_2024, fp, fw, False, False, False))
