@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from opendbc.car.toyota.interface import CarInterface
-from opendbc.car.toyota.values import CAR
+from opendbc.car.toyota.values import CAR, ToyotaFlags
 from openpilot.cereal import messaging
 from openpilot.selfdrive.ui.soundd import AudibleAlert, Soundd, sound_list
 from openpilot.starpilot.audio import navigation_chime
@@ -204,3 +204,19 @@ def test_soundd_keeps_native_priority_and_uses_only_one_shot_sounds(route, tmp_p
   ui.params.put_bool('NavAutoDrive', False, block=True)
   sound.refresh_saved_volumes(2.)
   assert sound.navigation_chimes is None
+
+
+def test_cars_without_sensors_are_told_to_check(route):
+  ui, _, nav, prompt = route
+  nav.instruction.maneuverModifier, nav.instruction.distanceMeters = 'right', 180.
+  ui.sm.put('modelV2', messaging.new_message('modelV2').modelV2)
+  with patch('openpilot.starpilot.navigation.lane_change.marked_lane', return_value=True):
+    ui.CP = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+    assert prompt().check_blind_spot
+    ui.CP.flags |= int(ToyotaFlags.HAS_BSM)
+    assert not prompt().check_blind_spot
+  renderer = view()
+  with patch('openpilot.starpilot.ui.onroad_navigation.rl', Vector2=rl.Vector2, Color=rl.Color):
+    state = road('laneRight')
+    renderer.render(replace(state, navigation=replace(state.navigation, check_blind_spot=True)))
+  assert [call.args[0] for call in renderer.fonts.draw.call_args_list] == ['MOVE RIGHT - SIGNAL', 'in 80 m - check blind spot']

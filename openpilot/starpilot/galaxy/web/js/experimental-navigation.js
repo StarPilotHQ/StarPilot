@@ -150,7 +150,7 @@ export const ExperimentalNavigationPanel = {
           </li>
           <li class="gx-card gx-step" :class="{ 'gx-step--done': setup.blindSpot }">
             <div class="gx-step__head"><span class="gx-step__num"><i v-if="setup.blindSpot" class="bi bi-check-lg" role="img" aria-label="Done"></i><template v-else>4</template></span>
-              <div><h2>Blind spot sensors</h2><p>{{ setup.blindSpot ? 'Found. Lane prompts are available.' : 'Optional. StarPilot has none it can use on this car, so it won\\'t ask for lane changes. Everything else still works.' }}</p></div></div>
+              <div><h2>Blind spot sensors</h2><p>{{ setup.blindSpot ? 'Found. When you signal for a lane your route needs, StarPilot checks them before it moves over.' : 'Optional. None found on this car. StarPilot still tells you which lane your route needs. Check that it is clear, signal, then nudge the wheel.' }}</p></div></div>
           </li>
         </ol>
       </template>

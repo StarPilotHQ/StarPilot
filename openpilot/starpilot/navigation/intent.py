@@ -434,18 +434,15 @@ _cue_override = RouteOverride()
 
 class TurnIntent:
   def __init__(self, params=None, cp=None):
-    from opendbc.car.toyota.values import ToyotaFlags
     from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    from openpilot.starpilot.navigation.blind_spot import blind_spot_sensors
     from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
     self.model_y = bool(cp is not None and cp.brand == 'tesla' and cp.carFingerprint == 'TESLA_MODEL_Y')
     self.departure_sample = None
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
     self.auto_drive = TurnInitiationPreference(params, 'NavAutoDrive') if self.steering_capable and params is not None else None
-    if getattr(cp, 'brand', None) == 'toyota':
-      self.has_bsm = bool(getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM)
-    else:
-      self.has_bsm = bool(getattr(getattr(cp, 'deprecated', None), 'enableBsm', False))
+    self.has_bsm = blind_spot_sensors(cp)
     self.lane_request = 0
     self.approach_direction = 0
     self.approach_turn = False
