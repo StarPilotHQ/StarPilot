@@ -192,6 +192,14 @@ class TestSystemPackage(TestCase):
               b"        current_board->set_can_mode(CAN_MODE_OBD_CAN2);\n      } else {\n" +
               b"        current_board->set_can_mode(CAN_MODE_NORMAL);\n      }\n      can_silent = false;\n      break;\n")
     system.check_board(original, branch + original)
+    comment = b"      // First generation only; use the normal bus otherwise.\n"
+    guarded = branch.replace(b"      if (", comment + b"      if (").replace(b"&& GET_FLAG", b"&& !GET_FLAG")
+    system.check_board(original, guarded + original)
+    for edit in (guarded.replace(b"if (GET_FLAG", b"if (!GET_FLAG"), guarded.replace(b"&&", b"||"),
+                 guarded.replace(comment, comment[:-1] + b"\\\n"), guarded.replace(comment, b"      // x??/\n"),
+                 guarded.replace(b"!GET_FLAG", b"!!GET_FLAG"), guarded.replace(comment, b"      can_silent = false;\n")):
+      with self.assertRaises(ValueError):
+        system.check_board(original, edit + original)
     with self.assertRaises(ValueError):
       source.check_board_startup(original, branch + original)
     for edit in (branch.replace(b"FIXTURE", b"SILENT"), branch.replace(b"heartbeat_counter = 0U;", b""),

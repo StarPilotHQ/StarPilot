@@ -53,7 +53,8 @@ def check_board(original, proposed):
     flag = rb"GET_FLAG\(param, [A-Z][A-Z0-9_]*\)"
     branch = (rb"    case SAFETY_([A-Z][A-Z0-9_]*):\n" +
               rb"      set_intercept_relay\(true, false\);\n      heartbeat_counter = 0U;\n      heartbeat_lost = false;\n" +
-              rb"      if \(" + flag + rb"(?: && " + flag + rb")*\) \{\n" +
+              rb"(?:      // [A-Za-z0-9 _.,:;()/-]{1,180}\n)?"
+              rb"      if \(" + flag + rb"(?: && !?" + flag + rb")*\) \{\n" +
               rb"        current_board->set_can_mode\(CAN_MODE_OBD_CAN2\);\n      \} else \{\n" +
               rb"        current_board->set_can_mode\(CAN_MODE_NORMAL\);\n      \}\n      can_silent = false;\n      break;\n")
     match = re.fullmatch(branch, extra)
