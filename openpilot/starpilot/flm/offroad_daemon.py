@@ -17,7 +17,8 @@ from openpilot.starpilot.flm.training_report import report_path, READ_MAX_BYTES,
 
 REVIEW_FIELDS = ('completed_route', 'vehicle', 'analysis_counts', 'recorded_tracking', 'source_sha256', 'assessment_sha256',
                 'recommendations', 'suggestions', 'suggestion_count', 'source_is_latest', 'latest_recording', 'skipped_routes',
-                'partial_drive', 'partial_segments', 'omitted_segments', 'recommendation_sources', 'recommendation_assessments')
+                'partial_drive', 'partial_segments', 'omitted_segments', 'recommendation_sources', 'recommendation_assessments',
+                'settings_waiting_for_a_new_drive')
 
 
 class StatusReport:
@@ -189,6 +190,9 @@ class StatusReport:
       details['Recorded route suggestions'] = [[s['parameter'], s['delta'], s['whole_windows'], s['qualification']] for s in suggestions[:16]]
       details['Recorded suggestion count'] = value.get('suggestion_count', len(suggestions))
       details['More recorded suggestions omitted'] = value.get('suggestion_count', len(suggestions)) > len(suggestions)
+      waiting = value.get('settings_waiting_for_a_new_drive')
+      if type(waiting) is int and 0 < waiting <= 35:
+        details['Settings waiting for a new drive'] = waiting
       if 'recommendations' in value:
         recommendations = value['recommendations'][:35]
         details['Recorded coordinate recommendations'] = [

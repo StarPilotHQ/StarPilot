@@ -538,7 +538,7 @@ def collect_latest_steering_inputs(params, root, *, permitted, selected_route=No
 
 
 def analyze_latest(params, root, previous, *, permitted, selected_route=None, evidence_bank=None, history_identity=None, on_progress=None,
-                   on_inputs=None, refresh_inputs=None):
+                   on_inputs=None, refresh_inputs=None, fresh_history_after=None):
   permitted = route_permission(permitted)
   progress = {'on_progress': on_progress} if on_progress is not None else {}
   if refresh_inputs is not None:
@@ -580,6 +580,12 @@ def analyze_latest(params, root, previous, *, permitted, selected_route=None, ev
     # Unreadable derived history provides no evidence. The independently
     # complete current recording can still be analyzed without that cache.
     return replace(single, counts=dict(single.counts, history_skipped_cache_error=1), route_skips=(('Stored steering history', str(error)[:160]),))
+  if fresh_history_after is not None:
+    from openpilot.starpilot.flm.review_settings import review_evidence_start
+
+    cutoff = fresh_history_after()
+    if cutoff and review_evidence_start({'route': asdict(collected.receipt)}) > cutoff:
+      history = [row for row in history if review_evidence_start({'route': row['receipt']}) > cutoff]
   pooled, sources, order = combine(collected, route, history, root=root, permitted=permitted, on_skip=lambda name, reason: skips.append((name, reason)))
   if skips:
     try:
@@ -641,18 +647,16 @@ def _assess_inputs(route, collected, previous, *, permitted, sources=None, route
     raise ValueError('Whole-drive proposal window bound exceeded')
   counts['qualified_whole_windows'] = sum(map(len, windows.values()))
   counts['proposal_tracking_whole_windows'] = sum(map(len, proposal_windows.values()))
-  prior = previous(state['cp']) if callable(previous) else previous
-  amplitude_prior = {name: prior[name] for name in AMPLITUDE_NAMES}
+  if callable(previous):
+    previous(state['cp'])
   reports = []
   for key, values in sorted(proposal_windows.items()):
     if not values:
       continue
-    prior_values = amplitude_prior
-    if type(receipt) is PartialRouteReceipt:
-      recorded = _recorded_values(context_metadata[key])
-      if recorded is None:
-        continue
-      prior_values = {name: recorded[name] for name in AMPLITUDE_NAMES}
+    recorded = _recorded_values(context_metadata[key])
+    if recorded is None:
+      continue
+    prior_values = {name: recorded[name] for name in AMPLITUDE_NAMES}
     report = analyze(tuple(values), prior_values, permitted=permitted, route_order=route_order, comparison=comparisons.get(key))
     if key in proposal_grades:
       report['tracking_source_grade'] = proposal_grades[key]

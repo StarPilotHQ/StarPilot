@@ -225,7 +225,7 @@ export const FlmPage = {
         if (result.status !== 'saved' || result.parameter !== draft.parameter || result.value !== draft.target || result.learning !== 'automatic')
           throw new Error('Could not confirm this finding was saved. Refresh the saved settings.')
         this.acceptedFindingNames = [...this.acceptedFindingNames, draft.parameter]
-        this.findingNotice = `${this.parameterLabel(draft.parameter)} accepted for your next drive. Auto Learn stays on for this setting.`
+        this.findingNotice = `${this.parameterLabel(draft.parameter)} accepted for your next drive. Auto Learn will use new recordings to review this setting.`
         this.findingDraft = null
         if (this.manualFeed?.active) await this.manualFeed.load('tuning')
       } catch (error) {
@@ -421,6 +421,9 @@ export const FlmPage = {
       <GxNotice v-if="error && view !== 'plots'" tone="danger">{{ error }}</GxNotice>
       <GxNotice v-if="findingError" tone="danger" data-role="finding-error">{{ findingError }}</GxNotice>
       <GxNotice v-if="findingNotice" tone="success" data-role="finding-saved">{{ findingNotice }}</GxNotice>
+      <p v-if="view !== 'plots' && current?.details?.['Settings waiting for a new drive'] > 0" class="gx-tuner__caption">
+        Auto Learn is waiting for a new drive before suggesting more changes to settings you accepted.
+      </p>
       <section v-if="analysisProgress && view !== 'plots'" class="gx-card gx-tuner__analysis" aria-labelledby="flm-analysis-heading" data-role="analysis-progress">
         <div><h3 id="flm-analysis-heading" aria-live="polite">{{ analysisProgress.label }}</h3><p>{{ analysisProgress.detail }}</p></div>
         <div class="gx-tuner__analysis-track gx-progress" :class="{ 'gx-progress--indeterminate': analysisProgress.percent === null }" role="progressbar" :aria-label="analysisProgress.percent === null ? analysisProgress.label : 'Sections read in the current recording'" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="analysisProgress.percent ?? undefined" :aria-valuetext="analysisProgress.detail"><span class="gx-progress__fill" :style="analysisProgress.percent === null ? {} : { width: analysisProgress.percent + '%' }"></span></div>
