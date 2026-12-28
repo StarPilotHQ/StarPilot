@@ -13,7 +13,7 @@
         "version": "1.0.0",
         "sha256": "e0a5052f5cbf5f8ae02311e0168c0c8dd9bfbdeae17b6aa95e15bd32098625cc",
         "native": {
-          "opendbc": "1ad6b535aa02d0deea288e10faac278272db8bb2",
+          "opendbc": "bebe52852a20279503db159489cf6be374dca499",
           "platforms": [
             "DODGE_INTREPID_2003"
           ],

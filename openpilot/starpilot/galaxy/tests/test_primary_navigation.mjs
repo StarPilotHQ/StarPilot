@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { NAV } from '../web/js/bottom-nav.js'
 import { CONTROL_CATEGORIES } from '../web/js/settings.js'
 
-assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG', 'Routes'])
+assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG Store', 'Routes'])
 assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup"])
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
@@ -30,3 +30,7 @@ assert.match(app, /:class="\{active:activeCategoryPath === '\/controls\/category
 assert.match(app, /if \(this\.barPage\) return "\/controls\/category\/" \+ this\.barPage\.selected/, 'the drawer follows a category picked on the wheel')
 assert.match(app, /@click="openCategoryFromMenu\(category\)"/, 'the drawer can return to the category in the address after the wheel moved')
 assert.match(app, /:initial-page="controlsPage" title="Settings" page-title/, 'settings pages are titled by their own page')
+const zeroG = CONTROL_CATEGORIES.find(category => category.id === 'zerog')
+assert.equal(zeroG.label, 'ZeroG')
+assert.deepEqual(zeroG.groups, [], 'module preferences never join a built-in group')
+assert.deepEqual(zeroG.tools, [])

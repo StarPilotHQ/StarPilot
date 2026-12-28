@@ -109,6 +109,57 @@ def raw_url(source, path):
   return f"https://gitlab.com/{repo}/-/raw/{commit}/{path}"
 
 
+def valid_setting(row, value):
+  if row["type"] == "toggle":
+    return type(value) is bool
+  if row["type"] == "select":
+    return isinstance(value, str) and value in row["choices"]
+  return type(value) is int and row["min"] <= value <= row["max"] and (value - row["min"]) % row["step"] == 0
+
+
+def settings_schema(rows):
+  require(type(rows) is list and len(rows) <= 24, "Invalid module settings")
+  keys = set()
+  for row in rows:
+    require(type(row) is dict and row.get("type") in ("toggle", "select", "slider"), "Unknown module setting type")
+    key = label(row["id"], 48)
+    require(re.fullmatch("[a-zA-Z][a-zA-Z0-9_]*", key) and key not in keys, "Invalid or duplicate module setting")
+    keys.add(key)
+    label(row["label"], 80)
+    if "description" in row:
+      label(row["description"], 240)
+    fields = {"id", "type", "label", "description", "default"}
+    if row["type"] == "select":
+      fields.add("choices")
+      choices = row["choices"]
+      require(type(choices) is list and 2 <= len(choices) <= 16 and len({label(v, 64) for v in choices}) == len(choices), "Invalid choices")
+    elif row["type"] == "slider":
+      fields.update(("min", "max", "step"))
+      require(all(type(row[k]) is int and abs(row[k]) <= 1000000 for k in ("min", "max", "step")) and
+              row["step"] > 0 and row["max"] > row["min"] and (row["max"] - row["min"]) % row["step"] == 0, "Invalid slider limits")
+    require(row.keys() <= fields and valid_setting(row, row["default"]), "Invalid module setting or default")
+  return rows
+
+
+def module_rows(item):
+  rows = item.get("settings", [])
+  if "sticker.png" in item["assets"]:
+    return [*rows, {"id": "showSticker", "label": "Show sticker", "type": "toggle", "default": True,
+                    "description": "Keep the theme colors when the sticker is off."}]
+  return rows
+
+
+def module_values(item, previous):
+  old = {row["id"]: row["type"] for row in module_rows(previous)} if previous else {}
+  saved = (previous or {}).get("settingValues", {})
+  result = {}
+  for row in module_rows(item):
+    key = row["id"]
+    value = saved.get(key)
+    result[key] = value if old.get(key) == row["type"] and valid_setting(row, value) else row["default"]
+  return result
+
+
 def package(source, item):
   module = item["id"]
   require(re.fullmatch(SLUG, module) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", label(item["version"], 48)))
@@ -135,6 +186,8 @@ def package(source, item):
   pictures = item.get("pictures", [])
   require(isinstance(vehicles, list) and len(vehicles) <= 256 and isinstance(pictures, list) and len(pictures) <= 6)
   require(all(pic in paths and pic.endswith((".jpg", ".png")) and (pic == "sticker.png" or pic.startswith("pictures/")) for pic in pictures))
+  settings = settings_schema(item.get("settings", []))
+  require("sticker.png" not in paths or all(row["id"] != "showSticker" for row in settings), "showSticker is built in")
   payload = paths - set(pictures) | (paths & {"sticker.png"})
   require((payload or deleted) and not paths.intersection(deleted), "Invalid package content")
   base = item.get("base", "")
@@ -154,7 +207,7 @@ def package(source, item):
   return {"manifest": digest(encode(item)), "id": module, "name": label(item["name"]), "author": label(item["author"]),
           "description": label(item["description"], 600),
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
-          "channel": channel, "experimental": experimental,
+          "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
           "deleted": deleted, "requires": requires,
           "changes": changes, "files": files, "kind": kind, "url": url, "size": sum(f["size"] for f in files), "base": base,
           "pictures": [raw_url(source, f"modules/{module}/files/{pic}") for pic in pictures]}
@@ -270,6 +323,8 @@ def resolve(installed):
     if item["enabled"]:
       require(not result.keys() & item["assets"].keys(), "An enabled module already uses this theme or engage sound. Disable it first.")
       result.update(item["assets"])
+      if "sticker.png" in item["assets"] and not item.get("settingValues", {}).get("showSticker", True):
+        result.pop("sticker.png", None)
       if "vehicle.json" in item["assets"]:
         result["vehicle.json"] = dict(item["assets"]["vehicle.json"], platform="ZEROG_" + digest(encode(
           [item["source"], item["id"], item["assets"]["vehicle.json"]]))[:24])
@@ -473,12 +528,23 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           require(len(installed) < 32)
           installed.append(dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
                                 enabled=old_item["enabled"] if old_item else True))
+          if values := module_values(installed[-1], old_item):
+            installed[-1]["settingValues"] = values
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
             message = "Panda built and port checks passed. Release firmware retained." if action == "rebuild" else "Port checks passed."
         else:
           item = lookup(installed, payload["id"], sid)
-          if action == "uninstall":
+          if action == "setting":
+            require(item["kind"] != "Source", "Tracked source has no running settings.")
+            row = lookup(module_rows(item), payload["key"])
+            require(valid_setting(row, payload["value"]), "Invalid value for this module setting.")
+            item.setdefault("settingValues", {})[row["id"]] = payload["value"]
+            good = state.get("native", {}).get("good")
+            if good and item.get("slot") == good["slot"] and item["manifest"] == good["manifest"]:
+              good["settingValues"] = dict(item["settingValues"])
+            message = "Saved. Restart while parked to apply port settings." if item.get("slot") else "Saved."
+          elif action == "uninstall":
             installed.remove(item)
           else:
             require(action in ("enable", "disable"))
@@ -520,7 +586,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           sync_dir(root)
     pictures = {(s["id"], p["id"], p["version"]): p["pictures"] for s in sources for p in s["packages"]}
     current = [{k: v for k, v in i.items() if k != "assets"} for i in installed]
-    for item in current:
+    for item, original in zip(current, installed, strict=True):
+      item["settings"] = module_rows(original) if item["kind"] != "Source" else []
+      item["settingValues"] = module_values(original, original)
       item["trusted"] = bool(trust.approval(item))
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
     return {"safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),

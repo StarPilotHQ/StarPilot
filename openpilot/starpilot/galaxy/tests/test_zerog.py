@@ -37,7 +37,7 @@ class TestZeroG(TestCase):
       return self.data[url.split("/")[-1]]
     if action in ("install", "enable", "add", "track"):
       kwargs.setdefault("trust", "github.com/example/ZeroG@" + "1" * 40 + "#" + kwargs.get("id", ""))
-    p = dict(action=action, revision=self.state["revision"], **kwargs) if action else None
+    p = dict(action=action, revision=kwargs.pop("revision", self.state["revision"]), **kwargs) if action else None
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
 
@@ -197,3 +197,74 @@ class TestZeroG(TestCase):
         self.run_action("add", shared=link, **args)
     self.run_action("add", shared=url, **args)
     self.assertFalse(self.state["installed"])
+
+  def test_module_preferences_are_scoped_validated_and_preserved(self):
+    fields = [
+      {"id": "showBadge", "label": "Show badge", "type": "toggle", "default": True},
+      {"id": "color", "label": "Color", "type": "select", "choices": ["Red", "Blue"], "default": "Red"},
+      {"id": "size", "label": "Size", "type": "slider", "min": 0, "max": 10, "step": 2, "default": 4},
+    ]
+    def catalog(version):
+      self.update(version)
+      data = zg.decode(self.data["zerog.json"])
+      for mod in data["modules"][:2]:
+        mod["settings"] = fields
+      self.data["zerog.json"] = zg.encode(data)
+      self.run_action("refresh", source=self.source)
+
+    def settings(module="test"):
+      return runtime.module_settings(module, source=self.source, root=self.root)
+
+    catalog("1.1.0")
+    item = {"id": "test", "source": self.source}
+    self.run_action("install", **item)
+    self.run_action("install", source=self.source, id="vehicle")
+    before = self.state["revision"]
+    self.run_action("setting", **item, key="showBadge", value=False)
+    self.run_action("setting", **item, key="size", value=8)
+    self.run_action("setting", **item, key="color", value="Blue")
+    self.assertEqual(settings(), {"showBadge": False, "size": 8, "color": "Blue"})
+    self.assertTrue(settings("vehicle")["showBadge"])
+    self.assertEqual(runtime.module_settings("test", source="other", root=self.root), {})
+    original = (self.root / "state.json").read_bytes()
+    for key, value in [("size", True), ("size", 7), ("size", 12), ("color", "Green"), ("showBadge", 1), ("IsOnroad", False)]:
+      with self.assertRaises(zg.Invalid):
+        self.run_action("setting", **item, key=key, value=value)
+    with self.assertRaisesRegex(zg.Invalid, "Reload"):
+      self.run_action("setting", **item, key="size", value=2, revision=before)
+    self.parked = False
+    with self.assertRaisesRegex(zg.Invalid, "Park"):
+      self.run_action("setting", **item, key="size", value=2)
+    self.assertEqual((self.root / "state.json").read_bytes(), original)
+    self.parked = True
+    self.run_action("disable", **item)
+    self.assertEqual(settings(), {})
+    self.run_action("enable", **item)
+    self.assertFalse(settings()["showBadge"])
+    fields[2]["max"] = 6
+    catalog("1.2.0")
+    self.run_action("install", **item)
+    self.assertEqual(settings(), {"showBadge": False, "size": 4, "color": "Blue"})
+    self.run_action("uninstall", **item)
+    self.assertEqual(settings(), {})
+    self.run_action("install", **item)
+    self.assertTrue(settings()["showBadge"])
+    runtime.request_safe_mode(self.root)
+    self.assertEqual(settings(), {})
+    self.run_action()
+    with self.assertRaisesRegex(zg.Invalid, "Safe Mode"):
+      self.run_action("setting", **item, key="size", value=2)
+
+  def test_modules_cannot_register_native_settings_or_unbounded_controls(self):
+    toggle = {"type": "toggle", "id": "light", "label": "Light", "default": False}
+    for bad in [[toggle, toggle], [dict(toggle, param="IsOnroad")], [dict(toggle, id="../escape")], [dict(toggle, type="html")],
+                [dict(toggle, type="slider", min=0, max=10, step=0)], [dict(toggle, type="select", choices=["On", "On"])]]:
+      with self.assertRaises(zg.Invalid):
+        zg.settings_schema(bad)
+
+  def test_existing_sticker_can_be_hidden_without_losing_theme(self):
+    assets = {"theme.json": {"palette": {}}, "sticker.png": "a" * 64}
+    item = {"enabled": True, "assets": assets, "settingValues": {"showSticker": False}}
+    self.assertEqual(zg.resolve([item]), {"theme.json": assets["theme.json"]})
+    item["settingValues"]["showSticker"] = True
+    self.assertEqual(zg.resolve([item]), assets)

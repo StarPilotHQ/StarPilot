@@ -1,12 +1,19 @@
+import { switchRow } from "./galaxy-setting-row.js"
 import { GxNotice } from "./notice.js"
 import { GxDialog } from "./dialog.js"
 
 export const ZeroGPage = {
   components: { GxNotice, GxDialog },
-  props: { unauthorized: Function },
-  data: () => ({ tab: "Browse", host: "github", refText: "", search: "", filter: "All", selected: "", pending: null,
+  props: { unauthorized: Function, settingsOnly: Boolean },
+  data: () => ({ expandedKey: null, tab: "Browse", host: "github", refText: "", search: "", filter: "All", selected: "", pending: null,
     showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
+    configurable() {
+      return this.state.installed.filter(p => p.kind !== "Source").map(p => {
+        const source = this.state.sources.find(s => s.id === p.source)
+        return { ...p, owner: source?.project ? source.project + "@" + source.branch : "Retired source" }
+      })
+    },
     packages() {
       return this.state.sources.flatMap(s => s.packages.map(p => ({ ...p, source: s.id, commit: p.commit || s.commit, repo: s.name })))
     },
@@ -29,6 +36,24 @@ export const ZeroGPage = {
   },
   mounted() { this.run() },
   methods: {
+    settingRows(pkg) {
+      return (pkg.settings || []).map(s => {
+        const value = pkg.settingValues[s.id]
+        const row = s.type === "toggle" ? switchRow(s.label, value, s.description) : {
+          label: s.label, value, reason: s.description, available: true, action: true, choices: s.choices,
+          minimum: s.min, maximum: s.max, step: s.step,
+        }
+        return { ...row, id: s.id, defaultValue: s.type === "toggle" ? (s.default ? "On" : "Off") : s.default }
+      })
+    },
+    async saveSetting(pkg, index, value) {
+      if (this.locked) return false
+      const s = pkg.settings[index]
+      const next = s.type === "toggle" ? value === "On" : s.type === "slider" ? Number(value) : value
+      await this.run("setting", { source: pkg.source, id: pkg.id, key: s.id, value: next })
+      return !this.error && this.installed(pkg)?.settingValues?.[s.id] === next
+    },
+    expanded(pkg) { return this.expandedKey === null ? this.key(pkg) === this.key(this.configurable[0]) : this.expandedKey === this.key(pkg) },
     key(p) { return p.source + "/" + p.id },
     installed(p) { return this.state.installed.find(i => this.key(i) === this.key(p)) },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
@@ -131,11 +156,11 @@ export const ZeroGPage = {
   },
   template: `
     <section class="zg">
-      <header class="zg-head">
+      <header v-if="!settingsOnly" class="zg-head">
         <div class="zg-brand"><i aria-hidden="true" class="bi bi-layers"></i><h1>ZeroG</h1></div>
         <button class="gx-btn gx-btn--tonal" @click="open('Sources')"><i aria-hidden="true" class="bi bi-plus-lg"></i> Add source</button>
       </header>
-      <nav class="zg-tabs" aria-label="ZeroG">
+      <nav v-if="!settingsOnly" class="zg-tabs" aria-label="ZeroG">
         <button v-for="t in ['Browse','Installed','Updates','Sources']" :key="t" :aria-pressed="t === tab" @click="open(t)">{{t}}<small v-if="t === 'Updates' && updates.length">{{updates.length}}</small></button>
       </nav>
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
@@ -155,7 +180,20 @@ export const ZeroGPage = {
         <p>Update paused at {{state.blocked.target.slice(0,10)}}. Your current install is unchanged.</p>
         <template #actions><button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('disableBlocked',{})">Disable incompatible modules…</button></template>
       </GxNotice>
-      <template v-if="tab === 'Sources'">
+      <template v-if="settingsOnly">
+        <div class="zg-row">
+          <p v-if="!busy && !configurable.length">No installed modules yet.</p>
+          <a href="#/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-layers" aria-hidden="true"></i> Open ZeroG Store</a>
+        </div>
+        <div class="gx-controls-hub">
+          <template v-for="pkg in configurable" :key="key(pkg)">
+            <slot :pkg="pkg" :expanded="expanded(pkg)" :toggle="() => expandedKey = expanded(pkg) ? '' : key(pkg)"
+              :change="() => request(pkg.enabled ? 'disable' : 'enable', pkg)" :rows="settingRows(pkg)"
+              :save="(i, value) => saveSetting(pkg, i, value)" :locked="locked" />
+          </template>
+        </div>
+      </template>
+      <template v-else-if="tab === 'Sources'">
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
           <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
@@ -211,7 +249,9 @@ export const ZeroGPage = {
       <template v-else>
         <div v-if="tab==='Updates'" class="zg-panel"><h2>Module updates</h2><p>Installed versions stay pinned until you choose to update.</p>
           <button v-for="s in state.sources" :key="s.id" :disabled="locked" class="gx-btn gx-btn--tonal" @click="run('refresh',{source:s.id})"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check {{s.name}}</button></div>
-        <div v-if="tab==='Installed' && state.installed.length" class="zg-row"><button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('reset',{})"><i aria-hidden="true" class="bi bi-shield"></i> Disable all modules</button></div>
+        <div v-if="tab==='Installed' && state.installed.length" class="zg-row">
+          <a href="#/controls/category/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-sliders" aria-hidden="true"></i> Module settings</a>
+          <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('reset',{})"><i aria-hidden="true" class="bi bi-shield"></i> Disable all modules</button></div>
         <div class="zg-search" v-if="tab==='Browse' && packages.length">
           <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages" aria-label="Search packages, authors or vehicles"></label>
           <select v-model="filter" aria-label="Package type"><option v-for="t in ['All','Theme','Sound','Bundle','Vehicle','Port','Source']" :key="t" :value="t">{{t==='All'?'All types':t}}</option></select>

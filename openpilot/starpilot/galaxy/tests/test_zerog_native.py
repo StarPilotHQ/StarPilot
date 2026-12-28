@@ -191,3 +191,19 @@ class TestNativePorts(TestCase):
     self.assertIsNone(native.activate(self.root))
     zg.clean(self.root, runtime.read_state(self.root))
     self.assertFalse(folder.exists())
+
+  def test_module_settings_bound_to_running_port_and_restored_after_failed_update(self):
+    good, old = self.slot("known")
+    good["settings"] = [{"type": "toggle", "id": "badge", "default": False, "label": "Badge"}]
+    self.save(good, {"good": good})
+    def page(body=None):
+      return zg.manage(body, lambda: True, lambda: None, self.root)
+    page({"action": "setting", "id": good["id"], "source": good["source"], "key": "badge", "value": True, "revision": page()["revision"]})
+    self.assertEqual(runtime.module_settings(good["id"], root=self.root), {})
+    candidate, _ = self.slot("candidate")
+    self.save(candidate, runtime.read_state(self.root)["native"])
+    with mock.patch.object(compat, "local_reader", return_value=lambda *_: self.rule["opendbc"]):
+      native.activate(self.root)
+      self.assertEqual(native.activate(self.root), old)
+    with mock.patch.dict("os.environ", STARPILOT_ZEROG_SLOT=good["slot"]):
+      self.assertEqual(runtime.module_settings(good["id"], root=self.root), {"badge": True})

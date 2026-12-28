@@ -73,6 +73,22 @@ def active(root=ROOT):
     return {}
 
 
+def module_settings(module_id, *, source=None, root=ROOT):
+  """Read once at module startup. Native ports default to the running slot."""
+  try:
+    slot = os.environ.get("STARPILOT_ZEROG_SLOT")
+    for item in read_state(root)["installed"]:
+      if item["id"] != module_id or not item["enabled"] or item["kind"] == "Source":
+        continue
+      if item.get("slot") and item["slot"] != slot:
+        continue
+      if item["source"] == source or (source is None and slot and item.get("slot") == slot):
+        return dict(item.get("settingValues", {}))
+  except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    pass
+  return {}
+
+
 def asset(key, root=ROOT):
   digest = active(root).get(key)
   if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
