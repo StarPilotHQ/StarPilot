@@ -16,8 +16,10 @@ import time
 import zlib
 from collections.abc import Callable
 from contextlib import suppress
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.models.nav_models import nav_models_enabled
 
 ORIGIN = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/nav-maps/v1"
@@ -225,8 +227,13 @@ class NavMapsOwner:
       os.replace(temporary, self.root / "index.json")
       with self.lock:
         self.regions = regions
-    except Exception:
-      error = "The list of maps could not be loaded. Check the comma's internet connection."
+    except Exception as reason:
+      cloudlog.exception("nav map list failed")
+      offline = isinstance(reason, OSError) and not isinstance(reason, HTTPError)
+      error = ("The comma could not reach the map server. Connect it to Wi-Fi with internet to download maps." if offline else
+               "The map server sent a list this comma could not read. Try again later.")
+      if self.regions:
+        error += " The list below was saved earlier."
     with self.lock:
       self.index_error = error
 

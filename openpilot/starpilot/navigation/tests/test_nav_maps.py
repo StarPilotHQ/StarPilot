@@ -160,7 +160,18 @@ def test_offline_keeps_the_saved_list(setup):
   owner.snapshot()
   owner.index_thread.join()
   result = owner.snapshot()
-  assert [r['id'] for r in result['regions']] == ['ca-on'] and result['error']
+  assert [r['id'] for r in result['regions']] == ['ca-on']
+  assert 'could not reach' in result['error'] and 'saved earlier' in result['error']
+
+
+def test_unreadable_list_does_not_blame_the_internet(tmp_path):
+  def broken(request, timeout):
+    raise ValueError('not a list')
+  owner = NavMapsOwner(parked=lambda: True, supported=lambda: True, root=tmp_path, opener=broken, clock=time.monotonic)
+  owner.snapshot()
+  owner.index_thread.join()
+  error = owner.snapshot()['error']
+  assert 'could not read' in error and 'saved earlier' not in error
 
 
 @pytest.mark.parametrize('change', [{'id': '../x'}, {'size': 0}, {'size': True}, {'sha256': 'x'}, {'name': ''}, {'country': 3}])
