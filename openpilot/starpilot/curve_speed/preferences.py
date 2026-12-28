@@ -9,8 +9,9 @@ from queue import SimpleQueue
 import tempfile
 import threading
 
+from openpilot.starpilot.curve_speed.extra_prefs import CurveExtraPrefs, read_extra_prefs
 from openpilot.starpilot.curve_speed.host import CurveHost
-from openpilot.starpilot.curve_speed.learning import LearnedCurve
+from openpilot.starpilot.curve_speed.learning import LearnedCurve, prior_scale_for_mass
 from openpilot.starpilot.saved_source import read_saved
 
 
@@ -106,8 +107,17 @@ class PreferenceHost:
     self.cancel_write = threading.Event()
     self.commit_lock = threading.Lock()
     self.session_fd: int | None = None
+    extra = read_extra_prefs(params)
+    self.extra_prefs = extra.prefs if extra.valid else CurveExtraPrefs()
 
-  def make_host(self, *, replay: bool = False) -> CurveHost:
+  def _apply_extra_prefs(self, host: CurveHost) -> None:
+    extra = read_extra_prefs(self.params)
+    self.extra_prefs = extra.prefs if extra.valid else CurveExtraPrefs()
+    host.runtime.comfort_scale = self.extra_prefs.comfort_scale
+    host.runtime.map_ahead_enabled = self.extra_prefs.map_ahead
+    host.slippery_enabled = self.extra_prefs.slippery
+
+  def make_host(self, *, replay: bool = False, mass_kg: float | None = None) -> CurveHost:
     if self.host is not None or self.closed:
       raise RuntimeError('learning session already initialized')
     self.session_fd = acquire_learning_lease(self.params)
@@ -116,9 +126,11 @@ class PreferenceHost:
     self.saved = read_learning(self.params)
     self.expected_raw = self.saved.current_raw
     self.status = ('idle' if self.saved.valid else self.saved.reason) if self.session_fd is not None else 'learning_active'
-    self.host = CurveHost(self.saved.document, replay=replay)
+    prior_scale = prior_scale_for_mass(mass_kg) if mass_kg is not None else 1.0
+    self.host = CurveHost(self.saved.document, replay=replay, prior_scale=prior_scale)
     self.host.runtime.document_valid = self.saved.valid and self.session_fd is not None
     self.host.runtime.document_reason = self.saved.reason if self.session_fd is not None else 'learning_active'
+    self._apply_extra_prefs(self.host)
     return self.host
 
   def refresh(self, host: CurveHost, now_ns: int) -> None:
@@ -136,6 +148,7 @@ class PreferenceHost:
     valid = all(readable for _enabled, readable in choices)
     host.runtime.enabled = choices[0][0] and valid and not self.closed and not self.conflicted and self.session_fd is not None
     host.runtime.no_lead = choices[1][0] if valid else True
+    self._apply_extra_prefs(host)
 
   def _write(self, document: dict, revision: int, expected: bytes | None) -> None:
     temporary = None

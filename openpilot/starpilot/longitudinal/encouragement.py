@@ -25,6 +25,23 @@ MIN_BRIEF_COAST_ACCEL = -.02
 MAX_BRIEF_COAST_SECONDS = .5
 MIN_STEADY_MODEL_ACCEL = -.15
 MIN_CLEAR_ROAD_COAST_ACCEL = -.25
+MIN_CLEAR_STRAIGHT_COAST_ACCEL = -.23
+MIN_CLEAR_SUBURBAN_COAST_ACCEL = -.48
+CLEAR_SUBURBAN_MIN_SPEED = 11.0  # ~25 mph open-road Chronos speed-bleed recovery (Drive 41 Seg 10/27)
+CLEAR_SUBURBAN_MIN_GAP = 3.0     # >= 6.7 mph below SET while actively losing speed (aEgo < 0)
+CLEAR_SUBURBAN_MAX_LATERAL_ACCEL = .70
+MIN_CLEAR_DISENGAGE_COAST_ACCEL = -.50
+CLEAR_DISENGAGE_MIN_SPEED = 8.0
+CLEAR_DISENGAGE_MAX_SPEED_DROP = 1.8
+CLEAR_DISENGAGE_ENTRY_GAS_PROB = .60
+CLEAR_DISENGAGE_HOLD_GAS_PROB = .52
+CLEAR_DISENGAGE_ENTRY_BRAKE_PROB = .28
+CLEAR_DISENGAGE_HOLD_BRAKE_PROB = .35
+CLEAR_DISENGAGE_ENTRY_HORIZON_M = 115.0
+CLEAR_DISENGAGE_HOLD_HORIZON_M = 110.0
+MIN_CLEAR_HIGHWAY_COAST_ACCEL = -.50
+CLEAR_HIGHWAY_MIN_SPEED = 26.8  # 60 mph interstate/highway open-road cruise drag recovery (Drive 3b Seg 35)
+MIN_SLC_COAST_ACCEL = -.25
 STEADY_FORECAST_SAMPLES = 21
 MAX_STEADY_SPEED_DROP = .4
 MAX_DRIFT_SPEED_DROP = .25
@@ -45,6 +62,8 @@ FAST_RECOVERY_MAX_LATERAL_ACCEL = .8
 CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
 DISTANT_LEAD_MIN_GAP = 60.0
 DISTANT_LEAD_LOOKAHEAD = 10.0
+DISTANT_LEAD_MIN_ACCEL = -0.35
+DISTANT_LEAD_MAX_SPEED_DEFICIT = 4.0
 
 
 def opening_lead(lead, target_speed, follow_seconds):
@@ -66,10 +85,12 @@ def distant_lead(lead, target_speed, follow_seconds):
   closing_speed = max(0., target_speed - lead_speed)
   # Project from set speed, even while ego is still below it.
   room_needed = 11. + target_speed * follow_seconds + closing_speed * DISTANT_LEAD_LOOKAHEAD
-  return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
+  return lead_speed >= 4.5 and lead.aLeadK > DISTANT_LEAD_MIN_ACCEL and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
 
 
 def lead_recovery_speed(lead, speed, target_speed, follow_seconds, *, allow_near_opening=False):
+  # A clearly opening lead supports recovery to its own speed even below DISTANT_LEAD_MIN_GAP,
+  # while a distant lead (>60m) with generous room can support higher recovery toward target_speed.
   if distant_lead(lead, target_speed, follow_seconds):
     return target_speed
   opening_speed = min(target_speed, lead.vLead, lead.vLeadK)
@@ -80,9 +101,10 @@ def lead_recovery_speed(lead, speed, target_speed, follow_seconds, *, allow_near
   lead_speed = min(lead.vLead, lead.vLeadK)
   # On uncapped roads, a nearer lead must still be pulling away with room above the configured gap.
   near_opening = (allow_near_opening and math.isfinite(lead.vRel) and lead.vRel > 0. and lead_speed > speed and
-                  lead.dRel > max(20., 12. + speed * follow_seconds))
-  if ((not near_opening and lead.dRel <= DISTANT_LEAD_MIN_GAP) or
-      lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9)):
+                  lead.dRel > max(20., 12. + speed * follow_seconds) and lead.aLeadK > -.25)
+  distant_ok = (lead.dRel > DISTANT_LEAD_MIN_GAP and lead.aLeadK > DISTANT_LEAD_MIN_ACCEL and
+                lead_speed >= max(4.5, speed - DISTANT_LEAD_MAX_SPEED_DEFICIT))
+  if not (near_opening or distant_ok):
     return opening_recovery
   # Leave a meter of extra room and preserve the configured gap for the full lookahead.
   room = lead.dRel - 12.
@@ -110,6 +132,7 @@ class Encouragement:
     self.converging = False
     self.hesitation_accel: float | None = None
     self.coast_seconds = 0.
+    self.disengage_coast_active = False
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
              lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False):
@@ -161,19 +184,72 @@ class Encouragement:
                        ((speed_gap >= MIN_STEADY_HESITATION_GAP or self.boost > 0.) and
                         abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
                         steady_road_forecast(model, car.vEgo, speed_drop=MAX_DRIFT_SPEED_DROP))))
+      # Conservative e2e models (e.g., Chronos) can exhibit -0.25..-0.48 m/s^2 transient open-interstate
+      # drag above 60 mph (Drive 3b Seg 35), and -0.26..-0.48 m/s^2 speed-bleed on wide-open 25-60 mph
+      # roads while dropping well below SET (Drive 41 Seg 10/27). Allow clear-road convergence only when
+      # the 4 s forecast stays flat and (below 60 mph) model horizon confirms wide open road ahead
+      # (>= max(70 m, 4.5*v)), so any stop sign, red light, lead, or real curve yields immediately.
+      clear_suburban_coast = False
+      model_reader = model.as_reader() if hasattr(model, 'as_reader') else model
+      if (converge and uncapped and not leads and
+          CLEAR_SUBURBAN_MIN_SPEED <= car.vEgo < CLEAR_HIGHWAY_MIN_SPEED and
+          ((speed_gap >= CLEAR_SUBURBAN_MIN_GAP and car.aEgo < 0.) or self.boost > 0.) and
+          abs(lateral_accel) < CLEAR_SUBURBAN_MAX_LATERAL_ACCEL and
+          MIN_CLEAR_SUBURBAN_COAST_ACCEL < model_accel <= MIN_CLEAR_ROAD_COAST_ACCEL):
+        pos_x = model_reader.position.x
+        clear_suburban_coast = (len(pos_x) >= STEADY_FORECAST_SAMPLES and math.isfinite(pos_x[-1]) and
+                                pos_x[-1] >= max(70.0, 4.5 * car.vEgo))
+      # Open-road & far-field (500-600 ft) Chronos E2E speed-bleed recovery via modelV2 disengage heads:
+      # When Chronos bleeds -0.05..-0.48 m/s^2 on empty dark roads or 500-600 ft ahead of distant night
+      # red lights, its 4 s velocity forecast drops -0.5..-1.5 m/s (deadlocking steady_road_forecast at
+      # speed_drop=0.4) even while its own disengage head predicts high human gas probability (>= 0.60)
+      # and low human brake probability (<= 0.28) with >= 115 m / 6 s clear horizon ahead.
+      clear_disengage_coast = False
+      if (converge and uncapped and not leads and car.vEgo >= CLEAR_DISENGAGE_MIN_SPEED and
+          (speed_gap >= MIN_STEADY_HESITATION_GAP or self.boost > 0.) and
+          abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+          MIN_CLEAR_DISENGAGE_COAST_ACCEL < model_accel < 0.0):
+        disengage = model_reader.meta.disengagePredictions
+        gas_probs, brake_probs = disengage.gasPressProbs, disengage.brakePressProbs
+        if (len(gas_probs) > 1 and len(brake_probs) > 1 and
+            math.isfinite(gas_probs[1]) and math.isfinite(brake_probs[1])):
+          holding = self.disengage_coast_active and self.boost > 0.
+          gas_min = CLEAR_DISENGAGE_HOLD_GAS_PROB if holding else CLEAR_DISENGAGE_ENTRY_GAS_PROB
+          brake_max = CLEAR_DISENGAGE_HOLD_BRAKE_PROB if holding else CLEAR_DISENGAGE_ENTRY_BRAKE_PROB
+          horizon_min = max(
+            CLEAR_DISENGAGE_HOLD_HORIZON_M if holding else CLEAR_DISENGAGE_ENTRY_HORIZON_M,
+            (5.8 if holding else 6.0) * car.vEgo,
+          )
+          pos_x = model_reader.position.x
+          if (gas_probs[1] >= gas_min and brake_probs[1] <= brake_max and
+              len(pos_x) >= STEADY_FORECAST_SAMPLES and math.isfinite(pos_x[-1]) and
+              pos_x[-1] >= horizon_min):
+            clear_disengage_coast = steady_road_forecast(
+              model, car.vEgo, MAX_STEADY_LATERAL_ACCEL, speed_drop=CLEAR_DISENGAGE_MAX_SPEED_DROP)
+      clear_highway_coast = (uncapped and not leads and car.vEgo >= CLEAR_HIGHWAY_MIN_SPEED and
+                             (speed_gap >= MIN_STEADY_HESITATION_GAP or self.boost > 0.) and
+                             abs(lateral_accel) < .45 and
+                             MIN_CLEAR_HIGHWAY_COAST_ACCEL < model_accel <= MIN_CLEAR_ROAD_COAST_ACCEL)
       active_grade = grade_recovery and uncapped and not leads and self.boost > 0.
       gentle_bend = not leads and (slc_limited or deeper_coast or
                                   uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
       steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
       # Once active on a clear road, let the existing taper carry boost toward set speed.
-      if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_coast) and
+      if (eligible and converge and recovery_allowed and
+          (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_coast or clear_suburban_coast or
+           clear_disengage_coast or clear_highway_coast) and
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
           abs(lateral_accel) < steering_limit and unimpeded):
         try:
-          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend or active_grade else MAX_STEADY_LATERAL_ACCEL
-          if deeper_coast and not (active_grade and orientation[1] > 0.):
+          lateral_limit = (.45 if clear_highway_coast else
+                           (CLEAR_SUBURBAN_MAX_LATERAL_ACCEL if clear_suburban_coast else
+                            (GENTLE_BEND_LATERAL_ACCEL if gentle_bend or active_grade else MAX_STEADY_LATERAL_ACCEL)))
+          if (deeper_coast or clear_suburban_coast or clear_highway_coast) and not (active_grade and orientation[1] > 0.):
             forecast_speed_drop = MAX_STEADY_SPEED_DROP
-          steady_road = steady_road_forecast(model, car.vEgo, lateral_limit, speed_drop=forecast_speed_drop)
+          if clear_disengage_coast:
+            steady_road = True
+          else:
+            steady_road = steady_road_forecast(model, car.vEgo, lateral_limit, speed_drop=forecast_speed_drop)
           if active_grade and steady_road:
             yaw = model.orientationRate.z
             bend = max(abs(lateral_accel), max(abs(yaw[i]) for i in range(STEADY_FORECAST_SAMPLES)) * car.vEgo)
@@ -201,10 +277,12 @@ class Encouragement:
       self.clear_seconds = self.boost = 0.
       self.hesitation_accel = None
       self.coast_seconds = 0.
+      self.disengage_coast_active = False
       return model_accel
     if model_accel < 0. and not steady_road:
       # Keep the clear-road timer briefly, while yielding the full model deceleration.
       self.boost = 0.
+      self.disengage_coast_active = False
       self.coast_seconds += dt
       if self.coast_seconds > MAX_BRIEF_COAST_SECONDS + 1e-9:
         self.clear_seconds = 0.
@@ -231,11 +309,19 @@ class Encouragement:
         (not steady_road or speed_gap >= MIN_STEADY_HESITATION_GAP)):
       self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
     self.boost = min(self.boost, boost_limit * grade_scale)
+    self.disengage_coast_active = bool(clear_disengage_coast and self.boost > 0.)
     taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
     gap_scale = min(1., max(0., (speed_gap - .2) / taper_range))
     turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.
     bonus = max(0.0, self.boost * gap_scale * turn_scale - max(0., model_accel))
-    return min(model_accel + scale * bonus, mpc_accel, cruise_accel)
+    if self.disengage_coast_active:
+      lift_frac = min(1.0, self.boost / 0.20)
+      base_accel = model_accel + lift_frac * (0.0 - model_accel)
+    elif clear_highway_coast and self.boost > 0.:
+      base_accel = max(model_accel, MIN_STEADY_MODEL_ACCEL)
+    else:
+      base_accel = model_accel
+    return min(base_accel + scale * bonus, mpc_accel, cruise_accel)
 
 
 class NudgePreferences:

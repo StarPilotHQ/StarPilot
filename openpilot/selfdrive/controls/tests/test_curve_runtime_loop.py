@@ -215,7 +215,7 @@ class CurveLoopTests(unittest.TestCase):
       tuned.update(sm, profile_tuning=profile, curve_provider=tuned_provider)
       confirm_curve_frame(stock_host, stock, stamp)
       confirm_curve_frame(tuned_host, tuned, stamp)
-    self.assertAlmostEqual(float(stock.mpc.params[0, 4]), 1.25)
+    self.assertAlmostEqual(float(stock.mpc.params[0, 4]), 0.85)
     self.assertGreater(headways[-1], 1.6)
     self.assertAlmostEqual(headways[-1], float(tuned.mpc.params[0, 4]))
     self.assertIsNotNone(stock_caps[-1])

@@ -104,6 +104,8 @@ from openpilot.starpilot.curve_speed.preferences import (
   DOCUMENT_LIMIT as CURVE_DOCUMENT_LIMIT, read_learning,
 )
 from openpilot.starpilot.curve_speed.actions import ACTION_KEYS as CURVE_ACTION_KEYS, apply_learning, learning_snapshot
+from openpilot.starpilot.curve_speed.extra_prefs import EXTRA_KEYS as CURVE_EXTRA_KEYS
+from openpilot.starpilot.curve_speed.feature_rows import apply_curve_extra, curve_extra_rows, curve_pretrain_row
 from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_cruise_capability
 
 
@@ -696,6 +698,9 @@ class FeatureSettingsOwner:
       return "0"
     if key in SLC_OFFSET_KEYS or key in ("ForceStopDistanceOffset", *ADVANCE_KEYS):
       return "0"
+    from openpilot.starpilot.longitudinal.lead_coast import FACTORY_FOLLOW_DEFAULTS
+    if key in FACTORY_FOLLOW_DEFAULTS:
+      return str(FACTORY_FOLLOW_DEFAULTS[key])
     value = self.params.get_default_value(key)
     return str(value) if value is not None else ""
 
@@ -995,6 +1000,7 @@ class FeatureSettingsOwner:
                                  "Invalid saved learning; turn off without changing it" if not learning.valid else
                                  "Adjusts speed for curves while StarPilot controls acceleration and braking" if allowed and curve_supported else
                                  "Curve Speed control is not supported for this vehicle yet" if allowed else master_row.reason))
+      rows.extend(curve_extra_rows(self.params, FeatureRow, allowed=allowed))
       no_lead_row = self._bool_row(CURVE_NO_LEAD_KEY, "Pause while following a lead", allowed and learning.valid)
       rows.append(replace(no_lead_row, dependencies=dependencies,
                           reason=no_lead_row.reason if no_lead_row.value not in ("On", "Off") else
@@ -1015,6 +1021,8 @@ class FeatureSettingsOwner:
                              f"{learning.comfort:.2f} m/s²" if learning.has_samples and learning.comfort is not None else
                              "No learned samples" if learning.valid else "Unavailable",
                              reason="Saved calibration, not a live reading" if learning.valid else learning.reason))
+      rows.append(curve_pretrain_row(FeatureRow, learning, parked=parked, allowed=allowed,
+                                     vehicle_fingerprint=self.vehicle_fingerprint()))
       rows.append(FeatureRow("curve_reset", "Reset Saved Curve Learning", "", learning.sources[0][1],
                              available=parked and allowed and learning.resettable,
                              reason="" if learning.resettable else "No saved learning" if learning.valid and not learning.has_samples else
@@ -1352,8 +1360,9 @@ class FeatureSettingsOwner:
           elif category == "braking":
             default_curve = [TRAFFIC_CRUISE_BRAKE_MAGNITUDE] * len(ACCELERATION_SPEEDS_MPH)
           else:
+            from openpilot.starpilot.longitudinal.lead_coast import FACTORY_FOLLOW_DEFAULTS
             low = float(self.params.get_default_value("TrafficFollow"))
-            high = float(self.params.get_default_value("AggressiveFollow"))
+            high = float(FACTORY_FOLLOW_DEFAULTS.get("AggressiveFollow", self.params.get_default_value("AggressiveFollow")))
             default_curve = [low + (high - low) * min(speed * MPH_TO_MPS / 25.0, 1.0)
                              for speed in FOLLOWING_SPEEDS_MPH]
           for index, speed in enumerate(range(0, 91, 10)):
@@ -1529,6 +1538,8 @@ class FeatureSettingsOwner:
       return apply_cruise(self, request)
     if key.startswith("conditional:"):
       return self.conditional.apply(request)
+    if key in CURVE_EXTRA_KEYS:
+      return apply_curve_extra(self, request)
     if key in CURVE_ACTION_KEYS:
       if not request.confirmation or request.value != "confirm" or not request.vehicle_fingerprint:
         return False
@@ -1538,9 +1549,10 @@ class FeatureSettingsOwner:
       if not authorized():
         return False
       learning = learning_snapshot(self.params)
+      eligible = learning.resettable if key == "curve_reset" else learning.pretrainable
       if (not learning.readable or learning.sources != request.dependencies or
           learning.sources[0][1] != request.expected or
-          not learning.resettable):
+          not eligible):
         return False
       result = apply_learning(self.params, key, request.dependencies, authorized=authorized)
       return result.committed and result.reason == "saved"
