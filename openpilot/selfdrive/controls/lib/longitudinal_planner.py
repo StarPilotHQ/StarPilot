@@ -7,6 +7,7 @@ import numpy as np
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
+from opendbc.car.ford.values import FORD_EV_CARS
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.gm.values import NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile
@@ -57,6 +58,9 @@ from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 
 A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
+# Natural Ford ICE non-WOT acceleration envelope so 10R60/10R80 TCMs upshift cleanly without WOT shift-hold
+_FORD_ICE_ACCEL_BP = np.array([0.0, 4.5, 9.0, 15.0, 25.0, 40.0])
+_FORD_ICE_ACCEL_VALS = np.array([1.35, 1.50, 1.40, 1.20, 0.95, 0.70])
 J_CRUISE_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2
@@ -162,6 +166,10 @@ class LongitudinalPlanner:
     self.dt = dt
     self.clock_ns = clock_ns
     self.allow_throttle = True
+    self.ford_ice_accel_cap = bool(
+      getattr(CP, 'brand', '') == 'ford' and bool(getattr(CP, 'openpilotLongitudinalControl', False)) and
+      getattr(CP, 'carFingerprint', '') not in FORD_EV_CARS
+    )
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.gentle_curve_slowdown = True
@@ -236,6 +244,8 @@ class LongitudinalPlanner:
       sm['carState'].leftBlinker or sm['carState'].rightBlinker)
     faster_takeoffs = bool(faster_lead_takeoff and not model_y_no_lead_takeoff and not model_y_turn_takeoff)
     accel_ceiling = TAKEOFF_ACCEL_MAX if faster_takeoffs else ACCEL_MAX
+    if self.ford_ice_accel_cap:
+      accel_ceiling = min(accel_ceiling, float(np.interp(max(0.0, sm['carState'].vEgo), _FORD_ICE_ACCEL_BP, _FORD_ICE_ACCEL_VALS)))
     if self.max_accel_override is not None:
       accel_ceiling = min(accel_ceiling, self.max_accel_override)
     sample_now_ns = self.clock_ns() if now_ns is None else now_ns
