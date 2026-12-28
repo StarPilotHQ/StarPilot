@@ -148,9 +148,9 @@ export const ExperimentalNavigationPanel = {
               <div><h2>Map for your area</h2><p>The navigation model needs it to follow your route. Download each state, province or country you drive in.</p></div></div>
             <div class="gx-step__body"><NavModelMapsPanel embedded :mode="mode" :unauthorized="unauthorized" @update="maps = $event" /></div>
           </li>
-          <li class="gx-card gx-step" :class="{ 'gx-step--done': setup.blindSpot }">
-            <div class="gx-step__head"><span class="gx-step__num"><i v-if="setup.blindSpot" class="bi bi-check-lg" role="img" aria-label="Done"></i><template v-else>4</template></span>
-              <div><h2>Blind spot sensors</h2><p>{{ setup.blindSpot ? 'Found. When you signal for a lane your route needs, StarPilot checks them before it moves over.' : 'Optional. None found on this car, so nothing watches the next lane for you. When your route needs a lane, check that it is clear before you signal. StarPilot can start moving over once you do. If it does not, nudge the wheel.' }}</p></div></div>
+          <li class="gx-card gx-step">
+            <div class="gx-step__head"><span class="gx-step__num"><i class="bi bi-info-lg" aria-hidden="true"></i></span>
+              <div><h2>Route lane changes</h2><p>{{ setup.blindSpot ? 'When StarPilot asks you to move over, signal. It checks your blind spot sensors and can then start the lane change. If it does not, nudge the wheel.' : 'When StarPilot asks you to move over, check that the lane is clear, then signal. It can then start the lane change. If it does not, nudge the wheel. No blind spot sensors were found on this car, so nothing else watches that lane.' }}</p></div></div>
           </li>
         </ol>
       </template>
