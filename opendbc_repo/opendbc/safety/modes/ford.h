@@ -114,8 +114,6 @@ static const CurvatureSteeringLimits FORD_STEERING_LIMITS = {
 #define BP_HOST_LAT_ALLOWED() lateral_controls_allowed()
 // cppcheck-suppress misra-c2012-20.1; needs the Ford constants defined above
 #include "opendbc/bluepilot_lateral/safety/ford.h"
-// cppcheck-suppress misra-c2012-20.1; needs Ford and BP lateral constants defined above
-#include "opendbc/safety/modes/ford_stratosphere.h"
 
 // Transit 0x3CA has 0.000005 rad/m per raw step and runs at 33 Hz. Keep its
 // command history separate from the inactive 0x3D3 heartbeat at 20 Hz.
@@ -354,9 +352,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     unsigned int raw_path_offset = (msg->data[5] << 2) | (msg->data[6] >> 6);
 
     bool violation = false;
-    if (ford_stratosphere_100hz) {  // Stratosphere: 100 Hz CD6 lateral safety
-      violation = ford_stratosphere_lmc_tx(raw_curvature, raw_curvature_rate, raw_path_offset, raw_path_angle, steer_control_enabled);
-    } else if (ford_bp_lateral) {  // BluePilot: 4-signal lateral
+    if (ford_bp_lateral) {  // BluePilot: 4-signal lateral
       violation = ford_bp_lmc_tx(false, raw_curvature, raw_curvature_rate, raw_path_offset, raw_path_angle, steer_control_enabled);
     } else {
       // These signals are not yet tested with the current safety limits
@@ -624,7 +620,6 @@ static safety_config ford_init(uint16_t configured_param) {
   if (ford_bp_init(bp_param)) {
     ford_bp_append_pinion_rx(&ret, ford_rx_workspace);
   }
-  ford_stratosphere_init(configured_param, ford_lka_steering, ford_canfd);
   return ret;
 }
 
