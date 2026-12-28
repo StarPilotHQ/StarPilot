@@ -175,7 +175,27 @@ def compatibility(paths, delta):
 
 
 def development_file(path):
-  return "/tests/" in path or Path(path).name.startswith("test_") or path.startswith("tools/diagnostics/")
+  return ("/tests/" in path or "/test/" in path or Path(path).name.startswith("test_") or
+          path.startswith(("tools/diagnostics/", "tests/", "test/", ".github/", ".vscode/", "docs/", "ci-results/")) or
+          Path(path).name in {".gitignore", ".gitattributes", ".editorconfig", "Jenkinsfile"})
+
+
+def relocated_paths(repo, base, target, paths):
+  # Earlier releases kept source directories at the root, with links under openpilot/.
+  roots = {p.split("/", 1)[0] for p in paths} & {"cereal", "common", "selfdrive", "starpilot", "system"}
+  if not roots or base == target:
+    return set()
+
+  def trees(commit):
+    names = sorted(roots | {"openpilot/" + name for name in roots})
+    return set(git(repo, "ls-tree", "-d", "--name-only", commit, "--", *names).decode().splitlines())
+
+  old, new = trees(base), trees(target)
+  moved = {name for name in roots if name in old and "openpilot/" + name not in old and "openpilot/" + name in new}
+  result = {p for p in paths if p.split("/", 1)[0] in moved}
+  if any("openpilot/" + p in paths for p in result):
+    raise ValueError("The module contains both the old and new path for the same file")
+  return result
 
 
 def export(repo, base, tip, output, *, runtime_only=False):
@@ -259,16 +279,23 @@ def compose(repo, modules, target, output, *, checkout=None):
           raise ValueError(f"Invalid deletion {p}")
         paths.add(p)
         index("module", "update-index", "--force-remove", "--", p)
-      patch = index("module", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--binary", "--full-index", base, "--")
+      moved = relocated_paths(repo, base, target, paths)
       status, reasons = compatibility(paths, changed(repo, base, target))
       try:
-        index("combined", "apply", "--cached", "--3way", "--whitespace=nowarn", "-", data=patch)
+        for group, options in ((paths - moved, []), (moved, ["--directory=openpilot"])):
+          if not group:
+            continue
+          patch = index("module", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--cached", "--binary", "--full-index",
+                        base, "--", *sorted(group))
+          if patch:
+            index("combined", "apply", "--cached", "--3way", "--whitespace=nowarn", *options, "-", data=patch)
       except subprocess.CalledProcessError as e:
         unmerged = index("combined", "ls-files", "--unmerged", "-z").decode().split("\0")
         paths = sorted({line.split("\t", 1)[1] for line in unmerged if line})
         reason = ", ".join(paths) or e.stderr.decode(errors="replace")[-1024:]
         raise ValueError(f"Module conflict in {directory.name}: {reason}") from e
-      reports.append({"module": directory.name, "status": status, "changes": reasons[:30]})
+      reports.append({"module": directory.name, "status": status, "changes": reasons[:30],
+                      **({"relocated": {p: "openpilot/" + p for p in sorted(moved)}} if moved else {})})
     merged = index("combined", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--binary", "--full-index", target, "--")
     if output is not None:
       with output.open("xb") as file:

@@ -118,3 +118,36 @@ class TestSourceBuild(TestCase):
     with self.assertRaisesRegex(ValueError, "custom.capnp.*one.py"):
       source.pack_port(self.repo, [a, b], dest, meta, ["DODGE_INTREPID_2003"], True, [])
     self.assertFalse(dest.exists())
+
+  def test_old_tree_uses_three_way_merge_on_current_paths(self):
+    env = dict(os.environ, GIT_INDEX_FILE=str(self.root / "tree-index"))
+
+    def snapshot(path, contents):
+      source.git(self.repo, "read-tree", self.base, env=env)
+      blob = source.git(self.repo, "hash-object", "-w", "--stdin", data=contents.encode()).decode().strip()
+      source.git(self.repo, "update-index", "--add", "--cacheinfo", "100644", blob, path, env=env)
+      tree = source.git(self.repo, "write-tree", env=env).decode().strip()
+      return source.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit-tree", tree, "-p", self.base, "-m", "Fixture").decode().strip()
+
+    path = "selfdrive/ui/layout.py"
+    current = "openpilot/" + path
+    before = "version = 1\n\n\n\ncolor = 1\n"
+    old = snapshot(path, before)
+    target = snapshot(current, before.replace("version = 1", "version = 2"))
+    layer = self.module("layer", path, before.replace("color = 1", "color = 3"))
+    (layer / "module.json").write_text(json.dumps({"base": old}))
+    (layer / "files/one.py").write_text("value = 8\n")
+    report = source.build(self.repo, [layer], target, self.output)
+    self.assertEqual(report["modules"][0]["relocated"], {path: current})
+    self.assertEqual((self.output / current).read_text(), "version = 2\n\n\n\ncolor = 3\n")
+    self.assertFalse((self.output / path).exists())
+    self.assertEqual((self.output / "one.py").read_text(), "value = 8\n")
+    conflict = snapshot(current, before.replace("color = 1", "color = 9"))
+    with self.assertRaisesRegex(ValueError, current):
+      source.compose(self.repo, [layer], conflict, None)
+    duplicate = layer / "files" / current
+    duplicate.parent.mkdir(parents=True)
+    duplicate.write_text(before)
+    with self.assertRaisesRegex(ValueError, "both the old and new"):
+      source.compose(self.repo, [layer], target, None)
