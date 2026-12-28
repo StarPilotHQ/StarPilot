@@ -1,6 +1,8 @@
 #include <getopt.h>
 
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
@@ -19,9 +21,11 @@
 
 #include "json11/json11.hpp"
 
+#include "common/hardware/hw.h"
 #include "common/prefix.h"
 #include "common/timing.h"
 #include "tools/replay/consoleui.h"
+#include "tools/replay/download_cache.h"
 #include "tools/replay/replay.h"
 #include "tools/replay/util.h"
 
@@ -329,6 +333,13 @@ int main(int argc, char *argv[]) {
       std::cerr << "Machine replay failed: " << error.what() << '\n';
       return 2;
     }
+  }
+
+  // Set up the child processes' cache before starting any replay threads.
+  ReplayDownloadCache cache;
+  if (!Hardware::PC() && !cache.init("/data")) {
+    std::cerr << "Cannot create replay cache under /data: " << strerror(errno) << '\n';
+    return 1;
   }
 
   std::unique_ptr<OpenpilotPrefix> op_prefix;
