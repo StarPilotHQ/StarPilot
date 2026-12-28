@@ -721,6 +721,14 @@ class TestOnroadAxes(unittest.TestCase):
           self.ui.sm['selfdriveState'].experimentalMode = live
           self.assertEqual(sidebar._cue_name(self.state(False, False)), expected, (choice, baseline, gear, live))
 
+  def test_chill_moon_waits_until_end_to_end_is_left(self):
+    sidebar = MiciSidebarWidgets(Mock())
+    self.ui.params.put_bool('ChillMode', True, block=True)
+    self.adapter.invalidate_appearance()
+    for live, expected in ((True, 'gibbous'), (False, 'chill')):
+      self.ui.sm['selfdriveState'].experimentalMode = live
+      self.assertEqual(sidebar._cue_name(self.state(False, False)), expected)
+
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True

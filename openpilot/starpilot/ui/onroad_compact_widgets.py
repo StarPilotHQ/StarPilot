@@ -210,7 +210,7 @@ class RailMotion:
   """Operation Redshift. Only the live Small UI moves. Galaxy keeps the expanded editing geometry."""
 
   def __init__(self):
-    self.drive = self.mode = self.personality = self.speed = None
+    self.drive = self.mode = self.personality = self.speed = self.moon = None
     self.holding = self.open = False
     self.until = self.started = -math.inf
     self.rail = self.pair = self.from_rail = self.from_pair = 64.
@@ -239,6 +239,10 @@ class RailMotion:
     if ((speed is not None and speed != self.speed) or (self.mode is not None and mode != self.mode) or
         (self.personality is not None and state.personality != self.personality) or (self.holding and not hold)):
       self.until = now + 5.
+    if cue in ('chill', 'gibbous'):
+      if self.moon is not None and cue != self.moon:
+        self.until = now + 5.
+      self.moon = cue
     self.mode, self.speed, self.personality, self.holding = mode, speed, state.personality, hold
     show = hold or now < self.until
     if show != self.open:

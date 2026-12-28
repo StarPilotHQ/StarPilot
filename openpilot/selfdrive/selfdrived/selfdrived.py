@@ -26,6 +26,7 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 from openpilot.starpilot.gps.source import observation as gps_observation
+from openpilot.starpilot.longitudinal.chill_mode import chill_selected, leaving_end_to_end_blocked
 
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import CalibratedDynamics, PoseCalibrator
@@ -2936,7 +2937,10 @@ class SelfdriveD:
   def refresh_saved_driving_mode(self, now_ns: int):
     # Safe Mode keeps the existing conservative longitudinal fallback.
     safe, readable = read_saved(self.params, 'SafeMode', 8)
-    self.requested_experimental_mode = readable and safe in (None, b'0') and experimental_available(self.CP)
+    available = readable and safe in (None, b'0') and experimental_available(self.CP)
+    chill = chill_selected(self.params) and not leaving_end_to_end_blocked(
+      end_to_end=self.requested_experimental_mode, engaged=self.enabled, v_ego=self.CS_prev.vEgo)
+    self.requested_experimental_mode = available and not chill
 
   def _refresh_chestnut_status(self) -> None:
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")

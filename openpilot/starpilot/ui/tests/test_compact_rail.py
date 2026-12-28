@@ -124,3 +124,16 @@ def test_moved_stack_uses_nearest_edge_and_tracks_taps(x):
   assert m.personality_target((0, 0, 0, 0)) == (x, 146, x + 60, 226)
   m.update(state, 'green', 'chill', 6)
   assert m.personality_target((0, 0, 0, 0)) is None
+
+
+def test_mode_switch_shows_the_new_moon_for_five_seconds():
+  m, state = RailMotion(), drive()
+  m.track(state, 'engaged', 'gibbous', 0.)
+  m.track(state, 'engaged', 'gibbous', 10.)
+  assert not m.open
+  m.track(state, 'engaged', 'chill', 11.)
+  assert m.open
+  m.track(state, 'engaged', 'chill', 15.9)
+  assert m.open
+  m.track(state, 'engaged', 'chill', 16.1)
+  assert not m.open

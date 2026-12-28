@@ -30,6 +30,7 @@ from openpilot.starpilot.aol.wire import INTENT_SERVICE, decode_intent
 from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner, experimental_available
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
+from openpilot.starpilot.longitudinal.chill_mode import KEY as CHILL_KEY
 from openpilot.starpilot.longitudinal.profile_runtime import read_traffic_settings
 from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_offroad, host_parked
 from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_mode
@@ -367,6 +368,7 @@ class RuntimeSnapshotAdapter:
     self._saved_e2e: bool | None = None
     self._conditional_read_ns: int | None = None
     self._saved_safe_mode = False
+    self._saved_chill = False
     self._display_cp = None
     self._lateral_display_supported = False
     self._longitudinal_display_supported = False
@@ -506,6 +508,7 @@ class RuntimeSnapshotAdapter:
       self._turn_initiation = _flag(self.ui_state.params, "AutomaticTurnInitiation")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       self._saved_safe_mode = _flag(self.ui_state.params, "SafeMode")
+      self._saved_chill = _flag(self.ui_state.params, CHILL_KEY)
       try:
         raw, readable = read_saved(self.ui_state.params, "SLCOffsetSchedule", offset_document.MAX_DOCUMENT_BYTES)
         offsets = offset_document.decode(raw) if readable and raw is not None else None
@@ -518,7 +521,7 @@ class RuntimeSnapshotAdapter:
     ui, params = self.ui_state, self.ui_state.params
     if getattr(ui, "replay_clock", None) is None:
       self._conditional_choice = ModeChoice.STOCK
-      self._saved_e2e = experimental_available(ui.CP) and not self._saved_safe_mode
+      self._saved_e2e = experimental_available(ui.CP) and not self._saved_safe_mode and not self._saved_chill
     elif (self._conditional_read_ns is None or now_ns < self._conditional_read_ns or
         now_ns - self._conditional_read_ns >= 1_000_000_000):
       # A route with no recorded preference must not acquire the live Automatic default.
@@ -1027,7 +1030,7 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=False,
-                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e,
+                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e or observed_experimental,
                          e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
                          extra_boost_active=extra_boost_valid and extra_boost >= .08,
                          extra_boost_mps2=extra_boost if (extra_boost_valid and display_car_valid and

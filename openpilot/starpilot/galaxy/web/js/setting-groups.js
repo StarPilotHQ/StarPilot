@@ -24,7 +24,7 @@ const CARDS = {
   profiles: [
     card("stopping", "Stopping", "bi-sign-stop", ["ForceStops", "AutoResumeStopSigns", "ForceStopDistanceOffset", "conditional:cem:stop_lights",
       "conditional:cem:model_stop_s", "profile:stopped_gap"]),
-    card("feel", "Driving Feel", "bi-speedometer", ["LeadApproachBuffer", "FasterLeadTakeoff", "ConvergeToSetSpeed", "CoastDownhills",
+    card("feel", "Driving Feel", "bi-speedometer", ["ChillMode", "LeadApproachBuffer", "FasterLeadTakeoff", "ConvergeToSetSpeed", "CoastDownhills",
       "DownhillSpeedSurplus", "LowSpeedCruiseOnSet", "DisengageOnAccelerator"]),
     card("presets", "Global Presets", "bi-graph-up-arrow", ["profile:global_acceleration", "profile:global_braking"]),
     card("planner", "Planner Overrides", "bi-gear-wide-connected", ["UseStarPilotLongitudinalPlanner", "CustomPersonalities",

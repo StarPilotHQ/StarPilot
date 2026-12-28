@@ -6,7 +6,7 @@ from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.wheel_actions import (
-  ACTIONS, ACTION_VALUES, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, RETIRED_MODE_ACTION, SCREEN_OFF_ACTION,
+  ACTIONS, ACTION_VALUES, CHILL_ACTION, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, RETIRED_MODE_ACTION, SCREEN_OFF_ACTION,
   button_reported, eligible, paddle_bookmark_available,
 )
 from openpilot.starpilot.saved_document import commit_exact
@@ -86,7 +86,7 @@ class WheelFeature:
       return ()
     codes = {0, 8, 11, 12, 13, SCREEN_OFF_ACTION}
     if self.owner.longitudinal_available():
-      codes.update((1, 2, 10, 14))
+      codes.update((1, 2, 10, 14, CHILL_ACTION))
       codes.add(6)
     if lateral_supported(cp):
       codes.add(7)
