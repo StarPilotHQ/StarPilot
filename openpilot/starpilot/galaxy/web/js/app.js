@@ -15,6 +15,7 @@ import { bootScreenMode, dismissBootScreen, showBootScreen, showRestartScreen } 
 import { GxNotice } from "./notice.js"
 import { createApp, reactive, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
 import { route, navigate, navigateBack, ensureBackEntry, setRouteLeaveGuard, startRouter } from "./router.js"
+import { loadStarBoard, applyStarBoard } from "./starboard.js"
 import { loadCatalog } from "./startup.js"
 window.addEventListener("beforeinstallprompt", rememberInstallPrompt)
 installDisclosureMotion()
@@ -99,8 +100,13 @@ const authState = reactive({ status: "checking", error: "", localAccess: false, 
 const authForm = reactive({ password: "" })
 const auth = new LocalAuth({ publish: (update) => {
   Object.assign(authState, update)
-  if (update.status === "authenticated") prefetchSettingsPages(() => auth.expired())
-  else if (["login", "gateway_login", "setup_required", "unavailable", "checking"].includes(update.status)) clearSettingsPages()
+  if (update.status === "authenticated") {
+    prefetchSettingsPages(() => auth.expired())
+    loadStarBoard()
+  } else if (["login", "gateway_login", "setup_required", "unavailable", "checking"].includes(update.status)) {
+    clearSettingsPages()
+    applyStarBoard(null)
+  }
   if (update.status === "unavailable") scheduleReconnect()
 } })
 

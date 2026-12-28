@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
-from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git
+from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_text
 from openpilot.starpilot.software import zerog_compat as compat
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
@@ -81,8 +81,9 @@ def supported(path, firmware):
   if not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", part) for part in path.split("/")):
     return False
   if path.startswith((DBC + "/car/", DBC + "/dbc/")):
-    return path.endswith((".py", ".toml", ".dbc"))
-  if controller(path) or path == DBC + "/can/dbc.py" or re.fullmatch(r"openpilot/starpilot/car/[a-z0-9_]+/[a-zA-Z0-9_]+[.]py", path):
+    return path.endswith((".py", ".toml", ".dbc", ".json", ".csv"))
+  if controller(path) or path == DBC + "/can/dbc.py" or re.fullmatch(
+      r"openpilot/starpilot/car/[a-z0-9_]+/(?:[a-zA-Z0-9_]+[.]py|[a-zA-Z0-9_][a-zA-Z0-9_.-]*[.](?:json|csv|toml))", path):
     return True
   return firmware and (path == BOARD_MAIN or bool(re.fullmatch(DBC + r"/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path)))
 
@@ -266,8 +267,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
                 "Port replacement base changed")
       raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
-      require(b"\0" not in raw, "Source files must be text")
-      raw.decode("utf-8")
+      validate_text(name, raw)
       if name == BOARD_MAIN:
         check_board_startup(path.read_bytes(), raw)
       path.parent.mkdir(parents=True, exist_ok=True)
@@ -320,6 +320,15 @@ def write_state(root, state):
   sync_dir(root)
 
 
+def restore_layers(state):
+  from openpilot.starpilot.galaxy.zerog import resolve
+  broken = compat.relationship_issues(state["installed"])
+  for item in state["installed"]:
+    if (item["source"], item["id"]) in broken:
+      item["enabled"] = False
+  state["active"] = resolve(state["installed"])
+
+
 def activate(root):
   """Called by the trusted launcher before manager or any port imports."""
   if safe_mode(root):
@@ -328,10 +337,9 @@ def activate(root):
   # The launcher runs before manager applies any pending provider change.
   blocked = [i for i in state["installed"] if i["enabled"] and not i.get("slot") and not provider_ready(i)]
   if blocked:
-    from openpilot.starpilot.galaxy.zerog import resolve
     for package in blocked:
       package["enabled"] = False
-    state["active"] = resolve(state["installed"])
+    restore_layers(state)
     state.setdefault("native", {})["message"] = "ZeroG disabled modules that require Konik."
     write_state(root, state)
   item = selected(state)
@@ -363,6 +371,9 @@ def activate(root):
       state["installed"][state["installed"].index(item)] = good
     else:
       item["enabled"] = False
+    restore_layers(state)
+    if good and not good["enabled"]:
+      good = fallback = None
     restored = "the previous port" if good else "original StarPilot vehicle support"
     state["native"] = {"good": good, "message": f"{reason}. Restored {restored}."}
     write_state(root, state)

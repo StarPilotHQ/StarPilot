@@ -3,12 +3,8 @@
     "host": "github",
     "project": "firestar5683/ZeroG",
     "branch": "main",
-    "commit": "7861a739f7aad08fa0da7b22cc69748d8af56d93",
+    "commit": "9d659062d34732d255fe2c5d53886562ebc23028",
     "packages": {
-      "crayon-catastrophe": {
-        "version": "1.1.0",
-        "sha256": "5c7d482d280091af965cf34c1abf52a4916cec69faadaf0ad4a035192ddd37f7"
-      },
       "dodge-intrepid": {
         "version": "1.0.0",
         "sha256": "e0a5052f5cbf5f8ae02311e0168c0c8dd9bfbdeae17b6aa95e15bd32098625cc",
@@ -23,6 +19,10 @@
       "sad-trombone": {
         "version": "1.0.2",
         "sha256": "2338d27073336fe0ebd0d8e79c34a93e06f3e5eb0b217bc89c2b79087da27ed2"
+      },
+      "starboard": {
+        "version": "1.0.0",
+        "sha256": "f53ef7bad3fc2a2a9d554ec234d46898088cea9a533dc5ff59f9aca457832539"
       }
     }
   }

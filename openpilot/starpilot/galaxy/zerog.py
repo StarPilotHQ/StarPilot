@@ -144,6 +144,9 @@ def settings_schema(rows):
 
 def module_rows(item):
   rows = item.get("settings", [])
+  if "starboard" in item:
+    from openpilot.starpilot.galaxy import starboard
+    return [*rows, *starboard.rows(item["starboard"])]
   if "sticker.png" in item["assets"]:
     return [*rows, {"id": "showSticker", "label": "Show sticker", "type": "toggle", "default": True,
                     "description": "Keep the theme colors when the sticker is off."}]
@@ -183,6 +186,12 @@ def package(source, item):
     require(all(re.fullmatch(SLUG, p) for p in path.split("/")) and path not in paths, "Invalid or duplicate file path")
     paths.add(path)
     require(re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) and type(f["size"]) is int and 0 <= f["size"] <= LIMITS.get(path, 64 << 20))
+  depends = item.get("depends", {})
+  conflicts = item.get("conflicts", [])
+  require(type(depends) is dict and type(conflicts) is list and len(depends) + len(conflicts) <= 24 and
+          all(type(k) is str and re.fullmatch(SLUG, k) and k != module for k in [*depends, *conflicts]) and
+          all(type(v) is str and len(v) <= 48 and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?", v) for v in depends.values()) and
+          len(set(conflicts)) == len(conflicts) and not depends.keys() & set(conflicts), "Invalid package dependencies or conflicts")
   tested = item.get("testedOn", [])
   require(type(tested) is list and len(tested) <= 32 and
           all(type(v) is str and len(v) <= 24 and re.fullmatch(r"[1-9][0-9]*[.][0-9]+[.][0-9]+", v) for v in tested) and
@@ -207,6 +216,16 @@ def package(source, item):
     require(re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
     changes = ["Track changes only. No code installed."]
     kind = "Source"
+  if "starboard" in item:
+    from openpilot.starpilot.galaxy import starboard
+    require(kind == "Theme" and payload == {"theme.json"} and len(encode(item["starboard"])) <= 32768,
+            "StarBoard requires a standalone theme and up to 32 KB of styles")
+    try:
+      board = starboard.validate(item["starboard"])
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+      raise Invalid("Invalid StarBoard style") from exc
+    settings_schema([*settings, *starboard.rows(board)])
+    changes = ["StarBoard", f'{len(board["styles"])} styles', "Panels, road and widgets"]
   if "port" in item:
     require(kind == "Source" and experimental and not deleted, "External ports require experimental source without deletions")
     try:
@@ -222,15 +241,19 @@ def package(source, item):
       changes.append("Changes Panda board startup")
     if item["port"]["dashcam"]:
       changes.append("Dashcam Mode only")
+  changes.extend(f"Requires {name} {version}" for name, version in depends.items())
+  changes.extend(f"Conflicts with {name}" for name in conflicts)
   host = source["host"]
   prefix = "tree" if host == "github" else "-/tree"
   url = f'https://{host}.com/{source["project"]}/{prefix}/{source["commit"]}/modules/{module}'
   return {"manifest": digest(encode(item)), "id": module, "name": label(item["name"]), "author": label(item["author"]),
           "description": label(item["description"], 600),
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
+          **({"depends": depends} if depends else {}), **({"conflicts": conflicts} if conflicts else {}),
           **({"testedOn": tested} if tested else {}),
           "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
           **({"requiredProvider": item["requiredProvider"]} if "requiredProvider" in item else {}),
+          **({"starboard": item["starboard"]} if "starboard" in item else {}),
           **({"port": item["port"]} if "port" in item else {}),
           "deleted": deleted, "requires": requires,
           "changes": changes, "files": files, "kind": kind, "url": url, "size": sum(f["size"] for f in files), "base": base,
@@ -281,10 +304,11 @@ def catalog(host, project, branch, get, *, approval=None):
 
 def read_catalog(source, index, get):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
-  require(index["format"] == 3 or not any("port" in m for m in modules), "External ports need catalog format 3")
+  require(index["format"] >= 4 or not any("depends" in m or "conflicts" in m for m in modules), "Package relationships need catalog format 4")
+  require(index["format"] >= 3 or not any("port" in m for m in modules), "External ports need catalog format 3")
   require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
   source["name"] = label(index["name"])
   source["packages"] = [package(source, item) for item in modules]
@@ -345,10 +369,22 @@ def lookup(rows, key, source=None):
   raise Invalid("Package or source changed. Reload ZeroG.")
 
 
+def check_packages(installed):
+  problems = compat.relationship_issues(installed)
+  for item in installed:
+    if reason := problems.get((item.get("source"), item.get("id"))):
+      raise Invalid(f'{item["name"]} · {reason}')
+
+
 def resolve(installed):
+  check_packages(installed)
   result = {}
+  boards = []
   for item in installed:
     if item["enabled"]:
+      if "starboard" in item:
+        boards.append(item)
+        continue
       require(not result.keys() & item["assets"].keys(), "An enabled module already uses this theme or engage sound. Disable it first.")
       result.update(item["assets"])
       if "sticker.png" in item["assets"] and not item.get("settingValues", {}).get("showSticker", True):
@@ -356,6 +392,13 @@ def resolve(installed):
       if "vehicle.json" in item["assets"]:
         result["vehicle.json"] = dict(item["assets"]["vehicle.json"], platform="ZEROG_" + digest(encode(
           [item["source"], item["id"], item["assets"]["vehicle.json"]]))[:24])
+  if boards:
+    from openpilot.starpilot.galaxy import starboard
+    layers = starboard.layers(boards)
+    result["starboard"] = [v for v in layers if "accent" not in v]
+    for layer in layers:
+      if "accent" in layer:
+        result["starboardAccent"] = layer["accent"]
   return result
 
 
@@ -541,6 +584,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           if old_item and action != "rebuild":
             require(old_item["version"] != p["version"], "The publisher must change the version to update this package.")
             require((old_item["kind"] == "Source") == (p["kind"] == "Source"), "Module type changed. Review and uninstall the old copy first.")
+          check_packages([i for i in installed if i is not old_item] +
+                         [dict(p, source=sid, enabled=old_item["enabled"] if old_item else True)])
           if p["kind"] == "Port":
             if "port" in p:
               deadline = time.monotonic() + 180
@@ -560,13 +605,18 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
             raw = get(raw_url(source, f'modules/{p["id"]}/files/{path}'), f["size"])
             require(len(raw) == f["size"] and digest(raw) == f["sha256"], "Package integrity check failed")
             assets[path] = validate_asset(path, raw, root, allowed)
+          if p.get("starboard"):
+            first = p["starboard"]["styles"][0]
+            require(assets["theme.json"] == {k: v for k, v in first.items() if k != "name"}, "StarBoard fallback and first style differ")
+          position = len(installed)
           if old_item:
+            position = installed.index(old_item)
             installed.remove(old_item)
           require(len(installed) < 32)
-          installed.append(dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
+          installed.insert(position, dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
                                 enabled=old_item["enabled"] if old_item else True))
-          if values := module_values(installed[-1], old_item):
-            installed[-1]["settingValues"] = values
+          if values := module_values(installed[position], old_item):
+            installed[position]["settingValues"] = values
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
             message = "Port checks passed."
@@ -635,7 +685,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       item["settingValues"] = module_values(original, original)
       item["trusted"] = bool(trust.approval(item))
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
-    return {"safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),
+    return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state), "revision": digest(encode(state)),
             "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:

@@ -1,4 +1,4 @@
-import { ZeroGPage } from "./zerog.js"
+import { ZeroGPage, StarBoardPreview } from "./zerog.js"
 import { categoryBar } from "./controls-category-selector.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
@@ -493,7 +493,7 @@ export const ControlsSection = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { ZeroGPage, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
+  components: { ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Settings" },
@@ -933,7 +933,8 @@ export const SettingsPage = {
                   <span class="gx-note">{{pkg.owner}} · v{{pkg.version}} · {{pkg.enabled ? 'Enabled' : 'Disabled'}}</span>
                   <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="change">{{pkg.enabled ? 'Disable' : 'Enable'}}</button>
                 </div>
-                <GalaxySettingRow v-for="(row, i) in rows" :key="row.id" :row="row" :index="i" :disabled="locked"
+                <StarBoardPreview v-if="pkg.starboard" :pkg="pkg" :save="save" :locked="locked" />
+                <GalaxySettingRow v-for="(row, i) in rows" v-show="row.id !== 'sbStyle' || !pkg.starboard" :key="row.id" :row="row" :index="i" :disabled="locked"
                   :save-value="save" @reset-default="save(i, row.defaultValue)" />
               </ControlsSection>
             </ZeroGPage>

@@ -1696,6 +1696,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/zerog/appearance':
+        if self.require_session():
+          from openpilot.starpilot.zerog import active
+          self.json(200, {'accent': active().get('starboardAccent')})
       elif path == '/api/zerog':
         self.zerog_request()
       elif path == '/api/sounds':

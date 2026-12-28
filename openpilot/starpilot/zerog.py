@@ -105,9 +105,23 @@ def themed(document, root=ROOT):
   from openpilot.starpilot.ui.onroad_customization import validate_document
   try:
     theme = active(root).get("theme.json")
-    if not theme:
+    layers = active(root).get("starboard", [])
+    if not theme and not layers:
       return document
-    merged = validate_document({**document, **{k: theme[k] for k in ("palette", "widgetColors", "roadColors") if k in theme}})
+    merged = {**document, **{k: theme[k] for k in ("palette", "widgetColors", "roadColors") if theme and k in theme}}
+    for layer in layers:
+      if "palette" in layer:
+        merged["palette"] = {**merged["palette"], **layer["palette"]}
+      for key in ("roadColors", "widgetColors"):
+        if key not in layer:
+          continue
+        profiles = dict(merged[key])
+        for profile, overrides in layer[key].items():
+          if key == "widgetColors":
+            overrides = {name: {**profiles[profile].get(name, {}), **colors} for name, colors in overrides.items()}
+          profiles[profile] = {**profiles[profile], **overrides}
+        merged[key] = profiles
+    merged = validate_document(merged)
     if sticker := asset("sticker.png", root):
       merged["zeroGSticker"] = str(sticker)
     return merged

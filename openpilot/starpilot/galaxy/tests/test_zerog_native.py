@@ -389,3 +389,16 @@ assert not Path(drive_helpers.__file__).resolve().is_relative_to(Path.cwd())
 """
     subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root, check=True, timeout=20,
                    env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
+
+  def test_port_data_scopes_and_reader_errors(self):
+    for root in ["opendbc_repo/opendbc/car/dodge/", "opendbc_repo/opendbc/dbc/", "openpilot/starpilot/car/dodge/"]:
+      for name, content in [("calibration-v1.json", b'{"a":[1,2]}'), ("mapping.csv", b"key,value\nx,0\n"), ("model.toml", b"x=2")]:
+        self.assertTrue(native.supported(root + name, False))
+        native.validate_text(root + name, content)
+    for bad in ("../secret.json", "openpilot/common/params.json", "openpilot/starpilot/car/dodge/../file.csv",
+                "panda/board/table.json", "openpilot/starpilot/car/dodge/raw.bin"):
+      self.assertFalse(native.supported(bad, True))
+    for name, raw in [("a.json", b'{"a":2,"a":3}'), ("a.json", b"NaN"), ("b.toml", b"["), ("c.csv", b'"missing'),
+                      ("c.csv", b"\xff"), ("a.py", b"if !"), ("d.h", b"\0")]:
+      with self.assertRaisesRegex(ValueError, name):
+        native.validate_text(name, raw)

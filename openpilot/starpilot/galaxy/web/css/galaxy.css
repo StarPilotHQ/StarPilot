@@ -5157,6 +5157,33 @@
   .zg-tile { text-align:left; gap:8px; cursor:pointer; transition:background var(--motion-fast); }
   .zg-tile:hover { background:var(--glass-bg-hover); border-color:var(--primary); }
   .zg-tile strong { font-size:1.23rem; color:var(--on-surface); }
+  :root[data-starboard="active"] {
+    --primary: color-mix(in srgb, var(--starboard-accent) 65%, #fff);
+    --primary-hover: color-mix(in srgb, var(--primary) 76%, #fff);
+    --primary-container: color-mix(in srgb, var(--starboard-accent) 19%, transparent);
+    --primary-glow: color-mix(in srgb, var(--starboard-accent) 34%, transparent);
+    --on-primary: #101020;
+  }
+  :root[data-starboard="active"][data-theme="light"] {
+    --primary: color-mix(in srgb, var(--starboard-accent) 44%, #09091a);
+    --primary-hover: color-mix(in srgb, var(--primary) 82%, #050512);
+    --on-primary: #fff;
+  }
+  :root[data-starboard="active"] #galaxy-bg {
+    background-image: radial-gradient(ellipse at 15% 20%, var(--primary-container), transparent 57%),
+      radial-gradient(ellipse at 86% 73%, var(--primary-container), transparent 60%),
+      radial-gradient(circle at 75% 12%, var(--secondary-glow), transparent 46%);
+  }
+  .zg-board { width:100%; min-width:0; max-width:760px; align-self:center; margin-inline:auto; }
+  .zg-board svg { display:block; width:100%; height:auto; border-radius:16px; }
+  .zg-board--tile { margin-bottom:8px; }
+  .zg-board--tile svg { aspect-ratio:2.4; background:#0b1021; }
+  .zg-styles { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,96px),1fr)); gap:8px; margin:14px 0; }
+  .zg-styles button { display:flex; flex-direction:column; gap:6px; padding:10px 4px; align-items:center; border-radius:16px;
+    color:var(--on-surface); border:1px solid var(--glass-border); background:var(--surface-container); font:inherit; font-size:.88rem; cursor:pointer; }
+  .zg-styles button[aria-pressed=true] { border-color:var(--swatch); background:var(--base); color:var(--swatch); }
+  .zg-styles span { width:30px; height:30px; border-radius:100%; display:grid; place-items:center; background:var(--swatch); color:var(--base); }
+  .zg-styles button:hover { border-color:var(--swatch); }
   .zg-art,.zg-gallery { display:flex; border-radius:14px; overflow:auto; width:100%; margin-bottom:8px; background:radial-gradient(ellipse at bottom,#6336a5,#20194a); color:#c9baff; }
   .zg-art { aspect-ratio:2.4; align-items:center; justify-content:center; font-size:3rem; }
   .zg img { width:100%; min-width:100%; object-fit:contain; }

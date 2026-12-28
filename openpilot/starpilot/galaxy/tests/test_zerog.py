@@ -169,7 +169,7 @@ class TestZeroG(TestCase):
 
   def test_independent_theme_and_sound(self):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
-    self.assertEqual(packages["crayon-catastrophe"]["kind"], "Theme")
+    self.assertEqual(packages["starboard"]["kind"], "Theme")
     self.assertEqual(packages["sad-trombone"]["kind"], "Sound")
     self.assertEqual(packages["dodge-intrepid"]["kind"], "Port")
 
@@ -332,3 +332,50 @@ class TestZeroG(TestCase):
     self.assertEqual(set(runtime.active(self.root)), {"vehicle.json"})
     self.assertFalse(self.run_action()["installed"][-1]["enabled"])
     self.assertEqual(provider.configuration()["selected"], "comma")
+
+  def test_relationships_require_explicit_same_source_installs_and_atomic_changes(self):
+    index = zg.decode(self.data["zerog.json"])
+    index["format"] = 4
+    theme = zg.lookup(index["modules"], "test")
+    vehicle = zg.lookup(index["modules"], "vehicle")
+    theme["depends"] = {"vehicle": vehicle["version"]}
+    self.data["zerog.json"] = zg.encode(index)
+    self.run_action("refresh", source=self.source)
+    with self.assertRaisesRegex(zg.Invalid, "Requires vehicle"):
+      self.run_action("install", source=self.source, id="test")
+    self.run_action("install", source=self.source, id="vehicle")
+    self.run_action("install", source=self.source, id="test")
+    before = (self.root / "state.json").read_bytes()
+    for action in ("uninstall", "disable"):
+      with self.assertRaisesRegex(zg.Invalid, "Requires vehicle"):
+        self.run_action(action, source=self.source, id="vehicle")
+      self.assertEqual((self.root / "state.json").read_bytes(), before)
+    self.run_action("disable", source=self.source, id="test")
+    self.run_action("disable", source=self.source, id="vehicle")
+
+  def test_dependency_checks_include_chains_cycles_conflicts_and_rollback(self):
+    def package(key, **kwargs):
+      return dict(source="local", id=key, kind="Theme", name=key, enabled=True, assets={}, version="1.0.0", **kwargs)
+    a, b, c = package("a"), package("b", depends={"a": "1.0.0"}), package("c", depends={"b": "1.0.0"})
+    self.assertFalse(zg.compat.relationship_issues([a, b, c]))
+    for other in [dict(a, source="other"), dict(a, enabled=False), dict(a, version="2.0.0"), dict(a, kind="Source")]:
+      self.assertEqual(set(zg.compat.relationship_issues([other, b, c])), {("local", "b"), ("local", "c")})
+    with self.assertRaisesRegex(zg.Invalid, "Conflicts"):
+      zg.resolve([a, dict(b, conflicts=["a"])])
+    with self.assertRaises(zg.Invalid):
+      zg.resolve([dict(a, depends={"c": "1.0.0"}), b, c])
+    state = {"installed": [dict(a, enabled=False), b, c]}
+    zg.native.restore_layers(state)
+    self.assertFalse(any(p["enabled"] for p in state["installed"]))
+
+  def test_relations_are_validated_and_not_silently_dropped_by_old_clients(self):
+    index = zg.decode(self.data["zerog.json"])
+    source = self.state["sources"][-1]
+    item = zg.lookup(index["modules"], "test")
+    for invalid in [{"depends": {"test": "1.0.0"}}, {"depends": {"car": "latest"}}, {"conflicts": [1]},
+                    {"depends": {"other": "1.0.0"}, "conflicts": ["other"]}, {"conflicts": ["a", "a"]}]:
+      with self.assertRaises(zg.Invalid):
+        zg.package(source, {**item, **invalid})
+    item["conflicts"] = ["vehicle"]
+    with self.assertRaisesRegex(zg.Invalid, "format 4"):
+      zg.read_catalog(source, index, None)
