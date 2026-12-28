@@ -1,8 +1,9 @@
-"""Map overlay geometry (CPU) and rendering (STARPILOT_AUTO_GL_TEST=1 for a real GL context)."""
+"""Map overlay geometry (CPU) and rendering (STARPILOT_AUTO_GL_TEST=1 for pixel tests)."""
 
 import json
 import math
 import os
+import sys
 import time
 from collections import defaultdict
 import threading
@@ -17,14 +18,28 @@ from openpilot.starpilot.navigation.offline_roads import TileStore
 from openpilot.starpilot.navigation.road_tiles import (
   DATA_ZOOM, EXTENT, MAJOR, MINOR, MOTORWAY, STREET, TileKey, decode_road_tile, encode_road_tile, lat_lon, world_xy,
 )
-from openpilot.starpilot.ui.render_target import load_render_target
+from openpilot.starpilot.ui.render_target import load_render_target, software_readback
 from openpilot.starpilot.ui.onroad_map import (
   CAR_ANCHOR, HEADING_DEADBAND_DEG, MAX_TURN_DEG_S, ZOOM_FAST_M_PER_PX, ZOOM_SLOW_M_PER_PX, CanvasRequest, MapFix, MapInput, MapOverlay, TileReader,
   build_canvas, downsample_guidance, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
 )
 from openpilot.starpilot.system.starport.tests import test_gpu_nv12
+from openpilot.starpilot.ui.tests import test_render_target
 
-gl = test_gpu_nv12.gpu  # the shared GL context fixture, under this module's name
+gpu = test_gpu_nv12.gpu
+
+
+@pytest.fixture
+def gl(request):
+  """Raylib's macOS software renderer needs its own shape texture and framebuffer reader."""
+  if sys.platform == "darwin" and os.getenv("STARPILOT_AUTO_GL_TEST") == "1" and software_readback():
+    # The headless renderer has live framebuffers but no window. Let MapOverlay.close()
+    # release them after each render, just as it does with a native window.
+    with test_render_target.software_context() as renderer, patch.object(renderer, "is_window_ready", return_value=True):
+      yield renderer
+  else:
+    yield request.getfixturevalue("gpu")
+
 
 CENTER = (36.1147, -115.1728)
 
