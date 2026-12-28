@@ -1,9 +1,11 @@
 """Build an exact-release system package beside the running install. Only the launcher selects the new tree."""
 import hashlib
 from importlib import import_module
+import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, WEB_MANIFEST, check_board_startup, controller, development_file, generated, git, media_file
 
@@ -14,6 +16,7 @@ PROTECTED = ("openpilot/starpilot/software/", "openpilot/starpilot/zerog", "open
              "openpilot/common/version.py", "openpilot/common/basedir.py", "openpilot/common/prebuilt_manifest.py",
              "openpilot/selfdrive/pandad/", "opendbc_repo/opendbc/bluepilot_lateral/")
 LINKS = ("msgq", "opendbc", "rednose", "teleoprtc", "tinygrad", "jetlink")
+MODULE_API = "openpilot/starpilot/galaxy/module_api.py"
 MANAGER = "openpilot/system/manager/manager.py"
 
 
@@ -73,11 +76,12 @@ def check_processes(processes, changed):
   entries = {p.module for p in processes if getattr(p, "module", None)}
   for path in changed:
     name = path.removesuffix(".py").replace("/", ".")
-    if name in entries or controller(path):
+    if name in entries or controller(path) or path == MODULE_API:
       module = import_module(name)
       if Path(module.__file__).resolve() != Path.cwd() / path:
         raise ValueError("Wrong system package import for " + name)
-      if (name in entries or "/lib/" not in path) and not callable(getattr(module, "main", None)):
+      entry = "handle" if path == MODULE_API else "main"
+      if (name in entries or "/lib/" not in path) and not callable(getattr(module, entry, None)):
         raise ValueError("Missing process entry point for " + name)
 
 
@@ -123,3 +127,14 @@ def digest(directory):
       raise ValueError("Unexpected file in system build")
     sha.update(os.fsencode(path.relative_to(directory)) + b"\0" + path.lstat().st_mode.to_bytes(4, "big") + content)
   return sha.hexdigest()
+
+
+if __name__ == "__main__":
+  # A fresh worker for each request. Module errors must not take down the Galaxy server.
+  from openpilot.starpilot.galaxy.module_api import handle
+  directory = Path(sys.argv[1])
+  request = json.loads((directory / "input").read_bytes())
+  result = handle(request["action"], request["data"])
+  if type(result) is not dict:
+    raise ValueError("Expected a JSON object from the module")
+  (directory / "output").write_text(json.dumps(result, allow_nan=False))

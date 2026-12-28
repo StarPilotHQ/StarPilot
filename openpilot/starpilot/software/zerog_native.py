@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -133,7 +134,7 @@ def check_slot(root, item):
   return folder
 
 
-def run_child(args, cwd, env, allowed, timeout):
+def run_child(args, cwd, env, allowed, timeout, *, private=False):
   with tempfile.TemporaryFile() as log:
     with subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as process:
       try:
@@ -143,6 +144,8 @@ def run_child(args, cwd, env, allowed, timeout):
           require(time.monotonic() < end, "Port build timed out")
           time.sleep(.2)
         if process.returncode:
+          if private:
+            raise ValueError("Module request failed")
           log.seek(max(0, log.tell() - 1024))
           print(log.read().decode(errors="replace"), file=sys.stderr)
           raise ValueError("Port checks or Panda build failed. The previous install is unchanged.")
@@ -153,6 +156,40 @@ def run_child(args, cwd, env, allowed, timeout):
           except ProcessLookupError:
             pass
           process.wait()
+
+
+def module_request(payload, allowed, root=ROOT):
+  slot = os.environ.get("STARPILOT_ZEROG_SLOT", "")
+  require(re.fullmatch("[a-f0-9]{64}", slot), "No active system package")
+  folder = root / "ports" / slot
+  require(Path(__file__).resolve() == folder / "openpilot/starpilot/software/zerog_native.py", "Wrong system slot")
+  state = read_state(root)
+  item = selected(state)
+  good = state.get("native", {}).get("good") or {}
+  require(item and item["id"] == payload["id"] and slot == item["slot"] == good.get("slot") and
+          good.get("manifest") == item.get("manifest") and not state["native"].get("trial") and
+          approval(item).get("system") and provider_ready(item), "Module is not active")
+  path = zerog_system.MODULE_API
+  entry = next((f for f in item["files"] if f["path"] == path), None)
+  require(entry and (folder / path).resolve() == folder / path and
+          hashlib.sha256((folder / path).read_bytes()).hexdigest() == entry["sha256"], "Module handler changed or missing")
+
+  def ready():
+    return allowed() and not safe_mode(root)
+
+  with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    (directory / "input").write_text(json.dumps(payload, allow_nan=False))
+    env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": str(folder), "PYTHONNOUSERSITE": "1",
+           "STARPILOT_ZEROG_SLOT": slot, "STARPILOT_ZEROG_RELEASE": str(compat.REPO), "OPENBLAS_NUM_THREADS": "1"}
+    require(ready(), "Park and sign in to Galaxy")
+    run_child([sys.executable, "-B", "-m", zerog_system.__name__, tmp], folder, env, ready, 10, private=True)
+    output = directory / "output"
+    require(ready() and stat.S_ISREG(output.lstat().st_mode) and output.stat().st_size <= 256 * 1024, "Module response unavailable")
+    result = json.loads(output.read_bytes())
+    require(type(result) is dict, "Invalid module response")
+    json.dumps(result, allow_nan=False)
+    return result
 
 
 def preflight(platforms, dashcam, system=False, changed=()):

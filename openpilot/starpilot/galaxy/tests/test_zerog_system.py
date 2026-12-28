@@ -252,3 +252,42 @@ class TestSystemPackage(TestCase):
                       ("openpilot/starpilot/ui/card.jpg", data.getvalue()), ("openpilot/starpilot/ui/card.png", b"x" * (6 * 1024**2 + 1))):
       with self.assertRaises(ValueError):
         source.validate_payload(path, raw)
+
+  def test_module_worker_requires_confirmed_unchanged_slot(self):
+    from copy import deepcopy
+    import shutil
+
+    item = self.package()
+    item["slot"] = "c" * 64
+    folder = self.root / "ports" / item["slot"]
+    entry = folder / system.MODULE_API
+    entry.parent.mkdir(parents=True)
+    entry.write_text('def handle(action, data):\n  return {"action": action, "data": data}\n')
+    item["files"].append({"path": system.MODULE_API, "sha256": zg.digest(entry.read_bytes()), "size": entry.stat().st_size})
+    # Give the child just the worker and its import dependencies.
+    for module in (system, source, native):
+      dest = folder / Path(module.__file__).resolve().relative_to(Path.cwd())
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      shutil.copyfile(module.__file__, dest)
+    for package in ("openpilot", "openpilot/starpilot", "openpilot/starpilot/galaxy", "openpilot/starpilot/software"):
+      (folder / package / "__init__.py").touch()
+    state = {"sources": [], "installed": [item], "active": {}, "native": {"trial": item["slot"]}}
+    native.write_state(self.root, state)
+    request = {"id": item["id"], "action": "read", "data": {"count": 7}}
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=item["slot"]), \
+         mock.patch.object(native, "__file__", str(folder / "openpilot/starpilot/software/zerog_native.py")):
+      with self.assertRaisesRegex(ValueError, "not active"):
+        native.module_request(request, lambda: True, self.root)
+      state["native"] = {"good": deepcopy(item)}
+      native.write_state(self.root, state)
+      self.assertEqual(native.module_request(request, lambda: True, self.root), {"action": "read", "data": {"count": 7}})
+      with self.assertRaisesRegex(ValueError, "not active"):
+        native.module_request(dict(request, id="other"), lambda: True, self.root)
+      with self.assertRaisesRegex(ValueError, "Park"):
+        native.module_request(request, lambda: False, self.root)
+      entry.write_text("raise Exception()")
+      with self.assertRaisesRegex(ValueError, "changed"):
+        native.module_request(request, lambda: True, self.root)
+      runtime.request_safe_mode(self.root)
+      with self.assertRaisesRegex(ValueError, "not active"):
+        native.module_request(request, lambda: True, self.root)

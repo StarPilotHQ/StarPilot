@@ -238,6 +238,8 @@ def package(source, item):
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
     if item["port"].get("system"):
       changes[0] = "Complete StarPilot system build"
+      if native.zerog_system.MODULE_API in payload:
+        changes.append("Handles local Galaxy requests while parked")
       changes.append("Can change startup, services, settings and driving behavior for every vehicle")
     if any(native.controller(path) for path in payload):
       changes.append("Replaces shared driving code for all vehicles")
@@ -480,6 +482,16 @@ def clean(root, state):
   for file in root.iterdir():
     if re.fullmatch(r"[0-9a-f]{64}\.(json|wav|png)", file.name) and file.stem not in retained:
       file.unlink(missing_ok=True)
+
+
+def module_request(payload, allowed):
+  require(type(payload) is dict and set(payload) == {"id", "action", "data"} and type(payload["data"]) is dict and
+          all(type(payload[k]) is str and re.fullmatch(SLUG, payload[k]) for k in ("id", "action")), "Invalid module request")
+  require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
+  try:
+    return native.module_request(payload, allowed)
+  finally:
+    LOCK.release()
 
 
 def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False):
