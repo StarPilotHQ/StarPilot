@@ -5,15 +5,18 @@ import time
 GPS_SOURCES = {"gpsLocationExternal": "ublox", "gpsLocation": "qcomdiag", "starpilotCarState": "car", "phoneGps": "phone"}
 GPS_PRIORITY = {"gpsLocationExternal": 2, "gpsLocation": 2, "starpilotCarState": 1, "phoneGps": 0}
 WRAPPED_SOURCES = ("starpilotCarState", "phoneGps")
+NATIVE_SOURCES = ("gpsLocationExternal", "gpsLocation")
 MAX_HORIZONTAL_ACCURACY = 25.0
 GPS_MAX_AGE_NS = 2_500_000_000
 PHONE_MAX_AGE_NS = 10_000_000_000  # phones in the background send sparsely; keep the last fix this long
+DISAGREE_M = 25.  # the comma and a fresh, more accurate phone fix this far apart: the comma's fix is the wrong one
 SOURCE_SERVICES = {"phoneGps": "starpilotNavigation"}  # rides inside the navigation message
 GPS_SERVICES = tuple(dict.fromkeys(SOURCE_SERVICES.get(name, name) for name in GPS_SOURCES))
 # backup: phone only without comma or car GPS; comma: never the phone; phone: the phone whenever it has a fix.
 GPS_MODES = ("backup", "comma", "phone")
 SOURCE_NAMES = {"gpsLocationExternal": "comma", "gpsLocation": "comma", "starpilotCarState": "car", "phoneGps": "phone"}
 _mode: list = [-math.inf, "backup"]
+_overruled: list = [False]
 
 
 def gps_mode(now=None):
@@ -64,16 +67,47 @@ def observation(sm, service, now_ns):
     return None
 
 
+def _apart_m(native, phone):
+  """Metres between the two fixes, with the phone's moved along its heading to the comma's moment."""
+  (stamp, gps), (phone_stamp, at) = native, phone
+  latitude, longitude = float(at.latitude), float(at.longitude)
+  north = 6371007.2 * math.pi / 180
+  east = north * math.cos(math.radians(latitude))
+  speed, heading = float(getattr(at, "speed", math.nan)), bearing(at)
+  if math.isfinite(speed) and speed > 0 and heading is not None:
+    driven = speed * (stamp - phone_stamp) * 1e-9
+    latitude += driven * math.cos(math.radians(heading)) / north
+    longitude += driven * math.sin(math.radians(heading)) / max(east, 1.)
+  return math.hypot((float(gps.longitude) - longitude) * east, (float(gps.latitude) - latitude) * north)
+
+
+def phone_overrules(native, phone, now_ns):
+  """Without assistance data the comma's receiver can sit tens of metres off the road while claiming far better.
+  A fresh phone fix that claims better accuracy and lies well outside both claims is followed instead, until the
+  two agree again."""
+  try:
+    if native is None or phone is None or not 0 <= now_ns - phone[0] <= GPS_MAX_AGE_NS:
+      _overruled[0] = False
+      return False
+    claimed, phone_claimed = float(native[1].horizontalAccuracy), float(phone[1].horizontalAccuracy)
+    limit = max(DISAGREE_M, 2. * (claimed + phone_claimed))
+    apart = _apart_m(native, phone)
+    _overruled[0] = bool(phone_claimed < claimed and math.isfinite(apart) and apart > (limit / 2. if _overruled[0] else limit))
+  except (AttributeError, TypeError, ValueError, OverflowError):
+    _overruled[0] = False
+  return _overruled[0]
+
+
 def select_source(sm, now_ns, mode=None, phone_fix=None):
   """The chosen fix and where it came from: (comma|car|phone, (stamp, gps)), or None."""
   mode = mode or gps_mode()
   phone = None if mode == "comma" else phone_fix or observation(sm, "phoneGps", now_ns)
   if mode == "phone" and phone is not None:
     return "phone", phone
-  native = [fix for service in ("gpsLocationExternal", "gpsLocation")
-            if (fix := observation(sm, service, now_ns)) is not None]
+  native = [fix for service in NATIVE_SOURCES if (fix := observation(sm, service, now_ns)) is not None]
   if native:
-    return "comma", max(native, key=lambda fix: fix[0])
+    newest = max(native, key=lambda fix: fix[0])
+    return ("phone", phone) if mode != "comma" and phone_overrules(newest, phone, now_ns) else ("comma", newest)
   if (car := observation(sm, "starpilotCarState", now_ns)) is not None:
     return "car", car
   return ("phone", phone) if phone is not None else None

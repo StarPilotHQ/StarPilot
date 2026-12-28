@@ -67,7 +67,7 @@ export const CONTROL_CATEGORIES = Object.freeze([
   { id: "zerog", label: "ZeroG", icon: "bi-layers" },
   { id: "models", label: "Models", icon: "bi-cpu" },
   { id: "navigation", label: "Nav Settings", icon: "bi-map", cards: [
-    { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup"] },
+    { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"] },
   ] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", groups: ["vehicle"] },
   { id: "phone", label: "Phone", icon: "bi-phone", groups: ["phone"] },
@@ -760,6 +760,13 @@ export const SettingsPage = {
       if (row.path) (await import("./router.js")).navigate(row.path)
       else await this.openControl(row.page)
     },
+    async saveRow(index, value) {
+      const { id } = this.state.data.rows[index]
+      await this.feed.previewValue(index, value)
+      if (id === "NavAutoDrive" && value === "On" && this.feed.active &&
+          this.state.data?.rows.find((row) => row.id === id)?.value === "On")
+        (await import("./router.js")).navigate("/navigation/experimental")
+    },
     controlIcon,
     async openControl(page) {
       const paths = { ui_layout: "/theme_maker", appearance: "/appearance", vehicle: "/settings/vehicle" }
@@ -962,7 +969,7 @@ export const SettingsPage = {
                 </div>
               <GxCollapse><div v-if="card.open">
               <GxCollapse v-for="{ row, index, visible, parent } in card.entries" :key="rowKey(row, index)"><div v-show="visible" :inert="!visible" :class="{ 'gx-settings__child': nested(card, { parent }) }"><GalaxySettingRow :row="row" :index="index" :brief="settingBrief(row)"
-                :busy="busy" :disabled="!!state.error || !row.available" :save-value="(index, value) => feed.previewValue(index, value)" :test-alert="state.data.page === 'sounds' ? testAlert : null"
+                :busy="busy" :disabled="!!state.error || !row.available" :save-value="saveRow" :test-alert="state.data.page === 'sounds' ? testAlert : null"
                 @open="open" @review="(index, direction) => feed.preview(index, direction)" @reset-default="index => feed.resetDefault(index)" /></div></GxCollapse>
               <div v-if="card.jerkLink" class="gx-row">
                 <span class="gx-row__label">Jerk settings</span>

@@ -43,7 +43,7 @@ from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, is_personality_notice, manual_slc_confirmation, slc_action_occludes
 from openpilot.starpilot.ui.onroad_stopped_timer import duration_color, duration_text, timer_size
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
-from openpilot.starpilot.ui.onroad_navigation import NavigationCard
+from openpilot.starpilot.ui.onroad_navigation import NavigationCard, render_signal_prompt
 from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorites
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
@@ -231,6 +231,9 @@ class OnroadView:
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
       self._compact(state)
+    if prompt := state.signal_prompt:
+      size = self.fonts.profile.size if self.fonts.profile == Profile.COMPACT else self.projection_viewport or (state.viewport_width, 1080)
+      render_signal_prompt(self.fonts, prompt, state.metric, *size)
 
   def _sticker(self, state, width, height):
     path = state.customization.get("zeroGSticker")

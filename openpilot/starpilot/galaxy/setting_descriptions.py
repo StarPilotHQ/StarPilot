@@ -126,6 +126,8 @@ DESCRIPTIONS = {
   'ToyotaAutoHold': ('Holds the brakes after you press the brake for over one second at a complete stop ' +
     'with cruise main on and cruise disengaged. Press the accelerator to release.'),
   'GMPedalLongitudinal': 'Uses a detected compatible pedal interceptor for StarPilot acceleration control.',
+  'NavAutoDrive': ('Drives your route: steers through its turns, forks and exits, slows for them and prompts lanes and signals. ' +
+    'Adds navigation driving models with an external GPU.'),
   'SafeMode': 'For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive.',
   'DisableOpenpilotLongitudinal': 'Turns off StarPilot acceleration and braking control for the supported Bolt configuration.',
   'VoltSNG': 'Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it.',
@@ -230,6 +232,7 @@ INITIALIZATION = {
   'TurnAssist': ('Applies when driving processes next start: the selected torque controller creates its ' +
     'low-speed feedback controller and filter state at initialization.'),
   'ToyotaAutoHold': 'Requires the next vehicle startup to configure the brake-hold permission in CarParams and Panda safety.',
+  'NavAutoDrive': 'Applies next drive.',
   'DisableOpenpilotLongitudinal': 'Requires the next vehicle startup to rebuild cruise ownership and Panda safety configuration.',
   'GMAutoHold': 'First enable requires the next vehicle startup to configure the brake-hold safety permission. An already admitted hold can be disabled live.',
   'VoltOnePedalMode': ('First enable requires the next vehicle startup to configure the braking safety ' +

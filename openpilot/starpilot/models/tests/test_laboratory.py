@@ -43,10 +43,22 @@ class LaboratoryTest(unittest.TestCase):
         return io.BytesIO(json.dumps(self.manifest).encode())
       return io.BytesIO(self.payloads[url.rsplit('/', 1)[-1]])
 
-    self.manager = ModelManager(root=self.root, parked=lambda: self.parked, gpu_present=lambda: self.gpu, opener=opener)
+    self.nav = False
+    self.manager = ModelManager(root=self.root, parked=lambda: self.parked, gpu_present=lambda: self.gpu, opener=opener, nav_enabled=lambda: self.nav)
     self.addCleanup(self.manager.close)
     self.lab = ModelLaboratory(self.manager, runtime_supported=False)
     self.config = {'enabled': True, 'lateralModel': 'gwm8223', 'longitudinalModel': 'sc23'}
+
+  def test_nav_models_need_experimental_navigation(self):
+    def listed():
+      return 'hairpin' in {row['value'] for row in self.lab.snapshot()['models']}
+
+    pair = {'enabled': True, 'lateralModel': 'hairpin', 'longitudinalModel': 'gwm8223'}
+    self.assertFalse(listed())
+    with self.assertRaisesRegex(ModelError, 'Experimental Navigation'):
+      self.lab.action('configure', pair)
+    self.nav = True
+    self.assertTrue(listed())
 
   def download(self, mid='gwm8223', variant='amd'):
     if variant == 'amd':
@@ -69,6 +81,7 @@ class LaboratoryTest(unittest.TestCase):
     self.fail('Laboratory verification stalled')
 
   def test_catalog_discovery_keeps_unpublished_and_big_rows_visible(self):
+    self.nav = True
     result = self.ready_snapshot()
     rows = {row['value']: row for row in result['models']}
     self.assertEqual(set(rows), {row['id'] for row in self.manifest['models']})

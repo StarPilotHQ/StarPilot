@@ -8,6 +8,7 @@ VEHICLE_BOOL_KEYS = frozenset((*AEB_ICON_KEYS.values(),
                               MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
                               "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaFarRadarLead", "EarlyRadarLead",
                               "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
+                              "NavAutoDrive",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN")) | volvo_vehicle_settings.KEYS
@@ -59,6 +60,9 @@ def confirmation_question(request):
     return f"{verb} software cruise after the next startup? Stock ACC keeps pedal control."
   if request.key == "ToyotaDashDistanceSync":
     return f"{verb} matching StarPilot personality to the Toyota dash distance after the next startup?"
+  if request.key == "NavAutoDrive":
+    question = f"{verb} Experimental Navigation next drive? With a route set, StarPilot steers through its turns, forks and exits."
+    return question + (" Finish setup in Galaxy under Navigation, Drive." if request.value == "On" else "")
   if request.key in ("ToyotaFarRadarLead", "EarlyRadarLead"):
     return f"{verb} early radar detection after the next startup? Incorrect detections may cause unexpected braking."
   if request.key == "ToyotaEnhancedBsm":

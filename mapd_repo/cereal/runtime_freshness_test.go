@@ -250,6 +250,19 @@ func TestGpsFreshnessValidationAndReplay(t *testing.T) {
 	}
 }
 
+func TestPublisherRejectsMessageAtQueueLimit(t *testing.T) {
+	p := Publisher[custom.MapdOut]{creator: MapdOutCreator}
+	msg, _ := p.NewMessage(true)
+	size, err := msg.TotalSize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Pub.Msgq.Size = 3 * (int64(size) + 8)
+	if err := p.Send(msg); err == nil {
+		t.Fatal("message at queue limit was not rejected")
+	}
+}
+
 func TestPublisherDoesNotRebroadcastOrRetimestamp(t *testing.T) {
 	var sent []uint64
 	p := Publisher[custom.MapdOut]{creator: MapdOutCreator, msgChan: make(chan *capnp.Message, 1), stop: make(chan struct{}), done: make(chan struct{})}

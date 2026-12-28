@@ -34,7 +34,7 @@ for (const path of ['/logs/monitor', '/logs/crashes', '/logs/tmux', '/logs/troub
 assert(!paths.includes('/logs') && !paths.includes('/cameras') && !paths.includes('/system'))
 assert.match(SettingsPage.template, /<CamerasPage[^>]*embedded/)
 assert.match(SettingsPage.template, /<ModelsPage/)
-assert.deepEqual(category("navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup"])
+assert.deepEqual(category("navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"])
 assert.equal(controlToolsForCategory(category("navigation"), catalog)[0].name, "Destination")
 for (const tool of catalog.flatMap(item => [item, ...(item.children || [])])) {
   const represented = paths.includes(tool.path) || ['/system', '/navigation'].includes(tool.path) ||

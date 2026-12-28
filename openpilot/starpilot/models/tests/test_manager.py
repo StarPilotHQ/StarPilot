@@ -84,7 +84,8 @@ class ModelManagerTest(unittest.TestCase):
         return io.BytesIO(b'corrupt' if self.bad else self.data[10:])
       raise OSError('missing fixture')
 
-    self.manager = ModelManager(root=self.root, parked=lambda: self.parked, gpu_present=lambda: True, opener=request)
+    self.nav = False
+    self.manager = ModelManager(root=self.root, parked=lambda: self.parked, gpu_present=lambda: True, opener=request, nav_enabled=lambda: self.nav)
     self.addCleanup(self.manager.close)
 
   def download(self):
@@ -106,6 +107,68 @@ class ModelManagerTest(unittest.TestCase):
         status = self.model_status()
         self.assertIs(status['upstreamMaster'], expected)
         self.assertTrue(status['downloadAvailable'])
+
+  def test_nav_models_stay_hidden_until_experimental_navigation_is_on(self):
+    from openpilot.starpilot.models.nav_models import NAV_MODELS
+
+    def shown():
+      return {x['value'] for x in self.manager.snapshot()['models']} & NAV_MODELS
+
+    self.assertEqual(shown(), set())
+    for action, payload in (('download', {'model': 'hairpin'}), ('active', {'profile': 'big', 'model': 'hairpin'})):
+      with self.assertRaisesRegex(ModelError, 'Experimental Navigation'):
+        self.manager.action(action, payload)
+    self.nav = True
+    self.assertEqual(shown(), NAV_MODELS)
+    self.nav = False
+    prefs = preferences(self.root)
+    prefs['big'] = 'hairpin'
+    (self.root / 'preferences.json').write_text(json.dumps(prefs))
+    self.assertEqual(shown(), {'hairpin'})
+
+  def test_added_regular_models_do_not_show_or_drop_nav_models(self):
+    from openpilot.starpilot.models.nav_models import NAV_MODELS
+    base = next(x for x in self.manifest['models'] if x['id'] == 'resfit')
+    added = {**base, 'id': 'brand-new', 'name': 'Brand New', 'artifact_format': ARTIFACT_ABI, 'artifact_sha256': 'a' * 64,
+             'artifact_size': 5, 'artifact_chunk_count': 0}
+    comma_n16 = {**added, 'id': 'n16', 'name': 'N16'}
+    without_nav = [x for x in self.manifest['models'] if x['id'] not in NAV_MODELS]
+    for rows in (without_nav, self.manifest['models']):
+      self.manifest['models'] = [*rows, added, comma_n16]
+      self.manager._refresh()
+      for nav in (False, True):
+        self.nav = nav
+        shown = {x['value'] for x in self.manager.snapshot()['models']}
+        self.assertLessEqual({'brand-new', 'n16', 'resfit'}, shown)
+        self.assertEqual(shown & NAV_MODELS, NAV_MODELS if nav else set())
+
+  def test_randomizer_skips_nav_models_until_experimental_navigation_is_on(self):
+    prefs = preferences(self.root)
+    prefs.update(big='lebowski3', randomizer=True)
+    (self.root / 'preferences.json').write_text(json.dumps(prefs))
+    picks = []
+
+    def last(choices):
+      picks.append(set(choices))
+      return choices[0]
+
+    with patch('openpilot.starpilot.models.manager.verified_artifact', return_value=Path('x')):
+      for on in (False, True):
+        with patch('openpilot.starpilot.models.manager.nav_models_enabled', return_value=on):
+          randomize_next_start(True, root=self.root, chooser=last)
+    self.assertNotIn('hairpin', picks[0])
+    self.assertIn('hairpin', picks[1])
+
+  def test_nav_aware_flag_follows_the_nav_model_list(self):
+    from openpilot.starpilot.models.nav_models import NAV_MODELS
+    self.nav = True
+    self.assertFalse(self.model_status()['navAware'])
+    self.assertEqual(NAV_MODELS, {'n16-nav', 'hairpin'})
+    flags = {x['value']: x['navAware'] for x in self.manager.snapshot()['models']}
+    self.assertTrue(all(flag is (mid in NAV_MODELS) for mid, flag in flags.items()))
+    from openpilot.starpilot.models.nav_models import NAV_RECOMMENDED
+    self.assertIn(NAV_RECOMMENDED, NAV_MODELS)
+    self.assertEqual([x['value'] for x in self.manager.snapshot()['models'] if x['navRecommended']], [m for m in [NAV_RECOMMENDED] if m in flags])
 
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
@@ -940,6 +1003,7 @@ class ModelManagerTest(unittest.TestCase):
     self.assertFalse(any("/models/" in url for url in self.urls))
 
   def test_unpublished_catalog_is_visible_but_not_selectable(self):
+    self.nav = True
     manifest_ids = [row['id'] for row in json.loads(CATALOG_PATH.read_text())['models']]
     self.assertEqual(len(manifest_ids), len(set(manifest_ids)))
     self.assertCountEqual(catalog(self.root), manifest_ids)

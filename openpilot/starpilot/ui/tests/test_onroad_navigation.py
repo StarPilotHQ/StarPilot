@@ -704,3 +704,17 @@ def test_a_phone_step_without_a_maneuver_never_loads_an_empty_icon(changes):
   with patch('openpilot.starpilot.ui.onroad_navigation.rl') as fake:
     card._render_chip(observed, NS(x=0, y=0, width=72, height=72))
   fake.draw_texture_pro.assert_not_called()
+
+
+@pytest.mark.parametrize('profile', [Profile.COMPACT, Profile.LARGE])
+def test_automatic_turn_signal_reminder_preserves_instruction(profile):
+  fonts = Mock(profile=profile)
+  fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
+  card = NavigationCard(fonts)
+  display = replace(state(), navigation=replace(require_value(state().navigation), cue='autoLeft'))
+  with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
+       patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'), patch.object(rl, 'draw_texture_pro'):
+    card.render(display)
+  text = ' '.join(call.args[0] for call in fonts.draw.call_args_list)
+  assert 'Turning left on route - signal' in text
+  assert 'Turn left onto Main Street' in text

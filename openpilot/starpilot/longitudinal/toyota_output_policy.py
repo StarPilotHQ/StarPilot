@@ -45,6 +45,11 @@ COROLLA_LAUNCH_SPEED = 15 / 3.6
 COROLLA_LAUNCH_ABORT_TARGET = 0.0
 COROLLA_LAUNCH_CLEAR_DISTANCE = 12.0
 COROLLA_KICK_DECAY = 0.5
+COROLLA_ROLLOUT_ACCEL = 1.5
+COROLLA_ROLLOUT_DECAY = 0.8
+COROLLA_ROLLOUT_ABORT_TARGET = -0.5
+COROLLA_ROLLOUT_MIN_DISTANCE = 4.0
+COROLLA_ROLLOUT_HEADWAY = 1.0
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -206,6 +211,7 @@ class ToyotaOutputPolicy:
     self.go_frames = 0
     self.launching = False
     self.kick = 0.0
+    self.rollout = False
     self.reset()
 
   def reset(self) -> None:
@@ -250,6 +256,7 @@ class ToyotaOutputPolicy:
     valid = math.isfinite(a_target) and math.isfinite(speed_mps)
     if not valid or interrupted:
       self.kick = 0.0
+      self.rollout = False
     if (not valid or interrupted or should_stop or a_target <= COROLLA_LAUNCH_ABORT_TARGET or
         speed_mps >= COROLLA_LAUNCH_SPEED or not self.launch_clear(leads)):
       self.launching = False
@@ -268,8 +275,18 @@ class ToyotaOutputPolicy:
                   key=lambda lead: lead.distance_m, default=None)
     return nearest is not None and nearest.speed_mps > 0.35
 
+  def rollout_clear(self, speed_mps, leads) -> bool:
+    """The nearest in-path lead is pulling away with room for the Corolla to follow."""
+    if not self._leads_valid(leads):
+      return False
+    nearest = min((lead for lead in leads if lead.present and lead.distance_m > 0 and abs(lead.lateral_m) <= 1.75),
+                  key=lambda lead: lead.distance_m, default=None)
+    return nearest is not None and (nearest.speed_mps > 0.35 and nearest.speed_mps >= speed_mps and nearest.accel_mps2 >= -0.2 and
+                               nearest.distance_m >= COROLLA_ROLLOUT_MIN_DISTANCE + COROLLA_ROLLOUT_HEADWAY * speed_mps)
+
   def target(self, a_target: float, v_ego: float, should_stop: bool, last_output_accel: float,
-             *, leads: tuple[Lead, ...] | None = None, release_brake: bool = False) -> float | None:
+             *, leads: tuple[Lead, ...] | None = None, release_brake: bool = False,
+             faster_takeoff: bool = False) -> float | None:
     """Return a shaped target, or None for invalid/missing required evidence."""
     if (not _finite(a_target, _ACCEL_MIN, _ACCEL_MAX) or not _finite(v_ego, -math.inf, 70.0) or
         type(should_stop) is not bool or not _finite(last_output_accel, _ACCEL_MIN, _ACCEL_MAX)):
@@ -282,14 +299,23 @@ class ToyotaOutputPolicy:
       if (self.launching and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and v_ego < COROLLA_LAUNCH_SPEED and
           self.launch_clear(leads)):
         self.kick = COROLLA_LAUNCH_ACCEL
+        self.rollout = False
         return max(shaped, COROLLA_LAUNCH_ACCEL)
       if (not should_stop and v_ego <= COROLLA_STANDSTILL_SPEED and a_target >= COROLLA_BREAKAWAY_TARGET and
           self._leads_valid(leads) and not self.hold_stopped_lead(v_ego, leads) and
           (self.go_frames >= COROLLA_GO_CONFIRM_FRAMES or self.moving_lead_for_resume(leads))):
-        self.kick = COROLLA_BREAKAWAY_ACCEL
-        return max(shaped, COROLLA_BREAKAWAY_ACCEL)
-      if (self.kick > 0.0 and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and
-          COROLLA_STANDSTILL_SPEED < v_ego < 2 * COROLLA_LAUNCH_SPEED and self._leads_valid(leads)):
+        self.rollout = faster_takeoff and self.rollout_clear(v_ego, leads)
+        self.kick = COROLLA_ROLLOUT_ACCEL if self.rollout else COROLLA_BREAKAWAY_ACCEL
+        return max(shaped, self.kick)
+      rolling = (self.kick > 0.0 and not should_stop and
+                 COROLLA_STANDSTILL_SPEED < v_ego < 2 * COROLLA_LAUNCH_SPEED and self._leads_valid(leads))
+      # Behind a lead that keeps pulling away, hold the launch through the PCM's undershoot and a mildly negative plan.
+      self.rollout = (faster_takeoff and self.rollout and rolling and v_ego < COROLLA_LAUNCH_SPEED and
+                      a_target > COROLLA_ROLLOUT_ABORT_TARGET and self.rollout_clear(v_ego, leads))
+      if self.rollout:
+        self.kick = max(COROLLA_BREAKAWAY_ACCEL, self.kick - COROLLA_ROLLOUT_DECAY * DT_CTRL)
+        return max(shaped, self.kick)
+      if rolling and a_target > COROLLA_LAUNCH_ABORT_TARGET:
         self.kick = max(0.0, self.kick - COROLLA_KICK_DECAY * DT_CTRL)
         return max(shaped, self.kick)
       self.kick = 0.0

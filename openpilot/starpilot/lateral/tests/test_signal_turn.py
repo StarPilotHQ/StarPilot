@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.starpilot.lateral.lane_change_preferences import KEY, LaneChangePolicy, to_value
 from openpilot.starpilot.lateral.lane_change_smoothing import LaneChangeSmoother, limit_rate
-from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
+from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence, forecast_turn, slowing_signal
 from openpilot.starpilot.lateral.turn_initiation_preferences import KEY as TURN_INITIATION_KEY
 from openpilot.starpilot.navigation.intent import TurnIntent
 
@@ -265,3 +265,27 @@ def test_signal_waits_for_stop_then_fresh_departure_forecast(tmp_path):
       selected = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False)
     assert selected == (log.Desire.turnRight if tick == 12 else log.Desire.none)
     owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=now + OFFSET, valid=True, enabled=True)
+
+
+def test_forecast_turn_reads_the_signalled_side_at_any_horizon():
+  model = log.ModelDataV2.new_message()
+  row = [1.] + [0.] * 7
+  turning = [.4, 0., .6] + [0.] * 5
+  model.meta.desirePrediction = row * 3 + turning
+  assert forecast_turn(model, 1)
+  assert not forecast_turn(model, -1)
+  assert not forecast_turn(model, 0)
+  model.meta.desirePrediction = row * 3 + [.55, 0., .45] + [0.] * 5
+  assert not forecast_turn(model, 1)
+  model.meta.desirePrediction = forecast(log.Desire.laneChangeRight)
+  assert not forecast_turn(model, 1)
+  model.meta.desirePrediction = row * 2
+  assert not forecast_turn(model, 1)
+  assert not forecast_turn(NS(meta=NS(desirePrediction=[float('nan')] * 32)), 1)
+
+
+@pytest.mark.parametrize('speed,accel,brake,expected', [(12., -.6, False, True), (12., -.4, False, False), (12., 0., True, True),
+                                                        (14., -1., True, False), (12., float('nan'), False, False)])
+def test_slowing_signal_needs_city_speed_and_braking(speed, accel, brake, expected):
+  assert slowing_signal(NS(vEgo=speed, aEgo=accel, brakePressed=brake)) is expected
+  assert slowing_signal(NS()) is False

@@ -20,6 +20,7 @@ BOOL_DEFAULTS = {
   "SubaruAvhStartup": False,
   "SubaruStopStartOff": False,
   "ToyotaDashDistanceSync": False,
+  "NavAutoDrive": False,
   "ToyotaEnhancedBsm": False,
   "ToyotaFarRadarLead": False,
   "EarlyRadarLead": False,

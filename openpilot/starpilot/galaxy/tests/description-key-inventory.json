@@ -75,6 +75,7 @@
   "LoudBlindspotAlertMuteAtStandstill",
   "LoudBlindspotAlertWhenDisengaged",
   "LowSpeedCruiseOnSet",
+  "NavAutoDrive",
   "NostalgiaMode",
   "OnroadScreenOffMinutes",
   "PIPPreviewEnabled",

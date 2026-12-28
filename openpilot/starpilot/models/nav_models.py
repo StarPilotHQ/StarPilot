@@ -1,0 +1,17 @@
+NAV_INFO = {
+  'n16-nav': "comma's N16 with a route map added as an input. In replay on real turns it followed the driven line closely and braked early like a human. The first model to take the route map.",
+  'hairpin': "comma's N16 nav model with its gas and brake retrained to ease off the brake and speed up through turns like a human driver. Steering is comma's original. Our recommended nav model.",
+}
+NAV_MODELS = frozenset(NAV_INFO)
+NAV_RECOMMENDED = 'hairpin'
+NAV_LOCKED = "Turn on Experimental Navigation in Vehicle Settings first"
+
+
+def nav_models_enabled() -> bool:
+  """Whether the driver turned on feeding the route to these models."""
+  from openpilot.common.params import Params
+  from openpilot.starpilot.navigation.nav_model_feed import enabled
+  try:
+    return enabled(Params())
+  except Exception:
+    return False

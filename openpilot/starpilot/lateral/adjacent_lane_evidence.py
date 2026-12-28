@@ -8,6 +8,10 @@ from statistics import median
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
+UNSEEN_LINE_PROB = 0.5
+UNSEEN_LINE_ROOM_M = 2.5
+
+
 class LaneEvidence(Enum):
   UNAVAILABLE = auto()
   WIDTH_DIP = auto()
@@ -57,8 +61,12 @@ def adjacent_lane_evidence(model, direction: int, minimum_width_m: float) -> Lan
     if not all(math.isfinite(value) for value in lane_distances + edge_distances):
       return LaneEvidence.UNAVAILABLE
     width = median(lane_distances)
-    if median(edge_distances) < width:
+    room = median(edge_distances)
+    if room < width:
       return LaneEvidence.AVAILABLE if minimum_width_m == 0 else LaneEvidence.UNAVAILABLE
+    # An unseen far line is a guess, so the pavement up to the road edge has to fit the car.
+    if minimum_width_m > 0 and model.laneLineProbs[outer] < UNSEEN_LINE_PROB and room < UNSEEN_LINE_ROOM_M:
+      return LaneEvidence.UNAVAILABLE
     if width >= minimum_width_m:
       return LaneEvidence.AVAILABLE
     return LaneEvidence.WIDTH_DIP if width > 0 else LaneEvidence.UNAVAILABLE

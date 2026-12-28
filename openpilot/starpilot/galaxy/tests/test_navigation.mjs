@@ -362,3 +362,9 @@ console.log("Phone navigation: explicit enablement, Android permission guidance 
   }
   console.log("Maps tab: phone setup link spotlights OpenStreetMap, leaving Maps clears it")
 }
+for (const arrivalSpots of [true, false, undefined]) assert(validNavigation({ ...snapshot(), arrivalSpots }))
+for (const arrivalSpots of ["true", 1, null]) assert(!validNavigation({ ...snapshot(), arrivalSpots }))
+assert.match(NavigationPage.template, /Remember where I park/)
+assert.match(NavigationPage.template, /patch: \{arrivalSpots: !data.arrivalSpots\}/)
+assert.match(NavigationPage.template, /v-if="data\?\.arrivalSpots !== undefined"/)
+console.log("Remember where I park toggle passed")

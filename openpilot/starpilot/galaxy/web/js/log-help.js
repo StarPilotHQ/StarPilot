@@ -2,7 +2,7 @@ import { WikiHelp } from "./wiki-help.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
-import { StarPortLogsFeed, LogJobClient, BUNDLE_URL, fileUrl, outcomeLabel } from "./starport-logs.js"
+import { StarPortLogsFeed, LogJobClient, BUNDLE_URL, fileUrl, outcomeLabel, navLogTitle } from "./starport-logs.js"
 import { requestJson } from "./startup.js"
 import { connectionError } from "./polling.js"
 
@@ -206,7 +206,7 @@ export const LogHelp = {
     return {
       selected: KINDS.includes(this.topic) ? this.topic : "starport",
       stage: { state: "idle", message: "", claimUrl: "", kind: "", available: true, fork: false, repo: "", noteLimit: NOTE_LIMIT, modelLimit: MODEL_LIMIT, error: "" },
-      starportLogs: { sessions: [], others: [], status: "idle", error: "" },
+      starportLogs: { sessions: [], others: [], navModel: [], status: "idle", error: "" },
       sessionsOpen: false,
       bluetooth: bluetoothConnection(),
       notes: { starport: "", connection: "", controller: "" },
@@ -285,6 +285,7 @@ export const LogHelp = {
     outcomeLabel,
     reportDate(seconds) { return new Date(seconds * 1000).toLocaleString() },
     reportSize(bytes) { return `${(bytes / 1024).toFixed(1)} KiB` },
+    navLogTitle,
     selectTopic(id) {
       this.selected = id
     },
@@ -467,6 +468,15 @@ export const LogHelp = {
                 <div class="gx-starport-log-list">
                   <article v-for="log in starportLogs.others" :key="log.name" class="gx-card gx-starport-log gx-list-row">
                     <div class="gx-starport-log__body"><strong>{{ log.name }}</strong><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
+                    <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
+                  </article>
+                </div>
+              </template>
+              <template v-if="starportLogs.status === 'ready' && starportLogs.navModel.length">
+                <h4 class="gx-starport-logs__section-title">Nav model logs</h4>
+                <div class="gx-starport-log-list">
+                  <article v-for="log in starportLogs.navModel" :key="log.name" class="gx-card gx-starport-log">
+                    <div class="gx-starport-log__body"><strong>{{ navLogTitle(log.name) }}</strong><span>{{ log.name }}</span><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
                     <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
                   </article>
                 </div>

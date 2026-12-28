@@ -104,7 +104,8 @@ class TestTeslaScreenSettings(unittest.TestCase):
     page = self.page()
     set_speed = {'Hardware', 'Tesla CAN add-on cable', 'Sync dashboard set speed'}
     self.assertEqual({row['label'] for row in page['rows']},
-                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering', 'Go Offroad in Park'} | set_speed)
+                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering', 'Go Offroad in Park',
+                      'Experimental Navigation'} | set_speed)
     self.assertTrue(all(row['available'] and row['value'] == 'Off' and row['defaultValue'] == 'Off'
                         for row in page['rows'] if row['label'] not in set_speed))
     cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in ('Tesla CAN add-on cable', 'Sync dashboard set speed'))

@@ -6,6 +6,8 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { abortable, connectionError } from "./polling.js"
 import { NavigationMap } from "./navigation-map.js"
 import { MapOperationsPanel } from "./map-operations.js"
+import { NavModelMapsPanel } from "./nav-model-maps.js"
+import { ExperimentalNavigationPanel } from "./experimental-navigation.js"
 import { OfflineRoadMapsPanel } from "./offline-road-maps.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
@@ -54,6 +56,7 @@ export function validNavigation(value) {
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     (value.phoneNavigation === undefined || typeof value.phoneNavigation === "boolean") &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
+    (value.arrivalSpots === undefined || typeof value.arrivalSpots === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
@@ -317,7 +320,7 @@ export const FavoriteChoices = {
 
 export const NavigationPage = {
   name: "NavigationPage",
-  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
+  components: { WikiHelp, GxCollapse, GxNotice, BluetoothNotice, MapOperationsPanel, NavigationMap, ExperimentalNavigationPanel, NavModelMapsPanel, OfflineRoadMapsPanel, FavoriteChoices, GalaxySelect, ChoiceGroup, SourceCompare },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     view: { type: String, default: "destination" }, go: { type: Function, default: null } },
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, keyRejected: false, mapboxOpen: false, googleOpen: false, searched: false,
@@ -363,7 +366,8 @@ export const NavigationPage = {
       const source = this.data?.location?.lastKnown ? null : GPS_NAMES[this.data?.location?.source]
       return source ? `GPS: ${source}` : "GPS: No fix"
     },
-    tabs: () => [{ view: "destination", section: "route", label: "Destination" }, { view: "maps", section: "maps", label: "Offline Maps" }, { view: "setup", section: "setup", label: "Setup" }],
+    tabs: () => [{ view: "destination", section: "route", label: "Destination" }, { view: "maps", section: "maps", label: "Offline Maps" }, { view: "setup", section: "setup", label: "Setup" },
+      { view: "experimental", section: "experimental", label: "Drive" }],
     keyStatus() {
       if (this.mode !== "local" || !this.data) return null
       if (this.stale) return { label: "Reconnecting…", tone: "warn" }
@@ -722,11 +726,13 @@ export const NavigationPage = {
       </section>
       <div v-if="view === 'maps'" ref="section_maps" class="gx-navigation__offline">
         <OfflineRoadMapsPanel :mode="mode" :unauthorized="unauthorized" :has-key="!!data?.hasKey" :metric="data?.isMetric !== false" @key-rejected="keyRejected = $event" />
+        <NavModelMapsPanel :mode="mode" :unauthorized="unauthorized" />
         <div ref="osmMaps" tabindex="-1" class="gx-navigation__map-group" :class="{ 'gx-navigation__map-group--spotlight': spotlight }">
           <GxNotice v-if="spotlight" icon="bi-stars" title="Download your area here">Phone navigation checks its turns against these maps. Confirmed turns slow the car and, with the blinker on, can start the turn.</GxNotice>
           <MapOperationsPanel :mode="mode" :unauthorized="unauthorized" />
         </div>
       </div>
+      <section v-if="view === 'experimental'" ref="section_experimental"><ExperimentalNavigationPanel :mode="mode" :unauthorized="unauthorized" /></section>
       <section v-if="view === 'setup'" ref="section_setup" class="gx-navigation__setup">
         <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to set up navigation.</p>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
@@ -772,6 +778,12 @@ export const NavigationPage = {
             <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
             </template>
           </div>
+        </section>
+        <section v-if="data?.arrivalSpots !== undefined" class="gx-card gx-navigation__section">
+          <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Remember where I park</strong>
+            <small class="gx-note">When you switch the car off at a place you navigated to, the comma saves where you left the road. The next route there ends at that spot, so it slows for your driveway instead of the map's pin. Saved on this device only. Turning this off deletes the saved spots.</small></span>
+            <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Remember where I park" :checked="!!data.arrivalSpots" :disabled="!available"
+              @change="$event.target.checked=!!data.arrivalSpots; reportSave(() => client.action('configure', {patch: {arrivalSpots: !data.arrivalSpots}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
         </section>
 
         <section class="gx-card gx-step" :class="{ 'gx-step--done': data?.hasKey }">
