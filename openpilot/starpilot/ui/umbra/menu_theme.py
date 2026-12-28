@@ -18,25 +18,9 @@ from collections import OrderedDict
 from pathlib import Path
 
 
-@lru_cache(maxsize=8)
-def skin(name, tintable=False):
-  path = str(Path(__file__).with_name('skins') / (name + '.png'))
-  if tintable:
-    import numpy as np
-    image = rl.load_image(path)
-    try:
-      if image.data is None or not 0 < image.width * image.height <= 4194304:
-        raise ValueError("Invalid eclipse texture")
-      rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-      pixels = np.frombuffer(image.data, dtype=np.uint8, count=image.width * image.height * 4).reshape(-1, 4)
-      # Cache the glow once. Switching styles only changes the draw tint.
-      pixels[:, :3] = pixels[:, :3].max(axis=1, keepdims=True)
-      tex = rl.load_texture_from_image(image)
-    finally:
-      if image.data is not None:
-        rl.unload_image(image)
-  else:
-    tex = rl.load_texture(path)
+@lru_cache(maxsize=3)
+def skin(name):
+  tex = rl.load_texture(str(Path(__file__).with_name('skins') / (name + '.png')))
   rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
   return tex
 
