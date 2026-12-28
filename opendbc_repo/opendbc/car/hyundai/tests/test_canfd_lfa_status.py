@@ -1096,11 +1096,12 @@ def test_sportage_recovers_display_after_camera_yields_steering(alpha, case, clo
   assert output[0x1E0][4] & 7 == (0 if expected else 3)
 
 
+@pytest.mark.parametrize('safety_param', (0x82C, 0x82E, 0x182E))
 @pytest.mark.parametrize('popup', (3, 5, 6, 7))
 @pytest.mark.parametrize('case', ('recorded', 'stock', 'eps_failure', 'camera_failure', 'unknown_warning', 'stale_camera'))
-def test_sportage_legacy_lane_display_is_scoped_and_fault_aware(popup, case, clock):
+def test_sportage_legacy_lane_display_is_scoped_and_fault_aware(safety_param, popup, case, clock):
   cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alpha=case != 'stock', alternate=True)
-  cp.safetyConfigs[0].safetyParam = 0x828 if case == 'stock' else 0x82C
+  cp.safetyConfigs[0].safetyParam = 0x828 if case == 'stock' else safety_param
   cp.alternativeExperience = 32
   ci = CarInterface(cp)
   ci.update([])
