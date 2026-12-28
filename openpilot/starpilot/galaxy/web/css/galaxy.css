@@ -3286,6 +3286,7 @@
   }
   .gx-nav-badge { --pill-accent: #2dd4bf; color: var(--pill-accent); }
   .gx-nav-recommended { --pill-accent: var(--gold); color: var(--pill-accent); }
+  .gx-model-summary-item__main > .gx-nav-recommended { justify-self: start; margin-top: var(--sp-1); }
   .gx-nav-info { all: unset; display: inline-grid; place-items: center; cursor: pointer; margin-left: var(--sp-1); padding: 2px; border-radius: 50%; line-height: 1; }
   .gx-nav-info:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
   .gx-nav-about__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }

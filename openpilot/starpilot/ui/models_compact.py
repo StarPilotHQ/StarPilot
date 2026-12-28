@@ -178,7 +178,8 @@ class ModelsCompact:
     if model is None:
       return [_grey_card("model unavailable", "return to the catalog")]
     label, mid = model.get("label", page.model_id), page.model_id
-    cards = [_grey_card(label.lower(), ("chestnut · external gpu" if model.get("requiresGpu") else "small · on-device")),
+    hardware = "chestnut · external gpu" if model.get("requiresGpu") else "small · on-device"
+    cards = [_grey_card(label.lower(), hardware + (" · recommended" if model.get("navRecommended") is True else "")),
              _grey_card("model details", f"{mid} · version {model.get('version', '?')} · {model.get('released', '')}".lower())]
     if model.get("unavailableReason"):
       cards.append(_grey_card("availability", model["unavailableReason"].lower()))

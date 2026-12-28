@@ -657,6 +657,10 @@ export const ModelsPage = {
       const id = this.pendingChoice?.action === "select-big" ? this.pendingChoice.value : this.activeBigModel
       return id ? (this.models.find(m => m.value === id)?.label || id) : this.bigNoneLabel
     },
+    bigRecommended() {
+      const id = this.pendingChoice?.action === "select-big" ? this.pendingChoice.value : this.activeBigModel
+      return this.models.find(m => m.value === id)?.navRecommended === true
+    },
     // Active Big drives whenever its hardware is there; otherwise Active Small does.
     bigDrives() {
       const big = this.pendingChoice?.action === "select-big" ? this.pendingChoice.value : this.activeBigModel
@@ -1054,6 +1058,7 @@ export const ModelsPage = {
                 <div class="gx-model-summary-item__main">
                   <span class="gx-model-summary-item__meta">Active driving model</span>
                   <strong class="gx-model-summary-item__value">{{ drivingLabel }}</strong>
+                  <span v-if="bigDrives && bigRecommended" class="gx-pill gx-nav-recommended"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
                 </div>
                 <span v-if="drivingStatus" class="gx-pill gx-pill--dot" :class="'gx-pill--' + drivingStatus.tone">{{ drivingStatus.label }}</span>
                 <button v-if="activeBigModel && bigDrives" type="button" class="gx-btn gx-btn--tonal" :disabled="selectionUncertain || !actionAvailable('select-big')" aria-label="Clear Active Big model" title="Clear Active Big (use Active Small)" @click="runAction('select-big')">Clear Big</button>
@@ -1062,6 +1067,7 @@ export const ModelsPage = {
                 <div class="gx-model-summary-item__main">
                   <span class="gx-model-summary-item__meta">{{ bigDrives ? 'Backup (Active Small)' : 'Active Big' }}</span>
                   <strong class="gx-model-summary-item__value">{{ bigDrives ? activeSmallLabel : activeBigLabel }}</strong>
+                  <span v-if="!bigDrives && bigRecommended" class="gx-pill gx-nav-recommended"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
                 </div>
                 <button v-if="activeBigModel && !bigDrives" type="button" class="gx-btn gx-btn--tonal" :disabled="selectionUncertain || !actionAvailable('select-big')" aria-label="Clear Active Big model" title="Clear Active Big (use Active Small)" @click="runAction('select-big')">Clear Big</button>
               </div>

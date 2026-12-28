@@ -115,7 +115,7 @@ export const ExperimentalNavigationPanel = {
           <p v-else-if="!setup.supported" class="gx-note">StarPilot can't steer this car, so this is unavailable.</p>
           <p v-else-if="!setup.parked" class="gx-note">Park your car to change this.</p>
           <p v-else-if="!enabled" class="gx-note">Turn it on to set up the rest.</p>
-          <p v-else class="gx-note" role="status">{{ left ? 'No navigation model is running yet, so your driving model cannot see your route. StarPilot will still slow down and steer for its turns. Finish the steps below to use a navigation model.' : 'Everything is ready for your next drive.' }}</p>
+          <p v-else class="gx-note" role="status">{{ left && gpu && selected ? selected.label + ' needs a map to follow your route. Download one below.' : left ? 'No navigation model is running yet, so your driving model cannot see your route. StarPilot will still slow down and steer for its turns. Finish the steps below to use a navigation model.' : 'Everything is ready for your next drive.' }}</p>
         </section>
         <ol v-if="enabled" class="gx-steps" aria-label="Setup steps">
           <li class="gx-card gx-step" :class="{ 'gx-step--done': gpu }">
@@ -134,7 +134,7 @@ export const ExperimentalNavigationPanel = {
               </div>
               <div v-if="models.length" class="gx-map-manager__regions">
                 <div v-for="model in models" :key="model.value" class="gx-map-manager__region">
-                  <div><strong>{{ model.label }}</strong> <span v-if="model.navRecommended" class="gx-pill">Recommended</span>
+                  <div><strong>{{ model.label }}</strong> <span v-if="model.navRecommended === true" class="gx-pill gx-nav-recommended"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
                     <small>{{ model === selected ? 'Selected' : model.installed ? 'Downloaded' : model.checking ? 'Checking…' : formatBytes(model.artifactSize) }}</small></div>
                   <button v-if="model.installed && model !== selected" type="button" class="gx-btn gx-btn--tonal" :disabled="busy || downloading" :aria-label="'Select ' + model.label" @click="use(model)">Select</button>
                   <button v-else-if="!model.installed && !model.checking && model.downloadAvailable" type="button" class="gx-btn gx-btn--tonal" :disabled="busy || manager.downloading || manager.capabilities?.download === false" :aria-label="'Download ' + model.label" @click="download(model)">Download</button>
