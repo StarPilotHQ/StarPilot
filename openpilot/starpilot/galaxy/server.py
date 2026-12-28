@@ -1290,6 +1290,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/navigation/experimental':
+        if not self.require_session():
+          return
+        try:
+          result = feature_settings().navigation_setup()
+        except (OSError, ValueError, RuntimeError):
+          self.json(503, {'error': 'Navigation setup is unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path == '/api/navigation/status':
         if not self.require_session():
           return

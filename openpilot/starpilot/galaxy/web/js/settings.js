@@ -67,7 +67,7 @@ export const CONTROL_CATEGORIES = Object.freeze([
   { id: "zerog", label: "ZeroG", icon: "bi-layers" },
   { id: "models", label: "Models", icon: "bi-cpu" },
   { id: "navigation", label: "Nav Settings", icon: "bi-map", cards: [
-    { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup"] },
+    { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"] },
   ] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", groups: ["vehicle"] },
   { id: "phone", label: "Phone", icon: "bi-phone", groups: ["phone"] },
