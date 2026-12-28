@@ -7,9 +7,22 @@ from functools import cache
 # the SoC's GPIO controller. its chip number and sysfs base depend on the kernel
 TLMM = "/sys/bus/platform/devices/3400000.pinctrl"
 
+def _tlmm_path(pattern: str) -> str | None:
+  paths = glob.glob(f"{TLMM}/{pattern}")
+  if not paths:
+    with open("/sys/firmware/devicetree/base/model") as model:
+      if model.read().rstrip("\x00\n") == "comma tici":
+        return None
+    raise FileNotFoundError(f"Missing TLMM {pattern}")
+  path, = paths
+  return path
+
 @cache
 def tlmm_base() -> int:
-  with open(glob.glob(f"{TLMM}/gpio/gpiochip*/base")[0]) as f:
+  path = _tlmm_path("gpio/gpiochip*/base")
+  if path is None:
+    return 0
+  with open(path) as f:
     return int(f.read())
 
 def gpio_init(pin: int, output: bool) -> None:
@@ -82,8 +95,10 @@ def gpiochip_get_ro_value_fd(label: str, pin: int) -> int:
   rq.eventflags = GPIOEVENT_REQUEST_BOTH_EDGES
   rq.label = label.encode('utf-8')[:31] + b'\0'
 
-  chip = os.path.basename(glob.glob(f"{TLMM}/gpiochip*")[0])
+  chip = os.path.basename(_tlmm_path("gpiochip*") or "gpiochip0")
   fd = os.open(f"/dev/{chip}", os.O_RDONLY)
-  fcntl.ioctl(fd, GPIO_GET_LINEEVENT_IOCTL, rq)
-  os.close(fd)
+  try:
+    fcntl.ioctl(fd, GPIO_GET_LINEEVENT_IOCTL, rq)
+  finally:
+    os.close(fd)
   return int(rq.fd)

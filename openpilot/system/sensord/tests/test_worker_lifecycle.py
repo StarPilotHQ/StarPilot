@@ -110,7 +110,7 @@ class TestSensorWorkerLifecycle(OpenpilotTestCase):
              patch.object(sensord.time, 'monotonic', return_value=cycle + 10.):
           poller.return_value.poll.return_value = [(20, sensord.select.POLLIN)]
           sensord.interrupt_loop(sensors, event, published)
-        acquire.assert_called_once_with('sensord', 0, 84)
+        acquire.assert_called_once_with('sensord', 84)
         self.assertEqual(published, {'accelerometer': cycle + 10., 'gyroscope': cycle + 10.})
         self.assertEqual(len(reads), 2)
         self.assertEqual(publisher.return_value.send.call_count, 2)
