@@ -207,6 +207,19 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
   return math.sqrt(target * target + 2 * approach_decel * max(0., distance - traveled - settling_distance))
 
 
+_declined: list = [None]
+
+
+def declined(nav, cs, distance: float) -> bool:
+  """The driver signalled away from the routed turn near it, so the route stops slowing the car for that turn."""
+  step, key = nav.instruction, maneuver_key(nav)
+  direction = route_direction(step) if kind_of(step) in TURN_KINDS else 0
+  if (direction and cs.leftBlinker != cs.rightBlinker and (cs.rightBlinker if direction < 0 else cs.leftBlinker) and
+      math.isfinite(distance) and 0 <= distance <= TURN_OVERRIDE_RANGE_M):
+    _declined[0] = key
+  return _declined[0] == key
+
+
 def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT,
                    auto_drive: bool = False, model_guided: bool = False) -> float | None:
   corolla = corolla_routing(CP)
@@ -231,7 +244,10 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
     stamp = sm.logMonoTime.get('modelV2', 0)
     if nav.startedMonoTime <= stamp <= now_ns <= stamp + 150_000_000 and sm.valid.get('modelV2') and sm.alive.get('modelV2'):
       model = sm['modelV2']
+  skip = auto_drive and declined(nav, cs, instruction_distance(nav, nav.instruction, cs.vEgo, now_ns, advance=True))
   for instruction, turn_model in ((nav.instruction, model), (nav.nextManeuver, None)):
+    if skip and instruction is nav.instruction:
+      continue
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
                         blank_side=corolla, auto_drive=auto_drive, model=turn_model, model_guided=model_guided)
@@ -239,7 +255,7 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
       ceiling = target
       if not corolla:
         break
-  hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided else None
+  hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided and not skip else None
   if hold is not None and hold + .25 < cruise_mps and (ceiling is None or hold < ceiling):
     ceiling = hold
   return ceiling
@@ -334,7 +350,9 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
       direction = route_direction(instruction) if corolla and auto_drive and kind in TURN_KINDS else 0
       if direction and _cue_override.update(maneuver_key(nav), cs, now_ns, direction, True, distance):
         direction = 0
-      if (direction and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
+      # The signal cancels itself partway through the turn; nothing is asked of the driver once the wheel is over.
+      turning = corolla and cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
+      if (direction and not turning and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
           not (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
         return 'autoLeft' if direction < 0 else 'autoRight'
       side = turn_side(nav, instruction, cs)
@@ -343,7 +361,7 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
           return 'blindspot'
         return 'assist' if turn_desire(sm, now_ns, log.Desire.none, supported=True, corolla=corolla) != log.Desire.none else 'ready'
       modifier = instruction.maneuverModifier
-      if cs.leftBlinker == cs.rightBlinker and (modifier in LEFT + RIGHT or (not modifier and is_phone_navigation(nav))):
+      if not turning and cs.leftBlinker == cs.rightBlinker and (modifier in LEFT + RIGHT or (not modifier and is_phone_navigation(nav))):
         return 'signalLeft' if modifier in LEFT else 'signalRight' if modifier in RIGHT else 'signal'
     # The planner applies the ceiling only while its own longitudinal control is engaged.
     if (sm['selfdriveState'].enabled and str(sm['controlsState'].longControlState) != 'off' and math.isfinite(cs.vEgo) and

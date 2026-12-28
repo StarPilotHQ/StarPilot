@@ -13,6 +13,12 @@ sm = sm_fixture
 D = log.Desire
 
 
+@pytest.fixture(autouse=True)
+def fresh_route_state(monkeypatch):
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent._declined', [None])
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent._lane_seen', [None, 0])
+
+
 @pytest.fixture
 def route(sm, tmp_path):
   params = Params(str(tmp_path))
@@ -179,6 +185,34 @@ def test_cue_shows_route_turn(route, side, cue):
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) != cue
 
 
+@pytest.mark.parametrize('side,angle', [('left', 35.), ('right', -35.)])
+def test_cue_asks_nothing_once_the_wheel_is_over(route, side, angle):
+  from openpilot.starpilot.navigation.intent import turn_cue
+  route.step.maneuverModifier = side
+  route.sm['selfdriveState'] = NS(enabled=False)
+  route.cs.steeringAngleDeg = angle
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) == ''
+  route.cs.steeringAngleDeg = -angle
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) == ('autoLeft' if side == 'left' else 'autoRight')
+
+
+def test_signal_away_from_a_routed_turn_ends_its_slowdown(route, monkeypatch):
+  from openpilot.starpilot.navigation import intent
+  route.sm['carControl'].longActive = True
+  route.cs.vEgo, route.step.distanceMeters = 12., 60.
+  route.nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  slowed = intent.cruise_ceiling(route.sm, route.cp, NOW, 30., auto_drive=True)
+  assert slowed is not None and slowed < 12.5
+  route.cs.rightBlinker = True
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 30., auto_drive=True) == slowed
+  route.cs.rightBlinker, route.cs.leftBlinker = False, True
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 30., auto_drive=True) is None
+  route.cs.leftBlinker = False
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 30., auto_drive=True) is None
+  route.step.text = 'Turn right onto another road'
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 30., auto_drive=True) is not None
+
+
 @pytest.mark.parametrize('kind,speed,distance,expected', [
   ('turn', 12., 250., 1), ('turn', 12., 251., 0), ('turn', 12., 72., 0),
   ('exit', 25., 1500., 1), ('off ramp', 25., 1501., 0), ('fork', 30., 300., 0), ('on ramp', 25., 350., 1),
@@ -308,7 +342,6 @@ def test_lane_suggestion_holds_through_a_gap_in_the_markings(route, monkeypatch)
   from openpilot.starpilot.navigation import intent
   marked = [False]
   monkeypatch.setattr('openpilot.starpilot.navigation.lane_change.marked_lane', lambda model, direction, width: marked[0])
-  monkeypatch.setattr(intent, '_lane_seen', [None, 0])
   route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'off ramp', 'right', 800.
   route.cs.vEgo = 25.
   route.sm['selfdriveState'] = NS(enabled=False)

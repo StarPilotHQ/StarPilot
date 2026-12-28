@@ -29,6 +29,12 @@ def test_slowdown_slider_preserves_default_target_and_braking_envelope(modifier,
   assert all(turn_speed(maneuver, 0., percent) == target for percent in (0, 50, 100))
 
 
+@pytest.fixture(autouse=True)
+def fresh_route_state(monkeypatch):
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent._declined', [None])
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent._lane_seen', [None, 0])
+
+
 @pytest.fixture
 def sm():
   class SM(dict):
@@ -41,7 +47,8 @@ def sm():
   nav.version = 2
   return SM(starpilotNavigation=NS(navigation=nav), deviceState=NS(started=True, startedMonoTime=10_000_000_000),
             carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=5., standstill=False, leftBlinker=False,
-                        rightBlinker=True, leftBlindspot=False, rightBlindspot=False, gasPressed=False, brakePressed=False),
+                        rightBlinker=True, leftBlindspot=False, rightBlindspot=False, gasPressed=False, brakePressed=False,
+                        steeringAngleDeg=0.),
             carControl=NS(latActive=True, longActive=True))
 
 
@@ -555,6 +562,7 @@ def test_other_cars_hold_the_turn_through_a_stop_request_after_pulling_away(sm):
                                                ('end of road', 'right', 14.)])
 def test_auto_drive_slows_for_arrival_and_end_of_road(sm, corolla, kind, modifier, mph):
   nav = sm['starpilotNavigation'].navigation
+  sm['carState'].rightBlinker = False
   nav.instruction = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=150.)
   nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
   assert cruise_ceiling(sm, CP, NOW, 30.) is None
@@ -647,6 +655,7 @@ def test_turn_signal_needs_a_nudge_to_change_lanes(turn_signal):
                                                       ('arrive', 'straight', 10., 10.)])
 def test_model_guided_turn_keeps_a_looser_ceiling(sm, corolla, kind, modifier, mph, guided):
   nav = sm['starpilotNavigation'].navigation
+  sm['carState'].rightBlinker = False
   nav.instruction = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=5.)
   nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
   assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(mph * CV.MPH_TO_MS)
