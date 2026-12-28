@@ -115,7 +115,7 @@ export const ExperimentalNavigationPanel = {
           <p v-else-if="!setup.supported" class="gx-note">StarPilot can't steer this car, so this is unavailable.</p>
           <p v-else-if="!setup.parked" class="gx-note">Park your car to change this.</p>
           <p v-else-if="!enabled" class="gx-note">Turn it on to set up the rest.</p>
-          <p v-else class="gx-note" role="status">{{ left ? 'Works now with your current driving model. Finish the steps below to add a navigation model.' : 'Everything is ready for your next drive.' }}</p>
+          <p v-else class="gx-note" role="status">{{ left ? 'No navigation model is running yet, so your driving model cannot see your route. StarPilot will still slow down and steer for its turns. Finish the steps below to use a navigation model.' : 'Everything is ready for your next drive.' }}</p>
         </section>
         <ol v-if="enabled" class="gx-steps" aria-label="Setup steps">
           <li class="gx-card gx-step" :class="{ 'gx-step--done': gpu }">
