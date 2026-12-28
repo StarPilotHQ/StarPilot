@@ -1,0 +1,99 @@
+"""Honda CAN FD: use the car's own object list for the lead radard hands to the planner.
+
+There is no radar lead on this car, and at 100 m and more the camera model often reports a slower car as fast as we
+are, or not at all. The planner then keeps the gas on and has to brake later. The car's object list
+(canfd_objects.py) has the right speed by then, but it also reports cars that are no obstacle. So an object counts
+only once it has stayed in our path for HOLD with a settled speed, and then it
+  - becomes the lead when the model has none, or
+  - lowers the speed of the model's lead when both are at the same distance.
+It never makes a lead faster or farther away. Easing off and braking stay entirely with the planner.
+"""
+import math
+from collections import deque
+from collections.abc import Iterable
+
+import numpy as np
+
+from opendbc.car.honda.canfd_objects import OBJECT_TRACK_ID_BASE
+from opendbc.car.honda.values import HondaFlags
+from openpilot.common.realtime import DT_MDL
+
+MIN_SPEED = 60.0 / 3.6
+MIN_DISTANCE = 20.0  # m; the camera is reliable closer than this
+MIN_OBJECT_SPEED = 4.0  # m/s; signs, bridges and parked cars are left to the camera
+MIN_CLOSING = 0.5
+HALF_WIDTH = 1.3  # m either side of the model's path
+HOLD = 0.7  # s
+SETTLED = 2.0  # m/s; a car just picked up far ahead reads too slow at first and then speeds up
+MAX_STEP = 6.0  # m; the id was given to another vehicle
+MIN_CORRECTION = 0.5
+MATCH = 0.3  # of the larger distance; the camera reads far cars up to a third too far away
+
+
+def supported(cp) -> bool:
+  return bool(cp.brand == 'honda' and cp.flags & HondaFlags.BOSCH_CANFD and
+              cp.openpilotLongitudinalControl and not cp.passive)
+
+
+def path_objects(sm) -> list[tuple[int, float, float, float]]:
+  """The car's object list as (id, distance, offset from the model's path, relative speed)."""
+  if not (sm.alive['radarTracks'] and sm.valid['radarTracks'] and sm.alive['modelV2'] and sm.valid['modelV2']):
+    return []
+  points = [p for p in sm['radarTracks'].points if p.trackId >= OBJECT_TRACK_ID_BASE]
+  position = sm['modelV2'].position
+  x, y = list(position.x), list(position.y)
+  if not points or len(x) < 2 or len(x) != len(y):
+    return []
+  # object lateral is left positive, the model's path right positive
+  return [(int(p.trackId), float(p.dRel), float(p.yRel + np.interp(p.dRel, x, y)), float(p.vRel)) for p in points]
+
+
+class CanfdLeadPolicy:
+  def __init__(self, dt: float = DT_MDL):
+    self.frames = max(round(HOLD / dt), 1)
+    self.history: dict[int, deque[tuple[float, float]]] = {}
+
+  def select(self, v_ego: float, objects: Iterable[tuple[int, float, float, float]]) -> tuple[float, float, float] | None:
+    """(distance, offset, speed) of the nearest slower car that has settled in our path."""
+    previous, self.history = self.history, {}
+    if v_ego < MIN_SPEED:
+      return None
+    best = None
+    for identifier, distance, offset, v_rel in objects:
+      speed = v_ego + v_rel
+      if not (math.isfinite(distance) and math.isfinite(offset) and math.isfinite(v_rel) and distance >= MIN_DISTANCE and
+              abs(offset) <= HALF_WIDTH and speed >= MIN_OBJECT_SPEED and -v_rel >= MIN_CLOSING):
+        continue
+      seen = previous.get(identifier)
+      if seen is None or abs(distance - seen[-1][0]) > MAX_STEP:
+        seen = deque(maxlen=self.frames)
+      seen.append((distance, speed))
+      self.history[identifier] = seen
+      if len(seen) == self.frames and speed - min(s for _, s in seen) <= SETTLED and (best is None or distance < best[0]):
+        best = distance, offset, speed
+    return best
+
+  def lead(self, camera: dict | None, v_ego: float, objects: Iterable[tuple[int, float, float, float]]) -> dict | None:
+    """The lead to use instead of the camera's (None: it has none); None to leave it as it is."""
+    found = self.select(v_ego, objects)
+    if found is None:
+      return None
+    distance, _, speed = found
+    if camera is None:
+      return {'present': True, 'dRel': distance, 'yRel': 0.0, 'vRel': speed - v_ego, 'vLead': speed, 'vLeadK': speed,
+              'aLeadK': 0.0, 'aLeadTau': 0.3, 'modelProb': 0.0, 'radar': False, 'radarTrackId': -1}
+    if (abs(camera['dRel'] - distance) >= max(MATCH * max(camera['dRel'], distance), 5.0) or
+        speed > camera['vLead'] - MIN_CORRECTION):
+      return None
+    return camera | {'dRel': min(camera['dRel'], distance), 'vRel': speed - v_ego, 'vLead': speed, 'vLeadK': speed,
+                     'aLeadK': min(camera['aLeadK'], 0.0)}
+
+  def update(self, sm, radar_state, v_ego: float) -> None:
+    cs = sm['carState']
+    if cs.leftBlinker or cs.rightBlinker:
+      self.history = {}
+      return
+    lead = radar_state.leadOne
+    better = self.lead(lead.to_dict() if lead.present else None, v_ego, path_objects(sm))
+    if better is not None:
+      radar_state.leadOne = better

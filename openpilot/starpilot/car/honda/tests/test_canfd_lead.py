@@ -1,0 +1,162 @@
+import numpy as np
+import pytest
+
+from opendbc.car.honda.canfd_objects import OBJECT_TRACK_ID_BASE
+from opendbc.car.honda.interface import CarInterface
+from opendbc.car.honda.values import CAR, HondaFlags
+from openpilot.cereal import log, messaging
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
+from openpilot.starpilot.car.honda.canfd_lead import HALF_WIDTH, HOLD, MIN_DISTANCE, MIN_SPEED, SETTLED, CanfdLeadPolicy, supported
+
+V = 30.0
+HOLD_FRAMES = round(HOLD / DT_MDL)
+
+
+def cp(long=True, canfd=True):
+  p = CarInterface.get_non_essential_params(CAR.HONDA_ACCORD)
+  p.openpilotLongitudinalControl = long
+  p.flags = int(HondaFlags.BOSCH_CANFD) if canfd else 0
+  return p
+
+
+def camera(distance=110.0, speed=V, accel=0.0):
+  return {'present': True, 'dRel': distance, 'yRel': 0.2, 'vRel': speed - V, 'vLead': speed, 'vLeadK': speed, 'aLeadK': accel,
+          'aLeadTau': 0.3, 'modelProb': 0.95, 'radar': False, 'radarTrackId': -1}
+
+
+def run(policy, frames, lead=None, distance=110.0, offset=0.0, v_rel=-6.0, v_ego=V, identifier=1):
+  return [policy.lead(lead, v_ego, [(identifier, distance + v_rel * DT_MDL * i, offset, v_rel)]) for i in range(frames)]
+
+
+def test_only_canfd_honda_with_openpilot_longitudinal():
+  assert supported(cp())
+  assert not supported(cp(long=False))
+  assert not supported(cp(canfd=False))
+
+
+def test_a_settled_slower_car_becomes_the_lead_after_the_hold():
+  out = run(CanfdLeadPolicy(), HOLD_FRAMES + 3)
+  assert out[:HOLD_FRAMES - 1] == [None] * (HOLD_FRAMES - 1)
+  lead = out[-1]
+  assert lead['present'] and lead['vLead'] == pytest.approx(V - 6.0) and lead['vRel'] == pytest.approx(-6.0)
+  assert lead['modelProb'] == 0.0  # never a reason for a collision warning on its own
+
+
+def test_it_corrects_the_cameras_speed_and_keeps_the_rest():
+  lead = run(CanfdLeadPolicy(), HOLD_FRAMES, lead=camera())[-1]
+  assert lead['vLead'] == lead['vLeadK'] == pytest.approx(V - 6.0)
+  assert lead['modelProb'] == 0.95 and lead['yRel'] == 0.2 and lead['radarTrackId'] == -1
+
+
+@pytest.mark.parametrize('lead', [camera(speed=V - 8.0), camera(speed=V - 6.2), camera(distance=60.0)])
+def test_a_slower_or_other_camera_lead_is_left_alone(lead):
+  assert run(CanfdLeadPolicy(), HOLD_FRAMES * 2, lead=lead) == [None] * (HOLD_FRAMES * 2)
+
+
+@pytest.mark.parametrize('distance, same', [(114.0, True), (122.0, True), (126.0, False), (62.0, True), (59.0, False)])
+def test_camera_reading_far_cars_too_far_is_still_the_same_car(distance, same):
+  # recorded: camera 114 m, object list 86 m, one car
+  policy = CanfdLeadPolicy()
+  for _ in range(HOLD_FRAMES + 1):
+    lead = policy.lead(camera(distance=distance), V, [(1, 86.0, 0.0, -10.0)])
+  assert (lead is not None) == same
+  if same:
+    assert lead['dRel'] == min(distance, 86.0) and lead['vLead'] == pytest.approx(V - 10.0)
+
+
+@pytest.mark.parametrize('change', [
+  {'offset': HALF_WIDTH + 0.1}, {'offset': -HALF_WIDTH - 0.1}, {'v_rel': 3.0}, {'v_rel': -V + 1.0}, {'v_ego': MIN_SPEED - 0.1},
+  {'distance': MIN_DISTANCE - 1.0}, {'distance': float('nan')}, {'offset': float('nan')}, {'v_rel': float('nan')},
+])
+def test_other_objects_do_nothing(change):
+  assert run(CanfdLeadPolicy(), HOLD_FRAMES * 2, **change) == [None] * (HOLD_FRAMES * 2)
+
+
+def test_a_speed_that_is_still_rising_has_to_settle():
+  policy, out = CanfdLeadPolicy(), []
+  speeds = np.concatenate([np.linspace(V - 20.0, V - 3.0, HOLD_FRAMES * 2), np.full(HOLD_FRAMES, V - 3.0)])
+  for speed in speeds:
+    out.append(policy.lead(None, V, [(1, 140.0, 0.0, speed - V)]))
+  used = [o['vLead'] for o in out if o]
+  assert used and min(used) >= V - 3.0 - SETTLED
+
+
+def test_a_car_that_brakes_is_followed_down():
+  policy = CanfdLeadPolicy()
+  run(policy, HOLD_FRAMES)
+  out = [policy.lead(None, V, [(1, 105.0, 0.0, -6.0 - 4.0 * DT_MDL * i)]) for i in range(20)]
+  assert all(out) and out[-1]['vLead'] < V - 9.0
+
+
+def test_a_new_vehicle_under_the_same_id_starts_over():
+  policy = CanfdLeadPolicy()
+  assert run(policy, HOLD_FRAMES)[-1] is not None
+  assert policy.lead(None, V, [(1, 60.0, 0.0, -6.0)]) is None
+
+
+def test_never_faster_or_farther_than_the_camera():
+  rng = np.random.default_rng(1)
+  policy = CanfdLeadPolicy()
+  for _ in range(20000):
+    lead = camera(float(rng.uniform(15, 150)), float(rng.uniform(0, 40)), float(rng.normal(0, 1)))
+    out = policy.lead(lead, float(rng.uniform(15, 35)), [(int(i), float(rng.uniform(80, 85)), float(rng.normal(0, .5)), float(rng.uniform(-8, -6)))
+                                                       for i in range(rng.integers(0, 3))])
+    if out is not None:
+      assert out['vLead'] <= lead['vLead'] and out['dRel'] <= lead['dRel'] and out['aLeadK'] <= lead['aLeadK']
+
+
+class SM(dict):
+  def __init__(self, data):
+    super().__init__(data)
+    self.valid = self.alive = self.updated = self.seen = dict.fromkeys(data, True)
+    self.recv_frame = self.logMonoTime = dict.fromkeys(data, 1)
+
+  def all_checks(self, *_):
+    return True
+
+
+def scene(lead_prob, lead_speed=V, **car):
+  model = messaging.new_message('modelV2').modelV2
+  model.position.x, model.position.y = [0.0, 100.0, 200.0], [0.0, 0.0, 0.0]
+  model.velocity.x = [V]
+  for lead in model.init('leadsV3', 2):
+    lead.x, lead.y, lead.v, lead.a = [110.0 + RADAR_TO_CAMERA], [0.0], [lead_speed], [0.0]
+    lead.xStd, lead.yStd, lead.vStd = [1.0], [1.0], [1.0]
+  model.leadsV3[0].prob = lead_prob
+  tracks = messaging.new_message('radarTracks').radarTracks
+  point = tracks.init('points', 1)[0]
+  point.trackId, point.dRel, point.yRel, point.vRel = OBJECT_TRACK_ID_BASE + 3, 108.0, 0.0, -6.0
+  cs = messaging.new_message('carState').carState
+  cs.vEgo = V
+  for key, value in car.items():
+    setattr(cs, key, value)
+  return SM({'modelV2': model, 'radarTracks': tracks, 'carState': cs})
+
+
+def lead_one(sm, enabled=True, **kw) -> log.RadarState.LeadData:
+  radard = RadarD(honda_canfd_lead=enabled, **kw)
+  for _ in range(HOLD_FRAMES + 2):
+    radard.update(sm, sm['radarTracks'])
+  assert radard.tracks == {}
+  return radard.radar_state.leadOne
+
+
+@pytest.mark.parametrize('prob', [0.0, 0.99])
+def test_radard_hands_the_planner_the_right_speed(prob):
+  lead = lead_one(scene(prob))
+  assert lead.present and lead.vLead == pytest.approx(V - 6.0) and not lead.radar
+  before = lead_one(scene(prob), enabled=False)
+  assert before.present == (prob > 0.5) and (not before.present or before.vLead == pytest.approx(V))
+
+
+@pytest.mark.parametrize('kw, car', [({}, {'leftBlinker': True}), ({}, {'rightBlinker': True}), ({'use_voacc': True}, {})])
+def test_radard_leaves_the_lead_alone(kw, car):
+  assert not lead_one(scene(0.0, **car), **kw).present
+
+
+@pytest.mark.parametrize('health', ['alive', 'valid'])
+def test_stale_objects_are_ignored(health):
+  sm = scene(0.0)
+  setattr(sm, health, {'modelV2': True, 'carState': True, 'radarTracks': False})
+  assert not lead_one(sm).present
