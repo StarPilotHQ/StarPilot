@@ -21,6 +21,7 @@ APPLIED_HEADER = struct.Struct('<Q?H')  # monotonic ns of the model frame, map g
 APPLIED_AGE_NS = 200_000_000
 MANEUVER_AGE_NS = 2_000_000_000
 NAV_AGE_NS = MANEUVER_AGE_NS - MAP_AGE_NS  # what goes into a packet stays under the limit while the packet is held
+MAX_DISTANCE_M = 2000.  # farther than this the model refuses lane changes and asks for speed
 TURN_DESIRES = (1, 2, 5, 6)  # turn left/right and keep left/right: the map gives these instead
 
 # Valhalla maneuver types the model was trained on, from Mapbox step wording.
@@ -56,7 +57,7 @@ def maneuver_vector(nav, speed: float, now_ns: int) -> np.ndarray | None:
     command = valhalla_type(maneuver.maneuverType, maneuver.maneuverModifier)
     distance = maneuver.distanceMeters - driven
     if command is not None and command >= FIRST_DRIVEN and math.isfinite(distance) and distance >= 0:
-      vector[command], vector[-1] = 1, distance / 100
+      vector[command], vector[-1] = 1, min(distance, MAX_DISTANCE_M) / 100
       break
   return vector
 

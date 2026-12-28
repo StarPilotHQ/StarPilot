@@ -62,6 +62,9 @@ def test_maneuver_vector():
   passed = feed.maneuver_vector(nav_state(step('turn', 'left', 4.), step('turn', 'right', 300.)), 10., NOW + 1_000_000_000)
   assert passed[10] == 1 and passed[15] == 0 and passed[-1] == pytest.approx(2.9)
   assert not feed.maneuver_vector(nav_state(step('depart'), step('arrive', '', 30.)), 5., NOW).any()
+  far = feed.maneuver_vector(nav_state(step('off ramp', 'right', 42_000.)), 30., NOW)
+  assert far[20] == 1 and far[-1] == pytest.approx(feed.MAX_DISTANCE_M / 100)
+  assert feed.maneuver_vector(nav_state(step('off ramp', 'right', 1_999.)), 0., NOW)[-1] == pytest.approx(19.99)
 
   assert feed.maneuver_vector(nav_state(), 10., NOW + feed.NAV_AGE_NS) is not None
   assert feed.maneuver_vector(nav_state(), 10., NOW + feed.NAV_AGE_NS + 1) is None
