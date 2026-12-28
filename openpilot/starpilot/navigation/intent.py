@@ -442,9 +442,10 @@ class TurnIntent:
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
     self.auto_drive = TurnInitiationPreference(params, 'NavAutoDrive') if self.steering_capable and params is not None else None
-    toyota = getattr(cp, 'brand', None) == 'toyota'
-    self.has_bsm = bool(cp is not None and getattr(cp, 'enableBsm', toyota) and
-                        (not toyota or getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM))
+    if getattr(cp, 'brand', None) == 'toyota':
+      self.has_bsm = bool(getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM)
+    else:
+      self.has_bsm = bool(getattr(getattr(cp, 'deprecated', None), 'enableBsm', False))
     self.lane_request = 0
     self.approach_direction = 0
     self.approach_turn = False

@@ -75,8 +75,33 @@ def test_lane_requests_need_blind_spot_sensors(route):
   assert route.owner.has_bsm
   camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
   assert not TurnIntent(route.params, camry.as_reader()).has_bsm
-  assert TurnIntent(route.params, NS(brand='hyundai', enableBsm=True, flags=0)).has_bsm
-  assert not TurnIntent(route.params, NS(brand='hyundai', enableBsm=False, flags=2)).has_bsm
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  from opendbc.car.mazda.interface import CarInterface as Mazda
+  from opendbc.car.mazda.values import CAR as MAZDA
+  ioniq = Hyundai.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  ioniq.flags = int(ToyotaFlags.HAS_BSM)
+  ioniq.deprecated.enableBsm = False
+  assert not TurnIntent(route.params, ioniq.as_reader()).has_bsm
+  ioniq.deprecated.enableBsm = True
+  assert TurnIntent(route.params, ioniq.as_reader()).has_bsm
+  assert TurnIntent(route.params, Mazda.get_non_essential_params(MAZDA.MAZDA_CX5_2022).as_reader()).has_bsm
+  assert not TurnIntent(route.params, None).has_bsm
+
+
+def test_a_car_with_blind_spot_sensors_gets_a_lane_request_only_with_the_switch_on(route):
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  cp = Hyundai.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  cp.deprecated.enableBsm = True
+  route.step.distanceMeters = 200.
+  route.owner = TurnIntent(route.params, cp.as_reader())
+  select(route)
+  assert route.owner.lane_request == 1
+  route.params.put_bool('NavAutoDrive', False, block=True)
+  route.owner = TurnIntent(route.params, cp.as_reader())
+  select(route)
+  assert route.owner.lane_request == 0
 
 
 @pytest.mark.parametrize('side,expected', [('left', D.turnLeft), ('sharpLeft', D.turnLeft), ('right', D.turnRight),
