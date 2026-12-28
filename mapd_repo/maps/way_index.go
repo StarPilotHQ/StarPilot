@@ -134,9 +134,7 @@ func (o *Offline) WaysWithEndpoint(pos m.Position) (indices []int32, ok bool) {
 	return o.endpoints[pos], true
 }
 
-// WaysThrough returns the indices, in tile order, of ways with a node exactly
-// at pos, whether an endpoint or an interior node. OSM keeps a street as one
-// way through its junctions, so endpoints alone miss most crossings.
+// WaysThrough returns indices, in tile order, of ways with an endpoint or interior node exactly at pos.
 func (o *Offline) WaysThrough(pos m.Position) []int {
 	candidates, indexed := o.WaysNear(pos)
 	count := len(candidates)
@@ -163,8 +161,7 @@ func (o *Offline) WaysThrough(pos m.Position) []int {
 	return found
 }
 
-// WayBoxOverlaps is true when way i's bounding box overlaps box, or when the
-// tile has no index.
+// WayBoxOverlaps is true when way i's bounding box overlaps box, or the tile has no index.
 func (o *Offline) WayBoxOverlaps(i int, box m.Box) bool {
 	if i < 0 || i >= len(o.wayBoxes) {
 		return true

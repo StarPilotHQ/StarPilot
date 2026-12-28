@@ -13,7 +13,7 @@ from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 RETIRED_MODE_ACTION = 5
 SCREEN_OFF_ACTION = 15
 ACTIONS = {
-  "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
+  "Set cruise speed": 16, "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
   "Traffic mode": 6, "Switchback Mode": 7, "Bookmark": 8,
   "Toggle AOL": 9, "Adopt speed limit": 10, "Quick Select 1": 11, "Quick Select 2": 12,
   "Quick Select 3": 13, "Pulse and glide": 14, "Toggle Screen Off": SCREEN_OFF_ACTION,
@@ -25,6 +25,7 @@ KEYS = ("LKASButtonControl", "MainCruiseButtonControl", "DistanceButtonControl",
         "LongStarButtonControl", "VeryLongStarButtonControl", "LeftPaddleButtonControl")
 PADDLE_KEY = "LeftPaddleButtonControl"
 LIFETIME_NS = 250_000_000
+GM_DISTANCE_MENU_NS = 3_500_000_000
 SESSION = re.compile(r"[0-9a-f]{32}\Z")
 DELIVERED_ACTIONS = frozenset((1, 2, 6, 7, 8, 10, 11, 12, 13, 14, SCREEN_OFF_ACTION))
 DEFAULTS = {"DistanceButtonControl": 1, "VeryLongDistanceButtonControl": 6}
@@ -83,7 +84,7 @@ def button_reported(cp, key):
       from opendbc.car.hyundai.values import CAR, HyundaiFlags, is_blended
       return bool(cp.flags & (HyundaiFlags.CANFD | HyundaiFlags.HAS_LDA_BUTTON) or
                   cp.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024 or is_blended(cp))
-  if key == 'MainCruiseButtonControl' and (brand in ('chrysler', 'ford', 'mazda', 'nissan', 'volkswagen') or cp.carFingerprint == 'VOLVO_V60'):
+  if key == 'MainCruiseButtonControl' and (brand in ('chrysler', 'ford', 'mazda', 'nissan', 'volkswagen') or cp.carFingerprint in ('VOLVO_V60', 'VOLVO_V40')):
     return False
   if key in KEYS[5:8]:
     if brand in ('chrysler', 'nissan'):
@@ -167,6 +168,7 @@ class WheelPublisher:
     self.paddle_armed = False
     self.last_heartbeat = 0
     self.checked_ns = 0
+    self.gm_distance_menu_until_ns = 0
     self.media_sample_state = None
     self.suppress_distance_release = False
     initial = capture(params) if params is not None else None
@@ -217,6 +219,7 @@ class WheelPublisher:
       self.cancel_tracker = ButtonTracker()
       self.main_tracker = ButtonTracker()
       self.mapping = None
+      self.gm_distance_menu_until_ns = 0
       self.paddle_held = self.paddle_armed = False
       return ()
     if not self.initial_axis_read:
@@ -227,6 +230,7 @@ class WheelPublisher:
       self.cancel_tracker = ButtonTracker()
       self.main_tracker = ButtonTracker()
       self.paddle_held = self.paddle_armed = False
+      self.gm_distance_menu_until_ns = 0
       self.drive, self.mapping = drive_id, mapping
     gestures = [(key_for(gesture), gesture) for gesture in self.tracker.observe(
       state, media if media is not None and ioniq6_media_eligible(cp) else None)]
@@ -280,10 +284,19 @@ class WheelPublisher:
         self.tracker = ButtonTracker()
         self.cancel_tracker = ButtonTracker()
         self.main_tracker = ButtonTracker()
+        self.gm_distance_menu_until_ns = 0
         self.mapping = current
         return ()
     if len(commands) > 1:
       return ()
+    if (commands and cp.brand == 'gm' and commands[0][0] in BUTTON_KEYS[Button.DISTANCE] and
+        commands[0][1] == ACTIONS["Cycle personality"]):
+      from opendbc.car.gm.values import GMFlags
+      if not cp.flags & GMFlags.NO_CAMERA:
+        # The first press opens the factory gap display. Repeats refresh it.
+        if now_ns >= self.gm_distance_menu_until_ns:
+          commands.clear()
+        self.gm_distance_menu_until_ns = now_ns + GM_DISTANCE_MENU_NS
     if not commands and now_ns - self.last_heartbeat >= 100_000_000:
       commands.append(("", 0))
       self.last_heartbeat = now_ns

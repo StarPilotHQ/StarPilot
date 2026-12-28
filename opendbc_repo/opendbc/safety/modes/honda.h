@@ -29,6 +29,12 @@ enum {
 };
 
 static int honda_brake = 0;
+static bool honda_hybrid_brake = false;
+
+static int honda_brake_value(const CANPacket_t *msg, bool hybrid) {
+  return hybrid ? ((msg->data[6] << 2) | (msg->data[7] >> 6)) : ((msg->data[0] << 2) | (msg->data[1] >> 6));
+}
+
 static bool honda_brake_switch_prev = false;
 static bool honda_alt_brake_msg = false;
 static bool honda_fwd_brake = false;
@@ -228,7 +234,7 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   if (!(alternative_experience & ALT_EXP_DISABLE_STOCK_AEB)) {
     if (msg_matches(msg, 0x1FAU, 2U)) {
       bool honda_stock_aeb = GET_BIT(msg, 29U);
-      int honda_stock_brake = (msg->data[0] << 2) | (msg->data[1] >> 6);
+      int honda_stock_brake = honda_brake_value(msg, honda_hybrid_brake);
 
       // Forward AEB when stock braking is higher than openpilot braking
       // only stop forwarding when AEB event is over
@@ -285,8 +291,12 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
   // BRAKE: safety check (nidec)
   if (msg_matches(msg, 0x1FAU, bus_pt)) {
-    honda_brake = (msg->data[0] << 2) + ((msg->data[1] >> 6) & 0x3U);
-    if (longitudinal_brake_checks(honda_brake, HONDA_NIDEC_LONG_LIMITS)) {
+    int brake = honda_brake_value(msg, honda_hybrid_brake);
+    bool hybrid_pump = GET_BIT(msg, 11U);
+    if ((honda_brake_value(msg, !honda_hybrid_brake) != 0) ||
+        (hybrid_pump != (honda_hybrid_brake && (brake > 0))) ||
+        (honda_hybrid_brake && (GET_BIT(msg, 8U) || (GET_BIT(msg, 16U) != (brake > 0)))) ||
+        longitudinal_brake_checks(brake, HONDA_NIDEC_LONG_LIMITS)) {
       tx = false;
     }
     if (honda_fwd_brake) {
@@ -299,6 +309,9 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     int aeb_status = msg->data[5] & 0x3U;  // AEB_STATUS
     if (aeb_req || (aeb_req_2 != 0) || (aeb_status != 0)) {
       tx = false;
+    }
+    if (tx) {
+      honda_brake = brake;
     }
   }
 
@@ -443,8 +456,9 @@ static safety_config honda_nidec_init(uint16_t param) {
     .msg = {{0x201, 0, 6, 50U, .ignore_checksum = true,
              .ignore_counter = true, .ignore_quality_flag = true}, {0}, {0}},
   };
-  honda_interceptor_reset((param == 32U) || (param == 36U) ||
-    ((alternative_experience == 32) && ((param == 544U) || (param == 548U) || (param == 804U))));
+  honda_hybrid_brake = (param == 64U) || (param == 96U) || ((alternative_experience == 32) && (param == 608U));
+  honda_interceptor_reset((param == 32U) || (param == 36U) || (param == 96U) ||
+    ((alternative_experience == 32) && ((param == 544U) || (param == 548U) || (param == 608U) || (param == 804U))));
   const uint16_t HONDA_PARAM_NIDEC_ALT = 4;
 
   honda_hw = HONDA_NIDEC;
@@ -504,6 +518,7 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
   honda_accord_angle = GET_FLAG(requested_param, HONDA_PARAM_ACCORD_ANGLE) && accord_base;
   honda_mvl_stock = ((param == 80U) || (param == 81U)) && ((alternative_experience == 0) || (alternative_experience == 32));
   honda_mvl_buttons_fresh = 0U;
+  honda_hybrid_brake = false;
   honda_interceptor_reset(false);
   // Bosch
   static const CanMsg HONDA_BOSCH_TX_MSGS[] = {

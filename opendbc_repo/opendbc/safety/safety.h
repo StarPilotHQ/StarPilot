@@ -562,7 +562,8 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
         continue;
       }
 #endif
-      if ((mode == SAFETY_VOLVO) && (param != 0U) && (param != 2U) && (param != 8U)) {
+      if ((mode == SAFETY_VOLVO) && (param != 0U) && (param != 2U) && (param != 8U) && (param != 18U) && (param != 50U) &&
+          (param != 114U) && (param != 178U)) {
         current_hooks = &nooutput_hooks;
         current_safety_mode = SAFETY_NOOUTPUT;
         current_safety_param = 0;

@@ -112,3 +112,63 @@ def test_full_engagement_steers_through_gas_override_but_never_without_permissio
       assert not any(addr == 0x45 and data[0] & 63 in (4, 8, 16, 32) for addr, data, _ in tx)
       if tick % 2 == 0:
         assert [data[2] >> 6 for addr, data, _ in tx if addr == 0x488] == [int(tick < 110 and not 90 <= tick <= 100)]
+
+
+@pytest.mark.parametrize("metric, setting, speed", [(False, 50, 84.), (True, 80, 83.5)])
+def test_preap_override_grace_and_release(metric, setting, speed):
+  ci = CarInterface(prepare_stock(params(), True, no_pedal_acc=True))
+  stream = PreAPStream()
+
+  def update(tick, target, pedal=20, state=2):
+    frames = [f for f in stream.frames(tick, speed=speed) if f[0] not in (0x108, 0x368)]
+    frames.append(stream.packer.make_can_msg("DI_state", 0, {"DI_cruiseState": state, "DI_speedUnits": int(metric),
+                  "DI_digitalSpeed": target}))
+    frames.append(stream.packer.make_can_msg("DI_torque1", 0, {"DI_pedalPos": pedal, "DI_torque1Counter": tick % 8}))
+    return ci.update([(1_000_000_000 + tick * 10_000_000, frames)]).gasPressed
+
+  assert not update(0, setting, pedal=0, state=1)
+  for tick in range(1, 401):
+    assert not update(tick, setting + 1 if tick <= 100 else setting)
+  assert update(401, setting)
+  assert update(402, setting + 5)  # Moving the setpoint cannot clear a real override.
+  assert not update(403, setting, pedal=0)
+  assert update(404, setting, pedal=0, state=4)
+  assert update(405, 0)
+  assert update(406, setting, state=1)
+
+
+def test_preap_stock_without_no_pedal_acc_keeps_raw_gas():
+  ci = CarInterface(params())
+  stream = PreAPStream()
+  frames = [f for f in stream.frames(1, cruise=2) if f[0] != 0x108]
+  frames.append(stream.packer.make_can_msg("DI_torque1", 0, {"DI_pedalPos": 16}))
+  assert ci.update([(1_000_000_000, frames)]).gasPressed
+
+
+@pytest.mark.parametrize("word", [8, 10, 14])
+def test_pedalless_brake_handoff_withdraws_request_without_auto_resume(word):
+  from openpilot.selfdrive.car.car_events import CarEvents, EventName
+  from openpilot.selfdrive.selfdrived.state import State, StateMachine
+  from openpilot.starpilot.car.tesla.stock_events import stock_alert
+
+  cp = prepare_stock(params(), True, no_pedal_acc=True)
+  cp.safetyConfigs[0].safetyParam = word
+  cp.radarUnavailable = word == 8
+  car_events = CarEvents(cp)
+  on = structs.CarState(canValid=True, gearShifter='drive')
+  on.cruiseState.available = on.cruiseState.enabled = True
+  off = on.as_reader().as_builder()
+  off.cruiseState.enabled = False
+  sm = StateMachine()
+  sm.state = State.enabled
+  assert EventName.pcmDisable not in car_events.create_common_events(on, on).names
+  events = car_events.create_common_events(off, on)
+  assert EventName.pcmDisable in events.names
+  assert sm.update(events) == (False, False)
+  assert stock_alert('brakeHandoff').event_type in sm.current_alert_types
+  assert EventName.pcmDisable not in car_events.create_common_events(off, off).names
+  assert sm.update(car_events.create_common_events(on, off)) == (False, False)
+  off.steerFaultPermanent = True
+  assert EventName.steerUnavailable in car_events.create_common_events(off, on).names
+  stock = prepare_stock(params(), True)
+  assert not CarEvents(stock).preap_no_pedal

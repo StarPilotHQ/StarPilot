@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Close pull requests targeting testing
-      if: github.repository == 'StarPilotHQ/StarPilot' && github.event.pull_request.base.ref == 'testing' && github.event.pull_request.number != 396
+      if: github.repository == 'StarPilotHQ/StarPilot' && github.event.pull_request.base.ref == 'testing' && github.event.pull_request.number != 396 && github.event.pull_request.head.repo.full_name != github.repository
       env:
         GH_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}

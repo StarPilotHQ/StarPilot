@@ -8,8 +8,11 @@ from openpilot.common.basedir import BASEDIR
 class TextWindow:
   def __init__(self, text):
     try:
+      env = os.environ.copy()
+      if env.pop("STARPILOT_ZEROG_SLOT", None):
+        env["PYTHONPATH"] = str(BASEDIR)
       self.text_proc = subprocess.Popen(["./text.py", text],
-                                        stdin=subprocess.PIPE,
+                                        stdin=subprocess.PIPE, env=env,
                                         cwd=os.path.join(BASEDIR, "openpilot/system", "ui"),
                                         close_fds=True)
     except OSError:

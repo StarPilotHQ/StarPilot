@@ -98,6 +98,10 @@ class WheelFeature:
     stock_acc_adjustment = slc_configurable(cp, self.owner.params)
     if key == "MainCruiseButtonControl":
       codes &= {0, 9}
+      if cp.brand == 'hyundai' and self.owner.longitudinal_available():
+        from opendbc.car.hyundai.canfd_stock_aol import carnival_main_available
+        if carnival_main_available(cp):
+          codes.add(16)
       if self.owner.longitudinal_available() and not stock_acc_adjustment:
         codes.add(10)
     elif stock_acc_adjustment:

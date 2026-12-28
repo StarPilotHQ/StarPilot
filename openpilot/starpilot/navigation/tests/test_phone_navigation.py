@@ -3,7 +3,9 @@ import json
 import pytest
 
 from openpilot.cereal import custom
-from openpilot.starpilot.navigation.phone import LEASE_NS, OBSERVATION_NS, PhoneNavigationPublisher, read_phone_navigation, select_navigation
+from openpilot.common.test import require_value
+from openpilot.starpilot.navigation.phone import (LEASE_NS, OBSERVATION_NS, IphoneReminder, PhoneNavigationPublisher, iphone_links,
+                                                  read_phone_navigation, select_navigation)
 from openpilot.starpilot.ui.navigation_state import navigation_display
 
 NOW = 100_000_000_000
@@ -38,7 +40,7 @@ def test_handoff_existing_schema_and_display(stream):
   nav = state(selected)
   assert nav.controlValid is False
   assert len(nav.route) == 0
-  display = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  display = require_value(navigation_display(nav, now_ns=NOW, drive_id=DRIVE))
   assert display.text == 'Take exit 12B onto Main St'
   assert display.distance_m == 120
   assert display.distance_known
@@ -124,7 +126,7 @@ def test_text_only_guidance_is_selected_without_route_or_gps(stream):
   mapbox = base()
   selected = select_navigation(mapbox, read_phone_navigation(NOW, path), now_ns=NOW, drive_id=DRIVE)
   assert selected['source'] == 'phone:googleMaps'
-  display = navigation_display(state(selected), now_ns=NOW, drive_id=DRIVE)
+  display = require_value(navigation_display(state(selected), now_ns=NOW, drive_id=DRIVE))
   assert display.text == payload()['instruction']
   assert not display.distance_known and not display.totals_known
   assert selected['locationMonoTime'] == 0 and not selected['controlValid']
@@ -189,7 +191,7 @@ def test_provider_agnostic_receiver_and_display(stream, source):
   selected = select_navigation(base(), read_phone_navigation(NOW, path), now_ns=NOW, drive_id=DRIVE)
   assert selected['source'] == 'phone:' + source
   assert not selected['controlValid']
-  assert navigation_display(state(selected), now_ns=NOW, drive_id=DRIVE).text == payload()['instruction']
+  assert require_value(navigation_display(state(selected), now_ns=NOW, drive_id=DRIVE)).text == payload()['instruction']
   assert select_navigation(base('guiding'), read_phone_navigation(NOW, path), now_ns=NOW, drive_id=DRIVE)['sessionId'] == 'mapbox'
 
 
@@ -388,3 +390,43 @@ def test_guidance_log_records_each_phone_update_once_without_destination():
   # Guidance ending is logged once.
   assert log.update(None) == {'active': False}
   assert log.update(None) is None
+
+
+def remind(reminder, value=None, phone=None, *, now=NOW, drive=DRIVE, enabled=True, official=False):
+  value = reminder.update(value or base(), phone, now_ns=now, drive_id=drive, phone_enabled=enabled, official_active=official)
+  return value.get('phoneCardState') == 'reminder'
+
+
+def test_iphone_reminder_reaches_the_card_without_control():
+  reminder = IphoneReminder(lambda now: ('link',))
+  value = reminder.update(base(), None, now_ns=NOW, drive_id=DRIVE, phone_enabled=True, official_active=False)
+  display = require_value(navigation_display(state(value), now_ns=NOW, drive_id=DRIVE))
+  assert display.waiting and display.reminder and 'Google Maps' in display.text and not value['controlValid']
+
+
+@pytest.mark.parametrize('blocked', [{'enabled': False}, {'official': True}, {'drive': 0}, {'value': base('guiding')}, {'value': base('waitingForLocation')}])
+def test_iphone_reminder_waits_for_phone_directions_without_a_route(blocked):
+  reminder = IphoneReminder(lambda now: ('link',))
+  assert not remind(reminder, **blocked)
+  assert remind(reminder)
+
+
+def test_iphone_reminder_needs_a_connected_iphone_and_no_directions_yet():
+  links = []
+  reminder = IphoneReminder(lambda now: links)
+  assert not remind(reminder)
+  links.append('link')
+  assert remind(reminder)
+  assert remind(reminder, phone={'observed': DRIVE - 1})
+  assert not remind(reminder, phone={'observed': DRIVE}) and not remind(reminder, drive=0) and not remind(reminder)
+  assert remind(reminder, drive=DRIVE + 1)
+
+
+def test_iphone_links_expire_with_the_bridge(tmp_path):
+  path = tmp_path / 'links.json'
+  assert iphone_links(NOW, path) == ()
+  path.write_text(json.dumps({'stamp': NOW, 'links': ['a']}))
+  assert iphone_links(NOW, path) == ('a',) and iphone_links(NOW + 6_000_000_001, path) == () and iphone_links(NOW - 1, path) == ()
+  for damaged in ('[]', '{', '{"stamp": "x", "links": ["a"]}', json.dumps({'stamp': NOW})):
+    path.write_text(damaged)
+    assert iphone_links(NOW, path) == ()

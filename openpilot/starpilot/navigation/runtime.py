@@ -435,14 +435,15 @@ def main():
   owner = NavigationOwner()
   runtime = RouteRuntime(owner)
   from openpilot.common.params import Params
-  from openpilot.starpilot.navigation.phone import (GuidanceHold, GuidanceLog, RouteAgreement, boot_offset_ns, read_phone_navigation,
-                                                    select_navigation, write_verdict)
+  from openpilot.starpilot.navigation.phone import (GuidanceHold, GuidanceLog, IphoneReminder, RouteAgreement, boot_offset_ns,
+                                                    read_phone_navigation, select_navigation, write_verdict)
   from openpilot.starpilot.navigation.notification import LocalMapCorroborator
   params = Params()
   local_map = LocalMapCorroborator()
   agreement = RouteAgreement()
   hold = GuidanceHold()
   guidance_log = GuidanceLog()
+  reminder = IphoneReminder()
   last_reason = None
   verdict_due = 0
   last_phone_gps = None
@@ -470,7 +471,7 @@ def main():
           gps_line = phone_gps_line(gps_status)
           if gps_line != last_phone_gps:
             last_phone_gps = gps_line
-            if gps_status is not None:
+            if gps_status is not None and gps_line is not None:
               cloudlog.info('phone gps: %s usable=%s accepted=%s rejected=%s bounded=%s uncertaintyMs=%s', *gps_line,
                             *(gps_status.get(key) for key in ('acceptedCount', 'rejectedCount', 'timingBounded', 'timingUncertaintyMs')))
           fix = location(sm, now, phone_fix)
@@ -497,6 +498,7 @@ def main():
             if phone is not None and now >= verdict_due:
               verdict_due = now + 5_000_000_000
               write_verdict(*reason, now)
+            value = reminder.update(value, phone, now_ns=now, drive_id=drive_id, phone_enabled=phone_enabled, official_active=official_active)
           except Exception:
             cloudlog.exception('phone guidance failed; keeping the comma route')
             hold = GuidanceHold()

@@ -255,3 +255,24 @@ class TestConfiguredInitialCruiseSpeed(OpenpilotTestCase):
       helper = VCruiseHelper(car.CarParams(pcmCruise=False))
       helper.initialize_v_cruise(car.CarState(vEgo=0), False, resume=False, initial_speed=invalid)
       assert helper.v_cruise_kph == V_CRUISE_INITIAL
+
+
+def test_gv70_initial_set_uses_cluster_coordinates_without_raising_wheel_target():
+  cp = car.CarParams(brand='hyundai', carFingerprint='GENESIS_GV70_ELECTRIFIED_1ST_GEN',
+                     openpilotLongitudinalControl=True, pcmCruise=False)
+  cs = car.CarState(vEgo=78.2 / 3.6, vEgoCluster=80 / 3.6, cruiseState={'available': True})
+  helper = VCruiseHelper(cp)
+  helper.initialize_v_cruise(cs, False, resume=False)
+  helper.update_v_cruise(cs, True, False)
+  assert round(helper.v_cruise_cluster_kph * CV.KPH_TO_MPH) == 50
+  assert helper.v_cruise_kph <= 78.21
+  helper.initialize_v_cruise(cs, False, resume=True)
+  assert helper.v_cruise_cluster_kph == 80.
+  helper.adjust_v_cruise(ButtonType.accelCruise, cs, False, long_press=True)
+  assert round(helper.v_cruise_cluster_kph * CV.KPH_TO_MPH) == 55
+  helper.apply_slc_target(45 * CV.MPH_TO_MS, False)
+  helper.update_v_cruise(cs, True, False)
+  assert helper.v_cruise_cluster_kph == helper.v_cruise_kph
+  cs.vEgoCluster = 110 / 3.6
+  helper.initialize_v_cruise(cs, False, resume=False)
+  assert helper.v_cruise_cluster_kph == helper.v_cruise_kph == 78

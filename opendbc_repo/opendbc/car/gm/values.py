@@ -783,6 +783,10 @@ class CAR(Platforms):
     [GMCommunityCarDocs("GMC Yukon (CC)", "Cruise control; configuration-specific installation")],
     GMCarSpecs(mass=2541, wheelbase=2.95, steerRatio=16.3, centerToFrontRatio=0.4, tireStiffnessFactor=1.0),
   )
+  CHEVROLET_TAHOE_CC = GMPlatformConfig(
+    [GMCommunityCarDocs("Chevrolet Tahoe (CC) 2016", "Cruise control; configuration-specific installation")],
+    GMC_YUKON_CC.specs,
+  )
 
 
 class CruiseButtons:
@@ -902,7 +906,7 @@ SDGM_CAR = {CAR.BUICK_ENVISION_SDGM, CAR.CADILLAC_XT4, CAR.CHEVROLET_VOLT_2019, 
 CC_GATEWAY_STOCK_CAR = {
   CAR.CADILLAC_CT6_CC, CAR.CADILLAC_XT4_CC, CAR.CADILLAC_XT5_CC,
   CAR.CHEVROLET_EQUINOX_CC, CAR.CHEVROLET_MALIBU_CC, CAR.CHEVROLET_SILVERADO_CC,
-  CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.GMC_YUKON_CC,
+  CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TAHOE_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.GMC_YUKON_CC,
 }
 
 STEER_THRESHOLD = 1.0

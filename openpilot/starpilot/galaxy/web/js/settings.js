@@ -1,3 +1,4 @@
+import { ZeroGPage } from "./zerog.js"
 import { categoryBar } from "./controls-category-selector.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
@@ -16,6 +17,7 @@ import { SoundPacks } from "./sound-packs.js"
 import { CloudProviderPage } from "./cloud-provider.js"
 import { GxNotice } from "./notice.js"
 import { refreshRestartNeeds } from "./restart-needs.js"
+import { PhoneNotifications } from "./phone-notifications.js"
 import { route } from "./route-state.js"
 import { settingLevel, settingVisible, saveSettingsMode } from "./settings-levels.js"
 import { groupSettings, settingBrief, settingParent } from "./setting-groups.js"
@@ -38,7 +40,8 @@ export const SETTINGS_SECTIONS = Object.freeze([
   { id: "cameras", label: "Camera Settings", icon: "bi-camera-video", pages: ["pip", "sentry", "vasm"] },
   { id: "sounds", label: "Sounds & Alerts", icon: "bi-volume-up", pages: ["sounds"] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", pages: ["vehicle"] },
-  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "browser_preferences", "localization", "developer"] },
+  { id: "phone", label: "Phone", icon: "bi-phone", pages: [] },
+  { id: "device", label: "Device & System", icon: "bi-hdd", pages: ["power", "recording", "browser_preferences", "localization", "developer"] },
   { id: "connections", label: "Connections", icon: "bi-wifi", pages: ["data", "starport_options"] },
 ])
 
@@ -61,11 +64,13 @@ export const CONTROL_CATEGORIES = Object.freeze([
   { id: "sounds", label: "Sounds", icon: "bi-volume-up", cards: [
     { id: "sounds", plain: true, group: "sounds", items: ["/starport/audio"] },
   ] },
+  { id: "zerog", label: "ZeroG", icon: "bi-layers" },
   { id: "models", label: "Models", icon: "bi-cpu" },
   { id: "navigation", label: "Nav Settings", icon: "bi-map", cards: [
     { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup"] },
   ] },
   { id: "vehicle", label: "Vehicle", icon: "bi-car-front", groups: ["vehicle"] },
+  { id: "phone", label: "Phone", icon: "bi-phone", groups: ["phone"] },
   { id: "connections", label: "Connections", icon: "bi-wifi", cards: [
     { id: "connections", plain: true, group: "connections", items: ["/networks", "/bluetooth", "/bluetooth/uniden", "/starport", "starport_options", "/galaxy", "/controls/page/data"] },
   ] },
@@ -109,6 +114,7 @@ const SECTION_LINKS = {
   sounds: [{ label: "Sounds & Alerts", page: "sounds", value: "Adjust alert volumes and manage sound packs" }],
   device: [
     { label: "Power & Cooling", page: "power", value: "Adjust parked shutdown limits and supported fan cooling" },
+    { label: "Recording & Uploads", page: "recording", value: "Manage microphone audio and cabin camera video for driver monitoring" },
     { label: "Browser Preferences", page: "browser_preferences", value: "Manage preferences for this browser" },
     { label: "Localization", page: "localization", value: "Choose language, units and regional preferences" },
     { label: "Developer", page: "developer", value: "Advanced driving and display settings" },
@@ -487,7 +493,7 @@ export const ControlsSection = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications },
+  components: { ZeroGPage, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Settings" },
@@ -560,11 +566,11 @@ export const SettingsPage = {
     },
     expandedControlSection() {
       const selected = this.state.openControlSection
-      return selected === null ? this.controlSectionIds[0] : this.controlSectionIds.includes(selected) ? selected : null
+      return selected === null ? (this.controlCategory.id === "driving" ? null : this.controlSectionIds[0]) : this.controlSectionIds.includes(selected) ? selected : null
     },
     visibleSections() {
       return this.sections.filter(section => {
-        if (section.id === "vehicle") return true
+        if (section.id === "vehicle" || section.id === "phone") return true
         const pages = SECTION_LINKS[section.id]?.map(row => row.page) || section.pages
         return pages.some(page => settingVisible({ levels: this.state.pageLevels?.[page] }, this.advancedMode))
       })
@@ -587,6 +593,7 @@ export const SettingsPage = {
       if (this.mode !== "local" || this.initialPage !== "hub" || !this.atSectionRoot) return null
       return { selected: this.controlCategory.id, busy: this.busy, select: category => this.selectCategory(category) }
     },
+    phoneOpen() { return this.initialPage === "hub" && this.activeSection.id === "phone" },
     atSectionRoot() {
       if (!this.state.data && this.initialPage === "hub" && !this.state.parents?.length) return true
       return this.state.data?.page === "hub" ||
@@ -883,7 +890,7 @@ export const SettingsPage = {
     <OnroadLayoutPage ref="layoutEditor" v-if="state.layoutOpen" :mode="mode" :unauthorized="unauthorized" :initial-panel="state.layoutPanel" @target="openLayoutTarget" @close="closeLayout" />
     <FavoritesPage ref="favoritesEditor" v-else-if="state.favoritesOpen" :mode="mode" :unauthorized="unauthorized" @close="closeFavorites" />
     <section v-else class="gx-settings" :class="{ 'gx-settings--single': singleColumn }" :aria-label="title || state.data?.title || 'Settings'" :inert="busy" :aria-busy="busy || undefined">
-      <div v-if="showsPageHeader" class="gx-settings__header gx-page-header"><component :is="embedded ? 'h2' : 'h1'">{{ heading }}</component><SettingsMode v-if="mode === 'local' && showPreferences" :advanced="advancedMode" :saving="state.settingsPreference.saving" @change="setSettingsMode" /><WikiHelp v-if="initialPage !== 'hub'" :page="state.data?.page || initialPage" /></div>      <p class="gx-page-description" v-if="state.data?.page === 'data'">Configure cloud services, remote access and data uploads.</p>
+      <div v-if="showsPageHeader" class="gx-settings__header gx-page-header"><component :is="embedded ? 'h2' : 'h1'">{{ heading }}</component><SettingsMode v-if="mode === 'local' && showPreferences && !(initialPage === 'hub' && controlCategory.id === 'zerog')" :advanced="advancedMode" :saving="state.settingsPreference.saving" @change="setSettingsMode" /><WikiHelp v-if="initialPage !== 'hub'" :page="state.data?.page || initialPage" /></div>      <p class="gx-page-description" v-if="state.data?.page === 'data'">Configure cloud services, remote access and data uploads.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'sounds'">Adjust alert and chime volumes. Test alert plays on your comma while offroad; Auto previews a quiet-cabin starting level. 0% mutes soft-disable sounds. Emergency warnings remain audible.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'display'">Brightness, screen sleep, and interaction timing.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'lane_change'">Configure lane-change assistance, signal timing, steering pace and following gap. Changes apply during this drive. Pace and trigger changes wait until the current signal and maneuver end. Turning lane changes off cancels one in progress.</p>
@@ -901,11 +908,12 @@ export const SettingsPage = {
       <GxState v-if="mode !== 'local'">Local settings are unavailable in preview.</GxState>
       <template v-else>
         <GxNotice v-if="state.data && state.data.vehicleIdentified === false && (initialPage !== 'hub' || ['driving', 'vehicle'].includes(controlCategory.id))" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>
+        <PhoneNotifications v-if="phoneOpen" :mode="mode" :unauthorized="unauthorized" />
         <GxState v-if="state.status === 'loading' && state.showLoading" loading>Reading your device’s saved preferences…</GxState>
         <GxNotice tone="danger" v-else-if="state.status === 'unavailable' && !state.error">The device could not read these preferences. Reconnecting automatically…</GxNotice>
         <GxNotice tone="danger" v-if="state.error || state.modeError">{{ state.error || state.modeError }}
           </GxNotice>
-        <div class="gx-panel-stage" :style="{'--panel-direction': state.panelDirection}">
+        <div v-if="!phoneOpen" class="gx-panel-stage" :style="{'--panel-direction': state.panelDirection}">
           <Transition name="gx-panel" @before-enter="$event.inert = false" @before-leave="$event.inert = true">
           <div v-if="state.data || vehicleSection" :key="vehicleSection ? 'vehicle' : state.data.page + (initialPage === 'hub' ? controlCategory.id : activeSection.id)" class="gx-settings__body">
             <div v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCards.length" class="gx-controls-hub">
@@ -918,6 +926,17 @@ export const SettingsPage = {
               id="camera-snapshot" title="Camera Snapshot" icon="bi-camera" inset :open="sectionOpen('camera-snapshot')" @toggle="toggleControlSection">
               <CamerasPage :mode="mode" :unauthorized="unauthorized" embedded />
             </ControlsSection>
+            <ZeroGPage v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'zerog'"
+              :unauthorized="unauthorized" settings-only v-slot="{ pkg, expanded, toggle, change, rows, save, locked }">
+              <ControlsSection :id="'zerog-' + pkg.source + '-' + pkg.id" :title="pkg.name" icon="bi-box-seam" :open="expanded" @toggle="toggle" inset>
+                <div class="zg-row">
+                  <span class="gx-note">{{pkg.owner}} · v{{pkg.version}} · {{pkg.enabled ? 'Enabled' : 'Disabled'}}</span>
+                  <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="change">{{pkg.enabled ? 'Disable' : 'Enable'}}</button>
+                </div>
+                <GalaxySettingRow v-for="(row, i) in rows" :key="row.id" :row="row" :index="i" :disabled="locked"
+                  :save-value="save" @reset-default="save(i, row.defaultValue)" />
+              </ControlsSection>
+            </ZeroGPage>
             <ModelsPage v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'models'" :mode="mode" :unauthorized="unauthorized" embedded />
             <VehicleControlsPage v-if="vehicleSection" ref="vehicleEditor" :mode="mode" :unauthorized="unauthorized" />
             <GxCollapse><div v-if="['data', 'browser_preferences'].includes(state.data?.page)" v-show="categoryVisible" :inert="!categoryVisible">

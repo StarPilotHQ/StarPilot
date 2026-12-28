@@ -18,7 +18,8 @@ def load_routes(root, only=''):
     rows = []
     for _, path in sorted(segments[route]):
       rows += [json.loads(line) for line in path.read_text().splitlines() if line]
-    rows.sort(key=lambda row: row.get('t', 0))
+    first = min((row['t'] for row in rows if row['t']), default=0)
+    rows = sorted(({**row, 't': row['t'] or first} for row in rows), key=lambda row: row['t'])
     if rows:
       routes[route] = rows
   return routes

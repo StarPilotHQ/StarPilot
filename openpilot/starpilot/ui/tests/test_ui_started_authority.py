@@ -116,6 +116,22 @@ def test_raw_ignition_delivery_does_not_reset_hardware_drive(raw):
   assert ui.engaged_edges == [(10, True), (13, False), (15, True)]
 
 
+def test_aol_override_does_not_change_cruise_status():
+  import time
+
+  ui, messages, _ = owner()
+  messages['selfdriveState'] = NS(enabled=False, state=log.SelfdriveState.OpenpilotState.overriding, personality='standard')
+  step(ui, messages, True, True)
+  ui.sm.updated['selfdriveState'] = ui.sm.valid['selfdriveState'] = ui.sm.alive['selfdriveState'] = True
+  ui.sm.recv_frame = {'selfdriveState': ui.sm.frame}
+  ui.sm.logMonoTime = {'selfdriveState': time.monotonic_ns()}
+  step(ui, messages, True, True)
+  assert ui.status == UIStatus.DISENGAGED and not ui.engaged_edges
+  messages['selfdriveState'].enabled = True
+  step(ui, messages, True, True)
+  assert ui.status == UIStatus.OVERRIDE
+
+
 def test_initial_offroad_publication_and_first_hardware_drive():
   ui, messages, transitions = owner()
   ui.sm.frame = 1

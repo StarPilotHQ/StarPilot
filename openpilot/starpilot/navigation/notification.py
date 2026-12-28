@@ -3,7 +3,7 @@ import functools
 import math
 import re
 from collections import deque
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 ROAD_WORDS = {'n': 'north', 's': 'south', 'e': 'east', 'w': 'west', 'st': 'street', 'rd': 'road', 'blvd': 'boulevard',
               'ave': 'avenue', 'av': 'avenue', 'ln': 'lane', 'dr': 'drive', 'hwy': 'highway', 'pkwy': 'parkway', 'ct': 'court',
@@ -46,7 +46,7 @@ class Resolution(NamedTuple):
   status: str
   kind: str = ''
   side: str = ''
-  distance: float = 0.            # metres to the matched junction at anchor_ns
+  distance: float = 0.            # meters to the matched junction at anchor_ns
   anchor_ns: int = 0              # CLOCK_MONOTONIC time of the GPS fix that measured it
   reason: str = ''                # diagnostic detail; never grants control
 
@@ -78,8 +78,7 @@ MATCHED = ('matched_limit_unqualified', 'matched_no_limit_unqualified')
 
 
 def current_frame(frame, now_boot_ns):
-  """A mapd frame computed just now from a current GPS fix, whatever road it matched: the producer is live.
-  Never junction evidence by itself."""
+  """A live producer's frame from a current GPS fix, whatever it matched; never junction evidence by itself."""
   from openpilot.starpilot.speed_limits.map_source import COMPUTED_MAX_AGE_NS, EVENT_MAX_AGE_NS, GPS_MAX_AGE_NS
   return (frame.version == 2 and frame.source in GPS_MAX_AGE_NS and
           0 < frame.gps_mono_ns <= frame.computed_mono_ns <= frame.event_mono_ns <= now_boot_ns and
@@ -89,8 +88,7 @@ def current_frame(frame, now_boot_ns):
 
 
 def navigation_frame(frame, now_boot_ns):
-  """mapd's neutral output, which may carry navigation-only junctions: from a road picked on an ambiguous fix
-  ('unknown'), or the mapped roads straight ahead of a car on unmapped ground ('noMatch')."""
+  """mapd's neutral output with navigation-only junctions: an ambiguous fix ('unknown') or unmapped ground ('noMatch')."""
   return (frame.status in ('unknown', 'noMatch') and not frame.event_valid and frame.way_id == 0 and
           frame.speed_mps == 0 and current_frame(frame, now_boot_ns))
 
@@ -100,7 +98,7 @@ class LocalMapCorroborator:
   def __init__(self):
     from openpilot.starpilot.speed_limits.map_source import MapTracker
     self.tracker = MapTracker()
-    self.frame = None
+    self.frame: Any = None
     self.branches = ()
     self.navigation_only = False
     self.current_roads = ()
@@ -109,9 +107,9 @@ class LocalMapCorroborator:
     self.failure_logged = False
     self.updated_boot_ns = 0
     self.fresh = False
-    self.held = None
-    self.step = None    # (session, sequence, junction metres, anchor ns, passed) for an iPhone step
-    self.leg = None     # [session, sequence, ramp metres, last ns, last road class, left the named road, passed]
+    self.held: Any = None  # (key, resolution, since ns)
+    self.step = None    # (session, sequence, junction meters, anchor ns, passed) for an iPhone step
+    self.leg: list[Any] | None = None  # [session, sequence, ramp meters, last ns, last road class, left the named road, passed]
     self.display_turn = None
     self.merge_anchor_ns = None
     self.ramp_entry_ns = None
@@ -119,7 +117,7 @@ class LocalMapCorroborator:
     self.drive = 0
     self.speed = 0.
     self.speed_ns = 0
-    self.odometer = deque(maxlen=128)   # (monotonic ns, metres) at each resolve
+    self.odometer = deque(maxlen=128)   # (monotonic ns, meters) at each resolve
     self.map_reason = 'noMapFrame'
 
   def reset(self):
@@ -159,8 +157,7 @@ class LocalMapCorroborator:
         self.frame, self.branches = None, ()
         self.map_reason = 'mapFrameExpiredOrReplaced'
     except Exception:
-      # Cereal's lazy readers can raise KjException. Bad optional map evidence
-      # must neither retain old confirmation nor interrupt phone/Mapbox output.
+      # Cereal's lazy readers can raise KjException; bad map evidence must not interrupt guidance.
       if not self.failure_logged:
         from openpilot.common.swaglog import cloudlog
         cloudlog.exception('notification navigation: mapdOut unreadable; map corroboration off')
@@ -215,8 +212,7 @@ class LocalMapCorroborator:
     result = self._match(phone, kind, side, distance)
     if until_passed and result.control and not self._step_consistent(phone, result, now_ns):
       result = Resolution('mapUnverifiable', reason='stepJunctionMoved')
-    # Without the distance driven since the phone's reading, or well past it, any match may be the next junction.
-    # A step without a phone distance is measured from the map alone, so the time since the phone's prompt does not matter.
+    # Distance driven unknown, or well past the phone's reading: may be the next junction (untilPassed steps use the map alone).
     if result.control and not until_passed and (driven is None or passed):
       result = Resolution('mapUnverifiable', reason='distanceDrivenUnknown' if driven is None else 'phoneJunctionPassed')
     if result.control:
@@ -226,8 +222,7 @@ class LocalMapCorroborator:
       return result
     if self.held is not None:
       held_key, held, since = self.held
-      # A live mapd drops the road (or the junction falls behind) in the last metres of an approach it already
-      # confirmed. Carry the junction forward by the distance driven while the phone still agrees with it.
+      # mapd drops the road in the last meters: carry a confirmed junction by distance driven while the phone agrees.
       moved = 0. if held.anchor_ns >= now_ns else self._driven_since(held.anchor_ns)
       # An iPhone step has no phone distance to check against, so its junction rides out mapd stalls on the odometer.
       if ((self.fresh or until_passed) and moved is not None and
@@ -275,8 +270,7 @@ class LocalMapCorroborator:
       else:
         self.merge_anchor_ns = None
     if kind == 'on ramp' and phone.get('maneuverModifier') in SIDES:
-      # A sided entry instruction is done on the ramp itself. Require a witnessed transition
-      # and sustained travel on a freeway link; an isolated link fix is insufficient.
+      # A sided entry is done on the ramp itself: needs a seen street-to-link transition and sustained travel on it.
       if road_class in ('motorwayLink', 'trunkLink'):
         if self.ramp_entry_ns is None and leg[4] and not leg[4].endswith('Link'):
           self.ramp_entry_ns = now_ns
@@ -334,30 +328,29 @@ class LocalMapCorroborator:
 
   def _drive(self, speed, now_ns):
     known = speed is not None and math.isfinite(speed)
-    then, metres = self.odometer[-1] if self.odometer else (now_ns, 0.)
+    then, meters = self.odometer[-1] if self.odometer else (now_ns, 0.)
     if known:
       self.speed_ns = now_ns
     if not 0 <= now_ns - then <= ODOMETER_GAP_NS or not 0 <= now_ns - self.speed_ns <= ODOMETER_GAP_NS:
       self.odometer.clear()
-      then, metres = now_ns, 0.
+      then, meters = now_ns, 0.
     if not known and not self.odometer:
       return
     # A missed speed reading coasts on the last one for up to ODOMETER_GAP_NS, then the odometer restarts.
     self.speed = max(0., speed) if known else self.speed
-    self.odometer.append((now_ns, metres + self.speed * (now_ns - then) * 1e-9))
+    self.odometer.append((now_ns, meters + self.speed * (now_ns - then) * 1e-9))
 
   def _driven_since(self, stamp_ns):
-    """Metres driven since a moment, from the speed seen at each call; a stop at a light counts as none.
-    None when the odometer does not reach back that far."""
+    """Meters driven since a moment, or None when the odometer does not reach back that far."""
     if not self.odometer:
       return None
     now_ns, total = self.odometer[-1]
     after_ns, after = now_ns, total
-    for at_ns, metres in reversed(self.odometer):
+    for at_ns, meters in reversed(self.odometer):
       if at_ns <= stamp_ns:
         span = after_ns - at_ns
-        return total - (metres + (after - metres) * (stamp_ns - at_ns) / span if span > 0 else metres)
-      after_ns, after = at_ns, metres
+        return total - (meters + (after - meters) * (stamp_ns - at_ns) / span if span > 0 else meters)
+      after_ns, after = at_ns, meters
     # Shortly before the odometer started (its first call): assume the speed then was the speed now.
     if after_ns - stamp_ns > ODOMETER_GAP_NS:
       return None
@@ -471,14 +464,11 @@ class LocalMapCorroborator:
     # Already on the named road: its branches ahead are that road continuing, not the turn.
     if any(same_road(name, roads) for name in self.current_roads):
       return Resolution('mapUnverifiable', reason='alreadyOnRoad')
-    named = [row for row in self.branches if same_road(row[5], roads)]
-    if self.approach:
-      if kind != 'turn' or side not in SIDES:
-        return Resolution('mapUnverifiable', reason='approachNeedsNamedSidedTurn')
-      fits, status = [row for row in named if self._direction(kind, side, row)], 'mapInferred'
-    else:
-      # With no distance to cross-check, the side must agree too.
-      fits, status = [row for row in named if self._direction(kind, side, row)], 'mapAligned'
+    if self.approach and (kind != 'turn' or side not in SIDES):
+      return Resolution('mapUnverifiable', reason='approachNeedsNamedSidedTurn')
+    # With no distance to cross-check, the side must agree too.
+    fits = [row for row in self.branches if same_road(row[5], roads) and self._direction(kind, side, row)]
+    status = 'mapInferred' if self.approach else 'mapAligned'
     if not fits:
       return Resolution('mapUnverifiable', reason='noNamedBranchAhead')
     if max(row[1] for row in fits) - min(row[1] for row in fits) > JUNCTION_SPAN_M:

@@ -56,16 +56,18 @@ def _wall() -> float:
   return time.time()  # noqa: TID251 - persisted timestamps must survive reboots
 
 
-def write_json(path: Path, value: Any) -> None:
+def write_json(path: Path, value: Any, *, sync: bool = True) -> None:
   _mkdir_durable(path.parent)
   fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
   try:
     with os.fdopen(fd, "w") as handle:
       json.dump(value, handle, separators=(",", ":"), allow_nan=False)
-      handle.flush()
-      os.fsync(handle.fileno())
+      if sync:
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temp, path)
-    _sync_directory(path.parent)
+    if sync:
+      _sync_directory(path.parent)
   except BaseException:
     Path(temp).unlink(missing_ok=True)
     raise
@@ -379,7 +381,8 @@ class OfflineState:
     return value if isinstance(value, dict) else None
 
   def write_status(self, value: dict) -> None:
-    write_json(self.root / "status.json", value)
+    # A lost heartbeat is rewritten within seconds, so it needs no fsync.
+    write_json(self.root / "status.json", value, sync=False)
 
 
 # ---------------------------------------------------------------- Mapbox usage

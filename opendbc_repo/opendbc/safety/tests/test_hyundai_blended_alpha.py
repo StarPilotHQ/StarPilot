@@ -232,6 +232,34 @@ class TestHyundaiBlendedAlphaAol(unittest.TestCase):
     self.safety.set_timer(self.now)
     self.safety.set_aol_test_heartbeat(True)
 
+  def test_motion_and_side_displays_do_not_grant_control(self):
+    from opendbc.car.hyundai import blended_longitudinal_can as can
+    from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+    from types import SimpleNamespace
+
+    for ae in (0, 32):
+      self.reset(0x2014, ae)
+      for counter, speed in enumerate((0., 0.29, 0.30, 24.5, 31.)):
+        data = can.adrv_0x51_can_canfd_blended_data(counter, True, False, speed, 1.85, -4.3, counter > 0)
+        self.assertEqual(self.safety.safety_tx_hook(common.make_msg(0, 0x51, dat=data)), not self.release)
+      for bars in range(1, 5):
+        for address, data, bus in can.create_radar_aux_messages(self.packer, SimpleNamespace(ECAN=1), bars * 5,
+                                                               hda2=True, bars=bars, sides=(10.5, 69.)):
+          if address in (0x398, 0x399, 0x39A):
+            self.assertEqual(self.safety.safety_tx_hook(common.make_msg(bus, address, dat=data)), not self.release)
+            bad = bytearray(data)
+            bad[0] ^= 1
+            if address != 0x398 or bars != 3:
+              self.assertFalse(self.safety.safety_tx_hook(common.make_msg(bus, address, dat=bytes(bad))))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+      for index in (3, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31):
+        self.reset(0x2014, ae)
+        bad = bytearray(can.adrv_0x51_can_canfd_blended_data(0, True, False, 23., 0., 0., True))
+        bad[index] ^= 4
+        bad[:2] = hkg_can_fd_checksum(0x51, None, bad).to_bytes(2, 'little')
+        self.assertFalse(self.safety.safety_tx_hook(common.make_msg(0, 0x51, dat=bytes(bad))))
+
   def request(self, mask):
     self.safety.aol_set_host_request(mask)
     return self.safety.aol_get_permission_mask()

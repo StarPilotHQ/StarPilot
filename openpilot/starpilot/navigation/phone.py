@@ -7,12 +7,14 @@ import tempfile
 import threading
 import time
 
+from openpilot.starpilot.gps.phone import _read_handoff
+from openpilot.starpilot.navigation.wire import IPHONE_SOURCE, IPHONE_SOURCES, PHONE_SOURCE_PREFIX
+
 OBSERVATION_NS = 90_000_000_000
 LEASE_NS = 15_000_000_000
 STEP_NS = 600_000_000_000   # an iPhone step the map confirmed lasts until its junction is passed, at most this long
 UNMATCHED_STEP_NS = 300_000_000_000   # an iPhone step the map cannot place (ramps, exits) shows until the next prompt, at most this long
 MAX_RETIRED_SESSIONS = 256
-PATH = '/api/companion/navigation'
 FIELDS = {'session', 'sequence', 'active', 'ageMs', 'instruction', 'maneuverType', 'maneuverModifier', 'distanceMeters',
           'roadName', 'exitNumber', 'destination', 'source', 'remainingMeters', 'remainingSeconds', 'untilPassed', 'ancsLink', 'lanes'}
 TOTAL_LIMITS = {'remainingMeters': 20_000_000, 'remainingSeconds': 604_800}
@@ -26,8 +28,7 @@ def observation_limit(value):
 
 
 def boot_offset_ns():
-  # monotonic excludes suspend, while the phone's elapsedRealtime includes it.
-  # Invalidate a pre-suspend lease instead of replaying it on comma's wakeup.
+  # monotonic excludes suspend: a changed offset invalidates a pre-suspend lease.
   return time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)) - time.monotonic_ns()
 
 
@@ -39,14 +40,20 @@ def handoff_path():
 VERDICT_NS = 15_000_000_000
 
 
-def iphone_link_alive(phone, now_ns, path=Path('/dev/shm/starpilot_ancs_links.json')):
-  if not phone or not phone.get('ancsLink'):
-    return False
+LINKS_PATH = Path('/dev/shm/starpilot_ancs_links.json')
+
+
+def iphone_links(now_ns, path=LINKS_PATH):
+  """Tokens of the iPhones sharing notifications over Bluetooth right now."""
   try:
-    lease = json.loads(path.read_text())
-    return (0 <= now_ns - lease['stamp'] <= 6_000_000_000 and phone['ancsLink'] in lease['links'])
-  except (OSError, ValueError, TypeError, KeyError):
-    return False
+    lease = _read_handoff(path)
+    return tuple(lease['links']) if 0 <= now_ns - lease['stamp'] <= 6_000_000_000 else ()
+  except (TypeError, KeyError):
+    return ()
+
+
+def iphone_link_alive(phone, now_ns, path=LINKS_PATH):
+  return bool(phone and phone.get('ancsLink') and phone['ancsLink'] in iphone_links(now_ns, path))
 
 
 def verdict_path():
@@ -78,7 +85,7 @@ def read_verdict(now_ns, path=None):
 
 def _read(path):
   try:
-    value = json.loads(path.read_text())
+    value = _read_handoff(path)
     if (isinstance(value, dict) and isinstance(value.get('session'), str) and type(value.get('sequence')) is int and
         type(value.get('active')) is bool and all(type(value.get(key)) is int for key in ('observed', 'received', 'bootOffset'))):
       retired = value.get('retiredSessions', [])
@@ -199,8 +206,7 @@ LOGGED_FIELDS = tuple(sorted(FIELDS - {'ageMs', 'destination', 'ancsLink'}))   #
 
 
 class GuidanceLog:
-  """What the phone sent, once per update, for the drive log: replays then see the phone's own distance and road,
-  not only what navigationd made of them. Heartbeats repeat an update and are not logged again."""
+  """What the phone sent, once per update (not per heartbeat), for the drive log."""
   def __init__(self):
     self.key = None
 
@@ -283,21 +289,41 @@ class RouteAgreement:
     return 'conflict' if all(sides) and sides[0] != sides[1] else 'agree'
 
 
+NO_ROUTE = ('disabled', 'needsKey', 'noDestination')
+
+
+class IphoneReminder:
+  """Asks for the "leave Google Maps" card until this drive's first phone directions; each screen times its own showing."""
+  def __init__(self, links=iphone_links):
+    self.links, self.received = links, 0
+
+  def update(self, value, phone, *, now_ns, drive_id, phone_enabled, official_active):
+    if drive_id and phone is not None and phone['observed'] >= drive_id:
+      self.received = drive_id
+    if (not drive_id or self.received == drive_id or not phone_enabled or official_active or value['status'] not in NO_ROUTE or
+        not self.links(now_ns)):
+      return value
+    source = PHONE_SOURCE_PREFIX + IPHONE_SOURCE
+    return {**value, 'sessionId': source + ':reminder', 'source': source, 'frameMonoTime': now_ns, 'startedMonoTime': drive_id,
+            'observationMonoTime': now_ns, 'controlValid': False, 'phoneCardState': 'reminder'}
+
+
 def select_navigation(mapbox, phone, *, now_ns, drive_id, official_active=False, phone_enabled=True,
                       diagnostics=None, local_map=None, speed=None, agreement=None, fix=None):
   def rejected(reason):
     if diagnostics is not None:
       diagnostics['reason'] = reason
     if (reason == 'passedManeuver' and drive_id > 0 and drive_id <= phone['observed'] and
-        phone.get('source') == 'iphoneGoogleMaps' and iphone_link_alive(phone, now_ns)):
-      return {**mapbox, 'enabled': True, 'sessionId': 'phone:iphoneGoogleMaps:' + phone['session'], 'revision': str(phone['sequence']),
-              'source': 'phone:iphoneGoogleMaps', 'status': 'waitingForPhone', 'frameMonoTime': now_ns, 'startedMonoTime': drive_id,
+        phone.get('source') in IPHONE_SOURCES and iphone_link_alive(phone, now_ns)):
+      source = PHONE_SOURCE_PREFIX + phone['source']
+      return {**mapbox, 'enabled': True, 'sessionId': source + ':' + phone['session'], 'revision': str(phone['sequence']),
+              'source': source, 'status': 'waitingForPhone', 'frameMonoTime': now_ns, 'startedMonoTime': drive_id,
               'observationMonoTime': phone['observed'], 'controlValid': False, 'phoneCardState': 'waiting'}
     return mapbox
   # Keep ownership while Mapbox is calculating/rerouting or waiting for GPS.
   if not phone_enabled:
     return rejected('disabled')
-  if official_active or mapbox['status'] not in ('disabled', 'needsKey', 'noDestination'):
+  if official_active or mapbox['status'] not in NO_ROUTE:
     if agreement is None or official_active:
       return rejected('mapboxPriority')
     driven = None
@@ -322,9 +348,8 @@ def select_navigation(mapbox, phone, *, now_ns, drive_id, official_active=False,
     diagnostics['mapReason'] = resolved.reason
     diagnostics['detail'] = (phone.get('maneuverType', ''), phone.get('maneuverModifier', ''), phone.get('distanceMeters'),
                              resolved.kind, resolved.side, round(resolved.distance))
-  from openpilot.starpilot.navigation.wire import IPHONE_SOURCE, PHONE_CONTROL_AGE_NS, PHONE_SOURCE_PREFIX
-  # Turn speed and turn assist need a fresh observation and a junction the map agrees on; they then run on
-  # that junction's distance and fix time, not the notification's rounded one.
+  from openpilot.starpilot.navigation.wire import PHONE_CONTROL_AGE_NS
+  # Control needs a fresh observation and a map-confirmed junction, and runs on that junction's distance and fix time.
   controlled = bool(resolved.control and drive_id > 0 and drive_id <= resolved.anchor_ns <= now_ns and
                     drive_id <= phone['observed'] <= now_ns <= phone['observed'] + (STEP_NS if until_passed else PHONE_CONTROL_AGE_NS))
   observed = phone['observed']
@@ -345,7 +370,7 @@ def select_navigation(mapbox, phone, *, now_ns, drive_id, official_active=False,
       return rejected('passedManeuver')
     if driven is not None:
       instruction = {**instruction, 'distanceMeters': max(0., instruction['distanceMeters'] - driven)}
-  completed = (phone.get('source') == IPHONE_SOURCE and until_passed and local_map is not None and
+  completed = (phone.get('source') in IPHONE_SOURCES and until_passed and local_map is not None and
                local_map.street_card_complete(phone, fix))
   source = PHONE_SOURCE_PREFIX + phone.get('source', 'googleMaps')
   return {**mapbox, 'sessionId': source + ':' + phone['session'], 'revision': str(phone['sequence']),

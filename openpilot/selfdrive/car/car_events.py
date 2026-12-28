@@ -3,6 +3,7 @@ from opendbc.car.structs import car
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.interfaces import MAX_CTRL_SPEED
+from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
 from opendbc.car.toyota.values import ToyotaFlags
 from opendbc.car.toyota.pedal import supports_standstill_resume
 
@@ -19,6 +20,7 @@ NetworkLocation = structs.CarParams.NetworkLocation
 class CarEvents:
   def __init__(self, CP: structs.CarParams):
     self.CP = CP
+    self.preap_no_pedal = CP.brand == "tesla" and no_pedal_acc_qualified(CP)
     self.event_rules = event_rules(CP)
     self.toyota_pedal_resume = supports_standstill_resume(CP)
 
@@ -219,6 +221,10 @@ class CarEvents:
 
     # we engage when pcm is active (rising edge)
     # enabling can optionally be blocked by the car interface
+    # Pedal-less ACC arms on a double pull, but still depends on factory cruise.
+    # Withdraw the host request as soon as card hands braking back to the driver.
+    if self.preap_no_pedal and CS_prev.cruiseState.enabled and not CS.cruiseState.enabled:
+      events.add(EventName.pcmDisable)
     if pcm_enable:
       if CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
         events.add(EventName.pcmEnable)

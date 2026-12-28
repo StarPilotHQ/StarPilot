@@ -10,7 +10,8 @@ import time
 from openpilot.starpilot.flm.offroad_analysis import cohort, _spread
 from openpilot.starpilot.flm.offroad_processor import collect_route_inputs, window_demand
 from openpilot.starpilot.flm.offroad_route import (
-  LOCAL_ID, MAX_SEGMENTS, MAX_TOTAL_BYTES, MAX_ANALYSIS_SECONDS, RETAIN, SelectedSourceReceipt, RouteInputError, route_reader, route_inventory,
+  completion_clock_valid, LOCAL_ID, MAX_SEGMENTS, MAX_TOTAL_BYTES, MAX_ANALYSIS_SECONDS, RETAIN,
+  SelectedSourceReceipt, RouteInputError, route_reader, route_inventory,
 )
 from openpilot.starpilot.flm.log_decode import decode_full_rlog_segment
 from openpilot.starpilot.flm.runtime_adapter_registry import car_params_digest
@@ -55,6 +56,7 @@ def _selected_sources(root, route, *, permitted, consume, cp_sha256, expanded=Fa
   selected = set(selected_segments(len(names), expanded=expanded))
   receipts, revisions, contexts = [], [], set()
   total = 0
+  previous_clock = None
   start, end, clock, actual_cp = None, 0, None, None
   ended = False
   expected_cp = cp_sha256
@@ -93,7 +95,7 @@ def _selected_sources(root, route, *, permitted, consume, cp_sha256, expanded=Fa
             value = event.starpilotLateralState.learningEvidence
             contexts.add((str(value.controllerMode), str(value.controllerRevision), str(value.baselineRevision)))
           elif kind == 'clocks' and event.valid and int(event.clocks.wallTimeNanos) > 946684800_000_000_000:
-            clock = stamp, int(event.clocks.wallTimeNanos)
+            previous_clock, clock = clock, (stamp, int(event.clocks.wallTimeNanos))
           elif kind == 'sentinel' and str(event.sentinel.type) == 'endOfRoute':
             if number != len(names) - 1:
               raise ValueError('Prior route ended before its last source')
@@ -105,7 +107,7 @@ def _selected_sources(root, route, *, permitted, consume, cp_sha256, expanded=Fa
       if not current() or not permitted():
         raise ValueError('Independent source changed')
   if (not ended or actual_cp is None or actual_cp != expected_cp or start is None or
-      not start < end or clock is None or not 0 <= end - clock[0] <= 10_000_000_000):
+      not start < end or clock is None or not completion_clock_valid(end, clock, previous_clock)):
     raise ValueError('Closed prior input identity/clock unavailable')
   if set(names) != _route_names(root, route_id, permitted):
     raise ValueError('Prior recording inventory changed')

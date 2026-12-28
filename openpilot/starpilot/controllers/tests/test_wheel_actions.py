@@ -53,7 +53,7 @@ def context(tmp_path):
 
 def test_exact_catalog_and_missing_vs_saved_off(context):
   params, _ = context
-  assert sorted(ACTIONS.values()) == [*range(5), *range(6, 16)]
+  assert sorted(ACTIONS.values()) == [*range(5), *range(6, 17)]
   assert ACTIONS["Toggle Screen Off"] == SCREEN_OFF_ACTION
   assert len(KEYS) == 15
   assert capture(params)['DistanceButtonControl'] == 1
@@ -79,6 +79,38 @@ def test_screen_off_is_directly_assignable_without_longitudinal_control(context)
   request = FeatureSettingsRequest(PREFIX + key, None, 'Toggle Screen Off', capability=wheel.capability())
   assert wheel.apply(request)
   assert capture(params)[key] == SCREEN_OFF_ACTION
+
+
+def test_gm_gap_menu_opens_then_cycles_and_refreshes(context):
+  from opendbc.car.gm.values import CAR, GMFlags
+
+  params, _ = context
+  cp = car.CarParams(brand='gm', carFingerprint=CAR.CHEVROLET_TAHOE_CC, openpilotLongitudinalControl=True)
+  owner = WheelPublisher()
+  key = 'DistanceButtonControl'
+
+  def tap(ms, drive=DRIVE):
+    now = NOW + ms * 1_000_000
+    owner.observe(params, cp, state(), now_ns=now - 20_000_000, drive_id=drive)
+    owner.observe(params, cp, state(True), now_ns=now - 10_000_000, drive_id=drive)
+    commands = owner.observe(params, cp, state(False), now_ns=now, drive_id=drive)
+    assert owner.suppress_distance_release
+    return [cmd for cmd in commands if cmd[1]]
+
+  assert tap(0) == []
+  assert tap(3000) == [(key, 1)]
+  assert tap(6400) == [(key, 1)]
+  assert tap(9900) == []
+  assert tap(10000, NOW) == []
+  assert tap(10100, NOW) == [(key, 1)]
+  params.put(key, 8, block=True)
+  owner = WheelPublisher()
+  assert tap(10200, NOW) == [(key, 8)]
+  params.put(key, 1, block=True)
+  owner = WheelPublisher()
+  assert tap(10300, NOW) == []
+  cp.flags = int(GMFlags.NO_CAMERA)
+  assert tap(15000, NOW) == [(key, 1)]
 
 
 @pytest.mark.parametrize('key,code', [('DistanceButtonControl', code) for code in (1, 2, 5, 6, 7, 8, 11, 12, 13, 14, SCREEN_OFF_ACTION)])

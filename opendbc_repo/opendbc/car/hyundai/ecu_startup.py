@@ -76,10 +76,16 @@ class HyundaiECUStartup:
     for _ in range(10):
       try:
         session = self._query(can_send, can_recv, bus, [(addr, None)], [b"\x10\x03"], [b"\x50\x03"])
-        if not session.get_data(.1):
+        session_replies = session.get_data(.1)
+        if not session_replies:
           time.sleep(.1)
           continue
-        time.sleep(.05)
+        # Match sunnypilot carnival-2025 on the gas ADAS session response.
+        # Only the inter-request delay changes. Still wait for a refusal.
+        if not (self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and bus == 1 and addr == 0x730 and
+                self.cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4) and
+                session_replies == {(addr, None): b"\x00\x32\x01\xf4"}):
+          time.sleep(.05)
         command = self._query(can_send, can_recv, bus, [(addr, None)], [com_cont_req], [b""])
         replies = command.get_data(.1)
         if not replies:

@@ -84,10 +84,25 @@ func navigationFix(t *testing.T, s *State, tile maps.Offline, lat float64, speed
 func navigationOutput(t *testing.T, s *State) (custom.MapdOut, []float64) {
 	t.Helper()
 	event, out := decodedOutput(t, s)
-	if !s.RoadMatched() && (event.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_unknown || out.WayId() != 0 ||
-		out.SpeedLimit() != 0 || s.CurrentWay.Way.Nodes.Len() != 0) {
+	if event.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_unknown || out.WayId() != 0 ||
+		out.SpeedLimit() != 0 || s.RoadMatched() || s.CurrentWay.Way.Nodes.Len() != 0 {
 		t.Fatalf("ambiguous fix leaked a road match: valid=%v status=%v way=%d", event.Valid(), out.RoadStatus(), out.WayId())
 	}
+	branches, err := out.NavigationBranches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	angles := []float64{}
+	for i := 0; i < branches.Len(); i++ {
+		angles = append(angles, math.Round(float64(branches.At(i).AngleDegrees())))
+	}
+	return out, angles
+}
+
+// navigationBranchOutput reads the junctions whether or not the matcher took the road.
+func navigationBranchOutput(t *testing.T, s *State) (custom.MapdOut, []float64) {
+	t.Helper()
+	_, out := decodedOutput(t, s)
 	branches, err := out.NavigationBranches()
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +128,8 @@ func TestNavigationJunctionsFollowSameNamedRoadThroughWaySplit(t *testing.T) {
 		s := &State{ShadowOnly: true}
 		s.Init()
 		navigationFix(t, s, tile, 35.14992, 20, 10_000_000_000)
-		out, angles := navigationOutput(t, s)
+		// Short of the split by more than the endpoint allowance, the matcher takes way 1 itself.
+		out, angles := navigationBranchOutput(t, s)
 		branches, _ := out.NavigationBranches()
 		if len(angles) != tc.branches {
 			t.Fatalf("next=%s angles=%v", tc.next, angles)
@@ -141,7 +157,7 @@ func TestNavigationJunctionsFollowDividedRoadSplit(t *testing.T) {
 	s := &State{ShadowOnly: true}
 	s.Init()
 	navigationFix(t, s, tile, 35.14992, 20, 10_000_000_000)
-	out, angles := navigationOutput(t, s)
+	out, angles := navigationBranchOutput(t, s)
 	branches, _ := out.NavigationBranches()
 	found := false
 	for i := 0; i < branches.Len(); i++ {
@@ -160,7 +176,7 @@ func TestNavigationJunctionsFollowDividedRoadSplit(t *testing.T) {
 	s = &State{ShadowOnly: true}
 	s.Init()
 	navigationFix(t, s, fork, 35.14992, 20, 10_000_000_000)
-	out, _ = navigationOutput(t, s)
+	out, _ = navigationBranchOutput(t, s)
 	branches, _ = out.NavigationBranches()
 	for i := 0; i < branches.Len(); i++ {
 		if branches.At(i).WayId() == 4 {
@@ -178,12 +194,13 @@ func TestNavigationJunctionsIgnoreCrossingRoadByHeading(t *testing.T) {
 	s := &State{ShadowOnly: true}
 	s.Init()
 	navigationFix(t, s, tile, 35.15, 20, 10_000_000_000)
-	if _, angles := navigationOutput(t, s); len(angles) != 1 || angles[0] != 90 {
+	// Moving with a good heading, the matcher takes Main across the perpendicular crossing.
+	if _, angles := navigationBranchOutput(t, s); len(angles) != 1 || angles[0] != 90 {
 		t.Fatalf("angles=%v", angles)
 	}
 	// Nearly stopped, heading is noise: keep the road chosen while moving.
 	navigationFix(t, s, tile, 35.15, 0.5, 10_200_000_000)
-	if _, angles := navigationOutput(t, s); len(angles) != 1 {
+	if _, angles := navigationBranchOutput(t, s); len(angles) != 1 {
 		t.Fatalf("held angles=%v", angles)
 	}
 	// Without a prior choice a stopped fix publishes nothing.
@@ -284,8 +301,7 @@ func branchSummary(t *testing.T, out custom.MapdOut) []string {
 	return summary
 }
 
-// OSM keeps a street as one way through its junctions; a junction at an
-// interior node of the crossing street (or of the current road) still counts.
+// A junction at an interior node of either street still counts.
 func TestNavigationJunctionsAtInteriorNodes(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -316,8 +332,7 @@ func TestNavigationJunctionsAtInteriorNodes(t *testing.T) {
 	}
 }
 
-// Driving out of a driveway or parking lot the tile does not map, the road
-// straight ahead is offered both ways; the output stays a neutral noMatch.
+// Leaving unmapped ground, the road straight ahead is offered both ways and the output stays noMatch.
 func TestNavigationApproachFromUnmappedGround(t *testing.T) {
 	tile := polyRoadTile(t, []polyWay{
 		{1, "Grand", false, [][2]float64{{35.1505, -97.91}, {35.1505, -97.89}}},
@@ -343,8 +358,7 @@ func TestNavigationApproachFromUnmappedGround(t *testing.T) {
 	}
 }
 
-// A held road keeps the navigation pick through a near tie with a parallel
-// road; the other road takes over once it is closer by the margin.
+// A held road survives a near tie with a parallel road until the other is closer by the margin.
 func TestNavigationHoldsRoadThroughNearTie(t *testing.T) {
 	tile := polyRoadTile(t, []polyWay{
 		{1, "Main", false, [][2]float64{{35.14, -97.9}, {35.16, -97.9}}},

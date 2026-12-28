@@ -83,6 +83,7 @@ def make_cs(*, cruise_enabled=True, enable_long=True, di_state="ENABLED",
             v_ego=30.0, gas_pressed=False, cc_set_kph=100.0, ceiling_kph=120.0,
             speed_units="KPH", last_human_ms=-100000, a_ego=0.0):
   return SimpleNamespace(
+    stock_throttle=SimpleNamespace(ready=True),
     cruiseEnabled=cruise_enabled,
     enableLongControl=enable_long,
     di_cruise_state=di_state,

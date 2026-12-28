@@ -55,11 +55,13 @@ from openpilot.starpilot.lateral.lane_change_status_wire import (
   Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, encode_optional as encode_lane_status,
 )
 from openpilot.starpilot.lateral.model_turn_assist import _plan_circle_curvature
+from openpilot.starpilot.models.personality_inputs import LivePersonalityInputs
 from openpilot.starpilot.models.receipt import ModelReceiptOwner
 from openpilot.starpilot.models.road_context import model_road_context
 from openpilot.starpilot.car.volkswagen.model_smoothing import seconds as volkswagen_smoothing
 from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
 from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
+from openpilot.starpilot.car.tesla.model_smoothing import seconds as preap_smoothing
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
@@ -438,6 +440,7 @@ def main(demo=False):
   subaru_smoothing = read_frozen(CP, params)
   kona_tau = kona_smoothing(CP)
   bolt_tau = bolt_smoothing(CP)
+  preap_tau = preap_smoothing(CP)
 
   st = time.monotonic()
   cloudlog.warning("loading model")
@@ -555,8 +558,11 @@ def main(demo=False):
   navigation_turn = TurnIntent(params, CP)
   if navigation_turn.has_bsm and navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns()):
     road_context_services.append('mapdOut')
+  personality_services = ["selfdriveState", "slcState"] if any(
+    getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", *road_context_services])
+                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan",
+                  *dict.fromkeys(road_context_services + personality_services)])
 
   publish_state = PublishState()
   params = Params()
@@ -599,6 +605,7 @@ def main(demo=False):
   side_turn = False
   turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if turn_reminder_supported(CP) else None
   turn_probs = (0.0, 0.0)
+  live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   loop_timing = ModelLoopTiming(cloudlog.event)
@@ -653,7 +660,7 @@ def main(demo=False):
     v_ego = max(sm["carState"].vEgo, 0.)
     subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
-    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau
+    steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau + preap_tau
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + steering_smoothing
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
@@ -710,6 +717,7 @@ def main(demo=False):
 
     if isinstance(model, ChronosModelState) and model.has_road_context:
       inputs["speed_limit"] = model_road_context(sm, time.monotonic_ns(), SERVICE_LIST)
+    inputs.update(live_personality_inputs.select(small_model if model is jetlink_model else model, sm, time.monotonic_ns()))
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio
@@ -844,8 +852,7 @@ def main(demo=False):
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.corolla and navigation_turn.automatic_turn_enabled),
-                route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
-                                                                       corolla=navigation_turn.corolla),
+                route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
                 turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla,
                                               model_guided=nav_inputs is not None and nav_inputs.map_given))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
@@ -870,6 +877,8 @@ def main(demo=False):
       fill_driving_model_data(drivingdata_send, modelv2_send)
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof, extrinsics_calibration_seen)
       receipt_owner.publish(pm, time.monotonic_ns())
+      if model is not jetlink_model or not model.chestnut:
+        live_personality_inputs.publish(pm, time.monotonic_ns())
       pm.send('modelV2', modelv2_send)
       if lane_status_msg is not None:
         pm.send('laneChangeAssistWire', lane_status_msg)

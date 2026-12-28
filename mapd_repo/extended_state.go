@@ -49,7 +49,7 @@ func (s *ExtendedState) setPosition(out custom.MapdExtendedOut) {
 }
 
 func (s *ExtendedState) setPath(out custom.MapdExtendedOut) {
-	if !s.state.RoadMatched() {
+	if !s.state.RoadPublished() {
 		_, _ = out.NewPath(0)
 		return
 	}

@@ -91,16 +91,21 @@ class TestCanonicalRecovery(fixtures.SettingsGatewayFixture):
   def test_other_canonical_inactive_children_reset_without_turning_their_masters_on(self):
     self.params.put_bool('LaneCentering', False, block=True)
     self.params.put_bool('LaneCenteringPauseOnSignal', False, block=True)
+    self.params.put_bool('LaneCenteringMinSpeedEnabled', True, block=True)
+    self.params.put('LaneCenteringMinSpeedMps', 25., block=True)
     self.params.put_bool('ForceStops', False, block=True)
     self.params.put('ForceStopDistanceOffset', 5, block=True)
     recovery = self.recovery()
     view = recovery.snapshot(self.session, self.generation)
-    selected = [row['id'] for row in view['rows'] if row['label'] in ('Pause on signal', 'Stop Distance Adjustment')]
-    self.assertEqual(len(selected), 2)
+    labels = ('Pause on signal', 'Use minimum speed', 'Minimum centering speed', 'Stop Distance Adjustment')
+    selected = [row['id'] for row in view['rows'] if row['label'] in labels]
+    self.assertEqual(len(selected), len(labels))
     self.assertTrue(all(row['resetAvailable'] for row in view['rows'] if row['id'] in selected))
     pending = recovery.preview(view['view'], selected, self.session, self.generation)
     self.assertTrue(recovery.confirm(pending['intent'], self.session, self.generation)['saved'])
     self.assertFalse(self.params.get_bool('LaneCentering'))
     self.assertTrue(self.params.get_bool('LaneCenteringPauseOnSignal'))
+    self.assertFalse(self.params.get_bool('LaneCenteringMinSpeedEnabled'))
+    self.assertEqual(self.params.get('LaneCenteringMinSpeedMps'), 22.352)
     self.assertFalse(self.params.get_bool('ForceStops'))
     self.assertEqual(self.params.get('ForceStopDistanceOffset'), 0)

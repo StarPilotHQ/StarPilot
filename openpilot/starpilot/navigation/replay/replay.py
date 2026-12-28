@@ -1,12 +1,12 @@
-"""Run this tree's LocalMapCorroborator over logged phone guidance and mapd junctions, and score each maneuver
-against what the car logged (controlValid) and what it then did (heading change)."""
+"""Replay logged phone guidance through this tree's matcher and score it against what the car logged and did."""
 import argparse
 import bisect
 from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
-from openpilot.starpilot.navigation.notification import LocalMapCorroborator
+from openpilot.starpilot.navigation.notification import CONFIRMED, LocalMapCorroborator
+from openpilot.starpilot.navigation.wire import IPHONE_NAVIGATION
 from openpilot.starpilot.navigation.replay.common import branch_rows, heading_change, is_phone, load_routes, phone_gps, usable_map
 
 NEAR_M = 400.          # only the final approach is scored
@@ -20,11 +20,11 @@ def replay_route(rows, speed_source):
   maneuvers: list[dict[str, Any]] = []
   current: dict[str, Any] | None = None
   frame = car = fix = None
-  metres, odometer = 0., []
+  meters, odometer = 0., []
 
   def driven_since(stamp_ns):
     index = bisect.bisect_left(odometer, (stamp_ns, 0.))
-    return metres - odometer[min(index, len(odometer) - 1)][1] if odometer else 0.
+    return meters - odometer[min(index, len(odometer) - 1)][1] if odometer else 0.
 
   for row in rows:
     if row['k'] == 'map':
@@ -33,12 +33,12 @@ def replay_route(rows, speed_source):
       fix = row if row['fix'] else fix
     elif row['k'] == 'cs':
       if car:
-        metres += car['v'] * (row['t'] - car['t']) / 1e9
+        meters += car['v'] * (row['t'] - car['t']) / 1e9
       car = row
-      odometer.append((row['t'], metres))
+      odometer.append((row['t'], meters))
     elif row['k'] == 'nav':
       # iOS publishes the matched junction distance back into this stream.
-      text = row['text'] if is_phone(row) and row['src'] != 'phone:iphoneGoogleMaps' else None
+      text = row['text'] if is_phone(row) and row['src'] not in IPHONE_NAVIGATION else None
       if current is not None and (text != current['text'] or row['dist'] > current['last'] + 100):
         current['end'] = row['t']
         maneuvers.append(current)
@@ -97,13 +97,13 @@ def main():
   args = parser.parse_args()
   total = Counter()
   for route, rows in load_routes(args.root, args.route).items():
-    if any(r['k'] == 'nav' and r['src'] == 'phone:iphoneGoogleMaps' for r in rows):
+    if any(r['k'] == 'nav' and r['src'] in IPHONE_NAVIGATION for r in rows):
       print(f"{route}: use navigation.replay.iphone with the original iOS notification samples")
     start = rows[0]['t']
     for m in replay_route(rows, args.speed):
       turn = m['turn']
       actual = '?' if turn is None else 'L' if turn < -TURN_DEG else 'R' if turn > TURN_DEG else 'S'
-      control = sum(count for status, count in m['status'].items() if status in ('mapAligned', 'mapInferred'))
+      control = sum(count for status, count in m['status'].items() if status in CONFIRMED)
       total['maneuvers'] += 1
       total['logged control'] += bool(m['logged'])
       total['replayed control'] += bool(control)

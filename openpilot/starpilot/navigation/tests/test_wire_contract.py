@@ -45,3 +45,14 @@ def test_explicit_offline_legacy_schema_preserves_published_data_only():
   historical = custom.StarPilotCarControl.new_message()
   historical.hudControl.audibleAlert = 'engage'
   assert decode_legacy_navigation(historical.to_bytes(), source_format=LEGACY_SOURCE_FORMAT, event_stamp_ns=100) is None
+
+
+def test_steady_distance_never_climbs_back_within_a_turn():
+  from openpilot.starpilot.navigation.wire import SteadyDistance
+  steady, key = SteadyDistance(), ('phone:googleMaps:a', 'Main St', 'turn', 'left')
+  shown = [steady.update(key, distance, 0., at * 1_000_000_000) for at, distance in enumerate((91., 76., 91., 61.))]
+  assert shown == [91., 76., 76., 61.]
+  assert steady.update(key, 70., 10., 5_000_000_000) == 41.
+  assert steady.update(key, 400., 0., 6_000_000_000) == 400.
+  assert steady.update(('phone:googleMaps:a', 'Oak Ave', 'turn', 'right'), 300., 0., 7_000_000_000) == 300.
+  assert steady.update(('phone:googleMaps:a', 'Oak Ave', 'turn', 'right'), 350., 20., 60_000_000_000) == 350.

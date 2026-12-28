@@ -6,6 +6,36 @@ Catalog behavior versions describe model inputs and outputs. The artifact ABI an
 
 `modeld` records the loaded artifact digest, process identity, variant, and fallback reason in a bounded volatile receipt. Status requires a matching running process and fresh valid model outputs before reporting an active model. A failed Chestnut load falls back to the initialized small runner. Artifact integrity and bench inference do not establish on-road driving quality.
 
+## Personality inputs
+
+A model with an input that should follow the driving personality describes it in its manifest row under `personality_inputs`, a list with one entry per input:
+
+```json
+"personality_inputs": [
+  {
+    "id": "longitudinal",
+    "name": "Longitudinal Version",
+    "input": "longitudinal_personality",
+    "options": [
+      {"id": "light_speed_2", "name": "Light Speed 2", "value": [1, 0, 0]},
+      {"id": "light_speed", "name": "Light Speed", "value": [0, 1, 0]}
+    ],
+    "personalities": {
+      "aggressive": "light_speed_2",
+      "standard": "light_speed",
+      "relaxed": "light_speed",
+      "traffic": "light_speed_2"
+    }
+  }
+]
+```
+
+`input` names the model's own input and each option's `value` fills it, so every option needs the same number of values as the input. `personalities` picks an option for each personality; without `traffic`, Traffic mode uses the aggressive one. `name` labels the row under **Driving Model** on the Aggressive, Standard, Relaxed, and Traffic pages, where a driver can override the model's choice while driving. Another input needs only another entry.
+
+Overrides are saved in `ModelPersonalityInputs` by model, entry `id`, and personality, and store the option's `id`. Names can change after release; changing an `id` drops the overrides that used it. Safe Mode ignores overrides.
+
+An entry that is malformed, names an input `modeld` already fills, or does not match the loaded model is dropped on its own: it has no row and its input stays at zero. Models without the key are unchanged. Model Laboratory pairs do not use personality inputs. `modeld` logs the running model's options in use as a `modeld.personality_inputs` event on `modelIdentity`, on every change and every five seconds. `ModelPersonalityInputs` itself is not logged, because it also holds the choices saved for other models.
+
 ## Model Laboratory
 
 Laboratory artifact management uses separate AMD variants of small models. A standard on-device artifact or a Chestnut-class large model cannot substitute for one. The manifest declares each variant under `accelerator_artifacts.amd`, with `execution_device: "AMD"`, the current `compiler_revision`, and the same artifact format, digest, size, and chunk-count fields as ordinary catalog artifacts. Files are named `<id>_driving_amd_tinygrad.pkl` under the model's existing catalog directory. Deleting an AMD variant preserves the ordinary on-device model.

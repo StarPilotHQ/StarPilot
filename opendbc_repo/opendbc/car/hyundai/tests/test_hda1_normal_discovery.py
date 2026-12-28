@@ -14,15 +14,20 @@ CAPTURES = json.loads((Path(__file__).parent / 'testdata/hda1_discovery.json').r
 
 
 def frames(capture):
+  if capture == 'sorento':
+    return [CanData(address, bytes(length), bus) for bus, address, length in (
+      (2, 0x12A, 16), (2, 0x1E0, 16), (0, 0x100, 32), (0, 0xEA, 24),
+      (0, 0xA0, 24), (0, 0x1A0, 32), (0, 0x1AA, 16), (0, 0x40, 32),
+    )]
   return [CanData(f['address'], bytes.fromhex(f['data']), f['bus']) for f in CAPTURES[capture]['frames']]
 
 
-@pytest.mark.parametrize('capture', [0, 1])
+@pytest.mark.parametrize('capture', [0, 1, 'sorento'])
 def test_recorded_hda1_layout_selects_normal_wiring(capture):
   assert normal_bus_topology(lambda **kw: [frames(capture)]), 'HDA1_NORMAL_QUERY_LAYOUT_MISSING'
 
 
-@pytest.mark.parametrize('capture', [0, 1])
+@pytest.mark.parametrize('capture', [0, 1, 'sorento'])
 @pytest.mark.parametrize('index', range(8))
 @pytest.mark.parametrize('condition', ['missing', 'length', 'bus', 'echo', 'contradiction'])
 def test_partial_malformed_or_echoed_hda1_cannot_select_query_family(capture, index, condition):
@@ -48,7 +53,7 @@ def test_unrelated_hda1_length_does_not_veto_an_existing_valid_family(layout):
   assert normal_bus_topology(lambda **kw: [source])
 
 
-@pytest.mark.parametrize('capture', [0, 1])
+@pytest.mark.parametrize('capture', [0, 1, 'sorento'])
 def test_actual_fingerprint_queries_fresh_firmware_without_obd_mux(capture):
   switches = []
   with patch('opendbc.car.car_helpers.get_vin', return_value=(-1, -1, VIN_UNKNOWN)) as vin, \

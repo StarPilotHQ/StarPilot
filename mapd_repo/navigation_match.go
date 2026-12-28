@@ -11,9 +11,7 @@ import (
 	ms "pfeifer.dev/mapd/settings"
 )
 
-// Navigation-only road choice for fixes the conservative matcher does not
-// match. It selects the road whose junctions corroborate phone guidance;
-// it never becomes CurrentWay, a speed limit, curve output or a valid event.
+// Navigation-only road choice for unmatched fixes; it never becomes CurrentWay or a speed limit.
 const (
 	navigationMinSpeed        = 3                  // m/s; slower headings are noise
 	navigationMaxHeadingSine  = 0.5735764363510461 // sin(35 deg)
@@ -58,8 +56,7 @@ func navigationMoving(location log.GpsLocationData) bool {
 	return location.Speed() >= navigationMinSpeed && location.BearingAccuracyDeg() < 180
 }
 
-// navigationPick returns the way the junction list should be built from, or
-// why there is none. held keeps the previous road through near ties and stops.
+// navigationPick returns the way to list junctions from, or why there is none; held survives near ties and stops.
 func navigationPick(offlineMaps *maps.Offline, location log.GpsLocationData, held navigationHold) (CurrentWay, navigationReason) {
 	ways := plausibleLoadedWays(offlineMaps, location)
 	if len(ways) == 0 {
@@ -108,8 +105,7 @@ func navigationPick(offlineMaps *maps.Offline, location log.GpsLocationData, hel
 	return CurrentWay{Way: best, Distance: onWay.Distance, OnWay: onWay}, navigationPicked
 }
 
-// sameNamedRoad is true when every candidate is a piece of one named road,
-// such as consecutive OSM ways of a freeway split at each bridge.
+// sameNamedRoad is true when every candidate is a piece of one named road.
 func sameNamedRoad(candidates []navigationCandidate) bool {
 	key := func(w *maps.Way) string { return w.WayName() + "\x00" + w.WayRef() }
 	first := key(&candidates[0].way)
@@ -131,9 +127,7 @@ type approachCrossing struct {
 	dx, dy float64
 }
 
-// navigationApproach lists the roads crossed straight ahead when the car moves
-// on ground the tile does not map (driveways, parking lots, service roads).
-// Each crossed road is offered in both directions it can be driven.
+// navigationApproach lists the roads crossed straight ahead from unmapped ground, in each drivable direction.
 func navigationApproach(offlineMaps *maps.Offline, location log.GpsLocationData) []navigationBranch {
 	if offlineMaps == nil || !offlineMaps.Loaded || !navigationMoving(location) {
 		return nil

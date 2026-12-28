@@ -22,6 +22,11 @@ HDA1_NORMAL_BUS_LAYOUT = {(0, 0x120): 32, (2, 0x120): 32, (0, 0x35): 32, (0, 0xE
                          (0, 0xA0): 24, (0, 0x1A0): 32, (0, 0x1CF): 8, (0, 0x130): 16}
 
 
+# Sorento HDA I uses LFA and cluster traffic in place of the 0x120 camera layout.
+SORENTO_NORMAL_BUS_LAYOUT = {(2, 0x12A): 16, (2, 0x1E0): 16, (0, 0x100): 32, (0, 0xEA): 24,
+                             (0, 0xA0): 24, (0, 0x1A0): 32, (0, 0x1AA): 16, (0, 0x40): 32}
+
+
 HDA2_NORMAL_BUS_LAYOUT = {(2, 0x50): 16, (2, 0x2A4): 24, (1, 0x35): 32, (1, 0xEA): 24,
                          (1, 0xA0): 24, (1, 0x1A0): 32, (1, 0x1CF): 8, (1, 0x130): 16}
 
@@ -113,7 +118,7 @@ def normal_bus_topology(can_recv, *, clock=time.monotonic):
   hda2_invalid = False
   hda1_observed = {}
   hda1_invalid = False
-  alternate_layouts = (*CANFD_VARIANT_LAYOUTS, MIXED_CAN_NORMAL_BUS_LAYOUT)
+  alternate_layouts = (*CANFD_VARIANT_LAYOUTS, MIXED_CAN_NORMAL_BUS_LAYOUT, SORENTO_NORMAL_BUS_LAYOUT)
   variants_observed = [{} for _ in alternate_layouts]
   variants_invalid = [False for _ in alternate_layouts]
   for _ in range(24):

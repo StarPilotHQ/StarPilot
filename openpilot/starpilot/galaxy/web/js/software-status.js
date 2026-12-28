@@ -800,6 +800,7 @@ export const SoftwarePage = {
   template: `
     <div class="gx-view gx-stack" :aria-busy="busy || undefined">
       <header class="gx-settings__header gx-page-header"><div><h1>Software &amp; Updates</h1></div><WikiHelp /></header>
+      <a class="gx-btn gx-btn--tonal" href="#/zerog"><i class="bi bi-layers" aria-hidden="true"></i> ZeroG modules &amp; compatibility</a>
       <GxState v-if="mode !== 'local'">Software updates are unavailable in preview.</GxState>
       <template v-else>
         <section class="gx-card gx-panel gx-stack gx-software-card">
@@ -811,7 +812,11 @@ export const SoftwarePage = {
               <span v-else>{{ shortCommit(data.installed.commit) }}</span>
             </dd></div>
           </dl>
-          <GxNotice v-if="updateBanner" :tone="updateBanner.tone">{{ updateBanner.message }}</GxNotice>
+          <GxNotice v-if="updateBanner" :tone="updateBanner.tone">{{ updateBanner.message }}
+            <template v-if="updateBanner.message?.includes('ZeroG:')" #actions>
+              <a class="gx-btn gx-btn--tonal" href="#/zerog">Review incompatible modules</a>
+            </template>
+          </GxNotice>
           <GxCollapse><div v-if="updateProgress" class="gx-update-progress" role="status">
             <div class="gx-update-progress__heading"><div class="gx-update-progress__title"><span class="gx-update-progress__icon"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></span><strong>{{ updateProgress.label }}</strong></div></div>
             <div v-if="progressStep !== null && updateProgress.active" class="gx-update-progress__steps" role="progressbar" :aria-label="updateProgress.label" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="updateProgress.percent ?? undefined">

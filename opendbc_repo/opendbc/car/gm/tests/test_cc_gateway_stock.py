@@ -131,11 +131,11 @@ class TestCcGatewayStock(unittest.TestCase):
       self.assertFalse(CC_GATEWAY_STOCK_CAR & matches)
 
   def test_manual_identity_and_stock_ownership(self):
-    self.assertEqual(len(CC_GATEWAY_STOCK_CAR), 9)
+    self.assertEqual(len(CC_GATEWAY_STOCK_CAR), 10)
     for car in CC_GATEWAY_STOCK_CAR:
       self.assertEqual(car.config.car_docs[0].support_type.value, "Community")
       automatic = {CAR.CADILLAC_CT6_CC, CAR.CADILLAC_XT5_CC, CAR.CHEVROLET_EQUINOX_CC,
-                   CAR.CHEVROLET_MALIBU_CC, CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TRAILBLAZER_CC}
+                   CAR.CHEVROLET_MALIBU_CC, CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TAHOE_CC, CAR.CHEVROLET_TRAILBLAZER_CC}
       self.assertEqual(car in FINGERPRINTS, car in automatic)
       self.assertNotIn(car, FW_VERSIONS)
       for alpha, release in ((False, False), (True, False), (True, True)):

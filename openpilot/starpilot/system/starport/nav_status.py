@@ -11,7 +11,9 @@ import threading
 import time
 from collections.abc import Callable
 from functools import lru_cache
+from typing import Any
 
+from openpilot.starpilot.navigation.wire import PHONE_PASSED_SLACK_M, SteadyDistance
 from openpilot.starpilot.system.starport.wire import field, one, parse_fields, signed
 
 MSG_CHANNEL_OPEN_REQUEST = 0x07
@@ -42,6 +44,7 @@ START_GRACE = 2.0  # some head units never send the start request
 CHECK_EVERY = 0.25
 MIN_INTERVAL = 1.0
 STALE_AFTER = 3.0
+ROAD_NAME_MAX_AGE = 3.0
 FALLBACK_SPEED = 13.4  # m/s, for the time to the turn when the route gives no pace
 
 
@@ -184,10 +187,11 @@ class NavFeed:
   """Guidance from the Mapbox route owner, read off the Android Auto loop."""
   def __init__(self, read: Callable[[], dict | None] | None = None):
     self.read = read or self._read_cereal
+    self._steady = SteadyDistance()
     self._lock = threading.Lock()
     self._stop = threading.Event()
     self._value: dict | None = None
-    self._sm = None
+    self._sm: Any = None
     self._thread = threading.Thread(target=self._run, name='aa-nav-status', daemon=True)
     self._thread.start()
 
@@ -195,37 +199,57 @@ class NavFeed:
     from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
     if self._sm is None:
       from openpilot.cereal import messaging
-      self._sm = messaging.SubMaster(['starpilotNavigation', 'carState'])
+      self._sm = messaging.SubMaster(['starpilotNavigation', 'carState', 'mapdOut'])
     self._sm.update(0)
     stamp = self._sm.logMonoTime['starpilotNavigation']
     if not self._sm.valid['starpilotNavigation'] or not 0 < stamp <= time.monotonic_ns() <= stamp + int(STALE_AFTER * 1e9):
       return None
     state = navigation_state(self._sm['starpilotNavigation'])
-    if state is None or state.status not in ('guiding', 'routing'):
+    if state is None:
       return None
     phone = is_phone_navigation(state)
-    if phone and state.status != 'guiding':
-      return None
     from openpilot.common.params import Params
+    card = getattr(state, 'phoneCardState', '') if phone else ''
+    if card == 'completed':
+      return None
+    if phone and (state.status == 'waitingForPhone' or card == 'waiting'):
+      # Between phone prompts, keep the dash on the road ahead instead of handing it back to the car.
+      return {'state': 'guiding', 'metric': Params().get_bool('IsMetric'), 'road': self._road(), 'type': 'continue',
+              'modifier': '', 'distance': None, 'remaining': 0., 'duration': 0.}
+    if state.status not in ('guiding', 'routing') or phone and state.status != 'guiding':
+      return None
     snapshot = {'state': state.status, 'metric': Params().get_bool('IsMetric')}
     if state.status == 'guiding':
       instruction = state.instruction
       snapshot.update(road=instruction.text, type=instruction.maneuverType, modifier=instruction.maneuverModifier,
                       distance=float(instruction.distanceMeters), remaining=float(instruction.remainingDistanceMeters),
                       duration=float(instruction.remainingDurationSeconds))
+      if phone and not snapshot['type'] and snapshot['road'].strip():
+        snapshot['type'] = 'continue'  # a road without a readable turn: straight rather than "unavailable"
       if phone and not state.totalsKnown:
         snapshot.update(remaining=0., duration=0.)
       if phone and not state.distanceKnown:
         snapshot['distance'] = None  # ramps and exits the map cannot place: show the turn without a distance
       elif phone:
-        # navigationd already counts unconfirmed distances down to each publish; only the time since then is left.
-        from openpilot.starpilot.ui.navigation_state import iphone_distance
+        # Phone distances only change when the notification does, so count down between updates.
         speed = float(self._sm['carState'].vEgo) if self._sm.alive['carState'] else 0.
-        anchor = state.locationMonoTime if state.controlValid and state.locationMonoTime > 0 else state.frameMonoTime
-        if max(0., speed) * max(0., time.monotonic_ns() - anchor) * 1e-9 > snapshot['distance'] + 50.:
+        # navigationd counts unconfirmed steps down to its own frame; confirmed ones are measured at the map fix.
+        since = state.locationMonoTime if state.controlValid else state.frameMonoTime
+        age = max(0., (time.monotonic_ns() - since) * 1e-9)
+        driven = max(0., speed) * age
+        if driven > snapshot['distance'] + PHONE_PASSED_SLACK_M:
           return None
-        snapshot['distance'] = iphone_distance(state, speed, time.monotonic_ns())
+        snapshot['distance'] = max(0., snapshot['distance'] - driven)
+        snapshot['distance'] = self._steady.update((state.sessionId, snapshot['road'], snapshot['type'], snapshot['modifier']),
+                                                   snapshot['distance'], speed, time.monotonic_ns())
     return snapshot
+
+  def _road(self) -> str:
+    stamp = self._sm.logMonoTime['mapdOut']
+    if not self._sm.valid['mapdOut'] or not 0 < stamp <= time.monotonic_ns() <= stamp + int(ROAD_NAME_MAX_AGE * 1e9):
+      return ''
+    out = self._sm['mapdOut']
+    return out.roadName or out.wayName
 
   def _run(self) -> None:
     while not self._stop.is_set():
@@ -326,7 +350,7 @@ class NavStatus:
       self.shown_turn, self.shown_distance = None, None
       self._send(NAV_STATUS, status_message(STATUS_ACTIVE))
       self.sent_status = STATUS_ACTIVE
-    turn = (snap['road'], snap['type'], snap['modifier'])
+    turn = (snap['road'], snap['type'], snap['modifier'], snap['distance'] is None)
     if turn != self.shown_turn:
       _, side = maneuver_event(snap['type'], snap['modifier'])
       event = modern_maneuver(snap['type'], snap['modifier'])

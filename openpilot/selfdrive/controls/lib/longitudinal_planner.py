@@ -31,7 +31,6 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.navigation.intent import NAVIGATION_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
 from openpilot.starpilot.car.tesla.preap_adaptive import startup_owner as preap_adaptive_owner
-from openpilot.starpilot.car.tesla.follow_dial import planner_follow as planner_dial_follow
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop, planner_cost_owner, far_follow_owner
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling, CurveCeiling, select_cruise_ceiling, select_curve_ceiling
 from openpilot.starpilot.longitudinal.profile_runtime import (AppliedProfile, ProfileSmoother, ProfileTuning, SelectedProfileTuning,
@@ -282,6 +281,11 @@ class LongitudinalPlanner:
 
     # Reset current state when not engaged, or user is controlling the speed
     reset_state = long_control_off if self.CP.openpilotLongitudinalControl else not sm['selfdriveState'].enabled
+    # Shadow mode, Volvo V40: lateral-only, stock ACC drives. Keep the planner running whenever stock ACC is active, even
+    # with OP not engaged, so longitudinalPlan logs what OP would command next to stock ACC (radar lead in radarState).
+    # Nothing is sent to the car: the V40 has no OP longitudinal, so longActive stays false.
+    if self.CP.carFingerprint == 'VOLVO_V40' and self.CP.pcmCruise and sm['carState'].cruiseState.enabled:
+      reset_state = False
     # PCM cruise speed may be updated a few cycles later, check if initialized
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
     reset_state = reset_state or not v_cruise_initialized
@@ -316,8 +320,7 @@ class LongitudinalPlanner:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-    dial_follow = planner_dial_follow(self.CP, sm, sample_now_ns)
-    profile_follow = dial_follow if dial_follow is not None else (self.last_profile.follow_seconds if self.last_profile is not None else None)
+    profile_follow = self.last_profile.follow_seconds if self.last_profile is not None else None
     base_follow = profile_follow if profile_follow is not None else get_T_FOLLOW(personality)
     approach_follow = self.lead_approach.step(
       lead_approach_key, project_approach(sm, self.CP, sample_now_ns, lead_approach_key) if lead_approach_key is not None else None,
@@ -719,6 +722,7 @@ class LongitudinalPlanner:
         sm, self.CP, now_ns=sample_now_ns, drive_id=takeoff_drive_id, stop_plan=self.force_stop_plan,
         acceleration_max=takeoff_max, mpc_accel=output_a_target_mpc, follow_seconds=float(self.mpc.params[0, 4]),
         blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or curve_offset < 0.0 or
+                     (self.force_stop_plan.straight_departure and (output_should_stop_mpc or cruise_should_stop)) or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
         faster_lead_takeoff, takeoff_frame, output_a_target, self.output_should_stop)

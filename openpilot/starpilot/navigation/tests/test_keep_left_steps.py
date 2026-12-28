@@ -60,7 +60,7 @@ def test_logged_401_keep_left_never_slows(sm, corolla, text, drive, auto_drive):
   for distance, v in drive:
     route_step(sm, text, distance, v)
     assert cruise_ceiling(sm, CP, NOW, CRUISE, auto_drive=auto_drive) is None, (text, distance)
-    assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
+    assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
 
 
 def test_same_approach_as_a_real_left_turn_still_brakes(sm, corolla):

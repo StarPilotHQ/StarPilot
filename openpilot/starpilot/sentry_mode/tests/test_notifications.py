@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 import pytest
 
 from openpilot.starpilot.sentry_mode.notifications import NotificationOwner, NotificationUnavailable
-from openpilot.starpilot.sentry_mode import web_push
+from openpilot.starpilot.sentry_mode import notifications, web_push
 
 
 def store(events=()):
@@ -477,5 +477,33 @@ def test_alert_toggles_mute_only_their_kind_and_cancel_pending_jobs(tmp_path):
     assert owner.snapshot()['channels']['ntfy']['pending'] == 0
     with pytest.raises(ValueError):
       owner.action({'action': 'setAlert', 'alert': 'selfie', 'enabled': False})
+  finally:
+    owner.close()
+
+
+def test_unchanged_stored_events_are_not_rescanned(tmp_path, monkeypatch):
+  class Store:
+    def __init__(self):
+      self.version, self.scans = 1, 0
+
+    def signature(self):
+      return (0, 0, self.version)
+
+    def snapshot(self):
+      self.scans += 1
+      return {'events': [{'scan': self.scans}]}
+
+  events = Store()
+  owner = NotificationOwner(tmp_path / 'notifications', events)
+  try:
+    now = [100.0]
+    monkeypatch.setattr(notifications.time, 'monotonic', lambda: now[0])
+    assert owner._events() == [{'scan': 1}] and owner._events() == [{'scan': 1}]
+    events.version += 1  # an event published or removed
+    assert owner._events() == [{'scan': 2}]
+    now[0] += notifications.EVENTS_RESCAN_S
+    assert owner._events() == [{'scan': 3}]
+    events.signature = lambda: None  # unknown: always rescan
+    assert owner._events() == [{'scan': 4}] and owner._events() == [{'scan': 5}]
   finally:
     owner.close()

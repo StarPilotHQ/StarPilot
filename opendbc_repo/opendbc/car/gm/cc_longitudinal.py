@@ -1,4 +1,4 @@
-"""Exact Volt conventional-cruise owner; physical ECU retains propulsion."""
+"""GM cruise-button requests and Volt conventional-cruise state; physical ECU retains propulsion."""
 from dataclasses import dataclass
 import math
 
@@ -41,9 +41,9 @@ class VoltCcPhysical:
     return self.neutral_button and self.forward_wheels and self.sources_current(now_ns)
 
 
-def button_request(speed: float, stock_speed: float, target: float, cruise_kph: float,
-                   adjustment_active: bool, metric: bool) -> tuple[int, float]:
-  """Original Volt request law, equal physical acceleration, no raw gas conversion."""
+def gm_cc_button_request(speed: float, stock_speed: float, target: float, cruise_kph: float,
+                         adjustment_active: bool, metric: bool, *, min_enable: float | None = None) -> tuple[int, float]:
+  """Use the same MAX and adjustment deadzones for all GM conventional cruise."""
   if not all(math.isfinite(value) for value in (speed, stock_speed, target, cruise_kph)):
     return CruiseButtons.INIT, math.inf
   convert = CV.MS_TO_KPH if metric else CV.MS_TO_MPH
@@ -52,6 +52,22 @@ def button_request(speed: float, stock_speed: float, target: float, cruise_kph: 
   requested = (speed * 1.01 + 3 * target) * convert
   deadband = (2. if adjustment_active else 5.) * (CV.MPH_TO_KPH if metric else 1.)
   cap = int(round(cruise_kph if metric else cruise_kph * CV.KPH_TO_MPH)) if 0. < cruise_kph < 255. else None
+  if min_enable is not None:
+    # The projected low-speed cancel takes precedence over the MAX deadzone.
+    rate = 1. if abs(target) <= .15 else .2
+    if min_enable - round(requested) / convert > 3.25:
+      return CruiseButtons.CANCEL, rate
+    if cap is None:
+      # Retain button operation before the first published MAX.
+      if abs(requested - stock) <= .75 * CV.MPH_TO_MS * convert:
+        return CruiseButtons.INIT, math.inf
+      if requested < stock and stock > min_enable * convert + 1:
+        return CruiseButtons.DECEL_SET, rate
+      if requested > stock:
+        return CruiseButtons.RES_ACCEL, rate
+      return CruiseButtons.INIT, math.inf
+    if target < 0 and stock <= min_enable * convert + 1:
+      return CruiseButtons.INIT, math.inf
   toward = cap is not None and ((target > 0 and stock < cap) or (target < 0 and stock > cap))
   if cap is not None and ((target > 0 and stock >= cap) or (target < 0 and stock <= cap and not adjustment_active)):
     return CruiseButtons.INIT, math.inf

@@ -18,6 +18,7 @@ class PowerPolicy:
   enabled: bool = False
   delay_hours: int = STOCK_HOURS
   cutoff_tenths: int = STOCK_VOLTS_TENTHS
+  offroad_in_park: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,10 @@ def decode(raw: bytes) -> PowerPolicy | None:
     data = json.loads(raw, parse_constant=lambda _value: None, object_pairs_hook=_unique_object)
   except (UnicodeDecodeError, ValueError, TypeError, RecursionError, OverflowError):
     return None
-  if not isinstance(data, dict) or set(data) != {"version", "enabled", "delayHours", "cutoffTenths"}:
+  if not isinstance(data, dict):
+    return None
+  park = data.pop("offroadInPark", False)
+  if type(park) is not bool or set(data) != {"version", "enabled", "delayHours", "cutoffTenths"}:
     return None
   version, enabled = data["version"], data["enabled"]
   hours, tenths = data["delayHours"], data["cutoffTenths"]
@@ -52,7 +56,7 @@ def decode(raw: bytes) -> PowerPolicy | None:
       type(hours) is not int or not 1 <= hours <= 30 or
       type(tenths) is not int or not 118 <= tenths <= 125):
     return None
-  return PowerPolicy(enabled, hours, tenths)
+  return PowerPolicy(enabled, hours, tenths, park)
 
 
 def encode(policy: PowerPolicy) -> bytes:
@@ -60,12 +64,12 @@ def encode(policy: PowerPolicy) -> bytes:
 
 
 def to_value(policy: PowerPolicy) -> dict[str, int | bool]:
-  if (type(policy.enabled) is not bool or type(policy.delay_hours) is not int or
+  if (type(policy.enabled) is not bool or type(policy.offroad_in_park) is not bool or type(policy.delay_hours) is not int or
       type(policy.cutoff_tenths) is not int or not 1 <= policy.delay_hours <= 30 or
       not 118 <= policy.cutoff_tenths <= 125):
     raise ValueError("invalid parked-power policy")
   return {"version": 1, "enabled": policy.enabled, "delayHours": policy.delay_hours,
-          "cutoffTenths": policy.cutoff_tenths}
+          "cutoffTenths": policy.cutoff_tenths, **({"offroadInPark": True} if policy.offroad_in_park else {})}
 
 
 def read_saved(params: Any) -> SavedPower:

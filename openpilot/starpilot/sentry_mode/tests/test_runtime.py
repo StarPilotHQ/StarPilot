@@ -148,6 +148,17 @@ class TestRuntime(unittest.TestCase):
       self.tick()
     self.assertEqual(warnings, [])
 
+  def test_desk_power_voltage_does_not_warn(self):
+    self.runtime.battery = Mock()
+    self.messages.voltage = 9700
+    for _ in range(700):
+      self.tick()
+    self.runtime.battery.assert_not_called()
+    self.messages.voltage = 9800
+    for _ in range(105):
+      self.tick()
+    self.runtime.battery.assert_called_once_with(98, self.cutoff)
+
   def test_battery_warning_storage_failure_is_logged_but_bugs_propagate(self):
     self.messages.voltage = (self.cutoff - 1) * 100
     self.runtime.battery = Mock(side_effect=runtime_module.StorageUnavailable("Event storage is full"))

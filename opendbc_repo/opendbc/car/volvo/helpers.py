@@ -218,6 +218,37 @@ class RackAcceptanceMonitor:
     return False
 
 
+class C1RackMonitor:
+  """V40: temporary steer fault while the PSCM refuses OP's FSM1 steering (PSCM1 LKAActive bit 1 clear). Route a3 at 373.5
+  and 432.2 s: after an abort the PSCM refused every retry for ~5 s while OP still reported lateral active and the car
+  drifted, with no alert. The fault is held C1_RACK_LOCKOUT_FRAMES, so OP stops asking and tries again after the lockout."""
+  def __init__(self):
+    self.refused_frames = 0
+    self.fault_frames = 0
+
+  def update(self, requested: bool, steering: bool, lka_active: int) -> bool:
+    """Advance one frame. requested: OP wants to steer; steering: its last FSM1 frame steered (direction 3), False in its
+    own zero-torque recovery (CarController, direction 0 for 1 s). Only steering frames the rack refuses count, and the
+    recovery's frames keep the count: route a3 at 311.6 s a recovery with the rack fine is no refusal, while in a lockout
+    the 0.24 s retries add up. Returns the fault."""
+    P = CarControllerParams
+    if self.fault_frames > 0:
+      self.fault_frames -= 1
+      self.refused_frames = 0
+      return True
+    if not requested or lka_active & P.C1_RACK_ACTIVE_BIT:
+      self.refused_frames = 0
+      return False
+    if not steering:
+      return False
+    self.refused_frames += 1
+    if self.refused_frames > P.C1_RACK_REFUSED_FRAMES:
+      self.fault_frames = P.C1_RACK_LOCKOUT_FRAMES - 1
+      self.refused_frames = 0
+      return True
+    return False
+
+
 class LcaAuthorityEnvelope:
   """Replicates stock Pilot Assist's easy override and bounce-free release"""
   def __init__(self):

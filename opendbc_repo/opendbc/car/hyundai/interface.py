@@ -1,4 +1,5 @@
 from opendbc.car import ACCEL_MAX_TAKEOFF
+from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.ioniq5pe_long_profile import required as pe_long_required, candidate as pe_long_candidate
 from opendbc.car.pedal import supported_pedal_detected
 from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS
@@ -52,7 +53,7 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def startup_required(cp):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if interceptor_qualified(cp):
+    if interceptor_qualified(cp) or escc.selected(cp):
       return False
     from opendbc.car.hyundai.g90_startup import required
     from opendbc.car.hyundai.ev6_startup import required as ev6_required
@@ -73,7 +74,7 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def startup_owner(cp, callbacks, *, requested):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if interceptor_qualified(cp):
+    if interceptor_qualified(cp) or escc.selected(cp):
       return None
     from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup, WindPendingStartup
     pe_cp = pe_long_candidate(cp, enabled=requested, is_release=False)
@@ -476,6 +477,14 @@ class CarInterface(CarInterfaceBase):
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
       ret.alphaLongitudinalAvailable = not is_release and topology_owned(ret)
+      if candidate == CAR.GENESIS_G70:
+        from opendbc.car.hyundai.legacy_long_aol import g70_radar_matches
+        ret.alphaLongitudinalAvailable &= (
+          g70_radar_matches(car_fw) and fingerprint[2].get(0x340) == 8 and fingerprint[0].get(0x4F1) == 4 and
+          all(fingerprint[0].get(addr) == 8 for addr in (0x38D, 0x420, 0x421, 0x50C)) and
+          not any(addr in fingerprint[0] for addr in (0x389, 0x483)) and
+          not any(addr in fingerprint[2] for addr in (0x38D, 0x420, 0x421))
+        )
 
     from opendbc.car.hyundai.gv60_startup import select_profile as gv60_select_profile
     gv60_select_profile(ret, is_release=is_release)
@@ -484,7 +493,7 @@ class CarInterface(CarInterfaceBase):
       ret.alphaLongitudinalAvailable = False
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
-      ret.radarUnavailable = True
+      ret.radarUnavailable = not camera_radar_track_family(ret, fingerprint, car_fw)
       ret.autoResumeSng = False
       ret.flags &= ~HyundaiFlags.SEND_LFA.value
       ret.minSteerSpeed = 0.0
@@ -542,7 +551,7 @@ class CarInterface(CarInterfaceBase):
       communication_control = bytes([uds.SERVICE_TYPE.COMMUNICATION_CONTROL, 0x80 | uds.CONTROL_TYPE.DISABLE_RX_DISABLE_TX, uds.MESSAGE_TYPE.NORMAL])
 
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if (CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not interceptor_qualified(CP) and
+    if (CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not interceptor_qualified(CP) and not escc.selected(CP) and
         not (CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC))):
       addr, bus = 0x7d0, CanBus(CP).ECAN if CP.flags & HyundaiFlags.CANFD else 0
       if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:

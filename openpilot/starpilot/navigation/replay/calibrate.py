@@ -1,5 +1,4 @@
-"""Check the replay against the car: run the matcher from the commit the drive was recorded on and compare,
-frame by frame, with the controlValid it logged. Trust replay.py's numbers only when these agree."""
+"""Run the drive's own matcher commit and compare with the controlValid it logged; trust replay.py only when they agree."""
 import argparse
 import subprocess
 import sys
@@ -24,7 +23,7 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('root')
   parser.add_argument('--route', default='', help='only routes containing this text')
-  parser.add_argument('--ref', default='4f11ab708b', help='commit the device ran; only matchers with status(phone) are supported')
+  parser.add_argument('--ref', required=True, help='commit the device ran; only matchers with status(phone) are supported')
   args = parser.parse_args()
   for route, rows in load_routes(args.root, args.route).items():
     local_map, frame, counts = matcher_at(args.ref), None, Counter()

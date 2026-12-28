@@ -355,14 +355,14 @@ export const MapOperationsPanel = {
   },
   template: `
     <section class="gx-card gx-map-manager gx-card--flush-header" :inert="busy" :aria-busy="busy || undefined">
-      <div class="gx-section__header"><i class="bi bi-map"></i><span class="gx-section__title">Speed Limit Maps</span></div>
+      <div class="gx-section__header"><i class="bi bi-signpost-split" aria-hidden="true"></i><h2 class="gx-section__title">OpenStreetMap</h2><span class="gx-pill">Speed limits and navigation</span></div>
       <div class="gx-map-manager__body">
-        <p class="gx-note">Offline speed-limit and curve data. Download another region to add coverage. Previously downloaded regions stay available.</p>
+        <p class="gx-note">Offline road data for speed limits, curve speeds and confirming navigation turns. Download another region to add coverage.</p>
         <p v-if="mode !== 'local'">Parked map management is unavailable in the offline preview.</p>
         <template v-else>
           <template v-if="setup"><p role="status">{{ setup.packageReady ? 'Map service ready.' : 'Map service setup required.' }} {{ setup.snapshotReady ? 'An offline map database is saved and selected for the next Maps service start.' : setup.packageReady && !catalogError ? 'Choose a region to download its maps.' : '' }}</p>
             <p class="gx-note">{{ formatBytes(setup.freeDiskBytes) }} available storage. {{ setup.parked ? 'Parked downloads available.' : 'Park to download maps.' }}</p></template>
-          <GxNotice tone="danger" title="Speed Limit Maps error" v-if="needsSupport">
+          <GxNotice tone="danger" title="OpenStreetMap maps error" v-if="needsSupport">
             <p v-if="error && !(setup?.packageReady && error === 'Offline map package is unavailable on this device.')">{{ error }}</p>
             <p v-if="operation?.errorCode">{{ errorLabel(operation.errorCode) }} ({{ operation.errorCode }}).</p>
             <p>{{ packageDetail }}</p>

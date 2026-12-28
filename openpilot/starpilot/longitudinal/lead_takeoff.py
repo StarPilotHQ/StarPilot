@@ -54,6 +54,7 @@ class Frame:
   track_swap_tolerant: bool = False
   queue_creep: bool = False
   model_stop: bool = False
+  straight_departure: bool = False
 
 
 def confident(lead, speed):
@@ -133,10 +134,14 @@ class LeadTakeoff:
       # Vision has no independent range sensor. Require a live go plan, a longer
       # opening and uninterrupted camera motion. Never clear a stop from vision alone.
       vision = not lead.radar
+      departing = f.straight_departure
+      if departing and (enabled is not True or vision):
+        self.queue_start = None
+        return target, should_stop
       permitted = lead.track_id == -1 if vision else should_stop and lead.track_id >= 0
       if (swapped or not f.standstill or f.speed > .1 or not permitted or
-          not .95 <= lead.probability <= 1. or abs(lead.lateral) > .5 or not 4.5 <= lead.distance <= 8. or
-          not .5 <= lead.speed <= 1.5 or lead.acceleration < -.2 or min(target, f.model_accel) < -.2 or
+          not .95 <= lead.probability <= 1. or abs(lead.lateral) > .5 or not 4.5 <= lead.distance <= (9. if departing else 8.) or
+          not .5 <= lead.speed <= (3.5 if departing else 1.5) or lead.acceleration < -.2 or min(target, f.model_accel) < -.2 or
           f.mpc_accel < .1 or f.acceleration_max < .1):
         self.queue_start = None
         return target, should_stop
@@ -148,6 +153,10 @@ class LeadTakeoff:
       if f.now_ns - since > 2_000_000_000:
         return target, should_stop
       duration, opening = (700_000_000, .6) if vision else (400_000_000, .35)
+      # The extended window requires both acceleration requests to turn
+      # positive while the same radar lead is still accelerating away.
+      if departing and (min(f.model_accel, target) < .02 or lead.acceleration <= 0. or lead.distance < distance + .5):
+        return target, should_stop
       if f.now_ns - since >= duration and lead.distance >= max(6., distance + opening):
         return min(.18, f.acceleration_max, f.mpc_accel), False
       return target, should_stop
@@ -247,13 +256,17 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                  stop_plan.approach_distance_m > 0 or stop_plan.obstacle_m is not None or
                  any(l.track_id != primary.radarTrackId or l.radar != primary.radar or
                      (not l.radar and (abs(l.distance - primary.dRel) > .5 or abs(l.speed - primary.vLead) > .3)) for l in leads))
+    straight = stop_plan.straight_departure and stop_plan.queue_creep
+    speed = float(car.vEgo)
+    if straight and car.standstill and car.vEgoRaw == 0. and -.001 <= speed < 0.:
+      speed = 0.
     return Frame(now_ns, int(sm.logMonoTime['modelV2']), drive_id, bool(eligible), bool(car.standstill),
-                 float(car.vEgo), float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
+                 speed, float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
                  float(follow_seconds), leads, bool(blocked or not light_current or stop_plan.takeoff_light or
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
                  maximum_breakaway=not odyssey_pedal(cp) and (getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
                                                                 bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
                  track_swap_tolerant=corolla_eligible(cp), queue_creep=stop_plan.queue_creep,
-                 model_stop=bool(stop_plan.queue_creep and model.action.shouldStop))
+                 straight_departure=straight, model_stop=bool(stop_plan.queue_creep and model.action.shouldStop))
   except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
     return None

@@ -64,3 +64,60 @@ class TestWindVOACCDebug(Ev9LongFixture, unittest.TestCase):
       for bus in (0, 2):
         self.assertFalse(self.tx(address, bus))
     self.assertTrue(self.tx(0x161, 1))
+
+
+class TestWindIndependentLateral(Ev9LongFixture, unittest.TestCase):
+  def setUp(self):
+    super().setUp()
+    self.safety.set_aol_test_heartbeat(False)
+    self.safety.set_alternative_experience(32)
+    self.assertEqual(self.safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, 0x7895), 0)
+    self.safety.set_timer(self.now)
+
+  def test_lkas_without_cruise_then_brake_cancel_and_withdrawal(self):
+    from opendbc.safety.tests.test_ev9_combined_aol import CombinedFixture
+
+    def tick(**kwargs):
+      CombinedFixture.tick(self, **kwargs)
+
+    for _ in range(6):
+      tick()
+    self.safety.set_aol_test_heartbeat(True)
+    self.safety.aol_set_host_request(1)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+    tick(lkas=1)
+    tick()
+    self.safety.aol_set_host_request(1)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+    self.assertTrue(self.safety.safety_tx_hook(self.angle(value=.1)))
+    self.assertFalse(self.safety.safety_tx_hook(CombinedFixture.scc(self, 1.)))
+    for event in ({'brake': True}, {'button': 4}):
+      tick(button=2)
+      tick()
+      self.safety.set_aol_test_heartbeat(True)
+      self.safety.aol_set_host_request(3)
+      self.assertEqual(self.safety.aol_get_permission_mask(), 3)
+      tick(**event)
+      self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+      self.assertFalse(self.safety.safety_tx_hook(CombinedFixture.scc(self, 1.)))
+      tick()
+    self.safety.aol_set_host_request(0)
+    self.assertFalse(self.safety.safety_tx_hook(self.angle()))
+
+  def test_wind_eps_faults_withdraw_steering(self):
+    from opendbc.safety.tests.test_ev9_combined_aol import CombinedFixture
+
+    for fault in range(1, 8):
+      with self.subTest(fault=fault):
+        self.setUp()
+        for _ in range(6):
+          CombinedFixture.tick(self)
+        CombinedFixture.tick(self, lkas=1)
+        CombinedFixture.tick(self)
+        self.safety.set_aol_test_heartbeat(True)
+        self.safety.aol_set_host_request(1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        CombinedFixture.tick(self, fault=fault)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.assertFalse(self.safety.safety_tx_hook(self.angle()))

@@ -12,6 +12,7 @@ import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import log
 from opendbc.car.structs import car
+from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
 from opendbc.car.hyundai.non_scc_aol import early_kona_ev_label_profile
 from opendbc.car.hyundai.values import HyundaiFlags
@@ -30,8 +31,19 @@ from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import CalibratedDynamics, PoseCalibrator
 from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, EngagementAlert, Priority as AlertPriority
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
+from openpilot.selfdrive.controls.lib import volvo_stop_braking
+from openpilot.selfdrive.selfdrived.volvo_brake_gap import HOLD_TIMEOUT_EVENT_TYPE, HoldTimeoutAlert
+from openpilot.selfdrive.selfdrived.volvo_brake_gap import (BrakeGapWarning, StopHandoffAlert, HOLD_BRAKE_ALERT_S,
+                                                            HOLD_BRAKE_EVENT_TYPE, TAP_BRAKE_EVENT_TYPE, TapBrakeAlert,
+                                                            OP_STOP_MAX_AGE_S, PRESS_GAS_EVENT_TYPE, PRESS_GAS_MAX_AGE_S,
+                                                            CAM_CANCEL_EVENT_TYPE, CAM_CANCEL_MAX_AGE_S, LAUNCH_MAX_AGE_S,
+                                                            driver_going, hands_free_hold, hold_brake_alert)
 from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
 from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
+from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
+from openpilot.starpilot.spot_monitor.warning_source import SpotWarningSource
+from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
@@ -144,6 +156,26 @@ class GmSascmWarning:
     return True
 
 
+def idle_aol_shutdown(sm, CS, car_ns: int, now_ns: int) -> bool:
+  # An offroad transition can invalidate AOL's native publication one frame
+  # before selfdrived exits. Require independent evidence of an idle shutdown.
+  if not (0 < car_ns <= now_ns <= car_ns + 100_000_000 and CS.canValid and not CS.canTimeout and
+          CS.brakePressed and not CS.gasPressed and
+          abs(CS.vEgo) < 0.44704 and abs(CS.vEgoRaw) < 0.44704):
+    return False
+  for name in ('deviceState', 'pandaStates', 'carControl'):
+    if not (sm.valid[name] and sm.alive[name] and 0 <= now_ns - sm.logMonoTime[name] <= 200_000_000):
+      return False
+  control = sm['carControl']
+  pandas = sm['pandaStates']
+  if sm['deviceState'].started or control.enabled or control.longActive or not pandas:
+    return False
+  powered_handoff = all(p.voltage >= 10000 and p.safetyModel == SafetyModel.noOutput for p in pandas)
+  return ((powered_handoff or (not control.latActive and 0 < pandas[0].voltage < 6000)) and
+          all(not p.ignitionLine and not p.ignitionCan and not p.controlsAllowed and
+              not p.heartbeatLost and not p.safetyRxChecksInvalid and not p.faults for p in pandas))
+
+
 class SelfdriveD:
   def __init__(self, CP=None):
     self.params = Params()
@@ -163,6 +195,27 @@ class SelfdriveD:
     self._startup_cp_identity = cp_identity(self.CP) if self._startup_cp is not None else None
 
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
+    # V40 OP long can only coast and the stock ACC camera ignores stationary cars: warn when OP needs braking nobody gives
+    volvo_v40_long = self.CP.carFingerprint == VOLVO_CAR.VOLVO_V40 and self.CP.openpilotLongitudinalControl
+    self.volvo_brake_gap = BrakeGapWarning() if volvo_v40_long else None
+    self.volvo_stop_handoff = StopHandoffAlert() if volvo_v40_long else None
+    # the stock standstill hold's ~240-251 s limit (handoff 0.69 C): any hold, Auto Brake Hold or the driver's own Set
+    self.volvo_hold_timeout = HoldTimeoutAlert() if self.CP.carFingerprint == VOLVO_CAR.VOLVO_V40 else None
+    from opendbc.car.volvo.values import CarControllerParams as VolvoCCP
+    from openpilot.selfdrive.controls.lib.volvo_resume_shadow import ResumeAssistFlag
+    self.volvo_op_braking_flag = ResumeAssistFlag(VolvoCCP.C1_OP_BRAKE_FLAG, alpha_long=volvo_v40_long)  # Alpha Longitudinal core (handoff 0.61)
+    self.volvo_full_stop_flag = ResumeAssistFlag(VolvoCCP.C1_OP_FULLSTOP_FLAG, alpha_long=volvo_v40_long)
+    self.volvo_full_stop_hold = VolvoCCP.C1_FULLSTOP_HOLD
+    # the car side's own hold switches (route 7f: only the constant was read here since 2b09219a10), see hands_free_hold
+    self.volvo_full_stop_hold_flag = ResumeAssistFlag(VolvoCCP.C1_OP_FULLSTOP_HOLD_FLAG, alpha_long=volvo_v40_long)
+    self.volvo_early_cancel_flag = ResumeAssistFlag(VolvoCCP.C1_OP_EARLY_CANCEL_FLAG, alpha_long=volvo_v40_long)
+    self.volvo_op_stop = TapBrakeAlert(VolvoCCP.C1_OP_STOP_FILE, OP_STOP_MAX_AGE_S) if volvo_v40_long else None
+    self.volvo_press_gas = TapBrakeAlert(VolvoCCP.C1_PRESS_GAS_ALERT_FILE, PRESS_GAS_MAX_AGE_S) if volvo_v40_long else None
+    self.volvo_c3_flag = ResumeAssistFlag(VolvoCCP.C1_OP_C3_FLAG)
+    self.volvo_tap_brake = TapBrakeAlert(VolvoCCP.C1_TAP_BRAKE_ALERT_FILE) if volvo_v40_long else None
+    self.volvo_cam_cancel = TapBrakeAlert(VolvoCCP.C1_CAM_CANCEL_ALERT_FILE, CAM_CANCEL_MAX_AGE_S) if volvo_v40_long else None
+    # OP's takeover launch off a stop (route 9e at 424.42): the stop handoff's stall check is skipped while the car side keeps it
+    self.volvo_launch = TapBrakeAlert(VolvoCCP.C1_LAUNCH_FILE, LAUNCH_MAX_AGE_S) if volvo_v40_long else None
     self.ordinary_axis_ack_required = axis_policy_for(self.CP).ordinary_axis_ack_required
     self.aol_cruise_main_required = axis_policy_for(self.CP).cruise_main_required
     self.axis_transport_required = self.aol_replay or self.ordinary_axis_ack_required
@@ -242,7 +295,7 @@ class SelfdriveD:
       ignore += ['aolIntentWire']
     if self.axis_transport_required:
       ignore += ['aolSafetyWire']
-    if self.switchback_capable:
+    if self.switchback_capable or volvo_v40_long:
       # This optional proposal never controls the native process-health gate.
       ignore += ['slcState']
     if SIMULATION:
@@ -261,7 +314,7 @@ class SelfdriveD:
                                    'lateralManeuverPlan', 'laneChangeAssistWire', 'starpilotLongitudinalPlan'] +
                                   (['aolIntentWire'] if self.aol_replay else []) +
                                    (['aolSafetyWire'] if self.axis_transport_required else []) +
-                                   (['slcState'] if self.switchback_capable else []) + \
+                                   (['slcState'] if self.switchback_capable or volvo_v40_long else []) + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets + radar_notifications,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
@@ -278,6 +331,9 @@ class SelfdriveD:
     self.blindspot_alert_settings = (self.params.get_bool("LoudBlindspotAlert"),
                                     self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                     self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
+
+    self.vasm_warning_source = SpotWarningSource()
+    self.vasm_saved = read_vasm_preferences(self.params)
 
     car_recognized = self.CP.brand != 'mock'
 
@@ -324,6 +380,9 @@ class SelfdriveD:
     self.requested_experimental_mode = False
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
+    from openpilot.starpilot.car.tesla.follow_dial import capable as tesla_dial_capable
+    self.tesla_dial_capable = tesla_dial_capable(self.CP)
+    self.tesla_dial_position = 0
     self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
     self.dm_lockout_set = False
@@ -474,7 +533,8 @@ class SelfdriveD:
   def _update_cruise_mismatch_event(self, CS):
     # Check for mismatch between openpilot and car's PCM
     cruise_mismatch = (CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise) and
-                       not getattr(self, 'kona_factory_pedal_override', False))
+                       not getattr(self, 'kona_factory_pedal_override', False) and
+                       not volvo_c1_stock_acc_owns_cruise(self.CP.carFingerprint, self.CP.pcmCruise, self.enabled))
     self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
     if self.cruise_mismatch_counter > int(6. / DT_CTRL):
       self.events.add(EventName.cruiseMismatch)
@@ -875,6 +935,33 @@ class SelfdriveD:
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25
     model_fcw = model_meta.hardBrakePredicted and not CS.brakePressed and not stock_long_is_braking
     planner_fcw = self.sm['longitudinalPlan'].fcw and self.enabled
+    if self.volvo_brake_gap is not None:
+      lead = self.sm['radarState'].leadOne
+      planner_fcw |= self.volvo_brake_gap.update(time.monotonic(), self.sm['carControl'].longActive, CS.vEgo,
+                                                 self.sm['carControl'].actuators.accel,
+                                                 self.sm['carOutput'].actuatorsOutput.accel,
+                                                 lead.present, lead.dRel, lead.vRel,
+                                                 op_braking=self.volvo_op_braking_flag.enabled(time.monotonic()))
+    if self.volvo_stop_handoff is not None:
+      cc = self.sm['carControl']
+      now = time.monotonic()
+      hold = hands_free_hold(self.volvo_full_stop_hold, self.volvo_full_stop_hold_flag.enabled(now),
+                             self.volvo_early_cancel_flag.enabled(now))
+      handoff = self.volvo_stop_handoff.update(now, cc.longActive, CS.vEgo, cc.actuators.accel,
+                                                 volvo_stop_braking.from_sm(self.sm, time.monotonic_ns()),
+                                                 self.volvo_full_stop_flag.enabled(now), CS.aEgo,
+                                                 CS.brakeHoldActive,
+                                                 hold or self.volvo_c3_flag.enabled(now),
+                                                 op_stop=self.volvo_op_stop is not None and self.volvo_op_stop.active(now),
+                                                 launch=self.volvo_launch is not None and self.volvo_launch.active(now))
+      going = driver_going(CS.vEgo, CS.gasPressed)
+      if going:
+        self.volvo_hold_brake_until = 0.  # the driver goes: no 3 s tail (route 7f at 468.1 s)
+      if hold_brake_alert(CS.vEgo, handoff):
+        if not going:
+          self.volvo_hold_brake_until = now + HOLD_BRAKE_ALERT_S  # stopped at the line: "Hold the Brake"
+      else:
+        planner_fcw |= handoff
     if (planner_fcw or model_fcw) and not self.CP.notCar:
       self.events.add(EventName.fcw)
 
@@ -895,12 +982,33 @@ class SelfdriveD:
     if getattr(self, 'toyota_dashboard_gap', False):
       self.update_toyota_dash_personality()
     elif self.CP.openpilotLongitudinalControl:
+      if getattr(self, 'tesla_dial_capable', False):
+        self.update_tesla_dial_personality()
       for sample, _ in samples:
         if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in sample.buttonEvents):
           self.personality = (self.personality - 1) % 3
           self.params.put('LongitudinalPersonality', self.personality)
           self.events.add(EventName.personalityChanged)
 
+  def update_tesla_dial_personality(self):
+    """Pre-AP stalk dial: a new position selects its personality. A setting changed elsewhere holds until the dial moves."""
+    from openpilot.starpilot.car.tesla.follow_dial import dial_personality
+    now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()
+    stamp = self.sm.logMonoTime['starpilotCarState']
+    if not (self.sm.valid['starpilotCarState'] and self.sm.alive['starpilotCarState'] and
+            0 < stamp <= now_ns and now_ns - stamp <= 500_000_000):
+      return
+    position = int(self.sm['starpilotCarState'].preapFollowDial)
+    personality = dial_personality(position)
+    if personality is None or position == self.tesla_dial_position:
+      return
+    first = self.tesla_dial_position == 0
+    self.tesla_dial_position = position
+    if personality != self.personality:
+      self.personality = self._personality_param = personality
+      self.params.put('LongitudinalPersonality', personality)
+      if not first:
+        self.events.add(EventName.personalityChanged)
 
   def update_toyota_dash_personality(self):
     now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()
@@ -1364,6 +1472,12 @@ class SelfdriveD:
       soft_disable_time = int(SOFT_DISABLE_TIME / DT_CTRL)
     alerts = self.events.create_alerts(self.state_machine.current_alert_types, [self.CP, CS, self.sm, self.is_metric,
                                                                                 soft_disable_time, pers])
+    # Keep the mismatch event, disable and any existing takeover warning.
+    # Don't start a new AOL-only takeover after the drive has ended.
+    if (EventName.controlsMismatch in self.events.names and self.aol_replay and not self.enabled and not self.active and
+        self.conditional_car_state_valid and idle_aol_shutdown(
+          self.sm, CS, self.aol_car_state_log_ns, self.aol_car_state_log_ns if REPLAY else time.monotonic_ns())):
+      alerts = [a for a in alerts if a.alert_type != 'controlsMismatch/immediateDisable']
     self._append_aol_steer_limit_alert(CS, alerts)
     if (getattr(self, 'aol_lag_takeover_alert', False) or getattr(self, 'aol_native_takeover_alert', False)) and \
        not self.events.contains(ET.IMMEDIATE_DISABLE):
@@ -1404,6 +1518,16 @@ class SelfdriveD:
     now_ns = time.monotonic_ns()
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
+    visual_warning = (False, False)
+    vasm = getattr(self, 'vasm_saved', None)
+    if hasattr(self, 'vasm_warning_source'):
+      vasm_enabled = ((loud or without_lateral) and vasm is not None and vasm.readable and vasm.valid and
+                      vasm.preferences.enabled and self.sm['deviceState'].started and
+                      CS.canValid and not CS.canTimeout and CS.gearShifter in FORWARD_GEARS)
+      pair = clock_pair_ns() if vasm_enabled else None
+      visual_warning = self.vasm_warning_source.sample(
+        enabled=pair is not None, settings_fingerprint=vasm.fingerprint if pair is not None else "",
+        now_mono_ns=pair[0] if pair is not None else 0, now_boot_ns=pair[1] if pair is not None else 0)
     side_detector_only = False
     if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
       from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
@@ -1412,7 +1536,7 @@ class SelfdriveD:
                                 lane_change_blocked=EventName.laneChangeBlocked in self.events.names, now_ns=now_ns,
                                 car_ns=getattr(self, 'aol_car_state_log_ns', 0),
                                 car_valid=getattr(self, 'conditional_car_state_valid', False),
-                                mute_at_standstill=mute_at_standstill)
+                                mute_at_standstill=mute_at_standstill, visual_warning=visual_warning)
     if blindspot is not None:
       alerts = [alert for alert in alerts if alert.alert_type != 'laneChangeBlocked/warning']
       self.AM.alerts.pop('laneChangeBlocked/warning', None)
@@ -1473,6 +1597,63 @@ class SelfdriveD:
       alerts.append(alert)
     else:
       clear_event_types.add(FORCE_STOP_HOLD)
+    if time.monotonic() < getattr(self, 'volvo_hold_brake_until', 0.):
+      # V40 full stop: OP stopped the car at the line and handed over (stock ACC can't hold a stop it didn't make)
+      alert = Alert("Hold the Brake", "OP stopped at the line", log.SelfdriveState.AlertStatus.userPrompt,
+                    log.SelfdriveState.AlertSize.mid, AlertPriority.MID, car.CarControl.HUDControl.VisualAlert.none,
+                    log.SelfdriveState.AudibleAlert.prompt, 0.)
+      alert.alert_type, alert.event_type = "volvoHoldBrake/warning", HOLD_BRAKE_EVENT_TYPE
+      alerts.append(alert)
+    else:
+      clear_event_types.add(HOLD_BRAKE_EVENT_TYPE)
+    tap_brake = getattr(self, 'volvo_tap_brake', None)
+    if tap_brake is not None and tap_brake.active(time.monotonic()):
+      # V40 OP hold: the ECM ignored OP's Cancel (route 7c, a lead at the hold); a brake tap now beats its lockout
+      alert = Alert("TAP THE BRAKE NOW", "ECM kept ACC: lockout in 2 s", log.SelfdriveState.AlertStatus.critical,
+                    log.SelfdriveState.AlertSize.full, AlertPriority.HIGH, car.CarControl.HUDControl.VisualAlert.brakePressed,
+                    log.SelfdriveState.AudibleAlert.warningImmediate, 0.)
+      alert.alert_type, alert.event_type = "volvoTapBrake/warning", TAP_BRAKE_EVENT_TYPE
+      alerts.append(alert)
+    else:
+      clear_event_types.add(TAP_BRAKE_EVENT_TYPE)
+    cam_cancel = getattr(self, 'volvo_cam_cancel', None)
+    if cam_cancel is not None and cam_cancel.active(time.monotonic()):
+      # V40: the camera dropped ACC by itself while the car rolls (routes 98/99: its target lost creeping after a Resume)
+      alert = Alert("TAKE CONTROL", "ACC cancelled by the camera: brake", log.SelfdriveState.AlertStatus.critical,
+                    log.SelfdriveState.AlertSize.full, AlertPriority.HIGH, car.CarControl.HUDControl.VisualAlert.brakePressed,
+                    log.SelfdriveState.AudibleAlert.warningImmediate, 0.)
+      alert.alert_type, alert.event_type = "volvoCamCancel/warning", CAM_CANCEL_EVENT_TYPE
+      alerts.append(alert)
+    else:
+      clear_event_types.add(CAM_CANCEL_EVENT_TYPE)
+    hold_timeout = getattr(self, 'volvo_hold_timeout', None)
+    timeout_level = hold_timeout.update(time.monotonic(), CS.brakeHoldActive, CS.standstill) if hold_timeout is not None else 0
+    if timeout_level:
+      # V40 stock hold near the brake module's own limit: it lets go by itself at ~4 min (route a4: 251.4 s, the car crept)
+      if timeout_level == 2:
+        alert = Alert("HOLD THE BRAKE NOW", "Brake hold releases in seconds", log.SelfdriveState.AlertStatus.critical,
+                      log.SelfdriveState.AlertSize.full, AlertPriority.HIGH, car.CarControl.HUDControl.VisualAlert.brakePressed,
+                      log.SelfdriveState.AudibleAlert.warningImmediate, 0.)
+      else:
+        alert = Alert("Brake Hold Ending Soon", "Press the brake: the car lets go at ~4 min",
+                      log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.mid, AlertPriority.MID,
+                      car.CarControl.HUDControl.VisualAlert.none, log.SelfdriveState.AudibleAlert.prompt, 0.)
+      alert.alert_type, alert.event_type = f"volvoHoldTimeout/{'critical' if timeout_level == 2 else 'warning'}", HOLD_TIMEOUT_EVENT_TYPE
+      alerts.append(alert)
+    else:
+      clear_event_types.add(HOLD_TIMEOUT_EVENT_TYPE)
+    press_gas = getattr(self, 'volvo_press_gas', None)
+    if (press_gas is not None and press_gas.active(time.monotonic()) and
+        not driver_going(CS.vEgo, CS.gasPressed)):
+      # V40 stock hold: the driver's Resume didn't release it (route 7f at 465.5 s, the camera kept its brake flag, so no
+      # pull-away window): only the gas moves the car now
+      alert = Alert("Press Gas to Move", "Resume can't release this hold", log.SelfdriveState.AlertStatus.userPrompt,
+                    log.SelfdriveState.AlertSize.mid, AlertPriority.MID, car.CarControl.HUDControl.VisualAlert.none,
+                    log.SelfdriveState.AudibleAlert.prompt, 0.)
+      alert.alert_type, alert.event_type = "volvoPressGas/warning", PRESS_GAS_EVENT_TYPE
+      alerts.append(alert)
+    else:
+      clear_event_types.add(PRESS_GAS_EVENT_TYPE)
     if not hasattr(self, 'radar_recovery_notification'):
       self.radar_recovery_notification = RecoveryNotification()
     recovery = self.radar_recovery_notification
@@ -2081,6 +2262,11 @@ class SelfdriveD:
     ss.alertHudVisual = self.AM.current_alert.visual_alert
 
     ce_send, reason = (None, None) if axis_published else self.publish_axis_proof(CS, defer_events=True)
+    # Report the steering override to Connect without engaging the cruise state machine.
+    if (self.state_machine.state == log.SelfdriveState.OpenpilotState.disabled and
+        self.events.contains(ET.OVERRIDE_LATERAL) and CS.steeringPressed and self.aol_replay and
+        not self.aol_axis_publication_deferred and self.aol_axis_decision.mode == 'lateralOnly'):
+      ss.state = log.SelfdriveState.OpenpilotState.overriding
     self.pm.send('selfdriveState', ss_msg)
     if not axis_published:
       if ce_send is not None:
@@ -2778,6 +2964,7 @@ class SelfdriveD:
       self.blindspot_alert_settings = (self.params.get_bool("LoudBlindspotAlert"),
                                       self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                       self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
+      self.vasm_saved = read_vasm_preferences(self.params)
       self.departure_alert_settings = (self.params.get_bool("GreenLightAlert"), self.params.get_bool("LeadDepartingAlert"))
       self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
       self.refresh_saved_driving_mode(time.monotonic_ns())

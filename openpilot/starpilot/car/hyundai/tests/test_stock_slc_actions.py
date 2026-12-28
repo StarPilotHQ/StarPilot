@@ -233,3 +233,48 @@ def test_ioniq_5_deferred_set_stops_on_lost_authority():
   assert controller.step(start, 'limit', start, 91, 50, shared_batch=True) is None
   assert controller.step(start + 10_000_000, None, 0, 91, 50) is None
   assert controller.step(start + 20_000_000, 'limit', 0, 91, 50) is None
+
+
+@pytest.mark.parametrize('interruption', ['brief', 'stale', 'expired', 'brake', 'gas', 'cancel', 'changed', 'pending',
+                                          'manual', 'override', 'unconfirmed', 'other_car', 'disabled', 'missing_ack'])
+def test_map_gap_never_sends_until_same_action_is_revalidated(interruption):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, False)
+  controller = Adjustment(retry_missed_step=interruption != 'other_car')
+  limit = card.sm['slcState']
+  limit.hasAccepted, limit.hasPending, limit.driverOverrideActive = True, False, False
+  packer = card.CI.CC.packer
+  parser = card.CI.can_parsers[Bus.pt]
+
+  counters = iter((8, 9, 10, 11))
+
+  def update(ms, speed):
+    now = start + ms * 1_000_000
+    card.CI.CC.frame = ms // 10
+    card.sm = Subscriptions(now, limit)
+    limit.frameMonoTime = now
+    parser.update([(now, [packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': speed}),
+                          packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': next(counters)}),
+                          packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0})])])
+    return controller.update(card, cs, cc, now)
+
+  assert update(0, 80)[1][2] == Buttons.RES_ACCEL
+  limit.source, limit.observationKind = 'none', 'stale' if interruption == 'stale' else 'unknown'
+  limit.hasPresentationAdjustedLimit = False
+  cs.brakePressed = interruption == 'brake'
+  cs.gasPressed = interruption == 'gas'
+  cc.cruiseControl.cancel = interruption == 'cancel'
+  limit.hasPending = interruption == 'pending'
+  card.slc_control_enabled = interruption != 'disabled'
+  assert update(250, {'manual': 83, 'missing_ack': 80}.get(interruption, 81)) is None
+  cs.brakePressed = cs.gasPressed = cc.cruiseControl.cancel = limit.hasPending = False
+  card.slc_control_enabled = True
+  assert update(700, 80 if interruption == 'missing_ack' else 81) is None
+  limit.source, limit.observationKind, limit.hasPresentationAdjustedLimit = 'map', 'valid', True
+  limit.driverOverrideActive = interruption == 'override'
+  limit.hasCeiling = interruption != 'unconfirmed'
+  if interruption == 'changed':
+    limit.acceptedMonoTime += 1
+  msg = update(1800 if interruption == 'expired' else 1250, 81)
+  assert (msg is not None) == (interruption == 'brief')
+  if msg:
+    assert msg[1][2] == Buttons.RES_ACCEL

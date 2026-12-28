@@ -246,23 +246,23 @@ export const OfflineRoadMapsPanel = {
   template: `
     <div class="gx-stack" :inert="busy" :aria-busy="busy || undefined">
     <section class="gx-card gx-offline-roads gx-card--flush-header" aria-label="Offline road maps">
-      <div class="gx-section__header"><i class="bi bi-map" aria-hidden="true"></i><h2 class="gx-section__title">Saved offline road maps</h2><span class="gx-pill">Mapbox only</span></div>
+      <div class="gx-section__header"><i class="bi bi-map" aria-hidden="true"></i><h2 class="gx-section__title">Mapbox tiles</h2><span class="gx-pill">Map widget</span></div>
       <p v-if="mode !== 'local'" class="gx-note">Connect to your comma to manage offline road maps.</p>
       <template v-else>
         <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
         <GxNotice tone="warn" v-if="!hasKey">Add your Mapbox key in Setup. Offline road maps download with that key.</GxNotice>
         <GxNotice tone="warn" v-else-if="service.failure === 'key'">Mapbox rejected the saved key for map tiles. Check that it is a public (pk.) key without URL restrictions.</GxNotice>
         <GxNotice tone="warn" v-if="service.failure === 'budget'">This comma's Mapbox road tile allowance is used up, so downloads pause until the 1st.</GxNotice>
-        <GxNotice tone="warn" v-if="service.noSpace">The comma's storage is nearly full, so new map areas are paused. Remove an area or free space.</GxNotice>
+        <GxNotice tone="warn" v-if="service.noSpace">The comma's storage is nearly full, so new map areas are paused. Delete an area or free space.</GxNotice>
         <ul v-if="data?.areas.length" class="gx-offline-roads__areas" aria-label="Saved offline areas">
           <li v-for="area in data.areas" :key="area.id" class="gx-list-row">
             <div class="gx-offline-roads__area"><strong>{{ area.name }}</strong><small>{{ radiusLabel(area.radiusKm, metric) }} radius · {{ areaLabel(area) }}</small>
               <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: 'var(--primary)' }"></i></div></div>
             <div class="gx-navigation__actions">
               <button type="button" class="gx-btn gx-btn--tonal" :disabled="bluetooth || !hasKey" @click="showArea(area)">Show</button>
-              <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal gx-offline-roads__remove" :aria-label="'Remove ' + area.name" @click="confirmDelete = area.id">Remove</button>
+              <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal gx-offline-roads__remove" :aria-label="'Delete ' + area.name" @click="confirmDelete = area.id">Delete</button>
               <template v-else><button type="button" class="gx-btn gx-btn--text" @click="confirmDelete = null">Cancel</button>
-                <button type="button" class="gx-btn gx-btn--danger" :aria-label="'Confirm removing ' + area.name" @click="remove(area)">Confirm</button></template>
+                <button type="button" class="gx-btn gx-btn--danger" @click="remove(area)">Delete {{ area.name }}?</button></template>
             </div>
           </li>
         </ul>
@@ -272,7 +272,7 @@ export const OfflineRoadMapsPanel = {
     </section>
     <section v-if="mode === 'local'" class="gx-card gx-offline-roads gx-card--flush-header" aria-label="Add an offline area">
       <div class="gx-section__header"><i class="bi bi-cloud-download" aria-hidden="true"></i><h2 class="gx-section__title">Add an offline area</h2></div>
-      <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
+      <p class="gx-note">Saves Mapbox road lines on your comma so the map widget keeps drawing roads with no cell signal. Speed limits and phone navigation don't use these. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
       <div class="gx-offline-roads__stats">
         <div class="gx-offline-roads__stat"><span>Downloader</span><strong>{{ serviceLabel }}</strong></div>
         <div class="gx-offline-roads__stat"><span>Mapbox this month</span><strong>{{ usage.tiles.toLocaleString() }}</strong><small>of {{ Math.floor(usage.free * 0.99).toLocaleString() }} free tiles used</small></div>

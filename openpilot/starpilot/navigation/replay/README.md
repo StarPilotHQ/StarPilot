@@ -30,7 +30,7 @@ Keep the logs outside the repository. They hold your road names and destinations
 This writes a small `nav.jsonl` beside each `rlog.zst`: navigation frames, mapd junctions, car speed and blinkers,
 GPS, navigationd's status log lines, and each update the phone sent (`phoneGuidance` rows: its own distance,
 road, step and lanes, before any map correction; drives from before this was logged have none). Segments already reduced are skipped; delete a `nav.jsonl` to redo it.
-The other tools read only these files.
+`summary`, `peek`, `calibrate` and `replay` read only these files; `iphone` and `mapd_dump` read the `rlog.zst` files.
 
 ## 3. Look
 
@@ -100,7 +100,7 @@ an offline ground truth. How to run it, and how to read the report, is in `mapd_
 - An exit ramp that is confirmed shows as `S`. Ramps do not turn 35°, and they neither slow nor steer the car.
 - Once a maneuver is confirmed, the published frame carries the junction's distance and the resolved kind, not the
   phone's. The phone's own values are in navigationd's change-only log line
-  (`notification navigation: <reason> <map status> phone=(type, side, metres, kind, side, junction metres)`),
+  (`notification navigation: <reason> <map status> detail=<map reason> phone=(type, side, meters, kind, side, junction meters)`),
   which `extract` keeps as `log` rows.
 - mapd lists only ways that end at a junction, and one-way roads only in their legal direction. A divided road
   can therefore show the turn on one side only, which is why the side of an arrow-only turn is left to the blinker.

@@ -36,6 +36,13 @@ static bool gm_ascm_volt_calibration = false;
 static bool gm_ascm_low_first = false;
 static bool gm_ascm_high_first = false;
 static uint8_t gm_ascm_rest_samples = 0U;
+static bool gm_ascm_sascm_seen = false;
+static bool gm_ascm_echo = false;
+static uint32_t gm_ascm_sascm_us = 0U;
+static uint8_t gm_ascm_launch_frames = 0U;
+static uint32_t gm_ascm_start_us = 0U;
+static uint32_t gm_ascm_sent_us = 0U;
+static uint32_t gm_ascm_response_us = 0U;
 static bool gm_camera_sensor_counter_seen = false;
 static uint8_t gm_camera_sensor_counter = 0U;
 static bool gm_camera_tx_counter_seen = false;
@@ -71,6 +78,9 @@ static uint16_t gm_camera_pedal_reset(uint16_t raw) {
   gm_ascm_low_first = false;
   gm_ascm_high_first = false;
   gm_ascm_rest_samples = 0U;
+  gm_ascm_sascm_seen = false;
+  gm_ascm_echo = false;
+  gm_ascm_launch_frames = 0U;
   gm_camera_sensor_counter_seen = false;
   gm_camera_sensor_counter = 0U;
   gm_camera_tx_counter_seen = false;
@@ -208,6 +218,33 @@ static bool gm_camera_ready(void) {
   return ready;
 }
 
+static bool gm_ascm_rest_current(uint32_t now) {
+  return gm_ascm_sascm_seen && (safety_get_ts_elapsed(now, gm_ascm_sascm_us) <= 100000U) &&
+         (gm_ascm_rest_samples == 3U) && (safety_get_ts_elapsed(now, gm_camera_us[6]) <= 20000U);
+}
+
+// The ECM also measures interceptor output. Never infer a driver release from
+// an ECM value alone, or from a request that failed the native TX checks.
+static bool gm_ascm_pedal_echo(uint8_t value) {
+  const uint32_t now = microsecond_timer_get();
+  const bool echo = gm_camera_launch && (gm_ascm_launch_frames > 0U) && gm_ascm_rest_current(now) &&
+                    (gm_camera_acc == 4U) && (value >= 14U) && (value <= 21U) &&
+                    (safety_get_ts_elapsed(now, gm_ascm_sent_us) <= 60000U);
+  if (echo) { gm_ascm_response_us = now; }
+  return echo;
+}
+
+static bool gm_ascm_launch_ready(uint32_t now) {
+  const uint32_t elapsed = safety_get_ts_elapsed(now, gm_ascm_sent_us);
+  return gm_ascm_rest_current(now) && get_longitudinal_allowed() &&
+         (safety_get_ts_elapsed(now, gm_camera_us[4]) <= 100000U) &&
+         ((gm_ascm_launch_frames == 0U) ||
+          (gm_camera_launch && (gm_ascm_launch_frames < 33U) && (elapsed <= 60000U) &&
+           (safety_get_ts_elapsed(now, gm_camera_us[4]) < elapsed) &&
+           (safety_get_ts_elapsed(now, gm_ascm_start_us) < 1320000U) &&
+           (safety_get_ts_elapsed(now, gm_ascm_response_us) < 120000U)));
+}
+
 static void gm_camera_pedal_rx(const CANPacket_t *msg) {
   if (gm_camera_pedal_long && (msg->bus == 0U)) {
     int source = -1;
@@ -229,6 +266,8 @@ static void gm_camera_pedal_rx(const CANPacket_t *msg) {
     if ((msg->addr == 0x1C4U) && (GET_LEN(msg) == 8U)) {
       source = 4;
       gm_camera_acc = (msg->data[1] >> 5) & 7U;
+      if (gm_camera_acc != 4U) { gm_ascm_launch_frames = 0U; }
+      gm_ascm_echo = gm_ascm_pedal_echo(msg->data[5]);
     }
     if ((msg->addr == 0xC9U) && (GET_LEN(msg) == 8U)) {
       source = 5;
@@ -255,8 +294,15 @@ static void gm_camera_pedal_rx(const CANPacket_t *msg) {
         const int rest_delta = track2 - (2 * track1);
         const bool volt_rest = gm_camera_pair_good && !gm_ascm_high_first &&
                                (track1 >= 290) && (track1 <= 346) && (track2 >= 570) && (track2 <= 655) &&
-                               (rest_delta >= -60) && (rest_delta <= 16);
+                               (rest_delta >= -60) && (rest_delta <= 16) &&
+                               (!gm_ascm_sascm_seen || ((track1 <= 320) && (track2 <= 615)));
         if (!volt_rest) {
+          if (gm_camera_launch && (gm_ascm_launch_frames > 0U)) {
+            gas_pressed = true;
+            gm_ascm_echo = false;
+            gm_camera_launch = false;
+            gm_camera_credit_clear();
+          }
           gm_ascm_rest_samples = 0U;
         } else if (gm_ascm_rest_samples < 3U) {
           gm_ascm_rest_samples++;
@@ -317,9 +363,10 @@ static bool gm_camera_pedal_tx(const CANPacket_t *msg, bool ordinary_tx) {
       const bool shape = gas ? gm_camera_gas_shape(msg) : gm_camera_brake_shape(msg);
       const bool inactive_hold = !gas && gm_camera_volt && gm_auto_hold && !get_longitudinal_allowed() &&
                                  gm_camera_sources_current() && gm_camera_pair_good && !gm_camera_driver_gas && !gm_camera_regen;
-      tx &= shape && (neutral || (ready && !gm_camera_launch) || inactive_hold);
-      if (!neutral) { gm_camera_credit_clear(); }
-      if (tx && neutral && ready) {
+      tx &= shape && (neutral || (ready && !gm_camera_launch && !gm_ascm_echo) || inactive_hold);
+      const bool acc_engaged = !gm_ascm_sascm_seen || !gm_ascm_low_first || !gas || GET_BIT(msg, 0U);
+      if (!neutral || !acc_engaged) { gm_camera_credit_clear(); }
+      if (tx && neutral && ready && acc_engaged) {
         gm_camera_neutral_seen[index] = true;
         gm_camera_neutral_counter[index] = counter;
         gm_camera_neutral_us[index] = now;
@@ -335,6 +382,7 @@ static bool gm_camera_pedal_tx(const CANPacket_t *msg, bool ordinary_tx) {
       // The low-first Volt DBC has one permitted launch pair, never a range
       // or a generic command with its channels exchanged.
       const bool volt_pair = gm_ascm_volt_calibration && gm_ascm_stopped && (gm_ascm_rest_samples == 3U) &&
+                             (!gm_ascm_sascm_seen || gm_ascm_launch_ready(now)) &&
                              (track1 == 411) && (track2 == 804);
       const bool generic_pair = !gm_ascm_low_first && (track1 >= 604) && (track1 <= (gm_camera_volt ? 929 : 747)) &&
                                 (track2 >= 304) && (track2 <= (gm_camera_volt ? 466 : 375)) && (delta >= -16) && (delta <= 16);
@@ -347,6 +395,14 @@ static bool gm_camera_pedal_tx(const CANPacket_t *msg, bool ordinary_tx) {
         (!gm_camera_tx_counter_seen || (counter == ((gm_camera_tx_counter + 1U) & 3U))) && (neutral || launch);
       if (tx) {
         gm_camera_tx_counter_seen = true; gm_camera_tx_counter = counter;
+        if (gm_ascm_sascm_seen && volt_pair && launch) {
+          if (gm_ascm_launch_frames == 0U) {
+            gm_ascm_start_us = now;
+            gm_ascm_response_us = now;
+          }
+          gm_ascm_sent_us = now;
+          gm_ascm_launch_frames++;
+        }
         gm_camera_launch = !neutral;
         gm_camera_credit_clear();
       }

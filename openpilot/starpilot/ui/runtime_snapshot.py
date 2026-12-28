@@ -4,6 +4,7 @@ No message default, missing drive history, or old onroad message is presented as
 an observed value. This module has no transport construction or write path.
 """
 
+from openpilot.starpilot.zerog import themed
 from openpilot.starpilot.ui.onroad_customization import STOPPED_TIMER_WIDGET, default_document, placement, read_customization
 # Temporary old-route replay compatibility; remove with the marked hook below.
 from openpilot.starpilot.ui.old_starpilot_route_shim import speed_limit_fallback
@@ -58,6 +59,7 @@ from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
+from openpilot.starpilot.navigation.wire import SteadyDistance
 from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
@@ -144,15 +146,6 @@ def input_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0) -
   frequency = SERVICE_LIST[service].frequency
   max_age_ns = max(int(2e9 / frequency) if frequency else 1_000_000_000, INPUT_MAX_AGE_NS)
   return _message_at_age(sm, service, now_ns, after_frame, max_age_ns)
-
-
-def _follow_dial(message: Any | None) -> int:
-  """Tesla pre-AP stalk distance dial from a fresh starpilotCarState, 0 when absent."""
-  try:
-    position = int(message.preapFollowDial) if message is not None else 0
-  except (AttributeError, TypeError, ValueError):
-    return 0
-  return position if 1 <= position <= 7 else 0
 
 
 def display_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0) -> Any | None:
@@ -380,6 +373,7 @@ class RuntimeSnapshotAdapter:
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
     self._curve_curvature = CurvatureDisplay()
+    self._steady_distance = SteadyDistance()
     self._manual_curve_stamp: tuple[int, int] | None = None
     self._manual_curve_ahead = False
     self._preview_lead = None
@@ -500,7 +494,7 @@ class RuntimeSnapshotAdapter:
     self._last_mode = mode
     if (self._appearance_read_ns is None or now_ns < self._appearance_read_ns or
         now_ns - self._appearance_read_ns >= 1_000_000_000):
-      self._customization_value = read_customization(self.ui_state.params)
+      self._customization_value = themed(read_customization(self.ui_state.params))
       rotation_raw, rotation_readable = read_rotation(self.ui_state.params)
       self._customization_value['layouts']['large']['steering_wheel'].pop('rotate', None)
       if rotation_readable and rotation_raw == b'1':
@@ -509,6 +503,7 @@ class RuntimeSnapshotAdapter:
       if self._appearance_value.wheel_brake_lights and detected_vehicle(self.ui_state.params, self.ui_state.CP) is None:
         self._appearance_value = replace(self._appearance_value, wheel_brake_lights=False)
       self._navigation_enabled = _flag(self.ui_state.params, "NavigationEnabled")
+      self._turn_initiation = _flag(self.ui_state.params, "AutomaticTurnInitiation")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       self._saved_safe_mode = _flag(self.ui_state.params, "SafeMode")
       try:
@@ -581,28 +576,34 @@ class RuntimeSnapshotAdapter:
     navigation = navigation_state(_message_at_age(sm, "starpilotNavigation", now_ns, after, 3_000_000_000)) if started else None
     displayed_navigation = navigation_display(navigation, now_ns=now_ns, drive_id=drive_id,
                                               v_ego=display_car.vEgo if display_car is not None else None)
+    shown = displayed_navigation
+    if shown is not None and is_phone_navigation(navigation) and shown.distance_known and not shown.arrived and not shown.waiting:
+      steady = self._steady_distance.update((shown.key, shown.text, shown.maneuver_type, shown.modifier), shown.distance_m,
+                                            display_car.vEgo if display_car is not None else 0., now_ns)
+      displayed_navigation = replace(shown, distance_m=steady)
     if (displayed_navigation is None or is_phone_navigation(navigation)) and started and self._navigation_enabled and drive_id > 0:
-      official_navigation = None
       instruction = _message_at_age(sm, "navInstruction", now_ns, after, 3_000_000_000)
-      if instruction is not None:
-        route = _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000)
-        if route is not None:
-          official_navigation = official_navigation_display(instruction, route, destination=params.get("NavDestination"), drive_id=drive_id)
-      if displayed_navigation is None or params.get('NavDestination'):
-        displayed_navigation = official_navigation
+      route = _message_at_age(sm, "navRoute", now_ns, after, 30_000_000_000) if instruction is not None else None
+      # A destination set on the comma replaces phone guidance even before its route is ready.
+      if route is not None or displayed_navigation is not None:
+        destination = params.get("NavDestination")
+        if destination:
+          displayed_navigation = official_navigation_display(instruction, route, destination=destination, drive_id=drive_id)
     if displayed_navigation is not None and not displayed_navigation.key[0].startswith('comma:'):
       from openpilot.starpilot.navigation.intent import instruction_distance, maneuver_key, turn_cue
       try:
         auto_drive = bool(params.get_bool('NavAutoDrive'))
       except Exception:
         auto_drive = False
-      cue = turn_cue(sm, ui.CP, now_ns, auto_drive=auto_drive, model=display_model) if ui.CP is not None else ''
+      cue = (turn_cue(sm, ui.CP, now_ns, turn_initiation=self._turn_initiation, auto_drive=auto_drive, model=display_model)
+             if ui.CP is not None else '')
       displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
       if displayed_navigation.signal_side:
         # Use the same fix and speed as turn_cue, including between route updates.
         speed = sm['carState'].vEgo
         distance = instruction_distance(navigation, navigation.instruction, speed, now_ns, advance=True)
-        displayed_navigation = replace(displayed_navigation, distance_m=distance, maneuver_key=maneuver_key(navigation),
+        displayed_navigation = replace(displayed_navigation, distance_m=displayed_navigation.distance_m if is_phone_navigation(navigation) else distance,
+                                       maneuver_key=maneuver_key(navigation),
                                        turn_imminent=cue in AUTO_TURNS and 0 < distance <= 2 * speed)
 
     long_active = bool(control.longActive) if control is not None else False
@@ -1044,7 +1045,6 @@ class RuntimeSnapshotAdapter:
                          extra_boost_mps2=extra_boost if (extra_boost_valid and display_car_valid and
                                                              not display_car.brakePressed) else 0.,
                          personality=list(Personality).index(persona),
-                         follow_dial=_follow_dial(drive_mode_source),
                          lead_detected=display_lead,
                          gas_pressed_override=bool(display_events is not None and any(
                            e.name == log.OnroadEvent.EventName.gasPressedOverride for e in display_events)),

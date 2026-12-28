@@ -110,7 +110,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
                 spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
-                live_camera=None, replay_channel=None):
+                live_camera=None, replay_channel=None, phone_navigation=None,
+                phone_notifications=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
   hostname_source = local_hostnames if local_hostnames is not None else LocalHostnames(clock=clock)
   from openpilot.starpilot.galaxy.companion import CompanionRegistry, APK_PATH
@@ -120,6 +121,21 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     from openpilot.common.params import Params
     training_results = FlmTrainingResults(params=Params())
   training_results_source = training_results
+  from openpilot.starpilot.navigation.phone import PhoneNavigationPublisher
+  phone_navigation_source = phone_navigation if phone_navigation is not None else PhoneNavigationPublisher()
+  from openpilot.starpilot.system.starport.phone_notifications import PhoneNotifications
+  phone_notifications_source = phone_notifications if phone_notifications is not None else PhoneNotifications()
+  from openpilot.starpilot.navigation.notification_text import NotificationNavigation
+  from openpilot.starpilot.system.starport.identity import DATA_DIR as starport_data_dir
+
+  def phone_navigation_enabled():
+    try:
+      return bool(navigation_owner().read().get('phoneNavigation', False))
+    except Exception:
+      return False
+  notification_navigation = NotificationNavigation(
+    phone_navigation_source, enabled=phone_navigation_enabled,
+    samples=None if phone_navigation is not None else starport_data_dir / 'navigation_text_samples.jsonl')
   phone_location_source = phone_location if phone_location is not None else PhoneGpsPublisher()
   cloud = cloud_provider
   hotspot_source = hotspot
@@ -291,6 +307,18 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         evidence_source.close()
       raise
   configuration_allowed = pairing_authority.configuration_allowed if pairing_authority is not None else parked
+
+  def phone_driving():
+    """Phone GPS runs from ignition on; only confirmed offroad with ignition off rests it, and errors count as driving."""
+    try:
+      if not parked():
+        return True
+      if evidence_source is None:
+        return False
+      sm = evidence_source.snapshot()
+      return sm is None or any(p.ignitionLine or p.ignitionCan for p in sm['pandaStates'])
+    except Exception:
+      return True
   def cloud_allowed():
     from openpilot.common.params import Params
     return bool(parked()) and bool(cloud_offroad() if cloud_offroad is not None else Params().get_bool('IsOffroad'))
@@ -866,6 +894,34 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           pass
       return delegated
 
+    def zerog_request(self, payload=None):
+      from openpilot.starpilot.galaxy.zerog import Invalid, manage
+      identity = self.settings_session()
+      if identity is None:
+        self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+
+      def allowed():
+        return self.settings_session() == identity and parked()
+
+      def vehicle():
+        cp = pairing_authority.sample().cp if pairing_authority else None
+        return str(cp.carFingerprint) if cp is not None and not cp.notCar else None
+
+      try:
+        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot())
+      except Invalid as error:
+        self.json(409, {'error': str(error)})
+      except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):
+        self.json(400, {'error': 'Invalid ZeroG manifest or package.'})
+      except (OSError, RuntimeError):
+        self.json(503, {'error': 'ZeroG storage or download unavailable.'})
+      else:
+        if self.settings_session() == identity:
+          self.json(200, result)
+        else:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+
     def do_GET(self):
       if not self.local_request():
         return
@@ -892,6 +948,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if not self.require_session():
           return
         self.json(200, {**live.status(), 'parked': bool(parked()), 'directLocal': self.direct_local()})
+        return
+      if path == '/api/companion/location':
+        if not self.require_session():
+          return
+        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
+          self.json(403, {'error': 'Phone location requires a direct local connection'})
+          return
+        # Phone polls this while its GPS rests; timing is sampled last so the clock bound stays tight.
+        driving = phone_driving()
+        self.json(200, {**phone_location_source.timing(), 'driving': driving})
         return
       if path == '/api/connect/proxy':
         if not self.require_session():
@@ -1276,6 +1342,22 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/starport/notifications':
+        if not self.require_session():
+          return
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          result = phone_notifications_source.snapshot(content=self.direct_local())
+        except OSError:
+          self.json(503, {'error': 'Phone notification settings are unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
       elif path == '/api/spotify/setup':
         if not self.require_session():
           return
@@ -1642,6 +1724,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/zerog':
+        self.zerog_request()
       elif path == '/api/sounds':
         if not self.require_session():
           return
@@ -1900,7 +1984,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if self.require_session():
           self.json(404, {'error': 'Not found'})
         return
-      if path not in ('/api/companion/uplink', '/api/companion/settings', '/api/companion/location',
+      if path not in ('/api/companion/uplink', '/api/companion/settings', '/api/companion/location', '/api/companion/navigation',
+                      '/api/companion/notification', '/api/starport/notifications', '/api/starport/notifications/test',
                       '/api/connect/proxy', '/api/connect/provider', '/api/auth/login', '/api/auth/logout',
                       '/api/settings/preview', '/api/settings/confirm', '/api/settings/mode',
                       '/api/settings/recovery/preview', '/api/settings/recovery/confirm',
@@ -1923,6 +2008,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
+                      '/api/zerog',
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
@@ -1934,7 +2020,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       if (path.startswith(('/api/companion/', '/api/replay/', '/api/recordings/', '/api/connect/', '/api/cameras/', '/api/settings/', '/api/maps/',
                            '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
-                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
+                           '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/zerog', '/api/software/',
                            '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/home/', '/api/sentry/', '/api/crash-reports/')) and
           not self.require_session()):
         return
@@ -1949,7 +2035,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
                   320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
-                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
+                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else
+                  16384 if path == '/api/companion/notification' else 4096)
       if not 0 < size <= max_size:
         self.json(413, {'error': 'Invalid request size'})
         return
@@ -2084,12 +2171,42 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except BlockingIOError as error:
           self.json(429, {'error': str(error)})
         return
+      if path == '/api/companion/navigation':
+        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
+          self.json(403, {'error': 'Phone navigation requires a direct local connection'})
+          return
+        try:
+          if isinstance(payload, dict) and 'untilPassed' in payload:
+            raise ValueError('Unexpected navigation fields')
+          result = phone_navigation_source.publish(payload)
+          from openpilot.starpilot.navigation.phone import read_verdict
+          self.json(200, {**result, 'forwardingEnabled': navigation_owner().read().get('phoneNavigation', False),
+                          'verdict': read_verdict(time.monotonic_ns())})
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        return
+      if path == '/api/companion/notification':
+        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
+          self.json(403, {'error': 'Phone notifications require a direct local connection'})
+          return
+        try:
+          from openpilot.starpilot.system.starport.phone_notifications import validate_payload as validate_notification
+          if notification_navigation.offer(validate_notification(payload)):
+            self.json(200, phone_notifications_source.divert(payload))
+          else:
+            self.json(200, phone_notifications_source.publish(payload))
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except OSError:
+          self.json(503, {'error': 'Phone notifications are unavailable'})
+        return
       if path == '/api/companion/location':
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():
           self.json(403, {'error': 'Phone location requires a direct local connection'})
           return
         try:
-          self.json(200, phone_location_source.publish(payload))
+          result = phone_location_source.publish(payload)
+          self.json(200, {**result, 'driving': phone_driving()})
         except ValueError as error:
           self.json(400, {'error': str(error)})
         return
@@ -2789,6 +2906,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       if path == '/api/drive-state/action':
         change_drive_state(self, payload, effect_lock, drive_owner)
         return
+      if path == '/api/zerog':
+        if type(payload) is not dict:
+          self.json(400, {'error': 'Invalid ZeroG request'})
+        else:
+          self.zerog_request(payload)
+        return
       if path.startswith('/api/sounds/'):
         identity = self.settings_session()
         if identity is None:
@@ -2916,6 +3039,41 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.settings_session() == identity:
             self.json(202, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/starport/notifications/test':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        if payload != {}:
+          self.json(400, {'error': 'Invalid request'})
+          return
+        try:
+          result = phone_notifications_source.publish_test('galaxy')
+        except OSError:
+          self.json(503, {'error': 'Phone notifications are unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/starport/notifications':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          result = phone_notifications_source.update(payload)
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except OSError:
+          self.json(503, {'error': 'Phone notification settings are unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
         return

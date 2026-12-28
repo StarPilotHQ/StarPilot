@@ -52,6 +52,12 @@ class TestShadowLifecycle(unittest.TestCase):
     self.anchor = self.base / 'storage'
     self.root = shadow.map_offline_root(self.anchor)
     self.root.mkdir(parents=True)
+    # Keep this machine's own navigation settings out of enabled()
+    forwarded = shadow.phone_guidance_forwarded
+    patcher = mock.patch.object(shadow, 'phone_guidance_forwarded',
+                                lambda path=None: forwarded(path or self.base / 'navigation' / 'settings.json'))
+    patcher.start()
+    self.addCleanup(patcher.stop)
     self.receipt = {'version': 1, 'sourceKind': 'local-pbf', 'sourceVerified': False,
                     'tileSchema': 'offline.capnp:0xda3a0d9284ca402f',
                     'attribution': '© OpenStreetMap contributors; https://www.openstreetmap.org/copyright (ODbL)',
@@ -203,6 +209,22 @@ class TestShadowLifecycle(unittest.TestCase):
     target.write_bytes(b'1')
     path.symlink_to(target)
     self.assertFalse(shadow.enabled(True, params, cp))
+
+  def test_phone_guidance_forwarding_starts_mapd_without_maps_speed_limits(self):
+    params = FakeParams(self.base / 'MapdShadowEnabled')
+    (self.base / 'SLCPriority2').write_bytes(b'Dashboard')
+    settings = self.base / 'navigation' / 'settings.json'
+    self.assertFalse(shadow.enabled(True, params, FakeCar()))
+    settings.parent.mkdir()
+    for stamp, (document, expected) in enumerate((({'phoneNavigation': True}, True), ({'phoneNavigation': False}, False),
+                                                  ({'phoneNavigation': 1}, False), ([True], False)), start=1):
+      settings.write_text(json.dumps(document))
+      os.utime(settings, ns=(stamp, stamp))
+      self.assertEqual(shadow.enabled(True, params, FakeCar()), expected)
+    settings.write_text(json.dumps({'phoneNavigation': True}))
+    self.assertFalse(shadow.enabled(False, params, FakeCar()))
+    settings.write_text('{')
+    self.assertFalse(shadow.enabled(True, params, FakeCar()))
 
   def test_actual_disposable_params_registry_defaults_off(self):
     with mock.patch.dict(os.environ, {'PARAMS_ROOT': str(self.base / 'params')}):

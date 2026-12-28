@@ -24,6 +24,8 @@ STRENGTH_BASELINE = 1.5
 STRENGTH_MAX = 2 * STRENGTH_BASELINE
 
 MIN_SPEED = 5.0
+MAX_MIN_SPEED = 44.704  # 100 mph
+SPEED_RAMP_MPS = 2.0
 MIN_LANE_PROB = 0.6
 MAX_LANE_STD = 0.3
 MIN_LANE_WIDTH = 2.6
@@ -64,6 +66,7 @@ class LaneCenteringSettings:
   e2e_authority: float = 0.5
   pause_on_signal: bool = True
   strength: float = STRENGTH_BASELINE
+  minimum_speed_mps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -388,7 +391,9 @@ class LaneCenteringController:
     offset = _finite_number(settings.offset_m) if isinstance(settings, LaneCenteringSettings) else None
     authority = _finite_number(settings.e2e_authority) if isinstance(settings, LaneCenteringSettings) else None
     strength = _finite_number(settings.strength) if isinstance(settings, LaneCenteringSettings) else None
+    minimum = _finite_number(settings.minimum_speed_mps) if isinstance(settings, LaneCenteringSettings) else None
     if (base is None or speed is None or dt is None or dt <= 0 or
+        minimum is None or (minimum != 0 and not MIN_SPEED <= minimum <= MAX_MIN_SPEED) or
         offset is None or authority is None or strength is None or not 0.5 <= strength <= STRENGTH_MAX or type(observation.model_sample_id) is not int or
         observation.model_sample_id < 0 or not isinstance(observation.mode, ControlMode) or
         type(observation.model_valid) is not bool or type(observation.lateral_active) is not bool or
@@ -401,7 +406,7 @@ class LaneCenteringController:
       self.reset()
       return self._result(base, "time_discontinuity")
     if not observation.mode.lateral_authority or not settings.enabled or not observation.lateral_active or \
-       not observation.model_valid or speed < MIN_SPEED:
+       not observation.model_valid or speed < MIN_SPEED or speed <= minimum:
       self.reset()
       return self._result(base, "inactive")
     if observation.driver_override:
@@ -417,6 +422,12 @@ class LaneCenteringController:
     except (AttributeError, TypeError, ValueError):
       self.reset()
       return self._result(base, "invalid_model")
+    # Taper above the cutoff and bound any correction retained while slowing down.
+    speed_gain = min(1.0, (speed - minimum) / SPEED_RAMP_MPS) if minimum else 1.0
+    if speed_gain < 1.0:
+      limit = MAX_CORRECTION * speed_gain
+      self._correction = clip_scalar(self._correction, -limit, limit)
+      self._position_trim = clip_scalar(self._position_trim, -limit * speed * speed, limit * speed * speed)
     if settings.pause_on_signal and observation.turn_signal_active:
       self._tracker.reset()
       return self._fade(base, dt, "signal_release")
@@ -493,7 +504,7 @@ class LaneCenteringController:
     else:
       self._position_trim = 0.
       self._position_age = 0.
-    step = (target - self._correction) * (1.0 - math.exp(-dt / ACQUIRE_TAU))
+    step = (target * speed_gain - self._correction) * (1.0 - math.exp(-dt / ACQUIRE_TAU))
     max_step = MAX_CORRECTION_JERK * dt / speed / speed
     self._correction += clip_scalar(step, -max_step, max_step)
     self._correction = clip_scalar(self._correction, -MAX_CORRECTION, MAX_CORRECTION)

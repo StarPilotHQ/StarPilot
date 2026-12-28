@@ -7,6 +7,7 @@ from openpilot.starpilot.navigation.wire import is_iphone_navigation, is_phone_n
 ARRIVED_DISPLAY_M = 10.0   # this close to the final "arrive" maneuver, the card reads "Arrived"
 AUTO_TURNS = {'autoLeft': 'left', 'autoRight': 'right'}
 LANE_CUES = {'laneLeft': 'left', 'laneRight': 'right'}
+IPHONE_REMINDER = 'Want Google Maps turns here?\nLock your iPhone or switch apps.'
 EXIT_NUMBER = re.compile(r'\bexits?\s+(\d{1,3}[A-Za-z]?(?:-[A-Za-z])?)\b', re.IGNORECASE)
 
 
@@ -30,6 +31,7 @@ class NavigationDisplay:
   exit: str = ''                                   # the highway exit number in the instruction, or ''
   route: tuple = field(default=(), compare=False)  # ((latitude, longitude), ...) of the whole route
   waiting: bool = False
+  reminder: bool = False
   maneuver_key: tuple | None = None
   turn_imminent: bool = False
 
@@ -85,15 +87,17 @@ def navigation_display(message, *, now_ns: int, drive_id: int, v_ego: float | No
       limit = STEP_NS if is_iphone_navigation(message) else OBSERVATION_NS
       if not 0 < message.observationMonoTime <= now_ns <= message.observationMonoTime + limit:
         return None
-    waiting = is_iphone_navigation(message) and getattr(message, 'phoneCardState', '') == 'waiting'
-    if (not message.enabled or (message.status not in ('guiding', 'arrived') and not (waiting and message.status == 'waitingForPhone')) or
+    card = getattr(message, 'phoneCardState', '') if is_iphone_navigation(message) else ''
+    waiting, reminder = card == 'waiting', card == 'reminder'
+    if (not reminder and (not message.enabled or
+                          (message.status not in ('guiding', 'arrived') and not (waiting and message.status == 'waitingForPhone'))) or
         message.startedMonoTime != drive_id or not message.sessionId or
         not drive_id <= message.frameMonoTime <= now_ns <= message.frameMonoTime + 3_000_000_000 or
         (not phone and not drive_id <= message.locationMonoTime <= now_ns <= message.locationMonoTime + 3_000_000_000)):
       return None
-    if waiting:
-      return NavigationDisplay((message.sessionId, drive_id), 'Waiting for next direction', '', '', 0., 0., 0.,
-                               distance_known=False, totals_known=False, waiting=True)
+    if waiting or reminder:
+      return NavigationDisplay((message.sessionId, drive_id), IPHONE_REMINDER if reminder else 'Waiting for next direction', '', '', 0., 0., 0.,
+                               distance_known=False, totals_known=False, waiting=True, reminder=reminder)
     instruction = message.instruction
     distances = (iphone_distance(message, v_ego, now_ns) if is_iphone_navigation(message) else instruction.distanceMeters,
                  instruction.remainingDistanceMeters, instruction.remainingDurationSeconds)

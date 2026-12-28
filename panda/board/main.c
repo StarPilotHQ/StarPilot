@@ -32,6 +32,7 @@
 
 #include "board/can_comms.h"
 
+#include "board/parked_siren.h"
 #include "board/main_comms.h"
 #ifdef STM32H7
 #include "board/drivers/self_test.h"
@@ -48,6 +49,17 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
   #if defined(STM32H7) || defined(PAIRED_SAFETY)
   safety_access_open();
   #endif
+  idle_shutdown = (mode_copy == SAFETY_NOOUTPUT) && (faults == 0U) && !panda_ignition_line() && !ignition_can &&
+                  (current_board->read_voltage_mV() < 6000U) && idle_at_power_loss(heartbeat_tick_counter);
+  powered_handoff = (mode_copy == SAFETY_NOOUTPUT) && (faults == 0U) && !heartbeat_lost && !heartbeat_disabled &&
+                    !panda_ignition_line() && !ignition_can && (current_board->read_voltage_mV() >= 10000U) &&
+                    braked_shutdown_ready(heartbeat_tick_counter);
+  braked_steering = false;
+  idle_lateral = false;
+  axes_withdrawn = false;
+  idle_ticks = 0U;
+  parked_heartbeat = false;
+  park_ticks = 0U;
 #ifdef PAIRED_SAFETY
   int err = paired_setup(mode_copy, param);
 #else
@@ -142,42 +154,99 @@ static void tick_handler(void) {
     // cleared first, a flag cleared on the way out can retrigger the vector
     TICK_TIMER->SR = 0;
     static uint32_t siren_countdown = 0; // siren plays while countdown > 0
-    static uint32_t controls_allowed_countdown = 0;
+    static bool alarm_armed = false;
     static uint8_t prev_harness_status = HARNESS_STATUS_NC;
     static uint8_t loop_counter = 0U;
     static bool relay_malfunction_prev = false;
 
     heartbeat_tick_counter += 1U;
 
-    // AOL's heartbeat also retains an armed latch while both axes are paused.
-    // Only native actuator authority refreshes its warning window. Preserve the
-    // last active interval across Park, noOutput and heartbeat/authority loss;
-    // sample at 8 Hz so a subsecond active interval is not missed at shutdown.
-    bool warning_engaged = controls_allowed || heartbeat_engaged;
+    // Ordinary engagement follows the upstream heartbeat. AOL can retain its
+    // heartbeat with neither axis active. Only a live withdrawal can retire
+    // the last authorization; missing CAN or USB cannot acknowledge a disarm.
+    bool warning_engaged = heartbeat_engaged;
+    uint8_t permission = 0U;
     if (aol_policy != NULL) {
       #if defined(STM32H7) || defined(PAIRED_SAFETY)
       safety_access_open();
       #endif
 #ifdef PAIRED_SAFETY
-      safety_access_open();
-      warning_engaged = paired_permissions() != 0U;
-      safety_access_close();
+      permission = paired_permissions();
 #else
-      warning_engaged = aol_get_permission_mask() != 0U;
+      permission = aol_get_permission_mask();
 #endif
       #if defined(STM32H7) || defined(PAIRED_SAFETY)
       safety_access_close();
       #endif
+      warning_engaged = permission != 0U;
     }
     if (is_car_safety_mode(current_safety_mode) && warning_engaged) {
-      controls_allowed_countdown = 5U * 8U;
-    } else if (controls_allowed_countdown > 0U) {
-      controls_allowed_countdown -= 1U;
+      alarm_armed = true;
+    } else if (is_car_safety_mode(current_safety_mode) && (aol_policy == NULL)) {
+      alarm_armed = heartbeat_engaged;
     } else {
     }
 
+    const bool fresh = (heartbeat_tick_counter == 1U) && !heartbeat_lost && !heartbeat_disabled &&
+                       (faults == 0U) && is_car_safety_mode(current_safety_mode) &&
+                       (panda_ignition_line() || ignition_can) && (current_board->read_voltage_mV() >= 10000U);
+    bool native_fault = (faults != 0U) || relay_malfunction;
+#ifdef PAIRED_SAFETY
+    native_fault = native_fault || redundancy_fault;
+#endif
+    if (fresh && !native_fault && alarm_armed && !warning_engaged && (aol_policy != NULL)) {
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_open();
+      #endif
+      if ((parked_heartbeat && !heartbeat_engaged && confirmed_park_shutdown()) ||
+          (axes_withdrawn && (aol_host_axis_mask == 0U) && !safety_rx_checks_invalid && aol_rx_healthy())) {
+        alarm_armed = false;
+      }
+      #if defined(STM32H7) || defined(PAIRED_SAFETY)
+      safety_access_close();
+      #endif
+    } else {
+      park_ticks = 0U;
+    }
+
+    // Retire only the prior engagement after the requested mode took effect.
+    // Never interrupt a siren or clear an alarm on an uncommanded power loss.
+    if (powered_handoff) {
+      if ((current_safety_mode == SAFETY_NOOUTPUT) && !native_fault && !panda_ignition_line() && !ignition_can) {
+        alarm_armed = false;
+      }
+      powered_handoff = false;
+    }
+    if ((!idle_lateral && !braked_steering) || vehicle_moving || !brake_pressed || gas_pressed || controls_allowed ||
+        native_fault || (permission > 1U)) {
+      idle_ticks = 0U;
+      if (is_car_safety_mode(current_safety_mode) || native_fault) {
+        idle_shutdown = false;
+      }
+    } else if (fresh) {
+      idle_shutdown = false;
+      if ((permission != 1U) || (aol_host_axis_mask != 1U) || safety_rx_checks_invalid || !aol_rx_healthy()) {
+        idle_ticks = 0U;
+      } else if (idle_ticks < 3U) {
+        idle_ticks++;
+      } else {
+      }
+    } else {
+    }
+    const bool power_down = !panda_ignition_line() && !ignition_can && (current_board->read_voltage_mV() < 6000U);
+    if (!power_down) {
+      idle_shutdown = false;
+    } else if (idle_at_power_loss(heartbeat_tick_counter)) {
+      idle_shutdown = true;
+    } else {
+    }
+    if (heartbeat_tick_counter > 2U) {
+      idle_ticks = 0U;
+    }
+    const bool warn_on_loss = alarm_armed && !(idle_shutdown && power_down);
+
     // start the siren early on power loss
-    if ((controls_allowed_countdown > 0U) && (heartbeat_tick_counter > 2U) && (current_board->read_voltage_mV() < 6000U)) {
+    if (warn_on_loss && (heartbeat_tick_counter > 2U) && (current_board->read_voltage_mV() < 6000U)) {
       siren_countdown = 3U;
     }
 
@@ -278,10 +347,10 @@ static void tick_handler(void) {
           puth(heartbeat_counter);
           print(" seconds. Safety is set to SILENT mode.\n");
 
-          if (controls_allowed_countdown > 0U) {
+          if (warn_on_loss) {
             siren_countdown = 3U;
-            controls_allowed_countdown = 0U;
           }
+          alarm_armed = false;
 
           // set flag to indicate the heartbeat was lost
           if (is_car_safety_mode(current_safety_mode)) {

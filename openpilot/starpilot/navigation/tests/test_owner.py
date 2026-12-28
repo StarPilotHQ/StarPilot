@@ -428,6 +428,7 @@ def test_google_place_lookup_test_reports_disabled_api():
       'message': "Places API (New) is off for this key. Enable it in Google Cloud and allow it in the key's API restrictions, then test again."}
     assert test_places(GOOGLE_KEY, GooglePlaces(places=[{'location': {'latitude': 1.5, 'longitude': 2.5}}]), places_budget(root))['ok']
 
+
 def test_phone_navigation_setting_is_independent_of_mapbox_and_preserves_destination(owner):
   assert owner.snapshot()['phoneNavigation'] is False
   enabled = owner.configure({'phoneNavigation': True}, '0', True)

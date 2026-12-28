@@ -19,16 +19,12 @@ type navigationBranch struct {
 	angle    float32
 }
 
-// localNavigationBranches enumerates connections from the already matched road.
-// It never chooses a continuation or constructs a route. Local topology is
-// incomplete; absent candidates must not invalidate phone guidance.
+// localNavigationBranches lists connections from the matched road; it never picks one or builds a route.
 func (s *State) localNavigationBranches() []navigationBranch {
 	return s.navigationBranchesFrom(s.CurrentWay)
 }
 
-// navigationBranchesFrom walks ahead on cw's road. OSM splits one road into many
-// short ways, so the walk carries on through a way end when exactly one
-// connecting way has the same name or ref; otherwise it stops there.
+// navigationBranchesFrom walks ahead on cw's road, across way ends with exactly one same-named continuation.
 func (s *State) navigationBranchesFrom(cw CurrentWay) []navigationBranch {
 	w := cw.Way
 	if !s.Data.Loaded || w.Nodes.Len() < 2 {
@@ -217,8 +213,7 @@ func arrivalBearing(w *maps.Way, forward bool) float64 {
 	return arrival.Bearing()
 }
 
-// straightContinuation carries the walk through a renamed road or a divided-road split: the single
-// enterable way leaving end nearly straight ahead, a same-named one allowed a wider bend.
+// straightContinuation is the single enterable way nearly straight ahead; a same-named one may bend more.
 func straightContinuation(offlineMaps *maps.Offline, w *maps.Way, end m.Position, bearing float64) (maps.Way, bool) {
 	ways, err := w.MatchingWays(offlineMaps, end)
 	if err != nil {

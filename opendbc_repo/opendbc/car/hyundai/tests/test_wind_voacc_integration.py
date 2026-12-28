@@ -39,7 +39,16 @@ def test_wind_profile_minimal_and_factory_off():
   assert pending.owner.cp.safetyConfigs[0].safetyParam == 0x7895
   assert pending.owner.cp.openpilotLongitudinalControl and not pending.owner.cp.pcmCruise
   from opendbc.car.hyundai.pe_long_aol import qualified as pe_aol_qualified
-  assert not pe_aol_qualified(pending.owner.cp)
+  assert pe_aol_qualified(pending.owner.cp)
+  assert not pe_aol_qualified(pending.owner.cp, marked_only=True)
+  marked = profile.copy_cp(pending.owner.cp)
+  marked.alternativeExperience = 32
+  assert pe_aol_qualified(marked, marked_only=True)
+  marked.fuzzyFingerprint = True
+  assert not pe_aol_qualified(marked)
+  marked.fuzzyFingerprint = False
+  marked.alternativeExperience = 33
+  assert not pe_aol_qualified(marked)
   assert (0x100, 0, 24) in pending.first_replacement_ids
 
 
@@ -195,6 +204,30 @@ def test_wind_keeps_steering_under_gas(gas, brake, active):
 
 class Batch(list):
   log_mono_time_ns = 3_000_000
+
+
+@pytest.mark.parametrize('torque,pressed,low,high', (
+  (lambda i: 160. if i // 12 % 2 else -160., False, .7, .85),
+  (lambda i: 200., False, .4, .6),
+  (lambda i: -600., True, 0., .2),
+))
+def test_wind_turn_gain_ignores_sensor_ringing_but_yields_to_driver(torque, pressed, low, high):
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out.canValid = True
+  ci.CS.out.gearShifter = structs.CarState.GearShifter.drive
+  ci.CS.out.vEgo = ci.CS.out.vEgoRaw = 8.
+  control = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  for frame in range(400):
+    ringing = frame >= 250
+    ci.CS.out.steeringTorque = torque(frame) if ringing else 0.
+    ci.CS.out.steeringPressed = pressed and ringing
+    ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    if frame == 249:
+      assert ci.CC.angle_gain_last == pytest.approx(.848)
+    if frame >= 330:
+      assert low <= ci.CC.angle_gain_last <= high
 
 
 @pytest.mark.parametrize("live", [False, True])

@@ -8,6 +8,7 @@ import signal
 import tempfile
 
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
+from openpilot.starpilot.software import zerog_compat
 from openpilot.starpilot.software.history import MAX_COMMITS
 from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 
@@ -202,6 +203,7 @@ def cached_version_path(paths, branch, commit):
   return None
 
 
+@zerog_compat.exclusive(FastUpdateError)
 def fast_update(repo, branch, *, params, parked, expected_commit, current_os=None, invalidate=None, run=run, rollback=False,
                 progress=None, sleep=None, selected_commit=None, versions_only=False, approved_conflict=None, cache_paths=()):
   repo = Path(repo)
@@ -325,6 +327,10 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       raise FastUpdateIncompatible('Fast Update requires prebuilt releases; use a full validated update')
   if not legacy_return and not valid_receipt(git, target) and revision_digest(git, previous) != revision_digest(git, target):
     raise FastUpdateIncompatible('Native build inputs or artifacts changed without a matching build receipt; use a full validated update')
+  try:
+    zerog_compat.check_revision(git, target)
+  except (ValueError, TypeError, KeyError, OSError, AttributeError, subprocess.SubprocessError) as error:
+    raise FastUpdateError(str(error) if str(error).startswith("ZeroG:") else "Could not verify ZeroG compatibility. Update stopped.") from error
   collisions = conflicting_paths(repo, git, target)
   if approved_conflict is not None and approved_conflict.target != target:
     raise FastUpdateError('Update target changed. Review the new update before continuing.')

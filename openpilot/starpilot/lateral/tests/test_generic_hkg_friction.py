@@ -214,6 +214,10 @@ def test_santa_fe_hybrid_sustained_error(direction):
   assert result == pytest.approx(target + direction * .01)
   assert policy.feedforward_context(target, target, 0., target * 2, 27.) == target
   assert policy.feedforward_context(target, target, 0., 0., 27.) == target
+  # A sustained modest miss should get a correction before reaching the cap.
+  for _ in range(25):
+    result = policy.feedforward_context(target, target, 0., target - direction * .065, 27.)
+  assert .001 < (result - target) * direction < .010
   policy.santa_fe_demand = .95
   for _ in range(100):
     assert policy.feedforward_context(target, target, 0., 0., 27.) == target

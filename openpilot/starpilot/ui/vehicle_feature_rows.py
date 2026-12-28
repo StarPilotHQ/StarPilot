@@ -3,13 +3,18 @@ from dataclasses import replace
 
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, SettingLevel
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 from openpilot.starpilot.ui.ford_rear_fog_feature import FordRearFogFeature
 
 
 def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]:
+  from openpilot.starpilot.car.hyundai.settings import aeb_icon_key
   rows = list(self._alpha_long_rows(parked))
+  if key := aeb_icon_key(self.vehicle_params()):
+    rows.append(self._bool_row(key, "Hide AEB Off Icon", parked and self.authority("parked_preferences"),
+                               "Hides the orange icon after restart. Automatic emergency braking remains disabled with Alpha Long."))
   cluster_capability = self._honda_cluster_capability()
   if cluster_capability is not None:
     from opendbc.car.honda.cluster_profile import CLUSTER_KEY
@@ -53,6 +58,12 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
     row = self._bool_row("ToyotaDashDistanceSync", "Match Toyota Dash Distance", configurable and parked and self.authority("parked_preferences"),
                          "Use the factory distance button to select your StarPilot driving personality. Applies after the next startup.")
     rows.append(replace(row, available=row.available and self._readable("ToyotaDashDistanceSync"), capability=gap_capability))
+  far_capability = self._far_lead_capability()
+  if far_capability is not None:
+    row = self._bool_row(far_capability[-1], "Early Radar Lead (Experimental)", configurable and parked and self.authority("parked_preferences"),
+                         "Let StarPilot slow for moving vehicles ahead before camera confirmation at highway speeds. " +
+                         "False detections can cause unexpected braking. Inactive with vision-only ACC. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable(row.key), capability=far_capability))
   bsm_capability = self._enhanced_bsm_capability()
   if bsm_capability is not None:
     row = self._bool_row("ToyotaEnhancedBsm", "Enhanced Blind Spot Monitoring",
@@ -187,6 +198,7 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
   rows.extend(hyundai_software_cruise.rows(self, parked))
   rows.extend(stock_slc_settings.rows(self, parked))
   rows.extend(subaru_software_cruise.rows(self, parked))
+  rows.extend(volvo_vehicle_settings.rows(self, parked))
   sng_capability = self._gm_stop_capability("VoltSNG")
   if sng_capability is not None:
     row = self._bool_row("VoltSNG", "Volt Stop-and-Go Assistance", parked and self.authority("parked_preferences"),

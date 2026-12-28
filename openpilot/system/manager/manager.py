@@ -178,6 +178,8 @@ def manager_thread(nvme_fallback: NvmeFallback | None = None) -> bool:
   params.put_bool("IsOffroad", True, block=True)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
 
+  port = os.environ.get("STARPILOT_ZEROG_SLOT")
+  healthy_since = None
   started_prev = False
   ignition_prev = False
 
@@ -219,6 +221,20 @@ def manager_thread(nvme_fallback: NvmeFallback | None = None) -> bool:
     msg = messaging.new_message('managerState', valid=True)
     msg.managerState.processes = [p.get_process_state_msg() for p in managed_processes.values()]
     pm.send('managerState', msg)
+
+    if port:
+      from openpilot.starpilot.software.zerog_native import ROOT, confirm
+      healthy = (sm.all_checks(["deviceState", "pandaStates"]) and len(sm["pandaStates"]) > 0 and not (ROOT / "starting").exists() and
+                 all(not panda.faults for panda in sm["pandaStates"]) and
+                 all(managed_processes[name].proc and managed_processes[name].proc.is_alive() for name in ("ui", "pandad")))
+      healthy_since = (healthy_since or time.monotonic()) if healthy else None
+      if healthy_since and time.monotonic() - healthy_since >= 15:
+        try:
+          confirm(ROOT, port)
+          port = None
+        except (OSError, ValueError, KeyError):
+          healthy_since = None
+          cloudlog.exception("ZeroG port startup could not be confirmed")
 
     # kick AGNOS power monitoring watchdog
     try:

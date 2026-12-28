@@ -282,7 +282,14 @@ export const LayoutWidgetPreview = {
   },
   template: `
     <g aria-hidden="true" class="gx-layout-widget-art" :fill="palette.text || '#ffffff'">
-      <svg v-if="sprite"
+      <g v-if="widget.kind === 'phone_notification'" text-anchor="start">
+        <rect y="3" :width="widget.width" height="150" rx="30" fill="#0c0d10" opacity=".28" />
+        <rect :width="widget.width" height="150" rx="30" fill="#2c2d31" />
+        <text x="28" y="36" font-size="21" fill="#c5c1f6">Messages</text>
+        <text x="28" y="82" font-size="32" font-weight="700" fill="#f5f4f8">Alex</text>
+        <text x="28" y="117" font-size="27" fill="#dad9e1">See you soon!</text>
+      </g>
+      <svg v-else-if="sprite"
         :x="sprite.offsetX || 0" :y="sprite.offsetY || 0"
         :width="widget.aspectRatio ? widget.width : sprite.width" :height="widget.aspectRatio ? widget.height : sprite.height"
         :viewBox="[sprite.x, sprite.y, sprite.width, sprite.height].join(' ')"
@@ -530,6 +537,7 @@ export const LayoutWidgetPreview = {
       </g>
       <svg v-else-if="widget.kind === 'nav_card'" :width="widget.width" :height="widget.height" viewBox="0 0 560 255">
         <rect x="1" y="1" :width="560 - 2" :height="253" rx="39" fill="#0f0d17f5" stroke="#a07edcbe" stroke-width="2" />
+        <path transform="translate(506 26)" d="M0 4.2 L9.9 0 L20.1 4.2 L30 0 V25.8 L20.1 30 L9.9 25.8 L0 30 Z M9.9 0 V25.8 M20.1 4.2 V30" fill="none" stroke="#a07edce6" stroke-width="2.7" stroke-linejoin="round" />
         <text v-if="!googleRoutes" x="24" y="66" font-size="54" font-weight="700" fill="white">500 ft</text>
         <text v-if="!googleRoutes" x="24" y="100" font-size="30" font-weight="600" fill="#ded6f4">Turn right onto Las Vegas Blvd</text>
         <template v-if="!googleRoutes">

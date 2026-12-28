@@ -43,6 +43,7 @@ def test_navigation_forwards_new_phone_fixes_without_waiting_for_heartbeat(monke
         raise Finished
 
   owner, runtime = Mock(), Mock()
+  owner.read.return_value = {'phoneNavigation': False}
   runtime.update.return_value = {'status': 'noDestination'}
   # Only device-state validity is relevant to this loop; source selection is tested separately.
   class Master:
@@ -334,7 +335,6 @@ def test_location_requires_fix_accuracy_and_freshness():
 
 
 def test_held_phone_fix_gives_way_to_a_fresh_comma_fix(monkeypatch):
-  # c2: the phone stopped sending at a junction and its last fix was held 10 s while ublox was fresh.
   from openpilot.starpilot.gps import source
   monkeypatch.setattr(source, 'gps_mode', lambda now=None: 'phone')
   ublox = SimpleNamespace(source='ublox', latitude=0., longitude=0., speed=7., bearingDeg=0., horizontalAccuracy=1., hasFix=True)
@@ -597,6 +597,13 @@ def test_leaving_a_garage_before_reaching_the_route_does_not_reroute(tmp_path, m
   assert len(executor.jobs) == 2
 
 
+def test_leaving_the_route_soon_after_joining_it_reroutes(tmp_path, monkeypatch):
+  runtime, executor = garage_runtime(tmp_path, monkeypatch)
+  drive(runtime, 2, 3, (.001, 0.), 15., 90.)
+  assert drive(runtime, 10_000_000_000, 3, (.0015, .0012), 15., 0.)['status'] == 'routing'
+  assert len(executor.jobs) == 2
+
+
 def test_slow_off_route_waits_longer_once_joined(tmp_path, monkeypatch):
   runtime, executor = garage_runtime(tmp_path, monkeypatch)
   drive(runtime, 2, 2, (.01, 0.), 15., 90.)
@@ -686,22 +693,6 @@ def test_phone_route_takes_over_when_comma_cannot_route_and_hands_back_off_route
   assert at(20, (.006, .008))['status'] == 'guiding' and runtime.route is runtime.phone_route
 
 
-def test_a_hanging_route_request_asks_for_the_phone_route_and_retries_do_not_hide_it(tmp_path, route):
-  owner, executor = configured(tmp_path), Executor()
-  runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
-  def at(t):
-    return runtime.update(t * 1_000_000_000, (t * 1_000_000_000 - 1_000_000, (.001, 0.), 15., 90.), 1_000_000_000)
-  assert at(10)['status'] == 'routing' and at(13)['status'] == 'routing'
-  assert at(14)['status'] == 'routeUnavailable' and len(executor.jobs) == 1
-  executor.jobs[0].set_exception(OSError('no name server'))
-  assert at(15)['status'] == 'routeUnavailable'
-  assert at(46)['status'] == 'routeUnavailable' and len(executor.jobs) == 2, 'comma keeps trying'
-  send_phone_route(owner)
-  assert at(47)['status'] == 'guiding'
-  executor.jobs[1].set_result(route)
-  assert at(48)['status'] == 'guiding' and runtime.route is runtime.phone_route
-
-
 def test_phone_route_survives_a_new_drive(tmp_path):
   owner, executor = configured(tmp_path), Executor()
   runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
@@ -718,3 +709,19 @@ def test_phone_gps_log_key_changes_with_the_reason_not_the_counts():
   assert phone_gps_line(status) == phone_gps_line({**status, 'rejectedCount': 10}) == ('delayed', False)
   assert phone_gps_line({**status, 'reason': 'accepted', 'usable': True}) == ('accepted', True)
   assert phone_gps_line({**status, 'receivedAgeMs': 10_001.}) == ('silent', False)
+
+
+def test_a_hanging_route_request_asks_for_the_phone_route_and_retries_do_not_hide_it(tmp_path, route):
+  owner, executor = configured(tmp_path), Executor()
+  runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
+  def at(t):
+    return runtime.update(t * 1_000_000_000, (t * 1_000_000_000 - 1_000_000, (.001, 0.), 15., 90.), 1_000_000_000)
+  assert at(10)['status'] == 'routing' and at(13)['status'] == 'routing'
+  assert at(14)['status'] == 'routeUnavailable' and len(executor.jobs) == 1
+  executor.jobs[0].set_exception(OSError('no name server'))
+  assert at(15)['status'] == 'routeUnavailable'
+  assert at(46)['status'] == 'routeUnavailable' and len(executor.jobs) == 2, 'comma keeps trying'
+  send_phone_route(owner)
+  assert at(47)['status'] == 'guiding'
+  executor.jobs[1].set_result(route)
+  assert at(48)['status'] == 'guiding' and runtime.route is runtime.phone_route

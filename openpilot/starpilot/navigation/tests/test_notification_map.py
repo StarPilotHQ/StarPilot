@@ -8,6 +8,7 @@ import pytest
 from openpilot.cereal import log
 from openpilot.starpilot.navigation.notification import LocalMapCorroborator
 from openpilot.starpilot.navigation.phone import select_navigation
+from openpilot.starpilot.navigation.wire import is_iphone_navigation
 
 BOOT = 100_000_000_000
 NOW = 10_000_000_000
@@ -222,7 +223,6 @@ def test_map_diagnostics_explain_why_junction_confirmation_failed(rows, patch, r
 
 
 def test_phone_gps_matched_road_confirms():
-  # The Galaxy "phone" GPS mode once made every frame unreadable here (enum value 4).
   local_map = LocalMapCorroborator()
   update(local_map, packet(gpsSource='phone', gpsMonoTime=BOOT - 2_000_000_000))
   assert local_map.status(phone()) == 'mapAligned'
@@ -379,8 +379,7 @@ def test_hold_does_not_cross_road_or_provider_changes(patch):
 
 
 def test_hold_rides_out_mapd_unsure_of_a_matched_road():
-  # Drive 0000011d: mapd flips to 'unknown' on the same valid way (tile loaded, branches kept) near junctions and at
-  # lights; the tracker refuses those frames, but the producer is live, so a confirmed junction must carry on.
+  # 'unknown' on the same valid way: the tracker refuses the frame, but the live producer keeps a confirmed junction.
   def unsure(local_map, second):
     now = BOOT + second * 1_000_000_000
     event = packet([branch(90, 100 - 10 * second)], roadStatus='unknown', gpsMonoTime=now - 100_000_000, computedMonoTime=now)
@@ -575,7 +574,7 @@ def test_plain_no_match_is_still_a_loss_that_keeps_a_hold():
   local_map = LocalMapCorroborator()
   update(local_map, approach([]))
   assert local_map.resolve(leaving()).status == 'mapUnavailable' and local_map.map_reason == 'noRoadMatched'
-  # Confirmed on the approach rows, then carried through mapd losing them in the last metres.
+  # Confirmed on the approach rows, then carried through mapd losing them in the last meters.
   held = LocalMapCorroborator()
   for second in range(4):
     update(held, approach(crossing(90 - 10 * second), second), now=BOOT + second * 1_000_000_000)
@@ -784,7 +783,8 @@ def test_street_display_requires_travel_onto_target_in_the_expected_direction():
     assert local_map.street_card_complete(step, (NOW + second * 10**9, None, speed, heading)) is expected
 
 
-def test_waiting_indicator_needs_the_same_live_subscription(tmp_path, monkeypatch):
+@pytest.mark.parametrize('source', ['iphoneGoogleMaps', 'iphoneAppleMaps'])
+def test_waiting_indicator_needs_the_same_live_subscription(tmp_path, monkeypatch, source):
   from openpilot.starpilot.navigation import phone as owner
   from openpilot.starpilot.navigation.notification import Resolution
   token = 'b' * 32
@@ -792,7 +792,7 @@ def test_waiting_indicator_needs_the_same_live_subscription(tmp_path, monkeypatc
   read_link = owner.iphone_link_alive
   monkeypatch.setattr(owner, 'iphone_link_alive', lambda phone, now: read_link(phone, now, lease))
   previous = {'status': 'noDestination'}
-  step = iphone_step(source='iphoneGoogleMaps', ancsLink=token)
+  step = iphone_step(source=source, ancsLink=token)
   evidence = SimpleNamespace(resolve=lambda *_a, **_kw: Resolution('mapUnverifiable', reason='stepPassed'))
   def select():
     return select_navigation(previous, step, now_ns=NOW, drive_id=1, local_map=evidence)
@@ -801,6 +801,7 @@ def test_waiting_indicator_needs_the_same_live_subscription(tmp_path, monkeypatc
     assert select() == previous
   lease.write_text(json.dumps({'stamp': NOW, 'links': [token]}))
   assert select()['phoneCardState'] == 'waiting' and not select()['controlValid']
+  assert is_iphone_navigation(SimpleNamespace(source=select()['source']))
   step['active'] = False
   assert select() == previous
 

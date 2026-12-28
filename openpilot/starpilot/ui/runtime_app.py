@@ -218,6 +218,10 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       raise
     from openpilot.starpilot.ui.home_stats_source import HomeStatsSource
     self.home_stats_source = HomeStatsSource() if profile == Profile.LARGE else None
+    self.notification_feed = None
+    if profile == Profile.LARGE:
+      from openpilot.starpilot.system.starport.projection_notifications import ProjectionNotificationFeed, ToastPainter
+      self.notification_feed, self._toast_painter = ProjectionNotificationFeed(), ToastPainter()
     self.galaxy_access = _galaxy_access_owner()
     self.bluetooth_source = BluetoothStatusSource() if profile == Profile.COMPACT else None
     self.adapter = RuntimeSnapshotAdapter(ui_state, self.galaxy_access,
@@ -247,7 +251,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self.drive_state = DriveStateControl(DriveStateOwner(ui_state.params, starpilot_storage_root() / "drive-state"),
                                          PhysicalSource(ui_state.sm))
     self.system_power_action: Callable[[int], None] | None = None
-    self.power_owner = PowerOwner(ui_state.params, self._settings_preference_authority)
+    self.power_owner = PowerOwner(ui_state.params, self._settings_preference_authority, vehicle_params=lambda: ui_state.CP)
     self._power_request_epoch = 0
     self._pip_request_epoch = 0
     self._lane_change_request_epoch = 0
@@ -1442,6 +1446,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           self.camera_owner.render_offroad(rl.Rectangle(0, 0, rect.width, rect.height))
       else:
         self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
+      if mode in (ShellMode.ONROAD, ShellMode.HOME):
+        self._notification_toast(snapshot.onroad, rect, home=mode == ShellMode.HOME)
       self._pip_signals_cache = None
       prompt = snapshot.onroad.signal_prompt if mode == ShellMode.ONROAD else None
       if getattr(ui_state, 'replay_clock', None) is None and ui_state.started:
@@ -1758,7 +1764,30 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._navigation_claimed = False
     self._favorite_claimed = False
 
+  def _notification_toast(self, onroad: OnroadState | None, rect: rl.Rectangle, *, home=False) -> None:
+    feed = getattr(self, "notification_feed", None)
+    toast = feed.snapshot() if feed is not None else None
+    if toast is None:
+      return
+    from openpilot.starpilot.system.starport.projection_notifications import toast_visible
+    started = bool(ui_state.started)
+    if started and not home and onroad is not None and onroad.alert.size != AlertSize.NONE:
+      return
+    speed = onroad.speed_mps if onroad is not None and not home else None
+    if toast_visible(toast, time.monotonic_ns(), started=started, speed=speed):
+      width = rect.width
+      position = None
+      if onroad is not None:
+        if not home and onroad.appearance.show_developer_sidebar:
+          width -= SIDEBAR_WIDTH
+        saved = placement(onroad.customization, "large", "phone_notification")
+        position = {**saved, "x": saved["x"] + (width - 1860) / 2}
+      self._toast_painter.draw(rl, self.fonts, FontRole, toast, width, rect.height, position)
+
   def close(self) -> None:
+    if feed := getattr(self, "notification_feed", None):
+      feed.close()
+      self.notification_feed = None
     if receiver := getattr(self, "rear_fog", None):
       receiver.close()
     if self.detector_feed:

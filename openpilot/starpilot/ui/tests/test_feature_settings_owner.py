@@ -480,6 +480,20 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     self.assertFalse(self.owner.apply(enable))
     self.assertIsNone(self.params.get("QOLLongitudinal"))
 
+  def test_stop_sign_auto_resume_requires_enhanced_stops_and_parked_write(self):
+    from openpilot.starpilot.ui.feature_settings_state import SettingLevel
+    self.params.put_bool("ForceStops", True, block=True)
+    row = self._row("profiles", "AutoResumeStopSigns")
+    self.assertEqual((row.level, row.value, row.default_value), (SettingLevel.ADVANCED, "Off", "Off"))
+    request = required_change(row)
+    self.params.put_bool("ForceStops", False, block=True)
+    self.assertFalse(self.owner.apply(request))
+    self.params.put_bool("ForceStops", True, block=True)
+    with patch.object(self.owner, "authority", side_effect=lambda group: group != "parked_preferences"):
+      self.assertFalse(self.owner.apply(request))
+    self.assertTrue(self.owner.apply(request))
+    self.assertTrue(self.params.get_bool(row.key))
+
   def test_force_stop_preserves_cruise_master_and_offset_bounds(self):
     self.params.put_bool("ForceStops", False, block=True)
     self.assertTrue(self._row("profiles", "ForceStops").available)

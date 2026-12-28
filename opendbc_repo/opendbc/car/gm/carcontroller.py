@@ -20,8 +20,8 @@ from opendbc.car.gm.conventional_pedal_command import ConventionalPedalCommand
 from opendbc.car.gm.aol import lateral_request as aol_lateral_request, qualified_gm
 from opendbc.car.gm.conventional_pedal import (sources_current as conventional_pedal_sources_current,
                                                cancel_sources_current as conventional_pedal_cancel_sources_current)
-from opendbc.car.gm.ordinary_cc import PhysicalObservation, ButtonCadence, button_request as ordinary_button_request
-from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, button_request, volt_cc_forward_gear
+from opendbc.car.gm.ordinary_cc import PhysicalObservation, ButtonCadence
+from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, gm_cc_button_request, volt_cc_forward_gear
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButtons, GMFlags, GMSafetyFlags,
                                    is_volt_gateway_alternate_brake, is_volt_gateway_longitudinal, is_volt_gateway_profile, is_volt_ascm_longitudinal,
@@ -103,7 +103,14 @@ def bolt_euv_demands(accel: float, speed: float, orientation_ned, mass: float,
   brake_switch = int(round(np.interp(speed, [0.5, 10.0], [6150, 5610])))
   if acc_tune:
     brake_switch = acc_tune_limits(speed, 2., brake_switch, 6150)[1]
-  brake_accel = min((scaled_torque - brake_switch) / (tire_radius * mass), 0.0)
+  torque_scale = tire_radius * mass
+  brake_accel = (scaled_torque - brake_switch) / torque_scale
+  if not acc_tune and brake_switch < 5650 and scaled_torque < 5650:
+    # Start friction at the same -500 regen request used while braking. Blend
+    # through moderate demand and return to the original curve for hard stops.
+    gap = (5650 - brake_switch) / torque_scale
+    brake_accel -= gap * float(np.interp(brake_accel, [-1.5, -0.5, 0.], [0., 2., 1.]))
+    gas = -500
   brake = int(round(np.interp(brake_accel, [-4.0, 0.0], [max_brake, 0])))
   return (-500 if brake > 0 else gas), brake
 
@@ -342,6 +349,7 @@ class CarController(CarControllerBase):
     self.camera_pedal_profile = camera_acc_pedal_profile(self.CP)
     self.camera_pedal_launch = False
     self.volt_ascm_resume_started = False
+    self.volt_ascm_start_ns = 0
     self.volt_ascm_sent_ns = 0
     self.volt_ascm_launch_frames = 0
     self.volt_ascm_last_counter = None
@@ -369,14 +377,16 @@ class CarController(CarControllerBase):
                           camera_removed=self.CP.safetyConfigs[0].safetyParam == BOLT_CC_WORDS[self.CP.carFingerprint][1]))
                           if self.bolt_cc_profile else None)
     self.bolt_cc_last_cruise_source = self.bolt_cc_last_button_source = 0
-    self.bolt_cc_metric = False
+    self.gm_cc_buttons = self.CP.openpilotLongitudinalControl and (
+      self.volt_cc_long or self.ordinary_cc_profile or self.bolt_cc_profile or
+      (self.hybrid_profile is not None and not self.hybrid_profile.pedal))
     self.bolt_cc_last_camera_source = 0
     self.volt_cc_prev_enabled = False
     self.volt_cc_cancel_pending = False
     self.volt_cc_last_cancel_frame = 0
-    self.volt_cc_metric = False
-    self.volt_cc_speed_ceiling_mps = None
-    self.volt_cc_adjustment_active = False
+    self.gm_cc_metric = False
+    self.gm_cc_speed_ceiling_mps = None
+    self.gm_cc_adjustment_active = False
     self.volt_cc_last_button_frame = 0
     self.volt_cc_last_direction_frame = None
     self.volt_cc_consumed_source_ns = 0
@@ -511,9 +521,25 @@ class CarController(CarControllerBase):
   def volt_ascm_camera_brake(self):
     return self.volt_ascm_long and self.CP.safetyConfigs[0].safetyParam in VOLT_ASCM_CAMERA_BRAKE_BASE
 
+  def _sascm_launch_ready(self, CS, now):
+    if not (0 < CS.volt_ascm_sascm_ns <= now <= CS.volt_ascm_sascm_ns + 100_000_000 and
+            0 <= now - CS.pedal_sensor_ts_nanos <= 20_000_000 and CS.cruise_buttons != CruiseButtons.CANCEL):
+      return False
+    if not self.volt_ascm_launch_frames:
+      return not CS.volt_ascm_echo
+
+    # 33 ticks at 25 Hz cover the observed 1.29 s to first wheel motion.
+    # Each continuation needs a receipt, a newer ECM sample and recent response.
+    return (self.camera_pedal_launch and self.volt_ascm_launch_frames < 33 and
+            CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
+            self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now and
+            now - self.volt_ascm_sent_ns <= 60_000_000 and now - self.volt_ascm_start_ns < 1_320_000_000 and
+            now - max(self.volt_ascm_start_ns, CS.volt_ascm_echo_ns) < 120_000_000)
+
   def update(self, CC, CS, now_nanos, *, startup_keepalive=False):
-    if self.volt_ascm_resume_started and (not CC.enabled or not CS.out.cruiseState.standstill):
+    if self.volt_ascm_resume_started and (not CS.out.cruiseState.standstill or (not CC.enabled and not self.volt_ascm_start_ns)):
       self.volt_ascm_resume_started = False
+      self.volt_ascm_start_ns = 0
       self.volt_ascm_launch_frames = 0
     if self.bolt_acc_brake_clock is not None and getattr(CS, "bolt_acc_pedal_friction_unavailable", False):
       # Do not keep requesting a rejected secondary brake or retry after a flag flap.
@@ -574,6 +600,11 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     hud_alert = hud_control.visualAlert
+    if self.gm_cc_buttons:
+      cruise_kph = CS.out.vCruise
+      if self.gm_cc_speed_ceiling_mps is not None:
+        cruise_kph = min(cruise_kph, self.gm_cc_speed_ceiling_mps * CV.MS_TO_KPH)
+      adjustment_active = bool(hud_control.leadVisible or self.gm_cc_adjustment_active)
     hud_v_cruise = hud_control.setSpeed
     if hud_v_cruise > 70:
       hud_v_cruise = 0
@@ -783,10 +814,11 @@ class CarController(CarControllerBase):
         action = "cancel"
       elif (profile.longitudinal and not profile.pedal and CC.longActive and hybrid_drive_ready and
             CS.out.vEgo >= self.CP.minEnableSpeed and self.frame % 4 == 0):
-        button, rate, self.apply_speed = ordinary_button_request(
-          CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric, min_enable=self.CP.minEnableSpeed)
         action = {CruiseButtons.RES_ACCEL: "resume", CruiseButtons.DECEL_SET: "set", CruiseButtons.CANCEL: "cancel"}.get(button)
-        interval_ns = int(rate * 1e9) + 1
+        if action is not None:
+          interval_ns = int(rate * 1e9) + 1
       elif (profile.longitudinal and not profile.pedal and CC.enabled and CS.out.gasPressed and
             self.frame % 52 == 0 and CC.hudControl.setSpeed > CS.out.vEgo > CS.out.cruiseState.speed and
             hybrid_sources_ready and not CS.out.brakePressed and not CS.out.regenBraking):
@@ -1128,6 +1160,8 @@ class CarController(CarControllerBase):
         defer_volt_launch = False
         # The F1 ASCM pedal owns resume independently of the friction brake bus.
         interceptor_resume = self.camera_pedal_profile is not None and volt_ascm_camera_brake_supported(self.CP)
+        sascm_launch = (interceptor_resume and self.volt_sng and self.CP.safetyConfigs[0].safetyParam == 0xE403 and
+                        self.CP.alphaLongitudinalAvailable and CS.volt_ascm_pedal_reversed)
         check_sng = CC.enabled and (not interceptor_resume or CS.volt_ascm_pedal_reversed)
         plan_current = check_sng and self.volt_sng and self.volt_sng_plan_input is not None and self.volt_sng_plan_input.update(now_nanos)
         if self.camera_pedal_profile is not None:
@@ -1139,8 +1173,8 @@ class CarController(CarControllerBase):
                           CS.out.canValid and not CS.out.canTimeout and CS.camera_pedal_forward and
                           CS.out.cruiseState.available and not CS.out.brakePressed and not CS.out.accFaulted and
                           (not self.camera_pedal_profile.volt or not CS.out.regenBraking))
-          # Keep the ECM accelerator interlock, including feedback from our own command.
-          ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo)
+          # Only a confirmed pedal echo can accompany a continued SASCM launch.
+          ready = status_ready and not CS.out.gasPressed and not (interceptor_resume and CS.volt_ascm_echo and not sascm_launch)
           if not interceptor_resume:
             status_ready = ready
           launch_requested = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
@@ -1153,28 +1187,32 @@ class CarController(CarControllerBase):
                     all(math.isfinite(speed) and 0 <= speed <=
                       (231 if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 34) * .0311
                       for speed in CS.camera_pedal_rear))
-          # A zero ECM sample immediately after TX can predate the pedal response.
-          # Stay neutral through the echo window before spending another attempt.
-          volt_launch = (launch_requested and interceptor_resume and CS.volt_ascm_pedal_reversed and
-                         self.volt_ascm_launch_frames < 4 and all(speed <= 10 * .0311 for speed in CS.camera_pedal_rear) and
-                         now_nanos - self.volt_ascm_sent_ns >= 120_000_000 and
-                         (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
-                         (not self.volt_ascm_launch_frames or
-                          (CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
-                           self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now_nanos and
-                           0 <= now_nanos - CS.pedal_sensor_ts_nanos <= 20_000_000)) and
-                         CS.volt_ascm_rest_samples == 3 and CS.out.standstill and hold_brake is None and
+          stopped = CS.out.standstill and all(speed <= 10 * .0311 for speed in CS.camera_pedal_rear)
+          if sascm_launch:
+            # Return to the normal ACC demand as soon as either rear wheel moves.
+            launch_requested = launch_requested and stopped
+            attempt_ready = self._sascm_launch_ready(CS, now_nanos) and actuators.accel > 0
+          elif interceptor_resume and CS.volt_ascm_pedal_reversed:
+            attempt_ready = (self.volt_ascm_launch_frames < 4 and now_nanos - self.volt_ascm_sent_ns >= 120_000_000 and
+                             (not CS.volt_ascm_launch_ns or now_nanos - CS.volt_ascm_launch_ns >= 120_000_000) and
+                             (not self.volt_ascm_launch_frames or
+                              (CS.volt_ascm_launch_counter == self.volt_ascm_last_counter and
+                               self.volt_ascm_sent_ns <= CS.volt_ascm_launch_ns < CS.volt_ascm_ecm_ns <= now_nanos and
+                               0 <= now_nanos - CS.pedal_sensor_ts_nanos <= 20_000_000)))
+          else:
+            attempt_ready = False
+          volt_launch = (launch_requested and stopped and attempt_ready and
+                         CS.volt_ascm_rest_samples == 3 and hold_brake is None and
                          not one_pedal_active and self.apply_brake == 0 and
                          volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current))
-          # Some pedals miss the 3 -> 0 wrap. Keep both the pulse and its
-          # following neutral frame on sequential counters without skipping TX.
-          defer_volt_launch = volt_launch and idx in (0, 3)
+          # Start away from the 3 -> 0 wrap, then keep the SASCM stream continuous.
+          defer_volt_launch = volt_launch and idx in (0, 3) and not (sascm_launch and self.volt_ascm_resume_started)
           volt_launch = volt_launch and not defer_volt_launch
           launch = launch_requested and (not CS.volt_ascm_pedal_reversed or volt_launch)
           if launch and not volt_launch:
             camera_pedal = (float(np.interp(actuators.accel, [0., 1., 2.], [18. / 255., .11, .16]))
                             if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 18. / 255.)
-          if not ready or launch_requested:
+          if not ready or launch_requested or (sascm_launch and CS.volt_ascm_echo):
             self.apply_gas, self.apply_brake = self.params.INACTIVE_REGEN, 0
           if not launch:
             can_sends.append(gmcan.create_pedal_command(self.packer_pt, 0., idx))
@@ -1188,12 +1226,14 @@ class CarController(CarControllerBase):
         # Wheel speed can leave standstill before ACC does. Once the pedal starts
         # a launch, don't cycle ACC via the no-pedal fallback during that stop.
         if volt_launch:
+          if sascm_launch and not self.volt_ascm_resume_started:
+            self.volt_ascm_start_ns = now_nanos
           self.volt_ascm_resume_started = True
           self.volt_ascm_last_counter = idx
           self.volt_ascm_launch_frames += 1
           self.volt_ascm_sent_ns = now_nanos
         acc_engaged = CC.enabled
-        if check_sng and not defer_volt_launch and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
+        if check_sng and not sascm_launch and not defer_volt_launch and not self.volt_ascm_resume_started and (not interceptor_resume or launch_requested):
           acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)
         if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False
@@ -1424,7 +1464,8 @@ class CarController(CarControllerBase):
                                  drive=CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low),
                                  brake=CS.out.brakePressed or CS.out.regenBraking, gas=CS.out.gasPressed,
                                  sources_current=bolt_sources_fresh and CS.out.canValid and not CS.out.canTimeout,
-                                 metric=self.bolt_cc_metric, hud_speed=hud_v_cruise)
+                                 metric=self.gm_cc_metric, hud_speed=hud_v_cruise,
+                                 cruise_kph=cruise_kph, adjustment_active=adjustment_active)
           if request:
             can_sends.append(request)
         else:
@@ -1498,19 +1539,16 @@ class CarController(CarControllerBase):
         if not self.ordinary_cc_profile:
           self.volt_cc_consumed_source_ns = physical.button_credit_ns if isinstance(physical, VoltCcPhysical) else 0
       elif self.ordinary_cc_profile and (self.frame % 4 == 0 or self.CP.carFingerprint == CAR.CADILLAC_XT4_CC):
-        button, rate, self.apply_speed = ordinary_button_request(
-          CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric, min_enable=self.CP.minEnableSpeed)
         source_ns = physical.button_credit_ns
         if (source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns and
             self.ordinary_cc_cadence.ready(self.frame, CS.buttons_counter, button, rate)):
           self.volt_cc_consumed_source_ns = source_ns
           can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, button))
       elif self.frame % 4 == 0:
-        cruise_kph = CS.out.vCruise
-        if self.volt_cc_speed_ceiling_mps is not None:
-          cruise_kph = min(cruise_kph, self.volt_cc_speed_ceiling_mps * CV.MS_TO_KPH)
-        button, rate = button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
-                                      bool(CC.hudControl.leadVisible or self.volt_cc_adjustment_active), self.volt_cc_metric)
+        button, rate = gm_cc_button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
+                                            adjustment_active, self.gm_cc_metric)
         source_ns = physical.button_credit_ns
         if ((self.frame - self.volt_cc_last_button_frame) * DT_CTRL > rate and
             source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns):
