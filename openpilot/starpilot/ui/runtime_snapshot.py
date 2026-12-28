@@ -60,7 +60,7 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirm
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.navigation.wire import SteadyDistance
-from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, LANE_CUES, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -598,6 +598,9 @@ class RuntimeSnapshotAdapter:
       cue = (turn_cue(sm, ui.CP, now_ns, turn_initiation=self._turn_initiation, auto_drive=auto_drive, model=display_model)
              if ui.CP is not None else '')
       displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
+      if cue in LANE_CUES:
+        from openpilot.starpilot.navigation.blind_spot import blind_spot_sensors
+        displayed_navigation = replace(displayed_navigation, check_blind_spot=not blind_spot_sensors(ui.CP))
       if displayed_navigation.signal_side:
         # Use the same fix and speed as turn_cue, including between route updates.
         speed = sm['carState'].vEgo

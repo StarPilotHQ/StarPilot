@@ -120,7 +120,7 @@ def render_signal_prompt(fonts, nav, metric, width, height):
     distance = f'{max(1, round(nav.distance_m))} m' if metric else f'{max(1, round(nav.distance_m * 3.28084))} ft'
   else:
     distance = distance_text(nav.distance_m, metric)
-  for text, size, y, color in ((title, 42, 160, rl.WHITE), (f'in {distance}', 34, 206, SIGNAL_DISTANCE)):
+  for text, size, y, color in ((title, 42, 160, rl.WHITE), (f'in {distance}' + (' - check blind spot' if nav.check_blind_spot else ''), 34, 206, SIGNAL_DISTANCE)):
     size *= scale
     measured = fonts.measure(text, FontRole.BOLD, size).width
     size *= min(1., (width - 32 * scale) / measured)
@@ -495,7 +495,7 @@ class NavigationCard:
     bar_right = right
     side = nav.signal_side
     if side:
-      prompt = f'Turning {side} on route - signal' if nav.cue in AUTO_TURNS else f'Move {side} for route - signal to change lanes'
+      prompt = f'Turning {side} on route - signal' if nav.cue in AUTO_TURNS else f'Move {side} for route - ' + ('check blind spot, then signal' if nav.check_blind_spot else 'signal to change lanes')
       self.fonts.draw(prompt, FontRole.SEMI_BOLD, eta_size, rect.x + padding, bar_center - eta_size * .6, self._fade(rl.WHITE))
     elif eta:
       eta_width = self.fonts.measure(eta, FontRole.SEMI_BOLD, eta_size).width

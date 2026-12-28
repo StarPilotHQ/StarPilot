@@ -34,6 +34,7 @@ class NavigationDisplay:
   reminder: bool = False
   maneuver_key: tuple | None = None
   turn_imminent: bool = False
+  check_blind_spot: bool = False
 
   @property
   def signal_side(self) -> str | None:
