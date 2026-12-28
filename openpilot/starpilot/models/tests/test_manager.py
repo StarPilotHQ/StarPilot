@@ -258,11 +258,19 @@ class ModelManagerTest(unittest.TestCase):
     for row in published:
       row.update({key: self.row[key] for key in ('artifact_format', 'artifact_sha256', 'artifact_size', 'artifact_chunk_count')})
     seen = self.record_progress()
-    self.manager.action('download_all', {})
-    worker = self.manager.worker
-    assert worker is not None
-    worker.join(10)
-    self.assertFalse(worker.is_alive())
+    with patch("openpilot.starpilot.models.manager.catalog", wraps=catalog) as builds:
+      self.manager.action('download_all', {})
+      worker = self.manager.worker
+      assert worker is not None
+      worker.join(10)
+      self.assertFalse(worker.is_alive())
+      # A queue refreshes once. Reading progress and checking cancellation for
+      # each file or chunk must not rebuild the catalog.
+      self.assertLessEqual(builds.call_count, 3)
+      before = builds.call_count
+      self.assertEqual(self.manager._read_job()['state'], 'completed')
+      self.assertIn(self.row["id"], self.manager._job_catalog())
+      self.assertGreater(builds.call_count, before)
     starts = [(detail['index'], detail['count']) for detail in seen if 'index' in detail]
     count = starts[0][1]
     self.assertGreater(count, 1)
