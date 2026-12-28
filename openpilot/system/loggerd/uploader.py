@@ -26,6 +26,7 @@ from openpilot.starpilot.connect.provider import active_provider, owns_recording
 
 UPLOAD_ATTR_NAME = active_provider().upload_attribute
 UPLOAD_ATTR_VALUE = b'1'
+UPLOAD_ACK_RETRY_DELAY = 60  # seconds
 
 MAX_UPLOAD_SIZES = {
   "qlog": 25*1e6,  # can't be too restrictive here since we use qlogs to find
@@ -86,6 +87,7 @@ class Uploader:
     self.dongle_id = dongle_id
     self.api = Api(dongle_id)
     self.root = root
+    self._retry_after: dict[str, float] = {}
 
     self.params = Params()
 
@@ -107,6 +109,10 @@ class Uploader:
     self.scan_pause = 0.0
 
   def list_upload_files(self, metered: bool) -> Iterator[tuple[str, str, str]]:
+    if self._retry_after:
+      now = time.monotonic()
+      self._retry_after = {fn: deadline for fn, deadline in self._retry_after.items() if deadline > now}
+
     r = self.params.get("AthenadRecentlyViewedRoutes")
     requested_routes = [] if r is None else [route for route in r.split(",") if route]
 
@@ -156,7 +162,7 @@ class Uploader:
         if name in self.immediate_priority:
           priority_files += 1
           priority_pending += not is_uploaded
-        if is_uploaded:
+        if is_uploaded or fn in self._retry_after:
           continue
 
         # limit uploading on metered connections
@@ -211,6 +217,11 @@ class Uploader:
       stream, length = get_upload_stream(fn, compress)
       response = requests.put(url, data=CallbackReader(stream, guard, length), headers=headers, timeout=10)
       return response
+    except requests.exceptions.ReadTimeout:
+      # The store may have received the body. Let other files progress while the
+      # upload URL endpoint catches up and can return 412 on the next attempt.
+      self._retry_after[fn] = time.monotonic() + UPLOAD_ACK_RETRY_DELAY
+      raise
     finally:
       if stream:
         stream.close()
