@@ -74,3 +74,10 @@ def test_galaxy_says_each_thing_once(tmp_path):
   text = _projection(switch)["reason"]
   sentences = [part.strip() for part in text.split(".") if part.strip()]
   assert len(sentences) == len(set(sentences)) == 3, text
+
+
+def test_the_comma_says_where_to_finish_setup():
+  from types import SimpleNamespace as NS
+  from openpilot.starpilot.ui.vehicle_bool import confirmation_question
+  assert "Finish setup in Galaxy" in confirmation_question(NS(key="NavAutoDrive", value="On"))
+  assert "Galaxy" not in confirmation_question(NS(key="NavAutoDrive", value="Off"))

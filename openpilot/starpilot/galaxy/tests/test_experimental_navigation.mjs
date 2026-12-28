@@ -61,6 +61,28 @@ answers["./api/models/manager"] = { status: 401 }
 await panel.load()
 assert.equal(signedOut, 1)
 
+const { SettingsPage } = await import("../web/js/settings.js")
+globalThis.location = { hash: "#/settings/vehicle", pathname: "/", search: "" }
+globalThis.window = { addEventListener() { }, scrollTo() { } }
+const go = (state, _, url) => { history.state = state; location.hash = url.slice(url.indexOf("#")) }
+globalThis.history = { state: null, pushState: go, replaceState: go }
+const { route, navigate, startRouter } = await import("../web/js/router.js")
+startRouter()
+const page = (id, value) => {
+  const state = { data: { rows: [{ id, value }] } }
+  return { state, feed: { active: true, async previewValue(index, next) { if (page.saves) state.data = { rows: [{ id, value: next }] } } } }
+}
+const opened = async (id, value, next, saves = true) => {
+  page.saves = saves
+  navigate("/settings/vehicle")
+  await SettingsPage.methods.saveRow.call(page(id, value), 0, next)
+  return route.path === "/navigation/experimental"
+}
+assert.equal(await opened("NavAutoDrive", "Off", "On"), true, "turning it on opens the setup")
+assert.equal(await opened("NavAutoDrive", "On", "Off"), false)
+assert.equal(await opened("NavAutoDrive", "Off", "On", false), false, "an unsaved change stays put")
+assert.equal(await opened("SNGHack", "Off", "On"), false)
+
 const decodeEntities = (value) => value.replaceAll("&amp;", "&")
 compile(ExperimentalNavigationPanel.template, { decodeEntities })
 compile(NavigationPage.template, { decodeEntities })

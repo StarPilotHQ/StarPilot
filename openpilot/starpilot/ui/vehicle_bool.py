@@ -61,7 +61,8 @@ def confirmation_question(request):
   if request.key == "ToyotaDashDistanceSync":
     return f"{verb} matching StarPilot personality to the Toyota dash distance after the next startup?"
   if request.key == "NavAutoDrive":
-    return f"{verb} Experimental Navigation next drive? With a route set, StarPilot steers through its turns, forks and exits."
+    question = f"{verb} Experimental Navigation next drive? With a route set, StarPilot steers through its turns, forks and exits."
+    return question + (" Finish setup in Galaxy under Navigation, Drive." if request.value == "On" else "")
   if request.key in ("ToyotaFarRadarLead", "EarlyRadarLead"):
     return f"{verb} early radar detection after the next startup? Incorrect detections may cause unexpected braking."
   if request.key == "ToyotaEnhancedBsm":
