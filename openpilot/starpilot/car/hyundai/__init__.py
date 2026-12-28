@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import time
 from pathlib import Path
@@ -11,6 +12,15 @@ def carnival_stock_hold() -> Path:
   identity = (os.getuid(), os.environ.get("OPENPILOT_PREFIX", ""), os.environ.get("PARAMS_ROOT", ""))
   namespace = hashlib.sha256(repr(identity).encode()).hexdigest()[:24]
   return Path(Paths.shm_path()) / f"starpilot-carnival-stock-{namespace}"
+
+
+def carnival_request_snapshot(cs, packets, now_ns):
+  # Keep the raw gear-frame word. Its relationship to engine speed is inferred, not an admission signal.
+  word = next((int.from_bytes(data[16:18], "little") for ts, frames in reversed(packets or [])
+               if 0 <= now_ns - ts <= 50_000_000 for addr, data, bus in frames
+               if bus == 1 and addr == 0x40 and len(data) == 32), None)
+  return json.dumps(dict(boot_ms=now_ns // 1_000_000, gear=str(cs.gearShifter), standstill=cs.standstill,
+                         brake=cs.brakePressed, gas=cs.gasPressed, gear_alt_word16=word))
 
 
 def _carnival_parked(stock, recv):
@@ -45,7 +55,17 @@ def carnival_startup(cp, requested, recv=None):
       (CAR.KIA_CARNIVAL_2025, 0x20B4), (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6)) and qualified(cp)):
     from openpilot.common.swaglog import cloudlog
     if carnival_stock_hold().exists():
-      cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22)
+      # OnroadCycleRequested splits the recording. The hold alone selects stock, even if the snapshot is missing.
+      details = {}
+      if cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
+        try:
+          with carnival_stock_hold().open("rb") as f:
+            snapshot = json.loads(f.read(512))
+          if isinstance(snapshot, dict):
+            details["request_state"] = snapshot
+        except (OSError, ValueError, RecursionError):
+          pass
+      cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
       return stock_copy(cp), False
     if cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and recv is not None:
       stock = stock_copy(cp)

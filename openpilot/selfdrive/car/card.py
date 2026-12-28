@@ -1685,8 +1685,12 @@ class Car(VehicleKeepalive):
             (not CS.standstill or CS.gearShifter != car.CarState.GearShifter.park)):
           self.publish_sendcan([], valid=False)
           return
+        request_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         classic.commit_pending(self.CI, sources_current=sources, control_current=current)
         if classic.outcome is Outcome.STOCK_RESTART_PENDING:
+          if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025:
+            from openpilot.starpilot.car.hyundai import carnival_request_snapshot
+            self.carnival_request = carnival_request_snapshot(CS, getattr(self, "_deferred_radar_can", None), request_ns)
           cloudlog.error("Carnival ADAS rejected Alpha Long (0x22), waiting for factory cruise in Park")
           self.publish_sendcan([], valid=False)
           return
@@ -1942,6 +1946,13 @@ class Car(VehicleKeepalive):
             cloudlog.exception("Cannot hold Carnival on stock cruise for this ignition")
             owner.stock_monitor = None
           else:
+            if getattr(self, "carnival_request", None):
+              try:
+                with carnival_stock_hold().open("r+") as hold:
+                  hold.write(self.carnival_request)
+                  hold.truncate()
+              except OSError:
+                cloudlog.exception("Cannot record Carnival refusal context")
             self.params.put_bool("OnroadCycleRequested", True, block=True)
             owner.stock_monitor = None
     self.state_publish(CS, RD)

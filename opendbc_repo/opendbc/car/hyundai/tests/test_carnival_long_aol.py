@@ -156,6 +156,7 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       card.controls_update(state, command, initialize_only=True)
       assert not requests and not muted[0] and not card.ci_initialized
       if scenario == "parked_refusal" and not niro:
+        card._deferred_radar_can = [(now[0], [(0x40, bytes(16) + b"\x80\x0c" + bytes(14), 1)])]
         card.controls_update(state, command)
         assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
         assert startup.outcome is Outcome.STOCK_RESTART_PENDING and not startup.restored
@@ -181,7 +182,12 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         for _ in range(2):
           with patch("openpilot.common.swaglog.cloudlog.event") as event:
             fallback, requested = carnival_startup(fresh, True)
-            event.assert_called_once_with("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22)
+            details = {}
+            if platform == CAR.KIA_CARNIVAL_2025:
+              snapshot = event.call_args.kwargs["request_state"]
+              assert snapshot["gear_alt_word16"] == 3200 and snapshot["gear"] == "park" and snapshot["standstill"]
+              details["request_state"] = snapshot
+            event.assert_called_once_with("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
           assert not requested and fallback.pcmCruise and not fallback.openpilotLongitudinalControl
           assert fallback.alphaLongitudinalAvailable and fallback.safetyConfigs[0].safetyParam == unmarked - 4
           assert CarInterface.startup_owner(fallback, (list, send), requested=requested) is None
