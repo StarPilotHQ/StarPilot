@@ -139,10 +139,10 @@ EDGE_HOLD_MAX_WIDTH_GROWTH_M = 0.55
 EDGE_HOLD_MAX_JUMP_M = 0.65
 EDGE_HOLD_UNMARKED_ACQUIRE_S = 1.5
 
-# Reversal-gated straightaway 0.20 Hz ping-pong damper (universal across all brands).
+# Reversal-gated straight 0.20 Hz ping-pong damper (universal across all brands).
 # Zero effect on curves or one-sided steady road-crown/drift recoveries (0 reversals -> 0 damping);
 # gates straightness on signed DC base curvature (tau=4.5 s) plus an instantaneous curve ceiling so
-# alternating straightaway weaving never blinds the damper while real curves clear immediately.
+# alternating straight weaving never blinds the damper while real curves clear immediately.
 PINGPONG_MIN_SPEED = 11.5
 PINGPONG_MAX_BASE_CURV = 0.00035
 PINGPONG_CLEAR_CURV = 0.00042
@@ -430,7 +430,7 @@ def _limit_curb_push(
   """Prevent Lane Centering from pushing toward an observed curb or outside a curbed curve.
 
   Applies universally to all vehicles (with or without explicit BodyDimensions).
-  Never interferes with straightaways on open roads, never blocks inward curve assistance,
+  Never interferes with straights on open roads, never blocks inward curve assistance,
   and never traps the vehicle over an encroached opposite visible lane line.
   """
   if correction == 0.0 or not all(math.isfinite(v) for v in (base, correction, speed)) or speed < MIN_SPEED:
@@ -911,7 +911,9 @@ class LaneCenteringController:
     self._clear_disturbance()
 
   @staticmethod
-  def _sample_road_edges(model: Any, lookahead: float, *, _paths=None, _edge_paths=None) -> tuple[tuple[float, float, float] | None, tuple[float, float, float] | None]:
+  def _sample_road_edges(
+    model: Any, lookahead: float, *, _paths=None, _edge_paths=None,
+  ) -> tuple[tuple[float, float, float] | None, tuple[float, float, float] | None]:
     """Return ((near_dist, look_dist, std) or None) for left (0) and right (1) road edges."""
     out: list[tuple[float, float, float] | None] = [None, None]
     try:
@@ -1054,7 +1056,9 @@ class LaneCenteringController:
         self._edge_mem_clock = self._position_clock
         self._edge_mem_travel = self._edge_travel
 
-  def _road_edge_side_hold_target(self, model: Any, base: float, speed: float, authority: float, dt: float = 0.01, *, _paths=None, _edge_paths=None) -> float | None:
+  def _road_edge_side_hold_target(
+    self, model: Any, base: float, speed: float, authority: float, dt: float = 0.01, *, _paths=None, _edge_paths=None,
+  ) -> float | None:
     if self._edge_side is None or abs(base) >= EDGE_HOLD_MAX_BASE_CURV or speed > EDGE_HOLD_MAX_SPEED_MPS:
       return None
     if ((self._position_clock - self._edge_mem_clock) > EDGE_HOLD_MAX_AGE_S or
@@ -1118,7 +1122,7 @@ class LaneCenteringController:
     return clip_scalar(curv, -EDGE_HOLD_MAX_CORRECTION, EDGE_HOLD_MAX_CORRECTION)
 
   def _update_pingpong_intensity(self, position_error: float, speed: float, base: float, dt: float) -> float:
-    """Track genuine multi-reversal straightaway sway; 0.0 on curves & one-sided drift."""
+    """Track genuine multi-reversal straight sway; 0.0 on curves & one-sided drift."""
     alpha_dc = dt / (PINGPONG_DC_TAU_S + dt)
     self._pingpong_dc += alpha_dc * (position_error - self._pingpong_dc)
     if self._pingpong_base_dc is None:
@@ -1750,8 +1754,8 @@ class LaneCenteringController:
                           if stamp <= self._position_clock - delay), None)
           tracking_error = ((clip_scalar(measured, min(delayed), max(delayed)) - measured) * speed * speed
                             if delayed is not None else None)
-          # Track genuine multi-reversal straightaway ping-pong in BOTH dual-line and single-line modes
-          # (Route 2a Seg 5/6/7/8: 94-99% single-line suburban straightaways previously left hunt == 0.0).
+          # Track genuine multi-reversal straight ping-pong in BOTH dual-line and single-line modes
+          # (Route 2a Seg 5/6/7/8: 94-99% single-line suburban straights previously left hunt == 0.0).
           # Clear only the pending reversal side on opposite single-line flips (0 <-> 1) so reference shifts
           # never count as a synthetic reversal, while preserving reversals across both <-> single flickers.
           if (self._tracker.side is not None and self._pingpong_last_track_side is not None and

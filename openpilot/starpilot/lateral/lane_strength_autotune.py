@@ -2,7 +2,7 @@
 
 Mirrors the proven Drive 2-18 lane ping-pong & persistent-drift loop from AviatorAngleAutoTuner
 using 100% brand-agnostic signals (modelV2 lane lines, vEgo, desiredCurvature, steeringPressed):
-- Backs off LaneCenteringStrength by -5% (-0.075) on >=4 alternating +/-10 cm straightaway swings
+- Backs off LaneCenteringStrength by -5% (-0.075) on >=4 alternating +/-10 cm straight swings
   within 14 s (with 1.5 s dashed-line dropout grace; ignores curves |kappa| > 0.0008).
 - Boosts LaneCenteringStrength by +3% (+0.045) on persistent >=15 cm one-side drift held for
   4.5 s with zero ping-pong, keeping a conservative [1.20, 1.95] (80%-130%) auto-tune envelope

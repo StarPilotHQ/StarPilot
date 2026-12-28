@@ -227,7 +227,7 @@ class TestUncommandedTurnGuard(unittest.TestCase):
     # old 2-point formula gave positive curvature (+2.5 /km); 3-point formula must give exact -4.5 /km!
     m = _make_model(lane_k=-0.0045, lane_psi=0.035, p_l=0.80, p_r=0.80)
     _, _, lk, _ = _lane_geometry(m, v_ego=12.0)
-    self.assertIsNotNone(lk)
+    assert lk is not None
     self.assertAlmostEqual(lk, -0.0045, places=6)
 
   def test_max_continuous_hold_locks_out_rearm_and_releases_smoothly(self):
@@ -379,7 +379,7 @@ class TestUncommandedTurnGuard(unittest.TestCase):
     # (-2.7 -> -8.5 /km) behind an in-lane lead at 19.5 m while left line prob briefly dips to 0.23
     # and right line is missing (rp=0.04). Must pass desired_curvature 100% unchanged!
     guard = UncommandedTurnGuard()
-    for i in range(200):  # 2.0 s straight approach at 22 mph behind centered lead
+    for _i in range(200):  # 2.0 s straight approach at 22 mph behind centered lead
       m_str = _make_model(p_tl=0.0, p_tr=0.01, lane_k=-0.0001, p_l=0.75, p_r=0.03, lead=(18.5, 0.10, 10.0, 1.0))
       out = guard.update(
         desired_curvature=0.0002, v_ego=10.0, lat_active=True,

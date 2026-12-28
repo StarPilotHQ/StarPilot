@@ -187,7 +187,7 @@ def _lane_geometry(model_v2: Any, v_ego: float) -> tuple[float, float, float | N
     r1 = _interp_xy(lines[2].x, lines[2].y, half_d)
     l2 = _interp_xy(lines[1].x, lines[1].y, look_d)
     r2 = _interp_xy(lines[2].x, lines[2].y, look_d)
-    if None in (l0, r0, l1, r1, l2, r2):
+    if l0 is None or r0 is None or l1 is None or r1 is None or l2 is None or r2 is None:
       return p_l, p_r, None, None
     w0 = r0 - l0
     w1 = r1 - l1
@@ -233,7 +233,7 @@ def _road_edge_curvature(model_v2: Any, v_ego: float) -> float | None:
       e0 = _interp_xy(edges[idx].x, edges[idx].y, 0.0)
       e1 = _interp_xy(edges[idx].x, edges[idx].y, half_d)
       e2 = _interp_xy(edges[idx].x, edges[idx].y, look_d)
-      if None in (e0, e1, e2):
+      if e0 is None or e1 is None or e2 is None:
         continue
       ks.append(4.0 * (e2 - 2.0 * e1 + e0) / (look_d * look_d))
     if not ks:
@@ -272,7 +272,7 @@ def _upcoming_curve_confirmed(model_v2: Any, v_ego: float, direction: int) -> bo
       y0 = _interp_xy(xs, ys, 0.0)
       y1 = _interp_xy(xs, ys, mid_d)
       y2 = _interp_xy(xs, ys, far_d)
-      if None in (y0, y1, y2):
+      if y0 is None or y1 is None or y2 is None:
         return None
       return 4.0 * (y2 - 2.0 * y1 + y0) / (far_d * far_d)
 
@@ -481,7 +481,7 @@ class UncommandedTurnGuard:
       return self._apply_release(desired_curvature, dt)
 
     tq = float(steering_torque) if math.isfinite(steering_torque) else 0.0
-    ang = float(steering_angle_deg) if math.isfinite(steering_angle_deg) else 0.0
+    angle_deg = float(steering_angle_deg) if math.isfinite(steering_angle_deg) else 0.0
     rate = float(steering_rate_deg) if math.isfinite(steering_rate_deg) else 0.0
 
     # Large manual wheel input always wins and opens a direction-specific post-manual-turn unwind grace
@@ -489,8 +489,8 @@ class UncommandedTurnGuard:
     # Only compare raw steeringTorque against Nm thresholds on calibrated Nm platforms (Ford);
     # on raw-count / inverted-sign platforms use steering_pressed + physical steeringAngleRateDeg.
     manual_effort = bool(steering_pressed or (torque_units_nm and abs(tq) >= DRIVER_ASSIST_TORQUE_NM))
-    if abs(ang) >= MANUAL_WHEEL_ANGLE_DEG and manual_effort:
-      manual_dir = -1 if ang > 0.0 else 1
+    if abs(angle_deg) >= MANUAL_WHEEL_ANGLE_DEG and manual_effort:
+      manual_dir = -1 if angle_deg > 0.0 else 1
       self._manual_grace_until_dir[manual_dir] = self._t + POST_MANUAL_TURN_GRACE_S
       self._rearm_block_dir = 0
       self._lead_y_ema = None
@@ -557,7 +557,7 @@ class UncommandedTurnGuard:
       road_k_for_lead = lane_k if (lane_k is not None and max(p_l, p_r) >= LEAD_DECURVE_MIN_PROB) else edge_k
       if road_k_for_lead is not None:
         ly = ly - 0.5 * road_k_for_lead * lx * lx
-      if self._lead_y_ema is None:
+      if self._lead_y_ema is None or self._lead_y_base is None:
         self._lead_y_ema = ly
         self._lead_y_base = ly
       else:

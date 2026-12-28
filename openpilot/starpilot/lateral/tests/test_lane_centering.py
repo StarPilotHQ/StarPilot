@@ -1397,7 +1397,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     self.assertAlmostEqual(universal.correction / baseline.correction, 0.55, places=4)
 
   def test_highway_center_damping_releases_at_22cm_and_in_freeway_curves(self):
-    # At 23 cm straightaway displacement, damping has released to full 100% authority
+    # At 23 cm straight displacement, damping has released to full 100% authority
     drift_src = observation(model(left=-1.57, right=2.03), base_curvature=0., measured_curvature=0.,
                             speed_mps=29., lateral_delay_s=.42)
     drift_base = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), drift_src, 150, following=False)
@@ -1414,7 +1414,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     self.assertAlmostEqual(curve_hwy.correction / curve_base.correction, 1.0, places=4)
 
   def test_pingpong_damper_stays_active_with_highway_center_damping_at_suburban_speeds(self):
-    # Route 26 Seg 9 regression: 32 mph (14.5 m/s) 0.25 Hz straightaway weave must engage the
+    # Route 26 Seg 9 regression: 32 mph (14.5 m/s) 0.25 Hz straight weave must engage the
     # reversal-gated ping-pong damper even when highway_center_damping=0.45 is enabled on Ford angle cars.
     ctrl = LaneCenteringController(highway_center_damping=0.45)
     for step in range(1600):  # 16 s @ 100 Hz (4 full cycles @ 0.25 Hz)
@@ -1583,7 +1583,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     self.assertGreater(rs7.correction, 0.0)
 
   def test_single_line_continuous_pingpong_engages_damper_while_drift_and_curves_stay_zero(self):
-    # Route 2a Seg 5/6/7/8 regression: 94-99% single-line straightaway 0.20 Hz ping-pong must engage
+    # Route 2a Seg 5/6/7/8 regression: 94-99% single-line straight 0.20 Hz ping-pong must engage
     # the reversal-gated damper (hunt > 0.70), while one-sided single-line drift and curves stay 0.0!
     ctrl_pp = LaneCenteringController(highway_center_damping=0.45)
     for step in range(1600):  # 16 s @ 100 Hz
@@ -1629,11 +1629,16 @@ class TestUniversalCurbGuard(unittest.TestCase):
 
     xs = np.asarray(XS, dtype=float)
     # 1. Curvature-invariant tangent slope: constant offset OR pure parabola y = y0 + 0.5*k*x^2 yields exact 0.0!
-    self.assertAlmostEqual(_path_heading_slope((xs, np.full_like(xs, 0.18)), 0.5, 18.0), 0.0, places=9)
-    self.assertAlmostEqual(_path_heading_slope((xs, 0.18 + 0.5 * 0.004 * xs * xs), 0.0, 20.0), 0.0, places=9)
-    self.assertAlmostEqual(_path_heading_slope((xs, 0.18 + 0.5 * 0.004 * xs * xs), 0.5, 18.0), 0.0, delta=2e-4)
+    s1 = _path_heading_slope((xs, np.full_like(xs, 0.18)), 0.5, 18.0)
+    s2 = _path_heading_slope((xs, 0.18 + 0.5 * 0.004 * xs * xs), 0.0, 20.0)
+    s3 = _path_heading_slope((xs, 0.18 + 0.5 * 0.004 * xs * xs), 0.5, 18.0)
+    assert s1 is not None and s2 is not None and s3 is not None
+    self.assertAlmostEqual(s1, 0.0, places=9)
+    self.assertAlmostEqual(s2, 0.0, places=9)
+    self.assertAlmostEqual(s3, 0.0, delta=2e-4)
     # Actively returning toward center (y0 = +0.18 m, slope = -0.018 rad -> closing at 0.32 m/s @ 18 m/s)
     slope_ret = _path_heading_slope((xs, 0.18 - 0.018 * xs + 0.5 * 0.003 * xs * xs), 0.5, 18.0)
+    assert slope_ret is not None
     self.assertAlmostEqual(slope_ret, -0.018, delta=2e-4)
     self.assertEqual(_closing_velocity_scale(0.18, slope_ret, 18.0, 0.45), 0.0)
     # Drifting away (y0 = +0.18 m, slope = +0.018 rad) -> full 1.0 authority
@@ -1672,7 +1677,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     res_ret = TestCurvePositionFeedback.run_fresh(ctrl, src_ret, 40, following=False)
     self.assertLess(res_ret.correction, res_steady.correction * 0.25)
 
-    # 3. Suburban centered damping (center_damping_min_speed=13.5) calms 38 mph (17 m/s) straightaways
+    # 3. Suburban centered damping (center_damping_min_speed=13.5) calms 38 mph (17 m/s) straights
     #    while default Camry threshold (18.0 m/s) stays untouched at 17 m/s.
     src_38 = observation(model(left=-1.67, right=1.93), base_curvature=0.0, measured_curvature=0.0,
                          speed_mps=17.0, lateral_delay_s=0.45)
@@ -1682,7 +1687,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     )
     self.assertAlmostEqual(ford_38.correction / base_38.correction, 0.55, places=3)
 
-    # 4. Single-line anti-reinforcement calms redundant same-sign suburban straightaway push
+    # 4. Single-line anti-reinforcement calms redundant same-sign suburban straight push
     m_sl = single(missing_right=True, line=-1.55, edge=4.5)  # single left line -> center = +0.15 m
     src_sl_same = observation(m_sl.as_reader(), base_curvature=0.0004, measured_curvature=0.0004,
                               speed_mps=16.5, lateral_delay_s=0.45)
@@ -1736,19 +1741,21 @@ class TestUniversalCurbGuard(unittest.TestCase):
     tracker = SingleLineTracker()
     for i in range(6):
       tracker.target(model(left=-1.80, right=1.80), i + 1, 29.0, 0.05, 0.0)
+    assert tracker.width is not None
     self.assertAlmostEqual(tracker.width, 3.60, places=2)
     for i in range(6, 10):
       tracker.target(model(left=-1.95, right=2.70), i + 1, 29.0, 0.05, 0.0)
+    assert tracker.width is not None
     self.assertAlmostEqual(tracker.width, 3.60, places=2)
     m_drop = single(missing_right=True, line=-2.10, edge=5.0)
     tracker.target(m_drop, 11, 29.0, 0.05, 0.0)
-    self.assertIsNotNone(tracker.spacing)
+    assert tracker.spacing is not None
     self.assertLessEqual(tracker.spacing, 1.85)
 
     # 2. Highway painted-line encroachment barrier (Route 2d Seg 19/21/22/32/34):
     #    At 66 mph with e2e_authority=0.35 and crisp right line at 1.15 m (left at -2.45 m),
     #    pulls decisively LEFT compared to unboosted raw, while e2e_authority=1.0 still stays 0.0
-    #    and centered highway straightaway stays 0.0.
+    #    and centered highway straight stays 0.0.
     m_enc = model(left=-2.45, right=1.15, path=0.0, prob=0.92, std=0.08)
     raw_enc = raw_correction(m_enc, 29.5, 0.0, 0.35)
     assert raw_enc is not None
@@ -1795,7 +1802,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     )
     self.assertAlmostEqual(res_curb_clr.correction, 0.0, places=6)
 
-    # 4. Symmetric straightaway oscillation (+-1.5/km, abs_base_dc ~ 0) keeps ping-pong damper armed!
+    # 4. Symmetric straight oscillation (+-1.5/km, abs_base_dc ~ 0) keeps ping-pong damper armed!
     ctrl_pp = LaneCenteringController(highway_center_damping=0.45)
     for step in range(1400):
       t = step * 0.01
@@ -1852,6 +1859,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     ctrl_c = LaneCenteringController(body=body)
     obs_c = observation(mr, base_curvature=0.0005, measured_curvature=0.0004, speed_mps=24.0, lateral_delay_s=0.35)
     res_c = ctrl_c.update(obs_c)
+    assert res_c.candidate_curvature is not None
     g_same = ctrl_c.guard_applied(mr, 0.0005, res_c.candidate_curvature, 0.0004, 24.0, 0.35)
     self.assertAlmostEqual(g_same, res_c.candidate_curvature, places=12)
 
@@ -1865,6 +1873,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
         for tick in range(15):
           ctrl.update(observation(model(left=-1.80, right=1.80), base_curvature=0.0, measured_curvature=0.0,
                                   speed_mps=29.0, model_sample_id=tick + 1, elapsed_seconds=0.05))
+        assert ctrl._tracker.width is not None
         self.assertAlmostEqual(ctrl._tracker.width, 3.6, places=2)
         res_flare = ctrl.update(observation(
           model(left=l_flare, right=r_flare), base_curvature=0.0, measured_curvature=0.0,
@@ -1882,6 +1891,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
       obs = observation(m_bias, base_curvature=0.0, measured_curvature=0.0,
                         speed_mps=29.0, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.35)
       r = ctrl_t.update(obs)
+      assert r.candidate_curvature is not None
       ctrl_t.guard_applied(m_bias, 0.0, r.candidate_curvature, 0.0, 29.0, 0.35)
     trim_before = ctrl_t._position_trim
     self.assertLess(trim_before, -0.05)
@@ -1889,6 +1899,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
     obs_ent = observation(m_bias, base_curvature=0.0013, measured_curvature=0.0004,
                           speed_mps=29.0, model_sample_id=70, elapsed_seconds=0.05, lateral_delay_s=0.35)
     r_ent = ctrl_t.update(obs_ent)
+    assert r_ent.candidate_curvature is not None
     ctrl_t.guard_applied(m_bias, 0.0013, r_ent.candidate_curvature, 0.0004, 29.0, 0.35)
     self.assertAlmostEqual(ctrl_t._position_trim, trim_before, delta=0.04)
 
@@ -2008,6 +2019,7 @@ class TestUniversalCurbGuard(unittest.TestCase):
         base_curvature=0.0, measured_curvature=0.0, speed_mps=30.0,
         settings=settings, model_sample_id=tick + 1, elapsed_seconds=0.05, lateral_delay_s=0.30,
       ))
+    assert ctrl_g._tracker.width is not None
     self.assertAlmostEqual(ctrl_g._tracker.width, 3.60, places=2)
     res_g = None
     for tick in range(12, 132):  # 6.0 s * 30 m/s = 180 m (> 75 m normal width expiry!)
