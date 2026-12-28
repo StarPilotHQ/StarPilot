@@ -1,6 +1,8 @@
 """Galaxy dark-theme colors, rendered as opaque surfaces on the C4 OLED."""
 
+from openpilot.starpilot.ui.onroad_customization import rgba
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.zerog import ROOT, active
 
 ICON_PURPLE = rl.Color(201, 174, 255, 255)
 PRIMARY = rl.Color(157, 114, 255, 255)
@@ -48,7 +50,34 @@ def sized_card(name, w, h):
   return _card_textures[key]
 
 
+# Updated with the appearance snapshot. Drawing a frame never reads module state.
+panels = None
+
+
+def update_panels(document, root=ROOT):
+  global panels
+  panels = None
+  if document is None or not any("palette" in layer for layer in active(root).get("starboard", [])):
+    return
+  # Keep the OLED labels legible even when a theme uses light or transparent panels.
+  fill = tuple(min(60, v) for v in rgba(document, "cardFill")[:3])
+  edge = rgba(document, "cardBorder")[:3]
+  accent = tuple(min(255, v + max(0, 170 - max(edge))) for v in edge)
+  selected = tuple((3 * v + a) // 4 for v, a in zip(fill, accent, strict=True))
+  panels = (fill, accent, selected)
+
+
+def panel(rect, *, secondary=False, pressed=False, radius=.35, opacity=1.):
+  fill, accent, selected = panels
+  background = selected if pressed else fill
+  rl.draw_rectangle_rounded(rect, radius, 12, rl.Color(*background, int(255 * opacity)))
+  rl.draw_rectangle_rounded_lines_ex(rect, radius, 12, 1.5, rl.Color(*accent, int((120 if secondary else 210) * opacity)))
+
+
 def card(rect, secondary=False, pressed=False, *, resizing=False):
+  if panels:
+    panel(rect, secondary=secondary, pressed=pressed)
+    return
   name = 'pressed' if pressed else 'cyan' if secondary else 'violet'
   shape = (round(rect.width), round(rect.height))
   if not pressed and not resizing and 0 < shape[0] <= 536 and 0 < shape[1] <= 240:

@@ -494,7 +494,11 @@ class RuntimeSnapshotAdapter:
     self._last_mode = mode
     if (self._appearance_read_ns is None or now_ns < self._appearance_read_ns or
         now_ns - self._appearance_read_ns >= 1_000_000_000):
-      self._customization_value = themed(read_customization(self.ui_state.params))
+      original = read_customization(self.ui_state.params)
+      self._customization_value = themed(original)
+      if stopped_timer_profile == "compact":
+        from openpilot.starpilot.ui.umbra import menu_theme
+        menu_theme.update_panels(self._customization_value if self._customization_value is not original else None)
       rotation_raw, rotation_readable = read_rotation(self.ui_state.params)
       self._customization_value['layouts']['large']['steering_wheel'].pop('rotate', None)
       if rotation_readable and rotation_raw == b'1':
