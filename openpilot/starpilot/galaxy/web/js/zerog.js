@@ -105,8 +105,9 @@ export const ZeroGPage = {
         uninstall: "Uninstall", remove: "Remove source", reset: "Disable all modules", disableBlocked: "Disable incompatible modules and continue" }[action]
       const beta = access && pkg.channel === "beta"
       const experimental = access && pkg.experimental
-      this.pending = { action, args, access, beta, experimental, risk: false, url: pkg.url, trusted: false, title: question + (pkg.name ? " " + pkg.name : "") + "?",
-        message: action === "rebuild" ? "Rebuild the Panda application from this StarPilot release and check the port again. This won’t flash the board." :
+      this.pending = { action, args, access, beta, experimental, port: access && pkg.port ? pkg.manifest : null,
+        firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: question + (pkg.name ? " " + pkg.name : "") + "?",
+        message: action === "rebuild" && !pkg.port ? "Rebuild the Panda application from this StarPilot release and check the port again. This won’t flash the board." :
           access ? "v" + pkg.version + " · " + pkg.changes.join(", ") :
           action === "disableBlocked" ? this.state.blocked.conflicts.map(c => c.name).join(", ") + " must be disabled before you can update to StarPilot " +
             this.state.blocked.version + ". Your files will stay installed. You can retry the update in Software." :
@@ -115,6 +116,10 @@ export const ZeroGPage = {
     confirm() {
       const { action, args, access, trusted } = this.pending
       if (access && !trusted) return
+      if (this.pending.port) {
+        if (!this.pending.approved) return
+        args.port = this.pending.port
+      }
       if (this.pending.beta || this.pending.experimental) {
         if (!this.pending.risk) return
         args.beta = !!this.pending.beta
@@ -226,6 +231,11 @@ export const ZeroGPage = {
             This version may break features or prevent startup. Check the release notes first.
           </GxNotice>
           <span v-if="current.trusted" class="zg-good"><i class="bi bi-patch-check" aria-hidden="true"></i> Trusted package · This version is on StarPilot’s list.</span>
+          <GxNotice v-if="current.port" tone="danger" title="External vehicle software">
+            The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
+            <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
+            <p>StarPilot revision {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ')}}</p>
+          </GxNotice>
           <GxNotice v-if="current.kind==='Port'">This installs native vehicle software on the next restart. If startup checks fail, restart again to roll back. Switch to Auto before disabling the port.</GxNotice>
           <p v-if="current.kind==='Source'">Tracking checks the port against StarPilot updates. No source or firmware is installed.</p>
           <GxNotice v-if="current.kind==='Vehicle'">Dashcam Mode only. Select the vehicle in Vehicle Settings after installing. Return to Auto before uninstalling.</GxNotice>
@@ -236,7 +246,7 @@ export const ZeroGPage = {
             <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
             <template v-if="installed(current)">
               <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
-              <button v-if="current.kind==='Port' && current.trusted && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">Rebuild Panda</button>
+              <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">Rebuild Panda</button>
               <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('uninstall',current)">Uninstall</button>
             </template>
             <button class="gx-btn gx-btn--tonal" @click="share(current)"><i class="bi bi-share" aria-hidden="true"></i> Share package</button>
@@ -284,12 +294,13 @@ export const ZeroGPage = {
           <code>{{pending.access.branch}} · {{pending.access.commit}}</code>
           <a v-if="pending.url" class="gx-link" target="_blank" rel="noopener noreferrer" :href="pending.url">Review these files</a>
           <GxNotice tone="warn" title="Do you trust this owner?">Anyone can publish a module or copy an author’s name. Check the repo and the changes. A malicious module could contain malware or put your vehicle at risk. StarPilot isn’t responsible for what you install.</GxNotice>
+          <label v-if="pending.port"><input type="checkbox" v-model="pending.approved"> I authorize this exact version to run vehicle code on my device{{pending.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
           <label v-if="pending.beta || pending.experimental"><input type="checkbox" v-model="pending.risk"> I want this {{pending.experimental?'experimental ':''}}{{pending.beta?'beta ':''}}release and understand it could break startup.</label>
           <label><input type="checkbox" v-model="pending.trusted"> I trust {{pending.access.owner}} and have reviewed this {{pending.action==='add'?'source':'version'}}.</label>
         </template>
         <template #actions>
           <button class="gx-btn gx-btn--text" @click="pending=null">Cancel</button>
-          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="locked || (pending.access && !pending.trusted) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
+          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="locked || (pending.access && !pending.trusted) || (pending.port && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
         </template>
       </GxDialog>
     </section>`

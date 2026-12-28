@@ -187,16 +187,19 @@ function launch {
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
   # Only a verified slot name may change the vehicle imports for this boot.
-  unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_BOOT
+  unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_BOOT STARPILOT_ZEROG_FIRMWARE
   if [ -f /data/starpilot/zerog/state.json ]; then
-    local token slot
-    read -r token slot <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
+    local token slot application
+    read -r token slot application <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
     if [[ "$token" =~ ^[a-f0-9]{32}$ ]]; then
       export STARPILOT_ZEROG_BOOT="$token"
       python3 -B -m openpilot.starpilot.zerog watch "$token" &
     fi
-    if [[ "$slot" =~ ^[a-f0-9]{64}$ ]]; then
+    if [[ "$token" =~ ^[a-f0-9]{32}$ && "$slot" =~ ^[a-f0-9]{64}$ && "$application" =~ ^(panda|release)$ ]]; then
       export STARPILOT_ZEROG_SLOT="$slot"
+      if [ "$application" = panda ]; then
+        export STARPILOT_ZEROG_FIRMWARE=1
+      fi
       export PYTHONDONTWRITEBYTECODE=1
       export PYTHONPATH="/data/starpilot/zerog/ports/$slot/opendbc_repo:$PYTHONPATH"
     fi

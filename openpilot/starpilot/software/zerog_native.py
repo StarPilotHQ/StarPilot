@@ -54,7 +54,42 @@ def summary(state):
           "message": meta.get("message", ""), "active": good.get("name", ""), "panda": item.get("build", "")}
 
 
+def validate_port(item):
+  rule = item["port"]
+  require(type(rule) is dict and set(rule) == {"platforms", "dashcam", "firmware"}, "Invalid external port")
+  platforms = rule["platforms"]
+  require(type(rule["dashcam"]) is bool and type(platforms) is list and 0 < len(platforms) <= 64 and
+          all(type(v) is str and re.fullmatch(r"[A-Z0-9_]{1,96}", v) for v in platforms) and
+          len(set(platforms)) == len(platforms), "Invalid port platforms")
+  images = rule["firmware"]
+  require(type(images) is dict and len(images) <= 6, "Invalid Panda targets")
+  for profile, sha in images.items():
+    require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
+  require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
+  paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
+  require(paths and all(supported(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
+  return rule
+
+
+def valid_profile(profile):
+  return re.fullmatch(r"panda(?:_h7|_paired)?(?:_remote|_hkg_remote|_tesla_wake)?(?:_can_ignition_only)?", profile)
+
+
+def supported(path, firmware):
+  if not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", part) for part in path.split("/")):
+    return False
+  if path.startswith((DBC + "/car/", DBC + "/dbc/")):
+    return path.endswith((".py", ".toml", ".dbc"))
+  if path == DBC + "/can/dbc.py" or re.fullmatch(r"openpilot/starpilot/car/[a-z0-9_]+/[a-zA-Z0-9_]+[.]py", path):
+    return True
+  return firmware and bool(re.fullmatch(DBC + r"/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path))
+
+
 def approval(item):
+  if "port" in item:
+    require(item["kind"] == "Port" and item.get("consent") == item["manifest"] and
+            re.fullmatch("[a-f0-9]{64}", item["manifest"]), "Local authorization required for this port")
+    return validate_port(item)
   pin = trust.approval(item)
   require(pin and pin.get("native"), "No native approval for this version. Check for a StarPilot update.")
   return pin["native"]
@@ -77,7 +112,10 @@ def check_slot(root, item):
   require(re.fullmatch("[a-f0-9]{64}", slot), "Invalid port slot")
   folder = root / "ports" / slot
   require(folder.is_dir() and not folder.is_symlink() and tree_digest(folder) == slot, "Port files changed or are missing")
-  require(rule["opendbc"] == item["tree"] == compat.local_reader(compat.REPO)("rev-parse", "HEAD:" + DBC).strip(),
+  reader = compat.local_reader(compat.REPO)
+  if "port" in item:
+    require(reader("rev-parse", "HEAD").strip() == item["base"], "StarPilot changed. Rebuild the port for this version.")
+  require(rule.get("opendbc", item["tree"]) == item["tree"] == reader("rev-parse", "HEAD:" + DBC).strip(),
           "This port needs a rebuild for the installed StarPilot version")
   return folder
 
@@ -106,6 +144,10 @@ def run_child(args, cwd, env, allowed, timeout):
 
 def preflight(platforms, dashcam):
   import opendbc
+  import openpilot.starpilot.car
+  overlay = Path.cwd() / "openpilot/starpilot/car"
+  if overlay.is_dir():
+    openpilot.starpilot.car.__path__.insert(0, str(overlay))
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.values import PLATFORMS
   from openpilot.starpilot.vehicle_selection import choices
@@ -119,11 +161,50 @@ def preflight(platforms, dashcam):
     interface(cp)
 
 
+def safety_dependencies(repo, head, work, allowed):
+  # The cross-mode TX checks import the full release test catalog, including pytest fixtures.
+  import tomllib
+  from openpilot.starpilot.galaxy.zerog import download
+  packages = tomllib.loads(git(repo, "show", head + ":uv.lock").decode())["package"]
+  deadline = time.monotonic() + 45
+  paths = []
+  for name in ("pytest", "iniconfig", "pluggy", "packaging", "pygments"):
+    wheels = [w for pkg in packages if pkg["name"] == name for w in pkg["wheels"]
+              if w["url"].startswith("https://files.pythonhosted.org/packages/") and w["url"].endswith("-none-any.whl")]
+    require(len(wheels) == 1 and 0 < wheels[0]["size"] <= 4 * 1024**2, "Missing locked Python test dependency")
+    wheel = wheels[0]
+    data = download(wheel["url"], wheel["size"], allowed, deadline)
+    require("sha256:" + hashlib.sha256(data).hexdigest() == wheel["hash"], "Test dependency failed its integrity check")
+    path = work / (name + ".whl")
+    path.write_bytes(data)
+    paths.append(str(path))
+  return os.pathsep.join(paths)
+
+
+def safety_tests(files):
+  import unittest
+  from opendbc.safety.tests.libsafety import libsafety_py
+  require(Path(libsafety_py.__file__).resolve().is_relative_to(Path.cwd() / DBC), "Wrong safety test import")
+  libsafety_py.load(libsafety_py._build_libsafety())
+  tests = Path(DBC) / "safety/tests"
+  names = {"test_defaults"}
+  for path in files:
+    if path.startswith(DBC + "/safety/modes/"):
+      stem = Path(path).stem
+      matches = [f.stem for f in tests.glob("test_*.py") if stem == f.stem[5:] or stem.startswith(f.stem[5:] + "_")]
+      require(matches, f"No release safety tests for {stem}")
+      names.update(matches)
+  for name in sorted(names):
+    module = "opendbc.safety.tests." + name
+    suite = unittest.defaultTestLoader.loadTestsFromName(module)
+    result = unittest.TextTestRunner(failfast=True).run(suite)
+    require(result.wasSuccessful() and result.testsRun > len(result.skipped), f"Native safety tests failed for {name}")
+
+
 def build_panda(work, env, allowed, profile):
   # Keep the release images intact. A build check is never a flash authorization.
   target = "board/obj/" + profile + ".bin.signed"
-  require(profile in ("panda_h7", "panda", "panda_paired"), "Unknown Panda profile")
-  shutil.rmtree(work / "panda/board/obj", ignore_errors=False)
+  require(valid_profile(profile), "Unknown Panda profile")
   run_child(["nice", "-n", "15", "scons", "-Q", "-j2", "-s", target], work / "panda", env, allowed, 180)
   image = work / "panda" / target
   require(image.is_file() and 128 < image.stat().st_size <= 2**20, "Missing or invalid Panda build")
@@ -137,7 +218,13 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
   repo = compat.REPO
   reader = compat.local_reader(repo)
   head = reader("rev-parse", "HEAD").strip()
-  require(reader("rev-parse", head + ":" + DBC).strip() == rule["opendbc"], "Port base changed. Check for a compatible package.")
+  tree = reader("rev-parse", head + ":" + DBC).strip()
+  if "port" in item:
+    require(head == item["base"], "External port requires its exact StarPilot revision.")
+  else:
+    require(tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
+  images = rule.get("firmware", {})
+  rebuild = rebuild or bool(images)
   require(not item.get("deleted") and item["size"] <= MAX_SOURCE, "Unsupported port size or deletions")
   ports = root / "ports"
   ports.mkdir(mode=0o700, exist_ok=True)
@@ -147,18 +234,25 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     dest = work / "slot"
     dest.mkdir()
     trees = [DBC, "panda", "upstream-sync.json"] if rebuild else [DBC]
+    if any(f["path"].startswith("openpilot/starpilot/car/") for f in item["files"]):
+      trees.append("openpilot/starpilot/car")
     with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
       archive.extractall(dest, filter="data")
     for entry in item["files"]:
       name = entry["path"]
       if name.startswith("pictures/"):
         continue
-      require(name.startswith((DBC + "/car/", DBC + "/dbc/")) and name.endswith((".py", ".toml", ".dbc")) and
-              all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", part) for part in name.split("/")), "Unsupported native file")
+      require(supported(name, bool(images)) and ("port" in item or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
+              "Unsupported native file")
       path = dest / name
       require(not path.exists() or name in item["requires"], "Port must pin each file it replaces")
+      if name in item["requires"]:
+        require(path.is_file() and reader("rev-parse", head + ":" + name).strip() == item["requires"][name],
+                "Port replacement base changed")
       raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
+      require(b"\0" not in raw, "Source files must be text")
+      raw.decode("utf-8")
       path.parent.mkdir(parents=True, exist_ok=True)
       path.write_bytes(raw)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", repo)),
@@ -166,17 +260,34 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     run_child([sys.executable, "-B", "-m", __name__, "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])],
               dest, env, allowed, 45)
     if rebuild:
+      if images:
+        deps = safety_dependencies(repo, head, work, allowed)
+        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps([f["path"] for f in item["files"]])],
+                  dest, dict(env, PYTHONPATH=deps + os.pathsep + env["PYTHONPATH"], SAFETY_UBSAN_TRAP="1", TMPDIR=tmp), allowed, 300)
       if profile is None:
         from openpilot.common.hardware import HARDWARE
         model = HARDWARE.get_device_type()
         require(model in ("tici", "tizi", "mici"), "Unsupported Panda hardware")
         profile = "panda_h7" if model != "tici" else "panda_paired" if Path("/data/starpilot-c3-paired").is_file() else "panda"
       env.update(GIT_DIR=reader("rev-parse", "--absolute-git-dir").strip(), GIT_WORK_TREE=str(dest), GIT_OPTIONAL_LOCKS="0")
-      item["build"] = profile + " · " + build_panda(dest, env, allowed, profile)
+      require(not images or profile in images, "The port lacks a build for this device")
+      shutil.rmtree(dest / "panda/board/obj")
+      built = {key: build_panda(dest, env, allowed, key) for key in sorted(images or [profile])}
+      require(not images or built == images, "Panda build differs from the reviewed firmware. Previous install retained.")
+      item["build"] = profile + " · " + built[profile]
+      for key in images:
+        name = key + ".bin.signed"
+        (dest / "panda/board/obj" / name).rename(work / name)
       shutil.rmtree(dest / "panda")
+      if images:
+        (dest / "panda/board/obj").mkdir(parents=True)
+        (dest / "openpilot/selfdrive/pandad").mkdir(parents=True)
+        for key in images:
+          name = key + ".bin.signed"
+          (work / name).rename(dest / "panda/board/obj" / name)
       (dest / "upstream-sync.json").unlink()
     require(allowed() and reader("rev-parse", "HEAD").strip() == head, "StarPilot or parked state changed during installation")
-    item["tree"] = rule["opendbc"]
+    item["tree"] = tree
     item["slot"] = tree_digest(dest)
     item["platforms"] = rule["platforms"]
     path = ports / item["slot"]
@@ -241,11 +352,15 @@ def activate(root):
     return fallback
 
 
-def confirm(root, slot):
+def confirm(root, slot, board_count=None):
   with compat.exclusive(ValueError):
     state = read_state(root)
     item = selected(state)
     if item and state.get("native", {}).get("trial") == slot == item["slot"]:
+      if item.get("port", {}).get("firmware"):
+        token = os.environ.get("STARPILOT_ZEROG_BOOT")
+        require(token and board_count and json.loads((root / "firmware.json").read_bytes()) == [token, slot, board_count],
+                "Not every Panda completed this startup")
       state["native"] = {"good": copy.deepcopy(item), "message": "Port started successfully."}
       write_state(root, state)
 
@@ -253,9 +368,15 @@ def confirm(root, slot):
 if __name__ == "__main__":
   if sys.argv[1] == "check":
     preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]))
+  elif sys.argv[1] == "safety":
+    safety_tests(json.loads(sys.argv[2]))
   elif sys.argv[1] == "boot":
     with compat.exclusive(ValueError):
       token = start_attempt(ROOT)
       active = activate(ROOT)
       if token:
-        print(token, active.name if active else "")
+        item = selected(read_state(ROOT)) if active else None
+        if item and item["slot"] == active.name:
+          print(token, active.name, "panda" if item.get("port", {}).get("firmware") else "release")
+        else:
+          print(token)

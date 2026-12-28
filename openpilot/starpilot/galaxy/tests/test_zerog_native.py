@@ -229,3 +229,113 @@ class TestNativePorts(TestCase):
     with mock.patch.object(compat, "local_reader", return_value=git):
       self.assertIsNone(native.activate(self.root))
     self.assertIsNone(native.selected(runtime.read_state(self.root)))
+
+  def test_external_consent_and_source_boundary(self):
+    manifest = dict(self.port, experimental=True, port={"platforms": self.rule["platforms"], "dashcam": True, "firmware": {}})
+    native.validate_port(manifest)
+    for path in ("panda/board/obj/panda.bin.signed", "panda/board/bootstub.c", "openpilot/system/manager/manager.py",
+                 "opendbc_repo/opendbc/car/../__init__.py", "opendbc_repo/opendbc/safety/modes/defaults.h"):
+      with self.assertRaises(ValueError):
+        native.validate_port(dict(manifest, files=[{"path": path}]))
+    with self.assertRaisesRegex(ValueError, "Local authorization"):
+      native.approval(manifest)
+    payload = {"experimental": True, "port": manifest["manifest"]}
+    for body, local in [(payload, False), ({"experimental": True}, True), (dict(payload, port="old"), True)]:
+      with self.assertRaises(zg.Invalid):
+        zg.confirm_release(body, manifest, local)
+    zg.confirm_release(payload, manifest, True)
+    self.assertEqual(native.approval(dict(manifest, consent=payload["port"])), manifest["port"])
+
+  def test_safety_dependencies_are_pinned_to_the_release(self):
+    url = "https://files.pythonhosted.org/packages/"
+    def lockfile(origin, digest):
+      return ("[[package]]\nname='pytest'\nwheels=[{url='" + origin + "pytest-none-any.whl',size=2,hash='sha256:" + digest + "'}]").encode()
+    with mock.patch.object(zg, "download", return_value=b"no") as get:
+      with mock.patch.object(native, "git", return_value=lockfile("https://invalid/", zg.digest(b"no"))), self.assertRaises(ValueError):
+        native.safety_dependencies(self.root, "a"*40, self.root, lambda: True)
+      get.assert_not_called()
+      with mock.patch.object(native, "git", return_value=lockfile(url, zg.digest(b"ok"))), self.assertRaisesRegex(ValueError, "integrity"):
+        native.safety_dependencies(self.root, "a"*40, self.root, lambda: True)
+      self.assertFalse((self.root / "pytest.whl").exists())
+
+  def test_external_requires_exact_update_and_handoff(self):
+    item, _ = self.slot("external")
+    item.update(port={"platforms": self.rule["platforms"], "dashcam": True, "firmware": {"panda_h7": "1"*64}},
+                consent=item["manifest"], experimental=True, base="a"*40, requires={})
+    self.save(item, {"good": item})
+    def git(cmd, *args):
+      if cmd == "rev-parse":
+        return args[-1].split("^")[0]
+      if cmd == "ls-tree":
+        return "100644 blob 123" if args[-1] != compat.BRAND else ""
+      return json.dumps({"Port": 1, "ExternalPort": 1})
+    compat.check_revision(git, item["base"], self.root)
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      compat.check_revision(git, "b"*40, self.root)
+    from openpilot.starpilot.software.zerog_firmware import handoff
+    self.save(item, {"trial": item["slot"]})
+    with mock.patch.dict("os.environ", STARPILOT_ZEROG_BOOT="1"*32):
+      handoff(self.root, item["slot"], 2)
+      with self.assertRaises(ValueError):
+        native.confirm(self.root, item["slot"], 1)
+      with mock.patch.dict("os.environ", STARPILOT_ZEROG_BOOT="2"*32), self.assertRaises(ValueError):
+        native.confirm(self.root, item["slot"], 2)
+      native.confirm(self.root, item["slot"], 2)
+    self.assertEqual(runtime.read_state(self.root)["native"]["good"], item)
+
+  def test_mixed_board_preflight_rejects_before_writing_and_verifies_every_board(self):
+    from contextlib import nullcontext
+    from openpilot.starpilot.panda_wake import FirmwareChoice
+    from openpilot.starpilot.software.zerog_firmware import verify_boards
+    panda = mock.Mock(HW_TYPE_DOS=b"\x06", HW_TYPE_RED_PANDA=b"\x07", HW_TYPE_TRES=b"\x09", HW_TYPE_CUATRO=b"\x0a")
+    images = {}
+    boards = {}
+    serials = ["a"*24, "b"*24]
+    choice = FirmwareChoice(gm=True, paired_f4=True)
+    for i, app in enumerate(("panda.bin.signed", "panda_h7.bin.signed")):
+      filename = choice.filename(app)
+      raw = bytes([i+1])*256
+      (self.root / filename).write_bytes(raw)
+      images[filename.removesuffix(".bin.signed")] = zg.digest(raw)
+      b = boards[serials[i]] = mock.Mock(bootstub=False)
+      b.get_type.return_value = (panda.HW_TYPE_DOS, panda.HW_TYPE_RED_PANDA)[i]
+      b.get_mcu_type.return_value.config.app_fn = app
+      b.get_usb_serial.return_value = serials[i]
+      b.get_packets_versions.return_value = (1, 2)
+      b.health.return_value = dict.fromkeys(("faults", "fault_status", "heartbeat_disabled", "ignition_can", "ignition_line", "controls_allowed"), False)
+      b.get_signature.return_value = b"0"*128
+      b.flash.side_effect = lambda fn, code, board=b: setattr(board.get_signature, "return_value", code[-128:])
+    def connect(serial, *, disable_checks):
+      self.assertFalse(disable_checks)
+      return nullcontext(boards[serial])
+    panda.side_effect = connect
+    panda.list.return_value = serials
+    panda.get_signature_from_firmware.side_effect = lambda path: path.read_bytes()[-128:]
+    def run():
+      return verify_boards(panda, "tici", choice, images, self.root, (1, 2), lambda: True)
+    first, second = boards.values()
+    for key in ("faults", "ignition_line", "ignition_can", "controls_allowed", "heartbeat_disabled"):
+      with mock.patch.dict(second.health.return_value, {key: True}), self.assertRaises(ValueError):
+        run()
+    with mock.patch.dict(images, {"panda_h7_remote": "e"*64}), self.assertRaises(ValueError):
+      run()
+    with mock.patch.object(second, "get_packets_versions", return_value=(1, 3)), self.assertRaises(ValueError):
+      run()
+    with mock.patch.object(second.get_mcu_type.return_value.config, "app_fn", "panda.bin.signed"), self.assertRaisesRegex(ValueError, "MCU"):
+      run()
+    first.flash.assert_not_called()
+    second.flash.assert_not_called()
+    flash = second.flash.side_effect
+    second.flash.side_effect = OSError("interrupted")
+    with self.assertRaises(OSError):
+      run()
+    second.flash.side_effect = flash
+    expected = dict(zip(serials, ["panda_paired_remote.bin.signed", "panda_h7_remote.bin.signed"], strict=True))
+    self.assertEqual(run(), expected)
+    self.assertEqual(run(), expected)
+    self.assertEqual(first.flash.call_count, 1)
+    self.assertEqual(second.flash.call_count, 2)
+    second.get_signature.return_value = b"bad"
+    second.flash.side_effect = None
+    with self.assertRaisesRegex(ValueError, "signature"):
+      run()

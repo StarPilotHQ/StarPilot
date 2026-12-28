@@ -172,7 +172,7 @@ def package(source, item):
   deleted = item.get("deleted", [])
   require(isinstance(deleted, list) and len(deleted) <= 256 and (not deleted or item.get("base")))
   requires = item.get("requires", {})
-  require(type(requires) is dict and len(requires) <= 64 and all(re.fullmatch(REV, h) for h in requires.values()))
+  require(type(requires) is dict and len(requires) <= 256 and all(re.fullmatch(REV, h) for h in requires.values()))
   for key in [*deleted, *requires]:
     require(all(re.fullmatch(SLUG, part) for part in label(key, 240).split("/")), "Invalid dependency path")
   require(isinstance(files, list) and 1 <= len(files) + len(deleted) <= 256)
@@ -202,6 +202,17 @@ def package(source, item):
     require(re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
     changes = ["Track changes only. No code installed."]
     kind = "Source"
+  if "port" in item:
+    require(kind == "Source" and experimental and not deleted, "External ports require experimental source without deletions")
+    try:
+      native.validate_port(item)
+    except ValueError as e:
+      raise Invalid(str(e)) from e
+    kind = "Port"
+    changes = ["External vehicle software", "Restart required",
+               "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if item["port"]["dashcam"]:
+      changes.append("Dashcam Mode only")
   host = source["host"]
   prefix = "tree" if host == "github" else "-/tree"
   url = f'https://{host}.com/{source["project"]}/{prefix}/{source["commit"]}/modules/{module}'
@@ -210,6 +221,7 @@ def package(source, item):
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
           "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
           **({"requiredProvider": item["requiredProvider"]} if "requiredProvider" in item else {}),
+          **({"port": item["port"]} if "port" in item else {}),
           "deleted": deleted, "requires": requires,
           "changes": changes, "files": files, "kind": kind, "url": url, "size": sum(f["size"] for f in files), "base": base,
           "pictures": [raw_url(source, f"modules/{module}/files/{pic}") for pic in pictures]}
@@ -259,10 +271,11 @@ def catalog(host, project, branch, get, *, approval=None):
 
 def read_catalog(source, index, get):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
-  require(index["format"] == 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
+  require(index["format"] == 3 or not any("port" in m for m in modules), "External ports need catalog format 3")
+  require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
   source["name"] = label(index["name"])
   source["packages"] = [package(source, item) for item in modules]
   require(len({p["id"] for p in source["packages"]}) == len(modules), "Duplicate module ID")
@@ -352,7 +365,10 @@ def confirm_owner(payload, source, module="", commit=""):
   require(payload.get("trust") == key, "Confirm you trust the repository owner and this revision.")
 
 
-def confirm_release(payload, item):
+def confirm_release(payload, item, local):
+  if "port" in item:
+    require(local, "External ports require a direct local Galaxy connection.")
+    require(payload.get("port") == item["manifest"], "Confirm this exact external port and its firmware changes.")
   if item.get("channel") == "beta":
     require(payload.get("beta") is True, "Confirm you want this beta release.")
   if item.get("experimental"):
@@ -404,7 +420,7 @@ def clean(root, state):
       file.unlink(missing_ok=True)
 
 
-def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None):
+def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False):
   require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
   cleanup = False
   try:
@@ -504,7 +520,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           require((p["kind"] == "Source") == (action == "track"), "Source packages can only be tracked.")
           source = dict(source, commit=p.get("commit", source["commit"]))
           confirm_owner(payload, source, p["id"])
-          confirm_release(payload, p)
+          confirm_release(payload, p, local)
           require(native.provider_ready(p), native.PROVIDER_MESSAGE)
           check_inputs(p)
           require(not p["vehicles"] or vehicle() in p["vehicles"], "This package needs a matching vehicle.")
@@ -516,6 +532,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
             require(old_item["version"] != p["version"], "The publisher must change the version to update this package.")
             require((old_item["kind"] == "Source") == (p["kind"] == "Source"), "Module type changed. Review and uninstall the old copy first.")
           if p["kind"] == "Port":
+            if "port" in p:
+              deadline = time.monotonic() + 180
+              p = dict(p, consent=p["manifest"])
             require(not any(i.get("slot") and i is not old_item for i in installed), "Uninstall the other native port first.")
             require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
             p = dict(p, source=sid, project=source["project"], host=source["host"], commit=source["commit"])
@@ -540,7 +559,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
             installed[-1]["settingValues"] = values
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
-            message = "Panda built and port checks passed. Release firmware retained." if action == "rebuild" else "Port checks passed."
+            message = "Port checks passed."
+            if action == "rebuild" and not p.get("port", {}).get("firmware"):
+              message = "Panda built and port checks passed. Release firmware retained."
         else:
           item = lookup(installed, payload["id"], sid)
           if action == "setting":
@@ -560,7 +581,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
             if action == "enable":
               require(source["project"], "This source has been retired.")
               confirm_owner(payload, source, item["id"], item["commit"])
-              confirm_release(payload, item)
+              confirm_release(payload, item, local)
               require(native.provider_ready(item), native.PROVIDER_MESSAGE)
               check_inputs(item)
               if item.get("slot"):
@@ -575,6 +596,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
                 "Switch to Auto in Vehicle Settings before disabling this port.")
       if native.summary(state)["pending"]:
         message = "Restart while parked to apply the vehicle change."
+        if (native.selected(state) or {}).get("port", {}).get("firmware"):
+          message = "Build verified. Reboot with the vehicle off. Keep power connected while Panda updates."
       state["sources"] = [catalogs[s["id"]] for s in sources]
       state["active"] = resolve(installed)
       raw = encode(state)

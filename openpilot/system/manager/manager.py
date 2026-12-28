@@ -230,7 +230,7 @@ def manager_thread(nvme_fallback: NvmeFallback | None = None) -> bool:
       healthy_since = (healthy_since or time.monotonic()) if healthy else None
       if healthy_since and time.monotonic() - healthy_since >= 15:
         try:
-          confirm(ROOT, port)
+          confirm(ROOT, port, len(sm["pandaStates"]))
           port = None
         except (OSError, ValueError, KeyError):
           healthy_since = None
