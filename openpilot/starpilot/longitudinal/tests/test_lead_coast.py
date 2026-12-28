@@ -1,7 +1,6 @@
 """Tests for factory-matched Aggressive following and mild lead-slowdown coasting."""
 from __future__ import annotations
 
-from collections import defaultdict
 from types import SimpleNamespace
 import unittest
 
@@ -122,7 +121,7 @@ class TestAggressiveFactoryFollowAndLeadCoast(unittest.TestCase):
     # Highway 65 mph (29 m/s), lead 30 m ahead gently slowing at -0.35 m/s^2 (28.5 m/s)
     rs = _radar(_lead(d_rel=30.0, v_lead=28.5, a_lead=-0.35))
     a_j, s_j = smooth_decel_jerk_override(Personality.aggressive, rs, 29.0, 0.85)
-    self.assertIsNotNone(a_j)
+    assert a_j is not None
     self.assertGreater(a_j, 0.95)
     self.assertEqual(a_j, s_j)
 
@@ -304,12 +303,12 @@ class TestAggressiveFactoryFollowAndLeadCoast(unittest.TestCase):
     self.assertEqual(mild_lead_slowdown_context(rs_stop, 8.2, 1.10), (False, 1.0))
 
     a_std, s_std = smooth_decel_jerk_override(Personality.standard, rs_stop, 8.2, 1.10)
-    self.assertIsNotNone(a_std)
+    assert a_std is not None
     self.assertGreater(a_std, 1.05)
     self.assertLessEqual(a_std, 1.30)
     self.assertEqual(a_std, s_std)
     a_rel, _ = smooth_decel_jerk_override(Personality.relaxed, rs_stop, 8.2, 1.40)
-    self.assertIsNotNone(a_rel)
+    assert a_rel is not None
     self.assertGreater(a_rel, 1.05)
 
     self.assertEqual(smooth_decel_jerk_override(Personality.aggressive, rs_stop, 8.2, 0.80), (None, None))

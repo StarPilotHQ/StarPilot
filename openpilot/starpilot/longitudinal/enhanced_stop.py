@@ -22,6 +22,10 @@ SIGN_BRAKING_PROOF_NS = 250_000_000
 SIGN_LONG_PATH_MAX_DECEL = 2.5
 SIGN_APPROACH_DECEL = 1.75
 MODEL_APPROACH_DECEL = 1.65
+# Safety-envelope deceleration for smooth_handoff vehicles on ExperimentalMode red-light approaches
+# (follow_model_stop=True): lets E2E own smooth stop-bar braking without early src=cruise overrides
+# that pull stops 10-12 ft short, while still stopping safely before the line if E2E fails to brake.
+MODEL_E2E_ENVELOPE_DECEL = 2.25
 # Stopped behind a car at a sign: the line is assumed one car length past that car's rear.
 QUEUE_LEAD_MAX_M = 8.0
 QUEUE_LEAD_LENGTH_M = 4.5
@@ -702,7 +706,10 @@ class EnhancedStop:
         if preview_mode and self.stop_requested:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
-        decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
+        e2e_light_envelope = (tune.smooth_handoff and frame.follow_model_stop and self.from_light and
+                              not frame.sign and not self.sign_confirmed and self.queue_line is None)
+        decel = (SIGN_APPROACH_DECEL if frame.sign else
+                 (MODEL_E2E_ENVELOPE_DECEL if e2e_light_envelope else MODEL_APPROACH_DECEL))
         ceiling = approach_ceiling(tune, effective, decel, not self.sign_distance_committed and self.queue_line is None)
         native_stop = ceiling <= .5
         if preview_mode:
@@ -720,11 +727,14 @@ class EnhancedStop:
       if frame.light and permitted and not curved and not overridden:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
+        idle_decel = (MODEL_E2E_ENVELOPE_DECEL
+                      if (tune.smooth_handoff and frame.follow_model_stop and not frame.sign and self.queue_line is None)
+                      else MODEL_APPROACH_DECEL)
         if preview_mode:
           if effective > approach_reserve:
-            ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - approach_reserve))
+            ceiling = math.sqrt(2 * idle_decel * (effective - approach_reserve))
         elif effective > tune.handoff_m:
-          ceiling = approach_ceiling(tune, effective, MODEL_APPROACH_DECEL, True)
+          ceiling = approach_ceiling(tune, effective, idle_decel, True)
     if tune.ceiling_drop_mps2 is not None and ceiling is not None and not native_stop:
       previous = self.ceiling_out if self.ceiling_out is not None else max(speed, ceiling)
       safety = math.sqrt(2 * CEILING_SAFETY_DECEL * max(0., effective - tune.handoff_m))

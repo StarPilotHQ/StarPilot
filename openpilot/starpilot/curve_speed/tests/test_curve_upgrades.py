@@ -286,6 +286,7 @@ class TestCurveUpgrades(unittest.TestCase):
     }, NOW)
     from openpilot.starpilot.curve_speed.target import MIN_SPEED
     cap_sharp = mapd_speed_cap(sm_adv, boot_now_ns=NOW + 1_000_000_000)
+    assert cap_sharp is not None
     self.assertAlmostEqual(cap_sharp, MIN_SPEED, places=4)  # Clamped to MIN_SPEED instead of dropped to None!
     sm_next_only = _Bus({
       **_straight_messages(NOW),
@@ -294,6 +295,7 @@ class TestCurveUpgrades(unittest.TestCase):
     }, NOW)
     cap_wet = mapd_speed_cap(sm_next_only, boot_now_ns=NOW + 1_000_000_000, comfort_scale=0.85, weather_reduction=0.25)
     expected_apex_wet = 14.0 * math.sqrt(0.85 * 0.75)
+    assert cap_wet is not None
     self.assertAlmostEqual(cap_wet, math.sqrt(expected_apex_wet ** 2 + 2.0 * APPROACH_DECEL * 100.0), places=4)
 
     cp = NS(openpilotLongitudinalControl=True, pcmCruise=False)
@@ -404,6 +406,7 @@ class TestCurveUpgrades(unittest.TestCase):
       self.assertEqual(committed.reason, 'saved')
       after = learning_snapshot(params)
       self.assertTrue(after.has_samples and after.resettable)
+      assert after.progress is not None
       self.assertGreater(after.progress, 0.0)
       self.assertIsNotNone(params.get(DOCUMENT_KEY))
 
@@ -435,13 +438,19 @@ class TestCurveUpgrades(unittest.TestCase):
       self.assertTrue(rows['curve_pretrain'].available)
 
       # Apply comfort -> Spirited, slippery -> Off, map_ahead -> Off.
-      self.assertTrue(owner.apply(row_change(rows[COMFORT_KEY], 1)))
+      _req = row_change(rows[COMFORT_KEY], 1)
+      assert _req is not None
+      self.assertTrue(owner.apply(_req))
       rows2 = {row.key: row for row in owner.snapshot('curve', parked=True, system_long=True, lateral_context=True, metric=False).rows if row.key}
       self.assertEqual(rows2[COMFORT_KEY].value, 'Spirited')
-      self.assertTrue(owner.apply(row_change(rows2[SLIPPERY_KEY], 1)))
+      _req = row_change(rows2[SLIPPERY_KEY], 1)
+      assert _req is not None
+      self.assertTrue(owner.apply(_req))
       rows3 = {row.key: row for row in owner.snapshot('curve', parked=True, system_long=True, lateral_context=True, metric=False).rows if row.key}
       self.assertEqual(rows3[SLIPPERY_KEY].value, 'Off')
-      self.assertTrue(owner.apply(row_change(rows3[MAP_AHEAD_KEY], 1)))
+      _req = row_change(rows3[MAP_AHEAD_KEY], 1)
+      assert _req is not None
+      self.assertTrue(owner.apply(_req))
       rows4 = {row.key: row for row in owner.snapshot('curve', parked=True, system_long=True, lateral_context=True, metric=False).rows if row.key}
       self.assertEqual(rows4[MAP_AHEAD_KEY].value, 'Off')
 
@@ -456,7 +465,9 @@ class TestCurveUpgrades(unittest.TestCase):
       broken = {row.key: row for row in owner.snapshot('curve', parked=True, system_long=True, lateral_context=True, metric=False).rows if row.key}
       self.assertEqual(broken[COMFORT_KEY].value, 'Invalid saved value')
       self.assertEqual(broken[COMFORT_KEY].repair_value, 'Normal')
-      self.assertTrue(owner.apply(row_change(broken[COMFORT_KEY], 1)))
+      _req = row_change(broken[COMFORT_KEY], 1)
+      assert _req is not None
+      self.assertTrue(owner.apply(_req))
       self.assertTrue(read_extra_prefs(params).valid)
 
       # curve_pretrain requires confirmation and delegates to apply_learning.

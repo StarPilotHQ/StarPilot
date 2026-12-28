@@ -81,8 +81,7 @@ def iter_log_events(path: Path) -> Iterator[object]:
         data = reader.read()
     else:
       data = raw
-    for event in capnp_log.Event.read_multiple_bytes(data):
-      yield event
+    yield from capnp_log.Event.read_multiple_bytes(data)
   except (OSError, EOFError, ValueError, capnp.KjException):
     return
   except Exception:

@@ -10,7 +10,7 @@ from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE, STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_coast import (
-  AGGRESSIVE_STOPPED_TRIM_FADE_MS, AGGRESSIVE_STOPPED_TRIM_RADAR_M, moving_stopped_gap_trim_scale, personality_follow_seconds,
+  AGGRESSIVE_STOPPED_TRIM_RADAR_M, moving_stopped_gap_trim_scale, personality_follow_seconds,
 )
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.scalar_clip import clip_float64

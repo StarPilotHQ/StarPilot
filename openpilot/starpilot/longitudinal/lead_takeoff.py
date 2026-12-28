@@ -6,7 +6,8 @@ This does not modify MPC costs, obstacles, trajectories or ordinary following.
 from dataclasses import dataclass
 import math
 
-from opendbc.car.ford.values import FORD_EV_CARS
+from opendbc.car.ford.values import CAR as FORD_CAR
+FORD_EV_CARS = frozenset((FORD_CAR.FORD_MUSTANG_MACH_E_MK1, FORD_CAR.FORD_F_150_LIGHTNING_MK1))
 from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.model_geometry import STANDSTILL_RELEASE_SPEED_MPS

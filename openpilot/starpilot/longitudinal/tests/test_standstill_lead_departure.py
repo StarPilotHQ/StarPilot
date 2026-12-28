@@ -15,7 +15,7 @@ from openpilot.starpilot.longitudinal.ioniq6_start import StartEvidence
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
 from openpilot.starpilot.longitudinal.takeoffs import TakeoffStart
 from openpilot.starpilot.longitudinal.tests.test_force_stop import frame as stop_frame
-from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import BASE, DRIVE, Frame as RuntimeFrame
+from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import DRIVE, Frame as RuntimeFrame
 
 
 def _launch_profile(extent: float, *, prefix_jitter: bool = False):

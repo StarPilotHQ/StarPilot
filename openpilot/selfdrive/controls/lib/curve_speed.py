@@ -1,7 +1,6 @@
 import math
 import numpy as np
 
-from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
 
 MAX_LAT_ACCEL = 2.8
 HEAVY_VEHICLE_LAT_ACCEL = 2.45

@@ -25,7 +25,7 @@ from openpilot.starpilot.conditional_mode.slower_lead import SlowerLeadDetector,
 from openpilot.starpilot.conditional_mode.stop import FORD_STOP_NAMES, StopFrame, StopLead, StopLightDetector, StopObservation
 from openpilot.starpilot.conditional_mode.turn_scene import committed_turn_scene
 from openpilot.starpilot.model_geometry import (
-  STANDSTILL_MODEL_PREFIX_NOISE_M as STANDSTILL_MODEL_PREFIX_NOISE_M, STANDSTILL_RELEASE_SPEED_MPS,
+  STANDSTILL_MODEL_PREFIX_NOISE_M as STANDSTILL_MODEL_PREFIX_NOISE_M,
   STANDSTILL_SPEED_NOISE_MPS, normalized_origin,
   standstill_clear_horizon as _standstill_clear_horizon, standstill_release_speed,
 )

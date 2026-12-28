@@ -85,6 +85,8 @@ _A_TOTAL_MAX_V = np.array([1.7, 3.2])
 _A_TOTAL_MAX_BP = np.array([20., 40.])
 _TAKEOFF_TOTAL_BP = np.array([0., 5., 10., 20., 40.])
 _TAKEOFF_TOTAL_MAX = np.array([3.5, 3.5, 3.5, 1.7, 3.2])
+_FORD_ICE_ACCEL_BP = np.array([0.0, 4.5, 9.0, 15.0, 25.0, 40.0])
+_FORD_ICE_ACCEL_VALS = np.array([1.35, 1.50, 1.40, 1.20, 0.95, 0.70])
 
 def get_max_accel(v_ego, faster_takeoffs=False, takeoff_max=TAKEOFF_ACCEL_MAX, *, takeoff_bp=(5., 10.)):
   max_accel = np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS)
@@ -276,16 +278,12 @@ class LongitudinalPlanner:
     faster_takeoffs = bool(faster_lead_takeoff and not model_y_no_lead_takeoff and not model_y_turn_takeoff and
                            not low_speed_turn_signal and not manual_turn_active)
     accel_ceiling = (ACCEL_MAX if self.ford_ice_accel_cap else TAKEOFF_ACCEL_MAX) if faster_takeoffs else ACCEL_MAX
-    ford_takeoff_bp = (8.0, 11.5) if (self.ford_ice_accel_cap and faster_takeoffs) else (5., 10.)
+    ford_takeoff_bp = (5., 10.)
     if low_speed_turn_signal:
       # Calm low-speed intersection turn launch (Route 2a Seg 9/13): never floor throttle into a signaled turn.
       accel_ceiling = min(accel_ceiling, 1.10)
-    if self.ford_ice_accel_cap and v_ego < 8.5:
-      # Progressive 1st-gear launch ceiling for Ford ICE transmissions (Route 4b Seg 1):
-      # eliminates violent +2.0 m/s^2 torque-converter lunges and 10R60 WOT 1st-gear lock while
-      # keeping 0-18 mph launches crisp (~1.50-1.60 m/s^2) and releasing full ACCEL_MAX in 2nd/3rd.
-      ford_launch_cap = float(np.interp(max(0.0, v_ego), [0.0, 2.5, 5.5, 8.5], [1.35, 1.50, 1.60, ACCEL_MAX]))
-      accel_ceiling = min(accel_ceiling, ford_launch_cap)
+    if self.ford_ice_accel_cap:
+      accel_ceiling = min(accel_ceiling, float(np.interp(max(0.0, v_ego), _FORD_ICE_ACCEL_BP, _FORD_ICE_ACCEL_VALS)))
     cruise_takeoff_max = accel_ceiling
     if self.max_accel_override is not None:
       accel_ceiling = min(accel_ceiling, self.max_accel_override)
@@ -956,7 +954,8 @@ class LongitudinalPlanner:
             v_ego - float(lead_one.vLead) <= 3.5 and
             abs(float(lead_one.yRel)) <= lead_y_limit and
             output_a_target_e2e > -1.8 and
-            model_horizon_m > float(lead_one.dRel) + max(20.0, 1.2 * v_ego)):
+            (model_horizon_m > float(lead_one.dRel) + max(20.0, 1.2 * v_ego) or
+             (float(lead_one.dRel) >= 75.0 and model_horizon_m >= max(100.0, 7.5 * v_ego)))):
           follow_s = float(self.mpc.params[0, 4])
           if math.isfinite(follow_s) and 0.5 <= follow_s <= 2.5:
             v_lead_f = max(0.0, float(lead_one.vLead))
@@ -1036,8 +1035,13 @@ class LongitudinalPlanner:
     if (self.force_stop_plan.forcing and self.output_should_stop and not reset_state and not self.fcw and
         0.05 < v_ego < 1.5 and self.force_stop_plan.tracked_distance_m <= 4.0 and
         not has_lead):
-      crawl_cmd = max(-0.90, min(a_prev, 0.0) - 1.5 * self.dt)
-      output_a_target = min(output_a_target, crawl_cmd)
+      model_msg = sm['modelV2']
+      model_reader = model_msg.as_reader() if hasattr(model_msg, 'as_reader') else model_msg
+      crawl_pos_x = model_reader.position.x
+      crawl_horizon_m = float(crawl_pos_x[-1]) if len(crawl_pos_x) and math.isfinite(float(crawl_pos_x[-1])) else 0.0
+      if not e2e_active or self.force_stop_plan.should_stop or crawl_horizon_m <= 4.5:
+        crawl_cmd = max(-0.90, min(a_prev, 0.0) - 1.5 * self.dt)
+        output_a_target = min(output_a_target, crawl_cmd)
     if faster_lead_takeoff:
       # Dom takeoff bypasses the standstill cruise slew, never its final bounds.
       takeoff_max = accel_ceiling if e2e_active else get_max_accel(
