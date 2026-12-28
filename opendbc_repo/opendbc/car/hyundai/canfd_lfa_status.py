@@ -273,7 +273,7 @@ class CANFDLfaStatus:
       self.sportage_retry_ns = 0
       return False
     if self.ev6_stock:
-      # A lane change can release camera steering long after EPS activation.
+      # The camera can release steering even on a straight road without a blinker.
       # Require a continuous handoff from a healthy request to neutral torque.
       if not active or not self.eps_active:
         self.ev6_request_ns = self.ev6_release_ns = 0
@@ -284,7 +284,7 @@ class CANFDLfaStatus:
           self.ev6_release_ns = self.observed_ns
         self.ev6_request_ns = 0
       elif self.ev6_release_ns and self._ownership_warning(body) and body[5:8] == b'\x01\x08\xf0':
-        if 120_000_000 <= self.camera_fault_since_ns - self.ev6_release_ns <= OWNERSHIP_RESPONSE_NS:
+        if 80_000_000 <= self.camera_fault_since_ns - self.ev6_release_ns <= OWNERSHIP_RESPONSE_NS:
           return True
       else:
         self.ev6_request_ns = self.ev6_release_ns = 0
