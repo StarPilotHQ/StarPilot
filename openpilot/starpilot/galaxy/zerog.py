@@ -238,6 +238,8 @@ def package(source, item):
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
     if item["port"].get("system"):
       changes[0] = "Complete StarPilot system build"
+      if mode := item["port"].get("safetyMode"):
+        changes.append("Registers a new Panda safety mode: " + mode)
       if native.zerog_system.MODULE_API in payload:
         changes.append("Handles local Galaxy requests while parked")
       changes.append("Can change startup, services, settings and driving behavior for every vehicle")
@@ -310,9 +312,11 @@ def catalog(host, project, branch, get, *, approval=None):
 
 def read_catalog(source, index, get):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 6 or not any(isinstance(m.get("port"), dict) and "safetyMode" in m["port"] for m in modules),
+          "New safety modes need catalog format 6")
   require(index["format"] >= 5 or not any(isinstance(m.get("port"), dict) and "system" in m["port"] for m in modules),
           "System packages need catalog format 5")
   require(index["format"] >= 4 or not any("depends" in m or "conflicts" in m for m in modules), "Package relationships need catalog format 4")

@@ -265,7 +265,7 @@ class TestSystemPackage(TestCase):
     entry.write_text('def handle(action, data):\n  return {"action": action, "data": data}\n')
     item["files"].append({"path": system.MODULE_API, "sha256": zg.digest(entry.read_bytes()), "size": entry.stat().st_size})
     # Give the child just the worker and its import dependencies.
-    for module in (system, source, native):
+    for module in (system, source, native, system.registry):
       dest = folder / Path(module.__file__).resolve().relative_to(Path.cwd())
       dest.parent.mkdir(parents=True, exist_ok=True)
       shutil.copyfile(module.__file__, dest)
@@ -291,3 +291,36 @@ class TestSystemPackage(TestCase):
       runtime.request_safe_mode(self.root)
       with self.assertRaisesRegex(ValueError, "not active"):
         native.module_request(request, lambda: True, self.root)
+
+  def test_new_mode_is_append_only_and_needs_its_own_test(self):
+    from openpilot.starpilot.software import zerog_registry as registry
+    mode = "intrepid"
+    header, test = registry.files(mode)
+    files = [header, test, registry.SCHEMA]
+    old = b"  enum SafetyModel {\n    silent @0;\n    noOutput @19;\n  }\n"
+    new = old.replace(b"  }", b"    intrepid @20;\n  }")
+    self.assertEqual(registry.number(mode, old, new), 20)
+    for broken in (new.replace(b"@20", b"@19"), new.replace(b"@20", b"@21"), new.replace(b"silent", b"renamed"), old):
+      with self.assertRaises(ValueError):
+        registry.number(mode, old, broken)
+    with self.assertRaises(ValueError):
+      registry.number(None, old, new)
+    for value in ("", "../mode", "1mode", "no_output", "Test"):
+      with self.assertRaises(ValueError):
+        registry.number(value, old, new)
+    pin = {registry.SCHEMA: "1" * 40}
+    registry.validate(mode, files, pin)
+    for paths, pins in ((files[1:], pin), (files[:1], pin), (files, {}), (files, {**pin, test: "2" * 40}),
+                        (files + [registry.TESTS + "test_defaults.py"], pin)):
+      with self.assertRaises(ValueError):
+        registry.validate(mode, paths, pins)
+    rule = {"safetyMode": mode, "system": True, "dashcam": True, "firmware": {"panda_h7": "a" * 64}, "platforms": ["DODGE_INTREPID_2003"]}
+    item = {"port": rule, "files": [{"path": p} for p in files], "experimental": True, "requires": pin}
+    self.assertEqual(native.validate_port(item), rule)
+    for fields in ({"safetyMode": None}, {"system": False}, {"firmware": {}}):
+      with self.assertRaises(ValueError):
+        native.validate_port(dict(item, port=dict(rule, **fields)))
+    with self.assertRaisesRegex(zg.Invalid, "format 6"):
+      zg.read_catalog({}, {"modules": [item], "format": 5}, None)
+    self.assertFalse(system.supported(registry.SAFETY + "safety.h", True))
+    self.assertFalse(system.supported(registry.SAFETY + "declarations.h", True))

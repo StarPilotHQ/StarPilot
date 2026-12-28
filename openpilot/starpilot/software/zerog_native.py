@@ -17,7 +17,7 @@ import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_payload, validate_text as validate_text
-from openpilot.starpilot.software import zerog_compat as compat, zerog_system
+from openpilot.starpilot.software import zerog_compat as compat, zerog_registry as registry, zerog_system
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
 DBC = "opendbc_repo/opendbc"
@@ -60,6 +60,9 @@ def validate_port(item):
   rule = item["port"]
   system = type(rule) is dict and rule.get("system") is True
   fields = {"platforms", "dashcam", "firmware"} | ({"system"} if system else set())
+  if system and "safetyMode" in rule:
+    fields.add("safetyMode")
+    require(type(rule["safetyMode"]) is str and bool(rule.get("firmware")), "A new safety mode requires Panda firmware")
   require(type(rule) is dict and set(rule) == fields, "Invalid external port")
   platforms = rule["platforms"]
   require(type(rule["dashcam"]) is bool and type(platforms) is list and len(platforms) <= 64 and
@@ -71,6 +74,7 @@ def validate_port(item):
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
+  registry.validate(rule.get("safetyMode"), paths, item.get("requires", {}))
   if not platforms:
     require(system and not rule["dashcam"] and not images and all(p.startswith((
       "openpilot/starpilot/ui/", "openpilot/starpilot/galaxy/", "openpilot/selfdrive/assets/", "openpilot/selfdrive/ui/",
@@ -192,7 +196,7 @@ def module_request(payload, allowed, root=ROOT):
     return result
 
 
-def preflight(platforms, dashcam, system=False, changed=()):
+def preflight(platforms, dashcam, system=False, changed=(), model=None):
   import opendbc
   import openpilot.starpilot.car
   overlay = Path.cwd() / "openpilot/starpilot/car"
@@ -222,11 +226,15 @@ def preflight(platforms, dashcam, system=False, changed=()):
   require(Path(opendbc.__file__).resolve().is_relative_to(Path.cwd() / DBC), "Wrong opendbc import")
   available = {c.platform for c in choices()}
   require(available and (platforms or system) and set(platforms) <= available, "The port did not register every vehicle")
+  uses_model = False
   for name in platforms:
     interface = interfaces[name]
     cp = interface.get_non_essential_params(name)
     require(name in PLATFORMS and cp.carFingerprint == name and cp.dashcamOnly == dashcam, "Unexpected vehicle configuration")
+    if model is not None:
+      uses_model |= any(config.safetyModel.raw == model for config in cp.safetyConfigs)
     interface(cp)
+  require(model is None or uses_model, "No declared vehicle selected the new safety mode")
 
 
 def safety_dependencies(repo, head, work, allowed):
@@ -249,12 +257,16 @@ def safety_dependencies(repo, head, work, allowed):
   return os.pathsep.join(paths)
 
 
-def safety_tests(files):
+def safety_tests(files, model=None):
   import unittest
   from opendbc.safety.tests.libsafety import libsafety_py
   require(Path(libsafety_py.__file__).resolve().is_relative_to(Path.cwd() / DBC), "Wrong safety test import")
   libsafety_py.load(libsafety_py._build_libsafety())
   tests = Path(DBC) / "safety/tests"
+  if model is not None:
+    safety = libsafety_py.libsafety
+    require(safety.set_safety_hooks(model, 0) == 0 and not safety.get_controls_allowed(), "New safety mode must start disarmed")
+    require(safety.set_safety_hooks(0, 0) == 0 and not safety.get_controls_allowed(), "Cannot restore silent mode")
   names = {"test_defaults"}
   for path in files:
     if path.startswith(DBC + "/safety/modes/"):
@@ -262,7 +274,7 @@ def safety_tests(files):
       matches = [f.stem for f in tests.glob("test_*.py") if stem == f.stem[5:] or stem.startswith(f.stem[5:] + "_")]
       require(matches, f"No release safety tests for {stem}")
       names.update(matches)
-  for name in sorted(names):
+  for name in sorted(names, key=lambda n: (n != "test_defaults", n)):
     module = "opendbc.safety.tests." + name
     suite = unittest.defaultTestLoader.loadTestsFromName(module)
     result = unittest.TextTestRunner(failfast=True).run(suite)
@@ -314,6 +326,8 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
         archive.extractall(dest, filter="data")
     accepts = zerog_system.supported if system else supported
+    mode = rule.get("safetyMode")
+    model = None
     for entry in item["files"]:
       name = entry["path"]
       if name.startswith("pictures/"):
@@ -329,6 +343,8 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
       validate_payload(name, raw)
+      if name == registry.SCHEMA:
+        model = registry.number(mode, path.read_bytes(), raw)
       if system and name in (BOARD_MAIN, zerog_system.MANAGER):
         zerog_system.check_replacement(name, path.read_bytes(), raw)
       elif name == BOARD_MAIN:
@@ -337,6 +353,8 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       path.write_bytes(raw)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", repo)),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "PARAMS_ROOT": str(work / "params")}
+    if mode:
+      registry.register(dest, mode, model)
     if system:
       env["PYTHONPATH"] = str(dest)
       env["STARPILOT_ZEROG_RELEASE"] = str(repo)
@@ -344,11 +362,12 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])]
     if system:
       check.append(json.dumps([f["path"] for f in item["files"] if f["path"].endswith(".py")]))
+      check.append(json.dumps(model))
     run_child(check, dest, env, allowed, 45)
     if rebuild:
       if images:
         deps = safety_dependencies(repo, head, work, allowed)
-        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps([f["path"] for f in item["files"]])],
+        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps([f["path"] for f in item["files"]]), json.dumps(model)],
                   dest, dict(env, PYTHONPATH=deps + os.pathsep + env["PYTHONPATH"], SAFETY_UBSAN_TRAP="1", TMPDIR=tmp), allowed, 300)
       if profile is None:
         from openpilot.common.hardware import HARDWARE
@@ -469,9 +488,9 @@ def confirm(root, slot, board_count=None):
 if __name__ == "__main__":
   if sys.argv[1] in ("check", "system"):
     system = sys.argv[1] == "system"
-    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), system, json.loads(sys.argv[4]) if system else ())
+    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), system, json.loads(sys.argv[4]) if system else (), json.loads(sys.argv[5]) if system else None)
   elif sys.argv[1] == "safety":
-    safety_tests(json.loads(sys.argv[2]))
+    safety_tests(json.loads(sys.argv[2]), json.loads(sys.argv[3]) if len(sys.argv) > 3 else None)
   elif sys.argv[1] == "boot":
     with compat.exclusive(ValueError):
       token = start_attempt(ROOT)

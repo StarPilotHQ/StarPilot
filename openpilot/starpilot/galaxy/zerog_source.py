@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+from openpilot.starpilot.software import zerog_registry as registry
+
 
 def git(repo, *args, env=None, data=None):
   return subprocess.run(["git", "--no-optional-locks", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null",
@@ -356,7 +358,7 @@ def build(repo, modules, target, output, *, run_build=False):
     return {**report, "output": str(output), "built": run_build}
 
 
-def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, system=False):
+def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, system=False, safety_mode=None):
   """Reduce one or more reviewed source layers to a single exact-release port."""
   from openpilot.starpilot.galaxy import zerog as zg
   from openpilot.starpilot.software import zerog_system
@@ -391,6 +393,8 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       raise ValueError("These paths require a separate build or a Panda profile: " + ", ".join(blocked))
     if staged("diff", "--cached", "--diff-filter=D", "--name-only", target, "--"):
       raise ValueError("An installable port cannot delete release files")
+    if safety_mode is not None and (not system or not profiles):
+      raise ValueError("Use --safety-mode with --system and --profile")
     spec.update(base=target, experimental=True, requires={})
     entries = []
     for path in paths:
@@ -399,6 +403,8 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
         spec["requires"][path] = row.split()[2].decode()
       raw = staged("show", ":" + path)
       validate_payload(path, raw)
+      if path == registry.SCHEMA:
+        registry.number(safety_mode, git(repo, "show", target + ":" + path), raw)
       if system and path in (BOARD_MAIN, zerog_system.MANAGER):
         zerog_system.check_replacement(path, git(repo, "show", target + ":" + path), raw)
       elif path == BOARD_MAIN:
@@ -409,12 +415,17 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       entries.append({"path": path, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
     if sum(e["size"] for e in entries) > (MAX_SYSTEM_SOURCE if system else MAX_SOURCE):
       raise ValueError("Combined port exceeds the device size limit")
+    registry.validate(safety_mode, paths, spec["requires"])
     manifest = dest / "module.json"
+    if safety_mode:
+      spec["port"] = {"safetyMode": safety_mode}
     manifest.write_bytes(zg.encode(spec))
     firmware = firmware_receipts(repo, dest, profiles, system=system) if profiles else {}
     spec.update(port={"platforms": platforms, "dashcam": dashcam, "firmware": firmware})
     if system:
       spec["port"]["system"] = True
+      if safety_mode:
+        spec["port"]["safetyMode"] = safety_mode
     zg.package({"host": "github", "project": "", "commit": target}, dict(spec, files=entries))
     manifest.write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n")
     dest.rename(output)
@@ -440,6 +451,13 @@ def firmware_receipts(repo, directory, profiles, *, system=False):
       archive.extractall(work, filter="data")
     shutil.rmtree(work / "panda/board/obj")
     files = directory / "files"
+    mode = manifest.get("port", {}).get("safetyMode")
+    if mode is not None:
+      header, test = registry.files(mode)
+      if not system or any((work / name).exists() or not (files / name).is_file() for name in (header, test)):
+        raise ValueError("New modes require a system build and new header and test files")
+      model = registry.number(mode, (work / registry.SCHEMA).read_bytes(), (files / registry.SCHEMA).read_bytes())
+      registry.register(work, mode, model)
     for path in files.rglob("*"):
       name = path.relative_to(files).as_posix()
       if path.is_symlink():
@@ -483,6 +501,7 @@ def main():
   pack.add_argument("--platform", action="append", default=[], help="Required for vehicle and firmware changes")
   pack.add_argument("--dashcam", action="store_true")
   pack.add_argument("--system", action="store_true", help="Rebuild the complete StarPilot runtime in a separate boot slot")
+  pack.add_argument("--safety-mode", help="Register a new safety mode in a system build")
   pack.add_argument("--profile", action="append", default=[])
   firmware = commands.add_parser("firmware")
   firmware.add_argument("module", type=Path)
@@ -492,7 +511,8 @@ def main():
     if args.action == "export":
       result = export(args.repo, args.base, args.revision, args.output, runtime_only=args.runtime_only)
     elif args.action == "pack-port":
-      result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile, system=args.system)
+      result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile,
+                         system=args.system, safety_mode=args.safety_mode)
     elif args.action == "firmware":
       result = firmware_receipts(args.repo, args.module, args.profiles)
     elif args.action in ("stage", "build"):

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from openpilot.starpilot.software import zerog_registry as registry
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, WEB_MANIFEST, check_board_startup, controller, development_file, generated, git, media_file
 
 # Bootstrap, recovery, updater and Panda verification always come from the release.
@@ -21,6 +22,8 @@ MANAGER = "openpilot/system/manager/manager.py"
 
 
 def supported(path, firmware):
+  if path.startswith(registry.TESTS):
+    return firmware and bool(re.fullmatch(r"test_[a-z][a-z0-9_]{0,47}[.]py", path.removeprefix(registry.TESTS)))
   if (not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]{0,79}", part) for part in path.split("/")) or
       path.startswith(PROTECTED) or generated(path) or development_file(path)):
     return False
