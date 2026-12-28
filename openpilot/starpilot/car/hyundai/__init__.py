@@ -31,7 +31,7 @@ def _carnival_parked(stock, recv, local=None):
   monitor = CarInterface(stock)
   parser = monitor.can_parsers[Bus.pt]
   start = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-  attempts = 50 if local is not None else 30  # Two 5 Hz frames before selecting the HEV takeover.
+  attempts = 50 if local is not None else 30  # Allow two consecutive 5 Hz motion frames.
   for _ in range(attempts):
     packets = [(p.log_mono_time_ns, p) for p in recv(True) if p.log_mono_time_ns > start]
     now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -61,9 +61,6 @@ def carnival_startup(cp, requested, recv=None):
     from openpilot.common.swaglog import cloudlog
     local_can = carnival_local_can(cp)
     if carnival_stock_hold().exists():
-      if local_can:
-        cloudlog.event("carnival_stock_fallback", reason="selective_takeover_unconfirmed")
-        return stock_copy(cp), False
       # OnroadCycleRequested splits the recording. The hold alone selects stock, even if the snapshot is missing.
       details = {}
       if cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
@@ -74,7 +71,10 @@ def carnival_startup(cp, requested, recv=None):
             details["request_state"] = snapshot
         except (OSError, ValueError, RecursionError):
           pass
-      cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
+      if local_can:
+        cloudlog.event("carnival_stock_fallback", reason="selective_takeover_unconfirmed", **details)
+      else:
+        cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
       return stock_copy(cp), False
     if (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 or local_can) and recv is not None:
       stock = stock_copy(cp)
