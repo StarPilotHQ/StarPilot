@@ -135,7 +135,7 @@ def test_native_planner_stopped_release_and_off_trajectory_equivalence(selected_
       assert enabled.output_a_target <= selected_cap
     if (native.output_should_stop and not enabled.output_should_stop and
         enabled.output_a_target > native.output_a_target and
-        enabled.output_a_target >= (.35 if selected_cap is None else selected_cap)):
+        enabled.output_a_target >= (.35 if selected_cap is None else min(.35, selected_cap) if family == 'toyota' else selected_cap)):
       released = True
   assert released  # Old partial port cannot release a stopped normal-ACC plan.
 
@@ -311,6 +311,26 @@ def test_maximum_breakaway_exception_is_exact_highlander_tss2(fingerprint, maxim
   lead = replace(frame().leads[0], distance=5., speed=1., acceleration=.5)
   selected = replace(frame(leads=(lead,), acceleration_max=3.5), maximum_breakaway=observed.maximum_breakaway)
   assert LeadTakeoff().step(True, selected, .2, False) == (3.5 if maximum else .25, False)
+
+
+@pytest.mark.parametrize('hybrid', [False, True])
+def test_gas_corolla_keeps_departure_floor_without_maximum_pulse(hybrid):
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR, ToyotaFlags
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  cp.openpilotLongitudinalControl = True
+  if hybrid:
+    cp.flags |= int(ToyotaFlags.HYBRID)
+  sm = NativeFrame()
+  sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
+  sm['carState'].vEgo, sm['carState'].standstill = 0., True
+  observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
+                     now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
+  assert observed is not None and observed.maximum_breakaway is hybrid
+  lead = replace(frame().leads[0], distance=5., speed=1., acceleration=.5)
+  selected = replace(frame(leads=(lead,), acceleration_max=3.5), maximum_breakaway=observed.maximum_breakaway)
+  assert LeadTakeoff().step(True, selected, .2, False) == (3.5 if hybrid else .25, False)
 
 
 def test_every_other_registered_platform_retains_maximum_breakaway():
