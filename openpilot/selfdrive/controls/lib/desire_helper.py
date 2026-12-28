@@ -1,3 +1,5 @@
+import math
+
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
@@ -10,6 +12,8 @@ LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
 NAV_COOLDOWN_NS = 6_000_000_000
+STATUS_HOLD_TIME = 0.5
+LANE_CHANGE_TAKEN_PROB = 0.5
 
 class DesireHelper:
   def __init__(self, policy: LaneChangePolicy | None = None):
@@ -29,6 +33,9 @@ class DesireHelper:
     self.nav_direction = 0
     self.nav_sample_ns = 0
     self.nav_resume_ns = 0
+    self.evidence_gap = math.inf
+    self.lane_change_peak = 0.0
+    self.retried = False
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -43,6 +50,14 @@ class DesireHelper:
             carstate.leftBlinker != carstate.rightBlinker and
             (self.lane_change_state == LaneChangeState.preLaneChange or
              (self.lane_change_state == LaneChangeState.off and not self.prev_one_blinker)))
+
+  def status(self, carstate, direction, automatic, engaged, evidence):
+    if carstate.leftBlindspot if direction == LaneChangeDirection.left else carstate.rightBlindspot:
+      return "blindspotBlocked"
+    if not (automatic and engaged):
+      return "manualRequired"
+    self.evidence_gap = 0. if evidence else self.evidence_gap + DT_MDL
+    return "waitingForDelay" if not self.auto_signal_blocked and self.evidence_gap <= STATUS_HOLD_TIME else "laneUnavailable"
 
   def nav_allowed(self, cs, direction, now_ns, *, confirmed=True):
     if (direction not in (-1, 1) or not self.policy.enabled or not cs.vEgo > max(LANE_CHANGE_SPEED_MIN, self.lane_change_speed()) or
@@ -63,6 +78,7 @@ class DesireHelper:
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     if not carstate.leftBlinker and not carstate.rightBlinker:
       self.lane_change_performed = False
+      self.retried = False
       self.auto_signal_blocked = False
       self.turn_signal_held = False
     elif turn_signal:
@@ -106,6 +122,8 @@ class DesireHelper:
         self.pre_lane_change_timer = 0.0
         # Initialize lane change direction to prevent UI alert flicker
         self.lane_change_direction = signal_direction
+        self.evidence_gap = math.inf
+        self.auto_status = self.status(carstate, signal_direction, automatic, engaged, auto_evidence)
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
@@ -130,10 +148,7 @@ class DesireHelper:
           self.pre_lane_change_timer = 0.0
         delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
         auto_ready = auto_allowed and auto_evidence and self.pre_lane_change_timer >= delay
-        if blindspot_detected:
-          self.auto_status = "blindspotBlocked"
-        elif automatic and engaged:
-          self.auto_status = "waitingForDelay" if auto_allowed and (auto_evidence or pause_for_width) else "laneUnavailable"
+        self.auto_status = self.status(carstate, self.lane_change_direction, automatic, engaged, auto_evidence or pause_for_width)
 
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
@@ -144,17 +159,26 @@ class DesireHelper:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
           self.pre_lane_change_timer = 0.0
+          self.lane_change_peak = 0.0
           if self.policy.one_per_signal:
             self.lane_change_performed = True
 
       elif self.lane_change_state == LaneChangeState.laneChangeStarting:
         self.lane_change_timer += DT_MDL
+        self.lane_change_peak = max(self.lane_change_peak, lane_change_prob)
 
         if lane_change_prob < 0.02 and self.lane_change_timer >= LANE_CHANGE_START_TIME:
           self.lane_change_timer = 0.0
+          # A request the model never took is left to the driver's own steering, once more on this signal.
+          if self.lane_change_peak < LANE_CHANGE_TAKEN_PROB:
+            self.auto_signal_blocked = True
+            if not self.retried:
+              self.retried = True
+              self.lane_change_performed = False
           if one_blinker and not route_turn and not (self.policy.one_per_signal and self.lane_change_performed):
             self.lane_change_state = LaneChangeState.preLaneChange
             self.lane_change_direction = self.get_lane_change_direction(carstate)
+            self.evidence_gap = math.inf
           else:
             self.lane_change_state = LaneChangeState.off
             self.lane_change_direction = LaneChangeDirection.none
