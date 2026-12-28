@@ -67,6 +67,7 @@ from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
+from openpilot.starpilot.lateral.signal_turn import forecast_turn
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
 from openpilot.starpilot.navigation.turn_reminder import TurnReminder, supported as turn_reminder_supported
@@ -827,6 +828,9 @@ def main(demo=False):
       if request and evidence == LaneEvidence.AVAILABLE and not marked_lane(modelv2_send.modelV2, request,
                                                                           runtime_lane_policy.minimum_lane_width_m):
         evidence = LaneEvidence.UNAVAILABLE
+      turn_ahead = not request and forecast_turn(modelv2_send.modelV2, direction)
+      if turn_ahead:
+        evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and
@@ -839,7 +843,7 @@ def main(demo=False):
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
-                navigation_turn=signal_turn or following_route,
+                navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
                                                                        corolla=navigation_turn.corolla),
                 turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla,
