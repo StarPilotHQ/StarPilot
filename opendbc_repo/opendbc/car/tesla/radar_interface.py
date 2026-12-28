@@ -20,7 +20,7 @@ def get_radar_can_parser(CP):
       (f'RadarPoint{i}_B', 16),
     ])
 
-  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 1)
+  return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 5 if CP.carFingerprint == CAR.TESLA_MODEL_S_HW3 else 1)
 
 
 class RadarInterface(RadarInterfaceBase):

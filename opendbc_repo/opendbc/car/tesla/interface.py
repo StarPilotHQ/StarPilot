@@ -23,6 +23,9 @@ class CarInterface(CarInterfaceBase):
     ret.brand = "tesla"
     if candidate == CAR.TESLA_MODEL_S_PREAP:
       return get_stock_params(ret)
+    if candidate == CAR.TESLA_MODEL_S_HW3:
+      from opendbc.car.tesla.raven import get_raven_params
+      return get_raven_params(ret, fingerprint, car_fw, alpha_long)
     if candidate == CAR.TESLA_MODEL_S_HW1:
       return get_hw1_params(ret, fingerprint, alpha_long)
 

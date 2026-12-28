@@ -14,6 +14,7 @@
 #include "opendbc/safety/modes/tesla.h"
 #include "opendbc/safety/modes/volvo_dispatch.h"
 #include "opendbc/safety/modes/tesla_hw1.h"
+#include "opendbc/safety/modes/tesla_raven.h"
 #include "opendbc/safety/modes/tesla_preap.h"
 #include "opendbc/safety/modes/gm.h"
 #include "opendbc/safety/modes/ford.h"
@@ -579,7 +580,8 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
         current_safety_param = 0;
         continue;
       }
-      if ((mode == SAFETY_TESLA) && (((param & ~(TESLA_HW1_FLAG | 257U)) != 0U) || ((param & TESLA_HW1_FLAG) && (param & 256U))) && !tesla_extended_param_valid(param)) {
+      const bool raven = (mode == SAFETY_TESLA) && ((param == TESLA_RAVEN) || (param == TESLA_RAVEN_PT) || (param == TESLA_RAVEN_PT_LONG));
+      if ((mode == SAFETY_TESLA) && !raven && (((param & ~(TESLA_HW1_FLAG | 257U)) != 0U) || ((param & TESLA_HW1_FLAG) && (param & 256U))) && !tesla_extended_param_valid(param)) {
         current_hooks = &nooutput_hooks;
         current_safety_mode = SAFETY_NOOUTPUT;
         current_safety_param = 0;
@@ -587,6 +589,9 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
       }
       current_hooks = ((mode == SAFETY_TESLA) && GET_FLAG(param, TESLA_HW1_FLAG)) ?
                       &tesla_hw1_hooks : safety_hook_registry[i].hooks;
+      if (raven) {
+        current_hooks = &tesla_raven_hooks;
+      }
       current_safety_mode = mode;
       current_safety_param = param;
       set_status = 0;  // set
