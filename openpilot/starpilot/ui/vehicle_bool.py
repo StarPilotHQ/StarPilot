@@ -8,7 +8,7 @@ VEHICLE_BOOL_KEYS = frozenset((*AEB_ICON_KEYS.values(),
                               MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
                               "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaFarRadarLead", "EarlyRadarLead",
                               "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
-                              "NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand",
+                              "NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand", "NavAutoDrive",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN")) | volvo_vehicle_settings.KEYS
@@ -64,6 +64,8 @@ def confirmation_question(request):
     return f"{verb} the cyan navigation path next drive? Steering and speed control stay unchanged."
   if request.key == "NavModelTurnCommand":
     return f"{verb} telling navigation driving models the next turn and its distance next drive? They slow more for turns with it."
+  if request.key == "NavAutoDrive":
+    return f"{verb} Nav Auto Drive next drive? With a route set, StarPilot steers through its turns, forks and exits."
   if request.key == "NavModelInputs":
     return f"{verb} Experimental Navigation? Navigation driving models get your route and next turn next drive. Other models are unchanged."
   if request.key in ("ToyotaFarRadarLead", "EarlyRadarLead"):

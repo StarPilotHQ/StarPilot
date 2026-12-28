@@ -1403,7 +1403,7 @@ def test_navigation_cue_reaches_the_onroad_card(tmp_path):
                               lastAthenaPingTime=NOW, maxTempC=65.6, thermalStatus=log.DeviceState.ThermalStatus.ok))
   ui.sm.put("carState", NS(vEgoCluster=8.0, vEgo=8.0, vCruiseCluster=80.0, canValid=True, canTimeout=False, gearShifter='drive',
                            standstill=False, leftBlinker=False, rightBlinker=False, leftBlindspot=False, rightBlindspot=False,
-                           gasPressed=False, brakePressed=False))
+                           gasPressed=False, brakePressed=False, steeringAngleDeg=0.0))
   envelope = messaging.new_message('starpilotNavigation').starpilotNavigation
   envelope.navigation = {'version': 2, 'enabled': True, 'status': 'guiding', 'controlValid': True, 'sessionId': 'session',
                          'revision': 'one', 'startedMonoTime': drive, 'frameMonoTime': NOW, 'locationMonoTime': NOW,

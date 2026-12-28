@@ -23,6 +23,7 @@ BOOL_DEFAULTS = {
   "NavHeadDisplay": False,
   "NavModelInputs": False,
   "NavModelTurnCommand": True,
+  "NavAutoDrive": False,
   "ToyotaEnhancedBsm": False,
   "ToyotaFarRadarLead": False,
   "EarlyRadarLead": False,

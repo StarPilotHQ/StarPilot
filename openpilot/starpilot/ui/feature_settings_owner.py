@@ -565,8 +565,13 @@ class FeatureSettingsOwner:
     cp = self.vehicle_params()
     return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None else None
 
+  def _nav_auto_drive_capability(self):
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if steering_capable(cp) else None
+
   def _apply_nav_head(self, request, key="NavHeadDisplay"):
-    capability = self._nav_head_capability if key == "NavHeadDisplay" else self._nav_model_capability
+    capability = {"NavHeadDisplay": self._nav_head_capability, "NavAutoDrive": self._nav_auto_drive_capability}.get(key, self._nav_model_capability)
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
 
@@ -1580,7 +1585,7 @@ class FeatureSettingsOwner:
       return self._apply_vehicle_preference(request, self._toyota_dash_gap_capability)
     if key in ("ToyotaFarRadarLead", "EarlyRadarLead") and request.capability and request.capability[-1] == key:
       return self._apply_vehicle_preference(request, self._far_lead_capability)
-    if key in ("NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand"):
+    if key in ("NavHeadDisplay", "NavModelInputs", "NavModelTurnCommand", "NavAutoDrive"):
       return self._apply_nav_head(request, key)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
