@@ -37,7 +37,7 @@ def hardware_supported(candidate, fingerprint, car_fw):
 def apply(cp):
   cp.flags |= int(ToyotaFlags.HYBRID | ToyotaFlags.LONG_FILTER | ToyotaFlags.RAISED_ACCEL_LIMIT)
   from opendbc.car.toyota import prius_retrofit_advert
-  cp.safetyConfigs[0].safetyParam = prius_retrofit_advert.LONG_WORD if cp.safetyConfigs[0].safetyParam & 0xFF == 73 else LONG_WORD
+  cp.safetyConfigs[0].safetyParam = prius_retrofit_advert.LONG_WORD if cp.safetyConfigs[0].safetyParam & 0xFF == 54 else LONG_WORD
   cp.openpilotLongitudinalControl = True
   cp.alphaLongitudinalAvailable = False
 

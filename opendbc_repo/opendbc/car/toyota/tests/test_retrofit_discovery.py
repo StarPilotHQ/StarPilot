@@ -33,7 +33,7 @@ def test_automatic_stock_retrofit_matches_explicit_profile(release, source):
   explicit = identify([rack()], release=release, forced=CAR.TOYOTA_PRIUS_RETROFIT)
   assert automatic.carFingerprint == CAR.TOYOTA_PRIUS_RETROFIT, 'PRIUS_RETROFIT_AUTO_IDENTITY'
   assert not automatic.dashcamOnly
-  assert automatic.safetyConfigs[0].safetyParam == 585
+  assert automatic.safetyConfigs[0].safetyParam == 566
   assert not automatic.openpilotLongitudinalControl
   assert automatic.pcmCruise
   assert not automatic.alphaLongitudinalAvailable

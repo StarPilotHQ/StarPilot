@@ -24,5 +24,5 @@ def test_retrofit_native_dsu_mirror_remains_stock(pedal, alpha, camera):
   cp = CarInterface.get_params(CAR.TOYOTA_PRIUS_RETROFIT, fp, fw, alpha, False, False)
   assert not dsu_bypass.hardware_supported(CAR.TOYOTA_PRIUS_RETROFIT, fp, fw)
   assert not cp.dashcamOnly and not cp.openpilotLongitudinalControl
-  assert cp.flags == int(ToyotaFlags.HYBRID) and cp.safetyConfigs[0].safetyParam == 585
+  assert cp.flags == int(ToyotaFlags.HYBRID) and cp.safetyConfigs[0].safetyParam == 566
   assert not cp.alphaLongitudinalAvailable and qualified(cp)
