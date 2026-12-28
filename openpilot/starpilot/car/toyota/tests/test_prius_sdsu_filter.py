@@ -64,12 +64,12 @@ def test_full_factory_cp_and_numeric_tunes(label):
   else:
     assert not prius_sdsu.configured(cp)
     if version == prius_sdsu.RETROFIT_EPS and hardware != 'none':
-      expected['safetyConfigs'][0]['safetyParam'] = 0xD049 if hardware == '2FF4' else 0x8049
+      expected['safetyConfigs'][0]['safetyParam'] = 0xD036 if hardware == '2FF4' else 0x8036
       expected['longitudinalActuatorDelay'] = pytest.approx(.05)
     assert cp.to_dict() == expected
     if version == prius_sdsu.RETROFIT_EPS and hardware != 'none':
-      assert cp.safetyConfigs[0].safetyParam == (0xD049 if hardware == '2FF4' else 0x8049)
-      assert CarState(cp).eps_torque_scale == .73
+      assert cp.safetyConfigs[0].safetyParam == (0xD036 if hardware == '2FF4' else 0x8036)
+      assert CarState(cp).eps_torque_scale == .54
 
 
 @pytest.mark.parametrize('bad', ('unknown_eps', 'unknown_camera', 'missing_eps', 'missing_camera',

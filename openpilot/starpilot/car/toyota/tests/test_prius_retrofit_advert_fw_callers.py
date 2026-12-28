@@ -1,4 +1,4 @@
-"""EPS73 actual factory/Card/SelfdriveD/Controls/C++/native cold callers."""
+"""EPS54 actual factory/Card/SelfdriveD/Controls/C++/native cold callers."""
 import struct
 import pytest
 from opendbc.car.toyota import prius_retrofit_advert as owner, prius_advert_filter
@@ -26,7 +26,7 @@ def test_eps73_advert_complete_firmware_actual_callers(candidate,stock,host_hear
     parser=host.CI.can_parsers[Bus.pt]
     assert isinstance(parser,prius_advert_filter.PriusAdvertCANParser)
     assert 0x2FF not in parser.message_states and 'SDSU' not in parser.vl
-    assert host.CI.CS.eps_torque_scale==.73
+    assert host.CI.CS.eps_torque_scale==.54
     assert host.CP.steerActuatorDelay==struct.unpack('<f',struct.pack('<f',.14))[0]
     assert host.CP.lateralTuning.torque.steeringAngleDeadzoneDeg==struct.unpack('<f',struct.pack('<f',.3))[0]
     assert owner.configured(host.CP)

@@ -1,9 +1,9 @@
-"""EPS73 Prius four-byte filter identity, independent of status and physical MAIN."""
+"""Prius TSS2 EPS (8965B47070, scale 54) four-byte filter identity, independent of status and physical MAIN."""
 from opendbc.car import structs
 from opendbc.car.toyota.values import CAR, ToyotaFlags
 
-LONG_WORD = 0xD049
-STOCK_WORD = 0xD249
+LONG_WORD = 0xD036
+STOCK_WORD = 0xD236
 WORDS = frozenset((LONG_WORD, STOCK_WORD))
 EPS_FIRMWARE = b'8965B47070' + bytes(6)
 CARS = (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT)

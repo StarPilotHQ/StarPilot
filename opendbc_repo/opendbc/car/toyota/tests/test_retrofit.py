@@ -17,7 +17,7 @@ class TestRetrofit(unittest.TestCase):
     from opendbc.car.toyota.prius_longitudinal import stopping_decel_rate
     for alpha in (False, True):
       cp = CarInterface.get_params(CAR.TOYOTA_PRIUS_RETROFIT, {0: {0x2FF: 4}, 1: {}, 2: {}}, [rack], alpha, False, False)
-      self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xD049)
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xD036)
       self.assertTrue(enabled(cp))
       self.assertFalse(cp.dashcamOnly)
       self.assertTrue(cp.openpilotLongitudinalControl)
@@ -29,14 +29,14 @@ class TestRetrofit(unittest.TestCase):
     automatic = CarInterface.get_params(CAR.TOYOTA_PRIUS, {0: {0x2FF: 4}, 1: {}, 2: {}}, [rack], False, False, False)
     self.assertTrue(enabled(automatic))
     self.assertEqual(automatic.carFingerprint, CAR.TOYOTA_PRIUS)
-    self.assertEqual(automatic.safetyConfigs[0].safetyParam, 0xD049)
+    self.assertEqual(automatic.safetyConfigs[0].safetyParam, 0xD036)
     self.assertFalse(automatic.flags & ToyotaFlags.TSS2)
     self.assertAlmostEqual(automatic.steerActuatorDelay, .14)
     from opendbc.car.toyota.prius_longitudinal import configured, prepare_stock
     self.assertTrue(prepare_stock(automatic))
     self.assertTrue(configured(automatic))
     self.assertFalse(enabled(automatic))
-    self.assertEqual(automatic.safetyConfigs[0].safetyParam, 0xD249)
+    self.assertEqual(automatic.safetyConfigs[0].safetyParam, 0xD236)
     self.assertFalse(automatic.openpilotLongitudinalControl)
     self.assertTrue(automatic.pcmCruise)
     self.assertTrue(prepare_stock(automatic))
@@ -96,7 +96,7 @@ class TestRetrofit(unittest.TestCase):
 
   def test_original_stock_contracts(self):
     for car, word, factor, friction in ((CAR.TOYOTA_MATRIX_RETROFIT, 856, 4.05, .10),
-                                        (CAR.TOYOTA_PRIUS_RETROFIT, 585, 1.60, .151515)):
+                                        (CAR.TOYOTA_PRIUS_RETROFIT, 566, 1.9726, .170968)):
       for alpha in (False, True):
         cp = params(car, alpha=alpha)
         self.assertEqual(cp.safetyConfigs[0].safetyParam, word)
@@ -120,7 +120,7 @@ class TestRetrofit(unittest.TestCase):
         self.assertTrue(cp.dashcamOnly)
         self.assertFalse(cp.openpilotLongitudinalControl)
         self.assertFalse(cp.alphaLongitudinalAvailable)
-        self.assertEqual(cp.safetyConfigs[0].safetyParam & 255, 88 if car == CAR.TOYOTA_MATRIX_RETROFIT else 73)
+        self.assertEqual(cp.safetyConfigs[0].safetyParam & 255, 88 if car == CAR.TOYOTA_MATRIX_RETROFIT else 54)
 
   def test_pedal_presence_without_takeover_keeps_original_stock_owner(self):
     for car in (CAR.TOYOTA_MATRIX_RETROFIT, CAR.TOYOTA_PRIUS_RETROFIT):
@@ -148,7 +148,7 @@ class TestRetrofit(unittest.TestCase):
     from opendbc.safety.tests.libsafety import libsafety_py
     safety = libsafety_py.libsafety
     for car, scale, dbc in ((CAR.TOYOTA_MATRIX_RETROFIT, 88, 'toyota_new_mc_pt_generated'),
-                            (CAR.TOYOTA_PRIUS_RETROFIT, 73, 'toyota_nodsu_pt_generated')):
+                            (CAR.TOYOTA_PRIUS_RETROFIT, 54, 'toyota_nodsu_pt_generated')):
       cp = params(car)
       packer = CANPackerSafety(dbc)
       safety.set_safety_hooks(CarParams.SafetyModel.toyota, cp.safetyConfigs[0].safetyParam)
