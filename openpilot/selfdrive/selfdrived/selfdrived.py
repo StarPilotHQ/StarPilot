@@ -98,6 +98,12 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 HKG_ANGLE_LIMIT_WARNING_DEG = 176.0
 HKG_ANGLE_LIMIT_WARNING_NS = 200_000_000
 
+def get_personality(params: Params, fallback: int = log.LongitudinalPersonality.standard) -> int:
+  """Ignore unknown enum values persisted by a branch with different personalities."""
+  personality = params.get("LongitudinalPersonality", return_default=True)
+  return personality if personality in LONGITUDINAL_PERSONALITY_MAP else fallback
+
+
 class SelfdriveD:
   def __init__(self, CP=None):
     self.params = Params()
@@ -275,7 +281,7 @@ class SelfdriveD:
     self.not_running_prev = None
     self.experimental_mode = False
     self.requested_experimental_mode = False
-    self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
+    self.personality = self._personality_param = get_personality(self.params)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
     self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
@@ -2722,7 +2728,7 @@ class SelfdriveD:
       self.departure_alert_settings = (self.params.get_bool("GreenLightAlert"), self.params.get_bool("LeadDepartingAlert"))
       self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
       self.refresh_saved_driving_mode(time.monotonic_ns())
-      personality = self.params.get("LongitudinalPersonality", return_default=True)
+      personality = get_personality(self.params, self._personality_param)
       if not self.toyota_dashboard_gap and personality != self._personality_param:
         self.personality = self._personality_param = personality
       time.sleep(0.1)
