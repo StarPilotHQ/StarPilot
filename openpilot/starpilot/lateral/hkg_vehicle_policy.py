@@ -82,6 +82,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_active = False
     self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
     self.ev6_curve_relief = 0.
+    self.ev6_road_path = FirstOrderFilter(0., .14, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
@@ -132,7 +133,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_hda1_weight = 0.
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
-      self.ev6_hda1_path.initialized = False
+      self.ev6_hda1_path.initialized = self.ev6_road_path.initialized = False
       self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
@@ -183,12 +184,17 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
           filtered = path.update(future)
+          # Respond earlier on secondary roads without changing the highway filter's history.
+          road = self.ev6_road_path.update(future)
+          if 15. < speed < 22.35:
+            blend = min(1., (speed - 15.) / 3., (22.35 - speed) / 1.85)
+            filtered += blend * float(np.clip(road - filtered, -.08, .08))
           # Smooth buildup without carrying a larger correction through an unwind or reversal.
           limited = min(max(filtered, 0.), future) if future >= 0. else max(min(filtered, 0.), future)
           correction = limited - future
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
-          path.initialized = False
+          path.initialized = self.ev6_road_path.initialized = False
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
       # Positive curvature is a right turn here. Fade the extra feedforward
       # as the bend tightens, preserving the bank-adjusted base and feedback.
