@@ -3,6 +3,8 @@
 #include "tools/replay/replay.h"
 #include "tools/replay/route.h"
 #include "tools/replay/filereader.h"
+#include "tools/replay/download_cache.h"
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -439,9 +441,43 @@ void test_decoder_reader_switch(const char *first, const char *second, bool no_h
   CHECK(inactive.expired());
 }
 
+// A caller-supplied cache belongs to the caller. The private replay cache
+// should disappear only after all readers have finished with it.
+void test_download_cache() {
+  const bool existing = getenv("COMMA_CACHE") != nullptr;
+  const std::string previous = existing ? getenv("COMMA_CACHE") : "";
+  unsetenv("COMMA_CACHE");
+
+  const auto root = std::filesystem::temp_directory_path();
+  std::filesystem::path path;
+  {
+    ReplayDownloadCache session;
+    REQUIRE(session.init(root.string()));
+    REQUIRE(getenv("COMMA_CACHE") != nullptr);
+    path = getenv("COMMA_CACHE");
+    REQUIRE(std::filesystem::equivalent(path.parent_path(), root));
+    REQUIRE(std::filesystem::is_directory(path));
+    std::ofstream(path / "segment") << "data";
+    {
+      ReplayDownloadCache other;
+      REQUIRE(other.init((path / "missing").string()));
+      REQUIRE(path == getenv("COMMA_CACHE"));
+    }
+    REQUIRE(std::filesystem::exists(path / "segment"));
+  }
+  REQUIRE(!std::filesystem::exists(path));
+  REQUIRE(getenv("COMMA_CACHE") == nullptr);
+
+  ReplayDownloadCache failed;
+  REQUIRE(!failed.init(path.string()));
+  REQUIRE(getenv("COMMA_CACHE") == nullptr);
+  if (existing) setenv("COMMA_CACHE", previous.c_str(), 1);
+}
+
 int main(int argc, char **argv) {
   return run_native_test([&]() {
     test_route_ranges();
+    test_download_cache();
     test_replay_recorder_only_service();
     test_local_sources();
     test_local_sources_reject_partial_locked_route();
