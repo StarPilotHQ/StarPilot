@@ -891,6 +891,95 @@ def test_road_name_waits_before_replacing_and_clears_when_empty(tmp_path):
     overlay.close()
 
 
+def test_map_preserves_literal_road_names_and_ellipses(tmp_path):
+  from openpilot.starpilot.ui import onroad_map
+  from openpilot.system.ui.lib.display_translation import translate_display
+
+  fonts = Mock()
+  drawn, measured = [], []
+  translations = {"Main": "Principal", "Main...": "Principal..."}
+
+  def measure(text, *_):
+    displayed = translate_display(text, translations, {})
+    measured.append((text, displayed))
+    return NS(width=len(displayed) * 12)
+
+  fonts.measure.side_effect = measure
+  fonts.draw.side_effect = lambda text, *_: drawn.append(translate_display(text, translations, {}))
+  overlay = MapOverlay(tmp_path, fonts=fonts)
+  try:
+    with patch.object(onroad_map.rl, 'draw_rectangle_rounded'), patch.object(onroad_map.rl, 'draw_rectangle_rounded_lines_ex'):
+      for name in ('Main', 'Main Street'):
+        overlay._track_name(name, 0.)
+        overlay._track_name(name, 2.)
+        overlay._draw_road_name(onroad_map.rl.Rectangle(0, 0, 132, 140))
+    assert drawn == ["Main", "Main..."]
+    assert all(original == displayed for original, displayed in measured)
+  finally:
+    overlay.close()
+
+
+def test_map_reuses_one_road_atlas_across_truncation_and_releases_it(tmp_path):
+  from openpilot.starpilot.ui import onroad_map
+  from openpilot.starpilot.ui.presentation import FontRole
+
+  fonts = Mock()
+  fonts.covers.return_value = False
+  fonts._headless_context = True
+  fonts.profile.font_scale = 1.16
+  fonts.measure.return_value = NS(width=70)
+  overlay = MapOverlay(tmp_path, fonts=fonts)
+  atlas = NS(texture=NS(id=2), glyphCount=2)
+  broad = NS(texture=NS(id=3), glyphCount=9)
+  drawn = []
+  rl = onroad_map.rl
+  try:
+    with patch.object(rl, 'load_font_ex', side_effect=[atlas, broad]) as load, \
+         patch.object(rl, 'get_font_default', return_value=NS(texture=NS(id=1))), \
+         patch.object(rl, 'set_texture_filter'), patch.object(rl, 'release_font_glyph_images'), \
+         patch.object(rl, 'rl_draw_render_batch_active'), patch.object(rl, 'unload_font') as release, \
+         patch.object(rl, 'measure_text_ex', side_effect=lambda font, text, *_: NS(x=len(text) * 16)), \
+         patch.object(rl, '_orig_draw_text_ex', side_effect=lambda font, text, *_: drawn.append((font, text)), create=True), \
+         patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'):
+      for i in range(2):
+        overlay._track_name('강남대로 20', 2. * i)
+      for width in (536, 140, 536):
+        overlay._draw_road_name(rl.Rectangle(0, 0, width, 220))
+      fonts.covers.assert_called_with("강남대로 20", FontRole.MEDIUM)
+      assert load.call_count == 2 and load.call_args.args[0].endswith('unifont.otf')
+      assert set(load.call_args.args[2]) == set(map(ord, '강남대로 20.?'))
+      assert drawn == [(broad, "강남대로 20"), (broad, "강남..."), (broad, "강남대로 20")]
+      assert not fonts.measure.called
+      release.assert_called_once_with(atlas)
+      overlay.close()
+      assert release.call_count == 2 and release.call_args.args[0] is broad
+  finally:
+    overlay.close()
+
+
+def test_map_rejects_missing_fonts_and_preserves_the_default(tmp_path):
+  from openpilot.starpilot.ui.onroad_map import rl
+
+  default = NS(texture=NS(id=1))
+  fonts = Mock()
+  fonts.covers.return_value = False
+  fonts.measure.return_value = NS(width=52)
+  overlay = MapOverlay(tmp_path, fonts=fonts)
+  try:
+    with patch.object(rl, 'load_font_ex', side_effect=[NS(texture=NS(id=0)), default]) as load, \
+         patch.object(rl, 'get_font_default', return_value=default), patch.object(rl, 'unload_font') as unload, \
+         patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'):
+      for name in ('A\u030angstro\u0308m', 'Main'):
+        overlay._track_name(name, 0.)
+        overlay._track_name(name, 2.)
+        overlay._draw_road_name(rl.Rectangle(0, 0, 400, 140))
+      assert [call.args[0] for call in fonts.draw.call_args_list] == ['Ångström', 'Main']
+      assert load.call_count == 2
+      unload.assert_not_called()
+  finally:
+    overlay.close()
+
+
 def test_map_feed_reports_maneuver_distance_and_road_name(monkeypatch):
   from openpilot.starpilot.ui.onroad_map import MapFeed
   clock = [100.0]
