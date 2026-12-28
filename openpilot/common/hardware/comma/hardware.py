@@ -235,7 +235,11 @@ class HardwareComma(HardwareBase):
       return Params().get_bool("GsmMetered")
     try:
       if network_type == NetworkType.wifi:
-        ssid = wpa_supplicant_cmd("STATUS").get("ssid", "")
+        status = wpa_supplicant_cmd("STATUS")
+        metered_id = status.get("id_str")
+        if metered_id in ("1", "2"):
+          return metered_id == "1"
+        ssid = status.get("ssid", "")
         if ssid:
           # wpa_supplicant escapes non-printable bytes as \xNN; NM keyfile stores ASCII SSIDs as a literal and others as a byte;byte; list
           ssid_bytes = ssid.encode().decode('unicode_escape').encode('latin-1')
