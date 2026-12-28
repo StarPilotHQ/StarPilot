@@ -130,6 +130,18 @@ class TestStockModelErrorState(unittest.TestCase):
       return fixture.model.run(fixture.bufs, fixture.transforms, fixture.inputs,
                                after_enqueue=lambda: fixture.events.append('callback'))
 
+  def test_debug_logits_are_copied_before_softmax(self):
+    from openpilot.selfdrive.modeld.parse_model_outputs import Parser, softmax
+    for legacy in (True, False):
+      f = self.fixture(legacy=legacy, chestnut=False, flag=0)
+      f.model.output_slices = {'desire_state': slice(None)}
+      f.model.outputs['outputs'].numpy = lambda: np.arange(8, dtype=np.float32)[None]
+      f.model.parser = Parser(ignore_missing=True)
+      with patch.dict(f.model.run.__globals__, SEND_RAW_PRED=True):
+        result = self.invoke(f)
+      np.testing.assert_array_equal(result['raw_pred'], np.arange(8, dtype=np.float32))
+      np.testing.assert_array_equal(result['desire_state'], softmax(np.arange(8, dtype=np.float32)[None]))
+
   def assert_preprocessing(self, fixture):
     np.testing.assert_array_equal(fixture.model.frames, [[1, 2, 3, 4], [1, 2, 3, 4]])
     np.testing.assert_array_equal(fixture.model.prev_desire, [0., 1.])
