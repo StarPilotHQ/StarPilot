@@ -16,7 +16,7 @@ from openpilot.starpilot.zerog import ROOT, read_state
 
 API = "openpilot/starpilot/zerog_api.json"
 BRAND = "openpilot/starpilot/ui/brand.py"
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(os.environ.get("STARPILOT_ZEROG_RELEASE") or Path(__file__).resolve().parents[3])
 
 
 @contextmanager
@@ -143,7 +143,9 @@ def check_revision(git, target, root=None):
     elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
       reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
     elif item["kind"] == "Port" and "port" in item:
-      if api.get("ExternalPort") != 1 or target != item["base"]:
+      if item["port"].get("system") and api.get("System") != 1:
+        reason, paths = "This release cannot boot a system package", []
+      elif api.get("ExternalPort") != 1 or target != item["base"]:
         reason, paths = "External port needs a build for this StarPilot revision", []
       else:
         reason, paths = dependencies(item, git, target)

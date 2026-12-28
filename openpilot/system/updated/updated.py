@@ -15,7 +15,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from openpilot.common.basedir import BASEDIR
+from openpilot.common.basedir import BASEDIR as RUNTIME_BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
@@ -43,6 +43,8 @@ OVERLAY_METADATA = os.path.join(STAGING_ROOT, "metadata")
 OVERLAY_MERGED = os.path.join(STAGING_ROOT, "merged")
 FINALIZED = os.path.join(STAGING_ROOT, "finalized")
 
+# The updater owns the release checkout even when manager is running from a ZeroG slot.
+BASEDIR = os.environ.get("STARPILOT_ZEROG_RELEASE", RUNTIME_BASEDIR)
 OVERLAY_INIT = Path(os.path.join(BASEDIR, ".overlay_init"))
 
 # do not allow to engage after this many hours onroad and this many routes

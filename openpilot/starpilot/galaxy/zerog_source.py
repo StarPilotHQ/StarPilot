@@ -129,9 +129,15 @@ def compatibility(paths, delta):
   return "No direct conflict found", []
 
 
-def export(repo, base, tip, output):
+def development_file(path):
+  return "/tests/" in path or Path(path).name.startswith("test_") or path.startswith("tools/diagnostics/")
+
+
+def export(repo, base, tip, output, *, runtime_only=False):
   base, tip = revision(repo, base), revision(repo, tip)
   paths = {p for p in changed(repo, base, tip) if not generated(p)}
+  excluded = sorted(p for p in paths if runtime_only and development_file(p))
+  paths.difference_update(excluded)
   if not paths:
     raise ValueError("No source changes. Generated firmware and build receipts are excluded.")
   if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", output.name):
@@ -150,9 +156,9 @@ def export(repo, base, tip, output):
     if not row.startswith((b"100644 blob ", b"100755 blob ")) or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", v) for v in p.split("/")):
       raise ValueError(f"Unsupported module file {p}")
     files.append((p, git(repo, "show", tip + ":" + p), row.startswith(b"100755")))
-  name = git(repo, "show", "-s", "--format=%s", tip).decode().strip()
+  name = git(repo, "log", "--no-walk", "--format=%s", tip).decode().strip()
   metadata = {"id": output.name, "name": name[:96], "version": "0.1.0", "description": name[:600], "base": base, "revision": tip,
-              "author": git(repo, "show", "-s", "--format=%an", tip).decode().strip(), "deleted": deleted}
+              "author": git(repo, "log", "--no-walk", "--format=%an", tip).decode().strip(), "deleted": deleted}
   if requires:
     metadata["requires"] = requires
   output.mkdir(parents=True)
@@ -163,7 +169,8 @@ def export(repo, base, tip, output):
     if executable:
       path.chmod(0o755)
   (output / "module.json").write_text(json.dumps(metadata, indent=2) + "\n")
-  return {"module": output.name, "files": len(files), "deleted": deleted, "base": base, "revision": tip}
+  return {"module": output.name, "files": len(files), "deleted": deleted, "base": base, "revision": tip,
+          **({"developmentOnly": excluded} if runtime_only else {})}
 
 
 def compose(repo, modules, target, output, *, checkout=None):
@@ -277,10 +284,11 @@ def build(repo, modules, target, output, *, run_build=False):
     return {**report, "output": str(output), "built": run_build}
 
 
-def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles):
+def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, system=False):
   """Reduce one or more reviewed source layers to a single exact-release port."""
   from openpilot.starpilot.galaxy import zerog as zg
-  from openpilot.starpilot.software.zerog_native import MAX_SOURCE, supported
+  from openpilot.starpilot.software import zerog_system
+  from openpilot.starpilot.software.zerog_native import MAX_SOURCE, MAX_SYSTEM_SOURCE, supported
   spec = zg.decode(metadata.read_bytes())
   if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
       spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "settings", "channel", "requiredProvider", "depends", "conflicts"}):
@@ -305,7 +313,8 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles):
     staged("read-tree", target)
     staged("apply", "--cached", "--whitespace=nowarn", str(patch.absolute()))
     paths = staged("diff", "--cached", "--name-only", "--no-renames", "-z", target, "--").decode().split("\0")[:-1]
-    blocked = [p for p in paths if not supported(p, bool(profiles))]
+    allowed = zerog_system.supported if system else supported
+    blocked = [p for p in paths if not allowed(p, bool(profiles))]
     if blocked:
       raise ValueError("These paths require a separate build or a Panda profile: " + ", ".join(blocked))
     if staged("diff", "--cached", "--diff-filter=D", "--name-only", target, "--"):
@@ -318,25 +327,29 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles):
         spec["requires"][path] = row.split()[2].decode()
       raw = staged("show", ":" + path)
       validate_text(path, raw)
-      if path == BOARD_MAIN:
+      if system and path in (BOARD_MAIN, zerog_system.MANAGER):
+        zerog_system.check_replacement(path, git(repo, "show", target + ":" + path), raw)
+      elif path == BOARD_MAIN:
         check_board_startup(git(repo, "show", target + ":" + path), raw)
       out = dest / "files" / path
       out.parent.mkdir(parents=True, exist_ok=True)
       out.write_bytes(raw)
       entries.append({"path": path, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
-    if sum(e["size"] for e in entries) > MAX_SOURCE:
+    if sum(e["size"] for e in entries) > (MAX_SYSTEM_SOURCE if system else MAX_SOURCE):
       raise ValueError("Combined port exceeds the device size limit")
     manifest = dest / "module.json"
     manifest.write_bytes(zg.encode(spec))
-    firmware = firmware_receipts(repo, dest, profiles) if profiles else {}
+    firmware = firmware_receipts(repo, dest, profiles, system=system) if profiles else {}
     spec.update(port={"platforms": platforms, "dashcam": dashcam, "firmware": firmware})
+    if system:
+      spec["port"]["system"] = True
     zg.package({"host": "github", "project": "", "commit": target}, dict(spec, files=entries))
     manifest.write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n")
     dest.rename(output)
     return {**report, "port": spec["port"], "files": len(entries), "output": str(output)}
 
 
-def firmware_receipts(repo, directory, profiles):
+def firmware_receipts(repo, directory, profiles, *, system=False):
   """Build from a local developer checkout. Never run module build scripts."""
   import io
   import shutil
@@ -344,6 +357,9 @@ def firmware_receipts(repo, directory, profiles):
   from openpilot.starpilot.software.zerog_native import DBC, build_panda, supported, valid_profile
   base = revision(repo, "HEAD")
   manifest = json.loads((directory / "module.json").read_bytes())
+  from openpilot.starpilot.software import zerog_system
+  system = system or manifest.get("port", {}).get("system") is True
+  allowed = zerog_system.supported if system else supported
   if manifest["base"] != base or not profiles or not all(valid_profile(name) for name in profiles):
     raise ValueError("Check out the module's exact StarPilot base and specify supported Panda profiles")
   with tempfile.TemporaryDirectory() as tmp:
@@ -358,10 +374,10 @@ def firmware_receipts(repo, directory, profiles):
         raise ValueError("Unsupported link in module")
       if not path.is_file() or name.startswith("pictures/"):
         continue
-      if not supported(name, True):
+      if not allowed(name, True):
         raise ValueError(f"Unsupported native source file {name}")
       if name == BOARD_MAIN:
-        check_board_startup((work / name).read_bytes(), path.read_bytes())
+        (zerog_system.check_board if system else check_board_startup)((work / name).read_bytes(), path.read_bytes())
         shutil.copyfile(path, work / name)
       elif name.startswith(DBC + "/safety/"):
         shutil.copyfile(path, work / name)
@@ -379,6 +395,7 @@ def main():
   create.add_argument("base")
   create.add_argument("revision")
   create.add_argument("output", type=Path)
+  create.add_argument("--runtime-only", action="store_true", help="List tests and diagnostic tools separately and leave them in the source repo")
   for action in ("compose", "stage", "build"):
     command = commands.add_parser(action)
     command.add_argument("target")
@@ -393,6 +410,7 @@ def main():
   pack.add_argument("--output", type=Path, required=True)
   pack.add_argument("--platform", action="append", required=True)
   pack.add_argument("--dashcam", action="store_true")
+  pack.add_argument("--system", action="store_true", help="Rebuild the complete StarPilot runtime in a separate boot slot")
   pack.add_argument("--profile", action="append", default=[])
   firmware = commands.add_parser("firmware")
   firmware.add_argument("module", type=Path)
@@ -400,9 +418,9 @@ def main():
   args = parser.parse_args()
   try:
     if args.action == "export":
-      result = export(args.repo, args.base, args.revision, args.output)
+      result = export(args.repo, args.base, args.revision, args.output, runtime_only=args.runtime_only)
     elif args.action == "pack-port":
-      result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile)
+      result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile, system=args.system)
     elif args.action == "firmware":
       result = firmware_receipts(args.repo, args.module, args.profiles)
     elif args.action in ("stage", "build"):

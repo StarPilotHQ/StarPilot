@@ -16,12 +16,13 @@ import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_text
-from openpilot.starpilot.software import zerog_compat as compat
+from openpilot.starpilot.software import zerog_compat as compat, zerog_system
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
 DBC = "opendbc_repo/opendbc"
 PROVIDER_MESSAGE = "Requires Konik. Select it in Data & Connections, then reboot while parked before enabling this module."
 MAX_SOURCE = 8 * 1024 * 1024
+MAX_SYSTEM_SOURCE = 32 * 1024 * 1024
 
 
 def require(condition, message):
@@ -56,7 +57,9 @@ def summary(state):
 
 def validate_port(item):
   rule = item["port"]
-  require(type(rule) is dict and set(rule) == {"platforms", "dashcam", "firmware"}, "Invalid external port")
+  system = type(rule) is dict and rule.get("system") is True
+  fields = {"platforms", "dashcam", "firmware"} | ({"system"} if system else set())
+  require(type(rule) is dict and set(rule) == fields, "Invalid external port")
   platforms = rule["platforms"]
   require(type(rule["dashcam"]) is bool and type(platforms) is list and 0 < len(platforms) <= 64 and
           all(type(v) is str and re.fullmatch(r"[A-Z0-9_]{1,96}", v) for v in platforms) and
@@ -67,8 +70,9 @@ def validate_port(item):
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
-  require(paths and all(supported(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
-  require(all(p in item.get("requires", {}) for p in paths if controller(p) or p == BOARD_MAIN),
+  accepts = zerog_system.supported if system else supported
+  require(paths and all(accepts(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
+  require(all(p in item.get("requires", {}) for p in paths if p == BOARD_MAIN or (not system and controller(p))),
           "Pin each shared controller and board startup file to the release")
   return rule
 
@@ -114,7 +118,8 @@ def check_slot(root, item):
   slot = item["slot"]
   require(re.fullmatch("[a-f0-9]{64}", slot), "Invalid port slot")
   folder = root / "ports" / slot
-  require(folder.is_dir() and not folder.is_symlink() and tree_digest(folder) == slot, "Port files changed or are missing")
+  checksum = zerog_system.digest if rule.get("system") else tree_digest
+  require(folder.is_dir() and not folder.is_symlink() and checksum(folder) == slot, "Port files changed or are missing")
   reader = compat.local_reader(compat.REPO)
   if "port" in item:
     require(reader("rev-parse", "HEAD").strip() == item["base"], "StarPilot changed. Rebuild the port for this version.")
@@ -145,14 +150,14 @@ def run_child(args, cwd, env, allowed, timeout):
           process.wait()
 
 
-def preflight(platforms, dashcam):
+def preflight(platforms, dashcam, system=False):
   import opendbc
   import openpilot.starpilot.car
   overlay = Path.cwd() / "openpilot/starpilot/car"
   if overlay.is_dir():
     openpilot.starpilot.car.__path__.insert(0, str(overlay))
   controllers = Path.cwd() / "openpilot/selfdrive"
-  if controllers.is_dir():
+  if controllers.is_dir() and not system:
     from importlib import import_module
     from openpilot.selfdrive import use_controller_paths
     use_controller_paths(Path.cwd())
@@ -163,6 +168,11 @@ def preflight(platforms, dashcam):
       require(Path(module.__file__).resolve() == path, "Wrong controller import")
       if "/lib/" not in name:
         require(callable(getattr(module, "main", None)), "Controller is missing its main function")
+  if system:
+    from openpilot.common.basedir import BASEDIR
+    require(Path(BASEDIR).resolve() == Path.cwd(), "Wrong StarPilot runtime import")
+    from openpilot.system.manager import manager
+    require(Path(manager.__file__).resolve() == Path.cwd() / zerog_system.MANAGER and callable(manager.main), "Wrong manager import")
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.values import PLATFORMS
   from openpilot.starpilot.vehicle_selection import choices
@@ -239,11 +249,14 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
   else:
     require(tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
   images = rule.get("firmware", {})
-  rebuild = rebuild or bool(images)
-  require(not item.get("deleted") and item["size"] <= MAX_SOURCE, "Unsupported port size or deletions")
+  system = rule.get("system", False)
+  rebuild = (rebuild and not system) or bool(images)
+  require(not item.get("deleted") and item["size"] <= (MAX_SYSTEM_SOURCE if system else MAX_SOURCE), "Unsupported port size or deletions")
   ports = root / "ports"
   ports.mkdir(mode=0o700, exist_ok=True)
   require(not ports.is_symlink() and shutil.disk_usage(ports).free > 256 * 1024**2, "Free at least 256 MB before building")
+  if system:
+    require(shutil.disk_usage(ports).free > 6 * 1024**3, "Free at least 6 GB before building a system package")
   with tempfile.TemporaryDirectory(dir=ports) as tmp:
     work = Path(tmp)
     dest = work / "slot"
@@ -252,15 +265,20 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     trees.extend(f["path"] for f in item["files"] if controller(f["path"]))
     if any(f["path"].startswith("openpilot/starpilot/car/") for f in item["files"]):
       trees.append("openpilot/starpilot/car")
-    with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
-      archive.extractall(dest, filter="data")
+    if system:
+      zerog_system.checkout(repo, head, dest, work)
+    else:
+      with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
+        archive.extractall(dest, filter="data")
+    accepts = zerog_system.supported if system else supported
     for entry in item["files"]:
       name = entry["path"]
       if name.startswith("pictures/"):
         continue
-      require(supported(name, bool(images)) and ("port" in item or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
+      require(accepts(name, bool(images)) and ("port" in item or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
               "Unsupported native file")
       path = dest / name
+      require(path.resolve() == dest.resolve() / name, "Port cannot replace or follow a link")
       require(not path.exists() or name in item["requires"], "Port must pin each file it replaces")
       if name in item["requires"]:
         require(path.is_file() and reader("rev-parse", head + ":" + name).strip() == item["requires"][name],
@@ -268,13 +286,19 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
       validate_text(name, raw)
-      if name == BOARD_MAIN:
+      if system and name in (BOARD_MAIN, zerog_system.MANAGER):
+        zerog_system.check_replacement(name, path.read_bytes(), raw)
+      elif name == BOARD_MAIN:
         check_board_startup(path.read_bytes(), raw)
       path.parent.mkdir(parents=True, exist_ok=True)
       path.write_bytes(raw)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", repo)),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "PARAMS_ROOT": str(work / "params")}
-    run_child([sys.executable, "-B", "-m", __name__, "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])],
+    if system:
+      env["PYTHONPATH"] = str(dest)
+      env["STARPILOT_ZEROG_RELEASE"] = str(repo)
+      zerog_system.build(dest, env, allowed, run_child)
+    run_child([sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])],
               dest, env, allowed, 45)
     if rebuild:
       if images:
@@ -295,17 +319,21 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       for key in images:
         name = key + ".bin.signed"
         (dest / "panda/board/obj" / name).rename(work / name)
-      shutil.rmtree(dest / "panda")
+      if system:
+        shutil.rmtree(dest / "panda/board/obj")
+      else:
+        shutil.rmtree(dest / "panda")
       if images:
         (dest / "panda/board/obj").mkdir(parents=True)
-        (dest / "openpilot/selfdrive/pandad").mkdir(parents=True)
+        (dest / "openpilot/selfdrive/pandad").mkdir(parents=True, exist_ok=True)
         for key in images:
           name = key + ".bin.signed"
           (work / name).rename(dest / "panda/board/obj" / name)
-      (dest / "upstream-sync.json").unlink()
+      if not system:
+        (dest / "upstream-sync.json").unlink()
     require(allowed() and reader("rev-parse", "HEAD").strip() == head, "StarPilot or parked state changed during installation")
     item["tree"] = tree
-    item["slot"] = tree_digest(dest)
+    item["slot"] = zerog_system.digest(dest) if system else tree_digest(dest)
     item["platforms"] = rule["platforms"]
     path = ports / item["slot"]
     if path.exists():
@@ -394,8 +422,8 @@ def confirm(root, slot, board_count=None):
 
 
 if __name__ == "__main__":
-  if sys.argv[1] == "check":
-    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]))
+  if sys.argv[1] in ("check", "system"):
+    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), sys.argv[1] == "system")
   elif sys.argv[1] == "safety":
     safety_tests(json.loads(sys.argv[2]))
   elif sys.argv[1] == "boot":
@@ -405,6 +433,7 @@ if __name__ == "__main__":
       if token:
         item = selected(read_state(ROOT)) if active else None
         if item and item["slot"] == active.name:
-          print(token, active.name, "panda" if item.get("port", {}).get("firmware") else "release")
+          port = item.get("port", {})
+          print(token, active.name, "panda" if port.get("firmware") else "release", "system" if port.get("system") else "overlay")
         else:
           print(token)

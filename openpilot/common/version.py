@@ -140,6 +140,12 @@ def build_metadata_from_dict(build_metadata: dict) -> BuildMetadata:
 
 
 def get_build_metadata(path: str = BASEDIR) -> BuildMetadata:
+  release = os.environ.get("STARPILOT_ZEROG_RELEASE")
+  if release and path == BASEDIR and release != BASEDIR:
+    metadata = get_build_metadata(release)
+    metadata.openpilot.is_dirty = True
+    metadata.openpilot.build_style = "zerog"
+    return metadata
   build_metadata_path = pathlib.Path(path) / BUILD_METADATA_FILENAME
 
   if build_metadata_path.exists():

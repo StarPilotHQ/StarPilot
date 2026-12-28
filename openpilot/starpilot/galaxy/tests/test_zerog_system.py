@@ -1,0 +1,180 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, mock
+
+from openpilot.starpilot import zerog as runtime
+from openpilot.starpilot.galaxy import zerog as zg, zerog_source as source
+from openpilot.starpilot.software import zerog_compat as compat, zerog_native as native, zerog_system as system
+
+
+class TestSystemPackage(TestCase):
+  def setUp(self):
+    tmp = TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.dir = Path(tmp.name)
+    self.root = self.dir / "state"
+    self.root.mkdir()
+    self.repo = self.dir / "repo"
+    self.repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    self.enterContext(mock.patch.dict(os.environ, dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"), clear=True))
+    self.enterContext(mock.patch.object(compat, "REPO", self.repo))
+    self.name = "openpilot/common/params_keys.h"
+    self.extra = "openpilot/cereal/custom.capnp"
+    for path in (self.name, self.extra, "opendbc_repo/opendbc/car/values.py", "prebuilt", "prebuilt.json"):
+      file = self.repo / path
+      file.parent.mkdir(parents=True, exist_ok=True)
+      file.write_text("original\n")
+    source.git(self.repo, "init", "-q")
+    source.git(self.repo, "add", ".")
+    tree = source.git(self.repo, "write-tree").decode().strip()
+    self.base = source.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                           "commit-tree", tree, "-m", "Fixture").decode().strip()
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", self.base)
+    self.index = (self.repo / ".git/index").read_bytes()
+    self.layer = self.dir / "layer"
+    for name in (self.name, self.extra):
+      file = self.layer / "files" / name
+      file.parent.mkdir(parents=True, exist_ok=True)
+      file.write_text("changed\n")
+    (self.layer / "module.json").write_text(json.dumps({"base": self.base}))
+    self.meta = self.dir / "metadata"
+    self.meta.write_bytes(zg.encode({"id": "port", "name": "Port", "description": "Test", "author": "Test", "version": "1.0.0"}))
+    self.out = self.dir / "port"
+
+  def tearDown(self):
+    self.assertEqual((self.repo / ".git/index").read_bytes(), self.index)
+    self.assertEqual((self.repo / self.name).read_text(), "original\n")
+
+  def package(self):
+    source.pack_port(self.repo, [self.layer], self.out, self.meta, ["DODGE_INTREPID_2003"], True, [], system=True)
+    item = json.loads((self.out / "module.json").read_bytes())
+    item["files"] = [{"path": n, "size": 8, "sha256": zg.digest(b"changed\n")} for n in (self.name, self.extra)]
+    index = {"format": 4, "name": "Test", "modules": [item]}
+    src = {"host": "github", "project": "owner/ZeroG", "commit": "a" * 40, "branch": "main"}
+    with self.assertRaisesRegex(zg.Invalid, "format 5"):
+      zg.read_catalog(src, index, None)
+    row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
+    return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+
+  def test_packing_and_system_consent(self):
+    with self.assertRaisesRegex(ValueError, "separate build"):
+      source.pack_port(self.repo, [self.layer], self.out, self.meta, ["DODGE_INTREPID_2003"], True, [])
+    self.assertFalse(self.out.exists())
+    item = self.package()
+    self.assertTrue(item["port"]["system"])
+    self.assertEqual(set(item["requires"]), {self.name, self.extra})
+    data = {"port": item["manifest"], "experimental": True}
+    with self.assertRaisesRegex(zg.Invalid, "complete system"):
+      zg.confirm_release(data, item, True)
+    data["system"] = item["manifest"]
+    with self.assertRaisesRegex(zg.Invalid, "direct local"):
+      zg.confirm_release(data, item, False)
+    zg.confirm_release(data, item, True)
+    for v in (False, 1, None, "true"):
+      with self.assertRaises(ValueError):
+        native.validate_port(dict(item, port=dict(item["port"], system=v)))
+
+  def test_export_separates_tests_without_hiding_runtime_changes(self):
+    test = "openpilot/common/tests/test_package.py"
+    for path in (test, self.name):
+      f = self.repo / path
+      f.parent.mkdir(parents=True, exist_ok=True)
+      f.write_text("changed\n")
+    private = dict(os.environ, GIT_INDEX_FILE=str(self.dir / "private.index"))
+    source.git(self.repo, "read-tree", self.base, env=private)
+    source.git(self.repo, "add", test, self.name, env=private)
+    tree = source.git(self.repo, "write-tree", env=private).decode().strip()
+    tip = source.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit-tree", tree, "-p", self.base, "-m", "Test").decode().strip()
+    (self.repo / self.name).write_text("original\n")
+    report = source.export(self.repo, self.base, tip, self.out, runtime_only=True)
+    self.assertEqual(report["developmentOnly"], [test])
+    self.assertEqual((self.out / "files" / self.name).read_text(), "changed\n")
+    self.assertFalse((self.out / "files" / test).exists())
+    self.assertTrue((self.repo / test).exists())
+
+  def test_system_update_needs_the_same_base_and_api(self):
+    item = self.package()
+    native.write_state(self.root, {"sources": [], "installed": [item], "active": {}})
+    api = {"Port": 1, "ExternalPort": 1}
+    def reader(cmd, *args):
+      if cmd == "rev-parse":
+        return args[-1].split("^")[0]
+      if cmd == "ls-tree" and args[-1] in (compat.API, compat.BRAND):
+        return "100644 blob 123" if args[-1] == compat.API else ""
+      if cmd == "show":
+        return json.dumps(api)
+      return compat.local_reader(self.repo)(cmd, *args)
+    for target, reason in [(self.base, "cannot boot"), ("b" * 40, "needs a build")]:
+      with self.assertRaisesRegex(ValueError, "incompatible"):
+        compat.check_revision(reader, target, self.root)
+      blocked = compat.blocked(self.root, runtime.read_state(self.root))
+      self.assertIn(reason, blocked["conflicts"][0]["reason"])
+      api["System"] = 1
+    compat.check_revision(reader, self.base, self.root)
+    self.assertIsNone(compat.blocked(self.root, runtime.read_state(self.root)))
+
+  def test_stage_isolation_and_rollback(self):
+    item = self.package()
+    with mock.patch.object(native, "run_child") as run, mock.patch.object(native.shutil, "disk_usage", return_value=mock.Mock(free=10**10)):
+      with self.assertRaisesRegex(ValueError, "Incomplete system build"):
+        native.stage(self.root, item, lambda *_: b"changed\n", lambda: True)
+      self.assertFalse(list((self.root / "ports").iterdir()))
+      self.assertEqual([c.args[0][-5] for c in run.call_args_list], ["-c", "-j2"])
+      run.reset_mock()
+      with mock.patch.object(system, "build"):
+        native.stage(self.root, item, lambda *_: b"changed\n", lambda: True)
+      self.assertEqual(run.call_args.args[0][4], "system")
+    folder = self.root / "ports" / item["slot"]
+    self.assertEqual((folder / self.name).read_text(), "changed\n")
+    self.assertFalse((folder / "prebuilt").exists())
+    self.assertFalse((folder / ".git").exists())
+    native.write_state(self.root, {"sources": [], "installed": [item], "active": {}})
+    self.assertEqual(native.activate(self.root), folder)
+    self.assertIsNone(native.activate(self.root))
+    self.assertFalse(runtime.read_state(self.root)["installed"][0]["enabled"])
+    (folder / self.name).write_text("corruption")
+    with self.assertRaisesRegex(ValueError, "changed"):
+      native.check_slot(self.root, item)
+
+  def test_reserved_files_links_and_running_slot(self):
+    for p in ["openpilot/starpilot/galaxy/zerog.py", "openpilot/starpilot/software/zerog_system.py",
+              "openpilot/system/updated/updated.py", "openpilot/selfdrive/pandad/panda_safety.cc", "openpilot/system/ui/text.py",
+              "panda/board/bootstub.c", "openpilot/cereal/gen/cpp/log.capnp.h", "openpilot/../file.py", "openpilot/lib.so"]:
+      self.assertFalse(system.supported(p, True), p)
+    for p in (system.MANAGER, "openpilot/starpilot/galaxy/web/js/settings.js", "openpilot/selfdrive/modeld/modeld.py", self.name, self.extra):
+      self.assertTrue(system.supported(p, False), p)
+    self.assertFalse(system.supported(source.BOARD_MAIN, False))
+    folder = self.root / "ports" / ("a" * 64)
+    folder.mkdir(parents=True)
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=folder.name):
+      zg.clean(self.root, runtime.EMPTY)
+    self.assertTrue(folder.exists())
+    (folder / "link").symlink_to(self.repo)
+    with self.assertRaisesRegex(ValueError, "external link"):
+      system.digest(folder)
+
+  def test_preserve_boot_confirmation_and_safety_dispatch(self):
+    with self.assertRaisesRegex(ValueError, "Rebase manager"):
+      system.check_replacement(system.MANAGER, b"missing", b"changed")
+    manager = (b'    port = os.environ.get("STARPILOT_ZEROG_SLOT")\n' +
+               b"    if port:\n      from openpilot.starpilot.software.zerog_native import confirm\n      confirm(port)\n    # kick AGNOS")
+    system.check_replacement(system.MANAGER, manager, manager + b"\n")
+    with self.assertRaisesRegex(ValueError, "Keep ZeroG"):
+      system.check_replacement(system.MANAGER, manager, manager.replace(b"confirm(port)", b"pass"))
+    original = (b"    default:\n      set_intercept_relay(true, false);\n      break;\n" +
+                b"  current_board->init();\n  harness_init();\n  // init to SILENT and can silent\n")
+    branch = (b"    case SAFETY_FIXTURE:\n      set_intercept_relay(true, false);\n      heartbeat_counter = 0U;\n" +
+              b"      heartbeat_lost = false;\n      if (GET_FLAG(param, MODE_A) && GET_FLAG(param, MODE_B)) {\n" +
+              b"        current_board->set_can_mode(CAN_MODE_OBD_CAN2);\n      } else {\n" +
+              b"        current_board->set_can_mode(CAN_MODE_NORMAL);\n      }\n      can_silent = false;\n      break;\n")
+    system.check_board(original, branch + original)
+    with self.assertRaises(ValueError):
+      source.check_board_startup(original, branch + original)
+    for edit in (branch.replace(b"FIXTURE", b"SILENT"), branch.replace(b"heartbeat_counter = 0U;", b""),
+                 branch.replace(b"MODE_A", b"1"), branch.replace(b"heartbeat_lost", b"heartbeat_disabled")):
+      with self.assertRaises(ValueError):
+        system.check_board(original, edit + original)
