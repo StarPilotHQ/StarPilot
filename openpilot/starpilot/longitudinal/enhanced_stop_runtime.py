@@ -302,6 +302,7 @@ class EnhancedStopRuntime:
         self.vision_ranged_ns = vision_sign
         vision_distance = self.vision_stop.distance_m - float(car.vEgo) * (stamp - vision_sign) / 1e9
       dashboard_sign = dashboard_stop_sign(sm, now_ns=now_ns, drive_id=drive_id)
+      distance_enabled = distance_braking_eligible(cp)
       # A stationary forecast tail alone does not identify a fixed stop line.
       frame = StopFrame(stamp, float(car.vEgo), horizon, light_context, horizon is not None and horizon < 50,
                         bool(model.action.shouldStop), bool(car.standstill), True, bool(car.gasPressed),
@@ -320,11 +321,10 @@ class EnhancedStopRuntime:
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
                         secondary_lead=bool(sm['radarState'].leadTwo.present),
-                        follow_model_stop=bool(state.experimentalMode and self.offset == 0),
+                        follow_model_stop=bool(state.experimentalMode and (self.offset == 0 or not distance_enabled)),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
                                             math.isfinite(model.velocity.x[-1])))
-      distance_enabled = distance_braking_eligible(cp)
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
