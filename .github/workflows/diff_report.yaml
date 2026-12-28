@@ -15,6 +15,7 @@ jobs:
       actions: read
     env:
       SHA: ${{ github.event.pull_request.head.sha }}
+      TEST_RUNS_API: repos/${{ github.repository }}/actions/workflows/tests.yaml/runs?event=pull_request&head_sha=${{ github.event.pull_request.head.sha }}&per_page=1
     steps:
     - uses: actions/checkout@v7
       with:
@@ -44,9 +45,7 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        run_id=$(gh api \
-          "repos/${{ github.repository }}/actions/workflows/tests.yaml/runs?event=pull_request&head_sha=${{ github.event.pull_request.head.sha }}&per_page=1" \
-          --jq '.workflow_runs[0].id // empty')
+        run_id=$(gh api "$TEST_RUNS_API" --jq '.workflow_runs[0].id // empty')
         if [ -z "$run_id" ]; then
           echo "No tests.yaml run found for ${{ github.event.pull_request.head.sha }}" >&2
           exit 1
@@ -74,6 +73,11 @@ jobs:
              summary: (.summary | strings | .[:160] | gsub("[\n\r|<>]"; " ")),
              body: (.body | strings | .[:50000] | gsub("<!--"; "&lt;!--")), $sha}
           ' replay-report/diff_report.json > section.json
+        elif [ "${{ steps.wait.outcome }}" = failure ] && \
+             [ "$(gh api "$TEST_RUNS_API" --jq '.workflow_runs[0].conclusion // empty')" = action_required ]; then
+          # No replay job exists yet. Leave the initial waiting comment in place.
+          echo "::notice::The tests workflow requires approval before process replay can run."
+          exit 0
         else
           jq -n --arg sha "$SHA" '{key: "process_replay", title: "Process replay", status: "error", summary: "no report, see the process replay logs", $sha}' > section.json
         fi
