@@ -220,13 +220,14 @@ def main() -> None:
   signal.signal(signal.SIGTERM, lambda *_: stop.set())
   signal.signal(signal.SIGINT, lambda *_: stop.set())
   from openpilot.common.params import Params
-  from openpilot.starpilot.galaxy.hotspot import INTERFACE as HOTSPOT_INTERFACE
+  from openpilot.starpilot.galaxy.hotspot import INTERFACE as HOTSPOT_INTERFACE, unused as hotspot_unused
   from openpilot.starpilot.galaxy import network_prefs
   from openpilot.starpilot.system import home_wifi
   params = Params()
   hotspot_up = Path(f'/sys/class/net/{HOTSPOT_INTERFACE}').exists
   keeper = home_wifi.HomeWifiKeeper(lambda event, **fields: cloudlog.event(event, **fields),
-                                    move=lambda uuid: network_prefs.move_to(uuid, lambda: params.get_bool('IsOffroad')))
+                                    move=lambda uuid: network_prefs.move_to(uuid, lambda: params.get_bool('IsOffroad')),
+                                    rejoin=lambda uuid: network_prefs.move_to(uuid, lambda: params.get_bool('IsOffroad'), always_pause=True))
   watcher = Watcher()
   watcher.start()
   reconcile_at = 0.0
@@ -242,7 +243,7 @@ def main() -> None:
       except Exception:
         cloudlog.exception('netwatch_preference_failed')
     try:
-      home_wifi.tend(keeper, now, lambda: params.get_bool('IsOffroad'), hotspot_up, network_prefs.may_roam)
+      home_wifi.tend(keeper, now, lambda: params.get_bool('IsOffroad'), hotspot_up, network_prefs.may_roam, hotspot_unused)
     except Exception:
       cloudlog.exception('home_wifi_failed')
     stop.wait(1.0)

@@ -89,9 +89,10 @@ def choose(saved: list[tuple[int, int, bytes, str]], visible: set[bytes]) -> str
 class HomeWifiKeeper:
   def __init__(self, log: Callable[..., None], interface: str = "wlan0",
                lease: Callable[..., NetworkLease] = NetworkLease, boottime: Callable[[], float] = _boottime,
-               move: Callable[[str], None] | None = None):
+               move: Callable[[str], None] | None = None, rejoin: Callable[[str], None] | None = None):
     self.log = log
     self._move = move  # joins a profile by UUID off this thread, standing the hotspot down first when set to
+    self._rejoin = rejoin  # the same for a rejoin while the hotspot is up, which always stands it down
     self.interface = interface
     self._lease = lease
     self._boottime = boottime
@@ -110,14 +111,14 @@ class HomeWifiKeeper:
     self._roam_tried: dict[str, tuple[float, float]] = {}  # profile: (retry at, next skip)
     self._uuids: dict[str, str] = {}
 
-  def step(self, now: float, rejoin: bool = True, roam: bool = False) -> None:
+  def step(self, now: float, rejoin: bool = True, roam: bool = False, hotspot: bool = False) -> None:
     if now < self._check_at:
       return
     self._check_at = now + CHECK_S
     try:
       if self._held is None:
         self._held = self._lease(self.log, self.interface)
-      self._step(self._held, now, rejoin, roam)
+      self._step(self._held, now, rejoin, roam, hotspot)
       self._last_error = ""
     except (NetworkError, OSError) as error:
       self.close()  # the next check starts on a new connection
@@ -133,7 +134,7 @@ class HomeWifiKeeper:
       except OSError:
         pass
 
-  def _step(self, lease: NetworkLease, now: float, rejoin: bool = True, roam: bool = False) -> None:
+  def _step(self, lease: NetworkLease, now: float, rejoin: bool = True, roam: bool = False, hotspot: bool = False) -> None:
     device = next((path for path, name in lease._wifi_devices() if name == self.interface), "")
     if not device:
       return
@@ -166,7 +167,12 @@ class HomeWifiKeeper:
       self._scan_gap = min(self._scan_gap * 2, SCAN_GAP_MAX_S)
       self._scan_at = now + self._scan_gap
       return
-    lease._call(NM_PATH, NM_IFACE, "ActivateConnection", "ooo", (profile, device, "/"))
+    if hotspot:
+      if self._rejoin is None or not self._uuids.get(profile):
+        return
+      self._rejoin(self._uuids[profile])
+    else:
+      lease._call(NM_PATH, NM_IFACE, "ActivateConnection", "ooo", (profile, device, "/"))
     self.log("home_wifi_rejoin", interface=self.interface, idle_s=round(now - self._idle_since, 1), retry_s=self._retry)
     self._attempt_at = now + self._retry
     self._retry = min(self._retry * 2, RETRY_MAX_S)
@@ -238,12 +244,14 @@ class HomeWifiKeeper:
 
 
 def tend(keeper: HomeWifiKeeper, now: float, parked: Callable[[], bool], hotspot_up: Callable[[], bool],
-         may_roam: Callable[[], bool] = lambda: False) -> None:
-  """Step the keeper only while parked: rejoins wait for the Galaxy hotspot to be down, moving up waits for may_roam."""
-  rejoin = roam = False
+         may_roam: Callable[[], bool] = lambda: False, hotspot_unused: Callable[[], bool] = lambda: False) -> None:
+  """Step the keeper only while parked: rejoins wait for the Galaxy hotspot to be down or have no phone on it, moving up
+  waits for may_roam."""
+  rejoin = roam = hotspot = False
   if parked():
-    rejoin, roam = not hotspot_up(), may_roam()
+    hotspot, roam = hotspot_up(), may_roam()
+    rejoin = not hotspot or roam and hotspot_unused()
   if rejoin or roam:
-    keeper.step(now, rejoin, roam)
+    keeper.step(now, rejoin, roam, hotspot)
   else:
     keeper.close()

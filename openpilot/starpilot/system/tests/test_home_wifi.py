@@ -236,10 +236,32 @@ def test_closing_a_router_leaves_no_descriptor_behind():
 def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down(monkeypatch):
   steps, closed = [], []
   keeper = HomeWifiKeeper(lambda *args, **kwargs: None)
-  monkeypatch.setattr(keeper, "step", lambda now, rejoin, roam: steps.append((now, rejoin, roam)))
+  monkeypatch.setattr(keeper, "step", lambda now, rejoin, roam, hotspot: steps.append((now, rejoin, roam, hotspot)))
   monkeypatch.setattr(keeper, "close", lambda: closed.append(True))
   tend(keeper, 1.0, parked=lambda: False, hotspot_up=lambda: False, may_roam=lambda: True)
   tend(keeper, 2.0, parked=lambda: True, hotspot_up=lambda: True)
   tend(keeper, 3.0, parked=lambda: True, hotspot_up=lambda: False)
   tend(keeper, 4.0, parked=lambda: True, hotspot_up=lambda: True, may_roam=lambda: True)
-  assert steps == [(3.0, True, False), (4.0, False, True)] and len(closed) == 2
+  tend(keeper, 5.0, parked=lambda: True, hotspot_up=lambda: True, may_roam=lambda: True, hotspot_unused=lambda: True)
+  tend(keeper, 6.0, parked=lambda: True, hotspot_up=lambda: True, may_roam=lambda: False, hotspot_unused=lambda: True)
+  tend(keeper, 7.0, parked=lambda: False, hotspot_up=lambda: True, may_roam=lambda: True, hotspot_unused=lambda: True)
+  assert steps == [(3.0, True, False, False), (4.0, False, True, True), (5.0, True, True, True)] and len(closed) == 4
+
+
+def test_rejoins_past_an_unused_hotspot_by_standing_it_down():
+  world, joined, unused = World(), [], False
+  world.profiles["/settings/1"]["connection"]["uuid"] = ("s", "home-uuid")
+  world.keeper._rejoin = joined.append
+
+  def run(seconds):
+    for _ in range(seconds):
+      world.clock += 1
+      tend(world.keeper, world.clock, lambda: True, lambda: True, lambda: True, lambda: unused)
+  run(6 * 3600)
+  assert joined == [] and world.activated == [] and "RequestScan" not in world.calls  # a phone is on it
+  unused = True
+  run(90)
+  assert joined == ["home-uuid"] and world.activated == [] and world.events == ["home_wifi_rejoin"]
+  world.in_range = []
+  run(3600)
+  assert len(joined) <= 2  # nothing saved in range: the hotspot is left alone

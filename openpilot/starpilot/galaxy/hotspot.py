@@ -60,6 +60,16 @@ def paused(path=PAUSE_PATH, clock=time.monotonic):
     return False
 
 
+def unused(path=STATUS_PATH, clock=time.monotonic):
+  """Whether the running hotspot reports that no phone is on it; False when that is unknown."""
+  try:
+    status = bounded_json(path)
+    return (status['active'] is True and type(status['clients']) is int and status['clients'] == 0 and
+            0 <= clock() - status['updated'] < 10)
+  except (OSError, ValueError, KeyError, TypeError):
+    return False
+
+
 def atomic_json(path, value, mode=0o600):
   path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
   fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
