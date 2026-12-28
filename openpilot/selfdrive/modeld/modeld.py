@@ -843,7 +843,7 @@ def main(demo=False):
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
-                navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
+                navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.corolla and navigation_turn.automatic_turn_enabled),
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
                                                                        corolla=navigation_turn.corolla),
                 turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla,
