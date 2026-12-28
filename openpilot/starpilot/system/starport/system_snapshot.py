@@ -1,7 +1,7 @@
 """Device state for an Android Auto bug report, gathered when the log bundle is downloaded.
 
 A session log says what StarPilot saw; this says what the rest of the device was doing at the time:
-NetworkManager, wpa_supplicant and bluetoothd journals, kernel messages (Wi-Fi and Bluetooth drivers),
+networkd, wpa_supplicant and bluetoothd journals, kernel messages (Wi-Fi and Bluetooth drivers),
 the running build, CPU and memory pressure, and the Wi-Fi link. Every command starts at once and the
 whole collection has one deadline, so a hung journal or D-Bus tool costs at most that long and is
 recorded as timed out instead of failing the download. Hardware addresses are masked to their last
@@ -64,13 +64,14 @@ def commands(since: float) -> dict[str, list[str]]:
   journal = ["journalctl", "--no-pager", "-q", "-o", "short-iso-precise", "--since", since_arg, "-n", str(JOURNAL_LINES)]
   basedir = _basedir()
   return {
-    "journal_network.log": [*journal, "-u", "NetworkManager", "-u", "wpa_supplicant"],
+    "journal_network.log": [*journal, "-t", "networkd", "-t", "wpa_supplicant"],
     "journal_bluetooth.log": [*journal, "-u", "bluetooth"],
     "journal_kernel.log": [*journal, "-k"],
     "dmesg.log": ["dmesg", "-T"],
     "processes.txt": ["ps", "-eo", "pid,psr,ni,pcpu,pmem,rss,etime,stat,args", "--sort=-pcpu"],
-    "wifi_link.txt": ["nmcli", "-t", "-f", "DEVICE,ACTIVE,CHAN,FREQ,SIGNAL", "device", "wifi", "list", "--rescan", "no"],
-    "network_devices.txt": ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
+    "wifi_link.txt": ["wpa_cli", "-i", "wlan0", "signal_poll"],
+    "car_link.txt": ["wpa_cli", "-i", "aa0", "signal_poll"],
+    "network_devices.txt": ["sh", "-c", "grep . /sys/class/net/*/operstate"],
     "disk.txt": ["df", "-h", "/data"],
     "build.txt": ["git", "-C", basedir, "log", "-1", "--format=%H%n%D%n%ci%n%s"],
     "build_changes.txt": ["git", "-C", basedir, "status", "--short", "--untracked-files=no"],

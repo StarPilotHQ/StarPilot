@@ -38,11 +38,11 @@ def get_device_type():
     model = f.read().strip('\x00')
   return model.split('comma ')[-1]
 
-def wpa_supplicant_cmd(cmd: str, timeout: float = 0.2) -> dict[str, str]:
+def wpa_supplicant_cmd(cmd: str, timeout: float = 0.2, interface: str = "wlan0") -> dict[str, str]:
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.settimeout(timeout)
     sock.bind(f"\0openpilot-wpa-{os.getpid()}-{time.monotonic_ns()}")
-    sock.connect("/run/wpa_supplicant/wlan0")
+    sock.connect(f"/run/wpa_supplicant/{interface}")
     sock.send(cmd.encode())
 
     while True:

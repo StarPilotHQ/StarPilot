@@ -130,7 +130,6 @@ class Backend:
       if self.child.poll() is not None or time.monotonic() > deadline:
         raise RuntimeError('Tunnel failed to start')
       time.sleep(0.05)
-    command(['nmcli', 'device', 'set', INTERFACE, 'managed', 'no'])
     command(['ip', 'link', 'set', INTERFACE, 'up'])
     command(['ip', 'route', 'add', '198.18.0.0/15', 'dev', INTERFACE])
     command(['ip', 'route', 'add', 'default', 'dev', INTERFACE, 'metric', '2000', 'table', TABLE])
