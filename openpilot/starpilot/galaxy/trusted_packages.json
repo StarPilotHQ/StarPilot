@@ -3,7 +3,7 @@
     "host": "github",
     "project": "firestar5683/ZeroG",
     "branch": "main",
-    "commit": "3b41c6f04c0f24921a5b6ef969ece7e97d8483a9",
+    "commit": "7861a739f7aad08fa0da7b22cc69748d8af56d93",
     "packages": {
       "crayon-catastrophe": {
         "version": "1.1.0",
@@ -21,8 +21,8 @@
         }
       },
       "sad-trombone": {
-        "version": "1.0.1",
-        "sha256": "551b2f91cdfe0ad0a2d63b0a405e1c50fa84317a459722e39d0a296aad6df228"
+        "version": "1.0.2",
+        "sha256": "2338d27073336fe0ebd0d8e79c34a93e06f3e5eb0b217bc89c2b79087da27ed2"
       }
     }
   }
