@@ -47,7 +47,6 @@ def aol_in_control(intent, alive, axes, waiting=False) -> bool:
   return any(axes)
 
 
-@functools.cache
 def drop_comma_copy(root, sha256) -> bool:
   """Delete the comma's downloaded ONNX for this model, if it has one."""
   from openpilot.starpilot.models.jetlink_catalog import SHA
@@ -60,6 +59,7 @@ def drop_comma_copy(root, sha256) -> bool:
   return True
 
 
+@functools.cache
 def _adapter_class():
   from jetlink.openpilot.interface import Keys
   from jetlink.openpilot.stock import Stock
@@ -123,7 +123,7 @@ def _adapter_class():
     def small_reset(self, small):
       # Clear history in place so the captured model keeps the same GPU buffers.
       from openpilot.starpilot.models.chronos import ChronosModelState
-      from openpilot.starpilot.models.runner import CatalogModelState
+      from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState
       if not isinstance(small, CatalogModelState):
         return None
       from tinygrad import Device
@@ -157,6 +157,8 @@ def _adapter_class():
           small.turn_frames = 0
         for array in arrays:
           array.fill(0)
+        if "behavior_cond" in small.npy:  # modeld never sends it; the runner sets it once
+          small.npy["behavior_cond"][:] = BEHAVIOR_COND
 
       return reset
 

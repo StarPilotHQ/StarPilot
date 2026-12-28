@@ -216,6 +216,20 @@ def test_the_small_models_history_clears_in_place(layout):
       assert not small.prev_desire.any()
 
 
+def test_the_reset_keeps_the_behavior_condition():
+  # the runner sets it once and modeld never sends it, so a zero would last the rest of the drive
+  from tinygrad import Tensor
+  from tinygrad.helpers import Context
+  from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState
+
+  with Context(DEV="CPU"):
+    small = CatalogModelState.__new__(CatalogModelState)
+    small.input_queues, small.prev_desire = {"history": Tensor.ones(4, device="CPU").realize()}, np.ones(8, np.float32)
+    small.npy = {"behavior_cond": np.full((1, 1), BEHAVIOR_COND, np.float32), "traffic_convention": np.ones((1, 2), np.float32)}
+    adapter.adapter().small_reset(small)()
+  np.testing.assert_array_equal(small.npy["behavior_cond"], [[BEHAVIOR_COND]])
+  assert not small.npy["traffic_convention"].any()
+
 
 def test_chronos_resets_its_fused_history_in_place():
   from tinygrad import Tensor
@@ -289,4 +303,8 @@ def test_a_built_engine_removes_the_commas_copy(tmp_path):
   assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
   assert (tmp_path / "jetlink" / f"{other[:16]}.onnx").exists()
   assert stored[-1] == ("JetlinkSpec", {"sha256": sha, "ready": True})
+  # built again after another model: the copy fetched for it goes too
+  (tmp_path / "jetlink" / f"{sha[:16]}.onnx").write_bytes(b"x")
+  assert adapter.drop_comma_copy(tmp_path, sha)
+  assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
   assert adapter.drop_comma_copy(tmp_path, "not-a-sha") is False
