@@ -2,9 +2,11 @@
 
 import math
 import unittest
+from unittest.mock import patch
 
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR
+from openpilot.selfdrive.controls.lib import longitudinal_planner as planner_module
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.starpilot.curve_speed.runtime import Frame, Runtime
 from openpilot.starpilot.curve_speed.target import CurveProfile
@@ -39,7 +41,9 @@ class TestCurvePlanner(unittest.TestCase):
             reference, _ = messages()
             reference['carControl'].longActive = True
             reference['carState'].vCruise = curve_speed * 3.6
-            expected.update(Inputs(reference, stamp))
+            # A selected curve ceiling is a lower set speed that may brake as hard as the curve limit.
+            with patch.object(planner_module, 'A_CRUISE_MIN', planner_module.A_CURVE_MIN):
+              expected.update(Inputs(reference, stamp))
           else:
             expected.update(sm, cruise_ceiling=slc)
           self.assertEqual(message_bytes(envelopes), before)
@@ -82,6 +86,33 @@ class TestCurvePlanner(unittest.TestCase):
           expected.update(sm)
           self.assertEqual(current.output_a_target, expected.output_a_target)
           self.assertFalse(current.last_curve_ceiling_applied)
+
+  def test_curve_approach_may_brake_firmer_than_native_cruise_on_every_car(self):
+    from opendbc.car.toyota.interface import CarInterface as Toyota
+    from opendbc.car.toyota.values import CAR as ToyotaCar, ToyotaFlags
+    floors = {}
+    for name in ('corolla', 'hybrid', 'civic'):
+      cp = self.cp if name == 'civic' else Toyota.get_non_essential_params(ToyotaCar.TOYOTA_COROLLA_TSS2)
+      if name != 'civic':
+        cp.openpilotLongitudinalControl = True
+      if name == 'hybrid':
+        cp.flags |= int(ToyotaFlags.HYBRID)
+      curved, plain = (LongitudinalPlanner(cp, init_v=V_EGO) for _ in range(2))
+      lowest = 0.0
+      for frame in range(80):
+        stamp = (frame + 1) * 50_000_000
+        fields, _ = messages()
+        fields['carControl'].longActive = True
+        curved.update(Inputs(fields, stamp), curve_ceiling=CurveCeiling(14.0, stamp))
+        lowered, _ = messages()
+        lowered['carControl'].longActive = True
+        lowered['carState'].vCruise = 14.0 * 3.6
+        plain.update(Inputs(lowered, stamp))
+        lowest = min(lowest, float(curved.a_cruise))
+        self.assertGreaterEqual(float(plain.a_cruise), -0.5 - 1e-9)
+      floors[name] = lowest
+    for name in floors:
+      self.assertAlmostEqual(floors[name], -1.2, places=6)
 
   def test_lower_or_equal_slc_never_confirms_curve_feedback(self):
     for slc_speed in (10.0, 11.176):
