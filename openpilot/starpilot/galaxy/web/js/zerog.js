@@ -80,12 +80,17 @@ export const StarBoardPreview = {
     </div>`,
 }
 
+const PAGE_SIZE = 24
+
 export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview },
   props: { unauthorized: Function, settingsOnly: Boolean },
   data: () => ({ expandedKey: null, tab: "Browse", host: "github", refText: "", search: "", filter: "All", selected: "", pending: null,
-    buildingSystem: false, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
+    buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
+    sources() { return this.state.sources.filter(s => s.project) },
+    types() { return [...new Set(this.packages.map(p => p.kind))].sort() },
+    pageSize() { return PAGE_SIZE },
     configurable() {
       return this.state.installed.filter(p => p.kind !== "Source").map(p => {
         const source = this.state.sources.find(s => s.id === p.source)
@@ -93,7 +98,7 @@ export const ZeroGPage = {
       })
     },
     packages() {
-      return this.state.sources.flatMap(s => s.packages.map(p => ({ ...p, source: s.id, commit: p.commit || s.commit, repo: s.name })))
+      return this.state.sources.flatMap(s => s.packages.map(p => ({ ...p, source: s.id, commit: p.commit || s.commit, repo: s.name, project: s.project })))
     },
     visible() {
       return this.packages.filter(p => p.channel !== "beta" || this.showBeta)
@@ -106,8 +111,10 @@ export const ZeroGPage = {
     },
     rows() {
       const items = this.tab === "Installed" ? this.state.installed : this.tab === "Updates" ? this.updates : this.visible
-      return items.filter(p => (this.filter === "All" || p.kind === this.filter) &&
-        [p.name, p.author, p.description, ...p.vehicles].join(" ").toLowerCase().includes(this.search.trim().toLowerCase()))
+      const query = this.search.trim().toLowerCase()
+      return items.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || p.kind === this.filter) &&
+        [p.name, p.author, p.project, p.description, ...p.vehicles].join(" ").toLowerCase().includes(query))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
     locked() { return !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
@@ -143,7 +150,25 @@ export const ZeroGPage = {
     key(p) { return p.source + "/" + p.id },
     installed(p) { return this.state.installed.find(i => this.key(i) === this.key(p)) },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
-    open(tab) { this.shareLink = this.message = ""; this.tab = tab; this.search = this.selected = ""; this.filter = "All" },
+    open(tab) {
+      this.shareLink = this.message = this.sourceFilter = this.search = this.selected = ""
+      this.tab = tab
+      this.filter = "All"
+      this.limit = PAGE_SIZE
+    },
+    details(p) {
+      this.selected = this.key(p)
+      this.$nextTick(() => this.$refs.back?.focus())
+    },
+    backToList() {
+      const key = this.selected
+      this.selected = this.shareLink = ""
+      this.$nextTick(() => this.$refs.tiles?.find(el => el.dataset.key === key)?.focus())
+    },
+    icon(p) {
+      return { Sound: "bi-soundwave", Port: "bi-car-front", Vehicle: "bi-car-front", Theme: "bi-palette",
+        Source: "bi-code-slash", Bundle: "bi-boxes" }[p.kind] || "bi-box-seam"
+    },
     owner(source, commit, id = "") {
       const repo = source.host + ".com/" + source.project
       return { repo, owner: source.project.split("/").slice(0,-1).join("/"), commit, branch: source.branch,
@@ -218,6 +243,15 @@ export const ZeroGPage = {
       }
       this.run(action, access ? { ...args, trust: access.trust } : args)
     },
+    async requestState(action, args) {
+      const result = await fetch("./api/zerog", { credentials: "same-origin", cache: "no-store", ...(action ? {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, revision: this.state.revision, ...args }) } : {}) })
+      if (result.status === 401) { this.unauthorized?.(); return null }
+      const data = await result.json()
+      if (!result.ok) throw new Error(data.error || "ZeroG is unavailable.")
+      return data
+    },
     async run(action = "", args = {}) {
       if (this.busy) return
       this.pending = null
@@ -225,12 +259,28 @@ export const ZeroGPage = {
       this.buildingSystem = !!args.system && ["rebuild", "install"].includes(action)
       this.error = this.message = ""
       try {
-        const result = await fetch("./api/zerog", { credentials: "same-origin", cache: "no-store", ...(action ? {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, revision: this.state.revision, ...args }) } : {}) })
-        if (result.status === 401) return this.unauthorized?.()
-        const data = await result.json()
-        if (!result.ok) throw new Error(data.error || "ZeroG is unavailable.")
+        if (action === "refreshAll") {
+          const sources = this.sources
+          const failed = []
+          for (const [index, source] of sources.entries()) {
+            this.progress = "Checking " + (index + 1) + " of " + sources.length + " · " + source.name
+            try {
+              const data = await this.requestState("refresh", { source: source.id })
+              if (!data) return
+              this.state = data
+              if (!data.parked || data.safeMode || data.damaged) return
+            } catch (e) {
+              failed.push(source.project + "@" + source.branch)
+            }
+          }
+          this.message = "Checked " + (sources.length - failed.length) + " of " + sources.length + " sources. " +
+            (this.updates.length ? this.updates.length + (this.updates.length === 1 ? " update available." : " updates available.") :
+              failed.length ? "Some sources couldn’t be checked." : "No updates available.")
+          if (failed.length) this.error = "Couldn’t refresh " + failed.join(", ") + ". Try again under Sources."
+          return
+        }
+        const data = await this.requestState(action, args)
+        if (!data) return
         if (action === "inspect") {
           if (args.shared && args.commit !== data.source.commit) throw new Error("This branch has changed. Ask for a new package link.")
           this.pending = { action: "add", args, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
@@ -249,7 +299,7 @@ export const ZeroGPage = {
         if (action === "uninstall") this.selected = ""
         this.message = data.message || ""
       } catch (e) { this.error = e.message || "Connection lost. Refresh to check the result." }
-      finally { this.busy = "" }
+      finally { this.busy = this.progress = "" }
     },
   },
   template: `
@@ -262,7 +312,7 @@ export const ZeroGPage = {
         <button v-for="t in ['Browse','Installed','Updates','Sources']" :key="t" :aria-pressed="t === tab" @click="open(t)">{{t}}<small v-if="t === 'Updates' && updates.length">{{updates.length}}</small></button>
       </nav>
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
-      <p role="status" v-if="busy || message" class="gx-note">{{busy && buildingSystem ? 'Building and checking the full system. Stay parked and keep power connected. This can take a while.' : busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message}}</p>
+      <p role="status" v-if="busy || message" class="gx-note">{{progress || (busy && buildingSystem ? 'Building and checking the full system. Stay parked and keep power connected. This can take a while.' : busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message)}}</p>
       <GxNotice v-if="state.parked === false">Park to make changes. <button class="gx-btn gx-btn--text" @click="run()">Check again</button></GxNotice>
       <GxNotice v-if="state.damaged" title="ZeroG can’t read your package list" tone="danger">
         <span v-if="!state.safeMode">Restart while parked to enter ZeroG Safe Mode.</span>
@@ -310,15 +360,17 @@ export const ZeroGPage = {
           <p>Only add public repos from people you trust. For a beta branch, enter username/beta and turn on Show betas in Browse.</p>
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
-        <h2>Your sources</h2>
+        <div class="zg-head zg-wrap"><h2>Your sources</h2>
+          <button v-if="sources.length" class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refreshAll')"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Check all sources</button>
+        </div>
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host}}.com/{{s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
-          <div class="zg-row"><button class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refresh',{source:s.id})">Check for updates</button>
+          <div class="zg-row"><button v-if="s.project" class="gx-btn gx-btn--tonal" :disabled="locked" @click="run('refresh',{source:s.id})">Check for updates</button>
           <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('remove',{source:s.id,name:s.name})">Remove</button></div>
         </div>
       </template>
       <template v-else-if="current">
-        <button class="gx-btn gx-btn--text" @click="selected=shareLink=''"><i aria-hidden="true" class="bi bi-arrow-left"></i> {{tab}}</button>
+        <button ref="back" class="gx-btn gx-btn--text" @click="backToList"><i aria-hidden="true" class="bi bi-arrow-left"></i> {{tab}}</button>
         <article class="zg-panel zg-detail">
           <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="current" />
           <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
@@ -372,25 +424,46 @@ export const ZeroGPage = {
         </article>
       </template>
       <template v-else>
-        <div v-if="tab==='Updates'" class="zg-panel"><h2>Module updates</h2><p>Installed versions stay pinned until you choose to update.</p>
-          <button v-for="s in state.sources" :key="s.id" :disabled="locked" class="gx-btn gx-btn--tonal" @click="run('refresh',{source:s.id})"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check {{s.name}}</button></div>
+        <div v-if="tab==='Updates'" class="zg-head zg-wrap">
+          <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
+          <button v-if="sources.length" :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
+        </div>
         <div v-if="tab==='Installed' && state.installed.length" class="zg-row">
           <a href="#/controls/category/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-sliders" aria-hidden="true"></i> Module settings</a>
           <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request('reset',{})"><i aria-hidden="true" class="bi bi-shield"></i> Disable all modules</button></div>
-        <div class="zg-search" v-if="tab==='Browse' && packages.length">
-          <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages" aria-label="Search packages, authors or vehicles"></label>
-          <select v-model="filter" aria-label="Package type"><option v-for="t in ['All','Theme','Sound','Bundle','Vehicle','Port','Source']" :key="t" :value="t">{{t==='All'?'All types':t}}</option></select>
-        </div>
-        <label v-if="tab==='Browse' && packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta"> Show betas</label>
+        <template v-if="tab==='Browse' && packages.length">
+          <div class="zg-search" @input="limit=pageSize">
+            <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages, authors or vehicles" aria-label="Search packages, authors or vehicles"></label>
+            <select v-model="filter" aria-label="Package type"><option value="All">All types</option><option v-for="t in types" :key="t">{{t}}</option></select>
+            <select v-if="sources.length>1" v-model="sourceFilter" aria-label="Package source"><option value="">All sources</option>
+              <option v-for="s in sources" :key="s.id" :value="s.id">{{s.project}} · {{s.branch}}</option>
+            </select>
+          </div>
+          <div class="zg-head zg-results">
+            <span role="status">{{rows.length}} {{rows.length===1?'package':'packages'}}</span>
+            <button v-if="sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
+            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta"> Show betas</label>
+          </div>
+        </template>
         <div class="zg-grid" v-if="rows.length">
-          <button v-for="p in rows" :key="key(p)" class="zg-panel zg-tile" @click="selected=key(p)">
-            <StarBoardPreview v-if="p.starboard" :pkg="p" tile />
-            <span v-else class="zg-art"><img v-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt=""><i v-else class="bi" :class="p.kind==='Sound'?'bi-soundwave':'bi-box-seam'"></i></span>
-            <span class="zg-row"><small>{{p.kind}} · v{{p.version}}{{p.channel==='beta'?' · Beta':''}}{{p.experimental?' · Experimental':''}}</small><small v-if="installed(p)" class="zg-good">{{installed(p).enabled?(p.kind==='Source'?'Tracking':'Enabled'):'Disabled'}}</small></span>
-            <strong>{{p.name}} <i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></strong><span>{{p.description}}</span>
-            <small v-if="p.testedOn?.length">Author tested on StarPilot {{p.testedOn.join(', ')}}</small>
-            <span class="zg-bottom"><span>{{p.author}}</span><i aria-hidden="true" class="bi bi-arrow-right"></i></span>
+          <button v-for="p in rows.slice(0,limit)" :key="key(p)" ref="tiles" :data-key="key(p)" class="zg-tile" @click="details(p)">
+            <span class="zg-art" :data-kind="p.kind">
+              <StarBoardPreview v-if="p.starboard" :pkg="p" tile />
+              <img v-else-if="p.pictures.length" :src="p.pictures[0]" loading="lazy" referrerpolicy="no-referrer" alt="">
+              <i v-else aria-hidden="true" class="bi" :class="icon(p)"></i>
+            </span>
+            <span class="zg-copy">
+              <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
+              <small>{{p.kind}} · {{p.author}} · v{{p.version}}</small>
+              <span class="zg-description">{{p.description}}</span>
+              <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
+                <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
+                <span v-if="installed(p)" class="zg-good">{{installed(p).version!==p.version?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
+              </span>
+            </span>
+            <i aria-hidden="true" class="bi bi-chevron-right"></i>
           </button>
+          <button v-if="rows.length>limit" class="gx-btn gx-btn--tonal zg-more" @click="limit+=pageSize">Show more · {{rows.length-limit}} remaining</button>
         </div>
         <div v-else-if="!busy" class="zg-panel zg-empty">
           <i aria-hidden="true" class="bi bi-layers"></i><h2>{{!state.sources.length?'Your first source':tab==='Installed'?'No installed modules':tab==='Updates'?'No updates in saved catalogs':'No matching packages'}}</h2>
