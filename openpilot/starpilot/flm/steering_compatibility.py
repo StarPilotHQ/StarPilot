@@ -50,8 +50,8 @@ _PRIOR = {
   'manual_coordinates': '2870047d370f3608811bbac6f65b070f83b0318be45136d27b4c3f5c30586101',
 }
 _GM_VALUES = 'opendbc_repo/opendbc/car/gm/values.py'
-_GM_BEFORE = 'af55d929d70f7cfb1059fd73a7bfeabd75c88ccd8c588b55e7e9db0e8723f1d4'
-_GM_AFTER = '417e0bc333affe4d3fb1dcbd8b0dc0d30570802912e0698cbaa8d66be96352cc'
+_GM_BEFORE = '9259aecc98e70ce293fc1799072eba9b7af58758d673b06f45bb90de15f6a77d'
+_GM_AFTER = 'a182cfd2cfd107a159db29ce8bd4419d651a9729a7811aa6ddaf058a4f0d915a'
 
 
 def _reviewed(root, hashes):

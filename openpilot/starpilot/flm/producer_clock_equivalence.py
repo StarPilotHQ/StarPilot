@@ -26,7 +26,7 @@ PRODUCER_SOURCE_HASHES = (
   ('openpilot', 'system/sensord/sensord.py', '7c79ab07d775622a43001e5a9b9ccc9a7bafb065940185849b33eefc2fd26420'),
   ('openpilot', 'system/sensord/sensors/lsm6ds3_gyro.py', '3e561f3d8572e1477c9b4b810c7570837d51e81c5672fe21ec67a68cae00dd92'),
   ('openpilot', 'system/sensord/sensors/lsm6ds3_accel.py', 'a7db3f51a2645f9b712dd34c4df4be6fd03a22565b9e72078dba13d2d4c5f073'),
-  ('openpilot', 'selfdrive/locationd/locationd.py', 'f68572e6ede13df5cf15a367642cd4c3ef99df97ca04d763ff760685f88be63b'),
+  ('openpilot', 'selfdrive/locationd/locationd.py', '45a4512707792be4f925e021376350cf7c174a0b25bd131afa6b08d6b2d4c673'),
   ('openpilot', 'selfdrive/locationd/models/pose_kf.py', '05925942c847e00ff01f4eade113bf2ef938bc638e5c119942059901219a8901'),
   ('msgq', 'visionipc/visionipc_server.cc', 'a4325a5171eacb931eb271d06a992d2f27216040df113d92099f62cdfa67d81a'),
   ('msgq', 'visionipc/visionipc_client.cc', 'd142cd60eedabfc581e9770fcd6f0ca81b762ba9dbc608b54dd20a27a317a52d'),
