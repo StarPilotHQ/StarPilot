@@ -18,6 +18,7 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
   ("LeadApproachBuffer", "Approaching lead buffer", "Off"),
   ("FasterLeadTakeoff", "Faster Takeoffs", "Off"),
   ("ConvergeToSetSpeed", "Add Extra Boost", "On"),
+  ("ChillMode", "Chill Mode", "Off"),
   ("LowSpeedCruiseOnSet", "Low-Speed Cruise Start", "Off"),
   ("DisengageOnAccelerator", "Disengage on Accelerator Pedal", "Off"),
 ])

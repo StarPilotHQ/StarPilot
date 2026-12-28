@@ -81,7 +81,8 @@ from openpilot.starpilot.ui.onroad_favorites import OnroadFavorites
 from openpilot.starpilot.ui.onroad_dm import DriverMonitorLayer
 from openpilot.starpilot.favorites.owner import FavoritesOwner
 from openpilot.starpilot.controllers.cruise_action import CruiseActionPublisher, ui_authority as cruise_action_authority
-from openpilot.starpilot.controllers.wheel_actions import SCREEN_OFF_ACTION, WheelConsumer
+from openpilot.starpilot.controllers.wheel_actions import CHILL_ACTION, SCREEN_OFF_ACTION, WheelConsumer
+from openpilot.starpilot.longitudinal.chill_mode import KEY as CHILL_KEY, chill_selected
 from openpilot.starpilot.ui.wheel_input import onroad_action_context
 from openpilot.starpilot.system.starport.projection_bookmark import BookmarkReceiver
 from openpilot.starpilot.system.starport.projection_slc_action import SlcActionReceiver
@@ -637,6 +638,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
             self.favorites_owner.invoke(slot.request)
         elif command.action == SCREEN_OFF_ACTION:
           native_device.toggle_screen_off()
+        elif command.action == CHILL_ACTION and self._feature_authority("long"):
+          live_params(ui_state.params).put_bool(CHILL_KEY, not chill_selected(ui_state.params), block=True)
       except (OSError, RuntimeError, ValueError, TypeError):
         pass
 

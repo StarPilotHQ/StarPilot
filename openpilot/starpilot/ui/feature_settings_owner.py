@@ -28,6 +28,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import UnknownKeyName
 from openpilot.starpilot.longitudinal.accel_profile import A_CRUISE_MAX_VALS_TRAFFIC_ALL, interpolate_accel_profile
 from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAKE_MAGNITUDE
+from openpilot.starpilot.longitudinal.chill_mode import DESCRIPTION as CHILL_DESCRIPTION, KEY as CHILL_KEY
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEAD_TAKEOFF_KEY
 from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
@@ -108,7 +109,7 @@ from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_c
 
 
 GLOBAL_BOOL_PREFERENCES = frozenset((LEAD_APPROACH_KEY, LEAD_TAKEOFF_KEY, NUDGE_KEY, LOW_SPEED_CRUISE_ON_SET,
-                                     "DisengageOnAccelerator", AGGRESSIVE_COOLING_KEY))
+                                     "DisengageOnAccelerator", AGGRESSIVE_COOLING_KEY, CHILL_KEY))
 
 
 def cooling_available() -> bool:
@@ -1203,6 +1204,7 @@ class FeatureSettingsOwner:
       rows.append(self._bool_row(PLANNER_SELECTION_KEY, "Use StarPilot Longitudinal Planner", self.authority("preferences"),
                                  reason="Off uses the upstream planner. Supported longitudinal control stays active. Changes apply on the next drive.",
                                  level=SettingLevel.ADVANCED))
+      rows.append(self._bool_row(CHILL_KEY, "Chill Mode", self.authority("preferences"), reason=CHILL_DESCRIPTION))
       allowed = configurable and system_long
       force_enabled, _, _ = self._value("ForceStops")
       rows.append(self._bool_row(
