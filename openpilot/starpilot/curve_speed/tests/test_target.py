@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from typing import Any
 import unittest
 from openpilot.starpilot.curve_speed.learning import LearnedCurve
-from openpilot.starpilot.curve_speed.target import CurveProfile, Envelope, TargetFilter, evaluate
+from openpilot.starpilot.curve_speed.target import ComfortShape, CurveProfile, Envelope, TargetFilter, evaluate
 
 
 class TestTarget(unittest.TestCase):
@@ -44,6 +44,22 @@ class TestTarget(unittest.TestCase):
     assert profile == CurveProfile((0.0, 0.03, 0.0), (0.0, 10.0, 20.0), 100, (0.0, 10.0, 2.99))
     model.velocity.x[1] = math.inf
     assert CurveProfile.from_model(model, 100) is None
+
+  def test_vehicle_comfort_shape_replaces_the_learned_level(self):
+    shape = ComfortShape((0.0026, 0.006), (2.0, 1.8))
+    for curvature, expected in ((0.0, 2.0), (0.0026, 2.0), (0.0043, 1.9), (0.006, 1.8), (0.02, 1.8)):
+      self.assertAlmostEqual(shape.comfort(curvature), expected)
+    gentle = CurveProfile((0.0015,), (0.0,), 100)
+    self.assertAlmostEqual(evaluate(gentle, shape, 40.0).speed_mps, math.sqrt(2.0 / 0.0015))
+    assert evaluate(gentle, shape, 40.0).speed_mps > evaluate(gentle, LearnedCurve(), 40.0).speed_mps
+    tight = CurveProfile((0.012,), (0.0,), 100)
+    self.assertAlmostEqual(evaluate(tight, shape, 40.0).speed_mps, math.sqrt(1.8 / 0.012))
+    invalid: tuple[Any, ...] = (((0.006, 0.0026), (2.0, 1.8)), ((0.0026,), (2.0, 1.8)), ((), ()), ((0.0026, 0.006), (2.0, 4.1)),
+                                ((0.0026, 0.006), (2.0, 0.0)), ((0.0026, math.nan), (2.0, 1.8)), ([0.0026, 0.006], (2.0, 1.8)))
+    for curvatures, lateral in invalid:
+      with self.subTest(curvatures=curvatures, lateral=lateral):
+        with self.assertRaises(ValueError):
+          ComfortShape(curvatures, lateral)
 
   def test_plan_points_far_above_the_set_and_current_speed_are_skipped(self):
     curve = LearnedCurve()

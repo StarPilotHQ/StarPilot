@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from openpilot.starpilot.curve_speed.learning import LearnedCurve, finite_number
-from openpilot.starpilot.curve_speed.target import CurveProfile, TargetFilter, evaluate, MAX_STEP_SECONDS
+from openpilot.starpilot.curve_speed.target import ComfortShape, CurveProfile, TargetFilter, evaluate, MAX_STEP_SECONDS
 
 MODEL_MAX_AGE_NS = 150_000_000
 INPUT_MAX_AGE_NS = 150_000_000
@@ -75,6 +75,7 @@ class Runtime:
     self.document_reason = loaded.reason
     self.enabled = enabled
     self.no_lead = no_lead
+    self.comfort_shape: ComfortShape | None = None
     self.filter = TargetFilter()
     self.last_ns = 0
     self.last_model_ns = 0
@@ -291,7 +292,7 @@ class Runtime:
       self.was_long_active = frame.long_active
       return self._result(None, None, 0.0, 'invalid_numeric_input', False, now)
     try:
-      envelope = evaluate(frame.profile, self.curve, frame.cruise_mps)
+      envelope = evaluate(frame.profile, self.comfort_shape or self.curve, frame.cruise_mps)
     except (ValueError, OverflowError):
       self.filter.reset()
       self.clear_ns = 0

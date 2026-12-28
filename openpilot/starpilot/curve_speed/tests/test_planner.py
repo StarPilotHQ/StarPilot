@@ -83,6 +83,35 @@ class TestCurvePlanner(unittest.TestCase):
           self.assertEqual(current.output_a_target, expected.output_a_target)
           self.assertFalse(current.last_curve_ceiling_applied)
 
+  def test_corolla_curve_approach_may_brake_firmer_than_native_cruise(self):
+    from opendbc.car.toyota.interface import CarInterface as Toyota
+    from opendbc.car.toyota.values import CAR as ToyotaCar, ToyotaFlags
+    floors = {}
+    for name in ('corolla', 'hybrid', 'civic'):
+      cp = self.cp if name == 'civic' else Toyota.get_non_essential_params(ToyotaCar.TOYOTA_COROLLA_TSS2)
+      if name != 'civic':
+        cp.openpilotLongitudinalControl = True
+      if name == 'hybrid':
+        cp.flags |= int(ToyotaFlags.HYBRID)
+      curved, plain = (LongitudinalPlanner(cp, init_v=V_EGO) for _ in range(2))
+      self.assertEqual(curved.curve_brake_magnitude, 1.2 if name == 'corolla' else 0.5)
+      lowest = 0.0
+      for frame in range(80):
+        stamp = (frame + 1) * 50_000_000
+        fields, _ = messages()
+        fields['carControl'].longActive = True
+        curved.update(Inputs(fields, stamp), curve_ceiling=CurveCeiling(14.0, stamp))
+        lowered, _ = messages()
+        lowered['carControl'].longActive = True
+        lowered['carState'].vCruise = 14.0 * 3.6
+        plain.update(Inputs(lowered, stamp))
+        lowest = min(lowest, float(curved.a_cruise))
+        self.assertGreaterEqual(float(plain.a_cruise), -0.5 - 1e-9)
+      floors[name] = lowest
+    self.assertAlmostEqual(floors['corolla'], -1.2, places=6)
+    self.assertAlmostEqual(floors['hybrid'], -0.5, places=6)
+    self.assertAlmostEqual(floors['civic'], -0.5, places=6)
+
   def test_lower_or_equal_slc_never_confirms_curve_feedback(self):
     for slc_speed in (10.0, 11.176):
       with self.subTest(slc=slc_speed):

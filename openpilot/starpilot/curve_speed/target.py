@@ -21,6 +21,29 @@ RUNAWAY_MARGIN = 3.0
 
 
 @dataclass(frozen=True)
+class ComfortShape:
+  """Vehicle-owned comfort level that replaces the learned one."""
+  curvatures: tuple[float, ...]
+  lateral_accel: tuple[float, ...]
+
+  def __post_init__(self):
+    points = self.curvatures
+    if (type(points) is not tuple or type(self.lateral_accel) is not tuple or not 0 < len(points) == len(self.lateral_accel) or
+        any(not finite_number(k) or k < 0 for k in points) or any(b <= a for a, b in zip(points, points[1:], strict=False)) or
+        any(not finite_number(a) or not 0 < a <= MAX_LATERAL_ACCEL for a in self.lateral_accel)):
+      raise ValueError("invalid comfort shape")
+
+  def comfort(self, curvature: float) -> float:
+    points, values = self.curvatures, self.lateral_accel
+    if curvature <= points[0]:
+      return values[0]
+    for low, high, start, end in zip(points, points[1:], values, values[1:], strict=False):
+      if curvature <= high:
+        return start + (end - start) * (curvature - low) / (high - low)
+    return values[-1]
+
+
+@dataclass(frozen=True)
 class CurveProfile:
   curvatures: tuple[float, ...]
   distances: tuple[float, ...]
@@ -68,7 +91,7 @@ class Envelope:
   binding_distance_m: float
 
 
-def evaluate(profile: CurveProfile, comfort: LearnedCurve, cruise_mps: float, *, weather_reduction: float = 0.0) -> Envelope:
+def evaluate(profile: CurveProfile, comfort: LearnedCurve | ComfortShape, cruise_mps: float, *, weather_reduction: float = 0.0) -> Envelope:
   """Approach envelope only. The caller must qualify freshness and ownership."""
   if not finite_number(cruise_mps) or cruise_mps <= 0 or not finite_number(weather_reduction) or not 0 <= weather_reduction <= 1:
     raise ValueError("invalid cruise or weather input")
