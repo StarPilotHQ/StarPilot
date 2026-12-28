@@ -402,7 +402,9 @@ def gen_long_ocp():
 
   x0 = np.zeros(X_DIM)
   ocp.constraints.x0 = x0
-  ocp.parameter_values = np.array([-1.2, 1.2, 0.0, 0.0, get_T_FOLLOW(), LEAD_DANGER_FACTOR])
+  # Keep compile-time initial placeholder matched to checked-in c_generated_code;
+  # runtime reset() and update() always override p[4] via get_T_FOLLOW(personality).
+  ocp.parameter_values = np.array([-1.2, 1.2, 0.0, 0.0, 1.45, LEAD_DANGER_FACTOR])
 
 
   # We put all constraint cost weights to 0 and only set them at runtime
