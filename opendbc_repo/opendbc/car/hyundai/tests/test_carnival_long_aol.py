@@ -23,6 +23,11 @@ from openpilot.selfdrive.car.card import Car
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 
 
+def local_fw():
+  return [structs.CarParams.CarFw(ecu="adas", address=0x730, bus=1, fwVersion=b"\xf1\x00KA4 FBL6 1.00 1.04 240112"),
+          structs.CarParams.CarFw(ecu="fwdCamera", address=0x7C4, bus=1, fwVersion=b"\xf1\x00KA4HMFC  AT USA LHD 1.00 1.05 99210-R0500 240305")]
+
+
 @pytest.mark.parametrize("platform,unmarked,marked", [(CAR.KIA_CARNIVAL_2025, 0x20B4, 0x28B4),
                                                       (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x28B6),
                                                       (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x2CB6),
@@ -31,6 +36,11 @@ from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
   "left_park", "parked_refusal", "healthy_suppressed", "healthy_positive", "stale_control", "active_control", "missing_source",
   "native_mode", "cruise_fault", "stock_engaged", "disable_negative", "disable_malformed", "restore_failure", "publisher_failure"))
 def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, unmarked, marked, scenario):
+  run_carnival_startup(platform, unmarked, marked, scenario)
+
+
+def run_carnival_startup(platform, unmarked, marked, scenario):
+  selective = scenario.startswith("selective")
   if scenario == "left_park" and platform != CAR.KIA_CARNIVAL_2025:
     pytest.skip("Gas Carnival startup only")
   if platform == CAR.KIA_NIRO_EV_2ND_GEN:
@@ -42,6 +52,8 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
     fp[2].update({0x110: 32, 0x362: 32})
     fw = [structs.CarParams.CarFw(ecu='adas', address=0x730, bus=1)]
     stock = CarInterface.get_params(platform, fp, fw, True, False, False)
+    if selective:
+      stock.carFw = local_fw()
   else:
     stock = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
   assert stock.safetyConfigs[0].safetyParam == unmarked and qualified_long(stock)
@@ -73,7 +85,14 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         if command == b"\x10\x03":
           now[0] += 20_000_000  # Recorded session response delay
           return {(0x730, None): b"\x00\x32\x01\xf4"}
+        if command == b"\x28\x01\xf1":
+          assert selective
+          muted[0] = True
+          if scenario == "selective_silent":
+            return {}
+          return {(0x730, None): b"\x7f\x28\x31" if scenario == "selective_negative" else b"\x68\x01"}
         if command == b"\x28\x83\x01":
+          assert not selective
           assert timeout == .1
           if scenario == "parked_refusal":
             return {(0x730, None): b"\x7f\x28\x22"}
@@ -135,9 +154,11 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       # Explicit synthetic delayed producer: stock has not been told to stop.
       for tick in range(1, 701):
         now[0] += 10_000_000
-        parked = scenario == "parked_refusal" or (platform == CAR.KIA_CARNIVAL_2025 and scenario != "left_park")
+        parked = selective or scenario == "parked_refusal" or (platform == CAR.KIA_CARNIVAL_2025 and scenario != "left_park")
         frames = source_frames(card.CI, tick, parked=parked)
         state = card.CI.update([(now[0], [f for f in frames if f[0] not in excluded])])
+        if selective and tick > 640:
+          startup.observe_carnival_can([(now[0], local_traffic(tick) + [local_frame(0x1A0, tick, 1)])], now[0], state)
       assert state.canValid and not state.canTimeout and not state.accFaulted
       assert not requests and not muted[0] and startup.keeper is None
       command = structs.CarControl(enabled=scenario == "active_control", latActive=scenario == "active_control").as_reader()
@@ -208,11 +229,59 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
         assert startup.restored == (scenario not in ("restore_failure", "parked_refusal"))
         return
       card.controls_update(state, command)
-      if not scenario.startswith("healthy"):
+      if selective:
+        assert [command for _, command in requests[:2]] == [b"\x10\x03", b"\x28\x01\xf1"]
+        assert not card.ci_initialized and startup.keeper is None and not saved.get_bool("ControlsReady")
+        if scenario not in ("selective_negative", "selective_silent"):
+          assert startup.outcome is Outcome.PENDING
+          for tick in range(701, 755):
+            now[0] += 10_000_000
+            frames = [f for f in source_frames(card.CI, tick, parked=True) if f[0] not in excluded]
+            if scenario != "selective_missing":
+              frames += local_traffic(tick)
+            if scenario == "selective_competing" and tick == 710:
+              frames.append(local_frame(0x1A0, tick, 1))
+            card._deferred_radar_can = [(now[0], frames)]
+            state = card.CI.update(card._deferred_radar_can)
+            update_sm(card, command)
+            with patch.object(card, "state_update", return_value=(state, None)), patch.object(card, "state_publish"), \
+                 patch.object(card, "radar_publish"), patch.object(card, "radar_update"):
+              card._step()
+            card.controls_update(state, command)
+            if startup.outcome is not Outcome.PENDING:
+              break
+            assert not card.ci_initialized and not saved.get_bool("ControlsReady")
+        if scenario != "selective_positive":
+          assert startup.outcome is Outcome.STOCK_RESTART_PENDING and startup.restored
+          assert not muted[0] and not card.ci_initialized and not saved.get_bool("ControlsReady")
+          assert all(a == 0x730 for a, _, _ in emitted)
+          assert saved.get_bool("AlphaLongitudinalEnabled") and startup.keeper is None
+          if scenario == "selective_negative":
+            from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
+            monitor = startup.stock_monitor
+            for tick in range(1, 556):
+              now[0] += 10_000_000
+              packets = [(now[0], source_frames(monitor, tick, parked=True) + local_traffic(tick))]
+              startup.observe_carnival_can(packets, now[0], state)
+              ready = startup.stock_restart_ready(packets, now[0])
+              if tick < 550:
+                assert not ready
+            assert ready
+            carnival_stock_hold().touch()
+            try:
+              fresh = CarInterface.get_params(platform, fp, fw, True, False, False)
+              fresh.carFw = local_fw()
+              fallback, requested = carnival_startup(fresh, True)
+              assert not requested and fallback.to_dict() == monitor.CP.to_dict()
+            finally:
+              carnival_stock_hold().unlink()
+          return
+        assert tick == 740
+      elif not scenario.startswith("healthy"):
         assert not requests and not muted[0] and not card.ci_initialized
         assert startup.outcome is Outcome.PENDING and card.CP.to_dict() == original_cp
         return
-      assert [command for _, command in requests] == [b"\x10\x03", b"\x28\x83\x01"]
+      assert [command for _, command in requests] == [b"\x10\x03", b"\x28\x01\xf1" if selective else b"\x28\x83\x01"]
       assert requests[1][0] - requests[0][0] == (20_000_000 if platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
       assert muted[0] and card.ci_initialized and startup.outcome is Outcome.SENT_UNCONFIRMED
       assert startup.keeper.started and not startup.handed_off
@@ -226,10 +295,16 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       update_sm(card, command)
       card.controls_update(state, command)
       assert not emitted and not startup.handed_off
-      for tick in range(701, 811):
+      for tick in range(741 if selective else 701, 851 if selective else 811):
         now[0] += 10_000_000
         frames = [f for f in source_frames(card.CI, tick) if f[0] not in excluded]
         state = card.CI.update([(now[0], frames)])
+        if selective:
+          local = local_traffic(tick)
+          for address, data, bus in local:
+            assert native.safety_fwd_hook(bus, address) == 2
+            assert not native.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
+          startup.observe_carnival_can([(now[0], local + [(a, d, 130) for a, d, _ in local])], now[0], state)
         native.set_timer(tick * 10_000)
         for address, data, bus in frames:
           native.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, data))
@@ -253,6 +328,10 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
       scc = decoder.vl['SCC_CONTROL']
       assert scc['ACCMode'] == 0 and scc['aReqRaw'] == 0 and scc['aReqValue'] == 0
       assert startup.handed_off and not startup.keeper.started
+      if selective:
+        assert not any(a in (0x100, 0x500) for a, _, _ in captured)
+        startup.observe_carnival_can([(now[0], [local_frame(0x1A0, 1, 1)])], now[0], state)
+        assert not state.canValid and not startup.sources_current(card.CI, now[0])
       assert not native.get_controls_allowed() and native.aol_get_permission_mask() == 0
       assert card.CP.to_dict() == original_cp
     finally:
@@ -318,3 +397,49 @@ def test_gas_carnival_selects_stock_before_publication_unless_parked(condition):
     assert requested == (condition == "park")
     assert selected.to_dict() == (cp if requested else ci.CP).to_dict()
     assert cp.openpilotLongitudinalControl
+
+
+def local_frame(address, counter, bus=0):
+  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+  data = bytearray({0x100: 24, 0x500: 16, 0x1A0: 32}[address])
+  data[2] = counter % 256
+  data[:2] = hkg_can_fd_checksum(address, None, data).to_bytes(2, 'little')
+  return address, bytes(data), bus
+
+
+@pytest.mark.parametrize("fault", ("none", "receipt_first", "scc", "lfa", "no_return", "wrong_return", "bad_crc", "bad_counter", "wrong_bus",
+                                   "wrong_length", "stale", "pre_ack", "future"))
+def test_carnival_local_can_requires_live_motion_and_camera_forwarding(fault):
+  from opendbc.car.hyundai.generic_hda2_startup import CarnivalLocalCan
+  start = 10_000_000_000
+  local = CarnivalLocalCan(start)
+  for tick in range(1, 22):
+    now = start + tick * 10_000_000
+    frames = [local_frame(0x100, tick)]
+    if tick in (1, 21):
+      _, data, _ = local_frame(0x500, 255 if tick == 1 or fault == "bad_counter" else 0)
+      if fault == "bad_crc":
+        data = bytes([data[0] ^ 1]) + data[1:]
+      if fault == "wrong_length":
+        data = data[:8]
+      frames.append((0x500, data, 1 if fault == "wrong_bus" else 0))
+    if fault != "no_return":
+      frames += [(addr, data if fault != "wrong_return" else data[:-1] + b"\x01", 130) for addr, data, _ in frames]
+    if fault == "receipt_first":
+      frames.reverse()
+    if tick == 4 and fault in ("scc", "lfa"):
+      frames.append((0x1A0 if fault == "scc" else 0x12A, b"", 1))
+    stamp = start if fault == "pre_ack" else now + int(fault == "future")
+    local.observe([(stamp, frames)], now)
+  assert local.current(now + (51_000_000 if fault == "stale" else 0), split=True) == (fault in ("none", "receipt_first"))
+  if fault in ("no_return", "wrong_return"):
+    assert local.current(now)
+
+
+def local_traffic(tick):
+  return [local_frame(0x100, tick)] + ([local_frame(0x500, tick // 20)] if tick % 20 == 0 else [])
+
+
+@pytest.mark.parametrize("scenario", ("selective_positive", "selective_negative", "selective_silent", "selective_missing", "selective_competing"))
+def test_carnival_local_can_startup(scenario):
+  run_carnival_startup(CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x28B6, scenario)
