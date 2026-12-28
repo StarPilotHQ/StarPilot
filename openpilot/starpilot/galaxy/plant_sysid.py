@@ -123,7 +123,7 @@ class PlantSysIdAccumulator:
     self._last_canfd_ste: int | None = None
     self._peak_eps_amps: float = 0.0
     self._min_eps_voltage_v: float | None = None
-    self._can_presence: dict[int, int] = {addr: 0 for addr in _DISCOVERY_ADDRS}
+    self._can_presence: dict[int, int] = dict.fromkeys(_DISCOVERY_ADDRS, 0)
     self._drive_modes_seen: set[int] = set()
     self._silent_atten_s: float = 0.0
     self._silent_atten_episodes: int = 0
@@ -140,8 +140,8 @@ class PlantSysIdAccumulator:
     self._m_cells: dict[tuple[str, str], list[float]] = {}
 
     # Causal FOPDT (L, tau) streaming filter bank (updated at 20 Hz):
-    # Curve banks (0.5..12 /km) + straightaway sub-highway (8..21 m/s) & highway (>=22 m/s) banks
-    # so any Ford feedback bundle reveals straightaway rack-pole lag & sub-highway lagd residuals.
+    # Curve banks (0.5..12 /km) + straight sub-highway (8..21 m/s) & highway (>=22 m/s) banks
+    # so any Ford feedback bundle reveals straight rack-pole lag & sub-highway lagd residuals.
     self._last_fopdt_t: float = -1e9
     n_grid = len(FOPDT_L_MS) * len(FOPDT_TAU_MS)
     self._fopdt_c1_states: list[float] = [0.0] * n_grid
@@ -574,7 +574,7 @@ class PlantSysIdAccumulator:
           cell[6] += c1_al * yaw_k
           cell[7] += yaw_k * yaw_k
 
-    # 2b. Causal FOPDT (L, tau) grid update (curves + straightaway sub-highway & highway splits)
+    # 2b. Causal FOPDT (L, tau) grid update (curves + straight sub-highway & highway splits)
     self._update_fopdt_bank(
       t_s, dt_f, self._c1_buf, self._fopdt_c1_states, self._fopdt_c1_acc,
       actual_curv, clean_sysid, v_ego, normalize_by_v=True,
@@ -780,7 +780,7 @@ class PlantSysIdAccumulator:
     if m_table:
       out["fordPlantLookaheadM"] = m_table
 
-    # 3. FOPDT (L, tau) fit: curve open/closed-loop + straightaway sub-highway & highway splits
+    # 3. FOPDT (L, tau) fit: curve open/closed-loop + straight sub-highway & highway splits
     fopdt_c1 = self._best_fopdt(self._fopdt_c1_acc, "ford_c1_over_v")
     fopdt_des = self._best_fopdt(self._fopdt_des_acc, "desired_curv")
     fopdt_subhwy_str_c1 = self._best_fopdt(

@@ -46,7 +46,7 @@ class TestPlantSysId(unittest.TestCase):
   def test_decode_ford_steer_cmd_classic_and_canfd(self):
     lmc = _pack_lmc(mode=1, c1=0.05, c2=-0.002, c3=0.0001)
     dec = decode_ford_steer_cmd(FORD_LMC_ADDR, lmc)
-    self.assertIsNotNone(dec)
+    assert dec is not None
     mode, c1, c2, c3 = dec
     self.assertEqual(mode, 1)
     self.assertAlmostEqual(c1, 0.05, places=4)
@@ -55,7 +55,7 @@ class TestPlantSysId(unittest.TestCase):
 
     lmc2 = _pack_lmc2(mode=1, c1=-0.04, c2=0.003, c3=-0.0002)
     dec2 = decode_ford_steer_cmd(FORD_LMC2_ADDR, lmc2)
-    self.assertIsNotNone(dec2)
+    assert dec2 is not None
     mode2, c1_2, c2_2, c3_2 = dec2
     self.assertEqual(mode2, 1)
     self.assertAlmostEqual(c1_2, -0.04, places=4)
