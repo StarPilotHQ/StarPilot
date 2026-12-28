@@ -33,6 +33,7 @@ ROUTE_SIGNAL_RANGE_M = 150.
 ONCOMING_SIDE = -1  # left, where traffic keeps right
 NO_SPEEDUP_RANGE_M = 100.
 LANE_OVERRIDE_RANGE_M = 1500.
+LANE_CUE_HOLD_NS = 2_000_000_000
 _corolla_cache: tuple = (None, False)
 
 
@@ -291,7 +292,10 @@ def in_signal_range(distance: float, v_ego: float) -> bool:
               0 <= distance <= min(250., max(30., 15. + max(0., v_ego) * 12.)))
 
 
-def lane_suggestion(nav, instruction, cs, cc, distance, model) -> int:
+_lane_seen: list = [None, 0]
+
+
+def lane_suggestion(nav, instruction, cs, cc, distance, model, now_ns: int = 0) -> int:
   """Display only: the route wants a lane on this side and the driver has not signalled yet."""
   from openpilot.starpilot.lateral.lane_change_preferences import DEFAULT_LANE_WIDTH_M
   from openpilot.starpilot.navigation.lane_change import marked_lane
@@ -301,11 +305,16 @@ def lane_suggestion(nav, instruction, cs, cc, distance, model) -> int:
   if (not direction or model is None or not cc.latActive or cs.leftBlinker or cs.rightBlinker or
       not cs.vEgo > 20 * CV.MPH_TO_MS or not max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M) < distance <= horizon or
       (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
+    _lane_seen[0] = None
     return 0
   try:
-    return direction if marked_lane(model, direction, DEFAULT_LANE_WIDTH_M) else 0
+    marked = marked_lane(model, direction, DEFAULT_LANE_WIDTH_M)
   except (AttributeError, IndexError, TypeError):
-    return 0
+    marked = False
+  key = (maneuver_key(nav), direction)
+  if marked:
+    _lane_seen[:] = [key, now_ns]
+  return direction if marked or (_lane_seen[0] == key and 0 <= now_ns - _lane_seen[1] <= LANE_CUE_HOLD_NS) else 0
 
 
 def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> str:
@@ -318,7 +327,7 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
     cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
     kind = kind_of(instruction)
-    lane = lane_suggestion(nav, instruction, cs, cc, distance, model) if corolla and auto_drive else 0
+    lane = lane_suggestion(nav, instruction, cs, cc, distance, model, now_ns) if corolla and auto_drive else 0
     if lane:
       return 'laneLeft' if lane < 0 else 'laneRight'
     if (kind == 'turn' or (corolla and auto_drive and kind in TURN_KINDS)) and cc.latActive and not cs.standstill and in_signal_range(distance, cs.vEgo):

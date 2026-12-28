@@ -304,6 +304,33 @@ def test_lane_suggestion_waits_for_signal(route, monkeypatch):
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) != 'laneRight'
 
 
+def test_lane_suggestion_holds_through_a_gap_in_the_markings(route, monkeypatch):
+  from openpilot.starpilot.navigation import intent
+  marked = [False]
+  monkeypatch.setattr('openpilot.starpilot.navigation.lane_change.marked_lane', lambda model, direction, width: marked[0])
+  monkeypatch.setattr(intent, '_lane_seen', [None, 0])
+  route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'off ramp', 'right', 800.
+  route.cs.vEgo = 25.
+  route.sm['selfdriveState'] = NS(enabled=False)
+
+  def cue(after_ms, lane):
+    now = NOW + after_ms * 1_000_000
+    marked[0] = lane
+    route.sm.logMonoTime = dict.fromkeys(route.sm.logMonoTime, now)
+    route.nav.frameMonoTime = route.nav.locationMonoTime = now
+    return intent.turn_cue(route.sm, route.cp, now, auto_drive=True, model=NS()) == 'laneRight'
+
+  assert not cue(0, False)
+  assert cue(100, True)
+  assert cue(1000, False)
+  assert not cue(2200, False)
+  assert cue(2300, True)
+  route.cs.rightBlinker = True
+  assert not cue(2400, False)
+  route.cs.rightBlinker = False
+  assert not cue(2500, False)
+
+
 def at(r, now):
   r.sm.logMonoTime = dict.fromkeys(r.sm.logMonoTime, now)
   r.nav.frameMonoTime = r.nav.locationMonoTime = now
