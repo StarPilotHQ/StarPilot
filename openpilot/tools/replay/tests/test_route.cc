@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "common/tests/native_test.h"
 #include "common/hardware/hw.h"
 #include "tools/replay/replay.h"
@@ -15,6 +17,26 @@
 #endif
 #include <unistd.h>
 #include <zstd.h>
+
+void test_migrated_event_size() {
+  MessageBuilder msg;
+  auto event = msg.initEvent();
+  event.setLogMonoTime(123);
+  event.initControlsState().getDeprecated().setEnabled(true);
+  const auto bytes = msg.toBytes();
+
+  LogReader log;
+  REQUIRE(log.load(reinterpret_cast<const char *>(bytes.begin()), bytes.size()));
+  const auto it = std::find_if(log.events.begin(), log.events.end(), [](const Event &e) {
+    return e.which == cereal::Event::SELFDRIVE_STATE;
+  });
+  REQUIRE(it != log.events.end());
+  capnp::FlatArrayMessageReader reader(it->data);
+  auto migrated = reader.getRoot<cereal::Event>();
+  CHECK(migrated.getLogMonoTime() == 123);
+  CHECK(migrated.getSelfdriveState().getEnabled());
+  CHECK(reader.getEnd() == it->data.end());
+}
 
 void test_route_ranges() {
   struct Range {
@@ -442,6 +464,7 @@ void test_decoder_reader_switch(const char *first, const char *second, bool no_h
 int main(int argc, char **argv) {
   return run_native_test([&]() {
     test_route_ranges();
+    test_migrated_event_size();
     test_replay_recorder_only_service();
     test_local_sources();
     test_local_sources_reject_partial_locked_route();
