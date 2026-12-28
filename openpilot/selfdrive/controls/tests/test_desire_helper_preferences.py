@@ -143,6 +143,37 @@ class DesireHelperPreferencesTests(unittest.TestCase):
     observed(helper, car())
     self.assertEqual(observed(helper, car(leftBlinker=True, vEgo=minimum))[0], log.LaneChangeState.preLaneChange)
 
+  def test_issue21a_transient_evidence_flicker_does_not_wipe_auto_delay_while_blindspot_resets(self):
+    """Issue #21a regression: a single-frame width-dip flicker during a 1.0 s delay pauses
+    instead of resetting to 0.0 (preserving 3-blink comfort taps), while unavailable/blindspot hard-resets."""
+    policy = LaneChangePolicy(True, 0.0, False, True, 1.0, 2.7432)
+    helper = DesireHelper(policy)
+    left = car(leftBlinker=True)
+    helper.update(left, True, 1.0, auto_evidence=True, engaged=True)  # off -> preLaneChange
+    for _ in range(14):  # 0.70 s accumulated
+      helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    self.assertAlmostEqual(helper.pre_lane_change_timer, 0.70, places=5)
+    # 1-frame transient width-dip flicker pauses at 0.70 s instead of wiping to 0.0
+    helper.update(left, True, 1.0, auto_evidence=False, width_dip=True, engaged=True)
+    self.assertAlmostEqual(helper.pre_lane_change_timer, 0.70, places=5)
+    for _ in range(5):  # 0.95 s
+      helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    # Next True tick hits 1.00 s and triggers cleanly!
+    helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
+
+    # Blindspot still immediately hard-resets timer to 0.0
+    bs_helper = DesireHelper(policy)
+    bs_helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    for _ in range(10):
+      bs_helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertAlmostEqual(bs_helper.pre_lane_change_timer, 0.50, places=5)
+    bs_helper.update(car(leftBlinker=True, leftBlindspot=True), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(bs_helper.pre_lane_change_timer, 0.0)
+    self.assertEqual(bs_helper.lane_change_state, log.LaneChangeState.preLaneChange)
+
   def test_once_requires_both_blinkers_off_after_completion_and_interruption(self):
     helper = DesireHelper(LaneChangePolicy(True, 0.0, True))
     left = car(leftBlinker=True)
@@ -169,6 +200,48 @@ class DesireHelperPreferencesTests(unittest.TestCase):
     self.assertEqual(observed(helper, car(rightBlinker=True))[0], log.LaneChangeState.off)
     observed(helper, car())
     self.assertEqual(observed(helper, car(rightBlinker=True))[0], log.LaneChangeState.preLaneChange)
+
+  def test_issue34_sharp_left_turn_aborts_and_disarms_lane_change_and_opposing_torque_cancels(self):
+    """Issue #34 regression: making a 90-deg left turn with left blinker and autoLaneChange (5 mph min)
+    must never leave Desire.laneChangeLeft latched or trigger a post-turn lane change into the curb."""
+    policy = LaneChangePolicy(True, 5 * CV.MPH_TO_MS, True, True, 0.10, 2.7432, turn_signal_guidance=False)
+    helper = DesireHelper(policy)
+    # 1. Approaching left turn at 15 mph with left blinker on -> preLaneChange, then driver nudges & turns wheel
+    helper.update(car(vEgo=15 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=5.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    # Driver cranks wheel left into a 90-deg intersection turn (torque > 0, angle reaches +85 deg)
+    helper.update(car(vEgo=12 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.0, steeringAngleDeg=20.0),
+                  True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
+    helper.update(car(vEgo=10 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.5, steeringAngleDeg=85.0),
+                  True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper.lane_change_state, helper.desire), (log.LaneChangeState.off, log.Desire.none))
+    # Even if left blinker lingers briefly while straightening out onto the new road at 25 mph,
+    # auto lane change must remain disarmed until blinkers turn off!
+    for _ in range(10):
+      helper.update(car(vEgo=25 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=8.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper.lane_change_state, helper.desire), (log.LaneChangeState.off, log.Desire.none))
+    # Clearing blinker re-arms normal future lane changes
+    helper.update(car(vEgo=30 * CV.MPH_TO_MS, leftBlinker=False, steeringAngleDeg=0.0), True, 0.0, auto_evidence=True, engaged=True)
+    helper.update(car(vEgo=30 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=0.0), True, 0.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+
+    # 2. Default turn_signal_guidance=True (20 mph floor): left turn from 10 mph with left blinker on
+    #    disarms auto-LC even below 20 mph so accelerating past 20 mph with lingering blinker never pulls left!
+    helper_tsg = DesireHelper(LaneChangePolicy(True, 5 * CV.MPH_TO_MS, True, True, 0.10, 2.7432, turn_signal_guidance=True))
+    helper_tsg.update(car(vEgo=10 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.5, steeringAngleDeg=110.0),
+                      True, 1.0, auto_evidence=True, engaged=True)
+    for _ in range(10):
+      helper_tsg.update(car(vEgo=25 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=5.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper_tsg.lane_change_state, helper_tsg.desire), (log.LaneChangeState.off, log.Desire.none))
+
+    # 3. Opposing driver torque during an active laneChangeStarting immediately cancels to off / Desire.none
+    helper2 = DesireHelper(policy)
+    helper2.update(car(leftBlinker=True, steeringAngleDeg=0.0), True, 1.0, auto_evidence=True, engaged=True)
+    helper2.update(car(leftBlinker=True, steeringPressed=True, steeringTorque=1.0, steeringAngleDeg=10.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper2.lane_change_state, log.LaneChangeState.laneChangeStarting)
+    helper2.update(car(leftBlinker=False, steeringPressed=True, steeringTorque=-1.5, steeringAngleDeg=12.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper2.lane_change_state, helper2.desire), (log.LaneChangeState.off, log.Desire.none))
 
 
 if __name__ == "__main__":

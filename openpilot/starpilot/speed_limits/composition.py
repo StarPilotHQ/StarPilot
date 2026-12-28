@@ -192,11 +192,15 @@ def step(state: State, frame: Frame) -> Result:
   if domain.status is sd.DomainStatus.INVALID:
     return Result(replace(base, reset_required=True), selected, acceptance, domain,
                   status="invalid_domain", errors=(domain.reason,))
-  clear_override = frame.preview_reverted or acceptance.basis in ('driver_accept', 'driver_adopt')
-  clear_wheel = clear_override or state.acceptance.accepted != acceptance.state.accepted
+  explicit_clear = frame.preview_reverted or acceptance.basis in ('driver_accept', 'driver_adopt')
+  limit_changed = (state.acceptance.accepted is not None and
+                   acceptance.state.accepted is not None and
+                   state.acceptance.accepted != acceptance.state.accepted)
+  clear_override = explicit_clear or limit_changed
+  clear_wheel = explicit_clear or state.acceptance.accepted != acceptance.state.accepted
   wheel_metric = state.wheel_override_metric if frame.wheel_override_enabled and not clear_wheel else None
   previous = 0. if clear_override else state.pedal_target_mps
-  pedal_blocked = (state.pedal_blocked_until_release or clear_override) and (
+  pedal_blocked = (state.pedal_blocked_until_release or explicit_clear) and (
     frame.pedal_pressed is not False or ego.status is not sd.DomainStatus.VALID)
   base = replace(base, pedal_blocked_until_release=pedal_blocked)
   if not active_path or domain.status is not sd.DomainStatus.VALID:
