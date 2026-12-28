@@ -51,7 +51,7 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jetlink.comma import gadget, lending, port, root
+from jetlink.comma import gadget, lending, network, port, root
 
 POLL = 0.5
 # how long the gadget is held after the last thing that wanted it. The server
@@ -80,6 +80,12 @@ LENDER_BACKOFF = 30.0
 WORKER_BACKOFF = 300.0
 SHUTDOWN_RETRY = 2.0      # a shutdown run that exited with the request still there
 WORKER_GRACE = 10.0
+# after a fetch run that stopped or failed for a reason other than the network
+FETCH_BACKOFF = 30.0
+# the fetch run's exit status (jetlink.openpilot.fetch EXIT_*), written out:
+# this module imports no jetlink.openpilot
+FETCH_FETCHED = 2
+FETCH_WAITING = 3
 # between opens of an ep0 that answered EBUSY: a borrower from before this
 # owner started still has the endpoint files, and the open succeeds the moment
 # it lets go. A refused open changes nothing in the kernel, so it is safe to
@@ -160,12 +166,29 @@ def forget_start(started: float) -> None:
   _write_starts([t for t in _starts() if t != started])
 
 
+def _changed(seen: dict[str, int], marks: dict[str, int]) -> str | None:
+  """Which watched params moved since `seen`, said, or None."""
+  changed = [k for k, v in marks.items() if seen.get(k) != v]
+  return f"{', '.join(changed)} changed" if changed else None
+
+
 class Owner:
   def __init__(self, worker: Sequence[str], cwd: str | None = None, env: Mapping[str, str] | None = None, *,
-               settings, chestnut_ids):
+               settings, chestnut_ids, fetcher: Sequence[str] | None = None):
     # the provisioning run: its argv, its working directory, and what it gets
     # over this process's environment
     self.worker_argv = list(worker)
+    # the fetch run, the comma's own download of the pick, onroad too (see
+    # fetch_step); None for none. Same directory and environment
+    self.fetch_argv = list(fetcher) if fetcher else None
+    self.fetcher: subprocess.Popen | None = None
+    self.fetch_seen: dict[str, int] | None = None  # marks() at the last fetch run's start
+    self.fetch_offroad: bool | None = None         # parked at the last fetch run's start
+    self.fetch_route: str | None = None            # the default route then
+    self.fetch_state: str | None = None            # 'waiting' for the network, 'unfinished', or None
+    self.next_fetch = 0.0
+    self.fetched = False                           # a fetch run got the pick: a reason for a provisioning run
+    self.fetch_poke = False                        # a provisioning run ended with work left since the last fetch run
     self.worker_cwd = cwd
     self.worker_env = dict(env or {})
     # mode(), offroad() and marks(): the link setting, whether the car is
@@ -471,6 +494,7 @@ class Owner:
     # tried again once WORKER_BACKOFF has passed
     self.unfinished = self.worker.returncode != 0
     self.worker = None
+    self.fetch_poke |= self.unfinished
     self.shutting_down = False
     # the far end may still be waking; give it the hold before letting go
     self.idle_since = time.monotonic()
@@ -490,47 +514,139 @@ class Owner:
     decides; this only notices the things that could have changed the answer."""
     if not self.seen:
       return 'nothing has been checked since boot'
-    changed = [k for k, v in self.settings.marks().items() if self.seen.get(k) != v]
-    if changed:
-      return f"{', '.join(changed)} changed"
+    if changed := _changed(self.seen, self.settings.marks()):
+      return changed
     if self.dialed:
       return 'a phone dialed in'
     if self.attached and not self.had_host:
       return 'a jetson turned up'
+    if self.fetched:
+      return 'the comma downloaded the model'
     if time.monotonic() >= self.next_worker and self.unfinished:
       return 'the last run left something to do'
     return None
 
   def spawn_worker(self, why: str) -> None:
     gadget.log.warning("jetlink: starting a provisioning run: %s", why)
+    # the run takes the model in hand: the Jetson downloads it, or the run does
+    # for an upload. Two downloads of it would share the bandwidth
+    self.stop_fetch()
+    self.fetched = False
     self.dialed = False
     self.note_marks()
     self.next_worker = time.monotonic() + WORKER_BACKOFF
-    try:
-      self.worker = subprocess.Popen(self.worker_argv, cwd=self.worker_cwd,
-                                     env={**os.environ, **self.worker_env})
-    except Exception:
-      gadget.log.exception("jetlink: could not start the provisioning run")
-      self.worker = None
+    self.worker = self._spawn(self.worker_argv, 'provisioning run')
 
   def stop_worker(self) -> None:
     if self.worker is None:
       return
-    self.worker.terminate()
+    # a run that finished its round on the way out says so like any other
+    self.unfinished = self._terminate(self.worker) != 0
+    self.worker = None
+    self.shutting_down = False
+    self.fetch_poke |= self.unfinished
+
+  def _terminate(self, proc: subprocess.Popen) -> int | None:
+    """Stop a child, killed after WORKER_GRACE: its exit status, None if it
+    had to be killed. Beats meanwhile: a run inside a hello can take the grace."""
+    proc.terminate()
     deadline = time.monotonic() + WORKER_GRACE
     while True:
       try:
-        # a run that finished its round on the way out says so like any other
-        self.unfinished = self.worker.wait(POLL) != 0
-        break
+        return proc.wait(POLL)
       except subprocess.TimeoutExpired:
         if time.monotonic() >= deadline:
-          self.worker.kill()
-          self.unfinished = True
-          break
-        self.beat()   # a run inside a hello can take the whole grace
-    self.worker = None
-    self.shutting_down = False
+          proc.kill()
+          return None
+        self.beat()
+
+  def _spawn(self, argv: list[str], what: str) -> subprocess.Popen | None:
+    try:
+      return subprocess.Popen(argv, cwd=self.worker_cwd, env={**os.environ, **self.worker_env})
+    except Exception:
+      gadget.log.exception("jetlink: could not start the %s", what)
+      return None
+
+  # -- the fetch run ----------------------------------------------------------
+  # The comma's own download of the pick (jetlink.openpilot.fetch), which needs
+  # no link: started whenever something that could change its answer did, and
+  # left running through the drive. Only a provisioning run parked stops it,
+  # since that run has the model in hand.
+
+  def fetch_running(self) -> bool:
+    if self.fetcher is None:
+      return False
+    if self.fetcher.poll() is None:
+      return True
+    code = self.fetcher.returncode
+    gadget.log.warning("jetlink: the fetch run finished (%s)", code)
+    self.fetcher = None
+    self.fetch_state = None
+    if code == FETCH_FETCHED:
+      self.fetched = True
+    elif code == FETCH_WAITING:
+      self.fetch_state = 'waiting'
+    elif code != 0:
+      self.fetch_state = 'unfinished'
+      self.next_fetch = time.monotonic() + FETCH_BACKOFF
+    return False
+
+  def fetch_wanted(self, offroad: bool) -> str | None:
+    """Why a fetch run should start now, or None: what the fetch run decides
+    on (the pick, the built model) moved since the last one, the drive
+    started or ended, a provisioning run finished, or the network changed
+    under one that waited for it."""
+    marks = self.settings.marks()
+    if self.fetch_seen is None:
+      return 'nothing has been checked since boot'
+    if changed := _changed(self.fetch_seen, marks):
+      return changed
+    if self.fetch_poke:
+      return 'a provisioning run left the model undone'
+    if self.fetch_state is not None and offroad != self.fetch_offroad:
+      return 'the car is parked' if offroad else 'the drive started'
+    if self.fetch_state is not None and network.route_mark() not in (self.fetch_route, None):
+      return 'the network changed'
+    if self.fetch_state == 'unfinished' and time.monotonic() >= self.next_fetch:
+      return 'the last download left something to do'
+    return None
+
+  def spawn_fetch(self, why: str, offroad: bool) -> None:
+    gadget.log.warning("jetlink: starting a fetch run: %s", why)
+    self.fetch_seen = self.settings.marks()
+    self.fetch_offroad = offroad
+    self.fetch_route = network.route_mark()
+    self.fetch_poke = False
+    self.fetcher = self._spawn(self.fetch_argv, 'fetch run')
+    if self.fetcher is None:
+      self.fetch_state = 'unfinished'
+      self.next_fetch = time.monotonic() + FETCH_BACKOFF
+
+  def stop_fetch(self) -> None:
+    if self.fetcher is None:
+      return
+    self._terminate(self.fetcher)
+    self.fetcher = None
+    # what it was doing is the next one's to find out
+    self.fetch_state = 'unfinished'
+    self.next_fetch = 0.0
+
+  def fetch_step(self, mode: str, offroad: bool) -> None:
+    """Start the fetch run when it is wanted. With the link to a Jetson or a
+    Mac only: a phone downloads its model itself, and with the link off
+    nothing is fetched for it."""
+    if self.fetch_argv is None:
+      return
+    if mode != 'usb':
+      self.stop_fetch()
+      return
+    if self.fetch_running():
+      return
+    if offroad and self.worker is not None and self.worker.poll() is None:
+      return   # parked, a provisioning run has it in hand
+    why = self.fetch_wanted(offroad)
+    if why is not None:
+      self.spawn_fetch(why, offroad)
 
   # -- the status record ------------------------------------------------------
 
@@ -563,6 +679,7 @@ class Owner:
       'present': present,
       'server': self.server,
       'worker': self.worker is not None and self.worker.poll() is None,
+      'fetching': self.fetcher is not None and self.fetcher.poll() is None,
       'unfinished': self.unfinished,
       # asked to stop: a record a SIGKILL during the teardown leaves behind is
       # an owner that was stopped, not one that died, and readers take it for none
@@ -627,9 +744,14 @@ class Owner:
   def step(self) -> None:
     # each read is a file; take them once and pass them down
     mode = self.mode = self.settings.mode()
-    if mode == 'off':
+    offroad = self.settings.offroad()
+    self.fetch_step(mode, offroad)
+    # over Wi-Fi modeld dials the phone itself and the USB port is not ours:
+    # no gadget, no run, no tuning, as with the link off. The owner stays up
+    # for its heartbeat, which the panels and the offroad alert read
+    if not self.settings.holds_port(mode):
       if self.transport is not None:
-        gadget.log.warning("jetlink: disabled, releasing the link")
+        gadget.log.warning("jetlink: link set to %s, releasing it", mode)
         self.close_link()
       self.stop_worker()
       self.wake()
@@ -637,7 +759,7 @@ class Owner:
       return
     # before the gadget: a host is never drawn from while the link comes up
     self.steer_draw(True)
-    self.link_step(mode == 'ios')
+    self.link_step(mode == 'ios', offroad)
     self.released = None
     if self.tuned != mode:
       # jetlink-root.sh vm: the recording VM tuning the gadget's reads need;
@@ -651,15 +773,15 @@ class Owner:
       self.tuned = mode
 
   def link_wanted(self) -> bool:
-    """Is the link still wanted at a stop: set on, and no chestnut on the
-    port? Settings.mode() reads an unreadable param as 'off', as manager
+    """Is the link still wanted at a stop: set to a mode that holds the
+    port (not off, not Wi-Fi), and no chestnut on it? Settings.mode() reads an unreadable param as 'off', as manager
     does, so that is not wanted. The except only guards a bug: anything
     raised in the stop's finally would skip the teardown after it. manager's
     own chestnut test is chestnut_present(), cached 2 s, and this walks the
     USB ids itself, so a chestnut mid-re-enumeration can read as absent here
     and keep the tuning for that drive; accepted."""
     try:
-      return self.settings.mode() != 'off' and not port.chestnut_attached(self.port.chestnut_ids)
+      return self.settings.holds_port() and not port.chestnut_attached(self.port.chestnut_ids)
     except Exception:
       gadget.log.exception("jetlink: could not tell whether the link is still wanted; keeping its tuning")
       return True
@@ -741,7 +863,7 @@ class Owner:
       self.lender_failed = True
     gadget.note_lender_error(self.lender.error)
 
-  def link_step(self, ios: bool) -> None:
+  def link_step(self, ios: bool, offroad: bool) -> None:
     """A step with the link on, for an iPhone or not."""
     self.ensure_lender()
     # before anything is presented: a C-to-C host has to find a device here.
@@ -749,7 +871,6 @@ class Owner:
     # charging keeps charging until the next plug
     self.port.update(configured=self.configured, charge=ios and self.settings.charge_phone())
 
-    offroad = self.settings.offroad()
     if self.switch_mode(offroad, ios):
       return
     self.attached = gadget.host_attached()
@@ -1038,6 +1159,7 @@ class Owner:
       # anyway, and a chestnut may be why it stopped
       gadget.note_lender_error(None)
       self.stop_worker()
+      self.stop_fetch()
       self.close_link()
       gadget.set_dormant(False)
       self.forget_status()

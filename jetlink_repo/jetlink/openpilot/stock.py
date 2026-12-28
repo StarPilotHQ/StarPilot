@@ -57,7 +57,7 @@ class Stock:
   # the canonical names, which a fork declares in params_keys.h. No model
   # manager upstream: no big-model slot or catalog, so jetlink runs its default
   KEYS = Keys(link='JetlinkLink', offroad='IsOffroad', progress='JetlinkProgress', spec='JetlinkSpec',
-              charge_phone='JetlinkChargePhone')
+              charge_phone='JetlinkChargePhone', fetch='JetlinkFetch')
   # comma's chestnut, running and in its ROM (common.hardware.usb's
   # CHESTNUT_USB_IDS + CHESTNUT_ROM_USB_IDS, which CI holds this to): written
   # out, as the owner cannot import that package
@@ -66,7 +66,8 @@ class Stock:
   # It goes with engaged(): the base reads only the services listed here, so a
   # fork that adds one (zoompilot's carControlSP) overrides engaged() to read it
   IN_CONTROL_SERVICES = ('carState', 'carControl', 'selfdriveState')
-  # modeld's driving warp, which its SConscript compiles per camera
+  # modeld's driving warp, which its SConscript compiles per camera. WARP_NAME
+  # is the pickle's; openpilot since 2026-12 writes the same name as .safetensors
   WARP_DIR = 'openpilot/selfdrive/modeld/models'
   WARP_NAME = 'driving_warp_{cam_w}x{cam_h}_tinygrad.pkl'
   OWNER_LOG = Path('/data/log/jetlink-owner.log')
@@ -149,8 +150,12 @@ class Stock:
     return camera.width, camera.height, *MEDMODEL_INPUT_SIZE
 
   def warp_path(self, cam_w: int, cam_h: int, model_w: int, model_h: int) -> Path:
-    # scons builds it for the one model input size, which jetlink checks the warp makes
-    return self.basedir / self.WARP_DIR / self.WARP_NAME.format(cam_w=cam_w, cam_h=cam_h, model_w=model_w, model_h=model_h)
+    # scons builds it for the one model input size, which jetlink checks the
+    # warp makes. The newer format where there is one: a checkout updated in
+    # place can keep the pickle its last build left
+    pickled = self.basedir / self.WARP_DIR / self.WARP_NAME.format(cam_w=cam_w, cam_h=cam_h, model_w=model_w, model_h=model_h)
+    saved = pickled.with_suffix('.safetensors')
+    return saved if saved.is_file() else pickled
 
   # -- the provisioning run --------------------------------------------------------
 

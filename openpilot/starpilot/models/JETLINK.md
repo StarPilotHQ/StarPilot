@@ -23,8 +23,10 @@ that StarPilot has switched to it. Set up parked, with both devices online.
 The host program is the upstream **Jetlink** application, developed by Zeph
 Leggett / ZoomPilot. Its download identifiers and commands keep their upstream
 names; installing the host does not require installing ZoomPilot on the comma.
-The bundled client uses Jetlink protocol 3 (package 0.8.7). A different host
+The bundled client uses Jetlink protocol 3 (package 0.11.2). A different host
 release still needs a successful compatible handshake and device validation.
+The Behavior Conditioning Model needs Jetlink 0.11.0 or newer on the host too;
+until it has it, StarPilot stays on the local Small model.
 
 ### Jetson and Linux PC
 
@@ -54,7 +56,7 @@ Use an Apple silicon Mac with macOS 15 or newer. Get the Jetlink DMG from
 in Applications, and start it. Keep it awake and connect by USB 3.
 Use **USB computer** in StarPilot's Galaxy, rather than following the comma-side
 ZoomPilot installation instructions in the credited
-[Mac host reference](https://github.com/zoompilot/jetlink/blob/v0.9.0/docs/macos-app.md).
+[Mac host reference](https://github.com/zoompilot/jetlink/blob/v0.11.2/docs/macos-app.md).
 
 ### iPhone and iPad
 
@@ -63,7 +65,7 @@ It requires a USB-C device supporting USB 3 and iOS/iPadOS 26.1 or newer.
 Choose **iPhone / iPad** in StarPilot, allow the host app's Local Network access,
 connect by USB 3, and keep the app open and the device unlocked. Check sustained
 thermal performance with the app's benchmark; that benchmark excludes cable latency.
-The [credited Apple host reference](https://github.com/zoompilot/jetlink/blob/v0.9.0/docs/iphone-app.md)
+The [credited Apple host reference](https://github.com/zoompilot/jetlink/blob/v0.11.2/docs/iphone-app.md)
 contains hardware details. StarPilot supplies the comma-side instructions above.
 
 ### Android
@@ -73,7 +75,7 @@ upstream Jetlink Android APK from [its releases](https://github.com/zoompilot/je
 Use a recent USB 3-capable Android 12+ phone, a powered USB 3 hub, and separate
 comma power. Choose **USB computer** in StarPilot. Follow the host's USB permission
 prompt and benchmark sustained performance before use.
-[Credited Android host reference](https://github.com/zoompilot/jetlink/blob/v0.9.0/docs/android-app.md).
+[Credited Android host reference](https://github.com/zoompilot/jetlink/blob/v0.11.2/docs/android-app.md).
 
 ## Use and recovery
 
@@ -98,7 +100,7 @@ and defaults off.
 ## Attribution and license
 
 This StarPilot guide adapts the host setup structure from
-[ZoomPilot / Jetlink at v0.9.0](https://github.com/zoompilot/jetlink/tree/v0.9.0/docs).
+[ZoomPilot / Jetlink at v0.11.2](https://github.com/zoompilot/jetlink/tree/v0.11.2/docs).
 Jetlink is copyright (c) 2026 Zeph Leggett and licensed under the
 [MIT license](../../../jetlink_repo/LICENSE), whose full text is preserved.
 ZoomPilot source links, project names, authorship, and history are attribution;

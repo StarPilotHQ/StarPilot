@@ -22,13 +22,23 @@ the hidden state never leaves the graph.
 Either way the wire carries the newest frame and three scalars, and the reply
 the outputs less hidden_state (protocol 3): the queued graph's server feeds its
 own hidden state back, where an older modeld sends prev_feat.
+
+A graph may take more than that: comma's behavior-conditioned models add
+behavior_cond (1, 1), which modeld sets to 1.0. Any input neither layout
+consumes is an extra input. The server stages each from more floats after the
+three, in name order, and says which in its spec (extra_inputs). The comma fills
+each from modeld's own inputs when it has them, else from the value comma's
+modeld gives it at the model's commit, which the model index publishes. A graph
+whose extra input is not a few floats, or a server that does not say it stages
+them, is refused rather than run on zeros.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
@@ -48,6 +58,13 @@ HIDDEN_STATE = 'hidden_state'
 # the input only a stateful graph has; see the module docstring
 STATEFUL_FRAME = 'new_img'
 STATE_OUTPUT_PREFIX = 'next_'
+# what each layout consumes itself; every other input is an extra input
+STATEFUL_INPUTS = frozenset({STATEFUL_FRAME, 'desire', 'traffic_convention', 'action_t'})
+QUEUED_INPUTS = frozenset({'img', 'big_img', 'features_buffer', 'desire_pulse', 'traffic_convention', 'action_t'})
+# An extra input is conditioning, a few floats a frame. Anything bigger (a
+# camera frame, a new queue) needs code that knows what it is, so the model is
+# refused rather than packed as floats
+MAX_EXTRA_ELEMENTS = 64
 
 
 @dataclass(frozen=True)
@@ -60,6 +77,12 @@ class ModelSpec:
   output_shapes: dict[str, tuple[int, ...]]
   output_slices: dict[str, slice]
   checkpoint: str | None
+  # The extra inputs the server stages, as its spec says (protocol.md). None
+  # from a server older than them, which stages none: unstaged_inputs.
+  extra_inputs: tuple[str, ...] | None = None
+  # The comma's own, never on the wire: what it sends each extra input when
+  # modeld gives none (link.extra_input_values)
+  input_values: dict[str, float] = field(default_factory=dict, compare=False)
 
   # --- layout ---
   @property
@@ -73,6 +96,23 @@ class ModelSpec:
     Empty for a queued graph. Same rule as openpilot's ModelState."""
     return {n: STATE_OUTPUT_PREFIX + n for n in self.input_shapes
             if STATE_OUTPUT_PREFIX + n in self.output_shapes}
+
+  @property
+  def extra_input_names(self) -> tuple[str, ...]:
+    """The inputs this layout does not consume itself, in name order."""
+    consumed = STATEFUL_INPUTS | set(self.state_pairs) if self.stateful else QUEUED_INPUTS
+    return tuple(sorted(n for n in self.input_shapes if n not in consumed))
+
+  @property
+  def unstaged_inputs(self) -> tuple[str, ...]:
+    """Extra inputs the server does not say it stages: it would run them on zeros."""
+    staged = set(self.extra_inputs or ())
+    return tuple(n for n in self.extra_input_names if n not in staged)
+
+  @property
+  def oversized_inputs(self) -> tuple[str, ...]:
+    """Extra inputs too big to be conditioning (MAX_EXTRA_ELEMENTS)."""
+    return tuple(n for n in self.extra_input_names if math.prod(self.input_shapes[n]) > MAX_EXTRA_ELEMENTS)
 
   # --- vision ---
   @property
@@ -96,7 +136,11 @@ class ModelSpec:
 
   @property
   def warped_shape(self) -> tuple[int, int, int, int]:
-    """What `warp` on the comma produces: narrow and wide stacked."""
+    """What `warp` on the comma produces: narrow and wide stacked. A stateful
+    graph says its frame's shape itself: (2, 6, H, W) today, and whatever a
+    full-frame graph takes (camera buffers as they are)."""
+    if self.stateful:
+      return tuple(self.input_shapes[STATEFUL_FRAME])
     h, w = self.model_hw
     return (2, 6, h, w)
 
@@ -111,12 +155,15 @@ class ModelSpec:
     fb = self.input_shapes['features_buffer']
     return math.prod(fb[2:])
 
-  @property
+  # cached: the client reads the sizes on every frame
+  @cached_property
   def packed_shapes(self) -> dict[str, tuple[int, ...]]:
     """The floats a frame sends after the image: compile_modeld's
     packed_npy_inputs less prev_feat, which the server keeps."""
     scalars = {'traffic_convention': tuple(self.input_shapes['traffic_convention']),
-               'action_t': tuple(self.input_shapes['action_t'])}
+               'action_t': tuple(self.input_shapes['action_t']),
+               # after the three, flat: their shapes are the graph's to reshape
+               **{n: (math.prod(self.input_shapes[n]),) for n in self.extra_inputs or ()}}
     if self.stateful:
       # the pulse is the graph's own input
       return {'desire': (math.prod(self.input_shapes['desire']),), **scalars}
@@ -127,7 +174,7 @@ class ModelSpec:
     """The hidden state a queued graph's server feeds back each frame."""
     return (self.input_shapes['features_buffer'][0], self.feat_dim)
 
-  @property
+  @cached_property
   def packed_layout(self) -> dict[str, tuple[slice, tuple[int, ...]]]:
     """Where each of packed_shapes sits in the flat floats: name -> (slice, shape)."""
     out, offset = {}, 0
@@ -136,7 +183,7 @@ class ModelSpec:
       offset += math.prod(shape)
     return out
 
-  @property
+  @cached_property
   def packed_nelem(self) -> int:
     return sum(math.prod(s) for s in self.packed_shapes.values())
 
@@ -208,6 +255,7 @@ class ModelSpec:
       'input_shapes': {k: list(v) for k, v in self.input_shapes.items()},
       'output_shapes': {k: list(v) for k, v in self.output_shapes.items()},
       'output_slices': {k: [v.start, v.stop] for k, v in self.output_slices.items()},
+      **({'extra_inputs': list(self.extra_inputs)} if self.extra_inputs is not None else {}),
     }
 
   @classmethod
@@ -218,7 +266,8 @@ class ModelSpec:
       input_shapes={k: tuple(v) for k, v in d['input_shapes'].items()},
       output_shapes={k: tuple(v) for k, v in d['output_shapes'].items()},
       output_slices={k: slice(*v) for k, v in d['output_slices'].items()},
-      checkpoint=d.get('checkpoint'))
+      checkpoint=d.get('checkpoint'),
+      extra_inputs=tuple(d['extra_inputs']) if isinstance(d.get('extra_inputs'), list) else None)
 
   @classmethod
   def load(cls, path: str | Path) -> ModelSpec:
@@ -242,5 +291,7 @@ def spec_from_onnx(path: str, frame_skip: int = DEFAULT_FRAME_SKIP,
   meta = parse_file(path)
   if sha256 is None or nbytes is None:
     sha256, nbytes = sha256_file(path)
-  return ModelSpec(sha256=sha256, nbytes=nbytes, frame_skip=frame_skip, input_shapes=dict(meta.inputs),
+  spec = ModelSpec(sha256=sha256, nbytes=nbytes, frame_skip=frame_skip, input_shapes=dict(meta.inputs),
                    output_shapes=dict(meta.outputs), output_slices=meta.output_slices, checkpoint=meta.model_checkpoint)
+  # as a server derives it: every extra input staged
+  return dataclasses.replace(spec, extra_inputs=spec.extra_input_names)

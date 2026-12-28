@@ -31,6 +31,7 @@ drives.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -161,12 +162,31 @@ class Models:
     """A pick's oid and size, from the index; one the comma's copy does not
     know fetches it again, at most once per INDEX_MISS_RETRY. Raises a
     RegistryError for a model the index does not know, or no index at all."""
-    if (found := self._identity(ref, sha256)) is None and time.monotonic() >= self._refresh_after:
-      self._refresh_after = time.monotonic() + INDEX_MISS_RETRY
-      self.refresh_index()
-      found = self._identity(ref, sha256)
+    found = self._looked_up(lambda: self._identity(ref, sha256))
     if found is None:
       raise RegistryError(f"the model index does not know {(ref or sha256 or 'the model')[:16]}")
+    return found
+
+  def input_values(self, ref: str | None, sha256: str) -> dict[str, float]:
+    """What comma's modeld gives the model's extra inputs (behavior_cond:
+    1.0), from the index; empty when it has none. A model the comma's copy
+    has no values for fetches it again, at most once per INDEX_MISS_RETRY,
+    as resolve does. Never raises: an index that cannot be had is no values."""
+    try:
+      found = self._looked_up(lambda: (index := self.index()) and index.values_for(ref, sha256))
+    except RegistryError as e:
+      self.op.log.warning("jetlink: no model index for the model's inputs: %s", e)
+      found = None
+    return dict(found or {})
+
+  def _looked_up(self, lookup):
+    """`lookup()` on the comma's copy of the index, and once more on a fresh
+    one when it finds nothing, at most once per INDEX_MISS_RETRY. A fetch
+    that fails raises its RegistryError."""
+    if (found := lookup()) is None and time.monotonic() >= self._refresh_after:
+      self._refresh_after = time.monotonic() + INDEX_MISS_RETRY
+      self.refresh_index()
+      found = lookup()
     return found
 
   def _identity(self, ref: str | None, sha256: str | None) -> tuple[str, int] | None:
@@ -449,16 +469,22 @@ class Models:
       pass
     return out + [e for e in LFS_ENDPOINTS if e not in out]
 
-  def fetch_shipped_model(self, progress=None, should_stop=None, retrying=None) -> Path | None:
+  def fetch_shipped_model(self, progress=None, should_stop=None, retrying=None, *, transfer=None, block=None,
+                          delays=None) -> Path | None:
     """Download the chosen large model if it is not here yet; None when nothing
-    is chosen. The registry streams it to a .part file and hashes it on the way,
-    so only the whole model ever takes the name.
+    is chosen. In pieces over several connections (fetch.ParallelDownload),
+    hashed whole at the end, so only the whole model ever takes the name.
 
-    A transfer that fails is tried again after each of DOWNLOAD_RETRY_DELAYS,
-    carrying on from the .part it left; once they are spent the .part outlives
-    the run for the next one. Each attempt asks the LFS server again:
+    A transfer that fails is tried again after each of `delays` (an endless
+    iterable for the fetch run), carrying on from the pieces it left, and at
+    once when the comma's network changes; once they are spent the pieces
+    outlive the run for the next one. Each attempt asks the LFS server again:
     the address it hands out expires. `retrying(error, delay)` hears of each
-    wait; a run that is stopped stops waiting."""
+    wait. `progress(frac)` and `transfer(state, got, total, speed)` hear of the
+    bytes; `block()` says why to stop (fetch.FetchRun.block): 'stopped' raises
+    fetch.Stopped, a network the policy refuses fetch.NotAllowed."""
+    from jetlink.comma import network
+    from jetlink.openpilot.fetch import stop_error
     model = self.selected_model()
     if model is None or not model['oid']:
       return None
@@ -466,26 +492,58 @@ class Models:
     if self.has_file(model):
       return dest
     pointer = Pointer(model['oid'], int(model['size']))
-    for delay in (*DOWNLOAD_RETRY_DELAYS, None):
+
+    def why_stop() -> str | None:
+      if should_stop is not None and should_stop():
+        return 'stopped'
+      return block() if block is not None else None
+
+    for delay in itertools.chain(DOWNLOAD_RETRY_DELAYS if delays is None else delays, (None,)):
       try:
-        return self._fetch_once(pointer, dest, progress, should_stop)
+        return self._fetch_once(pointer, dest, progress, transfer, why_stop)
       except NetworkError as e:
         if delay is None:
           raise
         self.op.log.warning("jetlink: download of %s failed (%s), trying again in %.0f s", pointer.oid[:16], e, delay)
         if retrying is not None:
           retrying(e, delay)
-        end = time.monotonic() + delay
+        end, route = time.monotonic() + delay, network.route_mark()
         while time.monotonic() < end:
-          if should_stop is not None and should_stop():
-            raise
-          time.sleep(min(1.0, end - time.monotonic()))
+          if (why := why_stop()) is not None:
+            raise stop_error(why) from e
+          if network.route_mark() not in (route, None):
+            self.op.log.warning("jetlink: the network changed, trying again now")
+            break
+          time.sleep(min(1.0, max(0.0, end - time.monotonic())))
 
-  def _fetch_once(self, pointer, dest: Path, progress, should_stop) -> Path:
+  def _fetch_once(self, pointer, dest: Path, progress, transfer, why_stop) -> Path:
+    from jetlink.openpilot.fetch import ParallelDownload, NoRanges, resolve_url, stop_error
     from jetlink.registry.lfs import lfs_download, lfs_hrefs
+
+    def report(state: str, got: int, total: int, speed: float) -> None:
+      if transfer is not None:
+        transfer(state, got, total, speed)
+      if progress is not None and state == 'downloading' and total:
+        progress(min(1.0, got / total))
+
     for endpoint, href in lfs_hrefs(self.lfs_endpoints(), pointer):
       self.op.log.warning("jetlink: fetching the large model (%d MB) from %s", pointer.size >> 20, endpoint)
-      return lfs_download(href, pointer, dest, progress=progress, should_stop=should_stop)
+      try:
+        url = resolve_url(href)
+        return ParallelDownload(url, pointer, dest, report=report, block=why_stop).run()
+      except NoRanges:
+        # a server that sends the whole object: one stream, resumed from its .part
+        self.op.log.warning("jetlink: %s takes no ranges, downloading in one stream", endpoint)
+
+        def stopping() -> bool:
+          return why_stop() is not None
+        try:
+          return lfs_download(href, pointer, dest, should_stop=stopping,
+                              progress=lambda frac: report('downloading', int(frac * pointer.size), pointer.size, 0.0))
+        except RegistryError:
+          if (why := why_stop()) is not None:
+            raise stop_error(why) from None
+          raise
     raise NetworkError(f"no LFS server has {pointer.oid[:16]}")
 
   def name_for(self, oid: str) -> str:
@@ -494,6 +552,13 @@ class Models:
     index = self.index()
     listed = index.by_oid.get(oid) if index is not None else None
     return listed.name if listed is not None else oid[:16]
+
+  def ref_for(self, oid: str) -> str | None:
+    """The ref the index lists the model with this oid under, or None: what
+    the model manager takes to pick it again. No network."""
+    index = self.index()
+    listed = index.by_oid.get(oid) if index is not None else None
+    return listed.ref if listed is not None else None
 
   def size_for(self, oid: str) -> int | None:
     """The byte count of the ONNX with this oid, as the index knows it."""
