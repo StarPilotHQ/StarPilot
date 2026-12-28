@@ -4,6 +4,7 @@ from openpilot.starpilot.models.catalog import model_entries, BUNDLED_CURRENT, G
 from openpilot.starpilot.models.manager import (
   ModelError, ModelManager, ARTIFACT_ABI, COMPILER_REVISION, artifact_entry, artifact_path, atomic_json, catalog, read_json, state_lock, verified_artifact,
 )
+from openpilot.starpilot.models.nav_models import NAV_LOCKED, NAV_MODELS
 
 
 def laboratory_variant(model_id: str, entries: dict) -> str:
@@ -122,7 +123,10 @@ class ModelLaboratory:
       parked, gpu = owner.parked(), owner.gpu_present()
       job = owner._job_status()
       models = []
+      nav = owner.nav_enabled()
       for mid, row in entries.items():
+        if mid in NAV_MODELS and not nav and mid not in (config["lateralModel"], config["longitudinalModel"]):
+          continue
         small = not row.get("uses_external_gpu", False)
         eligible = row.get("version") in {f"v{i}" for i in range(8, 17)}
         artifact = artifact_entry(mid, entries, laboratory_variant(mid, entries)) if eligible else {}
@@ -190,6 +194,8 @@ class ModelLaboratory:
         if action == "configure":
           validate_configuration(payload, owner.root)
           if payload["enabled"]:
+            if NAV_MODELS & {payload["lateralModel"], payload["longitudinalModel"]} and not owner.nav_enabled():
+              raise ModelError(NAV_LOCKED)
             if not self.runtime_supported:
               raise ModelError(self.runtime_unavailable_reason)
             if not owner.gpu_present():

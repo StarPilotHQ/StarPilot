@@ -673,9 +673,10 @@ export const ModelsPage = {
     libraryTab() { return TABS.has(this.tab) ? this.tab : "both" },
     tabs() {
       const gpu = this.models.filter(m => m.requiresGpu === true).length
+      const nav = this.models.filter(m => m.requiresGpu === true && m.navAware === true).length
       return [{ id: "comma", long: "On the comma", short: "Comma", count: this.models.length - gpu },
         { id: "gpu", long: "Needs GPU or Jetlink", short: "GPU", count: gpu },
-        { id: "nav", long: "Big · Navigation Aware", short: "Nav", count: this.models.filter(m => m.requiresGpu === true && m.navAware === true).length },
+        ...(nav || this.tab === "nav" ? [{ id: "nav", long: "Big · Navigation Aware", short: "Nav", count: nav }] : []),
         { id: "both", long: "All", short: "All", count: this.models.length }]
     },
     bigTab() { return BIG_VIEWS.has(this.bigView) ? this.bigView : this.status.bigTarget === "jetlink" ? "jetson" : "chestnut" },
@@ -1364,7 +1365,7 @@ export const ModelsPage = {
         <div class="gx-nav-about__head"><h3 id="gx-nav-about-title">{{ navAbout.label || navAbout.value }}</h3><button type="button" class="gx-icon-btn" aria-label="Close" @click="navAbout = null"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>
         <p v-if="navAbout.navInfo">{{ navAbout.navInfo }}</p>
         <p>Navigation aware models take a map of your route and the next turn as extra inputs, so they can plan turns, exits and stops ahead of time instead of only reacting to the road they see.</p>
-        <p>They need Navigation Model Inputs turned on and an active route. Without a route they drive like a normal big model.</p>
+        <p>They need Experimental Navigation turned on, a downloaded map and an active route. Without a route they drive like a normal big model.</p>
         <p>They're experimental and run on Chestnut. Stay alert and ready to take over.</p>
       </GxDialog>
       <GxDialog v-if="polarisAbout" labelledby="gx-polaris-about-title" @close="polarisAbout = false">

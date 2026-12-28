@@ -18,6 +18,8 @@ from collections.abc import Callable
 from contextlib import suppress
 from urllib.request import Request, urlopen
 
+from openpilot.starpilot.models.nav_models import nav_models_enabled
+
 ORIGIN = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/nav-maps/v1"
 ROOT = Path("/data/media/0/starpilot/nav-maps")
 BROKEN = (OSError, EOFError, zlib.error, sqlite3.Error)
@@ -134,17 +136,8 @@ def open_maps(root: Path = ROOT, copied: Path = COPIED) -> NavMapArchive | None:
   return archive if archive.maps else None
 
 
-def corolla_connected() -> bool:
-  from openpilot.cereal import messaging
-  from openpilot.common.params import Params
-  from opendbc.car.structs import car
-  from openpilot.starpilot.navigation.intent import corolla_routing
-  raw = Params().get("CarParamsPersistent")
-  return bool(raw) and corolla_routing(messaging.log_from_bytes(raw, car.CarParams))
-
-
 class NavMapsOwner:
-  def __init__(self, parked: Callable[[], bool], supported: Callable[[], bool] = corolla_connected, root: Path = ROOT,
+  def __init__(self, parked: Callable[[], bool], supported: Callable[[], bool] = nav_models_enabled, root: Path = ROOT,
                opener=urlopen, clock: Callable[[], float] = time.monotonic):
     self.parked, self.supported = parked, supported
     self.root, self.opener, self.clock = Path(root), opener, clock

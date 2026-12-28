@@ -45,14 +45,17 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
     row = self._bool_row("NavHeadDisplay", "Nav Head Display", parked and self.authority("parked_preferences"),
                          "Show the predicted navigation path in cyan. Display only. Applies next drive.")
     rows.append(replace(row, available=row.available and self._readable("NavHeadDisplay"), capability=nav_head))
-    row = self._bool_row("NavModelInputs", "Navigation Model Inputs", parked and self.authority("parked_preferences"),
-                         "Give the route map and next turn to driving models that accept them. " +
-                         "Changes steering and speed with those models only. Applies next drive.")
-    rows.append(replace(row, available=row.available and self._readable("NavModelInputs"), capability=nav_head))
-    row = self._bool_row("NavModelTurnCommand", "Navigation Model Turn Command", parked and self.authority("parked_preferences"),
-                         "With Navigation Model Inputs on, also give the model the next turn and its distance. " +
-                         "It slows more for turns with it. Off gives the route map only. Applies next drive.")
-    rows.append(replace(row, available=row.available and self._readable("NavModelTurnCommand"), capability=nav_head))
+  nav_model = self._nav_model_capability()
+  if nav_model is not None:
+    row = self._bool_row("NavModelInputs", "Experimental Navigation", parked and self.authority("parked_preferences"),
+                         "Show navigation driving models and their maps, and give those models your route and next turn. " +
+                         "Changes steering and speed with those models only. Needs an external GPU. Applies next drive.")
+    rows.append(replace(row, available=row.available and self._readable("NavModelInputs"), capability=nav_model))
+    if self._value("NavModelInputs")[0] == "1":
+      row = self._bool_row("NavModelTurnCommand", "Navigation Model Turn Command", parked and self.authority("parked_preferences"),
+                           "Also give the model the next turn and its distance. " +
+                           "It slows more for turns with it. Off gives the route map only. Applies next drive.")
+      rows.append(replace(row, available=row.available and self._readable("NavModelTurnCommand"), capability=nav_model))
   gap_capability = self._toyota_dash_gap_capability()
   if gap_capability is not None:
     row = self._bool_row("ToyotaDashDistanceSync", "Match Toyota Dash Distance", configurable and parked and self.authority("parked_preferences"),

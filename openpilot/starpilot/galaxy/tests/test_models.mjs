@@ -306,8 +306,8 @@ assert.equal(ModelsPage.data().tab, 'both')
 assert.equal(ModelsPage.computed.libraryTab.call({ tab: 'gpu' }), 'gpu')
 assert.equal(ModelsPage.computed.libraryTab.call({ tab: 'bogus' }), 'both')
 const tabsFor = models => ModelsPage.computed.tabs.call({ models }).map(tab => [tab.id, tab.count])
-assert.deepEqual(tabsFor([{ requiresGpu: false }, { requiresGpu: false }, { requiresGpu: true }]), [['comma', 2], ['gpu', 1], ['nav', 0], ['both', 3]])
-assert.deepEqual(tabsFor([]), [['comma', 0], ['gpu', 0], ['nav', 0], ['both', 0]])
+assert.deepEqual(tabsFor([{ requiresGpu: false }, { requiresGpu: false }, { requiresGpu: true }]), [['comma', 2], ['gpu', 1], ['both', 3]])
+assert.deepEqual(tabsFor([]), [['comma', 0], ['gpu', 0], ['both', 0]])
 assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: true }, { requiresGpu: false }]), [['comma', 1], ['gpu', 2], ['nav', 1], ['both', 3]])
 {
   const nav = { value: "n16", requiresGpu: true, navAware: true, released: "2026-10-15" }

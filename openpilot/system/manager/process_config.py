@@ -104,10 +104,9 @@ def nav_head(started: bool, params: Params, CP: car.CarParams) -> bool:
 def nav_model(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not started or not params.get_bool("ChestnutActive"):
     return False
-  from openpilot.starpilot.navigation.intent import corolla_routing
   from openpilot.starpilot.navigation.nav_model_feed import enabled
 
-  return enabled(params) and corolla_routing(CP)
+  return enabled(params)
 
 
 def galaxy_local(started: bool, params: Params, CP: car.CarParams) -> bool:

@@ -310,7 +310,7 @@ def test_packet_gates_maneuver(renderer):
   assert feed.decode(maps.packet(nav_state(), None, NOW), NOW) == (None, None)
 
 
-def test_parked_corolla_setting_and_process(tmp_path, monkeypatch):
+def test_parked_setting_and_process_on_any_car(tmp_path, monkeypatch):
   from dataclasses import replace
   from opendbc.car.toyota.interface import CarInterface
   from opendbc.car.toyota.values import CAR
@@ -346,7 +346,7 @@ def test_parked_corolla_setting_and_process(tmp_path, monkeypatch):
   assert off.value == 'Off' and owner.apply(replace(off, confirmation=True)) and not feed.command_enabled(params)
   request = replace(row_change(row(True)), confirmation=True)
   cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
-  assert row(True) is None and not owner.apply(request) and not run(True, params, cp)
+  assert row(True).available and not owner.apply(request) and run(True, params, cp)
 
 
 def test_draws_only_for_a_loaded_nav_model(monkeypatch):

@@ -561,14 +561,19 @@ class FeatureSettingsOwner:
     cp = self.vehicle_params()
     return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None and corolla_eligible(cp) else None
 
+  def _nav_model_capability(self):
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if cp is not None else None
+
   def _apply_nav_head(self, request, key="NavHeadDisplay"):
+    capability = self._nav_head_capability if key == "NavHeadDisplay" else self._nav_model_capability
     if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
       return False
 
     def authorized():
       return (self.authority("parked_preferences") and request.expected in (None, b"0", b"1") and
               bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
-              request.capability is not None and request.capability == self._nav_head_capability())
+              request.capability is not None and request.capability == capability())
 
     return commit_exact(self.params, key=key, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
                         expected=request.expected, authorized=authorized, temp_prefix=".nav-head-").verified
@@ -996,7 +1001,7 @@ class FeatureSettingsOwner:
       if (kona_radar_capability(self) is not None or
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
-          self._toyota_dash_gap_capability() is not None or self._nav_head_capability() is not None or
+          self._toyota_dash_gap_capability() is not None or self._nav_model_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or

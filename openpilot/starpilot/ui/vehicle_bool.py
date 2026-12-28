@@ -65,7 +65,7 @@ def confirmation_question(request):
   if request.key == "NavModelTurnCommand":
     return f"{verb} telling navigation driving models the next turn and its distance next drive? They slow more for turns with it."
   if request.key == "NavModelInputs":
-    return f"{verb} feeding the route map and next turn to navigation driving models next drive? Other models are unchanged."
+    return f"{verb} Experimental Navigation? Navigation driving models get your route and next turn next drive. Other models are unchanged."
   if request.key in ("ToyotaFarRadarLead", "EarlyRadarLead"):
     return f"{verb} early radar detection after the next startup? Incorrect detections may cause unexpected braking."
   if request.key == "ToyotaEnhancedBsm":

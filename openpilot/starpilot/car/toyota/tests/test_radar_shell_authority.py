@@ -1,4 +1,5 @@
 """Both settings surfaces omit the retired Continental receiver choice."""
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +20,7 @@ def test_no_manual_continental_choice_on_either_surface(tmp_path, candidate, alp
   cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], alpha, False, False)
   shell = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
   shell._mode = runtime_app.ShellMode.SETTINGS
+  shell.adapter = SimpleNamespace(confirmed_offroad=lambda: True)
   with patch.object(runtime_app.ui_state, 'CP', cp):
     native = FeatureSettingsOwner(params, shell._feature_authority,
       vehicle_fingerprint=lambda: str(cp.carFingerprint), vehicle_params=lambda: cp)

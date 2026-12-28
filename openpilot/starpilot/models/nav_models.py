@@ -7,3 +7,14 @@ NAV_INFO = {
 }
 NAV_MODELS = frozenset(NAV_INFO)
 NAV_RECOMMENDED = 'n16u'
+NAV_LOCKED = "Turn on Experimental Navigation in Vehicle Settings first"
+
+
+def nav_models_enabled() -> bool:
+  """Whether the driver turned on feeding the route to these models."""
+  from openpilot.common.params import Params
+  from openpilot.starpilot.navigation.nav_model_feed import enabled
+  try:
+    return enabled(Params())
+  except Exception:
+    return False
