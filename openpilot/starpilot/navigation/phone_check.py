@@ -83,10 +83,13 @@ class PhoneRouteCheck:
       if not checked(step.maneuver_type, step.modifier):
         result = ('agree', 'not a driving maneuver')
       else:
-        result = self._check(index)
-        point = self._at(self.route.steps[index].end)
-        self.log('verdict', step=index, type=step.maneuver_type, modifier=step.modifier, verdict=result[0], reason=result[1],
-                 longitude=round(point[0], 6), latitude=round(point[1], 6))
+        try:
+          result = self._check(index)
+          point = self._at(self.route.steps[index].end)
+          self.log('verdict', step=index, type=step.maneuver_type, modifier=step.modifier, verdict=result[0], reason=result[1],
+                   longitude=round(point[0], 6), latitude=round(point[1], 6))
+        except Exception:
+          result = ('unknown', 'check failed')
       self.verdicts[index] = result
     return self.verdicts[index]
 

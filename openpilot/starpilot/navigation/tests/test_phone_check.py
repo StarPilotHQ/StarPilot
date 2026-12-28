@@ -109,3 +109,10 @@ def test_turn_against_the_instructed_side_blocks_control_without_a_map(tmp_path)
   checker = check(tmp_path, TileStore(tmp_path / 'empty', min_free_bytes=0), route)
   assert checker.verdict(0) == ('conflict', 'route turns the other way')
   assert not checker.allows(0, 300., 1400.)
+
+
+def test_a_map_that_cannot_be_read_keeps_phone_routes_driving(tmp_path, monkeypatch):
+  checker = check(tmp_path, write_roads(tmp_path / 'roads', [EAST_WEST, NORTH]))
+  monkeypatch.setattr(checker, '_roads', lambda *args: 1 / 0)
+  assert checker.verdict(0) == ('unknown', 'check failed')
+  assert checker.allows(0, 300., 1400.)
