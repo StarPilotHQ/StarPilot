@@ -268,3 +268,45 @@ class TestZeroG(TestCase):
     self.assertEqual(zg.resolve([item]), {"theme.json": assets["theme.json"]})
     item["settingValues"]["showSticker"] = True
     self.assertEqual(zg.resolve([item]), assets)
+
+  def test_provider_requirement_never_switches_an_account_or_enables_with_pending_switch(self):
+    from openpilot.starpilot.connect import provider
+    data = zg.decode(self.data["zerog.json"])
+    data["modules"][1]["requiredProvider"] = "konik"
+    self.data["zerog.json"] = zg.encode(data)
+    with self.assertRaisesRegex(zg.Invalid, "format 2"):
+      self.run_action("refresh", source=self.source)
+    data["format"] = 2
+    data["modules"][1]["requiredProvider"] = "https://invalid.invalid"
+    self.data["zerog.json"] = zg.encode(data)
+    with self.assertRaisesRegex(zg.Invalid, "Unsupported cloud"):
+      self.run_action("refresh", source=self.source)
+    data["modules"][1]["requiredProvider"] = "konik"
+    self.data["zerog.json"] = zg.encode(data)
+    self.run_action("refresh", source=self.source)
+    cloud = self.root / "connect"
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=cloud))
+    item = {"source": self.source, "id": "test"}
+    self.run_action("install", source=self.source, id="vehicle")
+    with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+      self.run_action("install", **item)
+    self.assertFalse(cloud.exists())
+    for active, selected in [("comma", "konik"), ("konik", "comma")]:
+      provider._write(cloud / "provider.json", {"active": active, "selected": selected, "requestedBoot": "old"})
+      with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+        self.run_action("install", **item)
+    provider._write(cloud / "provider.json", {"active": "konik", "selected": "konik", "requestedBoot": "old"})
+    self.run_action("install", **item)
+    self.assertIn("theme.json", runtime.active(self.root))
+    self.assertIn("Konik", self.state["installed"][-1]["changes"][-1])
+    self.run_action("disable", **item)
+    provider._write(cloud / "switch.json", {"target": "comma"})
+    with self.assertRaisesRegex(zg.Invalid, "Requires Konik"):
+      self.run_action("enable", **item)
+    (cloud / "switch.json").unlink()
+    self.run_action("enable", **item)
+    provider.select_provider("comma", provider.status()["revision"], lambda: True, boot=lambda: "old")
+    self.assertIsNone(zg.native.activate(self.root))
+    self.assertEqual(set(runtime.active(self.root)), {"vehicle.json"})
+    self.assertFalse(self.run_action()["installed"][-1]["enabled"])
+    self.assertEqual(provider.configuration()["selected"], "comma")

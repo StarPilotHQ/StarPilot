@@ -207,3 +207,25 @@ class TestNativePorts(TestCase):
       self.assertEqual(native.activate(self.root), old)
     with mock.patch.dict("os.environ", STARPILOT_ZEROG_SLOT=good["slot"]):
       self.assertEqual(runtime.module_settings(good["id"], root=self.root), {"badge": True})
+
+  def test_provider_requirement_applies_to_updates_and_rollback(self):
+    from openpilot.starpilot.connect import provider
+    cloud = self.root / "connect"
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=cloud))
+    good, _ = self.slot("previous")
+    candidate, _ = self.slot("new")
+    good["requiredProvider"] = candidate["requiredProvider"] = "konik"
+    self.save(candidate, {"good": good})
+    def git(cmd, *args):
+      if cmd == "ls-tree":
+        return "100644 blob 123" if args[-1] != compat.BRAND else ""
+      if cmd == "rev-parse":
+        return self.rule["opendbc"] if args[-1].endswith(native.DBC) else "a" * 40
+      return json.dumps({"Port": 1})
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      compat.check_revision(git, "HEAD", self.root)
+    self.assertIn("cloud provider", compat.blocked(self.root, runtime.read_state(self.root))["conflicts"][0]["reason"])
+    provider._write(cloud / "provider.json", {"active": "konik", "selected": "comma", "requestedBoot": "old"})
+    with mock.patch.object(compat, "local_reader", return_value=git):
+      self.assertIsNone(native.activate(self.root))
+    self.assertIsNone(native.selected(runtime.read_state(self.root)))

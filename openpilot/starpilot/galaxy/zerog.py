@@ -186,6 +186,7 @@ def package(source, item):
   pictures = item.get("pictures", [])
   require(isinstance(vehicles, list) and len(vehicles) <= 256 and isinstance(pictures, list) and len(pictures) <= 6)
   require(all(pic in paths and pic.endswith((".jpg", ".png")) and (pic == "sticker.png" or pic.startswith("pictures/")) for pic in pictures))
+  require("requiredProvider" not in item or item["requiredProvider"] == "konik", "Unsupported cloud provider requirement")
   settings = settings_schema(item.get("settings", []))
   require("sticker.png" not in paths or all(row["id"] != "showSticker" for row in settings), "showSticker is built in")
   payload = paths - set(pictures) | (paths & {"sticker.png"})
@@ -208,6 +209,7 @@ def package(source, item):
           "description": label(item["description"], 600),
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
           "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
+          **({"requiredProvider": item["requiredProvider"]} if "requiredProvider" in item else {}),
           "deleted": deleted, "requires": requires,
           "changes": changes, "files": files, "kind": kind, "url": url, "size": sum(f["size"] for f in files), "base": base,
           "pictures": [raw_url(source, f"modules/{module}/files/{pic}") for pic in pictures]}
@@ -257,7 +259,10 @@ def catalog(host, project, branch, get, *, approval=None):
 
 def read_catalog(source, index, get):
   modules = index["modules"]
-  require(index["format"] == 1 and type(modules) is list and 1 <= len(modules) <= 64, "Invalid ZeroG catalog")
+  require(type(index["format"]) is int and index["format"] in (1, 2) and type(modules) is list and 1 <= len(modules) <= 64,
+          "Invalid ZeroG catalog")
+  # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] == 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
   source["name"] = label(index["name"])
   source["packages"] = [package(source, item) for item in modules]
   require(len({p["id"] for p in source["packages"]}) == len(modules), "Duplicate module ID")
@@ -371,6 +376,8 @@ def listing(source, bundled, entries):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
       if pin["native"]["dashcam"]:
         pkg["changes"].append("Dashcam Mode only")
+    if pkg.get("requiredProvider") and pkg["kind"] != "Source":
+      pkg["changes"] = [*pkg["changes"], "Requires Konik instead of comma connect"]
   return dict(source, packages=list(packages.values()))
 
 
@@ -498,6 +505,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           source = dict(source, commit=p.get("commit", source["commit"]))
           confirm_owner(payload, source, p["id"])
           confirm_release(payload, p)
+          require(native.provider_ready(p), native.PROVIDER_MESSAGE)
           check_inputs(p)
           require(not p["vehicles"] or vehicle() in p["vehicles"], "This package needs a matching vehicle.")
           old_item = next((i for i in installed if (i["source"], i["id"]) == (sid, p["id"])), None)
@@ -553,6 +561,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
               require(source["project"], "This source has been retired.")
               confirm_owner(payload, source, item["id"], item["commit"])
               confirm_release(payload, item)
+              require(native.provider_ready(item), native.PROVIDER_MESSAGE)
               check_inputs(item)
               if item.get("slot"):
                 try:
@@ -579,6 +588,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None)
           require(selected.readable and selected.valid and selected.platform != old_vehicle["platform"],
                   "Switch to Auto in Vehicle Settings before changing this port.")
         require(safe_mode(root) == recovery, "Safe Mode changed. Reload ZeroG.")
+        if action in ("install", "rebuild", "enable"):
+          require(native.provider_ready(p if action != "enable" else item), native.PROVIDER_MESSAGE)
         save(root / "state.json", raw, allowed)
         sync_dir(root)
         if action == "leaveSafeMode":

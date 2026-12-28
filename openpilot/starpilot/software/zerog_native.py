@@ -20,12 +20,25 @@ from openpilot.starpilot.software import zerog_compat as compat
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
 DBC = "opendbc_repo/opendbc"
+PROVIDER_MESSAGE = "Requires Konik. Select it in Data & Connections, then reboot while parked before enabling this module."
 MAX_SOURCE = 8 * 1024 * 1024
 
 
 def require(condition, message):
   if not condition:
     raise ValueError(message)
+
+
+def provider_ready(item):
+  if "requiredProvider" not in item or item.get("kind") == "Source":
+    return True
+  try:
+    from openpilot.starpilot.connect import provider
+    status = provider.configuration()
+    return (item["requiredProvider"] == status["active"] == status["selected"] == "konik" and
+            not (provider.root_path() / "switch.json").exists())
+  except (OSError, KeyError, TypeError, ValueError):
+    return False
 
 
 def selected(state):
@@ -58,6 +71,7 @@ def tree_digest(directory):
 
 
 def check_slot(root, item):
+  require(provider_ready(item), PROVIDER_MESSAGE)
   rule = approval(item)
   slot = item["slot"]
   require(re.fullmatch("[a-f0-9]{64}", slot), "Invalid port slot")
@@ -118,6 +132,7 @@ def build_panda(work, env, allowed, profile):
 
 def stage(root, item, get, allowed, *, rebuild=False, profile=None):
   from openpilot.starpilot.galaxy.zerog import digest, raw_url
+  require(provider_ready(item), PROVIDER_MESSAGE)
   rule = approval(item)
   repo = compat.REPO
   reader = compat.local_reader(repo)
@@ -182,6 +197,15 @@ def activate(root):
   if safe_mode(root):
     return None
   state = read_state(root)
+  # The launcher runs before manager applies any pending provider change.
+  blocked = [i for i in state["installed"] if i["enabled"] and not i.get("slot") and not provider_ready(i)]
+  if blocked:
+    from openpilot.starpilot.galaxy.zerog import resolve
+    for package in blocked:
+      package["enabled"] = False
+    state["active"] = resolve(state["installed"])
+    state.setdefault("native", {})["message"] = "ZeroG disabled modules that require Konik."
+    write_state(root, state)
   item = selected(state)
   meta = state.setdefault("native", {})
   good = meta.get("good")

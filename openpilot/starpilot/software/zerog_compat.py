@@ -99,6 +99,8 @@ def check_revision(git, target, root=None):
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
+    elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
+      reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
     elif item["kind"] == "Port":
       pin = None
       if git("ls-tree", target, "--", trust.LIST).startswith("100644 blob "):

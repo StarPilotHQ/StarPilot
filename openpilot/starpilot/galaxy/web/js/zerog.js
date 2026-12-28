@@ -217,6 +217,10 @@ export const ZeroGPage = {
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p>{{current.description}}</p>
+          <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
+            New recordings use Konik. Switching back to comma connect disables this module on reboot.
+            <a class="gx-link" href="#/controls/page/data">Data &amp; Connections</a>
+          </GxNotice>
           <GxNotice v-if="current.channel==='beta' || current.experimental" tone="warn">
             <strong v-if="current.channel==='beta'">Beta release. </strong><strong v-if="current.experimental">Experimental. </strong>
             This version may break features or prevent startup. Check the release notes first.
