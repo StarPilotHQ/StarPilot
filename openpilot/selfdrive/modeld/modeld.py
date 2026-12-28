@@ -17,8 +17,6 @@ if selected_legacy():
     from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import lower_and_compile
   else:
     from tinygrad.engine.realize import lower_and_compile
-else:
-  from tinygrad.codegen.compile import lower_and_compile
 from tinygrad.tensor import Tensor
 from tinygrad.helpers import round_up
 from tinygrad.uop.ops import UOp
@@ -157,7 +155,8 @@ def creep_turn_correction(model, speed: float, previous: float, *, departure_fro
 def drop_chestnut() -> None:
   if "AMD" in Device._opened_devices:
     for d in Device._opened_devices:
-      Device[d].pending.pop(Device["AMD"], None)
+      if (pending := getattr(Device[d], "pending", None)) is not None:
+        pending.pop(Device["AMD"], None)
 
 
 class ChestnutGpuState:
@@ -226,18 +225,24 @@ def input_view(buffer: Buffer, shape: tuple[int, ...], dtype: DType, offset: int
 
 
 def compile_copy(tensor: Tensor) -> Callable[[], Tensor]:
-  from tinygrad.engine.jit import CapturedJit
   if selected_legacy():
     if TYPE_CHECKING:
       from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.jit import CapturedJit
       from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import compile_linear
     else:
+      from tinygrad.engine.jit import CapturedJit
       from tinygrad.engine.realize import compile_linear
     jit = CapturedJit(tensor, compile_linear(tensor.schedule_linear()), [], [])
-  else:
-    fn, externs = Tensor.export(tensor)
-    jit = CapturedJit(tensor, Tensor.compile(fn), externs, [], [], {})
-  return lambda: jit([], {})
+    return lambda: jit([], {})
+
+  from tinygrad.engine.realize import run_linear
+  fn, externs = Tensor.export(tensor)
+  linked = Tensor.link(Tensor.compile(fn), externs)
+
+  def copy():
+    run_linear(linked, input_uops=externs, jit=True)
+    return tensor
+  return copy
 
 
 class ModelState:
@@ -249,7 +254,8 @@ class ModelState:
   def __init__(self, cam_w: int, cam_h: int, chestnut: bool):
     if not chestnut:
       raise ValueError("Small models require the verified catalog loader")
-    jits = load_oob(modeld_pkl_path(chestnut), chestnut)
+    from openpilot.selfdrive.modeld.helpers import load_model
+    jits = load_oob(modeld_pkl_path(chestnut), chestnut) if selected_legacy() else load_model('driving', chestnut)
     self.model_device = jits['input_specs']['new_img'][2]
     self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
     self.state_pairs = {name: f'next_{name}' for name in self.input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
@@ -263,11 +269,15 @@ class ModelState:
     stride, y_height, uv_height, _ = get_nv12_info(cam_w, cam_h)
     self.frame_copy_size = stride * (y_height + uv_height)
     self.pack_inputs()
-    with open(MODELS_DIR / f'{"big_" if chestnut else ""}driving_warp_{cam_w}x{cam_h}_tinygrad.pkl', 'rb') as f:
-      self.run_warp = pickle.load(f)['run']
-    self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
-    self.run_model = jits['run']
-    self.run_model.captured._linear = lower_and_compile(self.run_model.captured._linear)
+    if selected_legacy():
+      with open(MODELS_DIR / f'{"big_" if chestnut else ""}driving_warp_{cam_w}x{cam_h}_tinygrad.pkl', 'rb') as f:
+        self.run_warp = pickle.load(f)['run']
+      self.run_warp.captured._linear = lower_and_compile(self.run_warp.captured._linear)
+      self.run_model = jits['run']
+      self.run_model.captured._linear = lower_and_compile(self.run_model.captured._linear)
+    else:
+      self.run_warp = load_model(f'driving_warp_{cam_w}x{cam_h}', chestnut)['run']
+      self.run_model = jits['run']
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize() for name, (shape, dtype, device) in jits['output_specs'].items()}
     self.copy_outputs = None if selected_legacy() else compile_copy(self.outputs['outputs'].to('CPU'))
     self.parser = Parser()

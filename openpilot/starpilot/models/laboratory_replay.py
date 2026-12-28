@@ -33,8 +33,11 @@ class AdmittedReplay:
 
   def _run(self, *args, **kwargs):
     captured = self.jit.captured
-    epoch = (captured, captured._linear) if captured is not None else None
+    modern = hasattr(self.jit, 'run')
+    epoch = (captured, captured.src[0] if modern else captured._linear) if captured is not None else None
     if self.epoch is None or epoch is None or any(a is not b for a, b in zip(epoch, self.epoch, strict=True)):
+      if modern and self.epoch is not None:
+        self.jit.free_intermediates()
       self.clear()
       self.epoch = epoch
     if (args or not kwargs or any(value.__class__ is not Tensor for value in kwargs.values()) or
@@ -44,19 +47,27 @@ class AdmittedReplay:
     key = tuple((name, id(value), id(value.uop)) for name, value in ordered)
     if (entry := self.cache.get(key)) is not None:
       tensors, uops, names, info, inputs, variables = entry
-      if (tuple(captured.expected_names) == names and tuple(captured.expected_input_info) == info and
+      valid = (captured.src[1] is info if modern else
+               tuple(captured.expected_names) == names and tuple(captured.expected_input_info) == info)
+      if (valid and
           all(value is old and value.uop is uop and uop.is_realized
               for (_, value), old, uop in zip(ordered, tensors, uops, strict=True))):
         self.cache.move_to_end(key)
-        result = captured(inputs, variables)
+        result = self.jit.run(inputs, variables) if modern else captured(inputs, variables)
         self.jit.cnt += 1
         return result
       del self.cache[key]
     result = self.jit(*args, **kwargs)
-    inputs, variables, names, info = jit_module._prepare_jit_inputs((), kwargs)
-    if not variables and self.jit.captured is captured and captured.expected_names == names and captured.expected_input_info == info:
+    if modern:
+      inputs, variables, info = jit_module._prepare_jit_inputs((), kwargs)
+      names = ()
+      valid = captured.src[1] is info
+    else:
+      inputs, variables, names, info = jit_module._prepare_jit_inputs((), kwargs)
+      valid = captured.expected_names == names and captured.expected_input_info == info
+    if not variables and self.jit.captured is captured and valid:
       self.cache[key] = (tuple(value for _, value in ordered), tuple(value.uop for _, value in ordered),
-                         tuple(names), tuple(info), inputs, variables)
+                         tuple(names), info if modern else tuple(info), inputs, variables)
       if len(self.cache) > 32:
         self.cache.popitem(last=False)
     return result

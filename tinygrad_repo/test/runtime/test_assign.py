@@ -54,6 +54,12 @@ class TestAssign(unittest.TestCase):
     self.assertListEqual(c.tolist(), [1.,2,3])
     assert_kernel_count(1)
 
+  def test_assign_slice_cross_device(self):
+    a = Tensor([[1.,2,3],[4,5,6]], device="CPU").contiguous().realize()
+    a[1].assign(Tensor([7.,8,9], device="CPU:1").realize())
+    a[0, 1].assign(Tensor([10.], device="CPU:1").realize()[0])
+    self.assertListEqual(a.tolist(), [[1.,10,3],[7,8,9]])
+
   def test_assign_slice(self):
     X = Tensor([1,2,3,4]).realize()
     xs = X[2:4]
@@ -218,9 +224,10 @@ class TestAssign(unittest.TestCase):
     r1 = (a1 - b0.contiguous()).sum(1)
     b0.assign(r0 * b0)
     b1.assign(r1 * b1)
-    Tensor.realize(b0, b1)
-    np.testing.assert_equal(b0.numpy(), 128)
-    np.testing.assert_equal(b1.numpy(), 608)
+    with self.assertRaisesRegex(RuntimeError, "cycle"):
+      Tensor.realize(b0, b1)
+      np.testing.assert_equal(b0.numpy(), 128)
+      np.testing.assert_equal(b1.numpy(), 608)
 
   def test_assign_reads_behind_other_after(self):
     a = Tensor([1, 2]).contiguous().realize()
@@ -336,6 +343,18 @@ class TestAssign(unittest.TestCase):
     a[::-1] = a
     self.assertEqual(a.tolist(), [2, 1, 0])
 
+  def test_flipped_assignment_from_self_padded(self):
+    a = Tensor([1, 2, 3, 4]).realize()
+    x = a[1:3]
+    x.pad((1, 1)).assign(x.flip(0).pad((1, 1)))
+    self.assertEqual(a.tolist(), [1, 3, 2, 4])
+
+  def test_flipped_assignment_from_self_padded_2d(self):
+    a = Tensor(np.arange(16, dtype=np.int32).reshape(4, 4)).realize()
+    x = a[1:3, 1:3]
+    x.pad(((1, 1), (1, 1))).assign(x.flip(0).pad(((1, 1), (1, 1))))
+    self.assertEqual(a.tolist(), [[0,1,2,3], [4,9,10,7], [8,5,6,11], [12,13,14,15]])
+
   def test_add_row_from_self(self):
     a = Tensor([[0, 1], [2, 3], [4, 5]]).realize()
     a += a[0]
@@ -372,6 +391,23 @@ class TestAssign(unittest.TestCase):
     a[1:] = a[:-1]
     self.assertEqual(a.tolist(), [1, 1, 2, 3, 4, 5])
 
+  def test_overlapping_shrink_assignment_contiguous(self):
+    a = Tensor([0, 1, 2, 3, 4, 5]).realize()
+    a[1:] += a[:-1].contiguous()
+    self.assertEqual(a.tolist(), [0, 1, 3, 5, 7, 9])
+
+  def test_overlapping_unfold_assignment(self):
+    v = Tensor([0, 1, 2]).realize().unfold(0, 2, 1)
+    with self.assertRaises(RuntimeError): v.assign(v + 1)
+
+  @needs_devices(2)
+  def test_copy_then_assign(self):
+    a = Tensor([0, 1, 2, 3, 4, 5]).realize()
+    old = a[:-1].to(f"{Device.DEFAULT}:1")
+    a.assign(a + 10)
+    Tensor.realize(a, old)
+    self.assertEqual(old.tolist(), [0, 1, 2, 3, 4])
+
   def test_nonoverlapping_shrink_assignment(self):
     # TODO: non-overlapping shrinks don't actually need contiguous, could be 1 kernel with smarter range analysis
     a = Tensor.arange(100).float().clone().realize()
@@ -401,6 +437,9 @@ class TestAssign(unittest.TestCase):
     a = Tensor([1.0, 2.0, 3.0, 4.0], dtype=dtypes.float32).realize()
     a.bitcast(dtypes.uint32).assign(Tensor(self.REVERSED, dtype=dtypes.uint32)).realize()
     np.testing.assert_allclose(a.numpy(), [4.0, 3.0, 2.0, 1.0])
+    # adding 1<<23 to the bits doubles a float
+    a.bitcast(dtypes.uint32).reshape(2, 2).assign(Tensor(self.REVERSED, dtype=dtypes.uint32).reshape(2, 2) + (1<<23)).realize()
+    np.testing.assert_allclose(a.numpy(), [8.0, 6.0, 4.0, 2.0])
 
   def test_assign_bitcast_unrealized(self):
     a = Tensor([1.0, 2.0, 3.0, 4.0], dtype=dtypes.float32).realize()
@@ -422,6 +461,12 @@ class TestAssign(unittest.TestCase):
     a = Tensor([0]*8, dtype=dtypes.uint8).realize()
     a.bitcast(dtypes.int64).assign(Tensor([12345], dtype=dtypes.int64)).realize()
     np.testing.assert_equal(a.numpy(), [57, 48, 0, 0, 0, 0, 0, 0])
+    a.bitcast(dtypes.int64).detach().assign(Tensor([12346], dtype=dtypes.int64)).realize()
+    np.testing.assert_equal(a.numpy(), [58, 48, 0, 0, 0, 0, 0, 0])
+    a[4:].bitcast(dtypes.int32).reshape(1, 1).assign(Tensor([[7]], dtype=dtypes.int32)).realize()
+    np.testing.assert_equal(a.numpy(), [58, 48, 0, 0, 7, 0, 0, 0])
+    a.bitcast(dtypes.int32).reshape(1, 2).reshape(2, 1).assign(Tensor([[3], [4]], dtype=dtypes.int32)).realize()
+    np.testing.assert_equal(a.numpy(), [3, 0, 0, 0, 4, 0, 0, 0])
 
   def test_assign_shape_broadcast_2d(self):
     # broadcast (1, 5) to (3, 5)

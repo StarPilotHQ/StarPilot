@@ -437,3 +437,5 @@ def test_fallback_releases_only_chestnut_dependencies(opened):
   for name in opened:
     assert unrelated in devices[name].pending
     assert (amd in devices[name].pending) is ("AMD" not in opened)
+    del devices[name].pending
+  drop()

@@ -16,7 +16,7 @@ from hypothesis import assume, given, strategies as strat, settings
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 
-settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 200), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
+settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 50), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
 settings.load_profile("my_profile")
 
 dtypes_float = (dtypes.float16, dtypes.float32, dtypes.float64)
@@ -31,9 +31,8 @@ unary_operations = [(Tensor.exp, np.exp), (Tensor.log, np.log), (Tensor.sin, np.
 # TODO: enable this (this is a dtype issue)
 #binary_operations.append(operator.truediv)
 
-# TODO: CI CUDA segfaults on sin, WEBGPU and NIR sines are not precise enough for large numbers
-if ((DEV.interface.startswith("MOCK") and Device.DEFAULT in {"NV", "CUDA"})
-    or Device.DEFAULT == "WEBGPU" or isinstance(Device[Device.DEFAULT].renderer, NIRRenderer)):
+# TODO: CI CUDA segfaults on sin, WEBGPU is not precise enough for large numbers
+if (DEV.interface.startswith("MOCK") and Device.DEFAULT in {"NV", "CUDA"}) or Device.DEFAULT == "WEBGPU":
   unary_operations.remove((Tensor.sin, np.sin))
   unary_operations.remove((Tensor.cos, np.cos))
 
@@ -110,7 +109,6 @@ def universal_test_cast(a, in_dtype, dtype):
   numpy_value = np.array([a], dtype=_to_np_dtype(in_dtype)).astype(_to_np_dtype(dtype))
   np.testing.assert_equal(tensor_value.numpy(), numpy_value)
 
-@unittest.skipIf(Device.DEFAULT == "WEBGPU", "Inf and nan cases are wrong on WebGPU")
 def universal_test_midcast(a, b, c, op1, op2, d1:DType, d2:DType):
   if not isinstance(op1, tuple): op1 = (op1, op1)
   if not isinstance(op2, tuple): op2 = (op2, op2)
@@ -221,6 +219,10 @@ class TestDTypeALU(unittest.TestCase):
     for dt in (dtypes.uint32, dtypes.uint64):
       x = Tensor.arange(10, dtype=dt) + Tensor([dt.max-4], dtype=dt)
       self.assertEqual((x < 3).tolist(), [i in (5, 6, 7) for i in range(10)])
+
+  def test_int64_min_const(self):
+    x = Tensor([dtypes.int64.min, 5], dtype=dtypes.int64)
+    self.assertEqual((x > dtypes.int64.min).tolist(), [False, True])
 
   def test_unsigned_narrow_wrap(self):
     for dt in (dtypes.uint8, dtypes.uint16):
@@ -375,6 +377,8 @@ class TestDTypeALU(unittest.TestCase):
   def test_shr(self): self._test_shr()
   def test_shr_long_of_small_value(self):
     self.assertEqual((Tensor([-1, 5], dtype=dtypes.int8).cast(dtypes.int64) >> 32).tolist(), [-1, 0])
+  def test_shl_long_of_zero(self):
+    self.assertEqual((((Tensor([1], dtype=dtypes.int64) & 1) >> 1 << 32) + 15).tolist(), [15])
   def test_mod_long_of_int_min(self):
     a, b = Tensor([-2**31, 5], dtype=dtypes.int32).cast(dtypes.int64), Tensor([-1, -2], dtype=dtypes.int8).minimum(-1).cast(dtypes.int64)
     self.assertEqual((a % b).tolist(), [0, -1])
@@ -384,6 +388,13 @@ class TestDTypeALU(unittest.TestCase):
 
   @Context(EMULATED_DTYPES="long")
   def test_emulated_shr(self): self._test_shr()
+
+  @Context(EMULATED_DTYPES="long")
+  def test_emulated_mulacc(self): self.assertEqual((Tensor([2, -3], dtype=dtypes.int64)*(2**33+1)+5).tolist(), [2**34+7, -3*2**33+2])
+
+  @Context(EMULATED_DTYPES="long")
+  def test_emulated_cast_float(self):
+    self.assertEqual(Tensor([-3*2**31-257, 2**56+2**32+1], dtype=dtypes.int64).float().tolist(), [-3*2**31-512, 2**56+2**33])
 
   @given(ht.uint8, strat.sampled_from(integer_unary_operations))
   def test_uint8_unary(self, a, op): universal_test_unary(a, dtypes.uint8, op)

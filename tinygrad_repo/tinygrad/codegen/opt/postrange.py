@@ -14,7 +14,7 @@ split_targets = {AxisType.UPCAST: (AxisType.GLOBAL, AxisType.LOCAL, AxisType.WEA
 
 class Scheduler:
   def __init__(self, ast:UOp, ren:Renderer):
-    self.ast, self.ren = graph_rewrite(ast, pm_flatten_range), ren
+    self.ast, self.ren = graph_rewrite(ast, pm_flatten_range, name="flatten ranges"), ren
     if self.ast.arg is None: self.ast = self.ast.replace(arg=KernelInfo())
     self.opt_range = count(start=max([x.axis_id[0] for x in self.ast.backward_slice if x.op is Ops.RANGE], default=0)+1)
 
@@ -239,7 +239,7 @@ class Scheduler:
   def group_for_reduces(self) -> int: return len(self.axes_of(AxisType.WARP, AxisType.LOCAL, reduce=True))
 
 def apply_opts(ast:UOp, ren:Renderer, beam:int=0) -> UOp:
-  if ast.arg is not None and ast.arg.optimized: return ast
+  if ast.arg.optimized: return ast
   k = Scheduler(ast, ren)
   k.convert_weak_to_global()
   if (ki:=k.ast.arg).opts_to_apply is not None:

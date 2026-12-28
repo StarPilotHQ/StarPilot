@@ -1,6 +1,6 @@
-import unittest, gc, ctypes, gzip, timeit, pickle
+import unittest, gc, ctypes, gzip, pickle
 from tinygrad import Variable
-from tinygrad.helpers import Context, ContextVar, argfix, colored, word_wrap, mv_address, count, all_same
+from tinygrad.helpers import Context, ContextVar, argfix, colored, word_wrap, count, all_same
 from tinygrad.tensor import is_numpy_ndarray
 from tinygrad.helpers import merge_dicts, strip_parens, prod, round_up, fetch, fully_flatten, from_mv, to_mv, time_to_str, cdiv, cmod, getbits
 from tinygrad.helpers import ceildiv, ansistrip, get_shape, polyN, disable_gc
@@ -10,11 +10,6 @@ import numpy as np
 VARIABLE = ContextVar("VARIABLE", 0)
 
 class TestContextVars(unittest.TestCase):
-  # Ensuring that the test does not modify variables outside the tests.
-  ctx = Context()
-  def setUp(self): TestContextVars.ctx.__enter__()
-  def tearDown(self): TestContextVars.ctx.__exit__()
-
   def test_cannot_recreate(self):
     _TMP2 = ContextVar("_TMP2", 1)
     with self.assertRaises(RuntimeError):
@@ -57,7 +52,7 @@ class TestContextVars(unittest.TestCase):
         self.assertEqual(VARIABLE.value, 2)
         self.assertEqual(MORE.value, 2)
       self.assertEqual(VARIABLE.value, 1)
-      self.assertEqual(MORE.value, 2)  # TODO: should this raise?
+      self.assertEqual(MORE.value, 2)
     self.assertEqual(VARIABLE.value, 0)
 
   def test_decorator(self):
@@ -241,14 +236,6 @@ class TestMemoryview(unittest.TestCase):
     mv = to_mv(ctypes.addressof(ct), len(base))
     mv[0] = 2
     assert base[0] == 2
-
-  def test_speed_from_mv_vs_mv_address(self):
-    x = memoryview(bytearray(1))
-
-    iters = 100000
-    fmv_us = timeit.timeit(lambda: from_mv(x), number=iters) * 1e6 / iters
-    mva_us = timeit.timeit(lambda: mv_address(x), number=iters) * 1e6 / iters
-    print(f"from_mv vs mv_address: {fmv_us:8.3f} µs vs {mva_us:8.3f} µs")
 
 class TestGetShape(unittest.TestCase):
   def test_get_shape(self):

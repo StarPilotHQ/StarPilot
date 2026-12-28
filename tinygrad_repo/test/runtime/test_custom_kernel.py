@@ -126,14 +126,43 @@ class TestCustomKernel(unittest.TestCase):
     assert all(x == 6 for x in c.flatten().tolist()), "all 6"
     assert all(x == 9 for x in d.flatten().tolist()), "all 9"
 
+  def test_read_only_output_after_store(self):
+    dst = Tensor([9, 9]).realize()
+    x, y = dst.custom_kernel(Tensor([1, 2]).realize(), fxn=lambda d, s: d.store(s).sink())
+    x.realize(y)
+    self.assertEqual(dst.tolist(), [1, 2])
+
+  def test_store_through_returned_output(self):
+    dst = Tensor([9, 9, 9, 9]).realize()
+    x = dst.custom_kernel(Tensor([1, 2, 3, 4]).realize(), fxn=lambda d, s: d.store(s).sink())[0]
+    x.custom_kernel(Tensor([4, 3, 2, 1]).realize(), fxn=lambda d, s: d.store(s).sink())[0].realize()
+    self.assertEqual(dst.tolist(), [4, 3, 2, 1])
+
+  def test_partial_store_into_value(self):
+    c = (Tensor([9, 9, 9, 9]).realize()+1).contiguous()
+    out = c.custom_kernel(Tensor([1, 2, 3, 4]).realize(), fxn=lambda d, s: d[1:3].store(s[1:3]).sink())[0]
+    self.assertEqual(out.tolist(), [10, 2, 3, 10])
+
+  def test_flipped_store_into_value(self):
+    c = (Tensor([9, 9, 9, 9]).realize()+1).contiguous()
+    out = c.custom_kernel(Tensor([1, 2, 3, 4]).realize(), fxn=lambda d, s: d.flip(0).store(s).sink())[0]
+    self.assertEqual(out.tolist(), [4, 3, 2, 1])
+
   def test_arange(self):
     ref = Tensor.arange(100)
     tst = Tensor.empty_like(ref)
     tst = tst.custom_kernel(fxn=custom_arange_kernel)[0]
     self.assertTrue((ref == tst).all().item())
 
+  @unittest.skipUnless(dtypes.int64 in Device[Device.DEFAULT].renderer.supported_dtypes(), "an int64 loop counter needs native int64")
+  def test_int64_loop(self):
+    def custom_arange_i64_kernel(C:UOp) -> UOp:
+      i = UOp.range(C.shape[0], 0, dtype=dtypes.int64)
+      return C[i].store(i.cast(C.dtype)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
+    self.assertEqual(Tensor.empty(4, dtype=dtypes.int32).custom_kernel(fxn=custom_arange_i64_kernel)[0].tolist(), [0, 1, 2, 3])
+
   def test_eye(self):
-    ref = Tensor.eye(1024).clone().realize()
+    ref = Tensor.eye(256).clone().realize()
     tst = Tensor.empty_like(ref)
     tst = tst.custom_kernel(fxn=custom_eye_kernel)[0]
     self.assertTrue((ref == tst).all().item())
@@ -157,15 +186,6 @@ class TestCustomKernel(unittest.TestCase):
     B = Tensor.custom_kernel(B, A, fxn=slice_sum_kernel)[0]
     self.assertTrue(B.allclose(A.sum(1)).item())
 
-  def test_gemm(self):
-    N = 16
-    a = Tensor.randn(N, N)
-    b = Tensor.randn(N, N)
-    c = Tensor.empty(N, N)
-
-    tst = Tensor.custom_kernel(c, a, b, fxn=custom_gemm)[0]
-    self.assertTrue(tst.allclose(a@b, atol=1e-3).item())
-
   def test_range_merge_keeps_inner_reduce(self):
     # the inner reduce ends r1 alone, so r0 and r1 don't merge. the inner sum is 4, the outer adds it 4*4*4 times
     def kernel(C:UOp, A:UOp) -> UOp:
@@ -178,9 +198,17 @@ class TestCustomKernel(unittest.TestCase):
       return C[0].store(A[1].reduce(UOp.range(1, 0), arg=Ops.ADD)).sink(arg=KernelInfo(opts_to_apply=()))
     self.assertEqual(Tensor.custom_kernel(Tensor.empty(1, dtype=dtypes.int), Tensor([2, 3]).contiguous(), fxn=kernel)[0].item(), 3)
 
+  def test_reduce_axis_mul(self):
+    def kernel(C:UOp, A:UOp) -> UOp: return C.store((A*A).sum()).sink(arg=KernelInfo())
+    self.assertEqual(Tensor.empty(2, dtype=dtypes.int).custom_kernel(Tensor([1, 2]), fxn=kernel)[0].tolist(), [5, 5])
+
   def test_reduce_axis_and_range(self):
     def kernel(C:UOp, A:UOp) -> UOp: return C[0].store(A.reduce(UOp.range(3, 0), arg=(Ops.ADD, 1))).sink()
     self.assertEqual(Tensor.custom_kernel(Tensor.empty(1, dtype=dtypes.int), Tensor([2, 3]), fxn=kernel)[0].item(), 15)
+
+  def test_reduce_axis_and_unparented_range(self):
+    def kernel(C:UOp, A:UOp) -> UOp: return C.store(A.reduce(UOp.range(3, 0), arg=(Ops.ADD, 1))).sink(arg=KernelInfo())
+    self.assertEqual(Tensor.empty(2, dtype=dtypes.int).custom_kernel(Tensor([1, 2]), fxn=kernel)[0].tolist(), [9, 9])
 
   def test_reduce_singleton_axis_and_range(self):
     assert Tensor(Tensor([[2], [3]]).uop.reduce(UOp.range(3, 0), arg=(Ops.ADD, 2))).item() == 15
@@ -383,7 +411,6 @@ class TestCustomKernel(unittest.TestCase):
     assert all(i == 3. for i in c.flatten().tolist()), f"all 3 {c.tolist()}"
     assert_kernel_count(2)
 
-  @unittest.skipIf(Device.DEFAULT == "WEBGPU", "kernel timing not supported")
   def test_invalids_into_custom_kernel_with_beam(self):
     a = Tensor.full((4, 4), 3.).contiguous()
     b = Tensor.full((4, 4), 2.).contiguous()
@@ -766,7 +793,7 @@ def _run_fragment_kernel(testcase, kernel, out_shape, inputs=()):
     raise
 
 class TestUnshardAlu(unittest.TestCase):
-  """Tests for ALU on (fragment) UNSHARD values in codegen/multi.py's alu_multi.
+  """Tests for ALU on (fragment) UNSHARD values in codegen/multi.py's elementwise_multi.
 
   An ALU with UNSHARD srcs lowers to per-shard ops when every src is one of:
     same sharding:  peel the UNSHARD, keep the layout

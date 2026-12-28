@@ -52,6 +52,8 @@ class TinyELF:
 # an access takes its dtype from the buffer it indexes, so accessing at another dtype restates the storage on the buffer that owns it
 def with_storage(x:UOp, dt:DType) -> UOp:
   if x.op in GroupOp.Defines: return x.replace(arg=replace(x.arg, dtype=dt))
+  # a pointer BITCAST is a view that owns its dtype, so the storage is restated on the view and keeps the size and offset below
+  if x.op is Ops.BITCAST: return x.replace(arg=dt)
   return x.replace(src=(with_storage(x.src[0], dt),)+x.src[1:])
 
 @dataclass(frozen=True)
@@ -99,7 +101,7 @@ class Estimates:
         flops += (mults * (2 if u.op is Ops.MULACC else 1)) * u.max_numel()
       elif u.op is Ops.WMMA and u not in excluded:
         flops += 2 * prod(u.arg[0]) // u.arg[2] * mults
-    return Estimates(ssimplify(flops), lds, sum(mem.values()))
+    return Estimates(flops, lds, sum(mem.values())).simplify()
 
 class Renderer:
   target: Target
@@ -115,7 +117,7 @@ class Renderer:
   global_prod_max: tuple[int, ...]|None = None
   shared_max: int = 32768
   tensor_cores: list[TensorCore] = []
-  extra_matcher: PatternMatcher|None = None
+  extra_matcher: PatternMatcher = PatternMatcher([])
   packed_args: bool = False
   code_for_op: dict[Ops, Callable] = {}
 
@@ -124,7 +126,7 @@ class Renderer:
   def __init__(self, target:Target): self.target = target
   def __reduce__(self): return self.__class__, (self.target,)
   def render(self, uops:list[UOp]) -> str: raise NotImplementedError("needs a renderer")
-  def asm(self, prg:UOp, lin:UOp) -> bytes: raise NotImplementedError("needs an assembler")
+  def asm(self, prg:UOp) -> bytes: raise NotImplementedError("needs an assembler")
   def supported_dtypes(self) -> set[DType]:
     # double can't be bitcast to anything without long support
     return set(dtypes.all) - ({dtypes.double} if dtypes.long in EMULATED_DTYPES.tolist(dtypes) else set())

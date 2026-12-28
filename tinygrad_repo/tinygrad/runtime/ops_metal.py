@@ -2,15 +2,14 @@ from __future__ import annotations
 import subprocess, pathlib, struct, ctypes, tempfile, functools, platform, weakref, threading, array, sys
 from tinygrad.helpers import to_mv, round_up, cache_dir, unwrap, prod, dedup, to_tuple
 import tinygrad.runtime.support.objc as objc
-from tinygrad.device import Device, Buffer, BufferStorage, BufferSpec, Allocator, Compiled, MMIOInterface
+from tinygrad.device import Device, Buffer, BufferStorage, BufferSpec, Allocator, Compiled, MMIOInterface, host_of
 from tinygrad.renderer import Compiler, CompileError, TinyELF
 from tinygrad.dtype import dtypes, AddrSpace
 from tinygrad.renderer.cstyle import MetalRenderer
 from tinygrad.runtime.autogen import metal
 from tinygrad.runtime.support.c import DLL
-from tinygrad.runtime.support.hcq2 import HWQueue, ccall, patch, layout_args, to_name
+from tinygrad.codegen.hcq2 import ccall, patch, layout_args, to_name, get_call_kernel_args
 from tinygrad.uop.ops import Ops, UOp, UPat, PatternMatcher, KernelInfo, uopfunc
-from tinygrad.engine.realize import get_call_kernel_args
 
 # 13 is requestType that metal uses to compile source code into MTLB, there aren't any docs or symbols.
 REQUEST_TYPE_COMPILE = 13
@@ -24,7 +23,7 @@ DLL("CoreGraphics", "CoreGraphics")
 def to_ns_str(s:str): return ctypes.cast(objc.msg("stringWithUTF8String:")(metal.NSString._objc_class_, s.encode()), metal.NSString).own()
 def checked(fn, *args): # fn(*args, &error), raised if set
   ret = fn(*args, ctypes.byref(err:=metal.NSError()))
-  if err.value is not None: raise RuntimeError(bytes(objc.msg("UTF8String", ctypes.c_char_p)(err.localizedDescription())).decode())
+  if err.value is not None: raise RuntimeError(objc.msg("UTF8String", ctypes.c_char_p)(err.localizedDescription()).decode())
   return ret
 
 class MetalCompiler(Compiler):
@@ -46,9 +45,9 @@ class MetalCompiler(Compiler):
     def callback(blockptr, error, dataPtr, dataLen, errorMessage):
       nonlocal ret
       if error == 0:
-        reply = bytes(to_mv(dataPtr, dataLen))
+        reply = to_mv(dataPtr, dataLen)
         # offset from beginning to data = header size + warning size
-        ret = reply[sum(struct.unpack('<LL', reply[8:16])):]
+        ret = bytes(reply[sum(struct.unpack('<LL', reply[8:16])):])
       else:
         ret = CompileError(errorMessage.decode())
 
@@ -102,8 +101,8 @@ def mtl_msg(obj:UOp, sel:str, *args:UOp|int, out:UOp|None=None) -> UOp:
 def gpu_tier_for(arch:str) -> int: return int(arch[5:]) if arch.startswith("Apple") else 0
 
 @uopfunc
-def mtl_run(icb:UOp, value:UOp, first:UOp|int, count:int, last:bool, q:MetalQueue, stamp:UOp|None=None) -> UOp:
-  cmds, hdr, devs = q.cmds, round_up(q.nbytes, 8) + 24, q.devs # a command buffer for the commands [first, first + count)
+def mtl_run(icb:UOp, value:UOp, first:UOp|int, count:int, last:bool, cmds:list[UOp], hdr:int, devs:tuple[str, ...], stamp:UOp|None=None) -> UOp:
+  # a command buffer for the commands [first, first + count)
   cb, enc = [UOp.alloc((1,), dtypes.uint64, 0, device=devs[0], name=t) for t in ("mtl_cb", "mtl_enc")]
   fence, event = [mtl_handle(devs, h).index(0).load() for h in ("fence", "event")]
   c = mtl_msg(mtl_handle(devs, "queue"), "commandBuffer", out=cb)
@@ -127,44 +126,43 @@ def mtl_run(icb:UOp, value:UOp, first:UOp|int, count:int, last:bool, q:MetalQueu
   if last: c = mtl_msg(cb.after(c), "encodeSignalEvent:value:", event, value)
   return mtl_msg(cb.after(c), "commit").sink()
 
-class MetalQueue(HWQueue):
-  def __init__(self, submit:UOp):
-    super().__init__(submit)
-    self.rows, self.cmds, self.sizes, self.stamps, self.nbytes = list[tuple[int, UOp]](), list[UOp](), list[tuple[int, int]](), list[UOp](), 0
+def metal_submit(s:UOp) -> UOp:
+  devs, deps = (s.without_after.src[1].device,), s.src[1:]
+  rows, cmds, sizes, stamps, nbytes, barrier = list[tuple[int, UOp]](), list[UOp](), list[tuple[int, int]](), list[UOp](), 0, False
+  for u in s.without_after.body.src: # the fence orders the queue
+    if u.op is Ops.CALL and u.body.op is Ops.PROGRAM:
+      prg, args, obj = u.body, get_call_kernel_args(u, u.body, devs), TinyELF.from_program(u.body)
+      rows += (kargs:=layout_args(args, off:=round_up(nbytes, 256)))
+      nbytes = max([o + w.dtype.itemsize for o, w in kargs], default=off + 8)
 
-  def exec(self, call:UOp, prg:UOp):
-    args, obj = get_call_kernel_args(call, prg, self.devs), TinyELF.from_program(prg)
-    self.rows += (rows:=layout_args(args, off:=round_up(self.nbytes, 256)))
-    self.nbytes = max([o + w.dtype.itemsize for o, w in rows], default=off + 8)
+      # symbolic sizes, set on the command at run time
+      dims = sum(prg.arg.launch_dims(u), ())
+      if any(isinstance(d, UOp) for d in dims):
+        sizes.append((len(cmds), at:=round_up(nbytes, 8)))
+        rows += layout_args([UOp.const(d, dtypes.uint64) for d in dims], at)
+        nbytes = at + 48
+      # a command is [lib, name, dims, off, barrier]
+      consts = [UOp.const(1 if isinstance(d, UOp) else d, dtypes.uint64) for d in (*dims, off, barrier)]
+      cmds.append(UOp.sink(UOp(Ops.BINARY, arg=obj.lib), UOp(Ops.BINARY, arg=obj.name.encode()), *consts))
+      barrier = False
+    elif u.op is Ops.BARRIER and u.arg is None: barrier = True
+    elif u.op is Ops.CALL and u.body is UOp.native("timestamp"): stamps.append(u.src[1])
+    elif u.op is Ops.STORE: value = u.src[1]
 
-    # symbolic sizes, set on the command at run time
-    dims = sum(prg.arg.launch_dims(call), ())
-    if any(isinstance(d, UOp) for d in dims):
-      self.sizes.append((len(self.cmds), at:=round_up(self.nbytes, 8)))
-      self.rows += layout_args([UOp.const(d, dtypes.uint64) for d in dims], at)
-      self.nbytes = at + 48
-    consts = [UOp.const(1 if isinstance(d, UOp) else d, dtypes.uint64) for d in (*dims, off)]
-    self.cmds.append(UOp(Ops.LINEAR, src=(UOp(Ops.BINARY, arg=obj.lib), UOp(Ops.BINARY, arg=obj.name.encode()), *consts))) # [lib, name, dims, off]
+  n, zero, pipes = len(cmds), round_up(nbytes, 8), dedup(c.src[:2] for c in cmds)
+  buf = UOp.alloc((zero + 24 + 8 * (1 + n + len(pipes)),), dtypes.uint8, device=devs[0], name="icb")
+  icb = patch(buf.after(buf.store(UOp(Ops.LINEAR, src=tuple(cmds))), *deps), rows + [(zero + 8 * i, UOp.const(0, dtypes.uint64)) for i in range(3)])
 
-  def wait(self, dst:UOp, val:UOp, eq=False): pass # the fence orders the queue
-  def timestamp(self, dst:UOp): self.stamps.append(dst)
-  def signal(self, dst:UOp, val:UOp): self.value = val
+  # symbolic sizes
+  for ci, off in sizes:
+    cmd = icb.bitcast(dtypes.uint64)[zero // 8 + 4 + ci:zero // 8 + 5 + ci]
+    icb = icb.after(mtl_msg(cmd, "concurrentDispatchThreadgroups:threadsPerThreadgroup:", icb.index(off), icb.index(off + 24)))
 
-  def submit(self, cmdbuf:UOp) -> UOp:
-    n, zero, pipes, cmds = len(self.cmds), round_up(self.nbytes, 8), dedup(c.src[:2] for c in self.cmds), UOp(Ops.LINEAR, src=tuple(self.cmds))
-    buf = UOp.alloc((zero + 24 + 8 * (1 + n + len(pipes)),), dtypes.uint8, device=self.devs[0], name="icb")
-    icb = patch(buf.after(buf.store(cmds), *self.deps), self.rows + [(zero + 8 * i, UOp.const(0, dtypes.uint64)) for i in range(3)])
-
-    # symbolic sizes
-    for ci, off in self.sizes:
-      cmd = icb.bitcast(dtypes.uint64)[zero // 8 + 4 + ci:zero // 8 + 5 + ci]
-      icb = icb.after(mtl_msg(cmd, "concurrentDispatchThreadgroups:threadsPerThreadgroup:", icb.index(off), icb.index(off + 24)))
-
-    # collect timestamps using cmdbuf metrics, so sep cmdbufs
-    if not self.stamps: return mtl_run(icb, self.value, 0, n, True, self)
-    slots, r = self.stamps[0].src[0], UOp.range(n - 1, next(UOp.unique_num), dtype=dtypes.uint64) # slots: [signal, timeline, [x, cb, x, end]...]
-    if n > 1: icb = icb.after(mtl_run(icb.after(r), self.value, r, 1, False, self, slots.shrink(((4 + 4 * r, 8 + 4 * r),))).end(r))
-    return mtl_run(icb, self.value, n - 1, 1, True, self, slots.shrink(((4 * n, 4 * n + 4),)))
+  # collect timestamps using cmdbuf metrics, so sep cmdbufs
+  if not stamps: return mtl_run(icb, value, 0, n, True, cmds, zero + 24, devs)
+  slots, r = stamps[0].src[0], UOp.range(n - 1, next(UOp.unique_num), dtype=dtypes.uint64) # slots: [signal, timeline, [x, cb, x, end]...]
+  if n > 1: icb = icb.after(mtl_run(icb.after(r), value, r, 1, False, cmds, zero + 24, devs, slots.shrink(((4 + 4 * r, 8 + 4 * r),))).end(r))
+  return mtl_run(icb, value, n - 1, 1, True, cmds, zero + 24, devs, slots.shrink(((4 * n, 4 * n + 4),)))
 
 # *****************
 # device
@@ -185,7 +183,7 @@ class MetalAllocator(Allocator['MetalDevice']):
   def _offset(self, buf:int, size:int, offset:int) -> int: return buf + offset
 
 Compiled.pm_encode += PatternMatcher([
-  (UPat.sink(arg=KernelInfo("metal_compute_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: MetalQueue(s).encode()),
+  (UPat.sink(arg=KernelInfo("metal_compute_submit")).call(UPat()).after(allow_any_len=True, name="s"), metal_submit),
 ])
 
 def poll_event(p:UOp, t:UOp) -> UOp|None:
@@ -230,7 +228,7 @@ class MetalDevice(Compiled):
   @functools.cached_property
   def handles(self) -> Buffer:
     vals = [self.queue.value, self.event.value, self.fence.value, ctypes.addressof(self.table), len(self.resources)]
-    return Buffer(self.host, len(vals) * 8, initial_value=struct.pack(f"{len(vals)}Q", *vals))
+    return Buffer(host_of(self.device), len(vals) * 8, initial_value=struct.pack(f"{len(vals)}Q", *vals))
 
   def mark_resident(self, mtl:metal.MTLBuffer, add:bool):
     if gpu_tier_for(self.arch) >= 9:
@@ -260,12 +258,12 @@ class MetalDevice(Compiled):
     icb = self.sysdevice.newIndirectCommandBufferWithDescriptor_maxCommandCount_options(desc, max(len(cmds), 1), 0)
     if icb.value is None: raise RuntimeError("create indirect command buffer failed, does your system support this?")
     commands = [icb.indirectComputeCommandAtIndex(i).own() for i in range(len(cmds))]
-    for cmd, (lib, name, *dims, off) in zip(commands, [(c.src[0].arg, c.src[1].arg.decode(), *[v.val for v in c.src[2:]]) for c in cmds]):
+    for cmd, (lib, name, *dims, off, barrier) in zip(commands, [(c.src[0].arg, c.src[1].arg.decode(), *[v.val for v in c.src[2:]]) for c in cmds]):
       cmd.setComputePipelineState(state:=self.pipeline(lib, name))
       if prod(dims[3:]) > (mx:=state.maxTotalThreadsPerThreadgroup()): raise RuntimeError(f"local size {dims[3:]} bigger than {mx}")
       cmd.setKernelBuffer_offset_atIndex(buf.meta, buf.offset + off, 0)
+      if barrier: cmd.setBarrier()
       cmd.concurrentDispatchThreadgroups_threadsPerThreadgroup(metal.MTLSize(*dims[:3]), metal.MTLSize(*dims[3:]))
-      cmd.setBarrier()
     buf.host.view(fmt='Q')[-1 - len(cmds) - len(pipes):] = array.array('Q', [icb.value, *[c.value for c in commands], *[p.value for p in pipes]])
     self.icbs[buf] = (icb, commands)
     return UOp(Ops.NOOP)
@@ -274,6 +272,7 @@ class MetalDevice(Compiled):
     if sys.is_finalizing(): return # the event doesn't wake at exit
     wait = objc.msg("waitUntilSignaledValue:timeoutMS:", ctypes.c_bool, [ctypes.c_uint64, ctypes.c_uint64])
     if not wait(self.event, value, int(self.wait_timeout_ms)): raise RuntimeError(f"{self.device} signal wait timed out")
+    sig[0] = max(sig[0], value)
 
   def _read_cb_times(self):
     for slots, start in [(buf.host.view(fmt='Q'), start) for buf, start in self.prof_ents]:

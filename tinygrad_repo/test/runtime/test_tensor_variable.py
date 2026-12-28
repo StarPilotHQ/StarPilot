@@ -70,13 +70,6 @@ class TestTensorVariable(unittest.TestCase):
         v = Variable("stage_v", 1, 4).bind(n)
         self.assertEqual(a[:v].flip(0).contiguous().sum().item(), n*(n+1)//2)
 
-  def test_symbolic_contiguous_flip_2d(self):
-    a = Tensor([[1, 2, 3, 4], [5, 6, 7, 8]], dtype=dtypes.int32).realize()
-    for n in (1, 2, 4):
-      with self.subTest(n=n):
-        v = Variable("stage_v", 1, 4).bind(n)
-        self.assertEqual(a[:, :v].flip(1).contiguous().sum().item(), n*(n+5))
-
   def test_symbolic_shape_mul_variable_tensor(self):
     # NOTE: the buffer dim must cover the variable's vmax
     vv = Variable("a", 1, 10).bind(2)
@@ -156,8 +149,6 @@ class TestTensorVariable(unittest.TestCase):
 
   def test_variable_empty(self):
     v = Variable("i", 1, 10)
-    # TODO: Tensor creation from unbound variable should assert
-    # with self.assertRaises(AssertionError): t = Tensor.empty(3, v)
     vb = v.bind(3)
     t = Tensor.empty(3, vb).realize()
     assert t.uop.base.buffer.nbytes == 30 * t.dtype.itemsize

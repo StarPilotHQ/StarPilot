@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 from test.helpers import assert_jit_cache_len, needs_devices
-from tinygrad import Tensor, TinyJit, Device, dtypes, Context, UOp
+from tinygrad import Tensor, TinyJit, Device, dtypes, Context, UOp, Variable
 from tinygrad.helpers import GlobalCounters
 from tinygrad.engine.jit import JitError
 from tinygrad.renderer.x86 import X86Renderer
@@ -22,6 +22,15 @@ class TestJit(unittest.TestCase):
     for i in range(5):
       x = (Tensor.arange(10).float() + i * 10).clone().realize()
       np.testing.assert_allclose(f(x).numpy(), x.numpy()[2:5] + 1)
+
+  def test_jit_planned_view_read(self):
+    @TinyJit
+    def f(x):
+      a, c = (x+1).contiguous().realize(), (x*100).contiguous().realize()
+      return (a[1:].bitcast(dtypes.uint32).contiguous() + c[1:].cast(dtypes.uint32)).realize()
+    for i in range(4):
+      x = (Tensor.arange(64, dtype=dtypes.int32) + i).clone().realize()
+      np.testing.assert_equal(f(x).numpy(), (x.numpy()+1)[1:] + (x.numpy()*100)[1:])
 
   @unittest.skipIf(isinstance(Device[Device.DEFAULT].renderer, X86Renderer), "estimates are wrong for x86")
   def test_global_counters_jit(self):
@@ -115,6 +124,7 @@ class TestJit(unittest.TestCase):
       xc = jf(a)
       np.testing.assert_allclose(a.numpy().sum(axis=(1,)) + 5, xc.numpy().view(np.float32), atol=1e-4, rtol=5e-5)
 
+  @Context(SCACHE=1)
   def test_jitbeam_triggers_beam(self):
     from unittest.mock import patch
     from tinygrad.helpers import getenv as _getenv
@@ -218,6 +228,7 @@ class TestJit(unittest.TestCase):
     for i in range(5):
       np.testing.assert_allclose(f(a, Tensor([i])).numpy(), (a+i).numpy(), atol=1e-4, rtol=1e-5)
     assert_jit_cache_len(f, 1)
+    with self.assertRaises(JitError): f(Tensor([1, 2, 3, 4]), Tensor([0]))
 
   def test_jit_v_nojit_random_regen(self):
     def f(a, b):
@@ -300,7 +311,7 @@ class TestJit(unittest.TestCase):
     # scalar const input is not allowed
     with self.assertRaises(JitError):
       f(Tensor(2.0)).item()
-    # self.assertEqual(f(Tensor([2.0])).item(), 1.0) # TODO: wrong output, should be 3.0. currently depends on empty value
+    self.assertEqual(f(Tensor([2.0])).item(), 3.0)
 
   def test_jit_const_input(self):
     @TinyJit
@@ -320,8 +331,8 @@ class TestJit(unittest.TestCase):
     for i in range(4):
       a = Tensor([i])
       b = Tensor.empty_like(a)
-      c = f(a, b)
-      self.assertEqual(c.item(), i+1)
+      f(a, b)
+      self.assertEqual(b.item(), i+1)
 
   def test_jit_lazy_grad_after_replay(self):
     # the lazy .grad created during capture is read outside the JIT, the memory planner must not suballocate its buffers (issue #16571)
@@ -421,6 +432,25 @@ class TestJitPrune(unittest.TestCase):
       a = Tensor.rand(1024).realize()
       np.testing.assert_allclose(jf(a).item(), ((a.numpy()+1+weights.numpy()*2)*16+15).sum(), rtol=1e-4)
 
+  def test_prune_input_view(self):
+    jf = TinyJit(lambda x: (x[2:5].bitcast(dtypes.uint32).contiguous() + 1).realize(), prune=True)
+    for i in range(5):
+      x = (Tensor.arange(10, dtype=dtypes.int32) + i * 10).clone().realize()
+      np.testing.assert_equal(jf(x).numpy(), x.numpy()[2:5] + 1)
+
+  def test_prune_variable(self):
+    w, k = Tensor([1, 2]).realize(), Variable("k", 1, 10).bind(3)
+    jf = TinyJit(lambda v: ((w*k).contiguous()+v).realize(), prune=True)
+    for i in range(1, 5): self.assertEqual(jf(Variable("v", 1, 10).bind(i)).tolist(), [3+i, 6+i])
+    assert_jit_cache_len(jf, 1)
+
+  @needs_devices(2)
+  def test_prune_mstack_input(self):
+    jf = TinyJit(lambda x: (x+1).realize(), prune=True)
+    for i in range(4):
+      a, b = (Tensor([1., 2.], device=f"{Device.DEFAULT}:0")+i).realize(), (Tensor([3., 4.], device=f"{Device.DEFAULT}:1")+i).realize()
+      self.assertEqual(jf(Tensor(UOp.mstack(a.uop, b.uop).unshard(0))).tolist(), [2.+i, 3.+i, 4.+i, 5.+i])
+
 class TestJitFree(unittest.TestCase):
   def test_free_intermediates(self):
     ext_tensor = Tensor([1,24,23,45,1])
@@ -434,7 +464,7 @@ class TestJitFree(unittest.TestCase):
       out = fxn(inp:=Tensor([i,1,2,3,4]))
       self.assertEqual(out.item(), 114+2*i)
     pre_free = GlobalCounters.mem_used
-    fxn.captured.free_intermediates()
+    fxn.free_intermediates()
     savings_after_free = pre_free - GlobalCounters.mem_used
 
     expected_savings = (len(inp) * inp.dtype.itemsize * 2) + dtypes.float32.itemsize # (t1 and t2) + out
@@ -445,8 +475,8 @@ class TestJitFree(unittest.TestCase):
 
     # Try one more time...
     pre_free = GlobalCounters.mem_used
-    fxn.captured.free_intermediates()
-    fxn.captured.free_intermediates() # 2nd time to validate
+    fxn.free_intermediates()
+    fxn.free_intermediates() # 2nd time to validate
     savings_after_free = pre_free - GlobalCounters.mem_used
 
     self.assertGreaterEqual(savings_after_free, expected_savings)
@@ -462,7 +492,7 @@ class TestJitFree(unittest.TestCase):
       return x
     for _ in range(5): fxn(Tensor([1]))
     self.assertEqual(x.item(), 6)
-    fxn.captured.free_intermediates()
+    fxn.free_intermediates()
     self.assertTrue(x.uop.base.buffer.is_allocated())
     fxn(Tensor([2]))
     self.assertEqual(x.item(), 8)
@@ -579,8 +609,8 @@ class TestJitRandom(unittest.TestCase):
 # Explicit inputs to the function are updated in the JIT graph to the new inputs.
 
 # JITs have four tensor types
-#  1. Tensors that are explicit in the input, aka what's passed in. TODO: support lists/dicts/classes, anything get_state works on
-#  2. Tensors that are explicit in the output, aka what's returned. TODO: same as above
+#  1. Tensors that are explicit in the input, aka what's passed in.
+#  2. Tensors that are explicit in the output, aka what's returned.
 #  3. Tensors that are implicit in the input as a closure.
 #  4. Tensors that are implicit in the output because they were assigned to and realized.
 

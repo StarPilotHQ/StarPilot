@@ -32,6 +32,9 @@ class TestVminVmaxProperties(unittest.TestCase):
     test_bool(uop != 43, True)
     test_bool(uop != 41, True)
 
+  def test_vmin_vmax_bool_add(self):
+    self.assertEqual((UOp.const(True)+UOp.const(True))._min_max, (True, True))
+
   def test_vmin_vmax_addition_with_variable(self):
     # vmin and vmax for addition with a variable
     x = UOp.variable('x', 10, 20)
@@ -105,7 +108,6 @@ class TestVminVmaxProperties(unittest.TestCase):
     x = UOp.const(0.0)
     y = UOp.load(UOp.param(0, dtypes.float, 1), UOp.const(0))
     uop = x * y
-    # TODO: these should be 0, but definitely should not be nan
     self.assertEqual(uop.vmin, -math.inf)
     self.assertEqual(uop.vmax, math.inf)
 

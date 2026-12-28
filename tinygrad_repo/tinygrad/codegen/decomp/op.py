@@ -58,7 +58,6 @@ def floordiv_to_idiv(a:UOp, b:UOp) -> UOp:
 def floormod_to_mod(a:UOp, b:UOp) -> UOp:
   if (a.vmin >= 0 and b.vmin >= 0) or (a.vmax <= 0 and b.vmax <= 0): return a.alu(Ops.TRUNCMOD, b)
   r = a.alu(Ops.TRUNCMOD, b)
-  # use where instead of mul to avoid being fused into MULACC (which int64 long-decomp doesn't handle)
   return r + (r.ne(0) & (a<0).ne(b<0)).where(b, b.const_like(0))
 
 powers_of_two: dict[int, int] = {2**i:i for i in range(64)}
@@ -80,6 +79,8 @@ def get_simplifying_rewrite_patterns(ops:tuple[Ops, ...]) -> PatternMatcher:
 @functools.cache
 def get_late_rewrite_patterns(ops:tuple[Ops, ...], disable_fast_idiv:bool) -> PatternMatcher:
   pat: list[tuple[UPat, Callable]] = []
+  pat += [(UPat.var("x", (dtypes.int8, dtypes.uint8)).bitcast(dtypes.bool), lambda x: x.cast(dtypes.bool)),
+          (UPat.var("x", dtypes.bool).bitcast((dtypes.int8, dtypes.uint8)).named("b"), lambda x,b: x.cast(b.dtype))]
   # MAX can be rewritten as CMPLT + WHERE (max function is annoying on many cstyle backends). late: WHERE loses the bound MAX carries
   if Ops.MAX not in ops and Ops.CMPLT in ops: pat += [(UPat(Ops.MAX, name="m"), lambda m: (m.src[0] < m.src[1]).where(m.src[1], m.src[0]))]
   if Ops.OR in ops: pat += [(UPat.var("x", dtypes.bool).logical_not()&UPat.var("y", dtypes.bool).logical_not(),

@@ -1,6 +1,7 @@
 import subprocess, tempfile, pathlib
 from tinygrad.renderer import Compiler, CompileError
 from tinygrad.helpers import getenv, capstone_flatdump, cpu_objdump
+from tinygrad.runtime.autogen import tcc
 
 class ClangCompiler(Compiler):
   def __init__(self, arch:list[str], cachekey="compile_clang_obj"):
@@ -24,8 +25,11 @@ class ClangCompiler(Compiler):
   def disassemble(self, lib: bytes): cpu_objdump(lib)
 
 class TCCCompiler(ClangCompiler):
+  def __init__(self, arch:list[str], cachekey:str):
+    tcc.tcc_delete(tcc.tcc_new())
+    super().__init__(arch, cachekey)
+
   def compile(self, src:str) -> bytes:
-    from tinygrad.runtime.autogen import tcc
     with tempfile.NamedTemporaryFile() as f:
       tcc.tcc_set_output_type(s:=tcc.tcc_new(), tcc.TCC_OUTPUT_OBJ)
       err = tcc.tcc_compile_string(s, src.encode()) or tcc.tcc_output_file(s, f.name.encode())
@@ -33,6 +37,4 @@ class TCCCompiler(ClangCompiler):
       return pathlib.Path(f.name).read_bytes()
 
 class X86Compiler(Compiler):
-  def __init__(self): super().__init__(None)
-  def compile(self, src:str) -> bytes: return bytes.fromhex(src)
   def disassemble(self, lib:bytes): return capstone_flatdump(lib, "x86_64")

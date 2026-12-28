@@ -2,21 +2,21 @@
   "schema_version": 1,
   "upstream": {
     "url": "https://github.com/commaai/openpilot.git",
-    "commit": "ad4c9cdf1857034bb06c12e4b0cfba093e6ae3d6"
+    "commit": "8acf04083f23506c550aec6d19a8725c7c90a737"
   },
   "dependencies": [
     {
       "path": "msgq_repo",
       "url": "https://github.com/commaai/msgq.git",
-      "commit": "a95f3c1c5e7a4d84b193433a2a04d20c7a72878c",
-      "tree": "7ca6bb28fbdda7bf3d6ad73fc31ded92ae4c9098",
+      "commit": "5ec72fdd99444fc3fc556b38fdc1fd4fea49cb3b",
+      "tree": "f1cdfcbbbde507a259ec131ed64e6bd9d9665338",
       "exclude": []
     },
     {
       "path": "opendbc_repo",
       "url": "https://github.com/commaai/opendbc.git",
-      "commit": "35f7e0813462607ef1d703e52313e7571e31405d",
-      "tree": "fe3f2be71c3f865fb672b458c37347ec4843c982",
+      "commit": "ce427b03595e80012776e4db1b6a8ae69adcf91b",
+      "tree": "da1a156b6b549bbe39350d71869bb5d52bb51b4a",
       "exclude": []
     },
     {
@@ -43,8 +43,8 @@
     {
       "path": "tinygrad_repo",
       "url": "https://github.com/tinygrad/tinygrad.git",
-      "commit": "9ae5c0bd3d41b172e156ad3298b7be17d9321afe",
-      "tree": "cd4b1e8ffa7b4979fdb058a817d8c2f337cbddf7",
+      "commit": "de04bef64717e64cbc1eb4cece95312c40bc61fc",
+      "tree": "4be7860ce4efee13b5c50e163b80f9f24a18bf51",
       "exclude": [
         "AGENTS.md"
       ]

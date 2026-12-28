@@ -1,9 +1,10 @@
 from __future__ import annotations
-import functools, json, pathlib, queue, re, socket, socketserver, threading, time, traceback, typing, uuid
+import functools, html, json, pathlib, queue, re, socket, socketserver, threading, time, traceback, typing, uuid
 from tinygrad.helpers import DEBUG, colored, stderr_log
 from tinygrad.viz.serve import TCPServerWithReuse, Handler as VizHandler
 from tinygrad.llm.tokenizer import SimpleTokenizer
 from tinygrad.llm.model import Transformer
+from tinygrad.llm.runner import LLMRunner
 
 DSML = "\uff5cDSML\uff5c"  # the DeepSeek tool call tags, between fullwidth bars
 
@@ -22,10 +23,20 @@ def parse_tool_call(s:str) -> tuple[str, typing.Any]|None:
     if re.sub(pattern, '', m[2], flags=re.DOTALL).strip(): return None
     try: return m[1], {a[1]: a[3] if a[2] == "true" else json.loads(a[3]) for a in re.finditer(pattern, m[2], re.DOTALL)}
     except json.JSONDecodeError: return None
-  if s.startswith("{"):  # hermes JSON format: {"name": ..., "arguments": {...}}
+  # Muse-Glimmer ATEM: <atem:function_calls><atem:invoke name="n"><atem:parameter name="k">v</atem:parameter></atem:invoke></atem:function_calls>
+  if (m := re.fullmatch(r'<atem:function_calls>\s*<atem:invoke name="([^"]+)">\s*(.*?)\s*</atem:invoke>\s*</atem:function_calls>', s, re.DOTALL)):
+    pattern = r'<atem:parameter name="([^"]+)">(.*?)</atem:parameter>'
+    if re.sub(pattern, '', m[2], flags=re.DOTALL).strip(): return None
+    args: dict[str, typing.Any] = {}
+    for a in re.finditer(pattern, m[2], re.DOTALL):
+      try: val = json.loads(a[2])
+      except json.JSONDecodeError: val = a[2]
+      args[html.unescape(a[1])] = val
+    return html.unescape(m[1]), args
+  if s.startswith("{"):  # hermes JSON format: {"name": ..., "arguments"|"parameters"|"args": {...}}
     try:
       call = json.loads(s)
-      return call["name"], call.get("arguments", call.get("parameters", {}))
+      return call["name"], call.get("arguments", call.get("parameters", call.get("args", {})))
     except (json.JSONDecodeError, KeyError): return None
   # XML format: <function=name>\n<parameter=key>\nvalue\n</parameter>...</function>
   # GLM format: name<arg_key>key</arg_key><arg_value>value</arg_value>...
@@ -61,15 +72,22 @@ def disconnected(conn:socket.socket) -> bool:
 
 class StreamRouter:
   # routes streamed output text to (field, text) deltas, keeping tool_call regions in .buf for the final parse
-  # (start think, end think, end content, tool call, special token that selects the format)
-  FORMATS = (("<think>", "</think>", "<tool_call>", r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", "<tool_call>"),
-             ("<|open|>think<|sep|>", "<|close|>think<|sep|><|open|>response<|sep|>", "<|close|>response<|sep|>",
+  # (start think, end think, start content, end content, tool call, special token that selects the format)
+  # with a start content tag, think and content blocks repeat in any order until the tool calls
+  FORMATS = (("<think>", "</think>", "", "<tool_call>", r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", "<tool_call>"),
+             ("<|open|>think<|sep|>", "<|close|>think<|sep|><|open|>response<|sep|>", "", "<|close|>response<|sep|>",
               r"<\|open\|>call \s*(.*?)\s*(?:<\|close\|>call<\|sep\|>|$)", "<|close|>"),
              # the calls block is function_calls (V3.2), tool_calls (V4) or " calls" (V4.1)
-             ("<think>", "</think>", f"\n\n<{DSML}", rf"<{DSML} ?invoke (.*?)\s*(?:</{DSML} ?invoke>|$)", DSML))
+             ("<think>", "</think>", "", f"\n\n<{DSML}", rf"<{DSML} ?invoke (.*?)\s*(?:</{DSML} ?invoke>|$)", DSML),
+             # Inkling: thinking and text blocks have no name after <|message_model|>, only tool call blocks do
+             ("<|message_model|><|content_thinking|>", "<|end_message|>", "<|message_model|><|content_text|>", "<|end_message|>",
+              r"<\|content_invoke_tool_json\|>(.*?)(?:<\|end_message\|>|$)", "<|content_invoke_tool_json|>"),
+             # Muse-Glimmer: recipient header selects self (reasoning), commentary/user (content), or tool name (ATEM call)
+             ("<|start|>assistant to=self<|message|>", "<|eom|>", "<|start|>assistant", "<|eom|>",
+              r"(<atem:function_calls>.*?(?:</atem:function_calls>|$))", "<|eom|>"))
   def __init__(self, special_tokens:dict[str, int], reasoning:bool=False):
-    self.think, self.end_think, self.end_content, self.call = next((f for f in self.FORMATS if f[-1] in special_tokens),
-                                                                   self.FORMATS[0])[:-1]
+    self.think, self.end_think, self.start_content, self.end_content, self.call = next((f for f in self.FORMATS if f[-1] in special_tokens),
+                                                                                       self.FORMATS[0])[:-1]
     self.buf = ""
     self.mode = "reasoning" if reasoning else "undecided"  # output inside a think block is sent as reasoning_content
   def split(self, tag:str, final:bool) -> tuple[str, bool]:
@@ -82,18 +100,31 @@ class StreamRouter:
     return emit, False
   def route(self, piece:str, final:bool=False) -> typing.Iterator[tuple[str, str]]:
     self.buf += piece
-    if self.mode == "undecided":  # decide whether the output starts with a think block
-      if not final and len(self.buf) < len(self.think) and self.think.startswith(self.buf): return
-      self.mode, self.buf = ("reasoning", self.buf[len(self.think):]) if self.buf.startswith(self.think) else ("content", self.buf)
+    if self.mode == "undecided" and self.end_think == "<|eom|>":
+      if "<|message|>" not in self.buf:
+        if not final: return
+        self.mode = "tool" if self.buf.lstrip().startswith("<atem:function_calls>") else "content"
+      else:
+        header, rest = self.buf.split("<|message|>", 1)
+        if (h := header.strip().removeprefix(self.start_content).strip()).startswith("to="):
+          recipient, self.buf = h[3:], rest
+          self.mode = "reasoning" if recipient == "self" else "content" if recipient in ("user", "commentary") else "tool"
+        else: self.mode = "content"
+    elif self.mode == "undecided":  # decide whether the next block is a think block, the content or tool calls
+      if not final and any(len(self.buf) < len(t) and t.startswith(self.buf) for t in (self.think, self.start_content)): return
+      if self.buf.startswith(self.think): self.mode, self.buf = "reasoning", self.buf[len(self.think):]
+      elif self.buf.startswith(self.start_content): self.mode, self.buf = "content", self.buf[len(self.start_content):]
+      else: self.mode = "tool"
     if self.mode == "reasoning":
       emit, done = self.split(self.end_think, final)
       if emit: yield "reasoning_content", emit
       if not done: return
-      self.mode = "content"
-    if self.mode == "tool": return
-    emit, found = self.split(self.end_content, final)
-    if emit: yield "content", emit
-    if found: self.mode, self.buf = "tool", self.end_content + self.buf
+      self.mode = "undecided" if self.start_content else "content"
+    if self.mode == "content":
+      emit, found = self.split(self.end_content, final)
+      if emit: yield "content", emit
+      if found: self.mode, self.buf = ("undecided", self.buf) if self.start_content else ("tool", self.end_content + self.buf)
+    if self.mode == "undecided": yield from self.route("", final)
 
 class Request:
   def __init__(self, ids:list[int], disconnected:typing.Callable[[], bool], max_tokens:int|None=None, temperature:float=0.0, log_prefix:str=""):
@@ -199,7 +230,7 @@ class Handler(VizHandler):
 
 class LLMServer(socketserver.ThreadingMixIn, TCPServerWithReuse):
   daemon_threads = True
-  def __init__(self, server_address:tuple, model:Transformer, model_name:str, tok:SimpleTokenizer, template:typing.Any):
+  def __init__(self, server_address:tuple, model:Transformer|LLMRunner, model_name:str, tok:SimpleTokenizer, template:typing.Any):
     self.model, self.model_name, self.tok, self.template = model, model_name, tok, template
     self.waiting: queue.Queue[Request|None] = queue.Queue()
     super().__init__(server_address, Handler)
