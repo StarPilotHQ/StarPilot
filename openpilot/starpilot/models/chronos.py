@@ -7,6 +7,7 @@ import hashlib
 import io
 import math
 import mmap
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
   from openpilot.starpilot.models.runtime_bridge.legacy_types import LegacyBuffer, LegacyBufferFactory, LegacyUOpFactory
 
 
+SEND_RAW_PRED = os.getenv("SEND_RAW_PRED")
 LIGHT_INTRINSICS = np.array([[1000., 0., 256.], [0., 1000., 200.], [0., 0., 1.]])
 CALIB_FROM_LIGHT = np.linalg.inv((LIGHT_INTRINSICS @ get_view_frame_from_calib_frame(0, 0, 0, 0))[:, :3])
 WARP_PART = {(1344, 760): 1, (1928, 1208): 3}
@@ -115,6 +117,10 @@ class ChronosModelState(CatalogModelState):
     parsed = self.parser.parse_outputs({key: raw[:, section].copy() for key, section in self.output_slices.items()})
     if parsed and not np.isfinite(np.concatenate(tuple(parsed.values()), axis=None)).all():
       raise ValueError("Chronos parsed output not finite")
+    # The parser works on copies. Preserve the original device output across frame reuse
+    # only when the modelV2 publisher is configured to include raw predictions.
+    if SEND_RAW_PRED:
+      parsed["raw_pred"] = raw.flatten()
     return parsed
 
   def warmup(self) -> None:

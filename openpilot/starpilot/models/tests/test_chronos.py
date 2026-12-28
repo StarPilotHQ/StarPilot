@@ -106,3 +106,29 @@ def test_road_context_preserves_track_order_and_padding():
   zeros = np.zeros_like(distances)
   full = pack_road_context([0.], distances, zeros, zeros, zeros)
   np.testing.assert_array_equal(full[0, 2::5], np.arange(1, MAX_TRACKS + 1, dtype=np.float32) / 100.)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_chronos_raw_predictions(monkeypatch, enabled):
+  """The publisher expects unmodified, stable logits when diagnostics are on."""
+  from types import SimpleNamespace
+  import numpy as np
+  from openpilot.starpilot.models import chronos
+
+  raw = np.arange(6, dtype=np.float32).reshape(1, -1)
+
+  def parse(outputs):
+    # As in the real parser, views could be normalized in place.
+    outputs["plan"][:] = 0
+    return outputs
+
+  model = SimpleNamespace(outputs={"outputs": SimpleNamespace(numpy=lambda: raw)},
+                          state={}, host=None, plan=SimpleNamespace(run=lambda *_: None),
+                          output_slices={"plan": slice(1, 5)}, parser=SimpleNamespace(parse_outputs=parse))
+  monkeypatch.setattr(chronos, "SEND_RAW_PRED", enabled)
+  result = chronos.ChronosModelState._infer(model, None, None)
+  np.testing.assert_array_equal(result["plan"], np.zeros((1, 4), dtype=np.float32))
+  assert ("raw_pred" in result) == enabled
+  if enabled:
+    raw.fill(13)  # The next inference may reuse device output storage.
+    np.testing.assert_array_equal(result["raw_pred"], np.arange(6, dtype=np.float32))
