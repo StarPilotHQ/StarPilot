@@ -175,7 +175,7 @@ class DriverStateRenderer(Widget):
     vision = dm_state.visionPolicyState
     pose = vision.pose
     self._face_detected = vision.faceDetected
-    self._awareness_unfull = self.effective_active and vision.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
+    self._awareness_unfull = self.effective_active and not self._force_active and vision.awarenessPercent < self.AWARENESS_UNFULL_PERCENT
     self._face_pitch = pose.pitch + math.radians(6)  # calib or DM pose is not accurate, add a fake upward pitch to bias forward
     self._face_yaw = pose.yaw * (1 if self._is_rhd else -1)  # undo sign flip in face_orientation_from_model to match UI convention
 
