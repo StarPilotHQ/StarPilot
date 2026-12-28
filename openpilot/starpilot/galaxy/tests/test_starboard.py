@@ -100,3 +100,21 @@ class TestStarBoard(TestCase):
       board["styles"][0].update(changes)
       with self.assertRaises(ValueError):
         starboard.validate(board)
+
+  def test_c4_home_toggle_is_opt_in_and_respects_priority_and_safe_mode(self):
+    self.call("install")
+    self.assertFalse(runtime.active(self.root).get("starboardC4Home", False))
+    self.call("setting", key="sbHome", value=True)
+    self.assertTrue(runtime.active(self.root).get("starboardC4Home"))
+    self.call("setting", key="sbHome", value=False)
+    self.assertFalse(runtime.active(self.root).get("starboardC4Home"))
+    self.call("setting", key="sbHome", value=True)
+    runtime.request_safe_mode(self.root)
+    self.assertFalse(runtime.active(self.root).get("starboardC4Home", False))
+
+    def item(priority, home):
+      return dict(self.pkg, assets={"theme.json": self.first}, enabled=True,
+                  settingValues={"sbPriority": priority, "sbStyle": self.styles[0]["name"], "sbHome": home})
+
+    self.assertTrue(zg.resolve([item(3, False), item(7, True)])["starboardC4Home"])
+    self.assertFalse(zg.resolve([item(9, False), item(4, True)])["starboardC4Home"])

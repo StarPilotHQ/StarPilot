@@ -18,9 +18,25 @@ from collections import OrderedDict
 from pathlib import Path
 
 
-@lru_cache(maxsize=3)
-def skin(name):
-  tex = rl.load_texture(str(Path(__file__).with_name('skins') / (name + '.png')))
+@lru_cache(maxsize=8)
+def skin(name, tintable=False):
+  path = str(Path(__file__).with_name('skins') / (name + '.png'))
+  if tintable:
+    import numpy as np
+    image = rl.load_image(path)
+    try:
+      if image.data is None or not 0 < image.width * image.height <= 4194304:
+        raise ValueError("Invalid eclipse texture")
+      rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+      pixels = np.frombuffer(image.data, dtype=np.uint8, count=image.width * image.height * 4).reshape(-1, 4)
+      # Cache the glow once. Switching styles only changes the draw tint.
+      pixels[:, :3] = pixels[:, :3].max(axis=1, keepdims=True)
+      tex = rl.load_texture_from_image(image)
+    finally:
+      if image.data is not None:
+        rl.unload_image(image)
+  else:
+    tex = rl.load_texture(path)
   rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
   return tex
 
@@ -52,12 +68,15 @@ def sized_card(name, w, h):
 
 # Updated with the appearance snapshot. Drawing a frame never reads module state.
 panels = None
+home_themed = False
 
 
 def update_panels(document, root=ROOT):
-  global panels
+  global panels, home_themed
   panels = None
-  if document is None or not any("palette" in layer for layer in active(root).get("starboard", [])):
+  home_themed = False
+  current = active(root)
+  if document is None or not any("palette" in layer for layer in current.get("starboard", [])):
     return
   # Keep the OLED labels legible even when a theme uses light or transparent panels.
   fill = tuple(min(60, v) for v in rgba(document, "cardFill")[:3])
@@ -65,9 +84,11 @@ def update_panels(document, root=ROOT):
   accent = tuple(min(255, v + max(0, 170 - max(edge))) for v in edge)
   selected = tuple((3 * v + a) // 4 for v, a in zip(fill, accent, strict=True))
   panels = (fill, accent, selected)
+  home_themed = bool(current.get("starboardC4Home", False))
 
 
 def panel(rect, *, secondary=False, pressed=False, radius=.35, opacity=1.):
+  assert panels is not None
   fill, accent, selected = panels
   background = selected if pressed else fill
   rl.draw_rectangle_rounded(rect, radius, 12, rl.Color(*background, int(255 * opacity)))

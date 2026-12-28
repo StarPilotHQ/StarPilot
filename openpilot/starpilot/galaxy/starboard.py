@@ -33,6 +33,8 @@ def rows(board):
     if any(key in style for style in board["styles"]):
       result.append({"id": "sb" + title, "type": "select", "label": title, "choices": [MATCH, INHERIT, *names], "default": MATCH})
   result.append({"id": "sbGalaxy", "type": "select", "label": "Galaxy accent", "choices": [MATCH, INHERIT, *names], "default": MATCH})
+  result.append({"id": "sbHome", "type": "toggle", "label": "Theme Comma 4 Home", "default": False,
+                 "description": "Tint the Comma 4 offroad Home screen glow, header, and buttons with the selected StarBoard accent."})
   result.append({"id": "sbPriority", "type": "slider", "label": "Layer priority", "min": 0, "max": 10, "step": 1, "default": 5,
                  "description": "Higher numbers win. At the same priority the last layer installed wins."})
   return result
@@ -48,6 +50,7 @@ def layers(installed):
     if galaxy != INHERIT:
       color = styles[selected if galaxy == MATCH else galaxy]["palette"]["cardBorder"]
       result.append({"accent": color[:7]})
+    result.append({"c4Home": bool(values.get("sbHome", False))})
     for key, title in SECTIONS:
       choice = values.get("sb" + title, MATCH)
       if choice != INHERIT:

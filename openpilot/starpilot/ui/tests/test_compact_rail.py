@@ -138,9 +138,17 @@ def test_starboard_surfaces_preserve_rail_and_fade(monkeypatch):
   state.customization["palette"].update(palette)
   layer = {"starboard": [{"palette": palette}]}
   monkeypatch.setattr(menu_theme, "panels", None)
+  monkeypatch.setattr(menu_theme, "home_themed", False)
   monkeypatch.setattr(menu_theme, "active", lambda root: layer)
   menu_theme.update_panels(state.customization)
   assert menu_theme.panels[:2] == ((7, 43, 49), (86, 243, 211))
+  assert menu_theme.home_themed is False
+  layer["starboardC4Home"] = True
+  menu_theme.update_panels(state.customization)
+  assert menu_theme.home_themed is True
+  layer["starboardC4Home"] = False
+  menu_theme.update_panels(state.customization)
+  assert menu_theme.home_themed is False
   fill, edge = Mock(), Mock()
   monkeypatch.setattr(rl, "draw_rectangle_rounded", fill)
   monkeypatch.setattr(rl, "draw_rectangle_rounded_lines_ex", edge)

@@ -411,10 +411,12 @@ def resolve(installed):
   if boards:
     from openpilot.starpilot.galaxy import starboard
     layers = starboard.layers(boards)
-    result["starboard"] = [v for v in layers if "accent" not in v]
+    result["starboard"] = [v for v in layers if "accent" not in v and "c4Home" not in v]
     for layer in layers:
       if "accent" in layer:
         result["starboardAccent"] = layer["accent"]
+      if "c4Home" in layer:
+        result["starboardC4Home"] = bool(layer["c4Home"])
   return result
 
 
