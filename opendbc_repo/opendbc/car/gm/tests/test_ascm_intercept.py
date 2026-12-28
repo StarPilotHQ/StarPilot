@@ -76,6 +76,26 @@ class TestAscmIntercept(unittest.TestCase):
       self.assertEqual(bool((steering[-1][0] >> 3) & 1), active and not authority.latched and not authority.cancel_pause_ns, tick)
     return cs
 
+  def test_volt_ascm_cancel_during_driver_steering_across_command_phases(self):
+    from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
+
+    for cp in (params(CAR.CHEVROLET_VOLT_ASCM, accelerator=False, sascm=True, radar=True, alpha=True),
+               volt_ascm_pedal_params(be=False, sascm=True)):
+      for press in range(37, 40):
+        for recovered in (True, False):
+          with self.subTest(word=cp.safetyConfigs[0].safetyParam, press=press, recovered=recovered):
+            ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+            authority = ci.CS.steering_authority
+            for tick in range(120):
+              cs = self.authority_frame(ci, packer, tick, driver=-1.4 if 30 <= tick < 80 else 0.,
+                                        button=CruiseButtons.CANCEL if press <= tick < press + 20 else CruiseButtons.UNPRESS,
+                                        status=int(tick < 60 or recovered and tick >= 70))
+              if tick == press:
+                self.assertTrue(cs.steeringPressed)
+              self.assertEqual(bool(authority.cancel_pause_ns), press <= tick < 60, tick)
+            self.assertEqual(authority.latched, not recovered)
+            self.assertEqual(cs.steerFaultTemporary, not recovered)
+
   def test_volt_ascm_cancel_waits_for_inactive_eps_before_reacquiring(self):
     cp = params(CAR.CHEVROLET_VOLT_ASCM, accelerator=False, sascm=True, radar=True, alpha=True)
     self.assertEqual(cp.safetyConfigs[0].safetyParam, 0x4E07)
