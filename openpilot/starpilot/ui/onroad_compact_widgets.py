@@ -331,11 +331,12 @@ class MiciSidebarWidgets:
     x += self.slide_x
     rail = rl.Rectangle(x + 7, top, 46, 210)
     if menu_theme.panels:
-      menu_theme.panel(rail, radius=.92, opacity=.84)
+      fill = rl.Color(*menu_theme.panels[0], 214)
       divider = rl.Color(*menu_theme.panels[1], 144)
     else:
-      rl.draw_rectangle_rounded(rail, .92, 14, rl.Color(6, 10, 18, 186))
+      fill = rl.Color(6, 10, 18, 186)
       divider = rl.Color(244, 248, 255, 73)
+    rl.draw_rectangle_rounded(rail, .92, 14, fill)
     for y in (top + 67, top + 138):
       rl.draw_line(x + 17, y, x + 43, y, divider)
 

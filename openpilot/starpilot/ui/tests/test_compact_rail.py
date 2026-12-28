@@ -151,18 +151,24 @@ def test_starboard_surfaces_preserve_rail_and_fade(monkeypatch):
     MiciSidebarWidgets.background(rail, replace(state, alert=alert))
   fill.assert_not_called()
   MiciSidebarWidgets.background(rail, state)
-  assert fill.call_count == edge.call_count == 1
+  fill.assert_called_once()
   assert fill.call_args.args[0].width == 46
+  assert fill.call_args.args[-1].a == 214
+  rail.stack, rail.slide_x = (40, 20), -6
+  MiciSidebarWidgets.background(rail, state)
+  rect = fill.call_args.args[0]
+  assert (rect.x, rect.y, rect.width, rect.height) == (41, 20, 46, 210)
+  edge.assert_not_called()
   hud = SimpleNamespace(fonts=Mock(), _set_speed_opacity=lambda *_: .5)
   hud.fonts.measure.return_value.width = 80
   CompactHudRenderer.render_max_speed(hud, state)
   assert fill.call_args.args[-1].a == 102
-  assert edge.call_count == 2
+  edge.assert_called_once()
   hud._set_speed_opacity = lambda *_: 0
   CompactHudRenderer.render_max_speed(hud, state)
-  assert edge.call_count == 2
+  edge.assert_called_once()
   layer["starboard"] = [{"widgetColors": {}}]
   menu_theme.update_panels(state.customization)
   assert menu_theme.panels is None
   MiciSidebarWidgets.background(rail, state)
-  assert edge.call_count == 2
+  edge.assert_called_once()
