@@ -211,6 +211,10 @@ def package(source, item):
     kind = "Port"
     changes = ["External vehicle software", "Restart required",
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if any(native.controller(path) for path in payload):
+      changes.append("Replaces shared driving code for all vehicles")
+    if native.BOARD_MAIN in payload:
+      changes.append("Changes Panda board startup")
     if item["port"]["dashcam"]:
       changes.append("Dashcam Mode only")
   host = source["host"]

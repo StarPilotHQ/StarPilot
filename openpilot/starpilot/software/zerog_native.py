@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
-from openpilot.starpilot.galaxy.zerog_source import git
+from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git
 from openpilot.starpilot.software import zerog_compat as compat
 from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
 
@@ -68,6 +68,8 @@ def validate_port(item):
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
   require(paths and all(supported(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
+  require(all(p in item.get("requires", {}) for p in paths if controller(p) or p == BOARD_MAIN),
+          "Pin each shared controller and board startup file to the release")
   return rule
 
 
@@ -80,9 +82,9 @@ def supported(path, firmware):
     return False
   if path.startswith((DBC + "/car/", DBC + "/dbc/")):
     return path.endswith((".py", ".toml", ".dbc"))
-  if path == DBC + "/can/dbc.py" or re.fullmatch(r"openpilot/starpilot/car/[a-z0-9_]+/[a-zA-Z0-9_]+[.]py", path):
+  if controller(path) or path == DBC + "/can/dbc.py" or re.fullmatch(r"openpilot/starpilot/car/[a-z0-9_]+/[a-zA-Z0-9_]+[.]py", path):
     return True
-  return firmware and bool(re.fullmatch(DBC + r"/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path))
+  return firmware and (path == BOARD_MAIN or bool(re.fullmatch(DBC + r"/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path)))
 
 
 def approval(item):
@@ -148,6 +150,18 @@ def preflight(platforms, dashcam):
   overlay = Path.cwd() / "openpilot/starpilot/car"
   if overlay.is_dir():
     openpilot.starpilot.car.__path__.insert(0, str(overlay))
+  controllers = Path.cwd() / "openpilot/selfdrive"
+  if controllers.is_dir():
+    from importlib import import_module
+    from openpilot.selfdrive import use_controller_paths
+    use_controller_paths(Path.cwd())
+    for path in sorted(controllers.rglob("*.py")):
+      name = path.relative_to(Path.cwd()).as_posix()
+      require(controller(name), "Unexpected controller file")
+      module = import_module(name[:-3].replace("/", "."))
+      require(Path(module.__file__).resolve() == path, "Wrong controller import")
+      if "/lib/" not in name:
+        require(callable(getattr(module, "main", None)), "Controller is missing its main function")
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.values import PLATFORMS
   from openpilot.starpilot.vehicle_selection import choices
@@ -234,6 +248,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     dest = work / "slot"
     dest.mkdir()
     trees = [DBC, "panda", "upstream-sync.json"] if rebuild else [DBC]
+    trees.extend(f["path"] for f in item["files"] if controller(f["path"]))
     if any(f["path"].startswith("openpilot/starpilot/car/") for f in item["files"]):
       trees.append("openpilot/starpilot/car")
     with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
@@ -253,6 +268,8 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
       require(b"\0" not in raw, "Source files must be text")
       raw.decode("utf-8")
+      if name == BOARD_MAIN:
+        check_board_startup(path.read_bytes(), raw)
       path.parent.mkdir(parents=True, exist_ok=True)
       path.write_bytes(raw)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", repo)),

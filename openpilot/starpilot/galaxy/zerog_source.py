@@ -21,6 +21,25 @@ def changed(repo, base, target):
   return set(git(repo, "diff", "--name-only", "--no-renames", "-z", base, target, "--").decode().split("\0")) - {""}
 
 
+BOARD_MAIN = "panda/board/main.c"
+
+
+def controller(path):
+  return bool(re.fullmatch(r"openpilot/selfdrive/(?:car/card|controls/(?:controlsd|plannerd|lib/[a-z][a-z0-9_]*)|selfdrived/selfdrived)[.]py", path))
+
+
+def check_board_startup(original, proposed):
+  # Keep the release entry point, initialization order and safety/watchdog setup intact.
+  begin = original.index(b"  current_board->init();\n")
+  end = original.index(b"  // init to SILENT and can silent\n", begin)
+  suffix = original[end:]
+  if not proposed.startswith(original[:begin]) or not proposed.endswith(suffix):
+    raise ValueError("Only Panda board initialization can be extended")
+  middle = iter(proposed[begin:-len(suffix)].splitlines(keepends=True))
+  if not all(line in middle for line in original[begin:end].splitlines(keepends=True)):
+    raise ValueError("Keep the release board initialization steps in order")
+
+
 def generated(path):
   return (path in ("prebuilt", "prebuilt.json", "openpilot/selfdrive/pandad/pandad") or path.startswith("panda/board/obj/") or
           path.endswith((".so", ".a", ".o", ".bin", ".bin.signed")))
@@ -81,7 +100,7 @@ def export(repo, base, tip, output):
   requires = {}
   for p in sorted(paths):
     old = git(repo, "ls-tree", base, "--", p)
-    if old and p.startswith(("opendbc_repo/opendbc/", "openpilot/starpilot/car/")):
+    if old and (p.startswith(("opendbc_repo/opendbc/", "openpilot/starpilot/car/")) or controller(p) or p == BOARD_MAIN):
       requires[p] = old.split()[2].decode()
     row = git(repo, "ls-tree", tip, "--", p)
     if not row:
@@ -183,7 +202,10 @@ def firmware_receipts(repo, directory, profiles):
         continue
       if not supported(name, True):
         raise ValueError(f"Unsupported native source file {name}")
-      if name.startswith(DBC + "/safety/"):
+      if name == BOARD_MAIN:
+        check_board_startup((work / name).read_bytes(), path.read_bytes())
+        shutil.copyfile(path, work / name)
+      elif name.startswith(DBC + "/safety/"):
         shutil.copyfile(path, work / name)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
            "PYTHONPATH": os.pathsep.join([str(work / "opendbc_repo"), str(repo)]), "GIT_WORK_TREE": tmp,

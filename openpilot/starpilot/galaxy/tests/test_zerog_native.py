@@ -339,3 +339,53 @@ class TestNativePorts(TestCase):
     second.flash.side_effect = None
     with self.assertRaisesRegex(ValueError, "signature"):
       run()
+
+  def test_controller_and_board_files_are_pinned_and_disclosed(self):
+    app = native.BOARD_MAIN
+    host = "openpilot/selfdrive/controls/controlsd.py"
+    for name in (host, "openpilot/selfdrive/car/card.py", "openpilot/selfdrive/selfdrived/selfdrived.py",
+                 "openpilot/selfdrive/controls/plannerd.py", "openpilot/selfdrive/controls/lib/longcontrol.py"):
+      self.assertTrue(native.supported(name, False))
+    for name in ("openpilot/selfdrive/__init__.py", "openpilot/selfdrive/controls/lib/__init__.py",
+                 "openpilot/selfdrive/pandad/pandad.py", "panda/board/bootstub.c", "panda/board/drivers/can_common.h",
+                 "panda/SConscript", "panda/board/obj/panda_h7.bin.signed"):
+      self.assertFalse(native.supported(name, True))
+    self.assertFalse(native.supported(app, False))
+    files = [{"path": name, "size": 4, "sha256": "9"*64} for name in (app, host)]
+    item = dict(self.port, experimental=True, files=files, requires={host: "a"*40},
+                port={"platforms": self.rule["platforms"], "dashcam": True, "firmware": {"panda_h7": "f"*64}})
+    with self.assertRaisesRegex(ValueError, "Pin each"):
+      native.validate_port(item)
+    item["requires"][app] = "b"*40
+    package = zg.package(self.source, item)
+    self.assertIn("Replaces shared driving code for all vehicles", package["changes"])
+    self.assertIn("Changes Panda board startup", package["changes"])
+
+  def test_board_startup_keeps_release_init_order_and_protected_sections(self):
+    begin = b"  current_board->init();\n"
+    end = b"  // init to SILENT and can silent\n"
+    original = b"entry\n" + begin + b"  harness_init();\n" + end + b"watchdog\n"
+    native.check_board_startup(original, original.replace(end, b"  /* added initialization */\n" + end))
+    for changed in (original.replace(b"entry", b"changed"), original.replace(b"watchdog", b""), original.replace(begin, b""),
+                    original.replace(begin + b"  harness_init();\n", b"  harness_init();\n" + begin)):
+      with self.assertRaises(ValueError):
+        native.check_board_startup(original, changed)
+
+  def test_controller_uses_only_staged_overrides_in_a_fresh_process(self):
+    import os
+    import subprocess
+    import sys
+    folder = self.root / "openpilot/selfdrive/controls/lib"
+    folder.mkdir(parents=True)
+    (folder / "longcontrol.py").write_text("MARKER = 10")
+    code = """
+from pathlib import Path
+from openpilot.selfdrive import use_controller_paths
+use_controller_paths(Path.cwd())
+from openpilot.selfdrive.controls.lib import longcontrol, drive_helpers
+assert longcontrol.MARKER == 10
+assert Path(longcontrol.__file__).resolve().is_relative_to(Path.cwd())
+assert not Path(drive_helpers.__file__).resolve().is_relative_to(Path.cwd())
+"""
+    subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root, check=True, timeout=20,
+                   env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
