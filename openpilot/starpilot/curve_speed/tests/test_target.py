@@ -1,5 +1,6 @@
 import math
 from types import SimpleNamespace
+from typing import Any
 import unittest
 from openpilot.starpilot.curve_speed.learning import LearnedCurve
 from openpilot.starpilot.curve_speed.target import CurveProfile, Envelope, TargetFilter, evaluate
@@ -40,9 +41,41 @@ class TestTarget(unittest.TestCase):
       orientationRate=SimpleNamespace(z=[0.3, -0.3, 0.3]), velocity=SimpleNamespace(x=[0.0, 10.0, 2.99]), position=SimpleNamespace(x=[0.0, 10.0, 20.0])
     )
     profile = CurveProfile.from_model(model, 100)
-    assert profile == CurveProfile((0.0, 0.03, 0.0), (0.0, 10.0, 20.0), 100)
+    assert profile == CurveProfile((0.0, 0.03, 0.0), (0.0, 10.0, 20.0), 100, (0.0, 10.0, 2.99))
     model.velocity.x[1] = math.inf
     assert CurveProfile.from_model(model, 100) is None
+
+  def test_plan_points_far_above_the_set_and_current_speed_are_skipped(self):
+    curve = LearnedCurve()
+    near = evaluate(CurveProfile((0.0, 0.01), (0.0, 100.0), 100), curve, 33.0)
+    far = evaluate(CurveProfile((0.0, 0.0, 0.01), (0.0, 100.0, 200.0), 100), curve, 33.0)
+    both = CurveProfile((0.0, 0.01, 0.01), (0.0, 100.0, 200.0), 100, (30.0, 30.0, 36.1))
+    assert evaluate(both, curve, 33.0) == near
+    lone = CurveProfile((0.0, 0.0, 0.01), (0.0, 100.0, 200.0), 100, (30.0, 30.0, 36.1))
+    assert evaluate(lone, curve, 33.0) == Envelope(33.0, 0.0)
+    assert evaluate(lone, curve, 33.2) == evaluate(CurveProfile(lone.curvatures, lone.distances, 100), curve, 33.2)
+    assert evaluate(CurveProfile(lone.curvatures, lone.distances, 100, (30.0, 30.0, 36.0)), curve, 33.0) == far
+    # A cruise ceiling below the current speed must not hide the bend the car is still approaching.
+    slowing = CurveProfile((0.0, 0.0, 0.01), (0.0, 100.0, 200.0), 100, (30.0, 28.0, 26.0))
+    limited = evaluate(slowing, curve, 20.0)
+    assert limited == evaluate(CurveProfile(slowing.curvatures, slowing.distances, 100), curve, 20.0)
+    assert limited.binding_distance_m == 200.0 and limited.speed_mps < 20.0
+    bad_speeds: tuple[Any, ...] = ((30.0,), (30.0, 30.0, -1.0), (30.0, 30.0, math.nan), [30.0, 30.0, 30.0])
+    for speeds in bad_speeds:
+      with self.assertRaises(ValueError):
+        CurveProfile(lone.curvatures, lone.distances, 100, speeds)
+
+  def test_turn_back_plan_is_kept_up_to_the_first_point_that_returns(self):
+    model = SimpleNamespace(orientationRate=SimpleNamespace(z=[0.0, 0.3, 0.6, 0.6, 0.6]), velocity=SimpleNamespace(x=[10.0, 10.0, 10.0, 10.0, 10.0]),
+                            position=SimpleNamespace(x=[0.0, 20.0, 35.0, 34.0, 36.0]))
+    assert CurveProfile.from_model(model, 100) == CurveProfile((0.0, 0.03, 0.06), (0.0, 20.0, 35.0), 100, (10.0, 10.0, 10.0))
+    model.position.x = [0.0, 20.0, 35.0, 50.0, 60.0]
+    whole = CurveProfile.from_model(model, 100)
+    assert whole is not None and len(whole.distances) == 5 and whole.speeds == (10.0,) * 5
+    for rejected in ([-1.0, 20.0, 35.0, 34.0, 36.0], [0.0, 20.0, 19.0, 34.0, 36.0], [0.0, 20.0, 35.0, 34.0, math.inf],
+                     [0.0, 20.0, 35.0, 34.0, math.nan]):
+      model.position.x = rejected
+      assert CurveProfile.from_model(model, 100) is None
 
   def test_seed_rate_limits_and_exit_recovery(self):
     target = TargetFilter()
@@ -63,7 +96,7 @@ class TestTarget(unittest.TestCase):
     assert profile is not None
     self.assertEqual(profile.distances, (0.0, 10.0, 20.0))
     self.assertLess(model.position.x[0], 0.0)
-    for distances in ([-1.0001e-6, 10.0, 20.0], [0.0, -1e-11, 20.0], [-1e-11, 10.0, 9.0]):
+    for distances in ([-1.0001e-6, 10.0, 20.0], [0.0, -1e-11, 20.0], [-1e-11, 9.0, 10.0, 9.5]):
       with self.subTest(distances=distances):
         model.position.x = distances
         self.assertIsNone(CurveProfile.from_model(model, 100))

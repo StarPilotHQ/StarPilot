@@ -26,6 +26,17 @@ def arm_selected(rt: Runtime) -> None:
 
 
 class TestCurveRuntime(unittest.TestCase):
+  def test_runaway_plan_points_do_not_lower_the_ceiling(self):
+    runaway, reachable = Runtime(enabled=True), Runtime(enabled=True)
+    for n in range(1, 60):
+      now = BASE + n * 50_000_000
+      far = runaway.step(frame(n, profile=CurveProfile((0.0, 0.01), (0.0, 150.0), now, (35.0, 41.0)), cruise_mps=37.0,
+                               ego_mps=35.0, measured_curvature=0.0))
+      real = reachable.step(frame(n, profile=CurveProfile((0.0, 0.01), (0.0, 150.0), now, (35.0, 39.0)), cruise_mps=37.0,
+                                  ego_mps=35.0, measured_curvature=0.0))
+    assert far.candidate_mps == 37.0 and far.ceiling_mps is None
+    assert real.ceiling_mps is not None and real.ceiling_mps < 35.0
+
   def test_clear_road_cruise_raise_is_not_a_ceiling(self):
     rt = Runtime(enabled=True)
     cruise = 15.0
