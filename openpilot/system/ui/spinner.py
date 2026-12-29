@@ -66,11 +66,14 @@ class Spinner(Widget):
       hero_region_height = rect.height * (0.72 if gui_app.big_ui() else 0.67)
       scale = min(rect.width / hero.width, hero_region_height / hero.height)
       width, height = hero.width * scale, hero.height * scale
+      center_y = hero_region_height / 2
+      if self._progress is not None:
+        center_y = rect.height * (468 / 1080 if gui_app.big_ui() else 100 / 240)
       rl.draw_texture_pro(hero, rl.Rectangle(0, 0, hero.width, hero.height),
-                          rl.Rectangle((rect.width - width) / 2, (hero_region_height - height) / 2, width, height),
+                          rl.Rectangle((rect.width - width) / 2, center_y - height / 2, width, height),
                           rl.Vector2(0, 0), 0, rl.WHITE)
       if self._progress is not None:
-        bar = rl.Rectangle(rect.width * 0.2, rect.height - (50 if gui_app.big_ui() else 18), rect.width * 0.6,
+        bar = rl.Rectangle(rect.width * 0.2, rect.height - (124 if gui_app.big_ui() else 35), rect.width * 0.6,
                            PROGRESS_BAR_HEIGHT)
         rl.draw_rectangle_rounded(bar, 1, 10, DARKGRAY)
         bar.width *= self._progress / 100.0

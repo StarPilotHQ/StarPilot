@@ -1014,6 +1014,23 @@ class Updater:
     ]
     r = [run(cmd, OVERLAY_MERGED, download=cmd[1] in ('checkout', 'reset'), progress=apply_progress) for cmd in cmds]
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
+    if (zerog_compat.ROOT / "state.json").exists():
+      from openpilot.starpilot.software.zerog_native import needs_update, prepare_update
+      if needs_update(zerog_compat.read_state(zerog_compat.ROOT), fetched_commit):
+        from openpilot.starpilot.drive_state.evidence import PhysicalSource
+        source = self._physical_source() if self._physical_source is not None else PhysicalSource()
+        try:
+          def parked():
+            deadline = time.monotonic() + 0.75
+            while not source.update_ready(self.params.get_bool("IsOffroad")):
+              if time.monotonic() >= deadline:
+                return False
+              time.sleep(0.02)
+            return True
+          with zerog_compat.exclusive(FastUpdateError):
+            prepare_update(Path(OVERLAY_MERGED), fetched_commit, parked, apply_progress)
+        finally:
+          source.close()
     if restore_origin is not None:
       run(['git', 'config', 'remote.origin.url', restore_origin], OVERLAY_MERGED)
     run(["git", "update-ref", f"refs/starpilot/downloaded/{branch}/{fetched_commit}", fetched_commit], OVERLAY_MERGED)

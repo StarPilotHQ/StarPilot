@@ -48,6 +48,8 @@ export const SETTINGS_SECTIONS = Object.freeze([
 // A card lists its settings group's pages and its tools together; `items` sets the order, unlisted pages come first.
 const controlCategory = ({ cards = [], groups = cards.map(card => card.group).filter(Boolean), ...category }) =>
   ({ ...category, cards, groups, tools: cards.flatMap(card => (card.items || []).filter(item => item.startsWith("/"))) })
+// Installed modules open this editor directly. ZeroG owns its menu entry.
+const MODULE_SETTINGS = controlCategory({ id: "zerog", label: "ZeroG", icon: "bi-layers" })
 export const CONTROL_CATEGORIES = Object.freeze([
   { id: "driving", label: "Driving", icon: "bi-car-front", cards: [
     { id: "lateral", group: "lateral" },
@@ -64,7 +66,6 @@ export const CONTROL_CATEGORIES = Object.freeze([
   { id: "sounds", label: "Sounds", icon: "bi-volume-up", cards: [
     { id: "sounds", plain: true, group: "sounds", items: ["/starport/audio"] },
   ] },
-  { id: "zerog", label: "ZeroG", icon: "bi-layers" },
   { id: "models", label: "Models", icon: "bi-cpu" },
   { id: "navigation", label: "Nav Settings", icon: "bi-map", cards: [
     { id: "navigation", plain: true, items: ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"] },
@@ -505,6 +506,8 @@ export const SettingsPage = {
     const navigationKey = `${props.initialPage}:${props.initialSection || ""}`
     const saved = navigation.settings?.key === navigationKey ? navigation.settings : null
     const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", showLoading: false, section: props.initialSection || "lateral", category: props.initialSection || readControlPreference("gx-controls-category", "driving"), layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: null, openControlSection: null, jerkOpen: false, parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
+    // A fresh Toggles visit shouldn't reopen the dedicated Models shortcut.
+    if (!props.initialSection && !saved && route.path === "/settings" && state.category === "models") state.category = "driving"
     const initialCategory = CONTROL_CATEGORIES.find(item => item.id === state.category)
     if (initialCategory) state.section = initialCategory.id === "vehicle" ? "vehicle" : (initialCategory.groups[0] || "lateral")
     if (saved) Object.assign(state, { section: saved.section, category: saved.category || state.category, parents: saved.parents.slice() })
@@ -526,7 +529,10 @@ export const SettingsPage = {
       if (this.initialPage === "hub" && this.atSectionRoot) return this.controlCategory.label
       return this.state.jerkOpen ? "Jerk settings" : this.state.data?.title || ""
     },
-    controlCategory() { return CONTROL_CATEGORIES.find(category => category.id === this.state.category) || CONTROL_CATEGORIES[0] },
+    controlCategory() {
+      if (this.initialSection === "zerog" && this.state.category === "zerog") return MODULE_SETTINGS
+      return CONTROL_CATEGORIES.find(category => category.id === this.state.category) || CONTROL_CATEGORIES[0]
+    },
     controlGroups() {
       const rows = this.state.data?.rows || []
       return this.controlCategory.groups.filter(id => id !== "vehicle").map(id => {

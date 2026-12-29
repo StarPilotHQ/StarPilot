@@ -17,8 +17,20 @@ from openpilot.starpilot.longitudinal.extension import LongitudinalContext
 from openpilot.starpilot.longitudinal.inputs import LongitudinalInputs
 from openpilot.starpilot.longitudinal.toyota_output_policy import Lead
 
-@pytest.fixture
-def cp():
+
+def corolla_cp():
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x2FF: 8, 0x201: 6, 0x262: 5})
+  cp = CarInterface.get_params(CAR.TOYOTA_COROLLA, fp, firmware(CAR.TOYOTA_COROLLA), False, False, False)
+  assert cp.safetyConfigs[0].safetyParam == 0xB158 and not cp.autoResumeSng and cp.minEnableSpeed == -1.
+  assert pedal.supports_standstill_resume(cp)
+  return cp
+
+
+@pytest.fixture(params=[CAR.TOYOTA_RAV4, CAR.TOYOTA_COROLLA])
+def cp(request):
+  if request.param == CAR.TOYOTA_COROLLA:
+    return corolla_cp()
   fp = gen_empty_fingerprint()
   fp[0].update({0x2FF: 4, 0x201: 6})
   cp = CarInterface.get_params(CAR.TOYOTA_RAV4, fp, firmware(CAR.TOYOTA_RAV4), False, False, False)
@@ -41,7 +53,7 @@ def test_plan_release_while_pcm_is_latched_drives_existing_pedal(cp, lead):
   cs = stop()
   ci.CS.out = cs.as_reader()
   ci.CS.pedal_ready = True
-  ci.CC.advert_filter_input = ci.CC.pedal_input = SimpleNamespace(update=lambda now: True)
+  ci.CC.rav4h_filter_input = ci.CC.advert_filter_input = ci.CC.pedal_input = SimpleNamespace(update=lambda now: True)
   owner = LongControl(cp)
   cc = structs.CarControl(enabled=True, longActive=True)
   context = LongitudinalContext(leads=() if lead is None else (lead,), toyota_brake_release=True)
@@ -105,24 +117,57 @@ def test_resume_context_requires_fresh_plan_and_throttle_permission(cp, monkeypa
 
 
 @pytest.mark.parametrize('stopped', (True, False))
-def test_pedal_driver_input_is_independent_of_pcm_gas_feedback(cp, stopped):
+def test_pedal_and_pcm_gas_feedback_follow_native_profile(cp, stopped):
   ci = CarInterface(cp)
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
 
+  corolla = cp.carFingerprint == CAR.TOYOTA_COROLLA
   for counter, (gas1, gas2, pcm_gas, sensor_fault, expected_gas) in enumerate((
     (479, 978, False, False, False),
     (494, 989, True, False, False),   # PCM sees the interceptor output at driver-pedal idle.
     (560, 1060, False, False, True), # Real pedal input can precede PCM feedback.
     (494, 989, True, True, True),    # An invalid interceptor must not replace PCM feedback.
   )):
-    frames = physical(packer, cruise=True, gas=pcm_gas, stopped=stopped, sdsu=None)
-    frames.append((0x2FF, bytes(4), 0))
+    frames = physical(packer, cruise=True, gas=pcm_gas, stopped=stopped, sdsu=0 if corolla else None)
+    if not corolla:
+      frames.append((0x2FF, bytes(4), 0))
     address, data, bus = packer.make_can_msg('GAS_SENSOR', 0, {
       'INTERCEPTOR_GAS': gas1, 'INTERCEPTOR_GAS2': gas2,
       'COUNTER_PEDAL': counter, 'STATE': int(sensor_fault),
     })
     frames.append((address, data[:-1] + bytes((pedal.checksum(data),)), bus))
+    if counter == 0 and corolla:
+      # Register the dynamically requested PCM signals before checking their values.
+      ci.update([(980_000_000, frames[:-1])])
     cs = ci.update([(1_000_000_000 + counter * 20_000_000, frames)])
     assert ci.CS.pedal_ready is not sensor_fault
-    assert cs.gasPressed == expected_gas
+    assert cs.gasPressed == (expected_gas or (corolla and pcm_gas))
     assert not sensor_fault or cs.accFaulted
+
+
+def test_corolla_resume_requires_exact_composite():
+  for car, status, sensor in ((CAR.TOYOTA_MATRIX_RETROFIT, 8, 6), (CAR.TOYOTA_COROLLA, 4, 6),
+                              (CAR.TOYOTA_COROLLA, 8, None), (CAR.TOYOTA_COROLLA, 8, 7)):
+    fp = gen_empty_fingerprint()
+    fp[0][0x2FF] = status
+    if sensor is not None:
+      fp[0][0x201] = sensor
+    other = CarInterface.get_params(car, fp, firmware(car), False, False, False)
+    assert not pedal.supports_standstill_resume(other)
+
+
+def test_corolla_cached_accel_cannot_keep_pedal_active():
+  cp = corolla_cp()
+  cs = SimpleNamespace(out=stop(), pedal_ready=True)
+  cc = structs.CarControl(enabled=True, longActive=True)
+  cc.actuators.longControlState = 'pid'
+  cc.actuators.accel = .3
+  assert pedal.amount(cp, cc, cs, .3) == .12
+  cc.actuators.accel = 0.
+  assert pedal.amount(cp, cc, cs, .3) == 0.
+  cc.actuators.accel = .3
+  cc.cruiseControl.cancel = True
+  assert pedal.amount(cp, cc, cs, .3) == 0.
+  cc.cruiseControl.cancel = False
+  cc.actuators.longControlState = 'stopping'
+  assert pedal.amount(cp, cc, cs, .3) == 0.

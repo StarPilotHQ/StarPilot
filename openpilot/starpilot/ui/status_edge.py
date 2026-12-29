@@ -495,15 +495,17 @@ class StatusEdge:
       self._software_tint = tint_key
       self._software_draw_tiles = []
       groups = ((self._software_tiles, None),) if halves == (None, None) else zip(self._software_halves, halves, strict=True)
+      # Solid texels are whole RGBA words, opaque like every sweep sample, so they are copied as one uint32 each:
+      # a sweep rebuilds every tile on each of its frames.
+      sweep = self.sweep.pixels.view(np.uint32).reshape(-1)
       for tiles, tint in groups:
         for dest, solid_idx, partial_idx, solid_phase, partial_phase, coverage, pixels in tiles:
           flat = pixels.reshape(-1, 4)
           if tint is None:
-            # Opaque samples can be gathered as whole RGBA words without scattering three channels.
-            flat.view(np.uint32).ravel()[solid_idx] = self.sweep.pixels.view(np.uint32).ravel()[solid_phase]
+            pixels.view(np.uint32).reshape(-1)[solid_idx] = sweep[solid_phase]
             flat[partial_idx, :3] = np.rint(self.sweep.pixels[partial_phase, :3] * coverage)
           else:
-            flat[solid_idx, :3] = tint.r, tint.g, tint.b
+            pixels.view(np.uint32).reshape(-1)[solid_idx] = np.array((tint.r, tint.g, tint.b, 255), np.uint8).view(np.uint32)[0]
             flat[partial_idx, :3] = np.rint(np.array((tint.r, tint.g, tint.b)) * coverage)
           self._software_draw_tiles.append((dest, pixels))
     rl.cpu.target_raylib()

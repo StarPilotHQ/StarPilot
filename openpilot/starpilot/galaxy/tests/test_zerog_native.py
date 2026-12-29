@@ -60,15 +60,24 @@ class TestNativePorts(TestCase):
     item, _ = self.slot("approved")
     self.save(item, {"good": item})
     entries = trust.pins()
+    target = dict(self.port["requires"])
+    for path, pin in self.rule.get("appendOnly", {}).items():
+      target[path] = pin["onto"]
     def git(cmd, *args):
       if cmd == "ls-tree" and "-z" in args:
-        return "".join("100644 blob " + sha + "\t" + key + "\0" for key, sha in self.port["requires"].items())
+        return "".join("100644 blob " + sha + "\t" + key + "\0" for key, sha in target.items())
       if cmd == "ls-tree":
         return "100644 blob 123" if args[-1] != compat.BRAND else ""
       if cmd == "rev-parse":
         return self.rule["opendbc"] if args[-1].endswith(native.DBC) else "a" * 40
       return json.dumps(entries if args[-1].endswith(trust.LIST) else {"Port": 1})
     compat.check_revision(git, "HEAD", self.root)
+    for path in self.rule.get("appendOnly", {}):
+      original = target[path]
+      target[path] = self.port["requires"][path]
+      with self.assertRaisesRegex(ValueError, "incompatible"):
+        compat.check_revision(git, "HEAD", self.root)
+      target[path] = original
     entries.clear()
     with self.assertRaisesRegex(ValueError, "incompatible"):
       compat.check_revision(git, "HEAD", self.root)

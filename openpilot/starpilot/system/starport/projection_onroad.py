@@ -1,5 +1,6 @@
 """Large onroad projection with navigation and drive-bookmark actions."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +13,7 @@ from openpilot.starpilot.system.starport.projection_geometry import FALLBACK_VIE
 from openpilot.starpilot.system.starport.projection_map_lease import MapLeaseWriter
 from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
 from openpilot.starpilot.system.starport.projection_notifications import ProjectionNotificationFeed, ToastPainter, toast_visible
+from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseWriter
 
 CERTIFICATE_NOTICE_NS = 10_000_000_000  # how long the expiry heads-up stays at the start of a drive
 BOOKMARK_NOTICE_NS = 2_000_000_000  # how long "Bookmark Saved" stays after the drive is bookmarked
@@ -162,7 +164,7 @@ class ProjectionOnroad:
   """Separate renderer with projected actions; native UIState stays read-only."""
 
   def __init__(self, *, dependencies=None, viewport=None, customization=None, certificate_days=None, native_focus=None,
-               layout_watcher=None, reconnect_notice=""):
+               layout_watcher=None, reconnect_notice="", streaming: Callable[[], bool] | None = None):
     viewport = FALLBACK_VIEWPORT if viewport is None else viewport
     self.width, self.height = viewport
     self.customization = customization
@@ -192,6 +194,10 @@ class ProjectionOnroad:
     if native.ui_state.projection_read_only is not True:
       raise RuntimeError('Projection UIState must be read-only')
     self._resources = ExitStack()
+    self._streaming = streaming
+    self._stream_lease = StreamLeaseWriter() if streaming is not None else None
+    if self._stream_lease is not None:
+      self._resources.callback(self._stream_lease.release)
     try:
       self.fonts = native.fonts(native.profile.LARGE, native.font_directory(), headless_context=True)
       self._resources.callback(self.fonts.close)
@@ -604,6 +610,14 @@ class ProjectionOnroad:
       self._standby()
       self._notification_toast(time.monotonic_ns())
       self.exit.draw(self.exit.document_placement(self.customization))
+
+    lease, streaming = self._stream_lease, self._streaming
+    if lease is not None and streaming is not None:
+      lease.update(ui.started and self.camera_stream is not None and self.camera.frame is not None and streaming())
+
+  def clear_stream_lease(self) -> None:
+    if self._stream_lease is not None:
+      self._stream_lease.update(False)
 
   def _notification_toast(self, now_ns, *, alert=None):
     """The latest phone notification for a few seconds; a real alert always wins."""

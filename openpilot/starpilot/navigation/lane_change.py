@@ -1,6 +1,7 @@
 """Additional evidence required for an unsignalled route lane change."""
 
 from openpilot.cereal import log
+from openpilot.starpilot.lateral.adjacent_lane_evidence import MIN_MARKING_PROB
 from openpilot.starpilot.lateral.auto_lane_change import auto_trigger_engaged, boottime_ns
 from openpilot.starpilot.lateral.lane_change_preferences import DEFAULT_LANE_WIDTH_M
 from openpilot.starpilot.navigation.notification import current_frame
@@ -23,7 +24,7 @@ def marked_lane(model, direction, width):
   # auto_evidence already checks all point arrays and the median widths. Also require ordered markings near the car.
   inner, outer, edge = (1, 0, 0) if direction < 0 else (2, 3, 1)
   minimum = max(DEFAULT_LANE_WIDTH_M, width)
-  return (model.laneLineProbs[inner] >= .7 and model.laneLineProbs[outer] >= .7 and
+  return (model.laneLineProbs[inner] >= MIN_MARKING_PROB and model.laneLineProbs[outer] >= MIN_MARKING_PROB and
           all(minimum <= direction * (model.laneLines[outer].y[i] - model.laneLines[inner].y[i]) <= 4.572 and
               direction * (model.roadEdges[edge].y[i] - model.laneLines[inner].y[i]) >= minimum
               for i in (0, 8, 12)))

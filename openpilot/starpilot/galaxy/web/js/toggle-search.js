@@ -49,7 +49,7 @@ export function controlSearchEntries(tools) {
     search: normalize([tool.name, tool.description, category.label, "Tools"].filter(Boolean).join(" ")),
   })))
   for (const [label, path, category, description, setting] of [
-    ["ZeroG", "/controls/category/zerog", "ZeroG", "Installed module settings and toggles"],
+    ["ZeroG", "/zerog", "ZeroG", "Browse packages, installed modules, settings, toggles and sources"],
     ["Models", "/controls/category/models", "Models", "Models, downloads, Jetlink and Model Laboratory"],
     ["Camera Snapshot", "/controls/category/cameras", "Cameras", "Take a camera snapshot", "camera-snapshot"],
     ["Vehicle Settings", "/settings/vehicle", "Vehicle", "Vehicle selection and preferences"],

@@ -1,4 +1,4 @@
-"""Public ZeroG catalogs. Only locally approved native ports may run."""
+"""ZeroG catalogs. Only locally approved native ports may run."""
 import base64
 import hashlib
 import io
@@ -25,7 +25,8 @@ from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, sy
 
 SLUG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}"
 REV = r"[0-9a-f]{40}"
-LIMITS = {"vehicle.json": 1024, "theme.json": 16384, "engage.wav": 300000, "sticker.png": 800000}
+MODEL_REPOSITORY = re.compile(r"https://(?:huggingface[.]co|raw[.]githubusercontent[.]com)(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}){2,10}")
+LIMITS = {"vehicle.json": 1024, "theme.json": 16384, "engage.wav": 300000, "sticker.png": 800000, "models.json": 1024}
 LOCK = threading.Lock()
 
 
@@ -63,10 +64,11 @@ def label(value, maximum=96):
 
 def source_ref(host, ref):
   ref = label(ref, 240).strip()
+  require(not re.search(r"(?:^|[/@])(?:github_pat_|gh[pousr]_|glpat-)[a-zA-Z0-9_-]{12,}", ref), "Use the private token field for access tokens.")
   branch = ""
   if ref.startswith("https://"):
     parsed = urlsplit(ref)
-    require(parsed.netloc in ("github.com", "gitlab.com") and not parsed.query and not parsed.fragment, "Use a public GitHub or GitLab URL")
+    require(parsed.netloc in ("github.com", "gitlab.com") and not parsed.query and not parsed.fragment, "Use a GitHub or GitLab URL without credentials")
     host = parsed.netloc.split(".")[0]
     project, _, branch = parsed.path.strip("/").partition("/tree/" if host == "github" else "/-/tree/")
     project = project.removesuffix(".git")
@@ -86,8 +88,8 @@ class NoRedirect(HTTPRedirectHandler):
     return None
 
 
-def download(url, limit, allowed, deadline):
-  req = Request(url, headers={"User-Agent": "StarPilot-ZeroG/1"})
+def download(url, limit, allowed, deadline, *, headers=None):
+  req = Request(url, headers={"User-Agent": "StarPilot-ZeroG/1", **(headers or {})})
   try:
     with build_opener(NoRedirect).open(req, timeout=6) as response:
       output = bytearray()
@@ -99,16 +101,47 @@ def download(url, limit, allowed, deadline):
         output.extend(chunk)
         require(len(output) <= limit, "Download exceeds its size limit")
   except HTTPError as e:
-    raise Invalid(f"Repository returned HTTP {e.code}. Check the public repo, branch and zerog.json.") from None
+    if headers:
+      raise Invalid(f"Private repository returned HTTP {e.code}. Check the repo, branch, token access and zerog.json.") from None
+    raise Invalid(f"Repository returned HTTP {e.code}. Check the repo, branch and zerog.json.") from None
   except (OSError, URLError) as e:
     raise Invalid("Could not reach the repository. Check the connection.") from e
 
 
+def repo_api(host, project):
+  return f"https://api.github.com/repos/{project}" if host == "github" else f"https://gitlab.com/api/v4/projects/{quote(project, safe='')}"
+
+
+def private_request(host, project, token, url):
+  # Keep the token on the selected provider's API, never a raw host, redirect or model URL.
+  require(type(token) is str and re.fullmatch(r"[A-Za-z0-9._~+/=-]{12,512}", token), "Check the access token.")
+  require(source_ref(host, project + "@main") == (host, project, "main"), "Invalid private repository")
+  require(not token.startswith("glpat-" if host == "github" else ("github_pat_", "ghp_")), "Check the token provider.")
+  api = repo_api(host, project)
+  github = host == "github"
+  headers = {"Authorization": f"Bearer {token}"} if github else {"PRIVATE-TOKEN": token}
+  branch = api + ("/branches/" if github else "/repository/branches/")
+  if url == api or (url.startswith(branch) and re.fullmatch(r"[A-Za-z0-9_.-]+(?:%2F[A-Za-z0-9_.-]+)*", url[len(branch):])):
+    return url, headers
+  prefix = raw_base(host, project)
+  commit, _, path = url.removeprefix(prefix).partition("/")
+  require(url.startswith(prefix) and re.fullmatch(REV, commit) and
+          (path == "zerog.json" or (path.startswith("modules/") and all(re.fullmatch(SLUG, p) for p in path.split("/")))),
+          "Refusing a private download outside this repository")
+  if github:
+    headers["Accept"] = "application/vnd.github.raw+json"
+    return f"{api}/contents/{path}?ref={commit}", headers
+  return f"{api}/repository/files/{quote(path, safe='')}/raw?ref={commit}", headers
+
+
+def raw_base(host, project):
+  if host == "github":
+    return f"https://raw.githubusercontent.com/{project}/"
+  return f"https://gitlab.com/{project}/-/raw/"
+
+
 def raw_url(source, path):
-  repo, commit = source["project"], source["commit"]
-  if source["host"] == "github":
-    return f"https://raw.githubusercontent.com/{repo}/{commit}/{path}"
-  return f"https://gitlab.com/{repo}/-/raw/{commit}/{path}"
+  return raw_base(source["host"], source["project"]) + source["commit"] + "/" + path
 
 
 def valid_setting(row, value):
@@ -209,12 +242,17 @@ def package(source, item):
   base = item.get("base", "")
   if payload == {"vehicle.json"} and not base:
     kind, changes = "Vehicle", ["Manual selection · Dashcam Mode only"]
-  elif payload <= LIMITS.keys() - {"vehicle.json"} and not base:
+  elif payload == {"models.json"} and not base:
+    require(experimental, "Driving models must be marked experimental")
+    kind, changes = "Models", ["Adds driving models from the author’s repository. Models run as code.",
+                               "The author can add models without a new package version"]
+  elif payload <= LIMITS.keys() - {"vehicle.json", "models.json"} and not base:
     require("sticker.png" not in payload or "theme.json" in payload)
     changes = [title for file, title in (("theme.json", "Onroad theme"), ("engage.wav", "Engage sound")) if file in paths]
     kind = "Bundle" if len(changes) == 2 else "Theme" if "theme.json" in paths else "Sound"
   else:
-    require(re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
+    plugin = isinstance(item.get("port"), dict) and ("radar" in item["port"] or "hooks" in item["port"])
+    require((plugin and not base) or re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
     changes = ["Track changes only. No code installed."]
     kind = "Source"
   if "starboard" in item:
@@ -236,6 +274,12 @@ def package(source, item):
     kind = "Port"
     changes = ["External vehicle software", "Restart required",
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if item["port"].get("hooks"):
+      changes[0] = "Runs Python inside StarPilot and can change driving behavior"
+      changes.extend(sorted(item["port"]["targets"]))
+    if item["port"].get("radar"):
+      changes[0] = "External radar decoder for vehicles without active factory radar"
+      changes.append("Radar tracks can affect braking and acceleration")
     if item["port"].get("system"):
       changes[0] = "Complete StarPilot system build"
       if mode := item["port"].get("safetyMode"):
@@ -291,7 +335,7 @@ def with_previews(source, get):
 
 def resolve_source(host, project, branch, get):
   github = host == "github"
-  api = f"https://api.github.com/repos/{project}" if github else f"https://gitlab.com/api/v4/projects/{quote(project, safe='')}"
+  api = repo_api(host, project)
   if not branch:
     branch = label(decode(get(api, 65536))["default_branch"])
     source_ref(host, f"{project}@{branch}")
@@ -316,9 +360,15 @@ def read_catalog(source, index, get):
 
 def parse_catalog(source, index):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7, 8, 9) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 9 or not any(isinstance(m.get("port"), dict) and m["port"].get("hooks") == 2 for m in modules),
+          "Hooks API 2 requires catalog format 9")
+  require(index["format"] >= 8 or not any(isinstance(m.get("port"), dict) and "hooks" in m["port"] for m in modules),
+          "Runtime hooks require catalog format 8")
+  require(index["format"] >= 7 or not any(isinstance(m.get("port"), dict) and "radar" in m["port"] for m in modules),
+          "Radar modules require catalog format 7")
   require(index["format"] >= 6 or not any(isinstance(m.get("port"), dict) and "safetyMode" in m["port"] for m in modules),
           "New safety modes need catalog format 6")
   require(index["format"] >= 5 or not any(isinstance(m.get("port"), dict) and "system" in m["port"] for m in modules),
@@ -351,6 +401,11 @@ def validate_asset(name, raw, path, allowed):
             type(value["year"]) is int and 1900 <= value["year"] <= 2100, "Only dashcam vehicle registrations are supported")
     for field in ("make", "model"):
       require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .-]{0,38}", value[field]))
+    return value
+  if name == "models.json":
+    value = decode(raw)
+    require(value.keys() == {"repository"} and isinstance(value["repository"], str) and MODEL_REPOSITORY.fullmatch(value["repository"]),
+            "Expected a public Hugging Face or GitHub model repository")
     return value
   if name == "theme.json":
     from openpilot.starpilot.ui.onroad_customization import default_document, validate_document
@@ -401,6 +456,9 @@ def resolve(installed):
       if "starboard" in item:
         boards.append(item)
         continue
+      if "models.json" in item["assets"]:
+        result.setdefault("models", []).append({**item["assets"]["models.json"], "package": item["name"]})
+        continue
       require(not result.keys() & item["assets"].keys(), "An enabled module already uses this theme or engage sound. Disable it first.")
       result.update(item["assets"])
       if "sticker.png" in item["assets"] and not item.get("settingValues", {}).get("showSticker", True):
@@ -437,6 +495,8 @@ def confirm_owner(payload, source, module="", commit=""):
 def confirm_release(payload, item, local):
   if "port" in item:
     require(local, "External ports require a direct local Galaxy connection.")
+    if item["port"].get("hooks"):
+      require(payload.get("hooks") == item["manifest"], "Review and authorize these exact runtime hooks.")
     if item["port"].get("system"):
       require(payload.get("system") == item["manifest"], "Review and authorize the complete system package.")
     require(payload.get("port") == item["manifest"], "Confirm this exact external port and its firmware changes.")
@@ -459,7 +519,7 @@ def listing(source, bundled, entries):
     pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
     item = dict(pkg, source=sid, commit=pkg.get("commit", source["commit"]))
     pkg["trusted"] = bool(trust.approval(item, entries))
-    # Store approval can list a port, but only this release can grant native access.
+    # Catalog approval can list a port, but only this release can grant native access.
     pin = trust.approval(item) if pkg["kind"] == "Source" and pkg["trusted"] else None
     if pin and pin.get("native"):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
@@ -473,7 +533,8 @@ def listing(source, bundled, entries):
 def check_inputs(item):
   if item["kind"] == "Source" or item.get("requires"):
     try:
-      reason, paths = compat.dependencies(item, compat.local_reader(compat.REPO), "HEAD")
+      rule = native.approval(item) if item["kind"] == "Port" and "port" not in item else None
+      reason, paths = compat.dependencies(item, compat.local_reader(compat.REPO), "HEAD", native=rule)
     except (OSError, subprocess.SubprocessError):
       raise Invalid("Couldn't check the installed StarPilot version.") from None
     require(not reason, f'{reason}. Review this module against your installed StarPilot version. {" ".join(paths[:1])}')
@@ -481,14 +542,23 @@ def check_inputs(item):
 
 def clean(root, state):
   retained = set(state["sources"]) | {v for i in state["installed"] for v in i["assets"].values() if type(v) is str}
-  ports = root / "ports"
-  if ports.is_dir() and not ports.is_symlink():
-    keep = {i.get("slot") for i in state["installed"]} | {(state.get("native", {}).get("good") or {}).get("slot")}
-    keep.add(state.get("native", {}).get("trial"))
-    keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
-    for path in ports.iterdir():
-      if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
-        shutil.rmtree(path)
+  inputs = root / "inputs"
+  if inputs.is_dir() and not inputs.is_symlink():
+    packages = state["installed"] + native.members(state.get("native", {}).get("good"))
+    hashes = {f["sha256"] for i in packages if i.get("slot") for f in i.get("files", [])}
+    hashes.update("base-" + sha for i in packages if i.get("slot") for sha in i.get("requires", {}).values())
+    for path in inputs.iterdir():
+      if re.fullmatch("[0-9a-f]{64}|base-[0-9a-f]{40}", path.name) and path.name not in hashes:
+        path.unlink(missing_ok=True)
+  keep = {i.get("slot") for i in state["installed"] if i["enabled"] or not i.get("combined")} | {(state.get("native", {}).get("good") or {}).get("slot")}
+  keep.add(state.get("native", {}).get("trial"))
+  keep.add(state.get("native", {}).get("prepared", {}).get("slot"))
+  keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
+  for directory in (root / "ports", root / "model-cache"):
+    if directory.is_dir() and not directory.is_symlink():
+      for path in directory.iterdir():
+        if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
+          shutil.rmtree(path)
   for file in root.iterdir():
     if re.fullmatch(r"[0-9a-f]{64}\.(json|wav|png)", file.name) and file.stem not in retained:
       file.unlink(missing_ok=True)
@@ -504,11 +574,16 @@ def module_request(payload, allowed):
     LOCK.release()
 
 
-def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False):
+def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False, tokens=None):
   require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
   cleanup = False
   try:
     message = ""
+    if not local:
+      tokens = None
+    if payload is not None and "token" in payload:
+      require(tokens is not None and payload.get("action") in ("inspect", "add"), "Connect directly to Galaxy to use a token.")
+      require(type(payload["token"]) is str and bool(payload["token"]), "Enter an access token.")
     try:
       state = read_state(root)
     except (ValueError, RecursionError):
@@ -531,6 +606,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         os.rename(path, backup)
         sync_dir(root)
         state = read_state(root)
+      if tokens is not None:
+        tokens.clear()
       payload = None
       message = "Saved the damaged list on this device. Exit Safe Mode to add your packages again."
     bundled, entries, serial, due = store.load(root)
@@ -545,7 +622,13 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       require(payload.get("revision") == revision(), "Catalog changed. Reload ZeroG.")
       bundled, entries, serial, due = store.refresh(root, serial, allowed)
       payload = None
-      message = "ZeroG store updated."
+      message = "ZeroG catalog updated."
+    if payload is not None and payload.get("action") == "disconnect":
+      require(allowed() and payload.get("revision") == revision(), "Park and reload ZeroG.")
+      require(tokens is not None and payload["source"] in tokens, "Connect directly to Galaxy to forget a token.")
+      del tokens[payload["source"]]
+      payload = None
+      message = "Token forgotten for this session."
     catalogs = {}
     sources = []
     installed = state["installed"]
@@ -571,6 +654,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     recovery = safe_mode(root)
     old_native = encode(state.get("native"))
     old_port = native.selected(state)
+    before = native.members(old_port)
+    staged = None
     old_vehicle = state["active"].get("vehicle.json")
     if payload is not None:
       require(allowed(), "Park before managing ZeroG.")
@@ -580,9 +665,24 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       cleanup = True
       deadline = time.monotonic() + 35
 
-      def get(url, limit):
+      def get(url, limit, *, auth=None):
         require(time.monotonic() < deadline and allowed(), "Request expired or no longer parked.")
+        if auth:
+          url, headers = private_request(*auth, url)
+          return fetch(url, limit, allowed, deadline, headers=headers)
         return fetch(url, limit, allowed, deadline)
+
+      def authenticated(source):
+        if not source.get("private"):
+          return None
+        sid = source["id"]
+        require(tokens is not None and sid in tokens, "Reconnect the private repo under Sources in local Galaxy.")
+        require(sid == trust.key(source["host"], source["project"], source["branch"]), "Invalid private source")
+        return source["host"], source["project"], tokens[sid]
+
+      def package_get(package, url, limit):
+        source = lookup(sources, package["source"])
+        return get(url, limit, auth=authenticated(source))
 
       action = payload["action"]
       require(not recovery or action == "leaveSafeMode", "Exit Safe Mode first. Your modules will stay disabled.")
@@ -592,16 +692,27 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       elif action in ("inspect", "add", "refresh"):
         if action != "refresh":
           spec = source_ref(payload["host"], payload["ref"])
+          auth = None
+          if "token" in payload:
+            require(spec[0] == payload["host"], "Select the same provider as the repository URL.")
+            auth = spec[0], spec[1], payload["token"]
         else:
           old = lookup(sources, payload["source"])
           spec = old["host"], old["project"], old["branch"]
+          auth = authenticated(old)
+
+        def repo_get(url, limit):
+          return get(url, limit, auth=auth)
+
         if action == "inspect":
-          return {"source": resolve_source(*spec, get)}
+          return {"source": resolve_source(*spec, repo_get)}
         if action == "refresh" and catalogs[old["id"]].startswith("default-"):
           require(old["id"] in bundled, "Source retired. Remove installed packages first.")
           updated = bundled[old["id"]]
         else:
-          updated = catalog(*spec, get, approval=payload if action == "add" else None)
+          updated = catalog(*spec, repo_get, approval=payload if action == "add" else None)
+          if auth:
+            updated["private"] = True
           if action == "add" and payload.get("shared"):
             shared = lookup(updated["packages"], payload["id"])
             require(payload["commit"] == updated["commit"] and payload["shared"] == shared["url"] + "#zerog=" + quote(updated["branch"], safe=""),
@@ -641,7 +752,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           confirm_owner(payload, source, p["id"])
           confirm_release(payload, p, local)
           require(native.provider_ready(p), native.PROVIDER_MESSAGE)
-          check_inputs(p)
+          check_inputs(dict(p, source=sid))
           require(not p["vehicles"] or vehicle() in p["vehicles"], "This package needs a matching vehicle.")
           old_item = next((i for i in installed if (i["source"], i["id"]) == (sid, p["id"])), None)
           if action == "rebuild":
@@ -653,22 +764,15 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           check_packages([i for i in installed if i is not old_item] +
                          [dict(p, source=sid, enabled=old_item["enabled"] if old_item else True)])
           if p["kind"] == "Port":
-            if "port" in p:
-              deadline = time.monotonic() + (900 if p["port"].get("system") else 180)
-              p = dict(p, consent=p["manifest"])
-            require(not any(i.get("slot") and i is not old_item for i in installed), "Uninstall the other native port first.")
-            require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
             p = dict(p, source=sid, project=source["project"], host=source["host"], commit=source["commit"])
-            try:
-              native.stage(root, p, get, allowed, rebuild=action == "rebuild")
-            except (ValueError, OSError, subprocess.SubprocessError) as e:
-              raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
+            if "port" in p:
+              p["consent"] = p["manifest"]
           for f in p["files"] if action == "install" and p["kind"] != "Port" else []:
             path = f["path"]
             if path.startswith("pictures/"):
               continue
             require(path in LIMITS)
-            raw = get(raw_url(source, f'modules/{p["id"]}/files/{path}'), f["size"])
+            raw = get(raw_url(source, f'modules/{p["id"]}/files/{path}'), f["size"], auth=authenticated(source))
             require(len(raw) == f["size"] and digest(raw) == f["sha256"], "Package integrity check failed")
             assets[path] = validate_asset(path, raw, root, allowed)
           if p.get("starboard"):
@@ -678,17 +782,19 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           if old_item:
             position = installed.index(old_item)
             installed.remove(old_item)
-          require(len(installed) < 32)
           installed.insert(position, dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
                                 enabled=old_item["enabled"] if old_item else True))
           if values := module_values(installed[position], old_item):
             installed[position]["settingValues"] = values
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
+            staged = installed[position]
             message = "Port checks passed."
             if p.get("port", {}).get("system"):
               message = "System build verified. Restart while parked to try it."
-            elif action == "rebuild" and not p.get("port", {}).get("firmware"):
+            elif p.get("port", {}).get("hooks"):
+              message = "Runtime hooks checked. Restart while parked to apply."
+            elif action == "rebuild" and not p.get("port", {}).get("firmware") and not p.get("port", {}).get("radar"):
               message = "Panda built and port checks passed. Release firmware retained."
         else:
           item = lookup(installed, payload["id"], sid)
@@ -697,9 +803,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
             row = lookup(module_rows(item), payload["key"])
             require(valid_setting(row, payload["value"]), "Invalid value for this module setting.")
             item.setdefault("settingValues", {})[row["id"]] = payload["value"]
-            good = state.get("native", {}).get("good")
-            if good and item.get("slot") == good["slot"] and item["manifest"] == good["manifest"]:
-              good["settingValues"] = dict(item["settingValues"])
+            for good in native.members(state.get("native", {}).get("good")):
+              if (item.get("slot"), item["source"], item["id"], item["manifest"]) == (good["slot"], good["source"], good["id"], good["manifest"]):
+                good["settingValues"] = dict(item["settingValues"])
             message = "Saved. Restart while parked to apply port settings." if item.get("slot") else "Saved."
           elif action == "uninstall":
             installed.remove(item)
@@ -712,16 +818,29 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
               confirm_release(payload, item, local)
               require(native.provider_ready(item), native.PROVIDER_MESSAGE)
               check_inputs(item)
-              if item.get("slot"):
-                try:
-                  native.check_slot(root, item)
-                except (ValueError, OSError, subprocess.SubprocessError) as e:
-                  raise Invalid("Port needs a rebuild or a compatible package.") from e
             item["enabled"] = action == "enable"
-      if old_port and not native.selected(state) and selection:
-        saved = selection()
-        require(saved.readable and saved.valid and saved.platform not in old_port["platforms"],
-                "Switch to Auto in Vehicle Settings before disabling this port.")
+      ports = [i for i in installed if i["kind"] == "Port" and i["enabled"]]
+      changed = before != ports
+      if staged or changed:
+        check_packages(installed)
+        build = [staged] if staged and not staged["enabled"] else ports
+        if build:
+          require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
+          deadline = time.monotonic() + (900 if any(i.get("port", {}).get("system") for i in build) else 180)
+          try:
+            if (action == "enable" and len(build) == 1 and not build[0].get("combined") and
+                (not compat.rebuildable(build[0]) or compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == compat.built_for(build[0]))):
+              native.check_slot(root, build[0])
+            else:
+              require(local or not any("port" in i for i in build), "Use a direct local Galaxy connection to rebuild these modules.")
+              native.stage(root, build[0], get, allowed, rebuild=action == "rebuild", others=build[1:], package_get=package_get)
+          except (ValueError, OSError, subprocess.SubprocessError) as e:
+            raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
+        removed = set((old_port or {}).get("platforms", [])) - {p for i in ports for p in i["platforms"]}
+        if removed and selection:
+          saved = selection()
+          require(saved.readable and saved.valid and saved.platform not in removed,
+                  "Switch to Auto in Vehicle Settings before disabling this port.")
       if native.summary(state)["pending"]:
         if (native.selected(state) or {}).get("port", {}).get("system"):
           message = "Restart while parked to apply the system package."
@@ -732,6 +851,13 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       state["sources"] = [catalogs[s["id"]] for s in sources]
       state["active"] = resolve(installed)
       raw = encode(state)
+      if staged or changed:
+        state.get("native", {}).pop("prepared", None)
+      pending = native.selected(state)
+      if pending and native.summary(state)["pending"]:
+        # Reserve room for both the startup trial and the confirmed rollback snapshot.
+        for meta in (dict(state.get("native", {}), trial=pending["slot"]), {"good": pending}):
+          require(len(encode(dict(state, native=meta))) + 1024 <= MAX_STATE, "ZeroG storage limit reached")
       require(len(raw) <= MAX_STATE, "ZeroG storage limit reached")
       with compat.exclusive(Invalid):
         require(encode(read_state(root).get("native")) == old_native, "Port state changed during startup. Reload ZeroG.")
@@ -742,14 +868,22 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           require(selected.readable and selected.valid and selected.platform != old_vehicle["platform"],
                   "Switch to Auto in Vehicle Settings before changing this port.")
         require(safe_mode(root) == recovery, "Safe Mode changed. Reload ZeroG.")
+        if staged or changed:
+          for package in build:
+            require(native.provider_ready(package), native.PROVIDER_MESSAGE)
+            if "port" in package:
+              require(compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == compat.built_for(package),
+                      "StarPilot changed during installation. Reload ZeroG and rebuild.")
         if action in ("install", "rebuild", "enable"):
           candidate = item if action == "enable" else p
           require(native.provider_ready(candidate), native.PROVIDER_MESSAGE)
-          if candidate.get("port", {}).get("system"):
-            require(compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == candidate["base"],
-                    "StarPilot changed during installation. Reload ZeroG and rebuild.")
         save(root / "state.json", raw, allowed)
         sync_dir(root)
+        if tokens is not None:
+          if action == "add" and auth:
+            tokens[updated["id"]] = auth[2]
+          for key in tokens.keys() - {s["id"] for s in sources if s.get("private")}:
+            del tokens[key]
         if action == "leaveSafeMode":
           (root / "safe-mode").unlink()
           sync_dir(root)
@@ -762,8 +896,10 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
     for source in sources:
       source["default"] = catalogs[source["id"]].startswith("default-")
+      if source.get("private"):
+        source["connected"] = tokens is not None and source["id"] in tokens
     return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state),
-            "revision": revision(), "storeDue": due,
+            "revision": revision(), "storeDue": due, "local": local,
             "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:

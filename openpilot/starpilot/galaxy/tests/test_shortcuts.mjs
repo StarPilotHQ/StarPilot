@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 globalThis.localStorage = { store: {}, getItem(key) { return this.store[key] ?? null }, setItem(key, value) { this.store[key] = String(value) } }
-const { buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts } = await import('../web/js/shortcuts.js')
+const { barItems, buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts, setBarPins, setPins } = await import('../web/js/shortcuts.js')
+const { BarShortcuts, CustomizeNav } = await import('../web/js/customize-nav.js')
 const { NAV } = await import('../web/js/bottom-nav.js')
 const { CONTROL_CATEGORIES, SETTINGS_SECTIONS, SettingsPage, categoryDestinations, controlToolsForCategory } = await import('../web/js/settings.js')
 
@@ -16,6 +17,61 @@ for (const path of ['/controls/category/visual', '/networks', '/settings/recover
 assert.equal(destinationFor('/recordings/2026-12-20--10-00-00', destinations).path, '/recordings')
 assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
 
+const initial = ['/settings', '/system', '/controls/category/models', '/navigation', '/zerog']
+assert.deepEqual(barItems(destinations).map(item => item.path), initial)
+assert.equal(shortcuts.fixed, '/settings')
+const reset = { bar: true, pins: [], fixed: null }
+CustomizeNav.methods.reset.call(reset)
+assert.deepEqual(reset.pins, initial)
+assert.equal(reset.fixed, '/settings')
+const defaults = ['/controls/category/models', '/settings', '/recordings']
+setBarPins(defaults)
+const restored = await import('../web/js/shortcuts.js?restore')
+assert.deepEqual(restored.shortcuts.bar, defaults)
+assert.equal(restored.shortcuts.fixed, null, 'saved layouts without a fixed shortcut remain unpinned')
+assert.deepEqual(barItems(destinations).map(item => item.path), defaults)
+const draft = { bar: true, pins: [...defaults] }
+CustomizeNav.methods.toggleFixed.call(draft, '/recordings')
+CustomizeNav.methods.toggleFixed.call(draft, '/settings')
+assert.equal(draft.fixed, '/settings')
+assert.equal(shortcuts.fixed, null, 'pin changes wait for Save')
+setBarPins(draft.pins, draft.fixed)
+assert.equal(JSON.parse(localStorage.store['galaxy-bar-fixed']), '/settings')
+const strips = () => BarShortcuts.computed.strips.call({ items: barItems(destinations) })
+assert.deepEqual(strips().map(strip => strip.items.map(item => item.path)), [['/settings'], [defaults[0], '/recordings']])
+CustomizeNav.methods.toggleFixed.call(draft, '/settings')
+setBarPins(draft.pins, draft.fixed)
+assert.deepEqual(strips()[0].items.map(item => item.path), defaults, 'unpinning restores the original order')
+for (const path of ['/system', '/networks', '/navigation', '/starport', '/galaxy']) CustomizeNav.methods.add.call(draft, path)
+CustomizeNav.methods.add.call(draft, '/recordings')
+assert.equal(draft.pins.length, 8, 'bar pins have no fixed limit or duplicates')
+assert.equal(CustomizeNav.computed.full.call(draft), false)
+assert.equal(CustomizeNav.computed.full.call({ ...draft, bar: false }), true)
+assert.deepEqual(shortcuts.bar, defaults, 'edits stay local until Save')
+const homeBefore = [...shortcuts.pins]
+CustomizeNav.methods.toggleFixed.call(draft, '/settings')
+CustomizeNav.methods.remove.call(draft, '/settings')
+assert.equal(draft.fixed, null)
+CustomizeNav.methods.shift.call(draft, 1, -1)
+setBarPins(draft.pins)
+assert.deepEqual(barItems(destinations).map(item => item.path), draft.pins)
+assert.equal(shortcuts.bar[0], '/recordings')
+setBarPins([])
+assert.deepEqual(barItems(destinations), [], 'empty bars stay empty')
+setBarPins(['/recordings'], '/recordings')
+assert.deepEqual(strips().map(strip => strip.fixed), [true], 'a lone pin needs no scrolling strip')
+setBarPins(['/system'], '/recordings')
+assert.equal(shortcuts.fixed, null, 'removed pins cannot come back on reload')
+setBarPins(['/networks', '/recordings', '/settings'])
+assert.deepEqual(shortcuts.pins, homeBefore)
+assert.deepEqual(JSON.parse(localStorage.store['galaxy-bar-pins']), shortcuts.bar)
+assert.deepEqual(barItems(destinations.filter(item => item.path !== '/networks')).map(item => item.path), ['/recordings', '/settings'])
+assert.equal(barItems(destinations)[0].path, '/networks', 'a temporarily unavailable tool keeps its slot')
+const items = barItems(destinations)
+assert.equal(BarShortcuts.computed.active.call({ items, current: '/recordings/route' }).path, '/recordings')
+assert.equal(BarShortcuts.computed.active.call({ items, current: '/controls/category/driving' }).path, '/settings')
+setBarPins(defaults)
+
 // A fresh browser starts with three pins; unpinning them all falls back to first-run picks.
 const day = 24 * 3600 * 1000, now = 100 * day
 assert.deepEqual(homeShortcuts({ destinations, pins: shortcuts.pins, now }).items.slice(0, 3).map(item => item.short), ['Updates', 'Navigation', 'Routes'])
@@ -23,6 +79,13 @@ const fresh = homeShortcuts({ destinations, now })
 assert.equal(fresh.pinned, false)
 assert.ok(fresh.items.length > 0 && fresh.items.every(item => !['/', '/settings'].includes(item.path)))
 assert.equal(fresh.items[0].path, '/cameras/live')
+
+assert.deepEqual(destinations.filter(item => item.name === 'ZeroG').map(item => item.path), ['/zerog'])
+assert.equal(destinationFor('/controls/category/zerog/source/module', destinations).path, '/zerog')
+const originalPins = shortcuts.pins.slice()
+setPins(['/controls/category/zerog', '/navigation', '/zerog'])
+assert.deepEqual(shortcuts.pins, ['/zerog', '/navigation'], 'merge old ZeroG pins without losing their position')
+setPins(originalPins)
 
 // Visits outrank defaults, and recent visits outrank old ones.
 let usage = {}

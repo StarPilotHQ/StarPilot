@@ -2,6 +2,9 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
 // Home shortcuts are saved per browser, like the theme and the pinned menu.
 const PINS_KEY = "galaxy-home-pins"
+const BAR_KEY = "galaxy-bar-pins"
+const FIXED_KEY = "galaxy-bar-fixed"
+export const BAR_DEFAULTS = Object.freeze(["/settings", "/system", "/controls/category/models", "/navigation", "/zerog"])
 const DEFAULT_PINS = Object.freeze(["/system", "/navigation", "/recordings"])
 const USAGE_KEY = "galaxy-home-usage"
 export const HOME_SHORTCUTS = 6
@@ -41,12 +44,29 @@ const read = (key, fallback) => {
   } catch { return fallback }
 }
 const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch {} }
-const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path => typeof path === "string" && path.startsWith("/")))] : []
+const shortcutPath = path => path === "/controls/category/zerog" || path.startsWith("/controls/category/zerog/") ? "/zerog" : path
+const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path => typeof path === "string" && path.startsWith("/")).map(shortcutPath))] : []
 
+const savedBar = read(BAR_KEY, null)
 export const shortcuts = reactive({
+  bar: paths(savedBar ?? BAR_DEFAULTS).filter(path => path !== "/"),
+  fixed: savedBar === null ? BAR_DEFAULTS[0] : read(FIXED_KEY, null),
   pins: paths(read(PINS_KEY, DEFAULT_PINS)).slice(0, HOME_SHORTCUTS),
   usage: read(USAGE_KEY, {}) || {},
 })
+
+// Don't overwrite a saved destination while the tool catalog is still loading.
+export function barItems(destinations, saved = shortcuts.bar) {
+  const known = new Map(destinations.map(item => [item.path, item]))
+  return saved.map(path => known.get(path)).filter(Boolean)
+}
+
+export function setBarPins(pins, fixed = null) {
+  shortcuts.bar = paths(pins).filter(path => path !== "/")
+  shortcuts.fixed = shortcuts.bar.includes(fixed) ? fixed : null
+  save(BAR_KEY, shortcuts.bar)
+  save(FIXED_KEY, shortcuts.fixed)
+}
 
 // Every place a shortcut can open, deduplicated by path.
 export function buildDestinations({ nav = [], categories = [], tools = [], categoryTools = () => [] }) {
@@ -71,6 +91,7 @@ export function buildDestinations({ nav = [], categories = [], tools = [], categ
 // The destination a route belongs to: itself, or the item that owns its subpages.
 export function destinationFor(path, destinations) {
   if (!path || path === "/") return null
+  path = shortcutPath(path)
   const exact = destinations.find(item => item.path === path)
   if (exact) return exact
   return destinations.filter(item => PREFIX.has(item.path) && path.startsWith(item.path + "/"))

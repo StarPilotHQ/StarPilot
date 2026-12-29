@@ -27,8 +27,9 @@ from openpilot.starpilot.models.jetlink_catalog import MAX_INDEX, JetlinkCatalog
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, catalog_identities, model_entries,
 )
+from openpilot.starpilot.models import zerog_models
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
 from openpilot.common.hardware import PC
@@ -225,12 +226,14 @@ def dom_laboratory_catalog() -> dict[str, dict]:
 
 
 
-def catalog(root: Path = ROOT) -> dict[str, dict]:
+def catalog(root: Path = ROOT, sources: tuple[str, ...] | None = None) -> dict[str, dict]:
   base = validate_manifest(read_json(CATALOG_PATH))
   try:
     base.update(validate_manifest(read_json(root / "catalog.json")))
   except (OSError, ValueError, TypeError):
     pass
+  for mid, row in zerog_models.models(root, zerog_models.sources() if sources is None else sources).items():
+    base.setdefault(mid, row)
   base[DEFAULT_SMALL]["name"] = BY_ID[DEFAULT_SMALL].name
   for mid, artifact in dom_laboratory_catalog().items():
     if mid in base and 'amd' not in base[mid].get('accelerator_artifacts', {}):
@@ -297,14 +300,14 @@ def verified_artifact(model_id: str, entries: dict[str, dict], root: Path = ROOT
   row = artifact_entry(model_id, entries, variant)
   if "artifact_sha256" not in row:
     return None
-  path = artifact_path(model_id, root, variant, row)
   try:
+    path = artifact_path(model_id, root, variant, row)
     if path.is_symlink() or not path.is_file() or path.stat().st_size != row["artifact_size"]:
       return None
     with path.open("rb") as stream:
       digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return path if digest == row["artifact_sha256"] else None
-  except OSError:
+  except (OSError, ModelError):
     return None
 
 
@@ -399,6 +402,7 @@ class ModelManager:
     self.nav_enabled = nav_enabled
     self.refresh_catalog = refresh_catalog
     self.last_refresh_attempt: float | None = None
+    self.last_refresh_sources: tuple[str, ...] = ()
     self.jetlink = jetlink
     self.jetlink_catalog = JetlinkCatalog(root)
     self.parked = parked or (lambda: False)
@@ -424,12 +428,12 @@ class ModelManager:
   def _refresh_if_needed(self) -> None:
     if not self.refresh_catalog or not self._can_download():
       return
-    now = time.monotonic()
-    if self.last_refresh_attempt is not None and now - self.last_refresh_attempt < 300:
+    now, sources = time.monotonic(), zerog_models.sources()
+    if self.last_refresh_attempt is not None and now - self.last_refresh_attempt < 300 and sources == self.last_refresh_sources:
       return
     if self.worker is not None and self.worker.is_alive():
       return
-    self.last_refresh_attempt = now
+    self.last_refresh_attempt, self.last_refresh_sources = now, sources
     try:
       self.action("refresh_manifest", {})
     except (OSError, ModelError):
@@ -512,8 +516,8 @@ class ModelManager:
         lock.close()
 
   def _signature(self, mid: str, row: dict, variant: str = "standard") -> tuple | None:
-    path = artifact_path(mid, self.root, variant, row)
     try:
+      path = artifact_path(mid, self.root, variant, row)
       if row.get("shipped"):
         from openpilot.common.file_chunker import get_existing_chunks
         parts = get_existing_chunks(SHIPPED_MODELS / f"{DEFAULT_SMALL}_driving_tinygrad.pkl")
@@ -666,9 +670,9 @@ class ModelManager:
     with self.lock:
       from openpilot.starpilot.models.laboratory import configuration
       # Reuse only the display metadata. Actions and artifact checks still read live state.
-      identities = MODEL_RUNNER_REVISION, tuple(_document_identity(path) for path in (CATALOG_PATH, self.root / "catalog.json", DOM_CATALOG_PATH))
+      identities = MODEL_RUNNER_REVISION, _document_identity(DOM_CATALOG_PATH), catalog_identities(self.root)
       if identities != getattr(self, "_display_identities", None):
-        self._display_entries = catalog(self.root)
+        self._display_entries = catalog(self.root, identities[-1][-1])
         self._display_identities = identities
       entries, prefs = self._display_entries, preferences(self.root)
       gpu = self.gpu_present()
@@ -688,7 +692,7 @@ class ModelManager:
       active_big, big_none = (jetlink_active_big(listed, owner.pick()) if jetlink_big else
                               (prefs["big"], "None — always use Active Small"))
       models = []
-      nav = self.nav_enabled()
+      nav, packages = self.nav_enabled(), zerog_models.packages()
       for mid, row in entries.items():
         if mid in NAV_MODELS and not nav and mid != prefs["big"]:
           continue
@@ -698,7 +702,7 @@ class ModelManager:
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
                        "upstreamMaster": row.get("op_master") is True, "navAware": mid in NAV_MODELS, "navInfo": NAV_INFO.get(mid, ""),
-                       "navRecommended": mid == NAV_RECOMMENDED,
+                       "navRecommended": mid == NAV_RECOMMENDED, "zerog": packages.get(row.get(zerog_models.SOURCE_KEY), ""),
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,
@@ -934,6 +938,7 @@ class ModelManager:
     data = json.loads(raw)
     validate_manifest(data, online=True)
     save_if_changed(self.root / "catalog.json", data, MAX_MANIFEST)
+    zerog_models.refresh(self.root, self.opener)
 
   def _work(self, action: str, payload: dict, lock) -> None:
     failed = True
@@ -978,7 +983,8 @@ class ModelManager:
     if shutil.disk_usage(self.root).free < size + 256 * 1024 * 1024:
       raise ModelError("Not enough storage for this model")
     filename = destination.name
-    display_name = catalog(self.root)[mid]["name"]
+    row = catalog(self.root)[mid]
+    display_name, source = row["name"], row.get(zerog_models.SOURCE_KEY, RESOURCE_URL)
     pieces = [filename] if chunks == 0 else [f"{filename}.chunk{i:02d}of{chunks:02d}" for i in range(1, chunks+1)]
     fd, temp = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
     try:
@@ -987,7 +993,7 @@ class ModelManager:
       with os.fdopen(fd, "wb") as out:
         for piece in pieces:
           generation = 'v25' if entry.get('_source_contract') == 'dom_v25_protocol5' else GENERATION
-          with self.opener(f"{RESOURCE_URL}/models/{generation}/{mid}/{piece}", timeout=30) as response:
+          with self.opener(f"{source}/models/{generation}/{mid}/{piece}", timeout=30) as response:
             while data := response.read(1024 * 1024):
               self._check_cancelled()
               received += len(data)

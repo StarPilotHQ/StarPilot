@@ -141,7 +141,7 @@ def test_actual_ui_constructor_borrows_one_collector_for_both_runtimes():
     'os': SimpleNamespace(environ={}),
     'sys': sys,
     'Profile': SimpleNamespace(LARGE=SimpleNamespace(value='large'), COMPACT=SimpleNamespace(value='compact')),
-    'gui_app': SimpleNamespace(init_window=Mock(), render=render),
+    'gui_app': SimpleNamespace(init_window=Mock(), render=render, set_paced_fps=Mock()),
     'ui_state': SimpleNamespace(params=Params(), sm=messages, is_offroad=lambda: True, replay_clock=None),
     'device': SimpleNamespace(defer_ignition_wake=False, finish_display_wake=Mock()),
     'messaging': SimpleNamespace(PubMaster=Mock()),

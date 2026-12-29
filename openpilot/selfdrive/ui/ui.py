@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from openpilot.cereal import messaging
+from openpilot.cereal import log, messaging
 from openpilot.common.hardware import COMMA_HARDWARE, HARDWARE
 from openpilot.common.time_helpers import refresh_local_timezone
 from openpilot.common.realtime import Priority, config_realtime_process, drop_realtime, set_core_affinity
@@ -18,8 +18,11 @@ from openpilot.starpilot.ui.wheel_input import poll_screen_off_wheel
 BIG_UI = gui_app.big_ui()
 
 
-def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None, *, home_ignition=None):
+def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None, *, home_ignition=None, pacing=None):
   gui_app.measure_frame_phase("ui_state", ui_state.update)
+  if pacing is not None and device.awake:
+    alert = ui_state.started and ui_state.sm["selfdriveState"].alertSize != log.SelfdriveState.AlertSize.none
+    pacing.wait(onroad=ui_state.started, alert=alert, touched=bool(gui_app.mouse_events))
   # Navigation ticks stop when the screen sleeps, but ignition can still change.
   if home_ignition is not None:
     home_ignition(ui_state.ignition)
@@ -94,13 +97,17 @@ def main():
   # Desktop replay profiles can share a single message namespace.
   pm = messaging.PubMaster(['uiDebug']) if ui_state.replay_clock is None else None
   star = layout.star if star_ui else None
+  pacing = None
+  if star_ui and ui_state.replay_clock is None:
+    from openpilot.starpilot.ui.stream_pacing import StreamPacing
+    pacing = StreamPacing(rate=gui_app.set_paced_fps)
   device.defer_ignition_wake = star_ui and not BIG_UI
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     home_ignition = layout.poll_home_ignition if star_ui and not BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(
-      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition),
+      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition, pacing=pacing),
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:

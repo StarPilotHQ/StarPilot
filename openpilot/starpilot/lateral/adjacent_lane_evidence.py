@@ -8,8 +8,7 @@ from statistics import median
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
-UNSEEN_LINE_PROB = 0.5
-UNSEEN_LINE_ROOM_M = 2.5
+MIN_MARKING_PROB = 0.7
 
 
 class LaneEvidence(Enum):
@@ -50,25 +49,23 @@ def adjacent_lane_evidence(model, direction: int, minimum_width_m: float) -> Lan
     if (not all(math.isfinite(value) and 0 <= value <= 1 for value in model.laneLineProbs) or
         not all(math.isfinite(value) and value >= 0 for value in list(model.laneLineStds) + list(model.roadEdgeStds))):
       return LaneEvidence.UNAVAILABLE
+    if min(model.laneLineProbs[inner], model.laneLineProbs[outer]) < MIN_MARKING_PROB:
+      return LaneEvidence.UNAVAILABLE
     inner_points = _points(model.laneLines[inner])
     outer_points = _points(model.laneLines[outer])
     edge_points = _points(model.roadEdges[edge])
     if inner_points is None or outer_points is None or edge_points is None:
       return LaneEvidence.UNAVAILABLE
     xs, ys = inner_points
-    lane_distances = [abs(y - _at(outer_points, x)) for x, y in zip(xs, ys, strict=True)]
-    edge_distances = [abs(y - _at(edge_points, x)) for x, y in zip(xs, ys, strict=True)]
+    lane_distances = [direction * (_at(outer_points, x) - y) for x, y in zip(xs, ys, strict=True)]
+    edge_distances = [direction * (_at(edge_points, x) - y) for x, y in zip(xs, ys, strict=True)]
     if not all(math.isfinite(value) for value in lane_distances + edge_distances):
       return LaneEvidence.UNAVAILABLE
     width = median(lane_distances)
     room = median(edge_distances)
-    if room < width:
-      return LaneEvidence.AVAILABLE if minimum_width_m == 0 else LaneEvidence.UNAVAILABLE
-    # An unseen far line is a guess, so the pavement up to the road edge has to fit the car.
-    if minimum_width_m > 0 and model.laneLineProbs[outer] < UNSEEN_LINE_PROB and room < UNSEEN_LINE_ROOM_M:
+    # A zero width preference still requires a marked lane inside the road edge.
+    if width <= 0 or room < width or any(not 0 < lane_distances[i] <= edge_distances[i] for i in (0, 8, 12)):
       return LaneEvidence.UNAVAILABLE
-    if width >= minimum_width_m:
-      return LaneEvidence.AVAILABLE
-    return LaneEvidence.WIDTH_DIP if width > 0 else LaneEvidence.UNAVAILABLE
+    return LaneEvidence.AVAILABLE if width >= minimum_width_m else LaneEvidence.WIDTH_DIP
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
     return LaneEvidence.UNAVAILABLE

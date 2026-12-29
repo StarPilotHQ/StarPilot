@@ -338,6 +338,12 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
   if collisions and (approved_conflict is None or approved_conflict.paths != collisions):
     raise UntrackedConflict(target, collisions)
   fetch_files(git, target)
+  if (zerog_compat.ROOT / 'state.json').exists():
+    from openpilot.starpilot.software.zerog_native import prepare_update
+    try:
+      prepare_update(repo, target, parked, lambda message: notify('validating', message))
+    except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
+      raise FastUpdateError(str(error) if str(error).startswith("ZeroG:") else "ZeroG rebuild failed. Update stopped.") from error
   git('update-ref', f'refs/starpilot/downloaded/{branch}/{target}', target)
   admitted()
   if git('rev-parse', 'HEAD^{commit}').strip() != previous:

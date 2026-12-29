@@ -545,3 +545,12 @@ def test_big_play_on_starpilot_only_fires_from_its_button(timed):
   touch = NowPlayingTouch(lambda *call: sent.append(call), card)
   assert tap(touch, state(), ELSEWHERE, 60, 60) == (True, True)
   assert sent == []
+
+
+def test_japanese_chinese_and_korean_names_use_a_cjk_font():
+  from openpilot.starpilot.ui.onroad_now_playing import CJK_FONT, HANGUL_FONT, TRACK_FONTS, track_font_file
+  from openpilot.starpilot.ui.presentation import FontRole
+  assert track_font_file('Beyoncé', FontRole.NORMAL) == TRACK_FONTS[FontRole.NORMAL]
+  assert track_font_file('夜に駆ける - YOASOBI', FontRole.SEMI_BOLD) == CJK_FONT
+  assert track_font_file('ｶﾀｶﾅ', FontRole.NORMAL) == CJK_FONT
+  assert track_font_file('아이유 (IU)', FontRole.NORMAL) == HANGUL_FONT

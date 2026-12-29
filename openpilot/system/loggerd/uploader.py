@@ -318,10 +318,15 @@ def main(exit_event: threading.Event | None = None) -> None:
         time.sleep(60 if offroad else 5)
       continue
 
-    # Android Auto shares the little cores with this process: while it is on and driving, scan gently.
+    # StarPort's car display shares the little cores with this process: while it is on and driving, hold uploads
+    # until the drive ends. Sending a drive over Wi-Fi on arrival starved the renderer ("StarPilot display unavailable").
     from openpilot.starpilot.system.starport.settings import enabled as starport_enabled
     quiet = not offroad and starport_enabled(params)
-    uploader.scan_pause = 0.01 if quiet else 0.0
+    if quiet:
+      if allow_sleep:
+        time.sleep(5)
+      continue
+    uploader.scan_pause = 0.0
     success = uploader.step(sm['deviceState'].networkType.raw, sm['deviceState'].networkMetered and not always_allow_uploads)
     if success is None:
       backoff = 60 if offroad or quiet else 5  # nothing to send

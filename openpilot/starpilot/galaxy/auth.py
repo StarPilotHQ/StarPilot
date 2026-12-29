@@ -15,7 +15,7 @@ class LocalSessions:
 
   def __init__(self, clock: Callable[[], float] = time.monotonic):
     self.clock = clock
-    self._sessions: dict[bytes, tuple[float, bytes]] = {}
+    self._sessions: dict[bytes, tuple[float, bytes, dict[str, str]]] = {}
     self._failures = 0
     self._blocked_until = 0.0
 
@@ -46,7 +46,7 @@ class LocalSessions:
       oldest = min(self._sessions, key=lambda key: self._sessions[key][0])
       self._sessions.pop(oldest)
     token = secrets.token_urlsafe(32)
-    self._sessions[self._key(token)] = (self.clock() + self.LIFETIME, generation)
+    self._sessions[self._key(token)] = (self.clock() + self.LIFETIME, generation, {})
     if reset_failures:
       self._failures = 0
     return token
@@ -57,6 +57,12 @@ class LocalSessions:
     self._expire()
     session = self._sessions.get(self._key(token))
     return bool(session is not None and hmac.compare_digest(session[1], generation))
+
+  def source_tokens(self, token: str, generation: bytes) -> dict[str, str] | None:
+    # The token map shares the browser session's lifetime, eviction and logout.
+    if self.valid(token, generation):
+      return self._sessions[self._key(token)][2]
+    return None
 
   def revoke(self, token: str | None) -> None:
     if token is not None and len(token) <= 128 and token.isascii():
