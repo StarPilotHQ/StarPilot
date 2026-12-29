@@ -125,9 +125,10 @@ def write_mode(monkeypatch, tmp_path, mode):
 @pytest.mark.parametrize("mode,on,port", [(None, False, False), ("0", False, False), ("1", True, True), ("2", True, True),
                                          ("3", True, False), ("4", False, False), ("", False, False)])
 def test_the_setting(monkeypatch, tmp_path, mode, on, port):
-  # 3 is Wi-Fi to an iPhone's hotspot: the link is on, and the comma's USB-C port is free
+  # 3 is Wi-Fi to an iPhone's hotspot: the link is set, and the comma's USB-C port is free, so modeld (link_on) may
+  # still take a cable for a Chestnut that is slow to appear
   write_mode(monkeypatch, tmp_path, mode)
-  assert (adapter.link_on(), adapter.holds_port()) == (on, port)
+  assert (adapter.link_set(), adapter.holds_port(), adapter.link_on()) == (on, port, port)
 
 
 @pytest.mark.parametrize("mode", [None, "0", "1"])
@@ -135,7 +136,7 @@ def test_the_fallback_answers_link_off(monkeypatch, tmp_path, mode):
   # the hooks a missing jetlink reaches: modeld stops at prepare(), selfdrived builds no swap events
   write_mode(monkeypatch, tmp_path, mode)
   hooks = ("should_run", "status", "reason", "prepare", "shutdown_step", "runtime", "swap_events")
-  assert check_fallback(adapter._NoJetlink("jetlink is missing"), hooks, link_on=adapter.link_on) == []
+  assert check_fallback(adapter._NoJetlink("jetlink is missing"), hooks, link_on=adapter.link_set) == []
 
 
 def test_one_action_call_for_every_small_model():
@@ -345,24 +346,3 @@ def test_small_reset_refuses_unusable_mapped_history(mapping):
       adapter.adapter().small_reset(small)
     assert np.all(small.prev_desire == 1)
     assert np.all(q.numpy() == 1)
-
-
-def test_a_built_engine_removes_the_commas_copy(tmp_path):
-  sha, other = "a" * 64, "b" * 64
-  (tmp_path / "jetlink").mkdir()
-  for s in (sha, other):
-    (tmp_path / "jetlink" / f"{s[:16]}.onnx").write_bytes(b"x")
-  op, stored = adapter.adapter(), []
-  with patch.object(type(op), "model_root", lambda self: tmp_path), \
-       patch.object(Stock, "put", lambda self, key, value, block=False: stored.append((key, value))):
-    op.put(op.keys.spec, {"sha256": sha, "ready": False})
-    assert (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
-    op.put(op.keys.spec, {"sha256": sha, "ready": True})
-  assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
-  assert (tmp_path / "jetlink" / f"{other[:16]}.onnx").exists()
-  assert stored[-1] == ("JetlinkSpec", {"sha256": sha, "ready": True})
-  # built again after another model: the copy fetched for it goes too
-  (tmp_path / "jetlink" / f"{sha[:16]}.onnx").write_bytes(b"x")
-  assert adapter.drop_comma_copy(tmp_path, sha)
-  assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
-  assert adapter.drop_comma_copy(tmp_path, "not-a-sha") is False

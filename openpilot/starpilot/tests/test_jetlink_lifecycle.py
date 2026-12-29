@@ -26,7 +26,7 @@ def _cleanup_child(ready, cleaned, release):
 class TestJetlinkLifecycle(unittest.TestCase):
   def jetlink(self, on):
     link = Mock()
-    for name, value in (('hooks', lambda: link), ('link_on', lambda: on)):
+    for name, value in (('hooks', lambda: link), ('link_set', lambda: on)):
       patcher = patch(f'openpilot.starpilot.models.jetlink_adapter.{name}', value)
       patcher.start()
       self.addCleanup(patcher.stop)
@@ -96,7 +96,7 @@ class TestJetlinkLifecycle(unittest.TestCase):
             self.assertEqual(params.get('JetlinkMode'), value)
             self.assertEqual(FileParams(config.params_dir).get_int('JetlinkMode'), value)
             self.assertEqual(settings.mode(), mode)
-            self.assertEqual(jetlink_adapter.link_on(), mode != 'off')
+            self.assertEqual(jetlink_adapter.link_set(), mode != 'off')
             self.assertEqual(jetlink_adapter.holds_port(), settings.holds_port())
             self.assertEqual(lifecycle.enabled(params), mode != 'off')
         params.put('JetlinkMode', 1, block=True)

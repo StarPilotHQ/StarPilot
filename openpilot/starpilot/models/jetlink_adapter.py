@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import functools
 import os
-from pathlib import Path
 import time
 
 API = 4  # the jetlink.openpilot API this adapter is written to
@@ -50,18 +49,6 @@ def aol_in_control(intent, alive, axes, waiting=False) -> bool:
   return any(axes)
 
 
-def drop_comma_copy(root, sha256) -> bool:
-  """Delete the comma's downloaded ONNX for this model, if it has one."""
-  from openpilot.starpilot.models.jetlink_catalog import SHA
-  if not isinstance(sha256, str) or not SHA.fullmatch(sha256):
-    return False
-  path = Path(root) / "jetlink" / f"{sha256[:16]}.onnx"
-  if path.is_symlink() or not path.is_file():
-    return False
-  path.unlink()
-  return True
-
-
 @functools.cache
 def _adapter_class():
   from jetlink.openpilot.interface import Keys
@@ -87,15 +74,8 @@ def _adapter_class():
       return key == self.KEYS.fetch and key.encode() not in self._params().all_keys()
 
     def put(self, key, value, *, block=False):
-      if self._unregistered(key):
-        return
-      super().put(key, value, block=block)
-      # the Jetson has built this model's engine, so the comma's copy of its ONNX is no longer needed
-      if key == self.KEYS.spec and isinstance(value, dict) and value.get("ready") is True:
-        try:
-          drop_comma_copy(self.model_root(), value.get("sha256"))
-        except OSError:
-          self.log.exception("jetlink: could not remove the comma's copy of the built model")
+      if not self._unregistered(key):
+        super().put(key, value, block=block)
 
     def remove(self, key):
       if not self._unregistered(key):
@@ -224,19 +204,26 @@ def _setting() -> str:
     return ""
 
 
-def link_on() -> bool:
+def link_set() -> bool:
+  """Is Jetlink set to any link, Wi-Fi to an iPhone's hotspot (3, set over SSH only) included?"""
   return _setting() in ("1", "2", "3")
 
 
 def holds_port() -> bool:
-  """Does the link take the comma's USB-C port? Wi-Fi to an iPhone's hotspot (3), set over SSH only, does not."""
+  """Does the link take the comma's USB-C port? Wi-Fi does not."""
   return _setting() in ("1", "2")
+
+
+def link_on() -> bool:
+  """holds_port(), by the name modeld.py asks it: with the port free, a cable in it may be a Chestnut that is slow to
+  appear. FLM pins modeld.py by hash, so the name stays."""
+  return holds_port()
 
 
 def coherent_warp():
   """What modeld's small model moves its warp's output with before warmup links the warp: Jetlink's
   make_coherent, with Jetlink on and off legacy9d, where the link sends that output (jetlink_warp). Else None."""
-  if not link_on():
+  if not link_set():
     return None
   from openpilot.starpilot.models.runtime_bridge.runtime import selected_legacy
   if selected_legacy():
@@ -262,10 +249,10 @@ def hooks():
     return _NoJetlink(f"jetlink is missing: {e}")
   try:
     if not supported_device():
-      return Off(UNSUPPORTED, link_on=link_on)
-    return Hooks(API, adapter, link_on=link_on, log=_cloudlog)
+      return Off(UNSUPPORTED, link_on=link_set)
+    return Hooks(API, adapter, link_on=link_set, log=_cloudlog)
   except Exception as e:
-    return Off(str(e), link_on=link_on)
+    return Off(str(e), link_on=link_set)
 
 
 class _NoJetlink:
@@ -281,7 +268,7 @@ class _NoJetlink:
     return None
 
   def reason(self):
-    return self._why if link_on() else None
+    return self._why if link_set() else None
 
   def prepare(self, chestnut):
     return False

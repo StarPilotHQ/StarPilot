@@ -83,8 +83,8 @@ def shown_progress(status) -> dict:
 
 
 def read_status() -> JetlinkStatus:
-  from openpilot.starpilot.models.jetlink_adapter import hooks, link_on
-  if not link_on():
+  from openpilot.starpilot.models.jetlink_adapter import hooks, link_set
+  if not link_set():
     return JetlinkStatus()  # one file read: nothing of jetlink's loads
   status = hooks().status()
   if status is None:

@@ -93,6 +93,9 @@ Jetlink is on but cannot run, an offroad alert says why.
 
 With **USB computer**, the comma also downloads a model you pick that is not built
 on the computer yet (0.8 to 1.8 GB), parked or driving, over Wi-Fi or mobile data.
+If you have not picked one, it downloads the default model once a computer has
+connected. The download stops if the computer builds the model first or you pick
+another, and the comma deletes its copy, parked, once the model is built.
 Galaxy shows its progress in the model list.
 
 If a connection fails, check separate power, USB 3 support, host sleep, cooling,

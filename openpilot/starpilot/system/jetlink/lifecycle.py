@@ -17,8 +17,8 @@ def enabled(params) -> bool:
 def shutdown(params, *, clock=time.monotonic, sleep=time.sleep) -> None:
   # A power-off only: the Jetson is on an always-on supply and wakes only on a USB edge, so one powered off at
   # a comma reboot would not come back. The resident owner must still be alive to run it.
-  from openpilot.starpilot.models.jetlink_adapter import hooks, link_on
-  if not params.get_bool('DoShutdown') or not link_on():
+  from openpilot.starpilot.models.jetlink_adapter import hooks, link_set
+  if not params.get_bool('DoShutdown') or not link_set():
     return
   link = hooks()
   deadline = clock() + SHUTDOWN_CAP_S

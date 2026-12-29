@@ -18,14 +18,14 @@ def status(**kw):
 
 
 def read(value, latency=24.6):
-  with patch.object(adapter, 'link_on', return_value=True), \
+  with patch.object(adapter, 'link_set', return_value=True), \
        patch.object(adapter, 'hooks', return_value=NS(status=lambda: value)), \
        patch.object(jetlink_status, 'read_latency', return_value=latency):
     return read_status()
 
 
 def test_off_reads_nothing_of_jetlink():
-  with patch.object(adapter, 'link_on', return_value=False), patch.object(adapter, 'hooks') as hooks:
+  with patch.object(adapter, 'link_set', return_value=False), patch.object(adapter, 'hooks') as hooks:
     assert read_status() == JetlinkStatus()
     hooks.assert_not_called()
 
