@@ -98,7 +98,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, host_scenario='cancel_gap')
 
   def test_alpha_native_brake_precedes_host_and_health(self):
-    self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, native_brake_first=True)
+    self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, native_brake_first=1)
 
   def test_diagnostic_during_recovered_reverse(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_BOSCH, word=0, fault='diagnostic')
@@ -108,7 +108,8 @@ class TestHondaCurrentCaller(unittest.TestCase):
 
   def run_current_caller(self, *, candidate, word, fault=None, alternate_brake=False, alpha=False, speed_mps=12.5,
                          pedal=False, host_scenario=None, serialized=False, eps_pedal=None, hybrid=False, eps_end=95,
-                         eps_repeat=None, eps_brake_end=None, native_brake_first=False, diagnostic_from_start=False):
+                         eps_repeat=None, eps_brake_end=None, native_brake_first: int = 0, diagnostic_from_start=False,
+                         driver_turning=None):
     safety = libsafety_py.libsafety
     with (
       OpenpilotPrefix(),
@@ -219,16 +220,18 @@ class TestHondaCurrentCaller(unittest.TestCase):
             sd.aol_settings = read_settings(saved)
           # SET press/release is the real first ordinary native grant, preceding engaged HB.
           eps_active = 80 <= tick < eps_end or eps_repeat is not None and eps_repeat[0] <= tick < eps_repeat[1]
-          brake_active = ((51 if native_brake_first else 50) <= tick < 55 or
+          brake_active = ((50 + int(native_brake_first)) <= tick < 55 or
                           eps_pedal == 'brake' and (eps_active or eps_brake_end is not None and 80 <= tick < eps_brake_end))
+          # The driver turns the wheel into the stop, from before the brake until it is released
+          turning = driver_turning and 45 <= tick < 55
           incoming = stream.frames(
             cruise_button=2 if host_scenario in ('cancel', 'cancel_gap') and tick == 40 else
               3 if tick == 20 or host_scenario in ('long_reengage', 'paddle') and tick == 130 else 0,
-            cruise=int(21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage),
+            cruise=int(21 <= tick < (50 + int(native_brake_first)) and not cancelled or reengage),
             brake=brake_active,
             eps=(2 if eps_pedal else 6) if eps_active else 0,
             gas=20 if eps_pedal == 'gas' and eps_active else 0,
-            steering_torque=1301 if eps_pedal and 80 <= tick < 95 else 0,
+            steering_torque=1301 if eps_pedal and 80 <= tick < 95 or turning else 0,
             gear=2 if 110 <= tick < 125 else None,
             lkas=0, speed_kph=speed_mps * 3.6,
             omit=((Bus.pt, 'ACC_CONTROL'), (Bus.pt, 'STEERING_CONTROL')) if handed_over else (),
@@ -334,7 +337,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
           if canfd_long:
             self.assertEqual(cs.cruiseState.available, ci.CS.canfd_radar.handover_complete)
           self.assertTrue(cs.cruiseState.available or canfd_long and tick < 15)
-          self.assertEqual(cs.cruiseState.enabled, 21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage)
+          self.assertEqual(cs.cruiseState.enabled, 21 <= tick < (50 + int(native_brake_first)) and not cancelled or reengage)
           intent = decode_intent(published['aolIntentWire'].aolIntentWire)
           assert intent is not None
           # Initial receipt is unavailable until actual negotiator completes its zero acknowledgment.
@@ -342,8 +345,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
           current_receipt = receipt if receipt is not None else absent
           early_order = None
           if native_brake_first and tick == 50:
-            def native_brake_edge():
-              physical = stream.frames(cruise=1, brake=True, speed_kph=speed_mps * 3.6)
+            def native_brake_edge(turning=turning):
+              physical = stream.frames(cruise=1, brake=True, speed_kph=speed_mps * 3.6,
+                                       steering_torque=1301 if turning else 0)
               for address, payload, bus in physical:
                 self.assertTrue(safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, payload)))
               self.assertFalse(safety.get_controls_allowed())
@@ -548,6 +552,12 @@ class TestHondaCurrentCaller(unittest.TestCase):
             self.assertTrue(receipt is not None and early_order is not None, row)
             self.assertTrue(intent.allowedLatch and command.latActive, row)
             self.assertFalse(command.longActive, row)
+            self.assertNotIn('controlsMismatch', row['events'], row)
+          if driver_turning is not None and 48 <= tick < 55:
+            # Braking in a turn ends longitudinal at once, even when panda reads the pedal first; steering never drops out
+            self.assertEqual(cs.steeringPressed, driver_turning, row)
+            self.assertEqual(command.longActive, tick < 50, row)
+            self.assertTrue(command.latActive and intent.allowedLatch, row)
             self.assertNotIn('controlsMismatch', row['events'], row)
           if cancelled and tick >= 42:
             self.assertTrue(card.aol_card_intent.allowed_latch and intent.lateralArmed, row)

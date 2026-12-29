@@ -2251,8 +2251,11 @@ class SelfdriveD:
     from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_long_withdrawal
     preap_pedal = preap_long_withdrawal(self.CP)
     from opendbc.car.gm.values import is_bolt_euv_longitudinal
+    from opendbc.car.honda.canfd_longitudinal import qualified as honda_canfd_long_qualified
     # The regen paddle can drop native LONG while the driver is already steering.
+    # So can the brake on the Accord 11G: panda reads the pedal a frame before Card publishes it.
     steering_override_allowed = (ordinary_ford or toyota_longitudinal or is_bolt_euv_longitudinal(self.CP) or
+                                 honda_canfd_long_qualified(self.CP) or
                                  self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))

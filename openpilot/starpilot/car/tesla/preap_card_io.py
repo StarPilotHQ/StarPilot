@@ -27,6 +27,7 @@ PREIMPORT = (
   'opendbc.car.gm.aol',
   'opendbc.car.gm.cancel_remap',
   'opendbc.car.gm.values',
+  'opendbc.car.honda.canfd_longitudinal',
   'opendbc.car.honda.stock_aol',
   'opendbc.car.honda.values',
   'opendbc.car.hyundai.adas_drv_interceptor',
