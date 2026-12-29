@@ -115,18 +115,15 @@ def load(name: str):
   return GraphReader(io.BytesIO(data[8:end])).load(), PreparedArtifact(identity, digest)
 
 
-def bundled_driving(root) -> bool:
-  from openpilot.starpilot.models import jetlink_adapter, laboratory, manager
+def _fixed_small(root, prefs) -> bool:
+  from openpilot.starpilot.models import jetlink_adapter, laboratory
 
-  # Fixed Scarab always uses the pinned native graph, even with an old ch3 download on disk.
-  prefs = manager.preferences(root)
-  return (
-    prefs['small'] == manager.DEFAULT_SMALL
-    and not prefs['big']
-    and not prefs['randomizer']
-    and not jetlink_adapter.link_on()
-    and not laboratory.configuration(root)['enabled']
-  )
+  return (not prefs['big'] and not prefs['randomizer'] and not jetlink_adapter.link_on()
+          and not laboratory.configuration(root)['enabled'])
+
+
+def _legacy_monitoring(device, prefs) -> bool:
+  return device == 'tizi' and prefs['small'] == 'chronos-1-1' and not prefs['big'] and not prefs['randomizer']
 
 
 def prepare(role: str) -> bool:
@@ -140,17 +137,20 @@ def prepare(role: str) -> bool:
       raise RuntimeError("Cannot switch model roles")
     return True
   if role == 'driving':
-    from openpilot.starpilot.models.manager import ROOT
+    from openpilot.starpilot.models import manager
 
-    if not bundled_driving(ROOT):
+    prefs = manager.preferences(manager.ROOT)
+    fixed = _fixed_small(manager.ROOT, prefs)
+    if prefs['small'] != manager.DEFAULT_SMALL or not fixed:
+      # Native monitoring uses KGSL priority 8. At 12, catalog inference can be preempted every frame.
+      if fixed and not _legacy_monitoring(HARDWARE.get_device_type(), prefs) and os.environ.get('QCOM_PRIORITY') == '12':
+        os.environ['QCOM_PRIORITY'] = '8'
       runtime.prepare(role)
       return False
   elif role == 'monitoring' and HARDWARE.get_device_type() == 'tizi':
     from openpilot.starpilot.models.manager import preferences
 
-    # Keep the previous QCOM pairing for Chronos 1.1 on comma 3X.
-    prefs = preferences()
-    if prefs['small'] == 'chronos-1-1' and not prefs['big'] and not prefs['randomizer']:
+    if _legacy_monitoring('tizi', preferences()):
       runtime.prepare(role)
       return False
   activate(role)

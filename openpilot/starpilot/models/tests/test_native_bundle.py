@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,20 @@ def test_native_only_for_bundled_small(tmp_path, monkeypatch, other):
     cached = manager.artifact_path(manager.DEFAULT_SMALL, tmp_path)
     cached.parent.mkdir(parents=True)
     cached.write_bytes(b"old ch3 download")
-  assert native.bundled_driving(tmp_path) == (other in (None, "download"))
+  from openpilot.common import hardware
+
+  monkeypatch.setattr(hardware, "AGNOS", True)
+  monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: "mici")
+  monkeypatch.setattr(manager, "ROOT", tmp_path)
+  monkeypatch.setenv("QCOM_PRIORITY", "12")
+  calls = []
+  monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
+  monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
+  monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
+  bundled = other in (None, "download")
+  assert native.prepare("driving") == bundled
+  assert calls == [("native" if bundled else "legacy", "driving")]
+  assert os.environ["QCOM_PRIORITY"] == ("8" if other == "small" else "12")
 
 
 def test_inventory_rejects_link(tmp_path):
@@ -68,3 +82,26 @@ def test_chronos_monitoring_runtime(monkeypatch, device, small, big, randomizer,
   monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
   assert native.prepare("monitoring") == (not legacy)
   assert calls == [("legacy" if legacy else "native", "monitoring")]
+
+
+@pytest.mark.parametrize("device,model,priority,expected", [
+  ("mici", "spz_polaris_vega", "12", "8"),
+  ("tizi", "spz_polaris_vega2", "12", "8"),
+  ("tici", "spz_polaris_vega", "12", "8"),
+  ("mici", "spz_polaris_vega", "4", "4"),
+  ("tizi", "chronos-1-1", "12", "12"),
+])
+def test_catalog_priority_before_gpu_setup(monkeypatch, device, model, priority, expected):
+  from openpilot.common import hardware
+
+  monkeypatch.setattr(hardware, "AGNOS", True)
+  monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
+  monkeypatch.setattr(manager, "preferences", lambda root: {"small": model, "big": "", "randomizer": False})
+  monkeypatch.setattr(jetlink_adapter, "link_on", lambda: False)
+  monkeypatch.setattr(laboratory, "configuration", lambda root: {"enabled": False})
+  monkeypatch.setenv("QCOM_PRIORITY", priority)
+  monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
+  calls = []
+  monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append((role, os.environ["QCOM_PRIORITY"])))
+  assert not native.prepare("driving")
+  assert calls == [("driving", expected)]
