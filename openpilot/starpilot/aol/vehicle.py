@@ -139,12 +139,22 @@ def native_latch_rejected(CP, native, *, state=None) -> bool:
     return False
 
 
+def cruise_only_supported(cp, policy):
+  from openpilot.starpilot.controllers.wheel_actions import button_reported
+  return (cp.pcmCruise and not cp.openpilotLongitudinalControl and policy.runtime_supported and
+          policy.settings_supported and policy.explicit_latch and not policy.fixed_cruise_buttons and
+          policy.lkas_button_supported and button_reported(cp, 'MainCruiseButtonControl') and
+          button_reported(cp, 'LKASButtonControl'))
+
+
 def create_intent(CP, settings, policy):
   port = _PORTS.get(CP.brand)
   factory = getattr(port, 'create_intent', None)
-  if factory is not None:
-    return factory(CP, settings)
-  return AolCardIntent(settings, explicit_latch=policy.explicit_latch)
+  intent = factory(CP, settings) if factory is not None else AolCardIntent(settings, explicit_latch=policy.explicit_latch)
+  if intent is not None and settings.cruise_only_requested and settings.enabled:
+    from openpilot.starpilot.aol.intent import AOL_TOGGLE
+    intent.cruise_only = settings.lkas_action == AOL_TOGGLE and cruise_only_supported(CP, policy)
+  return intent
 
 
 def ordinary_axis_request_allowed(CP, CS) -> bool:

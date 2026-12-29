@@ -1,12 +1,12 @@
 import hashlib
 
-from openpilot.starpilot.aol.vehicle import policy_for
+from openpilot.starpilot.aol.vehicle import cruise_only_supported, policy_for
 from openpilot.starpilot.car.honda.stock_intent import default_lkas_toggle as honda_default_lkas_toggle
 from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.wheel_actions import (
-  ACTIONS, ACTION_VALUES, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, RETIRED_MODE_ACTION, SCREEN_OFF_ACTION,
+  ACTIONS, ACTION_VALUES, CRUISE_ONLY, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, RETIRED_MODE_ACTION, SCREEN_OFF_ACTION,
   button_reported, eligible, paddle_bookmark_available,
 )
 from openpilot.starpilot.saved_document import commit_exact
@@ -98,6 +98,9 @@ class WheelFeature:
     stock_acc_adjustment = slc_configurable(cp, self.owner.params)
     if key == "MainCruiseButtonControl":
       codes &= {0, 9}
+      if (cruise_only_supported(cp, policy) and self.owner.params.get_bool('AlwaysOnLateral') and
+          read_saved(self.owner.params, 'LKASButtonControl', 8) == (b'9', True)):
+        codes.add(CRUISE_ONLY)
       if cp.brand == 'hyundai' and self.owner.longitudinal_available():
         from opendbc.car.hyundai.canfd_stock_aol import carnival_main_available
         if carnival_main_available(cp):
@@ -151,7 +154,10 @@ class WheelFeature:
         selected = "Toggle AOL"
       rows.append(FeatureRow(PREFIX + key, label, selected or "Invalid saved action", raw, choices,
                              available=readable and self.owner.authority("preferences"),
-                             reason=("This button still controls factory cruise. Choose another button to adopt a speed limit."
+                             reason=("Cruise Only leaves steering on the LKAS button. Requires stock cruise, AOL enabled, "
+                                     "LKAS set to Toggle AOL and a restart." if key == KEYS[1] and
+                                     (number == CRUISE_ONLY or "Cruise Only" in choices) else
+                                     "This button still controls factory cruise. Choose another button to adopt a speed limit."
                                      if factory_cruise_button else
                                      ("When AOL is enabled, this button can still toggle it by default. Using only the other button " +
                                       "requires assigning Toggle AOL to it and restarting.") if key == KEYS[1] and implicit_toggle and raw == b"0" else
