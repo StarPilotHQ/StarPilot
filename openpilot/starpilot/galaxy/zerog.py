@@ -1,4 +1,4 @@
-"""Public ZeroG catalogs. Only locally approved native ports may run."""
+"""ZeroG catalogs. Only locally approved native ports may run."""
 import base64
 import hashlib
 import io
@@ -64,10 +64,11 @@ def label(value, maximum=96):
 
 def source_ref(host, ref):
   ref = label(ref, 240).strip()
+  require(not re.search(r"(?:^|[/@])(?:github_pat_|gh[pousr]_|glpat-)[a-zA-Z0-9_-]{12,}", ref), "Use the private token field for access tokens.")
   branch = ""
   if ref.startswith("https://"):
     parsed = urlsplit(ref)
-    require(parsed.netloc in ("github.com", "gitlab.com") and not parsed.query and not parsed.fragment, "Use a public GitHub or GitLab URL")
+    require(parsed.netloc in ("github.com", "gitlab.com") and not parsed.query and not parsed.fragment, "Use a GitHub or GitLab URL without credentials")
     host = parsed.netloc.split(".")[0]
     project, _, branch = parsed.path.strip("/").partition("/tree/" if host == "github" else "/-/tree/")
     project = project.removesuffix(".git")
@@ -87,8 +88,8 @@ class NoRedirect(HTTPRedirectHandler):
     return None
 
 
-def download(url, limit, allowed, deadline):
-  req = Request(url, headers={"User-Agent": "StarPilot-ZeroG/1"})
+def download(url, limit, allowed, deadline, *, headers=None):
+  req = Request(url, headers={"User-Agent": "StarPilot-ZeroG/1", **(headers or {})})
   try:
     with build_opener(NoRedirect).open(req, timeout=6) as response:
       output = bytearray()
@@ -100,16 +101,47 @@ def download(url, limit, allowed, deadline):
         output.extend(chunk)
         require(len(output) <= limit, "Download exceeds its size limit")
   except HTTPError as e:
-    raise Invalid(f"Repository returned HTTP {e.code}. Check the public repo, branch and zerog.json.") from None
+    if headers:
+      raise Invalid(f"Private repository returned HTTP {e.code}. Check the repo, branch, token access and zerog.json.") from None
+    raise Invalid(f"Repository returned HTTP {e.code}. Check the repo, branch and zerog.json.") from None
   except (OSError, URLError) as e:
     raise Invalid("Could not reach the repository. Check the connection.") from e
 
 
+def repo_api(host, project):
+  return f"https://api.github.com/repos/{project}" if host == "github" else f"https://gitlab.com/api/v4/projects/{quote(project, safe='')}"
+
+
+def private_request(host, project, token, url):
+  # Keep the token on the selected provider's API, never a raw host, redirect or model URL.
+  require(type(token) is str and re.fullmatch(r"[A-Za-z0-9._~+/=-]{12,512}", token), "Check the access token.")
+  require(source_ref(host, project + "@main") == (host, project, "main"), "Invalid private repository")
+  require(not token.startswith("glpat-" if host == "github" else ("github_pat_", "ghp_")), "Check the token provider.")
+  api = repo_api(host, project)
+  github = host == "github"
+  headers = {"Authorization": f"Bearer {token}"} if github else {"PRIVATE-TOKEN": token}
+  branch = api + ("/branches/" if github else "/repository/branches/")
+  if url == api or (url.startswith(branch) and re.fullmatch(r"[A-Za-z0-9_.-]+(?:%2F[A-Za-z0-9_.-]+)*", url[len(branch):])):
+    return url, headers
+  prefix = raw_base(host, project)
+  commit, _, path = url.removeprefix(prefix).partition("/")
+  require(url.startswith(prefix) and re.fullmatch(REV, commit) and
+          (path == "zerog.json" or (path.startswith("modules/") and all(re.fullmatch(SLUG, p) for p in path.split("/")))),
+          "Refusing a private download outside this repository")
+  if github:
+    headers["Accept"] = "application/vnd.github.raw+json"
+    return f"{api}/contents/{path}?ref={commit}", headers
+  return f"{api}/repository/files/{quote(path, safe='')}/raw?ref={commit}", headers
+
+
+def raw_base(host, project):
+  if host == "github":
+    return f"https://raw.githubusercontent.com/{project}/"
+  return f"https://gitlab.com/{project}/-/raw/"
+
+
 def raw_url(source, path):
-  repo, commit = source["project"], source["commit"]
-  if source["host"] == "github":
-    return f"https://raw.githubusercontent.com/{repo}/{commit}/{path}"
-  return f"https://gitlab.com/{repo}/-/raw/{commit}/{path}"
+  return raw_base(source["host"], source["project"]) + source["commit"] + "/" + path
 
 
 def valid_setting(row, value):
@@ -303,7 +335,7 @@ def with_previews(source, get):
 
 def resolve_source(host, project, branch, get):
   github = host == "github"
-  api = f"https://api.github.com/repos/{project}" if github else f"https://gitlab.com/api/v4/projects/{quote(project, safe='')}"
+  api = repo_api(host, project)
   if not branch:
     branch = label(decode(get(api, 65536))["default_branch"])
     source_ref(host, f"{project}@{branch}")
@@ -328,9 +360,11 @@ def read_catalog(source, index, get):
 
 def parse_catalog(source, index):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7, 8) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7, 8, 9) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 9 or not any(isinstance(m.get("port"), dict) and m["port"].get("hooks") == 2 for m in modules),
+          "Hooks API 2 requires catalog format 9")
   require(index["format"] >= 8 or not any(isinstance(m.get("port"), dict) and "hooks" in m["port"] for m in modules),
           "Runtime hooks require catalog format 8")
   require(index["format"] >= 7 or not any(isinstance(m.get("port"), dict) and "radar" in m["port"] for m in modules),
@@ -540,11 +574,16 @@ def module_request(payload, allowed):
     LOCK.release()
 
 
-def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False):
+def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False, tokens=None):
   require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
   cleanup = False
   try:
     message = ""
+    if not local:
+      tokens = None
+    if payload is not None and "token" in payload:
+      require(tokens is not None and payload.get("action") in ("inspect", "add"), "Connect directly to Galaxy to use a token.")
+      require(type(payload["token"]) is str and bool(payload["token"]), "Enter an access token.")
     try:
       state = read_state(root)
     except (ValueError, RecursionError):
@@ -567,6 +606,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         os.rename(path, backup)
         sync_dir(root)
         state = read_state(root)
+      if tokens is not None:
+        tokens.clear()
       payload = None
       message = "Saved the damaged list on this device. Exit Safe Mode to add your packages again."
     bundled, entries, serial, due = store.load(root)
@@ -582,6 +623,12 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       bundled, entries, serial, due = store.refresh(root, serial, allowed)
       payload = None
       message = "ZeroG catalog updated."
+    if payload is not None and payload.get("action") == "disconnect":
+      require(allowed() and payload.get("revision") == revision(), "Park and reload ZeroG.")
+      require(tokens is not None and payload["source"] in tokens, "Connect directly to Galaxy to forget a token.")
+      del tokens[payload["source"]]
+      payload = None
+      message = "Token forgotten for this session."
     catalogs = {}
     sources = []
     installed = state["installed"]
@@ -618,9 +665,24 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       cleanup = True
       deadline = time.monotonic() + 35
 
-      def get(url, limit):
+      def get(url, limit, *, auth=None):
         require(time.monotonic() < deadline and allowed(), "Request expired or no longer parked.")
+        if auth:
+          url, headers = private_request(*auth, url)
+          return fetch(url, limit, allowed, deadline, headers=headers)
         return fetch(url, limit, allowed, deadline)
+
+      def authenticated(source):
+        if not source.get("private"):
+          return None
+        sid = source["id"]
+        require(tokens is not None and sid in tokens, "Reconnect the private repo under Sources in local Galaxy.")
+        require(sid == trust.key(source["host"], source["project"], source["branch"]), "Invalid private source")
+        return source["host"], source["project"], tokens[sid]
+
+      def package_get(package, url, limit):
+        source = lookup(sources, package["source"])
+        return get(url, limit, auth=authenticated(source))
 
       action = payload["action"]
       require(not recovery or action == "leaveSafeMode", "Exit Safe Mode first. Your modules will stay disabled.")
@@ -630,16 +692,27 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       elif action in ("inspect", "add", "refresh"):
         if action != "refresh":
           spec = source_ref(payload["host"], payload["ref"])
+          auth = None
+          if "token" in payload:
+            require(spec[0] == payload["host"], "Select the same provider as the repository URL.")
+            auth = spec[0], spec[1], payload["token"]
         else:
           old = lookup(sources, payload["source"])
           spec = old["host"], old["project"], old["branch"]
+          auth = authenticated(old)
+
+        def repo_get(url, limit):
+          return get(url, limit, auth=auth)
+
         if action == "inspect":
-          return {"source": resolve_source(*spec, get)}
+          return {"source": resolve_source(*spec, repo_get)}
         if action == "refresh" and catalogs[old["id"]].startswith("default-"):
           require(old["id"] in bundled, "Source retired. Remove installed packages first.")
           updated = bundled[old["id"]]
         else:
-          updated = catalog(*spec, get, approval=payload if action == "add" else None)
+          updated = catalog(*spec, repo_get, approval=payload if action == "add" else None)
+          if auth:
+            updated["private"] = True
           if action == "add" and payload.get("shared"):
             shared = lookup(updated["packages"], payload["id"])
             require(payload["commit"] == updated["commit"] and payload["shared"] == shared["url"] + "#zerog=" + quote(updated["branch"], safe=""),
@@ -699,7 +772,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
             if path.startswith("pictures/"):
               continue
             require(path in LIMITS)
-            raw = get(raw_url(source, f'modules/{p["id"]}/files/{path}'), f["size"])
+            raw = get(raw_url(source, f'modules/{p["id"]}/files/{path}'), f["size"], auth=authenticated(source))
             require(len(raw) == f["size"] and digest(raw) == f["sha256"], "Package integrity check failed")
             assets[path] = validate_asset(path, raw, root, allowed)
           if p.get("starboard"):
@@ -760,7 +833,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
               native.check_slot(root, build[0])
             else:
               require(local or not any("port" in i for i in build), "Use a direct local Galaxy connection to rebuild these modules.")
-              native.stage(root, build[0], get, allowed, rebuild=action == "rebuild", others=build[1:])
+              native.stage(root, build[0], get, allowed, rebuild=action == "rebuild", others=build[1:], package_get=package_get)
           except (ValueError, OSError, subprocess.SubprocessError) as e:
             raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
         removed = set((old_port or {}).get("platforms", [])) - {p for i in ports for p in i["platforms"]}
@@ -806,6 +879,11 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           require(native.provider_ready(candidate), native.PROVIDER_MESSAGE)
         save(root / "state.json", raw, allowed)
         sync_dir(root)
+        if tokens is not None:
+          if action == "add" and auth:
+            tokens[updated["id"]] = auth[2]
+          for key in tokens.keys() - {s["id"] for s in sources if s.get("private")}:
+            del tokens[key]
         if action == "leaveSafeMode":
           (root / "safe-mode").unlink()
           sync_dir(root)
@@ -818,8 +896,10 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
     for source in sources:
       source["default"] = catalogs[source["id"]].startswith("default-")
+      if source.get("private"):
+        source["connected"] = tokens is not None and source["id"] in tokens
     return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state),
-            "revision": revision(), "storeDue": due,
+            "revision": revision(), "storeDue": due, "local": local,
             "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
             "blocked": compat.blocked(root, state), "vehicle": vehicle(), "parked": allowed(), "message": message}
   except (wave.Error, EOFError) as e:

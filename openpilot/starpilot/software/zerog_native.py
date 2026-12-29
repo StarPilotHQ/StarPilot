@@ -87,7 +87,7 @@ def validate_port(item):
   if hooks:
     fields.update(("hooks", "targets"))
     require(not system and not radar and not item.get("base") and not item.get("requires"),
-            "Hooks API 1 needs no release pin, replacements or firmware")
+            "A hook needs no release pin, replacements or firmware")
   if radar:
     fields.add("radar")
     require(not system and type(rule["radar"]) is int and rule["radar"] == 1 and not rule.get("firmware") and
@@ -107,7 +107,7 @@ def validate_port(item):
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
   if hooks:
-    zerog_hooks.validate(rule, paths)
+    zerog_hooks.validate(rule, paths, item.get("settings", []))
     return rule
   if radar:
     require(platforms and "radar.py" in paths and all(radar_file(p) for p in paths), "Supply radar.py and the supported platforms")
@@ -348,7 +348,7 @@ def build_panda(work, env, allowed, profile):
   return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def source_bytes(root, item, entry, get, allowed):
+def source_bytes(root, item, entry, get, allowed, package_get=None):
   # A merged file is never a valid input to the next build. Keep the reviewed originals.
   from openpilot.starpilot.galaxy.zerog import digest, raw_url, save
   cache = root / "inputs"
@@ -361,7 +361,8 @@ def source_bytes(root, item, entry, get, allowed):
     raw = path.read_bytes()
     if len(raw) == entry["size"] and digest(raw) == sha:
       return raw
-  raw = get(raw_url(item, f'modules/{item["id"]}/files/{entry["path"]}'), entry["size"])
+  url = raw_url(item, f'modules/{item["id"]}/files/{entry["path"]}')
+  raw = package_get(item, url, entry["size"]) if package_get else get(url, entry["size"])
   require(len(raw) == entry["size"] and digest(raw) == sha, "Port download failed its integrity check")
   save(path, raw, allowed)
   return raw
@@ -429,7 +430,7 @@ def merge_file(repo, work, name, base, current, incoming, conflict):
     raise ValueError(conflict) from None
 
 
-def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None):
+def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None, package_get=None):
   items = [item, *others]
   require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
   rules = [approval(i) for i in items]
@@ -526,7 +527,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
         expected = pin["onto"] if pin else package["requires"].get(name)
         adapt = original and expected and compat.rebuildable(package)
         require(expected == original or (adapt and package["base"] != head), f"Port replacement base changed for {name}")
-        data = source_bytes(root, package, entry, get, allowed)
+        data = source_bytes(root, package, entry, get, allowed, package_get)
         if adapt:
           published = release_source(root, repo, package, name, base, original, get, allowed)
           if expected != original:
@@ -578,7 +579,11 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
 
       for package in hooks:
         code = dest / zerog_hooks.location(package["manifest"])
-        zerog_hooks.check(package["port"]["targets"], code.read_bytes(), hook_source)
+        skipped = zerog_hooks.check(package["port"]["targets"], code.read_bytes(), hook_source)
+        if skipped:
+          package["skippedHooks"] = sorted(skipped)
+        else:
+          package.pop("skippedHooks", None)
         run_child([sys.executable, "-B", "-m", zerog_hooks.__name__, str(code), json.dumps(package["port"]["targets"])],
                   dest, env, allowed, 10)
       (dest / zerog_hooks.DIRECTORY / "index.json").write_text(json.dumps([zerog_hooks.plan(i) for i in hooks], sort_keys=True))
@@ -660,6 +665,10 @@ def prepared_items(state, target):
   items = copy.deepcopy(members(current))
   for package in items:
     package.update(slot=prepared["slot"], tree=prepared["tree"])
+    if skipped := prepared.get("skippedHooks", {}).get(package["manifest"]):
+      package["skippedHooks"] = skipped
+    else:
+      package.pop("skippedHooks", None)
     package.pop("build", None)
     if compat.rebuildable(package):
       if package["base"] != target:
@@ -713,6 +722,8 @@ def prepare_update(repo, target, parked, progress, *, root=ROOT):
     raise
   require(parked() and state == read_state(root), "ZeroG: Module settings or parked state changed. Retry the update.")
   meta["prepared"] = {"slot": items[0]["slot"], "previous": current["slot"], "tree": items[0]["tree"], "target": target}
+  if skipped := {i["manifest"]: i["skippedHooks"] for i in items if i.get("skippedHooks")}:
+    meta["prepared"]["skippedHooks"] = skipped
   require(prepared_items(state, target) == items, "ZeroG: Inconsistent module build. Update stopped.")
   check_slot(root, selection(items), repo=repo, target=target)
   from openpilot.starpilot.galaxy.zerog import encode

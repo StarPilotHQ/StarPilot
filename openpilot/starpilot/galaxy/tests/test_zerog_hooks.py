@@ -142,3 +142,119 @@ def test_chain_and_safe_mode(tmp_path, monkeypatch):
     sys.modules.pop("openpilot.panel", None)
     vars(openpilot).pop("panel", None)
     hooks.load.cache_clear()
+
+
+ADVANCED = PANEL + b"""
+  @property
+  def color(self):
+    return self.value
+
+  @color.setter
+  def color(self, color):
+    self.value = color
+
+  async def fetch(self, x):
+    return x
+"""
+HANDLERS = CODE + b"""
+def save(next_call, settings, *args, **kwargs):
+  return next_call(args[0], args[1].lower())
+
+async def fetch(next_call, settings, *args, **kwargs):
+  return settings["prefix"] + await next_call(*args, **kwargs)
+"""
+TARGETS = {"openpilot.panel:Widget.color@get": "decorate", "openpilot.panel:Widget.color@set": "save",
+           "openpilot.panel:Widget.fetch@async": "fetch", "openpilot.panel:missing": {"handler": "decorate", "optional": True}}
+
+
+def test_v2_preflight():
+  raw = package()
+  rule = raw["port"]
+  rule.update(hooks=2, targets=TARGETS)
+  with pytest.raises(zg.Invalid, match="format 9"):
+    zg.read_catalog(SOURCE.copy(), {"format": 8, "name": "Test", "modules": [raw]}, None)
+  zg.read_catalog(SOURCE.copy(), {"format": 9, "name": "Test", "modules": [raw]}, None)
+  assert hooks.check(TARGETS, HANDLERS, lambda _: ADVANCED) == ["openpilot.panel:missing"]
+  with pytest.raises(ValueError, match="None of"):
+    hooks.check({"openpilot.panel:missing": {"handler": "decorate", "optional": True}}, CODE, lambda _: PANEL)
+  with pytest.raises(ValueError, match="fetch"):
+    hooks.check(TARGETS, HANDLERS, lambda _: ADVANCED.replace(b"async def", b"def"))
+  with pytest.raises(ValueError, match="save"):
+    hooks.check(TARGETS, HANDLERS.replace(b"def save", b"async def save"), lambda _: ADVANCED)
+  with pytest.raises(ValueError, match="Protected"):
+    hooks.check({"openpilot.system.manager.manager:main": {"handler": "decorate", "optional": True}}, CODE, lambda _: PANEL)
+  with pytest.raises(ValueError, match="declaration"):
+    hooks.validate(dict(rule, hooks=1), ["hooks.py"])
+  for bad in ({"priority": 101}, {"priority": False}, {"optional": 1}, {"when": "missing"}, {"unknown": 1}):
+    with pytest.raises(ValueError, match="declaration"):
+      hooks.validate(dict(rule, targets={TARGET: {"handler": "decorate", **bad}}), ["hooks.py"])
+
+
+def test_property_async_priority_and_toggle(tmp_path, monkeypatch):
+  import asyncio
+  import openpilot
+  slot = "b" * 64
+  directory = tmp_path / "ports" / slot / hooks.DIRECTORY
+  directory.mkdir(parents=True)
+  path = tmp_path / "openpilot"
+  path.mkdir()
+  (path / "panel.py").write_bytes(ADVANCED)
+  monkeypatch.setattr(openpilot, "__path__", [str(path), *openpilot.__path__])
+  monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
+  items = []
+  for key, priority in (("first", 1), ("second", -1)):
+    raw = package(key)
+    raw["settings"] = [{"id": "visible", "type": "toggle", "default": True, "label": "Visible"}]
+    targets = {**TARGETS, TARGET: {"handler": "decorate", "priority": priority},
+               "openpilot.panel:draw": {"handler": "decorate", "when": "visible"}}
+    raw["port"].update(hooks=2, targets=targets)
+    raw["files"][0].update(sha256=zg.digest(HANDLERS), size=len(HANDLERS))
+    p = zg.package(SOURCE, raw)
+    values = {"prefix": key, "visible": key == "first"}
+    with pytest.raises(ValueError, match="optional"):
+      hooks.plan(dict(p, skippedHooks=[TARGET]))
+    skipped = hooks.check(targets, HANDLERS, lambda _: ADVANCED)
+    items.append(dict(p, consent=p["manifest"], source="local", enabled=True, slot=slot, settingValues=values, skippedHooks=skipped))
+    assert "openpilot.panel:missing" not in hooks.plan(items[-1])[2]
+    (directory / (p["manifest"] + ".py")).write_bytes(HANDLERS)
+  (tmp_path / "state.json").write_text(json.dumps({"sources": [], "installed": items, "active": {}}))
+  (directory / "index.json").write_text(json.dumps([hooks.plan(p) for p in items]))
+  try:
+    hooks.install(slot, tmp_path)
+    panel = importlib.import_module("openpilot.panel")
+    widget = panel.Widget()
+    widget.color = "GREEN"
+    assert widget.color == "secondfirstgreen"
+    assert asyncio.run(widget.fetch("!")) == "secondfirst!"
+    assert widget.draw("!") == "firstsecond!"
+    assert panel.draw("!") == "first!"
+  finally:
+    for p in items:
+      sys.modules.pop("zerog_" + p["manifest"], None)
+    sys.modules.pop("openpilot.panel", None)
+    vars(openpilot).pop("panel", None)
+    hooks.load.cache_clear()
+
+
+def test_async_failures_and_cancellation():
+  import asyncio
+  from unittest.mock import AsyncMock
+
+  async def broken(next_call, settings):
+    await next_call()
+    await next_call()
+
+  async def suppress(next_call, settings):
+    try:
+      await next_call()
+    except (ValueError, asyncio.CancelledError):
+      return False
+
+  original = AsyncMock(return_value=42)
+  assert asyncio.run(hooks.wrap_async(original, broken, {}, "test")()) == 42
+  original.assert_awaited_once()
+  for error in (ValueError, asyncio.CancelledError):
+    original = AsyncMock(side_effect=error)
+    with pytest.raises(error):
+      asyncio.run(hooks.wrap_async(original, suppress, {}, "test")())
+    original.assert_awaited_once()

@@ -166,7 +166,7 @@ def check_revision(git, target, root=None):
     elif item.get("combined") and api.get("CombinedPorts") != 1:
       reason, paths = "This release cannot start a combined ZeroG build", []
     elif item["kind"] == "Port" and "port" in item:
-      if item["port"].get("hooks") and api.get("Hooks") != item["port"]["hooks"]:
+      if item["port"].get("hooks") and api.get("Hooks" if item["port"]["hooks"] == 1 else "Hooks2") != 1:
         reason, paths = "This release does not support runtime hooks", []
       elif item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
         reason, paths = "This release does not support the radar plugin API", []

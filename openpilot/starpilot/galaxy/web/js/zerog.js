@@ -82,7 +82,7 @@ const PAGE_SIZE = 24
 export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview },
   props: { unauthorized: Function, settingsOnly: Boolean },
-  data: () => ({ expandedKey: null, tab: "Browse", host: "github", refText: "", search: "", filter: "All", selected: "", pending: null,
+  data: () => ({ expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", selected: "", pending: null,
     buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
@@ -116,6 +116,19 @@ export const ZeroGPage = {
         [p.name, p.author, p.project, p.description, ...p.vehicles].join(" ").toLowerCase().includes(query))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     },
+    hookOrder() {
+      const pkg = this.current && this.installed(this.current)
+      if (!pkg?.port?.hooks || pkg.manifest !== this.current.manifest) return []
+      return Object.keys(pkg.port.targets).map(target => {
+        const chain = this.state.installed.filter(item => {
+          const rule = item.port?.targets?.[target]
+          return item.enabled && rule && !item.skippedHooks?.includes(target) && (!rule.when || item.settingValues?.[rule.when])
+        }).reverse().sort((a, b) => (b.port.targets[target].priority || 0) - (a.port.targets[target].priority || 0))
+        const status = pkg.skippedHooks?.includes(target) ? "Unavailable on this release" : !chain.includes(pkg) ? "Off" : ""
+        return { target, status, order: chain.map(item => item.name) }
+      })
+    },
+    currentSource() { return this.state.sources.find(s => s.id === this.current?.source) },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
     locked() { return !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
@@ -155,7 +168,16 @@ export const ZeroGPage = {
     },
     installed(p) { return this.state.installed.find(i => this.key(i) === this.key(p)) },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
+    reconnect(source) {
+      this.open("Sources")
+      this.host = source.host
+      this.refText = source.project + "@" + source.branch
+      this.privateRepo = true
+      if (this.$refs.pat) this.$refs.pat.value = ""
+      this.$nextTick(() => this.$refs.pat?.focus())
+    },
     open(tab) {
+      this.privateRepo = false
       this.shareLink = this.message = this.sourceFilter = this.search = this.selected = ""
       this.tab = tab
       this.filter = "All"
@@ -204,6 +226,13 @@ export const ZeroGPage = {
     },
     find() {
       const ref = this.refText.trim()
+      if (this.privateRepo) {
+        if (!this.state.local || !this.$refs.pat) return
+        const token = this.$refs.pat.value.trim()
+        this.$refs.pat.value = ""
+        if (ref.includes("#zerog=")) { this.error = "Enter the private repo as owner/repo@branch."; return }
+        return this.run("inspect", {host: this.host, ref, token})
+      }
       if (!ref.includes("#zerog=")) return this.run("inspect", {host: this.host, ref})
       if (this.review(ref)) return
       const m = ref.match(/^https:\/\/(github|gitlab)\.com\/([A-Za-z0-9_.\/-]+?)\/(-\/)?tree\/([a-f0-9]{40})\/modules\/([A-Za-z0-9_.-]+)#zerog=([A-Za-z0-9_.%-]+)$/)
@@ -275,6 +304,7 @@ export const ZeroGPage = {
           const sources = [{ default: true, name: "ZeroG catalog" }, ...this.sources.filter(s => !s.default)]
           const failed = []
           for (const [index, source] of sources.entries()) {
+            if (source.private && !source.connected) { failed.push(source.project + " (reconnect)"); continue }
             this.progress = "Checking " + (index + 1) + " of " + sources.length + " · " + source.name
             try {
               const data = source.default ? await this.requestState("refreshStore") : await this.requestState("refresh", { source: source.id })
@@ -372,11 +402,18 @@ export const ZeroGPage = {
       <template v-else-if="tab === 'Sources'">
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
-          <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
+          <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="if(host!==item) privateRepo=false;host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
           <label>Username, username/branch, repo URL or package link<input required maxlength="680" v-model="refText" class="gx-field" placeholder="firestar5683/main" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label v-if="state.local"><input type="checkbox" v-model="privateRepo"> Private repository</label>
+          <p v-else>Connect directly to Galaxy to add a private repo.</p>
+          <template v-if="privateRepo && state.local">
+            <GxNotice tone="warn" title="Use a network you trust">Local Galaxy uses HTTP. Use your own hotspot or a secure tunnel. Only use a short-lived, read-only token. Installed modules can access device data.</GxNotice>
+            <label>{{host==='github'?'GitHub':'GitLab'}} personal access token<input ref="pat" type="password" required maxlength="512" class="gx-field" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+            <p>{{host==='github'?'Select just this repo and grant Contents read access.':'Use read_api. Prefer a project token for just this repo.'}} Galaxy remembers the token for this session only. The catalog and installed files stay on the device.</p>
+          </template>
           <div class="zg-row"><button class="gx-btn" :disabled="locked || !refText.trim()">Find packages</button>
-          <button type="button" class="gx-btn gx-btn--text" @click="host='github';refText='firestar5683/main'">Use Firestar’s repo</button></div>
-          <p>Only add public repos from people you trust. For a beta branch, enter username/beta and turn on Show betas in Browse.</p>
+          <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/main'">Use Firestar’s repo</button></div>
+          <p>Only add repos from people you trust. For a beta branch, enter username/beta and turn on Show betas in Browse.</p>
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
         <div class="zg-head zg-wrap"><h2>Your sources</h2>
@@ -384,7 +421,11 @@ export const ZeroGPage = {
         </div>
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host}}.com/{{s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
-          <div class="zg-row"><button v-if="s.project" class="gx-btn gx-btn--tonal" :disabled="locked" @click="s.default ? run('refreshStore') : run('refresh',{source:s.id})">Check for updates</button>
+          <p v-if="s.private"><i class="bi bi-lock" aria-hidden="true"></i> Private · {{s.connected ? 'Connected for this session' : 'Reconnect to download updates'}}</p>
+          <div class="zg-row">
+          <button v-if="s.private && state.local" class="gx-btn gx-btn--tonal" :disabled="locked" @click="reconnect(s)">{{s.connected?'Replace token':'Reconnect'}}</button>
+          <button v-if="s.connected" class="gx-btn gx-btn--text" :disabled="locked" @click="run('disconnect',{source:s.id})">Forget token</button>
+          <button v-if="s.project && (!s.private || s.connected)" class="gx-btn gx-btn--tonal" :disabled="locked" @click="s.default ? run('refreshStore') : run('refresh',{source:s.id})">Check for updates</button>
           <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('remove',{source:s.id,name:s.name})">Remove</button></div>
         </div>
       </template>
@@ -431,20 +472,30 @@ export const ZeroGPage = {
           <strong class="zg-good" v-else-if="available(current) && current.kind !== 'Source' && current.kind !== 'Port'"><i aria-hidden="true" class="bi bi-check-circle"></i> {{current.vehicles.length?'Matches this vehicle':'All vehicles'}}</strong>
           <GxNotice v-else-if="current.kind!=='Port'">{{current.kind === 'Source' ? 'Source package. Review and build separately before deployment.' : 'Vehicle match required.'}}</GxNotice>
           <div class="zg-row">
-            <button v-if="current.kind !== 'Source' && (!installed(current) || installed(current).version !== current.version)" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
+            <button v-if="currentSource?.private && !currentSource.connected && state.local && (!installed(current) || installed(current).version !== current.version)" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
+            <button v-else-if="current.kind !== 'Source' && (!installed(current) || installed(current).version !== current.version)" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
             <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
             <template v-if="installed(current)">
               <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
               <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">{{current.port?.hooks ? 'Recheck hooks' : current.port?.radar ? 'Recheck radar' : current.port?.system ? 'Rebuild system' : 'Rebuild Panda'}}</button>
               <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('uninstall',current)">Uninstall</button>
             </template>
-            <button class="gx-btn gx-btn--tonal" @click="share(current)"><i class="bi bi-share" aria-hidden="true"></i> Share package</button>
+            <button v-if="!currentSource?.private" class="gx-btn gx-btn--tonal" @click="share(current)"><i class="bi bi-share" aria-hidden="true"></i> Share package</button>
             <a class="gx-btn gx-btn--tonal" :href="current.url" rel="noopener noreferrer" target="_blank">View source <i aria-hidden="true" class="bi bi-box-arrow-up-right"></i></a>
           </div>
           <label v-if="shareLink">Package link<input readonly class="gx-field" :value="shareLink" @focus="$event.target.select()"></label>
           <code v-if="current.kind==='Port' && state.native?.panda">Last Panda build · {{state.native.panda}}</code>
           <a v-if="['Vehicle','Port'].includes(current.kind) && current.port?.platforms.length !== 0 && installed(current)?.enabled" class="gx-btn gx-btn--tonal" href="#/settings/vehicle">Open Vehicle Settings</a>
           <dl><dt>Vehicles</dt><dd>{{['Vehicle','Port'].includes(current.kind)?'See release notes':current.vehicles.join(', ') || 'All'}}</dd><dt>Access</dt><dd>{{current.changes.join(', ')}}</dd><dt>Download</dt><dd>{{Math.ceil(current.size/1024)}} KB</dd></dl>
+          <details v-if="hookOrder.length" :open="hookOrder.some(row => row.status || row.order.length > 1)">
+            <summary>Hook order on next start</summary>
+            <p>First in line runs first. Each module decides whether to call the next one.</p>
+            <div v-for="row in hookOrder" :key="row.target">
+              <code>{{row.target}}</code>
+              <strong v-if="row.status">{{current.name}} · {{row.status}}</strong>
+              <p v-if="row.order.length">{{row.order.join(' → ')}}</p>
+            </div>
+          </details>
           <details><summary>Source changes · {{current.files.length + (current.deleted?.length || 0)}}</summary><code v-for="f in current.files" :key="f.path">{{f.path}} · {{f.sha256.slice(0,10)}}</code><code v-for="path in current.deleted" :key="path">Delete {{path}}</code><code v-for="(sha,path) in current.requires" :key="path">Requires {{path}} · {{sha.slice(0,10)}}</code></details>
           <details v-if="current.notes"><summary>Release notes</summary><p>{{current.notes}}</p></details>
         </article>
