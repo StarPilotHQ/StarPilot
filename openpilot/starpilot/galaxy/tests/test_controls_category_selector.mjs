@@ -212,6 +212,9 @@ picker.selected = 'cameras'
 ControlsCategorySelector.watch.selected.call(picker)
 assert.equal(frames.size, 0)
 assert.equal(at(), 'cameras')
+assert.equal(picker.browsing, true, 'settling on a new page keeps the wheel available')
+picker.close()
+assert.equal(picker.browsing, false, 'closing the wheel restores the shortcut bar')
 picker.disabled = true
 picker.step(1)
 assert.equal(frames.size, 0)

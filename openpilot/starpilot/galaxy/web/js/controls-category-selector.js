@@ -20,7 +20,7 @@ export const ControlsCategorySelector = {
     disabled: Boolean,
   },
   emits: ['select', 'edit'],
-  data: () => ({ open: false, highlighted: 0, position: 0, velocity: 0, target: 0, frame: null,
+  data: () => ({ open: false, browsing: false, highlighted: 0, position: 0, velocity: 0, target: 0, frame: null,
     frameTime: null, mode: 'idle', gesture: null, suppressClick: false, focusOnCommit: false, settledAt: 0, stepSize: 124 }),
   computed: {
     chosen() { return this.categories.some(category => category.id === this.selected) },
@@ -46,7 +46,7 @@ export const ControlsCategorySelector = {
     this.target = this.position
   },
   mounted() {
-    this.outsidePointer = event => { if (this.open && !this.$refs.picker?.contains(event.target)) this.open = false }
+    this.outsidePointer = event => { if ((this.open || this.browsing) && !this.$refs.picker?.contains(event.target)) this.close() }
     document.addEventListener('pointerdown', this.outsidePointer, true)
   },
   beforeUnmount() { this.stopMotion(); document.removeEventListener('pointerdown', this.outsidePointer, true) },
@@ -112,7 +112,11 @@ export const ControlsCategorySelector = {
       this.schedule()
     },
     choose(index) { this.animateTo(this.nearestSlot(index)) },
-    step(direction, focus = false) { this.focusOnCommit = focus; this.animateTo(this.centerSlot + direction) },
+    step(direction, focus = false) { this.browsing = true; this.focusOnCommit = focus; this.animateTo(this.centerSlot + direction) },
+    close() {
+      this.open = this.browsing = false
+      this.syncSelection()
+    },
     itemStyle(offset) {
       const distance = Math.abs(offset)
       return { transform: `translate(-50%, -50%) translateX(${offset * this.stepSize}px) scale(${Math.max(0.76, 1 - distance * 0.09)})`,
@@ -128,7 +132,7 @@ export const ControlsCategorySelector = {
     activate(item) {
       if (this.disabled) return
       if (this.mode === 'idle' && item.slot === this.centerSlot) this.toggle()
-      else this.animateTo(item.slot)
+      else { this.browsing = true; this.animateTo(item.slot) }
     },
     suppressPointerClick(event) {
       if (!this.suppressClick) return
@@ -164,7 +168,7 @@ export const ControlsCategorySelector = {
       start.travel = Math.max(start.travel, Math.hypot(dx, dy))
       if (!start.axis && Math.max(Math.abs(dx), Math.abs(dy)) > DRAG_TRAVEL) {
         start.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
-        if (start.axis === 'x') this.open = false
+        if (start.axis === 'x') { this.browsing = true; this.open = false }
         event.currentTarget.setPointerCapture?.(event.pointerId)
       }
       if (start.axis === 'x') { this.position = start.position - dx / this.stepSize; this.sample(event) }
@@ -179,6 +183,7 @@ export const ControlsCategorySelector = {
       const dx = event.clientX - start.x, dy = event.clientY - start.y
       const horizontal = start.axis === 'x' || (!start.axis && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > DRAG_TRAVEL)
       if (horizontal) {
+        this.browsing = true
         this.position = start.position - dx / this.stepSize
         this.sample(event)
         const first = start.samples[0], last = start.samples.at(-1)
@@ -195,7 +200,7 @@ export const ControlsCategorySelector = {
       } else {
         this.gesture = null
         const tapped = !start.axis && Math.max(Math.abs(dx), Math.abs(dy)) <= DRAG_TRAVEL
-        if (tapped && start.offset && !start.spinning) { this.animateTo(start.target + start.offset); return }
+        if (tapped && start.offset && !start.spinning) { this.browsing = true; this.animateTo(start.target + start.offset); return }
         if (start.caught) { this.animateTo(start.target); return }
         this.mode = 'idle'
         const elsewhere = this.categories[this.centerIndex].id !== this.selected
@@ -211,7 +216,7 @@ export const ControlsCategorySelector = {
       else this.syncSelection()
     },
     listKey(event) {
-      if (event.key === 'Escape') { event.preventDefault(); this.open = false; this.focusCenter(); return }
+      if (event.key === 'Escape') { event.preventDefault(); this.close(); this.focusCenter(); return }
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.pick(this.highlighted); return }
       const rows = Math.ceil(this.categories.length / 2)
       const across = event.key === 'ArrowRight' ? this.highlighted + rows : event.key === 'ArrowLeft' ? this.highlighted - rows : null
@@ -230,13 +235,16 @@ export const ControlsCategorySelector = {
     revealHighlighted() {
       this.$nextTick(() => this.$refs.list?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'nearest' }))
     },
-    pick(index) { this.focusOnCommit = true; this.choose(index) },
+    pick(index) { this.browsing = false; this.focusOnCommit = true; this.choose(index) },
   },
   template: `<div ref="picker" class="gx-category-picker" :class="{ 'gx-category-picker--idle': !chosen }" :inert="disabled">
-    <slot v-if="!open && mode === 'idle'" :toggle="toggle"></slot>
+    <slot v-if="!open && !browsing && mode === 'idle'" :toggle="toggle"></slot>
     <button v-if="$slots.default && open" type="button" class="gx-icon-btn gx-bar-edit" title="Edit navigation shortcuts"
-      aria-label="Edit navigation shortcuts" @click="open = false; $emit('edit')"><i class="bi bi-pencil" aria-hidden="true"></i></button>
-    <div v-if="!$slots.default || open || mode !== 'idle'" ref="wheel" class="gx-category-picker__wheel" role="group" aria-label="Settings categories"
+      aria-label="Edit navigation shortcuts" @click="close(); $emit('edit')"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+    <button v-else-if="$slots.default && browsing" type="button" class="gx-icon-btn gx-bar-edit" aria-label="Close categories"
+      @click="close(); focusCenter()"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    <div v-if="!$slots.default || open || browsing || mode !== 'idle'" ref="wheel" class="gx-category-picker__wheel" role="group" aria-label="Settings categories"
+      @keydown.esc.prevent="close(); focusCenter()"
       @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel" @mousedown.prevent @click.capture="suppressPointerClick">
       <button v-for="item in neighbors" :key="item.slot" type="button" class="gx-category-picker__item"
         :style="itemStyle(item.offset)" :disabled="disabled" :data-center="item.slot === centerSlot"

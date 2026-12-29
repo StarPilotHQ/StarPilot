@@ -5,6 +5,7 @@ import { haptic } from "./haptics.js"
 export const BarShortcuts = {
   props: { destinations: Array, current: String },
   emits: ["go", "edit", "more"],
+  data: () => ({ previous: false, next: false }),
   computed: {
     items() { return barItems(this.destinations) },
     strips() {
@@ -20,14 +21,29 @@ export const BarShortcuts = {
       return match || (this.current.startsWith("/controls/") && this.items.find(item => item.path === "/settings"))
     },
   },
-  mounted() { this.revealActive() },
+  mounted() {
+    this.revealActive()
+    this.resize = new ResizeObserver(() => this.updateEdges())
+    this.resize.observe(this.$el)
+  },
   watch: {
     active: { flush: "post", handler() { this.revealActive() } },
     strips: { flush: "post", handler() { this.revealActive() } },
   },
-  beforeUnmount() { this.cancel() },
+  beforeUnmount() { this.resize.disconnect(); this.cancel() },
   methods: {
+    updateEdges() {
+      const strip = this.$el.querySelector('.gx-bar-strip')
+      this.previous = !!strip && strip.scrollLeft > 1
+      this.next = !!strip && strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1
+    },
+    scrollByItem(direction) {
+      const strip = this.$el.querySelector('.gx-bar-strip')
+      strip.scrollBy({ left: direction * strip.firstElementChild.offsetWidth,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    },
     revealActive() {
+      this.updateEdges()
       const strip = this.$el.querySelector('.gx-bar-strip')
       const button = strip?.querySelector('[aria-current]')
       if (!button) return
@@ -59,7 +75,10 @@ export const BarShortcuts = {
     },
   },
   template: `<div class="gx-bar-links">
-    <div v-for="strip in strips" :key="strip.fixed ? 'fixed' : 'moving'"
+    <template v-for="strip in strips" :key="strip.fixed ? 'fixed' : 'moving'">
+    <button v-if="strip.items.length > strip.slots" type="button" class="gx-bar-arrow" :disabled="!previous"
+      aria-label="Previous shortcut" @click="scrollByItem(-1)"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+    <div @scroll.passive="updateEdges"
       :class="strip.fixed ? 'gx-bar-fixed' : ['gx-bar-strip', { 'gx-bar-strip--scroll': strip.items.length > strip.slots }]"
       :style="{ '--slots': strip.slots }">
       <button v-for="item in strip.items" :key="item.path" type="button" :title="item.name"
@@ -70,6 +89,9 @@ export const BarShortcuts = {
         <span>{{ item.path === '/settings' ? 'Toggles' : item.short }}</span>
       </button>
     </div>
+    <button v-if="strip.items.length > strip.slots" type="button" class="gx-bar-arrow" :disabled="!next"
+      aria-label="Next shortcut" @click="scrollByItem(1)"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+    </template>
     <button type="button" class="gx-bar-more" aria-haspopup="listbox" aria-label="More"
       :aria-current="!active && current !== '/' ? 'location' : null" @click="$emit('more')">
       <i class="bi bi-three-dots" aria-hidden="true"></i><span>More</span>

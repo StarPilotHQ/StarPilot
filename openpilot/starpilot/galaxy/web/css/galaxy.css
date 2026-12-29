@@ -5153,6 +5153,17 @@
   transition: color var(--motion-base), background-color var(--motion-base), transform var(--motion-fast);
 }
 .gx-bar-links button i { font-size: 1.15rem; line-height: 1; }
+@media (max-width: 360px) {
+  .gx-bar-strip--scroll button { padding-inline: 0; }
+}
+.gx-bar-links .gx-bar-arrow {
+  position: relative; flex: 0 0 clamp(12px, 4vw, 22px); padding: 0; color: var(--primary);
+  transition: opacity var(--motion-fast);
+}
+.gx-bar-arrow::after { content: ""; position: absolute; inset: 0 -5px; }
+.gx-bar-links .gx-bar-arrow i { font-size: .85rem; filter: drop-shadow(0 0 4px var(--primary-glow)); }
+.gx-bar-arrow i::before { -webkit-text-stroke: 1px; }
+.gx-bar-links .gx-bar-arrow:disabled { opacity: 0; pointer-events: none; }
 .gx-bar-links button span {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   font-size: .68rem; line-height: 1.05; font-weight: 600; max-width: 100%; overflow: hidden;
