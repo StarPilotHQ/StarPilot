@@ -544,8 +544,10 @@ def test_ev6_hda1_earlier_shallow_response_only_at_road_speeds(speed, direction)
     return policy.feedforward_context(target, target, 0., 0., speed) / scale
 
   step(0.)
-  for _ in range(15):
+  for frame in range(15):
     response = direction * step(direction * .3)
+    if speed == 19. and frame == 5:
+      assert direction * policy.ev6_road_path.x > .15
   if speed == 14.:
     assert response == pytest.approx(.3)
   else:

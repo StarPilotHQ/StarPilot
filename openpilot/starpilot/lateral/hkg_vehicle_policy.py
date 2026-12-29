@@ -82,7 +82,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_active = False
     self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
     self.ev6_curve_relief = 0.
-    self.ev6_road_path = FirstOrderFilter(0., .14, parent.dt, initialized=False) if ev6_hda1 else None
+    self.ev6_road_path = FirstOrderFilter(0., .06, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
