@@ -73,24 +73,30 @@ class HyundaiECUStartup:
   def _disable(self, can_recv, can_send, *, bus, addr, com_cont_req):
     self.disable_response = None
     self.conditions_rejected = False
-    # Do not retry the parked MQ4 request with stale gear, cruise or control samples.
-    sorento = self.cp.carFingerprint == CAR.KIA_SORENTO_2024 and com_cont_req == b'\x28\x01\xf1'
-    started = time.monotonic() if sorento else 0.0
-    for _ in range(1 if sorento else 10):
+    # The parked selective handoff has a 50 ms source budget, including the session exchange.
+    hybrid = self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and com_cont_req == b'\x28\x01\xf1'
+    bounded = hybrid or (self.cp.carFingerprint == CAR.KIA_SORENTO_2024 and com_cont_req == b'\x28\x01\xf1')
+    started = time.monotonic() if bounded else 0.0
+    for _ in range(1 if bounded else 10):
       try:
         session = self._query(can_send, can_recv, bus, [(addr, None)], [b"\x10\x03"], [b"\x50\x03"])
         session_replies = session.get_data(.1)
-        if sorento:
+        if bounded:
           payload = session_replies.get((addr, None))
           if (payload is None or len(payload) not in (0, 4) or time.monotonic() - started > .05 or
               self.admission is None or self.admission() is not True):
+            if hybrid:
+              self.disable_response = 'session_unconfirmed'
+            return False
+          if hybrid and not self.sources_current(self.ci, time.clock_gettime_ns(time.CLOCK_BOOTTIME)):
+            self.disable_response = 'stale_session_sources'
             return False
         if not session_replies:
           time.sleep(.1)
           continue
         # Match sunnypilot carnival-2025 on the gas ADAS session response.
         # Only the inter-request delay changes. Still wait for a refusal.
-        if not sorento and not (self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and bus == 1 and addr == 0x730 and
+        if not bounded and not (self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and bus == 1 and addr == 0x730 and
                                 self.cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4) and
                                 session_replies == {(addr, None): b"\x00\x32\x01\xf4"}):
           time.sleep(.05)
@@ -111,7 +117,7 @@ class HyundaiECUStartup:
             return False
         return True
       except Exception:
-        if self.disable_attempted:
+        if hybrid or self.disable_attempted:
           return False
         time.sleep(.1)
     return False

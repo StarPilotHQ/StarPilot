@@ -79,7 +79,7 @@ class CarnivalLocalCan:
     self.rear_ns = 0
     self.ack_ns = ack_ns
     self.conflict = False
-    self.frozen = False
+    self.frozen_addr: int | None = None
     self.stock_scc_ns = 0
     self.last = {}
     self.valid = {}
@@ -96,7 +96,7 @@ class CarnivalLocalCan:
                    int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data)))
           advancing = valid and self.rear_counter is not None and data[2] == (self.rear_counter + 1) % 256
           if self.ack_ns and (not valid or (self.rear_counter is not None and not advancing)):
-            self.frozen = True
+            self.frozen_addr = addr
           self.rear_ns = stamp if advancing else 0
           self.rear_counter = data[2] if valid else None
         if not self.ack_ns and bus == 1 and addr == 0x1A0:
@@ -121,7 +121,7 @@ class CarnivalLocalCan:
           self.valid.pop(addr, None)
           continue
         if self.ack_ns and body == data and stamp > previous:
-          self.frozen = True
+          self.frozen_addr = addr
         self.last[addr] = (stamp, data)
         if (body and data[2] == (body[2] + 1) % 256 and stamp - previous <= age and
             (addr != 0x500 or stamp - previous >= 150_000_000)):
@@ -186,6 +186,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
                                   label='Ordinary HDA-II LONG', clock=clock, keeper_factory=keeper_factory)
     self.stock_cp = stock_copy(cp)
     self.stock_monitor = None
+    self.carnival_failure = None
     self.sorento = sorento_mes_long(cp)
     self.carnival_can = CarnivalLocalCan(require_rear=self.sorento) if carnival_local_can(cp) else None
 
@@ -227,8 +228,10 @@ class GenericHDA2Startup(RadarHDA2Startup):
     elif self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and self.cp.deprecated.enableBsm:
       rear_ns = self.ci.can_parsers[Bus.pt].ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"]
       rear_lost = rear_ns > now_ns or now_ns - max(local.ack_ns, rear_ns) > 100_000_000
-    if (rear_lost or local.conflict or local.frozen or not 0 <= now_ns - local.ack_ns <= 500_000_000 or
-        any(now_ns - local.last.get(addr, (local.ack_ns, b''))[0] > age for addr, (_, age) in local.streams.items()) or
+    expired = next((addr for addr, (_, age) in local.streams.items()
+                    if now_ns - local.last.get(addr, (local.ack_ns, b''))[0] > age), None)
+    if (rear_lost or local.conflict or local.frozen_addr is not None or expired is not None or
+        not 0 <= now_ns - local.ack_ns <= 500_000_000 or
         (self.sorento and (state.accFaulted or state.cruiseState.enabled)) or
         not state.standstill or state.gearShifter != CarState.GearShifter.park):
       self.outcome = Outcome.ABORT_UNCERTAIN
@@ -237,9 +240,17 @@ class GenericHDA2Startup(RadarHDA2Startup):
         self._restore()
       except Exception:
         self.restored = False
-      self._wait_for_stock(self.ci)
+      self._wait_for_stock(self.ci, now_ns=now_ns, expired=expired)
 
-  def _wait_for_stock(self, ci):
+  def _wait_for_stock(self, ci, *, now_ns=0, expired=None):
+    local = self.carnival_can
+    if local is not None and self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+      # Preserve the rejected transaction across the onroad restart. Never use it for admission.
+      self.carnival_failure = {
+        "response": self.disable_response, "restored": self.restored, "conflict": local.conflict,
+        "frozen": local.frozen_addr, "expired": expired, "parked": ci.CS.out.standstill and ci.CS.out.gearShifter == CarState.GearShifter.park,
+        "after_ack_ms": (now_ns - local.ack_ns) // 1_000_000 if local.ack_ns else None,
+      }
     self.outcome = Outcome.STOCK_RESTART_PENDING
     self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     self.stock_monitor = type(ci)(self.stock_cp)
@@ -333,7 +344,8 @@ class GenericHDA2Startup(RadarHDA2Startup):
         restored = False
       # A negative reply is not evidence of restored stock control. Never
       # reuse the published LONG configuration for a factory cruise session.
-      fallback = self.sorento or (self.disable_attempted and (self.conditions_rejected or selective_failed) and carnival_long(ci.CP))
+      fallback = (self.sorento or (selective_failed and self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN) or
+                  (self.disable_attempted and (self.conditions_rejected or selective_failed) and carnival_long(ci.CP)))
       if fallback and ci.CS.out.gearShifter == CarState.GearShifter.park and ci.CS.out.standstill:
         self._wait_for_stock(ci)
         return

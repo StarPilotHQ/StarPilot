@@ -201,6 +201,8 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
       if scenario == "native_mode":
         native.set_alternative_experience(card.CP.alternativeExperience)
         assert native.set_safety_hooks(int(config.safetyModel.raw), int(config.safetyParam)) == 0
+      if scenario == "selective_aged_scc":
+        startup.carnival_can.stock_scc_ns = now[0] - 35_000_000
       update_sm(card, command, stale=scenario == "stale_control")
       card.controls_update(state, command, initialize_only=True)
       assert not requests and not muted[0] and not card.ci_initialized
@@ -257,9 +259,11 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
         assert startup.restored == (scenario not in ("restore_failure", "parked_refusal"))
         return
       card.controls_update(state, command)
-      if scenario == "selective_late_session":
+      if scenario in ("selective_late_session", "selective_aged_scc"):
         assert [command for _, command in requests] == [b"\x10\x03", b"\x10\x01"]
         assert not startup.disable_attempted and startup.outcome is Outcome.STOCK_RESTART_PENDING
+        if platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+          assert startup.carnival_failure["response"] == ("session_unconfirmed" if scenario == "selective_late_session" else "stale_session_sources")
         assert not card.ci_initialized and not saved.get_bool("ControlsReady")
         return
       if selective:
@@ -301,6 +305,35 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
             assert tick == 706
           elif scenario == "selective_rear_loss":
             assert tick == 711
+          if platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+            failure = startup.carnival_failure
+            assert failure["frozen"] == (0x100 if scenario == "selective_frozen" else None)
+            assert failure["expired"] == (0x100 if scenario == "selective_missing" else None)
+            assert failure["conflict"] == (scenario == "selective_competing")
+            assert failure["restored"] == startup.restored
+            assert failure["parked"] == (scenario != "selective_shift")
+            if scenario == "selective_frozen":
+              from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
+              monitor = startup.stock_monitor
+              with patch.object(card, "state_update", return_value=(state, None)), patch.object(card, "state_publish"), \
+                   patch.object(card, "radar_publish"), patch.object(card, "radar_update"):
+                for tick in range(1, 556):
+                  now[0] += 10_000_000
+                  card._deferred_radar_can = [(now[0], source_frames(monitor, tick, parked=True) + local_traffic(tick))]
+                  update_sm(card, command)
+                  card._step()
+                  if saved.get_bool("OnroadCycleRequested"):
+                    break
+              assert tick >= 550 and saved.get_bool("OnroadCycleRequested") and saved.get_bool("AlphaLongitudinalEnabled")
+              try:
+                with patch("openpilot.common.swaglog.cloudlog.event") as event:
+                  fresh = CarInterface.get_params(platform, fp, fw, True, False, False)
+                  fresh.carFw = local_fw()
+                  fallback, requested = carnival_startup(fresh, True)
+                  assert not requested and fallback.pcmCruise
+                  event.assert_called_once_with("carnival_stock_fallback", reason="selective_takeover_unconfirmed", request_state=failure)
+              finally:
+                carnival_stock_hold().unlink(missing_ok=True)
           if scenario == "selective_negative":
             from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
             monitor = startup.stock_monitor
@@ -331,7 +364,7 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
         assert startup.outcome is Outcome.PENDING and card.CP.to_dict() == original_cp
         return
       assert [command for _, command in requests] == [b"\x10\x03", b"\x28\x01\xf1" if selective else b"\x28\x83\x01"]
-      assert requests[1][0] - requests[0][0] == (20_000_000 if platform in (CAR.KIA_CARNIVAL_2025, CAR.KIA_SORENTO_2024) else 70_000_000)
+      assert requests[1][0] - requests[0][0] == (20_000_000 if selective or platform == CAR.KIA_CARNIVAL_2025 else 70_000_000)
       assert muted[0] and card.ci_initialized and startup.outcome is Outcome.SENT_UNCONFIRMED
       assert startup.keeper.started and not startup.handed_off
       # No SCC while native is diagnostic, mismatched, or awaiting RX health.
@@ -506,6 +539,11 @@ def test_carnival_local_can_startup(platform, word, scenario):
 @pytest.mark.parametrize("platform,word", [(CAR.KIA_CARNIVAL_2025, 0x20B4), (CAR.KIA_SORENTO_2024, 0xB4)])
 def test_petrol_fbl6_requires_rear_warnings_before_takeover(platform, word):
   run_carnival_startup(platform, word, word | 0x800, "selective_rear_loss")
+
+
+@pytest.mark.parametrize("scenario", ("selective_late_session", "selective_aged_scc", "selective_shift", "selective_restore_failure"))
+def test_carnival_hybrid_parked_handoff(scenario):
+  run_carnival_startup(CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, 0x28B6, scenario)
 
 
 def test_gas_carnival_selective_firmware_pair():

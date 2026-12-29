@@ -1,5 +1,6 @@
 from openpilot.starpilot.gps.publisher import CarGpsPublisher
 #!/usr/bin/env python3
+import json
 import os
 import time
 import threading
@@ -1966,6 +1967,8 @@ class Car(VehicleKeepalive):
             cloudlog.exception("Cannot hold HDA II on stock cruise for this ignition")
             owner.stock_monitor = None
           else:
+            if getattr(owner, "carnival_failure", None):
+              self.carnival_request = json.dumps(owner.carnival_failure)
             if getattr(self, "carnival_request", None):
               try:
                 with carnival_stock_hold().open("r+") as hold:
