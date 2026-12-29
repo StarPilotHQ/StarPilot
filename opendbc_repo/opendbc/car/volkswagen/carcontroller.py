@@ -58,6 +58,9 @@ class CarController(CarControllerBase):
 
     self.apply_torque_last = 0
     self.next_aol_ldw_frame = 0
+    self.ldw_camera_warning_ns = 0
+    self.ldw_cluster_warning_ns = 0
+    self.keep_ldw_warning = False
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
@@ -67,6 +70,26 @@ class CarController(CarControllerBase):
     self.distance_bar_frame = 0
     self.gra_acc_counter_last = None
     self.hca_mitigation = HCAMitigation(self.CCP)
+
+  def observe_ldw_handoff(self, can_packets, cam):
+    # A zero-torque handoff can expose the camera's continuous Lane Assist warning.
+    # Repeatedly clearing it on the next owned HUD frame retriggers the cluster chime.
+    self.keep_ldw_warning = False
+    now = can_packets[-1][0] if can_packets else 0
+    stamp = cam.ts_nanos["ACC_06"]["ACC_Status_ACC"]
+    if cam.vl["ACC_06"]["ACC_Status_ACC"] != 7 or not 0 < stamp <= now < stamp + 100_000_000:
+      self.ldw_camera_warning_ns = self.ldw_cluster_warning_ns = 0
+      return
+    for ts, frames in can_packets:
+      for addr, data, src in frames:
+        if addr == 0x397 and len(data) == 8:
+          warning = (data[2] & 0xF) == self.CCP.LDW_MESSAGES["laneAssistUnavailChime"]
+          if src == self.CAN.cam:
+            self.ldw_camera_warning_ns = ts if warning else 0
+          elif src == self.CAN.pt + 128:
+            self.ldw_cluster_warning_ns = ts if warning else 0
+    # Require both the camera and a real Panda TX echo within two 10 Hz HUD periods.
+    self.keep_ldw_warning = all(0 < t <= now < t + 200_000_000 for t in (self.ldw_camera_warning_ns, self.ldw_cluster_warning_ns))
 
   def update(self, CC, CS, now_nanos):
     _projection = self.learning_projection_observer
@@ -201,6 +224,8 @@ class CarController(CarControllerBase):
       if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
           not (self.mqb_hud and self.mute_cluster_takeover)):
         hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
+      elif mqb_aol and self.CP.openpilotLongitudinalControl and self.keep_ldw_warning:
+        hud_alert = self.CCP.LDW_MESSAGES["laneAssistUnavailChime"]
       can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
                                                        CS.out.steeringPressed, hud_alert, hud_control))
     if hud_control.leadDistanceBars != self.lead_distance_bars_last:

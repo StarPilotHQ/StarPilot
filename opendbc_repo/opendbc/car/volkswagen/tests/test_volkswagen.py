@@ -370,6 +370,46 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
 
 
 class TestMqbEpsForwarding(unittest.TestCase):
+  def test_gateway_lane_warning_handoff(self):
+    for offset in (0, 4):
+      for alpha, aol in ((True, True), (False, True), (True, False)):
+        with self.subTest(offset=offset, alpha=alpha, aol=aol):
+          self.check_gateway_lane_warning_handoff(offset, alpha, aol)
+
+  def check_gateway_lane_warning_handoff(self, offset, alpha, aol):
+    fingerprint = {bus: {} for bus in range(8)}
+    fingerprint[offset][0xAD] = fingerprint[offset + 1][0xFD] = fingerprint[offset + 2][0x126] = 8
+    cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+    ci = CarInterface(cp)
+    if aol:
+      cp.safetyConfigs[-1].safetyParam |= 8
+      cp.alternativeExperience = 32
+    packer = CANPacker("vw_mqb")
+    control = structs.CarControl(latActive=True)
+    control.actuators.torque = .05
+
+    def hud(ms, camera, echo, alert="none", radar=7):
+      now = ms * 1_000_000
+      packets = [packer.make_can_msg("ACC_06", offset + 2, {"ACC_Status_ACC": radar})]
+      for bus, text in ((offset + 2, camera), (offset + 128, echo)):
+        if text is not None:
+          packets.append(packer.make_can_msg("LDW_02", bus, {"LDW_Texte": text}))
+      state = ci.update([(now, packets)])
+      self.assertFalse(state.accFaulted)
+      control.hudControl.visualAlert = alert
+      ci.CC.frame = ms // 10
+      _, sent = ci.apply(control.as_reader(), now)
+      return next(dat[2] & 15 for addr, dat, bus in sent if addr == 0x397 and bus == offset)
+
+    self.assertEqual(hud(1000, 1, 0), 0)
+    self.assertEqual(hud(1100, 1, 1), int(alpha and aol))
+    self.assertEqual(hud(1200, 1, 1, "steerRequired"), 8)
+    self.assertEqual(hud(1300, 0, 1), 0)
+    self.assertEqual(hud(1400, 1, 1, radar=2), 0)
+    self.assertEqual(hud(1500, 1, 1), int(alpha and aol))
+    self.assertEqual(hud(1700, None, 1), 0)
+    self.assertEqual(hud(1900, 1, None), 0)
+
   def test_mqb_hud_resumes_on_first_owned_steering_frame(self):
     for alpha in (False, True):
       for aol in (False, True):
