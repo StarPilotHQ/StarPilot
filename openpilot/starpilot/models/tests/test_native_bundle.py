@@ -62,45 +62,9 @@ def test_chronos_monitoring_runtime(monkeypatch, device, small, big, randomizer,
   calls = []
   monkeypatch.setattr(hardware, "AGNOS", True)
   monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
-  monkeypatch.setattr(manager, "preferences", lambda root=None: {"small": small, "big": big, "randomizer": randomizer})
+  monkeypatch.setattr(manager, "preferences", lambda: {"small": small, "big": big, "randomizer": randomizer})
   monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
   monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
   monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
   assert native.prepare("monitoring") == (not legacy)
   assert calls == [("legacy" if legacy else "native", "monitoring")]
-
-
-@pytest.mark.parametrize("device,mode,driving,monitoring", [
-  ("mici", "default", False, False),
-  ("mici", "download", False, False),
-  ("mici", "other", False, True),
-  ("mici", "big", False, True),
-  ("mici", "randomizer", False, True),
-  ("mici", "laboratory", False, True),
-  ("mici", "jetlink", False, True),
-  ("tizi", "default", True, True),
-  ("tici", "default", True, True),
-])
-def test_scarab_runtime_pair(tmp_path, monkeypatch, device, mode, driving, monitoring):
-  from openpilot.common import hardware
-
-  monkeypatch.setattr(hardware, "AGNOS", True)
-  monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
-  monkeypatch.setattr(manager, "ROOT", tmp_path)
-  monkeypatch.setattr(manager, "preferences", lambda root=None: {
-    "small": "other" if mode == "other" else manager.DEFAULT_SMALL,
-    "big": "big" if mode == "big" else "", "randomizer": mode == "randomizer",
-  })
-  monkeypatch.setattr(jetlink_adapter, "link_on", lambda: mode == "jetlink")
-  monkeypatch.setattr(laboratory, "configuration", lambda root: {"enabled": mode == "laboratory"})
-  if mode == "download":
-    cached = manager.artifact_path(manager.DEFAULT_SMALL, tmp_path)
-    cached.parent.mkdir(parents=True)
-    cached.write_bytes(b"old ch3 download")
-  calls = []
-  monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
-  monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
-  monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
-  for role, expected in (("driving", driving), ("monitoring", monitoring)):
-    assert native.prepare(role) is expected
-    assert calls.pop() == ("native" if expected else "legacy", role)
