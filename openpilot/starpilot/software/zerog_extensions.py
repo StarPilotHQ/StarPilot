@@ -271,6 +271,7 @@ def check(item, directory, source):
 
 def stage(items, dest, source, env, run, allowed):
   import sys
+  from openpilot.starpilot.software import zerog_compat
   path = dest / DIRECTORY
   path.mkdir(exist_ok=True)
   index = {}
@@ -279,7 +280,8 @@ def stage(items, dest, source, env, run, allowed):
     require(key not in index, "Two sources contain the same extension. Enable one copy.")
     directory = dest / location(key)
     directory.mkdir(exist_ok=True)
-    index[key] = check(item, directory, source)
+    with zerog_compat.checking(item):
+      index[key] = check(item, directory, source)
   (path / "index.json").write_text(json.dumps(index, sort_keys=True))
   if any(spec(i).get("bindings") or any(v["surface"] in ("home", "road") for v in spec(i).get("views", [])) for i in items):
     (path / "hooks").touch()

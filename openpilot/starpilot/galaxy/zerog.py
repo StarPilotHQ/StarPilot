@@ -1042,7 +1042,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
   finally:
     try:
       if cleanup:
-        clean(root, read_state(root))
+        # The updater may be building a slot that isn't in state.json yet.
+        with compat.exclusive(Invalid):
+          clean(root, read_state(root))
     except (OSError, TypeError, ValueError, KeyError):
       pass
     finally:

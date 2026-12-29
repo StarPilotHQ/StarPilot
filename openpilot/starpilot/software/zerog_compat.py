@@ -19,6 +19,22 @@ BRAND = "openpilot/starpilot/ui/brand.py"
 REPO = Path(os.environ.get("STARPILOT_ZEROG_RELEASE") or Path(__file__).resolve().parents[3])
 
 
+class PackageConflict(ValueError):
+  def __init__(self, items, reason, path):
+    super().__init__(reason)
+    self.items = items
+    self.path = path
+
+
+@contextmanager
+def checking(*items, path=None):
+  # Preserve the source and package IDs. Different modules can edit the same file.
+  try:
+    yield
+  except ValueError as error:
+    raise PackageConflict(items, str(error), path) from error
+
+
 @contextmanager
 def exclusive(error):
   # Galaxy and fast checkout run in separate processes in the installed tree.
