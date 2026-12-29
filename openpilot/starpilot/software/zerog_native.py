@@ -214,7 +214,7 @@ def check_slot(root, item, *, repo=None, target=None):
   return folder
 
 
-def run_child(args, cwd, env, allowed, timeout, *, private=False):
+def run_child(args, cwd, env, allowed, timeout, *, private=False, diagnostics=None):
   with tempfile.TemporaryFile() as log:
     with subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as process:
       try:
@@ -228,7 +228,13 @@ def run_child(args, cwd, env, allowed, timeout, *, private=False):
           if private:
             raise ValueError("Module request failed")
           log.seek(max(0, log.tell() - 1024))
-          print(log.read().decode(errors="replace"), file=sys.stderr)
+          detail = log.read().decode(errors="replace")
+          print(detail, file=sys.stderr)
+          # Only surface diagnostics the parent prepared for this build.
+          if diagnostics and process.returncode == os.EX_DATAERR:
+            key = detail.rstrip().rpartition("\n")[2]
+            if key in diagnostics:
+              raise diagnostics[key]
           raise ValueError("Port checks or Panda build failed. The previous install is unchanged.")
       finally:
         if process.poll() is None:
@@ -523,12 +529,14 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
         files.setdefault(name, []).append((package, entry))
   require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
   # Each local action belongs to its original module, even when handlers share a filename.
-  handlers = files.get(zerog_system.MODULE_API, [])
-  if len(handlers) > 1:
-    require(len({i["id"] for i, _ in handlers}) == len(handlers), "Two Galaxy handlers use the same module ID")
-    del files[zerog_system.MODULE_API]
-    for package, entry in handlers:
-      files[zerog_system.handler_path(package["manifest"])] = [(package, entry)]
+  handlers = files.pop(zerog_system.MODULE_API, [])
+  require(len({i["id"] for i, _ in handlers}) == len(handlers), "Two Galaxy handlers use the same module ID")
+  diagnostics = {}
+  for package, entry in handlers:
+    path = zerog_system.handler_path(package["manifest"]) if len(handlers) > 1 else zerog_system.MODULE_API
+    files[path] = [(package, entry)]
+    reason = f'{package["name"]} needs a synchronous handle(action, data) function in module_api.py.'
+    diagnostics[path] = compat.PackageConflict([package], reason, zerog_system.MODULE_API)
   require(len(modes) <= 1, "Conflicting SafetyModel numbers. Register the modes in a combined release.")
   mode = next(iter(modes), None)
   rebuild = (rebuild and not system and not radars and not hooks and not extended) or bool(images)
@@ -582,7 +590,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
                   "Expected an append-only change")
           data = base + data[len(prefix):]
           require(hashlib.sha256(data).hexdigest() == pin["sha256"], "Unreviewed port merge")
-        with compat.checking(package, path=name):
+        with compat.checking(package, path=entry["path"] if name in diagnostics else name):
           validate_payload(name, data)
           policy.review(name, base, data)
           if name == registry.SCHEMA:
@@ -657,7 +665,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
       if system:
         expected = model if any(r.get("safetyMode") and r["dashcam"] == dashcam for r in rules) else None
         check.extend([changed, json.dumps(expected)])
-      run_child(check, dest, env, allowed, 45)
+      run_child(check, dest, env, allowed, 45, diagnostics=diagnostics)
     if rebuild:
       if images:
         deps = safety_dependencies(repo, head, work, allowed)
@@ -913,7 +921,13 @@ def confirm(root, slot, board_count=None):
 if __name__ == "__main__":
   if sys.argv[1] in ("check", "system"):
     system = sys.argv[1] == "system"
-    preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), system, json.loads(sys.argv[4]) if system else (), json.loads(sys.argv[5]) if system else None)
+    try:
+      preflight(json.loads(sys.argv[2]), json.loads(sys.argv[3]), system,
+                json.loads(sys.argv[4]) if system else (), json.loads(sys.argv[5]) if system else None)
+    except zerog_system.InvalidHandler as error:
+      sys.stdout.flush()
+      print(error, error.path, sep="\n", file=sys.stderr)
+      sys.exit(os.EX_DATAERR)
   elif sys.argv[1] == "safety":
     safety_tests(json.loads(sys.argv[2]), json.loads(sys.argv[3]) if len(sys.argv) > 3 else None)
   elif sys.argv[1] == "boot":

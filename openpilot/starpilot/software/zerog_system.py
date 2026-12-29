@@ -88,6 +88,42 @@ def check_replacement(path, original, proposed):
       raise ValueError("Keep ZeroG startup confirmation in manager")
 
 
+class InvalidHandler(ValueError):
+  def __init__(self, path):
+    super().__init__("Use a synchronous handle(action, data) function in module_api.py.")
+    self.path = path
+
+
+def check_handler_source(path, raw):
+  # Catch a plain definition in the catalog and before a full build. A decorator
+  # or a later assignment can replace the function, so leave those to preflight.
+  import ast
+  for node in reversed(ast.parse(raw).body):
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.decorator_list:
+      return
+    if node.name == "handle":
+      args = node.args
+      positional = len(args.posonlyargs) + len(args.args)
+      if (isinstance(node, ast.AsyncFunctionDef) or positional - len(args.defaults) > 2 or
+          (positional < 2 and not args.vararg) or None in args.kw_defaults):
+        raise InvalidHandler(path)
+      return
+
+
+def check_handler(path, handle):
+  # Check the exact call shape without triggering a module action during installation.
+  import inspect
+  if not callable(handle):
+    raise InvalidHandler(path)
+  for fn in (handle, handle.__call__):
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
+      raise InvalidHandler(path)
+  try:
+    inspect.signature(handle).bind("action", {})
+  except (TypeError, ValueError) as error:
+    raise InvalidHandler(path) from error
+
+
 def check_processes(processes, changed):
   # Import changed process entry points without starting the processes or connecting to the vehicle.
   entries = {p.module for p in processes if getattr(p, "module", None)}
@@ -97,8 +133,9 @@ def check_processes(processes, changed):
       module = import_module(name)
       if Path(module.__file__).resolve() != Path.cwd() / path:
         raise ValueError("Wrong system package import for " + name)
-      entry = "handle" if is_handler(path) else "main"
-      if (name in entries or "/lib/" not in path) and not callable(getattr(module, entry, None)):
+      if is_handler(path):
+        check_handler(path, getattr(module, "handle", None))
+      elif (name in entries or "/lib/" not in path) and not callable(getattr(module, "main", None)):
         raise ValueError("Missing process entry point for " + name)
 
 

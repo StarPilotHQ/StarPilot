@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -588,6 +589,53 @@ class TestSystemPackage(TestCase):
       api["System"] = 1
     compat.check_revision(reader, self.base, self.root)
     self.assertIsNone(compat.blocked(self.root, runtime.read_state(self.root)))
+
+  def test_catalog_checks_plain_galaxy_actions_without_importing_module_code(self):
+    for path in (system.MODULE_API, system.handler_path("b" * 64)):
+      for args in ("action, data", "a, /, b, extra=None", "*args", "a, b, *, extra=None"):
+        source.validate_payload(path, f"raise RuntimeError()\ndef handle({args}): pass".encode())
+      for args in ("data", "a, b, c", "a, *, b", "a, b, *, c"):
+        with self.assertRaisesRegex(ValueError, "handle"):
+          source.validate_payload(path, f"def handle({args}): pass".encode())
+      with self.assertRaisesRegex(ValueError, "handle"):
+        source.validate_payload(path, b"async def handle(action, data): pass")
+      # Decorators and aliases can change the call signature. Check those after import.
+      source.validate_payload(path, b"@adapter\ndef handle(data): pass")
+      source.validate_payload(path, b"def handle(data): pass\nhandle = adapter(handle)")
+    source.validate_payload("openpilot/other.py", b"def handle(data): pass")
+
+  def test_galaxy_handler_must_accept_the_actual_call_without_running_it(self):
+    def handle(action, data, extra=None):
+      self.fail("Preflight ran the handler")
+
+    async def asynchronous(action, data):
+      return {}
+
+    for path in (system.MODULE_API, system.handler_path("a" * 64)):
+      module = mock.Mock(__file__=str(Path.cwd() / path), handle=handle)
+      with mock.patch.object(system, "import_module", return_value=module):
+        system.check_processes([], [path])
+        for invalid in (None, lambda data: {}, lambda action, *, data: {}, lambda a, b, c: {}, asynchronous):
+          module.handle = invalid
+          with self.subTest(path=path, handler=invalid), self.assertRaisesRegex(ValueError, "handle"):
+            system.check_processes([], [path])
+
+  def test_child_diagnostics_require_a_known_entry_and_data_error(self):
+    entry = system.handler_path("a" * 64)
+    owner = {"id": "one"}
+    errors = {entry: compat.PackageConflict([owner], "Invalid handler", system.MODULE_API)}
+
+    def run(line, code):
+      args = [sys.executable, "-c", f"print({line!r}); raise SystemExit({code})"]
+      native.run_child(args, self.dir, {}, lambda: True, 5, diagnostics=errors)
+
+    with self.assertRaises(compat.PackageConflict) as result:
+      run(entry, os.EX_DATAERR)
+    self.assertEqual(result.exception.items, [owner])
+    self.assertEqual(result.exception.path, system.MODULE_API)
+    for line, code in ((entry, 1), ("unknown", os.EX_DATAERR)):
+      with self.assertRaisesRegex(ValueError, "Port checks"):
+        run(line, code)
 
   def test_process_imports_before_activation(self):
     path = "openpilot/system/loggerd/uploader.py"

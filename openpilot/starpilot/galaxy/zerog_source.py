@@ -43,7 +43,12 @@ def validate_payload(name, raw):
   if name.startswith((".zerog-extensions/", "extension/")):
     name = "openpilot/starpilot/galaxy/web/assets/" + name.rsplit("/", 1)[-1]
   if not media_file(name):
-    return validate_text(name, raw)
+    validate_text(name, raw)
+    if name.startswith("openpilot/starpilot/galaxy/") and name.endswith(".py"):
+      from openpilot.starpilot.software import zerog_system
+      if zerog_system.is_handler(name):
+        zerog_system.check_handler_source(name, raw)
+    return
 
   import io
   audio = name.endswith(".wav")
