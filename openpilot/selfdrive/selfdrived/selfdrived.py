@@ -45,6 +45,8 @@ from openpilot.starpilot.spot_monitor.preferences import read_preferences as rea
 from openpilot.starpilot.spot_monitor.warning_source import SpotWarningSource
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
+from openpilot.starpilot.car.honda.takeover_fallback import ALERT_TYPE as HONDA_ACC_FALLBACK, FallbackNotice
+from openpilot.starpilot.audio.speed_control_notice import ALERT_TYPE as SPEED_CONTROL_NOTICE, SpeedControlNotice
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
 from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState, EVENT_TYPE as FORCE_STOP_HOLD
@@ -391,6 +393,8 @@ class SelfdriveD:
     self.legacy_2025_green_wheel_active = False
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     # Observational only. Do not cache this qualification for authority decisions.
+
+    self.honda_acc_fallback = FallbackNotice(self.CP)
 
     # Determine startup event
     self.startup_event = EventName.startup if build_metadata.standard_startup else EventName.startupMaster
@@ -1683,6 +1687,20 @@ class SelfdriveD:
       speed_alert.alert_type = 'speedTooHigh/warning'
       speed_alert.event_type = 'aolSpeedPause'
       alerts.append(speed_alert)
+    if not hasattr(self, 'speed_control_notice'):
+      self.speed_control_notice = SpeedControlNotice()
+    notice = self.speed_control_notice.update(self.CP, enabled=self.enabled, steering=self.aol_axis_decision.lateral_active,
+                                              now_ns=now_ns)
+    if notice is not None:
+      alerts.append(notice)
+    else:
+      self.AM.alerts.pop(SPEED_CONTROL_NOTICE, None)
+    fallback_notice = getattr(self, 'honda_acc_fallback', None)
+    fallback_alert = fallback_notice.update(ready=self.initialized, now_ns=now_ns) if fallback_notice is not None else None
+    if fallback_alert is not None:
+      alerts.append(fallback_alert)
+    else:
+      self.AM.alerts.pop(HONDA_ACC_FALLBACK, None)
     if getattr(self, 'jetlink_link_lost', False):
       alerts.append(jetlink_lost_alert())
     if (self.CP.brand == 'ford' or getattr(self, 'hkg_angle_steering', False)) and CS.steeringPressed:
@@ -2473,8 +2491,11 @@ class SelfdriveD:
     from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_long_withdrawal
     preap_pedal = preap_long_withdrawal(self.CP)
     from opendbc.car.gm.values import is_bolt_euv_longitudinal
+    from opendbc.car.honda.canfd_longitudinal import qualified as honda_canfd_long_qualified
     # The regen paddle can drop native LONG while the driver is already steering.
+    # So can the brake on the Accord 11G: panda reads the pedal a frame before Card publishes it.
     steering_override_allowed = (ordinary_ford or toyota_longitudinal or is_bolt_euv_longitudinal(self.CP) or
+                                 honda_canfd_long_qualified(self.CP) or
                                  self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))

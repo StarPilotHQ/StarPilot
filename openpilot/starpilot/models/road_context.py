@@ -1,6 +1,8 @@
 """Road context packing from James Vecellio-Grant and sunnypilot contributors (MIT)."""
 import numpy as np
 
+from opendbc.car.honda.canfd_objects import OBJECT_TRACK_ID_BASE
+
 HIGHEST_PLAUSIBLE_LIMIT = 45.
 LIMIT_SCALE = 30.
 MAX_TRACKS, TRACK_FIELDS = 32, 5
@@ -56,6 +58,8 @@ def model_road_context(sm, now_ns, services):
   points = sm["radarTracks"].points if _fresh(sm, "radarTracks", now_ns, services) else ()
   distance, lateral, speed, accel = [], [], [], []
   for point in points:
+    if point.trackId >= OBJECT_TRACK_ID_BASE:
+      continue
     distance.append(point.dRel)
     lateral.append(point.yRel)
     speed.append(point.vRel)

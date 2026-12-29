@@ -46,6 +46,9 @@ def policy_for(CP) -> AolVehiclePolicy:
         safety_addition |= int(HondaSafetyFlags.STOCK_TJA)
       if CP.openpilotLongitudinalControl:
         safety_addition |= int(HondaSafetyFlags.ALT_RADAR_AOL | HondaSafetyFlags.AOL_BOSCH_LONG)
+    if CP.carFingerprint == CAR.HONDA_ACCORD_11G and CP.openpilotLongitudinalControl:
+      # CAN FD alpha long: 82/83 -> 114/115, the stock 11G AOL checks (opendbc canfd_longitudinal)
+      safety_addition |= int(HondaSafetyFlags.AOL_BOSCH_LONG)
     return AolVehiclePolicy(intent_supported=True, settings_supported=True, runtime_supported=True,
                             normal_runtime_supported=True, ordinary_axis_ack_required=qualified_stock(CP, marked_only=True), explicit_latch=True,
                             alternative_experience_addition=32,
