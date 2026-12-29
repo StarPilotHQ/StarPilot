@@ -101,6 +101,7 @@ def test_input_filters_and_transitions():
   assert events.topics == ["deviceState", "selfdriveState"]
   class Messages(dict):
     updated = valid = alive = dict.fromkeys(events.topics, True)
+    logMonoTime = {"deviceState": 1_000_000_000}
   sm = Messages(deviceState=Obj(started=False, freeSpacePercent=80, memoryUsagePercent=20), selfdriveState=Obj(enabled=False, active=False))
   assert events.sample(sm, 1) == {"offroad": {}}
   sm["selfdriveState"].enabled = True
@@ -180,6 +181,15 @@ def test_parked_panel_and_safe_mode(tmp_path, monkeypatch):
       panels.action(dict(payload, command=bad), lambda: True, tmp_path)
   with pytest.raises(zg.Invalid):
     panels.action(payload, lambda: False, tmp_path)
+  status = tmp_path / (manifest + ".status")
+  for stamp in (services.time.monotonic() - 15, None):
+    if stamp is None:
+      status.unlink()
+    else:
+      status.write_text(json.dumps({"status": "Running", "ready": True, "updated": stamp}))
+    with pytest.raises(zg.Invalid, match="ready"):
+      panels.action(payload, lambda: True, tmp_path)
+  status.write_text(json.dumps({"status": "Waiting", "ready": True, "updated": services.time.monotonic()}))
   panels.action(payload, lambda: True, tmp_path)
   with pytest.raises(zg.Invalid):
     panels.action(payload, lambda: True, tmp_path)
@@ -327,3 +337,87 @@ def test_connection_rechecked_during_download(monkeypatch):
   with pytest.raises(zg.Invalid, match="unmetered"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_called_once()
+
+
+def test_stale_commands_do_not_survive_transitions(tmp_path):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  request = worker.path.with_suffix(".request")
+  for driving in (True, None):
+    services.write(request, services.encode({"id": "reset", "expires": 12}))
+    worker.send({}, driving, 10)
+    assert not request.exists()
+    assert not worker.pending
+
+
+def test_only_visible_views_and_enabled_workers_count():
+  items = [dict(service(), id=str(i)) for i in range(7)]
+  for item in items:
+    cfg = ext.spec(item)
+    cfg["service"]["when"] = "run"
+    cfg["views"] = [{"surface": "home", "when": "show"}]
+    item["settingValues"] = {"show": False, "run": True}
+  with pytest.raises(zg.Invalid, match="Six services"):
+    zg.check_packages(items)
+  items[0]["settingValues"]["run"] = False
+  for item in items[:3]:
+    item["settingValues"]["show"] = True
+  zg.check_packages(items)
+  items[3]["settingValues"]["show"] = True
+  with pytest.raises(zg.Invalid, match="space"):
+    zg.check_packages(items)
+
+
+def test_power_requires_current_sample():
+  events = services.Events({"power"})
+  class Messages(dict):
+    updated = valid = alive = {"deviceState": True}
+    logMonoTime = {"deviceState": 10_000_000_000}
+  sm = Messages(deviceState=Obj(started=False, freeSpacePercent=80, memoryUsagePercent=20, networkType="wifi", networkMetered=False))
+  assert "offroad" in events.sample(sm, 10.1)
+  assert events.driving is False and events.online
+  assert not events.sample(sm, 13.1)
+  assert events.driving is None and not events.online
+
+
+def test_recent_load_is_not_diluted_by_idle_time(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  worker.link, peer = socket.socketpair()
+  worker.link.setblocking(False)
+  with peer:
+    for now, cpu in ((1., 0.), (3601., .1), (3612., 3.)):
+      worker.deadline = now + 2
+      peer.sendall(services.encode({"cpu": cpu, "rss": 1024, "elapsed": 1, "data": None}))
+      worker.collect(now)
+  assert worker.failed and worker.metrics["status"] == "CPU limit"
+
+
+def test_idle_worker_budget_and_write_failure(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  worker.measure(1., 2000, 1.)
+  monkeypatch.setattr(services.sys, "platform", "linux")
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  monkeypatch.setattr(services.os, "sysconf", {"SC_CLK_TCK": 100, "SC_PAGE_SIZE": 4096}.__getitem__)
+  # Fields 14 and 15 are user and kernel ticks. Field 24 is resident pages.
+  sample = b"123 (background job) S " + b"0 " * 10 + b"260 40 " + b"0 " * 8 + b"750"
+  monkeypatch.setattr(Path, "read_bytes", lambda _: sample)
+  monkeypatch.setattr(services, "write", Mock(side_effect=OSError("Full")))
+  worker.collect(12.)
+  assert worker.failed and worker.child is None
+  assert worker.metrics["status"] == "CPU limit"
+  assert worker.metrics["peakKiB"] == 3000
+
+
+def test_action_only_service_waits_without_spawning(tmp_path):
+  item = service()
+  ext.spec(item)["service"]["events"] = ["action"]
+  worker = services.Service(item, tmp_path, tmp_path)
+  worker.send({}, False, 5.)
+  assert worker.child is None
+  assert services.read(worker.path.with_suffix(".status"))["ready"]
+  worker.send({}, None, 6.)
+  assert not services.read(worker.path.with_suffix(".status"))["ready"]

@@ -24,6 +24,13 @@ def surfaces(root=ROOT):
                  if v["surface"].startswith("galaxy") and ext.enabled(v, i.get("settingValues", {}))})
 
 
+def service_status(path):
+  status = services.read(path.with_suffix(".status"))
+  if status.get("status") in ("Waiting", "Running") and time.monotonic() - status.get("updated", 0) > 10:
+    return {"status": "Stopped"}
+  return status
+
+
 def panels(root=ROOT):
   result = []
   for item in running(root):
@@ -32,13 +39,12 @@ def panels(root=ROOT):
     manifest = item["manifest"]
     path = services.current() / manifest
     views = [v for v in cfg.get("views", []) if v["surface"].startswith("galaxy") and ext.enabled(v, values)]
-    status = services.read(path.with_suffix(".status")) if cfg.get("service") else {}
-    if status.get("status") == "Running" and time.monotonic() - status.get("updated", 0) > 10:
-      status = {"status": "Stopped"}
+    dynamic = bool(cfg.get("service")) and ext.enabled(cfg["service"], values)
+    status = service_status(path) if dynamic else ({"status": "Disabled"} if cfg.get("service") else {})
     data = services.read(path) if status.get("status") == "Running" else {}
     keys = {v.get(k) for v in views for k in ("key", "chart")}
     plan = json.loads((ext.folder(root, item).parent / "index.json").read_bytes())[manifest]
-    result.append({"manifest": manifest, "dynamic": bool(cfg.get("service")), "name": item["name"], "views": views, "status": status, "plan": plan,
+    result.append({"manifest": manifest, "dynamic": dynamic, "name": item["name"], "views": views, "status": status, "plan": plan,
                    "data": {k: v for k, v in data.items() if k in keys}})
   return result
 
@@ -57,7 +63,8 @@ def action(payload, allowed, root=ROOT):
     require(any(v.get("action") == payload["command"] and ext.enabled(v, settings) for v in extension.get("views", [])),
             "Unknown extension action.")
     path = services.current() / item["manifest"]
-    require(services.read(path.with_suffix(".status")).get("status", "Waiting") in ("Waiting", "Running"), "Service stopped.")
+    status = service_status(path)
+    require(status.get("status") in ("Waiting", "Running") and status.get("ready") is True, "Service isn't ready for actions.")
     request = path.with_suffix(".request")
     require(path.parent.is_dir() and not path.parent.is_symlink() and services.read(request).get("expires", 0) < time.monotonic(),
             "Service is busy or hasn't started.")

@@ -1,4 +1,5 @@
 """Optional ZeroG event supervisor. Slow services never hold up another worker or a vehicle process."""
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -146,13 +147,14 @@ class Service:
     self.network = "network" in ext.spec(item)["access"]
     self.path = directory / item["manifest"]
     self.child = self.link = None
-    self.deadline = self.next_tick = self.started = self.next_report = 0.
+    self.deadline = self.next_tick = self.next_report = 0.
     self.failed = False
     self.pending = {}
     self.metrics = {"calls": 0, "maxUs": 0, "status": "Waiting"}
     self.last = None
     self.cpu_start = None
-    self.first_reply = 0.
+    self.window_start = 0.
+    self.next_check = 0.
 
   def report(self, status, now):
     self.metrics["status"] = status
@@ -169,7 +171,7 @@ class Service:
     with peer:
       self.child = subprocess.Popen(args, env=env, pass_fds=(peer.fileno(),), start_new_session=True, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    self.started = now
+    self.next_check = now + 1
     self.metrics["calls"] = self.metrics["maxUs"] = 0
     self.cpu_start = None
     self.next_report = 0.
@@ -190,9 +192,34 @@ class Service:
 
   def fail(self, reason, now):
     self.failed = True
+    self.metrics["ready"] = False
     self.stop()
-    self.path.unlink(missing_ok=True)
-    self.report(reason, now)
+    # A full runtime directory must not stop the other workers.
+    with suppress(OSError):
+      self.path.unlink(missing_ok=True)
+      self.report(reason, now)
+
+  def measure(self, cpu, rss, now):
+    if rss > RSS_KB:
+      self.fail("Memory limit", now)
+      return
+    if self.cpu_start is None:
+      self.cpu_start, self.window_start = cpu, now
+    elapsed = now - self.window_start
+    usage = max(0., 100 * (cpu - self.cpu_start) / max(.1, elapsed))
+    self.metrics.update(peakKiB=max(rss, self.metrics.get("peakKiB", 0)), cpuPercent=round(usage, 2))
+    if elapsed >= 10:
+      if usage > 10:
+        self.fail("CPU limit", now)
+      self.cpu_start, self.window_start = cpu, now
+    self.next_check = now + 1
+
+  def check_idle(self, now):
+    # Threads can keep working after handle() returns. Sample idle workers once a second.
+    if sys.platform == "linux" and now >= self.next_check:
+      fields = Path(f"/proc/{self.child.pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+      cpu = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+      self.measure(cpu, int(fields[21]) * (os.sysconf("SC_PAGE_SIZE") // 1024), now)
 
   def collect(self, now):
     if not self.child or self.failed:
@@ -200,7 +227,8 @@ class Service:
     if self.child.poll() is not None:
       return self.fail("Worker stopped", now)
     if not self.deadline:
-      if now >= self.next_report and self.metrics.get("status") == "Running":
+      self.check_idle(now)
+      if not self.failed and now >= self.next_report and self.metrics.get("status") == "Running":
         self.report("Running", now)
       return
     if now >= self.deadline:
@@ -212,18 +240,12 @@ class Service:
     if not raw:
       return self.fail("Worker stopped", now)
     packet = json.loads(raw)
-    cpu = float(packet["cpu"])
-    rss = int(packet["rss"])
-    if rss > RSS_KB:
-      return self.fail("Memory limit", now)
-    if self.cpu_start is None:
-      self.cpu_start, self.first_reply = cpu, now
-    usage = 100 * (cpu - self.cpu_start) / max(.1, now - self.first_reply)
-    if now - self.first_reply > 10 and usage > 10:
-      return self.fail("CPU limit", now)
+    self.measure(float(packet["cpu"]), int(packet["rss"]), now)
+    if self.failed:
+      return
     self.deadline = 0.
-    self.metrics.update(calls=self.metrics["calls"] + 1, maxUs=max(self.metrics["maxUs"], int(packet["elapsed"])),
-                        peakKiB=rss, cpuPercent=round(usage, 2))
+    self.metrics["calls"] += 1
+    self.metrics["maxUs"] = max(self.metrics["maxUs"], int(packet["elapsed"]))
     if packet["data"] is not None:
       value = encode(output(packet["data"]))
       if value != self.last:
@@ -236,17 +258,22 @@ class Service:
     if self.failed:
       return
     mode = self.config.get("mode", "always")
-    if (self.network and not online) or (mode != "always" and (driving is None or (mode == "driving") != driving)):
+    paused = (self.network and not online) or (mode != "always" and (driving is None or (mode == "driving") != driving))
+    if "action" in self.events:
+      ready = driving is False and not paused
+      if not ready:
+        self.pending.pop("action", None)
+        self.path.with_suffix(".request").unlink(missing_ok=True)
+      if self.metrics.get("ready") != ready or now >= self.next_report:
+        self.metrics["ready"] = ready
+        self.report(self.metrics["status"], now)
+    if paused:
       if self.child:
         self.stop()
         self.path.unlink(missing_ok=True)
         self.last = None
         self.report("Waiting", now)
       return
-    if driving is not False:
-      self.pending.pop("action", None)
-      if "action" in self.events:
-        self.path.with_suffix(".request").unlink(missing_ok=True)
     if "startup" in self.events and self.child is None:
       self.pending["startup"] = {}
     if "tick" in self.events and now >= self.next_tick:
@@ -305,11 +332,15 @@ class Events:
       except (AttributeError, ValueError, TypeError, OverflowError):
         continue
       if event == "power":
+        stamp = sm.logMonoTime[topic] / 1e9
+        if not 0 <= now - stamp <= 3:
+          self.online, self.driving = False, None
+          continue
         self.online = policy.unmetered(sm[topic])
         driving = bool(data["started"])
         if self.driving != driving:
           changes["onroad" if driving else "offroad"] = {}
-        self.driving, self.last_power = driving, now
+        self.driving, self.last_power = driving, stamp
       if event == "controls":
         engaged = bool(data["enabled"])
         if self.engaged is not None and self.engaged != engaged:
@@ -334,6 +365,7 @@ def supervise(services, sm, events, root):
       if safe_mode(root):
         return
       sm.update(0)
+      now = time.monotonic()
       changes = events.sample(sm, now)
       next_sample = now + interval
     links = []
@@ -344,7 +376,7 @@ def supervise(services, sm, events, root):
           service.send(changes, events.driving, now, online=events.online)
         if service.deadline:
           links.append(service.link)
-      except (ValueError, TypeError, OSError, KeyError, OverflowError, RecursionError):
+      except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError):
         service.fail("Worker error", now)
     select.select(links, [], [], max(0., next_sample - time.monotonic()))
 

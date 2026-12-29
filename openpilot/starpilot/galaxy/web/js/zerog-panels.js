@@ -1,7 +1,10 @@
+import { PollTimer } from "./polling.js"
+import { requestJson } from "./startup.js"
+
 // The host owns rendering and actions. Package data is never evaluated as browser code.
 export const ModulePanels = {
   props: { surface: String, manifest: String },
-  data: () => ({ items: [], parked: false, focus: "", error: "", busy: false, timer: null, stopped: false }),
+  data: () => ({ items: [], parked: false, focus: "", error: "", busy: false, poll: null, controller: new AbortController(), reconnecting: false }),
   computed: {
     rows() {
       return this.items.flatMap(item => item.views.filter(view => this.focus
@@ -10,35 +13,40 @@ export const ModulePanels = {
     },
     current() { return this.items.find(p => p.manifest === this.manifest) },
   },
-  mounted() { this.refresh() },
-  beforeUnmount() { this.stopped = true; clearTimeout(this.timer) },
+  async mounted() {
+    this.poll = new PollTimer({ read: this.refresh, interval: 2500 })
+    if ((document.hidden || await this.refresh()) && !this.controller.signal.aborted) this.poll.start()
+  },
+  beforeUnmount() {
+    this.poll.stop()
+    this.controller.abort()
+  },
   methods: {
-    async read(path, body) {
-      const response = await fetch("./api/zerog" + path, {cache: "no-store", credentials: "same-origin",
-        ...(body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {})})
-      const data = await response.json()
-      if (!response.ok) throw Error(data.error || "Module unavailable.")
-      return data
+    read(path, body) {
+      const request = { signal: this.controller.signal }
+      if (body) Object.assign(request, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+      return requestJson("./api/zerog" + path, { request })
     },
     async refresh() {
-      if (this.stopped) return
-      if (!document.hidden) {
-        try {
-          const {panels, parked} = await this.read("/panels")
-          if (this.stopped) return
-          this.parked = parked
-          this.items = this.manifest ? panels.filter(p => p.manifest === this.manifest) : panels
-          if (!this.items.some(p => p.dynamic && (this.manifest || p.views.some(v => v.surface === this.surface)))) return
-        } catch {
-          this.items = []
-          this.parked = false
-          return
-        }
+      try {
+        const {panels, parked} = await this.read("/panels")
+        if (this.controller.signal.aborted) return false
+        this.parked = parked
+        this.reconnecting = false
+        this.items = this.manifest ? panels.filter(p => p.manifest === this.manifest) : panels
+        if (this.items.some(p => p.dynamic && (this.manifest || p.views.some(v => v.surface === this.surface)))) return true
+      } catch (err) {
+        this.items = []
+        this.parked = false
+        this.reconnecting = !this.controller.signal.aborted && ![401, 403].includes(err.status)
+        if (this.reconnecting) return true
+        this.focus = ""
       }
-      if (!this.stopped) this.timer = setTimeout(this.refresh, 2500)
+      this.poll.stop()
+      return false
     },
     async send(item, command) {
-      if (this.busy || !this.parked) return
+      if (this.busy || !this.parked || !item.status.ready) return
       this.busy = true
       this.error = ""
       try {
@@ -54,8 +62,9 @@ export const ModulePanels = {
     },
   },
   template: `
-    <section v-if="rows.length || current || focus" class="zg-extensions" aria-label="Module panels">
-      <button v-if="focus" class="gx-btn gx-btn--text" @click="focus=''"><i class="bi bi-arrow-left"></i> Back</button>
+    <section v-if="rows.length || current || focus || reconnecting" class="zg-extensions" aria-label="Module panels">
+      <p v-if="reconnecting" role="status">Reconnecting to module…</p>
+      <button v-else-if="focus" class="gx-btn gx-btn--text" @click="focus=''"><i class="bi bi-arrow-left"></i> Back</button>
       <div v-if="rows.length" class="zg-ext-grid">
         <article v-for="{item,view} in rows" :key="item.manifest+view.id" class="zg-ext-card"
           :data-style="view.style" :data-font="view.font" :style="{'--zg-highlight':view.accent || 'var(--primary)'}">
@@ -68,8 +77,8 @@ export const ModulePanels = {
           </svg>
           <div v-if="view.open || view.action" class="zg-row">
             <button v-if="view.open" class="gx-btn gx-btn--tonal" @click="focus=item.manifest+'/'+view.open">Open <i class="bi bi-arrow-right"></i></button>
-            <button v-if="view.action" class="gx-btn gx-btn--tonal" :disabled="busy || !parked" @click="send(item,view.action)">
-              {{parked ? view.action.replaceAll('_', ' ') : 'Park to use'}}
+            <button v-if="view.action" class="gx-btn gx-btn--tonal" :disabled="busy || !parked || !item.status.ready" @click="send(item,view.action)">
+              {{!parked ? "Park to use" : item.status.ready ? view.action.replaceAll('_', ' ') : 'Park to use'}}
             </button>
           </div>
         </article>

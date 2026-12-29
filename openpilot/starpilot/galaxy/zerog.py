@@ -462,11 +462,14 @@ def lookup(rows, key, source=None):
 
 def check_packages(installed):
   enabled = [i for i in installed if i.get("enabled")]
-  ext = [i["port"]["extension"] for i in enabled if i.get("port", {}).get("extension")]
-  require(sum("service" in spec for spec in ext) <= 6, "Disable a background service first. Six services are already enabled.")
+  from openpilot.starpilot.software import zerog_extensions as extensions
+  contributions = [(extensions.spec(i), i.get("settingValues", {})) for i in enabled]
+  services = sum("service" in cfg and extensions.enabled(cfg["service"], values) for cfg, values in contributions)
+  require(services <= 6, "Disable a background service first. Six services are already enabled.")
+  views = [v for cfg, values in contributions for v in cfg.get("views", []) if extensions.enabled(v, values)]
   for surface, limit in (("road", 1), ("home", 3)):
     for side in ("left", "right"):
-      count = sum(v["surface"] == surface and v.get("position", "left") == side for cfg in ext for v in cfg.get("views", []))
+      count = sum(v["surface"] == surface and v.get("position", "left") == side for v in views)
       require(count <= limit, f"No {surface} space left on the {side}. Disable another widget first.")
   problems = compat.relationship_issues(installed)
   for item in installed:
