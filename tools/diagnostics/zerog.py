@@ -3,10 +3,14 @@ import argparse
 import json
 import math
 from pathlib import Path
+import re
 import warnings
+
+SERVICE = "openpilot.starpilot.software.zerog_services"
 
 # A shared host's total is context only. No part of it is charged to a module.
 HOSTS = {
+  SERVICE: "zerogd",
   "openpilot.selfdrive.ui.ui": "ui",
   "openpilot.selfdrive.ui.soundd": "soundd",
   "openpilot.selfdrive.car.card": "card",
@@ -66,10 +70,36 @@ def resources(module, rows, safe):
     return {**item, "scope": "notRunning"}
   hosts = {"Theme": ["ui"], "Sound": ["soundd"], "Bundle": ["ui", "soundd"],
            "Vehicle": ["card"], "Port": ["card", "controlsd", "plannerd", "pandad"]}
-  own = [row for row in rows if row["scope"] == "moduleProcess" and row["module"] == module["id"]] if module.get("running") else []
+  own = [row for row in rows if module.get("running") and row["scope"] == "moduleProcess"
+         and row["module"] == item["id"] and row["source"] == item["source"]]
   return {**item, "scope": "moduleProcessesOnly" if own else "sharedOrUnmeasured",
           "processes": [{k: row[k] for k in ("process", "pid", "meanCpuPercentOneCore", "peakCpuPercentOneCore", "peakRssBytes")} for row in own],
           "sharedHosts": hosts.get(module.get("kind"), [])}
+
+
+def process_owners(info):
+  owners = {}
+  if not info or info.get("safeMode") is not False:
+    return owners
+  slot = info.get("runningSlot")
+  for module in info["modules"]:
+    if module.get("running") is not True or module.get("kind") != "Port":
+      continue
+    source = module.get("source")
+    if source is not None and not isinstance(source, str):
+      continue
+    identity = (module["id"], source)
+    if module.get("system") is True:
+      for name, change in module.get("pythonModules", {}).items():
+        # A title shared by multiple packages doesn't identify an owner.
+        owners[name] = None if name in owners else (*identity, change)
+    manifest = module.get("manifest")
+    if (isinstance(slot, str) and slot == module.get("slot") and re.fullmatch("[0-9a-f]{64}", slot)
+        and isinstance(manifest, str) and re.fullmatch("[0-9a-f]{64}", manifest)
+        and source and re.fullmatch("[0-9a-f]{20}", source)):
+      key = (slot, manifest)
+      owners[key] = None if key in owners else (*identity, "added")
+  return owners
 
 
 class Segment:
@@ -83,36 +113,46 @@ class Segment:
     self.samples = 0
     self.owners = {}
 
+  def identify(self, proc):
+    args = proc.cmdline
+    # Service.start passes the active slot and manifest to a dedicated interpreter.
+    if (self.owners and len(args) == 8 and args[1] == "-B" and args[2] == "-m" and args[3] == SERVICE
+        and args[4] == "/data/starpilot/zerog" and args[7].isdigit()):
+      owner = self.owners.get((args[5], args[6]))
+      return ("zerogd.worker", *owner) if owner else None
+
+    entry = args[0].strip() if args else ""
+    owner = self.owners.get(entry)
+    host = HOSTS.get(entry) or self.managed.get(proc.pid)
+    if host in HOSTS.values() and (not owner or owner[2] == "added"):
+      return host, None, None, None
+    return (entry, *owner) if owner else None
+
   def add(self, event):
     kind = event.which()
     if kind == "initData":
       self.headers += 1
       self.info = header(event.initData)
-      for module in (self.info or {}).get("modules", []):
-        if module.get("running") is True and module.get("system") is True:
-          for name, change in module.get("pythonModules", {}).items():
-            self.owners[name] = (module["id"], change)
+      self.owners = process_owners(self.info) if self.headers == 1 else {}
     elif kind == "managerState" and event.valid:
       self.managed = {p.pid: p.name for p in event.managerState.processes if p.running and p.pid > 0}
     elif kind == "procLog" and event.valid:
       self.samples += 1
       current = {}
       for proc in event.procLog.procs:
-        entry = proc.cmdline[0].strip() if proc.cmdline else ""
-        host = HOSTS.get(entry) or self.managed.get(proc.pid)
-        owner, change = self.owners.get(entry, (None, None))
-        if not owner and host not in HOSTS.values():
+        identity = self.identify(proc)
+        if identity is None:
           continue
-        name = entry if owner else host
+        name, module, source, change = identity
         stamp = event.logMonoTime
         ticks = proc.cpuUser + proc.cpuSystem
         if not math.isfinite(ticks) or ticks < 0 or not math.isfinite(proc.startTime) or stamp <= 0:
           continue
-        key = (name, proc.pid, proc.startTime)
+        key = (name, proc.pid, proc.startTime, module, source)
         current[key] = (stamp, ticks)
         row = self.processes.setdefault(key, {"process": name, "pid": proc.pid, "startTime": proc.startTime,
                                              "scope": "moduleProcess" if change == "added" else "sharedHost",
-                                             "module": owner, "peakRssBytes": 0, "intervals": 0,
+                                             "module": module, "source": source, "peakRssBytes": 0, "intervals": 0,
                                              "observedSeconds": 0., "cpuSeconds": 0., "peakCpuPercentOneCore": None})
         row["peakRssBytes"] = max(row["peakRssBytes"], proc.memRss)
         if key not in self.previous:

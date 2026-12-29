@@ -32,7 +32,8 @@ def is_handler(path):
 
 
 def supported(path, firmware):
-  if path != MODULE_API and is_handler(path):
+  from openpilot.starpilot.software import zerog_policy as policy
+  if policy.protected(path) or (path != MODULE_API and is_handler(path)):
     return False
   if path.startswith(registry.TESTS):
     return firmware and bool(re.fullmatch(r"test_[a-z][a-z0-9_]{0,47}[.]py", path.removeprefix(registry.TESTS)))

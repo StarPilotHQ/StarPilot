@@ -1,0 +1,118 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { ZeroGPage } from "../web/js/zerog.js"
+import * as appearance from "../web/js/starboard.js"
+
+function page() {
+  const vm = ZeroGPage.data()
+  for (const [k, fn] of Object.entries(ZeroGPage.methods)) vm[k] = fn.bind(vm)
+  for (const [k, get] of Object.entries(ZeroGPage.computed)) Object.defineProperty(vm, k, { get })
+  vm.state = { parked: true, sources: [{ id: "one", host: "github", project: "owner/ZeroG", branch: "main", packages: [] }], installed: [], revision: "1" }
+  return vm
+}
+
+test("Leaving the page stops a batch before the next source", async t => {
+  const vm = page()
+  let release
+  const sent = []
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    sent.push(JSON.parse(opts.body).action)
+    if (sent.length === 1) await new Promise(resolve => { release = resolve })
+    return Response.json({ ...vm.state, revision: "2" })
+  })
+  const pending = vm.run("refreshAll")
+  ZeroGPage.beforeUnmount?.call(vm)
+  release()
+  await pending
+  assert.deepEqual(sent, ["refreshStore"])
+  assert.equal(vm.state.revision, "1")
+})
+
+test("A dropped connection releases the page without replaying a write", async t => {
+  const vm = page()
+  const requests = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push(options.method)
+    if (options.method === "POST") throw new TypeError("Failed to fetch")
+    return Response.json(vm.state)
+  })
+  await vm.run("checkpoint")
+  assert.equal(vm.busy, "")
+  assert.match(vm.error, /reload/i)
+  assert.equal(vm.locked, true)
+  await vm.run()
+  assert.equal(vm.locked, false)
+  assert.deepEqual(requests, ["POST", undefined])
+})
+
+test("A slow reply cannot strand an update check or trigger more requests", async t => {
+  const vm = page()
+  const timers = []
+  let sent = 0
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { timers.push({fn, ms}) })
+  t.mock.method(globalThis, "fetch", () => { sent++; return new Promise(() => {}) })
+  const pending = vm.run("refreshAll")
+  assert.equal(timers.length, 1)
+  assert.ok(timers[0].ms >= 8000)
+  timers[0].fn()
+  await pending
+  assert.equal(sent, 1)
+  assert.equal(vm.busy, "")
+  assert.match(vm.error, /reload/i)
+})
+
+test("A source error preserves the last revision and does not hide later updates", async t => {
+  const vm = page()
+  vm.state.sources.push({ id: "two", host: "gitlab", project: "other/ZeroG", branch: "main", packages: [] })
+  const sent = []
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const body = JSON.parse(options.body)
+    sent.push([body.action, body.source, body.revision])
+    if (body.source === "one") return Response.json({ error: "Unavailable" }, { status: 409 })
+    return Response.json({ ...vm.state, revision: body.source ? "3" : "2" })
+  })
+  await vm.run("refreshAll")
+  assert.deepEqual(sent, [["refreshStore", undefined, "1"], ["refresh", "one", "2"], ["refresh", "two", "2"]])
+  assert.equal(vm.state.revision, "3")
+  assert.match(vm.message, /Checked 2 of 3/)
+  assert.match(vm.error, /owner\/ZeroG/)
+})
+
+test("Repeated package names stay distinct, searchable and in natural order", () => {
+  const vm = page()
+  const item = { id: "tile", name: "Tile 2", author: "Author", version: "1", vehicles: [], kind: "Theme" }
+  vm.state.sources[0].packages = [item, { ...item, name: "Tile 10", id: "tile-ten" }]
+  vm.state.sources.push({ id: "two", host: "gitlab", project: "other/ZeroG", branch: "beta", packages: [item] })
+  vm.state.installed = [{ ...item, version: "0", source: "two" }]
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/tile", "two/tile", "one/tile-ten"])
+  assert.ok(vm.duplicates.has(item.name))
+  assert.deepEqual(vm.updates.map(p => vm.key(p)), ["two/tile"])
+  vm.search = "tile-ten"
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/tile-ten"])
+  vm.search = "gitlab.com/other/ZeroG@beta"
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["two/tile"])
+})
+
+const style = { setProperty(key, value) { this[key] = value }, removeProperty(key) { delete this[key] } }
+globalThis.document = { documentElement: { style, dataset: {} } }
+
+test("Catalog colors and Galaxy panels can arrive in either order", async t => {
+  let resolve
+  t.mock.method(globalThis, "fetch", () => new Promise(done => { resolve = done }))
+  const loading = appearance.loadStarBoard()
+  appearance.applyStarBoard("#112233")
+  resolve(Response.json({ accent: "#445566", surfaces: ["galaxy.home"] }))
+  await loading
+  assert.equal(style["--starboard-accent"], "#112233")
+  assert.deepEqual(appearance.moduleSurfaces.value, ["galaxy.home"])
+  const failed = appearance.loadStarBoard()
+  resolve(Response.json({ error: "Busy" }, { status: 503 }))
+  await failed
+  assert.equal(style["--starboard-accent"], "#112233")
+  const late = appearance.loadStarBoard()
+  appearance.clearStarBoard()
+  resolve(Response.json({ accent: "#445566", surfaces: ["galaxy.home"] }))
+  await late
+  assert.equal(style["--starboard-accent"], undefined)
+  assert.deepEqual(appearance.moduleSurfaces.value, [])
+})

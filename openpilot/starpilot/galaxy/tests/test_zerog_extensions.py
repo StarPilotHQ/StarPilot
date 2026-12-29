@@ -1,0 +1,652 @@
+import hashlib
+import json
+import math
+from pathlib import Path
+import socket
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock
+import zipfile
+
+import pytest
+
+from openpilot.starpilot.galaxy import zerog as zg, zerog_history as history, zerog_panels as panels
+from openpilot.starpilot.galaxy.zerog_development import Upload
+from openpilot.starpilot.software import zerog_extensions as ext, zerog_hooks, zerog_services as services
+from openpilot.starpilot.software.zerog_views import Renderer, layout
+from openpilot.starpilot.zerog import request_safe_mode
+
+SOURCE = {"host": "github", "project": "local", "commit": "0" * 40, "branch": "main"}
+SLOT = "a" * 64
+
+
+def module(access=None, **spec):
+  return {"id": "test", "name": "Test", "description": "Test", "version": "1.0.0", "experimental": True, "author": "Test",
+          "port": {"extension": {"version": 1, "access": access or [], **spec}, "platforms": [], "dashcam": False, "firmware": {}}}
+
+
+def package(item, files):
+  item["files"] = [{"path": key, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)} for key, data in files.items()]
+  return dict(zg.package(SOURCE, item), source="test", enabled=True, assets={}, slot=SLOT)
+
+
+def service():
+  item = module(["display", "python", "actions"], service={"events": ["tick", "action"], "period": 5, "mode": "parked"},
+                views=[{"id": "view", "title": "View", "surface": "galaxy", "key": "count", "action": "reset"}])
+  return package(item, {"extension/service.py": b"def handle(event, data, ctx): return None"})
+
+
+@pytest.mark.parametrize("spec", [
+  {"service": {"events": ["vehicle"]}}, {"service": {"events": ["location"]}}, {"service": {"events": ["tick"], "period": 0}},
+  {"service": {"events": ["action"], "mode": "driving"}, "views": [{"surface": "galaxy", "title": "Test", "id": "x", "action": "test"}]},
+  {"views": [{"surface": "road", "animation": "pulse", "title": "Test", "id": "x"}]},
+  {"views": [{"surface": "home", "open": "missing", "title": "Test", "id": "x"}]},
+  {"views": [{"surface": "galaxy", "html": "<script>", "title": "Test", "id": "x"}]},
+  {"bindings": {"navigation.approach": "wrap"}}, {"exports": ["missing"]},
+])
+def test_reject_unsafe_or_incomplete_contract(spec):
+  with pytest.raises(zg.Invalid):
+    package(module(["python", "display", "actions"], **spec), {"extension/service.py": b"pass", "extension/hooks.py": b"pass"})
+
+
+def test_no_native_bypass():
+  item = module(["display"], views=[{"surface": "home", "title": "Test", "id": "x"}])
+  item["port"].update(system=True)
+  with pytest.raises(zg.Invalid, match="Pin native"):
+    package(item, {"openpilot/starpilot/ui/brand.py": b"pass"})
+
+
+@pytest.mark.parametrize("key", ext.BINDINGS)
+def test_public_targets_exist(key):
+  name = ext.BINDINGS[key]
+  path = Path(__file__).resolve().parents[4] / zerog_hooks.source_path(name)
+  zerog_hooks.definition(path.read_bytes(), name.split(":")[1], name)
+
+
+def test_target_aliases():
+  original = "openpilot.starpilot.ui.brand:previous"
+  current = "openpilot.starpilot.ui.brand:home_description"
+  item = module(["python"], bindings={original: "wrap"}, aliases={original: [current]})
+  assert ext.resolve(item, lambda _: b"def home_description(): pass") == ({current: "wrap"}, [])
+  with pytest.raises(ValueError, match="Missing required"):
+    ext.resolve(item, lambda _: b"")
+
+
+def test_dependency_identity_and_version(tmp_path):
+  ref = "github.com/owner/repository@main#library"
+  exported = b"def value(): return 42"
+  dep = package(dict(module(["python"], exports=["value"]), id="library"), {"extension/library.py": exported})
+  dep["source"] = zg.trust.key("github", "owner/repository", "main")
+  item = service()
+  ext.spec(item)["imports"] = {"utils": {"version": "1.0.0", "source": ref, "names": ["value"]}}
+  zg.check_packages([item, dep])
+  directory = tmp_path / ext.location(dep["manifest"])
+  directory.mkdir(parents=True)
+  file = directory / "library.py"
+  file.write_bytes(b"raise RuntimeError()")
+  with pytest.raises(ValueError, match="changed"):
+    ext.libraries(tmp_path, item, [item, dep])
+  file.write_bytes(exported)
+  assert ext.libraries(tmp_path, item, [item, dep]).utils.value() == 42
+  dep["version"] = "1.1.0"
+  with pytest.raises(zg.Invalid, match="Requires"):
+    zg.check_packages([item, dep])
+  dep["version"] = "1.0.0"
+  dep["source"] = "other"
+  with pytest.raises(zg.Invalid, match="Requires"):
+    zg.check_packages([item, dep])
+
+
+def test_input_filters_and_transitions():
+  events = services.Events({"engage", "disengage", "offroad"})
+  assert events.topics == ["deviceState", "selfdriveState"]
+  class Messages(dict):
+    updated = valid = alive = dict.fromkeys(events.topics, True)
+    logMonoTime = {"deviceState": 1_000_000_000}
+  sm = Messages(deviceState=Obj(started=False, freeSpacePercent=80, memoryUsagePercent=20), selfdriveState=Obj(enabled=False, active=False))
+  assert events.sample(sm, 1) == {"offroad": {}}
+  sm["selfdriveState"].enabled = True
+  assert events.sample(sm, 2) == {"engage": {}}
+  assert events.sample(sm, 3) == {}
+  sm.alive["deviceState"] = False
+  sm["selfdriveState"].enabled = False
+  assert events.sample(sm, 7) == {"disengage": {}}
+  assert events.driving is None
+
+
+@pytest.mark.parametrize("value", [{"x": math.nan}, {"x": [0] * 65}, {"x": [math.inf]}, {"x": {}}, {"x": "\x00"}, {"x": "x" * 129}])
+def test_bounded_outputs(value):
+  with pytest.raises(ValueError):
+    services.output(value)
+
+
+def test_storage_requires_declaration(tmp_path):
+  item = service()
+  context = services.Context(tmp_path, tmp_path, item, [item])
+  with pytest.raises(PermissionError):
+    context.save()
+  ext.spec(item)["access"].append("storage")
+  context = services.Context(tmp_path, tmp_path, item, [item])
+  context.state["x"] = 4
+  context.save()
+  assert services.Context(tmp_path, tmp_path, item, [item]).state == {"x": 4}
+  context.state["x"] = "x" * 8200
+  with pytest.raises(ValueError):
+    context.save()
+  assert services.read(context.storage)["x"] == 4
+
+
+@pytest.mark.parametrize("reason", ["Timed out", "Memory limit", "CPU limit"])
+def test_worker_isolation(tmp_path, monkeypatch, reason):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  kill = Mock()
+  monkeypatch.setattr(services.os, "killpg", kill)
+  worker.link, peer = socket.socketpair()
+  worker.link.setblocking(False)
+  worker.deadline = 20.
+  worker.cpu_start = 0.
+  worker.path.write_bytes(b"{}")
+  with peer:
+    if reason != "Timed out":
+      peer.sendall(services.encode({"cpu": 8 if reason == "CPU limit" else 0, "rss": services.RSS_KB + int(reason == "Memory limit")}))
+    worker.collect(21. if reason == "Timed out" else 19.)
+
+  kill.assert_called_once()
+  assert worker.failed and worker.metrics["status"] == reason and not worker.path.exists()
+  worker.send({}, False, 100)
+  assert worker.child is None
+
+
+def test_parked_panel_and_safe_mode(tmp_path, monkeypatch):
+  item = service()
+  manifest = item["consent"] = item["manifest"]
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  index = ext.folder(tmp_path, item).parent / "index.json"
+  index.parent.mkdir(parents=True)
+  index.write_text(json.dumps({manifest: {"bindings": {}, "skipped": []}}))
+  state = {"installed": [item], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}, "trial": SLOT}}
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  assert not panels.panels(tmp_path)
+  del state["native"]["trial"]
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  (tmp_path / manifest).write_text('{"count":3,"private":2}')
+  (tmp_path / (manifest + ".status")).write_text(json.dumps({"status": "Running", "updated": services.time.monotonic()}))
+  assert panels.surfaces(tmp_path) == ["galaxy"]
+  assert panels.panels(tmp_path)[0]["data"] == {"count": 3}
+  payload = {"manifest": manifest, "command": "reset"}
+  for bad in (None, "unknown"):
+    with pytest.raises(zg.Invalid):
+      panels.action(dict(payload, command=bad), lambda: True, tmp_path)
+  with pytest.raises(zg.Invalid):
+    panels.action(payload, lambda: False, tmp_path)
+  status = tmp_path / (manifest + ".status")
+  for stamp in (services.time.monotonic() - 15, None):
+    if stamp is None:
+      status.unlink()
+    else:
+      status.write_text(json.dumps({"status": "Running", "ready": True, "updated": stamp}))
+    with pytest.raises(zg.Invalid, match="ready"):
+      panels.action(payload, lambda: True, tmp_path)
+  status.write_text(json.dumps({"status": "Waiting", "ready": True, "updated": services.time.monotonic()}))
+  panels.action(payload, lambda: True, tmp_path)
+  with pytest.raises(zg.Invalid):
+    panels.action(payload, lambda: True, tmp_path)
+  request_safe_mode(tmp_path)
+  assert not panels.panels(tmp_path)
+
+
+def test_history_bound_and_integrity(tmp_path):
+  for _ in range(7):
+    history.remember(tmp_path, b"[]", lambda: True)
+  entries = list(history.entries(tmp_path))
+  assert len(entries) == len(list((tmp_path / "history").iterdir())) == 5
+  path, _ = entries[0]
+  assert history.restore(tmp_path, path.stem, set(), lambda: None) == []
+  path.write_bytes(b"[{}]")
+  with pytest.raises(zg.Invalid):
+    history.restore(tmp_path, path.stem, set(), lambda: None)
+
+
+def test_upload_never_follows_changed_digest_or_extracts(tmp_path):
+  file = tmp_path / "inbox.zip"
+  with zipfile.ZipFile(file, "w") as archive:
+    archive.writestr("zerog.json", b"{}")
+  upload = Upload(tmp_path)
+  assert upload.get("local://" + upload.digest + "/zerog.json", 2) == b"{}"
+  with pytest.raises(zg.Invalid):
+    upload.get("local://" + "b" * 64 + "/zerog.json", 2)
+  with zipfile.ZipFile(file, "a") as archive:
+    archive.writestr("../file", b"!")
+  with pytest.raises(zg.Invalid):
+    Upload(tmp_path)
+  assert not (tmp_path / "file").exists()
+
+
+@pytest.mark.parametrize(("width", "height"), [(2160, 1080), (536, 240)])
+def test_widget_tap_and_bounds(width, height):
+  renderer = Renderer([("a", {"id": "small", "surface": "home", "open": "large"}), ("a", {"id": "large", "surface": "galaxy"})])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Obj(size=(width, height))), cancel=Mock())
+  state = Obj(journal_open=False)
+  renderer.home(Mock(), {}, owner, state)
+  original = Mock()
+  for side in ("left", "right"):
+    for i in range(3):
+      x, y, w, h = layout(width, height, side, i)
+      assert 0 <= x < x + w <= width and 0 <= y < y + h <= height - (48 if height == 240 else 0)
+  x, y, _, _ = layout(width, height, "left", 0)
+  renderer.press(original, {}, owner, x+1, y+1, 0, state)
+  renderer.release(original, {}, owner, x+1, y+1, .1, state)
+  assert renderer.expanded == ("a", "large")
+  renderer.home(Mock(), {}, owner, state)
+  renderer.press(original, {}, owner, x+1, y+1, 0, state)
+  renderer.release(original, {}, owner, x+1, y+1, .1, state)
+  assert renderer.expanded is None
+  original.assert_not_called()
+  renderer.release(original, {}, owner, 0, 0, .2, state)
+  original.assert_called_once()
+
+
+@pytest.mark.parametrize("profile", ["compact", "large"])
+def test_road_cards_yield_to_native_controls_and_prompts(profile):
+  from dataclasses import replace
+  from openpilot.starpilot.ui.onroad_customization import widget_size
+  from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadAlert, OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  renderer = Renderer([("a", {"id": side, "surface": "road", "position": side}) for side in ("left", "right")])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Profile(profile)), projection_viewport=None, alert=Obj(fading=False))
+  original = Mock(return_value="frame")
+  assert renderer.road(original, {}, owner, state) == "frame"
+  original.assert_called_once_with(owner, state)
+  assert renderer.card.call_count == 2
+  bounds = [call.args[3] for call in renderer.card.call_args_list]
+  layouts = state.customization["layouts"][profile]
+  if profile == "compact":
+    for x, y, w, h in bounds:
+      for key in ("max_speed", "speed_limit", "steering_wheel", "driver_monitor", "torque_bar", "rear_fog"):
+        item = layouts[key]
+        width, height = widget_size(state.customization, profile, key)
+        assert x + w <= item["x"] or y + h <= item["y"] or x >= item["x"] + width or y >= item["y"] + height, key
+
+  pending = SpeedLimitObservation(pending_speed_limit_mps=10., action_enabled=True, session_id="test", decision_id=1, presentation_id=1)
+  renderer.card.reset_mock()
+  for change in ({"alert": OnroadAlert(size=AlertSize.SMALL)}, {"alert": OnroadAlert(critical=True)}, {"alert": OnroadAlert(user_prompt=True)},
+                 {"alert": OnroadAlert(visual_alert=1)}, {"speed_limit": pending, "longitudinal_active": True}, {"quick_select_open": True},
+                 {"border_signals": BorderSignals(True, False, False, False)},
+                 {"reverse_driver_camera": True}, {"reversing": True}, {"slc_prompt_open": True}, {"customization": {"zeroGSticker": "image"}}):
+    renderer.road(original, {}, owner, replace(state, **change))
+    renderer.card.assert_not_called()
+  owner.projection_viewport = (832, 400)
+  renderer.road(original, {}, owner, state)
+  renderer.card.assert_not_called()
+  owner.projection_viewport = None
+  # The native renderer can still be drawing an alert after its input clears.
+  owner.alert.fading = True
+  renderer.road(original, {}, owner, state)
+  renderer.card.assert_not_called()
+  owner.alert.fading = False
+  renderer.road(original, {}, owner, state)
+  assert renderer.card.call_count == 2
+  renderer.card.reset_mock()
+  # A device owner can move a native widget into either card's space.
+  layouts["driver_monitor"].update(x=bounds[0][0], y=bounds[0][1])
+  renderer.road(original, {}, owner, state)
+  assert bounds[0] not in [call.args[3] for call in renderer.card.call_args_list]
+
+
+def test_home_detail_stays_in_place_and_does_not_hide_neighbors():
+  left = {"id": "first", "surface": "home", "open": "detail"}
+  right = {"id": "second", "surface": "home", "position": "right", "open": "detail"}
+  renderer = Renderer([("a", left), ("a", right), ("a", {"id": "detail", "surface": "galaxy"})])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Obj(size=(2160, 1080))), cancel=Mock())
+  state = Obj(journal_open=False)
+  renderer.home(Mock(), {}, owner, state)
+  x, y, w, h = layout(2160, 1080, "right", 0)
+  renderer.press(Mock(), {}, owner, x+5, y+5, 0, state)
+  renderer.release(Mock(), {}, owner, x+5, y+5, .1, state)
+  renderer.card.reset_mock()
+  renderer.home(Mock(), {}, owner, state)
+  drawn = {call.args[2]["id"]: call.args[3] for call in renderer.card.call_args_list}
+  assert drawn == {"first": layout(2160, 1080, "left", 0), "detail": (x, y, w, h)}
+  renderer.home(Mock(), {}, owner, Obj(journal_open=True))
+  assert renderer.target(x+5, y+5) is None
+
+
+@pytest.mark.parametrize(("width", "height"), [(536, 240), (2160, 1080)])
+def test_visible_cards_only_read_their_own_data(tmp_path, monkeypatch, width, height):
+  renderer = Renderer([("other", {"id": "unused", "surface": "galaxy", "key": "value"}),
+                       ("road", {"id": "parked", "surface": "road", "key": "value"})] +
+                      [(str(i), {"id": "card", "surface": "home", "key": "value"}) for i in range(3)])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Obj(size=(width, height))), cancel=Mock())
+  state = Obj(journal_open=False)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  read = Mock(return_value={})
+  monkeypatch.setattr(services, "read", read)
+  renderer.home(Mock(), {}, owner, state)
+  renderer.home(Mock(), {}, owner, state)
+  visible = 1 if height == 240 else 3
+  assert [call.args[0] for call in read.call_args_list] == [tmp_path / f"{i}.status" for i in range(visible)]
+  if height > 300:
+    return
+  x, y, _, _ = layout(width, height, "left", 0)
+  original = Mock()
+  seen = set()
+  for i in range(4):
+    renderer.card.reset_mock()
+    renderer.home(Mock(), {}, owner, state)
+    seen.update(call.args[1] for call in renderer.card.call_args_list)
+    renderer.press(original, {}, owner, x+5, y+5, i, state)
+    renderer.release(original, {}, owner, x+5, y+5, i+.1, state)
+  assert seen == {"0", "1", "2"}
+  original.assert_not_called()
+
+
+def test_home_owns_images_and_drops_stale_values(monkeypatch, tmp_path):
+  from openpilot.starpilot.ui.home import HomeView
+  from openpilot.starpilot.ui.raylib import rl
+
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  texture = Obj(id=5, width=64, height=64)
+  load, unload = Mock(return_value=texture), Mock()
+  monkeypatch.setattr(rl, "load_texture", load)
+  monkeypatch.setattr(rl, "unload_texture", unload)
+  monkeypatch.setattr(rl, "is_window_ready", lambda: True)
+  monkeypatch.setattr(rl, "draw_texture_pro", Mock())
+  monkeypatch.setattr(rl, "draw_rectangle_rounded", Mock())
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  read = Mock(side_effect=[{"status": "Running", "updated": 50}, {"count": 3}, {"status": "Running", "updated": 50}])
+  monkeypatch.setattr(services, "read", read)
+  fonts = Obj(measure=Mock(return_value=Obj(width=10)), draw=Mock())
+  owner = Obj(fonts=fonts, _textures={}, _mode_textures={})
+  renderer = Renderer([(SLOT, {"id": "counter", "surface": "home", "image": "extension/icon.png",
+                               "title": "Count", "key": "count", "unit": " km"})])
+  for now in (50, 50.1, 61):
+    renderer.paint(owner, (SLOT, "counter"), (0, 0, 160, 46), now)
+  assert [call.args[0] for call in fonts.draw.call_args_list] == ["Count", "3 km", "Count", "3 km", "Count"]
+  load.assert_called_once()
+  HomeView.close(owner)
+  unload.assert_called_once_with(texture)
+  assert owner._textures == {}
+
+
+def test_release_policy_applies_to_aliases_and_code():
+  from openpilot.starpilot.software import zerog_policy as policy
+  name = "openpilot.starpilot.ui.brand:home_description"
+  item = module(["python", "driving"], bindings={name: "apply"},
+                aliases={name: ["openpilot.system.manager.process_config:always_run"]})
+  with pytest.raises(zg.Invalid, match="Protected"):
+    package(item, {"extension/hooks.py": b"pass"})
+  for prefix in policy.PROTECTED:
+    assert policy.protected(prefix + "file.py")
+    with pytest.raises(ValueError, match="protected"):
+      policy.review(prefix + "file.py", b"", b"pass")
+  ref = b"from device import ConnectProvider"
+  policy.review("module.py", ref, ref + b"\npass")
+  for before, after in [(b"", ref), (ref, b""), (ref, ref + b" as state")]:
+    with pytest.raises(ValueError, match="protected"):
+      policy.review("module.py", before, after)
+
+
+def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatch):
+  from openpilot.starpilot.connect import provider
+  from openpilot.starpilot.software import zerog_policy as policy
+  from functools import partial
+  monkeypatch.setattr(provider, "root_path", lambda: tmp_path)
+  monkeypatch.setattr(provider, "select_provider", partial(provider.select_provider, boot=lambda: "current"))
+  item = service()
+  assert not policy.required(item)
+  target = ext.BINDINGS["lateral.controller"]
+  item["port"]["targets"] = {target: "apply"}
+  assert policy.isolated(item) and not zg.native.provider_ready(item)
+  rev = provider.status()["revision"]
+  for revision, allowed in [(rev, False), ("outdated", True)]:
+    with pytest.raises(ValueError):
+      zg.native.request_provider(item, revision, lambda ok=allowed: ok)
+  assert not provider.status()["restartRequired"]
+  zg.native.request_provider(item, rev, lambda: True)
+  assert provider.status()["restartRequired"] and not zg.native.provider_ready(item)
+  cfg = dict(provider.configuration(), active="konik")
+  provider._write(tmp_path / "provider.json", cfg)
+  assert zg.native.provider_ready(item)
+  provider._write(tmp_path / "switch.json", {"target": "comma"})
+  assert not zg.native.provider_ready(item)
+  (tmp_path / "switch.json").unlink()
+  provider._write(tmp_path / "provider.json", dict(cfg, selected="comma"))
+  assert not zg.native.provider_ready(item)
+  item["port"].pop("targets")
+  item["port"]["firmware"] = {"panda": "b" * 64}
+  assert policy.isolated(item)
+  item["port"]["firmware"] = {}
+  item["files"][0]["path"] = "openpilot/selfdrive/controls/lib/longcontrol.py"
+  assert policy.isolated(item)
+  (tmp_path / "provider.json").write_text("invalid")
+  assert not zg.native.provider_ready(item)
+
+
+def test_offline_and_metered_service(tmp_path, monkeypatch):
+  from openpilot.starpilot.software import zerog_policy as policy
+  assert policy.unmetered(Obj(networkType="ethernet", networkMetered=False))
+  assert policy.unmetered(Obj(networkType="wifi", networkMetered=False))
+  for kind in ("cell5G", "cell4G", "unknown", "none", ""):
+    assert not policy.unmetered(Obj(networkType=kind, networkMetered=False))
+  assert not policy.unmetered(Obj(networkType="wifi", networkMetered=True))
+  assert not policy.unmetered(Obj())
+  item = service()
+  ext.spec(item)["access"].append("network")
+  worker = services.Service(item, tmp_path, tmp_path)
+  start = Mock()
+  monkeypatch.setattr(worker, "start", start)
+  worker.send({}, False, 10)
+  start.assert_not_called()
+  worker.child = Mock(pid=123)
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  worker.send({}, False, 12, online=False)
+  assert worker.child is None
+  assert services.read(worker.path.with_suffix(".status"))["status"] == "Waiting"
+
+
+def test_connection_rechecked_during_download(monkeypatch):
+  client = Mock()
+  monkeypatch.setattr(zg, "build_opener", client)
+  conn = Obj(allowed=Mock(side_effect=[False, True, True, False]))
+  client.return_value.open.return_value.__enter__ = Mock(return_value=Obj(read=lambda _: b"partial"))
+  client.return_value.open.return_value.__exit__ = Mock(return_value=False)
+  with pytest.raises(zg.Invalid, match="unmetered"):
+    zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
+  client.assert_not_called()
+  with pytest.raises(zg.Invalid, match="unmetered"):
+    zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
+  client.assert_called_once()
+
+
+def test_stale_commands_do_not_survive_transitions(tmp_path):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  request = worker.path.with_suffix(".request")
+  for driving in (True, None):
+    services.write(request, services.encode({"id": "reset", "expires": 12}))
+    worker.send({}, driving, 10)
+    assert not request.exists()
+    assert not worker.pending
+
+
+def test_only_visible_views_and_enabled_workers_count():
+  items = [dict(service(), id=str(i)) for i in range(7)]
+  for item in items:
+    cfg = ext.spec(item)
+    cfg["service"]["when"] = "run"
+    cfg["views"] = [{"surface": "home", "when": "show"}]
+    item["settingValues"] = {"show": False, "run": True}
+  with pytest.raises(zg.Invalid, match="Six services"):
+    zg.check_packages(items)
+  items[0]["settingValues"]["run"] = False
+  for item in items[:3]:
+    item["settingValues"]["show"] = True
+  zg.check_packages(items)
+  items[3]["settingValues"]["show"] = True
+  with pytest.raises(zg.Invalid, match="space"):
+    zg.check_packages(items)
+
+
+def test_power_requires_current_sample():
+  events = services.Events({"power"})
+  class Messages(dict):
+    updated = valid = alive = {"deviceState": True}
+    logMonoTime = {"deviceState": 10_000_000_000}
+  sm = Messages(deviceState=Obj(started=False, freeSpacePercent=80, memoryUsagePercent=20, networkType="wifi", networkMetered=False))
+  assert "offroad" in events.sample(sm, 10.1)
+  assert events.driving is False and events.online
+  assert not events.sample(sm, 13.1)
+  assert events.driving is None and not events.online
+
+  sm.logMonoTime["deviceState"] = 14_000_000_000
+  assert set(events.sample(sm, 14.1)) == {"power"}
+  assert events.driving is False and events.online
+  sm["deviceState"].started = True
+  assert "onroad" in events.sample(sm, 14.2)
+  assert not events.sample(sm, 18)
+  assert events.driving is None
+  sm.logMonoTime["deviceState"] = 19_000_000_000
+  assert set(events.sample(sm, 19.1)) == {"power"}
+  sm["deviceState"].started = False
+  assert "offroad" in events.sample(sm, 19.2)
+
+
+def test_recent_load_is_not_diluted_by_idle_time(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  worker.link, peer = socket.socketpair()
+  worker.link.setblocking(False)
+  with peer:
+    for now, cpu in ((1., 0.), (3601., .1), (3612., 3.)):
+      worker.deadline = now + 2
+      peer.sendall(services.encode({"cpu": cpu, "rss": 1024, "elapsed": 1, "data": None}))
+      worker.collect(now)
+  assert worker.failed and worker.metrics["status"] == "CPU limit"
+
+
+def test_idle_worker_budget_and_write_failure(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  worker.measure(1., 2000, 1.)
+  monkeypatch.setattr(services.sys, "platform", "linux")
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  monkeypatch.setattr(services.os, "sysconf", {"SC_CLK_TCK": 100, "SC_PAGE_SIZE": 4096}.__getitem__)
+  # Fields 14 and 15 are user and kernel ticks.
+  sample = b"123 (background job) S " + b"0 " * 10 + b"260 40 " + b"0 " * 8 + b"750"
+  monkeypatch.setattr(Path, "read_bytes", lambda p: sample if p.name == "stat" else b"VmHWM: 3000 kB")
+  monkeypatch.setattr(services, "write", Mock(side_effect=OSError("Full")))
+  worker.collect(12.)
+  assert worker.failed and worker.child is None
+  assert worker.metrics["status"] == "CPU limit"
+  assert worker.metrics["peakKiB"] == 3000
+
+
+def test_action_only_service_waits_without_spawning(tmp_path):
+  item = service()
+  ext.spec(item)["service"]["events"] = ["action"]
+  worker = services.Service(item, tmp_path, tmp_path)
+  worker.send({}, False, 5.)
+  assert worker.child is None
+  assert services.read(worker.path.with_suffix(".status"))["ready"]
+  worker.send({}, None, 6.)
+  assert not services.read(worker.path.with_suffix(".status"))["ready"]
+
+
+def test_worker_peak_uses_post_exec_high_water_mark(monkeypatch):
+  def status(path):
+    assert path == Path("/proc/self/status")
+    return b"Name:\tpython3\nVmPeak:\t 150000 kB\nVmHWM:\t   16384 kB\nVmRSS:\t 12288 kB\n"
+
+  monkeypatch.setattr(Path, "read_bytes", status)
+  assert services.linux_peak_kib("self") == 16384
+
+
+@pytest.mark.parametrize("data", [b"", b"VmRSS: 300 kB", b"VmHWM: 3 B", b"VmHWM: -1 kB"])
+def test_missing_peak_is_not_reported_as_zero(monkeypatch, data):
+  monkeypatch.setattr(Path, "read_bytes", lambda _: data)
+  with pytest.raises(ValueError):
+    services.linux_peak_kib(123)
+
+
+def test_idle_worker_memory_spike(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  monkeypatch.setattr(services.sys, "platform", "linux")
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  files = {"stat": b"123 (job) S " + b"0 " * 22, "status": f"VmHWM: {services.RSS_KB + 1} kB\nVmRSS: 15000 kB".encode()}
+  monkeypatch.setattr(Path, "read_bytes", lambda p: files[p.name])
+  worker.collect(1.)
+  assert worker.failed and worker.metrics["status"] == "Memory limit"
+  assert worker.metrics["peakKiB"] == services.RSS_KB + 1
+
+
+def test_first_reply_replaces_waiting_heartbeat(tmp_path):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock()
+  worker.child.poll.return_value = None
+  worker.link, peer = socket.socketpair()
+  with worker.link, peer:
+    worker.send({}, False, 1.)
+    assert services.read(worker.path.with_suffix(".status"))["status"] == "Waiting"
+    peer.sendall(services.encode({"cpu": .2, "rss": 1024, "elapsed": 50, "data": {"count": 1}}))
+    worker.collect(1.3)
+    assert services.read(worker.path.with_suffix(".status"))["status"] == "Running"
+    assert services.read(worker.path) == {"count": 1}
+
+
+def test_panel_reads_one_index_per_snapshot(tmp_path, monkeypatch):
+  items = [dict(service(), manifest=str(i) * 64) for i in range(1, 5)]
+  monkeypatch.setattr(panels, "running", lambda root: items)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  index = ext.folder(tmp_path, items[0]).parent / "index.json"
+  index.parent.mkdir(parents=True)
+  plans = {i["manifest"]: {"bindings": {}, "skipped": [i["manifest"]]} for i in items}
+  index.write_text(json.dumps(plans))
+  reads = []
+  original = Path.read_bytes
+
+  def counted(path):
+    if path == index:
+      reads.append(path)
+    return original(path)
+
+  monkeypatch.setattr(Path, "read_bytes", counted)
+  assert [row["plan"] for row in panels.panels(tmp_path)] == list(plans.values())
+  assert reads == [index]
+
+
+def test_service_action_skips_catalog_response(tmp_path, monkeypatch):
+  def manage(payload=None, *, local=True, parked=True):
+    return zg.manage(payload, lambda: parked, lambda: None, tmp_path, local=local, revision_only=payload is None)
+
+  queue = Mock()
+  monkeypatch.setattr(panels, "action", queue)
+  revision = zg.manage(None, lambda: True, lambda: None, tmp_path, local=True)["revision"]
+  monkeypatch.setattr(history, "summaries", lambda *_: pytest.fail("Unexpected catalog response"))
+  assert manage() == {"revision": revision}
+  payload = {"action": "serviceAction", "manifest": "a" * 64, "command": "reset", "revision": revision}
+  with pytest.raises(zg.Invalid):
+    manage(dict(payload, revision="old"))
+  for gate in ({"local": False}, {"parked": False}):
+    for request in (None, payload):
+      with pytest.raises(zg.Invalid):
+        manage(request, **gate)
+  queue.assert_not_called()
+  assert manage(payload) == {"message": "Action queued."}
+  queue.assert_called_once()
+  request_safe_mode(tmp_path)
+  for request in (None, payload):
+    with pytest.raises(zg.Invalid):
+      manage(request)
+  queue.assert_called_once()

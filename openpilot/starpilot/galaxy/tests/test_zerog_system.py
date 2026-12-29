@@ -372,6 +372,150 @@ class TestSystemPackage(TestCase):
     self.assertTrue(all(i["builtFor"] == next_release and i["base"] == self.base for i in state["installed"]))
     self.assertEqual(self.downloads, ["first", "second"])
 
+  def confirmed_stack(self, *names):
+    self.stack()
+    for name in names:
+      self.change("install", name)
+    slot = native.activate(self.root)
+    native.confirm(self.root, slot.name)
+    return slot
+
+  def prepare(self, target):
+    native.prepare_update(self.repo, target, lambda: True, mock.Mock(), root=self.root)
+
+  def test_only_the_conflicting_edit_blocks_a_shared_file(self):
+    current = self.confirmed_stack("first", "second")
+    self.change("setting", "second", key="flag", value=True)
+    target = self.release(self.original.replace(b"line 1;", b"changed;"))
+    before = self.page()
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      self.prepare(target)
+    page = self.page()
+    self.assertEqual(page["revision"], before["revision"])
+    self.assertEqual(page["history"], before["history"])
+    self.assertEqual([i["id"] for i in page["blocked"]["conflicts"]], ["first"])
+    self.assertEqual(native.activate(self.root), current)
+    reduced = self.page({"action": "disableBlocked", "target": target, "revision": page["revision"]})
+    self.assertEqual([i["enabled"] for i in reduced["installed"]], [False, True])
+    native.confirm(self.root, native.activate(self.root).name)
+    self.prepare(target)
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", target)
+    slot = native.activate(self.root)
+    native.confirm(self.root, slot.name)
+    self.assertEqual((slot / self.js).read_bytes(), self.inputs["second"].replace(b"line 1;", b"changed;"))
+    self.assertTrue(self.page()["installed"][1]["settingValues"]["flag"])
+    self.assertEqual(self.downloads, ["first", "second"])
+
+  def test_recover_exact_input_from_installed_slot_offline(self):
+    current = self.confirmed_stack("first")
+    target = self.release(self.original.replace(b"line 13;", b"upstream;"))
+    cached = self.root / "inputs" / zg.digest(self.inputs["first"])
+    cached.write_bytes(b"x" * len(self.inputs["first"]))
+    self.prepare(target)
+    native.verify_update(self.root, self.repo, target)
+    self.assertEqual(cached.read_bytes(), self.inputs["first"])
+    self.assertEqual(native.activate(self.root), current)
+    self.assertEqual(self.downloads, ["first"])
+
+  def test_merged_data_cannot_replace_a_missing_original(self):
+    current = self.confirmed_stack("first", "second")
+    target = self.release(self.original)
+    before = self.page()
+    cached = self.root / "inputs" / zg.digest(self.inputs["first"])
+    cached.unlink()
+    with self.assertRaisesRegex(ValueError, "original files"):
+      self.prepare(target)
+    self.assertIsNone(self.page()["blocked"])
+    self.assertFalse(cached.exists())
+    self.assertEqual(self.page()["revision"], before["revision"])
+    self.assertEqual(native.activate(self.root), current)
+    cached.write_bytes(self.inputs["first"])
+    self.prepare(target)
+    native.verify_update(self.root, self.repo, target)
+    self.assertEqual(self.downloads, ["first", "second"])
+
+  def test_storage_and_io_errors_do_not_ask_to_disable_modules(self):
+    current = self.confirmed_stack("first", "second")
+    target = self.release(self.original)
+    before = self.page()
+    with mock.patch.object(native.shutil, "disk_usage", return_value=mock.Mock(free=10**9)):
+      with self.assertRaisesRegex(ValueError, "6 GB"):
+        self.prepare(target)
+    self.assertIsNone(self.page()["blocked"])
+    self.build.side_effect = OSError("Full")
+    with self.assertRaisesRegex(ValueError, "storage"):
+      self.prepare(target)
+    self.assertIsNone(self.page()["blocked"])
+    self.assertEqual(native.activate(self.root), current)
+    self.assertEqual(self.page()["revision"], before["revision"])
+    self.build.side_effect = None
+    self.prepare(target)
+    native.verify_update(self.root, self.repo, target)
+
+  def test_repair_corrupt_prepared_copy_only(self):
+    current = self.confirmed_stack("first", "second")
+    target = self.release(self.original)
+    self.prepare(target)
+    pending = runtime.read_state(self.root)["native"]["prepared"]
+    staged = self.root / "ports" / pending["slot"]
+    self.assertNotEqual(current, staged)
+    expected = (staged / self.js).read_bytes()
+    (staged / self.js).write_bytes(b"damaged")
+    with self.assertRaisesRegex(ValueError, "changed"):
+      native.verify_update(self.root, self.repo, target)
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=staged.name), self.assertRaisesRegex(ValueError, "changed"):
+      self.prepare(target)
+    self.assertEqual((staged / self.js).read_bytes(), b"damaged")
+    self.assertIsNone(self.page()["blocked"])
+    self.prepare(target)
+    self.assertEqual((staged / self.js).read_bytes(), expected)
+    self.assertEqual(native.activate(self.root), current)
+    native.verify_update(self.root, self.repo, target)
+    self.assertEqual(self.downloads, ["first", "second"])
+
+  def test_cleanup_does_not_delete_an_update_being_prepared(self):
+    current = self.confirmed_stack("first")
+    pending = self.root / "ports" / ("c" * 64)
+    pending.mkdir()
+    with compat.exclusive(ValueError), self.assertRaisesRegex(zg.Invalid, "updating"):
+      self.change("setting", "first", key="flag", value=True)
+    self.assertTrue(pending.exists())
+    self.assertFalse(self.page()["installed"][0]["settingValues"]["flag"])
+    self.change("setting", "first", key="flag", value=True)
+    self.assertFalse(pending.exists())
+    self.assertEqual(native.activate(self.root), current)
+
+  def test_missing_hook_leaves_other_modules_and_reports_dependents(self):
+    from openpilot.starpilot.galaxy.tests.test_zerog_hooks import CODE, PANEL, package
+    self.stack()
+    api = dict.fromkeys(("Port", "ExternalPort", "CombinedPorts", "SystemRebuild", "Hooks", "Relationships"), 1)
+    initial = self.release(self.original, **{"openpilot/panel.py": PANEL, compat.API: zg.encode(api)})
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", initial)
+    (self.repo / "openpilot/panel.py").write_bytes(PANEL)
+    items = []
+    for key in ("removed", "other", "dependent"):
+      data = package(key)
+      if key != "removed":
+        data["port"]["targets"] = {"openpilot.panel:draw": "decorate"}
+      if key == "dependent":
+        data["depends"] = {"removed": "1.0.0"}
+      row = zg.package(self.catalog, data)
+      items.append(dict(row, source=self.catalog["id"], commit=self.catalog["commit"], host="github", project="local/ZeroG",
+                        consent=row["manifest"], assets={}, enabled=True))
+    native.stage(self.root, items[0], lambda *_: CODE, lambda: True, others=items[1:])
+    state = runtime.read_state(self.root)
+    state["installed"] = items
+    native.write_state(self.root, state)
+    current = native.activate(self.root)
+    native.confirm(self.root, current.name)
+    target = self.release(self.original, **{"openpilot/panel.py": b"def draw(x): return x", compat.API: zg.encode(api)})
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      self.prepare(target)
+    conflicts = self.page()["blocked"]["conflicts"]
+    self.assertEqual([row["id"] for row in conflicts], ["removed", "dependent"])
+    self.assertIn("Requires removed", conflicts[1]["reason"])
+    self.assertEqual(native.activate(self.root), current)
+
   def test_bad_rebase_or_compile_preserves_current_install(self):
     self.stack()
     self.change("install", "first")

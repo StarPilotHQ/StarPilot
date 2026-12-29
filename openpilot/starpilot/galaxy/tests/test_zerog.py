@@ -99,6 +99,60 @@ class TestZeroG(TestCase):
     self.run_action("remove", source=self.state["sources"][0]["id"])
     self.assertFalse(self.run_action()["sources"])
 
+  def test_failed_save_keeps_all_restore_points(self):
+    item = {"source": self.source, "id": "test"}
+    self.run_action("install", **item)
+    for action in ["disable", "enable"] * 2:
+      self.run_action(action, **item)
+    path = self.root / "state.json"
+    original = path.read_bytes()
+    points = list(zg.history.entries(self.root))
+    self.assertEqual(len(points), zg.history.LIMIT)
+    replace = zg.os.replace
+
+    def full(src, dest):
+      if dest == path:
+        raise OSError("Full")
+      replace(src, dest)
+
+    with mock.patch.object(zg.os, "replace", full), self.assertRaisesRegex(OSError, "Full"):
+      self.run_action("disable", **item)
+    self.assertEqual(path.read_bytes(), original)
+    self.assertEqual(list(zg.history.entries(self.root)), points)
+    self.run_action("disable", **item)
+    self.assertFalse(self.state["installed"][0]["enabled"])
+    self.assertEqual(list(zg.history.entries(self.root))[1:], points[:-1])
+
+  def test_parked_state_lost_before_save_and_clock_correction(self):
+    item = {"source": self.source, "id": "test"}
+    with mock.patch.object(zg.history.time, "time_ns", return_value=12345678):
+      self.run_action("install", **item)
+    first, = list(zg.history.entries(self.root))
+    replace = zg.os.replace
+
+    def revoke(src, dest):
+      replace(src, dest)
+      if dest.parent.name == "history":
+        self.parked = False
+
+    with mock.patch.object(zg.os, "replace", revoke), self.assertRaisesRegex(zg.Invalid, "Park"):
+      self.run_action("disable", **item)
+    self.assertTrue(self.run_action()["installed"][0]["enabled"])
+    self.assertEqual(list(zg.history.entries(self.root)), [first])
+    self.parked = True
+    with mock.patch.object(zg.history.time, "time_ns", return_value=12345677):
+      self.run_action("disable", **item)
+    newest, old = list(zg.history.entries(self.root))
+    self.assertEqual(old, first)
+    self.assertTrue(newest[1][0]["enabled"])
+
+  def test_cleanup_error_after_commit_does_not_report_a_failed_install(self):
+    with mock.patch.object(zg.history, "prune", side_effect=OSError("Read only")):
+      result = self.run_action("install", source=self.source, id="test")
+    self.assertEqual(result["revision"], self.run_action()["revision"])
+    self.assertTrue(self.state["installed"][0]["enabled"])
+    self.assertIn("restore points", result["message"])
+
   def test_dashcam_registration_and_stale_selection(self):
     from openpilot.starpilot import vehicle_selection as vs
     from opendbc.car.mock.interface import CarInterface
@@ -236,6 +290,38 @@ class TestZeroG(TestCase):
     self.assertIn("/projects/group%2Fteam%2FZeroG/repository/branches/branch", urls[0])
     self.assertIn("/-/raw/" + "a" * 40 + "/zerog.json", urls[1])
     self.assertEqual(source["host"], "gitlab")
+
+  def test_catalog_only_loads_image_support_for_verified_previews(self):
+    import io
+    source = self.state["sources"][-1]
+    index = zg.decode(self.data["zerog.json"])
+    with mock.patch.dict("sys.modules", {"PIL": None}):
+      checked = zg.read_catalog(dict(source), index, self.fail)
+      self.assertEqual([p["pictures"] for p in checked["packages"]], [[], [], []])
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(buf, "PNG")
+    raw = buf.getvalue()
+    name = "pictures/preview.png"
+    module = index["modules"][0]
+    module["pictures"] = [name]
+    module["files"].append({"path": name, "size": len(raw), "sha256": zg.digest(raw)})
+    with mock.patch.dict("sys.modules", {"PIL": None}), self.assertRaisesRegex(zg.Invalid, "Preview integrity"):
+      zg.read_catalog(dict(source), index, lambda *_: bytes(len(raw)))
+    checked = zg.read_catalog(dict(source), index, lambda *_: raw)
+    self.assertTrue(checked["packages"][0]["pictures"][0].startswith("data:image/webp;base64,"))
+
+  def test_audio_validation_without_image_support(self):
+    import io
+    from openpilot.starpilot.galaxy.zerog_source import validate_payload
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+      wav.setparams((1, 2, 48000, 0, "NONE", ""))
+      wav.writeframes(bytes(8))
+    with mock.patch.dict("sys.modules", {"PIL": None}):
+      validate_payload("extension/engage.wav", buf.getvalue())
+      with self.assertRaisesRegex(ValueError, "Invalid module asset"):
+        validate_payload("extension/engage.wav", buf.getvalue()[:-2])
 
   def test_independent_theme_and_sound(self):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
