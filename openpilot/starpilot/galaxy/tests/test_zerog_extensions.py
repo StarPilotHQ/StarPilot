@@ -476,3 +476,50 @@ def test_first_reply_replaces_waiting_heartbeat(tmp_path):
     worker.collect(1.3)
     assert services.read(worker.path.with_suffix(".status"))["status"] == "Running"
     assert services.read(worker.path) == {"count": 1}
+
+
+def test_panel_reads_one_index_per_snapshot(tmp_path, monkeypatch):
+  items = [dict(service(), manifest=str(i) * 64) for i in range(1, 5)]
+  monkeypatch.setattr(panels, "running", lambda root: items)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  index = ext.folder(tmp_path, items[0]).parent / "index.json"
+  index.parent.mkdir(parents=True)
+  plans = {i["manifest"]: {"bindings": {}, "skipped": [i["manifest"]]} for i in items}
+  index.write_text(json.dumps(plans))
+  reads = []
+  original = Path.read_bytes
+
+  def counted(path):
+    if path == index:
+      reads.append(path)
+    return original(path)
+
+  monkeypatch.setattr(Path, "read_bytes", counted)
+  assert [row["plan"] for row in panels.panels(tmp_path)] == list(plans.values())
+  assert reads == [index]
+
+
+def test_service_action_skips_catalog_response(tmp_path, monkeypatch):
+  def manage(payload=None, *, local=True, parked=True):
+    return zg.manage(payload, lambda: parked, lambda: None, tmp_path, local=local, revision_only=payload is None)
+
+  queue = Mock()
+  monkeypatch.setattr(panels, "action", queue)
+  revision = zg.manage(None, lambda: True, lambda: None, tmp_path, local=True)["revision"]
+  monkeypatch.setattr(history, "summaries", lambda *_: pytest.fail("Unexpected catalog response"))
+  assert manage() == {"revision": revision}
+  payload = {"action": "serviceAction", "manifest": "a" * 64, "command": "reset", "revision": revision}
+  with pytest.raises(zg.Invalid):
+    manage(dict(payload, revision="old"))
+  for gate in ({"local": False}, {"parked": False}):
+    for request in (None, payload):
+      with pytest.raises(zg.Invalid):
+        manage(request, **gate)
+  queue.assert_not_called()
+  assert manage(payload) == {"message": "Action queued."}
+  queue.assert_called_once()
+  request_safe_mode(tmp_path)
+  for request in (None, payload):
+    with pytest.raises(zg.Invalid):
+      manage(request)
+  queue.assert_called_once()

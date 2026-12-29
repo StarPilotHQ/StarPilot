@@ -329,6 +329,7 @@ assert.equal(visualLinks.find(({row}) => row.page === "display").row.label, "Dis
   const pkg = { id: "starboard", source: "second", version: "1.0.0", starboard: { styles }, settingValues: { sbStyle: "Aurora" } }
   const installed = [{ ...pkg, source: "first" }, pkg]
   const store = { ...ZeroGPage.methods, state: { sources: [], installed } }
+  for (const [key, get] of Object.entries(ZeroGPage.computed)) Object.defineProperty(store, key, { get })
   const previous = route.path
   try {
     route.path = store.settingsPath(pkg)

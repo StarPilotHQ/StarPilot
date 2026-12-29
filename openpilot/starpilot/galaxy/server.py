@@ -925,7 +925,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         local = self.direct_local()
         with session_lock:
           tokens = sessions.source_tokens(*identity) if local else None
-        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot(), local=local, tokens=tokens)
+        revision_only = payload is None and urlsplit(self.path).query == "revision=1"
+        result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot(), local=local, tokens=tokens,
+                        revision_only=revision_only)
       except Invalid as error:
         self.json(409, {'error': str(error)})
       except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):

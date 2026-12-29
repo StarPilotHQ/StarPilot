@@ -1,6 +1,7 @@
 import { ModulePanels } from "./zerog-panels.js"
 import { route } from "./route-state.js"
-import { applyStarBoard } from "./starboard.js"
+import { applyStarBoard, loadStarBoard, moduleSurfaces } from "./starboard.js"
+import { requestJson } from "./startup.js"
 import { switchRow } from "./galaxy-setting-row.js"
 import { GxNotice } from "./notice.js"
 import { GxDialog } from "./dialog.js"
@@ -79,21 +80,21 @@ export const StarBoardPreview = {
 }
 
 const PAGE_SIZE = 24
+const BUILD_ACTIONS = new Set(["install", "enable", "disable", "uninstall", "rebuild", "restore", "reset", "disableBlocked", "setting"])
 
 export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview, ModulePanels },
   props: { unauthorized: Function, settingsOnly: Boolean },
-  data: () => ({ expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", selected: "", pending: null,
+  data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", selected: "", pending: null,
     buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
+    installedByKey() { return new Map(this.state.installed.map(item => [this.key(item), item])) },
+    sourceById() { return new Map(this.state.sources.map(s => [s.id, s])) },
     types() { return [...new Set(this.packages.map(p => this.typeName(p)))].sort() },
     pageSize() { return PAGE_SIZE },
     configurable() {
-      const modules = this.state.installed.filter(p => p.kind !== "Source").map(p => {
-        const source = this.state.sources.find(s => s.id === p.source)
-        return { ...p, owner: source?.project ? source.project + "@" + source.branch : "Retired source" }
-      })
+      const modules = this.state.installed.filter(p => p.kind !== "Source").map(p => ({ ...p, owner: this.sourceLabel(p) }))
       const index = modules.findIndex(p => this.settingsPath(p) === route.path)
       if (index > 0) modules.unshift(...modules.splice(index, 1))
       return modules
@@ -107,15 +108,27 @@ export const ZeroGPage = {
     updates() {
       return this.packages.filter(p => {
         const installed = this.installed(p)
-        return this.updated(p) && (p.channel !== "beta" || this.showBeta || installed.channel === "beta")
+        return this.updated(p, installed) && (p.channel !== "beta" || this.showBeta || installed.channel === "beta")
       })
     },
-    rows() {
+    sorted() {
       const items = this.tab === "Installed" ? this.state.installed : this.tab === "Updates" ? this.updates : this.visible
+      const { compare } = new Intl.Collator(undefined, { numeric: true })
+      return [...items].sort((a, b) => compare(a.name, b.name))
+    },
+    rows() {
       const query = this.search.trim().toLowerCase()
-      return items.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || this.typeName(p) === this.filter) &&
-        [p.name, p.author, p.project, p.description, ...p.vehicles].join(" ").toLowerCase().includes(query))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      return this.sorted.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || this.typeName(p) === this.filter) &&
+        (!query || [p.name, p.id, p.author, this.sourceLabel(p), p.description, ...p.vehicles].join(" ").toLowerCase().includes(query)))
+    },
+    duplicates() {
+      const seen = new Set()
+      const repeated = new Set()
+      for (const pkg of this.rows) {
+        if (seen.has(pkg.name)) repeated.add(pkg.name)
+        seen.add(pkg.name)
+      }
+      return repeated
     },
     hookOrder() {
       const pkg = this.current && this.installed(this.current)
@@ -129,11 +142,12 @@ export const ZeroGPage = {
         return { target, status, order: chain.map(item => item.name) }
       })
     },
-    currentSource() { return this.state.sources.find(s => s.id === this.current?.source) },
+    currentSource() { return this.sourceById.get(this.current?.source) },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
-    locked() { return !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
+    locked() { return this.stale || !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
   mounted() { this.run() },
+  beforeUnmount() { this.controller.abort() },
   methods: {
     settingRows(pkg) {
       return (pkg.settings || []).map(s => {
@@ -167,10 +181,14 @@ export const ZeroGPage = {
       const installed = this.installed(p)
       return installed?.starboard && installed.version === p.version ? installed : p
     },
-    installed(p) { return this.state.installed.find(i => this.key(i) === this.key(p)) },
-    updated(p) {
-      const item = this.installed(p)
-      return item && (item.version !== p.version || (this.state.sources.some(s => s.id === p.source && s.host === "local") && item.manifest !== p.manifest))
+    sourceLabel(p) {
+      const source = this.sourceById.get(p.source)
+      if (source?.host === "local") return "Development upload"
+      return source?.project ? source.host + ".com/" + source.project + "@" + source.branch : "Retired source"
+    },
+    installed(p) { return this.installedByKey.get(this.key(p)) },
+    updated(p, item = this.installed(p)) {
+      return item && (item.version !== p.version || (this.sourceById.get(p.source)?.host === "local" && item.manifest !== p.manifest))
     },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
     reconnect(source) {
@@ -209,7 +227,7 @@ export const ZeroGPage = {
         trust: repo + "@" + commit + "#" + id }
     },
     async share(p) {
-      const source = this.state.sources.find(s => s.id === p.source)
+      const source = this.sourceById.get(p.source)
       const url = p.url + "#zerog=" + encodeURIComponent(source.branch)
       this.shareLink = ""
       if (navigator.share) {
@@ -251,7 +269,7 @@ export const ZeroGPage = {
       if (action === "disable") return this.run(action, args)
       if (action === "disableBlocked") args.target = this.state.blocked.target
       const pkg = action === "enable" ? this.installed(p) : p
-      const source = this.state.sources.find(s => s.id === pkg.source)
+      const source = this.sourceById.get(pkg.source)
       const access = ["install", "enable", "track", "rebuild"].includes(action) ? this.owner(source, pkg.commit, pkg.id) : null
       const configure = access && pkg.providerRevision && pkg.port
       if (configure) Object.assign(args, {provider: "konik", providerRevision: pkg.providerRevision, manifest: pkg.manifest, installed: action === "enable"})
@@ -299,16 +317,26 @@ export const ZeroGPage = {
       this.run(action, access ? { ...args, trust: access.trust } : args)
     },
     async requestState(action, args) {
-      const result = await fetch("./api/zerog", { credentials: "same-origin", cache: "no-store", ...(action ? {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, revision: this.state.revision, ...args }) } : {}) })
-      if (result.status === 401) { this.unauthorized?.(); return null }
-      const data = await result.json()
-      if (!result.ok) throw new Error(data.error || "ZeroG is unavailable.")
-      return data
+      // Source downloads have a 35 s budget. A native build can take 15 minutes after downloading.
+      const timeout = !action ? 15000 : BUILD_ACTIONS.has(action) ? 1200000 : 45000
+      const request = { signal: this.controller.signal }
+      if (action) Object.assign(request, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, revision: this.state.revision, ...args }) })
+      try {
+        const data = await requestJson("./api/zerog", { request, timeout })
+        return request.signal.aborted ? null : data
+      } catch (err) {
+        if (request.signal.aborted) return null
+        if (err.status === 401) { this.unauthorized?.(); return null }
+        if (!err.status) {
+          this.stale = true
+          throw new Error("Connection lost. Reload to check the result before trying again.")
+        }
+        throw err
+      }
     },
     async run(action = "", args = {}) {
-      if (this.busy) return
+      if (this.busy || this.controller.signal.aborted || (this.stale && action)) return
       const portChange = this.pending?.peers?.length || action === "disableBlocked" ||
         (action === "disable" && this.installed(args)?.kind === "Port")
       this.pending = null
@@ -328,6 +356,7 @@ export const ZeroGPage = {
               this.state = data
               if (!data.parked || data.safeMode || data.damaged) return
             } catch (e) {
+              if (this.stale || e.status === 403) throw e
               failed.push(source.default ? source.name : source.project + "@" + source.branch)
             }
           }
@@ -339,6 +368,7 @@ export const ZeroGPage = {
         }
         let data = await this.requestState(action, args)
         if (!data) return
+        if (!action) this.stale = false
         if (!action && !this.settingsOnly && data.storeDue && data.parked && !data.safeMode && !data.damaged) {
           this.state = data
           this.progress = "Checking for new packages…"
@@ -354,6 +384,9 @@ export const ZeroGPage = {
         }
         this.state = data
         applyStarBoard(data.accent)
+        if (data.local && BUILD_ACTIONS.has(action) && (moduleSurfaces.value.length || data.installed.some(i => i.port?.extension?.views))) {
+          loadStarBoard()
+        }
         if (action === "disableBlocked") location.hash = "#/system"
         if (action === "add" || action === "import") {
           this.refText = ""
@@ -462,6 +495,7 @@ export const ZeroGPage = {
           <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
+          <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <p>{{current.description}}</p>
           <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
@@ -566,6 +600,7 @@ export const ZeroGPage = {
               <span class="zg-copy">
                 <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
                 <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
+                <small v-if="duplicates.has(p.name)" :title="sourceLabel(p) + ' · ' + p.id">{{sourceLabel(p)}}</small>
                 <span class="zg-description">{{p.description}}</span>
                 <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
                   <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>

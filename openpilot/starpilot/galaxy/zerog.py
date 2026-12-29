@@ -615,11 +615,13 @@ def module_request(payload, allowed):
     LOCK.release()
 
 
-def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False, tokens=None):
+def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None, *, local=False, tokens=None, revision_only=False):
   require(LOCK.acquire(blocking=False), "ZeroG is busy. Try again shortly.")
   cleanup = False
   try:
     message = ""
+    if revision_only:
+      require(payload is None and local and allowed() and not safe_mode(root), "Park and reload ZeroG directly.")
     if not local:
       tokens = None
     if payload is not None and "token" in payload:
@@ -628,6 +630,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     try:
       state = read_state(root)
     except (ValueError, RecursionError):
+      require(not revision_only, "Repair ZeroG first.")
       path = root / "state.json"
       require(not root.is_symlink() and stat.S_ISREG(path.lstat().st_mode), "Check ZeroG storage before recovery.")
 
@@ -658,6 +661,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     def revision():
       return digest(encode([state, serial] if serial else state))
 
+    if revision_only:
+      return {"revision": revision()}
+
     if payload is not None and payload.get("action") in ("serviceAction", "clearHistory", "checkpoint"):
       require(local and allowed() and not safe_mode(root) and payload.get("revision") == revision(), "Park and reload ZeroG directly.")
       with compat.exclusive(Invalid):
@@ -665,7 +671,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         if payload["action"] == "serviceAction":
           from openpilot.starpilot.galaxy import zerog_panels
           zerog_panels.action(payload, allowed, root)
-          message = "Action queued."
+          return {"message": "Action queued."}
         elif payload["action"] == "clearHistory":
           for path, _ in history.entries(root):
             path.unlink(missing_ok=True)

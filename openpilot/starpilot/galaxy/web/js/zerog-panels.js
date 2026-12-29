@@ -4,7 +4,7 @@ import { requestJson } from "./startup.js"
 // The host owns rendering and actions. Package data is never evaluated as browser code.
 export const ModulePanels = {
   props: { surface: String, manifest: String },
-  data: () => ({ items: [], parked: false, focus: "", error: "", busy: false, poll: null, controller: new AbortController(), reconnecting: false }),
+  data: () => ({ items: [], parked: false, focus: "", error: "", message: "", busy: false, poll: null, controller: new AbortController(), reconnecting: false }),
   computed: {
     rows() {
       return this.items.flatMap(item => item.views.filter(view => this.focus
@@ -34,26 +34,37 @@ export const ModulePanels = {
         this.parked = parked
         this.reconnecting = false
         this.items = this.manifest ? panels.filter(p => p.manifest === this.manifest) : panels
+        if (this.focus && !this.items.some(p => p.views.some(v => p.manifest + "/" + v.id === this.focus))) this.open("")
         if (this.items.some(p => p.dynamic && (this.manifest || p.views.some(v => v.surface === this.surface)))) return true
       } catch (err) {
         this.items = []
         this.parked = false
         this.reconnecting = !this.controller.signal.aborted && ![401, 403].includes(err.status)
         if (this.reconnecting) return true
-        this.focus = ""
+        this.open("")
       }
       this.poll.stop()
       return false
     },
+    open(focus) {
+      this.focus = focus
+      this.message = this.error = ""
+    },
     async send(item, command) {
       if (this.busy || !this.parked || !item.status.ready) return
       this.busy = true
-      this.error = ""
+      this.message = this.error = ""
+      const focus = this.focus
       try {
-        const {revision} = await this.read("")
-        await this.read("", {action: "serviceAction", revision, manifest: item.manifest, command})
-      } catch (e) { this.error = e.message }
-      finally { this.busy = false }
+        const {revision} = await this.read("?revision=1")
+        const current = this.items.find(p => p.manifest === item.manifest)
+        if (this.controller.signal.aborted || !this.parked || !current?.status.ready || focus !== this.focus ||
+            !current.views.some(v => v.action === command)) return
+        const result = await this.read("", {action: "serviceAction", revision, manifest: item.manifest, command})
+        if (focus === this.focus) this.message = result.message
+      } catch (e) {
+        if (focus === this.focus && !this.controller.signal.aborted) this.error = e.message
+      } finally { this.busy = false }
     },
     points(data) {
       if (!Array.isArray(data) || data.length < 2 || !data.every(Number.isFinite)) return ""
@@ -64,7 +75,7 @@ export const ModulePanels = {
   template: `
     <section v-if="rows.length || current || focus || reconnecting" class="zg-extensions" aria-label="Module panels">
       <p v-if="reconnecting" role="status">Reconnecting to module…</p>
-      <button v-else-if="focus" class="gx-btn gx-btn--text" @click="focus=''"><i class="bi bi-arrow-left"></i> Back</button>
+      <button v-else-if="focus" class="gx-btn gx-btn--text" @click="open('')"><i class="bi bi-arrow-left"></i> Back</button>
       <div v-if="rows.length" class="zg-ext-grid">
         <article v-for="{item,view} in rows" :key="item.manifest+view.id" class="zg-ext-card"
           :data-style="view.style" :data-font="view.font" :style="{'--zg-highlight':view.accent || 'var(--primary)'}">
@@ -76,14 +87,15 @@ export const ModulePanels = {
             <polyline :points="points(item.data[view.chart])" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
           </svg>
           <div v-if="view.open || view.action" class="zg-row">
-            <button v-if="view.open" class="gx-btn gx-btn--tonal" @click="focus=item.manifest+'/'+view.open">Open <i class="bi bi-arrow-right"></i></button>
+            <button v-if="view.open" class="gx-btn gx-btn--tonal" @click="open(item.manifest+'/'+view.open)">Open <i class="bi bi-arrow-right"></i></button>
             <button v-if="view.action" class="gx-btn gx-btn--tonal" :disabled="busy || !parked || !item.status.ready" @click="send(item,view.action)">
-              {{!parked ? "Park to use" : item.status.ready ? view.action.replaceAll('_', ' ') : 'Park to use'}}
+              {{!parked ? "Park to use" : item.status.ready ? view.action.replaceAll('_', ' ') : 'Service not ready'}}
             </button>
           </div>
         </article>
       </div>
       <p v-if="error" role="alert">{{error}}</p>
+      <p v-else-if="message" role="status">{{message}}</p>
       <details v-if="current" class="zg-ext-health">
         <summary>Module activity · {{current.status.status || (current.dynamic ? 'Waiting for events' : 'No background service')}}</summary>
         <div v-if="current.status.calls" class="zg-row">

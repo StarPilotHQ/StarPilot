@@ -15,7 +15,7 @@ import { bootScreenMode, dismissBootScreen, showBootScreen, showRestartScreen } 
 import { GxNotice } from "./notice.js"
 import { createApp, reactive, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
 import { route, navigate, navigateBack, ensureBackEntry, setRouteLeaveGuard, startRouter } from "./router.js"
-import { loadStarBoard, applyStarBoard } from "./starboard.js"
+import { loadStarBoard, clearStarBoard, moduleSurfaces } from "./starboard.js"
 import { loadCatalog } from "./startup.js"
 window.addEventListener("beforeinstallprompt", rememberInstallPrompt)
 installDisclosureMotion()
@@ -102,11 +102,10 @@ const auth = new LocalAuth({ publish: (update) => {
   Object.assign(authState, update)
   if (update.status === "authenticated") {
     prefetchSettingsPages(() => auth.expired())
-    loadStarBoard().then(surfaces => { authState.surfaces = surfaces || [] })
+    loadStarBoard()
   } else if (["login", "gateway_login", "setup_required", "unavailable", "checking"].includes(update.status)) {
     clearSettingsPages()
-    authState.surfaces = []
-    applyStarBoard(null)
+    clearStarBoard()
   }
   if (update.status === "unavailable") scheduleReconnect()
 } })
@@ -118,9 +117,9 @@ createApp({
   data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, MOBILE_CATEGORIES, restingCategory: "", routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
     moduleSurface() {
-      if (!this.authState.surfaces?.length || this.authState.status !== "authenticated") return ""
+      if (!moduleSurfaces.value.length || this.authState.status !== "authenticated") return ""
       const target = route.path === "/model_laboratory" ? "galaxy.models" : "galaxy." + (route.path.split("/")[1] || "home")
-      return this.authState.surfaces.includes(target) ? target : ""
+      return moduleSurfaces.value.includes(target) ? target : ""
     },
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
       (state.monitorMode === "local" && authState.status === "authenticated")).sort((a, b) =>
