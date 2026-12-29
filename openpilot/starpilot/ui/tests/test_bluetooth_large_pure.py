@@ -322,6 +322,22 @@ class TestBluetoothLarge(unittest.TestCase):
     self.assertIsNone(self.panel.status)
     self.assertEqual(self.panel.operation, 'snapshot')
 
+  def test_paired_phone_exposes_bluetooth_hotspot_enable_disable_and_retry(self):
+    self.panel.active = True
+    self.panel.status = {
+      'available': True, 'powered': True, 'parked': True,
+      'devices': [{'address': 'AA:BB:CC:DD:EE:FF', 'name': 'iPhone', 'paired': True, 'connected': True, 'phone': True}],
+      'pan': {'version': 1, 'enabled': True, 'address': 'AA:BB:CC:DD:EE:FF', 'state': 'error',
+              'connected': False, 'internetOk': False, 'carryingDefault': False, 'errorCode': 'hotspot_unavailable'},
+    }
+    self.panel._rebuild()
+    rows = self.panel._scroller.rows
+    self.assertIn(('Use Bluetooth hotspot', 'Disable'), [row[0] for row in rows])
+    self.assertIn(('Retry Bluetooth hotspot', 'Retry'), [row[0] for row in rows])
+    hotspot_row = next(row for row in rows if row[0] == ('Use Bluetooth hotspot', 'Disable'))
+    self.assertIn('Hotspot unavailable', hotspot_row[1]['description'])
+
+
 
 if __name__ == '__main__':
   unittest.main()

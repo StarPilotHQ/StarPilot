@@ -36,6 +36,8 @@ CAR_IFACE = "aa0"  # StarPort's own station for the car's Wi-Fi. It may also tak
 METRICS = {"eth": 100, "wlan": 600}  # cellular is 1000
 CELLULAR_METRIC = 1000
 CAR_METRIC = 3000
+PAN_STANDBY_METRIC = 2500
+PAN_ACTIVE_METRIC = 50
 CTRL_DIR = "/run/wpa_supplicant"
 CTRL_PATH = f"{CTRL_DIR}/{IFACE}"
 KEYFILE_DIR = "/data/etc/NetworkManager/system-connections"
@@ -280,6 +282,10 @@ def run(*cmd: str, may_fail: bool = False) -> bool:
   return p.returncode == 0
 
 
+def dhcp_addresses(opts: dict[int, bytes], key: int) -> list[str]:
+  return [socket.inet_ntoa(address) for address in re.findall(b"(?s)....", opts.get(key, b"")) if any(address)]
+
+
 def attach_filter(sock: socket.socket, mac: bytes):
   """BPF, so the rest of the traffic doesn't wake us: is it UDP, to port 68, about our MAC?"""
   high, low = struct.unpack("!IH", mac)
@@ -379,7 +385,7 @@ class Dhcp:
       self.lose("refused")
 
   def apply(self, ip: str, opts: dict[int, bytes]):
-    routers, dns = ([socket.inet_ntoa(a) for a in re.findall(b"(?s)....", opts.get(k, b"")) if any(a)] for k in (3, 6))
+    routers, dns = dhcp_addresses(opts, 3), dhcp_addresses(opts, 6)
     if self.local:
       routers = dns = []
     if self.bound not in ("", ip):
@@ -418,7 +424,7 @@ _after_cellular: set[str] = set()
 def set_dns(iface: str, servers: list[str], after_cellular: bool = False):
   _dns[iface] = servers
   (_after_cellular.add if after_cellular else _after_cellular.discard)(iface)
-  best = next((i for i in sorted(_dns) if _dns[i]), None)  # eth before wlan
+  best = next((i for i in sorted(_dns) if _dns[i] and not (i.startswith("bnep") and i in _after_cellular)), None)
   for _, i in socket.if_nameindex():
     if i in _dns:
       # its routes have the same metric everywhere, so only the best one has IPv6. Turning it on also starts it over for a new network
@@ -660,6 +666,9 @@ class Networkd:
     self.scanned = 0.
     self.held = False
     self.car: Car | None = None
+    self.pan_client: socket.socket | None = None
+    self.pan_iface = ""
+    self.pan_metric = PAN_STANDBY_METRIC
 
     SOCKET.unlink(missing_ok=True)
     self.server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -671,6 +680,8 @@ class Networkd:
   # *** interfaces ***
 
   def drop(self, iface: str):
+    if iface == self.pan_iface:
+      run("ip", "-4", "route", "flush", "dev", iface, may_fail=True)
     flush(iface)  # first: if it fails, the next step tries again
     if (dhcp := self.leases.pop(iface, None)) is not None:
       dhcp.sock.close()
@@ -702,14 +713,14 @@ class Networkd:
       stop_hotspot()
     self.drop(iface)
 
-  def ethernet(self, iface: str):
+  def ethernet(self, iface: str, metric: int = 0):
     try:
       carrier = Path(f"/sys/class/net/{iface}/carrier").read_text() == "1\n"
     except OSError:
       carrier = False  # it's down
       run("ip", "link", "set", iface, "up", may_fail=True)
     if carrier and iface not in self.leases:
-      self.leases[iface] = Dhcp(iface, "")
+      self.leases[iface] = Dhcp(iface, "", metric)
     elif not carrier and iface in self.leases:
       self.drop(iface)
 
@@ -1062,7 +1073,7 @@ class Networkd:
       client.details = True
       if self.running:
         self.read_scan()
-    elif name in ("hold", "car", "car_join", "car_leave", "car_end") or (name in ("profile", "cancel", "scan") and self.running):
+    elif name in ("hold", "car", "car_join", "car_leave", "car_end", "pan") or (name in ("profile", "cancel", "scan") and self.running):
       getattr(self, f"do_{name}")(sock, *args)
     elif name == "active":
       client.active = args[0]
@@ -1078,7 +1089,28 @@ class Networkd:
     self.clients.pop(sock, None)
     if self.car is not None and self.car.sock is sock:
       self.end_car()
+    if self.pan_client is sock:
+      self.end_pan()
     self.hold()
+
+  def end_pan(self):
+    if self.pan_iface:
+      self.drop(self.pan_iface)
+    self.pan_client, self.pan_iface, self.pan_metric = None, "", PAN_STANDBY_METRIC
+
+  def do_pan(self, sock: socket.socket, iface: str, preferred: bool):
+    """Lease a Bluetooth interface for the lifetime of this client."""
+    if not isinstance(iface, str) or (iface and not re.fullmatch(r"bnep[0-9]+", iface)) or type(preferred) is not bool:
+      raise ValueError("invalid Bluetooth interface")
+    if self.pan_client is not None and self.pan_client is not sock:
+      return
+    if iface != self.pan_iface:
+      self.end_pan()
+    if iface:
+      self.pan_client, self.pan_iface = sock, iface
+      self.pan_metric = PAN_ACTIVE_METRIC if preferred else PAN_STANDBY_METRIC
+      if (lease := self.leases.get(iface)) is not None:
+        lease.set_metric(self.pan_metric)
 
   def details(self) -> dict:
     profiles = [{"ssid": ssid, "uuid": s.cp.get("connection", "uuid", fallback=""), "autoconnect": autoconnects(s.cp),
@@ -1086,7 +1118,12 @@ class Networkd:
                  "metric": keyfile_int(s.cp, "ipv4", "route-metric", -1), "used": s.used} for ssid, s in self.saved.items()]
     car = None if self.car is None else {"iface": self.car.iface, "phase": self.car.phase, "open": self.car.ctrl is not None,
                                          "error": self.car.error, "ip": self.car.ip}
-    return {"details": True, "ready": self.running, "held": self.held, "profiles": profiles, "heard": self.heard, "scanned": self.scanned, "car": car}
+    lease = self.leases.get(self.pan_iface)
+    pan = {"iface": self.pan_iface, "preferred": self.pan_metric == PAN_ACTIVE_METRIC,
+           "dns": dhcp_addresses(lease.opts, 6) if lease and lease.bound else [],
+           "bound": bool(lease and lease.bound)}
+    return {"details": True, "ready": self.running, "held": self.held, "profiles": profiles, "heard": self.heard, "scanned": self.scanned,
+            "car": car, "pan": pan}
 
   def publish(self):
     state = {"ssid": self.ssid, "connected": bool(self.ip), "ip": self.ip, "metered": self.metered,
@@ -1094,7 +1131,8 @@ class Networkd:
              "hotspot": self.hotspot is not None, "hotspot_password": self.hotspot_password}
     details = self.details() if any(c.details for c in self.clients.values()) else {}
     for sock, client in list(self.clients.items()):
-      data = json.dumps({**state, **(details if client.details else {}), "seen": client.seen}).encode()
+      extra = {**details, "pan": {**details["pan"], "owned": self.pan_client is sock}} if client.details else {}
+      data = json.dumps({**state, **extra, "seen": client.seen}).encode()
       if data != client.sent:
         try:
           sock.send(data)
@@ -1106,13 +1144,13 @@ class Networkd:
           self.hang_up(sock)
 
   def step(self):
-    ifindex = {name: i for i, name in socket.if_nameindex() if re.fullmatch(f"{IFACE}|eth[0-9]", name)}
+    ifindex = {name: i for i, name in socket.if_nameindex() if name == self.pan_iface or re.fullmatch(f"{IFACE}|eth[0-9]", name)}
     for iface in ifindex | self.ifindex:
       if ifindex.get(iface) != self.ifindex.get(iface):
         self.reset(iface)
     self.ifindex = ifindex
     for iface in ifindex.keys() - {IFACE}:
-      self.ethernet(iface)
+      self.ethernet(iface, self.pan_metric if iface == self.pan_iface else 0)
     if IFACE in ifindex:
       try:
         if not int(Path(f"/sys/class/net/{IFACE}/flags").read_text(), 16) & 1:

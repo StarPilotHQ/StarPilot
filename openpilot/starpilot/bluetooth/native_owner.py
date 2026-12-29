@@ -6,6 +6,7 @@ class NativeBluetoothOwner(BluetoothOwner):
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
     self.galaxy = None
+    self.pan_galaxy = None
     self.delegated_pairing = False
     self.delegated_scan = False
 
@@ -56,6 +57,39 @@ class NativeBluetoothOwner(BluetoothOwner):
       return self._galaxy('status')
     return super().snapshot(session=session)
 
+  def _pan_client(self):
+    if self.galaxy is not None:
+      return self.galaxy
+    if self.pan_galaxy is None:
+      from openpilot.starpilot.galaxy_bluetooth.phone_ui import galaxy_call
+      self.pan_galaxy = galaxy_call()
+    return self.pan_galaxy
+
+  def pan_status(self) -> dict | None:
+    try:
+      status, result = self._pan_client()('GET', '/api/bluetooth/pan')
+    except (OSError, ValueError):
+      return None
+    if status != 200 or not isinstance(result, dict) or result.get('version') != 1:
+      return None
+    return result
+
+  def pan_action(self, operation: str, *, address: str | None = None, session: tuple | None = None) -> dict:
+    if session is not None and not self.session_valid(session):
+      raise BluetoothRejected('Bluetooth session expired', code='session_expired')
+    payload: dict[str, object] = {'operation': operation}
+    if address is not None:
+      payload['address'] = address
+    try:
+      status, result = self._pan_client()('POST', '/api/bluetooth/pan', payload)
+    except (OSError, ValueError) as exc:
+      raise BluetoothUnavailable('Galaxy Bluetooth PAN service is unavailable') from exc
+    if status == 409:
+      raise BluetoothRejected('Bluetooth hotspot change was not accepted', code=result.get('code', 'busy'))
+    if status != 200 or not isinstance(result, dict) or result.get('version') != 1:
+      raise BluetoothUnavailable('Galaxy Bluetooth PAN service is unavailable')
+    return result
+
   def close(self):
     try:
       if self.galaxy is not None:
@@ -67,5 +101,6 @@ class NativeBluetoothOwner(BluetoothOwner):
               pass  # The daemon also bounds scans and cancels expired pairing sessions.
     finally:
       self.galaxy = None
+      self.pan_galaxy = None
       self.delegated_pairing = self.delegated_scan = False
       super().close()

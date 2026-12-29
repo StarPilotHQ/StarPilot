@@ -964,3 +964,24 @@ class BluetoothAudioOutputTest(unittest.TestCase):
       'Address': f'11:22:33:44:55:0{i}', 'Paired': True, 'UUIDs': [profile] if profile else [],
     }} for i, profile in enumerate(profiles)}
     self.assertEqual([device['audioSink'] for device in BlueZ._devices(objects)], [True, False, False, False])
+
+
+class BluetoothPanDiscoveryTest(unittest.TestCase):
+  def test_iphone_and_nap_profiles_expose_pan_flags(self):
+    objects = {
+      '/org/bluez/hci0/dev_1': {'org.bluez.Device1': {
+        'Address': '11:22:33:44:55:01', 'Paired': True,
+        'UUIDs': ['00000000-deca-fade-deca-deafdecacafe', '00001116-0000-1000-8000-00805f9b34fb'],
+      }},
+      '/org/bluez/hci0/dev_2': {'org.bluez.Device1': {
+        'Address': '11:22:33:44:55:02', 'Paired': True, 'Class': 0x000404,
+        'UUIDs': ['0000110b-0000-1000-8000-00805f9b34fb'],
+      }},
+    }
+    found = BlueZ._devices(objects)
+    self.assertTrue(found[0]['iphone'])
+    self.assertTrue(found[0]['panCapable'])
+    self.assertTrue(found[0]['phone'])
+    self.assertFalse(found[1]['iphone'])
+    self.assertFalse(found[1]['panCapable'])
+    self.assertFalse(found[1]['phone'])

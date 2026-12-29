@@ -74,3 +74,18 @@ def test_denials_do_not_retry_through_a_different_owner():
       owner.request('scan')
     local.assert_not_called()
     call.assert_called_once()
+
+
+def test_native_owner_pan_status_and_actions_do_not_hijack_local_owner():
+  owner = NativeBluetoothOwner(lambda: True)
+  pan_payload = {'version': 1, 'enabled': True, 'address': 'AA:BB:CC:DD:EE:FF', 'state': 'active'}
+  call = Mock(side_effect=[(200, pan_payload), (200, pan_payload)])
+  with patch('openpilot.starpilot.galaxy_bluetooth.phone_ui.galaxy_call', return_value=call):
+    assert owner.pan_status() == pan_payload
+    assert owner.pan_action('enable', address='AA:BB:CC:DD:EE:FF') == pan_payload
+  assert owner.galaxy is None
+  assert owner.pan_galaxy is call
+  call.assert_any_call('GET', '/api/bluetooth/pan')
+  call.assert_any_call('POST', '/api/bluetooth/pan', {'operation': 'enable', 'address': 'AA:BB:CC:DD:EE:FF'})
+  owner.close()
+  assert owner.pan_galaxy is None

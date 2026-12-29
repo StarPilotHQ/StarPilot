@@ -12,7 +12,7 @@ STALE_S = 10.
 class Signal(NamedTuple):
   cell: int | None = None  # 1 to 4, None when not connected
   wifi: int | None = None
-  active: str | None = None  # 'cell' or 'wifi': the link carrying data
+  active: str | None = None  # 'cell', 'wifi', or 'bt': the link carrying data
   tech: str = 'LTE'
   bt: str = 'off'  # 'off', 'on', or 'connected'
   bt_devices: tuple[str, ...] = ()
@@ -52,7 +52,11 @@ def read_signal() -> Signal:
   except (OSError, ValueError, IndexError):
     pass
   bt, bt_devices = read_bluetooth_details()
-  if iface and iface.startswith('wlan'):
+  from openpilot.starpilot.bluetooth.pan import is_pan_interface, pan_uplink_active
+  if is_pan_interface(iface) or pan_uplink_active():
+    active = 'bt'
+    bt = 'connected'
+  elif iface and iface.startswith('wlan'):
     active = 'wifi' if wifi else None
   elif cell and not (iface and iface.startswith('eth')):
     active = 'cell'

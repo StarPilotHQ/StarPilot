@@ -4,6 +4,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import time
@@ -57,12 +58,25 @@ def phone_uplink_active() -> bool:
     from openpilot.starpilot.galaxy.companion import phone_uplink_active as active
   except ImportError:
     # launch_chffrplus.sh runs this file directly from the old tree before PYTHONPATH is set.
-    try:
-      with open('/run/starpilot-companion/status.json') as f:
-        state = json.load(f)
-      return state.get('active') is True and 0 <= time.monotonic() - state['updated'] < 15
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-      return False
+    now = time.monotonic()
+    for path, max_age, check in (
+      ('/run/starpilot-companion/status.json', 15, lambda state: state.get('active') is True),
+      ('/dev/shm/starpilot-bt-pan.json', 35, lambda state: state.get('carryingDefault') is True and state.get('internetOk') is True),
+    ):
+      try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as f:
+          if not stat.S_ISREG(os.fstat(fd).st_mode):
+            continue
+          raw = f.read(16385)
+          if len(raw) > 16384:
+            continue
+          state = json.loads(raw)
+        if check(state) and 0 <= now - state['updated'] < max_age:
+          return True
+      except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return False
   return active()
 
 

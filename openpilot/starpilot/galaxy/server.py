@@ -113,7 +113,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 replay_client=None, replay_root=None,
                 spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
                 live_camera=None, replay_channel=None, phone_navigation=None,
-                phone_notifications=None):
+                phone_notifications=None, bluetooth_pan=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
   hostname_source = local_hostnames if local_hostnames is not None else LocalHostnames(clock=clock)
   from openpilot.starpilot.galaxy.companion import CompanionRegistry, APK_PATH
@@ -343,6 +343,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   plots_lock = threading.Lock()
   bluetooth_lock = threading.Lock()
   bluetooth_source = bluetooth
+  bluetooth_pan_source = bluetooth_pan
   uniden_source = None
   uniden_lock = threading.Lock()
   starport_setup_source = starport_setup
@@ -520,6 +521,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.bluetooth_authority = authority
         server.bluetooth_source = bluetooth_source
     return bluetooth_source
+
+  def bluetooth_pan_owner():
+    nonlocal bluetooth_pan_source
+    with bluetooth_lock:
+      if bluetooth_pan_source is None:
+        from openpilot.starpilot.bluetooth.pan import BluetoothPanOwner
+        bluetooth_pan_source = BluetoothPanOwner(configuration_allowed)
+        server.bluetooth_pan_source = bluetooth_pan_source
+    return bluetooth_pan_source
 
   def starport_setup_owner():
     nonlocal starport_setup_source
@@ -1357,8 +1367,34 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             delegated = self.starport_phone_window(identity, 'status')
             if delegated['handled'] and type(delegated.get('bluetooth')) is dict:
               result['pairing'] = delegated['bluetooth'].get('pairing')
+          try:
+            result['pan'] = bluetooth_pan_owner().snapshot()
+          except (OSError, RuntimeError):
+            result['pan'] = None
         except (OSError, RuntimeError):
           self.json(503, {'error': 'Bluetooth is unavailable', 'code': 'unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/bluetooth/pan':
+        if not self.require_session():
+          return
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          result = bluetooth_pan_owner().snapshot()
+          try:
+            devices = bluetooth_owner().snapshot().get('devices', [])
+          except (OSError, RuntimeError):
+            devices = []
+          result['phones'] = [{'address': d['address'], 'name': d.get('name') or 'iPhone'}
+                              for d in devices if d.get('paired') is True and d.get('iphone') is True]
+        except (OSError, RuntimeError):
+          self.json(503, {'error': 'Bluetooth hotspot status is unavailable'})
         else:
           if self.settings_session() == identity:
             self.json(200, result)
@@ -2064,7 +2100,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/spotify/control', '/api/spotify/maintenance',
                       '/api/ui/layout', '/api/ui/layout/preview', '/api/favorites/slots',
                       '/api/maps/start', '/api/maps/cancel',
-                        '/api/bluetooth/action', '/api/bluetooth/uniden', '/api/controllers/action',
+                        '/api/bluetooth/action', '/api/bluetooth/pan', '/api/bluetooth/uniden', '/api/controllers/action',
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
@@ -3470,6 +3506,55 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
         return
+      if path == '/api/bluetooth/pan':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          if type(payload) is not dict or payload.get('operation') not in ('enable', 'disable', 'retry'):
+            raise ValueError('Invalid Bluetooth hotspot request')
+          operation = payload['operation']
+          if operation == 'enable':
+            if set(payload) != {'operation', 'address'}:
+              raise ValueError('Invalid Bluetooth hotspot request')
+            address = normalized_address(payload['address'])
+          elif set(payload) != {'operation'}:
+            raise ValueError('Invalid Bluetooth hotspot request')
+          else:
+            address = None
+          with effect_lock:
+            if self.settings_session() != identity:
+              self.json(401, {'error': 'Sign in to Galaxy'})
+              return
+            pan = bluetooth_pan_owner()
+            if operation == 'enable':
+              assert address is not None
+              result = pan.enable(address)
+            elif operation == 'disable':
+              result = pan.disable()
+            else:
+              result = pan.retry()
+        except ValueError:
+          if self.settings_session() == identity:
+            self.json(400, {'error': 'Invalid Bluetooth hotspot request'})
+        except BluetoothRejected as error:
+          cloudlog.warning(f'bluetooth pan {payload.get("operation")} refused ({error.code})')
+          if self.settings_session() == identity:
+            self.json(409, {'error': 'Bluetooth hotspot change was not accepted', 'code': error.code})
+        except BluetoothUnavailable as error:
+          cloudlog.warning(f'bluetooth pan {payload.get("operation")} unavailable ({error.code})')
+          if self.settings_session() == identity:
+            self.json(503, {'error': 'Bluetooth hotspot service could not complete the request', 'code': error.code})
+        except (OSError, RuntimeError):
+          if self.settings_session() == identity:
+            self.json(503, {'error': 'Bluetooth hotspot service could not complete the request', 'code': 'service_unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
       if path == '/api/bluetooth/uniden':
         identity = self.settings_session()
         if identity is None:
@@ -3599,6 +3684,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               self.phone_claim(payload['operation'], result)
             elif payload['operation'] == 'forget':
               forget_app_keys(payload['address'])
+              try:
+                bluetooth_pan_owner().forget_peer(payload['address'])
+              except (OSError, RuntimeError, BluetoothRejected, BluetoothUnavailable):
+                cloudlog.exception('bluetooth pan could not forget the peer')  # reconcile drops an unpaired peer
         except ValueError:
           if self.settings_session() == identity:
             self.json(400, {'error': 'Invalid Bluetooth request'})
@@ -3877,6 +3966,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     server.toyota_tools_source = toyota_source
   if bluetooth_source is not None:
     server.bluetooth_source = bluetooth_source
+  if bluetooth_pan_source is not None:
+    server.bluetooth_pan_source = bluetooth_pan_source
+  server.start_bluetooth_pan = lambda: bluetooth_pan_owner().start()
   if starport_setup_source is not None:
     server.starport_setup_source = starport_setup_source
   if software_operations_source is not None:
@@ -3911,6 +4003,8 @@ def make_remote_server(local_server, *, port=8084):
 
 
 def main():
+  from openpilot.starpilot.bluetooth.pan import bnep_supported
+
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--port', type=int, default=8082)
   parser.add_argument('--host', default='127.0.0.1', choices=('127.0.0.1', '0.0.0.0'))
@@ -3918,6 +4012,8 @@ def main():
   with make_server(port=args.port, host=args.host) as server:
     server.start_drive_history()
     server.warm_settings()
+    if bnep_supported():
+      server.start_bluetooth_pan()
     print(f'Galaxy listening on {args.host}:{server.server_port}', flush=True)
     try:
       server.serve_forever()

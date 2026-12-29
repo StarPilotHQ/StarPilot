@@ -110,6 +110,14 @@ def test_preferring_wifi_moves_up_to_the_top_saved_network_in_range(tmp_path, ne
   assert joins(networkd) == [('activate', SAVED)]
 
 
+def test_ranking_wifi_above_cellular_also_moves_up(tmp_path, networkd):
+  networkd.hear(**{'Home': -50, SAVED: -60})
+  made = make(tmp_path, networkd)
+  made.apply({'action': 'uplinks', 'order': ['cellular', 'bluetooth', 'wifi']}, lambda: True)
+  assert joins(networkd) == []
+  made.apply({'action': 'uplinks', 'order': ['bluetooth', 'wifi', 'cellular']}, lambda: True)
+  assert joins(networkd) == [('activate', SAVED)]
+
 def test_reorder_moves_up_but_never_while_android_auto_is_on(tmp_path, networkd):
   networkd.hear(**{'Home': -50, SAVED: -60})
   made = make(tmp_path, networkd)
@@ -153,6 +161,23 @@ def test_a_background_move_rechecks_after_the_pause_and_logs_a_failure(tmp_path,
   networkd.refuse = {'Home'}
   network_prefs.move_to(HOME, lambda: True, made, spawn=lambda work: work())
   assert len(logged) == 3
+
+
+def test_a_saved_wifi_cellular_choice_upgrades_with_the_hotspot_ranked_last(tmp_path):
+  network_prefs.atomic_json(network_prefs.prefs_path(tmp_path), {'prefer': 'cellular', 'pauseHotspot': True, 'parkedOnly': [PHONE]})
+  assert network_prefs.read_prefs(tmp_path) == {'order': ['cellular', 'wifi', 'bluetooth'], 'pauseHotspot': True, 'parkedOnly': [PHONE]}
+
+
+def test_ranking_the_bluetooth_hotspot_keeps_the_wifi_cellular_route_cost(tmp_path, networkd):
+  made = make(tmp_path, networkd)
+  snapshot = made.apply({'action': 'uplinks', 'order': ['bluetooth', 'cellular', 'wifi']}, lambda: True)
+  assert snapshot['order'] == ['bluetooth', 'cellular', 'wifi'] and snapshot['prefer'] == 'cellular'
+  assert (HOME, {'route-metric': 2000}) in changes(networkd)
+  assert made.apply({'action': 'prefer', 'value': 'wifi'}, lambda: True)['order'] == ['bluetooth', 'wifi', 'cellular']
+  for bad in (['wifi', 'cellular'], ['wifi', 'wifi', 'bluetooth'], 'wifi', ['wifi', 'cellular', {}], ['wifi', 'cellular', 'bluetooth', 'bluetooth']):
+    with pytest.raises(ValueError):
+      made.apply({'action': 'uplinks', 'order': bad}, lambda: True)
+  assert network_prefs.read_prefs(tmp_path)['order'] == ['bluetooth', 'wifi', 'cellular']
 
 
 def test_cellular_switch_uses_the_existing_setting_and_changes_need_park(tmp_path, networkd):
