@@ -1,7 +1,7 @@
 from opendbc.car import structs
 from opendbc.car.config_cache import cached_config
 from opendbc.car.gm.values import (GMFlags, camera_acc_pedal_profile, is_volt_ascm_longitudinal,
-                                   is_volt_ascm_stock, is_volt_sdgm_accepted_envelope, volt_ascm_brake_base_word)
+                                   is_volt_ascm_stock, is_volt_cc_profile, is_volt_sdgm_accepted_envelope, volt_ascm_brake_base_word)
 
 # PSCMStatus is expected at 10 Hz. Three periods bound first acquisition and missing feedback.
 EPS_STATUS_TIMEOUT_NS = 300_000_000
@@ -12,6 +12,8 @@ STEERING_SOURCE_LENGTHS = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
 
 @cached_config
 def monitored_profile(CP: structs.CarParams) -> bool:
+  if is_volt_cc_profile(CP):
+    return True
   profile = camera_acc_pedal_profile(CP)
   if profile is not None:
     return profile.topology == "ascm" and profile.longitudinal and volt_ascm_brake_base_word(CP) == 0xE403
@@ -24,6 +26,8 @@ class SteeringAuthority:
     self.enabled = monitored_profile(CP)
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
     self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) in (0x4E07, 0xE403)
+    self.volt_cc = self.enabled and is_volt_cc_profile(CP)
+    self.paddle_ns = 0
     self.cancel_pause_ns = 0
     self.last_emitted_active_ns = 0
     self.min_speed = CP.minSteerSpeed
@@ -80,6 +84,13 @@ class SteeringAuthority:
     # Driver steering resets refusal monitoring, but active requests can still be sent between updates.
     if self.ascm_cancel_handshake:
       self.last_emitted_active_ns = now_ns if active else 0
+    # A brief paddle pull can send one neutral frame before the EPS reports inactive.
+    # Only extend an actual withdrawal, never interrupt continuous lateral control.
+    if (self.volt_cc and not active and 0 < self.paddle_ns <= now_ns and
+        now_ns - self.paddle_ns <= STEERING_COMMAND_TIMEOUT_NS and self.status == 1 and
+        0 < self.status_ns <= now_ns and now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS):
+      self.cancel_pause_ns = now_ns
+      self.paddle_ns = 0
     if not active and self.command_active:
       self.neutral_since_ns = now_ns
     if active:
@@ -127,6 +138,8 @@ class SteeringAuthority:
     buttons_fresh = fresh(0x1E1)
     pedal_fresh = (CS.brakePressed and (main_fresh or fresh(0xBE)) or
                    CS.regenBraking and fresh(0xBD))
+    if self.volt_cc and healthy and CS.regenBraking and fresh(0xBD) and self.command_active:
+      self.paddle_ns = now_ns
     cancel = buttons_fresh and any(b.type == ButtonType.cancel and b.pressed for b in CS.buttonEvents)
     if (self.ascm_cancel_handshake and healthy and cancel and not self.latched and
         0 < self.last_emitted_active_ns <= now_ns and now_ns - self.last_emitted_active_ns <= STEERING_COMMAND_TIMEOUT_NS):
