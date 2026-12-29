@@ -73,6 +73,9 @@ def exercise_startup(identity, alpha, release, aol, base_word, monkeypatch, firm
       expected["safetyConfigs"][0]["safetyParam"] = base_word | 2080
     if aol and identity == CAR.HONDA_ODYSSEY_TWN:
       expected["safetyConfigs"][0]["safetyParam"] = 260
+    if aol and identity == CAR.HONDA_ACCORD_11G and initial.openpilotLongitudinalControl:
+      # CAN FD alpha long: AOL_BOSCH_LONG, 82/83 -> 114/115
+      expected["safetyConfigs"][0]["safetyParam"] = base_word | 32
     subscriber = messaging.sub_sock("carParams", timeout=100, conflate=True)
     intent_subscriber = messaging.sub_sock("aolIntentWire", timeout=100, conflate=True)
     card = ci = controls = None

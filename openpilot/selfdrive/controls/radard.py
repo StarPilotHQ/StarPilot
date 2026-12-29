@@ -10,6 +10,7 @@ import time
 import capnp
 from openpilot.cereal import messaging, log
 from opendbc.car.ford.radar_interface import RAW_RADAR_TRACK_ID_BASE, raw_radar_enabled, raw_radar_lead_enabled
+from opendbc.car.honda.canfd_objects import OBJECT_TRACK_ID_BASE
 from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
@@ -296,11 +297,15 @@ class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
                clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
                path_aware_low_speed: bool = False, ford_raw_radar: bool = False, ford_raw_lead: bool = True,
-               tesla_preap_radar: bool = False, far_lead_scale: float = 0.):
+               tesla_preap_radar: bool = False, far_lead_scale: float = 0., honda_canfd_lead: bool = False):
     self.far_lead = None
     if far_lead_scale and not use_voacc and radar_available:
       from openpilot.starpilot.longitudinal.far_lead import FarLead
       self.far_lead = FarLead(far_lead_scale)
+    self.honda_canfd = None
+    if honda_canfd_lead and not use_voacc:
+      from openpilot.starpilot.car.honda.canfd_lead import CanfdLeadPolicy
+      self.honda_canfd = CanfdLeadPolicy()
     self.use_voacc = use_voacc
     self.path_aware_low_speed = path_aware_low_speed
     self.tracks: dict[int, Track] = {}
@@ -439,7 +444,7 @@ class RadarD:
     elif self.tesla_preap is not None:
       self.tesla_preap.update_tracks(sm, rr, self)
     else:
-      ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel] for pt in rr.points}
+      ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel] for pt in rr.points if pt.trackId < OBJECT_TRACK_ID_BASE}
       if self.ford_raw_radar:
         if self.ford_raw_lead:
           self._update_tracks(self.raw_tracks, {ids: rpt for ids, rpt in ar_pts.items() if ids >= RAW_RADAR_TRACK_ID_BASE})
@@ -493,6 +498,8 @@ class RadarD:
         self.radar_state.leadTwo = lead_two
     if self.far_lead is not None:
       self.far_lead.update(sm, self.tracks, self.radar_state, self.radar_state_valid, _clock_pair(), RADAR_TO_CAMERA)
+    if self.honda_canfd is not None:
+      self.honda_canfd.update(sm, self.radar_state, self.v_ego)
     if self.adjacent_enabled:
       self._qualified_adjacent(sm, rr)
 
@@ -550,11 +557,13 @@ def main() -> None:
   from opendbc.car.honda.bosch_a_radar import VERIFIED_BOSCH_A_CARS
   from openpilot.starpilot.car.tesla.preap_radard import is_preap_radar
   honda_bosch_a = CP.brand == "honda" and CP.carFingerprint in VERIFIED_BOSCH_A_CARS and not CP.radarUnavailable
+  from openpilot.starpilot.car.honda.canfd_lead import supported as honda_canfd_lead
   from openpilot.starpilot.longitudinal.far_lead import selected as far_lead_selected
   RD = RadarD(CP.radarDelay, far_lead_scale=far_lead_selected(params, CP), adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
               path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
-              ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP), tesla_preap_radar=is_preap_radar(CP))
+              ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP), tesla_preap_radar=is_preap_radar(CP),
+              honda_canfd_lead=honda_canfd_lead(CP))
   set_core_affinity([3, 5])
 
   while 1:

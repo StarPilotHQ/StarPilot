@@ -165,6 +165,16 @@ def test_every_eligible_factory_pid_can_select_and_restore():
   assert set(PID_CARS).issubset(supported)
 
 
+def test_accord_11g_torque_choice_can_learn_the_strength_measured_on_the_car():
+  # torqued's own fits on six alpha long drives; learning is clipped to a band around the stored value
+  from openpilot.selfdrive.locationd.torqued import TorqueEstimator
+  cp = factory('HONDA_ACCORD_11G')
+  assert cp.lateralTuning.which() == 'pid'  # Stock Controller stays on PID
+  estimator = TorqueEstimator(torque_choice_cp(cp))
+  assert estimator.min_lataccel_factor < 5.66 and estimator.max_lataccel_factor > 7.16
+  assert estimator.min_friction < 0.077 and estimator.max_friction > 0.09
+
+
 @pytest.mark.parametrize('automatic', (False, True))
 @pytest.mark.parametrize('alpha', (False, True))
 def test_gateway_golf_upgrades_once_and_can_keep_stock_pid(tmp_path, automatic, alpha):

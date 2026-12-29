@@ -2029,7 +2029,13 @@ class Car(VehicleKeepalive):
     # Stays on card's core 4 at its RT priority: this thread shares card's GIL, so on a slower or preemptible core it
     # stalls the 100 Hz loop past AOL's 30 ms carState lease (commIssue, routes 97/98). Handoff 0.43
     next_cruise_read = 0.0
+    takeover_fallback = None
+    if not REPLAY and getattr(getattr(getattr(self, 'CI', None), 'CS', None), 'canfd_radar', None) is not None:
+      from openpilot.starpilot.car.honda.takeover_fallback import TakeoverFallback
+      takeover_fallback = TakeoverFallback(self.params)
     while not evt.is_set():
+      if takeover_fallback is not None:
+        takeover_fallback.update(self.CI.CS)
       settings_worker = getattr(self, 'conditional_settings_worker', None)
       if settings_worker is not None:
         settings_worker.refresh(time.monotonic_ns())

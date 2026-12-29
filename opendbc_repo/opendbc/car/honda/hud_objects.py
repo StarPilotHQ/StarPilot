@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 
 from opendbc.can.parser import CANParser
+from opendbc.car.honda import lane_path
 
 NUM_SLOTS = 10
 
@@ -81,7 +82,7 @@ INACTIVE = {
 
 CAR_TYPE_CAR = 7
 LONG_DIST_MAX_M = 194.0  # keep an active lead below the 196.9 empty sentinel
-LAT_DIST_LIM_M = 204.7   # 12-bit signed @0.1 -> ±204.x m
+LAT_DIST_LIM_M = 204.7   # 12-bit signed @0.1 -> Â±204.x m
 
 # The dash renders LAT_DIST in the ego frame but under-scales it ~0.3x
 # So scale OP's lead yRel by LAT_SCALE to land the lead car marker on our lane
@@ -89,7 +90,7 @@ LAT_SCALE = 0.35
 
 # Used when no rotation available from camera (OP disengaged)
 ROT_BAND_M = 1.5         # m of lateral offset per rotation step
-ROT_MAX = 6              # ±6 -> ±30 deg
+ROT_MAX = 6              # Â±6 -> Â±30 deg
 
 # OP has no persistent lead identity, so LeadObjectId mints a new OBJECT_ID on a fresh lead or a range discontinuity
 # (a handoff to a different car). dRel is noisy, so instead of a per-sample range-rate test we run a leaky predictor
@@ -179,7 +180,7 @@ LEAD_PROB_ON = 0.5   # modelV2 leadsV3 prob to treat a lead as present
 
 @dataclass
 class ModelLead:
-  """OP's lead from modelV2.leadsV3, in the model's device-frame convention (yRel +left) — same as the forwarded
+  """OP's lead from modelV2.leadsV3, in the model's device-frame convention (yRel +left) â€” same as the forwarded
   camera objects and the dash's LAT_DIST, so the author packs it straight through."""
   status: bool
   dRel: float
@@ -238,6 +239,7 @@ class HudObjectAuthor:
     self._smoother = LeadSmoother()
     self._lead_id = 0       # OBJECT_ID currently emitted for OP's lead (0 = none)
     self._prev_op_id = 0    # last LeadObjectId id, to detect a fresh lead / handoff
+    self._advance_ids = False
 
   def _lead_object_id(self, status: bool, op_id: int, stock_lead_id: int | None, in_use: set[int]) -> int:
     """OBJECT_ID to emit for OP's lead: prefer the camera's own lead id, else hold a minted id, re-picking out of
@@ -247,14 +249,22 @@ class HudObjectAuthor:
     elif stock_lead_id is not None:
       self._lead_id = stock_lead_id
     elif self._lead_id == 0 or op_id != self._prev_op_id or self._lead_id in in_use:
-      self._lead_id = next((i for i in range(1, MAX_OBJECT_ID + 1) if i not in in_use), MAX_OBJECT_ID)
+      if self._advance_ids:
+        # CAN FD has no camera ids in use, so lowest-free would always give 1 and a handoff to a different car would
+        # render as one object teleporting; advance from the current id instead, as the stock radar does
+        nxt = self._lead_id % MAX_OBJECT_ID + 1
+        while nxt in in_use:
+          nxt = nxt % MAX_OBJECT_ID + 1
+        self._lead_id = nxt
+      else:
+        self._lead_id = next((i for i in range(1, MAX_OBJECT_ID + 1) if i not in in_use), MAX_OBJECT_ID)
     self._prev_op_id = op_id
     return self._lead_id
 
-  def create(self, packer, bus, lead, tracks, mux: int, now: float):
+  def create(self, packer, bus, lead, tracks, mux: int, now: float, canfd: bool = False):
     """`lead` = carControlSP.leadOne; `tracks` = the camera's HudObject snapshot (may be None); `mux` = the shared
     LANE_PATH/HUD_OBJECTS multiplexor for this frame. Returns one packed HUD_OBJECTS frame for the slot the mux lands
-    on (OP's lead in slot 0, else a forwarded camera adjacent car — including in slot 0 when OP has no lead — else
+    on (OP's lead in slot 0, else a forwarded camera adjacent car â€” including in slot 0 when OP has no lead â€” else
     inactive). re-ID + smoothing run every tick so their state stays continuous across the non-lead frames."""
     op_id = self._track_id.update(lead.status, lead.dRel, lead.vRel, now)
     stock_lead, in_use = None, set()
@@ -266,16 +276,19 @@ class HudObjectAuthor:
       elif t.slot != 0:
         in_use.add(t.object_id)       # ids of the adjacent cars we forward -> OP's lead id must avoid these
     stock_lead_id = stock_lead.object_id if stock_lead is not None else None
+    self._advance_ids = canfd
     lead_id = self._lead_object_id(lead.status, op_id, stock_lead_id, in_use)
 
-    d_rel, y_rel = self._smoother.update(lead.dRel, LAT_SCALE * lead.yRel, lead.vRel, lead_id, now)
+    # CAN FD: scale the lateral by the lane-gain ratio at the lead's distance so the marker stays on the lane
+    lat_scale = LAT_SCALE * (lane_path.curve_boost(lead.dRel) if canfd else 1.0)
+    d_rel, y_rel = self._smoother.update(lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
 
     slot = (mux - 1) % 16
     if slot == 0 and lead.status:
       track = {"d_rel": d_rel, "y_rel": y_rel, "object_id": lead_id, "is_lead_car": 1,
                "car_type": stock_lead.car_type if stock_lead is not None else CAR_TYPE_CAR,
                # disengaged -> no camera rotation; calculate one from the lead's lateral
-               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(y_rel / LAT_SCALE)}
+               "rotation": stock_lead.rotation if stock_lead is not None else lead_rotation(y_rel / lat_scale)}
     # forward slots 1-9 and slot 0 when not a lead
     else:
       st = tracks[slot] if (tracks and slot < len(tracks)) else None
