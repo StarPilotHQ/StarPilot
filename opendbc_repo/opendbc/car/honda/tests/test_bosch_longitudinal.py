@@ -155,3 +155,46 @@ def test_radarless_civic_hybrid_brake_assist(identity, hybrid, enabled, active, 
   assert command * 0.01 == pytest.approx(accel if active else 0)
   assert bool(data[1] & 4) == enabled
   assert bool(data[1] & 1) == assist
+
+
+def accord_hybrid():
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[1][0x184] = 8
+  cp = CarInterface.get_params(CAR.HONDA_ACCORD, fingerprint, [], True, False, False)
+  return BoschLongitudinal(cp, CarControllerParams(cp))
+
+
+@pytest.mark.parametrize("speed,target,pitch,expected", (
+  (0.68, -0.39, 0.045, -0.69),
+  (0.47, -0.33, 0.0, -0.63),
+  (0.77, -0.35, 0.0, -0.608),
+  (0.60, -2.6, 0.05, -2.6),
+))
+def test_accord_hybrid_final_braking(speed, target, pitch, expected):
+  controller = accord_hybrid()
+  controller.observe_orientation((0., pitch, 0.))
+  cc, cs = inputs(speed, measured=0.1)
+  cp = controller.CP
+  packer = CANPacker(DBC[CAR.HONDA_ACCORD][Bus.pt])
+  for state, counter in (("pid", 0), ("stopping", 1)):
+    cc.actuators.longControlState = state
+    accel, gas, force, braking = controller.update(cc, cs, target)
+    assert accel == pytest.approx(expected)
+    _, (address, data, _) = create_acc_commands(packer, CanBus(cp), True, True, accel, gas, counter, cp, force, braking)
+    assert address == 0x1DF
+    assert int.from_bytes(data[:2], "big", signed=True) == -30000
+    assert (int.from_bytes(data[3:5], "big", signed=True) >> 5) == round(expected * 100)
+    assert data[4] & 0x1C == (0x0C if counter else 0x14)
+  assert controller.bosch_gas_factor == controller.bosch_wind_factor == 1.0
+  cc.actuators.longControlState = "pid"
+  assert not controller.update(cc, cs, 0.5)[3]
+
+
+@pytest.mark.parametrize("kwargs,target", (
+  ({"speed": 1.2}, -0.4), ({"speed": 0.5}, -0.1), ({"speed": 0.5}, 0.5),
+  ({"active": False}, -0.4), ({"gas": True}, -0.4), ({"brake": True}, -0.4), ({"state": "off"}, -0.4),
+))
+def test_accord_hybrid_creep_exclusions(kwargs, target):
+  cc, cs = inputs(**kwargs)
+  assert accord_hybrid().update(cc, cs, target) == owner().update(cc, cs, target)
+  assert owner().update(*inputs(0.5), -0.4)[0] == -0.4

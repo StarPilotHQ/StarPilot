@@ -93,7 +93,16 @@ class BoschLongitudinal:
     gas_pedal_force = self.accel + hill_brake
     if self.CP.carFingerprint not in HONDA_BOSCH_RADARLESS:
       gas_pedal_force += wind_brake_mps2 * self.bosch_wind_factor
-      if actuators.longControlState == LongCtrlState.pid and (not CS.out.gasPressed):
+      if (self.CP.carFingerprint == CAR.HONDA_ACCORD and self.CP.flags & HondaFlags.HYBRID and
+          CC.longActive and not CS.out.gasPressed and not CS.out.brakePressed and
+          actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping) and
+          0.0 <= CS.out.vEgo < 1.2 and self.accel < -0.1):
+        # Fade out uphill throttle as braking takes over. Offset creep without amplifying harder stops.
+        blend = float(np.interp(CS.out.vEgo, [0.7, 1.2], [1.0, 0.0]))
+        demand = float(np.interp(self.accel, [-0.3, -0.1], [1.0, 0.0]))
+        self.accel -= blend * demand * min(0.3, max(0.0, 0.7 + self.accel))
+        gas_pedal_force = min(gas_pedal_force, gas_pedal_force + blend * demand * (self.accel - gas_pedal_force))
+      elif actuators.longControlState == LongCtrlState.pid and (not CS.out.gasPressed):
         gas_error = self.accel - CS.out.aEgo
         if gas_error != 0.0 and gas_pedal_force > min_gas:
           if self.CP.carFingerprint == CAR.HONDA_INSIGHT:
