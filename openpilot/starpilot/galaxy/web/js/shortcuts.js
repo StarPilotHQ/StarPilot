@@ -3,6 +3,7 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 // Home shortcuts are saved per browser, like the theme and the pinned menu.
 const PINS_KEY = "galaxy-home-pins"
 const BAR_KEY = "galaxy-bar-pins"
+const FIXED_KEY = "galaxy-bar-fixed"
 export const BAR_DEFAULTS = Object.freeze(["/controls/category/models", "/settings", "/recordings"])
 const DEFAULT_PINS = Object.freeze(["/system", "/navigation", "/recordings"])
 const USAGE_KEY = "galaxy-home-usage"
@@ -48,6 +49,7 @@ const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path =>
 
 export const shortcuts = reactive({
   bar: paths(read(BAR_KEY, BAR_DEFAULTS)).filter(path => path !== "/"),
+  fixed: read(FIXED_KEY, null),
   pins: paths(read(PINS_KEY, DEFAULT_PINS)).slice(0, HOME_SHORTCUTS),
   usage: read(USAGE_KEY, {}) || {},
 })
@@ -58,9 +60,11 @@ export function barItems(destinations, saved = shortcuts.bar) {
   return saved.map(path => known.get(path)).filter(Boolean)
 }
 
-export function setBarPins(pins) {
+export function setBarPins(pins, fixed = null) {
   shortcuts.bar = paths(pins).filter(path => path !== "/")
+  shortcuts.fixed = shortcuts.bar.includes(fixed) ? fixed : null
   save(BAR_KEY, shortcuts.bar)
+  save(FIXED_KEY, shortcuts.fixed)
 }
 
 // Every place a shortcut can open, deduplicated by path.

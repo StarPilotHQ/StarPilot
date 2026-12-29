@@ -5127,17 +5127,23 @@
   height: 100%; padding: 4px 6px 4px calc(var(--bottomnav-height) + 4px);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
+.gx-bar-fixed, .gx-bar-strip { display: flex; flex: var(--slots) 0 0; min-width: 0; }
+.gx-bar-fixed { position: relative; }
+.gx-bar-fixed::after {
+  content: ""; position: absolute; inset: 22% 0 22% auto; width: 1px;
+  background: var(--glass-border); pointer-events: none;
+}
 .gx-bar-strip {
-  position: relative; display: flex; flex: 1; min-width: 0; overflow-x: auto;
+  position: relative; overflow-x: auto;
   scrollbar-width: none; overscroll-behavior-x: contain; scroll-snap-type: x mandatory;
 }
 .gx-bar-strip::-webkit-scrollbar { display: none; }
-.gx-bar-strip button { flex: 1 0 0; scroll-snap-align: start; }
-.gx-bar-strip--scroll button { flex-basis: calc(100% / 3); }
+.gx-bar-fixed button, .gx-bar-strip button { flex: 1 0 0; scroll-snap-align: start; }
+.gx-bar-strip--scroll button { flex-basis: calc(100% / var(--slots)); }
 .gx-bar-strip--scroll {
   mask-image: linear-gradient(to right, transparent, black 8px, black calc(100% - 8px), transparent);
 }
-.gx-bar-strip + .gx-bar-more { flex: 0 0 25%; }
+.gx-bar-more:not(:only-child) { flex: 0 0 25%; }
 .gx-bar-more:only-child { flex: 1; }
 .gx-bar-links button {
   display: flex; flex-direction: column; align-items: center; justify-content: center;

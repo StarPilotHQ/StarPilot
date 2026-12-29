@@ -7,6 +7,13 @@ export const BarShortcuts = {
   emits: ["go", "edit", "more"],
   computed: {
     items() { return barItems(this.destinations) },
+    strips() {
+      const fixed = this.items.find(item => item.path === shortcuts.fixed)
+      const rest = this.items.filter(item => item !== fixed)
+      const strips = fixed ? [{ fixed: true, items: [fixed], slots: 1 }] : []
+      if (rest.length) strips.push({ fixed: false, items: rest, slots: Math.min(rest.length, fixed ? 2 : 3) })
+      return strips
+    },
     active() {
       const match = this.items.filter(item => this.current === item.path || this.current.startsWith(item.path + "/"))
         .sort((a, b) => b.path.length - a.path.length)[0]
@@ -14,11 +21,14 @@ export const BarShortcuts = {
     },
   },
   mounted() { this.revealActive() },
-  watch: { active: { flush: "post", handler() { this.revealActive() } } },
+  watch: {
+    active: { flush: "post", handler() { this.revealActive() } },
+    strips: { flush: "post", handler() { this.revealActive() } },
+  },
   beforeUnmount() { this.cancel() },
   methods: {
     revealActive() {
-      const strip = this.$refs.strip
+      const strip = this.$el.querySelector('.gx-bar-strip')
       const button = strip?.querySelector('[aria-current]')
       if (!button) return
       const left = button.offsetLeft, right = left + button.offsetWidth
@@ -49,8 +59,10 @@ export const BarShortcuts = {
     },
   },
   template: `<div class="gx-bar-links">
-    <div v-if="items.length" ref="strip" class="gx-bar-strip" :class="{ 'gx-bar-strip--scroll': items.length > 3 }">
-      <button v-for="item in items" :key="item.path" type="button" :title="item.name"
+    <div v-for="strip in strips" :key="strip.fixed ? 'fixed' : 'moving'"
+      :class="strip.fixed ? 'gx-bar-fixed' : ['gx-bar-strip', { 'gx-bar-strip--scroll': strip.items.length > strip.slots }]"
+      :style="{ '--slots': strip.slots }">
+      <button v-for="item in strip.items" :key="item.path" type="button" :title="item.name"
         :aria-label="item.path === '/settings' ? 'Toggles' : item.name" :aria-current="active === item ? 'page' : null"
         @pointerdown="start" @pointermove="move" @pointerup="cancel" @pointerleave="cancel" @pointercancel="cancel"
         @contextmenu.prevent="edit" @click="visit($event, item)">
@@ -80,7 +92,7 @@ export const CustomizeNav = {
   props: { destinations: { type: Array, required: true }, bar: Boolean },
   emits: ["close"],
   data() {
-    return { filter: "", HOME_SHORTCUTS, pins: (this.bar ? shortcuts.bar : shortcuts.pins).slice() }
+    return { filter: "", HOME_SHORTCUTS, pins: (this.bar ? shortcuts.bar : shortcuts.pins).slice(), fixed: shortcuts.fixed }
   },
   computed: {
     known() { return new Map(this.destinations.map(item => [item.path, item])) },
@@ -101,10 +113,14 @@ export const CustomizeNav = {
   methods: {
     label(item) { return this.bar && item.path === "/settings" ? "Toggles" : item.name },
     add(path) { if (!this.full && !this.pins.includes(path)) this.pins.push(path) },
-    reset() { this.pins = this.bar ? [...BAR_DEFAULTS] : [] },
-    remove(path) { this.pins = this.pins.filter(item => item !== path) },
+    toggleFixed(path) { this.fixed = this.fixed === path ? null : path },
+    reset() { this.pins = this.bar ? [...BAR_DEFAULTS] : []; this.fixed = null },
+    remove(path) {
+      this.pins = this.pins.filter(item => item !== path)
+      if (this.fixed === path) this.fixed = null
+    },
     shift(index, step) { this.pins = move(this.pins, index, step) },
-    save() { if (this.bar) setBarPins(this.pins); else setPins(this.pins); this.$emit("close") },
+    save() { if (this.bar) setBarPins(this.pins, this.fixed); else setPins(this.pins); this.$emit("close") },
   },
   template: `<GxDialog labelledby="gx-customize-title" class="gx-customize" @close="$emit('close')">
     <h3 id="gx-customize-title">{{ bar ? 'Navigation shortcuts' : 'Home shortcuts' }}</h3>
@@ -113,14 +129,18 @@ export const CustomizeNav = {
     <input id="gx-customize-filter" v-model="filter" class="gx-field" type="search" autocomplete="off" placeholder="Find a page or tool to pin">
     <p v-if="full" class="gx-note" role="status">Unpin a shortcut to add another.</p>
     <div class="gx-customize__scroll">
-      <template v-if="chosen.length && !(bar && filter.trim())"><h4>Pinned ({{ pins.length }}<template v-if="!bar"> of {{ HOME_SHORTCUTS }}</template>)</h4>
-        <ol class="gx-list gx-customize__chosen" aria-label="Pinned shortcuts">
+      <template v-if="chosen.length && !(bar && filter.trim())"><h4>{{ bar ? 'In navigation' : 'Pinned' }} ({{ pins.length }}<template v-if="!bar"> of {{ HOME_SHORTCUTS }}</template>)</h4>
+        <ol class="gx-list gx-customize__chosen" :aria-label="bar ? 'Navigation shortcuts' : 'Pinned shortcuts'">
           <li v-for="(item, index) in chosen" :key="item.path" class="gx-list-row gx-customize__row">
-            <i class="bi" :class="item.icon" aria-hidden="true"></i>
-            <span class="gx-customize__name">{{ label(item) }}<small v-if="item.missing">Not available here</small></span>
+            <button v-if="bar" type="button" class="gx-icon-btn" :aria-label="'Pin ' + label(item) + ' next to Home'"
+              :aria-pressed="fixed === item.path" :title="fixed === item.path ? 'Unpin from Home button' : 'Pin next to Home'" @click="toggleFixed(item.path)">
+              <i class="bi" :class="fixed === item.path ? 'bi-pin-angle-fill' : 'bi-pin-angle'" aria-hidden="true"></i>
+            </button>
+            <i v-else class="bi" :class="item.icon" aria-hidden="true"></i>
+            <span class="gx-customize__name">{{ label(item) }}<small v-if="item.missing">Not available here</small><small v-else-if="bar && fixed === item.path">Next to Home</small></span>
             <button type="button" class="gx-icon-btn" :aria-label="'Move ' + item.name + ' up'" :disabled="index === 0" @click="shift(index, -1)"><i class="bi bi-arrow-up" aria-hidden="true"></i></button>
             <button type="button" class="gx-icon-btn" :aria-label="'Move ' + item.name + ' down'" :disabled="index === chosen.length - 1" @click="shift(index, 1)"><i class="bi bi-arrow-down" aria-hidden="true"></i></button>
-            <button type="button" class="gx-icon-btn" :aria-label="'Unpin ' + label(item)" @click="remove(item.path)"><i class="bi" :class="bar ? 'bi-dash-circle' : 'bi-pin-angle-fill'" aria-hidden="true"></i></button>
+            <button type="button" class="gx-icon-btn" :aria-label="(bar ? 'Remove ' : 'Unpin ') + label(item)" @click="remove(item.path)"><i class="bi" :class="bar ? 'bi-dash-circle' : 'bi-pin-angle-fill'" aria-hidden="true"></i></button>
           </li>
         </ol>
       </template>
