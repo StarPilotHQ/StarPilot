@@ -459,7 +459,7 @@ def listing(source, bundled, entries):
     pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
     item = dict(pkg, source=sid, commit=pkg.get("commit", source["commit"]))
     pkg["trusted"] = bool(trust.approval(item, entries))
-    # Store approval can list a port, but only this release can grant native access.
+    # Catalog approval can list a port, but only this release can grant native access.
     pin = trust.approval(item) if pkg["kind"] == "Source" and pkg["trusted"] else None
     if pin and pin.get("native"):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
@@ -545,7 +545,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       require(payload.get("revision") == revision(), "Catalog changed. Reload ZeroG.")
       bundled, entries, serial, due = store.refresh(root, serial, allowed)
       payload = None
-      message = "ZeroG store updated."
+      message = "ZeroG catalog updated."
     catalogs = {}
     sources = []
     installed = state["installed"]

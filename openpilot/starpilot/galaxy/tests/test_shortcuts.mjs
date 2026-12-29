@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 globalThis.localStorage = { store: {}, getItem(key) { return this.store[key] ?? null }, setItem(key, value) { this.store[key] = String(value) } }
-const { buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts } = await import('../web/js/shortcuts.js')
+const { buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts, setPins } = await import('../web/js/shortcuts.js')
 const { NAV } = await import('../web/js/bottom-nav.js')
 const { CONTROL_CATEGORIES, SETTINGS_SECTIONS, SettingsPage, categoryDestinations, controlToolsForCategory } = await import('../web/js/settings.js')
 
@@ -23,6 +23,13 @@ const fresh = homeShortcuts({ destinations, now })
 assert.equal(fresh.pinned, false)
 assert.ok(fresh.items.length > 0 && fresh.items.every(item => !['/', '/settings'].includes(item.path)))
 assert.equal(fresh.items[0].path, '/cameras/live')
+
+assert.deepEqual(destinations.filter(item => item.name === 'ZeroG').map(item => item.path), ['/zerog'])
+assert.equal(destinationFor('/controls/category/zerog/source/module', destinations).path, '/zerog')
+const originalPins = shortcuts.pins.slice()
+setPins(['/controls/category/zerog', '/navigation', '/zerog'])
+assert.deepEqual(shortcuts.pins, ['/zerog', '/navigation'], 'merge old ZeroG pins without losing their position')
+setPins(originalPins)
 
 // Visits outrank defaults, and recent visits outrank old ones.
 let usage = {}

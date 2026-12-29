@@ -31,13 +31,13 @@ def verify(raw):
   from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
   from openpilot.starpilot.galaxy import zerog as zg
 
-  zg.require(len(raw) <= MAX_SIZE, "Store catalog too large")
+  zg.require(len(raw) <= MAX_SIZE, "ZeroG catalog too large")
   data = zg.decode(raw)
   signature = bytes.fromhex(data.pop("signature"))
   try:
     Ed25519PublicKey.from_public_bytes(PUBLIC_KEY).verify(signature, zg.encode(data))
   except InvalidSignature:
-    raise zg.Invalid("Invalid store signature") from None
+    raise zg.Invalid("Invalid catalog signature") from None
   revision = data["revision"]
   zg.require(data["schema"] == 1 and type(revision) is int and revision > 0)
   zg.require(type(data["sources"]) is list and len(data["sources"]) <= 128)
@@ -77,12 +77,12 @@ def load(root: Path):
 
 def refresh(root: Path, revision, allowed):
   from openpilot.starpilot.galaxy import zerog as zg
-  zg.require(allowed() and not root.is_symlink(), "Park and sign in before checking the store.")
+  zg.require(allowed() and not root.is_symlink(), "Park and sign in before checking the catalog.")
   try:
     raw = download()
     catalog = verify(raw)
     if catalog[2] < revision:
-      raise ValueError("Outdated store catalog")
+      raise ValueError("Outdated ZeroG catalog")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if catalog[2] == revision and (root / CACHE).read_bytes() != raw:
       raise ValueError("Conflicting catalog revision")
@@ -90,4 +90,4 @@ def refresh(root: Path, revision, allowed):
     zg.sync_dir(root)
     return (*catalog, False)
   except (ImportError, HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
-    raise zg.Invalid("Couldn’t update the ZeroG store. Showing saved packages.") from None
+    raise zg.Invalid("Couldn’t update the ZeroG catalog. Showing saved packages.") from None

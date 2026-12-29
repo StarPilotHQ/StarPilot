@@ -41,7 +41,8 @@ const read = (key, fallback) => {
   } catch { return fallback }
 }
 const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch {} }
-const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path => typeof path === "string" && path.startsWith("/")))] : []
+const shortcutPath = path => path === "/controls/category/zerog" || path.startsWith("/controls/category/zerog/") ? "/zerog" : path
+const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path => typeof path === "string" && path.startsWith("/")).map(shortcutPath))] : []
 
 export const shortcuts = reactive({
   pins: paths(read(PINS_KEY, DEFAULT_PINS)).slice(0, HOME_SHORTCUTS),
@@ -71,6 +72,7 @@ export function buildDestinations({ nav = [], categories = [], tools = [], categ
 // The destination a route belongs to: itself, or the item that owns its subpages.
 export function destinationFor(path, destinations) {
   if (!path || path === "/") return null
+  path = shortcutPath(path)
   const exact = destinations.find(item => item.path === path)
   if (exact) return exact
   return destinations.filter(item => PREFIX.has(item.path) && path.startsWith(item.path + "/"))

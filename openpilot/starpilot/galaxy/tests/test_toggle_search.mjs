@@ -180,6 +180,7 @@ test("galaxy connections children appear in global search with Galaxy context", 
 test("Controls search uses the current categories and direct tool destinations", () => {
   const entries = controlSearchEntries(catalogTools)
   for (const [query, path, context] of [
+    ["zerog toggles", "/zerog", "ZeroG"],
     ["adj spot camera crop", "/cameras/pip", "Cameras"],
     ["offline maps", "/navigation/maps", "Nav Settings"],
     ["crash reports", "/logs/crashes", "System"],

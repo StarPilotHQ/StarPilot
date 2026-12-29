@@ -267,7 +267,7 @@ export const ZeroGPage = {
       this.error = this.message = ""
       try {
         if (action === "refreshAll") {
-          const sources = [{ default: true, name: "ZeroG store" }, ...this.sources.filter(s => !s.default)]
+          const sources = [{ default: true, name: "ZeroG catalog" }, ...this.sources.filter(s => !s.default)]
           const failed = []
           for (const [index, source] of sources.entries()) {
             this.progress = "Checking " + (index + 1) + " of " + sources.length + " · " + source.name
@@ -290,7 +290,7 @@ export const ZeroGPage = {
         if (!data) return
         if (!action && !this.settingsOnly && data.storeDue && data.parked && !data.safeMode && !data.damaged) {
           this.state = data
-          this.progress = "Checking the ZeroG store…"
+          this.progress = "Checking for new packages…"
           const updated = await this.requestState("refreshStore")
           if (!updated) return
           data = { ...updated, message: data.message }
@@ -354,7 +354,7 @@ export const ZeroGPage = {
       <template v-if="settingsOnly">
         <div class="zg-row">
           <p v-if="!busy && !configurable.length">No installed modules yet.</p>
-          <a href="#/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-layers" aria-hidden="true"></i> Open ZeroG Store</a>
+          <a href="#/zerog" class="gx-btn gx-btn--tonal"><i class="bi bi-layers" aria-hidden="true"></i> Browse packages</a>
         </div>
         <div class="gx-controls-hub">
           <template v-for="pkg in configurable" :key="key(pkg)">

@@ -79,7 +79,7 @@ def main():
   parser.add_argument("source", nargs="?")
   parser.add_argument("--approvals", type=Path, help="Publisher's reviewed package list")
   parser.add_argument("--key", type=Path, help="Private Ed25519 signing key outside the checkout")
-  parser.add_argument("--output", type=Path, help="Destination for the signed store manifest")
+  parser.add_argument("--output", type=Path, help="Destination for the signed ZeroG catalog")
   args = parser.parse_args()
   deadline = time.monotonic() + 120
 
@@ -104,7 +104,7 @@ def main():
     secret = Ed25519PrivateKey.from_private_bytes(args.key.read_bytes())
     raw = signed_catalog(json.loads(args.approvals.read_bytes()), get, secret, time.time_ns())
     args.output.write_bytes(raw)
-    print(f"Verified signed store manifest ({len(raw)} bytes)")
+    print(f"Verified signed ZeroG catalog ({len(raw)} bytes)")
   else:
     data = zg.encode(compile_catalog(pins(), get))
     zg.require(len(data) <= 3 * 1024 * 1024, "Starter catalog exceeds 3 MiB")

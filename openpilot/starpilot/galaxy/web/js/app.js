@@ -71,9 +71,8 @@ const stored = (key) => { try { return localStorage.getItem(key) } catch { retur
 const save = (key, value) => { try { localStorage.setItem(key, value) } catch {} }
 const MOBILE_DESTINATIONS = ["/system", "/navigation", "/recordings", "/zerog"].map(path => NAV.find(item => item.path === path))
   .map(item => ({ id: "destination:" + item.path, label: item.name, icon: item.icon, path: item.path }))
-// Navigation's own tabs hold everything Nav Settings lists, so the bottom bar shows it once.
 const MOBILE_CATEGORIES = [...MOBILE_DESTINATIONS, ...CONTROL_CATEGORIES.filter(category => category.id !== "navigation")]
-const mobileCategoryId = id => id === "navigation" ? "destination:/navigation" : id
+const mobileCategoryId = id => id === "navigation" || id === "zerog" ? "destination:/" + id : id
 
 const state = reactive({
   tools: [],
@@ -219,6 +218,7 @@ createApp({
       save(PIN_KEY, String(state.navPinned))
     },
     isActive(path) {
+      if (path === "/zerog" && (this.barPage?.selected || this.controlsCategory) === "zerog") return true
       if (path === "/galaxy" && ["/networks", "/bluetooth", "/spotify"].some(child =>
         route.path === child || route.path.startsWith(child + "/"))) return true
       return route.path === path || route.path.startsWith(path + "/")

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { NAV } from '../web/js/bottom-nav.js'
-import { CONTROL_CATEGORIES } from '../web/js/settings.js'
+import { CONTROL_CATEGORIES, SettingsPage } from '../web/js/settings.js'
 
-assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG Store', 'Routes'])
+assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG', 'Routes'])
 assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"])
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
@@ -16,6 +16,7 @@ assert.match(app, /class="gx-bottom-bar__home"[^\n]*:aria-current="route\.path =
 assert.match(app, /<ControlsCategorySelector[^\n]*:selected="mobileCategoryId\(barCategory\)" :resting="mobileCategoryId\(restingCategory\)"[^\n]*@select="selectBarCategory"/)
 assert.match(app, /if \(category\.path\) this\.go\(category\.path\)\s+else if \(categoryBar\.page\) categoryBar\.page\.select\(category\)\s+else this\.go\("\/controls\/category\/" \+ category\.id\)/, 'the wheel opens primary destinations or switches settings categories')
 assert.match(app, /\["\/system", "\/navigation", "\/recordings", "\/zerog"\]/, 'Updates, Navigation, Routes and ZeroG lead the bottom bar')
+assert.match(app, /mobileCategoryId = id => id === "navigation" \|\| id === "zerog" \? "destination:\/" \+ id : id/, 'both nested pages highlight their primary destination')
 assert.match(app, /MOBILE_CATEGORIES = \[\.\.\.MOBILE_DESTINATIONS, \.\.\.CONTROL_CATEGORIES\.filter\(category => category\.id !== "navigation"\)\]/, 'the bottom bar lists Navigation once')
 assert.match(css, /@media \(max-width: 767px\)\s*\{\s*\.gx-appbar \.gx-appbar__menu \{ display: none; \}/, 'mobile uses the bottom bar')
 assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\.gx-back-btn \{ display: none; \}\s*\.gx-bottom-bar \{ display: none; \}/, 'desktop uses the menu')
@@ -30,7 +31,9 @@ assert.match(app, /:class="\{active:activeCategoryPath === '\/controls\/category
 assert.match(app, /if \(this\.barPage\) return "\/controls\/category\/" \+ this\.barPage\.selected/, 'the drawer follows a category picked on the wheel')
 assert.match(app, /@click="openCategoryFromMenu\(category\)"/, 'the drawer can return to the category in the address after the wheel moved')
 assert.match(app, /:initial-page="controlsPage" title="Settings" page-title/, 'settings pages are titled by their own page')
-const zeroG = CONTROL_CATEGORIES.find(category => category.id === 'zerog')
+assert.equal(CONTROL_CATEGORIES.some(category => category.id === 'zerog'), false, 'ZeroG has only one navigation entry')
+const zeroG = SettingsPage.computed.controlCategory.call({ initialSection: 'zerog', state: { category: 'zerog' } })
+assert.equal(zeroG.id, 'zerog', 'saved module links still open the settings editor')
 assert.equal(zeroG.label, 'ZeroG')
 assert.deepEqual(zeroG.groups, [], 'module preferences never join a built-in group')
 assert.deepEqual(zeroG.tools, [])
