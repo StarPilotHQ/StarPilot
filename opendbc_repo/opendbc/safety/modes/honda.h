@@ -189,7 +189,9 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     bool set = (button != HONDA_BTN_SET) && (cruise_button_prev == HONDA_BTN_SET);
     bool res = (button != HONDA_BTN_RESUME) && (cruise_button_prev == HONDA_BTN_RESUME);
     if (acc_main_on && !pcm_cruise && (set || res)) {
-      normal_engagement = !controls_allowed;
+      // A rejected RESUME can leave controls_allowed set after its pending AOL grant expires.
+      // A fresh button edge while the host is idle still needs its own acknowledgement.
+      normal_engagement = !controls_allowed || (!heartbeat_engaged && (aol_host_axis_mask == 0U));
       enter_controls();
     }
 

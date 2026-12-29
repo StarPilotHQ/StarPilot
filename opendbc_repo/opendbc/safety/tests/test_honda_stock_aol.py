@@ -133,6 +133,30 @@ class TestHondaStockAol(unittest.TestCase):
       values.update(ACC_STATUS=1, PEDAL_GAS=0)
     self.assertTrue(self.safety.safety_rx_hook(self.packet(name, values)))
 
+  def test_set_after_rejected_resume_retains_lateral_on_cancel(self):
+    for case in CASES:
+      self.configure(case)
+      if not self.scoped or not (self.pedal or (self.case[1] == 20 and self.case[2] & 2)):
+        continue
+      with self.subTest(case=case[0]):
+        self.safety.set_aol_test_heartbeat(False)
+        self.stream(request=False)
+        self.normal_engage(button=4)
+        for tick in range(1, 12):
+          self.safety.set_timer(1_000_000 + tick * 100_000)
+          self.safety.aol_set_host_request(0)
+          self.stream(request=False)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.normal_engage(button=3)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.safety.aol_set_host_request(3)
+        self.safety.set_aol_test_heartbeat(True)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 3)
+        self.normal_engage(button=2)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
   def test_cancel_preserves_only_existing_lateral_without_renewing_request(self):
     for case in CASES:
       with self.subTest(case=case[0]):
