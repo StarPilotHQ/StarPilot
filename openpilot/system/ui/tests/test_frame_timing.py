@@ -21,6 +21,7 @@ def frame(monkeypatch):
   monkeypatch.setattr(application, "PC", False)
   monkeypatch.setattr(application, "RECORD", False)
   monkeypatch.setattr(application, "STRICT_MODE", False)
+  monkeypatch.setattr(application, "UI_FRAME_TIMING", False)
   app = application.GuiApplication()
   app._mouse = Mock()
   app._mouse.get_events.return_value = []

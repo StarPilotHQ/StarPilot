@@ -43,7 +43,7 @@ SHOW_TOUCHES = os.getenv("SHOW_TOUCHES") == "1"
 STRICT_MODE = os.getenv("STRICT_MODE") == "1"
 SCALE = float(os.getenv("SCALE", "1.0"))
 GRID_SIZE = int(os.getenv("GRID", "0"))
-UI_FRAME_TIMING = os.getenv("UI_FRAME_TIMING") == "1"
+UI_FRAME_TIMING = os.getenv("UI_FRAME_TIMING", "1") == "1"  # on for the screen speed log
 PROFILE_RENDER = int(os.getenv("PROFILE_RENDER", "0"))
 PROFILE_STATS = int(os.getenv("PROFILE_STATS", "100"))  # Number of functions to show in profile output
 RECORD = os.getenv("RECORD") == "1"

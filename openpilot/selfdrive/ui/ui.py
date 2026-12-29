@@ -11,7 +11,10 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.starpilot.ui import software_fills
+from openpilot.starpilot.ui.frame_log import FrameLog
 from openpilot.starpilot.ui.presentation import Profile
+from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.startup import select_ui
 from openpilot.starpilot.ui.wheel_input import poll_screen_off_wheel
 
@@ -63,6 +66,8 @@ def main():
   selection = select_ui(Profile.LARGE if BIG_UI else Profile.COMPACT, os.environ)
   print(f"UI: {'StarPilot' if selection.custom else 'upstream'} selected ({selection.reason})", file=sys.stderr, flush=True)
   star_ui = selection.custom
+  if BIG_UI and getattr(getattr(rl, "cpu", None), "software", False):
+    software_fills.install(rl)
   gui_app.init_window("UI")
   if star_ui:
     from openpilot.starpilot.ui.runtime_app import StarMainLayout, StarMiciMainLayout
@@ -102,6 +107,11 @@ def main():
     from openpilot.starpilot.ui.stream_pacing import StreamPacing
     pacing = StreamPacing(rate=gui_app.set_paced_fps)
   device.defer_ignition_wake = star_ui and not BIG_UI
+  frame_log = None if ui_state.replay_clock is not None else FrameLog({
+    "commit": ui_state.params.get("GitCommit"), "branch": ui_state.params.get("GitBranch"), "agnos": HARDWARE.get_os_version(),
+    "device": HARDWARE.get_device_type(), "cpu_drawing": bool(getattr(getattr(rl, "cpu", None), "software", False)),
+    "width": gui_app.width, "height": gui_app.height, "target_fps": gui_app.target_fps, "cores": sorted(cores),
+  })
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
@@ -110,7 +120,12 @@ def main():
       before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition, pacing=pacing),
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
+      if frame_log is not None and not should_render:
+        frame_log.screen_off(ui_state.sm)
       if should_render:
+        if frame_log is not None:
+          alert = ui_state.started and ui_state.sm["selfdriveState"].alertSize != log.SelfdriveState.AlertSize.none
+          frame_log.frame(gui_app, ui_state.sm, onroad=ui_state.started, alert=alert)
         if boot:
           # This loop resumes only after the previous frame was presented.
           startup_frames += 1
