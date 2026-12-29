@@ -17,7 +17,7 @@ for (const path of ['/controls/category/visual', '/networks', '/settings/recover
 assert.equal(destinationFor('/recordings/2026-12-20--10-00-00', destinations).path, '/recordings')
 assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
 
-const initial = ['/settings', '/system', '/controls/category/models', '/zerog', '/navigation']
+const initial = ['/settings', '/system', '/controls/category/models', '/navigation', '/zerog']
 assert.deepEqual(barItems(destinations).map(item => item.path), initial)
 assert.equal(shortcuts.fixed, '/settings')
 const reset = { bar: true, pins: [], fixed: null }

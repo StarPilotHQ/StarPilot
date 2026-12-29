@@ -4,7 +4,7 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 const PINS_KEY = "galaxy-home-pins"
 const BAR_KEY = "galaxy-bar-pins"
 const FIXED_KEY = "galaxy-bar-fixed"
-export const BAR_DEFAULTS = Object.freeze(["/settings", "/system", "/controls/category/models", "/zerog", "/navigation"])
+export const BAR_DEFAULTS = Object.freeze(["/settings", "/system", "/controls/category/models", "/navigation", "/zerog"])
 const DEFAULT_PINS = Object.freeze(["/system", "/navigation", "/recordings"])
 const USAGE_KEY = "galaxy-home-usage"
 export const HOME_SHORTCUTS = 6
