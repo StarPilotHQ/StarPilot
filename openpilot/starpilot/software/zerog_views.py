@@ -125,7 +125,7 @@ class Renderer:
     profile = owner.fonts.profile
     alert = state.alert
     signals = state.border_signals
-    if (alert.size != AlertSize.NONE or alert.critical or alert.user_prompt or alert.visual_alert or state.signal_prompt or
+    if (owner.alert.fading or alert.size != AlertSize.NONE or alert.critical or alert.user_prompt or alert.visual_alert or state.signal_prompt or
         owner.projection_viewport or state.customization.get("zeroGSticker") or state.quick_select_open or state.slc_prompt_open or
         state.reversing or state.reverse_driver_camera or state.appearance.camera_view == CameraViewChoice.DRIVER or
         (signals and (signals.left_blinker or signals.right_blinker)) or manual_slc_confirmation(profile, state)):

@@ -259,7 +259,7 @@ def test_road_cards_yield_to_native_controls_and_prompts(profile):
   state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
   renderer = Renderer([("a", {"id": side, "surface": "road", "position": side}) for side in ("left", "right")])
   renderer.card = Mock()
-  owner = Obj(fonts=Obj(profile=Profile(profile)), projection_viewport=None)
+  owner = Obj(fonts=Obj(profile=Profile(profile)), projection_viewport=None, alert=Obj(fading=False))
   original = Mock(return_value="frame")
   assert renderer.road(original, {}, owner, state) == "frame"
   original.assert_called_once_with(owner, state)
@@ -285,6 +285,14 @@ def test_road_cards_yield_to_native_controls_and_prompts(profile):
   renderer.road(original, {}, owner, state)
   renderer.card.assert_not_called()
   owner.projection_viewport = None
+  # The native renderer can still be drawing an alert after its input clears.
+  owner.alert.fading = True
+  renderer.road(original, {}, owner, state)
+  renderer.card.assert_not_called()
+  owner.alert.fading = False
+  renderer.road(original, {}, owner, state)
+  assert renderer.card.call_count == 2
+  renderer.card.reset_mock()
   # A device owner can move a native widget into either card's space.
   layouts["driver_monitor"].update(x=bounds[0][0], y=bounds[0][1])
   renderer.road(original, {}, owner, state)
