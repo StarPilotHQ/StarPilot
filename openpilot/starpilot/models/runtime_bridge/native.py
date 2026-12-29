@@ -118,6 +118,7 @@ def load(name: str):
 def bundled_driving(root) -> bool:
   from openpilot.starpilot.models import jetlink_adapter, laboratory, manager
 
+  # Fixed Scarab always uses the pinned native graph, even with an old ch3 download on disk.
   prefs = manager.preferences(root)
   return (
     prefs['small'] == manager.DEFAULT_SMALL
@@ -125,7 +126,6 @@ def bundled_driving(root) -> bool:
     and not prefs['randomizer']
     and not jetlink_adapter.link_on()
     and not laboratory.configuration(root)['enabled']
-    and not manager.artifact_path(manager.DEFAULT_SMALL, root).exists()
   )
 
 

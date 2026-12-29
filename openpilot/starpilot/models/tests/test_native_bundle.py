@@ -27,12 +27,13 @@ def test_native_only_for_bundled_small(tmp_path, monkeypatch, other):
   prefs = {"small": "other" if other == "small" else manager.DEFAULT_SMALL,
            "big": "other" if other == "big" else "", "randomizer": other == "randomizer"}
   monkeypatch.setattr(manager, "preferences", lambda root: prefs)
-  monkeypatch.setattr(manager, "artifact_path", lambda mid, root: root / "model")
   monkeypatch.setattr(jetlink_adapter, "link_on", lambda: other == "jetlink")
   monkeypatch.setattr(laboratory, "configuration", lambda root: {"enabled": other == "laboratory"})
   if other == "download":
-    (tmp_path / "model").touch()
-  assert native.bundled_driving(tmp_path) == (other is None)
+    cached = manager.artifact_path(manager.DEFAULT_SMALL, tmp_path)
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"old ch3 download")
+  assert native.bundled_driving(tmp_path) == (other in (None, "download"))
 
 
 def test_inventory_rejects_link(tmp_path):
