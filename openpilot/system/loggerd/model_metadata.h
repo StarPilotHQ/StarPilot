@@ -172,7 +172,7 @@ inline Fields collect(const std::string &bundled_catalog, const std::string &mod
                       const std::string &shm_root, const std::string &prefix,
                       const std::string &proc_root, uint64_t snapshot_mono_ns) {
   const Catalog bundled = extend_catalog({}, bundled_catalog);
-  Catalog entries = extend_catalog(bundled, model_root + "/catalog.json");
+  Catalog entries = extend_catalog(extend_catalog(bundled, model_root + "/catalog.json"), model_root + "/zerog-models.json");
   // This compatibility alias is the static identity defined in catalog.py.
   entries["bundled-current"] = {"Regret Driven Framework V4", "v15", false};
   const auto prefs = document(read_bounded(model_root + "/preferences.json", 16384));

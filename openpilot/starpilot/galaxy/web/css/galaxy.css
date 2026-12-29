@@ -3060,6 +3060,8 @@
   .gx-model-item__title .gx-pill { padding: 2px 8px; font-size: .72rem; }
   .gx-model-about { position: relative; width: 28px; height: 28px; min-width: 28px; min-height: 28px; font-size: .9rem; }
   .gx-model-about::after { content: ""; position: absolute; inset: -8px; }
+  .gx-model-unsafe { position: relative; cursor: pointer; }
+  .gx-model-unsafe::after { content: ""; position: absolute; inset: -10px; }
   .gx-model-item__meta {
     display: flex;
     align-items: center;
