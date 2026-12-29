@@ -326,7 +326,7 @@ def main():
   for sig in (signal.SIGINT, signal.SIGTERM):
     signal.signal(sig, lambda *_: worker.stop_event.set())
   worker.run()
-  if worker.live_drive is not None and worker.live_drive.started_at is not None:
+  if worker.live_drive is not None and worker.live_drive.active:
     worker.record_drive(False, worker.monotonic(), 0.)
   worker.persist()
 

@@ -89,18 +89,20 @@ class LiveDriveRecorder:
     self.route = None
     self.amounts = dict.fromkeys(AMOUNTS, 0.)
     self.base: dict = {}
-    self.started_at = self.saved_at = None
+    self.active = False
+    self.started_at = self.saved_at = 0.
     self.model = None
 
   def update(self, *, started: bool, now: float, wall: float | None, elapsed: float, speed: float | None,
              enabled: bool, lateral: bool, model=None) -> None:
     if not started:
-      if self.started_at is not None:
+      if self.active:
         self.save(now, wall)
         self.reset()
       return
-    if self.started_at is None:
+    if not self.active:
       self.reset()
+      self.active = True
       self.started_at = self.saved_at = now
     self.amounts['durationSeconds'] += elapsed
     if speed is not None and math.isfinite(speed) and 0 <= speed <= 100:
