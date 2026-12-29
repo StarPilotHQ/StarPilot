@@ -183,6 +183,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         if self.ev6_hda1_weight > 0.:
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
+          # Shorten buildup on highway bends without carrying torque through a reversal.
+          path.update_alpha(.40 - .10 * min(1., max(0., (speed - 23.) / 4.)))
           filtered = path.update(future)
           # Respond earlier on secondary roads without changing the highway filter's history.
           road = self.ev6_road_path.update(future)

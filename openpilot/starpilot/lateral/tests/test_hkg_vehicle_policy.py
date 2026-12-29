@@ -552,6 +552,8 @@ def test_ev6_hda1_earlier_shallow_response_only_at_road_speeds(speed, direction)
     assert response == pytest.approx(.3)
   else:
     highway = .3 + policy.ev6_hda1_weight * (direction * policy.ev6_hda1_path.x - .3)
+    if speed == 30.:
+      assert .11 < response < .13
     if speed == 19.:
       assert highway < response <= highway + .08 + 1e-9
     else:
