@@ -249,6 +249,125 @@ def test_widget_tap_and_bounds(width, height):
   original.assert_called_once()
 
 
+@pytest.mark.parametrize("profile", ["compact", "large"])
+def test_road_cards_yield_to_native_controls_and_prompts(profile):
+  from dataclasses import replace
+  from openpilot.starpilot.ui.onroad_customization import widget_size
+  from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadAlert, OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  renderer = Renderer([("a", {"id": side, "surface": "road", "position": side}) for side in ("left", "right")])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Profile(profile)), projection_viewport=None)
+  original = Mock(return_value="frame")
+  assert renderer.road(original, {}, owner, state) == "frame"
+  original.assert_called_once_with(owner, state)
+  assert renderer.card.call_count == 2
+  bounds = [call.args[3] for call in renderer.card.call_args_list]
+  layouts = state.customization["layouts"][profile]
+  if profile == "compact":
+    for x, y, w, h in bounds:
+      for key in ("max_speed", "speed_limit", "steering_wheel", "driver_monitor", "torque_bar", "rear_fog"):
+        item = layouts[key]
+        width, height = widget_size(state.customization, profile, key)
+        assert x + w <= item["x"] or y + h <= item["y"] or x >= item["x"] + width or y >= item["y"] + height, key
+
+  pending = SpeedLimitObservation(pending_speed_limit_mps=10., action_enabled=True, session_id="test", decision_id=1, presentation_id=1)
+  renderer.card.reset_mock()
+  for change in ({"alert": OnroadAlert(size=AlertSize.SMALL)}, {"alert": OnroadAlert(critical=True)}, {"alert": OnroadAlert(user_prompt=True)},
+                 {"alert": OnroadAlert(visual_alert=1)}, {"speed_limit": pending, "longitudinal_active": True}, {"quick_select_open": True},
+                 {"border_signals": BorderSignals(True, False, False, False)},
+                 {"reverse_driver_camera": True}, {"reversing": True}, {"slc_prompt_open": True}, {"customization": {"zeroGSticker": "image"}}):
+    renderer.road(original, {}, owner, replace(state, **change))
+    renderer.card.assert_not_called()
+  owner.projection_viewport = (832, 400)
+  renderer.road(original, {}, owner, state)
+  renderer.card.assert_not_called()
+  owner.projection_viewport = None
+  # A device owner can move a native widget into either card's space.
+  layouts["driver_monitor"].update(x=bounds[0][0], y=bounds[0][1])
+  renderer.road(original, {}, owner, state)
+  assert bounds[0] not in [call.args[3] for call in renderer.card.call_args_list]
+
+
+def test_home_detail_stays_in_place_and_does_not_hide_neighbors():
+  left = {"id": "first", "surface": "home", "open": "detail"}
+  right = {"id": "second", "surface": "home", "position": "right", "open": "detail"}
+  renderer = Renderer([("a", left), ("a", right), ("a", {"id": "detail", "surface": "galaxy"})])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Obj(size=(2160, 1080))), cancel=Mock())
+  state = Obj(journal_open=False)
+  renderer.home(Mock(), {}, owner, state)
+  x, y, w, h = layout(2160, 1080, "right", 0)
+  renderer.press(Mock(), {}, owner, x+5, y+5, 0, state)
+  renderer.release(Mock(), {}, owner, x+5, y+5, .1, state)
+  renderer.card.reset_mock()
+  renderer.home(Mock(), {}, owner, state)
+  drawn = {call.args[2]["id"]: call.args[3] for call in renderer.card.call_args_list}
+  assert drawn == {"first": layout(2160, 1080, "left", 0), "detail": (x, y, w, h)}
+  renderer.home(Mock(), {}, owner, Obj(journal_open=True))
+  assert renderer.target(x+5, y+5) is None
+
+
+@pytest.mark.parametrize(("width", "height"), [(536, 240), (2160, 1080)])
+def test_visible_cards_only_read_their_own_data(tmp_path, monkeypatch, width, height):
+  renderer = Renderer([("other", {"id": "unused", "surface": "galaxy", "key": "value"}),
+                       ("road", {"id": "parked", "surface": "road", "key": "value"})] +
+                      [(str(i), {"id": "card", "surface": "home", "key": "value"}) for i in range(3)])
+  renderer.card = Mock()
+  owner = Obj(fonts=Obj(profile=Obj(size=(width, height))), cancel=Mock())
+  state = Obj(journal_open=False)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  read = Mock(return_value={})
+  monkeypatch.setattr(services, "read", read)
+  renderer.home(Mock(), {}, owner, state)
+  renderer.home(Mock(), {}, owner, state)
+  visible = 1 if height == 240 else 3
+  assert [call.args[0] for call in read.call_args_list] == [tmp_path / f"{i}.status" for i in range(visible)]
+  if height > 300:
+    return
+  x, y, _, _ = layout(width, height, "left", 0)
+  original = Mock()
+  seen = set()
+  for i in range(4):
+    renderer.card.reset_mock()
+    renderer.home(Mock(), {}, owner, state)
+    seen.update(call.args[1] for call in renderer.card.call_args_list)
+    renderer.press(original, {}, owner, x+5, y+5, i, state)
+    renderer.release(original, {}, owner, x+5, y+5, i+.1, state)
+  assert seen == {"0", "1", "2"}
+  original.assert_not_called()
+
+
+def test_home_owns_images_and_drops_stale_values(monkeypatch, tmp_path):
+  from openpilot.starpilot.ui.home import HomeView
+  from openpilot.starpilot.ui.raylib import rl
+
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  texture = Obj(id=5, width=64, height=64)
+  load, unload = Mock(return_value=texture), Mock()
+  monkeypatch.setattr(rl, "load_texture", load)
+  monkeypatch.setattr(rl, "unload_texture", unload)
+  monkeypatch.setattr(rl, "is_window_ready", lambda: True)
+  monkeypatch.setattr(rl, "draw_texture_pro", Mock())
+  monkeypatch.setattr(rl, "draw_rectangle_rounded", Mock())
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  read = Mock(side_effect=[{"status": "Running", "updated": 50}, {"count": 3}, {"status": "Running", "updated": 50}])
+  monkeypatch.setattr(services, "read", read)
+  fonts = Obj(measure=Mock(return_value=Obj(width=10)), draw=Mock())
+  owner = Obj(fonts=fonts, _textures={}, _mode_textures={})
+  renderer = Renderer([(SLOT, {"id": "counter", "surface": "home", "image": "extension/icon.png",
+                               "title": "Count", "key": "count", "unit": " km"})])
+  for now in (50, 50.1, 61):
+    renderer.paint(owner, (SLOT, "counter"), (0, 0, 160, 46), now)
+  assert [call.args[0] for call in fonts.draw.call_args_list] == ["Count", "3 km", "Count", "3 km", "Count"]
+  load.assert_called_once()
+  HomeView.close(owner)
+  unload.assert_called_once_with(texture)
+  assert owner._textures == {}
+
+
 def test_release_policy_applies_to_aliases_and_code():
   from openpilot.starpilot.software import zerog_policy as policy
   name = "openpilot.starpilot.ui.brand:home_description"
