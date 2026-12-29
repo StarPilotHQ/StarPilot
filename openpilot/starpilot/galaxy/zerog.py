@@ -331,7 +331,6 @@ def package(source, item):
 
 
 def with_previews(source, get):
-  from PIL import Image
   remaining = 6 * 1024 * 1024
   for p in source["packages"]:
     previews = []
@@ -341,6 +340,7 @@ def with_previews(source, get):
       remaining -= file["size"]
       raw = get(link, file["size"])
       require(len(raw) == file["size"] and digest(raw) == file["sha256"], "Preview integrity check failed")
+      from PIL import Image
       with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as image:
         require(image.width * image.height <= 3000000 and not getattr(image, "is_animated", False))
         image.thumbnail((600, 320))

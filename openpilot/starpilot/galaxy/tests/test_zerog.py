@@ -291,6 +291,38 @@ class TestZeroG(TestCase):
     self.assertIn("/-/raw/" + "a" * 40 + "/zerog.json", urls[1])
     self.assertEqual(source["host"], "gitlab")
 
+  def test_catalog_only_loads_image_support_for_verified_previews(self):
+    import io
+    source = self.state["sources"][-1]
+    index = zg.decode(self.data["zerog.json"])
+    with mock.patch.dict("sys.modules", {"PIL": None}):
+      checked = zg.read_catalog(dict(source), index, self.fail)
+      self.assertEqual([p["pictures"] for p in checked["packages"]], [[], [], []])
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(buf, "PNG")
+    raw = buf.getvalue()
+    name = "pictures/preview.png"
+    module = index["modules"][0]
+    module["pictures"] = [name]
+    module["files"].append({"path": name, "size": len(raw), "sha256": zg.digest(raw)})
+    with mock.patch.dict("sys.modules", {"PIL": None}), self.assertRaisesRegex(zg.Invalid, "Preview integrity"):
+      zg.read_catalog(dict(source), index, lambda *_: bytes(len(raw)))
+    checked = zg.read_catalog(dict(source), index, lambda *_: raw)
+    self.assertTrue(checked["packages"][0]["pictures"][0].startswith("data:image/webp;base64,"))
+
+  def test_audio_validation_without_image_support(self):
+    import io
+    from openpilot.starpilot.galaxy.zerog_source import validate_payload
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+      wav.setparams((1, 2, 48000, 0, "NONE", ""))
+      wav.writeframes(bytes(8))
+    with mock.patch.dict("sys.modules", {"PIL": None}):
+      validate_payload("extension/engage.wav", buf.getvalue())
+      with self.assertRaisesRegex(ValueError, "Invalid module asset"):
+        validate_payload("extension/engage.wav", buf.getvalue()[:-2])
+
   def test_independent_theme_and_sound(self):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
     self.assertEqual(packages["starboard"]["kind"], "Theme")
