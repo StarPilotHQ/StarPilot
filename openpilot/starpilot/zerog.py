@@ -82,13 +82,17 @@ def module_settings(module_id, *, source=None, root=ROOT):
   """Read once at module startup. Native ports default to the running slot."""
   try:
     slot = os.environ.get("STARPILOT_ZEROG_SLOT")
+    match = None
     for item in read_state(root)["installed"]:
       if item["id"] != module_id or not item["enabled"] or item["kind"] == "Source":
         continue
       if item.get("slot") and item["slot"] != slot:
         continue
       if item["source"] == source or (source is None and slot and item.get("slot") == slot):
-        return dict(item.get("settingValues", {}))
+        if match is not None:
+          return {}  # Two sources provide this ID. Require the explicit source.
+        match = dict(item.get("settingValues", {}))
+    return match or {}
   except (OSError, ValueError, KeyError, TypeError, RecursionError):
     pass
   return {}
@@ -137,17 +141,26 @@ def themed(document, root=ROOT):
 def start_attempt(root):
   """Arm before importing a port. A power cut or hung display cannot erase this marker."""
   marker = root / "starting"
-  if marker.exists():
-    request_safe_mode(root)
-    marker.unlink()
-    sync_dir(root)
+  interrupted = marker.exists()
   if safe_mode(root):
+    if interrupted:
+      marker.unlink()
+      sync_dir(root)
     return ""
   try:
     state = read_state(root)
   except (ValueError, RecursionError):
     request_safe_mode(root)
     return ""
+  if interrupted:
+    # An interrupted trial can fall back to a verified build exactly once.
+    native = state.get("native", {})
+    if not (native.get("trial") and native.get("good")):
+      request_safe_mode(root)
+    marker.unlink()
+    sync_dir(root)
+    if safe_mode(root):
+      return ""
   if not state["active"] and not any(i.get("slot") and i["enabled"] for i in state["installed"]):
     return ""
   token = secrets.token_hex(16)

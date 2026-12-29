@@ -17,8 +17,8 @@ import time
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_payload, validate_text as validate_text
-from openpilot.starpilot.software import zerog_compat as compat, zerog_registry as registry, zerog_system
-from openpilot.starpilot.zerog import ROOT, read_state, safe_mode, start_attempt, sync_dir
+from openpilot.starpilot.software import zerog_compat as compat, zerog_registry as registry, zerog_system, zerog_radar
+from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, start_attempt, sync_dir
 
 DBC = "opendbc_repo/opendbc"
 PROVIDER_MESSAGE = "Requires Konik. Select it in Data & Connections, then reboot while parked before enabling this module."
@@ -43,8 +43,30 @@ def provider_ready(item):
     return False
 
 
+def members(item):
+  return item.get("members", [item]) if item else []
+
+
+def selection(items):
+  if len(items) < 2:
+    return items[0] if items else None
+  ports = [i.get("port", {}) for i in items]
+  return {"members": items, "name": " + ".join(i["name"] for i in items), "slot": items[0]["slot"],
+          "platforms": sorted({p for i in items for p in i["platforms"]}),
+          "build": next((i["build"] for i in items if i.get("build")), ""),
+          "port": {"system": any(p.get("system") for p in ports),
+                   "firmware": {k: v for p in ports for k, v in p.get("firmware", {}).items()}}}
+
+
 def selected(state):
-  return next((i for i in state["installed"] if i.get("slot") and i["enabled"]), None)
+  return selection([i for i in state["installed"] if i.get("slot") and i["enabled"]])
+
+
+def receipt(items):
+  rows = [[p["source"], p["id"], p["manifest"]] for p in items]
+  if any(p.get("builtFor") for p in items):
+    return json.dumps([rows, [compat.built_for(p) for p in items]]).encode()
+  return json.dumps(rows).encode()
 
 
 def summary(state):
@@ -60,6 +82,11 @@ def validate_port(item):
   rule = item["port"]
   system = type(rule) is dict and rule.get("system") is True
   fields = {"platforms", "dashcam", "firmware"} | ({"system"} if system else set())
+  radar = type(rule) is dict and "radar" in rule
+  if radar:
+    fields.add("radar")
+    require(not system and type(rule["radar"]) is int and rule["radar"] == 1 and not rule.get("firmware") and
+            not item.get("requires") and not item.get("base"), "Radar API 1 needs no release pins, replacements or firmware")
   if system and "safetyMode" in rule:
     fields.add("safetyMode")
     require(type(rule["safetyMode"]) is str and bool(rule.get("firmware")), "A new safety mode requires Panda firmware")
@@ -74,6 +101,9 @@ def validate_port(item):
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
+  if radar:
+    require(platforms and "radar.py" in paths and all(radar_file(p) for p in paths), "Supply radar.py and the supported platforms")
+    return rule
   registry.validate(rule.get("safetyMode"), paths, item.get("requires", {}))
   if not platforms:
     require(system and not rule["dashcam"] and not images and all(p.startswith((
@@ -85,6 +115,10 @@ def validate_port(item):
   require(all(p in item.get("requires", {}) for p in paths if p == BOARD_MAIN or (not system and controller(p))),
           "Pin each shared controller and board startup file to the release")
   return rule
+
+
+def radar_file(path):
+  return path == "radar.py" or bool(re.fullmatch(r"radar/[a-zA-Z0-9_]+[.](py|dbc|json|csv|toml)", path))
 
 
 def valid_profile(profile):
@@ -122,19 +156,27 @@ def tree_digest(directory):
   return sha.hexdigest()
 
 
-def check_slot(root, item):
-  require(provider_ready(item), PROVIDER_MESSAGE)
-  rule = approval(item)
+def check_slot(root, item, *, repo=None, target=None):
+  items = members(item)
+  require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
+  rules = [approval(i) for i in items]
   slot = item["slot"]
-  require(re.fullmatch("[a-f0-9]{64}", slot), "Invalid port slot")
+  require(re.fullmatch("[a-f0-9]{64}", slot) and all(i["slot"] == slot for i in items), "Invalid port slot")
   folder = root / "ports" / slot
-  checksum = zerog_system.digest if rule.get("system") else tree_digest
+  checksum = zerog_system.digest if any(r.get("system") for r in rules) else tree_digest
   require(folder.is_dir() and not folder.is_symlink() and checksum(folder) == slot, "Port files changed or are missing")
-  reader = compat.local_reader(compat.REPO)
-  if "port" in item:
-    require(reader("rev-parse", "HEAD").strip() == item["base"], "StarPilot changed. Rebuild the port for this version.")
-  require(rule.get("opendbc", item["tree"]) == item["tree"] == reader("rev-parse", "HEAD:" + DBC).strip(),
-          "This port needs a rebuild for the installed StarPilot version")
+  marker = folder / ".zerog-modules"
+  combined = len(items) > 1 or any(i.get("builtFor") for i in items)
+  require((marker.read_bytes() if marker.exists() else None) == (receipt(items) if combined else None),
+          "The installed modules do not match this build")
+  reader = compat.local_reader(repo or compat.REPO)
+  head = target or reader("rev-parse", "HEAD").strip()
+  tree = reader("rev-parse", head + ":" + DBC).strip()
+  for package, rule in zip(items, rules, strict=True):
+    if "port" in package:
+      require(head == compat.built_for(package) and (head == package["base"] or compat.rebuildable(package)),
+              "StarPilot changed. Rebuild the port for this version.")
+    require(rule.get("opendbc", tree) == package["tree"] == tree, "This port needs a rebuild for the installed StarPilot version")
   return folder
 
 
@@ -168,13 +210,18 @@ def module_request(payload, allowed, root=ROOT):
   folder = root / "ports" / slot
   require(Path(__file__).resolve() == folder / "openpilot/starpilot/software/zerog_native.py", "Wrong system slot")
   state = read_state(root)
-  item = selected(state)
+  build = selected(state)
   good = state.get("native", {}).get("good") or {}
-  require(item and item["id"] == payload["id"] and slot == item["slot"] == good.get("slot") and
-          good.get("manifest") == item.get("manifest") and not state["native"].get("trial") and
-          approval(item).get("system") and provider_ready(item), "Module is not active")
   path = zerog_system.MODULE_API
+  owners = [i for i in members(build) if any(f["path"] == path for f in i["files"])]
+  handlers = [i for i in owners if i["id"] == payload["id"]]
+  require(len(handlers) == 1 and slot == build["slot"] == good.get("slot") and
+          receipt(members(good)) == receipt(members(build)) and not state["native"].get("trial") and
+          all(provider_ready(i) for i in members(build)) and approval(handlers[0]).get("system"), "Module is not active")
+  item = handlers[0]
   entry = next((f for f in item["files"] if f["path"] == path), None)
+  if len(owners) > 1:
+    path = zerog_system.handler_path(item["manifest"])
   require(entry and (folder / path).resolve() == folder / path and
           hashlib.sha256((folder / path).read_bytes()).hexdigest() == entry["sha256"], "Module handler changed or missing")
 
@@ -186,6 +233,8 @@ def module_request(payload, allowed, root=ROOT):
     (directory / "input").write_text(json.dumps(payload, allow_nan=False))
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": str(folder), "PYTHONNOUSERSITE": "1",
            "STARPILOT_ZEROG_SLOT": slot, "STARPILOT_ZEROG_RELEASE": str(compat.REPO), "OPENBLAS_NUM_THREADS": "1"}
+    if len(owners) > 1:
+      env["STARPILOT_ZEROG_HANDLER"] = item["manifest"]
     require(ready(), "Park and sign in to Galaxy")
     run_child([sys.executable, "-B", "-m", zerog_system.__name__, tmp], folder, env, ready, 10, private=True)
     output = directory / "output"
@@ -291,22 +340,148 @@ def build_panda(work, env, allowed, profile):
   return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def stage(root, item, get, allowed, *, rebuild=False, profile=None):
-  from openpilot.starpilot.galaxy.zerog import digest, raw_url
-  require(provider_ready(item), PROVIDER_MESSAGE)
-  rule = approval(item)
-  repo = compat.REPO
-  reader = compat.local_reader(repo)
-  head = reader("rev-parse", "HEAD").strip()
-  tree = reader("rev-parse", head + ":" + DBC).strip()
-  if "port" in item:
-    require(head == item["base"], "External port requires its exact StarPilot revision.")
+def source_bytes(root, item, entry, get, allowed):
+  # A merged file is never a valid input to the next build. Keep the reviewed originals.
+  from openpilot.starpilot.galaxy.zerog import digest, raw_url, save
+  cache = root / "inputs"
+  cache.mkdir(mode=0o700, exist_ok=True)
+  sha = entry["sha256"]
+  require(not cache.is_symlink() and re.fullmatch("[0-9a-f]{64}", sha), "Invalid module input")
+  path = cache / sha
+  require(not path.is_symlink() and allowed(), "Check ZeroG storage and stay parked.")
+  if path.is_file() and path.stat().st_size == entry["size"]:
+    raw = path.read_bytes()
+    if len(raw) == entry["size"] and digest(raw) == sha:
+      return raw
+  raw = get(raw_url(item, f'modules/{item["id"]}/files/{entry["path"]}'), entry["size"])
+  require(len(raw) == entry["size"] and digest(raw) == sha, "Port download failed its integrity check")
+  save(path, raw, allowed)
+  return raw
+
+
+def release_source(root, repo, package, name, current, blob, get, allowed):
+  # Remember the reviewed base independently of shallow updates and Git garbage collection.
+  from openpilot.starpilot.galaxy.zerog import save, raw_url
+  pin = package["requires"][name]
+  require(re.fullmatch("[0-9a-f]{40}", pin) and allowed(), "Invalid base or parked state")
+  path = root / "inputs" / ("base-" + pin)
+  require(not path.is_symlink() and not path.parent.is_symlink(), "Invalid release source cache")
+  if path.is_file() and path.stat().st_size <= MAX_SYSTEM_SOURCE:
+    data = path.read_bytes()
+    if git(repo, "hash-object", "--stdin", data=data).decode().strip() == pin:
+      return data
+  if pin == blob:
+    data = current
   else:
-    require(tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
-  images = rule.get("firmware", {})
-  system = rule.get("system", False)
-  rebuild = (rebuild and not system) or bool(images)
-  require(not item.get("deleted") and item["size"] <= (MAX_SYSTEM_SOURCE if system else MAX_SOURCE), "Unsupported port size or deletions")
+    try:
+      data = git(repo, "cat-file", "blob", pin, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+    except subprocess.CalledProcessError:
+      require(re.fullmatch("[0-9a-f]{40}", package["base"]), "Invalid StarPilot base")
+      url = raw_url({"host": "github", "project": "StarPilotHQ/StarPilot", "commit": package["base"]}, name)
+      data = get(url, MAX_SYSTEM_SOURCE)
+  require(len(data) <= MAX_SYSTEM_SOURCE and git(repo, "hash-object", "--stdin", data=data).decode().strip() == pin,
+          f"Cannot verify the original StarPilot file for {name}")
+  save(path, data, allowed)
+  return data
+
+
+def merge_object(base, current, incoming, conflict):
+  # Minified JSON often puts independent changes on a single line. Lists stay atomic.
+  missing = object()
+  result = {}
+  for key in sorted(base.keys() | current.keys() | incoming.keys()):
+    old, left, right = (obj.get(key, missing) for obj in (base, current, incoming))
+    if all(isinstance(v, dict) for v in (old, left, right)):
+      value = merge_object(old, left, right, conflict)
+    else:
+      a, b, c = (json.dumps(v, sort_keys=True) if v is not missing else None for v in (old, left, right))
+      require(b == c or a == b or a == c, conflict)
+      value = right if a == b else left
+    if value is not missing:
+      result[key] = value
+  return result
+
+
+def merge_file(repo, work, name, base, current, incoming, conflict):
+  if current == incoming or incoming == base:
+    return current
+  if current == base:
+    return incoming
+  require(base is not None and not any(b"\0" in raw for raw in (base, current, incoming)), conflict)
+  if name.endswith(".json"):
+    values = [json.loads(raw) for raw in (base, current, incoming)]
+    if all(isinstance(v, dict) for v in values):
+      return json.dumps(merge_object(*values, conflict), ensure_ascii=False, allow_nan=False).encode()
+  paths = [work / part for part in ("current", "base", "incoming")]
+  for path, data in zip(paths, (current, base, incoming), strict=True):
+    path.write_bytes(data)
+  try:
+    return git(repo, "merge-file", "-p", *[str(path.absolute()) for path in paths])
+  except subprocess.CalledProcessError:
+    raise ValueError(conflict) from None
+
+
+def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None):
+  items = [item, *others]
+  require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
+  rules = [approval(i) for i in items]
+  repo = repo or compat.REPO
+  reader = compat.local_reader(repo)
+  initial = reader("rev-parse", "HEAD").strip()
+  head = target or initial
+  tree = reader("rev-parse", head + ":" + DBC).strip()
+  system = any(r.get("system") for r in rules)
+  images = {}
+  files = {}
+  appends = {}
+  platforms = {}
+  modes = set()
+  radars = set()
+  for package, rule in zip(items, rules, strict=True):
+    if "port" in package:
+      if head != package["base"]:
+        require(compat.rebuildable(package), "External port requires its exact StarPilot revision.")
+        reason, paths = compat.dependencies(package, reader, head)
+        require(not reason, f"{reason}. {' '.join(paths[:1])}")
+        package["builtFor"] = head
+      else:
+        package.pop("builtFor", None)
+    else:
+      require(tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
+      appends[package["manifest"]] = rule.get("appendOnly", {})
+    limit = MAX_SYSTEM_SOURCE if rule.get("system") else MAX_SOURCE
+    require(not package.get("deleted") and package["size"] <= limit, "Unsupported port size or deletions")
+    firmware = rule.get("firmware", {})
+    for key, sha in firmware.items():
+      require(images.get(key, sha) == sha, f"Conflicting Panda builds for {key}. Use a package with a reviewed combined build.")
+      images[key] = sha
+    if rule.get("safetyMode"):
+      modes.add(rule["safetyMode"])
+    if rule.get("radar"):
+      require(radars.isdisjoint(rule["platforms"]), "Choose one radar decoder per vehicle")
+      radars.update(rule["platforms"])
+    for platform in rule["platforms"]:
+      require(platforms.setdefault(platform, rule["dashcam"]) == rule["dashcam"], f"Conflicting Dashcam Mode for {platform}")
+    accepts = zerog_system.supported if rule.get("system") else supported
+    for entry in package["files"]:
+      name = entry["path"]
+      if not name.startswith("pictures/"):
+        if rule.get("radar"):
+          name = zerog_radar.location(package["manifest"]) + "/" + name
+        else:
+          require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
+                  "Unsupported native file")
+        files.setdefault(name, []).append((package, entry))
+  # Each local action belongs to its original module, even when handlers share a filename.
+  handlers = files.get(zerog_system.MODULE_API, [])
+  if len(handlers) > 1:
+    require(len({i["id"] for i, _ in handlers}) == len(handlers), "Two Galaxy handlers use the same module ID")
+    del files[zerog_system.MODULE_API]
+    for package, entry in handlers:
+      files[zerog_system.handler_path(package["manifest"])] = [(package, entry)]
+  require(len(modes) <= 1, "Conflicting SafetyModel numbers. Register the modes in a combined release.")
+  mode = next(iter(modes), None)
+  rebuild = (rebuild and not system and not radars) or bool(images)
   ports = root / "ports"
   ports.mkdir(mode=0o700, exist_ok=True)
   require(not ports.is_symlink() and shutil.disk_usage(ports).free > 256 * 1024**2, "Free at least 256 MB before building")
@@ -317,41 +492,65 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
     dest = work / "slot"
     dest.mkdir()
     trees = [DBC, "panda", "upstream-sync.json"] if rebuild else [DBC]
-    trees.extend(f["path"] for f in item["files"] if controller(f["path"]))
-    if any(f["path"].startswith("openpilot/starpilot/car/") for f in item["files"]):
+    trees.extend(name for name in files if controller(name))
+    if any(name.startswith("openpilot/starpilot/car/") for name in files):
       trees.append("openpilot/starpilot/car")
     if system:
       zerog_system.checkout(repo, head, dest, work)
     else:
       with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
         archive.extractall(dest, filter="data")
-    accepts = zerog_system.supported if system else supported
-    mode = rule.get("safetyMode")
     model = None
-    for entry in item["files"]:
-      name = entry["path"]
-      if name.startswith("pictures/"):
-        continue
-      require(accepts(name, bool(images)) and ("port" in item or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
-              "Unsupported native file")
+    for name, contributions in files.items():
       path = dest / name
       require(path.resolve() == dest.resolve() / name, "Port cannot replace or follow a link")
-      require(not path.exists() or name in item["requires"], "Port must pin each file it replaces")
-      if name in item["requires"]:
-        require(path.is_file() and reader("rev-parse", head + ":" + name).strip() == item["requires"][name],
-                "Port replacement base changed")
-      raw = get(raw_url(item, f'modules/{item["id"]}/files/{name}'), entry["size"])
-      require(len(raw) == entry["size"] and digest(raw) == entry["sha256"], "Port download failed its integrity check")
-      validate_payload(name, raw)
+      base = path.read_bytes() if path.is_file() else None
+      original = reader("rev-parse", head + ":" + name).strip() if base is not None else None
+      raw = base
+      owners = []
+      for package, entry in contributions:
+        require(not path.exists() or name in package["requires"], "Port must pin each file it replaces")
+        # Only a release pin may move an approved append to a different base.
+        pin = appends.get(package["manifest"], {}).get(name)
+        expected = pin["onto"] if pin else package["requires"].get(name)
+        adapt = original and expected and compat.rebuildable(package)
+        require(expected == original or (adapt and package["base"] != head), f"Port replacement base changed for {name}")
+        data = source_bytes(root, package, entry, get, allowed)
+        if adapt:
+          published = release_source(root, repo, package, name, base, original, get, allowed)
+          if expected != original:
+            data = merge_file(repo, work, name, published, base, data, f'Cannot merge {name} for {package["name"]} with StarPilot.')
+        if pin:
+          prefix = data[:pin["prefixBytes"]]
+          require(git(repo, "hash-object", "--stdin", data=prefix).decode().strip() == package["requires"][name],
+                  "Expected an append-only change")
+          data = base + data[len(prefix):]
+          require(hashlib.sha256(data).hexdigest() == pin["sha256"], "Unreviewed port merge")
+        validate_payload(name, data)
+        owners.append(package["name"])
+        if name == registry.SCHEMA:
+          registry.number(package.get("port", {}).get("safetyMode"), base, data)
+        if name == BOARD_MAIN and not package.get("port", {}).get("system"):
+          check_board_startup(base, data)
+        conflict = f'Cannot merge {name} for {" + ".join(owners)}. Disable one module or use compatible versions.'
+        raw = merge_file(repo, work, name, base, raw, data, conflict)
+      if len(contributions) > 1:
+        validate_payload(name, raw)
       if name == registry.SCHEMA:
-        model = registry.number(mode, path.read_bytes(), raw)
+        model = registry.number(mode, base, raw)
       if system and name in (BOARD_MAIN, zerog_system.MANAGER):
-        zerog_system.check_replacement(name, path.read_bytes(), raw)
+        zerog_system.check_replacement(name, base, raw)
       elif name == BOARD_MAIN:
-        check_board_startup(path.read_bytes(), raw)
+        check_board_startup(base, raw)
       path.parent.mkdir(parents=True, exist_ok=True)
       path.write_bytes(raw)
-    env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", repo)),
+    release = repo
+    if not system and head != initial:
+      # Fast Update still has the previous checkout. Preflight against the target imports.
+      release = work / "release"
+      release.mkdir()
+      zerog_system.checkout(repo, head, release, work)
+    env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", release)),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "PARAMS_ROOT": str(work / "params")}
     if mode:
       registry.register(dest, mode, model)
@@ -359,15 +558,24 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
       env["PYTHONPATH"] = str(dest)
       env["STARPILOT_ZEROG_RELEASE"] = str(repo)
       zerog_system.build(dest, env, allowed, run_child)
-    check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(rule["platforms"]), json.dumps(rule["dashcam"])]
-    if system:
-      check.append(json.dumps([f["path"] for f in item["files"] if f["path"].endswith(".py")]))
-      check.append(json.dumps(model))
-    run_child(check, dest, env, allowed, 45)
+    for package, rule in zip(items, rules, strict=True):
+      if rule.get("radar"):
+        directory = dest / zerog_radar.location(package["manifest"])
+        for platform in rule["platforms"]:
+          run_child([sys.executable, "-B", zerog_radar.__file__, str(directory), platform, json.dumps(package.get("settingValues", {})), "check"],
+                    dest, env, allowed, 10)
+    changed = json.dumps([name for name in files if name.endswith(".py") and not name.startswith(".zerog-radar/")])
+    for dashcam in set(platforms.values()) or {False}:
+      names = [p for p, value in platforms.items() if value == dashcam]
+      check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(names), json.dumps(dashcam)]
+      if system:
+        expected = model if any(r.get("safetyMode") and r["dashcam"] == dashcam for r in rules) else None
+        check.extend([changed, json.dumps(expected)])
+      run_child(check, dest, env, allowed, 45)
     if rebuild:
       if images:
         deps = safety_dependencies(repo, head, work, allowed)
-        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps([f["path"] for f in item["files"]]), json.dumps(model)],
+        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps(list(files)), json.dumps(model)],
                   dest, dict(env, PYTHONPATH=deps + os.pathsep + env["PYTHONPATH"], SAFETY_UBSAN_TRAP="1", TMPDIR=tmp), allowed, 300)
       if profile is None:
         from openpilot.common.hardware import HARDWARE
@@ -375,11 +583,12 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
         require(model in ("tici", "tizi", "mici"), "Unsupported Panda hardware")
         profile = "panda_h7" if model != "tici" else "panda_paired" if Path("/data/starpilot-c3-paired").is_file() else "panda"
       env.update(GIT_DIR=reader("rev-parse", "--absolute-git-dir").strip(), GIT_WORK_TREE=str(dest), GIT_OPTIONAL_LOCKS="0")
-      require(not images or profile in images, "The port lacks a build for this device")
+      require(all(not r.get("firmware") or profile in r["firmware"] for r in rules), "The port lacks a build for this device")
       shutil.rmtree(dest / "panda/board/obj")
       built = {key: build_panda(dest, env, allowed, key) for key in sorted(images or [profile])}
       require(not images or built == images, "Panda build differs from the reviewed firmware. Previous install retained.")
-      item["build"] = profile + " · " + built[profile]
+      for package in items:
+        package["build"] = profile + " · " + built[profile]
       for key in images:
         name = key + ".bin.signed"
         (dest / "panda/board/obj" / name).rename(work / name)
@@ -395,20 +604,105 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None):
           (work / name).rename(dest / "panda/board/obj" / name)
       if not system:
         (dest / "upstream-sync.json").unlink()
-    require(allowed() and reader("rev-parse", "HEAD").strip() == head, "StarPilot or parked state changed during installation")
-    item["tree"] = tree
-    item["slot"] = zerog_system.digest(dest) if system else tree_digest(dest)
-    item["platforms"] = rule["platforms"]
-    path = ports / item["slot"]
+    require(allowed() and reader("rev-parse", "HEAD").strip() == initial, "StarPilot or parked state changed during installation")
+    if others or any(i.get("builtFor") for i in items):
+      (dest / ".zerog-modules").write_bytes(receipt(items))
+    slot = zerog_system.digest(dest) if system else tree_digest(dest)
+    for package, rule in zip(items, rules, strict=True):
+      package.update(tree=tree, slot=slot, platforms=[] if rule.get("radar") else rule["platforms"])
+      if others:
+        package["combined"] = True
+      else:
+        package.pop("combined", None)
+      if not rebuild:
+        package.pop("build", None)
+    path = ports / slot
     if path.exists():
-      check_slot(root, item)
+      check_slot(root, selection(items), repo=repo, target=head)
     else:
       os.replace(dest, path)
 
 
+def needs_update(state, target):
+  return any(i["enabled"] and compat.rebuildable(i) and compat.built_for(i) != target for i in state["installed"])
+
+
+def prepared_items(state, target):
+  # Bind the staged slot to this exact set of approved modules. Settings stay on the live items.
+  current = selected(state)
+  prepared = state.get("native", {}).get("prepared", {})
+  require(current and prepared.get("target") == target and prepared.get("previous") == current["slot"],
+          "ZeroG: Rebuild for this update before switching StarPilot versions.")
+  items = copy.deepcopy(members(current))
+  for package in items:
+    package.update(slot=prepared["slot"], tree=prepared["tree"])
+    package.pop("build", None)
+    if compat.rebuildable(package):
+      if package["base"] != target:
+        package["builtFor"] = target
+      else:
+        package.pop("builtFor", None)
+  return items
+
+
+def verify_update(root, repo, target):
+  state = read_state(root)
+  if needs_update(state, target):
+    check_slot(root, selection(prepared_items(state, target)), repo=repo, target=target)
+
+
+def prepare_update(repo, target, parked, progress, *, root=ROOT):
+  """Called under the update lock only after the target is validated and fully downloaded."""
+  state = read_state(root)
+  if not needs_update(state, target):
+    return
+  reader = compat.local_reader(repo)
+  compat.check_revision(reader, target, root)
+  require(parked(), "ZeroG: Park before rebuilding System modules.")
+  current = selected(state)
+  require(current and not summary(state)["pending"], "ZeroG: Restart and confirm your installed modules first.")
+  check_slot(root, current)
+  meta = state["native"]
+  if meta.get("prepared", {}).get("target") == target:
+    try:
+      verify_update(root, repo, target)
+      return
+    except (ValueError, KeyError, OSError):
+      pass
+  progress("Building ZeroG modules for the new release. Keep the device powered and parked.")
+  items = copy.deepcopy(members(current))
+
+  def offline(*args):
+    raise ValueError("Missing original files. Rebuild the module in ZeroG before updating.")
+
+  try:
+    stage(root, items[0], offline, parked, others=items[1:], repo=repo, target=target)
+  except (ValueError, OSError, subprocess.SubprocessError) as error:
+    if not parked():
+      raise ValueError("ZeroG: Build interrupted. Park and retry the update.") from error
+    reason = str(error)[:240] if isinstance(error, ValueError) else "Could not build for this release"
+    conflicts = []
+    for package in items:
+      paths = [f["path"] for f in package["files"] if f["path"] in reason]
+      conflicts.append({"source": package["source"], "id": package["id"], "name": package["name"], "reason": reason, "paths": paths[:6]})
+    compat.report_conflicts(reader, target, root, state, [c for c in conflicts if c["paths"]] or conflicts)
+    raise
+  require(parked() and state == read_state(root), "ZeroG: Module settings or parked state changed. Retry the update.")
+  meta["prepared"] = {"slot": items[0]["slot"], "previous": current["slot"], "tree": items[0]["tree"], "target": target}
+  require(prepared_items(state, target) == items, "ZeroG: Inconsistent module build. Update stopped.")
+  check_slot(root, selection(items), repo=repo, target=target)
+  from openpilot.starpilot.galaxy.zerog import encode
+  for future in (dict(meta, trial=items[0]["slot"]), {"good": selection(items)}):
+    require(len(encode(dict(state, native=future))) + 1024 <= MAX_STATE, "ZeroG: Storage limit reached. Update stopped.")
+  require(parked(), "ZeroG: Park and retry the update.")
+  write_state(root, state)
+
+
 def write_state(root, state):
   from openpilot.starpilot.galaxy.zerog import save, encode
-  save(root / "state.json", encode(state), lambda: True)
+  raw = encode(state)
+  require(len(raw) <= MAX_STATE, "ZeroG storage limit reached")
+  save(root / "state.json", raw, lambda: True)
   sync_dir(root)
 
 
@@ -444,29 +738,43 @@ def activate(root):
     return None
   try:
     require(not meta.get("trial"), "The previous start did not finish")
+    if meta.get("prepared"):
+      target = compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip()
+      if needs_update(state, target):
+        replacements = prepared_items(state, target)
+        for old, new in zip(members(item), replacements, strict=True):
+          state["installed"][state["installed"].index(old)] = new
+        item = selected(state)
+        meta.pop("prepared")
     slot = check_slot(root, item)
     if not good or item["slot"] != good["slot"]:
-      meta.update(trial=item["slot"], message="Checking the new port on this start.")
+      meta.update(trial=item["slot"], message="Checking the new ZeroG build on this start.")
       write_state(root, state)
     return slot
   except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
     reason = str(error)[:160]
     fallback = None
-    if good and (good["source"], good["id"]) != (item["source"], item["id"]):
-      good = None
-    if good:
+    # Roll back every previous member together. Never re-enable a package the user removed.
+    current = {(p["source"], p["id"]): p for p in members(item)}
+    previous = {(p["source"], p["id"]): p for p in members(good)}
+    if good and previous.keys() <= current.keys():
       try:
         fallback = check_slot(root, good)
       except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
-        good = None
-    if good:
-      state["installed"][state["installed"].index(item)] = good
-    else:
-      item["enabled"] = False
+        pass
+    for key, package in current.items():
+      if fallback and key in previous:
+        state["installed"][state["installed"].index(package)] = previous[key]
+      else:
+        package["enabled"] = False
     restore_layers(state)
-    if good and not good["enabled"]:
+    if not fallback or not all(p["enabled"] for p in previous.values()):
       good = fallback = None
-    restored = "the previous port" if good else "original StarPilot vehicle support"
+      for package in state["installed"]:
+        if package.get("slot"):
+          package["enabled"] = False
+      restore_layers(state)
+    restored = "the previous build" if good else "original StarPilot vehicle support"
     state["native"] = {"good": good, "message": f"{reason}. Restored {restored}."}
     write_state(root, state)
     return fallback
@@ -481,7 +789,7 @@ def confirm(root, slot, board_count=None):
         token = os.environ.get("STARPILOT_ZEROG_BOOT")
         require(token and board_count and json.loads((root / "firmware.json").read_bytes()) == [token, slot, board_count],
                 "Not every Panda completed this startup")
-      state["native"] = {"good": copy.deepcopy(item), "message": "Port started successfully."}
+      state["native"] = {"good": copy.deepcopy(item), "message": "ZeroG build started successfully."}
       write_state(root, state)
 
 

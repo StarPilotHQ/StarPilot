@@ -69,6 +69,12 @@ def test_restarted_process_gaps_and_invalid_counters():
   assert all(row["meanCpuPercentOneCore"] is None for row in report["processes"])
 
 
+def test_combined_slot_keeps_all_members():
+  items = [dict(PORT, id=f"module-{n}") for n in range(40)]
+  report = zerog.analyze([header(items)])
+  assert report["holdStockTuning"] and len(report["snapshot"]["modules"]) == len(items)
+
+
 def test_eligibility_is_conservative():
   theme = {"id": "test", "kind": "Theme", "enabled": True, "drivingCode": False, "settings": {"a": False}}
   port = {**PORT, "enabled": False, "running": False}

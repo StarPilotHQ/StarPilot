@@ -343,6 +343,11 @@ class Car(VehicleKeepalive):
         raise ValueError('explicit car interface requires a radar interface')
       self.RI = RI
 
+    if os.environ.get("STARPILOT_ZEROG_SLOT") and self.CP.radarUnavailable:
+      from openpilot.starpilot.software.zerog_radar import connect
+      from openpilot.starpilot.zerog import ROOT
+      self.zerog_radar = connect(self.CP, ROOT)
+
     if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_PALISADE_2023 and self.CP.openpilotLongitudinalControl and
         not self.CP.radarUnavailable and getattr(self.RI, "gv70", False)):
       self.RI.palisade_state = self.CI.CS
@@ -624,6 +629,8 @@ class Car(VehicleKeepalive):
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
     preap_card.observe_state(self, can_list, CS)
+    if getattr(self, "zerog_radar", None) is not None:
+      self.zerog_can_valid = CS.canValid
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -1399,6 +1406,11 @@ class Car(VehicleKeepalive):
 
   def radar_update(self, can_list):
     RD = self.RI.update(can_list)
+    decoder = getattr(self, "zerog_radar", None)
+    if decoder is not None:
+      if RD is not None and (RD.errors.canError or RD.errors.radarFault or RD.errors.wrongConfig or RD.errors.radarUnavailableTemporary):
+        return RD
+      return decoder.update(can_list, self.RI.v_ego, self.zerog_can_valid)
     return RD
 
   def radar_publish(self, RD):
@@ -2099,6 +2111,8 @@ def main():
           restored = False
         if not restored:
           cloudlog.error("Ioniq 6 Card exited; stock SCC restoration unverified")
+    if getattr(car, "zerog_radar", None) is not None:
+      car.zerog_radar.close()
 
 
 if __name__ == "__main__":

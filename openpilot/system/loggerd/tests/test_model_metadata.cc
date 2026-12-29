@@ -162,6 +162,16 @@ int main() {
   const auto paths = active["modules"][1]["pythonModules"];
   require(active["tuning"] == "exclude" && active["modules"][1]["running"] == true, "running slot");
   require(paths["openpilot.helper"] == "added" && paths["openpilot.driver"] == "modified", "process ownership");
+  Json::array combined;
+  for (int i = 0; i < 40; ++i) {
+    auto member = port;
+    member["id"] = "port" + std::to_string(i);
+    combined.emplace_back(member);
+  }
+  save_modules(combined);
+  const auto stack = snapshot(slot);
+  require(stack["modules"].array_items().size() == 40 && stack["modules"][39]["running"] == true &&
+          stack["tuning"] == "exclude" && stack["restartPending"] == false, "combined system modules share one running build");
   port["enabled"] = false;
   save_modules({port});
   require(snapshot(slot)["tuning"] == "exclude" && snapshot(slot)["restartPending"] == true, "running despite disable");

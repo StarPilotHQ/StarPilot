@@ -82,14 +82,35 @@ def relationship_issues(installed, excluded=()):
   return problems
 
 
-def dependencies(item, git, target):
-  required = item.get("requires", {})
+def rebuildable(item):
+  port = item.get("port", {})
+  return port.get("firmware") == {} and not port.get("safetyMode")
+
+
+def built_for(item):
+  return item.get("builtFor", item.get("base"))
+
+
+def dependencies(item, git, target, *, native=None):
+  required = dict(item.get("requires", {}))
+  for path, pin in (native or {}).get("appendOnly", {}).items():
+    required[path] = pin["onto"]
   if required:
     rows = git("ls-tree", "-z", target, "--", *required).split("\0")
     actual = {r.split("\t", 1)[1]: r.split()[2] for r in rows if r.startswith(("100644 blob ", "100755 blob "))}
-    changed = [p for p, sha in required.items() if actual.get(p) != sha]
+    # Only regular files actually supplied by a rebuildable module can be three-way merged.
+    mergeable = {f["path"] for f in item["files"]} if rebuildable(item) else set()
+    changed = [p for p, sha in required.items() if actual.get(p) != sha and (p not in mergeable or p not in actual)]
     if changed:
       return "Required files changed or missing", changed
+  if rebuildable(item) and not item["port"].get("radar"):
+    # A path without a replacement pin was an addition. Never turn it into a replacement.
+    added = [f["path"] for f in item["files"] if f["path"] not in required and not f["path"].startswith("pictures/")]
+    if added:
+      rows = git("ls-tree", "-z", target, "--", *added).split("\0")
+      occupied = [r.split("\t", 1)[1] for r in rows if r]
+      if occupied:
+        return "New module files now exist in StarPilot", occupied
   if item["kind"] == "Source":
     if not re.fullmatch("[a-f0-9]{40}", item["base"]):
       raise ValueError("Missing source base")
@@ -142,10 +163,15 @@ def check_revision(git, target, root=None):
       reason, paths = "This release does not support StarBoard layers", []
     elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
       reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
+    elif item.get("combined") and api.get("CombinedPorts") != 1:
+      reason, paths = "This release cannot start a combined ZeroG build", []
     elif item["kind"] == "Port" and "port" in item:
-      if item["port"].get("system") and api.get("System") != 1:
+      if item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
+        reason, paths = "This release does not support the radar plugin API", []
+      elif item["port"].get("system") and api.get("System") != 1:
         reason, paths = "This release cannot boot a system package", []
-      elif api.get("ExternalPort") != 1 or target != item["base"]:
+      elif api.get("ExternalPort") != 1 or (target != built_for(item) and
+            (not rebuildable(item) or api.get("SystemRebuild") != 1)):
         reason, paths = "External port needs a build for this StarPilot revision", []
       else:
         reason, paths = dependencies(item, git, target)
@@ -157,11 +183,16 @@ def check_revision(git, target, root=None):
       if not pin or pin.get("native", {}).get("opendbc") != tree or tree != item.get("tree"):
         reason, paths = "This port needs a compatible build for the new release", ["opendbc_repo/opendbc"]
       else:
-        reason, paths = dependencies(item, git, target)
+        reason, paths = dependencies(item, git, target, native=pin["native"])
     else:
       reason, paths = dependencies(item, git, target)
     if reason:
       conflicts.append({"source": item["source"], "id": item["id"], "name": item["name"], "reason": reason, "paths": paths[:6]})
+  report_conflicts(git, target, root, state, conflicts)
+
+
+def report_conflicts(git, target, root, state, conflicts):
+  enabled = [i for i in state["installed"] if i["enabled"]]
   excluded = {(row["source"], row["id"]) for row in conflicts}
   affected = relationship_issues(enabled, excluded)
   for item in enabled:
@@ -189,4 +220,7 @@ def check_revision(git, target, root=None):
 
 
 if __name__ == "__main__":
-  check_revision(local_reader(sys.argv[1]), "HEAD")
+  reader = local_reader(sys.argv[1])
+  check_revision(reader, "HEAD")
+  from openpilot.starpilot.software.zerog_native import verify_update
+  verify_update(ROOT, Path(sys.argv[1]), reader("rev-parse", "HEAD").strip())

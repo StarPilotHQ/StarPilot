@@ -219,7 +219,8 @@ def package(source, item):
     changes = [title for file, title in (("theme.json", "Onroad theme"), ("engage.wav", "Engage sound")) if file in paths]
     kind = "Bundle" if len(changes) == 2 else "Theme" if "theme.json" in paths else "Sound"
   else:
-    require(re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
+    radar = isinstance(item.get("port"), dict) and "radar" in item["port"]
+    require((radar and not base) or re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
     changes = ["Track changes only. No code installed."]
     kind = "Source"
   if "starboard" in item:
@@ -241,6 +242,9 @@ def package(source, item):
     kind = "Port"
     changes = ["External vehicle software", "Restart required",
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if item["port"].get("radar"):
+      changes[0] = "External radar decoder for vehicles without active factory radar"
+      changes.append("Radar tracks can affect braking and acceleration")
     if item["port"].get("system"):
       changes[0] = "Complete StarPilot system build"
       if mode := item["port"].get("safetyMode"):
@@ -321,9 +325,11 @@ def read_catalog(source, index, get):
 
 def parse_catalog(source, index):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 7 or not any(isinstance(m.get("port"), dict) and "radar" in m["port"] for m in modules),
+          "Radar modules require catalog format 7")
   require(index["format"] >= 6 or not any(isinstance(m.get("port"), dict) and "safetyMode" in m["port"] for m in modules),
           "New safety modes need catalog format 6")
   require(index["format"] >= 5 or not any(isinstance(m.get("port"), dict) and "system" in m["port"] for m in modules),
@@ -486,7 +492,8 @@ def listing(source, bundled, entries):
 def check_inputs(item):
   if item["kind"] == "Source" or item.get("requires"):
     try:
-      reason, paths = compat.dependencies(item, compat.local_reader(compat.REPO), "HEAD")
+      rule = native.approval(item) if item["kind"] == "Port" and "port" not in item else None
+      reason, paths = compat.dependencies(item, compat.local_reader(compat.REPO), "HEAD", native=rule)
     except (OSError, subprocess.SubprocessError):
       raise Invalid("Couldn't check the installed StarPilot version.") from None
     require(not reason, f'{reason}. Review this module against your installed StarPilot version. {" ".join(paths[:1])}')
@@ -494,10 +501,19 @@ def check_inputs(item):
 
 def clean(root, state):
   retained = set(state["sources"]) | {v for i in state["installed"] for v in i["assets"].values() if type(v) is str}
+  inputs = root / "inputs"
+  if inputs.is_dir() and not inputs.is_symlink():
+    packages = state["installed"] + native.members(state.get("native", {}).get("good"))
+    hashes = {f["sha256"] for i in packages if i.get("slot") for f in i.get("files", [])}
+    hashes.update("base-" + sha for i in packages if i.get("slot") for sha in i.get("requires", {}).values())
+    for path in inputs.iterdir():
+      if re.fullmatch("[0-9a-f]{64}|base-[0-9a-f]{40}", path.name) and path.name not in hashes:
+        path.unlink(missing_ok=True)
   ports = root / "ports"
   if ports.is_dir() and not ports.is_symlink():
-    keep = {i.get("slot") for i in state["installed"]} | {(state.get("native", {}).get("good") or {}).get("slot")}
+    keep = {i.get("slot") for i in state["installed"] if i["enabled"] or not i.get("combined")} | {(state.get("native", {}).get("good") or {}).get("slot")}
     keep.add(state.get("native", {}).get("trial"))
+    keep.add(state.get("native", {}).get("prepared", {}).get("slot"))
     keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
     for path in ports.iterdir():
       if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
@@ -584,6 +600,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
     recovery = safe_mode(root)
     old_native = encode(state.get("native"))
     old_port = native.selected(state)
+    before = native.members(old_port)
+    staged = None
     old_vehicle = state["active"].get("vehicle.json")
     if payload is not None:
       require(allowed(), "Park before managing ZeroG.")
@@ -654,7 +672,7 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           confirm_owner(payload, source, p["id"])
           confirm_release(payload, p, local)
           require(native.provider_ready(p), native.PROVIDER_MESSAGE)
-          check_inputs(p)
+          check_inputs(dict(p, source=sid))
           require(not p["vehicles"] or vehicle() in p["vehicles"], "This package needs a matching vehicle.")
           old_item = next((i for i in installed if (i["source"], i["id"]) == (sid, p["id"])), None)
           if action == "rebuild":
@@ -666,16 +684,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           check_packages([i for i in installed if i is not old_item] +
                          [dict(p, source=sid, enabled=old_item["enabled"] if old_item else True)])
           if p["kind"] == "Port":
-            if "port" in p:
-              deadline = time.monotonic() + (900 if p["port"].get("system") else 180)
-              p = dict(p, consent=p["manifest"])
-            require(not any(i.get("slot") and i is not old_item for i in installed), "Uninstall the other native port first.")
-            require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
             p = dict(p, source=sid, project=source["project"], host=source["host"], commit=source["commit"])
-            try:
-              native.stage(root, p, get, allowed, rebuild=action == "rebuild")
-            except (ValueError, OSError, subprocess.SubprocessError) as e:
-              raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
+            if "port" in p:
+              p["consent"] = p["manifest"]
           for f in p["files"] if action == "install" and p["kind"] != "Port" else []:
             path = f["path"]
             if path.startswith("pictures/"):
@@ -691,17 +702,17 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           if old_item:
             position = installed.index(old_item)
             installed.remove(old_item)
-          require(len(installed) < 32)
           installed.insert(position, dict(p, api=1, pictures=[], source=sid, repo=source["name"], commit=source["commit"], assets=assets,
                                 enabled=old_item["enabled"] if old_item else True))
           if values := module_values(installed[position], old_item):
             installed[position]["settingValues"] = values
           message = f'{p["name"]} installed.' if action == "install" else "Tracking source compatibility. No source installed."
           if p["kind"] == "Port":
+            staged = installed[position]
             message = "Port checks passed."
             if p.get("port", {}).get("system"):
               message = "System build verified. Restart while parked to try it."
-            elif action == "rebuild" and not p.get("port", {}).get("firmware"):
+            elif action == "rebuild" and not p.get("port", {}).get("firmware") and not p.get("port", {}).get("radar"):
               message = "Panda built and port checks passed. Release firmware retained."
         else:
           item = lookup(installed, payload["id"], sid)
@@ -710,9 +721,9 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
             row = lookup(module_rows(item), payload["key"])
             require(valid_setting(row, payload["value"]), "Invalid value for this module setting.")
             item.setdefault("settingValues", {})[row["id"]] = payload["value"]
-            good = state.get("native", {}).get("good")
-            if good and item.get("slot") == good["slot"] and item["manifest"] == good["manifest"]:
-              good["settingValues"] = dict(item["settingValues"])
+            for good in native.members(state.get("native", {}).get("good")):
+              if (item.get("slot"), item["source"], item["id"], item["manifest"]) == (good["slot"], good["source"], good["id"], good["manifest"]):
+                good["settingValues"] = dict(item["settingValues"])
             message = "Saved. Restart while parked to apply port settings." if item.get("slot") else "Saved."
           elif action == "uninstall":
             installed.remove(item)
@@ -725,16 +736,29 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
               confirm_release(payload, item, local)
               require(native.provider_ready(item), native.PROVIDER_MESSAGE)
               check_inputs(item)
-              if item.get("slot"):
-                try:
-                  native.check_slot(root, item)
-                except (ValueError, OSError, subprocess.SubprocessError) as e:
-                  raise Invalid("Port needs a rebuild or a compatible package.") from e
             item["enabled"] = action == "enable"
-      if old_port and not native.selected(state) and selection:
-        saved = selection()
-        require(saved.readable and saved.valid and saved.platform not in old_port["platforms"],
-                "Switch to Auto in Vehicle Settings before disabling this port.")
+      ports = [i for i in installed if i["kind"] == "Port" and i["enabled"]]
+      changed = before != ports
+      if staged or changed:
+        check_packages(installed)
+        build = [staged] if staged and not staged["enabled"] else ports
+        if build:
+          require(not state.get("native", {}).get("trial"), "Wait for startup checks to finish.")
+          deadline = time.monotonic() + (900 if any(i.get("port", {}).get("system") for i in build) else 180)
+          try:
+            if (action == "enable" and len(build) == 1 and not build[0].get("combined") and
+                (not compat.rebuildable(build[0]) or compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == compat.built_for(build[0]))):
+              native.check_slot(root, build[0])
+            else:
+              require(local or not any("port" in i for i in build), "Use a direct local Galaxy connection to rebuild these modules.")
+              native.stage(root, build[0], get, allowed, rebuild=action == "rebuild", others=build[1:])
+          except (ValueError, OSError, subprocess.SubprocessError) as e:
+            raise Invalid(str(e) if isinstance(e, ValueError) else "Native build failed. Your previous install is unchanged.") from e
+        removed = set((old_port or {}).get("platforms", [])) - {p for i in ports for p in i["platforms"]}
+        if removed and selection:
+          saved = selection()
+          require(saved.readable and saved.valid and saved.platform not in removed,
+                  "Switch to Auto in Vehicle Settings before disabling this port.")
       if native.summary(state)["pending"]:
         if (native.selected(state) or {}).get("port", {}).get("system"):
           message = "Restart while parked to apply the system package."
@@ -745,6 +769,13 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       state["sources"] = [catalogs[s["id"]] for s in sources]
       state["active"] = resolve(installed)
       raw = encode(state)
+      if staged or changed:
+        state.get("native", {}).pop("prepared", None)
+      pending = native.selected(state)
+      if pending and native.summary(state)["pending"]:
+        # Reserve room for both the startup trial and the confirmed rollback snapshot.
+        for meta in (dict(state.get("native", {}), trial=pending["slot"]), {"good": pending}):
+          require(len(encode(dict(state, native=meta))) + 1024 <= MAX_STATE, "ZeroG storage limit reached")
       require(len(raw) <= MAX_STATE, "ZeroG storage limit reached")
       with compat.exclusive(Invalid):
         require(encode(read_state(root).get("native")) == old_native, "Port state changed during startup. Reload ZeroG.")
@@ -755,12 +786,15 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           require(selected.readable and selected.valid and selected.platform != old_vehicle["platform"],
                   "Switch to Auto in Vehicle Settings before changing this port.")
         require(safe_mode(root) == recovery, "Safe Mode changed. Reload ZeroG.")
+        if staged or changed:
+          for package in build:
+            require(native.provider_ready(package), native.PROVIDER_MESSAGE)
+            if "port" in package:
+              require(compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == compat.built_for(package),
+                      "StarPilot changed during installation. Reload ZeroG and rebuild.")
         if action in ("install", "rebuild", "enable"):
           candidate = item if action == "enable" else p
           require(native.provider_ready(candidate), native.PROVIDER_MESSAGE)
-          if candidate.get("port", {}).get("system"):
-            require(compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip() == candidate["base"],
-                    "StarPilot changed during installation. Reload ZeroG and rebuild.")
         save(root / "state.json", raw, allowed)
         sync_dir(root)
         if action == "leaveSafeMode":

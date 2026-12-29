@@ -27,6 +27,10 @@ class TestSystemPackage(TestCase):
       file = self.repo / path
       file.parent.mkdir(parents=True, exist_ok=True)
       file.write_text("original\n")
+    self.js = "openpilot/starpilot/galaxy/web/js/panel.js"
+    self.original = "".join(f"// line {n};\n" for n in range(15)).encode()
+    (self.repo / self.js).parent.mkdir(parents=True)
+    (self.repo / self.js).write_bytes(self.original)
     source.git(self.repo, "init", "-q")
     source.git(self.repo, "add", ".")
     tree = source.git(self.repo, "write-tree").decode().strip()
@@ -58,6 +62,184 @@ class TestSystemPackage(TestCase):
       zg.read_catalog(src, index, None)
     row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
     return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+
+  def stack(self):
+    self.build = self.enterContext(mock.patch.object(system, "build"))
+    self.enterContext(mock.patch.object(native, "run_child"))
+    self.enterContext(mock.patch.object(native.shutil, "disk_usage", return_value=mock.Mock(free=10**10)))
+    self.inputs = {}
+    packages = []
+    self.downloads = []
+    for key, line in (("first", 1), ("second", 6), ("third", 11), ("overlap", 1)):
+      data = self.original.replace(f"line {line};".encode(), f"{key};".encode())
+      self.inputs[key] = data
+      packages.append({"name": key, "id": key, "author": "Test", "description": "Test", "version": "1.0.0",
+                       "base": self.base, "experimental": True, "settings": [{"id": "flag", "type": "toggle", "default": False, "label": "Flag"}],
+                       "port": {"system": True, "platforms": [], "dashcam": False, "firmware": {}},
+                       "requires": {self.js: source.git(self.repo, "rev-parse", self.base + ":" + self.js).decode().strip()},
+                       "files": [{"path": self.js, "sha256": zg.digest(data), "size": len(data)}]})
+
+    def fetch(url, *_):
+      if "/branches/" in url:
+        return zg.encode({"commit": {"sha": "a" * 40}})
+      if url.endswith("zerog.json"):
+        return zg.encode({"format": 5, "name": "Tests", "modules": packages})
+      key = url.split("/modules/")[1].split("/")[0]
+      self.downloads.append(key)
+      return self.inputs[key]
+
+    self.owner = "github.com/local/ZeroG@" + "a" * 40 + "#"
+    self.page = lambda payload=None: zg.manage(payload, lambda: True, lambda: None, self.root, fetch=fetch, local=True)
+    result = self.page({"action": "add", "host": "github", "ref": "local/main", "revision": self.page()["revision"], "trust": self.owner})
+    self.catalog = result["sources"][-1]
+
+  def change(self, action, module, **kwargs):
+    item = next(i for i in self.catalog["packages"] if i["id"] == module)
+    return self.page(dict(action=action, source=self.catalog["id"], id=module, revision=self.page()["revision"], trust=self.owner + module,
+                          system=item["manifest"], port=item["manifest"], experimental=True, **kwargs))
+
+  def test_combined_build_merge_conflict_and_membership(self):
+    self.stack()
+    self.change("install", "first")
+    self.change("install", "second")
+    rows = self.change("install", "third")["installed"]
+    self.assertEqual(len({i["slot"] for i in rows}), 1)
+    slot = self.root / "ports" / rows[0]["slot"]
+    for name in ("first", "second", "third"):
+      self.assertIn(name + ";", (slot / self.js).read_text())
+    before = (self.root / "state.json").read_bytes()
+    with self.assertRaisesRegex(zg.Invalid, "Cannot merge .*first.*overlap"):
+      self.change("install", "overlap")
+    self.assertEqual((self.root / "state.json").read_bytes(), before)
+    self.assertEqual(self.build.call_count, 3)
+    with self.assertRaisesRegex(ValueError, "do not match"):
+      native.check_slot(self.root, native.selection(rows[:2]))
+    self.build.side_effect = ValueError("compile failed")
+    with self.assertRaisesRegex(zg.Invalid, "compile failed"):
+      self.change("disable", "second")
+    self.assertEqual((self.root / "state.json").read_bytes(), before)
+    self.build.side_effect = None
+    reduced = self.change("disable", "second")["installed"]
+    self.assertEqual(reduced[0]["slot"], reduced[2]["slot"])
+    self.assertNotEqual(reduced[0]["slot"], rows[0]["slot"])
+    self.assertNotIn("second;", (self.root / "ports" / reduced[0]["slot"] / self.js).read_text())
+    self.assertEqual(self.change("enable", "second")["installed"][0]["slot"], slot.name)
+    self.change("uninstall", "third")
+    single = self.change("uninstall", "first")["installed"]
+    self.assertEqual(len(single), 1)
+    self.assertEqual((self.root / "ports" / single[0]["slot"] / self.js).read_bytes(), self.inputs["second"])
+    self.assertEqual(self.downloads, ["first", "second", "third", "overlap"])
+
+  def test_recover_complete_combined_build_and_settings(self):
+    self.stack()
+    self.change("install", "first")
+    self.change("install", "second")
+    token = runtime.start_attempt(self.root)
+    good = native.activate(self.root)
+    native.confirm(self.root, good.name)
+    runtime.display_ready(self.root, token)
+    self.change("setting", "second", key="flag", value=True)
+    self.change("install", "third")
+    trial = runtime.start_attempt(self.root)
+    self.assertNotEqual(native.activate(self.root), good)
+    with self.assertRaisesRegex(zg.Invalid, "startup checks"):
+      self.change("disable", "first")
+    next_token = runtime.start_attempt(self.root)
+    self.assertTrue(next_token and next_token != trial)
+    self.assertEqual(native.activate(self.root), good)
+    runtime.display_ready(self.root, next_token)
+    self.assertEqual(native.activate(self.root), good)
+    self.assertEqual([i["enabled"] for i in self.page()["installed"]], [True, True, False])
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=good.name):
+      self.assertEqual(runtime.module_settings("first", root=self.root), {"flag": False})
+      self.assertEqual(runtime.module_settings("second", root=self.root), {"flag": True})
+    self.change("enable", "third")
+    native.activate(self.root)
+    (good / self.js).write_bytes(b"corrupt")
+    self.assertIsNone(native.activate(self.root))
+    self.assertFalse(any(i["enabled"] for i in self.page()["installed"]))
+
+  def test_multiple_handlers_and_settings_are_separate(self):
+    self.stack()
+    packages = []
+    responses = {}
+    for row in self.catalog["packages"][:2]:
+      key = row["id"]
+      data = f'def handle(action, data): return {{"owner": "{key}"}}\n'.encode()
+      responses[key] = data
+      packages.append(dict(row, source=self.catalog["id"], commit=self.catalog["commit"], host="github", project="local/ZeroG",
+                           files=[{"path": system.MODULE_API, "size": len(data), "sha256": zg.digest(data)}],
+                           consent=row["manifest"], enabled=True, assets={}))
+    native.stage(self.root, packages[0], lambda url, _: responses[url.split("/modules/")[1].split("/")[0]],
+                 lambda: True, others=packages[1:])
+    slot = native.check_slot(self.root, native.selection(packages))
+    for row in packages:
+      self.assertEqual((slot / system.handler_path(row["manifest"])).read_bytes(), responses[row["id"]])
+    self.assertFalse((slot / system.MODULE_API).exists())
+    duplicate = dict(packages[0], source="other", settingValues={"flag": True})
+    native.write_state(self.root, {"sources": [], "installed": [packages[0], duplicate], "active": {}})
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=slot.name):
+      self.assertEqual(runtime.module_settings("first", root=self.root), {})
+      self.assertEqual(runtime.module_settings("first", source="other", root=self.root), {"flag": True})
+    with self.assertRaisesRegex(ValueError, "same module ID"):
+      native.stage(self.root, packages[0], None, lambda: True, others=[duplicate])
+
+  def test_more_than_32_system_modules_and_release_guard(self):
+    self.stack()
+    parents = []
+    for n in range(39):
+      key = f"module{n}"
+      raw = f"// {key}\n".encode()
+      self.inputs[key] = raw
+      manifest = zg.digest(raw)
+      parents.append(dict(self.catalog["packages"][0], name=key, id=key, source=self.catalog["id"], commit=self.catalog["commit"],
+                          host="github", project="local/ZeroG", requires={}, manifest=manifest, consent=manifest, assets={}, enabled=True,
+                          files=[{"path": f"openpilot/starpilot/galaxy/web/js/{key}.js", "size": len(raw), "sha256": zg.digest(raw)}]))
+    native.stage(self.root, parents[0], lambda url, _: self.inputs[url.split("/modules/")[1].split("/")[0]], lambda: True,
+                 others=parents[1:])
+    state = runtime.read_state(self.root)
+    state["installed"] = parents
+    native.write_state(self.root, state)
+    result = self.change("install", "first")
+    self.assertEqual(len(result["installed"]), 40)
+    active = native.activate(self.root)
+    native.confirm(self.root, active.name)
+    self.assertEqual({i["slot"] for i in self.page()["installed"]}, {active.name})
+    reader = compat.local_reader(self.repo)
+    api = {"Port": 1, "ExternalPort": 1, "System": 1, "CombinedPorts": 1}
+
+    def target(command, *args):
+      if args[-1].endswith(compat.API):
+        return "100644 blob " if command == "ls-tree" else json.dumps(api)
+      return reader(command, *args)
+
+    compat.check_revision(target, self.base, self.root)
+    del api["CombinedPorts"]
+    with self.assertRaisesRegex(ValueError, "incompatible with StarPilot"):
+      compat.check_revision(target, self.base, self.root)
+    conflicts = self.page()["blocked"]["conflicts"]
+    self.assertEqual(len(conflicts), 40)
+    self.assertTrue(all("combined ZeroG build" in row["reason"] for row in conflicts))
+
+  def test_merge_json_keys_without_overwriting_conflicts(self):
+    base = {"panel": {"size": 3, "dark": False}, "obsolete": 1}
+    left = {"panel": {"size": 4, "dark": False}}
+    right = {"panel": {"size": 3, "dark": True}, "obsolete": 1, "new": None}
+    result = native.merge_file(self.repo, self.dir, "options.json", zg.encode(base), zg.encode(left), zg.encode(right), "conflict")
+    self.assertEqual(json.loads(result), {"panel": {"size": 4, "dark": True}, "new": None})
+    for original, a, b in [({}, {"x": 1}, {"x": True}), ({"x": 1}, {}, {"x": 2}), ({"x": [1, 2]}, {"x": [1]}, {"x": [2]})]:
+      with self.assertRaisesRegex(ValueError, "conflict"):
+        native.merge_object(original, a, b, "conflict")
+
+  def test_firmware_conflicts_stop_before_build(self):
+    item = self.package()
+    item["port"]["firmware"] = {"panda_h7": "a" * 64}
+    other = dict(item, id="second", port=dict(item["port"], firmware={"panda_h7": "b" * 64}))
+    with self.assertRaisesRegex(ValueError, "Conflicting Panda builds"):
+      native.stage(self.root, item, None, lambda: True, others=[other])
+    other["port"] = dict(item["port"], dashcam=False)
+    with self.assertRaisesRegex(ValueError, "Conflicting Dashcam Mode"):
+      native.stage(self.root, item, None, lambda: True, others=[other])
 
   def test_packing_and_system_consent(self):
     with self.assertRaisesRegex(ValueError, "separate build"):
@@ -96,7 +278,110 @@ class TestSystemPackage(TestCase):
     self.assertFalse((self.out / "files" / test).exists())
     self.assertTrue((self.repo / test).exists())
 
-  def test_system_update_needs_the_same_base_and_api(self):
+  def release(self, data, **files):
+    env = dict(os.environ, GIT_INDEX_FILE=str(self.dir / "next-index"))
+
+    def run(*args, raw=None):
+      return source.git(self.repo, *args, env=env, data=raw).decode().strip()
+
+    run("read-tree", self.base)
+    api = {"Port": 1, "ExternalPort": 1, "System": 1, "CombinedPorts": 1, "SystemRebuild": 1}
+    for path, raw in {self.js: data, compat.API: zg.encode(api), **files}.items():
+      blob = run("hash-object", "-w", "--stdin", raw=raw)
+      run("update-index", "--add", "--cacheinfo", "100644," + blob + "," + path)
+    return run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit-tree", run("write-tree"), "-p", self.base, "-m", "Update")
+
+  def test_system_from_other_branch_and_automatic_combined_update(self):
+    self.stack()
+    release = self.release(self.original.replace(b"line 13;", b"upstream;"))
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", release)
+    self.change("install", "first")
+    self.change("install", "second")
+    first = native.activate(self.root)
+    native.confirm(self.root, first.name)
+    self.assertIn(b"upstream;", (first / self.js).read_bytes())
+    self.change("setting", "first", key="flag", value=True)
+    next_release = self.release(self.original.replace(b"line 10;", b"updated;"))
+    reader = compat.local_reader(self.repo)
+    compat.check_revision(reader, next_release, self.root)
+    with self.assertRaisesRegex(ValueError, "Rebuild"):
+      native.verify_update(self.root, self.repo, next_release)
+    with self.assertRaisesRegex(ValueError, "Park"):
+      native.prepare_update(self.repo, next_release, lambda: False, mock.Mock(), root=self.root)
+    native.prepare_update(self.repo, next_release, lambda: True, mock.Mock(), root=self.root)
+    native.verify_update(self.root, self.repo, next_release)
+    self.assertEqual(native.activate(self.root), first)
+    self.assertEqual(reader("rev-parse", "HEAD").strip(), release)
+    self.assertEqual(self.build.call_count, 3)
+    native.prepare_update(self.repo, next_release, lambda: True, mock.Mock(), root=self.root)
+    self.assertEqual(self.build.call_count, 3)
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", next_release)
+    slot = native.activate(self.root)
+    self.assertNotEqual(slot, first)
+    actual = (slot / self.js).read_bytes()
+    self.assertIn(b"updated;", actual)
+    self.assertNotIn(b"upstream;", actual)
+    for value in (b"first;", b"second;"):
+      self.assertIn(value, actual)
+    native.confirm(self.root, slot.name)
+    state = runtime.read_state(self.root)
+    self.assertEqual(state["installed"][0]["settingValues"], {"flag": True})
+    self.assertTrue(all(i["builtFor"] == next_release and i["base"] == self.base for i in state["installed"]))
+    self.assertEqual(self.downloads, ["first", "second"])
+
+  def test_bad_rebase_or_compile_preserves_current_install(self):
+    self.stack()
+    self.change("install", "first")
+    current = native.activate(self.root)
+    native.confirm(self.root, current.name)
+    before = (self.root / "state.json").read_bytes()
+    overlap = self.release(self.original.replace(b"line 1;", b"different;"))
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      native.prepare_update(self.repo, overlap, lambda: True, mock.Mock(), root=self.root)
+    report = compat.blocked(self.root, runtime.read_state(self.root))
+    self.assertEqual(report["conflicts"][0]["paths"], [self.js])
+    self.build.side_effect = ValueError("failed compile")
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      native.prepare_update(self.repo, self.release(self.original), lambda: True, mock.Mock(), root=self.root)
+    self.assertEqual(before, (self.root / "state.json").read_bytes())
+    self.assertEqual(native.activate(self.root), current)
+
+  def test_failed_trial_on_new_release_cannot_start_old_release(self):
+    self.stack()
+    self.change("install", "first")
+    current = native.activate(self.root)
+    native.confirm(self.root, current.name)
+    target = self.release(self.original)
+    native.prepare_update(self.repo, target, lambda: True, mock.Mock(), root=self.root)
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", target)
+    self.assertTrue(runtime.start_attempt(self.root))
+    trial = native.activate(self.root)
+    self.assertTrue(trial and trial != current)
+    self.assertTrue(runtime.start_attempt(self.root))
+    self.assertIsNone(native.activate(self.root))
+    self.assertFalse(runtime.read_state(self.root)["installed"][0]["enabled"])
+
+  def test_radar_does_not_need_a_base_or_system_compile(self):
+    from openpilot.starpilot.galaxy.tests.test_zerog_radar import DECODER, package
+    from openpilot.starpilot.software import zerog_radar
+    self.stack()
+    src = {"host": "github", "project": "local/ZeroG", "commit": "a" * 40, "branch": "main"}
+    item = zg.package(src, package())
+    item.update(src, enabled=True, source="local", consent=item["manifest"], assets={})
+    native.stage(self.root, item, lambda *_: DECODER, lambda: True)
+    self.build.assert_not_called()
+    path = native.check_slot(self.root, item)
+    self.assertEqual((path / zerog_radar.location(item["manifest"]) / "radar.py").read_bytes(), DECODER)
+    self.assertFalse((path / "panda").exists())
+    duplicate = dict(item, id="second", manifest="0" * 64, consent="0" * 64)
+    with self.assertRaisesRegex(ValueError, "one radar decoder"):
+      native.stage(self.root, item, None, lambda: True, others=[duplicate])
+    native.write_state(self.root, {"active": {}, "installed": [item], "sources": []})
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      compat.check_revision(compat.local_reader(self.repo), self.release(self.original), self.root)
+    self.assertIn("radar plugin API", compat.blocked(self.root, runtime.read_state(self.root))["conflicts"][0]["reason"])
+
+  def test_older_release_without_automatic_rebuild_still_blocks(self):
     item = self.package()
     native.write_state(self.root, {"sources": [], "installed": [item], "active": {}})
     api = {"Port": 1, "ExternalPort": 1}
@@ -267,6 +552,7 @@ class TestSystemPackage(TestCase):
 
     item = self.package()
     item["slot"] = "c" * 64
+    item["platforms"] = item["port"]["platforms"]
     folder = self.root / "ports" / item["slot"]
     entry = folder / system.MODULE_API
     entry.parent.mkdir(parents=True)
@@ -293,6 +579,21 @@ class TestSystemPackage(TestCase):
         native.module_request(dict(request, id="other"), lambda: True, self.root)
       with self.assertRaisesRegex(ValueError, "Park"):
         native.module_request(request, lambda: False, self.root)
+      other = deepcopy(item)
+      other.update(id="next", manifest="f" * 64, consent="f" * 64)
+      handler = folder / system.handler_path(other["manifest"])
+      handler.write_text('def handle(action, data): return {"owner": "next"}\n')
+      other["files"][-1].update(size=handler.stat().st_size, sha256=zg.digest(handler.read_bytes()))
+      first = folder / system.handler_path(item["manifest"])
+      first.write_bytes(entry.read_bytes())
+      state["installed"].append(other)
+      state["native"]["good"] = native.selection(state["installed"])
+      native.write_state(self.root, state)
+      self.assertEqual(native.module_request(dict(request, id="next"), lambda: True, self.root), {"owner": "next"})
+      self.assertEqual(native.module_request(request, lambda: True, self.root)["data"], {"count": 7})
+      state["installed"].pop()
+      state["native"]["good"] = deepcopy(item)
+      native.write_state(self.root, state)
       entry.write_text("raise Exception()")
       with self.assertRaisesRegex(ValueError, "changed"):
         native.module_request(request, lambda: True, self.root)

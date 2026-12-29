@@ -7,7 +7,7 @@ from openpilot.starpilot import zerog
 from openpilot.starpilot.models.catalog import ARTIFACT_ABI, COMPILER_REVISION, GENERATION
 
 SOURCE_KEY = "zerog_source"
-# ZeroG allows 32 packages. All their lists have to fit in one model catalog.
+# Per-source limit. The combined model catalog has its own size check.
 MAX_LIST = 32 * 1024
 
 

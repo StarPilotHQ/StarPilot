@@ -79,7 +79,7 @@ inline Json snapshot(const std::string &root, const std::string &slot, bool firm
 
   const auto state = logger_model_metadata::document(logger_model_metadata::read_bounded(path, 256 * 1024));
   const auto &installed = state["installed"];
-  if (!installed.is_array() || installed.array_items().size() > 32 || !state["active"].is_object() ||
+  if (!installed.is_array() || !state["active"].is_object() ||
       !state["sources"].is_array() || (!state["native"].is_null() && !state["native"].is_object())) return result;
   const auto &native = state["native"];
   const auto &good = native["good"]["slot"].string_value();

@@ -23,7 +23,7 @@ def header(init):
   try:
     settings = json.loads(records[0])
     info = settings["zeroG"]
-    if info["schema"] != 1 or not isinstance(info["modules"], list) or len(info["modules"]) > 32:
+    if info["schema"] != 1 or not isinstance(info["modules"], list):
       return None
     for module in info["modules"]:
       if (not isinstance(module.get("id"), str) or type(module.get("enabled")) is not bool or
