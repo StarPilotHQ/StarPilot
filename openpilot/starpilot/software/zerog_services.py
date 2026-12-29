@@ -96,6 +96,16 @@ class Context:
     write(self.storage, encode(self.state))
 
 
+def linux_peak_kib(pid):
+  # ru_maxrss can include the supervisor's footprint before exec. VmHWM belongs to the current image.
+  for line in Path(f"/proc/{pid}/status").read_bytes().splitlines():
+    if line.startswith(b"VmHWM:"):
+      _, value, unit = line.split()
+      if unit == b"kB" and value.isdigit():
+        return int(value)
+  raise ValueError("Worker memory information unavailable")
+
+
 def worker(root, slot, manifest, link):
   if hasattr(os, "sched_setscheduler"):
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
@@ -130,9 +140,9 @@ def worker(root, slot, manifest, link):
         if event in sounds and (player is None or player.poll() is not None):
           player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
       usage = resource.getrusage(resource.RUSAGE_SELF)
+      peak = linux_peak_kib("self") if sys.platform == "linux" else usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
       link.sendall(encode({"data": result, "elapsed": (time.monotonic_ns() - start) // 1000,
-                           "rss": usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1),
-                           "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
+                           "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
   finally:
     if player is not None and player.poll() is None:
       player.kill()
@@ -172,7 +182,7 @@ class Service:
       self.child = subprocess.Popen(args, env=env, pass_fds=(peer.fileno(),), start_new_session=True, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     self.next_check = now + 1
-    self.metrics["calls"] = self.metrics["maxUs"] = 0
+    self.metrics.update(calls=0, maxUs=0, peakKiB=0, cpuPercent=0.)
     self.cpu_start = None
     self.next_report = 0.
 
@@ -200,6 +210,7 @@ class Service:
       self.report(reason, now)
 
   def measure(self, cpu, rss, now):
+    self.metrics["peakKiB"] = max(rss, self.metrics.get("peakKiB", 0))
     if rss > RSS_KB:
       self.fail("Memory limit", now)
       return
@@ -207,7 +218,7 @@ class Service:
       self.cpu_start, self.window_start = cpu, now
     elapsed = now - self.window_start
     usage = max(0., 100 * (cpu - self.cpu_start) / max(.1, elapsed))
-    self.metrics.update(peakKiB=max(rss, self.metrics.get("peakKiB", 0)), cpuPercent=round(usage, 2))
+    self.metrics["cpuPercent"] = round(usage, 2)
     if elapsed >= 10:
       if usage > 10:
         self.fail("CPU limit", now)
@@ -219,7 +230,7 @@ class Service:
     if sys.platform == "linux" and now >= self.next_check:
       fields = Path(f"/proc/{self.child.pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
       cpu = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-      self.measure(cpu, int(fields[21]) * (os.sysconf("SC_PAGE_SIZE") // 1024), now)
+      self.measure(cpu, linux_peak_kib(self.child.pid), now)
 
   def collect(self, now):
     if not self.child or self.failed:
@@ -251,7 +262,7 @@ class Service:
       if value != self.last:
         write(self.path, value)
         self.last = value
-    if now >= self.next_report:
+    if self.metrics["calls"] == 1 or now >= self.next_report:
       self.report("Running", now)
 
   def send(self, changes, driving, now, *, online=False):

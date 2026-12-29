@@ -414,9 +414,9 @@ def test_idle_worker_budget_and_write_failure(tmp_path, monkeypatch):
   monkeypatch.setattr(services.sys, "platform", "linux")
   monkeypatch.setattr(services.os, "killpg", Mock())
   monkeypatch.setattr(services.os, "sysconf", {"SC_CLK_TCK": 100, "SC_PAGE_SIZE": 4096}.__getitem__)
-  # Fields 14 and 15 are user and kernel ticks. Field 24 is resident pages.
+  # Fields 14 and 15 are user and kernel ticks.
   sample = b"123 (background job) S " + b"0 " * 10 + b"260 40 " + b"0 " * 8 + b"750"
-  monkeypatch.setattr(Path, "read_bytes", lambda _: sample)
+  monkeypatch.setattr(Path, "read_bytes", lambda p: sample if p.name == "stat" else b"VmHWM: 3000 kB")
   monkeypatch.setattr(services, "write", Mock(side_effect=OSError("Full")))
   worker.collect(12.)
   assert worker.failed and worker.child is None
@@ -433,3 +433,46 @@ def test_action_only_service_waits_without_spawning(tmp_path):
   assert services.read(worker.path.with_suffix(".status"))["ready"]
   worker.send({}, None, 6.)
   assert not services.read(worker.path.with_suffix(".status"))["ready"]
+
+
+def test_worker_peak_uses_post_exec_high_water_mark(monkeypatch):
+  def status(path):
+    assert path == Path("/proc/self/status")
+    return b"Name:\tpython3\nVmPeak:\t 150000 kB\nVmHWM:\t   16384 kB\nVmRSS:\t 12288 kB\n"
+
+  monkeypatch.setattr(Path, "read_bytes", status)
+  assert services.linux_peak_kib("self") == 16384
+
+
+@pytest.mark.parametrize("data", [b"", b"VmRSS: 300 kB", b"VmHWM: 3 B", b"VmHWM: -1 kB"])
+def test_missing_peak_is_not_reported_as_zero(monkeypatch, data):
+  monkeypatch.setattr(Path, "read_bytes", lambda _: data)
+  with pytest.raises(ValueError):
+    services.linux_peak_kib(123)
+
+
+def test_idle_worker_memory_spike(tmp_path, monkeypatch):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock(pid=123)
+  worker.child.poll.return_value = None
+  monkeypatch.setattr(services.sys, "platform", "linux")
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  files = {"stat": b"123 (job) S " + b"0 " * 22, "status": f"VmHWM: {services.RSS_KB + 1} kB\nVmRSS: 15000 kB".encode()}
+  monkeypatch.setattr(Path, "read_bytes", lambda p: files[p.name])
+  worker.collect(1.)
+  assert worker.failed and worker.metrics["status"] == "Memory limit"
+  assert worker.metrics["peakKiB"] == services.RSS_KB + 1
+
+
+def test_first_reply_replaces_waiting_heartbeat(tmp_path):
+  worker = services.Service(service(), tmp_path, tmp_path)
+  worker.child = Mock()
+  worker.child.poll.return_value = None
+  worker.link, peer = socket.socketpair()
+  with worker.link, peer:
+    worker.send({}, False, 1.)
+    assert services.read(worker.path.with_suffix(".status"))["status"] == "Waiting"
+    peer.sendall(services.encode({"cpu": .2, "rss": 1024, "elapsed": 50, "data": {"count": 1}}))
+    worker.collect(1.3)
+    assert services.read(worker.path.with_suffix(".status"))["status"] == "Running"
+    assert services.read(worker.path) == {"count": 1}
