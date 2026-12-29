@@ -67,6 +67,7 @@ def events_drive():
   drive.gps_location_service = 'gpsLocationExternal'
   drive.distance_traveled = 0.
   drive.tesla_stock_consumer = NS(binding=None)
+  drive.volvo_brake_gap = drive.volvo_stop_handoff = None
   drive.params = NS(get=lambda key: None, get_bool=lambda key: False)
   # This test isolates the real generic fault stage from vehicle button owners.
   drive._update_car_event_sample = lambda sample, previous: None

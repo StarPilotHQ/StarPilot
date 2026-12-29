@@ -137,3 +137,21 @@ test("Catalog colors and Galaxy panels can arrive in either order", async t => {
   assert.equal(style["--starboard-accent"], undefined)
   assert.deepEqual(appearance.moduleSurfaces.value, [])
 })
+
+test("Last radar report belongs to the running version only", () => {
+  const vm = page()
+  const radarReport = { status: "blocked", reason: "CAN ID conflict" }
+  const pkg = { id: "receiver", source: "one", name: "Receiver", manifest: "v1", enabled: true, radarReport }
+  vm.state.installed.push(pkg)
+  vm.selected = vm.key(pkg)
+  vm.tab = "Installed"
+  assert.equal(vm.radarReport, radarReport)
+  vm.state.sources[0].packages.push({ ...pkg, manifest: "v2" })
+  vm.tab = "Browse"
+  assert.equal(vm.radarReport, null)
+  vm.tab = "Installed"
+  pkg.enabled = false
+  assert.equal(vm.radarReport, null)
+  vm.selected = null
+  assert.equal(vm.radarReport, null)
+})

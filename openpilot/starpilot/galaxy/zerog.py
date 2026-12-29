@@ -402,9 +402,11 @@ def read_catalog(source, index, get):
 
 def parse_catalog(source, index):
   modules = index["modules"]
-  require(type(index["format"]) is int and 1 <= index["format"] <= 10 and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and 1 <= index["format"] <= 11 and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 11 or not any(isinstance(m.get("port"), dict) and m["port"].get("radar") == 2 for m in modules),
+          "Radar API 2 requires catalog format 11")
   require(index["format"] >= 10 or not any(isinstance(m.get("port"), dict) and "extension" in m["port"] for m in modules),
           "Extensions require catalog format 10")
   require(index["format"] >= 9 or not any(isinstance(m.get("port"), dict) and m["port"].get("hooks") == 2 for m in modules),
@@ -1044,6 +1046,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
       item["settings"] = module_rows(original) if item["kind"] != "Source" else []
       item["settingValues"] = module_values(original, original)
       item["trusted"] = bool(trust.approval(item, entries))
+      if item["enabled"] and not recovery and item.get("port", {}).get("radar") == 2:
+        item["radarReport"] = native.zerog_radar.last_report(item)
       item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
     for source in sources:
       source["default"] = catalogs[source["id"]].startswith("default-")

@@ -107,8 +107,8 @@ def validate_port(item):
             "A hook needs no release pin, replacements or firmware")
   if radar:
     fields.add("radar")
-    require(not system and type(rule["radar"]) is int and rule["radar"] == 1 and not rule.get("firmware") and
-            not item.get("requires") and not item.get("base"), "Radar API 1 needs no release pins, replacements or firmware")
+    require(not system and type(rule["radar"]) is int and rule["radar"] in (1, 2) and not rule.get("firmware") and
+            not item.get("requires") and not item.get("base"), "Use Radar API 1 or 2 without release pins, replacements or firmware")
   if system and "safetyMode" in rule:
     fields.add("safetyMode")
     require(type(rule["safetyMode"]) is str and bool(rule.get("firmware")), "A new safety mode requires Panda firmware")
@@ -656,7 +656,8 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
       if rule.get("radar"):
         directory = dest / zerog_radar.location(package["manifest"])
         for platform in rule["platforms"]:
-          run_child([sys.executable, "-B", zerog_radar.__file__, str(directory), platform, json.dumps(package.get("settingValues", {})), "check"],
+          run_child([sys.executable, "-B", zerog_radar.__file__, str(directory), platform, json.dumps(package.get("settingValues", {})),
+                     "check", str(rule["radar"])],
                     dest, env, allowed, 10)
     changed = json.dumps([name for name in files if name.endswith(".py") and not name.startswith((".zerog-radar/", ".zerog-hooks/", ".zerog-extensions/"))])
     for dashcam in set(platforms.values()) or ({False} if system or not (hooks or extended) else set()):

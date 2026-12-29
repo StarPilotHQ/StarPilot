@@ -193,6 +193,7 @@ class Car(VehicleKeepalive):
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
     honda_cluster_camera = None
+    radar_fingerprint = None
     self.kona_radar_capture = False
     self.adas_interceptor_probe = None
     if CI is None:
@@ -218,7 +219,8 @@ class Car(VehicleKeepalive):
       camera_family = 0
 
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
-        nonlocal honda_cluster_camera, camera_family
+        nonlocal honda_cluster_camera, camera_family, radar_fingerprint
+        radar_fingerprint = fingerprints
         if cp.brand == 'hyundai':
           from opendbc.car.hyundai.radar_interface import camera_radar_track_family
           camera_family = camera_radar_track_family(cp, fingerprints, car_fw)
@@ -346,7 +348,7 @@ class Car(VehicleKeepalive):
     if os.environ.get("STARPILOT_ZEROG_SLOT") and self.CP.radarUnavailable:
       from openpilot.starpilot.software.zerog_radar import connect
       from openpilot.starpilot.zerog import ROOT
-      self.zerog_radar = connect(self.CP, ROOT)
+      self.zerog_radar = connect(self.CP, ROOT, radar_fingerprint)
 
     if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_PALISADE_2023 and self.CP.openpilotLongitudinalControl and
         not self.CP.radarUnavailable and getattr(self.RI, "gv70", False)):
@@ -1409,6 +1411,7 @@ class Car(VehicleKeepalive):
     decoder = getattr(self, "zerog_radar", None)
     if decoder is not None:
       if RD is not None and (RD.errors.canError or RD.errors.radarFault or RD.errors.wrongConfig or RD.errors.radarUnavailableTemporary):
+        decoder.vehicle_fault()
         return RD
       return decoder.update(can_list, self.RI.v_ego, self.zerog_can_valid)
     return RD

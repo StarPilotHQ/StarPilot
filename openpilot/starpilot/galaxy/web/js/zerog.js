@@ -143,6 +143,10 @@ export const ZeroGPage = {
       })
     },
     currentSource() { return this.sourceById.get(this.current?.source) },
+    radarReport() {
+      const pkg = this.current && this.installed(this.current)
+      return pkg?.enabled && pkg.manifest === this.current.manifest ? pkg.radarReport : null
+    },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
     locked() { return this.stale || !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
@@ -513,6 +517,13 @@ export const ZeroGPage = {
               <i :class="r.ok ? 'bi bi-check-circle zg-good' : 'bi bi-exclamation-triangle'" aria-hidden="true"></i>
               {{r.type}} {{r.label}} · {{r.ok ? 'OK' : 'Check installed packages'}}
             </span>
+          </div>
+          <div v-if="radarReport" class="zg-panel">
+            <div class="zg-row">
+              <strong>Last radar report · {{radarReport.status}}</strong>
+              <button class="gx-btn gx-btn--text" :disabled="!!busy" @click="run()">Refresh</button>
+            </div>
+            <p v-if="radarReport.reason">{{radarReport.reason}}</p>
           </div>
           <GxNotice v-if="current.port" tone="danger" :title="current.port.extension ? 'ZeroG extension' : current.port.hooks ? 'Runtime hooks' : current.port.system ? 'Full system access' : 'External vehicle software'">
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.

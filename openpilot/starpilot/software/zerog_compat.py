@@ -197,7 +197,7 @@ def check_revision(git, target, root=None):
     elif item["kind"] == "Port" and "port" in item:
       if item["port"].get("hooks") and api.get("Hooks" if item["port"]["hooks"] == 1 else "Hooks2") != 1:
         reason, paths = "This release does not support runtime hooks", []
-      elif item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
+      elif item["port"].get("radar") and api.get({1: "Radar", 2: "Radar2"}.get(item["port"]["radar"])) != 1:
         reason, paths = "This release does not support the radar plugin API", []
       elif item["port"].get("system") and api.get("System") != 1:
         reason, paths = "This release cannot boot a system package", []
