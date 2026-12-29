@@ -118,7 +118,6 @@ def load(name: str):
 def bundled_driving(root) -> bool:
   from openpilot.starpilot.models import jetlink_adapter, laboratory, manager
 
-  # Fixed Scarab always uses the pinned native graph, even with an old ch3 download on disk.
   prefs = manager.preferences(root)
   return (
     prefs['small'] == manager.DEFAULT_SMALL
@@ -139,13 +138,20 @@ def prepare(role: str) -> bool:
     if _role != role:
       raise RuntimeError("Cannot switch model roles")
     return True
+  device = HARDWARE.get_device_type()
   if role == 'driving':
     from openpilot.starpilot.models.manager import ROOT
 
-    if not bundled_driving(ROOT):
+    if device == 'mici' or not bundled_driving(ROOT):
       runtime.prepare(role)
       return False
-  elif role == 'monitoring' and HARDWARE.get_device_type() == 'tizi':
+  elif role == 'monitoring' and device == 'mici':
+    from openpilot.starpilot.models.manager import ROOT
+
+    if bundled_driving(ROOT):
+      runtime.prepare(role)
+      return False
+  elif role == 'monitoring' and device == 'tizi':
     from openpilot.starpilot.models.manager import preferences
 
     # Keep the previous QCOM pairing for Chronos 1.1 on comma 3X.
