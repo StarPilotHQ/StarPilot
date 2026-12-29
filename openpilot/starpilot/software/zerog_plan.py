@@ -1,0 +1,99 @@
+"""Pure package selection. Resolve only the exact sources the owner already added."""
+import re
+
+VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
+REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
+FORMAT = 12
+
+
+def matches(version, requirement):
+  if version == requirement:
+    return True
+  if not requirement.startswith(("^", "~")) or "-" in version:
+    return False
+  current = tuple(map(int, version.split(".")))
+  minimum = tuple(map(int, requirement[1:].split(".")))
+  # A caret keeps the first nonzero component fixed. Tilde allows patch updates.
+  keep = 2 if requirement.startswith("~") else next((i + 1 for i, v in enumerate(minimum) if v), 3)
+  return current >= minimum and current[:keep] == minimum[:keep]
+
+
+def advanced(item):
+  service = item.get("port", {}).get("extension", {}).get("service", {})
+  return (bool(item.get("optionalDepends")) or any(str(v).startswith(("^", "~")) for v in item.get("depends", {}).values())
+          or any(row.get("type") in ("text", "secret") for row in item.get("settings", []))
+          or bool({"can", "publish", "subscribe"} & service.keys()))
+
+
+def requirements(item):
+  from openpilot.starpilot.software.zerog_extensions import dependency, spec
+  for name, version in item.get("depends", {}).items():
+    yield (item["source"], name), version, name
+  for pin in spec(item).get("imports", {}).values():
+    yield dependency(pin["source"]), pin["version"], pin["source"]
+
+
+def select(sources, installed, requests):
+  """Return dependency-first changes. Never add repositories or fetch files here."""
+  if type(requests) is not list or not 1 <= len(requests) <= 64:
+    raise ValueError("Select between 1 and 64 modules.")
+  available = {(s["id"], p["id"]): dict(p, source=s["id"], commit=p.get("commit", s["commit"]))
+               for s in sources for p in s["packages"]}
+  current = {(p["source"], p["id"]): p for p in installed}
+  roots = {}
+  for row in requests:
+    if type(row) is not dict or set(row) != {"source", "id"} or not all(type(v) is str for v in row.values()):
+      raise ValueError("Invalid module selection")
+    key = row["source"], row["id"]
+    if key in roots or key not in available:
+      raise ValueError("Duplicate or missing package. Refresh the source.")
+    roots[key] = available[key]
+  chosen, visiting, ordered = {}, set(), []
+
+  def visit(key, path):
+    if key in visiting:
+      raise ValueError("Circular dependency · " + " → ".join([*path, key[1]]))
+    if key in chosen:
+      return
+    if len(chosen) + len(visiting) >= 64:
+      raise ValueError("Too many dependencies for one installation")
+    pkg = available[key]
+    if pkg["kind"] == "Source":
+      raise ValueError(f'{pkg["name"]} only tracks compatibility.')
+    visiting.add(key)
+    for target, version, name in requirements(pkg):
+      old = current.get(target)
+      if target not in roots and old and old["enabled"] and old["kind"] != "Source" and matches(old["version"], version):
+        continue
+      dep = available.get(target)
+      if not dep or not matches(dep["version"], version):
+        raise ValueError(f'{pkg["name"]} needs {name} {version}. Add or refresh its source first.')
+      visit(target, [*path, pkg["name"]])
+    visiting.remove(key)
+    chosen[key] = pkg
+    old = current.get(key)
+    if old and old.get("manifest") == pkg["manifest"] and old["enabled"]:
+      return
+    ordered.append(pkg)
+
+  for key in roots:
+    visit(key, [])
+  if not ordered:
+    raise ValueError("These modules are already installed and enabled.")
+  return ordered
+
+
+def validate_optional(item, slug):
+  optional = item.get("optionalDepends", {})
+  if (type(optional) is not dict or len(optional) > 16 or
+      any(type(key) is not str or not re.fullmatch(slug, key) or key == item["id"] or
+          type(value) is not str or not re.fullmatch(REQUIREMENT, value) or len(value) > 48 for key, value in optional.items())
+      or optional.keys() & (item.get("depends", {}).keys() | set(item.get("conflicts", [])))):
+    raise ValueError("Invalid optional module dependencies")
+  return optional
+
+
+def optional_versions(item, items):
+  optional = item.get("optionalDepends", {})
+  return {p["id"]: p["version"] for p in items if p.get("enabled") and p["source"] == item["source"] and
+          p["id"] in optional and p.get("kind") != "Source" and matches(p["version"], optional[p["id"]])}

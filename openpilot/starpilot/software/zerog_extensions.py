@@ -44,9 +44,10 @@ STREAMS = {
   "power": ("deviceState", ("started", "freeSpacePercent", "memoryUsagePercent")),
   "controls": ("selfdriveState", ("enabled", "active")),
 }
-EVENTS = ("startup", "tick", "engage", "disengage", "onroad", "offroad", "action", *STREAMS)
+EVENTS = ("startup", "tick", "engage", "disengage", "onroad", "offroad", "action", "can", "message", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
-ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation", "sensors", "actions", "display", "models")
+ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
+          "sensors", "actions", "display", "models", "can", "messages")
 ROOT_KEYS = {"version", "access", "views", "service", "bindings", "imports", "exports", "models", "sounds", "style", "aliases"}
 
 
@@ -61,6 +62,12 @@ def spec(item):
 
 def enabled(component, values):
   return "when" not in component or values.get(component["when"]) is True
+
+
+def secret_file(root, item, key):
+  # A changed module needs fresh credentials even if its public ID is unchanged.
+  scope = json.dumps([item["source"], item["id"], item["manifest"], key]).encode()
+  return root / "private" / hashlib.sha256(scope).hexdigest()
 
 
 def location(manifest):
@@ -98,12 +105,27 @@ def validate(item, files):
       needed.add("python")
   service = ext.get("service")
   if service is not None:
-    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when"} and "extension/service.py" in files,
+    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe"}
+            and "extension/service.py" in files,
             "Supply extension/service.py and a service event list")
     events = service.get("events")
     records(events, len(EVENTS), NAME, "Declare service.events")
     require(events and set(events) <= set(EVENTS) and service.get("mode", "always") in ("always", "parked", "driving"), "Unknown event or mode")
     require("when" not in service or service["when"] in toggles, "The service switch must be a declared toggle")
+    filters = service.get("can", [])
+    require(type(filters) is list and len(filters) <= 16 and bool(filters) == ("can" in events), "List the CAN bus and ID for each subscription")
+    seen = set()
+    for pair in filters:
+      require(type(pair) is list and len(pair) == 2 and all(type(v) is int for v in pair) and 0 <= pair[0] < 128 and
+              0 <= pair[1] <= 0x1fffffff and tuple(pair) not in seen, "Use unique [bus, address] receive filters")
+      seen.add(tuple(pair))
+    if filters:
+      needed.add("can")
+    records(service.get("publish", []), 8, NAME, "Invalid message names")
+    records(service.get("subscribe", []), 8, r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}/" + NAME, "Use package/topic to subscribe")
+    require(bool(service.get("subscribe")) == ("message" in events), "Subscribe to the message event and list package/topic pairs")
+    if service.get("publish") or service.get("subscribe"):
+      needed.add("messages")
     period = service.get("period", 5)
     require(type(period) is int and 1 <= period <= 86400, "Service period must be 1–86400 seconds")
     for event in events:
@@ -314,7 +336,9 @@ def code_module(base, item, items, name):
   module = ModuleType(module_name)
   module.__file__ = str(filename)
   module.__package__ = prefix
+  from openpilot.starpilot.software.zerog_plan import optional_versions
   module.settings = dict(item.get("settingValues", {}))
+  module.optional = optional_versions(item, items)
   module.libraries = libraries(base, item, items)
   sys.modules[module_name] = module
   try:

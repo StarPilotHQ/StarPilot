@@ -78,7 +78,12 @@ def output(value):
 class Context:
   """Local storage is explicit. Event data and last output stay in memory."""
   def __init__(self, root, base, item, items):
+    from openpilot.starpilot.software.zerog_plan import optional_versions
+    self.optional = optional_versions(item, items)
     self.settings = dict(item.get("settingValues", {}))
+    self._private = {r["id"]: ext.secret_file(root, item, r["id"]) for r in item.get("settings", []) if r["type"] == "secret"}
+    self._topics = ext.spec(item).get("service", {}).get("publish", [])
+    self.outbox = {}
     self.libraries = ext.libraries(base, item, items)
     self.files = base / ext.location(item["manifest"])
     self.state = {}
@@ -88,6 +93,22 @@ class Context:
       key = hashlib.sha256(encode([item["source"], item["id"]])).hexdigest()
       self.storage = root / "storage" / key
       self.state = read(self.storage)
+
+  def secret(self, key):
+    path = self._private[key]
+    try:
+      if not path.parent.is_symlink() and not path.is_symlink() and path.stat().st_size <= 4096:
+        return path.read_text()
+    except FileNotFoundError:
+      pass
+    return None
+
+  def emit(self, topic, data):
+    if topic not in self._topics:
+      raise ValueError("Undeclared message topic")
+    self.outbox[topic] = output(data)
+    if len(encode(self.outbox)) > 1024:
+      raise ValueError("Keep messages under 1 KiB per batch")
 
   def save(self):
     if self.storage is None:
@@ -137,6 +158,7 @@ def worker(root, slot, manifest, link, *, metered=False):
       start = time.monotonic_ns()
       data = json.loads(raw)
       result = None
+      context.outbox.clear()
       denied = budget.denied if budget else 0
       for event, payload in data.items():
         previous = budget.denied if budget else 0
@@ -153,8 +175,8 @@ def worker(root, slot, manifest, link, *, metered=False):
           player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
       usage = resource.getrusage(resource.RUSAGE_SELF)
       peak = linux_peak_kib("self") if sys.platform == "linux" else usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
-      link.sendall(encode({"data": result, "dataLimited": bool(budget and budget.denied != denied), "elapsed": (time.monotonic_ns() - start) // 1000,
-                           "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
+      link.sendall(encode({"data": result, "messages": context.outbox, "dataLimited": bool(budget and budget.denied != denied),
+                           "elapsed": (time.monotonic_ns() - start) // 1000, "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
   finally:
     if player is not None and player.poll() is None:
       player.kill()
@@ -166,6 +188,8 @@ class Service:
     self.root, self.item = root, item
     self.config = ext.spec(item)["service"]
     self.events = set(self.config["events"])
+    self.outbox = {}
+    self.filters = {tuple(pair) for pair in self.config.get("can", [])}
     self.network = "network" in ext.spec(item)["access"]
     self.metered = False
     self.path = directory / item["manifest"]
@@ -214,6 +238,7 @@ class Service:
       self.link = None
     self.deadline = 0.
     self.pending.clear()
+    self.outbox.clear()
 
   def fail(self, reason, now):
     self.failed = True
@@ -270,6 +295,12 @@ class Service:
     if self.failed:
       return
     self.deadline = 0.
+    messages = packet.get("messages", {})
+    if (type(messages) is not dict or len(encode(messages)) > 1024 or
+        any(name not in self.config.get("publish", ()) for name in messages)):
+      raise ValueError("Invalid service message")
+    for name, data in messages.items():
+      self.outbox[name] = output(data)
     self.metrics["calls"] += 1
     if self.network:
       self.metrics["dataLimited"] = bool(packet.get("dataLimited"))
@@ -314,7 +345,22 @@ class Service:
       self.next_tick = now + self.config.get("period", 5)
       self.pending["tick"] = {"time": now}
     for name, data in changes.items():
-      if name in self.events:
+      if name == "can":
+        self.pending.pop("can", None)
+        frames = [data[pair] for pair in self.filters if pair in data]
+        if frames:
+          self.pending["can"] = {"frames": frames}
+      elif name == "message":
+        latest = self.pending.get("message", {}).copy()
+        for key in self.config.get("subscribe", []):
+          pair = self.item["source"], key
+          if pair in data:
+            batch = {**latest, key: data[pair]}
+            if len(encode(batch)) <= 2048:
+              latest = batch
+        if latest:
+          self.pending["message"] = latest
+      elif name in self.events:
         self.pending[name] = data
     if "action" in self.events and driving is False:
       request = self.path.with_suffix(".request")
@@ -392,9 +438,40 @@ class Events:
     return changes
 
 
+def can_sample(sock, wanted, now):
+  from openpilot.cereal import messaging
+  frames = {}
+  for _ in range(48):
+    packet = messaging.recv_one_or_none(sock)
+    if packet is None:
+      break
+    if not packet.valid or not 0 <= now - packet.logMonoTime <= 350_000_000:
+      continue
+    for frame in packet.can:
+      pair = (frame.src, frame.address)
+      if pair in wanted and len(frame.dat) <= 64:
+        frames[pair] = {"bus": pair[0], "address": pair[1], "data": frame.dat.hex(), "timestamp": packet.logMonoTime}
+  return frames
+
+
+def sample_messages(services):
+  data = {}
+  for service in services:
+    if service.outbox:
+      for name, fields in service.outbox.items():
+        data[service.item["source"], service.item["id"] + "/" + name] = fields
+      service.outbox.clear()
+  return data
+
+
 def supervise(services, sm, events, root):
   import select
-  interval = .25 if len(events.topics) > 1 else 1.
+  filters = set().union(*(s.filters for s in services))
+  if filters:
+    from openpilot.cereal import messaging
+    can = messaging.sub_sock("can", conflate=False)
+  messages = any(s.config.get("publish") for s in services)
+  interval = .25 if len(events.topics) > 1 or filters or messages else 1.
   next_sample = 0.
   while any(not s.failed for s in services):
     now = time.monotonic()
@@ -405,6 +482,10 @@ def supervise(services, sm, events, root):
       sm.update(0)
       now = time.monotonic()
       changes = events.sample(sm, now)
+      if filters:
+        changes["can"] = can_sample(can, filters, time.monotonic_ns())
+      if messages:
+        changes["message"] = sample_messages(services)
       next_sample = now + interval
     links = []
     for service in services:

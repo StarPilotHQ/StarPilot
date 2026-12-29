@@ -5330,6 +5330,18 @@
 .zg-ext-card svg { width:100%; max-height:116px; color:var(--zg-highlight); }
 .zg-ext-card button { text-transform:capitalize; }
 .zg-history,.zg-ext-health { padding:16px; background:var(--surface); border-radius:18px; border:1px solid var(--glass-border); }
+.zg-queue { border-radius:var(--radius-lg); padding:12px 18px; background:color-mix(in srgb,var(--primary) 12%,var(--surface)); }
+.zg-review-title { border-top:1px solid var(--glass-border); padding-top:16px; line-height:1.45; }
+.zg-review-title strong { font-size:1.08rem; color:var(--primary-hover); }
+.zg-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(154px,100%),1fr)); width:100%; gap:10px; }
+.zg-facts div { background:var(--glass-bg-hover); padding:15px; border-radius:14px; display:grid; gap:6px; }
+.zg-facts small { color:var(--on-surface-variant); }
+.zg-input { display:grid; grid-template-columns:1fr auto; align-items:end; gap:10px; padding:16px; }
+.zg-input p { grid-column:1/-1; }
+.zg-input label { display:grid; gap:8px; min-width:0; }
+.zg-history form { margin-block:16px; }
+.zg-history .gx-field { flex:1; min-width:160px; }
+.zg-history textarea { width:100%; }
 .zg-history summary,.zg-ext-health summary { cursor:pointer; font-weight:600; }
 .zg-history .zg-head,.zg-ext-health .zg-row { border-top:1px solid var(--glass-border); padding-block:14px; }
 .zg-history p,.zg-ext-health .zg-row { color:var(--on-surface-variant); line-height:1.4; margin:8px 0; overflow-wrap:anywhere; }

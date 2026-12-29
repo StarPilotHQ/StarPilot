@@ -7,19 +7,20 @@ import time
 LIMIT = 5
 
 
-def entries(root):
+def entries(root, *, named=None):
   from openpilot.starpilot.zerog import MAX_STATE
   folder = root / "history"
   if not folder.is_dir() or folder.is_symlink():
     return
   for path in sorted(folder.glob("*.json"), reverse=True):
-    if path.is_symlink() or not re.fullmatch(r"\d{19}-[0-9a-f]{64}\.json", path.name):
+    if (path.is_symlink() or not re.fullmatch(r"\d{19}-[0-9a-f]{64}(?:-[A-Za-z0-9 _-]{1,40})?\.json", path.name)
+        or named is not None and bool(path.stem[85:]) != named):
       continue
     try:
       if not path.is_file() or path.stat().st_size > MAX_STATE:
         continue
       raw = path.read_bytes()
-      if hashlib.sha256(raw).hexdigest() != path.stem[20:]:
+      if hashlib.sha256(raw).hexdigest() != path.stem[20:84]:
         continue
       packages = json.loads(raw)
       if type(packages) is list and all(isinstance(p, dict) and {"id", "name", "version", "enabled", "source", "assets"} <= p.keys() for p in packages):
@@ -28,7 +29,7 @@ def entries(root):
       continue
 
 
-def remember(root, raw, allowed, *, pending=False):
+def remember(root, raw, allowed, *, pending=False, name=""):
   from openpilot.starpilot.galaxy.zerog import save, sync_dir, require
   folder = root / "history"
   folder.mkdir(mode=0o700, exist_ok=True)
@@ -36,7 +37,12 @@ def remember(root, raw, allowed, *, pending=False):
   # A corrected clock must not replace an earlier checkpoint or prune the new one.
   latest = next(entries(root), None)
   stamp = max(time.time_ns(), int(latest[0].stem[:19]) + 1 if latest else 0)
-  point = folder / f"{stamp:019d}-{hashlib.sha256(raw).hexdigest()}.json"
+  if name:
+    require(type(name) is str and name.strip() and re.fullmatch("[A-Za-z0-9 _-]{1,40}", name), "Use up to 40 letters, digits, spaces or dashes.")
+    saved = [path.stem[85:].casefold() for path, _ in entries(root, named=True)]
+    require(name.casefold() not in saved and len(saved) < 8, "Choose a unique name. Keep up to eight named setups.")
+  suffix = "-" + name if name else ""
+  point = folder / f"{stamp:019d}-{hashlib.sha256(raw).hexdigest()}{suffix}.json"
   save(point, raw, allowed)
   sync_dir(folder)
   if not pending:
@@ -46,7 +52,7 @@ def remember(root, raw, allowed, *, pending=False):
 
 def prune(root):
   from openpilot.starpilot.zerog import sync_dir
-  expired = list(entries(root))[LIMIT:]
+  expired = list(entries(root, named=False))[LIMIT:]
   if expired:
     for path, _ in expired:
       path.unlink(missing_ok=True)
@@ -54,7 +60,7 @@ def prune(root):
 
 
 def summaries(root):
-  return [{"key": path.stem, "time": int(path.stem[:19]) // 1000000,
+  return [{"key": path.stem, "name": path.stem[85:], "time": int(path.stem[:19]) // 1000000,
            "packages": [{k: p[k] for k in ("name", "version", "enabled", "source", "id", "manifest") if k in p} for p in items],
            "firmware": any(p["enabled"] and p.get("port", {}).get("firmware") for p in items)} for path, items in entries(root)]
 

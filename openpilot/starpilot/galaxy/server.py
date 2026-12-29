@@ -2096,6 +2096,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
                   320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
+                  65536 if path == '/api/zerog' else
                   17408 if path in ('/api/ui/layout', '/api/ui/layout/preview', '/api/zerog/module') else
                   16384 if path == '/api/companion/notification' else 4096)
       if not 0 < size <= max_size:

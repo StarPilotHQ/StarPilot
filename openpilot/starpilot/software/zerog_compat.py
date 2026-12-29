@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 from openpilot.starpilot.zerog import ROOT, read_state
+from openpilot.starpilot.software import zerog_plan
 
 API = "openpilot/starpilot/zerog_api.json"
 BRAND = "openpilot/starpilot/ui/brand.py"
@@ -79,7 +80,7 @@ def relationship_issues(installed, excluded=()):
     item = active[key]
     for name, version in item.get("depends", {}).items():
       dep = (key[0], name)
-      if dep not in active or dep in rejected or active[dep]["version"] != version or not check(dep):
+      if dep not in active or dep in rejected or not zerog_plan.matches(active[dep]["version"], version) or not check(dep):
         problems.setdefault(key, f'Requires {name} {version} from the same source. Install and enable it first.')
         break
     for alias, pin in item.get("port", {}).get("extension", {}).get("imports", {}).items():
@@ -184,6 +185,8 @@ def check_revision(git, target, root=None):
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
+    elif zerog_plan.advanced(item) and api.get("Studio") != 1:
+      reason, paths = "This module needs a newer ZeroG runtime", []
     elif (item.get("depends") or item.get("conflicts")) and api.get("Relationships") != 1:
       reason, paths = "This release cannot check package dependencies", []
     elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
