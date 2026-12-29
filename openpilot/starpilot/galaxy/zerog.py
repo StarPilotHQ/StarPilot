@@ -516,15 +516,15 @@ def clean(root, state):
     for path in inputs.iterdir():
       if re.fullmatch("[0-9a-f]{64}|base-[0-9a-f]{40}", path.name) and path.name not in hashes:
         path.unlink(missing_ok=True)
-  ports = root / "ports"
-  if ports.is_dir() and not ports.is_symlink():
-    keep = {i.get("slot") for i in state["installed"] if i["enabled"] or not i.get("combined")} | {(state.get("native", {}).get("good") or {}).get("slot")}
-    keep.add(state.get("native", {}).get("trial"))
-    keep.add(state.get("native", {}).get("prepared", {}).get("slot"))
-    keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
-    for path in ports.iterdir():
-      if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
-        shutil.rmtree(path)
+  keep = {i.get("slot") for i in state["installed"] if i["enabled"] or not i.get("combined")} | {(state.get("native", {}).get("good") or {}).get("slot")}
+  keep.add(state.get("native", {}).get("trial"))
+  keep.add(state.get("native", {}).get("prepared", {}).get("slot"))
+  keep.add(os.environ.get("STARPILOT_ZEROG_SLOT"))
+  for directory in (root / "ports", root / "model-cache"):
+    if directory.is_dir() and not directory.is_symlink():
+      for path in directory.iterdir():
+        if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in keep and not path.is_symlink():
+          shutil.rmtree(path)
   for file in root.iterdir():
     if re.fullmatch(r"[0-9a-f]{64}\.(json|wav|png)", file.name) and file.stem not in retained:
       file.unlink(missing_ok=True)

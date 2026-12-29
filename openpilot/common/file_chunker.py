@@ -74,7 +74,6 @@ def materialize_file_chunked(path, expected_sha256=None):
     if expected_sha256 is not None and metadata['sha256'] != expected_sha256:
       raise ValueError('model digest mismatch')
     expected_sha256 = metadata['sha256']
-  cache = Path(f'{path}.unchunked')
   digest, total = hashlib.sha256(), 0
   for i, part in enumerate(entries[1:]):
     part_hash, part_size = hashlib.sha256(), 0
@@ -90,9 +89,20 @@ def materialize_file_chunked(path, expected_sha256=None):
     raise ValueError('model digest mismatch')
   if metadata is not None and total != metadata['bytes']:
     raise ValueError('model size mismatch')
+  cache = Path(f'{path}.unchunked')
+  slot = os.environ.get('STARPILOT_ZEROG_SLOT', '')
+  if re.fullmatch('[a-f0-9]{64}', slot):
+    from openpilot.starpilot.zerog import ROOT
+    tree = ROOT.resolve() / 'ports' / slot
+    if (model := path.resolve()).is_relative_to(tree):
+      # Both scratch files and published models must stay out of the verified system tree.
+      cache = ROOT.resolve() / 'model-cache' / slot / model.relative_to(tree).parent / cache.name
+      if cache.parent.resolve() != cache.parent or cache.is_symlink():
+        raise ValueError('invalid ZeroG model cache path')
+      cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
   if cache.is_file() and cache.stat().st_size == total and _digest_file(cache) == digest.hexdigest():
     return cache
-  fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+  fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=cache.parent)
   copied_digest, copied_size = hashlib.sha256(), 0
   try:
     with os.fdopen(fd, 'wb') as out:

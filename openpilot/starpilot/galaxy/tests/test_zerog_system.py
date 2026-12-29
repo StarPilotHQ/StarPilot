@@ -63,6 +63,49 @@ class TestSystemPackage(TestCase):
     row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
     return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
 
+  def test_model_unpack_does_not_invalidate_system_slot(self):
+    from openpilot.common.file_chunker import materialize_file_chunked, package_file
+    self.enterContext(mock.patch.object(runtime, "ROOT", self.root))
+    item = self.package()
+    item["assets"] = {}
+    with mock.patch.object(system, "build"), mock.patch.object(native, "run_child"), mock.patch.object(
+        native.shutil, "disk_usage", return_value=mock.Mock(free=10**10)):
+      native.stage(self.root, item, lambda *_: b"changed\n", lambda: True)
+    folder = self.root / "ports" / item["slot"]
+    source_file = self.dir / "input"
+    data = b"split model"
+    source_file.write_bytes(data)
+    for name in ("driver.pkl", "monitor.pkl"):
+      package_file(source_file, folder / name)
+    item["slot"] = system.digest(folder)
+    slot = folder.rename(folder.parent / item["slot"])
+    state = {"sources": [], "installed": [item], "active": {}}
+    native.write_state(self.root, state)
+    self.assertEqual(native.activate(self.root), slot)
+    native.confirm(self.root, slot.name)
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT=slot.name, STARPILOT_ZEROG_RELEASE=str(self.repo)):
+      for name in ("driver.pkl", "monitor.pkl"):
+        cached = materialize_file_chunked(slot / name)
+        self.assertEqual(cached.read_bytes(), data)
+        self.assertEqual(cached.name, name + ".unchunked")
+        cached.write_bytes(b"x" * len(data))
+        self.assertEqual(materialize_file_chunked(slot / name).read_bytes(), data)
+      self.assertEqual(system.digest(slot), slot.name)
+      self.assertEqual(native.activate(self.root), slot)
+      self.assertTrue(runtime.read_state(self.root)["installed"][0]["enabled"])
+      self.assertFalse(cached.is_relative_to(slot))
+      zg.clean(self.root, {"sources": [], "installed": []})
+      self.assertTrue(cached.exists())
+      (slot / "driver.pkl.chunk01of01").write_bytes(b"x" * len(data))
+      with self.assertRaisesRegex(ValueError, "model part digest"):
+        materialize_file_chunked(slot / "driver.pkl")
+      self.assertIsNone(native.activate(self.root))
+      self.assertFalse(runtime.read_state(self.root)["installed"][0]["enabled"])
+    zg.clean(self.root, {"sources": [], "installed": []})
+    self.assertFalse(cached.exists())
+    package_file(source_file, self.dir / "stock.pkl")
+    self.assertEqual(materialize_file_chunked(self.dir / "stock.pkl"), self.dir / "stock.pkl.unchunked")
+
   def stack(self):
     self.build = self.enterContext(mock.patch.object(system, "build"))
     self.enterContext(mock.patch.object(native, "run_child"))
