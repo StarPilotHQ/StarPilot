@@ -4,7 +4,7 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 const PINS_KEY = "galaxy-home-pins"
 const BAR_KEY = "galaxy-bar-pins"
 const FIXED_KEY = "galaxy-bar-fixed"
-export const BAR_DEFAULTS = Object.freeze(["/controls/category/models", "/settings", "/recordings"])
+export const BAR_DEFAULTS = Object.freeze(["/settings", "/system", "/controls/category/models", "/zerog", "/navigation"])
 const DEFAULT_PINS = Object.freeze(["/system", "/navigation", "/recordings"])
 const USAGE_KEY = "galaxy-home-usage"
 export const HOME_SHORTCUTS = 6
@@ -47,9 +47,10 @@ const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(va
 const shortcutPath = path => path === "/controls/category/zerog" || path.startsWith("/controls/category/zerog/") ? "/zerog" : path
 const paths = (value) => Array.isArray(value) ? [...new Set(value.filter(path => typeof path === "string" && path.startsWith("/")).map(shortcutPath))] : []
 
+const savedBar = read(BAR_KEY, null)
 export const shortcuts = reactive({
-  bar: paths(read(BAR_KEY, BAR_DEFAULTS)).filter(path => path !== "/"),
-  fixed: read(FIXED_KEY, null),
+  bar: paths(savedBar ?? BAR_DEFAULTS).filter(path => path !== "/"),
+  fixed: savedBar === null ? BAR_DEFAULTS[0] : read(FIXED_KEY, null),
   pins: paths(read(PINS_KEY, DEFAULT_PINS)).slice(0, HOME_SHORTCUTS),
   usage: read(USAGE_KEY, {}) || {},
 })

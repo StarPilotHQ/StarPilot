@@ -17,7 +17,18 @@ for (const path of ['/controls/category/visual', '/networks', '/settings/recover
 assert.equal(destinationFor('/recordings/2026-12-20--10-00-00', destinations).path, '/recordings')
 assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
 
+const initial = ['/settings', '/system', '/controls/category/models', '/zerog', '/navigation']
+assert.deepEqual(barItems(destinations).map(item => item.path), initial)
+assert.equal(shortcuts.fixed, '/settings')
+const reset = { bar: true, pins: [], fixed: null }
+CustomizeNav.methods.reset.call(reset)
+assert.deepEqual(reset.pins, initial)
+assert.equal(reset.fixed, '/settings')
 const defaults = ['/controls/category/models', '/settings', '/recordings']
+setBarPins(defaults)
+const restored = await import('../web/js/shortcuts.js?restore')
+assert.deepEqual(restored.shortcuts.bar, defaults)
+assert.equal(restored.shortcuts.fixed, null, 'saved layouts without a fixed shortcut remain unpinned')
 assert.deepEqual(barItems(destinations).map(item => item.path), defaults)
 const draft = { bar: true, pins: [...defaults] }
 CustomizeNav.methods.toggleFixed.call(draft, '/recordings')

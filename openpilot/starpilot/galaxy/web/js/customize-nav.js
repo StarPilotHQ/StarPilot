@@ -136,7 +136,7 @@ export const CustomizeNav = {
     label(item) { return this.bar && item.path === "/settings" ? "Toggles" : item.name },
     add(path) { if (!this.full && !this.pins.includes(path)) this.pins.push(path) },
     toggleFixed(path) { this.fixed = this.fixed === path ? null : path },
-    reset() { this.pins = this.bar ? [...BAR_DEFAULTS] : []; this.fixed = null },
+    reset() { this.pins = this.bar ? [...BAR_DEFAULTS] : []; this.fixed = this.bar ? BAR_DEFAULTS[0] : null },
     remove(path) {
       this.pins = this.pins.filter(item => item !== path)
       if (this.fixed === path) this.fixed = null
