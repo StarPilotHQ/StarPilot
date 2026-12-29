@@ -128,7 +128,6 @@ DESCRIPTIONS = {
   'GMPedalLongitudinal': 'Uses a detected compatible pedal interceptor for StarPilot acceleration control.',
   'NavAutoDrive': ('Drives your route: steers through its turns, forks and exits, slows for them and prompts lanes and signals. ' +
     'Adds navigation driving models with an external GPU.'),
-  'SafeMode': 'For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive.',
   'DisableOpenpilotLongitudinal': 'Turns off StarPilot acceleration and braking control for the supported Bolt configuration.',
   'VoltSNG': 'Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it.',
   'GMAutoHold': 'Holds the brakes at a stop with cruise main on. Press the accelerator or the supported regen paddle to release.',

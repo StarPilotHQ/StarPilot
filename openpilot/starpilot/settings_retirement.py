@@ -27,6 +27,8 @@ def retire_settings(params):
   is independent of retired switches and preserves later strength changes.
   Returns concrete reconciliation issues for manager logging.
   """
+  # Older installs and restored snapshots can still carry this override.
+  params.remove("SafeMode")
   issues = []
   smoothing_migrated, readable = read_saved(params, "HighwaySmoothingZeroDefaultApplied", 8)
   if readable and smoothing_migrated is None:

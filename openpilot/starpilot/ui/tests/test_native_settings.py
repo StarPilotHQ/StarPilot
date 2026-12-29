@@ -41,7 +41,7 @@ class NativeSettingsTests(unittest.TestCase):
     self.params.put('GitBranch', 'SecretGoodStarPilot', block=True)
     self.offroad = True
     self.ui = NS(params=self.params, is_offroad=lambda: self.offroad, is_onroad=lambda: not self.offroad,
-                 prime_state=NS(is_paired=lambda: False), engaged=False, started=False, started_frame=0,
+                 prime_state=NS(is_paired=lambda: False, start_onroad_fetch_window=Mock()), engaged=False, started=False, started_frame=0,
                  add_offroad_transition_callback=Mock())
     self.enterContext(patch.object(device, 'ui_state', self.ui))
     self.enterContext(patch.object(software, 'ui_state', self.ui))
@@ -396,7 +396,7 @@ class NativeSettingsTests(unittest.TestCase):
     self.assertIs(layout._large_panels[Destination.DEVICE].panel, self.device)
     self.assertIs(layout._large_panels[Destination.SOFTWARE].panel, self.software)
     self.assertIs(layout._large_panels[Destination.TOGGLES].panel, toggles)
-    self.assertEqual(toggles._scroller._items[2].title, 'Safe Mode')
+    self.assertEqual([item.title for item in toggles._scroller._items], [str(index) for index in range(9)])
     self.assertFalse(any(item.title == 'Right Hand Driving' for item in toggles._scroller._items),
                      'RHD belongs to the native toggle owner, not an inserted N/A placeholder')
     self.assertEqual(self.device._scroller._items[0].title, 'Galaxy')

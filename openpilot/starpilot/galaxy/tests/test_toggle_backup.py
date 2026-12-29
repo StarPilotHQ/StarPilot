@@ -94,6 +94,13 @@ class ToggleBackupTest(unittest.TestCase):
     self.assertGreater(result['unchanged'], 20)
     self.assertEqual(self.fixture.params.get('GithubSshKeys'), 'private')
 
+  def test_backup_cannot_restore_retired_safe_mode(self):
+    backup = self.owner.export()
+    self.assertNotIn("SafeMode", [row["key"] for row in backup["settings"]])
+    backup["settings"] = [{"page": "developer", "key": "SafeMode", "value": "On"}]
+    self.assertIn("SafeMode", self.restore(backup)["skipped"])
+    self.assertFalse(self.fixture.params.get_bool("SafeMode"))
+
   def test_portable_layout_excludes_rotation_and_restore_disables_it(self):
     snapshot = self.layout.snapshot()
     wheel = snapshot['document']['layouts']['large']['steering_wheel']

@@ -17,6 +17,19 @@ class TestSettingsRetirement(unittest.TestCase):
     self.addCleanup(self.directory.cleanup)
     self.params = SavedParams(self.directory.name)
 
+  def test_clear_legacy_safe_mode_even_after_migration_or_restore(self):
+    retire_settings(self.params)
+    self.params.put_bool("AlwaysOnLateral", False)
+    self.params.put_bool("ExperimentalMode", True)
+    self.params.put("LongitudinalPersonality", 0)
+    before = {f.name: f.read_bytes() for f in self.params.root.iterdir() if f.is_file()}
+    for saved in (b"1", b"0", b"invalid", None):
+      with self.subTest(saved=saved):
+        if saved is not None:
+          (self.params.root / "SafeMode").write_bytes(saved)
+        retire_settings(self.params)
+        self.assertEqual({f.name: f.read_bytes() for f in self.params.root.iterdir() if f.is_file()}, before)
+
   def test_inactive_cruise_features_do_not_become_enabled(self):
     self.params.put_bool('QOLLongitudinal', False)
     self.params.put_bool('ForceStops', True)
