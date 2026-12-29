@@ -130,7 +130,7 @@ def test_card_settings_thread_runs_the_fallback(tmp_path, monkeypatch, reason, a
 
   class CardParams(FakeParams):
     def get_bool(self, key):
-      if key == "IsMetric":  # the thread's own first read: one pass is enough
+      if key == "ExperimentalMode":  # the thread's own first read: one pass is enough
         raise Stop
       return super().get_bool(key)
 
