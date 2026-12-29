@@ -6,6 +6,9 @@ are, or not at all. The planner then keeps the gas on and has to brake later. Th
 only once it has stayed in our path for HOLD with a settled speed, and then it
   - becomes the lead when the model has none, or
   - lowers the speed of the model's lead when both are at the same distance.
+Far away the list's speed sometimes swings by 20 km/h and more within a second or two. No car gains speed that fast on
+the highway, so after such a jump the lowest readings are not believed: for SWING_TIME the highest recent one counts,
+unless the camera sees the car that slow too or it is closer than SWING_DISTANCE.
 It never makes a lead faster or farther away. Easing off and braking stay entirely with the planner.
 """
 import math
@@ -26,6 +29,11 @@ HALF_WIDTH = 1.3  # m either side of the model's path
 HOLD = 0.7  # s
 SETTLED = 2.0  # m/s; a car just picked up far ahead reads too slow at first and then speeds up
 MAX_STEP = 6.0  # m; the id was given to another vehicle
+SWING = 3.0  # m/s gained within SWING_RISE; more than a car can do at MIN_SPEED and above
+SWING_RISE = 1.0  # s
+SWING_TIME = 3.0  # s
+SWING_DISTANCE = 60.0  # m; no such jumps were recorded closer than this
+CAMERA_AGREES = 2.0  # m/s
 MIN_CORRECTION = 0.5
 MATCH = 0.3  # of the larger distance; the camera reads far cars up to a third too far away
 
@@ -48,13 +56,48 @@ def path_objects(sm) -> list[tuple[int, float, float, float]]:
   return [(int(p.trackId), float(p.dRel), float(p.yRel + np.interp(p.dRel, x, y)), float(p.vRel)) for p in points]
 
 
+class SpeedTrack:
+  """Speed of one object, without the dips of a swinging reading."""
+  def __init__(self, dt: float):
+    self.rise: deque[float] = deque(maxlen=max(round(SWING_RISE / dt), 1) + 1)
+    self.frames = max(round(SWING_TIME / dt), 1)
+    self.recent: deque[float] = deque(maxlen=self.frames)
+    self.hold = 0
+    self.distance = math.nan
+
+  def update(self, distance: float, speed: float) -> float:
+    self.distance = distance
+    self.rise.append(speed)
+    self.recent.append(speed)
+    self.hold = self.frames if speed - min(self.rise) >= SWING else max(self.hold - 1, 0)
+    return max(self.recent) if self.hold else speed
+
+
 class CanfdLeadPolicy:
   def __init__(self, dt: float = DT_MDL):
+    self.dt = dt
     self.frames = max(round(HOLD / dt), 1)
     self.history: dict[int, deque[tuple[float, float]]] = {}
+    self.speeds: dict[int, SpeedTrack] = {}
+
+  def steady_speeds(self, v_ego: float, objects: list[tuple[int, float, float, float]]) -> dict[int, float]:
+    """Followed for every object, also beside our path or faster than we are: a swing may start there."""
+    previous, self.speeds = self.speeds, {}
+    steady = {}
+    for identifier, distance, _, v_rel in objects:
+      if not (math.isfinite(distance) and math.isfinite(v_rel)):
+        continue
+      track = previous.get(identifier)
+      if track is None or abs(distance - track.distance) > MAX_STEP:
+        track = SpeedTrack(self.dt)
+      steady[identifier] = track.update(distance, v_ego + v_rel)
+      self.speeds[identifier] = track
+    return steady
 
   def select(self, v_ego: float, objects: Iterable[tuple[int, float, float, float]]) -> tuple[float, float, float] | None:
-    """(distance, offset, speed) of the nearest slower car that has settled in our path."""
+    """(distance, speed as reported, speed without dips) of the nearest slower car that has settled in our path."""
+    objects = list(objects)
+    steady = self.steady_speeds(v_ego, objects)
     previous, self.history = self.history, {}
     if v_ego < MIN_SPEED:
       return None
@@ -69,8 +112,9 @@ class CanfdLeadPolicy:
         seen = deque(maxlen=self.frames)
       seen.append((distance, speed))
       self.history[identifier] = seen
-      if len(seen) == self.frames and speed - min(s for _, s in seen) <= SETTLED and (best is None or distance < best[0]):
-        best = distance, offset, speed
+      settled = len(seen) == self.frames and speed - min(s for _, s in seen) <= SETTLED
+      if settled and (best is None or distance < best[0]):
+        best = distance, speed, steady[identifier] if distance >= SWING_DISTANCE else speed
     return best
 
   def lead(self, camera: dict | None, v_ego: float, objects: Iterable[tuple[int, float, float, float]]) -> dict | None:
@@ -78,7 +122,11 @@ class CanfdLeadPolicy:
     found = self.select(v_ego, objects)
     if found is None:
       return None
-    distance, _, speed = found
+    distance, reported, speed = found
+    if camera is not None and camera['vLead'] <= speed + CAMERA_AGREES:
+      speed = reported
+    if v_ego - speed < MIN_CLOSING:
+      return None
     if camera is None:
       return {'present': True, 'dRel': distance, 'yRel': 0.0, 'vRel': speed - v_ego, 'vLead': speed, 'vLeadK': speed,
               'aLeadK': 0.0, 'aLeadTau': 0.3, 'modelProb': 0.0, 'radar': False, 'radarTrackId': -1}
@@ -92,6 +140,7 @@ class CanfdLeadPolicy:
     cs = sm['carState']
     if cs.leftBlinker or cs.rightBlinker:
       self.history = {}
+      self.speeds = {}
       return
     lead = radar_state.leadOne
     better = self.lead(lead.to_dict() if lead.present else None, v_ego, path_objects(sm))

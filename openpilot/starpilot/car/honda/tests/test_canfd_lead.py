@@ -7,7 +7,7 @@ from opendbc.car.honda.values import CAR, HondaFlags
 from openpilot.cereal import log, messaging
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
-from openpilot.starpilot.car.honda.canfd_lead import HALF_WIDTH, HOLD, MIN_DISTANCE, MIN_SPEED, SETTLED, CanfdLeadPolicy, supported
+from openpilot.starpilot.car.honda.canfd_lead import HALF_WIDTH, HOLD, MIN_DISTANCE, MIN_SPEED, SETTLED, SWING_DISTANCE, CanfdLeadPolicy, supported
 
 V = 30.0
 HOLD_FRAMES = round(HOLD / DT_MDL)
@@ -89,6 +89,33 @@ def test_a_car_that_brakes_is_followed_down():
   out = [policy.lead(None, V, [(1, 105.0, 0.0, -6.0 - 4.0 * DT_MDL * i)]) for i in range(20)]
   last = out[-1]
   assert all(out) and last is not None and last['vLead'] < V - 9.0
+
+
+# recorded 2026-12-29 at 113 km/h: (s, m, km/h) of one car that really drove 95-100 km/h
+SWINGING = ((0.0, 124, 78), (0.4, 119, 73), (0.8, 116, 76), (1.2, 112, 81), (1.6, 111, 87), (2.0, 109, 97), (2.4, 106, 97), (2.8, 102, 86),
+            (3.0, 100, 82), (3.8, 92, 83), (4.4, 83, 77), (5.0, 77, 75), (5.2, 77, 75), (5.4, 76, 81), (5.8, 75, 92), (6.2, 75, 97))
+
+
+def swinging(lead_speed, closer=0.0):
+  policy, out = CanfdLeadPolicy(), []
+  v_ego = 113.0 / 3.6
+  for t in np.arange(0.0, 6.2, DT_MDL):
+    distance, speed = (float(np.interp(t, [p[0] for p in SWINGING], [p[i] for p in SWINGING])) for i in (1, 2))
+    distance -= closer
+    out.append(policy.lead(None if lead_speed is None else camera(distance=distance + 3.0, speed=lead_speed / 3.6), v_ego,
+                           [(1, distance, 0.0, speed / 3.6 - v_ego)]))
+  return [o['vLead'] * 3.6 for o in out[round(2.4 / DT_MDL):] if o]
+
+
+@pytest.mark.parametrize('lead_speed', [None, 114.0])
+def test_dips_of_a_swinging_speed_are_not_believed(lead_speed):
+  used = swinging(lead_speed)
+  assert used and min(used) > 90.0
+
+
+@pytest.mark.parametrize('lead_speed, closer', [(80.0, 0.0), (114.0, 106.0 - SWING_DISTANCE)])
+def test_a_low_speed_the_camera_confirms_or_a_near_car_is_believed(lead_speed, closer):
+  assert min(swinging(lead_speed, closer)) < 78.0
 
 
 def test_a_new_vehicle_under_the_same_id_starts_over():
