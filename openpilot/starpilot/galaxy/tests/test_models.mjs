@@ -326,6 +326,8 @@ assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: 
   assert.equal(ModelsPage.computed.bigRecommended.call({ ...picked, pendingChoice: { action: "select-big", value: "n16-nav" } }), false)
   assert.equal(ModelsPage.computed.bigRecommended.call({ ...picked, activeBigModel: "" }), false)
   assert.equal((ModelsPage.template.match(/v-if="isNavAware\(m\)" class="gx-pill gx-nav-badge"/g) || []).length, 2)
+  assert.equal((ModelsPage.template.match(/v-if="m\.zerog" type="button" class="gx-pill gx-pill--warn gx-model-unsafe"/g) || []).length, 2)
+  assert.match(ModelsPage.methods.zerogWarning({ zerog: "Example" }), /“Example”/)
 }
 const view = { models: [{ value: 'a', label: 'A', requiresGpu: false }, { value: 'b', label: 'B', requiresGpu: true }], libraryTab: 'gpu', userFilter: 'all', communityFilter: 'all', sortMode: 'alphabetical' }
 assert.deepEqual(ModelsPage.computed.sorted.call(view).map(m => m.value), ['b'])

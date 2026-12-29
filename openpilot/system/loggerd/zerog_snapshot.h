@@ -95,11 +95,11 @@ inline Json snapshot(const std::string &root, const std::string &slot, bool firm
     const auto &id = item["id"].string_value();
     if (!token(id, 80) || !token(item["version"].string_value(), 48) || !hex_id(item["source"].string_value(), 20) ||
         !item["enabled"].is_bool() || (kind != "Source" && kind != "Theme" && kind != "Sound" && kind != "Bundle" &&
-        kind != "Port" && kind != "Vehicle")) return result;
+        kind != "Port" && kind != "Vehicle" && kind != "Models")) return result;
     const auto &saved_slot = item["slot"].string_value();
     const bool running = !slot.empty() && slot == saved_slot;
     const bool enabled = item["enabled"].bool_value();
-    const bool driving = kind == "Port" || kind == "Vehicle" || !saved_slot.empty() || item["port"].is_object();
+    const bool driving = kind == "Port" || kind == "Vehicle" || kind == "Models" || !saved_slot.empty() || item["port"].is_object();
     Json::object row{{"id", id}, {"source", item["source"]}, {"version", item["version"]}, {"kind", kind},
                      {"enabled", enabled}, {"drivingCode", driving}, {"settings", preferences(item)}};
     for (auto key : {"commit", "base", "manifest", "slot", "tree"}) {

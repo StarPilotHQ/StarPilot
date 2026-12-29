@@ -10,7 +10,7 @@ import numpy as np
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.longitudinal.profile_document import active_personality_id
-from openpilot.starpilot.models.catalog import CATALOG_PATH, _document_identity
+from openpilot.starpilot.models.catalog import catalog_identities
 from openpilot.starpilot.saved_source import read_saved
 
 MANIFEST_KEY = "personality_inputs"
@@ -105,14 +105,14 @@ def parse_personality_inputs(raw: object) -> tuple[PersonalityInput, ...]:
 @lru_cache(maxsize=4)
 def _cached_inputs(root: Path, identities: tuple) -> dict[str, tuple[PersonalityInput, ...]]:
   from openpilot.starpilot.models.manager import catalog
-  return {model_id: entries for model_id, row in catalog(root).items() if (entries := parse_personality_inputs(row.get(MANIFEST_KEY)))}
+  return {model_id: entries for model_id, row in catalog(root, identities[-1]).items() if (entries := parse_personality_inputs(row.get(MANIFEST_KEY)))}
 
 
 def personality_inputs(model_id: str, *, root: Path | None = None) -> tuple[PersonalityInput, ...]:
   from openpilot.starpilot.models.manager import ROOT
   root = ROOT if root is None else root
   try:
-    models = _cached_inputs(root, (_document_identity(CATALOG_PATH), _document_identity(root / "catalog.json")))
+    models = _cached_inputs(root, catalog_identities(root))
   except (OSError, TypeError, ValueError):
     return ()
   return models.get(model_id, ())

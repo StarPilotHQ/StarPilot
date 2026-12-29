@@ -66,11 +66,16 @@ def _document_identity(path: Path) -> tuple:
     return ()
 
 
+def catalog_identities(root: Path) -> tuple:
+  from openpilot.starpilot.models import zerog_models
+  return (*map(_document_identity, (CATALOG_PATH, root / "catalog.json", zerog_models.path(root))), zerog_models.sources())
+
+
 @lru_cache(maxsize=8)
 def _cached_entries(root: Path, identities: tuple) -> dict[str, ModelEntry]:
   from openpilot.starpilot.models.manager import catalog
   entries = dict(BY_ID)
-  for model_id, row in catalog(root).items():
+  for model_id, row in catalog(root, identities[-1]).items():
     entries[model_id] = (replace(BY_ID[model_id], name=row["name"]) if model_id in BY_ID else
                          ModelEntry(model_id, row["name"], "", "", COMPILER_REVISION, ARTIFACT_ABI,
                                     True, row["version"], row.get("uses_external_gpu", False)))
@@ -81,8 +86,7 @@ def model_entries(root: Path | None = None) -> dict[str, ModelEntry]:
   """Resolve validated cached metadata without mutating the bundled catalog."""
   from openpilot.starpilot.models.manager import ROOT
   root = ROOT if root is None else root
-  identities = (_document_identity(CATALOG_PATH), _document_identity(root / "catalog.json"))
-  return _cached_entries(root, identities).copy()
+  return _cached_entries(root, catalog_identities(root)).copy()
 
 
 def resolve_selection(requested_id: str | None, *, root: Path | None = None) -> ModelEntry:

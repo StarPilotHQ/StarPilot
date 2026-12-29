@@ -41,6 +41,25 @@ class TestZeroG(TestCase):
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
 
+  def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
+    repository = "https://huggingface.co/example/models/resolve/main"
+    raw = self.data["models.json"] = zg.encode({"repository": repository})
+    index = zg.decode(self.data["zerog.json"])
+    module = {"id": "models", "author": "Example", "name": "Models", "description": "Example", "version": "1.0.0", "experimental": True,
+              "files": [{"path": "models.json", "size": len(raw), "sha256": zg.digest(raw)}]}
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      zg.parse_catalog(dict(self.state["sources"][-1]), {**index, "modules": [{**module, "experimental": False}]})
+    self.data["zerog.json"] = zg.encode({**index, "modules": [*index["modules"], module]})
+    self.run_action("refresh", source=self.source)
+    self.run_action("install", source=self.source, id="models", experimental=True)
+    self.assertEqual(self.state["installed"][0]["kind"], "Models")
+    self.assertEqual(runtime.active(self.root)["models"], [{"repository": repository, "package": "Models"}])
+    self.run_action("disable", source=self.source, id="models")
+    self.assertNotIn("models", runtime.active(self.root))
+    for bad in ("http://huggingface.co/a/b", "https://example.com/a/b", "https://huggingface.co/a/../b", "https://huggingface.co/a/b?x=1", 1):
+      with self.assertRaises(zg.Invalid):
+        zg.validate_asset("models.json", zg.encode({"repository": bad}), self.root, lambda: True)
+
   def test_author_tested_releases_are_optional_and_pinned_per_package_version(self):
     from openpilot.starpilot.ui.brand import DISPLAY_VERSION
     self.assertEqual(self.state["starpilotVersion"], DISPLAY_VERSION)

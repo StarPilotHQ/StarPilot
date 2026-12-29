@@ -1,0 +1,145 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+
+from openpilot.starpilot.models.catalog import (
+  ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, GENERATION, MANIFEST_VERSION, _cached_entries, catalog_identities, model_entries,
+)
+from openpilot.starpilot.models.chronos_plan import ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
+from openpilot.starpilot.models.manager import ModelManager, catalog, preferences, verified_artifact
+from openpilot.starpilot.models.personality_inputs import personality_inputs
+from openpilot.starpilot.models.zerog_models import path, sources
+
+REPOSITORY = "https://huggingface.co/example/models/resolve/main"
+SOURCE = f"{REPOSITORY}/{COMPILER_REVISION}"
+OPTIONS = [{"id": "a", "name": "A", "value": [1, 0]}, {"id": "b", "name": "B", "value": [0, 1]}]
+
+
+class ZeroGModelsTest(unittest.TestCase):
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    self.data = b"compiled test model"
+    self.row = {"id": "test-one", "name": "Test One", "version": "v16", "artifact_format": ARTIFACT_ABI, "artifact_chunk_count": 0,
+                "artifact_sha256": hashlib.sha256(self.data).hexdigest(), "artifact_size": len(self.data),
+                "personality_inputs": [{"id": "long", "name": "Long", "input": "long_personality", "options": OPTIONS,
+                                        "personalities": {"aggressive": "a", "standard": "b", "relaxed": "b"}}]}
+    self.official = {**json.loads(CATALOG_PATH.read_text()), "manifest_version": MANIFEST_VERSION}
+    self.header = {"generation": GENERATION, "compiler_revision": COMPILER_REVISION, "artifact_abi": ARTIFACT_ABI}
+    self.lists: dict[str, object] = {SOURCE: {**self.header, "models": [self.row]}}
+    self.active = {"models": [{"repository": REPOSITORY, "package": "Example"}]}
+    for target, value in (("openpilot.starpilot.models.zerog_models.zerog.active", lambda: self.active),
+                          ("openpilot.starpilot.models.manager.shutil.disk_usage", lambda _: SimpleNamespace(free=1024**3))):
+      patcher = patch(target, value)
+      patcher.start()
+      self.addCleanup(patcher.stop)
+    self.manager = ModelManager(root=self.root, parked=lambda: True, gpu_present=lambda: False, opener=self.request)
+    self.addCleanup(self.manager.close)
+
+  def request(self, url, timeout):
+    if url.startswith("https://huggingface.co/buckets/"):
+      return io.BytesIO(json.dumps(self.official).encode())
+    if url.startswith(f"{SOURCE}/models/{GENERATION}/test-one/test-one_driving_"):
+      return io.BytesIO(self.data)
+    source = url.removesuffix("/manifest.json")
+    if source not in self.lists:
+      raise URLError("offline")
+    return io.BytesIO(json.dumps(self.lists[source]).encode())
+
+  def act(self, action, **payload):
+    self.manager.action(action, payload)
+    if action != "active":
+      self.manager.worker.join(5)
+    return self.manager.snapshot()["progress"]
+
+  def refresh(self):
+    self.official["models"][0]["name"] += "."
+    self.assertEqual(self.act("refresh_manifest"), "Catalog updated")
+    self.assertIn(self.official["models"][0]["name"], {row["name"] for row in catalog(self.root).values()})
+    return catalog(self.root)
+
+  def select(self):
+    self.refresh()
+    self.assertEqual(self.act("download", model="test-one"), "Downloaded!")
+    self.act("active", profile="small", model="test-one")
+    self.assertEqual(preferences(self.root)["small"], "test-one")
+    self.assertEqual({row["value"]: row["zerog"] for row in self.manager.snapshot()["models"] if row["zerog"]}, {"test-one": "Example"})
+
+  def test_disabling_the_package_restores_the_default_without_a_refresh(self):
+    self.select()
+    self.assertEqual([entry.input for entry in personality_inputs("test-one", root=self.root)], ["long_personality"])
+    entries, enabled, self.active = catalog(self.root), self.active, {}
+    self.assertEqual(preferences(self.root)["small"], DEFAULT_SMALL)
+    self.assertNotIn("test-one", model_entries(self.root))
+    self.assertEqual(personality_inputs("test-one", root=self.root), ())
+    self.assertIsNone(verified_artifact("test-one", entries, self.root))
+    self.assertIsNone(self.manager._signature("test-one", entries["test-one"]))
+    self.active = enabled
+    self.assertEqual(preferences(self.root)["small"], "test-one")
+
+  def test_unusable_lists_keep_the_last_good_one_and_the_official_refresh(self):
+    self.refresh()
+    good = self.lists.pop(SOURCE)
+    self.assertIn("test-one", self.refresh())
+    for bad in ([], {**good, "models": None}, {**good, "models": [{"id": "test-two"}]}, {**good, "compiler_revision": "0" * 40},
+                {**good, "models": [{**self.row, "id": f"test-{index}"} for index in range(200)]},
+                {**good, "manifest_version": MANIFEST_VERSION, "models": [
+                  {**self.row, "id": "test-two", "artifact_format": ROAD_CONTEXT_FORMAT, "artifact_size": sum(WARP_PART_SIZES) + 1}]}):
+      self.lists[SOURCE] = bad
+      self.assertEqual([mid for mid in self.refresh() if mid.startswith("test-")], ["test-one"])
+    self.lists[SOURCE] = {**good, "models": []}
+    self.assertNotIn("test-one", self.refresh())
+
+  def test_packages_are_independent_and_official_models_win(self):
+    known = next(row for row in self.official["models"] if row["id"] == "gwm8223")
+    other = "https://raw.githubusercontent.com/example/models/main"
+    self.active["models"].append({"repository": other, "package": "Other"})
+    self.lists[f"{other}/{COMPILER_REVISION}"] = {**self.header, "models": [
+      {**self.row, "name": "Copy"}, {**self.row, "id": "test-two", "name": "Test Two"},
+      {**self.row, "id": "gwm8223", "name": "Impostor", "version": known["version"]}]}
+    rows = self.refresh()
+    self.assertEqual([rows[mid]["name"] for mid in ("test-one", "test-two", "gwm8223")], ["Test One", "Test Two", known["name"]])
+    self.assertEqual([row["id"] for row in json.loads(path(self.root).read_text())["models"]], ["test-one", "test-two"])
+    self.active = {"models": [{"repository": other, "package": "Other"}]}
+    self.assertNotIn("test-one", catalog(self.root))
+    self.assertIn("test-two", catalog(self.root))
+
+  def test_external_gpu_builds_come_from_the_package(self):
+    artifact = {key: value for key, value in self.row.items() if key.startswith("artifact_")}
+    self.row.update(model_lab_eligible=True, accelerator_artifacts={
+      "amd": {**artifact, "execution_device": "AMD", "compiler_revision": COMPILER_REVISION}})
+    self.refresh()
+    self.assertEqual(self.act("download", model="test-one", variant="amd"), "Downloaded!")
+
+  def test_damaged_state_lists_no_packages(self):
+    for damaged in (5, [5], "models", [{}], [None]):
+      self.active = {"models": damaged}
+      self.assertEqual(sources(), ())
+      self.assertIn(DEFAULT_SMALL, catalog(self.root))
+
+  def test_cached_entries_match_the_packages_they_were_cached_for(self):
+    self.refresh()
+    identities = catalog_identities(self.root)
+    self.active = {}
+    _cached_entries.cache_clear()
+    self.assertIn("test-one", _cached_entries(self.root, identities))
+    self.assertNotIn("test-one", model_entries(self.root))
+
+  def test_enabling_a_package_refreshes_the_list_at_once(self):
+    self.manager.refresh_catalog = True
+    enabled = self.active
+    for self.active, listed in (({}, False), (enabled, True)):
+      self.manager.snapshot()
+      self.manager.worker.join(5)
+      self.assertEqual("test-one" in catalog(self.root), listed)
+
+
+if __name__ == "__main__":
+  unittest.main()

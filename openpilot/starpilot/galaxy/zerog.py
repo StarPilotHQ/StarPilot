@@ -25,7 +25,8 @@ from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, sy
 
 SLUG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}"
 REV = r"[0-9a-f]{40}"
-LIMITS = {"vehicle.json": 1024, "theme.json": 16384, "engage.wav": 300000, "sticker.png": 800000}
+MODEL_REPOSITORY = re.compile(r"https://(?:huggingface[.]co|raw[.]githubusercontent[.]com)(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}){2,10}")
+LIMITS = {"vehicle.json": 1024, "theme.json": 16384, "engage.wav": 300000, "sticker.png": 800000, "models.json": 1024}
 LOCK = threading.Lock()
 
 
@@ -209,7 +210,11 @@ def package(source, item):
   base = item.get("base", "")
   if payload == {"vehicle.json"} and not base:
     kind, changes = "Vehicle", ["Manual selection · Dashcam Mode only"]
-  elif payload <= LIMITS.keys() - {"vehicle.json"} and not base:
+  elif payload == {"models.json"} and not base:
+    require(experimental, "Driving models must be marked experimental")
+    kind, changes = "Models", ["Adds driving models from the author’s repository. Models run as code.",
+                               "The author can add models without a new package version"]
+  elif payload <= LIMITS.keys() - {"vehicle.json", "models.json"} and not base:
     require("sticker.png" not in payload or "theme.json" in payload)
     changes = [title for file, title in (("theme.json", "Onroad theme"), ("engage.wav", "Engage sound")) if file in paths]
     kind = "Bundle" if len(changes) == 2 else "Theme" if "theme.json" in paths else "Sound"
@@ -352,6 +357,11 @@ def validate_asset(name, raw, path, allowed):
     for field in ("make", "model"):
       require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .-]{0,38}", value[field]))
     return value
+  if name == "models.json":
+    value = decode(raw)
+    require(value.keys() == {"repository"} and isinstance(value["repository"], str) and MODEL_REPOSITORY.fullmatch(value["repository"]),
+            "Expected a public Hugging Face or GitHub model repository")
+    return value
   if name == "theme.json":
     from openpilot.starpilot.ui.onroad_customization import default_document, validate_document
     value = decode(raw)
@@ -400,6 +410,9 @@ def resolve(installed):
     if item["enabled"]:
       if "starboard" in item:
         boards.append(item)
+        continue
+      if "models.json" in item["assets"]:
+        result.setdefault("models", []).append({**item["assets"]["models.json"], "package": item["name"]})
         continue
       require(not result.keys() & item["assets"].keys(), "An enabled module already uses this theme or engage sound. Disable it first.")
       result.update(item["assets"])

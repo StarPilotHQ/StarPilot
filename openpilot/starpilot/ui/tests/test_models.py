@@ -160,6 +160,11 @@ class TestModelManager(unittest.TestCase):
     self.assertEqual([m["value"] for m in model_catalog_rows(self.data, "community")], ["pending"])
     self.assertEqual([m["value"] for m in model_catalog_rows(self.data, "favorites")], ["big"])
 
+  def test_zerog_models_carry_a_warning(self):
+    data = {**self.data, "models": [self.small, {**self.small, "value": "test", "label": "Test", "zerog": "Example"}]}
+    rows = model_list_rows(data, "small", "installed", "name")
+    self.assertEqual([(row.label, "Potentially unsafe" in row.reason) for row in rows], [("Small", False), ("Test", True)])
+
   def test_jetlink_chooses_active_big_by_its_onnx(self):
     # under Jetlink the manager marks the big models with an ONNX selectable, downloaded or not, and words none
     onnx = {**self.missing, "value": "onnx", "label": "Onnx", "selectable": True}
