@@ -65,8 +65,8 @@
     {
       "path": "jetlink_repo",
       "url": "https://github.com/zoompilot/jetlink.git",
-      "commit": "9cfde98eec1d7cc714d800504944cf1a3944513d",
-      "tree": "dbcb53149dbc8ae5df9d8236deeb216f2493a5f9",
+      "commit": "d9391c45ef8fe5bf40d03c719ff77e7c85d75c9f",
+      "tree": "d74ec13f269f2b9c10c6a25e75c576e9123ec9bf",
       "include": [
         "jetlink",
         "LICENSE",

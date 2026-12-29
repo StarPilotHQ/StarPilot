@@ -15,9 +15,9 @@ from openpilot.starpilot.models.tests import test_laboratory_runner as load_fixt
 class TestCoherentOutput(unittest.TestCase):
   def test_allocation_order_and_kernel_flags(self):
     from jetlink.openpilot.warp import COHERENT_WRITEBACK
-    output = Mock(device='QCOM', nbytes=64)
+    output = Mock(device='QCOM', nbytes=64, _base=None)
     memory = SimpleNamespace(meta=[SimpleNamespace(flags=COHERENT_WRITEBACK)])
-    device = Mock()
+    device = Mock(spec=('_gpu_alloc', '_gpu_free'))
     events = []
     output.ensure_allocated.side_effect = lambda: events.append('allocated')
     device._gpu_alloc.side_effect = lambda *a, **k: (events.append('coherent'), memory)[1]
@@ -33,9 +33,9 @@ class TestCoherentOutput(unittest.TestCase):
     from jetlink.openpilot.warp import COHERENT_WRITEBACK
     for flags in (0, COHERENT_WRITEBACK & ~(1 << 31), COHERENT_WRITEBACK & ~(3 << 26)):
       with self.subTest(flags=flags):
-        output = Mock(device='QCOM', nbytes=64)
+        output = Mock(device='QCOM', nbytes=64, _base=None)
         memory = SimpleNamespace(meta=[SimpleNamespace(flags=flags)])
-        device = Mock()
+        device = Mock(spec=('_gpu_alloc', '_gpu_free'))
         device._gpu_alloc.return_value = memory
         with patch('tinygrad.device.Device', {'QCOM': device}), self.assertRaisesRegex(RuntimeError, 'kept back'):
           laboratory_runner._coherent_camera_output(output)

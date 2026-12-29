@@ -2,7 +2,7 @@ import ast
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -46,6 +46,52 @@ def test_interface_keys():
   # choice a fresh Jetson gets the Jetlink app's or jetlink's default, and a newer app choice is written back here
   assert op.keys.big_model == "JetlinkModel"
   assert op.keys.catalog is None and op.keys.select is None
+  assert op.keys.fetch == "JetlinkFetch"
+
+
+def test_a_params_library_without_the_download_key_only_hides_the_download():
+  from openpilot.common.params import UnknownKeyName
+  old = Mock(all_keys=Mock(return_value=[b"JetlinkSpec"]), put=Mock(side_effect=UnknownKeyName),
+             remove=Mock(side_effect=UnknownKeyName), get=Mock(side_effect=UnknownKeyName))
+  op = adapter.adapter()
+  with patch.object(type(op), "_params", lambda self: old):
+    op.put(op.keys.fetch, {"state": "downloading"})
+    op.remove(op.keys.fetch)
+    assert op.get(op.keys.fetch) is None
+    old.put.assert_not_called()
+    old.remove.assert_not_called()
+    # any other missing key is still an error
+    with pytest.raises(UnknownKeyName):
+      op.put(op.keys.progress, {})
+
+
+def test_the_download_key_reaches_the_params():
+  op = adapter.adapter()
+  op.put(op.keys.fetch, {"state": "offline"}, block=True)
+  assert op.get(op.keys.fetch) == {"state": "offline"}
+  op.remove(op.keys.fetch)
+  assert op.get(op.keys.fetch) is None
+
+
+def camera_clients(streams, legacy=True, connects=True):
+  fake = Mock(side_effect=lambda *args: Mock(args=args, connect=Mock(return_value=connects)))
+  fake.available_streams.return_value = streams
+  with patch("openpilot.starpilot.models.runtime_bridge.runtime.selected_legacy", return_value=legacy), \
+       patch("msgq.visionipc.VisionIpcClient", fake), patch.object(adapter, "CAMERA_CONNECT_S", 0.):
+    return adapter.adapter().camera_clients()
+
+
+def test_the_early_warp_reads_the_cameras_modeld_pairs():
+  from openpilot.cereal.visionipc import VisionStreamType
+  narrow, wide = VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD
+  main, extra = camera_clients({narrow, wide})
+  assert (main.args, extra.args) == (("camerad", narrow, True), ("camerad", wide, True))
+  main, extra = camera_clients({wide})  # one road camera: the same client twice, as modeld reuses its buffer
+  assert main is extra and main.args == ("camerad", wide, True)
+  assert camera_clients(set()) is None
+  assert camera_clients({narrow, wide}, connects=False) is None
+  # off legacy9d the link's warp is the small model's JIT, which a hand-back may run while an early frame is in it
+  assert camera_clients({narrow, wide}, legacy=False) is None
 
 
 def test_guard_answers_link_off_without_a_usable_jetlink():
@@ -68,16 +114,29 @@ def test_guard_answers_link_off_without_a_usable_jetlink():
     adapter.hooks.cache_clear()
 
 
-@pytest.mark.parametrize("mode", [None, "0", "1"])
-def test_the_fallback_answers_link_off(monkeypatch, tmp_path, mode):
-  # the hooks a missing jetlink reaches: modeld stops at prepare(), selfdrived builds no swap events
+def write_mode(monkeypatch, tmp_path, mode):
   monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
   monkeypatch.setenv("OPENPILOT_PREFIX", "jetlink-test")
   (tmp_path / "jetlink-test").mkdir()
   if mode is not None:
     (tmp_path / "jetlink-test/JetlinkMode").write_text(mode)
+
+
+@pytest.mark.parametrize("mode,on,port", [(None, False, False), ("0", False, False), ("1", True, True), ("2", True, True),
+                                         ("3", True, False), ("4", False, False), ("", False, False)])
+def test_the_setting(monkeypatch, tmp_path, mode, on, port):
+  # 3 is Wi-Fi to an iPhone's hotspot: the link is set, and the comma's USB-C port is free, so modeld (link_on) may
+  # still take a cable for a Chestnut that is slow to appear
+  write_mode(monkeypatch, tmp_path, mode)
+  assert (adapter.link_set(), adapter.holds_port(), adapter.link_on()) == (on, port, port)
+
+
+@pytest.mark.parametrize("mode", [None, "0", "1"])
+def test_the_fallback_answers_link_off(monkeypatch, tmp_path, mode):
+  # the hooks a missing jetlink reaches: modeld stops at prepare(), selfdrived builds no swap events
+  write_mode(monkeypatch, tmp_path, mode)
   hooks = ("should_run", "status", "reason", "prepare", "shutdown_step", "runtime", "swap_events")
-  assert check_fallback(adapter._NoJetlink("jetlink is missing"), hooks, link_on=adapter.link_on) == []
+  assert check_fallback(adapter._NoJetlink("jetlink is missing"), hooks, link_on=adapter.link_set) == []
 
 
 def test_one_action_call_for_every_small_model():
@@ -216,6 +275,20 @@ def test_the_small_models_history_clears_in_place(layout):
       assert not small.prev_desire.any()
 
 
+def test_the_reset_keeps_the_behavior_condition():
+  # the runner sets it once and modeld never sends it, so a zero would last the rest of the drive
+  from tinygrad import Tensor
+  from tinygrad.helpers import Context
+  from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState
+
+  with Context(DEV="CPU"):
+    small = CatalogModelState.__new__(CatalogModelState)
+    small.input_queues, small.prev_desire = {"history": Tensor.ones(4, device="CPU").realize()}, np.ones(8, np.float32)
+    small.npy = {"behavior_cond": np.full((1, 1), BEHAVIOR_COND, np.float32), "traffic_convention": np.ones((1, 2), np.float32)}
+    adapter.adapter().small_reset(small)()
+  np.testing.assert_array_equal(small.npy["behavior_cond"], [[BEHAVIOR_COND]])
+  assert not small.npy["traffic_convention"].any()
+
 
 def test_chronos_resets_its_fused_history_in_place():
   from tinygrad import Tensor
@@ -273,20 +346,3 @@ def test_small_reset_refuses_unusable_mapped_history(mapping):
       adapter.adapter().small_reset(small)
     assert np.all(small.prev_desire == 1)
     assert np.all(q.numpy() == 1)
-
-
-def test_a_built_engine_removes_the_commas_copy(tmp_path):
-  sha, other = "a" * 64, "b" * 64
-  (tmp_path / "jetlink").mkdir()
-  for s in (sha, other):
-    (tmp_path / "jetlink" / f"{s[:16]}.onnx").write_bytes(b"x")
-  op, stored = adapter.adapter(), []
-  with patch.object(type(op), "model_root", lambda self: tmp_path), \
-       patch.object(Stock, "put", lambda self, key, value, block=False: stored.append((key, value))):
-    op.put(op.keys.spec, {"sha256": sha, "ready": False})
-    assert (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
-    op.put(op.keys.spec, {"sha256": sha, "ready": True})
-  assert not (tmp_path / "jetlink" / f"{sha[:16]}.onnx").exists()
-  assert (tmp_path / "jetlink" / f"{other[:16]}.onnx").exists()
-  assert stored[-1] == ("JetlinkSpec", {"sha256": sha, "ready": True})
-  assert adapter.drop_comma_copy(tmp_path, "not-a-sha") is False

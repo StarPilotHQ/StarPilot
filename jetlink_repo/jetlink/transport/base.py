@@ -75,6 +75,24 @@ class Transport(ABC):
     is nothing to say."""
     return {}
 
+  # Can a frame's image go ahead of its request on this link, from a thread
+  # beside the frame loop (openpilot.ahead)? Only where send_ahead() never
+  # waits for the peer and the image, its request and every other frame
+  # travel one ordered channel: a gadget's endpoint (FfsTransport), a phone's
+  # cable once frames go as datagrams (TcpTransport). Not a socket's stream:
+  # its send waits when the buffer is full, with the frame loop behind it on
+  # the same locks, and beside a cable's datagrams the stream's messages and
+  # the datagrams can pass each other.
+  frames_ahead = False
+
+  def send_ahead(self, msg_type: int, seq: int, parts=()) -> bool:
+    """One message of a frame going ahead of its request, sent without
+    waiting for the peer on the channel that request will follow it on. False
+    when it did not go, or not all of it: the peer then has nothing it will
+    use, and the frame goes whole when modeld brings it. Only a transport
+    whose frames_ahead says so sends anything."""
+    return False
+
   @abstractmethod
   def send(self, msg_type: int, seq: int, parts=(), flags: int = 0, timeout: float | None = None) -> None:
     """Send one message. `parts` is an iterable of buffers, sent as one message."""

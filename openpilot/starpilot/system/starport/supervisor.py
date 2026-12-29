@@ -100,9 +100,8 @@ def _is_onroad() -> bool:
 def jetlink_blocker() -> str:
   """Why wired USB cannot connect right now: Jetlink's computer link is using the USB-C port. Wired can still be chosen."""
   try:
-    from openpilot.common.params import Params
-    mode = Params().get("JetlinkMode")
-    if type(mode) is int and mode in (1, 2, 3):
+    from openpilot.starpilot.models.jetlink_adapter import holds_port
+    if holds_port():
       return "Turn off Jetlink to use wired Android Auto"
   except Exception:
     pass

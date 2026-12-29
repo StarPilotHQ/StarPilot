@@ -31,8 +31,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 # the Jetlink setting: off; a Jetson, a Linux PC or a Mac on USB; an
-# iPhone on the cable. The INT param holds the index
-MODES = ('off', 'usb', 'ios')
+# iPhone on the cable; an iPhone over its Wi-Fi hotspot. The INT param holds
+# the index. wifi is set over SSH only, for testing: the panels offer the rest
+MODES = ('off', 'usb', 'ios', 'wifi')
+# the modes that hold the comma's USB port, so ADB cannot have it
+PORT_MODES = ('usb', 'ios')
+# where wifi dials: an iPhone's Personal Hotspot is always 172.20.10.1, and the
+# app listens on 5599 while its developer settings are on
+WIFI_DIAL = ('172.20.10.1', 5599)
 # what a joining model reports as big_model_state, by the names of the fork's
 # modelDataV2SP.acceleratorState enum
 STATES = ('none', 'joining', 'retrying', 'ready', 'running', 'unavailable')
@@ -63,6 +69,9 @@ class Keys:
   select: str | None = None
   # API 3's kept pointers, unread since the model index: until the next minor release
   pointers: str | None = None
+  # JSON: the comma's own download of the pick, for the panels (fetch.FetchRun).
+  # Without the key the download goes on unseen
+  fetch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,8 +124,9 @@ class StatusSide(Protocol):
     """This device's (cam_w, cam_h, model_w, model_h): the warp modeld loads."""
 
   def warp_path(self, cam_w: int, cam_h: int, model_w: int, model_h: int) -> Path:
-    """Where modeld's warp for this geometry is: openpilot's driving warp
-    pickle, which warp.Warps.load reads."""
+    """Where modeld's warp for this geometry is: openpilot's driving warp, a
+    .safetensors or a .pkl by the tinygrad that built it, which
+    warp.Warps.load reads."""
 
 
 class WorkerSide(StatusSide, Protocol):
@@ -160,14 +170,23 @@ class ModelSide(WorkerSide, Protocol):
     frame thread at a hand-back, so it zeroes the history in place and
     allocates and compiles nothing; warp.reset_queues makes one."""
 
+  def camera_clients(self) -> tuple[Any, Any] | None:
+    """Optional (OPTIONAL): VisionIPC clients of jetlink's own for the two
+    cameras the model reads, (main, extra) as modeld pairs them, connected and
+    conflating; `extra` is `main` on a device with one road camera. With them
+    jetlink warps a frame as soon as the rows its crop reads are in the
+    buffer, before camerad publishes it (ahead.AheadWarp). None, or an adapter
+    without this, is every frame warped when modeld brings it. Asked on the
+    join's thread; only the frame loop reads from the clients after."""
+
   def model_warp(self, small: Any, cam_w: int, cam_h: int, model_w: int, model_h: int) -> FrameWarp | None:
     """Optional (OPTIONAL): the warp the link sends frames through, warmed,
-    or None for openpilot's driving warp pickle at warp_path (warp.Warp). For
-    a fork whose runtime cannot load that pickle, typically with its small
+    or None for openpilot's driving warp at warp_path (warp.Warp). For a
+    fork whose runtime cannot load that file, typically with its small
     model's own warp. Asked once on modeld's main thread before the frame
     loop, after the small model's warmup; raising keeps the drive on the
-    small model, as a pickle that does not load does. The offroad checks
-    still look for the pickle (Warps.built): only modeld has a small model
+    small model, as a file that does not load does. The offroad checks
+    still look for the file (Warps.built): only modeld has a small model
     to ask, so warp_path must name a file either way."""
 
 
@@ -237,7 +256,7 @@ class FrameWarp(Protocol):
 # the protocols, where a name would be a member itself; a type checker still
 # asks for these, as typing has no optional member
 OPTIONAL: dict[type, tuple[str, ...]] = {
-  ModelSide: ('small_reset', 'model_warp'),
+  ModelSide: ('small_reset', 'model_warp', 'camera_clients'),
   SmallModel: ('desire_key', 'numpy_inputs', 'lat_delay', 'PLANPLUS_CONTROL'),
   JoinedModel: ('get_action_from_model', 'constants', 'LAT_SMOOTH_SECONDS', 'LONG_SMOOTH_SECONDS', 'lat_delay'),
 }

@@ -164,7 +164,7 @@ export function jetsonStatus(model) {
   const where = model?.jetson?.where
   if (where === "jetson") return "Built on the Jetson"
   if (where === "comma") return "Already on the comma"
-  return "The Jetson downloads it if it doesn't have it"
+  return "Downloads when you pick it"
 }
 
 const JETSON_BUILD = new Set(["patch", "parse", "convert", "compile", "build"])
@@ -180,6 +180,7 @@ export function jetsonProgress(detail) {
     : code === "downloading" ? "Downloading"
     : code === "download" ? "Jetson downloading"
     : code === "download_stalled" ? "Download stalled"
+    : code === "offline" ? "Waiting for internet"
     : code === "downloaded_waiting_host" ? "Waiting for Jetson"
     : code === "waiting_for_host" ? "Waiting for Jetson"
     : code === "upload" ? "Sending to Jetson"
@@ -740,7 +741,7 @@ export const ModelsPage = {
       return place ? `Cancel · ${place}` : "Cancel download"
     },
     gpuNote() {
-      if (this.status.jetlinkBig === true) return "Jetlink runs Active Big on its host, which downloads the model itself. A model chosen in the Jetlink app shows here once the comma connects."
+      if (this.status.jetlinkBig === true) return "Jetlink runs Active Big on its host. For a USB computer the comma downloads the model you pick too, over Wi-Fi or mobile data, parked or driving. A model chosen in the Jetlink app shows here once the comma connects."
       return this.status.gpuAvailable ? "" : "An external GPU is not detected. Active Small is used; your Big selection is saved for later."
     },
     jetlinkOpen() { return !!this.status.jetlink && this.status.jetlink.mode !== "off" },
@@ -1148,6 +1149,7 @@ export const ModelsPage = {
                   <option value="off">Off</option>
                   <option value="usb" :disabled="!status.jetlink.supported || status.jetlink.chestnut">USB computer</option>
                   <option value="ios" :disabled="!status.jetlink.supported || status.jetlink.chestnut">iPhone / iPad</option>
+                  <option v-if="status.jetlink.mode === 'wifi'" value="wifi" disabled>Wi-Fi (set over SSH)</option>
                 </GalaxySelect>
               </div>
               <p class="gx-note" role="status"><span class="gx-pill">{{ status.jetlink.state }}</span><span v-if="status.jetlink.model && !status.jetlink.active"> · selected: {{ status.jetlink.model }}</span></p>

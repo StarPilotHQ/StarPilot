@@ -26,7 +26,7 @@ def _cleanup_child(ready, cleaned, release):
 class TestJetlinkLifecycle(unittest.TestCase):
   def jetlink(self, on):
     link = Mock()
-    for name, value in (('hooks', lambda: link), ('link_on', lambda: on)):
+    for name, value in (('hooks', lambda: link), ('link_set', lambda: on)):
       patcher = patch(f'openpilot.starpilot.models.jetlink_adapter.{name}', value)
       patcher.start()
       self.addCleanup(patcher.stop)
@@ -89,15 +89,16 @@ class TestJetlinkLifecycle(unittest.TestCase):
       self.addCleanup(jetlink_adapter.hooks.cache_clear)
       with patch('jetlink.openpilot.parts.Parts.chestnut_fitted', return_value=False), \
            patch('openpilot.common.hardware.HARDWARE.get_device_type', return_value='tizi'):
-        for value, mode in ((0, 'off'), (1, 'usb'), (2, 'ios'), (3, 'off'), (-1, 'off')):
+        for value, mode in ((0, 'off'), (1, 'usb'), (2, 'ios'), (3, 'wifi'), (4, 'off'), (-1, 'off')):
           with self.subTest(value=value):
             params.put('JetlinkMode', value, block=True)
             self.assertIs(type(params.get('JetlinkMode')), int)
             self.assertEqual(params.get('JetlinkMode'), value)
             self.assertEqual(FileParams(config.params_dir).get_int('JetlinkMode'), value)
             self.assertEqual(settings.mode(), mode)
-            self.assertEqual(jetlink_adapter.link_on(), value in (1, 2))
-            self.assertEqual(lifecycle.enabled(params), value in (1, 2))
+            self.assertEqual(jetlink_adapter.link_set(), mode != 'off')
+            self.assertEqual(jetlink_adapter.holds_port(), settings.holds_port())
+            self.assertEqual(lifecycle.enabled(params), mode != 'off')
         params.put('JetlinkMode', 1, block=True)
         Path(params.get_param_path('JetlinkMode')).write_bytes(b'corrupt')
         self.assertEqual(settings.mode(), 'off')

@@ -19,6 +19,11 @@ request has named, and publishes the answers:
   models  what to list, one entry per ONNX, in display order, with its folder
           and the catalog fields a list in sunnypilot's shape needs
 
+A ref may also carry `inputs`: for each graph input beyond
+the ones jetlink feeds itself (spec.ModelSpec.extra_input_names), the value
+comma's modeld gives it at that commit, read from its code by the index
+(behavior_cond: 1.0). The comma sends it when modeld has none of its own.
+
 The comma and the server each keep the last index that parsed, so both work
 offline with what they had, and neither looks anything up itself.
 
@@ -27,6 +32,7 @@ Stdlib only, and every network call takes an `opener` so tests stay offline.
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.request
 from dataclasses import dataclass, field
@@ -105,6 +111,9 @@ class ModelIndex:
   refs: dict[str, Pointer]         # every ref the index resolves, the listed ones included
   sizes: dict[str, int]            # every ONNX the index knows, by oid
   default: str | None = None       # the listed ref that runs with nothing picked
+  # ref -> {input name: the value comma's modeld gives it}, for refs whose ONNX
+  # takes inputs beyond jetlink's own
+  input_values: dict[str, dict[str, float]] = field(default_factory=dict, compare=False)
   # the listed models by their ONNX: one entry per ONNX, so one each
   by_oid: dict[str, IndexModel] = field(init=False, repr=False, compare=False)
 
@@ -116,6 +125,15 @@ class ModelIndex:
 
   def size(self, oid: str) -> int | None:
     return self.sizes.get(oid)
+
+  def values_for(self, ref: str | None, oid: str) -> dict[str, float] | None:
+    """The extra inputs' values for the ONNX `oid`: by the ref when it names
+    that ONNX, else by the model listed for it. None when the index has none."""
+    pointer = self.refs.get(ref) if ref else None
+    if pointer is not None and pointer.oid == oid and ref in self.input_values:
+      return self.input_values[ref]
+    listed = self.by_oid.get(oid)
+    return self.input_values.get(listed.ref) if listed is not None else None
 
   def listed(self, ref: str) -> IndexModel | None:
     """The listed model for a ref's ONNX: its own entry, or for a recompile of a
@@ -168,8 +186,22 @@ def parse_index(data) -> ModelIndex:
     refs[m.ref] = Pointer(m.oid, m.size)
   for p in refs.values():
     sizes.setdefault(p.oid, p.size)
+  values = {ref: v for ref, value in _items(data.get('refs')) if ref in refs and isinstance(value, dict) and (v := _values(value.get('inputs')))}
   default = data.get('default')
-  return ModelIndex(models=tuple(models.values()), refs=refs, sizes=sizes, default=default if default in models else None)
+  return ModelIndex(models=tuple(models.values()), refs=refs, sizes=sizes, default=default if default in models else None,
+                    input_values=values)
+
+
+def _values(value) -> dict[str, float] | None:
+  """An entry's `inputs`: names to finite numbers, or None for anything else."""
+  if not isinstance(value, dict) or not value:
+    return None
+  out = {}
+  for name, v in value.items():
+    if not isinstance(name, str) or not name or isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+      return None
+    out[name] = float(v)
+  return out
 
 
 def _items(value) -> list[tuple]:

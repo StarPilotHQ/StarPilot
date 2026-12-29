@@ -34,11 +34,13 @@ from jetlink.openpilot.settings import FileParams, Settings
 # the provisioning run's module. Named here and nowhere in the fork: the fork
 # names its adapter, and moving the run is jetlink's business alone
 WORKER = 'jetlink.openpilot.provision'
+# and the comma's own download of the pick, which runs onroad too
+FETCHER = 'jetlink.openpilot.fetch'
 
 
-def worker(config: OwnerConfig) -> list[str]:
-  """One provisioning run's argv, on this interpreter, over the fork's adapter."""
-  return [sys.executable, '-m', WORKER, '--adapter', config.adapter]
+def worker(config: OwnerConfig, module: str = WORKER) -> list[str]:
+  """One provisioning run's argv (or a fetch run's), on this interpreter, over the fork's adapter."""
+  return [sys.executable, '-m', module, '--adapter', config.adapter]
 
 
 def main(config: OwnerConfig) -> None:
@@ -46,7 +48,7 @@ def main(config: OwnerConfig) -> None:
   gadget.set_logger(comma_owner.logger(config.log_file))
   owner = comma_owner.Owner(worker(config), cwd=str(config.cwd), env=dict(config.env),
                             settings=Settings(FileParams(config.params_dir), config.keys),
-                            chestnut_ids=config.chestnut_ids)
+                            chestnut_ids=config.chestnut_ids, fetcher=worker(config, FETCHER))
   signal.signal(signal.SIGTERM, owner.request_stop)
   signal.signal(signal.SIGINT, owner.request_stop)
   owner.run()

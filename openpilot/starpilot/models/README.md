@@ -46,7 +46,7 @@ Paired inference is not integrated into modeld yet, so production reports `runti
 
 Jetlink is a separate remote model connection for comma 3X and comma 4. In Galaxy
 Model Manager, choose **Off**, **USB computer**, or **iPhone / iPad** while parked.
-Off is the default. USB covers supported Jetson, Mac, Linux, and Android hosts;
+Off is the default. USB covers supported Jetson, Mac, Windows, Linux, and Android hosts;
 iPhone uses the direct USB connection. Chestnut takes precedence when fitted.
 Wireless Android Auto can remain enabled.
 
