@@ -306,7 +306,7 @@ class Car(VehicleKeepalive):
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
         startup_requested = alpha_long_allowed
-        if candidate in (HYUNDAI_CAR.KIA_CARNIVAL_2025, HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN) and not REPLAY:
+        if candidate in (HYUNDAI_CAR.KIA_CARNIVAL_2025, HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN, HYUNDAI_CAR.KIA_SORENTO_2024) and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
           cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
@@ -1696,7 +1696,7 @@ class Car(VehicleKeepalive):
           self.publish_sendcan([], valid=False)
           return
         # The driver may have shifted out of Park during initialization. Leave factory ADAS untouched.
-        if (isinstance(classic, GenericHDA2Startup) and self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025 and
+        if (isinstance(classic, GenericHDA2Startup) and (classic.sorento or self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025) and
             (not CS.standstill or CS.gearShifter != car.CarState.GearShifter.park)):
           self.publish_sendcan([], valid=False)
           return
@@ -1709,7 +1709,7 @@ class Car(VehicleKeepalive):
           if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025:
             from openpilot.starpilot.car.hyundai import carnival_request_snapshot
             self.carnival_request = carnival_request_snapshot(CS, getattr(self, "_deferred_radar_can", None), request_ns)
-          cloudlog.error("Carnival takeover unconfirmed, waiting for factory cruise in Park")
+          cloudlog.error("HDA II takeover unconfirmed, waiting for factory cruise in Park")
           self.publish_sendcan([], valid=False)
           return
       elif mixed is not None and mixed.pending_target:
@@ -1963,7 +1963,7 @@ class Car(VehicleKeepalive):
           try:
             carnival_stock_hold().touch(mode=0o600)
           except OSError:
-            cloudlog.exception("Cannot hold Carnival on stock cruise for this ignition")
+            cloudlog.exception("Cannot hold HDA II on stock cruise for this ignition")
             owner.stock_monitor = None
           else:
             if getattr(self, "carnival_request", None):

@@ -6,8 +6,10 @@ from opendbc.car.hyundai.canfd_stock_aol import qualified_long
 
 
 def eligible(cp):
-  from opendbc.car.hyundai.values import CAR
-  # Genesis keeps its existing longitudinal controller.
+  from opendbc.car.hyundai.values import CAR, HyundaiFlags
+  # Petrol FBL6 uses the standard SCC sender, without direct EV acceleration.
+  if cp.carFingerprint == CAR.KIA_SORENTO_2024 and cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS and cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
+    return False
   return cp.carFingerprint not in (CAR.GENESIS_GV70_ELECTRIFIED_1ST_GEN, CAR.GENESIS_GV60_EV_1ST_GEN, CAR.KIA_CARNIVAL_2025,
                                     CAR.KIA_CARNIVAL_HEV_4TH_GEN) and qualified_long(cp)
 
