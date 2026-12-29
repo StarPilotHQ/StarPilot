@@ -49,6 +49,37 @@ def test_inventory_rejects_link(tmp_path):
     native.source_hash(tmp_path)
 
 
+@pytest.mark.parametrize("other", ["big", "randomizer", "laboratory", "jetlink", None])
+def test_small_nav_runs_natively_alone(tmp_path, monkeypatch, other):
+  prefs = {"small": "small-nav", "big": "other" if other == "big" else "", "randomizer": other == "randomizer"}
+  monkeypatch.setattr(manager, "preferences", lambda root: prefs)
+  monkeypatch.setattr(jetlink_adapter, "link_on", lambda: other == "jetlink")
+  monkeypatch.setattr(laboratory, "configuration", lambda root: {"enabled": other == "laboratory"})
+  assert native.native_driving(tmp_path) == (None if other else "small-nav")
+  assert not native.bundled_driving(tmp_path)
+
+
+def test_small_nav_catalog_row_is_pinned():
+  row = manager.catalog(Path("/nonexistent"))["small-nav"]
+  assert row["artifact_sha256"] == native.DOWNLOADED["small-nav"] and row["artifact_format"] == manager.NATIVE_ABI
+  for change in ({"artifact_sha256": "0" * 64}, {"id": "other"}, {"version": "v15"}):
+    with pytest.raises(manager.ModelError):
+      manager.validate_manifest({**manager.read_json(manager.CATALOG_PATH), "models": [{**row, **change}]})
+
+
+def test_native_graph_never_reaches_the_other_runtime(tmp_path, monkeypatch):
+  prefs = {**manager.preferences(tmp_path), "small": "small-nav"}
+  monkeypatch.setattr(manager, "preferences", lambda root: prefs)
+  monkeypatch.setattr(manager, "verified_artifact", lambda mid, *_: tmp_path / mid)
+  monkeypatch.setattr(manager, "shipped_default", lambda: tmp_path / "shipped")
+  chosen = manager.resolve_runtime(False, root=tmp_path)
+  assert (chosen.small_id, chosen.small_path) == (manager.DEFAULT_SMALL, tmp_path / "shipped")
+  offered = []
+  prefs["randomizer"] = True
+  manager.randomize_next_start(False, root=tmp_path, chooser=lambda ids: offered.extend(ids) or ids[0])
+  assert offered and "small-nav" not in offered
+
+
 @pytest.mark.parametrize("device,small,big,randomizer,legacy", [
   ("tizi", "chronos-1-1", "", False, True),
   ("mici", "chronos-1-1", "", False, False),

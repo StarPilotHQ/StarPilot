@@ -18,6 +18,9 @@ GENERATION = "v26"
 MANIFEST_VERSION = 29
 COMPILER_REVISION = "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf"
 ARTIFACT_ABI = "tinygrad_single_v1_arena"
+NATIVE_ABI = "tinygrad_native_de04bef6"  # compiled for the runtime the bundled models use
+SMALL_NAV = "small-nav"
+SMALL_NAV_SHA256 = "7896bfb55abc03a9627a70b8884cfd2b989d75aabe092195a22c60270bd73ff2"
 CATALOG_PATH = Path(__file__).with_name("catalog-v26.json")
 
 

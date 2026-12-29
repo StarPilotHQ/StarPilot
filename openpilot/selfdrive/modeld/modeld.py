@@ -393,7 +393,8 @@ def main(demo=False):
   recovery_small_only = os.getenv("STARPILOT_MODELD_RECOVERY_SMALL_ONLY") == "1"
   if NATIVE_SMALL:
     from openpilot.starpilot.models.manager import RuntimeSelection
-    selection = RuntimeSelection(small_id=DEFAULT_SMALL, small_version='v16', big_id='', allow_big=False)
+    native_id = DEFAULT_SMALL if native.selected_driving() == 'scarab' else native.selected_driving()
+    selection = RuntimeSelection(small_id=native_id, small_version='v16', big_id='', allow_big=False)
   else:
     selection = resolve_runtime(chestnut_available=chestnut_available and not recovery_small_only, randomize=not recovery_small_only)
   requested_model_id = requested_runtime_id(chestnut_available)
@@ -469,7 +470,12 @@ def main(demo=False):
   def load_small():
     if NATIVE_SMALL:
       from openpilot.starpilot.models.runtime_bridge.baked import driving
-      return (*driving(cam_w, cam_h), False)
+      if selection.small_id != DEFAULT_SMALL:
+        try:
+          return (*driving(cam_w, cam_h, selection.small_id), False)
+        except Exception:
+          cloudlog.exception("selected small model load failed, using bundled Scarab")
+      return (*driving(cam_w, cam_h), selection.small_id != DEFAULT_SMALL)
     if selection.small_path is not None:
       try:
         selected, prepared = load_verified_model(cam_w, cam_h,
@@ -688,7 +694,8 @@ def main(demo=False):
       model_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
       has_wide_camera = use_extra_client or main_wide_camera
       extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
-      model_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True).astype(np.float32)
+      model_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True,
+                                              getattr(model, 'wide_calib', None)).astype(np.float32)
       for running in (model, small_model):
         if isinstance(running, ChronosModelState):
           running.light_transform = light_warp_matrix(device_from_calib_euler, main_intrinsics)

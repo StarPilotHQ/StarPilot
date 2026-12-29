@@ -1,4 +1,5 @@
 """Renders the route map and next maneuver that navigation-aware driving models take as inputs."""
+import math
 import os
 import time
 from contextlib import closing, suppress
@@ -13,12 +14,15 @@ from openpilot.selfdrive.navigation.renderer import MapRenderer
 from openpilot.selfdrive.navigation.route import RouteTracker, local_meters, nearest_segment
 from openpilot.starpilot.gps.source import GPS_SERVICES
 from openpilot.starpilot.models.receipt import read_receipt
+from openpilot.starpilot.models.catalog import SMALL_NAV
 from openpilot.starpilot.navigation import nav_log, nav_model_feed as feed
+from openpilot.starpilot.navigation.around_car_feed import AroundCar, Motion
 from openpilot.starpilot.navigation.drawn_route import DrawnRoute, move
 from openpilot.starpilot.navigation.nav_maps import open_maps
 from openpilot.starpilot.navigation.runtime import location
 from openpilot.starpilot.navigation.wire import is_phone_navigation, navigation_state
 
+AROUND_CAR_EVERY = 2  # updates; the small model's map is drawn at 5 Hz, as comma does
 RATE_HZ = 10.  # a map takes about 60 ms to draw on a comma four
 MODEL_CHECK_NS = 2_000_000_000
 MAP_AGE_NS = 1_500_000_000  # the road map publishes several times a second
@@ -101,9 +105,13 @@ def junctions_ahead(sm, now_ns: int):
   return sm['mapdOut'].navigationBranches
 
 
-def nav_model_loaded() -> bool:
+def loaded_nav_model() -> str | None:
   load = read_receipt()
-  return load is not None and load.model_id in feed.NAV_MODELS
+  return load.model_id if load is not None and load.model_id in feed.NAV_MODELS else None
+
+
+def nav_model_loaded() -> bool:
+  return loaded_nav_model() is not None
 
 
 def turn_ceilings(params):
@@ -145,16 +153,18 @@ def main():
     time.sleep(30)
 
   with closing(downloaded) as archive:
-    maps = MapFeed(MapRenderer(archive))
+    renderer = MapRenderer(archive)
+    maps = MapFeed(renderer)
+    around, motion, updates = AroundCar(renderer), Motion(), 0
     sock = messaging.pub_sock(feed.ENDPOINT)
-    sm = messaging.SubMaster([*GPS_SERVICES, 'mapdOut'])
+    sm = messaging.SubMaster([*GPS_SERVICES, 'mapdOut', 'carState', 'deviceMotion'])
     seen = notes = recorder = None
     with suppress(Exception):
       seen = messaging.SubMaster(['starpilotNavigation', *LOG_SERVICES])
       notes = messaging.sub_sock(feed.APPLIED)
       recorder = nav_log.Recorder(ceiling=turn_ceilings(Params()))
     rate = Ratekeeper(RATE_HZ, print_delay_threshold=None)
-    nav, wanted, checked, state = None, False, 0, None
+    nav, wanted, checked, state = None, None, 0, None
     while True:
       sm.update(0)
       if sm.updated['starpilotNavigation']:
@@ -163,21 +173,33 @@ def main():
       sent = (False, False)
       try:
         if now_ns - checked >= MODEL_CHECK_NS:
-          wanted, checked = nav_model_loaded(), now_ns
-        if wanted and nav is not None and sm.valid['starpilotNavigation'] and sm.alive['starpilotNavigation']:
+          wanted, checked = loaded_nav_model(), now_ns
+        if wanted == SMALL_NAV:
+          turning = sm['deviceMotion'].angularVelocityDevice
+          reverse = sm['carState'].gearShifter == 'reverse'
+          motion.update(0. if reverse else sm['carState'].vEgo, math.degrees(turning.z) if turning.valid else 0.)
+          updates += 1
+        if wanted == SMALL_NAV and updates % AROUND_CAR_EVERY:
+          sent = state[1:] if state is not None else sent
+        elif wanted and nav is not None and sm.valid['starpilotNavigation'] and sm.alive['starpilotNavigation']:
           began = time.monotonic()
-          packet = maps.packet(nav, location(sm, now_ns), now_ns, junctions_ahead(sm, now_ns))
+          fix = location(sm, now_ns)
+          if wanted == SMALL_NAV:
+            packet = feed.encode_around_car(now_ns, None if reverse else around.draw(nav, fix, motion, now_ns))
+          else:
+            packet = maps.packet(nav, fix, now_ns, junctions_ahead(sm, now_ns))
           sock.send(packet)
           sent = feed.HEADER.unpack_from(packet)[1:]
           if recorder is not None:
-            recorder.packet(*sent, (time.monotonic() - began) * 1e3, maps.tracker is None)
+            recorder.packet(*sent, (time.monotonic() - began) * 1e3, (around if wanted == SMALL_NAV else maps).tracker is None)
         else:
           maps.update_route(None)
+          around.reset([])
       except Exception:
         time.sleep(1)
       if (wanted, *sent) != state:
         state = (wanted, *sent)
-        cloudlog.event('nav model inputs', model=wanted, map=sent[0], maneuver=sent[1], command=maps.command)
+        cloudlog.event('nav model inputs', model=wanted is not None, map=sent[0], maneuver=sent[1], command=maps.command)
       if wanted and recorder is not None:
         with suppress(Exception):
           seen.update(0)

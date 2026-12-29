@@ -19,7 +19,7 @@ def bind(jit, **kwargs):
 def allocate_inputs(specs):
   tensors = {}
   for name, (shape, dtype, device) in specs.items():
-    if device != 'QCOM' or dtype not in ('uint8', 'float32'):
+    if device != 'QCOM' or dtype not in ('uint8', 'float16', 'float32'):
       raise ValueError("Unsupported baked input")
     size = int(np.prod(shape)) * np.dtype(dtype).itemsize
     buffer = Buffer(device, size, initial_value=bytes(size))

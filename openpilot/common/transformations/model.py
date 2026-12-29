@@ -61,9 +61,17 @@ medmodel_frame_from_bigmodel_frame = np.dot(medmodel_intrinsics, np.linalg.inv(b
 calib_from_medmodel = np.linalg.inv(medmodel_frame_from_calib_frame[:, :3])
 calib_from_sbigmodel = np.linalg.inv(sbigmodel_frame_from_calib_frame[:, :3])
 
+
+def calib_from_wide_framing(fl: float, cy: float) -> np.ndarray:
+  """The wide camera input of a model trained with its own focal length and vertical center."""
+  intrinsics = np.array([[fl, 0.0, 0.5 * SBIGMODEL_INPUT_SIZE[0]], [0.0, fl, cy], [0.0, 0.0, 1.0]])
+  return np.linalg.inv((intrinsics @ get_view_frame_from_calib_frame(0, 0, 0, 0))[:, :3])
+
+
 # This function is verified to give similar results to xx.uncommon.utils.transform_img
-def get_warp_matrix(device_from_calib_euler: np.ndarray, intrinsics: np.ndarray, bigmodel_frame: bool = False) -> np.ndarray:
-  calib_from_model = calib_from_sbigmodel if bigmodel_frame else calib_from_medmodel
+def get_warp_matrix(device_from_calib_euler: np.ndarray, intrinsics: np.ndarray, bigmodel_frame: bool = False,
+                    wide_calib: np.ndarray | None = None) -> np.ndarray:
+  calib_from_model = calib_from_medmodel if not bigmodel_frame else calib_from_sbigmodel if wide_calib is None else wide_calib
   device_from_calib = rot_from_euler(device_from_calib_euler)
   camera_from_calib = intrinsics @ view_frame_from_device_frame @ device_from_calib
   warp_matrix: np.ndarray = camera_from_calib @ calib_from_model

@@ -14,6 +14,9 @@ COMMANDS = 46
 HEADER = struct.Struct('<Q??6x')  # monotonic ns, map valid, maneuver valid
 VECTOR_BYTES = (COMMANDS + 1) * 4
 PACKET_SIZE = HEADER.size + VECTOR_BYTES + SIZE * SIZE
+AROUND_CAR_SHAPE = (3, SIZE, SIZE)
+AROUND_CAR_NUMBERS = 45
+AROUND_CAR_PACKET_SIZE = HEADER.size + AROUND_CAR_NUMBERS * 4 + 3 * SIZE * SIZE
 MAP_AGE_NS = 500_000_000
 APPLIED = 'navModelApplied'
 APPLIED_HEADER = struct.Struct('<Q?H')  # monotonic ns of the model frame, map given to it, age of that map in ms
@@ -89,6 +92,24 @@ def decode(packet: bytes | None, now_ns: int) -> tuple[np.ndarray | None, np.nda
   return image if map_valid else None, vector if vector_valid else None
 
 
+def encode_around_car(stamp_ns: int, drawn: tuple[np.ndarray, np.ndarray] | None) -> bytes:
+  if drawn is None:
+    return HEADER.pack(stamp_ns, False, False) + bytes(AROUND_CAR_PACKET_SIZE - HEADER.size)
+  picture, numbers = drawn
+  return HEADER.pack(stamp_ns, True, True) + numbers.astype('<f4', copy=False).tobytes() + picture.tobytes()
+
+
+def decode_around_car(packet: bytes | None, now_ns: int) -> tuple[np.ndarray | None, np.ndarray | None]:
+  """(picture, numbers), both or neither."""
+  if packet is None or len(packet) != AROUND_CAR_PACKET_SIZE:
+    return None, None
+  stamp, valid, _ = HEADER.unpack_from(packet)
+  numbers = np.frombuffer(packet, '<f4', count=AROUND_CAR_NUMBERS, offset=HEADER.size)
+  if not valid or not 0 <= now_ns - stamp <= MAP_AGE_NS or not np.isfinite(numbers).all():
+    return None, None
+  return np.frombuffer(packet, np.uint8, offset=HEADER.size + AROUND_CAR_NUMBERS * 4).reshape(AROUND_CAR_SHAPE), numbers
+
+
 class ModelFeed:
   """modeld's side: the latest packet, applied to a model's nav inputs every frame."""
 
@@ -120,7 +141,8 @@ class ModelFeed:
     if packet is not None:
       self.packet = packet
     now_ns = time.monotonic_ns() if now_ns is None else now_ns
-    image, vector = decode(self.packet, now_ns)
+    around_car = np.shape(model.npy['nav_map'])[-3:] == AROUND_CAR_SHAPE
+    image, vector = (decode_around_car if around_car else decode)(self.packet, now_ns)
     inputs['nav_map'] = 0. if image is None else image
     inputs['navigation'] = 0. if vector is None else vector
     if image is not None:

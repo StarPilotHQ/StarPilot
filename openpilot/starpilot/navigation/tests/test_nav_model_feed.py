@@ -351,3 +351,19 @@ def test_draws_only_for_a_loaded_nav_model(monkeypatch):
     monkeypatch.setattr(navmapd, 'read_receipt', lambda load=load: load)
     assert navmapd.nav_model_loaded() is expected
   assert 'navmapd' in ANCILLARY_PROCESSES
+
+
+def test_small_nav_needs_no_chestnut(monkeypatch):
+  from openpilot.common.params import Params
+  from openpilot.starpilot.models import receipt
+  from openpilot.system.manager.process_config import nav_model
+  params = Params()
+  params.put_bool(feed.PARAM, True, block=True)
+  params.put_bool('ChestnutActive', False, block=True)
+  for model_id, expected in (('small-nav', True), ('ch3', False)):
+    monkeypatch.setattr(receipt, 'read_receipt', lambda model_id=model_id: NS(model_id=model_id))
+    assert nav_model(True, params, None) is expected
+  monkeypatch.setattr(receipt, 'read_receipt', lambda: NS(model_id='small-nav'))
+  assert not nav_model(False, params, None)
+  params.put_bool(feed.PARAM, False, block=True)
+  assert not nav_model(True, params, None)

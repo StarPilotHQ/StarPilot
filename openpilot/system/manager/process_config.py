@@ -92,12 +92,20 @@ def vision_slc_development(started: bool, params: Params, CP: car.CarParams) -> 
   return started and (feature_enabled(params, CP, 'vision', os.environ) or feature_enabled(params, CP, 'vision_stop', os.environ))
 
 
+def small_nav_loaded() -> bool:
+  from openpilot.starpilot.models.catalog import SMALL_NAV
+  from openpilot.starpilot.models.receipt import read_receipt
+
+  load = read_receipt()
+  return load is not None and load.model_id == SMALL_NAV
+
+
 def nav_model(started: bool, params: Params, CP: car.CarParams) -> bool:
-  if not started or not params.get_bool("ChestnutActive"):
+  if not started:
     return False
   from openpilot.starpilot.navigation.nav_model_feed import enabled
 
-  return enabled(params)
+  return enabled(params) and (params.get_bool("ChestnutActive") or small_nav_loaded())
 
 
 def galaxy_local(started: bool, params: Params, CP: car.CarParams) -> bool:

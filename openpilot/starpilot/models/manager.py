@@ -27,7 +27,8 @@ from openpilot.starpilot.models.jetlink_catalog import MAX_INDEX, JetlinkCatalog
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, catalog_identities, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, NATIVE_ABI, RETIRED_CRUMBLY_SHA256, SMALL_NAV, SMALL_NAV_SHA256,
+  _document_identity, catalog_identities, model_entries,
 )
 from openpilot.starpilot.models import zerog_models
 
@@ -170,9 +171,12 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
                       not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
                       artifact.get("artifact_format") == ROAD_CONTEXT_FORMAT and type(size) is int and
                       sum(WARP_PART_SIZES) < size <= sum(WARP_PART_SIZES) + 512 * 1024**2)
+      native = (model_id == SMALL_NAV and artifact is entry and not variants and not runtime_artifacts and
+                entry["version"] == "v16" and not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
+                artifact.get("artifact_format") == NATIVE_ABI and artifact["artifact_sha256"] == SMALL_NAV_SHA256)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          (not (chronos or road_context) and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
+          (not (chronos or road_context or native) and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
@@ -359,7 +363,8 @@ def randomize_next_start(chestnut_available: bool, *, root: Path = ROOT, chooser
     blocked = set(prefs["blacklistedModels"])
     nav = nav_models_enabled()
     choices = [mid for mid in entries if mid not in blocked and (nav or mid not in NAV_MODELS) and
-               entries[mid].get("uses_external_gpu", False) == (profile == "big") and verified_artifact(mid, entries, root) is not None]
+               entries[mid].get("uses_external_gpu", False) == (profile == "big") and
+               entries[mid].get("artifact_format") != NATIVE_ABI and verified_artifact(mid, entries, root) is not None]
     if profile == "small" and DEFAULT_SMALL not in blocked and DEFAULT_SMALL not in choices and shipped_default() is not None:
       choices.append(DEFAULT_SMALL)
     alternatives = [mid for mid in choices if mid != prefs[profile]]
@@ -375,7 +380,9 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
   # An older cached catalog and download must not take precedence over the
   # bundled rebuild of the same Crumbly model.
   retired_crumbly = small == DEFAULT_SMALL and entries[small].get("artifact_sha256") in RETIRED_CRUMBLY_SHA256
-  small_path = None if retired_crumbly else verified_artifact(small, entries, root)
+  # Only modeld's native start can run a native graph; with a big model or Model Lab the small one is Scarab.
+  native = entries.get(small, {}).get("artifact_format") == NATIVE_ABI
+  small_path = None if retired_crumbly or native else verified_artifact(small, entries, root)
   shipped = small == DEFAULT_SMALL and small_path is None
   if shipped:
     small_path = shipped_default()

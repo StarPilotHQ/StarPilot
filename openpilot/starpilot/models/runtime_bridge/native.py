@@ -7,6 +7,7 @@ import importlib.machinery
 from pathlib import Path
 import sys
 
+from openpilot.starpilot.models.catalog import SMALL_NAV, SMALL_NAV_SHA256
 from openpilot.starpilot.models.runtime_bridge import bootstrap, runtime
 
 REVISION = 'de04bef64717e64cbc1eb4cece95312c40bc61fc'
@@ -19,8 +20,11 @@ ARTIFACTS = {
   'dm': ('monitoring', '104e523b14daf45e0c721e18e1d2229ab6466c0c640d6f52bf3084f7d38a7eae'),
   'scarab': ('driving', 'd2db01e863570444467dc92cb4f62487544e010ebd57706b50789930e3c5cc30'),
 }
+# Downloaded graphs for this runtime, by catalog id. The digest is the published artifact's.
+DOWNLOADED = {SMALL_NAV: SMALL_NAV_SHA256}
 _role = None
 _guard = None
+_driving = 'scarab'
 
 
 class _VerifiedSource(importlib.machinery.SourceFileLoader):
@@ -82,18 +86,24 @@ def load(name: str):
   import pickle
   import struct
 
-  if _role is None or ARTIFACTS[name][0] != _role:
+  role, expected = ('driving', DOWNLOADED[name]) if name in DOWNLOADED else ARTIFACTS[name]
+  if _role is None or role != _role:
     raise ValueError("Wrong model role")
-  path = Path(__file__).resolve().parent / 'graphs' / (name + '.pkl')
+  if name in DOWNLOADED:
+    from openpilot.starpilot.models.manager import ROOT, artifact_path
+
+    path = artifact_path(name, ROOT)
+  else:
+    path = Path(__file__).resolve().parent / 'graphs' / (name + '.pkl')
   if name == 'scarab':
     from openpilot.common.file_chunker import materialize_file_chunked
 
-    path = materialize_file_chunked(path, expected_sha256=ARTIFACTS[name][1])
+    path = materialize_file_chunked(path, expected_sha256=expected)
   bootstrap._plain_path(path)
   identity = artifact_identity(path)
   data = path.read_bytes()
   digest = hashlib.sha256(data).hexdigest()
-  if digest != ARTIFACTS[name][1] or artifact_identity(path) != identity:
+  if digest != expected or artifact_identity(path) != identity:
     raise ValueError("Native artifact digest mismatch")
   end = 8 + struct.unpack_from('<q', data)[0]
   if not 8 < end <= len(data):
@@ -115,21 +125,34 @@ def load(name: str):
   return GraphReader(io.BytesIO(data[8:end])).load(), PreparedArtifact(identity, digest)
 
 
-def bundled_driving(root) -> bool:
+def selected_driving() -> str:
+  """The graph this driving process was started for."""
+  return _driving
+
+
+def native_driving(root) -> str | None:
+  """The native graph for the saved selection, or None when it needs the other runtime."""
   from openpilot.starpilot.models import jetlink_adapter, laboratory, manager
 
   # Fixed Scarab always uses the pinned native graph, even with an old ch3 download on disk.
   prefs = manager.preferences(root)
-  return (
-    prefs['small'] == manager.DEFAULT_SMALL
+  if not (
+    prefs['small'] in (manager.DEFAULT_SMALL, *DOWNLOADED)
     and not prefs['big']
     and not prefs['randomizer']
     and not jetlink_adapter.link_on()
     and not laboratory.configuration(root)['enabled']
-  )
+  ):
+    return None
+  return 'scarab' if prefs['small'] == manager.DEFAULT_SMALL else prefs['small']
+
+
+def bundled_driving(root) -> bool:
+  return native_driving(root) == 'scarab'
 
 
 def prepare(role: str) -> bool:
+  global _driving
   from openpilot.common.hardware import AGNOS, HARDWARE
 
   if not AGNOS or runtime.selected_legacy():
@@ -142,9 +165,11 @@ def prepare(role: str) -> bool:
   if role == 'driving':
     from openpilot.starpilot.models.manager import ROOT
 
-    if not bundled_driving(ROOT):
+    selected = native_driving(ROOT)
+    if selected is None:
       runtime.prepare(role)
       return False
+    _driving = selected
   elif role == 'monitoring' and HARDWARE.get_device_type() == 'tizi':
     from openpilot.starpilot.models.manager import preferences
 

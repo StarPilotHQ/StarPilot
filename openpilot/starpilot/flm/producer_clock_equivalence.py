@@ -18,7 +18,7 @@ PRODUCER_SOURCE_HASHES = (
   ('openpilot', 'system/camerad/cameras/spectra.cc', '4fa26c17f0fb792a4ab6815657beccddee1d641faa2fd02e5aa7393f717a2f3a'),
   ('openpilot', 'system/camerad/cameras/camera_qcom2.cc', 'b34c24c9984a0ac086f7b961cb7ff09d0501231da50aaad0e676bb3dc3f2edd9'),
   ('openpilot', 'system/camerad/cameras/camera_common.cc', 'bd9a416a6ee21047b4deec6df04276d8717cd92fe14de43f3e9daff86b62bb8f'),
-  ('openpilot', 'selfdrive/modeld/modeld.py', 'ff81063ef7d473e322a56d81a585dd770ce2712bb8a2c8d5ec8cd3084cc037d3'),
+  ('openpilot', 'selfdrive/modeld/modeld.py', 'fe3599cde023509620b4477c59cd6beb916ebc6fbc813e0f319445d59e3313fa'),
   ('openpilot', 'starpilot/car/tesla/model_smoothing.py', '461c63d648c5e132fb9fa22b3c488c18e2b3b27544a9ec00a4c334e0803e6346'),
   ('openpilot', 'starpilot/car/gm/model_smoothing.py', '1511413c76c32c815b83bb02f3454f743e046a09b8b654187fed3e1042d6949f'),
   ('openpilot', 'starpilot/car/volkswagen/model_smoothing.py', 'c56e767e5308ea27a07ec023f32a4d6a546e365e32e158aa78a4af04e211ad12'),
