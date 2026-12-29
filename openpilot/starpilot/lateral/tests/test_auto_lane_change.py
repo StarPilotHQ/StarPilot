@@ -143,7 +143,7 @@ class TestAutoLaneChange(unittest.TestCase):
     sm, frame = submaster(now), model()
     self.assertTrue(auto_evidence(sm, frame, 1, 3.0, now_mono_ns=now, now_boot_ns=10_050_000_000, model_valid=True, vehicle_capable=True))
     frame.laneLineProbs[3] = 0.2
-    self.assertTrue(auto_evidence(sm, frame, 1, 3.0, now_mono_ns=now, now_boot_ns=10_050_000_000, model_valid=True, vehicle_capable=True))
+    self.assertFalse(auto_evidence(sm, frame, 1, 3.0, now_mono_ns=now, now_boot_ns=10_050_000_000, model_valid=True, vehicle_capable=True))
     frame.laneLineProbs[3] = 0.95
     sm.values["carControl"].enabled = False
     self.assertTrue(auto_evidence(sm, frame, 1, 3.0, now_mono_ns=now, now_boot_ns=10_050_000_000, model_valid=True, vehicle_capable=True))
@@ -209,24 +209,64 @@ class TestAutoLaneChange(unittest.TestCase):
       with self.subTest(direction=direction):
         frame.roadEdges[edge] = line(y)
         self.assertFalse(adjacent_lane_available(frame, direction, 3.0))
-        self.assertTrue(adjacent_lane_available(frame, direction, 0.0))
+        self.assertFalse(adjacent_lane_available(frame, direction, 0.0))
     self.assertFalse(adjacent_lane_available(frame, 0, 0.0))
     self.assertFalse(adjacent_lane_available(frame, -1, -0.1))
     self.assertFalse(adjacent_lane_available(frame, -1, 4.573))
 
-  def test_unseen_far_line_needs_room_for_the_car_up_to_the_road_edge(self):
+  def test_unseen_far_line_cannot_be_replaced_by_pavement(self):
     shoulder = model()
     shoulder.laneLines[3], shoulder.roadEdges[1], shoulder.laneLineProbs[3] = line(3.6), line(3.9), 0.0
     self.assertFalse(adjacent_lane_available(shoulder, 1, 1.2192))
-    self.assertTrue(adjacent_lane_available(shoulder, 1, 0.0))
+    self.assertFalse(adjacent_lane_available(shoulder, 1, 0.0))
     shoulder.laneLineProbs[3] = 0.9
     self.assertTrue(adjacent_lane_available(shoulder, 1, 1.2192))
     opening = model()
     opening.laneLines[3], opening.roadEdges[1], opening.laneLineProbs[3] = line(4.4), line(4.5), 0.0
-    self.assertTrue(adjacent_lane_available(opening, 1, 1.2192))
+    self.assertFalse(adjacent_lane_available(opening, 1, 1.2192))
     mirrored = model()
     mirrored.laneLines[0], mirrored.roadEdges[0], mirrored.laneLineProbs[0] = line(-3.6), line(-3.9), 0.0
     self.assertFalse(adjacent_lane_available(mirrored, -1, 1.2192))
+
+  def test_wide_shoulder_requires_two_confident_ordered_markings(self):
+    for direction, inner, outer, edge in ((-1, 1, 0, 0), (1, 2, 3, 1)):
+      for minimum in (0., 2.7432):
+        frame = model()
+        frame.roadEdges[edge] = line(direction * 10.)
+        for index in (inner, outer):
+          frame.laneLineProbs[index] = .69
+          self.assertEqual(adjacent_lane_evidence(frame, direction, minimum), LaneEvidence.UNAVAILABLE)
+          frame.laneLineProbs[index] = .95
+        self.assertTrue(adjacent_lane_available(frame, direction, minimum))
+        frame.laneLines[outer] = line(-direction * 5.5)
+        self.assertFalse(adjacent_lane_available(frame, direction, minimum))
+        frame.laneLines[outer] = line(direction * 5.5)
+        frame.roadEdges[edge].y[8] = direction * 3.
+        self.assertFalse(adjacent_lane_available(frame, direction, minimum))
+
+  def test_uncertain_lane_resets_auto_delay_but_allows_a_clear_manual_nudge(self):
+    from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+    from openpilot.starpilot.lateral.tests.test_lane_change_floor import state
+    helper = DesireHelper(LaneChangePolicy(auto_lane_change=True, auto_delay_s=.2, minimum_lane_width_m=0.))
+    frame = model()
+    def step(nudge=False, blind=False):
+      car = state(25., torque=nudge)
+      car.leftBlindspot = blind
+      evidence = adjacent_lane_evidence(frame, -1, 0.)
+      helper.update(car, True, 1., engaged=True, auto_evidence=evidence == LaneEvidence.AVAILABLE,
+                    width_dip=evidence == LaneEvidence.WIDTH_DIP)
+    for _ in range(4):
+      step()
+    self.assertGreater(helper.pre_lane_change_timer, 0.)
+    frame.laneLineProbs[0] = .1
+    for _ in range(10):
+      step()
+    self.assertEqual(helper.pre_lane_change_timer, 0.)
+    step(nudge=True, blind=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    step()
+    step(nudge=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
 
   def test_width_geometry_rejects_malformed_coordinates_and_metadata(self):
     for defect in ("nan", "infinite", "short", "reversed_x", "missing_edge", "bad_probability", "negative_std"):
