@@ -33,6 +33,7 @@ class Adjustment:
     self.retried = False
     self.identity = None
     self.last_action = 0
+    self.deadline = 0
     self.map_resume_until = 0
     self.expected = 0
     self.previous = 0
@@ -56,6 +57,10 @@ class Adjustment:
         self.identity = None
         return None
       self.identity = identity
+      self.deadline = action + self.adjustment_ns
+      # At 21–22 frames per step, 50 km/h takes over ten seconds even without retries.
+      if self.retry_missed_step:
+        self.deadline = action + max(self.adjustment_ns, min(15_000_000_000, abs(target - speed) * 300_000_000))
       self.expected = speed
       self.previous = speed
       self.awaiting = False
@@ -63,7 +68,7 @@ class Adjustment:
     elif self.identity != identity:
       self.identity = None
       return None
-    if now > self.last_action + self.adjustment_ns or speed not in (self.expected, self.previous):
+    if now > self.deadline or speed not in (self.expected, self.previous):
       self.identity = None
       return None
     expired = self.awaiting and now > self.sent_at + ACK_NS
@@ -149,8 +154,14 @@ class Adjustment:
           limit.hasPending or not limit.hasAccepted):
         self.identity = None
       self.map_resume_until = 0
+    # The dash can confirm a map limit before SCC acknowledges the last press.
+    # Only transfer an existing automatic transaction, and pin the new dash episode.
+    handoff = (self.retry_missed_step and self.identity is not None and limit is not None and
+               limit.acceptedSource == Source.MAP and limit.source == Source.DASHBOARD and
+               not wheel_action and limit.acceptedMonoTime == self.last_action and
+               limit.hasAccepted and limit.hasCeiling and not limit.hasPending and not limit.driverOverrideActive)
     if (limit is not None and limit.hasAcceptedAdjustedLimit and limit.hasPresentationAdjustedLimit and not limit.acceptedIsPreview and
-        not limit.upcomingBoundaryId and limit.acceptedSource == limit.source and str(limit.source) != Source.ONLINE and
+        not limit.upcomingBoundaryId and (limit.acceptedSource == limit.source or handoff) and str(limit.source) != Source.ONLINE and
         (str(limit.source) != Source.VISION or 0 < limit.sourceObservedMonoTime <= now <= limit.sourceValidUntilMonoTime) and
         abs(limit.acceptedAdjustedLimit - limit.presentationAdjustedLimit) <= 0.02 and
         abs(limit.acceptedSpeedLimit - limit.speedLimit) <= 0.02 and
@@ -161,7 +172,13 @@ class Adjustment:
           max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
         identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
                     str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
-        if self.retry_missed_step and limit.source == Source.MAP:
+        if handoff:
+          prior = (str(limit.sessionId), int(limit.acceptedMonoTime), str(Source.MAP), 0, '',
+                   card.slc_source_floor_ns, state.is_metric, target, limit.acceptedSpeedLimit, limit.acceptedAdjustedLimit)
+          identity += (limit.acceptedSpeedLimit, limit.acceptedAdjustedLimit)
+          if self.identity == prior:
+            self.identity = identity
+        elif self.retry_missed_step and limit.source == Source.MAP:
           identity += (limit.acceptedSpeedLimit, limit.acceptedAdjustedLimit)
     send_window = now - button_ns <= BUTTON_SEND_AGE_NS
     if self.retry_missed_step:

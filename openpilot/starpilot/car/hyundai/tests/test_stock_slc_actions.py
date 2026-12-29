@@ -86,7 +86,7 @@ def test_factory_cruise_buttons_cannot_adopt_and_another_button_can(tmp_path):
   owner = SimpleNamespace(vehicle_params=lambda: car_params(True), params=params, configuration_vehicle=lambda: False,
                           configuration_longitudinal=lambda: False, longitudinal_available=lambda: False)
   feature = WheelFeature(owner)
-  policy = SimpleNamespace(settings_supported=False, fixed_cruise_buttons=False, lkas_button_supported=True,
+  policy = SimpleNamespace(settings_supported=False, runtime_supported=False, fixed_cruise_buttons=False, lkas_button_supported=True,
                            auxiliary_lkas_supported=False, distance_pause_only=False)
   with mock.patch.object(feature, '_policy', return_value=policy):
     for key in wheel_actions.FACTORY_CRUISE_KEYS:
@@ -278,3 +278,99 @@ def test_map_gap_never_sends_until_same_action_is_revalidated(interruption):
   assert (msg is not None) == (interruption == 'brief')
   if msg:
     assert msg[1][2] == Buttons.RES_ACCEL
+
+
+@pytest.mark.parametrize('interruption', ['none', 'pending', 'brake', 'gas', 'cancel', 'manual', 'override', 'disabled', 'other_car',
+                                          'expired', 'session', 'changed', 'floor', 'episode', 'unconfirmed', 'different_limit'])
+def test_ioniq_5_map_to_dashboard_during_retry(interruption):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, False)
+  a = Adjustment(retry_missed_step=interruption != 'other_car')
+  limit = card.sm['slcState']
+  limit.hasAccepted, limit.hasPending, limit.driverOverrideActive = True, False, False
+  limit.speedLimit = limit.acceptedSpeedLimit = limit.presentationAdjustedLimit = limit.acceptedAdjustedLimit = 100 / 3.6
+  pack = card.CI.CC.packer
+  parser = card.CI.can_parsers[Bus.pt]
+
+  counters = iter((8, 9, 10, 11))
+  def update(ms, speed):
+    now = start + ms * 1_000_000
+    card.CI.CC.frame = ms // 10
+    card.sm = Subscriptions(now, limit)
+    limit.frameMonoTime = now
+    parser.update([(now, [pack.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': speed}),
+                          pack.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': next(counters)}),
+                          pack.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0})])])
+    return a.update(card, cs, cc, now)
+
+  assert update(0, 50)[1][2] == Buttons.RES_ACCEL
+  if interruption == 'other_car':
+    assert update(70, 51) is None
+  else:
+    assert update(460, 50)[1][2] == Buttons.RES_ACCEL
+  limit.source, limit.sourceProducerSessionId, limit.sourceEpisode = 'dashboard', 'card', 6
+  limit.sourceObservedMonoTime = start + 480_000_000
+  limit.sourceValidUntilMonoTime = start + (600_000_000 if interruption == 'expired' else 1_480_000_000)
+  if interruption == 'different_limit':
+    limit.speedLimit = limit.presentationAdjustedLimit = 90 / 3.6
+  obs = SimpleNamespace(status='valid', episode=6, observed_ns=limit.sourceObservedMonoTime,
+                        valid_until_ns=limit.sourceValidUntilMonoTime, speed_mps=limit.speedLimit)
+  card.CI.CS.dashboard_limit = SimpleNamespace(observation=obs)
+  assert update(500, 51 if interruption == 'other_car' else 50) is None
+  limit.hasPending = interruption == 'pending'
+  limit.driverOverrideActive = interruption == 'override'
+  limit.hasCeiling = interruption != 'unconfirmed'
+  cs.brakePressed = interruption == 'brake'
+  cs.gasPressed = interruption == 'gas'
+  cc.cruiseControl.cancel = interruption == 'cancel'
+  card.slc_control_enabled = interruption != 'disabled'
+  if interruption == 'episode':
+    limit.sourceEpisode = obs.episode = 7
+  if interruption == 'session':
+    limit.sessionId = 'different'
+  if interruption == 'changed':
+    limit.acceptedMonoTime += 1
+  if interruption == 'floor':
+    card.slc_source_floor_ns += 1
+  msg = update(700, 55 if interruption == 'manual' else 51)
+  assert (msg is not None) == (interruption == 'none')
+  if msg:
+    assert msg[1][2] == Buttons.RES_ACCEL
+    assert a.last_action == start
+
+
+@pytest.mark.parametrize('initial,target,button', [(50, 100, Buttons.RES_ACCEL), (100, 50, Buttons.SET_DECEL)])
+def test_ioniq_5_large_adjustment_with_factory_acknowledgments(initial, target, button):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, target < initial)
+  a = Adjustment(retry_missed_step=True)
+  limit = card.sm['slcState']
+  limit.speedLimit = limit.acceptedSpeedLimit = limit.presentationAdjustedLimit = limit.acceptedAdjustedLimit = target / 3.6
+  pack = card.CI.CC.packer
+  parser = card.CI.can_parsers[Bus.pt]
+  speed, sent = initial, []
+  for frame in range(1501):
+    now = start + frame * 10_000_000
+    card.CI.CC.frame = frame
+    card.sm = Subscriptions(now, limit)
+    limit.frameMonoTime = now
+    if sent and now - sent[-1] == 80_000_000:
+      speed += 1 if target > initial else -1
+    parser.update([(now, [pack.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': speed}),
+                          pack.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': frame % 15}),
+                          pack.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0})])])
+    msg = a.update(card, cs, cc, now)
+    if msg:
+      assert msg[1][2] == button
+      assert not sent or now - sent[-1] >= 210_000_000
+      sent.append(now)
+  assert len(sent) == 50 and speed == target
+  assert a.identity is None
+
+
+def test_large_adjustment_deadline_does_not_slide():
+  a = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  for i in range(61):
+    now = start + 250_000_000 * i
+    assert a.step(now, ('same',), start if not i else 0, 40 + i, 120) == Buttons.RES_ACCEL
+  assert a.step(start + 15_250_000_000, ('same',), 0, 101, 120) is None
+  assert a.identity is None
