@@ -15,8 +15,9 @@ LATENCY_FRESH_S = 3.
 RUNNING = {'ready': 'ready', 'joining': 'connecting', 'retrying': 'connecting'}
 # progress codes (jetlink.openpilot.status.PROGRESS_CODES) while the big model is fetched or built
 BUILDING = ('downloading', 'download', 'upload', 'patch', 'parse', 'convert', 'compile', 'build')
-# the other states of the comma's own download (jetlink.openpilot.fetch), as a progress code and its line
-DOWNLOAD_STATES = {'verifying': ('downloading', 'checking the download'), 'retrying': ('download_stalled', 'download stalled, retrying'),
+# the states of the comma's own download (jetlink.openpilot.fetch), as a progress code and its line
+DOWNLOAD_STATES = {'downloading': ('downloading', 'downloading {got_mb} of {total_mb} MB'),
+                   'verifying': ('downloading', 'checking the download'), 'retrying': ('download_stalled', 'download stalled, retrying'),
                    'offline': ('offline', 'waiting for internet to download the model'),
                    'failed': ('download_failed', 'download failed, retrying later')}
 
@@ -68,18 +69,17 @@ def read_latency(path=LATENCY_RECORD) -> float | None:
     return None
 
 
-def download_progress(status) -> dict:
-  """The comma's own download of the picked model (jetlink's Status.fetch) as a progress record in jetlink's codes, or
-  {}. It runs beside the link, driving too, so jetlink keeps it apart from Status.progress."""
+def shown_progress(status) -> dict:
+  """The picked model's progress record: the link's while it fetches or builds the model, else the comma's own download
+  (jetlink's Status.fetch, which runs beside the link, driving too) in the same shape, else the link's."""
+  link = status.progress if status is not None and isinstance(status.progress, dict) else {}
   fetch = getattr(status, 'fetch', None)
-  if not isinstance(fetch, dict):
-    return {}
+  if link.get('code') in BUILDING or not isinstance(fetch, dict):
+    return link
   got, total = fetch.get('got') or 0, fetch.get('total') or 0
-  progress = {'frac': got / total if total else 0., 'args': {'got_mb': got >> 20, 'total_mb': total >> 20}}
-  if fetch.get('state') == 'downloading':
-    return {**progress, 'code': 'downloading', 'msg': f"downloading {got >> 20} of {total >> 20} MB"}
+  args = {'got_mb': got >> 20, 'total_mb': total >> 20}
   code, msg = DOWNLOAD_STATES.get(fetch.get('state'), DOWNLOAD_STATES['failed'])
-  return {**progress, 'code': code, 'msg': msg}
+  return {'code': code, 'frac': got / total if total else 0., 'msg': msg.format(**args), 'args': args}
 
 
 def read_status() -> JetlinkStatus:
@@ -102,9 +102,8 @@ def read_status() -> JetlinkStatus:
     return JetlinkStatus(device, 'active', read_latency(), port, model=model)
   if status.reason:
     return JetlinkStatus(device, 'unavailable', port=port, model=model)
-  codes = [record.get('code') for record in (status.progress, download_progress(status)) if isinstance(record, dict)]
   return JetlinkStatus(device, RUNNING.get(status.running, 'ready' if status.ready else 'connected'), port=port,
-                       offer=status.running == 'ready', building=not status.ready and any(code in BUILDING for code in codes),
+                       offer=status.running == 'ready', building=not status.ready and shown_progress(status).get('code') in BUILDING,
                        model=model)
 
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from openpilot.starpilot.models.jetlink_adapter import UNSUPPORTED
-from openpilot.starpilot.models.jetlink_status import BUILDING, download_progress
+from openpilot.starpilot.models.jetlink_status import shown_progress
 
 # jetlink's, by the param's value. Wi-Fi to an iPhone's hotspot is for testing: set over SSH, shown but never offered
 MODES = ("off", "usb", "ios", "wifi")
@@ -65,9 +65,7 @@ class JetlinkSettings:
     # the big model drives modeld's frames now, by modeld's runtime record
     active = usable and not chestnut and status.active
     state = "off" if mode == "off" else "unavailable" if reason else PHASES.get(status.phase, status.phase)
-    progress = status.progress if status is not None and isinstance(status.progress, dict) else {}
-    if progress.get("code") not in BUILDING:
-      progress = download_progress(status) or progress
+    progress = shown_progress(status)
     return {"mode": mode, "supported": supported, "chestnut": chestnut, "enabled": bool(usable and status.enabled),
             "present": bool(status and status.present), "prepared": bool(usable and status.ready),
             "active": active, "runtimeState": (status.running if status is not None else None) or "unavailable",

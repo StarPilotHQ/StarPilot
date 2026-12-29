@@ -20,12 +20,9 @@ AOL_AXES = ("desiredLateral", "desiredLongitudinal", "lateralActive", "longitudi
 AOL_GRACE_S = 1.
 # how long the early warp's camera clients may take to connect; without them each frame is warped as modeld brings it
 CAMERA_CONNECT_S = 5.
-# JetlinkMode's values with the link on, and those that take the comma's USB-C port: Wi-Fi to an iPhone's hotspot (3),
-# set over SSH only, leaves the port alone
-LINK_ON = ("1", "2", "3")
-PORT_MODES = ("1", "2")
-# CatalogModelState's per-frame camera input, not history
+# CatalogModelState's per-frame camera input, and the input the runner sets once and modeld never sends: not history
 FRAME_INPUTS = ("mapped_gpu_image",)
+CONSTANT_INPUTS = ("behavior_cond",)
 
 
 def supported_device(device_type=None) -> bool:
@@ -84,18 +81,13 @@ def _adapter_class():
       from openpilot.starpilot.models.manager import ROOT
       return ROOT
 
-    def _registered(self, key) -> bool:
+    def _unregistered(self, key) -> bool:
       # A prebuilt params library not yet regenerated lacks JetlinkFetch: the comma's download of a model then runs
       # unseen, instead of logging a failed write at every percent. The guard can go once the library knows the key.
-      from openpilot.common.params import UnknownKeyName
-      try:
-        self._params().check_key(key)
-      except UnknownKeyName:
-        return False
-      return True
+      return key == self.KEYS.fetch and key.encode() not in self._params().all_keys()
 
     def put(self, key, value, *, block=False):
-      if key == self.KEYS.fetch and not self._registered(key):
+      if self._unregistered(key):
         return
       super().put(key, value, block=block)
       # the Jetson has built this model's engine, so the comma's copy of its ONNX is no longer needed
@@ -106,7 +98,7 @@ def _adapter_class():
           self.log.exception("jetlink: could not remove the comma's copy of the built model")
 
     def remove(self, key):
-      if key != self.KEYS.fetch or self._registered(key):
+      if not self._unregistered(key):
         super().remove(key)
 
     def engaged(self, sm) -> bool:
@@ -169,7 +161,7 @@ def _adapter_class():
     def small_reset(self, small):
       # Clear history in place so the captured model keeps the same GPU buffers.
       from openpilot.starpilot.models.chronos import ChronosModelState
-      from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState
+      from openpilot.starpilot.models.runner import CatalogModelState
       if not isinstance(small, CatalogModelState):
         return None
       from tinygrad import Device
@@ -189,7 +181,7 @@ def _adapter_class():
           raise ValueError("Small model history mapping is not writable or complete")
         views.append(np.frombuffer(view, dtype=np.uint8))
       devices = tuple(Device[name] for name in dict.fromkeys(buffer.device for buffer in buffers))
-      arrays = tuple(small.npy.values())
+      arrays = tuple(array for name, array in small.npy.items() if name not in CONSTANT_INPUTS)
 
       def reset():
         # The local history is idle at a handover. Keep the existing buffers
@@ -203,8 +195,6 @@ def _adapter_class():
           small.turn_frames = 0
         for array in arrays:
           array.fill(0)
-        if "behavior_cond" in small.npy:  # modeld never sends it; the runner sets it once
-          small.npy["behavior_cond"][:] = BEHAVIOR_COND
 
       return reset
 
@@ -225,9 +215,8 @@ def main():
 
 def _setting() -> str:
   """The Jetlink setting, read as a file, so it works with no jetlink at all."""
-  prefix = os.environ.get("OPENPILOT_PREFIX", "")
-  root = os.environ.get("PARAMS_ROOT") or ("/data/params" if os.path.isfile("/AGNOS") else
-                                           os.path.expanduser(f"~/.comma{prefix}/params"))
+  from openpilot.common.params_paths import params_path
+  root = params_path() or os.path.expanduser(f"~/.comma{os.environ.get('OPENPILOT_PREFIX', '')}/params")
   try:
     with open(os.path.join(root, os.environ.get("OPENPILOT_PREFIX", "d"), "JetlinkMode")) as f:
       return f.read().strip()
@@ -236,12 +225,12 @@ def _setting() -> str:
 
 
 def link_on() -> bool:
-  return _setting() in LINK_ON
+  return _setting() in ("1", "2", "3")
 
 
 def holds_port() -> bool:
-  """Does the link take the comma's USB-C port?"""
-  return _setting() in PORT_MODES
+  """Does the link take the comma's USB-C port? Wi-Fi to an iPhone's hotspot (3), set over SSH only, does not."""
+  return _setting() in ("1", "2")
 
 
 def coherent_warp():

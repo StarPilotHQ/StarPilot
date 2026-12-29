@@ -51,7 +51,7 @@ def test_interface_keys():
 
 def test_a_params_library_without_the_download_key_only_hides_the_download():
   from openpilot.common.params import UnknownKeyName
-  old = Mock(check_key=Mock(side_effect=UnknownKeyName(b"JetlinkFetch")), put=Mock(side_effect=UnknownKeyName),
+  old = Mock(all_keys=Mock(return_value=[b"JetlinkSpec"]), put=Mock(side_effect=UnknownKeyName),
              remove=Mock(side_effect=UnknownKeyName), get=Mock(side_effect=UnknownKeyName))
   op = adapter.adapter()
   with patch.object(type(op), "_params", lambda self: old):
@@ -73,23 +73,9 @@ def test_the_download_key_reaches_the_params():
   assert op.get(op.keys.fetch) is None
 
 
-class FakeCameraClient:
-  streams: set[int] = set()
-  connects = True
-
-  def __init__(self, name, stream, conflate):
-    self.args = (name, stream, conflate)
-
-  @classmethod
-  def available_streams(cls, name, block):
-    return cls.streams
-
-  def connect(self, blocking):
-    return self.connects
-
-
 def camera_clients(streams, legacy=True, connects=True):
-  fake = type("Client", (FakeCameraClient,), {"streams": streams, "connects": connects})
+  fake = Mock(side_effect=lambda *args: Mock(args=args, connect=Mock(return_value=connects)))
+  fake.available_streams.return_value = streams
   with patch("openpilot.starpilot.models.runtime_bridge.runtime.selected_legacy", return_value=legacy), \
        patch("msgq.visionipc.VisionIpcClient", fake), patch.object(adapter, "CAMERA_CONNECT_S", 0.):
     return adapter.adapter().camera_clients()
@@ -104,13 +90,8 @@ def test_the_early_warp_reads_the_cameras_modeld_pairs():
   assert main is extra and main.args == ("camerad", wide, True)
   assert camera_clients(set()) is None
   assert camera_clients({narrow, wide}, connects=False) is None
-
-
-def test_no_early_warp_through_the_small_models_warp():
   # off legacy9d the link's warp is the small model's JIT, which a hand-back may run while an early frame is in it
-  with patch("msgq.visionipc.VisionIpcClient", side_effect=AssertionError("no cameras for it")):
-    with patch("openpilot.starpilot.models.runtime_bridge.runtime.selected_legacy", return_value=False):
-      assert adapter.adapter().camera_clients() is None
+  assert camera_clients({narrow, wide}, legacy=False) is None
 
 
 def test_guard_answers_link_off_without_a_usable_jetlink():
@@ -133,26 +114,26 @@ def test_guard_answers_link_off_without_a_usable_jetlink():
     adapter.hooks.cache_clear()
 
 
-@pytest.mark.parametrize("mode,on,port", [(None, False, False), ("0", False, False), ("1", True, True), ("2", True, True),
-                                         ("3", True, False), ("4", False, False), ("", False, False)])
-def test_the_setting(monkeypatch, tmp_path, mode, on, port):
-  # 3 is Wi-Fi to an iPhone's hotspot: the link is on, and the comma's USB-C port is free
+def write_mode(monkeypatch, tmp_path, mode):
   monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
   monkeypatch.setenv("OPENPILOT_PREFIX", "jetlink-test")
   (tmp_path / "jetlink-test").mkdir()
   if mode is not None:
     (tmp_path / "jetlink-test/JetlinkMode").write_text(mode)
+
+
+@pytest.mark.parametrize("mode,on,port", [(None, False, False), ("0", False, False), ("1", True, True), ("2", True, True),
+                                         ("3", True, False), ("4", False, False), ("", False, False)])
+def test_the_setting(monkeypatch, tmp_path, mode, on, port):
+  # 3 is Wi-Fi to an iPhone's hotspot: the link is on, and the comma's USB-C port is free
+  write_mode(monkeypatch, tmp_path, mode)
   assert (adapter.link_on(), adapter.holds_port()) == (on, port)
 
 
 @pytest.mark.parametrize("mode", [None, "0", "1"])
 def test_the_fallback_answers_link_off(monkeypatch, tmp_path, mode):
   # the hooks a missing jetlink reaches: modeld stops at prepare(), selfdrived builds no swap events
-  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
-  monkeypatch.setenv("OPENPILOT_PREFIX", "jetlink-test")
-  (tmp_path / "jetlink-test").mkdir()
-  if mode is not None:
-    (tmp_path / "jetlink-test/JetlinkMode").write_text(mode)
+  write_mode(monkeypatch, tmp_path, mode)
   hooks = ("should_run", "status", "reason", "prepare", "shutdown_step", "runtime", "swap_events")
   assert check_fallback(adapter._NoJetlink("jetlink is missing"), hooks, link_on=adapter.link_on) == []
 

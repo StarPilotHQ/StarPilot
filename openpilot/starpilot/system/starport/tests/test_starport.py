@@ -1406,9 +1406,9 @@ def test_jetlink_delays_wired_but_does_not_stop_choosing_it(identity, tmp_path, 
 
 def test_only_a_jetlink_on_the_port_blocks_wired(monkeypatch):
   from openpilot.starpilot.system.starport.supervisor import jetlink_blocker
-  for mode, blocked in ((None, False), (0, False), (1, True), (2, True), (3, False)):  # 3 is Wi-Fi
-    monkeypatch.setattr("openpilot.common.params.Params", Mock(return_value=Mock(get=Mock(return_value=mode))))
-    assert bool(jetlink_blocker()) is blocked
+  for held in (True, False):
+    monkeypatch.setattr("openpilot.starpilot.models.jetlink_adapter.holds_port", lambda held=held: held)
+    assert bool(jetlink_blocker()) is held
 
 
 def test_chestnut_still_stops_choosing_wired(identity, tmp_path, monkeypatch):
