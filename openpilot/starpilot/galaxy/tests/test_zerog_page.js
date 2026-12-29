@@ -170,7 +170,7 @@ test("One review binds all owners and extra approvals to the exact plan", async 
     assert.deepEqual(requests, [{ source: "one", id: "second" }])
     return { packages, signature: "reviewed", merge: [] }
   }
-  await vm.reviewChanges([packages[1]])
+  await vm.reviewQueue()
   assert.equal(vm.error, "")
   const [first, second] = vm.pending.review
   first.trusted = second.trusted = second.approved = true
@@ -196,4 +196,18 @@ test("Collections exclude private modules, uploads and settings and reject a cha
   vm.state.sources[0].packages.push({ id: "one", manifest: "b".repeat(64) })
   vm.openCollection(vm.collection)
   assert.match(vm.error, /exact versions/)
+})
+
+test("Catalog refresh cannot silently drop or replace part of the queue", () => {
+  const vm = page()
+  vm.state.sources[0].packages = ["first", "second"].map(id => ({ id, name: id, manifest: id }))
+  for (const pkg of vm.packages) vm.toggleQueue(pkg)
+  vm.reviewChanges = () => assert.fail("A changed selection cannot be submitted")
+  vm.state.sources[0].packages[0].manifest = "other"
+  vm.reviewQueue()
+  assert.match(vm.error, /first changed/)
+  vm.toggleQueue(vm.queue[0])
+  vm.state.sources[0].packages.pop()
+  vm.reviewQueue()
+  assert.match(vm.error, /second changed/)
 })

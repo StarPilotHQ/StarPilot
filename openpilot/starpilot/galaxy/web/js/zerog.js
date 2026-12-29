@@ -143,6 +143,7 @@ export const ZeroGPage = {
       })
     },
     currentSource() { return this.sourceById.get(this.current?.source) },
+    queuedKeys() { return new Set(this.queue.map(item => this.key(item))) },
     eligibleUpdates() {
       return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.available(p) && !p.providerRevision)
     },
@@ -279,7 +280,18 @@ export const ZeroGPage = {
     },
     toggleQueue(pkg) {
       const key = this.key(pkg)
-      this.queue = this.queue.includes(key) ? this.queue.filter(k => k !== key) : [...this.queue, key]
+      if (this.queuedKeys.has(key)) this.queue = this.queue.filter(p => this.key(p) !== key)
+      else if (this.queue.length >= 64) this.error = "Review up to 64 packages at a time."
+      else this.queue.push({ source: pkg.source, id: pkg.id, manifest: pkg.manifest, name: pkg.name, version: pkg.version })
+    },
+    reviewQueue() {
+      const available = new Map(this.packages.map(p => [this.key(p), p]))
+      const changed = this.queue.find(p => available.get(this.key(p))?.manifest !== p.manifest)
+      if (changed) {
+        this.error = changed.name + " changed or was removed. Remove it from the queue and check the source again."
+        return
+      }
+      return this.reviewChanges(this.queue)
     },
     shareSetup() {
       const packages = []
@@ -404,7 +416,7 @@ export const ZeroGPage = {
         (action === "disable" && this.installed(args)?.kind === "Port")
       this.pending = null
       this.busy = action || "loading"
-      this.buildingSystem = !!args.system || (portChange && this.state.installed.some(i => i.enabled && i.port?.system))
+      this.buildingSystem = !!args.system || !!args.approvals?.some(p => p.system) || (portChange && this.state.installed.some(i => i.enabled && i.port?.system))
       this.error = this.message = ""
       try {
         if (action === "refreshAll") {
@@ -470,7 +482,8 @@ export const ZeroGPage = {
           if (args.shared && !this.review(args.shared)) this.error = "That exact version is unavailable. Nothing was installed."
         }
         if (action === "install" || action === "apply" || action === "track") {
-          this.queue = []
+          const applied = new Set((args.approvals || [args]).map(p => this.key(p)))
+          this.queue = this.queue.filter(p => !applied.has(this.key(p)))
           this.refText = ""
           this.open("Installed")
         }
@@ -491,9 +504,15 @@ export const ZeroGPage = {
         <button v-for="t in ['Browse','Installed','Updates','Sources']" :key="t" :aria-pressed="t === tab" @click="open(t)">{{t}}<small v-if="t === 'Updates' && updates.length">{{updates.length}}</small></button>
       </nav>
       <div v-if="queue.length" class="zg-queue zg-head zg-wrap">
-        <strong><i class="bi bi-stack"></i> {{queue.length}} queued</strong>
-        <div class="zg-row"><button class="gx-btn gx-btn--text" @click="queue=[]">Clear</button>
-          <button class="gx-btn" :disabled="locked" @click="reviewChanges(packages.filter(p=>queue.includes(key(p))))">Review changes</button></div>
+        <details>
+          <summary><i class="bi bi-stack"></i> {{queue.length}} queued</summary>
+          <div v-for="pkg in queue" :key="key(pkg)" class="zg-head zg-wrap">
+            <div><strong>{{pkg.name}} · {{pkg.version}}</strong><p class="gx-note">{{sourceLabel(pkg)}}</p></div>
+            <button class="gx-btn gx-btn--text" :disabled="locked" @click="toggleQueue(pkg)">Remove</button>
+          </div>
+        </details>
+        <div class="zg-row"><button class="gx-btn gx-btn--text" :disabled="locked" @click="queue=[]">Clear</button>
+          <button class="gx-btn" :disabled="locked" @click="reviewQueue">Review changes</button></div>
       </div>
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
       <p role="status" v-if="busy || message" class="gx-note">{{progress || (busy && buildingSystem ? 'Building and checking the full system. Stay parked and keep power connected. This can take a while.' : busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message)}}</p>
@@ -632,7 +651,7 @@ export const ZeroGPage = {
             <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
             <button v-if="current.kind!=='Source' && !current.providerRevision && (!installed(current) || updated(current)) && available(current)"
               class="gx-btn gx-btn--tonal" :disabled="locked" @click="toggleQueue(current)">
-              {{queue.includes(key(current)) ? 'Remove from queue' : 'Add to queue'}}
+              {{queuedKeys.has(key(current)) ? 'Remove from queue' : 'Add to queue'}}
             </button>
             <template v-if="installed(current)">
               <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
@@ -683,11 +702,11 @@ export const ZeroGPage = {
           </div>
           <div class="zg-row">
             <button class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="run('checkpoint')">Save current setup</button>
-            <button v-if="state.history?.length" class="gx-btn gx-btn--text" :disabled="locked" @click="pending={action:'clearHistory',args:{},title:'Clear restore points?',message:'All saved setups and unused cached files will be removed.'}">Clear history</button>
+            <button v-if="state.history?.some(point=>!point.name)" class="gx-btn gx-btn--text" :disabled="locked" @click="pending={action:'clearHistory',args:{},title:'Clear restore points?',message:'Recent restore points and unused files will be removed. Your named setups will stay.'}">Clear history</button>
           </div>
         </details>
         <div v-if="tab==='Updates'" class="zg-head zg-wrap">
-          <button v-if="eligibleUpdates.length" class="gx-btn" :disabled="locked" @click="reviewChanges(eligibleUpdates)">Review {{eligibleUpdates.length}} updates</button>
+          <button v-if="eligibleUpdates.length" class="gx-btn" :disabled="locked" @click="reviewChanges(eligibleUpdates)">Review {{eligibleUpdates.length}} {{eligibleUpdates.length===1?"update":"updates"}}</button>
           <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
           <button :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
