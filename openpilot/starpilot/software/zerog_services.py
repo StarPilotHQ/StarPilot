@@ -106,7 +106,7 @@ def linux_peak_kib(pid):
   raise ValueError("Worker memory information unavailable")
 
 
-def worker(root, slot, manifest, link):
+def worker(root, slot, manifest, link, *, metered=False):
   if hasattr(os, "sched_setscheduler"):
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
   os.nice(10)
@@ -119,11 +119,15 @@ def worker(root, slot, manifest, link):
   items = ext.active(root, slot)
   item = next(i for i in items if i["manifest"] == manifest)
   base = root / "ports" / slot
+  budget = None
   if "network" not in ext.spec(item)["access"]:
     def local_only(event, args):
       if event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6):
         raise PermissionError("This service has no network access")
     sys.addaudithook(local_only)
+  elif metered:
+    from openpilot.starpilot.software import zerog_meter
+    budget = zerog_meter.install(root, write)
   context = Context(root, base, item, items)
   module = ext.code_module(base, item, items, "service")
   sounds = ext.spec(item).get("sounds", {})
@@ -133,15 +137,23 @@ def worker(root, slot, manifest, link):
       start = time.monotonic_ns()
       data = json.loads(raw)
       result = None
+      denied = budget.denied if budget else 0
       for event, payload in data.items():
-        value = module.handle(event, payload, context)
+        previous = budget.denied if budget else 0
+        try:
+          value = module.handle(event, payload, context)
+        except OSError:
+          # HTTP clients can wrap a quota error. Keep local callbacks alive when a transfer was refused.
+          if not budget or budget.denied == previous:
+            raise
+          continue
         if value is not None:
           result = output(value)
         if event in sounds and (player is None or player.poll() is not None):
           player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
       usage = resource.getrusage(resource.RUSAGE_SELF)
       peak = linux_peak_kib("self") if sys.platform == "linux" else usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
-      link.sendall(encode({"data": result, "elapsed": (time.monotonic_ns() - start) // 1000,
+      link.sendall(encode({"data": result, "dataLimited": bool(budget and budget.denied != denied), "elapsed": (time.monotonic_ns() - start) // 1000,
                            "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
   finally:
     if player is not None and player.poll() is None:
@@ -155,6 +167,7 @@ class Service:
     self.config = ext.spec(item)["service"]
     self.events = set(self.config["events"])
     self.network = "network" in ext.spec(item)["access"]
+    self.metered = False
     self.path = directory / item["manifest"]
     self.child = self.link = None
     self.deadline = self.next_tick = self.next_report = 0.
@@ -178,6 +191,8 @@ class Service:
     env = {k: v for k, v in os.environ.items() if k in ("PYTHONPATH", "PATH", "LD_LIBRARY_PATH", "LANG", "VIRTUAL_ENV")}
     env.update(PYTHONNOUSERSITE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
     args = [sys.executable, "-B", "-m", __name__, str(self.root), self.item["slot"], self.item["manifest"], str(peer.fileno())]
+    if self.metered:
+      args.append("--metered")
     with peer:
       self.child = subprocess.Popen(args, env=env, pass_fds=(peer.fileno(),), start_new_session=True, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -256,6 +271,8 @@ class Service:
       return
     self.deadline = 0.
     self.metrics["calls"] += 1
+    if self.network:
+      self.metrics["dataLimited"] = bool(packet.get("dataLimited"))
     self.metrics["maxUs"] = max(self.metrics["maxUs"], int(packet["elapsed"]))
     if packet["data"] is not None:
       value = encode(output(packet["data"]))
@@ -265,7 +282,7 @@ class Service:
     if self.metrics["calls"] == 1 or now >= self.next_report:
       self.report("Running", now)
 
-  def send(self, changes, driving, now, *, online=False):
+  def send(self, changes, driving, now, *, online=False, metered=False):
     if self.failed:
       return
     mode = self.config.get("mode", "always")
@@ -278,13 +295,19 @@ class Service:
       if self.metrics.get("ready") != ready or now >= self.next_report:
         self.metrics["ready"] = ready
         self.report(self.metrics["status"], now)
-    if paused:
+    # Re-open network services when the transport changes so an existing socket cannot carry over.
+    changed = self.network and self.metered != metered
+    if changed:
+      self.metered = metered
+      self.metrics.pop("dataLimited", None)
+    if paused or changed:
       if self.child:
         self.stop()
         self.path.unlink(missing_ok=True)
         self.last = None
         self.report("Waiting", now)
-      return
+      if paused:
+        return
     if "startup" in self.events and self.child is None:
       self.pending["startup"] = {}
     if "tick" in self.events and now >= self.next_tick:
@@ -323,7 +346,7 @@ class Events:
     self.requested = set(events)
     self.driving = self.last_driving = self.engaged = None
     self.last_power = 0.
-    self.online = False
+    self.online = self.metered = False
     self.streams = {"power"}
     if self.requested & {"engage", "disengage"}:
       self.streams.add("controls")
@@ -345,9 +368,11 @@ class Events:
       if event == "power":
         stamp = sm.logMonoTime[topic] / 1e9
         if not 0 <= now - stamp <= 3:
-          self.online, self.driving = False, None
+          self.online, self.metered, self.driving = False, False, None
           continue
-        self.online = policy.unmetered(sm[topic])
+        device = sm[topic]
+        self.online = str(getattr(device, "networkType", "")) in ("wifi", "ethernet", "cell2G", "cell3G", "cell4G", "cell5G")
+        self.metered = self.online and not policy.unmetered(device)
         driving = bool(data["started"])
         # Missing data pauses workers. Only a confirmed state change starts or ends a trip.
         if self.last_driving != driving:
@@ -363,7 +388,7 @@ class Events:
         changes[event] = data
     if now - self.last_power > 3 or not sm.valid["deviceState"] or not sm.alive["deviceState"]:
       self.driving = None
-      self.online = False
+      self.online = self.metered = False
     return changes
 
 
@@ -386,7 +411,7 @@ def supervise(services, sm, events, root):
       try:
         service.collect(now)
         if sample:
-          service.send(changes, events.driving, now, online=events.online)
+          service.send(changes, events.driving, now, online=events.online, metered=events.metered)
         if service.deadline:
           links.append(service.link)
       except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError):
@@ -414,4 +439,4 @@ def main():
 
 if __name__ == "__main__":
   with socket.socket(fileno=int(sys.argv[4])) as channel:
-    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel)
+    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel, metered="--metered" in sys.argv[5:])

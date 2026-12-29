@@ -650,3 +650,97 @@ def test_service_action_skips_catalog_response(tmp_path, monkeypatch):
     with pytest.raises(zg.Invalid):
       manage(request)
   queue.assert_called_once()
+
+
+@pytest.mark.parametrize("kind, metered", [("wifi", True), ("ethernet", False), ("cell4G", False), ("cell5G", True), ("unknown", False)])
+def test_service_access_is_independent_of_bulk_downloads(kind, metered):
+  from openpilot.starpilot.software import zerog_policy as policy
+  class Messages(dict):
+    updated = valid = alive = {"deviceState": True}
+    logMonoTime = {"deviceState": 1_000_000_000}
+  device = Obj(started=True, networkType=kind, networkMetered=metered, freeSpacePercent=80, memoryUsagePercent=20)
+  events = services.Events({"power"})
+  events.sample(Messages(deviceState=device), 1.1)
+  assert events.online == (kind != "unknown")
+  assert events.metered == (kind in ("cell4G", "cell5G", "wifi"))
+  assert policy.unmetered(device) == (kind == "ethernet")
+  events.sample(Messages(deviceState=device), 4.1)
+  assert not events.online and not events.metered
+
+
+def test_service_budget_is_shared_and_resets_daily(tmp_path, monkeypatch):
+  from openpilot.starpilot.software import zerog_meter as meter
+  monkeypatch.setattr(meter, "DAILY_BYTES", 2 * meter.BLOCK)
+  first, second = (meter.Budget(tmp_path, services.write) for _ in range(2))
+  assert first.reserve(1) == 1
+  assert second.reserve(meter.BLOCK) == meter.BLOCK
+  with pytest.raises(OSError, match="data limit"):
+    meter.Budget(tmp_path, services.write).reserve(1)
+  assert first.reserve(meter.BLOCK - 1) == meter.BLOCK - 1
+  with pytest.raises(OSError, match="data limit"):
+    first.reserve(1)
+  tomorrow = meter.time.gmtime(meter.time.time() + 86400)
+  monkeypatch.setattr(meter.time, "gmtime", lambda: tomorrow)
+  assert first.reserve(1) == 1
+
+
+def test_metered_worker_posts_and_recovers_on_wifi(tmp_path):
+  from http.server import BaseHTTPRequestHandler, HTTPServer
+  from threading import Thread
+  import time
+  from openpilot.starpilot.software import zerog_meter as meter
+
+  calls = []
+  class Webhook(BaseHTTPRequestHandler):
+    def do_POST(self):
+      calls.append(self.rfile.read(int(self.headers["Content-Length"])))
+      self.send_response(204)
+      self.end_headers()
+
+    def log_message(self, *args):
+      pass
+
+  server = HTTPServer(("127.0.0.1", 0), Webhook)
+  thread = Thread(target=server.serve_forever, args=(.02,), daemon=True)
+  thread.start()
+  code = f"""
+from urllib.request import urlopen
+def handle(event, data, ctx):
+  with urlopen("http://127.0.0.1:{server.server_port}/", data=b"hello", timeout=1) as response:
+    return {{"code":response.status}}
+""".encode()
+  item = package(module(["python", "network"], service={"events": ["tick"], "period": 1}), {"extension/service.py": code})
+  item["consent"] = item["manifest"]
+  directory = ext.folder(tmp_path, item)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [item], "sources": [], "active": {}}))
+  worker = services.Service(item, tmp_path, tmp_path)
+
+  def tick(metered):
+    worker.next_tick = 0.
+    worker.send({}, False, time.monotonic(), online=True, metered=metered)
+    while worker.deadline:
+      worker.collect(time.monotonic())
+      time.sleep(.005)
+    assert not worker.failed
+
+  try:
+    tick(True)
+    assert services.read(worker.path) == {"code": 204}
+    assert calls == [b"hello"]
+    worker.stop()
+    meter.Budget(tmp_path, services.write).path.write_text(json.dumps({
+      "day": time.strftime("%Y-%m-%d", time.gmtime()), "used": meter.DAILY_BYTES}))
+    tick(True)
+    assert worker.metrics["dataLimited"] and calls == [b"hello"]
+    tick(False)
+    assert calls == [b"hello", b"hello"]
+    assert not worker.metrics["dataLimited"]
+    tick(True)
+    assert worker.metrics["dataLimited"] and len(calls) == 2
+  finally:
+    worker.stop()
+    server.shutdown()
+    server.server_close()
+    thread.join(2)
