@@ -40,6 +40,8 @@ def media_file(path):
 
 
 def validate_payload(name, raw):
+  if name.startswith((".zerog-extensions/", "extension/")):
+    name = "openpilot/starpilot/galaxy/web/assets/" + name.rsplit("/", 1)[-1]
   if not media_file(name):
     return validate_text(name, raw)
 

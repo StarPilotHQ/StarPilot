@@ -19,10 +19,22 @@ CACHE = "store-v1.json"
 
 
 def download():
+  from openpilot.starpilot.software.zerog_policy import Connection, CONNECTION
+  connection = Connection()
+  if not connection.allowed():
+    raise ValueError(CONNECTION)
   with urlopen(URL, timeout=6) as response:
     if not response.geturl().startswith("https://"):
       raise ValueError("Insecure catalog redirect")
-    return response.read(MAX_SIZE + 1)
+    data = bytearray()
+    while connection.allowed():
+      chunk = response.read(min(65536, MAX_SIZE + 1 - len(data)))
+      if not chunk:
+        return bytes(data)
+      data.extend(chunk)
+      if len(data) > MAX_SIZE:
+        raise ValueError("Catalog too large")
+    raise ValueError(CONNECTION)
 
 
 def verify(raw):
@@ -46,7 +58,7 @@ def verify(raw):
     host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
     sid = trust.key(host, project, branch)
     zg.require(branch and sid not in sources and re.fullmatch(zg.REV, row["commit"]))
-    source = dict(host=host, project=project, branch=branch, commit=row["commit"], id=sid)
+    source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": sid}
     sources[sid] = zg.parse_catalog(source, row["index"])
     pins = {}
     for pkg in source["packages"]:
@@ -57,7 +69,7 @@ def verify(raw):
         base64.b64decode(image.split(",", 1)[1], validate=True)
       pkg["pictures"] = images
       pins[pkg["id"]] = {"version": pkg["version"], "sha256": pkg["manifest"]}
-    entries.append(dict(host=host, project=project, branch=branch, commit=row["commit"], packages=pins))
+    entries.append({"host": host, "project": project, "branch": branch, "commit": row["commit"], "packages": pins})
   return sources, entries, revision
 
 
@@ -69,7 +81,7 @@ def load(root: Path):
     if stat.S_ISREG(info.st_mode) and info.st_size <= MAX_SIZE:
       raw = cache.read_bytes()
       catalog = verify(raw)
-      return (*catalog, not 0 <= time.time() - info.st_mtime < REFRESH_SECONDS)
+      return (*catalog, not 0 <= time.time() - info.st_mtime < REFRESH_SECONDS)  # noqa: TID251 - compare filesystem wall time
   except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
     pass
   return zg.decode(trust.DEFAULT.read_bytes()), trust.pins(), 0, True

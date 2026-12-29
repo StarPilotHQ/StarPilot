@@ -42,8 +42,12 @@ def refresh(root: Path, opener) -> None:
   enabled = sources()
   if not enabled:
     return
+  from openpilot.starpilot.software.zerog_policy import Connection
+  connection = Connection()
   rows = models(root, enabled)
   for source in enabled:
+    if not connection.allowed():
+      return
     try:
       with opener(f"{source}/manifest.json", timeout=10) as response:
         raw = response.read(MAX_LIST + 1)

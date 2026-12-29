@@ -163,6 +163,13 @@ cancelled_uploads: set[str] = set()
 cur_upload_items: dict[int, UploadItem | None] = {}
 
 send_seq = itertools.count()
+if os.getenv("STARPILOT_ZEROG_SLOT"):
+  from openpilot.starpilot.software.zerog_policy import transfer_guard
+  defer_upload = transfer_guard()
+else:
+  defer_upload = None
+
+
 def send_queue_push(data: str, priority: int) -> None:
   assert priority is not None, "send queue priority must be specified"
   send_queue.put_nowait((priority, next(send_seq), data)) # tie-break with a monotonic counter
@@ -303,7 +310,7 @@ def network_metered() -> bool:
 
 def cb(sm, item, tid, end_event: threading.Event, sz: int, cur: int) -> None:
   # Abort transfer if connection changed to metered after starting upload
-  if phone_uplink_active() or end_event.is_set():
+  if phone_uplink_active() or (defer_upload and defer_upload()) or end_event.is_set():
     raise AbortTransferException
   if not item.allow_cellular:
     if (time.monotonic() - sm.recv_time['deviceState']) > DEVICE_STATE_UPDATE_INTERVAL:
@@ -344,7 +351,7 @@ def upload_handler(end_event: threading.Event) -> None:
       sm.update(0)
       metered = network_metered()
       network_type = sm['deviceState'].networkType.raw
-      if phone_uplink_active() or (metered and not item.allow_cellular and not Params().get_bool("AlwaysAllowUploads")):
+      if phone_uplink_active() or (defer_upload and defer_upload()) or (metered and not item.allow_cellular and not Params().get_bool("AlwaysAllowUploads")):
         retry_upload(tid, end_event, False)
         continue
 

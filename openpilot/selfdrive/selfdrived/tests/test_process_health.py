@@ -28,7 +28,7 @@ def process_health(processes):
   return drive
 
 
-@pytest.mark.parametrize('name', ['starportd', 'galaxy_hotspot', 'jetlinkd', 'ui'])
+@pytest.mark.parametrize('name', ['starportd', 'galaxy_hotspot', 'jetlinkd', 'zerogd', 'ui'])
 @pytest.mark.parametrize('running,requested', [(False, False), (False, True), (True, True)])
 def test_optional_lifecycle_does_not_block_engagement(name, running, requested):
   drive = process_health([(name, running, requested)])

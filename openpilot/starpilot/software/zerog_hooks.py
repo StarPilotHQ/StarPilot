@@ -20,12 +20,13 @@ LOG = logging.getLogger("zerog.hooks")
 
 
 def source_path(target):
-  from openpilot.starpilot.software import zerog_system
+  from openpilot.starpilot.software import zerog_system, zerog_policy
   match = TARGET.fullmatch(target)
   if not match or len(target) > 240 or "__" in target:
     raise ValueError(f"Invalid hook target {target}. Use module:Class.method or module:function")
   path = ("opendbc_repo/" if target.startswith("opendbc.") else "") + match[1].replace(".", "/") + ".py"
-  if (not zerog_system.supported(path, False) or path.startswith(("openpilot/system/manager/", "openpilot/starpilot/drive_state/",
+  if (zerog_policy.RESERVED.search(target.encode()) or not zerog_system.supported(path, False) or
+      path.startswith(("openpilot/system/manager/", "openpilot/starpilot/drive_state/",
       "openpilot/starpilot/galaxy/module_api", "openpilot/starpilot/connect/", "openpilot/system/athena/"))):
     raise ValueError(f"Protected hook target {target}")
   return path
@@ -230,7 +231,13 @@ class HookLoader(SourceFileLoader):
       if (not inspect.isfunction(func) or func.__module__ != module.__name__ or func.__qualname__ != name or
           inspect.iscoroutinefunction(func) != (kind == "async") or (kind in ("get", "set") and type(raw) is not property)):
         raise ImportError(f"ZeroG hook target changed: {label}")
-      callback = getattr(load(file, sha), opts["handler"])
+      if file is None:
+        callback = opts["callback"]
+      elif "extension" in opts:
+        from openpilot.starpilot.software.zerog_extensions import code_module
+        callback = getattr(code_module(*opts["extension"], "hooks"), opts["handler"])
+      else:
+        callback = getattr(load(file, sha), opts["handler"])
       wrapper = wrap_async if kind == "async" else wrap
       wrapped = wrapper(func, callback, settings, label)
       setattr(owner, field, bind(wrapped) if bind else wrapped)
@@ -267,13 +274,14 @@ def install(slot, root=ROOT):
   if not re.fullmatch("[a-f0-9]{64}", slot):
     return
   directory = root / "ports" / slot / DIRECTORY
-  if not directory.is_dir():
+  extended = (directory.parent / ".zerog-extensions/hooks").is_file()
+  if not directory.is_dir() and not extended:
     return
   state = read_state(root)
   active = [p for p in state["installed"] if p["enabled"] and p.get("slot") == slot and p.get("port", {}).get("hooks")]
-  if not active:
+  if not active and not extended:
     return
-  if directory.is_symlink() or json.loads((directory / "index.json").read_bytes()) != [plan(p) for p in active]:
+  if active and (directory.is_symlink() or json.loads((directory / "index.json").read_bytes()) != [plan(p) for p in active]):
     raise ValueError("ZeroG hook list changed")
   hooks = {}
   for item in active:
@@ -290,6 +298,11 @@ def install(slot, root=ROOT):
       if module in sys.modules:
         raise ImportError(f"ZeroG hook target imported too early: {module}")
       hooks.setdefault(module, []).append((name, file, sha, opts, settings, item["id"] + " " + target))
+  if extended:
+    from openpilot.starpilot.software.zerog_extensions import register
+    register(directory.parent, state, hooks)
+  if not hooks:
+    return
   for chain in hooks.values():
     # Stable order keeps the latest install outermost for equal priorities.
     chain.sort(key=lambda hook: hook[3].get("priority", 0))

@@ -251,4 +251,7 @@ procs = [
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 ]
 
+if (slot := os.getenv("STARPILOT_ZEROG_SLOT")) and os.path.isfile(f"/data/starpilot/zerog/ports/{slot}/.zerog-extensions/services"):
+  procs.append(PythonProcess("zerogd", "openpilot.starpilot.software.zerog_services", always_run))
+
 managed_processes = {p.name: p for p in procs}

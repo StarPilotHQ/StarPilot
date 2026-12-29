@@ -47,7 +47,7 @@ def blocked(root, state):
 
 def relationship_issues(installed, excluded=()):
   """Return unsatisfied packages, including dependents, within each source's own namespace."""
-  if not any(p.get("depends") or p.get("conflicts") for p in installed):
+  if not any(p.get("depends") or p.get("conflicts") or p.get("port", {}).get("extension", {}).get("imports") for p in installed):
     return {}
   active = {(p["source"], p["id"]): p for p in installed if p["enabled"] and p["kind"] != "Source"}
   rejected = set(excluded)
@@ -67,6 +67,14 @@ def relationship_issues(installed, excluded=()):
       dep = (key[0], name)
       if dep not in active or dep in rejected or active[dep]["version"] != version or not check(dep):
         problems.setdefault(key, f'Requires {name} {version} from the same source. Install and enable it first.')
+        break
+    for alias, pin in item.get("port", {}).get("extension", {}).get("imports", {}).items():
+      from openpilot.starpilot.software.zerog_extensions import dependency, spec
+      dep = dependency(pin["source"])
+      provider = active.get(dep)
+      if (not provider or dep in rejected or provider["version"] != pin["version"] or
+          not set(pin["names"]) <= set(spec(provider).get("exports", [])) or not check(dep)):
+        problems.setdefault(key, f'Requires {pin["source"]} {pin["version"]} for {alias}. Review and install that library first.')
         break
     for name in item.get("conflicts", []):
       other = (key[0], name)
@@ -105,7 +113,7 @@ def dependencies(item, git, target, *, native=None):
       return "Required files changed or missing", changed
   if rebuildable(item) and not (item["port"].get("radar") or item["port"].get("hooks")):
     # A path without a replacement pin was an addition. Never turn it into a replacement.
-    added = [f["path"] for f in item["files"] if f["path"] not in required and not f["path"].startswith("pictures/")]
+    added = [f["path"] for f in item["files"] if f["path"] not in required and not f["path"].startswith(("pictures/", "extension/"))]
     if added:
       rows = git("ls-tree", "-z", target, "--", *added).split("\0")
       occupied = [r.split("\t", 1)[1] for r in rows if r]
@@ -153,15 +161,18 @@ def check_revision(git, target, root=None):
     api = json.loads(git("show", target + ":" + API))
     if type(api) is not dict or any(type(v) is not int for v in api.values()):
       raise ValueError("Invalid ZeroG compatibility data. Update stopped.")
+  from openpilot.starpilot.software import zerog_policy as policy
   conflicts = []
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
     elif (item.get("depends") or item.get("conflicts")) and api.get("Relationships") != 1:
       reason, paths = "This release cannot check package dependencies", []
+    elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
+      reason, paths = "This release does not support ZeroG extensions", []
     elif item.get("starboard") and api.get("StarBoard") != 1:
       reason, paths = "This release does not support StarBoard layers", []
-    elif item.get("requiredProvider") and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
+    elif (item.get("requiredProvider") or policy.isolated(item)) and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
       reason, paths = "This release cannot enforce the module’s cloud provider requirement", []
     elif item.get("combined") and api.get("CombinedPorts") != 1:
       reason, paths = "This release cannot start a combined ZeroG build", []

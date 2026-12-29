@@ -47,6 +47,7 @@ const BluetoothPage = page(() => import("./bluetooth.js").then((module) => modul
 const StarPortPage = page(() => import("./starport.js").then((module) => module.StarPortPage))
 const SpotifyPage = page(() => import("./spotify.js").then((module) => module.SpotifyPage))
 const OnroadLayoutPage = page(() => import("./onroad-layout.js").then((module) => module.OnroadLayoutPage))
+const ModulePanels = page(() => import("./zerog-panels.js").then(module => module.ModulePanels))
 const ZeroGPage = page(() => import("./zerog.js").then(module => module.ZeroGPage))
 const GalaxyPage = page(() => import("./galaxy.js").then((module) => module.GalaxyPage))
 const NetworksPage = page(() => import("./networks.js").then((module) => module.NetworksPage))
@@ -101,9 +102,10 @@ const auth = new LocalAuth({ publish: (update) => {
   Object.assign(authState, update)
   if (update.status === "authenticated") {
     prefetchSettingsPages(() => auth.expired())
-    loadStarBoard()
+    loadStarBoard().then(surfaces => { authState.surfaces = surfaces || [] })
   } else if (["login", "gateway_login", "setup_required", "unavailable", "checking"].includes(update.status)) {
     clearSettingsPages()
+    authState.surfaces = []
     applyStarBoard(null)
   }
   if (update.status === "unavailable") scheduleReconnect()
@@ -112,9 +114,14 @@ const auth = new LocalAuth({ publish: (update) => {
 
 
 createApp({
-  components: { FavoritesPage, AppDownloadReminder, ControlsCategorySelector, CustomizeNav, BarShortcuts, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, ZeroGPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
+  components: { ModulePanels, FavoritesPage, AppDownloadReminder, ControlsCategorySelector, CustomizeNav, BarShortcuts, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, ZeroGPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
   data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, MOBILE_CATEGORIES, restingCategory: "", routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
+    moduleSurface() {
+      if (!this.authState.surfaces?.length || this.authState.status !== "authenticated") return ""
+      const target = route.path === "/model_laboratory" ? "galaxy.models" : "galaxy." + (route.path.split("/")[1] || "home")
+      return this.authState.surfaces.includes(target) ? target : ""
+    },
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
       (state.monitorMode === "local" && authState.status === "authenticated")).sort((a, b) =>
         Number(a.path === "/galaxy") - Number(b.path === "/galaxy")) },
@@ -378,6 +385,7 @@ createApp({
           :initial-page="state.searchPage || 'hub'" :tools="visibleTools" :return-to="state.searchPage ? returnFromSearch : null" />
         <FlmPage v-else-if="['/tuning', '/tuning/flm', '/tuning/plots'].includes(route.path)" :initial-view="route.path === '/tuning/plots' ? 'plots' : 'overview'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <GxState v-else :title="pageName">This capability is unavailable in this build. No operation was attempted.</GxState>
+        <ModulePanels v-if="moduleSurface" :key="moduleSurface" :surface="moduleSurface" />
       </div></Transition></div></main>
       <nav class="gx-bottom-bar" aria-label="Primary navigation">
         <button type="button" class="gx-bottom-bar__home" :class="{active: route.path === '/'}" :aria-current="route.path === '/' ? 'page' : null" aria-label="Home" @click="go('/')"><i class="bi" :class="route.path === '/' ? 'bi-house-fill' : 'bi-house'" aria-hidden="true"></i></button>

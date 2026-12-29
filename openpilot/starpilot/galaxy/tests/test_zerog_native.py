@@ -272,12 +272,16 @@ class TestNativePorts(TestCase):
     item.update(port={"platforms": self.rule["platforms"], "dashcam": True, "firmware": {"panda_h7": "1"*64}},
                 consent=item["manifest"], experimental=True, base="a"*40, requires={})
     self.save(item, {"good": item})
+    api = {"Port": 1, "ExternalPort": 1}
     def git(cmd, *args):
       if cmd == "rev-parse":
         return args[-1].split("^")[0]
       if cmd == "ls-tree":
         return "100644 blob 123" if args[-1] != compat.BRAND else ""
-      return json.dumps({"Port": 1, "ExternalPort": 1})
+      return json.dumps(api)
+    with self.assertRaisesRegex(ValueError, "incompatible"):
+      compat.check_revision(git, item["base"], self.root)
+    api["RequiredProvider"] = 1
     compat.check_revision(git, item["base"], self.root)
     with self.assertRaisesRegex(ValueError, "incompatible"):
       compat.check_revision(git, "b"*40, self.root)

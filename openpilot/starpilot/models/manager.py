@@ -985,6 +985,10 @@ class ModelManager:
     filename = destination.name
     row = catalog(self.root)[mid]
     display_name, source = row["name"], row.get(zerog_models.SOURCE_KEY, RESOURCE_URL)
+    connection = None
+    if zerog_models.SOURCE_KEY in row:
+      from openpilot.starpilot.software.zerog_policy import Connection, CONNECTION
+      connection = Connection()
     pieces = [filename] if chunks == 0 else [f"{filename}.chunk{i:02d}of{chunks:02d}" for i in range(1, chunks+1)]
     fd, temp = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
     try:
@@ -993,8 +997,12 @@ class ModelManager:
       with os.fdopen(fd, "wb") as out:
         for piece in pieces:
           generation = 'v25' if entry.get('_source_contract') == 'dom_v25_protocol5' else GENERATION
+          if connection and not connection.allowed():
+            raise ModelError(CONNECTION)
           with self.opener(f"{source}/models/{generation}/{mid}/{piece}", timeout=30) as response:
             while data := response.read(1024 * 1024):
+              if connection and not connection.allowed():
+                raise ModelError(CONNECTION)
               self._check_cancelled()
               received += len(data)
               if received > size:

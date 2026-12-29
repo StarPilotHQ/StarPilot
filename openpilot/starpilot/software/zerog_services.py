@@ -1,0 +1,372 @@
+"""Optional ZeroG event supervisor. Slow services never hold up another worker or a vehicle process."""
+import json
+import os
+from pathlib import Path
+import resource
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from openpilot.starpilot.software import zerog_extensions as ext, zerog_policy as policy
+from openpilot.starpilot.zerog import ROOT, safe_mode
+
+PACKET = 8192
+RSS_KB = 96 * 1024
+TIMEOUT = 2.0
+
+
+def runtime(slot, boot):
+  import re
+  if not re.fullmatch("[0-9a-f]{64}", slot) or not re.fullmatch("[0-9a-f]{32}", boot):
+    raise ValueError("No active ZeroG boot")
+  return Path("/dev/shm") / ("zerog-" + boot + "-" + slot[:12])
+
+
+def current():
+  return runtime(os.environ.get("STARPILOT_ZEROG_SLOT", ""), os.environ.get("STARPILOT_ZEROG_BOOT", ""))
+
+
+def write(path, raw):
+  with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+    try:
+      stream.write(raw)
+      stream.flush()
+      os.replace(stream.name, path)
+    finally:
+      Path(stream.name).unlink(missing_ok=True)
+
+
+def read(path):
+  try:
+    if not path.is_symlink() and path.stat().st_size <= PACKET:
+      result = json.loads(path.read_bytes())
+      if type(result) is dict:
+        return result
+  except (OSError, ValueError, RecursionError):
+    pass
+  return {}
+
+
+def encode(value):
+  raw = json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
+  if len(raw) > PACKET:
+    raise ValueError("Event exceeds the ZeroG limit")
+  return raw
+
+
+def output(value):
+  import math
+  if value is None:
+    return {}
+  if type(value) is not dict or len(value) > 32:
+    raise ValueError("Return a small dictionary or None")
+  for key, field in value.items():
+    if not isinstance(key, str) or len(key) > 64 or not key.isidentifier():
+      raise ValueError("Invalid output key")
+    if isinstance(field, list) and len(field) <= 64 and all(type(v) in (float, int) and math.isfinite(v) for v in field):
+      continue
+    if type(field) not in (float, int, bool, str) or len(str(field)) > 128 or not str(field).isprintable():
+      raise ValueError("Invalid output field")
+  encode(value)
+  return value
+
+
+class Context:
+  """Local storage is explicit. Event data and last output stay in memory."""
+  def __init__(self, root, base, item, items):
+    self.settings = dict(item.get("settingValues", {}))
+    self.libraries = ext.libraries(base, item, items)
+    self.files = base / ext.location(item["manifest"])
+    self.state = {}
+    self.storage = None
+    if "storage" in ext.spec(item)["access"]:
+      import hashlib
+      key = hashlib.sha256(encode([item["source"], item["id"]])).hexdigest()
+      self.storage = root / "storage" / key
+      self.state = read(self.storage)
+
+  def save(self):
+    if self.storage is None:
+      raise PermissionError("Declare storage access before saving")
+    self.storage.parent.mkdir(mode=0o700, exist_ok=True)
+    write(self.storage, encode(self.state))
+
+
+def worker(root, slot, manifest, link):
+  if hasattr(os, "sched_setscheduler"):
+    os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+  os.nice(10)
+  if sys.platform == "linux":
+    # A manager kill must not leave an orphan running package code.
+    import ctypes
+    parent = os.getppid()
+    if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) or parent == 1 or os.getppid() != parent:
+      return
+  items = ext.active(root, slot)
+  item = next(i for i in items if i["manifest"] == manifest)
+  base = root / "ports" / slot
+  if "network" not in ext.spec(item)["access"]:
+    def local_only(event, args):
+      if event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6):
+        raise PermissionError("This service has no network access")
+    sys.addaudithook(local_only)
+  context = Context(root, base, item, items)
+  module = ext.code_module(base, item, items, "service")
+  sounds = ext.spec(item).get("sounds", {})
+  player = None
+  try:
+    while raw := link.recv(PACKET):
+      start = time.monotonic_ns()
+      data = json.loads(raw)
+      result = None
+      for event, payload in data.items():
+        value = module.handle(event, payload, context)
+        if value is not None:
+          result = output(value)
+        if event in sounds and (player is None or player.poll() is not None):
+          player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
+      usage = resource.getrusage(resource.RUSAGE_SELF)
+      link.sendall(encode({"data": result, "elapsed": (time.monotonic_ns() - start) // 1000,
+                           "rss": usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1),
+                           "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
+  finally:
+    if player is not None and player.poll() is None:
+      player.kill()
+      player.wait()
+
+
+class Service:
+  def __init__(self, item, directory, root=ROOT):
+    self.root, self.item = root, item
+    self.config = ext.spec(item)["service"]
+    self.events = set(self.config["events"])
+    self.network = "network" in ext.spec(item)["access"]
+    self.path = directory / item["manifest"]
+    self.child = self.link = None
+    self.deadline = self.next_tick = self.started = self.next_report = 0.
+    self.failed = False
+    self.pending = {}
+    self.metrics = {"calls": 0, "maxUs": 0, "status": "Waiting"}
+    self.last = None
+    self.cpu_start = None
+    self.first_reply = 0.
+
+  def report(self, status, now):
+    self.metrics["status"] = status
+    self.metrics["updated"] = round(now, 2)
+    write(self.path.with_suffix(".status"), encode(self.metrics))
+    self.next_report = now + 5
+
+  def start(self, now):
+    self.link, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    self.link.setblocking(False)
+    env = {k: v for k, v in os.environ.items() if k in ("PYTHONPATH", "PATH", "LD_LIBRARY_PATH", "LANG", "VIRTUAL_ENV")}
+    env.update(PYTHONNOUSERSITE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
+    args = [sys.executable, "-B", "-m", __name__, str(self.root), self.item["slot"], self.item["manifest"], str(peer.fileno())]
+    with peer:
+      self.child = subprocess.Popen(args, env=env, pass_fds=(peer.fileno(),), start_new_session=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    self.started = now
+    self.metrics["calls"] = self.metrics["maxUs"] = 0
+    self.cpu_start = None
+    self.next_report = 0.
+
+  def stop(self):
+    if self.child:
+      try:
+        os.killpg(self.child.pid, signal.SIGKILL)
+      except ProcessLookupError:
+        pass
+      self.child.wait(timeout=2)
+      self.child = None
+    if self.link:
+      self.link.close()
+      self.link = None
+    self.deadline = 0.
+    self.pending.clear()
+
+  def fail(self, reason, now):
+    self.failed = True
+    self.stop()
+    self.path.unlink(missing_ok=True)
+    self.report(reason, now)
+
+  def collect(self, now):
+    if not self.child or self.failed:
+      return
+    if self.child.poll() is not None:
+      return self.fail("Worker stopped", now)
+    if not self.deadline:
+      if now >= self.next_report and self.metrics.get("status") == "Running":
+        self.report("Running", now)
+      return
+    if now >= self.deadline:
+      return self.fail("Timed out", now)
+    try:
+      raw = self.link.recv(PACKET)
+    except BlockingIOError:
+      return
+    if not raw:
+      return self.fail("Worker stopped", now)
+    packet = json.loads(raw)
+    cpu = float(packet["cpu"])
+    rss = int(packet["rss"])
+    if rss > RSS_KB:
+      return self.fail("Memory limit", now)
+    if self.cpu_start is None:
+      self.cpu_start, self.first_reply = cpu, now
+    usage = 100 * (cpu - self.cpu_start) / max(.1, now - self.first_reply)
+    if now - self.first_reply > 10 and usage > 10:
+      return self.fail("CPU limit", now)
+    self.deadline = 0.
+    self.metrics.update(calls=self.metrics["calls"] + 1, maxUs=max(self.metrics["maxUs"], int(packet["elapsed"])),
+                        peakKiB=rss, cpuPercent=round(usage, 2))
+    if packet["data"] is not None:
+      value = encode(output(packet["data"]))
+      if value != self.last:
+        write(self.path, value)
+        self.last = value
+    if now >= self.next_report:
+      self.report("Running", now)
+
+  def send(self, changes, driving, now, *, online=False):
+    if self.failed:
+      return
+    mode = self.config.get("mode", "always")
+    if (self.network and not online) or (mode != "always" and (driving is None or (mode == "driving") != driving)):
+      if self.child:
+        self.stop()
+        self.path.unlink(missing_ok=True)
+        self.last = None
+        self.report("Waiting", now)
+      return
+    if driving is not False:
+      self.pending.pop("action", None)
+      if "action" in self.events:
+        self.path.with_suffix(".request").unlink(missing_ok=True)
+    if "startup" in self.events and self.child is None:
+      self.pending["startup"] = {}
+    if "tick" in self.events and now >= self.next_tick:
+      self.next_tick = now + self.config.get("period", 5)
+      self.pending["tick"] = {"time": now}
+    for name, data in changes.items():
+      if name in self.events:
+        self.pending[name] = data
+    if "action" in self.events and driving is False:
+      request = self.path.with_suffix(".request")
+      if request.exists():
+        action = read(request)
+        request.unlink(missing_ok=True)
+        if now < action.get("expires", 0):
+          self.pending["action"] = {"id": action["id"]}
+    if self.pending and not self.deadline:
+      if self.child is None:
+        self.start(now)
+      self.link.send(encode(self.pending))
+      self.deadline = now + TIMEOUT
+      self.pending.clear()
+
+
+def project(message, keys):
+  result = {}
+  for name in keys:
+    value = message
+    for field in name.split("."):
+      value = getattr(value, field)
+    result[name] = list(value) if name.endswith(".v") else value
+  return result
+
+
+class Events:
+  def __init__(self, events):
+    self.requested = set(events)
+    self.driving = self.engaged = None
+    self.last_power = 0.
+    self.online = False
+    self.streams = {"power"}
+    if self.requested & {"engage", "disengage"}:
+      self.streams.add("controls")
+    self.streams.update(self.requested.intersection(ext.STREAMS))
+    self.streams = sorted(self.streams)
+    self.topics = sorted({ext.STREAMS[k][0] for k in self.streams})
+
+  def sample(self, sm, now):
+    changes = {}
+    for event in self.streams:
+      topic, fields = ext.STREAMS[event]
+      if not sm.updated[topic] or not sm.valid[topic] or not sm.alive[topic]:
+        continue
+      try:
+        data = project(sm[topic], fields)
+        encode(data)
+      except (AttributeError, ValueError, TypeError, OverflowError):
+        continue
+      if event == "power":
+        self.online = policy.unmetered(sm[topic])
+        driving = bool(data["started"])
+        if self.driving != driving:
+          changes["onroad" if driving else "offroad"] = {}
+        self.driving, self.last_power = driving, now
+      if event == "controls":
+        engaged = bool(data["enabled"])
+        if self.engaged is not None and self.engaged != engaged:
+          changes["engage" if engaged else "disengage"] = {}
+        self.engaged = engaged
+      if event in self.requested:
+        changes[event] = data
+    if now - self.last_power > 3 or not sm.valid["deviceState"] or not sm.alive["deviceState"]:
+      self.driving = None
+      self.online = False
+    return changes
+
+
+def supervise(services, sm, events, root):
+  import select
+  interval = .25 if len(events.topics) > 1 else 1.
+  next_sample = 0.
+  while any(not s.failed for s in services):
+    now = time.monotonic()
+    sample = now >= next_sample
+    if sample:
+      if safe_mode(root):
+        return
+      sm.update(0)
+      changes = events.sample(sm, now)
+      next_sample = now + interval
+    links = []
+    for service in services:
+      try:
+        service.collect(now)
+        if sample:
+          service.send(changes, events.driving, now, online=events.online)
+        if service.deadline:
+          links.append(service.link)
+      except (ValueError, TypeError, OSError, KeyError, OverflowError, RecursionError):
+        service.fail("Worker error", now)
+    select.select(links, [], [], max(0., next_sample - time.monotonic()))
+
+
+def main():
+  from openpilot.cereal import messaging
+  slot = os.environ["STARPILOT_ZEROG_SLOT"]
+  directory = current()
+  directory.mkdir(mode=0o700, exist_ok=True)
+  items = ext.active(ROOT, slot)
+  services = [Service(i, directory) for i in items if (cfg := ext.spec(i).get("service")) and ext.enabled(cfg, i.get("settingValues", {}))]
+  if not services:
+    return
+  events = Events(set.union(*(s.events for s in services)))
+  sm = messaging.SubMaster(events.topics, ignore_avg_freq=events.topics)
+  try:
+    supervise(services, sm, events, ROOT)
+  finally:
+    for service in services:
+      service.stop()
+
+
+if __name__ == "__main__":
+  with socket.socket(fileno=int(sys.argv[4])) as channel:
+    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel)

@@ -18,6 +18,7 @@ import time
 from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_payload, validate_text as validate_text
 from openpilot.starpilot.software import zerog_compat as compat, zerog_registry as registry, zerog_system, zerog_radar, zerog_hooks
+from openpilot.starpilot.software import zerog_extensions as extensions, zerog_policy as policy
 from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, start_attempt, sync_dir
 
 DBC = "opendbc_repo/opendbc"
@@ -31,13 +32,23 @@ def require(condition, message):
     raise ValueError(message)
 
 
+def request_provider(item, revision, allowed):
+  from openpilot.starpilot.connect import provider
+  require(policy.isolated(item) and revision and allowed(), PROVIDER_MESSAGE)
+  current = provider.status()
+  require(current["revision"] == revision and not current["restartRequired"] and
+          not (provider.root_path() / "switch.json").exists(), "Cloud selection changed. Restart or reload ZeroG.")
+  provider.select_provider("konik", revision, allowed)
+
+
 def provider_ready(item):
-  if "requiredProvider" not in item or item.get("kind") == "Source":
+  required = policy.required(item)
+  if not required:
     return True
   try:
     from openpilot.starpilot.connect import provider
     status = provider.configuration()
-    return (item["requiredProvider"] == status["active"] == status["selected"] == "konik" and
+    return (required == status["active"] == status["selected"] == "konik" and
             not (provider.root_path() / "switch.json").exists())
   except (OSError, KeyError, TypeError, ValueError):
     return False
@@ -84,6 +95,8 @@ def validate_port(item):
   fields = {"platforms", "dashcam", "firmware"} | ({"system"} if system else set())
   radar = type(rule) is dict and "radar" in rule
   hooks = type(rule) is dict and "hooks" in rule
+  if type(rule) is dict and "extension" in rule:
+    fields.add("extension")
   if hooks:
     fields.update(("hooks", "targets"))
     require(not system and not radar and not item.get("base") and not item.get("requires"),
@@ -106,6 +119,14 @@ def validate_port(item):
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
   require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
+  require(not any(policy.protected(path) for path in paths), policy.RESTRICTED)
+  if "extension" in rule:
+    extensions.validate(item, [p for p in paths if p.startswith("extension/")])
+    paths = [p for p in paths if not p.startswith("extension/")]
+    if not paths and not (hooks or radar or system):
+      require(not platforms and not rule["dashcam"] and not images and not item.get("base") and not item.get("requires"),
+              "A standalone extension requires no base or vehicle changes")
+      return rule
   if hooks:
     zerog_hooks.validate(rule, paths, item.get("settings", []))
     return rule
@@ -432,7 +453,6 @@ def merge_file(repo, work, name, base, current, incoming, conflict):
 
 def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None, package_get=None):
   items = [item, *others]
-  require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
   rules = [approval(i) for i in items]
   repo = repo or compat.REPO
   reader = compat.local_reader(repo)
@@ -447,6 +467,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
   modes = set()
   radars = set()
   hooks = [i for i in items if i.get("port", {}).get("hooks")]
+  extended = [p for p in items if extensions.spec(p)]
   for package, rule in zip(items, rules, strict=True):
     if "port" in package:
       if head != package["base"]:
@@ -476,7 +497,9 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
     for entry in package["files"]:
       name = entry["path"]
       if not name.startswith("pictures/"):
-        if rule.get("hooks"):
+        if rule.get("extension") and name.startswith("extension/"):
+          name = extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
+        elif rule.get("hooks"):
           name = zerog_hooks.location(package["manifest"])
         elif rule.get("radar"):
           name = zerog_radar.location(package["manifest"]) + "/" + name
@@ -484,6 +507,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
           require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
                   "Unsupported native file")
         files.setdefault(name, []).append((package, entry))
+  require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
   # Each local action belongs to its original module, even when handlers share a filename.
   handlers = files.get(zerog_system.MODULE_API, [])
   if len(handlers) > 1:
@@ -493,7 +517,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
       files[zerog_system.handler_path(package["manifest"])] = [(package, entry)]
   require(len(modes) <= 1, "Conflicting SafetyModel numbers. Register the modes in a combined release.")
   mode = next(iter(modes), None)
-  rebuild = (rebuild and not system and not radars and not hooks) or bool(images)
+  rebuild = (rebuild and not system and not radars and not hooks and not extended) or bool(images)
   ports = root / "ports"
   ports.mkdir(mode=0o700, exist_ok=True)
   require(not ports.is_symlink() and shutil.disk_usage(ports).free > 256 * 1024**2, "Free at least 256 MB before building")
@@ -539,6 +563,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
           data = base + data[len(prefix):]
           require(hashlib.sha256(data).hexdigest() == pin["sha256"], "Unreviewed port merge")
         validate_payload(name, data)
+        policy.review(name, base, data)
         owners.append(package["name"])
         if name == registry.SCHEMA:
           registry.number(package.get("port", {}).get("safetyMode"), base, data)
@@ -548,6 +573,7 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
         raw = merge_file(repo, work, name, base, raw, data, conflict)
       if len(contributions) > 1:
         validate_payload(name, raw)
+        policy.review(name, base, raw)
       if name == registry.SCHEMA:
         model = registry.number(mode, base, raw)
       if system and name in (BOARD_MAIN, zerog_system.MANAGER):
@@ -570,13 +596,15 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
       env["PYTHONPATH"] = str(dest)
       env["STARPILOT_ZEROG_RELEASE"] = str(repo)
       zerog_system.build(dest, env, allowed, run_child)
-    if hooks:
+    if hooks or extended:
       def hook_source(path):
         target_path = dest / path
         if not system and not target_path.is_file():
           target_path = release / path
         return target_path.read_bytes()
 
+      if extended:
+        extensions.stage(extended, dest, hook_source, env, run_child, allowed)
       for package in hooks:
         code = dest / zerog_hooks.location(package["manifest"])
         skipped = zerog_hooks.check(package["port"]["targets"], code.read_bytes(), hook_source)
@@ -586,15 +614,16 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
           package.pop("skippedHooks", None)
         run_child([sys.executable, "-B", "-m", zerog_hooks.__name__, str(code), json.dumps(package["port"]["targets"])],
                   dest, env, allowed, 10)
-      (dest / zerog_hooks.DIRECTORY / "index.json").write_text(json.dumps([zerog_hooks.plan(i) for i in hooks], sort_keys=True))
+      if hooks:
+        (dest / zerog_hooks.DIRECTORY / "index.json").write_text(json.dumps([zerog_hooks.plan(i) for i in hooks], sort_keys=True))
     for package, rule in zip(items, rules, strict=True):
       if rule.get("radar"):
         directory = dest / zerog_radar.location(package["manifest"])
         for platform in rule["platforms"]:
           run_child([sys.executable, "-B", zerog_radar.__file__, str(directory), platform, json.dumps(package.get("settingValues", {})), "check"],
                     dest, env, allowed, 10)
-    changed = json.dumps([name for name in files if name.endswith(".py") and not name.startswith((".zerog-radar/", ".zerog-hooks/"))])
-    for dashcam in set(platforms.values()) or ({False} if system or not hooks else set()):
+    changed = json.dumps([name for name in files if name.endswith(".py") and not name.startswith((".zerog-radar/", ".zerog-hooks/", ".zerog-extensions/"))])
+    for dashcam in set(platforms.values()) or ({False} if system or not (hooks or extended) else set()):
       names = [p for p, value in platforms.items() if value == dashcam]
       check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(names), json.dumps(dashcam)]
       if system:

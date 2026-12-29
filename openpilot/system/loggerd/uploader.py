@@ -49,6 +49,13 @@ class FakeResponse:
     self.request = FakeRequest()
 
 
+if os.getenv("STARPILOT_ZEROG_SLOT"):
+  from openpilot.starpilot.software.zerog_policy import transfer_guard
+  defer_upload = transfer_guard()
+else:
+  defer_upload = None
+
+
 def get_directory_sort(d: str) -> list[str]:
   return [s.rjust(10, '0') for s in d.rsplit('--', 1)]
 
@@ -189,8 +196,8 @@ class Uploader:
 
   def do_upload(self, key: str, fn: str):
     def guard(*_):
-      if phone_uplink_active():
-        raise requests.exceptions.ConnectionError("Phone uplink forbids log uploads")
+      if phone_uplink_active() or (defer_upload and defer_upload()):
+        raise requests.exceptions.ConnectionError("Upload unavailable on this connection")
 
     guard()
     url_resp = self.api.get("v1.4/" + self.dongle_id + "/upload_url/", timeout=10, path=key, access_token=self.api.get_token())
@@ -266,7 +273,7 @@ class Uploader:
 
 
   def step(self, network_type: int, metered: bool) -> bool | None:
-    if phone_uplink_active():
+    if phone_uplink_active() or (defer_upload and defer_upload()):
       return None
     d = self.next_file_to_upload(metered)
     if d is None:

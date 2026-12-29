@@ -17,8 +17,11 @@ export function applyStarBoard(color) {
 export async function loadStarBoard() {
   const request = ++generation
   try {
-    const { accent } = await requestJson("./api/zerog/appearance")
-    if (request === generation) applyStarBoard(accent)
+    const { accent, surfaces = [] } = await requestJson("./api/zerog/appearance")
+    if (request === generation) {
+      applyStarBoard(accent)
+      return surfaces
+    }
   } catch {
     if (request === generation) applyStarBoard(null)
   }
