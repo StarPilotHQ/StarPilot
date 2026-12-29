@@ -133,3 +133,26 @@ assert.equal(byPath.get('/navigation').name, 'Destination')
 assert.equal(new Set(pinnable.map(item => item.short)).size, pinnable.length, 'no two Home tiles share a label')
 assert.match(readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8'), /categoryTools: category => categoryDestinations\(category, tools\)/, 'the app offers the same list')
 console.log('Shortcuts: destinations, visit decay, first-run picks and pins passed')
+
+const rail = { clientWidth: 150, scrollWidth: 300, scrollLeft: 75 }
+const bar = { $el: { querySelector: () => rail } }
+const measure = () => BarShortcuts.methods.updateEdges.call(bar)
+measure()
+assert.deepEqual(bar.thumb, { width: '50%', left: '25%' })
+rail.scrollWidth = 1500
+rail.scrollLeft = 1400
+measure()
+assert.deepEqual(bar.thumb, { width: '18%', left: '82%' }, 'the thumb stays visible and within bounds during overscroll')
+rail.scrollWidth = rail.clientWidth
+measure()
+assert.equal(bar.thumb, null, 'no scrollbar when all shortcuts fit')
+
+const managed = { bar: true, pins: ['/system', '/settings', '/navigation'], fixed: '/settings', known: byPath }
+for (const key of ['hasFixed', 'chosen']) Object.defineProperty(managed, key, { get: CustomizeNav.computed[key] })
+assert.deepEqual(managed.chosen.map(item => item.path), ['/settings', '/system', '/navigation'])
+CustomizeNav.methods.shift.call(managed, 1, -1)
+assert.deepEqual(managed.pins, ['/system', '/settings', '/navigation'], 'cannot move above the fixed row')
+CustomizeNav.methods.shift.call(managed, 1, 1)
+assert.deepEqual(managed.pins, ['/navigation', '/settings', '/system'], 'arrows swap only scrolling shortcuts')
+CustomizeNav.methods.toggleFixed.call(managed, '/settings')
+assert.deepEqual(managed.chosen.map(item => item.path), managed.pins, 'unpin restores the saved position')
