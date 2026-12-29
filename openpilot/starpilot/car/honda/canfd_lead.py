@@ -9,7 +9,13 @@ only once it has stayed in our path for HOLD with a settled speed, and then it
 Far away the list's speed sometimes swings by 20 km/h and more within a second or two. No car gains speed that fast on
 the highway, so after such a jump the lowest readings are not believed: for SWING_TIME the highest recent one counts,
 unless the camera sees the car that slow too or it is closer than SWING_DISTANCE.
-It never makes a lead faster or farther away. Easing off and braking stay entirely with the planner.
+Apart from the following case below it never makes a lead faster, and never farther away. Easing off and braking stay
+entirely with the planner.
+
+Behind a car at about our own speed the camera reads its speed a few km/h too slow and jumping, so we ease off and
+catch up again and again. There the list's steadier speed replaces it, for both of the model's leads. It may then be
+faster than the camera by FOLLOW_RAISE at most, and not at all while closing in, at a short gap, when the camera sees
+it brake, after a swing, or when the two disagree by more than twice that.
 """
 import math
 from collections import deque
@@ -35,6 +41,14 @@ SWING_TIME = 3.0  # s
 SWING_DISTANCE = 60.0  # m; no such jumps were recorded closer than this
 CAMERA_AGREES = 2.0  # m/s
 MIN_CORRECTION = 0.5
+FOLLOW_HOLD = 1.5  # s as the nearest object in our path
+FOLLOW_DISTANCE = 90.0  # m
+FOLLOW_RAISE = 2.5  # m/s
+FOLLOW_RAMP = 1.0  # m/s of raise gained per second
+FOLLOW_CLOSING = (2.0, 3.0)  # m/s; full raise below the first, none above the second
+FOLLOW_GAP = (1.6, 2.0)  # s; none below the first, full above the second
+FOLLOW_LEAD_BRAKE = (-0.5, -1.0)  # m/s2 seen by the camera, which notices braking 0.3 s before the list; none below the second
+FOLLOW_NEARER = 0.15  # the camera's car may be this much nearer than the object, else it may be a car cutting in
 MATCH = 0.3  # of the larger distance; the camera reads far cars up to a third too far away
 
 
@@ -79,6 +93,18 @@ class CanfdLeadPolicy:
     self.frames = max(round(HOLD / dt), 1)
     self.history: dict[int, deque[tuple[float, float]]] = {}
     self.speeds: dict[int, SpeedTrack] = {}
+    self.followed: tuple[int, float, float] | None = None  # id, distance, speed
+    self.follow_time = 0.0
+    self.raise_limit = 0.0
+
+  def reset(self) -> None:
+    self.history = {}
+    self.speeds = {}
+    self.follow_reset()
+
+  def follow_reset(self) -> None:
+    self.followed = None
+    self.follow_time = self.raise_limit = 0.0
 
   def steady_speeds(self, v_ego: float, objects: list[tuple[int, float, float, float]]) -> dict[int, float]:
     """Followed for every object, also beside our path or faster than we are: a swing may start there."""
@@ -136,13 +162,51 @@ class CanfdLeadPolicy:
     return camera | {'dRel': min(camera['dRel'], distance), 'vRel': speed - v_ego, 'vLead': speed, 'vLeadK': speed,
                      'aLeadK': min(camera['aLeadK'], 0.0)}
 
+  def observe_follow(self, v_ego: float, objects: Iterable[tuple[int, float, float, float]]) -> None:
+    """Keep track of the nearest object in our path, slower or faster. Call once per frame, after lead()."""
+    in_path = [o for o in objects if all(math.isfinite(x) for x in o[1:]) and abs(o[2]) <= HALF_WIDTH and o[1] > 0.0]
+    if v_ego < MIN_SPEED or not in_path:
+      self.follow_reset()
+      return
+    identifier, distance, _, v_rel = min(in_path, key=lambda o: o[1])
+    if self.followed is None or self.followed[0] != identifier or abs(distance - self.followed[1]) > MAX_STEP:
+      self.follow_reset()
+    self.followed = identifier, distance, v_ego + v_rel
+    self.follow_time += self.dt
+    track = self.speeds.get(identifier)
+    if (self.follow_time < FOLLOW_HOLD or not MIN_DISTANCE <= distance <= FOLLOW_DISTANCE or track is None or track.hold):
+      self.raise_limit = 0.0
+      return
+    allowed = FOLLOW_RAISE * min(float(np.interp(-v_rel, FOLLOW_CLOSING, (1.0, 0.0))),
+                                 float(np.interp(distance / v_ego, FOLLOW_GAP, (0.0, 1.0))))
+    self.raise_limit = min(self.raise_limit + FOLLOW_RAMP * self.dt, allowed)
+
+  def follow(self, camera: dict, v_ego: float) -> dict | None:
+    """The model's lead with the steadier speed of the car we follow; None to leave it as it is."""
+    if self.followed is None or self.raise_limit <= 0.0:
+      return None
+    _, distance, speed = self.followed
+    if not (1.0 - FOLLOW_NEARER) * distance <= camera['dRel'] <= distance / (1.0 - MATCH):
+      return None
+    difference = speed - camera['vLead']
+    if difference > 0.0:
+      limit = (self.raise_limit * float(np.interp(difference, (FOLLOW_RAISE, 2.0 * FOLLOW_RAISE), (1.0, 0.0))) *
+               float(np.interp(-camera['aLeadK'], [-a for a in FOLLOW_LEAD_BRAKE], (1.0, 0.0))))
+      speed = camera['vLead'] + min(difference, limit)
+    return camera | {'vRel': speed - v_ego, 'vLead': speed, 'vLeadK': speed}
+
   def update(self, sm, radar_state, v_ego: float) -> None:
     cs = sm['carState']
     if cs.leftBlinker or cs.rightBlinker:
-      self.history = {}
-      self.speeds = {}
+      self.reset()
       return
-    lead = radar_state.leadOne
-    better = self.lead(lead.to_dict() if lead.present else None, v_ego, path_objects(sm))
+    objects = path_objects(sm)
+    one, two = (lead.to_dict() if lead.present else None for lead in (radar_state.leadOne, radar_state.leadTwo))
+    better = self.lead(one, v_ego, objects)
+    self.observe_follow(v_ego, objects)
+    if better is None and one is not None:
+      better = self.follow(one, v_ego)
     if better is not None:
       radar_state.leadOne = better
+    if two is not None and (better := self.follow(two, v_ego)) is not None:
+      radar_state.leadTwo = better
