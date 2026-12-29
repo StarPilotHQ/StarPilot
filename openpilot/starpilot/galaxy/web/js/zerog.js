@@ -170,7 +170,7 @@ export const ZeroGPage = {
       this.selected = this.shareLink = ""
       this.$nextTick(() => this.$refs.tiles?.find(el => el.dataset.key === key)?.focus())
     },
-    typeName(p) { return p.port?.radar ? "Radar" : p.port?.system ? "System" : p.kind },
+    typeName(p) { return p.port?.hooks ? "Hooks" : p.port?.radar ? "Radar" : p.port?.system ? "System" : p.kind },
     icon(p) {
       if (p.port?.system) return "bi-cpu"
       return { Sound: "bi-soundwave", Port: "bi-car-front", Vehicle: "bi-car-front", Theme: "bi-palette",
@@ -219,7 +219,7 @@ export const ZeroGPage = {
       const pkg = action === "enable" ? this.installed(p) : p
       const source = this.state.sources.find(s => s.id === pkg.source)
       const access = ["install", "enable", "track", "rebuild"].includes(action) ? this.owner(source, pkg.commit, pkg.id) : null
-      const question = { install: this.installed(p) ? "Update" : "Install", enable: "Enable", rebuild: pkg.port?.radar ? "Recheck radar for" : pkg.port?.system ? "Rebuild system for" : "Rebuild Panda and check",
+      const question = { install: this.installed(p) ? "Update" : "Install", enable: "Enable", rebuild: pkg.port?.hooks ? "Recheck hooks for" : pkg.port?.radar ? "Recheck radar for" : pkg.port?.system ? "Rebuild system for" : "Rebuild Panda and check",
         track: "Track compatibility for",
         uninstall: "Uninstall", remove: "Remove source", reset: "Disable all modules", disableBlocked: "Disable incompatible modules and continue" }[action]
       const beta = access && pkg.channel === "beta"
@@ -229,7 +229,7 @@ export const ZeroGPage = {
       const peers = pkg.kind === "Port" && (action === "enable" || this.installed(pkg)?.enabled !== false)
         ? this.state.installed.filter(i => i.kind === "Port" && i.enabled && this.key(i) !== this.key(pkg)).map(i => i.name) : []
       this.pending = { action, args, access, beta, experimental, peers, testedOn: unlisted ? pkg.testedOn : null,
-        port: access && pkg.port ? pkg.manifest : null, system: !!access && !!pkg.port?.system,
+        port: access && pkg.port ? pkg.manifest : null, system: !!access && !!pkg.port?.system, hooks: !!access && !!pkg.port?.hooks,
         firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: question + (pkg.name ? " " + pkg.name : "") + "?",
         message: action === "rebuild" && !pkg.port ? "Rebuild the Panda application from this StarPilot release and check the port again. This won’t flash the board." :
           access ? "v" + pkg.version + " · " + pkg.changes.join(", ") :
@@ -243,6 +243,7 @@ export const ZeroGPage = {
       if (this.pending.port) {
         if (!this.pending.approved) return
         args.port = this.pending.port
+        if (this.pending.hooks) args.hooks = this.pending.port
         if (this.pending.system) args.system = this.pending.port
       }
       if (this.pending.beta || this.pending.experimental) {
@@ -416,11 +417,12 @@ export const ZeroGPage = {
               {{r.type}} {{r.label}} · {{r.ok ? 'OK' : 'Check installed packages'}}
             </span>
           </div>
-          <GxNotice v-if="current.port" tone="danger" :title="current.port.system ? 'Full system access' : 'External vehicle software'">
+          <GxNotice v-if="current.port" tone="danger" :title="current.port.hooks ? 'Runtime hooks' : current.port.system ? 'Full system access' : 'External vehicle software'">
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
             <p v-if="current.port.system">Builds a separate copy of StarPilot. Leave over 6 GiB free. This code can access your data and affect every vehicle.</p>
             <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
-            <p v-if="current.port.radar">Radar API {{current.port.radar}} · {{current.port.platforms.join(', ')}}. Only runs without active factory radar.</p>
+            <p v-if="current.port.hooks">Hooks API {{current.port.hooks}} · Runs inside StarPilot. This code can read your data and affect every vehicle.</p>
+            <p v-else-if="current.port.radar">Radar API {{current.port.radar}} · {{current.port.platforms.join(', ')}}. Only runs without active factory radar.</p>
             <p v-else>Built from StarPilot {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ') || 'All vehicles'}}</p>
           </GxNotice>
           <GxNotice v-if="current.kind==='Port'">ZeroG builds enabled ports and system modules together. If changes can’t merge, your current build stays in place. If startup checks fail, restart again to roll back. Switch to Auto before disabling the port.</GxNotice>
@@ -433,7 +435,7 @@ export const ZeroGPage = {
             <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
             <template v-if="installed(current)">
               <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
-              <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">{{current.port?.radar ? 'Recheck radar' : current.port?.system ? 'Rebuild system' : 'Rebuild Panda'}}</button>
+              <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">{{current.port?.hooks ? 'Recheck hooks' : current.port?.radar ? 'Recheck radar' : current.port?.system ? 'Rebuild system' : 'Rebuild Panda'}}</button>
               <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('uninstall',current)">Uninstall</button>
             </template>
             <button class="gx-btn gx-btn--tonal" @click="share(current)"><i class="bi bi-share" aria-hidden="true"></i> Share package</button>
@@ -516,9 +518,10 @@ export const ZeroGPage = {
           <code>{{pending.access.branch}} · {{pending.access.commit}}</code>
           <a v-if="pending.url" class="gx-link" target="_blank" rel="noopener noreferrer" :href="pending.url">Review these files</a>
           <GxNotice tone="warn" title="Do you trust this owner?">Anyone can publish a module or copy an author’s name. Check the repo and the changes. A malicious module could contain malware or put your vehicle at risk. StarPilot isn’t responsible for what you install.</GxNotice>
+          <GxNotice v-if="pending.hooks" tone="danger" title="Runtime hooks">This code runs inside StarPilot with access to your device and vehicle functions. Only install it if you trust the owner and have reviewed the code.</GxNotice>
           <GxNotice v-if="pending.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>
           <p v-if="pending.system && !pending.firmware">ZeroG will rebuild this same module when StarPilot updates. If the changes conflict, the update stops.</p>
-          <label v-if="pending.port"><input type="checkbox" v-model="pending.approved"> I authorize this exact version to {{pending.system ? 'build and run a complete StarPilot system' : 'run vehicle code'}} on my device{{pending.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
+          <label v-if="pending.port"><input type="checkbox" v-model="pending.approved"> I authorize this exact version to {{pending.hooks ? 'run these hooks inside StarPilot' : pending.system ? 'build and run a complete StarPilot system' : 'run vehicle code'}} on my device{{pending.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
           <label v-if="pending.beta || pending.experimental"><input type="checkbox" v-model="pending.risk"> I want this {{pending.experimental?'experimental ':''}}{{pending.beta?'beta ':''}}release and understand it could break startup.</label>
           <label><input type="checkbox" v-model="pending.trusted"> I trust {{pending.access.owner}} and have reviewed this {{pending.action==='add'?'source':'version'}}.</label>
         </template>

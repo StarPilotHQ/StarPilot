@@ -103,7 +103,7 @@ def dependencies(item, git, target, *, native=None):
     changed = [p for p, sha in required.items() if actual.get(p) != sha and (p not in mergeable or p not in actual)]
     if changed:
       return "Required files changed or missing", changed
-  if rebuildable(item) and not item["port"].get("radar"):
+  if rebuildable(item) and not (item["port"].get("radar") or item["port"].get("hooks")):
     # A path without a replacement pin was an addition. Never turn it into a replacement.
     added = [f["path"] for f in item["files"] if f["path"] not in required and not f["path"].startswith("pictures/")]
     if added:
@@ -166,7 +166,9 @@ def check_revision(git, target, root=None):
     elif item.get("combined") and api.get("CombinedPorts") != 1:
       reason, paths = "This release cannot start a combined ZeroG build", []
     elif item["kind"] == "Port" and "port" in item:
-      if item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
+      if item["port"].get("hooks") and api.get("Hooks") != item["port"]["hooks"]:
+        reason, paths = "This release does not support runtime hooks", []
+      elif item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
         reason, paths = "This release does not support the radar plugin API", []
       elif item["port"].get("system") and api.get("System") != 1:
         reason, paths = "This release cannot boot a system package", []

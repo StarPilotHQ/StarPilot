@@ -219,8 +219,8 @@ def package(source, item):
     changes = [title for file, title in (("theme.json", "Onroad theme"), ("engage.wav", "Engage sound")) if file in paths]
     kind = "Bundle" if len(changes) == 2 else "Theme" if "theme.json" in paths else "Sound"
   else:
-    radar = isinstance(item.get("port"), dict) and "radar" in item["port"]
-    require((radar and not base) or re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
+    plugin = isinstance(item.get("port"), dict) and ("radar" in item["port"] or "hooks" in item["port"])
+    require((plugin and not base) or re.fullmatch(REV, base), "Source modules require a full StarPilot base commit")
     changes = ["Track changes only. No code installed."]
     kind = "Source"
   if "starboard" in item:
@@ -242,6 +242,9 @@ def package(source, item):
     kind = "Port"
     changes = ["External vehicle software", "Restart required",
                "Build and install Panda firmware" if item["port"]["firmware"] else "Uses StarPilot Panda firmware"]
+    if item["port"].get("hooks"):
+      changes[0] = "Runs Python inside StarPilot and can change driving behavior"
+      changes.extend(sorted(item["port"]["targets"]))
     if item["port"].get("radar"):
       changes[0] = "External radar decoder for vehicles without active factory radar"
       changes.append("Radar tracks can affect braking and acceleration")
@@ -325,9 +328,11 @@ def read_catalog(source, index, get):
 
 def parse_catalog(source, index):
   modules = index["modules"]
-  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7) and type(modules) is list and 1 <= len(modules) <= 64,
+  require(type(index["format"]) is int and index["format"] in (1, 2, 3, 4, 5, 6, 7, 8) and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
+  require(index["format"] >= 8 or not any(isinstance(m.get("port"), dict) and "hooks" in m["port"] for m in modules),
+          "Runtime hooks require catalog format 8")
   require(index["format"] >= 7 or not any(isinstance(m.get("port"), dict) and "radar" in m["port"] for m in modules),
           "Radar modules require catalog format 7")
   require(index["format"] >= 6 or not any(isinstance(m.get("port"), dict) and "safetyMode" in m["port"] for m in modules),
@@ -456,6 +461,8 @@ def confirm_owner(payload, source, module="", commit=""):
 def confirm_release(payload, item, local):
   if "port" in item:
     require(local, "External ports require a direct local Galaxy connection.")
+    if item["port"].get("hooks"):
+      require(payload.get("hooks") == item["manifest"], "Review and authorize these exact runtime hooks.")
     if item["port"].get("system"):
       require(payload.get("system") == item["manifest"], "Review and authorize the complete system package.")
     require(payload.get("port") == item["manifest"], "Confirm this exact external port and its firmware changes.")
@@ -712,6 +719,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
             message = "Port checks passed."
             if p.get("port", {}).get("system"):
               message = "System build verified. Restart while parked to try it."
+            elif p.get("port", {}).get("hooks"):
+              message = "Runtime hooks checked. Restart while parked to apply."
             elif action == "rebuild" and not p.get("port", {}).get("firmware") and not p.get("port", {}).get("radar"):
               message = "Panda built and port checks passed. Release firmware retained."
         else:
