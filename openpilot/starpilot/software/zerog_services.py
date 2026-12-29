@@ -310,7 +310,7 @@ def project(message, keys):
 class Events:
   def __init__(self, events):
     self.requested = set(events)
-    self.driving = self.engaged = None
+    self.driving = self.last_driving = self.engaged = None
     self.last_power = 0.
     self.online = False
     self.streams = {"power"}
@@ -338,7 +338,9 @@ class Events:
           continue
         self.online = policy.unmetered(sm[topic])
         driving = bool(data["started"])
-        if self.driving != driving:
+        # Missing data pauses workers. Only a confirmed state change starts or ends a trip.
+        if self.last_driving != driving:
+          self.last_driving = driving
           changes["onroad" if driving else "offroad"] = {}
         self.driving, self.last_power = driving, stamp
       if event == "controls":

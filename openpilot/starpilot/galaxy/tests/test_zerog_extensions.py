@@ -378,6 +378,18 @@ def test_power_requires_current_sample():
   assert not events.sample(sm, 13.1)
   assert events.driving is None and not events.online
 
+  sm.logMonoTime["deviceState"] = 14_000_000_000
+  assert set(events.sample(sm, 14.1)) == {"power"}
+  assert events.driving is False and events.online
+  sm["deviceState"].started = True
+  assert "onroad" in events.sample(sm, 14.2)
+  assert not events.sample(sm, 18)
+  assert events.driving is None
+  sm.logMonoTime["deviceState"] = 19_000_000_000
+  assert set(events.sample(sm, 19.1)) == {"power"}
+  sm["deviceState"].started = False
+  assert "offroad" in events.sample(sm, 19.2)
+
 
 def test_recent_load_is_not_diluted_by_idle_time(tmp_path, monkeypatch):
   worker = services.Service(service(), tmp_path, tmp_path)
