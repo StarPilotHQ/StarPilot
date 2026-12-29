@@ -382,11 +382,11 @@ createApp({
       <nav class="gx-bottom-bar" aria-label="Primary navigation">
         <button type="button" class="gx-bottom-bar__home" :class="{active: route.path === '/'}" :aria-current="route.path === '/' ? 'page' : null" aria-label="Home" @click="go('/')"><i class="bi" :class="route.path === '/' ? 'bi-house-fill' : 'bi-house'" aria-hidden="true"></i></button>
         <ControlsCategorySelector v-if="state.monitorMode === 'local' && authState.status === 'authenticated'" :categories="MOBILE_CATEGORIES" :selected="mobileCategoryId(barCategory)" :resting="mobileCategoryId(restingCategory)" :disabled="!!barPage?.busy" @select="selectBarCategory"
-          @edit="state.customize = { index: 0 }" v-slot="{ toggle }">
-          <BarShortcuts :destinations="destinations" :current="barPath" @go="openBarShortcut" @more="toggle" @edit="state.customize = { index: $event }" />
+          @edit="state.customize = 'bar'" v-slot="{ toggle }">
+          <BarShortcuts :destinations="destinations" :current="barPath" @go="openBarShortcut" @more="toggle" @edit="state.customize = 'bar'" />
         </ControlsCategorySelector>
       </nav>
-      <CustomizeNav v-if="state.customize" :bar-index="state.customize.index" :destinations="destinations" @close="state.customize = ''" />
+      <CustomizeNav v-if="state.customize" :bar="state.customize === 'bar'" :destinations="destinations" @close="state.customize = ''" />
       <SaveFeedback />
     </div>
   `,

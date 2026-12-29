@@ -19,15 +19,25 @@ assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
 
 const defaults = ['/controls/category/models', '/settings', '/recordings']
 assert.deepEqual(barItems(destinations).map(item => item.path), defaults)
-const draft = { bar: true, pins: [...defaults], slotIndex: 1 }
+const draft = { bar: true, pins: [...defaults] }
+for (const path of ['/system', '/networks', '/navigation', '/starport', '/galaxy']) CustomizeNav.methods.add.call(draft, path)
 CustomizeNav.methods.add.call(draft, '/recordings')
-assert.deepEqual(draft.pins, [defaults[0], '/recordings', '/settings'], 'a duplicate selection swaps the slots')
+assert.equal(draft.pins.length, 8, 'bar pins have no fixed limit or duplicates')
+assert.equal(CustomizeNav.computed.full.call(draft), false)
+assert.equal(CustomizeNav.computed.full.call({ ...draft, bar: false }), true)
 assert.deepEqual(shortcuts.bar, defaults, 'edits stay local until Save')
 const homeBefore = [...shortcuts.pins]
+CustomizeNav.methods.remove.call(draft, '/settings')
+CustomizeNav.methods.shift.call(draft, 1, -1)
+setBarPins(draft.pins)
+assert.deepEqual(barItems(destinations).map(item => item.path), draft.pins)
+assert.equal(shortcuts.bar[0], '/recordings')
+setBarPins([])
+assert.deepEqual(barItems(destinations), [], 'empty bars stay empty')
 setBarPins(['/networks', '/recordings', '/settings'])
 assert.deepEqual(shortcuts.pins, homeBefore)
 assert.deepEqual(JSON.parse(localStorage.store['galaxy-bar-pins']), shortcuts.bar)
-assert.deepEqual(barItems(destinations.filter(item => item.path !== '/networks')).map(item => item.path), draft.pins)
+assert.deepEqual(barItems(destinations.filter(item => item.path !== '/networks')).map(item => item.path), ['/recordings', '/settings'])
 assert.equal(barItems(destinations)[0].path, '/networks', 'a temporarily unavailable tool keeps its slot')
 const items = barItems(destinations)
 assert.equal(BarShortcuts.computed.active.call({ items, current: '/recordings/route' }).path, '/recordings')
