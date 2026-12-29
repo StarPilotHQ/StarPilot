@@ -26,7 +26,7 @@ fi
 export QCOM_PRIORITY=12
 
 if [ -z "$AGNOS_VERSION" ]; then
-  export AGNOS_VERSION="20.8.4"
+  export AGNOS_VERSION="21.0.1"
 fi
 
 # Legacy stagers defer flashing; agnos_init still requires AGNOS_VERSION before manager startup.
@@ -35,7 +35,8 @@ if [ -r /VERSION ]; then
   export AGNOS_ACCEPTED_VERSIONS="$AGNOS_VERSION $(</VERSION)"
 fi
 
-export AGNOS_UPDATE_POLICY="auto"
+# The AGNOS manifests are still 20.8.4's, "auto" would install that over 21.0.1. Back to "auto" with 21.0.1's own.
+export AGNOS_UPDATE_POLICY="retain"
 # C3 selects its complete matching firmware chain in the AGNOS manifest loader.
 # Unknown hardware retains its installed OS.
 if [ -f /AGNOS ] || [ -e /sys/firmware/devicetree/base/model ]; then

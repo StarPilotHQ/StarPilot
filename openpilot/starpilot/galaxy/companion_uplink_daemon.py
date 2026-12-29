@@ -3,12 +3,12 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import threading
 import time
 
 from openpilot.starpilot.galaxy.companion import CompanionRegistry
 from openpilot.starpilot.galaxy.hotspot import STATUS_PATH, bounded_json
+from openpilot.starpilot.system.pipe_worker import spawn
 
 
 def stop_worker(child):
@@ -23,7 +23,6 @@ def stop_worker(child):
 
 
 def main():
-  from openpilot.common.basedir import BASEDIR
   from openpilot.common.hardware import PC
   if PC or os.environ.get('OPENPILOT_PREFIX'):
     raise RuntimeError('Uplink requires the primary comma instance')
@@ -42,11 +41,7 @@ def main():
           stop_worker(child)
           child = None
         if lease and child is None:
-          child = subprocess.Popen(['sudo', '-n', 'systemd-run', '--quiet', '--pipe', '--wait', '--collect',
-                                    '--unit=starpilot-companion-uplink', '--property=TimeoutStopSec=8',
-                                    '--property=KillMode=control-group', '--working-directory=' + str(BASEDIR),
-                                    sys.executable, '-u', '-m', 'openpilot.starpilot.galaxy.companion_uplink_worker'],
-                                   cwd=BASEDIR, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0)
+          child = spawn('starpilot-companion-uplink', 'openpilot.starpilot.galaxy.companion_uplink_worker', stdout=subprocess.DEVNULL)
         if child is not None:
           stdin = child.stdin
           if stdin is None:

@@ -9,6 +9,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from openpilot.starpilot.system import services
 from openpilot.starpilot.system.starport import identity as identity_store
 from openpilot.starpilot.system.starport import system_snapshot
 
@@ -29,7 +30,7 @@ def _timestamp(value: float) -> str:
 
 def commands(start: float, end: float) -> dict[str, list[str]]:
   """Window-limited journals plus point-in-time state; every command runs at the lowest priority."""
-  journal = ["nice", "-n", "19", "journalctl", "--no-pager", "-q", "-o", "short-iso-precise", "--utc",
+  journal = ["nice", "-n", "19", *services.journal(), "--no-pager", "-q", "-o", "short-iso-precise", "--utc",
              "--since", _timestamp(start - MARGIN_S), "--until", _timestamp(end + MARGIN_S), "-n", "2000"]
   return {
     "network": [*journal, "-t", "networkd", "-t", "wpa_supplicant"],

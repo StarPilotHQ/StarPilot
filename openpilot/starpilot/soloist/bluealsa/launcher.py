@@ -29,9 +29,15 @@ def select(bundle: Path, legacy: Path, override: Path, reload):
   return argv
 
 
+def reload():
+  if Path('/run/service').is_dir():  # AGNOS 21
+    Path('/run/service-overrides/bluealsa').unlink(missing_ok=True)
+  else:
+    subprocess.run(['/usr/bin/systemctl', 'daemon-reload'], check=True, timeout=15)
+
+
 if __name__ == '__main__':
-  argv = select(*(Path(p) for p in sys.argv[1:]),
-                reload=lambda: subprocess.run(['/usr/bin/systemctl', 'daemon-reload'], check=True, timeout=15))
+  argv = select(*(Path(p) for p in sys.argv[1:]), reload=reload)
   if argv[0] != '/usr/bin/bluealsa':
     Path('/data/starpilot/bluealsa5/lib').mkdir(mode=0o700, parents=True, exist_ok=True)
   os.execv(argv[0], argv)

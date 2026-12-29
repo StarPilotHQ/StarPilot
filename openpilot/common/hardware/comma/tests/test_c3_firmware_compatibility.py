@@ -44,13 +44,13 @@ def test_other_devices_keep_manifest_verification(tmp_path, manifest, model_name
     verify.assert_called_once()
 
 
-@pytest.mark.parametrize('model_name,policy', [('comma tici', 'auto'), ('comma tizi', 'auto'), ('comma mici', 'auto'), ('', 'retain'), ('unknown', 'retain')])
-def test_new_policy_protects_older_updater(tmp_path, model_name, policy):
+@pytest.mark.parametrize('model_name', ['comma tici', 'comma tizi', 'comma mici', '', 'unknown'])
+def test_new_policy_protects_older_updater(tmp_path, model_name):
   model = tmp_path / 'model'
   model.write_bytes(model_name.encode() + b'\0')
   script = (ROOT / 'launch_env.sh').read_text().replace('/sys/firmware/devicetree/base/model', str(model))
   result = subprocess.check_output(['bash', '-c', script + '\nprintf "%s" "$AGNOS_UPDATE_POLICY"'], text=True)
-  assert result == policy
+  assert result == 'retain'
 
 
 def test_previous_compatible_manifest_not_rejected(tmp_path):

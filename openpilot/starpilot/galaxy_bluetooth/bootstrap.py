@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+from openpilot.starpilot.system import services
+
 DATA = Path('/data/galaxy-ble')
 BRIDGE = Path(__file__).resolve().parent / 'bridge'
 UNIT = 'galaxy-ble-fork.service'
@@ -76,6 +78,9 @@ class Bootstrap:
   def command(self, args, timeout=20, **kwargs):
     return self.run(args, timeout=timeout, check=True, **kwargs)
 
+  def service(self, action, unit, **kwargs):
+    return self.command(['sudo', '-n', *services.command(action, unit)], **kwargs)
+
   def systemctl(self, *args, **kwargs):
     return self.command(['sudo', '-n', 'systemctl', *args], **kwargs)
 
@@ -84,11 +89,9 @@ class Bootstrap:
     if time.monotonic() > RADIO_WAIT_UNTIL:
       return False
     try:
-      result = self.run(['systemctl', 'show', RADIO_UNIT, '--property=ActiveState', '--value'],
-                        timeout=5, check=False, capture_output=True, text=True)
+      return services.state(RADIO_UNIT, self.run) == 'activating'
     except (OSError, subprocess.SubprocessError):
       return False
-    return result.stdout.strip() == 'activating'
 
   def register_units(self):
     """Link the bridge and discovery units with a single systemd reload.
@@ -100,6 +103,10 @@ class Bootstrap:
       return
     while self.radio_starting():
       time.sleep(0.5)
+    if services.runit():
+      self.command(['sudo', '-n', str(self.bridge / 'runit.sh'), 'register'], stdout=subprocess.DEVNULL)
+      self.registered = self.discovery_registered = True
+      return
     linked = []
     if not self.registered:
       self.systemctl('link', '--runtime', '--force', '--no-reload', str(self.bridge / UNIT), stdout=subprocess.DEVNULL)
@@ -156,12 +163,12 @@ class Bootstrap:
       # An optional discovery failure must not prevent Bluetooth startup.
       if self.discovery_registered:
         try:
-          self.systemctl('start', LAN_UNIT, stdout=subprocess.DEVNULL)
+          self.service('start', LAN_UNIT, stdout=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
           pass
       from openpilot.starpilot.bluetooth.radio_preference import RadioPreference
       if not RadioPreference().enabled():
-        self.run(['sudo', '-n', 'systemctl', 'stop', UNIT], timeout=20, check=False,
+        self.run(['sudo', '-n', *services.command('stop', UNIT)], timeout=20, check=False,
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.status('waiting', 'Turn Bluetooth on in comma Settings to pair your phone')
         return
@@ -169,17 +176,16 @@ class Bootstrap:
       # A newly paired phone needs no restart: the bridge reloads the phone list itself.
       if self.restart:
         LOG.info('Restarting phone bridge: retry requested')
-        self.systemctl('restart', UNIT, stdout=subprocess.DEVNULL)
+        self.service('restart', UNIT, stdout=subprocess.DEVNULL)
         self.restart = False
-      started = self.run(['sudo', '-n', 'systemctl', 'start', UNIT], timeout=20, check=False,
+      started = self.run(['sudo', '-n', *services.command('start', UNIT)], timeout=20, check=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
       if started.returncode != 0:
         self.status('waiting', 'Waiting for the comma Bluetooth service')
         return
       try:
         pid = json.loads((self.data / 'bridge-ready.json').read_text())['pid']
-        result = self.systemctl('show', UNIT, '--property=MainPID', '--value', capture_output=True, text=True)
-        running = pid == int(result.stdout.strip()) and pid > 0
+        running = pid == services.main_pid(UNIT, self.run) and pid > 0
       except (OSError, ValueError, KeyError, TypeError):
         running = False
       self.status('ready' if running else 'waiting', 'Ready to pair' if running else 'Waiting for Bluetooth. Enable Bluetooth on comma.')

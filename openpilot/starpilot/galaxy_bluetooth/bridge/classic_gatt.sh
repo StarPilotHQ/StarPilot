@@ -3,14 +3,30 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SHIM=/run/bt-shim/no_bredr_att.so
-DROPIN=/run/systemd/system/bluetooth.service.d/no-bredr-att.conf
-CONF="[Service]
+if [ -d /run/service ]; then  # AGNOS 21 has runit
+  DROPIN=/run/service-overrides/bluetooth
+  CONF="#!/bin/sh
+LD_PRELOAD=$SHIM exec /usr/libexec/bluetooth/bluetoothd -C"
+  main_pid() { sv status bluetooth | sed -n 's/^run: [^:]*: (pid \([0-9]*\)).*/\1/p'; }
+  reload() { chmod 755 "$DROPIN"; }
+  active() { [ -n "$(main_pid)" ]; }
+  restart() { sv -w 14 restart bluetooth; }
+  on_bus() { dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.GetNameOwner string:org.bluez; }
+else
+  DROPIN=/run/systemd/system/bluetooth.service.d/no-bredr-att.conf
+  CONF="[Service]
 Environment=LD_PRELOAD=$SHIM
 ExecStart=
 ExecStart=/usr/libexec/bluetooth/bluetoothd -C"
+  main_pid() { systemctl show bluetooth.service --property=MainPID --value; }
+  reload() { systemctl daemon-reload; }
+  active() { systemctl is-active -q bluetooth.service; }
+  restart() { systemctl restart bluetooth.service; }
+  on_bus() { busctl --system status org.bluez; }
+fi
 
 shim_loaded() {
-  pid=$(systemctl show bluetooth.service --property=MainPID --value)
+  pid=$(main_pid)
   [ "${pid:-0}" -gt 0 ] && grep -q no_bredr_att.so "/proc/$pid/maps"
 }
 
@@ -22,12 +38,12 @@ apply_shim() {
   fi
   if [ "$(cat "$DROPIN" 2>/dev/null)" != "$CONF" ]; then
     printf '%s\n' "$CONF" > "$DROPIN"
-    systemctl daemon-reload
+    reload
   fi
-  systemctl is-active -q bluetooth.service || return 0
+  active || return 0
   shim_loaded && return 0
-  systemctl restart bluetooth.service
-  for _ in $(seq 1 100); do busctl --system status org.bluez >/dev/null 2>&1 && break; sleep 0.1; done
+  restart
+  for _ in $(seq 1 100); do on_bus >/dev/null 2>&1 && break; sleep 0.1; done
   for _ in $(seq 1 20); do bluetoothctl power on >/dev/null 2>&1 && break; sleep 0.25; done
 }
 

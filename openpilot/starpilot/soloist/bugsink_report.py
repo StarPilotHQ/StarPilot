@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from openpilot.starpilot.soloist.paths import Layout
+from openpilot.starpilot.system import services
 
 INTERVAL_S = 60.0
 GAP_S = 10.0              # quiet time that ends one dropout window
@@ -120,7 +121,7 @@ def dropout_event(window: dict, *, output: str = 'unknown') -> dict:
 
 def journal(since: float, run=subprocess.run) -> list[str]:
   """Relay-chain journal lines since ``since``; the BlueALSA, PulseAudio, relay and kernel-Bluetooth sources only."""
-  base = ['journalctl', '--no-pager', '-q', '-o', 'short-unix', '--since', f'@{int(since)}', '-n', str(MAX_LINES)]
+  base = [*services.journal(), '--no-pager', '-q', '-o', 'short-unix', '--since', f'@{int(since)}', '-n', str(MAX_LINES)]
   lines: list[str] = []
   for selector in (['-u', 'bluealsa'], ['_COMM=pulseaudio'], ['-t', 'starpilot-phone-audio'], ['-k', '--grep', 'hci0']):
     reply = run([*base, *selector], capture_output=True, text=True, timeout=10, check=False)

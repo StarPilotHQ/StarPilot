@@ -29,6 +29,7 @@ from jeepney.low_level import HeaderFields, MessageType
 from jeepney.wrappers import Properties
 
 from openpilot.starpilot.bluetooth.owner import set_device_class
+from openpilot.starpilot.system import services
 from openpilot.starpilot.system.starport import hfp
 from openpilot.starpilot.system.starport.sdp import AA_WIRELESS_UUID
 
@@ -313,7 +314,7 @@ class BluezPhone:
     was nothing it was safe to drop.
     """
     try:
-      kernel = subprocess.run(["journalctl", "-k", "--since=-60s", "-o", "cat", "--no-pager"],
+      kernel = subprocess.run([*services.journal(), "-k", "--since=-60s", "-o", "cat", "--no-pager"],
                               capture_output=True, text=True, timeout=5).stdout
       handle = stray_acl_handle(kernel)
       if handle is None:

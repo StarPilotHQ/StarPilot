@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpilot.starpilot.controllers import input as controller_input
 from openpilot.starpilot.controllers.transport import ControllerDenied, ControllerInvalid, ControllerUnavailable, request_diagnostics
+from openpilot.starpilot.system import services
 
 ADDRESS = re.compile(r"\b(?:[0-9A-Fa-f]{2}[:_-]){5}[0-9A-Fa-f]{2}\b")
 BLUEZ_FIELDS = ("Connected", "Paired", "Bonded", "Trusted", "Blocked", "UUID", "Modalias", "WakeAllowed")
@@ -124,7 +125,7 @@ def _bluetooth_devices(addresses, salt, names, run):
 
 def _journal(args, salt, names, run):
   try:
-    result = run(['journalctl', '--no-pager', '--quiet', '--since', '-2h', '-n', '400', '-o', 'short-iso', *args],
+    result = run([*services.journal(), '--no-pager', '--quiet', '--since', '-2h', '-n', '400', '-o', 'short-iso', *args],
                  capture_output=True, timeout=3, check=False)
     lines = result.stdout.decode('utf-8', errors='replace').splitlines()
   except (OSError, subprocess.SubprocessError):
