@@ -28,16 +28,29 @@ def entries(root):
       continue
 
 
-def remember(root, raw, allowed):
+def remember(root, raw, allowed, *, pending=False):
   from openpilot.starpilot.galaxy.zerog import save, sync_dir, require
   folder = root / "history"
   folder.mkdir(mode=0o700, exist_ok=True)
   require(not folder.is_symlink(), "Check restore point storage.")
-  stamp = time.time_ns()
-  save(folder / f"{stamp}-{hashlib.sha256(raw).hexdigest()}.json", raw, allowed)
-  for path, _ in list(entries(root))[LIMIT:]:
-    path.unlink(missing_ok=True)
+  # A corrected clock must not replace an earlier checkpoint or prune the new one.
+  latest = next(entries(root), None)
+  stamp = max(time.time_ns(), int(latest[0].stem[:19]) + 1 if latest else 0)
+  point = folder / f"{stamp:019d}-{hashlib.sha256(raw).hexdigest()}.json"
+  save(point, raw, allowed)
   sync_dir(folder)
+  if not pending:
+    prune(root)
+  return point
+
+
+def prune(root):
+  from openpilot.starpilot.zerog import sync_dir
+  expired = list(entries(root))[LIMIT:]
+  if expired:
+    for path, _ in expired:
+      path.unlink(missing_ok=True)
+    sync_dir(root / "history")
 
 
 def summaries(root):

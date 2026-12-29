@@ -99,6 +99,60 @@ class TestZeroG(TestCase):
     self.run_action("remove", source=self.state["sources"][0]["id"])
     self.assertFalse(self.run_action()["sources"])
 
+  def test_failed_save_keeps_all_restore_points(self):
+    item = {"source": self.source, "id": "test"}
+    self.run_action("install", **item)
+    for action in ["disable", "enable"] * 2:
+      self.run_action(action, **item)
+    path = self.root / "state.json"
+    original = path.read_bytes()
+    points = list(zg.history.entries(self.root))
+    self.assertEqual(len(points), zg.history.LIMIT)
+    replace = zg.os.replace
+
+    def full(src, dest):
+      if dest == path:
+        raise OSError("Full")
+      replace(src, dest)
+
+    with mock.patch.object(zg.os, "replace", full), self.assertRaisesRegex(OSError, "Full"):
+      self.run_action("disable", **item)
+    self.assertEqual(path.read_bytes(), original)
+    self.assertEqual(list(zg.history.entries(self.root)), points)
+    self.run_action("disable", **item)
+    self.assertFalse(self.state["installed"][0]["enabled"])
+    self.assertEqual(list(zg.history.entries(self.root))[1:], points[:-1])
+
+  def test_parked_state_lost_before_save_and_clock_correction(self):
+    item = {"source": self.source, "id": "test"}
+    with mock.patch.object(zg.history.time, "time_ns", return_value=12345678):
+      self.run_action("install", **item)
+    first, = list(zg.history.entries(self.root))
+    replace = zg.os.replace
+
+    def revoke(src, dest):
+      replace(src, dest)
+      if dest.parent.name == "history":
+        self.parked = False
+
+    with mock.patch.object(zg.os, "replace", revoke), self.assertRaisesRegex(zg.Invalid, "Park"):
+      self.run_action("disable", **item)
+    self.assertTrue(self.run_action()["installed"][0]["enabled"])
+    self.assertEqual(list(zg.history.entries(self.root)), [first])
+    self.parked = True
+    with mock.patch.object(zg.history.time, "time_ns", return_value=12345677):
+      self.run_action("disable", **item)
+    newest, old = list(zg.history.entries(self.root))
+    self.assertEqual(old, first)
+    self.assertTrue(newest[1][0]["enabled"])
+
+  def test_cleanup_error_after_commit_does_not_report_a_failed_install(self):
+    with mock.patch.object(zg.history, "prune", side_effect=OSError("Read only")):
+      result = self.run_action("install", source=self.source, id="test")
+    self.assertEqual(result["revision"], self.run_action()["revision"])
+    self.assertTrue(self.state["installed"][0]["enabled"])
+    self.assertIn("restore points", result["message"])
+
   def test_dashcam_registration_and_stale_selection(self):
     from openpilot.starpilot import vehicle_selection as vs
     from opendbc.car.mock.interface import CarInterface

@@ -981,11 +981,24 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         if action in ("install", "rebuild", "enable"):
           candidate = item if action == "enable" else p
           require(native.provider_ready(candidate), native.PROVIDER_MESSAGE)
+        point = None
         if (action in ("restore", "install", "enable", "uninstall", "disable", "reset", "disableBlocked", "track", "setting") and
             previous != encode(installed) and not recovery and not state.get("native", {}).get("trial")):
-          history.remember(root, previous, allowed)
-        save(root / "state.json", raw, allowed)
+          point = history.remember(root, previous, allowed, pending=True)
+        try:
+          save(root / "state.json", raw, allowed)
+        except (OSError, Invalid):
+          if point:
+            point.unlink(missing_ok=True)
+            sync_dir(point.parent)
+          raise
         sync_dir(root)
+        # Only retire old restore points after the new state is durable.
+        if point:
+          try:
+            history.prune(root)
+          except OSError:
+            message = (message or "Saved.") + " Couldn't remove old restore points."
         if tokens is not None:
           if action == "add" and auth:
             tokens[updated["id"]] = auth[2]
