@@ -321,6 +321,10 @@ assert.deepEqual(tabsFor([{ requiresGpu: true, navAware: true }, { requiresGpu: 
   const best = { value: "n16t", requiresGpu: true, navAware: true, navRecommended: true, released: "2026-12-01" }
   assert.deepEqual([nav, best].sort(MODEL_SORTS.release_date).map(m => m.value), ["n16t", "n16-nav"])
   assert.equal((ModelsPage.template.match(/v-if="m\.navRecommended === true" class="gx-pill gx-nav-recommended"/g) || []).length, 2)
+  const picked = { models: [nav, best], activeBigModel: "n16t", pendingChoice: null }
+  assert.equal(ModelsPage.computed.bigRecommended.call(picked), true)
+  assert.equal(ModelsPage.computed.bigRecommended.call({ ...picked, pendingChoice: { action: "select-big", value: "n16-nav" } }), false)
+  assert.equal(ModelsPage.computed.bigRecommended.call({ ...picked, activeBigModel: "" }), false)
   assert.equal((ModelsPage.template.match(/v-if="isNavAware\(m\)" class="gx-pill gx-nav-badge"/g) || []).length, 2)
 }
 const view = { models: [{ value: 'a', label: 'A', requiresGpu: false }, { value: 'b', label: 'B', requiresGpu: true }], libraryTab: 'gpu', userFilter: 'all', communityFilter: 'all', sortMode: 'alphabetical' }
