@@ -402,3 +402,59 @@ assert not Path(drive_helpers.__file__).resolve().is_relative_to(Path.cwd())
                       ("c.csv", b"\xff"), ("a.py", b"if !"), ("d.h", b"\0")]:
       with self.assertRaisesRegex(ValueError, name):
         native.validate_text(name, raw)
+
+  def test_external_firmware_wakes_internal_spi_panda_on_cold_boot(self):
+    from openpilot.selfdrive.pandad import pandad as pandad_mod
+
+    # Comma 4 (mici) cold boot: STM_RST_N holds SPI Panda asleep until reset_internal_panda() pulses it.
+    events = []
+    lists = [[], [], ["0123456789abcdef01234567"]]
+    def fake_reset():
+      events.append("reset")
+    def fake_list():
+      events.append("list")
+      return lists.pop(0) if lists else ["0123456789abcdef01234567"]
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="mici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda", side_effect=fake_reset),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True),
+          mock.patch.object(pandad_mod.Panda, "list", return_value=["a" * 24]) as all_boards,
+          mock.patch.object(pandad_mod.Panda, "spi_list", side_effect=fake_list),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=[]),
+          mock.patch.object(pandad_mod.time, "sleep")):
+      self.assertTrue(pandad_mod.wake_internal_panda(timeout=1.0))
+    all_boards.assert_not_called()
+    self.assertEqual(events, ["reset", "list", "list", "list"])
+
+    # Comma 3 (tici): reset_internal_panda() runs before wait_for_internal_panda() with no SPI poll loop.
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda") as reset_mock,
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True) as wait_mock,
+          mock.patch.object(pandad_mod.Panda, "spi_list") as list_mock):
+      self.assertTrue(pandad_mod.wake_internal_panda(timeout=1.0))
+    reset_mock.assert_called_once()
+    wait_mock.assert_called_once()
+    list_mock.assert_not_called()
+
+    # Silent SPI times out cleanly and fails closed; SIGINT stops promptly.
+    clock = iter([0.0, 0.05, 0.2])
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tizi"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True),
+          mock.patch.object(pandad_mod.Panda, "spi_list", return_value=[]),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=[]),
+          mock.patch.object(pandad_mod.time, "monotonic", side_effect=clock),
+          mock.patch.object(pandad_mod.time, "sleep")):
+      self.assertFalse(pandad_mod.wake_internal_panda(timeout=0.1))
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="mici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True)):
+      self.assertFalse(pandad_mod.wake_internal_panda(timeout=1.0, running=lambda: False))
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tizi"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod.Panda, "spi_list", return_value=[]),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=["recovery"]),
+          mock.patch.object(pandad_mod.time, "sleep", side_effect=AssertionError)):
+      self.assertFalse(pandad_mod.wake_internal_panda())

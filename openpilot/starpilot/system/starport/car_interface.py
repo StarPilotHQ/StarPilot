@@ -324,7 +324,7 @@ class DedicatedLease:
           self._fall_back(error)
         raise
       if not isinstance(error, DedicatedUnavailable):
-        # A NetworkManager restart leaves stale device paths; retry once on a fresh aa0.
+        # A networkd restart loses the interface; retry once on a fresh aa0.
         self.log("wifi_dedicated_reopen", error=str(error) or type(error).__name__)
         self._reopen()
         try:

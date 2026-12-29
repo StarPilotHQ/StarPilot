@@ -190,7 +190,7 @@ def test_g70_eps_after_driver_releases_wheel_before_warning_arrives(fault):
       assert not command.longActive
 
 
-@pytest.mark.parametrize('profile', ['g70', 'ioniq', 'angle'])
+@pytest.mark.parametrize('profile', ['g70', 'ioniq', 'angle', 'g70_long'])
 @pytest.mark.parametrize('change', [None, 'event', 'disarm', 'invalid_native', 'permanent'])
 def test_periodic_override_refresh_before_temporary_eps(profile, change):
   from openpilot.common.params import Params
@@ -205,6 +205,17 @@ def test_periodic_override_refresh_before_temporary_eps(profile, change):
     cleanup.enter_context(OpenpilotPrefix())
     Params().put('LKASButtonControl', 9, block=True)
     cp = params(CAR.GENESIS_G70, 0x391) if profile == 'g70' else None
+    if profile == 'g70_long':
+      from openpilot.starpilot.aol.tests.test_classic_long_profiles import params as long_params
+      from unittest.mock import patch
+      from openpilot.starpilot.aol.tests.classic_startup_test_helpers import prepared_classic_card
+      Params().put_bool('OpenpilotEnabledToggle', True, block=True)
+      Params().put_bool('AlwaysOnLateral', True, block=True)
+      Params().put_bool('AlphaLongitudinalEnabled', True, block=True)
+      cp = long_params(CAR.GENESIS_G70_2020, lda=True)
+      prepared = prepared_classic_card(cp.as_reader().as_builder())
+      cleanup.callback(prepared.vehicle_startup.owner.close)
+      cleanup.enter_context(patch('openpilot.selfdrive.car.card.Car', return_value=prepared))
     sd, _, drive, card, receive = case._ioniq_availability_callers(full_op=False, cp=cp, stock_angle=profile == 'angle')
     state = fixture.car_state()
     state.vEgoRaw = state.vEgo
@@ -213,7 +224,8 @@ def test_periodic_override_refresh_before_temporary_eps(profile, change):
       if tick == 3:
         original = leases(card.aol_transport_feedback)
         sd.sm.frame = 99  # Publish the regular one-second event refresh.
-      axis, _, command = drive(tick, observed_state=state, steering=tick < 8, gas=tick == 3 and change == 'event',
+      axis, _, command = drive(tick, observed_state=state, steering=tick < 8,
+                               gas=tick >= 3 and (change == 'event' or profile == 'g70_long' and change is not None),
                                native_valid=tick != 3 or change != 'invalid_native')
       if tick == 3:
         assert axis.faultEventMonoTime > card.aol_transport_feedback.signature[6]
@@ -222,7 +234,7 @@ def test_periodic_override_refresh_before_temporary_eps(profile, change):
         state.steerFaultPermanent = change == 'permanent'
       retained = receive(10_000_000_000 + tick * 10_000_000, state=state,
                          axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
-      if tick == 3 and change:
+      if tick == 3 and change and not (profile == 'g70_long' and change == 'event'):
         assert not retained
         return
       assert retained, (tick, card.aol_card_intent.latch_clear_reason)

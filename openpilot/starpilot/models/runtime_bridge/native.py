@@ -130,7 +130,7 @@ def bundled_driving(root) -> bool:
 
 
 def prepare(role: str) -> bool:
-  from openpilot.common.hardware import AGNOS
+  from openpilot.common.hardware import AGNOS, HARDWARE
 
   if not AGNOS or runtime.selected_legacy():
     runtime.prepare(role)
@@ -143,6 +143,14 @@ def prepare(role: str) -> bool:
     from openpilot.starpilot.models.manager import ROOT
 
     if not bundled_driving(ROOT):
+      runtime.prepare(role)
+      return False
+  elif role == 'monitoring' and HARDWARE.get_device_type() == 'tizi':
+    from openpilot.starpilot.models.manager import preferences
+
+    # Keep the previous QCOM pairing for Chronos 1.1 on comma 3X.
+    prefs = preferences()
+    if prefs['small'] == 'chronos-1-1' and not prefs['big'] and not prefs['randomizer']:
       runtime.prepare(role)
       return False
   activate(role)

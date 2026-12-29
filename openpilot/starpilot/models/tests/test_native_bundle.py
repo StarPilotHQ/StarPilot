@@ -46,3 +46,24 @@ def test_inventory_rejects_link(tmp_path):
   (package / "shadow.py").symlink_to(source)
   with pytest.raises(ValueError, match="Symlink"):
     native.source_hash(tmp_path)
+
+
+@pytest.mark.parametrize("device,small,big,randomizer,legacy", [
+  ("tizi", "chronos-1-1", "", False, True),
+  ("mici", "chronos-1-1", "", False, False),
+  ("tizi", "chronos-1-1", "big", False, False),
+  ("tizi", "chronos-1-1", "", True, False),
+  ("tizi", manager.DEFAULT_SMALL, "", False, False),
+])
+def test_chronos_monitoring_runtime(monkeypatch, device, small, big, randomizer, legacy):
+  from openpilot.common import hardware
+
+  calls = []
+  monkeypatch.setattr(hardware, "AGNOS", True)
+  monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
+  monkeypatch.setattr(manager, "preferences", lambda: {"small": small, "big": big, "randomizer": randomizer})
+  monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
+  monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
+  monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
+  assert native.prepare("monitoring") == (not legacy)
+  assert calls == [("legacy" if legacy else "native", "monitoring")]

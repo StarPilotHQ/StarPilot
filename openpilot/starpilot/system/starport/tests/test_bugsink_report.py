@@ -245,6 +245,8 @@ def test_unmanaged_is_observed_but_scan_contention_is_only_suspected(tmp_path):
   session["error"] = "wlan0 is strictly unmanaged"
   observed = br.diagnosis(session)
   assert observed["category"] == "wifi_not_ready" and observed["confidence"] == "observed"
+  session["error"] = "wlan0 is not ready for Wi-Fi: networkd did not take it"
+  assert br.diagnosis(session)["category"] == "wifi_not_ready"
   session["error"] = "Wi-Fi join timed out"
   suspected = br.diagnosis(session)
   assert suspected["category"] == "wifi_join_failed" and suspected["confidence"] == "suspected"

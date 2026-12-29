@@ -2,6 +2,7 @@ from copy import deepcopy
 from typing import Any
 import time
 
+from opendbc.car import Bus
 from opendbc.car.structs import CarParams, CarState
 from opendbc.car.hyundai.canfd_stock_aol import GENERIC_HDA2_CARS as CARS, qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
@@ -41,11 +42,16 @@ def carnival_long(cp):
 
 
 def carnival_local_can(cp):
-  return (cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(cp) and
-          any(fw.ecu == CarParams.Ecu.adas and fw.address == 0x730 and fw.bus == 1 and
-              fw.fwVersion == b'\xf1\x00KA4 FBL6 1.00 1.04 240112' for fw in cp.carFw) and
-          any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and
-              fw.fwVersion == b'\xf1\x00KA4HMFC  AT USA LHD 1.00 1.05 99210-R0500 240305' for fw in cp.carFw))
+  if not carnival_long(cp):
+    return False
+  if cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
+    adas = b'\xf1\x00KA4 FBL6 1.00 1.01 250913'
+    camera = b'\xf1\x00KA4 MFC  AT CAN LHD 1.00 1.00 99210-R0700 250324'
+  else:
+    adas = b'\xf1\x00KA4 FBL6 1.00 1.04 240112'
+    camera = b'\xf1\x00KA4HMFC  AT USA LHD 1.00 1.05 99210-R0500 240305'
+  return (any(fw.ecu == CarParams.Ecu.adas and fw.address == 0x730 and fw.bus == 1 and fw.fwVersion == adas for fw in cp.carFw) and
+          any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and fw.fwVersion == camera for fw in cp.carFw))
 
 
 class CarnivalLocalCan:
@@ -56,6 +62,7 @@ class CarnivalLocalCan:
   def __init__(self, ack_ns=0):
     self.ack_ns = ack_ns
     self.conflict = False
+    self.frozen = False
     self.stock_scc_ns = 0
     self.last = {}
     self.valid = {}
@@ -87,6 +94,8 @@ class CarnivalLocalCan:
           self.forwarded.pop(addr, None)
           self.valid.pop(addr, None)
           continue
+        if self.ack_ns and body == data and stamp > previous:
+          self.frozen = True
         self.last[addr] = (stamp, data)
         if (body and data[2] == (body[2] + 1) % 256 and stamp - previous <= age and
             (addr != 0x500 or stamp - previous >= 150_000_000)):
@@ -179,11 +188,23 @@ class GenericHDA2Startup(RadarHDA2Startup):
           self.keeper.stop()
           local.conflict = True
       return
-    if self.outcome is Outcome.PENDING and local.ack_ns and (
-        local.conflict or not 0 <= now_ns - local.ack_ns <= 500_000_000 or
+    if self.outcome is not Outcome.PENDING or not local.ack_ns:
+      return
+    # Gas KA4 loses its required 20 Hz rear warning source on a full mute.
+    # Detect two missed periods while still in diagnostic mode, before publishing ControlsReady.
+    rear_lost = False
+    if self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and self.cp.deprecated.enableBsm:
+      rear_ns = self.ci.can_parsers[Bus.pt].ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"]
+      rear_lost = rear_ns > now_ns or now_ns - max(local.ack_ns, rear_ns) > 100_000_000
+    if (rear_lost or local.conflict or local.frozen or not 0 <= now_ns - local.ack_ns <= 500_000_000 or
+        any(now_ns - local.last.get(addr, (local.ack_ns, b''))[0] > age for addr, (_, age) in local.streams.items()) or
         not state.standstill or state.gearShifter != CarState.GearShifter.park):
       self.outcome = Outcome.ABORT_UNCERTAIN
-      self._restore()
+      # A positive reply can leave both local counters frozen. Restore before the TCS timeout.
+      try:
+        self._restore()
+      except Exception:
+        self.restored = False
       self._wait_for_stock(self.ci)
 
   def _wait_for_stock(self, ci):

@@ -125,13 +125,64 @@ int main() {
   put(prefs / "AccessToken", "private");
   put(prefs / "LaneChangePreferences", "{");
   put(prefs / "VehicleSelection", std::string(65537, ' '));
-  const auto settings = logger_settings::snapshot(prefs);
+  const auto modules = root / "zerog";
+  const std::string slot(64, 'a');
+  const std::string manifest(64, 'b');
+  auto snapshot = [&](const std::string &running = "") { return logger_zerog::snapshot(modules, running, false); };
+  require(snapshot()["tuning"] == "noDrivingModule", "never installed");
+  require(snapshot(slot)["tuning"] == "unknown", "unidentified running slot");
+  const auto file = modules / "state.json";
+  put(file, "{");
+  require(snapshot()["tuning"] == "unknown", "malformed state must not establish stock");
+  put(file, std::string(256 * 1024 + 1, ' '));
+  require(snapshot()["tuning"] == "unknown", "state size limit");
+  using json11::Json;
+  Json::object theme{{"id", "theme"}, {"source", std::string(20, 'c')}, {"kind", "Theme"}, {"manifest", manifest},
+                     {"version", "1.2.3"}, {"enabled", true}, {"url", "private"}, {"description", "private"},
+                     {"settings", Json::array{Json::object{{"id", "visible"}, {"type", "toggle"}},
+                                              Json::object{{"id", "style"}, {"type", "select"}, {"choices", Json::array{"Blue", "Gold"}}},
+                                              Json::object{{"id", "count"}, {"type", "slider"}},
+                                              Json::object{{"id", "invalid"}, {"type", "select"}, {"choices", Json::array{"Blue"}}}}},
+                     {"settingValues", Json::object{{"visible", false}, {"style", "Gold"}, {"count", 5}, {"invalid", "private"}, {"token", "private"}}}};
+  auto save_modules = [&](const Json::array &items) {
+    put(file, Json(Json::object{{"installed", items}, {"sources", Json::array{}}, {"active", Json::object{}}}).dump());
+  };
+  save_modules({theme});
+  const auto themed = snapshot();
+  require(themed["tuning"] == "noDrivingModule" && themed.dump().find("private") == std::string::npos, "theme privacy");
+  const auto values_saved = themed["modules"][0]["settings"];
+  require(values_saved["visible"] == false && values_saved["count"] == 5 && values_saved["style"] == "Gold", "controls retained");
+  Json::object port{{"id", "port"}, {"kind", "Port"}, {"source", std::string(20, 'd')}, {"version", "1.0.0"}, {"manifest", manifest},
+                    {"slot", slot}, {"enabled", true}, {"port", Json::object{{"system", true}}},
+                    {"files", Json::array{Json::object{{"path", "openpilot/helper.py"}}, Json::object{{"path", "openpilot/driver.py"}}}},
+                    {"requires", Json::object{{"openpilot/driver.py", std::string(40, 'f')}}}};
+  save_modules({theme, port});
+  require(snapshot()["restartPending"] == true && snapshot()["tuning"] == "exclude", "pending port");
+  const auto active = snapshot(slot);
+  const auto paths = active["modules"][1]["pythonModules"];
+  require(active["tuning"] == "exclude" && active["modules"][1]["running"] == true, "running slot");
+  require(paths["openpilot.helper"] == "added" && paths["openpilot.driver"] == "modified", "process ownership");
+  port["enabled"] = false;
+  save_modules({port});
+  require(snapshot(slot)["tuning"] == "exclude" && snapshot(slot)["restartPending"] == true, "running despite disable");
+  require(snapshot()["tuning"] == "noDrivingModule", "disabled and unloaded");
+  put(modules / "safe-mode", "");
+  require(snapshot()["tuning"] == "unknown", "recovery is not a clean sample");
+  fs::remove(file);
+  fs::create_symlink(prefs / "AccessToken", file);
+  require(snapshot().dump().find("private") == std::string::npos && snapshot()["tuning"] == "unknown", "no links");
+
+  fs::remove(file);
+  fs::remove(modules / "safe-mode");
+  save_modules({theme});
+  const auto settings = logger_settings::snapshot(prefs, modules);
+  require(settings["zeroG"]["modules"][0]["settings"] == values_saved, "ZeroG in settings snapshot");
   require(settings["LongitudinalPersonalityProfiles"]["extraStoppedGapM"].number_value() == 3.048, "saved gap retained");
   require(settings["StarPilotControllerBindings"]["bindings"][0]["slot"] == 2, "controller slot retained");
   require(settings["VASMPreferences"]["enabled"] == true && settings.dump().find("private") == std::string::npos, "private fields excluded");
   require(settings["LaneChangePreferences"].is_null() && settings["VehicleSelection"].is_null(), "invalid settings omitted");
   put(prefs / "GentleCurveSlowdown", "0");
-  require(settings["GentleCurveSlowdown"] == true && logger_settings::snapshot(prefs)["GentleCurveSlowdown"] == false, "snapshot refreshed");
+  require(settings["GentleCurveSlowdown"] == true && logger_settings::snapshot(prefs, modules)["GentleCurveSlowdown"] == false, "snapshot refreshed");
   auto updated = logger_model_init_data(words.asPtr(), sample(), settings.dump());
   for (const auto *name : {"qlog.zst", "rlog.zst"}) {
     ZstdFileWriter writer((root / name).string(), LOG_COMPRESSION_LEVEL);

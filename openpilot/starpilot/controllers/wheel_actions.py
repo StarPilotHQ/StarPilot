@@ -69,7 +69,7 @@ def button_reported(cp, key):
   if brand == 'tesla':
     from opendbc.car.tesla.values import CAR, TeslaFlags
     if key == 'LKASButtonControl':
-      return bool(cp.carFingerprint not in (CAR.TESLA_MODEL_S_PREAP, CAR.TESLA_MODEL_S_HW1) and
+      return bool(cp.carFingerprint not in (CAR.TESLA_MODEL_S_PREAP, CAR.TESLA_MODEL_S_HW1, CAR.TESLA_MODEL_S_HW3) and
                   cp.flags & TeslaFlags.AOL_SCREEN_BUTTON)
     return bool(key in KEYS[5:8] and cp.carFingerprint == CAR.TESLA_MODEL_S_PREAP)
   if key == 'LKASButtonControl':

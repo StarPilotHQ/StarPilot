@@ -101,19 +101,16 @@ BLE_MESSAGE = re.compile(''.join((
 )))
 INTERFACE_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,32}\Z')
 
-WIFI_UNITS = ('NetworkManager.service', 'wpa_supplicant.service')
-WIFI_STATE = re.compile(r"device \(wlan0\): state change: ([a-z-]{1,24}) -> ([a-z-]{1,24}) \(reason '([a-z0-9-]{1,48})'")
-WIFI_SUPPLICANT = re.compile(r'device \(wlan0\): supplicant interface state: ([a-z0-9_-]{1,24}) -> ([a-z0-9_-]{1,24})')
+WIFI_IDENTIFIERS = ('networkd', 'wpa_supplicant')
+WIFI_STATE = re.compile(r'(COMPLETED|DISCONNECTED|INACTIVE|SCANNING|AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) ([0-9]*) ')
 WIFI_DISCONNECT = re.compile(r'wlan0: CTRL-EVENT-DISCONNECTED .*?reason=([0-9]{1,4})(?: locally_generated=(1))?')
 WIFI_BEACON_LOSS = re.compile(r'wlan0: CTRL-EVENT-BEACON-LOSS')
 WIFI_EVENTS = 40
 
 
 def _wifi_event(message):
-  if match := WIFI_STATE.search(message):
-    return f'wlan0 {match[1]} -> {match[2]} (reason {match[3]})', match[1] == 'activated'
-  if match := WIFI_SUPPLICANT.search(message):
-    return f'wlan0 supplicant {match[1]} -> {match[2]}', False
+  if match := WIFI_STATE.match(message):  # networkd's, when wlan0 changes networks
+    return f'wlan0 {match[1].lower()}', not match[2]
   if match := WIFI_DISCONNECT.search(message):
     return f'wlan0 disconnected (reason code {match[1]}{", by comma" if match[2] else ""})', False
   if WIFI_BEACON_LOSS.search(message):
@@ -124,12 +121,10 @@ def _wifi_event(message):
 def _wifi_history(run, hotspot, netwatch):
   lines = ['Wi-Fi history']
   try:
-    result = run(['nmcli', '-t', '-f', 'IN-USE,SIGNAL,FREQ', 'device', 'wifi', 'list', 'ifname', 'wlan0', '--rescan', 'no'],
-                 capture_output=True, timeout=2, check=True)
-    link = next((line.split(':') for line in result.stdout.decode('ascii', errors='replace').splitlines()[:64]
-                 if line.startswith('*:')), None)
-    if link and len(link) >= 3 and link[1].isdigit() and re.fullmatch(r'[0-9]{4} MHz', link[2]):
-      lines.append(f'wlan0 link now: signal {int(link[1])}%, {link[2]}')
+    result = run(['wpa_cli', '-i', 'wlan0', 'signal_poll'], capture_output=True, timeout=2, check=True)
+    link = dict(line.split('=', 1) for line in result.stdout.decode('ascii', errors='replace').splitlines()[:64] if '=' in line)
+    if re.fullmatch(r'-[0-9]{1,3}', link.get('RSSI', '')) and re.fullmatch(r'[0-9]{4}', link.get('FREQUENCY', '')):
+      lines.append(f"wlan0 link now: signal {link['RSSI']} dBm, {link['FREQUENCY']} MHz")
     else:
       lines.append('wlan0 link now: not connected')
   except (OSError, subprocess.SubprocessError):
@@ -153,8 +148,8 @@ def _wifi_history(run, hotspot, netwatch):
     lines.append('Galaxy hotspot: unavailable')
   lines.append('wlan0 events (last 2 hours, up to 400 journal records read)')
   try:
-    units = [arg for unit in WIFI_UNITS for arg in ('-u', unit)]
-    result = run(['journalctl', '--no-pager', '--quiet', *units, '--since', '-2h', '-n', '400', '-o', 'json',
+    sources = [arg for name in WIFI_IDENTIFIERS for arg in ('-t', name)]
+    result = run(['journalctl', '--no-pager', '--quiet', *sources, '--since', '-2h', '-n', '400', '-o', 'json',
                   '--output-fields=MESSAGE'], capture_output=True, timeout=3, check=True)
     events, drops = [], 0
     for raw in result.stdout.splitlines()[-400:]:

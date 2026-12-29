@@ -36,6 +36,7 @@ STOCK_EV_CARS = frozenset(
   )
 )
 CARNIVAL_CARS = frozenset((CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN))
+SORENTO_MES_AOL = 0x08B0
 STOCK_AOL_WORDS = frozenset(
   0x0800 | gas | topology | extra
   for gas in (0, 1, 2)
@@ -44,7 +45,7 @@ STOCK_AOL_WORDS = frozenset(
   if (topology not in (48, 176) or extra & 0x2000)
   and (not extra & 0x0400 or topology in (8, 40))
   and (not extra & 0x2000 or (topology in (32, 40, 48, 176) and gas != 1))
-)
+) | {SORENTO_MES_AOL}
 
 STOCK_AOL_FLAGS = (
   _FLAG_CANFD
@@ -102,6 +103,11 @@ def _base_word(cp, *, experiences=(0,)):
     word |= 0x0400
   if factory in CARNIVAL_CARS and alt_buttons:
     word |= 0x2000
+  if word | STOCK_AOL_MARKER == SORENTO_MES_AOL:
+    # The MES interface validates the camera and exclusive 0x1AA layout. No Carnival resume or LONG.
+    if (factory != CAR.KIA_SORENTO_2024 or cp.alphaLongitudinalAvailable or
+        int(cp.flags) != (_FLAG_CANFD | _FLAG_CCNC | _FLAG_CANFD_LKA_STEER_MSG | _FLAG_CANFD_LKA_STEER_MSG_ALT | _FLAG_CANFD_ALT_BUTTONS)):
+      return None
   if factory == CAR.HYUNDAI_IONIQ_6 and word != 0x09:
     return None
   return word if word | STOCK_AOL_MARKER in STOCK_AOL_WORDS else None
