@@ -24,7 +24,7 @@ def _valid(route, value) -> bool:
   if type(route) is not str or ROUTE.fullmatch(route) is None or not isinstance(value, dict):
     return False
   numbers = [value.get(key) for key in (*AMOUNTS, 'startTime', 'endTime')]
-  if any(type(number) not in (int, float) or not math.isfinite(number) or not 0 <= number <= 253402300799 for number in numbers):
+  if any(type(number) not in (int, float) or not 0 <= number <= 253402300799 for number in numbers):
     return False
   model = value.get('model')
   return bool(value['endTime'] >= value['startTime'] and value['engagedSeconds'] <= value['durationSeconds'] and
@@ -32,6 +32,14 @@ def _valid(route, value) -> bool:
 
 
 def read_live(path: Path) -> dict[str, dict]:
+  drives = _read(path)
+  for route, drive in _read(path.with_suffix('.pending')).items():
+    if route not in drives or drive['durationSeconds'] > drives[route]['durationSeconds']:
+      drives[route] = drive
+  return drives
+
+
+def _read(path: Path) -> dict[str, dict]:
   try:
     with Path(path).open('rb') as stream:
       raw = stream.read(MAX_BYTES + 1)
@@ -97,8 +105,10 @@ class LiveDriveRecorder:
              enabled: bool, lateral: bool, model=None) -> None:
     if not started:
       if self.active:
-        self.save(now, wall)
-        self.reset()
+        try:
+          self.save(now, wall, finished=True)
+        finally:
+          self.reset()
       return
     if not self.active:
       self.reset()
@@ -113,7 +123,7 @@ class LiveDriveRecorder:
     if now - self.saved_at >= SAVE_SECONDS:
       self.save(now, wall)
 
-  def save(self, now: float, wall: float | None) -> None:
+  def save(self, now: float, wall: float | None, *, finished: bool = False) -> None:
     self.saved_at = now
     if self.route is None and now - self.started_at >= ROUTE_SETTLE_SECONDS:
       route = self.route_reader()
@@ -127,4 +137,10 @@ class LiveDriveRecorder:
     drive.update(startTime=round(self.base.get('startTime', wall - (now - self.started_at)), 1), endTime=round(wall, 1),
                  model=self.model or self.base.get('model'))
     if _valid(self.route, drive):
-      write_live(self.path, {**read_live(self.path), self.route: drive})
+      pending = self.path.with_suffix('.pending')
+      if finished:
+        write_live(self.path, {**read_live(self.path), self.route: drive})
+        pending.unlink(missing_ok=True)
+      else:
+        # Keep unfinished drives across power loss without rewriting the archive on the road.
+        write_live(pending, {**_read(pending), self.route: drive})

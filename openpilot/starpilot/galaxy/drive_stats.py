@@ -206,6 +206,8 @@ class DriveStatsOwner:
     self._scheduler: threading.Thread | None = None
     self._next_scan = 0.0
     self._records: dict[str, dict] = {}
+    self._last_files = None
+    self._last_summary = None
     self._failures: dict[str, dict] = {}
     self._scan_incomplete = False
     self._scanned = False
@@ -324,6 +326,7 @@ class DriveStatsOwner:
       return
 
   def _save(self):
+    self._last_files = None
     self.store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload: dict[str, object] = {'schemaVersion': SCHEMA_VERSION, 'routes': self._records,
                'scanned': self._scanned, 'scanIncomplete': self._scan_incomplete, 'truncated': self._truncated,
@@ -576,9 +579,21 @@ class DriveStatsOwner:
 
   def last_drive(self) -> dict:
     with self._lock:
-      drives = [r for r in self._merged().values() if _has_stats(r) and not r['ignored']]
-      last = max(drives, key=lambda r: (r.get('startTime') or 0, r['routeId']), default=None)
-      return {'lastDrive': None if last is None else {key: value for key, value in last.items() if key not in ('sourceSignature', 'sourceManifest')}}
+      # Home polls frequently. Recompute only when a recording or an atomic checkpoint changes.
+      path = self.store.with_name(LIVE_FILE_NAME)
+      files = []
+      for source in (path, path.with_suffix('.pending')):
+        try:
+          info = source.stat()
+          files.append((info.st_ino, info.st_mtime_ns))
+        except OSError:
+          files.append(None)
+      if files != self._last_files:
+        drives = (r for r in self._merged().values() if _has_stats(r) and not r['ignored'])
+        last = max(drives, key=lambda r: (r.get('startTime') or 0, r['routeId']), default=None)
+        self._last_summary = None if last is None else {k: v for k, v in last.items() if k not in ('sourceSignature', 'sourceManifest')}
+        self._last_files = files
+      return {'lastDrive': self._last_summary.copy() if self._last_summary else None}
 
   def _merged(self) -> dict[str, dict]:
     return merge_live(self._records, read_live(self.store.with_name(LIVE_FILE_NAME)))

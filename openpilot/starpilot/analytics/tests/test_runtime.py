@@ -397,7 +397,8 @@ def drive(obj, source, clock, seconds):
     obj.poll_once()
 
 
-def test_drive_distance_is_saved_while_driving_and_continues_after_a_restart(tmp_path):
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_drive_distance_is_saved_while_driving_and_continues_after_a_restart(tmp_path, interrupted):
   route, path = '0000002a--0123456789', tmp_path / 'live-drives.json'
   current = {'route': '00000029--0123456789'}  # The previous name can remain for a moment.
   obj, values, source, clock, _ = worker()
@@ -411,7 +412,10 @@ def test_drive_distance_is_saved_while_driving_and_continues_after_a_restart(tmp
   assert abs(read_live(path)[route]['distanceMeters'] - 600) < 5  # Saved before the drive ends.
   source.data['selfdriveState'].enabled = True
   drive(obj, source, clock, 59.5)
-  obj.record_drive(False, clock[0], 0.)
+  if interrupted:
+    drive(obj, source, clock, .2)  # Lose the worker after a checkpoint, without a shutdown callback.
+  else:
+    obj.record_drive(False, clock[0], 0.)
 
   obj.live_drive = LiveDriveRecorder(path, lambda: current['route'])
   drive(obj, source, clock, 60)
@@ -433,3 +437,23 @@ def test_drive_recorder_failure_never_stops_usage_counting():
   values['IsOffroad'] = False
   drive(obj, source, clock, 1)
   assert obj.counters['meters'] > 9
+
+
+def test_checkpoints_leave_parked_history_untouched(tmp_path):
+  path = tmp_path / 'live-drives.json'
+  route = '00000025--0123456789'
+  recorder = LiveDriveRecorder(path, lambda: route)
+  def sample(now, started=True):
+    recorder.update(started=started, now=now, wall=1000 + now, elapsed=float(started), speed=10., enabled=True, lateral=True)
+
+  sample(0)
+  sample(10, False)
+  archive = path.read_bytes()
+  route = '00000026--0123456789'
+  sample(20)
+  sample(80)
+  assert path.read_bytes() == archive
+  assert len(read_live(path)) == 2
+  sample(81, False)
+  assert len(read_live(path)) == 2
+  assert not path.with_suffix('.pending').exists()

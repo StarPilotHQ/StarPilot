@@ -144,12 +144,14 @@ class AnalyticsWorker:
     label = {'small': 'Small', 'chestnut': 'Chestnut big'}.get(variant)
     return f'{name} ({label})' if name and label else name
 
-  def record_drive(self, started, now, elapsed):
-    if self.live_drive is None:
+  def record_drive(self, started, now, elapsed, wall=None):
+    if self.live_drive is None or (not started and not self.live_drive.active):
       return
     try:
+      if not started and wall is None and self.clock_valid():
+        wall = self.wall()
       car = self.fresh('carState', .25)
-      self.live_drive.update(started=started, now=now, wall=self.wall() if self.clock_valid() else None, elapsed=elapsed,
+      self.live_drive.update(started=started, now=now, wall=wall, elapsed=elapsed,
                              speed=float(self.source['carState'].vEgo) if car else None,
                              enabled=bool(self.fresh('selfdriveState', .25) and self.source['selfdriveState'].enabled),
                              lateral=bool(self.fresh('carControl', .25) and self.source['carControl'].latActive),
@@ -164,13 +166,14 @@ class AnalyticsWorker:
     self.last_poll = now
     if not self.fresh('deviceState'):
       return
-    if self.clock_valid():
-      month = time.strftime('%Y-%m', time.gmtime(self.wall()))
+    wall = self.wall() if self.clock_valid() else None
+    if wall is not None:
+      month = time.strftime('%Y-%m', time.gmtime(wall))
       if self.state.get('month') != month:
         self.state['month'] = month
         self.counters['current_months_meters'] = 0
     started = bool(self.source['deviceState'].started)
-    self.record_drive(started, now, elapsed)
+    self.record_drive(started, now, elapsed, wall)
     if started:
       if self.previous_started is not True:
         self.context = {}
