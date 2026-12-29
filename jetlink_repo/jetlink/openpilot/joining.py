@@ -426,11 +426,12 @@ class JoiningModelState:
 
   def _demote(self, why: str) -> None:
     """Back to the small model, from a reset history. On the frame thread, so
-    nothing here waits: the join thread reads the port, reports and closes
-    the link, moments later. Counted as a lost link or a hand-back for lag,
-    and backed off."""
+    nothing here waits but for an early warp in hand, which has the GPU the
+    small model is about to use: the join thread reads the port, reports and
+    closes the link, moments later. Counted as a lost link or a hand-back for
+    lag, and backed off."""
     big, self._big = self._big, None
-    # nothing more of this model's goes ahead on the link, from this frame on
+    # nothing more of this model's goes ahead on the link, or uses the GPU, from this frame on
     getattr(big, 'stop_ahead', lambda wait: None)(wait=False)
     if why in LAGS:
       self._lags += 1

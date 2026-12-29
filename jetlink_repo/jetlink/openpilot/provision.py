@@ -290,6 +290,7 @@ class ProvisioningRun:
     # a phone's cable, which is there only once the app dials in
     if not self.has_work() and not (gadget.host_attached() and gadget.link_kind(self.parts.settings.mode()) == 'usb'):
       self.log.warning("jetlink: nothing to provision")
+      self.drop_files()
       return True
 
     finished = False
@@ -307,7 +308,18 @@ class ProvisioningRun:
       self.parts.progress.report('failed', 1.0, 'see the log', code='failed')
     finally:
       self.close_link()
+    if finished:
+      self.drop_files()
     return finished
+
+  def drop_files(self) -> None:
+    """Once the server has built the pick, the comma's copy of it is 0.8 to
+    1.8 GB that recordings could use: a server that ever needs the model again
+    downloads it itself, or the comma does. Here and not at the build, which
+    can be in a drive: deleting a gigabyte is disk IO recordings would wait on."""
+    pick = self.parts.models.selected_model()
+    if not self.stop and pick is not None and self.parts.spec.engine_ready_for(pick.get('oid')):
+      self.parts.models.drop_files()
 
 
 def main(argv: list[str] | None = None) -> None:

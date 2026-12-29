@@ -431,7 +431,8 @@ class JetlinkModelState:
     its link is kept for the next join, and a thread left running would go
     on putting a frame on that link and holding the cameras and the warp.
     `wait=False` is the frame loop's, as it hands the model back: nothing
-    more goes ahead from here, and the thread is waited out later."""
+    more goes ahead from here and the GPU is the small model's
+    (ahead._Ahead.stop), and the thread is waited out later."""
     ahead = self.ahead
     if ahead is None:
       return

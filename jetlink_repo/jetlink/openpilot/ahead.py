@@ -107,6 +107,9 @@ REREAD_GIVE_UP = 8
 # later with the host than a frame made by lookup
 LEARN_PASSES = 5
 LEARN_CLEAR_NS = 3_000_000
+# how long stop() waits for the thread's work in hand, in seconds: several
+# warps' worth, and no more, since the caller has a frame to answer
+STOP_WAIT = 0.03
 
 
 def _mid(times, per: float = 1e6, places: int = 2) -> float:
@@ -580,11 +583,17 @@ class _Ahead:
       self._wake.notify()
 
   def stop(self) -> None:
-    """Nothing more goes ahead, and nothing here waits: for the frame loop,
-    as it hands the model back. close() then waits the thread out."""
+    """Nothing more goes ahead: for the frame loop, as it hands the model
+    back. Waits only for the work in hand, up to STOP_WAIT: it is on the GPU
+    the small model runs on next, and tinygrad's queue for that device takes
+    one thread at a time. close() then waits the thread out."""
     with self._wake:
       self._stop = True
       self._wake.notify()
+    # the thread looks at _stop under this lock before it uses the GPU, so
+    # once the lock has been free, it does not use it again
+    if self._lock.acquire(timeout=STOP_WAIT):
+      self._lock.release()
 
   def close(self) -> None:
     self.stop()

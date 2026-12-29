@@ -55,6 +55,9 @@ INDEX_MISS_RETRY = 60.0
 # on from the .part the last left, so a stall costs the wait, not the bytes
 # (lfs.lfs_download)
 DOWNLOAD_RETRY_DELAYS = (5.0, 15.0, 30.0, 60.0, 120.0)
+# what a download leaves under model_dir(): a model (Models.model_file_name),
+# or part of one (fetch.ParallelDownload, lfs.lfs_download)
+_MODEL_FILES = re.compile(r'[0-9a-f]{16}\.onnx(\.part|\.fetch|\.fetch\.json)?')
 # server_pick() before this process has heard a hello
 _UNHEARD = object()
 # heard() told nothing of the hello's own pick: an older caller
@@ -295,6 +298,12 @@ class Models:
       return default, at
     return None, None
 
+  def picked(self) -> bool:
+    """Has a model been picked here, the default included when it was chosen
+    by emptying the slot? False is selected_model() falling back to the
+    default, or going by the server's pick alone."""
+    return self._own()[0] is not None
+
   def _own_row(self, own: dict) -> dict:
     return self._row(own['name'], own['ref'], own['sha256'])
 
@@ -437,7 +446,8 @@ class Models:
 
   @staticmethod
   def model_file_name(model: dict) -> str:
-    """One file per model, so switching back does not re-download."""
+    """One file per model, so a pick changed and changed back before it is
+    built does not re-download."""
     return f"{model['oid'][:16]}.onnx"
 
   def model_path(self, model: dict) -> Path:
@@ -573,6 +583,23 @@ class Models:
       return self.model_path(model).stat().st_size == model['size']
     except OSError:
       return False
+
+  def drop_files(self) -> None:
+    """Delete every model file here, whole or part. Nothing else in
+    model_dir(): the index and the slot's record are kept."""
+    freed = 0
+    try:
+      for path in list(self.model_dir().iterdir()):
+        if _MODEL_FILES.fullmatch(path.name):
+          held = path.lstat().st_blocks * 512   # what a part holds, not the size it was made with
+          path.unlink()
+          freed += held
+    except FileNotFoundError:
+      pass   # no directory yet, or a file that went by itself: the next run looks again
+    except OSError:
+      self.op.log.exception("jetlink: could not delete the comma's model files")
+    if freed:
+      self.op.log.warning("jetlink: deleted %d MB of model files, the device has the model", freed >> 20)
 
   # -- the model manager's catalog --------------------------------------------
 

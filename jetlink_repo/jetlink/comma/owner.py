@@ -82,6 +82,10 @@ SHUTDOWN_RETRY = 2.0      # a shutdown run that exited with the request still th
 WORKER_GRACE = 10.0
 # after a fetch run that stopped or failed for a reason other than the network
 FETCH_BACKOFF = 30.0
+# a fetch run told to stop, before it is killed. Short: a stalled read holds it
+# for up to 20 s, a power-off may be waiting for the owner, and a kill costs no
+# more than the stop does, since whole pieces are on record as they finish
+FETCH_GRACE = 2.0
 # the fetch run's exit status (jetlink.openpilot.fetch EXIT_*), written out:
 # this module imports no jetlink.openpilot
 FETCH_FETCHED = 2
@@ -188,7 +192,8 @@ class Owner:
     self.fetch_state: str | None = None            # 'waiting' for the network, 'unfinished', or None
     self.next_fetch = 0.0
     self.fetched = False                           # a fetch run got the pick: a reason for a provisioning run
-    self.fetch_poke = False                        # a provisioning run ended with work left since the last fetch run
+    # why a fetch run should look again whatever the params say, since the last one
+    self.fetch_poke: str | None = None
     self.worker_cwd = cwd
     self.worker_env = dict(env or {})
     # mode(), offroad() and marks(): the link setting, whether the car is
@@ -477,6 +482,10 @@ class Owner:
         gadget.write_record(gadget.SERVER, self.server)
       except OSError as e:
         gadget.log.warning("jetlink: could not keep what the server said (%s)", e)
+    if not known:
+      # with nothing picked, a fetch run waits for a device to be there (fetch.FetchRun.wanted).
+      # After the record, which is where the run looks
+      self.fetch_poke = 'a device said hello'
 
   def far_end_sleeps(self) -> bool:
     """Does the far end suspend when the gadget goes, as its last hello said?"""
@@ -494,7 +503,7 @@ class Owner:
     # tried again once WORKER_BACKOFF has passed
     self.unfinished = self.worker.returncode != 0
     self.worker = None
-    self.fetch_poke |= self.unfinished
+    self.poke_fetch()
     self.shutting_down = False
     # the far end may still be waking; give it the hold before letting go
     self.idle_since = time.monotonic()
@@ -522,7 +531,10 @@ class Owner:
       return 'a jetson turned up'
     if self.fetched:
       return 'the comma downloaded the model'
-    if time.monotonic() >= self.next_worker and self.unfinished:
+    if time.monotonic() >= self.next_worker and self.unfinished and (self.attached or self.fetcher is None):
+      # not over a download with no host to hand it to: the run would stop it,
+      # and every 300 s of that a slow connection never finishes a piece. The
+      # download ending is a reason of its own (fetched)
       return 'the last run left something to do'
     return None
 
@@ -541,16 +553,16 @@ class Owner:
     if self.worker is None:
       return
     # a run that finished its round on the way out says so like any other
-    self.unfinished = self._terminate(self.worker) != 0
+    self.unfinished = self._terminate(self.worker, WORKER_GRACE) != 0
     self.worker = None
     self.shutting_down = False
-    self.fetch_poke |= self.unfinished
+    self.poke_fetch()
 
-  def _terminate(self, proc: subprocess.Popen) -> int | None:
-    """Stop a child, killed after WORKER_GRACE: its exit status, None if it
-    had to be killed. Beats meanwhile: a run inside a hello can take the grace."""
+  def _terminate(self, proc: subprocess.Popen, grace: float) -> int | None:
+    """Stop a child, killed after `grace`: its exit status, None if it had to
+    be killed. Beats meanwhile: a run inside a hello can take the grace."""
     proc.terminate()
-    deadline = time.monotonic() + WORKER_GRACE
+    deadline = time.monotonic() + grace
     while True:
       try:
         return proc.wait(POLL)
@@ -571,7 +583,13 @@ class Owner:
   # The comma's own download of the pick (jetlink.openpilot.fetch), which needs
   # no link: started whenever something that could change its answer did, and
   # left running through the drive. Only a provisioning run parked stops it,
-  # since that run has the model in hand.
+  # since that run has the model in hand. A pick or a build that makes the
+  # download pointless is the run's own to notice (fetch.FetchRun.block).
+
+  def poke_fetch(self) -> None:
+    """After a provisioning run: what it left undone may be the download."""
+    if self.unfinished:
+      self.fetch_poke = 'a provisioning run left the model undone'
 
   def fetch_running(self) -> bool:
     if self.fetcher is None:
@@ -586,6 +604,9 @@ class Owner:
       self.fetched = True
     elif code == FETCH_WAITING:
       self.fetch_state = 'waiting'
+      # it saw no route, and any route is news. The one it started on would
+      # hide a drop that is over by the time it exits
+      self.fetch_route = ''
     elif code != 0:
       self.fetch_state = 'unfinished'
       self.next_fetch = time.monotonic() + FETCH_BACKOFF
@@ -594,15 +615,15 @@ class Owner:
   def fetch_wanted(self, offroad: bool) -> str | None:
     """Why a fetch run should start now, or None: what the fetch run decides
     on (the pick, the built model) moved since the last one, the drive
-    started or ended, a provisioning run finished, or the network changed
-    under one that waited for it."""
+    started or ended, a provisioning run finished, a device said its first
+    hello, or the network changed under one that waited for it."""
     marks = self.settings.marks()
     if self.fetch_seen is None:
       return 'nothing has been checked since boot'
     if changed := _changed(self.fetch_seen, marks):
       return changed
     if self.fetch_poke:
-      return 'a provisioning run left the model undone'
+      return self.fetch_poke
     if self.fetch_state is not None and offroad != self.fetch_offroad:
       return 'the car is parked' if offroad else 'the drive started'
     if self.fetch_state is not None and network.route_mark() not in (self.fetch_route, None):
@@ -616,7 +637,7 @@ class Owner:
     self.fetch_seen = self.settings.marks()
     self.fetch_offroad = offroad
     self.fetch_route = network.route_mark()
-    self.fetch_poke = False
+    self.fetch_poke = None
     self.fetcher = self._spawn(self.fetch_argv, 'fetch run')
     if self.fetcher is None:
       self.fetch_state = 'unfinished'
@@ -625,7 +646,7 @@ class Owner:
   def stop_fetch(self) -> None:
     if self.fetcher is None:
       return
-    self._terminate(self.fetcher)
+    self._terminate(self.fetcher, FETCH_GRACE)
     self.fetcher = None
     # what it was doing is the next one's to find out
     self.fetch_state = 'unfinished'

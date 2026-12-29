@@ -13,7 +13,9 @@ next park. A download needs no link, so it is a run of its own, the fetch run:
 the owner starts it whenever the pick is neither built on the Jetson nor on
 the comma, parked or driving, and stops it only while a provisioning run has
 the model in hand parked (the Jetson downloading it itself, or the run
-fetching it for an upload). Once the file is here, the next provisioning run
+fetching it for an upload). It stops by itself once the model is built or
+another is picked. With nothing picked, the default is fetched only once a
+device has connected. Once the file is here, the next provisioning run
 uploads it; onroad, a join that has no big model driving does.
 
 The download (ParallelDownload) asks for the model in pieces over a few
@@ -43,7 +45,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from jetlink.comma import network
+from jetlink.comma import gadget, network
 from jetlink.registry.index import NetworkError, Pointer, RegistryError, VerifyError
 
 # the fetch record's states. The waiting ones stand without a live process: the
@@ -150,7 +152,6 @@ class ParallelDownload:
   def saved_bytes(cls, dest: Path, size: int) -> int:
     """About how much of `dest` earlier attempts left whole, by their record:
     for a record written while nothing downloads."""
-    from jetlink.comma import gadget
     state = gadget.read_record(cls.state_file(dest)) or {}
     done = state.get('done') if isinstance(state.get('done'), list) else []
     return min(size, len(done) * int(state.get('piece') or PIECE))
@@ -191,7 +192,6 @@ class ParallelDownload:
     self._save(self.done)
 
   def _save(self, done) -> None:
-    from jetlink.comma import gadget
     gadget.write_record(self.state_path, {'oid': self.pointer.oid, 'piece': self.piece, 'done': sorted(done)})
 
   def done_bytes(self) -> int:
@@ -368,10 +368,16 @@ class FetchRun:
     self.stop = True
 
   def wanted(self) -> dict | None:
-    """The pick, if the comma should fetch it: picked, named by the index,
-    not built on the Jetson and not here whole."""
+    """The model the comma should fetch, or None: the pick, or the default a
+    device that has connected runs without one, named by the index, not built
+    on the Jetson and not here whole."""
     parts = self.parts
     if parts.settings.mode() == 'off' or parts.chestnut_fitted():
+      return None
+    if not parts.models.picked() and not gadget.read_record(gadget.SERVER):
+      # nobody asked for a model and there is no device to run one: 0.8 to
+      # 1.8 GB for nothing, or for the wrong one if a model is picked on it.
+      # Its first hello starts another run (Owner.note_server)
       return None
     model = parts.models.selected_model()
     if not model or not model.get('oid') or not model.get('size'):
@@ -380,8 +386,15 @@ class FetchRun:
       return None
     return model
 
+  def superseded(self) -> bool:
+    """Has this download become pointless: the model built on the Jetson, which
+    may have fetched it itself, or another one picked? Then this run stops, and
+    the owner's next one starts on what is wanted now."""
+    model, wanted = self.model, self.wanted()
+    return model is not None and (wanted is None or wanted['oid'] != model['oid'])
+
   def block(self) -> str | None:
-    if self.stop:
+    if self.stop or self.superseded():
       return 'stopped'
     return network_block()
 
