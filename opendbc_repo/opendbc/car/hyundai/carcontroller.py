@@ -157,6 +157,7 @@ class CarController(CarControllerBase):
                                   not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and qualified_blended_alpha(CP))
     self.blended_stock_cancel_pending = False
     self.blended_longitudinal = None
+    self.palisade_lead_inputs = None
     self.blended_previous_lateral = False
     self.blended_lkas_counter = None
     self.blended_disengage_frame = None
@@ -529,7 +530,8 @@ class CarController(CarControllerBase):
       can_sends.append(create_ray_pedal_command(self._ray_pedal_packer, self._ray_pedal_gas_last, (self.frame // 4) & 0xF))
 
     if self.blended_longitudinal is not None:
-      can_sends.extend(self.blended_longitudinal.commands(self.frame, CC, CS, accel, stopping, set_speed_in_units))
+      can_sends.extend(self.blended_longitudinal.commands(self.frame, CC, CS, accel, stopping, set_speed_in_units,
+                                                           lead_inputs=self.palisade_lead_inputs))
 
     # Only replacement counters advance during a cluster outage. Keep diagnostics on the normal clock.
     if self.use_escc and CS.escc_msg is None:

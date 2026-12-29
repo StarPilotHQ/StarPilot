@@ -170,7 +170,7 @@ class BlendedLongitudinalController:
     from opendbc.car import make_tester_present_msg
     return [make_tester_present_msg(self.owner.address, self.owner.bus, suppress_response=True)]
 
-  def commands(self, frame, CC, CS, accel, stopping, set_speed):
+  def commands(self, frame, CC, CS, accel, stopping, set_speed, *, lead_inputs=None):
     if not self.owner.active():
       return []
     from opendbc.car.hyundai import blended_longitudinal_can as can
@@ -192,9 +192,11 @@ class BlendedLongitudinalController:
       jerk = 3.0 if CC.actuators.longControlState == structs.CarControl.Actuators.LongControlState.pid else 1.0
       use_fca = cp.flags & HyundaiFlags.USE_FCA.value
       if hda2:
+        context = lead_inputs.update() if lead_inputs is not None else None
         messages.extend(can.create_acc_commands_can_canfd_blended_hda2(
           self.packer, CC.enabled, accel, self.accel_last, jerk, frame // 2, CC.hudControl,
-          set_speed, stopping and CS.out.vEgoRaw < .1, CC.cruiseControl.override, use_fca, cp))
+          set_speed, stopping and CS.out.vEgoRaw < .1, CC.cruiseControl.override, use_fca, cp,
+          lead=context.radar if context is not None else None))
         self.accel_last = accel
       else:
         messages.extend(can.create_acc_commands_can_canfd_blended(

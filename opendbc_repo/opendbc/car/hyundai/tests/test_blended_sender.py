@@ -195,3 +195,43 @@ class TestBlendedSender(unittest.TestCase):
           CarInterface._get_params(stock, CAR.HYUNDAI_PALISADE_2023, fingerprint, [], False, False, False)
           self.assertEqual(bool(stock.flags & HyundaiFlags.MIN_STEER_32_MPH), observation_bus != 0)
           self.assertEqual(stock.minSteerSpeed, 0.0 if observation_bus == 0 else 10.0)
+
+
+def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
+  from types import SimpleNamespace
+  from unittest.mock import Mock
+
+  ci = selected_interface(True, aol=True)
+  sender = ci.CC.blended_longitudinal
+  reference = selected_interface(True, aol=True).CC.blended_longitudinal
+  inputs = Mock()
+  command = structs.CarControl()
+  command.hudControl.leadVisible = True
+  lead = SimpleNamespace(present=True, distance=37.2, relative_speed=-3.8)
+  for frame, (enabled, visible, target, expected) in enumerate((
+      (False, True, lead, (37.2, -3.8, 0, 1)),
+      (True, True, lead, (37.2, -3.8, 0, 2)),
+      (True, True, SimpleNamespace(present=True, distance=11.6, relative_speed=1.3), (11.6, 1.3, 0, 2)),
+      (True, True, None, (204.6, 31., 1, 0)),
+      (True, False, lead, (204.6, 31., 1, 0)),
+      (True, True, SimpleNamespace(present=False), (204.6, 31., 1, 0)),
+      (True, True, SimpleNamespace(present=True, distance=float('nan'), relative_speed=0.), (204.6, 31., 1, 0)),
+  )):
+    command.enabled = enabled
+    command.hudControl.leadVisible = visible
+    inputs.update.return_value = SimpleNamespace(radar=target) if target else None
+    args = (frame * 2, command, ci.CS, -.5, False, 60.)
+    baseline = reference.commands(*args)
+    actual = sender.commands(*args, lead_inputs=inputs)
+    for (addr, data, bus), (old_addr, old_data, old_bus) in zip(actual, baseline, strict=True):
+      assert (addr, bus) == (old_addr, old_bus)
+      if addr not in (0x421, 0x389):
+        assert data == old_data
+        continue
+      assert data[0] == hyundai_checksum(data[1:8])
+      mask = (0x7ff << 16) if addr == 0x421 else (0x1ff << 16) | (1 << 27) | (7 << 51)
+      assert not (int.from_bytes(data, 'little') ^ int.from_bytes(old_data, 'little')) & ~(mask | 0xff)
+    packets = {a: data for a, data, _ in actual}
+    for key, value in zip(('ACC_ObjDist', 'ACC_ObjRelSpd', 'ObjValid', 'ObjStatus'), expected, strict=True):
+      addr = 0x421 if key == 'ACC_ObjDist' else 0x389
+      assert abs(decode(ci, addr, packets[addr], key) - value) < 1e-6

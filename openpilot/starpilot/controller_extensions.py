@@ -133,6 +133,15 @@ def configure_controller(CI, params):
     from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
     controller.bosch_learning_params = BoschLearningParams(params, controller.bosch_longitudinal)
 
+  from opendbc.car.hyundai.values import HyundaiFlags, is_blended_alpha
+  if controller is not None and cp.brand == 'hyundai' and is_blended_alpha(cp) and cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
+    from openpilot.starpilot.longitudinal.radar_lead_context import RadarLeadContext
+    try:
+      controller.palisade_lead_inputs = RadarLeadContext(require_radar=True)
+    except OSError:
+      controller.palisade_lead_inputs = None
+      cloudlog.exception('Optional Palisade lead input transport unavailable')
+
   from opendbc.car.hyundai.g90_lead import eligible as g90_lead_eligible
   if controller is not None and g90_lead_eligible(cp):
     from openpilot.starpilot.longitudinal.g90_lead import G90LeadInputs

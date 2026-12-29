@@ -66,7 +66,7 @@ def create_acc_commands_can_canfd_blended(packer, enabled, accel, upper_jerk, id
 
 
 def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_last, upper_jerk, idx,
-                                               hud_control, set_speed, stopping, long_override, use_fca, CP):
+                                               hud_control, set_speed, stopping, long_override, use_fca, CP, *, lead=None):
   commands = []
   bus = CanBus(CP).ECAN
   jerk = 5.0
@@ -77,6 +77,10 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
     accel_raw = accel
     accel_value = max(accel_last - jerk / 50.0, min(accel, accel_last + jerk / 50.0))
 
+  # Stock mixed HDA II uses inverted validity and raw 2046/510 for no target.
+  # ACC_ObjDist_Ref is the reference gap, distinct from measured range.
+  visible = (hud_control.leadVisible and lead is not None and lead.present and
+             0.1 <= lead.distance <= 204.5 and -20. <= lead.relative_speed <= 30.9)
   message_values = [
     ("SCC11", {
       "aReqRaw": accel_raw,
@@ -89,14 +93,14 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
       "ACCMode_Inactive": 0 if enabled else 1,
       "TauGapSet": hud_control.leadDistanceBars,
       "VSetDis": set_speed,
-      "ACC_ObjDist": 1,
+      "ACC_ObjDist": lead.distance if visible else 204.6,
       "ACCMode": 2 if enabled and long_override else 1 if enabled else 0,
       "StopReq": 1 if stopping else 0,
     }),
     ("SCC14", {
-      "ACC_ObjRelSpd": 0,
-      "ObjValid": 0,
-      "ObjStatus": 2 if hud_control.leadVisible and enabled else 1 if hud_control.leadVisible else 0,
+      "ACC_ObjRelSpd": lead.relative_speed if visible else 31.,
+      "ObjValid": int(not visible),
+      "ObjStatus": (2 if enabled else 1) if visible else 0,
     }),
   ]
 
