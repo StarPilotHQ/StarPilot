@@ -145,7 +145,7 @@ export const CustomizeNav = {
     save() { if (this.bar) setBarPins(this.pins, this.fixed); else setPins(this.pins); this.$emit("close") },
   },
   template: `<GxDialog labelledby="gx-customize-title" class="gx-customize" @close="$emit('close')">
-    <h3 id="gx-customize-title">{{ bar ? 'Navigation shortcuts' : 'Home shortcuts' }}</h3>
+    <h3 id="gx-customize-title" tabindex="-1" autofocus>{{ bar ? 'Navigation shortcuts' : 'Home shortcuts' }}</h3>
     <p v-if="!bar" class="gx-note">{{ pins.length ? 'Home shows six shortcuts. Your pinned pages come first in this order, and the pages you visit most fill the rest.' : 'Home shows the six pages you visit most. Pin up to six to keep specific ones there instead.' }}</p>
     <label class="gx-sr-only" for="gx-customize-filter">Find a page to pin</label>
     <input id="gx-customize-filter" v-model="filter" class="gx-field" type="search" autocomplete="off" placeholder="Find a page or tool to pin">
