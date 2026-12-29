@@ -19,7 +19,7 @@ from openpilot.starpilot.galaxy import zerog_trust as trust
 from openpilot.starpilot.galaxy.zerog_source import BOARD_MAIN, check_board_startup, controller, git, validate_payload, validate_text as validate_text
 from openpilot.starpilot.software import zerog_compat as compat, zerog_registry as registry, zerog_system, zerog_radar, zerog_hooks
 from openpilot.starpilot.software import zerog_extensions as extensions, zerog_policy as policy
-from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, start_attempt, sync_dir
+from openpilot.starpilot.zerog import MAX_STATE, ROOT, boot, read_state, safe_mode, sync_dir
 
 DBC = "opendbc_repo/opendbc"
 PROVIDER_MESSAGE = "Requires Konik. Select it in Data & Connections, then reboot while parked before enabling this module."
@@ -917,13 +917,5 @@ if __name__ == "__main__":
   elif sys.argv[1] == "safety":
     safety_tests(json.loads(sys.argv[2]), json.loads(sys.argv[3]) if len(sys.argv) > 3 else None)
   elif sys.argv[1] == "boot":
-    with compat.exclusive(ValueError):
-      token = start_attempt(ROOT)
-      active = activate(ROOT)
-      if token:
-        item = selected(read_state(ROOT)) if active else None
-        if item and item["slot"] == active.name:
-          port = item.get("port", {})
-          print(token, active.name, "panda" if port.get("firmware") else "release", "system" if port.get("system") else "overlay")
-        else:
-          print(token)
+    if selection_line := boot(ROOT):
+      print(selection_line)

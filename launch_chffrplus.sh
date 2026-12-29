@@ -192,7 +192,7 @@ function launch {
   local runtime="$DIR"
   if [ -f /data/starpilot/zerog/state.json ]; then
     local token slot application kind
-    read -r token slot application kind <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
+    read -r token slot application kind <<< "$(python3 -B -m openpilot.starpilot.zerog boot)"
     if [[ "$token" =~ ^[a-f0-9]{32}$ ]]; then
       export STARPILOT_ZEROG_BOOT="$token"
       python3 -B -m openpilot.starpilot.zerog watch "$token" &

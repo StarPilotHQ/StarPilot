@@ -33,6 +33,40 @@ class TestNativePorts(TestCase):
     folder.rename(dest)
     return dict(self.port, slot=slot), dest
 
+  def test_boot_skips_inactive_packages_but_retires_old_rollback_state(self):
+    item, _ = self.slot("inactive")
+    self.save(dict(item, enabled=False), {})
+    with mock.patch.object(native, "activate") as activate:
+      self.assertEqual(runtime.boot(self.root), "")
+      self.assertFalse((self.root / "starting").exists())
+      activate.assert_not_called()
+    self.save(dict(item, enabled=False), {"good": item})
+    self.assertEqual(runtime.boot(self.root), "")
+    self.assertNotIn("good", runtime.read_state(self.root)["native"])
+
+  def test_boot_returns_only_the_verified_slot_and_recovers_an_interrupted_trial(self):
+    previous, old = self.slot("previous")
+    candidate, new = self.slot("new")
+    self.save(candidate, {"good": previous})
+    with mock.patch.object(compat, "local_reader", return_value=lambda *_: self.rule["opendbc"]):
+      first, *selection = runtime.boot(self.root).split()
+      self.assertTrue(runtime.pending(self.root, first))
+      self.assertEqual(selection, [new.name, "release", "overlay"])
+      second, *selection = runtime.boot(self.root).split()
+      self.assertNotEqual(first, second)
+      self.assertEqual(selection, [old.name, "release", "overlay"])
+      runtime.display_ready(self.root, first)
+      self.assertTrue(runtime.pending(self.root, second))
+      runtime.display_ready(self.root, second)
+      self.assertFalse(runtime.pending(self.root, second))
+      self.assertFalse(runtime.safe_mode(self.root))
+
+  def test_boot_does_not_arm_when_the_updater_holds_the_lock(self):
+    self.save(self.slot("waiting")[0], {})
+    with compat.exclusive(ValueError), self.assertRaisesRegex(ValueError, "updating"):
+      runtime.boot(self.root)
+    self.assertFalse((self.root / "starting").exists())
+
   def test_unconfirmed_boot_restores_previous_port_and_failed_integrity_uses_stock(self):
     good, old = self.slot("previous")
     candidate, new = self.slot("new")

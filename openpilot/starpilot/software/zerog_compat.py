@@ -10,8 +10,6 @@ import subprocess
 import sys
 import tempfile
 
-from openpilot.starpilot.galaxy import zerog_trust as trust
-from openpilot.starpilot.galaxy.zerog_source import compatibility, git as local_git
 from openpilot.starpilot.zerog import ROOT, read_state
 
 API = "openpilot/starpilot/zerog_api.json"
@@ -143,6 +141,7 @@ def dependencies(item, git, target, *, native=None):
     except subprocess.CalledProcessError:
       return "Source base unavailable. Check the port against this release", []
     paths = {f["path"] for f in item["files"] if not f["path"].startswith("pictures/")} | set(item.get("deleted", []))
+    from openpilot.starpilot.galaxy.zerog_source import compatibility
     status, changes = compatibility(paths, delta)
     if changes:
       return status, changes
@@ -150,6 +149,8 @@ def dependencies(item, git, target, *, native=None):
 
 
 def local_reader(repo):
+  from openpilot.starpilot.galaxy.zerog_source import git as local_git
+
   def git(*args):
     return local_git(repo, *args, env=dict(os.environ, GIT_NO_LAZY_FETCH="1")).decode()
   return git
@@ -177,6 +178,7 @@ def check_revision(git, target, root=None):
     api = json.loads(git("show", target + ":" + API))
     if type(api) is not dict or any(type(v) is not int for v in api.values()):
       raise ValueError("Invalid ZeroG compatibility data. Update stopped.")
+  from openpilot.starpilot.galaxy import zerog_trust as trust
   from openpilot.starpilot.software import zerog_policy as policy
   conflicts = []
   for item in enabled:

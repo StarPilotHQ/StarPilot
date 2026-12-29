@@ -209,6 +209,7 @@ class TestZeroG(TestCase):
     def manage(payload=None, local=True):
       return zg.manage(payload, lambda: self.parked, lambda: None, self.root, local=local)
 
+    (self.root / "starting").write_text("a" * 32)
     path = self.root / "state.json"
     path.write_bytes(b'{"sources":[')
     page = manage()
@@ -240,6 +241,8 @@ class TestZeroG(TestCase):
     self.assertFalse(page["safeMode"])
     self.assertTrue(page["sources"])
     self.assertFalse(runtime.active(self.root))
+    self.assertEqual(runtime.start_attempt(self.root), "")
+    self.assertFalse(runtime.safe_mode(self.root))
 
   def test_hosts_and_path_validation(self):
     self.assertEqual(zg.source_ref("github", "me"), ("github", "me/ZeroG", ""))
