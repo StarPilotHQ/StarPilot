@@ -19,7 +19,7 @@ export const ControlsCategorySelector = {
     resting: { type: String, default: '' },
     disabled: Boolean,
   },
-  emits: ['select'],
+  emits: ['select', 'edit'],
   data: () => ({ open: false, highlighted: 0, position: 0, velocity: 0, target: 0, frame: null,
     frameTime: null, mode: 'idle', gesture: null, suppressClick: false, focusOnCommit: false, settledAt: 0, stepSize: 124 }),
   computed: {
@@ -118,7 +118,7 @@ export const ControlsCategorySelector = {
       return { transform: `translate(-50%, -50%) translateX(${offset * this.stepSize}px) scale(${Math.max(0.76, 1 - distance * 0.09)})`,
         opacity: Math.max(0.08, 1 - distance * 0.24), zIndex: offset > -0.5 && offset <= 0.5 ? 11 : 1 }
     },
-    focusCenter() { this.$nextTick(() => this.$refs.wheel?.querySelector('[data-center="true"]')?.focus()) },
+    focusCenter() { this.$nextTick(() => (this.$refs.picker?.querySelector('.gx-bar-more') || this.$refs.wheel?.querySelector('[data-center="true"]'))?.focus()) },
     toggle() {
       if (this.disabled) return
       this.open = !this.open
@@ -233,7 +233,10 @@ export const ControlsCategorySelector = {
     pick(index) { this.focusOnCommit = true; this.choose(index) },
   },
   template: `<div ref="picker" class="gx-category-picker" :class="{ 'gx-category-picker--idle': !chosen }" :inert="disabled">
-    <div ref="wheel" class="gx-category-picker__wheel" role="group" aria-label="Settings categories"
+    <slot v-if="!open && mode === 'idle'" :toggle="toggle"></slot>
+    <button v-if="$slots.default && open" type="button" class="gx-icon-btn gx-bar-edit" title="Edit navigation shortcuts"
+      aria-label="Edit navigation shortcuts" @click="open = false; $emit('edit')"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+    <div v-if="!$slots.default || open || mode !== 'idle'" ref="wheel" class="gx-category-picker__wheel" role="group" aria-label="Settings categories"
       @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel" @mousedown.prevent @click.capture="suppressPointerClick">
       <button v-for="item in neighbors" :key="item.slot" type="button" class="gx-category-picker__item"
         :style="itemStyle(item.offset)" :disabled="disabled" :data-center="item.slot === centerSlot"

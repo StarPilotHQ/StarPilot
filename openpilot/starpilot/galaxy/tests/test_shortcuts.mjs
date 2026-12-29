@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 globalThis.localStorage = { store: {}, getItem(key) { return this.store[key] ?? null }, setItem(key, value) { this.store[key] = String(value) } }
-const { buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts, setPins } = await import('../web/js/shortcuts.js')
+const { barItems, buildDestinations, decayedScore, destinationFor, homeShortcuts, recordVisit, shortcuts, setBarPins, setPins } = await import('../web/js/shortcuts.js')
+const { BarShortcuts, CustomizeNav } = await import('../web/js/customize-nav.js')
 const { NAV } = await import('../web/js/bottom-nav.js')
 const { CONTROL_CATEGORIES, SETTINGS_SECTIONS, SettingsPage, categoryDestinations, controlToolsForCategory } = await import('../web/js/settings.js')
 
@@ -15,6 +16,23 @@ for (const path of ['/controls/category/visual', '/networks', '/settings/recover
 
 assert.equal(destinationFor('/recordings/2026-12-20--10-00-00', destinations).path, '/recordings')
 assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
+
+const defaults = ['/controls/category/models', '/settings', '/recordings']
+assert.deepEqual(barItems(destinations).map(item => item.path), defaults)
+const draft = { bar: true, pins: [...defaults], slotIndex: 1 }
+CustomizeNav.methods.add.call(draft, '/recordings')
+assert.deepEqual(draft.pins, [defaults[0], '/recordings', '/settings'], 'a duplicate selection swaps the slots')
+assert.deepEqual(shortcuts.bar, defaults, 'edits stay local until Save')
+const homeBefore = [...shortcuts.pins]
+setBarPins(['/networks', '/recordings', '/settings'])
+assert.deepEqual(shortcuts.pins, homeBefore)
+assert.deepEqual(JSON.parse(localStorage.store['galaxy-bar-pins']), shortcuts.bar)
+assert.deepEqual(barItems(destinations.filter(item => item.path !== '/networks')).map(item => item.path), draft.pins)
+assert.equal(barItems(destinations)[0].path, '/networks', 'a temporarily unavailable tool keeps its slot')
+const items = barItems(destinations)
+assert.equal(BarShortcuts.computed.active.call({ items, current: '/recordings/route' }).path, '/recordings')
+assert.equal(BarShortcuts.computed.active.call({ items, current: '/controls/category/driving' }).path, '/settings')
+setBarPins(defaults)
 
 // A fresh browser starts with three pins; unpinning them all falls back to first-run picks.
 const day = 24 * 3600 * 1000, now = 100 * day

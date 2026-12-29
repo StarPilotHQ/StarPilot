@@ -506,6 +506,8 @@ export const SettingsPage = {
     const navigationKey = `${props.initialPage}:${props.initialSection || ""}`
     const saved = navigation.settings?.key === navigationKey ? navigation.settings : null
     const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", showLoading: false, section: props.initialSection || "lateral", category: props.initialSection || readControlPreference("gx-controls-category", "driving"), layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: null, openControlSection: null, jerkOpen: false, parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
+    // A fresh Toggles visit shouldn't reopen the dedicated Models shortcut.
+    if (!props.initialSection && !saved && route.path === "/settings" && state.category === "models") state.category = "driving"
     const initialCategory = CONTROL_CATEGORIES.find(item => item.id === state.category)
     if (initialCategory) state.section = initialCategory.id === "vehicle" ? "vehicle" : (initialCategory.groups[0] || "lateral")
     if (saved) Object.assign(state, { section: saved.section, category: saved.category || state.category, parents: saved.parents.slice() })

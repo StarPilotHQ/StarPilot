@@ -5,7 +5,7 @@ import { toggleHaptic } from "./haptics.js"
 import { GxState } from "./state.js"
 import { NAV } from "./bottom-nav.js"
 import { ControlsCategorySelector, categoryBar } from "./controls-category-selector.js"
-import { CustomizeNav } from "./customize-nav.js"
+import { BarShortcuts, CustomizeNav } from "./customize-nav.js"
 import { buildDestinations, trackVisit } from "./shortcuts.js"
 import { breadcrumbsFor, categoryFor } from "./breadcrumbs.js"
 import { UpdateRestart } from "./update-restart.js"
@@ -112,7 +112,7 @@ const auth = new LocalAuth({ publish: (update) => {
 
 
 createApp({
-  components: { FavoritesPage, AppDownloadReminder, ControlsCategorySelector, CustomizeNav, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, ZeroGPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
+  components: { FavoritesPage, AppDownloadReminder, ControlsCategorySelector, CustomizeNav, BarShortcuts, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, ZeroGPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
   data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, MOBILE_CATEGORIES, restingCategory: "", routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
@@ -134,6 +134,7 @@ createApp({
     menuItems() { return NAV.filter(item => item.path !== "/settings") },
     // The bottom bar's category: the open Controls page's own choice, else the category that holds this page.
     barPage() { return categoryBar.page },
+    barPath() { return this.barPage ? "/controls/category/" + this.barPage.selected : route.path },
     barCategory() { return this.barPage ? this.barPage.selected : MOBILE_DESTINATIONS.find(item => this.isActive(item.path))?.id || categoryFor(route.path, { nav: NAV, categories: CONTROL_CATEGORIES, sections: SETTINGS_SECTIONS, destinations: this.destinations }) },
     currentTool() { return state.tools.find((tool) => this.isActive(tool.path)) },
     controlsPage() { return route.path.startsWith("/controls/page/") ? route.path.slice("/controls/page/".length) : "" },
@@ -202,6 +203,12 @@ createApp({
     returnToDevice() { this.go("/device-preferences") },
     ensureBackEntry,
     routeBack() { state.drawerOpen = false; navigateBack() },
+    openBarShortcut(path) {
+      if (path === "/settings" && path === route.path && categoryBar.page?.selected === "models") path = "/controls/category/driving"
+      const category = CONTROL_CATEGORIES.find(item => "/controls/category/" + item.id === path)
+      if (category && path === route.path && categoryBar.page) categoryBar.page.select(category)
+      else this.go(path)
+    },
     selectBarCategory(category) {
       if (category.path) this.go(category.path)
       else if (categoryBar.page) categoryBar.page.select(category)
@@ -374,9 +381,12 @@ createApp({
       </div></Transition></div></main>
       <nav class="gx-bottom-bar" aria-label="Primary navigation">
         <button type="button" class="gx-bottom-bar__home" :class="{active: route.path === '/'}" :aria-current="route.path === '/' ? 'page' : null" aria-label="Home" @click="go('/')"><i class="bi" :class="route.path === '/' ? 'bi-house-fill' : 'bi-house'" aria-hidden="true"></i></button>
-        <ControlsCategorySelector v-if="state.monitorMode === 'local' && authState.status === 'authenticated'" :categories="MOBILE_CATEGORIES" :selected="mobileCategoryId(barCategory)" :resting="mobileCategoryId(restingCategory)" :disabled="!!barPage?.busy" @select="selectBarCategory" />
+        <ControlsCategorySelector v-if="state.monitorMode === 'local' && authState.status === 'authenticated'" :categories="MOBILE_CATEGORIES" :selected="mobileCategoryId(barCategory)" :resting="mobileCategoryId(restingCategory)" :disabled="!!barPage?.busy" @select="selectBarCategory"
+          @edit="state.customize = { index: 0 }" v-slot="{ toggle }">
+          <BarShortcuts :destinations="destinations" :current="barPath" @go="openBarShortcut" @more="toggle" @edit="state.customize = { index: $event }" />
+        </ControlsCategorySelector>
       </nav>
-      <CustomizeNav v-if="state.customize" :destinations="destinations" @close="state.customize = ''" />
+      <CustomizeNav v-if="state.customize" :bar-index="state.customize.index" :destinations="destinations" @close="state.customize = ''" />
       <SaveFeedback />
     </div>
   `,

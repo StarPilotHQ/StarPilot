@@ -5117,7 +5117,38 @@
 .gx-row__open::before { content: ""; position: absolute; inset: 0; }
 .gx-row__open:disabled { cursor: default; }
 
-/* The category wheel fills the bottom bar beside Home. */
+/* More unfolds the category wheel inside the same glass bar. */
+.gx-bar-links {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch;
+  height: 100%; padding: 4px 6px 4px calc(var(--bottomnav-height) + 4px);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.gx-bar-links button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 0; gap: 3px; border: 1px solid transparent; border-radius: var(--radius-full);
+  color: var(--on-surface-variant); background: transparent; font: inherit; padding: 0 3px;
+  cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transition: color var(--motion-base), background-color var(--motion-base), transform var(--motion-fast);
+}
+.gx-bar-links button i { font-size: 1.15rem; line-height: 1; }
+.gx-bar-links button span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: .68rem; line-height: 1.05; font-weight: 600; max-width: 100%; overflow: hidden;
+  text-align: center; overflow-wrap: anywhere;
+}
+.gx-bar-links button:is([aria-current], [aria-pressed=true]) {
+  background: linear-gradient(160deg, var(--primary-container), var(--glass-active-bg));
+  color: var(--on-primary-container); border-color: var(--glass-border); box-shadow: var(--glass-highlight);
+}
+.gx-bar-links button:is([aria-current], [aria-pressed=true]) i { color: var(--primary); }
+.gx-bar-links button:active { transform: scale(.93); background: var(--glass-active-bg); }
+.gx-bar-links button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.gx-bar-preview { height: 60px; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px; background: var(--glass-bg); border-radius: var(--radius-full); }
+.gx-category-picker .gx-bar-edit { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); z-index: 2; color: var(--primary); }
+.gx-bar-edit + .gx-category-picker__wheel {
+  -webkit-mask-image: linear-gradient(to right, transparent 56px, black 76px, black calc(100% - 76px), transparent calc(100% - 56px));
+  mask-image: linear-gradient(to right, transparent 56px, black 76px, black calc(100% - 76px), transparent calc(100% - 56px));
+}
 .gx-category-picker { position: relative; flex: 1; min-width: 0; height: var(--bottomnav-height); border-radius: var(--radius-full); }
 /* The bar's blur sits on its own layer; on the picker it would stop the list from blurring the page. */
 .gx-category-picker::before { content: ""; position: absolute; inset: 0; z-index: -1; border: 1px solid var(--glass-border); border-radius: inherit; background: var(--glass-bg); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); box-shadow: var(--glass-shadow), var(--glass-highlight); }

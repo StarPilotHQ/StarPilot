@@ -10,7 +10,7 @@ const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf
 assert.match(app, /class="gx-nav-section gx-nav-section--controls"/)
 assert.match(app, /v-for="item in menuItems"/)
 assert.match(app, /menuItems\(\) \{ return NAV\.filter\(item => item\.path !== "\/settings"\) \}/, 'the menu lists every primary page')
-assert.doesNotMatch(app, /BottomNav|dockItems|DOCK_MIN/, 'there is no customizable dock')
+assert.match(app, /<BarShortcuts .*@go="openBarShortcut" @more="toggle"/, 'shortcuts open pages and More reveals the wheel')
 assert.match(app, /<nav class="gx-bottom-bar" aria-label="Primary navigation">/)
 assert.match(app, /class="gx-bottom-bar__home"[^\n]*:aria-current="route\.path === '\/' \? 'page' : null"/, 'Home is the round button beside the wheel')
 assert.match(app, /<ControlsCategorySelector[^\n]*:selected="mobileCategoryId\(barCategory\)" :resting="mobileCategoryId\(restingCategory\)"[^\n]*@select="selectBarCategory"/)
