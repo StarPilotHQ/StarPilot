@@ -8,7 +8,7 @@ from openpilot.common.constants import CV
 from openpilot.starpilot.navigation.wire import (PHONE_CONTROL_AGE_NS, PHONE_PASSED_SLACK_M, is_phone_navigation, maneuver_kind,
                                                 navigation_state)
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, valid_slowdown_percent
-from openpilot.starpilot.lateral.model_turn_assist import STOP_HOLD_MAX_SPEED
+from openpilot.starpilot.lateral.model_turn_assist import STOP_GUARD_DIST, STOP_HOLD_MAX_SPEED, STOP_HOLD_MIN_DECEL, stopping_distance
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
 
 SERVICE = 'starpilotNavigation'
@@ -61,6 +61,18 @@ def corolla_routing(cp) -> bool:
     from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
     _corolla_cache = (cp, cp is not None and corolla_eligible(cp))
   return _corolla_cache[1]
+
+
+def navigation_idle(sm, now_ns: int) -> bool:
+  # A route losing guidance must not be mistaken for an explicit idle state.
+  try:
+    nav = navigation_state(sm[SERVICE])
+    stamp = sm.logMonoTime[SERVICE]
+    return (sm.valid[SERVICE] and sm.alive[SERVICE] and nav is not None and
+            nav.status in ('noDestination', 'disabled') and not nav.controlValid and
+            0 < sm['deviceState'].startedMonoTime == nav.startedMonoTime <= nav.frameMonoTime <= stamp <= now_ns <= nav.frameMonoTime + MAX_AGE_NS)
+  except (KeyError, AttributeError, TypeError):
+    return False
 
 
 def current_instruction(sm, now_ns: int):
@@ -487,8 +499,15 @@ class TurnIntent:
       return current_desire
     nav = current_instruction(sm, now_ns)
     if auto and nav is None:
-      self.observe_override(sm['carState'], now_ns)
-      return current_desire
+      cs = sm['carState']
+      self.observe_override(cs, now_ns)
+      if not self.automatic_turn_enabled or not navigation_idle(sm, now_ns):
+        return current_desire
+      # The driver can be stopping before the plan shows it. With no route, use
+      # the normal stalk forecast, never the absence of an adjacent lane alone.
+      stopping = cs.aEgo < -STOP_HOLD_MIN_DECEL and stopping_distance(cs.vEgo, cs.aEgo) < STOP_GUARD_DIST
+      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop,
+                                stop_ahead=stop_ahead or stopping, departure=departure, continuing=continuing)
     direction = route_direction(nav.instruction) if auto else 0
     key = (nav.sessionId, nav.startedMonoTime) if nav is not None else None
     if direction:
