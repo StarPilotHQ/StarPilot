@@ -272,6 +272,7 @@ export function learningReason(reason) {
   if (reason === 'waiting_for_shutdown_to_finish') return 'Drive analysis is waiting for shutdown to finish.'
   if (reason === 'waiting_for_vehicle_offroad' || reason === 'waiting_for_parked_permission')
     return 'Drive analysis is waiting for the vehicle to be offroad.'
+  if (reason === 'waiting_for_new_drive_after_acceptance') return 'Drive again so Auto Learn can review the settings you accepted.'
   if (reason === 'review_controller_changed') return 'This drive used a different steering controller. Findings need a drive with the current setup.'
   if (reason === 'review_steering_settings_changed') return 'This drive used different steering settings. Findings need a drive with the current setup.'
   if (reason === 'review_vehicle_changed') return 'This drive belongs to a different vehicle.'

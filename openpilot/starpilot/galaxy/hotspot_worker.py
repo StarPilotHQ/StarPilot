@@ -18,6 +18,7 @@ import time
 
 from openpilot.starpilot.galaxy.hotspot import ADDRESS, INTERFACE, NETWORK, HotspotSettings, validate_config
 from openpilot.starpilot.galaxy.hotspot_netlink import WirelessInterfaces
+from openpilot.starpilot.system.networkd_client import NetworkdClient
 from openpilot.starpilot.system.pipe_worker import claim, owned, stop_event
 
 ALIAS = 'starpilot-galaxy-hotspot'
@@ -27,11 +28,6 @@ HOSTAPD_CLI = Path(__file__).parent / 'bin/hostapd_cli_linux_arm64'
 RETRY_S = 15.0
 # Failed starts churn galaxy0, so retries back off.
 MAX_RETRY_S = 300.0
-# A runtime udev rule keeps NetworkManager off galaxy0 from creation.
-UDEV_RULE = Path('/run/udev/rules.d/85-starpilot-galaxy-hotspot.rules')
-UDEV_TEXT = f'SUBSYSTEM=="net", ENV{{INTERFACE}}=="{INTERFACE}", ENV{{NM_UNMANAGED}}="1"\n'
-SUPPLICANT_DIR = Path('/run/wpa_supplicant')
-SUPPLICANT_RELEASE_S = 3.0
 STANDALONE_CHANNEL = ('g', 6)
 HOLD = 'hold'
 # wlan0 first; aa0 is Android Auto's own car link when it runs on a dedicated interface.
@@ -78,12 +74,12 @@ def choose_channel(results):
   return results[0] if results else None
 
 
-def nm_activating(state):
-  """NetworkManager device states 40-90 are the steps between disconnected and activated."""
-  try:
-    return 40 <= int(state.strip().split(' ', 1)[0]) < 100
-  except ValueError:
-    return False
+def joining(state, station):
+  """Whether networkd is joining a network on that station."""
+  if station == STATIONS[0]:
+    return state['ssid'] is not None and not state['connected']
+  car = state['car']
+  return car is not None and car['iface'] == station and car['phase'] in ('joining', 'dhcp')
 
 
 def overlapping_routes(rows):
@@ -109,14 +105,14 @@ def hostapd_config(config, channel):
 
 class HotspotBackend:
   def __init__(self, root=RUNTIME, run=subprocess.run, interfaces=WirelessInterfaces, popen=subprocess.Popen,
-               udev_rule=UDEV_RULE, supplicant_dir=SUPPLICANT_DIR, clock=time.monotonic, sleep=time.sleep):
+               networkd=None):
     self.root, self.run, self.interfaces, self.popen = root, run, interfaces, popen
-    self.udev_rule, self.supplicant_dir, self.clock, self.sleep = udev_rule, supplicant_dir, clock, sleep
+    self.networkd = networkd or NetworkdClient()
     self.children = []
     self.owned = False
     self.firewall = shutil.which('iptables-legacy') or shutil.which('iptables')
     self.connected = set()  # channel numbers of the stations that are connected
-    self.idle = []  # stations that reported no connection; NetworkManager may be about to join one
+    self.idle = []  # stations that reported no connection; networkd may be about to join one
 
   def command(self, args, check=True):
     return self.run(args, check=check, text=True, capture_output=True, timeout=5)
@@ -145,11 +141,13 @@ class HotspotBackend:
     return choose_channel(results)
 
   def activating(self):
-    for station in self.idle:
-      reply = self.command(['nmcli', '-t', '-g', 'GENERAL.STATE', 'device', 'show', station], check=False)
-      if reply.returncode == 0 and nm_activating(reply.stdout):
-        return True
-    return False
+    if not self.idle:
+      return False
+    try:
+      state = self.networkd.state()
+    except OSError:  # nothing joins without it
+      return False
+    return any(joining(state, station) for station in self.idle)
 
   def alive(self):
     return self.owned and len(self.children) == 2 and all(child.poll() is None for child in self.children)
@@ -159,7 +157,9 @@ class HotspotBackend:
     reply = self.command([str(HOSTAPD_CLI), '-p', str(self.root / 'control'), '-i', INTERFACE, 'status'], check=False)
     lines = reply.stdout.splitlines() if reply.returncode == 0 else []
     channel = next((line.split('=', 1)[1] for line in lines if line.startswith('channel=')), '')
-    return {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    result = {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    clients = next((line.split('=', 1)[1] for line in lines if line.startswith('num_sta[0]=')), '')
+    return {**result, 'clients': int(clients)} if clients.isdigit() else result
 
   def _wireless(self, method):
     client = self.interfaces()
@@ -167,28 +167,6 @@ class HotspotBackend:
       getattr(client, method)(INTERFACE)
     finally:
       client.close()
-
-  def keep_unmanaged(self):
-    """Before galaxy0 exists: NetworkManager must never manage it or hand it to wpa_supplicant."""
-    try:
-      if self.udev_rule.read_text() == UDEV_TEXT:
-        return
-    except OSError:
-      pass
-    self.udev_rule.parent.mkdir(parents=True, exist_ok=True)
-    self.udev_rule.write_text(UDEV_TEXT)
-    try:
-      self.command(['udevadm', 'control', '--reload'], check=False)
-    except (OSError, subprocess.SubprocessError):
-      pass
-
-  def wait_supplicant_released(self):
-    """wpa_supplicant releasing galaxy0 stops any AP on it, so hostapd starts only once it has let go."""
-    deadline = self.clock() + SUPPLICANT_RELEASE_S
-    while (self.supplicant_dir / INTERFACE).exists():
-      if self.clock() >= deadline:
-        raise RuntimeError('wpa_supplicant still holds the hotspot interface')
-      self.sleep(0.1)
 
   def stale_owned(self):
     return owned(INTERFACE, ALIAS)
@@ -225,19 +203,16 @@ class HotspotBackend:
       raise RuntimeError('hostapd is missing')
     if overlapping_routes(json.loads(self.command(['ip', '-j', '-4', 'route', 'show', 'table', 'all']).stdout)):
       raise RuntimeError('Hotspot subnet conflicts with an existing network')
-    self.keep_unmanaged()
     self._wireless('create')
     self.owned = True
     try:
       self.command(['ip', 'link', 'set', 'dev', INTERFACE, 'alias', ALIAS])
-      self.command(['nmcli', 'device', 'set', INTERFACE, 'managed', 'no'])
       self.command(['sysctl', '-w', f'net.ipv6.conf.{INTERFACE}.disable_ipv6=1'])
       # Local access only, even if the phone supplies its own default route.
       for direction in ('-i', '-o'):
         self.command(self.firewall_rule('-I', direction))
       self.command(['ip', 'address', 'add', f'{ADDRESS}/24', 'dev', INTERFACE])
       self.command(['ip', 'link', 'set', 'dev', INTERFACE, 'up'])
-      self.wait_supplicant_released()
       ap = self.root / 'hostapd.conf'
       ap.write_text(hostapd_config(config, channel) + f'ctrl_interface={self.root / "control"}\n')
       ap.chmod(0o600)
@@ -325,7 +300,8 @@ class HotspotController:
         return {'active': False, 'state': 'starting', 'reason': 'Waiting for the Wi-Fi access point.', 'channel': channel[1]}
       self.attempted = None
       self.failures = 0
-      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1]}
+      clients = {'clients': status['clients']} if 'clients' in status else {}
+      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1], **clients}
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
       if self.attempted is not None and dfs(self.attempted):
         self.refused.add(self.attempted[1])

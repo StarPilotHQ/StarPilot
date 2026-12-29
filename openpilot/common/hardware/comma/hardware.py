@@ -38,11 +38,11 @@ def get_device_type():
     model = f.read().strip('\x00')
   return model.split('comma ')[-1]
 
-def wpa_supplicant_cmd(cmd: str, timeout: float = 0.2) -> dict[str, str]:
+def wpa_supplicant_cmd(cmd: str, timeout: float = 0.2, interface: str = "wlan0") -> dict[str, str]:
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.settimeout(timeout)
     sock.bind(f"\0openpilot-wpa-{os.getpid()}-{time.monotonic_ns()}")
-    sock.connect("/run/wpa_supplicant/wlan0")
+    sock.connect(f"/run/wpa_supplicant/{interface}")
     sock.send(cmd.encode())
 
     while True:
@@ -235,7 +235,11 @@ class HardwareComma(HardwareBase):
       return Params().get_bool("GsmMetered")
     try:
       if network_type == NetworkType.wifi:
-        ssid = wpa_supplicant_cmd("STATUS").get("ssid", "")
+        status = wpa_supplicant_cmd("STATUS")
+        metered_id = status.get("id_str")
+        if metered_id in ("1", "2"):
+          return metered_id == "1"
+        ssid = status.get("ssid", "")
         if ssid:
           # wpa_supplicant escapes non-printable bytes as \xNN; NM keyfile stores ASCII SSIDs as a literal and others as a byte;byte; list
           ssid_bytes = ssid.encode().decode('unicode_escape').encode('latin-1')

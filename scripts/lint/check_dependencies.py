@@ -64,7 +64,7 @@ def main() -> int:
   size = installed_payload_bytes(Path(sys.prefix))
 
   """
-    This test prevents our depency footprint from growing.
+    This test prevents our dependency footprint from growing.
     These values are *not* intended to be increased, and we
     expect to strictly drive these down over time.
   """

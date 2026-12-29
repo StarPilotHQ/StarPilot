@@ -1290,6 +1290,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/navigation/experimental':
+        if not self.require_session():
+          return
+        try:
+          result = feature_settings().navigation_setup()
+        except (OSError, ValueError, RuntimeError):
+          self.json(503, {'error': 'Navigation setup is unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path == '/api/navigation/status':
         if not self.require_session():
           return
@@ -1745,6 +1755,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/zerog/appearance':
+        if self.require_session():
+          from openpilot.starpilot.zerog import active
+          self.json(200, {'accent': active().get('starboardAccent')})
       elif path == '/api/zerog':
         self.zerog_request()
       elif path == '/api/sounds':
@@ -2029,7 +2043,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
-                      '/api/zerog',
+                      '/api/zerog', '/api/zerog/module',
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
@@ -2057,7 +2071,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       max_size = (256 * 1024 if path == '/api/settings/restore' else MAX_PUBLISH if path == '/api/home/publish' else
                   320 * 1024 if path == '/api/navigation/phone-trip' else
                   66 * 1024 if path == '/api/settings/flm-backup/preview' else 32 * 1024 if path in ('/api/cameras/live/offer', '/api/replay/channel') else
-                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else
+                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview', '/api/zerog/module') else
                   16384 if path == '/api/companion/notification' else 4096)
       if not 0 < size <= max_size:
         self.json(413, {'error': 'Invalid request size'})
@@ -2948,6 +2962,28 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         return
       if path == '/api/drive-state/action':
         change_drive_state(self, payload, effect_lock, drive_owner)
+        return
+      if path == '/api/zerog/module':
+        from openpilot.starpilot.galaxy import zerog
+        identity = self.settings_session()
+
+        def module_allowed():
+          return identity is not None and self.direct_local() and self.settings_session() == identity and parked()
+
+        if not module_allowed():
+          self.json(403, {'error': 'Park and connect directly to Galaxy'})
+          return
+        try:
+          response = zerog.module_request(payload, module_allowed)
+        except zerog.Invalid as error:
+          self.json(400, {'error': str(error)})
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, RuntimeError, AttributeError):
+          self.json(409, {'error': 'Module unavailable. Check the running version and restart if needed.'})
+        else:
+          if module_allowed():
+            self.json(200, response)
+          else:
+            self.json(403, {'error': 'Park and connect directly to Galaxy'})
         return
       if path == '/api/zerog':
         if type(payload) is not dict:

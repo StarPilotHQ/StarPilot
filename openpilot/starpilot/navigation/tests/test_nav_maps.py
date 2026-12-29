@@ -66,12 +66,12 @@ def finish(owner):
 def test_download_check_use_and_delete(setup, tmp_path):
   owner, _, _, root, row, data = setup
   assert [(r['id'], r['installed']) for r in owner.snapshot()['regions']] == [('ca-on', False)]
-  assert open_maps(root, tmp_path / 'none') is None
+  assert open_maps(root) is None
   owner.action({'action': 'download', 'id': 'ca-on'})
   result = finish(owner)
   assert result['job']['state'] == 'complete' and result['regions'][0]['installed'] and not result['regions'][0]['update']
   assert installed(root)['ca-on']['path'].read_bytes() == data
-  with closing(open_maps(root, tmp_path / 'none')) as archive:
+  with closing(open_maps(root)) as archive:
     assert archive.get(15, 5, 6) == road_tile()
     assert archive.get(15, 5, 7) == b''
     assert archive.get(15, 9, 9) is None and archive.get(14, 5, 6) is None
@@ -135,14 +135,14 @@ def test_a_new_map_replaces_the_old_one(setup):
 def test_a_broken_file_does_not_hide_the_others(tmp_path):
   map_file(tmp_path / f"ca-on.{'1' * 64}.sqlite", [(5, 6, b'')])
   (tmp_path / f"us-mi.{'2' * 64}.sqlite").write_bytes(b'not a database')
-  with closing(open_maps(tmp_path, tmp_path / 'none')) as archive:
+  with closing(open_maps(tmp_path)) as archive:
     assert len(archive.maps) == 1 and archive.get(15, 5, 6) == b''
 
 
 def test_a_damaged_tile_counts_as_missing(tmp_path):
   tile = gzip.compress(road_tile())
   map_file(tmp_path / f"ca-on.{'1' * 64}.sqlite", [(5, 6, tile[:12] + b'\xff' * 20 + tile[32:]), (5, 7, tile)])
-  with closing(open_maps(tmp_path, tmp_path / 'none')) as archive:
+  with closing(open_maps(tmp_path)) as archive:
     assert archive.get(15, 5, 6) is None and archive.get(15, 5, 7) == road_tile()
 
 
@@ -160,7 +160,18 @@ def test_offline_keeps_the_saved_list(setup):
   owner.snapshot()
   owner.index_thread.join()
   result = owner.snapshot()
-  assert [r['id'] for r in result['regions']] == ['ca-on'] and result['error']
+  assert [r['id'] for r in result['regions']] == ['ca-on']
+  assert 'could not reach' in result['error'] and 'saved earlier' in result['error']
+
+
+def test_unreadable_list_does_not_blame_the_internet(tmp_path):
+  def broken(request, timeout):
+    raise ValueError('not a list')
+  owner = NavMapsOwner(parked=lambda: True, supported=lambda: True, root=tmp_path, opener=broken, clock=time.monotonic)
+  owner.snapshot()
+  owner.index_thread.join()
+  error = owner.snapshot()['error']
+  assert 'could not read' in error and 'saved earlier' not in error
 
 
 @pytest.mark.parametrize('change', [{'id': '../x'}, {'size': 0}, {'size': True}, {'sha256': 'x'}, {'name': ''}, {'country': 3}])

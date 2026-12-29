@@ -62,14 +62,27 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   lateral_successor = bool(self.lateral_only_baseline and
     not axis.desiredLongitudinal and not axis.longitudinalActive and previous is not None and
     not previous[10] and not previous[12] and 0 < previous[6] < axis.faultEventMonoTime == event_ns <= stamp)
-  refreshed_override = bool(lateral_successor and cs.steeringPressed and not cs.steeringDisengage and
+  override_current = bool(lateral_successor and cs.steeringPressed and not cs.steeringDisengage and
     not cs.buttonEvents and not cs.accFaulted and not cs.vehicleSensorsInvalid and not cs.doorOpen and
     not cs.seatbeltUnlatched and str(cs.gearShifter) == 'drive' and
     previous[6] == self.lateral_events_ns and event_ns - previous[6] <= 1_500_000_000 and
-    any(e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in sm['onroadEvents']) and
+    any(e.name == log.OnroadEvent.EventName.steerOverride and e.overrideLateral for e in sm['onroadEvents']))
+  # The G70 can add a longitudinal-only pedal override on the last steering
+  # sample before EPS pauses. Only accept that exact change to a held override.
+  if (override_current and cp.carFingerprint == HYUNDAI.GENESIS_G70_2020 and cs.gasPressed and
+      not cs.brakePressed and not cs.regenBraking and len(self.lateral_events) == 1 and len(sm['onroadEvents']) == 2):
+    from opendbc.car.hyundai.classic_long_aol import qualified as classic_long_qualified
+    gas, steering = sm['onroadEvents']
+    g70_gas = (classic_long_qualified(cp, marked_only=True) and
+               gas.to_dict() == log.OnroadEvent(name='gasPressedOverride', overrideLongitudinal=True).to_dict() and
+               steering.to_dict() == self.lateral_events[0].to_dict() ==
+               log.OnroadEvent(name='steerOverride', overrideLateral=True).to_dict())
+  else:
+    g70_gas = False
+  refreshed_override = bool(override_current and
     len(self.lateral_events) == len(sm['onroadEvents']) and
     all(a.to_dict() == b.to_dict() for a, b in zip(self.lateral_events, sm['onroadEvents'], strict=True)))
-  event_successor = lateral_successor and (refreshed_override or g70_release or volkswagen_eps and mqb_esc_state_current(cp, cs))
+  event_successor = lateral_successor and (refreshed_override or g70_gas or g70_release or volkswagen_eps and mqb_esc_state_current(cp, cs))
   # Prior ACTIVE identity in first temporary-EPS Card cycle: original source/output lease only;
   # No permission-deadline/baseline renewal.
   fresh_active_successor = bool(previous is not None and axis.sequence > self.sequence and

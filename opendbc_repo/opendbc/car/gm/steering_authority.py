@@ -25,6 +25,7 @@ class SteeringAuthority:
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
     self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) in (0x4E07, 0xE403)
     self.cancel_pause_ns = 0
+    self.last_emitted_active_ns = 0
     self.min_speed = CP.minSteerSpeed
     self.latched = False
     self.command_active = False
@@ -76,6 +77,9 @@ class SteeringAuthority:
   def command(self, now_ns: int, active: bool):
     if not self.enabled:
       return
+    # Driver steering resets refusal monitoring, but active requests can still be sent between updates.
+    if self.ascm_cancel_handshake:
+      self.last_emitted_active_ns = now_ns if active else 0
     if not active and self.command_active:
       self.neutral_since_ns = now_ns
     if active:
@@ -124,7 +128,8 @@ class SteeringAuthority:
     pedal_fresh = (CS.brakePressed and (main_fresh or fresh(0xBE)) or
                    CS.regenBraking and fresh(0xBD))
     cancel = buttons_fresh and any(b.type == ButtonType.cancel and b.pressed for b in CS.buttonEvents)
-    if self.ascm_cancel_handshake and healthy and cancel and self.command_active and not self.latched:
+    if (self.ascm_cancel_handshake and healthy and cancel and not self.latched and
+        0 < self.last_emitted_active_ns <= now_ns and now_ns - self.last_emitted_active_ns <= STEERING_COMMAND_TIMEOUT_NS):
       self.cancel_pause_ns = now_ns
     if self.cancel_pause_ns and (now_ns - self.cancel_pause_ns >= EPS_STATUS_TIMEOUT_NS or
                                  self.status == 0 and self.cancel_pause_ns < self.status_ns <= now_ns):

@@ -220,7 +220,7 @@ class CarInterface(CarInterfaceBase):
 
     if smart_dsu:
       ret.flags |= int(ToyotaFlags.HYBRID | ToyotaFlags.LONG_FILTER)
-      ret.safetyConfigs[0].safetyParam = 0x8049  # EPS73 status uses the existing EPS8 smartDSU receiver.
+      ret.safetyConfigs[0].safetyParam = 0x8036  # Prius 8965B47070 EPS scale 54 on the EPS8 smartDSU receiver.
       ret.openpilotLongitudinalControl = True
     from opendbc.car.toyota import legacy_advert_filter
     legacy_advert = legacy_advert_filter.hardware_supported(candidate, fingerprint, car_fw)

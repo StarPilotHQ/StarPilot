@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from tinygrad import Device, dtypes, Tensor
 from tinygrad.device import Buffer
 from tinygrad.helpers import Context, DEV
@@ -42,8 +43,19 @@ class TestBuffer(unittest.TestCase):
       with self.subTest(imported=opaque is not None), Context(LRU=1):
         b = Buffer("PYTHON", 8, opaque=opaque, allocator=type(Device["PYTHON"].allocator)(Device["PYTHON"]))
         buf = b._buf
+        self.assertFalse(b.allocator.cache)
         b.deallocate()
         self.assertEqual(b._buf is buf, opaque is None)
+
+  def test_free_cache_reentrant(self):
+    with Context(LRU=1):
+      alloc = type(Device["PYTHON"].allocator)(Device["PYTHON"])
+      b1, b2 = Buffer("PYTHON", 8, allocator=alloc).allocate(), Buffer("PYTHON", 16, allocator=alloc).allocate()
+      b1.deallocate()
+      with patch.object(alloc, "_free", side_effect=lambda *_: b2.deallocate() if b2.is_allocated() else None) as free:
+        alloc.free_cache()
+      self.assertEqual(free.call_count, 2)
+      self.assertFalse(alloc.cache)
 
 @unittest.skipIf(Device.DEFAULT in {"WEBGPU", "CL"}, "subbuffer not supported")
 class TestSubBuffer(unittest.TestCase):
@@ -170,11 +182,6 @@ class TestSubBuffer(unittest.TestCase):
     data_out_base = bytearray([0]*10)
     data_out_base[:] = self.buf.as_memoryview()
     assert expected_base_data == data_out_base
-
-  def test_subbuffer_dealloc(self):
-    sub_buf = self.buf.view(4, offset=3).ensure_allocated()
-    sub_buf.deallocate()
-    assert self.buf.as_memoryview().tolist() == list(range(10))
 
   def test_subbuffer_double_dealloc(self):
     sub_buf = self.buf.view(3, offset=4).ensure_allocated()

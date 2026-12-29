@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
@@ -31,7 +32,8 @@ class OfflineMapsHttpTest(navigation_http.NavigationHttpFixture):
     self.nav_parked = [True]
     self.nav_maps = NavMapsOwner(parked=lambda: self.nav_parked[0], supported=lambda: False, root=base / "nav-maps")
     self.local = make_server(port=0, owner=self.access, remote_pairing=self.pairing, navigation=self.navigation,
-                             offline_maps=self.offline, nav_maps=self.nav_maps, parked=lambda: True)
+                             offline_maps=self.offline, nav_maps=self.nav_maps, parked=lambda: True,
+                             settings=SimpleNamespace(navigation_setup=lambda: {"enabled": True}))
     self.remote = None
     self.slug = "unused"
     thread = threading.Thread(target=self.local.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
@@ -53,6 +55,11 @@ class OfflineMapsHttpTest(navigation_http.NavigationHttpFixture):
     status, _, _ = self.request("/api/navigation/offline", payload={"action": "addArea", "area": AREA})
     self.assertEqual(status, 401)
     self.assertEqual(OfflineState(self.root).areas(), [])
+
+  def test_experimental_navigation_setup_needs_a_session(self):
+    self.assertEqual(self.request("/api/navigation/experimental")[0], 401)
+    status, body, _ = self.request("/api/navigation/experimental", cookie=self.local_cookie)
+    self.assertEqual((status, body), (200, {"enabled": True}))
 
   def test_add_list_and_delete_areas(self):
     status, body, _ = self.request("/api/navigation/offline", cookie=self.local_cookie)

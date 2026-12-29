@@ -368,10 +368,12 @@ static void hyundai_rx_hook(const CANPacket_t *msg) {
           controls_allowed = hyundai_blended_cancel_armed && fresh_tcs && !cruise_engaged_prev &&
                              !brake_pressed && !gas_pressed;
           hyundai_blended_cancel_armed = false;
-        } else if ((cruise_button != HYUNDAI_BTN_SET) && (cruise_button_prev == HYUNDAI_BTN_SET)) {
-          controls_allowed = fresh_tcs && !brake_pressed && !gas_pressed;
-        } else if ((cruise_button != HYUNDAI_BTN_RESUME) && (cruise_button_prev == HYUNDAI_BTN_RESUME)) {
-          controls_allowed = fresh_tcs && !brake_pressed && !gas_pressed;
+        } else if ((cruise_button != cruise_button_prev) &&
+                   ((cruise_button_prev == HYUNDAI_BTN_SET) || (cruise_button_prev == HYUNDAI_BTN_RESUME))) {
+          // A speed adjustment during gas override can retain an active session. Gas still blocks longitudinal output.
+          const bool adjusting_speed = controls_allowed && cruise_engaged_prev && !relay_malfunction &&
+                                       !main_button && (cruise_button == HYUNDAI_BTN_NONE);
+          controls_allowed = fresh_tcs && !brake_pressed && (!gas_pressed || adjusting_speed);
         } else {
         }
         cruise_button_prev = cruise_button;
@@ -402,7 +404,7 @@ static void hyundai_rx_hook(const CANPacket_t *msg) {
     } else if ((msg->addr == 0x91U) && hyundai_fcev_gas_signal) {
       gas_pressed = msg->data[6] != 0U;
     } else if ((msg->addr == 0x260U) && !hyundai_ev_gas_signal && !hyundai_hybrid_gas_signal &&
-               !((classic_scc_aol_enabled || hyundai_escc) && hyundai_fcev_gas_signal)) {
+               !hyundai_fcev_gas_signal) {
       gas_pressed = (msg->data[7] >> 6) != 0U;
     } else {
     }

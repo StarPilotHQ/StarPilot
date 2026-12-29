@@ -111,6 +111,6 @@ def test_actual_advert_prius_native_gas_precedes_delayed_card_while_steering(mon
   monkeypatch.setattr(helpers.card_module, 'can_list_to_can_capnp', delayed_host_frames)
   helpers.run_case(False, scenario='gas_steering', candidate=CAR.TOYOTA_PRIUS_RETROFIT,
                    bridge=host_heartbeat_bridge, input_clock=True, filter_advert=True,
-                   sdsu_words=(0xD049, 0xD249), firmware_override=complete_firmware(),
+                   sdsu_words=(0xD036, 0xD236), firmware_override=complete_firmware(),
                    fingerprint_frames=[(0x2FF, bytes(4), 0)], manual_selection=True, manual_filter_length=4,
                    physical_frames=frames, on_sample=inspect)

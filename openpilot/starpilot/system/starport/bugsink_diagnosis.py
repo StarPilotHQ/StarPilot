@@ -132,16 +132,16 @@ def diagnosis(session):
   category, confidence = "unknown", "unknown"
   explanation = "The session log identifies the failed stage but does not establish the underlying cause."
   actions = ["Download the matching Galaxy Android Auto log bundle before retrying.",
-             "Compare the attempt timeline with NetworkManager and wpa_supplicant journals from the same boot."]
-  if "unmanaged" in error:
+             "Compare the attempt timeline with networkd and wpa_supplicant journals from the same boot."]
+  if "is not ready for wi-fi" in error or "unmanaged" in error:
     category, confidence = "wifi_not_ready", "observed"
-    explanation = "The Wi-Fi interface was unmanaged when Android Auto tried to join."
-    actions = ["Check NetworkManager device state and the wlan0 managed transition at this boot time.",
-               "Once wlan0 is managed, retry projection while parked; keep Bluetooth bonds intact."]
+    explanation = "The Wi-Fi interface was not ready when Android Auto tried to join."
+    actions = ["Check the networkd journal for wpa_supplicant restarts at this boot time.",
+               "Once the comma's own Wi-Fi works again, retry projection while parked; keep Bluetooth bonds intact."]
   elif stage == "joining_wifi":
     category, confidence = "wifi_join_failed", "suspected"
     explanation = "Joining car Wi-Fi failed. Scan contention is one possibility; the session log alone cannot prove it."
-    actions = ["Inspect NetworkManager and wpa_supplicant for association rejection, timeout=scan, or pending scans.",
+    actions = ["Inspect networkd and wpa_supplicant for association rejection, timeout=scan, or pending scans.",
                "Correlate Galaxy hotspot restarts/channel changes and home Wi-Fi autoconnect with the failed join.",
                "While parked, retry once the car is awake; verify Wi-Fi joined and video was acknowledged."]
   elif "certificate" in error or "identity" in error or "authenticationrejected" in session.get("error_kind", "").lower():

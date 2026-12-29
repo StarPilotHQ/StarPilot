@@ -178,6 +178,7 @@ function launch {
   # hardware specific init
   if [ -f /AGNOS ]; then
     agnos_init || return $?
+    until setsid -w systemd-cat -t networkd python3 "$DIR/openpilot/system/networkd.py" < /dev/null; do sleep 1; done &
     if ! "$DIR/scripts/install_boot_logo.sh"; then
       echo "StarPilot boot image update failed; continuing startup."
     fi
@@ -187,10 +188,11 @@ function launch {
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
   # Only a verified slot name may change the vehicle imports for this boot.
-  unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_BOOT STARPILOT_ZEROG_FIRMWARE
+  unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_BOOT STARPILOT_ZEROG_FIRMWARE STARPILOT_ZEROG_RELEASE
+  local runtime="$DIR"
   if [ -f /data/starpilot/zerog/state.json ]; then
-    local token slot application
-    read -r token slot application <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
+    local token slot application kind
+    read -r token slot application kind <<< "$(python3 -B -m openpilot.starpilot.software.zerog_native boot)"
     if [[ "$token" =~ ^[a-f0-9]{32}$ ]]; then
       export STARPILOT_ZEROG_BOOT="$token"
       python3 -B -m openpilot.starpilot.zerog watch "$token" &
@@ -201,18 +203,24 @@ function launch {
         export STARPILOT_ZEROG_FIRMWARE=1
       fi
       export PYTHONDONTWRITEBYTECODE=1
-      export PYTHONPATH="/data/starpilot/zerog/ports/$slot/opendbc_repo:$PYTHONPATH"
+      if [ "$kind" = system ]; then
+        runtime="/data/starpilot/zerog/ports/$slot"
+        export STARPILOT_ZEROG_RELEASE="$DIR"
+        export PYTHONPATH="$runtime"
+      else
+        export PYTHONPATH="/data/starpilot/zerog/ports/$slot/opendbc_repo:$PYTHONPATH"
+      fi
     fi
   fi
 
   # start manager
-  cd openpilot/system/manager
-  if [ ! -f "$DIR/prebuilt" ]; then
+  cd "$runtime/openpilot/system/manager" || return 1
+  if [ "$runtime" = "$DIR" ] && [ ! -f "$DIR/prebuilt" ]; then
     ./build.py
   fi
   if ! ./manager.py && [ -n "${STARPILOT_ZEROG_BOOT:-}" ]; then
     # Import-time crashes happen before manager can start its own traceback window.
-    unset STARPILOT_ZEROG_SLOT
+    unset STARPILOT_ZEROG_SLOT STARPILOT_ZEROG_RELEASE STARPILOT_ZEROG_FIRMWARE
     PYTHONPATH="$DIR" python3 "$DIR/openpilot/system/ui/text.py" "StarPilot failed to start with ZeroG enabled. Try Safe Mode."
   fi
 

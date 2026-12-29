@@ -69,6 +69,27 @@ static void tesla_hw1_rx_hook(const CANPacket_t *msg) {
   }
 }
 
+static bool tesla_legacy_long_violation(const CANPacket_t *msg, const LongitudinalLimits limits) {
+  const int maximum = ((msg->data[6] & 0x1FU) << 4) | (msg->data[5] >> 4);
+  const int minimum = ((msg->data[5] & 0x0FU) << 5) | (msg->data[4] >> 3);
+  const int state = msg->data[1] >> 4;
+  const int jerk_min = ((msg->data[3] & 0x07U) << 6) | (msg->data[2] >> 2);
+  const int jerk_max = ((msg->data[4] & 0x07U) << 5) | (msg->data[3] >> 3);
+  bool violation = (state != 4) && (state != 13);
+  violation |= (jerk_min < 344) || (jerk_min > 508) || (jerk_max > 83);
+  violation |= (msg->data[2] & 0x03U) != 0U;
+  violation |= tesla_hw1_stock_aeb;
+  if (tesla_hw1_long && (state != 13)) {
+    violation |= (maximum < limits.inactive_accel) && (minimum < limits.inactive_accel);
+    violation |= longitudinal_accel_checks(maximum, limits);
+    violation |= longitudinal_accel_checks(minimum, limits);
+  } else {
+    violation |= state != 13;
+    violation |= (maximum != limits.inactive_accel) || (minimum != limits.inactive_accel);
+  }
+  return violation;
+}
+
 static bool tesla_hw1_tx_hook(const CANPacket_t *msg) {
   const AngleSteeringLimits ANGLE_LIMITS = {.max_angle = 3600, .angle_deg_to_can = 10, .frequency = 50U};
   const AngleSteeringParams VM = {.slip_factor = -0.0005666493436310427F, .steer_ratio = 15.0F, .wheelbase = 2.96F};
@@ -84,23 +105,7 @@ static bool tesla_hw1_tx_hook(const CANPacket_t *msg) {
     violation |= steer_angle_cmd_checks_vm(angle, type == 1, ANGLE_LIMITS, VM);
   }
   if (msg->addr == 0x2b9U) {
-    const int maximum = ((msg->data[6] & 0x1FU) << 4) | (msg->data[5] >> 4);
-    const int minimum = ((msg->data[5] & 0x0FU) << 5) | (msg->data[4] >> 3);
-    const int state = msg->data[1] >> 4;
-    const int jerk_min = ((msg->data[3] & 0x07U) << 6) | (msg->data[2] >> 2);
-    const int jerk_max = ((msg->data[4] & 0x07U) << 5) | (msg->data[3] >> 3);
-    violation |= (state != 4) && (state != 13);
-    violation |= (jerk_min < 344) || (jerk_min > 508) || (jerk_max > 83);
-    violation |= (msg->data[2] & 0x03U) != 0U;
-    violation |= tesla_hw1_stock_aeb;
-    if (tesla_hw1_long && (state != 13)) {
-      violation |= (maximum < LONG_LIMITS.inactive_accel) && (minimum < LONG_LIMITS.inactive_accel);
-      violation |= longitudinal_accel_checks(maximum, LONG_LIMITS);
-      violation |= longitudinal_accel_checks(minimum, LONG_LIMITS);
-    } else {
-      violation |= state != 13;
-      violation |= (maximum != LONG_LIMITS.inactive_accel) || (minimum != LONG_LIMITS.inactive_accel);
-    }
+    violation |= tesla_legacy_long_violation(msg, LONG_LIMITS);
   }
   return !violation;
 }

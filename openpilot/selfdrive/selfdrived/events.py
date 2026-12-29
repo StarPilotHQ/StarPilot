@@ -256,6 +256,19 @@ def user_soft_disable_alert(alert_text_2: str) -> AlertCallbackType:
     return UserSoftDisableAlert(alert_text_2)
   return func
 
+def reverse_gear_alert(alert_text_2: str) -> AlertCallbackType:
+  def func(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+    return EngagementAlert(AudibleAlert.disengage) if CS.standstill else ImmediateDisableAlert(alert_text_2)
+  return func
+
+def wrong_gear_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  if CS.standstill and CS.gearShifter == car.CarState.GearShifter.park:
+    return EngagementAlert(AudibleAlert.none)
+  alert = user_soft_disable_alert("Gear not D")(CP, CS, sm, metric, soft_disable_time, personality)
+  if CS.standstill:
+    alert.creation_delay = .5
+  return alert
+
 def temporary_steering_advisory(CP, CS, sm, metric, soft_disable_time, personality) -> Alert:
   from opendbc.car.mazda.stock_aol import qualified as mazda_aol_qualified
 
@@ -852,7 +865,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.wrongGear: {
-    ET.SOFT_DISABLE: user_soft_disable_alert("Gear not D"),
+    ET.SOFT_DISABLE: wrong_gear_alert,
     ET.NO_ENTRY: NoEntryAlert("Gear not D"),
   },
 
@@ -1005,7 +1018,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "",
       AlertStatus.normal, AlertSize.full,
       Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2, creation_delay=0.5),
-    ET.USER_DISABLE: ImmediateDisableAlert("Reverse Gear"),
+    ET.USER_DISABLE: reverse_gear_alert("Reverse Gear"),
     ET.NO_ENTRY: NoEntryAlert("Reverse Gear"),
   },
 
@@ -1125,7 +1138,7 @@ if HARDWARE.get_device_type() == 'mici':
         "",
         AlertStatus.normal, AlertSize.full,
         Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2, creation_delay=0.5),
-      ET.USER_DISABLE: ImmediateDisableAlert("Reverse"),
+      ET.USER_DISABLE: reverse_gear_alert("Reverse"),
       ET.NO_ENTRY: NoEntryAlert("Reverse"),
     },
   })

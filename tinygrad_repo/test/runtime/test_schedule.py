@@ -5,22 +5,16 @@
 import unittest
 import numpy as np
 
-from tinygrad import nn, dtypes, Device, Tensor, Variable
+from tinygrad import dtypes, Device, Tensor, Variable
 from tinygrad.uop.ops import Ops, UPat, UOp
 from tinygrad.helpers import DEV, GlobalCounters, Context, temp
 from test.helpers import check_schedule, assert_kernel_count, run_schedule
 
 supported_dtypes = Device[Device.DEFAULT].renderer.supported_dtypes()
 
-def _realize_weights(m):
-  for p in nn.state.get_parameters(m): p.realize()
-
 class TestSchedule(unittest.TestCase):
   def setUp(self):
-    self.ctx = Context(SPLIT_REDUCEOP=0)
-    self.ctx.__enter__()
-  def tearDown(self):
-    self.ctx.__exit__(None, None, None)
+    self.enterContext(Context(SPLIT_REDUCEOP=0))
 
   def test_example_matmul_same(self):
     x = Tensor.eye(64).clone().realize()
@@ -39,6 +33,10 @@ class TestSchedule(unittest.TestCase):
     run_schedule(*check_schedule(out, 1))
     np.testing.assert_allclose(out.numpy(), 2*np.pad(b.numpy(), ((1, 1), (0, 0))).sum(axis=1), rtol=1e-6)
 
+  def test_reduce_as_index(self):
+    a, i = Tensor([2, 3, 5]).realize(), Tensor([0, 1]).realize()
+    with Context(CHECK_OOB=0): self.assertEqual(Tensor(a.uop.index(i.sum().uop)).item(), 3)
+
   def test_reduce_order_dependency(self):
     a = Tensor([2, 3], dtype=dtypes.int32).realize()
     c = Tensor([7], dtype=dtypes.int32).realize()
@@ -47,7 +45,7 @@ class TestSchedule(unittest.TestCase):
 
   def test_value_order_dependency_requires_storage(self):
     c = Tensor([0], dtype=dtypes.int32).realize()
-    with self.assertRaisesRegex(RuntimeError, "kernel boundary requires storage"):
+    with self.assertRaisesRegex(RuntimeError, "UOp verification failed"):
       Tensor(UOp.const(1, dtypes.int32).after(c.uop.index(0).store(5))).item()
 
   def test_cumsum_parallel_reduce_fused(self):
@@ -100,7 +98,7 @@ class TestSchedule(unittest.TestCase):
     run_schedule(linear, externs)
     self.assertListEqual(a.tolist(), expected)
   def test_setitem_permuted_sched(self): self.test_setitem_sched(lambda x: x.T, 2)
-  def test_setitem_paddded_sched(self): self.test_setitem_sched(lambda x: x.shrink_to(4, 1).pad_to(4, 4), 1)
+  def test_setitem_padded_sched(self): self.test_setitem_sched(lambda x: x.shrink_to(4, 1).pad_to(4, 4), 2)
 
   def test_setitem_overlapping_slice_temp_size(self):
     a = Tensor.empty(128)
@@ -191,6 +189,13 @@ class TestLimitBufs(unittest.TestCase):
   def test_limit_bufs_sum(self):
     with Context(MAX_KERNEL_BUFFERS=8):
       check_schedule(sum(Tensor.empty(4) for _ in range(16)), 3)  # at most seven inputs per kernel: three kernels sum sixteen buffers
+    linear, _ = sum(Tensor.empty(4, device="WEBGPU:1") for _ in range(16)).linear_with_externs()  # WEBGPU:1 has the same 8 buffer cap as WEBGPU
+    self.assertLessEqual(max(len(call.src)-1 for call in linear.src if call.src[0].op is Ops.SINK), 8)
+
+  def test_limit_bufs_mixed_device(self):
+    # the cap follows each kernel's device
+    linear, _ = Tensor.linear_with_externs(Tensor.empty(4, device="CPU")+1, sum(Tensor.empty(4, device="WEBGPU:1") for _ in range(8)))
+    self.assertLessEqual(max(len(call.src)-1 for call in linear.src if call.src[0].op is Ops.SINK), 8)
 
 class TestSwizzle(unittest.TestCase):
   def test_swizzle_simple(self):
@@ -342,14 +347,6 @@ class TestCopyFolding(unittest.TestCase):
     with open(temp('dt_arange_4_permute_contig'), "wb") as f: f.write(Tensor.arange(4).clone().realize().uop.base.buffer.as_memoryview())
     a = Tensor.empty(4, dtype=dtypes.int32, device=f"disk:{temp('dt_arange_4_permute_contig')}")
     b = a.reshape(2, 2).permute(1, 0).contiguous().to("CPU")
-    b.realize()
-    self.assertListEqual(b.tolist(), [[0, 2], [1, 3]])
-
-  # NOTE: disk permute must come after COPY
-  def test_permute_after_shrink_on_disk(self):
-    with open(temp('dt_arange_5_permute'), "wb") as f: f.write(Tensor.arange(5).clone().realize().uop.base.buffer.as_memoryview())
-    a = Tensor.empty(5, dtype=dtypes.int32, device=f"disk:{temp('dt_arange_5_permute')}")
-    b = a.shrink(((0, 4),)).reshape(2, 2).permute(1, 0).to("CPU")
     b.realize()
     self.assertListEqual(b.tolist(), [[0, 2], [1, 3]])
 

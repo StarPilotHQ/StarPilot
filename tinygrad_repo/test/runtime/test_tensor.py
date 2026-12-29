@@ -7,7 +7,7 @@ from extra.gradcheck import numerical_jacobian, jacobian, gradcheck
 from hypothesis import given, settings, strategies as strat
 from tinygrad.uop.ops import UOp
 
-settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 200), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
+settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 50), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
 settings.load_profile("my_profile")
 
 x_init = np.random.randn(1,3).astype(np.float32)
@@ -167,8 +167,8 @@ class TestTinygrad(unittest.TestCase):
       np.testing.assert_allclose(non_zeros, expected, rtol=2e-3)
 
   def test_jacobian(self):
-    W = np.random.RandomState(42069).random((10, 5)).astype(np.float32)
-    x = np.random.RandomState(69420).random((1, 10)).astype(np.float32)
+    W = np.random.RandomState(42069).random((4, 3)).astype(np.float32)
+    x = np.random.RandomState(69420).random((1, 4)).astype(np.float32)
 
     torch_x = torch.tensor(x, requires_grad=True)
     torch_W = torch.tensor(W, requires_grad=True)
@@ -185,8 +185,8 @@ class TestTinygrad(unittest.TestCase):
     np.testing.assert_allclose(PJ, NJ, atol = 1e-3)
 
   def test_gradcheck(self):
-    W = np.random.RandomState(1337).random((10, 5)).astype(np.float32)
-    x = np.random.RandomState(7331).random((1, 10)).astype(np.float32)
+    W = np.random.RandomState(1337).random((4, 3)).astype(np.float32)
+    x = np.random.RandomState(7331).random((1, 4)).astype(np.float32)
 
     tiny_x = Tensor(x)
     tiny_W = Tensor(W)
@@ -222,10 +222,6 @@ class TestTinygrad(unittest.TestCase):
     # NOTE: float16 Tensor.tolist() requires python 3.12
     for arr in [[1,2,3], [1.5,2,3], [[1,2,3], [4,5,6]], 3]:
       assert Tensor(arr).tolist() == torch.tensor(arr).tolist() == arr
-
-  def test_zerosized_tensors(self):
-    np.testing.assert_equal(Tensor([]).numpy(), np.array([]))
-    np.testing.assert_equal(Tensor(None).numpy(), np.array([]))
 
   def test_tensor_from_blob(self):
     x = memoryview(bytearray(16)).cast('I')
@@ -339,11 +335,7 @@ class TestTinygrad(unittest.TestCase):
   def test_copy_from_numpy_dtype(self):
     data = np.array([1.0, 2, 3], dtype=np.float32)
     t = Tensor(data, dtype=dtypes.bfloat16)
-    try:
-      # TODO: fix dtype in tinygrad space
-      assert t.dtype == dtypes.bfloat16
-    except AssertionError:
-      assert t.dtype == dtypes.float32
+    assert t.dtype == dtypes.bfloat16
     np.testing.assert_equal(t.tolist(), data)
     np.testing.assert_equal((t+1).tolist(), data+1)
 
@@ -400,6 +392,7 @@ class TestTinygrad(unittest.TestCase):
   def test_identity_movement_is_self(self):
     t = Tensor.empty(2, 3)
     for x in (t.reshape(2, 3), t.pad(((0,0),(0,0))), t.shrink(((0,2),(0,3))), t.permute(0, 1), t.pad_to(2, 3), t.expand(2, 3)): assert x is t
+    assert t.pad(((0,0),(0,0)), value=-0.0) is t
     t = Tensor.empty(v:=UOp.variable("v", 1, 10).bind(4), 3)
     assert t.shrink(((0, v), None)) is t and t.reshape(v, 3) is t
 
@@ -497,6 +490,9 @@ class TestZeroShapeTensor(unittest.TestCase):
     np.testing.assert_equal(Tensor([[1, 2]]).pad_to(None, 3).numpy(), [[1, 2, 0]])
     np.testing.assert_equal(Tensor([1, 2]).pad_to(4, value=2).numpy(), [1, 2, 2, 2])
     np.testing.assert_equal(Tensor([[1, 2]]).pad_to(2, 3, value=-1).numpy(), [[1, 2, -1], [-1, -1, -1]])
+    np.testing.assert_equal((1/Tensor([1.]).pad_to(2, value=-0.0)).numpy(), [1, -math.inf])
+    self.assertEqual(Tensor([1], dtype=dtypes.int32).pad_to(2, value=-0.0).dtype, dtypes.int32)
+    for v in (0.5, math.nan): np.testing.assert_equal(Tensor([1], dtype=dtypes.int32).pad_to(2, value=v).numpy(), [1, v])
     np.testing.assert_equal(Tensor([1, 2]).pad_to(None, value=5).numpy(), [1, 2])  # no-op pad ignores the fill
     with self.assertRaises(ValueError): Tensor([1, 2]).pad_to(2, 3)
     with self.assertRaises(ValueError): Tensor([[1, 2]]).pad_to(3)

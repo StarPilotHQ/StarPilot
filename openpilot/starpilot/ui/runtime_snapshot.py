@@ -60,7 +60,7 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirm
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.navigation.wire import SteadyDistance
-from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, LANE_CUES, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -494,7 +494,11 @@ class RuntimeSnapshotAdapter:
     self._last_mode = mode
     if (self._appearance_read_ns is None or now_ns < self._appearance_read_ns or
         now_ns - self._appearance_read_ns >= 1_000_000_000):
-      self._customization_value = themed(read_customization(self.ui_state.params))
+      original = read_customization(self.ui_state.params)
+      self._customization_value = themed(original)
+      if stopped_timer_profile == "compact":
+        from openpilot.starpilot.ui.umbra import menu_theme
+        menu_theme.update_panels(self._customization_value if self._customization_value is not original else None)
       rotation_raw, rotation_readable = read_rotation(self.ui_state.params)
       self._customization_value['layouts']['large']['steering_wheel'].pop('rotate', None)
       if rotation_readable and rotation_raw == b'1':
@@ -598,6 +602,9 @@ class RuntimeSnapshotAdapter:
       cue = (turn_cue(sm, ui.CP, now_ns, turn_initiation=self._turn_initiation, auto_drive=auto_drive, model=display_model)
              if ui.CP is not None else '')
       displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
+      if cue in LANE_CUES:
+        from openpilot.starpilot.navigation.blind_spot import blind_spot_sensors
+        displayed_navigation = replace(displayed_navigation, check_blind_spot=not blind_spot_sensors(ui.CP))
       if displayed_navigation.signal_side:
         # Use the same fix and speed as turn_cue, including between route updates.
         speed = sm['carState'].vEgo

@@ -41,3 +41,20 @@ def review_settings(cp, params):
     return hashlib.sha256(json.dumps((baseline_settings(cp, params), settings), separators=(',', ':')).encode()).hexdigest()
   except (AttributeError, KeyError, OSError, TypeError, ValueError):
     return None
+
+
+def review_evidence_start(assessment):
+  """Conservative first original wall timestamp across the recordings used in a review."""
+  starts = []
+  sources = assessment.get('evidence_sources', ())
+  if not isinstance(sources, (list, tuple)):
+    return 0
+  for route in (assessment.get('route'), *sources):
+    if not isinstance(route, dict):
+      return 0
+    first, last = route.get('original_start_ns'), route.get('original_end_ns')
+    wall = route.get('last_intact_wall_ns', route.get('completed_wall_ns'))
+    if any(type(value) is not int for value in (first, last, wall)) or not 0 < first < last or wall <= last - first:
+      return 0
+    starts.append(wall - (last - first))
+  return min(starts)

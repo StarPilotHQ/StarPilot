@@ -30,7 +30,7 @@ def interrupt_loop(sensors: list[tuple[Sensor, str, bool]], event, last_publish:
   # Requesting both edges as the data ready pulse from the lsm6ds sensor is
   # very short (75us) and is mostly detected as falling edge instead of rising.
   # So if it is detected as rising the following falling edge is skipped.
-  fd = gpiochip_get_ro_value_fd("sensord", 0, 84)
+  fd = gpiochip_get_ro_value_fd("sensord", 84)
 
   # Configure IRQ affinity
   irq_path = "/proc/irq/336/smp_affinity_list"

@@ -1,14 +1,21 @@
 # schedule tests that pass on NULL backend (no copyout needed)
-import unittest
-from typing import cast
-from tinygrad import nn, dtypes, Device, Tensor, getenv
+import unittest, gc, contextlib
+from typing import Callable, Iterator, cast
+from tinygrad import nn, dtypes, Device, Tensor, Variable, getenv
 from tinygrad.helpers import Context, all_same, GlobalCounters
 from tinygrad.uop.ops import UOp, Ops, GroupOp, UPat, KernelInfo
 from tinygrad.dtype import AddrSpace
 from tinygrad.codegen.compile import compile_linear
 from tinygrad.codegen import to_program, full_rewrite_to_sink
 from tinygrad.codegen import pm_copy_from_store
-from test.helpers import check_schedule, KernelCountException, jit_cache_count, measure_mem, run_schedule
+from test.helpers import check_schedule, KernelCountException, jit_cache_count, run_schedule
+
+@contextlib.contextmanager
+def measure_mem() -> Iterator[Callable[[], int]]:
+  with Context(DEV="NULL"):
+    gc.collect()
+    base = GlobalCounters.mem_used
+    yield lambda: (gc.collect(), GlobalCounters.mem_used - base)[1]
 
 def _realize_weights(m):
   for p in nn.state.get_parameters(m): p.realize()
@@ -135,10 +142,7 @@ class TestSimpleSchedule(unittest.TestCase):
 
 class TestSchedule(unittest.TestCase):
   def setUp(self):
-    self.ctx = Context(SPLIT_REDUCEOP=0)
-    self.ctx.__enter__()
-  def tearDown(self):
-    self.ctx.__exit__(None, None, None)
+    self.enterContext(Context(SPLIT_REDUCEOP=0))
 
   def test_arange_avgpool2d(self, kcount=1):
     x = Tensor.arange(25).reshape(1,1,5,5).cast(dtypes.float32)
@@ -220,7 +224,7 @@ class TestSchedule(unittest.TestCase):
     x = Tensor.empty(big_enough).realize()
     with Context(SPLIT_REDUCEOP=1):
       out = (x - x.max(keepdim=True)).max()
-      check_schedule(out, 3)
+      check_schedule(out, 4)
 
   def test_split_reduceop_inverse_reshapes(self):
     x = Tensor.empty(3, *[2]*18).realize()
@@ -296,7 +300,7 @@ class TestSchedule(unittest.TestCase):
 
   def test_broadcast_full_sum_keepdim(self):
     a = Tensor.empty(8, 8)
-    check_schedule(a - a.sum(keepdim=True), 1)  # like a - a.sum(), keepdim doesn't change fusion
+    check_schedule(a + a.sum(keepdim=True), 1)  # like a + a.sum(), keepdim doesn't change fusion
 
   def test_staged_reduce_drops_expanded_axis(self):
     x = Tensor.empty(32, 16).realize()
@@ -306,6 +310,8 @@ class TestSchedule(unittest.TestCase):
       return GlobalCounters.global_ops
     # a materialized sum keeps only the axes it depends on, so expanding before or after the reduce costs the same
     self.assertEqual(ops(x.expand(8, 32, 16).sum(-1).softmax(-1)), ops(x.sum(-1).expand(8, 32).softmax(-1)))
+    v = Variable("v", 1, 10).bind(8)
+    self.assertEqual(ops(x.expand(v, 32, 16).sum(-1).softmax(-1)), ops(x.sum(-1).expand(v, 32).softmax(-1)))
 
   def test_scaled_dot_product_attention_multireduce_fusion(self):
     q = Tensor.empty(32,8,16,8).realize()
@@ -460,7 +466,6 @@ class TestSchedule(unittest.TestCase):
     dx = y.sum().gradient(x)[0]
     check_schedule(dx, 0)
 
-  # TODO like openpilot with imagef
   def test_base_change_expand_expand(self):
     a = Tensor.ones(4, 4).contiguous().realize()
     b = a.cast(dtypes.half).expand(2, 4, 4)
@@ -741,25 +746,53 @@ class TestSchedule(unittest.TestCase):
     c = a+b
     with self.assertRaisesRegex(RuntimeError, "all buffers must be on the same device"): check_schedule(c, 2)
 
-  def _lower_copy_kernel(self, fxn):
-    dst, src = Tensor.empty(8, dtype=dtypes.int, device="NULL"), Tensor.empty(8, dtype=dtypes.int, device="NULL:1")
+  def _lower_copy_kernel(self, fxn, dst_device="NULL"):
+    dst, src = Tensor.empty(8, dtype=dtypes.int, device=dst_device), Tensor.empty(8, dtype=dtypes.int, device="NULL:1")
     ast = fxn(dst.uop.param_like(0), src.uop.param_like(1)).sink(arg=KernelInfo(opts_to_apply=()))
     return pm_copy_from_store.rewrite(ast.call(dst.uop, src.uop))
 
-  # a kernel that copies part of a buffer is not a whole-buffer copy, so the cross-device kernel is rejected
-  def test_error_on_partial_copy(self):
+  # a kernel that copies a contiguous range of each buffer is a bulk STORE between views of those ranges
+  def test_partial_copy(self):
     r = UOp.range(4, 0)
-    with self.assertRaisesRegex(RuntimeError, "same device"):
-      self._lower_copy_kernel(lambda p,q: p.index(r).store(q.index(r)).end(r))
+    dst, src = self._lower_copy_kernel(lambda p,q: p.index(r+4).store(q.index(r+1)).end(r)).src[1:]
+    self.assertEqual((dst.device, src.device), ("NULL", "NULL:1"))
+    self.assertIs(dst, dst.src[0].shrink(((4, 8),)))
+    self.assertIs(src, src.src[0].shrink(((1, 5),)))
 
+  # a size 1 copy has its range folded to a constant index
+  def test_partial_copy_size_1(self):
+    dst, src = self._lower_copy_kernel(lambda p,q: p.index(0).store(q.index(0))).src[1:]
+    self.assertIs(dst, dst.src[0].shrink(((0, 1),)))
+    self.assertIs(src, src.src[0].shrink(((0, 1),)))
+
+  # an index counts elements of its PARAM: int offsets 2 and 1 are offsets 8 and 4 of the uint8 args
+  def test_partial_copy_param_view(self):
+    dst, src = UOp.new_buffer("NULL", 16, dtypes.uint8), UOp.new_buffer("NULL:1", 16, dtypes.uint8)
+    p, q, r = UOp.param(0, dtypes.int, 4, "NULL"), UOp.param(1, dtypes.int, 4, "NULL:1"), UOp.range(2, 0)
+    call = pm_copy_from_store.rewrite(p.index(r+2).store(q.index(r+1)).end(r).sink(arg=KernelInfo(opts_to_apply=())).call(dst, src))
+    self.assertEqual([(v.dtype, v.contiguous_view()) for v in call.src[1:]], [(dtypes.int, (dst, 8)), (dtypes.int, (src, 4))])
+
+  # CL does not support views, so a copy into part of one is rejected and a whole-buffer copy is a bulk STORE
+  def test_partial_copy_no_views(self):
+    r4, r8 = UOp.range(4, 0), UOp.range(8, 0)
+    self.assertIs(self._lower_copy_kernel(lambda p,q: p.index(r8).store(q.index(r8)).end(r8), "CL").src[0].op, Ops.STORE)
+    with self.assertRaisesRegex(RuntimeError, "same device"): self._lower_copy_kernel(lambda p,q: p.index(r4).store(q.index(r4)).end(r4), "CL")
+
+  def test_error_on_partial_copy_out_of_bounds(self):
+    r = UOp.range(2, 0)
+    with self.assertRaisesRegex(ValueError, "invalid shrink"): self._lower_copy_kernel(lambda p,q: p.index(r+7).store(q.index(r+7)).end(r))
+
+  # a kernel that skips an element of the range is not a copy, so the cross-device kernel is rejected
   def test_error_on_partial_copy_gated(self):
     r = UOp.range(8, 0)
     with self.assertRaisesRegex(RuntimeError, "same device"):
-      self._lower_copy_kernel(lambda p,q: p.index(r.valid(r<4)).store(q.index(r)).end(r))
+      self._lower_copy_kernel(lambda p,q: p.index(r.valid(r.ne(3))).store(q.index(r)).end(r))
 
-  def test_error_on_partial_copy_zero(self):
+  # a bulk STORE copies the max_numel of its views, so a copy of a symbolic size is rejected
+  def test_error_on_partial_copy_symbolic(self):
+    r = UOp.range(Variable("n", 1, 8), 0)
     with self.assertRaisesRegex(RuntimeError, "same device"):
-      self._lower_copy_kernel(lambda p,q: p.index(0).store(q.index(0)))
+      self._lower_copy_kernel(lambda p,q: p.index(r).store(q.index(r)).end(r))
 
   def test_rand(self):
     x = Tensor.rand(32)
@@ -1032,7 +1065,7 @@ class TestSchedule(unittest.TestCase):
       check_schedule(out, 4, [c1.weight, c1.bias, *nn.state.get_parameters(bn)])
 
   def test_fold_conv_batchnorm_optim(self, adam=False):
-    optim, cnt = (nn.optim.Adam, 29) if adam else (nn.optim.SGD, 15)
+    optim, cnt = (nn.optim.Adam, 25) if adam else (nn.optim.SGD, 11)
     with Context(TRAINING=1):
       img = Tensor.ones(1,3,4,4)
       c1 = nn.Conv2d(3,32,3)
@@ -1359,7 +1392,7 @@ class TestSchedule(unittest.TestCase):
       opt = nn.optim.Adam(nn.state.get_parameters(layer), lr=1e-4)
       Tensor.realize(*nn.state.get_parameters(opt))
       layer(x).relu().sum().backward()
-      check_schedule(opt.schedule_step(), 13)
+      check_schedule(opt.schedule_step(), 11)
 
   def test_adam_2convs_fuse(self):
     with Context(TRAINING=1):
@@ -1371,7 +1404,7 @@ class TestSchedule(unittest.TestCase):
       Tensor.realize(*nn.state.get_parameters(opt))
       opt.zero_grad()
       c2(c1(img).relu()).relu().sum().backward()
-      check_schedule(opt.schedule_step(), 15)
+      check_schedule(opt.schedule_step(), 13)
 
   def test_sgd_2convs_fuse(self):
     with Context(TRAINING=1):
@@ -1382,7 +1415,7 @@ class TestSchedule(unittest.TestCase):
       opt = nn.optim.SGD(nn.state.get_parameters([c1, c2]))
       opt.zero_grad()
       c2(c1(img).relu()).relu().sum().backward()
-      check_schedule(opt.schedule_step(), 7)
+      check_schedule(opt.schedule_step(), 5)
 
   def test_fold_2convs_sgd_nesterov_momentum_wd(self):
     with Context(TRAINING=1):
@@ -1394,7 +1427,7 @@ class TestSchedule(unittest.TestCase):
       Tensor.realize(*nn.state.get_parameters(opt))
       opt.zero_grad()
       c2(c1(img).relu()).relu().sum().backward()
-      check_schedule(opt.schedule_step(), 11)
+      check_schedule(opt.schedule_step(), 9)
 
   def test_sgd_4convs_fuse(self):
     with Context(TRAINING=1):
@@ -1407,7 +1440,7 @@ class TestSchedule(unittest.TestCase):
       opt = nn.optim.SGD(nn.state.get_parameters([c1, c2, c3, c4]))
       opt.zero_grad()
       c4(c3(c2(c1(img).relu()).relu()).relu()).relu().sum().backward()
-      check_schedule(opt.schedule_step(), 15)
+      check_schedule(opt.schedule_step(), 11)
 
   def test_push_permute_chase(self):
     a = Tensor.empty(4, 4, 4)
@@ -1512,7 +1545,6 @@ class TestView(unittest.TestCase):
 # NOTE: unlike before base for a realized tensor is always a BUFFER
 realized_pattern = UPat(Ops.BUFFER)
 def is_pattern_uop(u:UOp, pat:UPat): assert pat.match(u, {}), f"{u}\nis not\n{pat}"
-def is_pattern(ten:Tensor, pat:UPat): is_pattern_uop(ten.uop, pat)
 
 class TestTensorMutates(unittest.TestCase):
   def test_reshape_is_same_parent(self):
@@ -1536,17 +1568,11 @@ class TestTensorMutates(unittest.TestCase):
     is_pattern_uop(d.uop.base, realized_pattern)
 
 class TestTensorUopRepresentation(unittest.TestCase):
-  def test_realized(self):
-    a = Tensor([1.,2,3]).realize()
-    print(a.uop)
-    is_pattern_uop(a.uop.base, realized_pattern)
-
   def test_add_realized(self):
     a = Tensor([1.,2,3]).realize()
     b = Tensor([4.,5,6]).realize()
     c = a+b
-    print(c.uop)
-    is_pattern(c, UPat(Ops.ADD))
+    is_pattern_uop(c.uop, UPat(Ops.ADD))
     for s in c.uop.src: is_pattern_uop(s.base, realized_pattern)
 
 class TestUOpBecome(unittest.TestCase):
@@ -1821,6 +1847,7 @@ class TestCopyFolding(unittest.TestCase):
   def test_clone(self):
     a = Tensor.empty(4)
     check_schedule(a.clone(), 1, filter_sink=False)
+    check_schedule(Tensor([1]).contiguous_backward().clone(), 1, filter_sink=False)
 
   def test_forward_call_outputs_reshaped(self):
     from tinygrad.codegen.prepare import forward_call_outputs

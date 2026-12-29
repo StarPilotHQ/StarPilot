@@ -188,7 +188,7 @@ class Controls:
     # own panda mode, and HW1 uses the Tesla mode's HW1 hooks, which still block it, so both are left out.
     self.tesla_pedal_commands = bool(self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and
                                      any(c.safetyModel == car.CarParams.SafetyModel.tesla and
-                                         not c.safetyParam & TeslaSafetyFlags.HW1 for c in self.CP.safetyConfigs))
+                                         not c.safetyParam & (TeslaSafetyFlags.HW1 | TeslaSafetyFlags.RAVEN) for c in self.CP.safetyConfigs))
     self.tesla_pedal_last_gas_ns = 0
     self.longitudinal_inputs = LongitudinalInputs(self.CP, self.params, lambda: self.sm)
     from opendbc.car.hyundai.software_cruise import selected as software_cruise_selected
@@ -265,6 +265,7 @@ class Controls:
       body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
       body_required=predict_lane_clearance,
       damp_centered_highway=camry_highway_damping or _ioniq6_highway_damping(self.CP, self.lateral_controller_selection.mode),
+      steady_position_trim=self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_COROLLA_TSS2,
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)

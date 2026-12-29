@@ -76,8 +76,6 @@
   "LoudBlindspotAlertWhenDisengaged",
   "LowSpeedCruiseOnSet",
   "NavAutoDrive",
-  "NavModelInputs",
-  "NavModelTurnCommand",
   "NostalgiaMode",
   "OnroadScreenOffMinutes",
   "PIPPreviewEnabled",

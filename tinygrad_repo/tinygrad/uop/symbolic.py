@@ -14,12 +14,14 @@ from tinygrad.codegen.decomp.transcendental import xpow, xpow_int
 # ******** phase 1 of symbolic used to live in ops, it's the most generic folding rules ********
 
 def simplify_pow(x:UOp, c:UOp) -> UOp|None:
+  if not math.isfinite(c.val): return None
   if c.val < 0 and dtypes.is_int(x.dtype): return None
   if c.val < 0: return x.reciprocal().pow(-c.val)
   if c.val == 0: return x.const_like(1)
   if (h := c.val-0.5) < c.val and int(h)+0.5 == c.val: return x.pow(h) * x.sqrt()
   if int(c.val) == c.val: return (y := x.pow(c.val//2)) * y * (x if c.val%2 == 1 else 1)
-  return None
+  # c is positive and fractional: log2 gives the nan for x < 0, except (-inf) ** c is inf
+  return (x.eq(-math.inf).where(x.const_like(math.inf), x).log2() * c).exp2()
 
 def fold_bitcast(root:UOp, c:UOp) -> UOp|None:
   # the value is mathematical and may not fit: reading it as bits is the emission that pins it to the stated width
@@ -75,16 +77,17 @@ def const_arg(u:UOp):
   return float(u.val) if isinstance(u.val, ConstFloat) else u.val
 
 def lift_reduce_gate(red:UOp, cond:UOp, x:UOp, i:UOp) -> UOp|None:
-  # a REDUCE moves inside the gate clauses without its ranges: they invalidate every lane at once, so that gate lifts out
-  # the clauses with its ranges invalidate single lanes, an Invalid lane is the reduce's identity
+  # an Invalid lane is the reduce's identity, and the clauses without its ranges select it once outside the loop
   op, horizontal = red.arg
   if horizontal != 0: return None
   keep, lift = partition(cond.split_uop(Ops.AND), lambda c: any(rr in c.ranges for r in red.src[1:] for rr in r.ranges))
-  inner = keep[0].uprod(*keep[1:]).where(x, x.const_like(identity_element(op, red.dtype))) if keep else x
+  identity = x.const_like(identity_element(op, red.dtype))
+  inner = UOp.uprod(*keep).where(x, identity) if keep else x
   ret = red.replace(src=(inner,)+red.src[1:])
-  return lift[0].uprod(*lift[1:]).where(ret, i) if lift else ret
+  return UOp.uprod(*lift).where(ret, identity) if lift else ret
 
 pm_data_invalid = PatternMatcher([
+  # an all-Invalid STACK is Invalid expanded: an Invalid index source has an Invalid base (spec)
   (invalid_pat.broadcast(name="s"), lambda i,s: i.expand(s.shape)),
   (UPat(GroupOp.Unary|{Ops.CAST, Ops.BITCAST}, src=(invalid_pat,)), lambda i: i),
   (UPat(GroupOp.Unary|{Ops.CAST, Ops.BITCAST}, src=(invalid_gate,), name="op"),
@@ -92,7 +95,7 @@ pm_data_invalid = PatternMatcher([
   # binary ops move inside the gate, with Invalid in the false branch
   (UPat(GroupOp.Binary, src=(invalid_gate, UPat.var("y")), name="alu"), lambda cond,x,y,alu,i: cond.where(x.alu(alu.op,y), i)),
   (UPat(GroupOp.Binary, src=(UPat.var("y"), invalid_gate), name="alu"), lambda cond,x,y,alu,i: cond.where(y.alu(alu.op,x), i)),
-  (UPat(GroupOp.Binary-GroupOp.Comparison, src=[invalid_pat, UPat()]), lambda i: i),
+  (UPat(GroupOp.Binary, src=[invalid_pat, UPat()]), lambda i: i),
   (invalid_gate.reduce(allow_any_len=True, name="red"), lift_reduce_gate),
   # an Invalid condition poisons the whole where; a gated Invalid condition lifts the gate out
   (invalid_pat.where(UPat(), UPat()), lambda i: i),
@@ -104,15 +107,11 @@ pm_data_invalid = PatternMatcher([
    (a.logical_not()|cond).where(a.where(x,c), i) if not c.is_invalid else None),
   (UPat.var("a").where(UPat.var("b"), invalid_gate), lambda cond,i,x,a,b: (a|cond).where(a.where(b, x), i) if not b.is_invalid else None),
   # fold gated LOAD/STORE
+  (UPat(Ops.STORE, src=(UPat(), invalid_pat), name="x"), lambda i,x: UOp(Ops.NOOP).after(*x.src)),
   (UPat(Ops.STORE, src=(UPat(Ops.INDEX, src=(UPat(), invalid_pat), allow_any_len=True).or_casted(), UPat()), name="x"),
     lambda i,x: UOp(Ops.NOOP).after(*x.src)),
   (UPat(Ops.LOAD, src=(UPat(Ops.INDEX, src=(UPat(), invalid_pat), allow_any_len=True).or_casted(),), allow_any_len=True, name="x"),
     lambda x,i: x.src[1] if len(x.src) > 1 else x.const_like(0)),
-])
-
-pm_remove_invalid = PatternMatcher([
-  (invalid_gate.named("w"), lambda cond,x,i,w: w.replace(src=(cond,x,w.const_like(0)))),
-  (UPat(Ops.STACK, name="s"), lambda s: s.replace(src=tuple(UOp.const(0, s.dtype) if x.is_invalid else x for x in s.src))),
 ])
 
 def fold_const_where(gate:UOp, c0:UOp, c1:UOp, w:UOp) -> UOp:
@@ -193,7 +192,7 @@ sym_simple = pm_data_invalid + PatternMatcher([
   (UPat.const(1).alu(Ops.POW, UPat.var()).named("p"), lambda p: p.const_like(1)),
   # positive const ** x
   (UPat.cvar("c").alu(Ops.POW, UPat.var("x")),
-   lambda c,x: (x*math.log2(c.val)).exp2() if c.val > 0 and dtypes.is_float(x.dtype) else None),
+   lambda c,x: (x*math.log2(c.val)).exp2() if 0 < c.val < math.inf and dtypes.is_float(x.dtype) else None),
   # unpack a uint64 packed from two uint32 (threefry)
   (((UPat.var(None, dtypes.uint64)<<32) | UPat.var('y', dtypes.uint32).cast(dtypes.uint64)).cast(dtypes.uint32), lambda y: y),
   (((UPat.var('x', dtypes.uint64)<<32) | UPat.var(None, dtypes.uint32).cast(dtypes.uint64))>>32,
@@ -202,6 +201,13 @@ sym_simple = pm_data_invalid + PatternMatcher([
   # a conditional with the same results either way is a noop, also fold const conditionals
   (UPat.var().where(UPat.var("val"), UPat.var("val")), lambda val: val),
   (UPat.cvar("gate").where(UPat.var("c0"), UPat.var("c1")).named("w"), fold_const_where),
+  # ALU/variable min==max -> CONST
+  (UPat({Ops.CMPLT, Ops.CMPEQ, Ops.DIV, Ops.MOD, Ops.PARAM, Ops.EXTERN, Ops.SPECIAL}, name="x"),
+   lambda x: x.const_like(x.vmin) if x.dtype is not dtypes.void and not x.is_template and x.vmin == x.vmax else None),
+  # a size-1 RANGE folds to a const, and an END/REDUCE closes only the ranges that are left
+  (UPat(Ops.RANGE, src=(UPat.cvar().or_casted(),), name="x"), lambda x: x.const_like(x.vmin) if x.vmin == x.vmax else None),
+  (UPat((Ops.END, Ops.REDUCE), name="x"), lambda x: x.replace(src=x.src[:1]+tuple(s for s in x.src[1:]
+    if (s.src[0] if s.op is Ops.CAST else s).op is not Ops.CONST))),
 ])
 symbolic_simple = sym_simple+mop_cleanup
 
@@ -236,9 +242,15 @@ commutative = PatternMatcher([
 def fold_where_closure(cond:UOp, t:UOp, f:UOp) -> UOp|None:
   """in cond.where(t, f), cond is True within t and False within f"""
   # INDEX gates are owned by the valid/store-coalescing machinery, leave them alone
-  if any(u.op_in_backward_slice_with_self(Ops.INDEX) for u in (cond, t, f)): return None
+  if any(u.op_in_backward_slice_with_self(Ops.INDEX, Ops.LOAD) for u in (cond, t, f)): return None
   nt, nf = t.substitute({cond: cond.const_like(True)}), f.substitute({cond: cond.const_like(False)})
   return None if nt is t and nf is f else cond.where(nt, nf)
+
+def dead_end(e:UOp, a:UOp, n:UOp) -> UOp|None:
+  # An END can be removed if it solely ends unused ranges.  src[0] of the AFTER is a NOOP, so nothing is ordered relative to a RANGE in its src.
+  ended, deps = e.src[1:], a.src[1:]
+  if any(r in ended for s in deps for r in s.ranges if r is not s): return None
+  return n.after(*[s for s in deps if s.op is not Ops.RANGE])
 
 symbolic = symbolic_simple+commutative+PatternMatcher([
   # ** boolean algebra **
@@ -281,10 +293,6 @@ symbolic = symbolic_simple+commutative+PatternMatcher([
    lambda y,c,t,tt,f,ff: y+m if (t.op == tt.op == Ops.CONST or f.op == ff.op == Ops.CONST) and no_overflow(m:=c.where(t+tt, f+ff)) else None),
   # complementary zero branches under the same condition select directly
   (UPat.var("c").where(UPat.var("t"), 0) + UPat.var("c").where(0, UPat.var("f")), lambda c,t,f: c.where(t, f)),
-  # ALU/variable min==max -> CONST
-  (UPat({Ops.CMPLT, Ops.CMPEQ, Ops.DIV, Ops.MOD, Ops.PARAM, Ops.EXTERN, Ops.SPECIAL}, name="x"),
-   lambda x: x.const_like(x.vmin) if x.dtype is not dtypes.void and not x.is_template and x.vmin == x.vmax else None),
-  (UPat(Ops.RANGE, src=(UPat.cvar().or_casted(),), name="x"), lambda x: x.const_like(x.vmin) if x.vmin == x.vmax else None),
   # max folding
   ((UPat.cvar("a") < UPat.var("b")).where(UPat.var("b"), UPat.cvar("c")), lambda a,b,c: UOp.maximum(a,b) if a.val == c.val else None),
   # (a<b).where(c, a+(c-b)) -> max(a+(c-b), c), the shift needs a signed int so the unselected arm can't wrap
@@ -322,19 +330,21 @@ symbolic = symbolic_simple+commutative+PatternMatcher([
   # if the intermediate cast doesnt narrow we can do it in one cast
   (UPat.var('x').cast(name="a").cast(name="b"), lambda x,a,b: x.cast(b.dtype) if can_lossless_cast(x.dtype, a.dtype) else None),
   (UPat.var('x', dtypes.wints).cast(dtypes.wints, name="a").cast(name="b"), lambda x,a,b: x.ccast(b.dtype) if not x.overflows(a.dtype) else None),
-  # try to do math in int instead of long, keep weak const weak=
+  # narrow long ops whose operands and result fit and whose operation is defined in int, weak consts stay weak
   (UPat(GroupOp.Binary, src=(UPat(dtype=(dtypes.long, dtypes.weakint)),)*2, name="u"), lambda u:
     UOp(u.op, src=tuple(UOp.const(s.val) if s.op is Ops.CONST else s.cast(dtypes.int) for s in u.src)).cast(u.dtype)
     if dtypes.long in (s.dtype for s in u.src) and not any(v.overflows(dtypes.int) for v in (u,*u.src))
-    and not (u.op is Ops.SHR and u.src[1].vmax >= 32)
+    and not (u.op in (Ops.SHL, Ops.SHR) and u.src[1].vmax >= dtypes.int.bitsize)
     and not (u.op in (Ops.MOD, Ops.TRUNCMOD) and u.src[0].vmin <= dtypes.int.min and u.src[1].vmin <= -1 <= u.src[1].vmax) else None),
   ((UPat.var("x", dtypes.weakint) + UPat.cvar("c")).cast(dtypes.sints, name="cast"), lambda x,c,cast:x.cast(cast.dtype)+cast.const_like(c.val)),
   # an AFTER waits only on effects and the ops listed here, a REDUCE dep keeps its body ended by its ranges, any other dep is replaced by its srcs
   (UPat(Ops.AFTER, name="x"), lambda x: x.replace(src=(x.src[0],)+
     tuple(dedup(flatten([(y,) if y.op in GroupOp.Effect|{Ops.RANGE, Ops.END, Ops.BACKEDGE, Ops.LINEAR, Ops.STAGE, Ops.LOAD}
                         else (UOp(Ops.NOOP).after(y.src[0]).end(*y.src[1:]),) if y.op is Ops.REDUCE else y.src for y in x.src[1:]]))))),
+  (UPat(Ops.NOOP, name="n").after(name="a", allow_any_len=True).end(name="e", allow_any_len=True), dead_end),
   # after/end with 1 src is just src[0]
   (UPat((Ops.AFTER, Ops.END), src=(UPat.var("s"),)), lambda s: s),
+  (UPat(Ops.NOOP, name="n").end(allow_any_len=True), lambda n: n),
   # the rules above key on bare CONSTs, so a redundantly committed const has to be uncast in the same fixpoint
 ])+div_and_mod_symbolic+pm_uncast_const
 
@@ -352,7 +362,8 @@ def parse_valid(v:UOp) -> tuple[UOp, bool, int]|None:
 
 def _keep_range(ctx:dict[UOp, UOp], r:UOp) -> None:
   if r not in ctx: raise BottomUpGate
-pm_keep_range = PatternMatcher([(UPat(Ops.RANGE, name="r"), _keep_range)])
+# a load runs on every lane, so the substitution must not reach its address or gate
+pm_keep_range = PatternMatcher([(UPat((Ops.RANGE, Ops.LOAD), name="r"), _keep_range)])
 
 def uop_given_valid(valid:UOp, uop:UOp, try_simplex=True) -> UOp:
   # return simplified uop (might be the same as input)
@@ -403,7 +414,7 @@ def simplify_valid(valid:UOp) -> UOp|None:
 # ******** phase 3 is the complete symbolic ********
 
 def reduce_mul_chain(r:UOp) -> UOp|None:
-  if r.arg[0] not in {Ops.ADD, Ops.MAX}: return None
+  if r.arg not in {(Ops.ADD, 0), (Ops.MAX, 0)}: return None
   # max(x*m) = max(x)*m needs x*m monotone in x, and an unsigned multiply wraps
   if r.arg[0] is Ops.MAX and dtypes.is_unsigned(r.dtype): return None
   inside, outside = [], []
@@ -414,13 +425,12 @@ def reduce_mul_chain(r:UOp) -> UOp|None:
   if len(outside) == 0: return None
   return r.replace(src=(prod(inside) if len(inside) else r.src[0].const_like(1),)+r.src[1:])*prod(outside)
 
-def drop_and_clauses(cond:UOp, x:UOp, i:UOp) -> UOp|None:
-  keep, drop = partition(cond.split_uop(Ops.AND), lambda c: any(r in x.ranges for r in c.ranges))
-  return UOp.const(True).uprod(*keep).where(x, i) if drop else None
-pm_drop_and_clauses = PatternMatcher([(invalid_gate, drop_and_clauses)])
-
-# move conditions from where to load's valid, drop clauses already in load
-def where_on_load(cond:UOp, buf:UOp, idx:UOp, or_cast:UOp) -> UOp|None:
+# move conditions from where through CAST and MAX(0, x) to load's valid, drop clauses already in load
+def where_on_load(cond:UOp, x:UOp, zero:UOp) -> UOp|None:
+  ld = x
+  while ld.op is Ops.CAST or (ld.op is Ops.MAX and ld.src[0] is ld.src[0].const_like(0)): ld = ld.src[-1]
+  if ld.op is not Ops.INDEX or len(ld.src) != 2 or not x.dtype.is_pos_zero(zero.val): return None  # invalid lanes of a gated load read +0
+  buf, idx = ld.src
   where_clauses, load_valid = list(cond.split_uop(Ops.AND)), idx.get_valid()
   in_load = set(load_valid.split_uop(Ops.AND))
   idx_index = {u for u in idx.backward_slice_with_self if u.op is Ops.INDEX}
@@ -430,15 +440,11 @@ def where_on_load(cond:UOp, buf:UOp, idx:UOp, or_cast:UOp) -> UOp|None:
       all(u in idx_index for u in c.backward_slice_with_self if u.op is Ops.INDEX)
   moved, keep = partition([c for c in where_clauses if c not in in_load], can_move)
   if len(keep) == len(where_clauses): return None
-  idx = buf.index(idx.get_idx().valid(load_valid.uprod(*moved)))
-  ret_idx = idx.cast(or_cast.dtype) if or_cast.op is Ops.CAST else idx
-  return UOp.const(True).uprod(*keep).where(ret_idx, ret_idx.const_like(0))
+  return UOp.const(True).uprod(*keep).where(x.substitute({ld: buf.index(idx.get_idx().valid(load_valid.uprod(*moved)))}), zero)
 
-# where after gated load becomes alt value, TODO: this is sort of duplicated with rules in devectorizer
 pm_move_where_on_load = PatternMatcher([
-  (UPat.var("cond").where(UPat.var("buf").index(UPat.var("idx")).or_casted("or_cast"), 0), where_on_load),
-  (UPat.var("cond").where(0, UPat.var("buf").index(UPat.var("idx")).or_casted("or_cast")),
-   lambda cond,buf,idx,or_cast: where_on_load(cond.logical_not(),buf,idx,or_cast)),
+  (UPat.var("cond").where(UPat.var("x"), UPat.cvar("zero", arg=0)), where_on_load),
+  (UPat.var("cond").where(UPat.cvar("zero", arg=0), UPat.var("x")), lambda cond,x,zero: where_on_load(cond.logical_not(), x, zero)),
 ])
 
 def gated_given_valid(cond:UOp, x:UOp, i:UOp) -> UOp|None:
@@ -473,8 +479,6 @@ sym = symbolic+pm_simplify_valid+PatternMatcher([
    lambda index, gate, alt: UOp.store(index.src[0].index(index.src[1].valid(gate)), alt)),
   (UPat.store(UPat(Ops.INDEX, name="index"), UPat.var("gate").where(UPat.load(UPat(Ops.INDEX, name="index")), UPat.var("alt"))),
    lambda index, gate, alt: UOp.store(index.src[0].index(index.src[1].valid(gate.logical_not())), alt)),
-  # fold gated LOAD/STORE
-  (UPat(Ops.STORE, src=(UPat(), invalid_pat), name="x"), lambda i,x: UOp(Ops.NOOP).after(*x.src)),
   # store of where with invalid -> gated store
   (UPat(Ops.STORE, src=(UPat(Ops.INDEX, name="index"), UPat.var("cond").where(UPat.var("val"), invalid_pat))),
    lambda index, cond, val, i: UOp.store(index.src[0].index(index.src[1].valid(cond)), val)),

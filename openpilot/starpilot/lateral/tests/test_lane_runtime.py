@@ -167,6 +167,17 @@ class LaneRuntimeTests(unittest.TestCase):
       self.assertEqual(controls.lane_centering_applied, 0.)
       self.assertAlmostEqual(controls.desired_curvature, .0002)
 
+  def test_steady_position_trim_is_selected_for_corolla_tss2_only(self):
+    with OpenpilotPrefix(), known_body_fixture(), mock.patch.dict(os.environ, {'AOL_REPLAY_RUNTIME': '0', 'REPLAY': '1'}), \
+         mock.patch('openpilot.selfdrive.controls.controlsd.messaging.PubMaster'):
+      params = Params()
+      cp = publish_corolla_params(params)
+      params.put('CarParams', cp.to_bytes(), block=True)
+      self.assertTrue(Controls().lane_centering_controller._steady_position_trim)
+      _, tagged = ioniq_candidate()
+      params.put('CarParams', tagged.to_bytes(), block=True)
+      self.assertFalse(Controls().lane_centering_controller._steady_position_trim)
+
   def test_receive_queued_state_before_control_without_extending_old_input(self):
     from openpilot.starpilot.lateral.tests.test_lane_centering import single
     for queued in ('fresh', 'empty', 'override', 'fault', 'disabled'):

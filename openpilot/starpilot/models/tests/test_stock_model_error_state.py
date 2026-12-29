@@ -89,7 +89,8 @@ class TestStockModelErrorState(unittest.TestCase):
       events.append('upload')
 
     model.input_device = SimpleNamespace(copy_from=copy_from)
-    model.input_queues = {}
+    model.state_pairs = {'state': 'next_state'}
+    model.input_queues = {'state': object()}
     model.warp_inputs = {'fixture': object()}
     warped = object()
 
@@ -104,7 +105,7 @@ class TestStockModelErrorState(unittest.TestCase):
       events.append('model')
 
     model.run_warp, model.run_model = run_warp, run_model
-    model.outputs = {'outputs': Output()}
+    model.outputs = {'outputs': Output(), 'next_state': object()}
     model.copy_inputs = lambda: model.input_device.copy_from(model.input_host)
     model.copy_outputs = lambda: model.outputs['outputs']
     model.output_slices = {'fixture': slice(0, 2)}
@@ -160,3 +161,19 @@ class TestStockModelErrorState(unittest.TestCase):
     self.assertIs(self.invoke(fixture), fixture.parsed)
     self.assertEqual(fixture.events, ['upload', 'warp', 'model', 'callback', 'output_read', 'parse'])
     self.assert_preprocessing(fixture)
+
+  def test_state_buffers_rotate_only_after_success(self):
+    for legacy in (True, False):
+      fixture = self.fixture(legacy=legacy, chestnut=True, flag=0)
+      model = fixture.model
+      current, following = model.input_queues['state'], model.outputs['next_state']
+      self.assertIsNot(current, following)
+      for expected, target in ((following, current), (current, following)):
+        self.invoke(fixture)
+        self.assertIs(model.input_queues['state'], expected)
+        self.assertIs(model.outputs['next_state'], target)
+      with patch.object(model.outputs['outputs'], 'numpy', return_value=np.array([[np.nan]])):
+        with self.assertRaisesRegex(RuntimeError, 'model output not finite'):
+          self.invoke(fixture)
+      self.assertIs(model.input_queues['state'], current)
+      self.assertIs(model.outputs['next_state'], following)

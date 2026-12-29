@@ -30,7 +30,7 @@ def stateful_artifact(path, seed):
 
 
 def captured_buffers(artifact):
-  return {u.arg.buffer for u in artifact["step"].captured._linear.toposort() if u.op is Ops.BUFFER and u.arg.buffer is not None}
+  return {u.buffer for u in artifact["step"].captured.toposort() if u.op is Ops.BUFFER and u.buffer is not None}
 
 
 class TestArtifactIsolation(unittest.TestCase):

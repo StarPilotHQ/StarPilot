@@ -69,22 +69,37 @@ class TestFindingAcceptance(unittest.TestCase):
     self.assertNotIn('qualified', first)
     self.assertEqual(selected_manual(self.cp, self.params).locked, ())
 
-  def test_acceptance_refuses_an_old_partial_report_rebased_on_a_saved_value(self):
-    self.accept()
+  def test_accepted_finding_requires_a_new_recording_across_review_rebuilds(self):
+    cutoff = 1_800_000_000_000_000_000
+    with patch('openpilot.starpilot.galaxy.flm_acceptance.time.time_ns', return_value=cutoff):
+      self.accept()
     before = self.raw()
-    route = {'cp_sha256': car_params_digest(self.cp), 'source_sha256': self.source}
+    self.assertEqual(dict(selected_manual(self.cp, self.params).accepted_at_ns), {'ff_gain_left': cutoff})
     details = self.report['current']['details']
-    details['Recorded coordinate recommendations'] = [['ff_gain_left', .005, .01, 6, 'partial_drive_provisional_only']]
+    details['Recorded coordinate recommendations'] = [
+      ['ff_gain_left', .005, .01, 6, 'recorded_provisional_suggestion'],
+      ['ff_gain_right', 0., .005, 6, 'recorded_provisional_suggestion'],
+    ]
 
-    def use_partial_report(**metadata):
-      self.assessment = self.cache.put({'kind': 'partial_assessment', 'assessment': {'route': route, **metadata}})
+    def use_report(wall, *, earlier=None, partial=False):
+      route = {'cp_sha256': car_params_digest(self.cp), 'source_sha256': self.source, 'completed_wall_ns': wall,
+               'original_start_ns': 1, 'original_end_ns': 101}
+      sources = [] if earlier is None else [dict(route, completed_wall_ns=earlier)]
+      kind = 'partial_assessment' if partial else 'completed_assessment'
+      self.assessment = self.cache.put({'kind': kind, 'assessment': {'route': route, 'evidence_sources': sources,
+                                       'recommendation_policy': 'recorded_baseline_v2'}})
       details['Offroad assessment hash'] = self.assessment
 
-    use_partial_report()
-    with self.assertRaisesRegex(ValueError, 'fresh review'):
-      self.accept(target=.01)
-    self.assertEqual(self.raw(), before)
-    use_partial_report(recommendation_policy='recorded_baseline_v1')
+    for wall, older, partial in ((cutoff - 1000, None, False), (cutoff - 1000, None, True), (cutoff + 1000, cutoff - 1000, False),
+                                 (cutoff + 50, None, False)):
+      use_report(wall, earlier=older, partial=partial)
+      with self.assertRaisesRegex(ValueError, 'Drive again'):
+        self.accept(target=.01)
+      self.assertEqual(self.raw(), before)
+
+    use_report(cutoff - 1000)
+    self.assertEqual(self.accept('ff_gain_right')['value'], .005)
+    use_report(cutoff + 1000)
     self.assertEqual(self.accept(target=.01)['value'], .01)
 
   def test_canonical_report_without_envelope_identity_uses_exact_original_car_params(self):

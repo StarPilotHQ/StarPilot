@@ -1,4 +1,4 @@
-import unittest, itertools, dis
+import unittest, dis
 from tinygrad.helpers import DEBUG
 from tinygrad.uop.upat import _get_code, upat_compile
 from tinygrad.dtype import dtypes
@@ -211,6 +211,12 @@ class TestPatternMatcher(unittest.TestCase):
       pm = PatternMatcher([(UPat(Ops.SINK, dtype=set()), lambda: True)], compiled=compiled)
       self.assertIsNone(pm.rewrite(UOp.sink()))
 
+  def test_empty_any(self):
+    for compiled in (False, True):
+      pm = PatternMatcher([(UPat.any().sink(name="x"), lambda x: True)], compiled=compiled)
+      self.assertIsNone(pm.rewrite(UOp.const(1).sink()))
+      self.assertTrue(PatternMatcher([(UPat(Ops.SINK, src=UPat.any()), lambda: True)], compiled=compiled).rewrite(UOp.sink()))
+
   def test_global_defined_after_matcher(self):
     for pm in late_pms: self.assertEqual(pm.rewrite(UOp.const(1)), UOp.const(1).sink())
 
@@ -236,16 +242,6 @@ class TestPatternMatcher(unittest.TestCase):
     ])
     self.assertIsNotNone(matcher.rewrite(u1))
     self.assertIsNotNone(matcher.rewrite(u2))
-
-  def _assert_eq_upat(self, a:UPat, b:UPat):
-    assert (sorted(map(str,a.op)) if a.op else [] == (sorted(map(str,b.op)) if b.op else []))
-    assert (sorted(a.match_dtype) if a.match_dtype else [] == (sorted(b.match_dtype) if b.match_dtype else []))
-    assert (a.name, type(a.src)) == (b.name, type(b.src))
-    def simple_src(u:UPat):
-      if u.src is None: return []
-      if isinstance(u.src, itertools.repeat): return next(u.src[0])
-      return u.src[0]
-    for a,b in zip(simple_src(a), simple_src(b)): self._assert_eq_upat(a, b)
 
 @rewrite_group()
 def do_compile(up):

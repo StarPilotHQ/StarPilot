@@ -102,9 +102,9 @@ class TestHighlanderAol(unittest.TestCase):
     for car in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT):
       fw = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.eps,
              fwVersion=b'8965B47070\x00\x00\x00\x00\x00\x00')]
-      # This legacy EPS73 owner consumes eight-byte smartDSU traffic, not advertisements.
+      # This retrofit EPS54 owner consumes eight-byte smartDSU traffic, not advertisements.
       cp = CarInterface.get_params(car, {0: {0x2FF: 8}, 1: {}, 2: {}}, fw, False, False, False)
-      self.assertEqual(cp.safetyConfigs[0].safetyParam, 0x8049)
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, 0x8036)
       self.assertTrue(qualified(cp))
       for reduced in (False, True):
         selected = cp.as_reader().as_builder()
@@ -112,7 +112,7 @@ class TestHighlanderAol(unittest.TestCase):
           self.assertTrue(prepare_stock(selected))
         selected.alternativeExperience = 32
         self.assertTrue(qualified(selected, marked_only=True))
-        self.assertEqual(selected.safetyConfigs[0].safetyParam, 0x8249 if reduced else 0x8049)
+        self.assertEqual(selected.safetyConfigs[0].safetyParam, 0x8236 if reduced else 0x8036)
         for mutation in ('identity', 'flags', 'word', 'long', 'experience', 'passive', 'model'):
           bad = selected.as_reader().as_builder()
           if mutation == 'identity':
@@ -320,7 +320,7 @@ class TestHighlanderAol(unittest.TestCase):
           self.assertEqual(bool(selected.CP.flags & ToyotaFlags.AUTO_BRAKE_HOLD), hold)
           self.assertTrue(qualified(selected.CP, marked_only=True))
           if prepared_cp is not None:
-            self.assertEqual(selected.CP.safetyConfigs[0].safetyParam, 0x8249 if filter_disabled or late_disable else 0x8049)
+            self.assertEqual(selected.CP.safetyConfigs[0].safetyParam, 0x8236 if filter_disabled or late_disable else 0x8036)
             self.assertEqual(selected.CP.openpilotLongitudinalControl, not (filter_disabled or late_disable))
             self.assertFalse(selected.CP.autoResumeSng)
           with structs.CarParams.from_bytes(saved.get('CarParams')) as published:

@@ -490,7 +490,9 @@ void pandad_run(std::vector<Panda *> &pandas) {
   }
 
   RateKeeper rk("pandad", 100);
-  SubMaster sm({"selfdriveState", "deviceState", "carState", "carControl", "aolAxisState", "aolIntentWire"});
+  SubMaster sm({"selfdriveState", "deviceState", "carState", "carControl", "aolIntentWire"});
+  SubMaster axis_sm({"aolAxisState"});
+  bool watch_vw_long = false;
   PubMaster pm({"can", "pandaStates", "peripheralState", "aolSafetyWire"});
   PandaSafety panda_safety(pandas);
   Panda *peripheral_panda = pandas[0];
@@ -524,8 +526,14 @@ void pandad_run(std::vector<Panda *> &pandas) {
       { process_peripheral_state(peripheral_panda, &pm, no_fan_control, is_onroad); }
     }
 
-    // Process Panda state at 10 Hz, with one midpoint confirmation for pending manual MQB startup.
-    if (rk.frame() % 10 == 0 || vw_startup_poll.due(rk.frame()) || retry_lightning_axis) {
+    // A 10 Hz poll can miss SET release by one CAN tick and leave the gateway
+    // radar regulating alone. Only wake on a new MQB longitudinal request.
+    const bool scheduled_poll = rk.frame() % 10 == 0 || vw_startup_poll.due(rk.frame()) || retry_lightning_axis;
+    if (scheduled_poll || watch_vw_long) axis_sm.update(0);
+    const bool vw_long_wakeup = watch_vw_long && !scheduled_poll && axis_sm.updated("aolAxisState") &&
+        axis_sm.allAliveAndValid({"aolAxisState"}) && axis_sm["aolAxisState"].getAolAxisState().getQualified() &&
+        axis_sm["aolAxisState"].getAolAxisState().getDesiredLongitudinal();
+    if (scheduled_poll || vw_long_wakeup) {
       const bool retrying_lightning_axis = std::exchange(retry_lightning_axis, false);
       sm.update(0);
       const bool ordinary_engaged = sm.allAliveAndValid({"selfdriveState"}) && sm["selfdriveState"].getSelfdriveState().getEnabled();
@@ -533,7 +541,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
       // AOL axis and intent timestamps come from Python CLOCK_MONOTONIC.
       // Keep the ordinary pandad/CAN BOOTTIME clock unchanged.
       uint64_t now_ns = aol_monotonic_ns();
-      const bool axis_received = sm.allAliveAndValid({"aolAxisState"});
+      const bool axis_received = axis_sm.allAliveAndValid({"aolAxisState"});
       Panda *panda = panda_safety.aolOwner();
       if (panda != previous_aol_owner) {
         aol_negotiator = AolAxisNegotiator(aol_registry);
@@ -548,7 +556,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
       }
       AolAxisInput axis_input;
       if (axis_received) {
-        auto axis_event = sm["aolAxisState"];
+        auto axis_event = axis_sm["aolAxisState"];
         auto axis = axis_event.getAolAxisState();
         axis_input = {true, axis.getQualified(), axis.getSessionId().cStr(), axis.getObservedMonoTime(),
                       axis.getValidUntilMonoTime(), axis_event.getLogMonoTime(),
@@ -593,6 +601,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
         std::all_of(inventory.slots.begin(), inventory.slots.end(), [](const AolPandaSlot &slot) {
           return !slot.safety_rx_checks_invalid && !slot.heartbeat_lost && slot.faults == 0U;
         });
+      watch_vw_long = !vw_long_wakeup && volkswagen_watch_long_request(is_onroad, healthy_inventory, plan, outcome);
       vw_startup_poll.observe(is_onroad, ordinary_engaged, healthy_inventory, plan, outcome);
       // Keep the expired request withdrawn. Sample once on the next CAN tick
       // so an already-arrived successor can negotiate without the 10 Hz wait.

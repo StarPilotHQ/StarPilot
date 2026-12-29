@@ -121,18 +121,18 @@ class TestNativeProviderCallbacks(unittest.TestCase):
       page.dismiss.assert_called_once()
 
   def test_pairing_url_is_provider_bound_and_offline_avoids_key(self):
-    from openpilot.selfdrive.ui.widgets import pairing_dialog
-    page = pairing_dialog.PairingDialog.__new__(pairing_dialog.PairingDialog)
-    page.qr_texture = None
-    page.params = MagicMock()
-    page.params.get.return_value = '0123456789abcdef'
-    with patch.object(pairing_dialog, 'Api') as api:
+    from openpilot.selfdrive.ui.lib import prime_state
+    page = prime_state.PrimeState.__new__(prime_state.PrimeState)
+    page._thread = None
+    page._params = MagicMock()
+    page._params.get.return_value = '0123456789abcdef'
+    with patch.object(prime_state, 'Api') as api:
       api.return_value.get_token.return_value = 'pair-token'
       for name, expected in (('comma', 'https://connect.comma.ai'), ('konik', 'https://stable.konik.ai')):
-        with patch.object(pairing_dialog, 'active_provider', return_value=provider.PROVIDERS[name]):
-          self.assertEqual(page._get_pairing_url(), expected+'/?pair=pair-token')
+        with patch.object(prime_state, 'active_provider', return_value=provider.PROVIDERS[name]):
+          self.assertEqual(page.get_pairing_url(), expected+'/?pair=pair-token')
       api.reset_mock()
-      with patch.object(pairing_dialog, 'active_provider', return_value=provider.OFFLINE):
+      with patch.object(prime_state, 'active_provider', return_value=provider.OFFLINE):
         with self.assertRaises(RuntimeError):
-          page._get_pairing_url()
+          page.get_pairing_url()
       api.assert_not_called()

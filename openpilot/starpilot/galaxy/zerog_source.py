@@ -1,16 +1,21 @@
-"""Compare ZeroG source inputs and prepare review patches without touching a checkout."""
+"""Combine ZeroG source modules and build a separate checkout without editing the working install."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
+
+from openpilot.starpilot.software import zerog_registry as registry
 
 
 def git(repo, *args, env=None, data=None):
   return subprocess.run(["git", "--no-optional-locks", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null",
-                         "-C", str(repo), *args], input=data, capture_output=True, env=env, timeout=30, check=True).stdout
+                         "-C", str(repo), *args], input=data, capture_output=True, env=env,
+                        timeout=600 if args[0] == "checkout-index" else 30, check=True).stdout
 
 
 def revision(repo, name):
@@ -21,8 +26,110 @@ def changed(repo, base, target):
   return set(git(repo, "diff", "--name-only", "--no-renames", "-z", base, target, "--").decode().split("\0")) - {""}
 
 
+BOARD_MAIN = "panda/board/main.c"
+
+
+WEB_MANIFEST = "openpilot/starpilot/galaxy/web/manifest.webmanifest"
+
+
+def media_file(path):
+  if path.startswith(("openpilot/selfdrive/assets/sounds/", "openpilot/starpilot/galaxy/web/assets/")) and path.endswith(".wav"):
+    return True
+  return path.startswith(("openpilot/selfdrive/assets/", "openpilot/starpilot/ui/", "openpilot/starpilot/galaxy/web/assets/")) and path.endswith(
+    (".png", ".jpg", ".jpeg"))
+
+
+def validate_payload(name, raw):
+  if not media_file(name):
+    return validate_text(name, raw)
+
+  import io
+  import wave
+  from PIL import Image
+  try:
+    if len(raw) > 6 * 1024**2:
+      raise ValueError("Asset exceeds 6 MiB")
+    if name.endswith(".wav"):
+      with wave.open(io.BytesIO(raw)) as sound:
+        frames = sound.getnframes()
+        if (sound.getparams()[:3] != (1, 2, 48000) or not 0 < frames <= 480000 or
+            len(sound.readframes(frames)) != frames * 2):
+          raise ValueError("Use up to 10 seconds of 48 kHz mono 16-bit PCM")
+    else:
+      formats = ["PNG" if name.endswith(".png") else "JPEG"]
+      with Image.open(io.BytesIO(raw), formats=formats) as image:
+        if max(image.size) > 4096 or image.width * image.height > 4194304 or getattr(image, "is_animated", False):
+          raise ValueError("Use a single image up to 4096 pixels per side and 4 megapixels")
+        image.verify()
+      with Image.open(io.BytesIO(raw), formats=formats) as image:
+        image.load()
+  except (ValueError, OSError, SyntaxError, EOFError, wave.Error, Image.DecompressionBombError) as exc:
+    raise ValueError(f"Invalid module asset in {name}: {exc}") from exc
+
+
+def validate_text(name, raw):
+  if b"\0" in raw:
+    raise ValueError(f"Expected text source in {name}")
+  try:
+    text = raw.decode("utf-8")
+    if name.endswith(".py"):
+      compile(raw, name, "exec")
+    elif name.endswith(".json") or name == WEB_MANIFEST:
+      def invalid_number(value):
+        raise ValueError("Non-finite JSON number")
+
+      def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+          raise ValueError("Duplicate JSON key")
+        return obj
+
+      data = json.loads(text, parse_constant=invalid_number, object_pairs_hook=unique)
+      if name == WEB_MANIFEST:
+        if not isinstance(data, dict) or any(data.get(k) != "./" for k in ("id", "scope", "start_url")):
+          raise ValueError("Keep the Galaxy app identity, launch URL and scope")
+        icons = data.get("icons", [])
+        if not isinstance(icons, list) or not all(isinstance(icon, dict) and isinstance(icon.get("src"), str) and
+            re.fullmatch(r"[.]/assets/[a-zA-Z0-9_-]+[.](?:png|svg|jpg)", icon["src"]) for icon in icons):
+          raise ValueError("Use local Galaxy icons")
+    elif name.endswith(".toml"):
+      import tomllib
+      tomllib.loads(text)
+    elif name.endswith(".csv"):
+      import csv
+      import io
+      try:
+        for _ in csv.reader(io.StringIO(text), strict=True):
+          pass
+      except csv.Error as exc:
+        raise ValueError("Malformed CSV") from exc
+  except (ValueError, RecursionError, SyntaxError) as exc:
+    raise ValueError(f"Invalid module source in {name}") from exc
+
+
+def controller(path):
+  return bool(re.fullmatch(r"openpilot/selfdrive/(?:car/card|controls/(?:controlsd|plannerd|lib/[a-z][a-z0-9_]*)|selfdrived/selfdrived)[.]py", path))
+
+
+def check_board_startup(original, proposed):
+  # Keep the release entry point, initialization order and safety/watchdog setup intact.
+  begin = original.index(b"  current_board->init();\n")
+  end = original.index(b"  // init to SILENT and can silent\n", begin)
+  suffix = original[end:]
+  if not proposed.startswith(original[:begin]) or not proposed.endswith(suffix):
+    raise ValueError("Only Panda board initialization can be extended")
+  middle = iter(proposed[begin:-len(suffix)].splitlines(keepends=True))
+  if not all(line in middle for line in original[begin:end].splitlines(keepends=True)):
+    raise ValueError("Keep the release board initialization steps in order")
+
+
 def generated(path):
-  return (path in ("prebuilt", "prebuilt.json", "openpilot/selfdrive/pandad/pandad") or path.startswith("panda/board/obj/") or
+  return (path in ("prebuilt", "prebuilt.json", "openpilot/selfdrive/pandad/pandad", "openpilot/system/camerad/camerad",
+                   "openpilot/tools/replay/replay", "openpilot/starpilot/flm/_primitive_walk.binding.json") or
+          path.startswith(("panda/board/obj/", "openpilot/cereal/gen/", "openpilot/selfdrive/locationd/models/generated/",
+                           "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/")) or
+          path == "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/acados_ocp_long.json" or
+          re.fullmatch(r"openpilot/system/loggerd/(bootlog|encoderd|loggerd)", path) is not None or
           path.endswith((".so", ".a", ".o", ".bin", ".bin.signed")))
 
 
@@ -69,9 +176,35 @@ def compatibility(paths, delta):
   return "No direct conflict found", []
 
 
-def export(repo, base, tip, output):
+def development_file(path):
+  return ("/tests/" in path or "/test/" in path or Path(path).name.startswith("test_") or
+          path.startswith(("tools/diagnostics/", "tests/", "test/", ".github/", ".vscode/", "docs/", "ci-results/")) or
+          Path(path).name in {".gitignore", ".gitattributes", ".editorconfig", "Jenkinsfile"})
+
+
+def relocated_paths(repo, base, target, paths):
+  # Earlier releases kept source directories at the root, with links under openpilot/.
+  roots = {p.split("/", 1)[0] for p in paths} & {"cereal", "common", "selfdrive", "starpilot", "system"}
+  if not roots or base == target:
+    return set()
+
+  def trees(commit):
+    names = sorted(roots | {"openpilot/" + name for name in roots})
+    return set(git(repo, "ls-tree", "-d", "--name-only", commit, "--", *names).decode().splitlines())
+
+  old, new = trees(base), trees(target)
+  moved = {name for name in roots if name in old and "openpilot/" + name not in old and "openpilot/" + name in new}
+  result = {p for p in paths if p.split("/", 1)[0] in moved}
+  if any("openpilot/" + p in paths for p in result):
+    raise ValueError("The module contains both the old and new path for the same file")
+  return result
+
+
+def export(repo, base, tip, output, *, runtime_only=False):
   base, tip = revision(repo, base), revision(repo, tip)
   paths = {p for p in changed(repo, base, tip) if not generated(p)}
+  excluded = sorted(p for p in paths if runtime_only and development_file(p))
+  paths.difference_update(excluded)
   if not paths:
     raise ValueError("No source changes. Generated firmware and build receipts are excluded.")
   if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", output.name):
@@ -81,7 +214,7 @@ def export(repo, base, tip, output):
   requires = {}
   for p in sorted(paths):
     old = git(repo, "ls-tree", base, "--", p)
-    if old and p.startswith(("opendbc_repo/opendbc/", "openpilot/starpilot/car/")):
+    if old and (p.startswith(("opendbc_repo/opendbc/", "openpilot/starpilot/car/")) or controller(p) or p == BOARD_MAIN):
       requires[p] = old.split()[2].decode()
     row = git(repo, "ls-tree", tip, "--", p)
     if not row:
@@ -90,9 +223,9 @@ def export(repo, base, tip, output):
     if not row.startswith((b"100644 blob ", b"100755 blob ")) or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", v) for v in p.split("/")):
       raise ValueError(f"Unsupported module file {p}")
     files.append((p, git(repo, "show", tip + ":" + p), row.startswith(b"100755")))
-  name = git(repo, "show", "-s", "--format=%s", tip).decode().strip()
+  name = git(repo, "log", "--no-walk", "--format=%s", tip).decode().strip()
   metadata = {"id": output.name, "name": name[:96], "version": "0.1.0", "description": name[:600], "base": base, "revision": tip,
-              "author": git(repo, "show", "-s", "--format=%an", tip).decode().strip(), "deleted": deleted}
+              "author": git(repo, "log", "--no-walk", "--format=%an", tip).decode().strip(), "deleted": deleted}
   if requires:
     metadata["requires"] = requires
   output.mkdir(parents=True)
@@ -103,10 +236,11 @@ def export(repo, base, tip, output):
     if executable:
       path.chmod(0o755)
   (output / "module.json").write_text(json.dumps(metadata, indent=2) + "\n")
-  return {"module": output.name, "files": len(files), "deleted": deleted, "base": base, "revision": tip}
+  return {"module": output.name, "files": len(files), "deleted": deleted, "base": base, "revision": tip,
+          **({"developmentOnly": excluded} if runtime_only else {})}
 
 
-def compose(repo, modules, target, output):
+def compose(repo, modules, target, output, *, checkout=None):
   """Build a three-way merge in disposable indexes and an isolated Git object store."""
   target = revision(repo, target)
   reports = []
@@ -122,6 +256,8 @@ def compose(repo, modules, target, output):
 
     index("combined", "read-tree", target)
     for directory in modules:
+      if (directory / "files").is_symlink() or (directory / "module.json").is_symlink():
+        raise ValueError("Symlinks are unsupported")
       manifest = json.loads((directory / "module.json").read_bytes())
       base = revision(repo, manifest["base"])
       index("module", "read-tree", base)
@@ -145,21 +281,158 @@ def compose(repo, modules, target, output):
           raise ValueError(f"Invalid deletion {p}")
         paths.add(p)
         index("module", "update-index", "--force-remove", "--", p)
-      patch = index("module", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--binary", "--full-index", base, "--")
+      moved = relocated_paths(repo, base, target, paths)
       status, reasons = compatibility(paths, changed(repo, base, target))
       try:
-        index("combined", "apply", "--cached", "--3way", "--whitespace=nowarn", "-", data=patch)
+        for group, options in ((paths - moved, []), (moved, ["--directory=openpilot"])):
+          if not group:
+            continue
+          patch = index("module", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--cached", "--binary", "--full-index",
+                        base, "--", *sorted(group))
+          if patch:
+            index("combined", "apply", "--cached", "--3way", "--whitespace=nowarn", *options, "-", data=patch)
       except subprocess.CalledProcessError as e:
-        raise ValueError(f"Module conflict in {directory.name}: {e.stderr.decode(errors='replace')[:1024]}") from e
-      reports.append({"module": directory.name, "status": status, "changes": reasons[:30]})
+        unmerged = index("combined", "ls-files", "--unmerged", "-z").decode().split("\0")
+        paths = sorted({line.split("\t", 1)[1] for line in unmerged if line})
+        reason = ", ".join(paths) or e.stderr.decode(errors="replace")[-1024:]
+        raise ValueError(f"Module conflict in {directory.name}: {reason}") from e
+      reports.append({"module": directory.name, "status": status, "changes": reasons[:30],
+                      **({"relocated": {p: "openpilot/" + p for p in sorted(moved)}} if moved else {})})
     merged = index("combined", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--binary", "--full-index", target, "--")
     if output is not None:
       with output.open("xb") as file:
         file.write(merged)
-    return {"target": target, "modules": reports, "patchBytes": len(merged)}
+    report = {"target": target, "modules": reports, "patchBytes": len(merged), "patchSha256": hashlib.sha256(merged).hexdigest()}
+    if checkout is not None:
+      if not merged:
+        raise ValueError("No source changes to build")
+      report["tree"] = index("combined", "write-tree").decode().strip()
+      report["changed"] = index("combined", "diff", "--cached", "--name-only", "-z", target, "--").decode().split("\0")[:-1]
+      # Detached metadata lets the normal Panda builder identify the pinned release.
+      # Keep all writes, including Git's index, outside the developer's checkout.
+      meta = checkout / ".git"
+      (meta / "refs").mkdir(parents=True)
+      (meta / "HEAD").write_text(target + "\n")
+      shutil.copytree(objects, meta / "objects")
+      (meta / "objects/info").mkdir(exist_ok=True)
+      (meta / "objects/info/alternates").write_text(env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] + "\n")
+      shutil.copyfile(root / "combined", meta / "index")
+      local = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+      local.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+      git(checkout, "checkout-index", "--all", env=local)
+    return report
 
 
-def firmware_receipts(repo, directory, profiles):
+def build(repo, modules, target, output, *, run_build=False):
+  """Prepare a complete source tree. Only explicitly trusted builds execute the combined sources."""
+  output = output.absolute()
+  if output.exists() or output.is_symlink() or output.resolve().is_relative_to(repo.resolve()):
+    raise ValueError("Choose a new output directory outside the checkout")
+  with tempfile.TemporaryDirectory(dir=output.parent, prefix=".zerog-") as tmp:
+    work = Path(tmp) / "source"
+    report = compose(repo, modules, target, None, checkout=work)
+    for path in ("prebuilt", "prebuilt.json"):
+      (work / path).unlink(missing_ok=True)
+    for name in report["changed"]:
+      path = work / name
+      if path.is_file() and name.endswith(".py"):
+        compile(path.read_bytes(), name, "exec")
+    if any(p.endswith(".capnp") for p in report["changed"]):
+      schemas = ["openpilot/cereal/log.capnp", *(p for p in report["changed"] if p.endswith(".capnp"))]
+      # Even a clean three-way merge can reuse a field number in the same struct.
+      args = ["capnp", "compile", "-o-", "-Iopenpilot/cereal", "-Iopendbc_repo/opendbc/car",
+              *dict.fromkeys(p for p in schemas if (work / p).is_file())]
+      if len(args) > 5:
+        subprocess.run(args, cwd=work, check=True, stdout=subprocess.DEVNULL, timeout=60)
+    if run_build:
+      # Use the builder's toolchain. Do not inherit a live checkout, signing keys or device Params.
+      env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
+             "PYTHONPATH": os.pathsep.join(str(work / p) for p in ("", "opendbc_repo", "msgq_repo", "rednose_repo", "tinygrad_repo")),
+             "PARAMS_ROOT": str(Path(tmp) / "params"), "SCONS_CACHE": str(Path(tmp) / "cache"),
+             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0"}
+      for args in (["-c"], ["-j2"]):
+        subprocess.run(["scons", *args], cwd=work, env=env, check=True, timeout=3600)
+    if output.exists() or output.is_symlink():
+      raise ValueError("Output already exists")
+    work.rename(output)
+    return {**report, "output": str(output), "built": run_build}
+
+
+def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, system=False, safety_mode=None):
+  """Reduce one or more reviewed source layers to a single exact-release port."""
+  from openpilot.starpilot.galaxy import zerog as zg
+  from openpilot.starpilot.software import zerog_system
+  from openpilot.starpilot.software.zerog_native import MAX_SOURCE, MAX_SYSTEM_SOURCE, supported
+  spec = zg.decode(metadata.read_bytes())
+  if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
+      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "settings", "channel", "requiredProvider", "depends", "conflicts"}):
+    raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
+  target = revision(repo, "HEAD")
+  with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+    tmp = Path(tmp)
+    dest = tmp / output.name
+    dest.mkdir()
+    patch = tmp / "sources.patch"
+    report = compose(repo, modules, target, patch)
+    if not report["patchBytes"]:
+      raise ValueError("No changes to package")
+    objects = tmp / "objects"
+    objects.mkdir()
+    env = dict(os.environ, GIT_OBJECT_DIRECTORY=str(objects), GIT_INDEX_FILE=str(tmp / "index"),
+               GIT_ALTERNATE_OBJECT_DIRECTORIES=git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip())
+
+    def staged(*args):
+      return git(repo, *args, env=env)
+
+    staged("read-tree", target)
+    staged("apply", "--cached", "--whitespace=nowarn", str(patch.absolute()))
+    paths = staged("diff", "--cached", "--name-only", "--no-renames", "-z", target, "--").decode().split("\0")[:-1]
+    allowed = zerog_system.supported if system else supported
+    blocked = [p for p in paths if not allowed(p, bool(profiles))]
+    if blocked:
+      raise ValueError("These paths require a separate build or a Panda profile: " + ", ".join(blocked))
+    if staged("diff", "--cached", "--diff-filter=D", "--name-only", target, "--"):
+      raise ValueError("An installable port cannot delete release files")
+    if safety_mode is not None and (not system or not profiles):
+      raise ValueError("Use --safety-mode with --system and --profile")
+    spec.update(base=target, experimental=True, requires={})
+    entries = []
+    for path in paths:
+      row = git(repo, "ls-tree", target, "--", path)
+      if row:
+        spec["requires"][path] = row.split()[2].decode()
+      raw = staged("show", ":" + path)
+      validate_payload(path, raw)
+      if path == registry.SCHEMA:
+        registry.number(safety_mode, git(repo, "show", target + ":" + path), raw)
+      if system and path in (BOARD_MAIN, zerog_system.MANAGER):
+        zerog_system.check_replacement(path, git(repo, "show", target + ":" + path), raw)
+      elif path == BOARD_MAIN:
+        check_board_startup(git(repo, "show", target + ":" + path), raw)
+      out = dest / "files" / path
+      out.parent.mkdir(parents=True, exist_ok=True)
+      out.write_bytes(raw)
+      entries.append({"path": path, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+    if sum(e["size"] for e in entries) > (MAX_SYSTEM_SOURCE if system else MAX_SOURCE):
+      raise ValueError("Combined port exceeds the device size limit")
+    registry.validate(safety_mode, paths, spec["requires"])
+    manifest = dest / "module.json"
+    if safety_mode:
+      spec["port"] = {"safetyMode": safety_mode}
+    manifest.write_bytes(zg.encode(spec))
+    firmware = firmware_receipts(repo, dest, profiles, system=system) if profiles else {}
+    spec.update(port={"platforms": platforms, "dashcam": dashcam, "firmware": firmware})
+    if system:
+      spec["port"]["system"] = True
+      if safety_mode:
+        spec["port"]["safetyMode"] = safety_mode
+    zg.package({"host": "github", "project": "", "commit": target}, dict(spec, files=entries))
+    manifest.write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n")
+    dest.rename(output)
+    return {**report, "port": spec["port"], "files": len(entries), "output": str(output)}
+
+
+def firmware_receipts(repo, directory, profiles, *, system=False):
   """Build from a local developer checkout. Never run module build scripts."""
   import io
   import shutil
@@ -167,6 +440,9 @@ def firmware_receipts(repo, directory, profiles):
   from openpilot.starpilot.software.zerog_native import DBC, build_panda, supported, valid_profile
   base = revision(repo, "HEAD")
   manifest = json.loads((directory / "module.json").read_bytes())
+  from openpilot.starpilot.software import zerog_system
+  system = system or manifest.get("port", {}).get("system") is True
+  allowed = zerog_system.supported if system else supported
   if manifest["base"] != base or not profiles or not all(valid_profile(name) for name in profiles):
     raise ValueError("Check out the module's exact StarPilot base and specify supported Panda profiles")
   with tempfile.TemporaryDirectory() as tmp:
@@ -175,15 +451,25 @@ def firmware_receipts(repo, directory, profiles):
       archive.extractall(work, filter="data")
     shutil.rmtree(work / "panda/board/obj")
     files = directory / "files"
+    mode = manifest.get("port", {}).get("safetyMode")
+    if mode is not None:
+      header, test = registry.files(mode)
+      if not system or any((work / name).exists() or not (files / name).is_file() for name in (header, test)):
+        raise ValueError("New modes require a system build and new header and test files")
+      model = registry.number(mode, (work / registry.SCHEMA).read_bytes(), (files / registry.SCHEMA).read_bytes())
+      registry.register(work, mode, model)
     for path in files.rglob("*"):
       name = path.relative_to(files).as_posix()
       if path.is_symlink():
         raise ValueError("Unsupported link in module")
       if not path.is_file() or name.startswith("pictures/"):
         continue
-      if not supported(name, True):
+      if not allowed(name, True):
         raise ValueError(f"Unsupported native source file {name}")
-      if name.startswith(DBC + "/safety/"):
+      if name == BOARD_MAIN:
+        (zerog_system.check_board if system else check_board_startup)((work / name).read_bytes(), path.read_bytes())
+        shutil.copyfile(path, work / name)
+      elif name.startswith(DBC + "/safety/"):
         shutil.copyfile(path, work / name)
     env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
            "PYTHONPATH": os.pathsep.join([str(work / "opendbc_repo"), str(repo)]), "GIT_WORK_TREE": tmp,
@@ -199,23 +485,42 @@ def main():
   create.add_argument("base")
   create.add_argument("revision")
   create.add_argument("output", type=Path)
-  build = commands.add_parser("compose")
-  build.add_argument("target")
-  build.add_argument("modules", nargs="+", type=Path)
-  build.add_argument("--output", type=Path)
+  create.add_argument("--runtime-only", action="store_true", help="List tests and diagnostic tools separately and leave them in the source repo")
+  for action in ("compose", "stage", "build"):
+    command = commands.add_parser(action)
+    command.add_argument("target")
+    command.add_argument("modules", nargs="+", type=Path)
+    command.add_argument("--output", type=Path, required=action != "compose")
+    if action == "build":
+      command.add_argument("--trust-source", action="store_true", required=True,
+                           help="Execute reviewed source in a disposable developer build environment")
+  pack = commands.add_parser("pack-port")
+  pack.add_argument("modules", nargs="+", type=Path)
+  pack.add_argument("--metadata", type=Path, required=True)
+  pack.add_argument("--output", type=Path, required=True)
+  pack.add_argument("--platform", action="append", default=[], help="Required for vehicle and firmware changes")
+  pack.add_argument("--dashcam", action="store_true")
+  pack.add_argument("--system", action="store_true", help="Rebuild the complete StarPilot runtime in a separate boot slot")
+  pack.add_argument("--safety-mode", help="Register a new safety mode in a system build")
+  pack.add_argument("--profile", action="append", default=[])
   firmware = commands.add_parser("firmware")
   firmware.add_argument("module", type=Path)
   firmware.add_argument("profiles", nargs="+")
   args = parser.parse_args()
   try:
     if args.action == "export":
-      result = export(args.repo, args.base, args.revision, args.output)
+      result = export(args.repo, args.base, args.revision, args.output, runtime_only=args.runtime_only)
+    elif args.action == "pack-port":
+      result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile,
+                         system=args.system, safety_mode=args.safety_mode)
     elif args.action == "firmware":
       result = firmware_receipts(args.repo, args.module, args.profiles)
+    elif args.action in ("stage", "build"):
+      result = build(args.repo, args.modules, args.target, args.output, run_build=args.action == "build")
     else:
       result = compose(args.repo, args.modules, args.target, args.output)
     print(json.dumps(result, indent=2))
-  except (ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
+  except (ValueError, KeyError, OSError, SyntaxError, subprocess.SubprocessError) as e:
     parser.error(str(e))
 
 

@@ -1,24 +1,23 @@
 from __future__ import annotations
-from typing import cast
+from typing import cast, Iterator, NamedTuple
 import os, ctypes, struct, functools, importlib, mmap, errno, contextlib, itertools, collections, atexit
 from dataclasses import dataclass, replace
-from tinygrad.runtime.support.hcq2 import HWQueue, encode_cmdbuf, to_name, patch, unwrap_view, layout_args, pack_args, make_program, ccall
+from tinygrad.codegen.hcq2 import QueueRenderer, assemble, to_name, patch, layout_args, pack_args, make_program, ccall, get_call_kernel_args
 from tinygrad.uop.ops import sint, UOp, ProgramInfo, Ops, UPat, PatternMatcher, KernelInfo, uopfunc
 from tinygrad.device import BufferStorage, BufferSpec, Buffer, Device, Allocator, Compiled, host_of
 from tinygrad.dtype import dtypes, DType
-from tinygrad.helpers import getenv, round_up, data64_le, PROFILE, ProfileEvent, lo32, hi32, prod, colored
+from tinygrad.helpers import getenv, round_up, data64_le, PROFILE, ProfileEvent, lo32, prod, colored
 from tinygrad.helpers import ceildiv, pluralize, ContextVar, VIZ, DEV
 from tinygrad.renderer.cstyle import HIPRenderer, HIPCCRenderer
 from tinygrad.renderer.llvmir import AMDLLVMRenderer
 from tinygrad.runtime.autogen import kfd, hsa, amdgpu_kd, amdgpu_drm, libc
-from tinygrad.runtime.autogen.am import am
+from tinygrad.runtime.autogen.am import am, pm4_nv as pm4, pm4_soc15
 from tinygrad.runtime.support.elf import elf_loader
 from tinygrad.runtime.support.memory import MMIOInterface, AddrSpace
 from tinygrad.runtime.support.system import FileIOInterface, filter_visible_devices, PCIIfaceBase, USBPCIDevice, MAP_FIXED, MAP_NORESERVE
 from tinygrad.runtime.support.am.amdev import AMDev, AMMemoryManager
 from tinygrad.runtime.support.amd import AMDReg, AMDIP, import_module, import_soc, import_pmc
 from tinygrad.runtime.support.usb import USB3, setup_usb_rules, usb_reset
-from tinygrad.engine.realize import get_call_kernel_args
 if getenv("IOCTL"): import extra.hip_gpu_driver.hip_ioctl  # noqa: F401 # pylint: disable=unused-import
 
 SQTT = ContextVar("SQTT", abs(VIZ.value)>=2)
@@ -31,10 +30,7 @@ SDMA_MAX_COPY = 1 << 30
 
 EVENT_INDEX_PARTIAL_FLUSH = 4 # based on a comment in nvd.h
 WAIT_REG_MEM_FUNCTION_EQ  = 3 # ==
-WAIT_REG_MEM_FUNCTION_NEQ = 4 # !=
 WAIT_REG_MEM_FUNCTION_GEQ = 5 # >=
-AQL_HDR = (1 << hsa.HSA_PACKET_HEADER_BARRIER) | (hsa.HSA_FENCE_SCOPE_SYSTEM << hsa.HSA_PACKET_HEADER_SCACQUIRE_FENCE_SCOPE) \
-        | (hsa.HSA_FENCE_SCOPE_SYSTEM << hsa.HSA_PACKET_HEADER_SCRELEASE_FENCE_SCOPE)
 
 @dataclass(frozen=True)
 class ProfileSQTTEvent(ProfileEvent): device:str; kern:int; se:int; blob:bytes; itrace:bool; exec_tag:int # noqa: E702
@@ -48,19 +44,20 @@ class ProfilePMCEvent(ProfileEvent): device:str; kern:int; sched:list[PMCSample]
 # *****************
 # PM4
 
-def _queue_args(hq:HWQueue) -> list[UOp]: # the ring and its pointers, named {device}_{name}_{queue}. put is the host's copy of the write pointer
-  shapes = [("ring", (RING_SIZE // 4,), dtypes.uint32, hq.devs[0])] + [(n, (1,), dtypes.uint64, hq.devs[0]) for n in ("write_ptr", "doorbell")]
-  shapes += [("put_value", (1,), dtypes.uint64, host_of(hq.devs[0]))]
-  return [UOp.extern(s, dt, d, to_name(hq.devs[0], n, hq.queue)) for n, s, dt, d in shapes]
+def _queue_args(q:UOp) -> list[UOp]: # the ring and its pointers, named {device}_{name}_{queue}. put is the host's copy of the write pointer
+  doorbells = Device.target_for(q.device).get("doorbells", 1) if q.arg.name.startswith("COMPUTE") else 1 # one per xcc on kfd
+  shapes = [("ring", (RING_SIZE // 4,), dtypes.uint32, q.device), ("write_ptr", (1,), dtypes.uint64, q.device)]
+  shapes += [("doorbell", (doorbells,), dtypes.uint64, q.device), ("put_value", (1,), dtypes.uint64, host_of(q.device))]
+  return [UOp.extern(s, dt, d, to_name(q.device, n, q.arg.name)) for n, s, dt, d in shapes]
 
 @uopfunc
-def amd_push(cmdbuf:UOp, words:UOp, ring:UOp, wptr:UOp, doorbell:UOp, put:UOp, unit:int=4, doorbell_lag:int=0) -> UOp:
-  rs, n, p = ring.max_numel(), words.max_numel() // 4, put.index(0).load() # put counts units, the ring dwords
-  first = (rs - (tail:=((p * (unit // 4)) % rs).cast(dtypes.int))).minimum(n)
+def amd_push(cmdbuf:UOp, words:UOp, ring:UOp, wptr:UOp, doorbell:UOp, put:UOp) -> UOp:
+  rs, n, p = ring.max_numel(), words.max_numel() // 4, put.index(0).load()
+  first = (rs - (tail:=(p % rs).cast(dtypes.int))).minimum(n)
   for dst, src, count in ((tail, 0, first), (0, first, n - first)):
     cmdbuf = ccall(libc.memcpy, ring.after(cmdbuf).index(dst), words.bitcast(dtypes.uint32).index(src), (count * 4).cast(dtypes.uint64))
-  w = wptr.after(cmdbuf).index(0).store(nxt:=p + words.max_numel() // unit).barrier()
-  return doorbell.after(put.after(w).index(0).store(nxt)).index(0).store(nxt - doorbell_lag).sink()
+  w = put.after(wptr.after(cmdbuf).index(0).store(nxt:=p + n).barrier()).index(0).store(nxt)
+  return UOp.sink(*[doorbell.after(w).index(i).store(nxt) for i in range(doorbell.max_numel())])
 
 @uopfunc
 def amd_sdma_submit(cmdbuf:UOp, ring:UOp, wptr:UOp, doorbell:UOp, put:UOp) -> UOp:
@@ -88,459 +85,428 @@ def gc_for(dev:str) -> AMDIP: return ip_for(dev, "gc", dict(gfx942="9.4.3", gfx9
 def nbio_for(dev:str) -> AMDIP: return ip_for(dev, "nbio", dict(gfx942="7.9.0", gfx950="7.9.0", gfx1100="4.3.0", gfx1200="6.3.1", gfx1201="6.3.1"))
 def hdp_flush_for(dev:str) -> list[AMDReg]:
   return [getattr(nbio:=nbio_for(dev), f'regBIF_BX_PF{int(nbio.version[:2] == (7, 11))}_GPU_HDP_FLUSH_{x}') for x in ("REQ", "DONE")]
-def pm4_for(dev:str): return importlib.import_module(f"tinygrad.runtime.autogen.am.pm4_{'soc15' if gc_for(dev).version[0] == 9 else 'nv'}")
 def sdma_for(dev:str): return import_module('sdma', (4, 0, 0) if gc_for(dev).version[0] == 9 else (6, 0, 0))
 def xccs_for(dev:str) -> int: return (t:=Device.target_for(dev)).get("xccs", 8 if t.arch in ("gfx942", "gfx950") and "MOCK" not in t.interface else 1)
 def lds_for(dev:str) -> int: return (t:=Device.target_for(dev)).get("lds", dict(gfx950=160).get(t.arch, 64))
 def waves_for(dev:str) -> UOp: return UOp.extern((), dtypes.u32, None, to_name(dev, "waves"))
 def scratch_wavesize(dev:str, psize:int) -> int: # the scratch of a wave (64 lanes), in units of 256 bytes (1024 on gfx9)
   return ceildiv(max(psize, 128) * 64, 256 if gc_for(dev).version[0] != 9 else 1024)
-def se_for(dev:str) -> int: return Device.target_for(dev).get("se", 0)
+def se_for(dev:str) -> int: return int(Device.target_for(dev).get("se"))
 
 def _dw(vals) -> int: return sum(2 if isinstance(x, UOp) and x.dtype.itemsize == 8 else 1 for x in vals)
 
-def dispatch_packet(data:AMDProgramData, dims:tuple, kernel_object:UOp=UOp.const(0, dtypes.uint64),
-                    kernarg_address:UOp=UOp.const(0, dtypes.uint64)) -> list: # as words: the grid may be symbolic
+def dispatch_packet(data:AMDProgramData, dims:tuple) -> list: # as words: the grid may be symbolic
   global_size, local_size = dims
-  pkt = bytes(hsa.hsa_kernel_dispatch_packet_t(header=AQL_HDR | (hsa.HSA_PACKET_TYPE_KERNEL_DISPATCH << hsa.HSA_PACKET_HEADER_TYPE),
+  pkt = bytes(hsa.hsa_kernel_dispatch_packet_t(header=hsa.HSA_PACKET_TYPE_KERNEL_DISPATCH << hsa.HSA_PACKET_HEADER_TYPE,
     setup=3 << hsa.HSA_KERNEL_DISPATCH_PACKET_SETUP_DIMENSIONS, private_segment_size=data.private_segment_size,
     group_segment_size=data.group_segment_size, **{f"workgroup_size_{d}": l for d, l in zip("xyz", local_size)}))
   grid = [(g * l).cast(dtypes.uint32) if isinstance(g, UOp) else g * l for g, l in zip(global_size, local_size)]
-  return [UOp(Ops.BINARY, arg=pkt[:12]), *grid, UOp(Ops.BINARY, arg=pkt[24:32]), kernel_object, kernarg_address, UOp(Ops.BINARY, arg=pkt[48:])]
+  return [UOp(Ops.BINARY, arg=pkt[:12]), *grid, UOp(Ops.BINARY, arg=pkt[24:])]
 
-class AMDComputeQueue(HWQueue):
-  def __init__(self, submit):
-    super().__init__(submit)
-    self.pm4, self.gc, self.xccs, self.se_cnt = pm4_for(self.devs[0]), gc_for(self.devs[0]), xccs_for(self.devs[0]), se_for(self.devs[0])
-    self.soc = import_soc(self.gc.version)
-    self.profiled:list[UOp] = []
-    self.pmc, self.sqtt, self.slots = PROFILE > 0 and PMC > 0, PROFILE > 0 and SQTT > 0, getenv("PROF_SLOTS", 32)
-    self.pmc_sched = self.pmc_schedule(self.devs[0]) if self.pmc else []
-    if self.pmc: self.pmc_start()
+def pkt3(op:int, *vals) -> list[sint]: return [pm4.PACKET3(op, _dw(vals) - 1), *vals]
 
-  def pkt3(self, cmd, *vals): self.q(self.pm4.PACKET3(cmd, _dw(vals) - 1), *vals)
+def wreg(reg:AMDReg, *args:sint, **kwargs:sint) -> list[sint]:
+  if bool(args) == bool(kwargs): raise RuntimeError('One (and only one) of *args or **kwargs must be specified')
+  if pm4.PACKET3_SET_SH_REG_START <= reg.addr[0] < pm4.PACKET3_SET_SH_REG_END:
+    set_packet, set_packet_start = pm4.PACKET3_SET_SH_REG, pm4.PACKET3_SET_SH_REG_START
+  elif pm4.PACKET3_SET_UCONFIG_REG_START <= reg.addr[0] < pm4.PACKET3_SET_UCONFIG_REG_START + 2**16-1:
+    set_packet, set_packet_start = pm4.PACKET3_SET_UCONFIG_REG, pm4.PACKET3_SET_UCONFIG_REG_START
+  else: raise RuntimeError(f'Cannot set {reg.name} ({reg.addr[0]}) via pm4 packet')
+  return pkt3(set_packet, reg.addr[0] - set_packet_start, *(args or (reg.encode(**kwargs),)))
 
-  def wreg(self, reg:AMDReg, *args:sint, **kwargs:sint):
-    if bool(args) == bool(kwargs): raise RuntimeError('One (and only one) of *args or **kwargs must be specified')
-    if self.pm4.PACKET3_SET_SH_REG_START <= reg.addr[0] < self.pm4.PACKET3_SET_SH_REG_END:
-      set_packet, set_packet_start = self.pm4.PACKET3_SET_SH_REG, self.pm4.PACKET3_SET_SH_REG_START
-    elif self.pm4.PACKET3_SET_UCONFIG_REG_START <= reg.addr[0] < self.pm4.PACKET3_SET_UCONFIG_REG_START + 2**16-1:
-      set_packet, set_packet_start = self.pm4.PACKET3_SET_UCONFIG_REG, self.pm4.PACKET3_SET_UCONFIG_REG_START
-    else: raise RuntimeError(f'Cannot set {reg.name} ({reg.addr[0]}) via pm4 packet')
-    self.pkt3(set_packet, reg.addr[0] - set_packet_start, *(args or (reg.encode(**kwargs),)))
+def pred_exec(xccs:int, xcc_mask:int, pkts:list[sint]) -> list[sint]:
+  return pkt3(pm4.PACKET3_PRED_EXEC, xcc_mask << 24 | _dw(pkts)) + pkts if xccs > 1 else pkts
 
-  @contextlib.contextmanager
-  def pred_exec(self, xcc_mask:int): # the count fills in when the block closes
-    if self.xccs > 1: self.pkt3(self.pm4.PACKET3_PRED_EXEC, xcc_mask << 24)
-    start = len(self.blob)
-    yield
-    if self.xccs > 1:
-      cnt, = struct.unpack("I", self.blob[start-4:start])
-      self.blob[start-4:start] = struct.pack("I", cnt | (len(self.blob) - start) // 4)
+def set_grbm(gc:AMDIP, instance=None, se=None, sh=None, wgp=None) -> list[sint]:
+  instance_val = (wgp << 2 | (instance or 0)) if wgp is not None else instance
+  return wreg(gc.regGRBM_GFX_INDEX, **{(f'{key}_broadcast_writes' if val is None else f'{key}_index'): (1 if val is None else val)
+    for key, val in [('instance', instance_val), ('se', se), ('sh' if gc.version[0] == 9 else 'sa', sh)]})
 
-  def set_grbm(self, instance=None, se=None, sh=None, wgp=None):
-    instance_val = (wgp << 2 | (instance or 0)) if wgp is not None else instance
-    self.wreg(self.gc.regGRBM_GFX_INDEX, **{(f'{key}_broadcast_writes' if val is None else f'{key}_index'): (1 if val is None else val)
-      for key, val in [('instance', instance_val), ('se', se), ('sh' if self.gc.version[0] == 9 else 'sa', sh)]})
+def wait_reg_mem(value, mask=0xffffffff, mem=None, reg=None, reg_done=0, op=WAIT_REG_MEM_FUNCTION_GEQ) -> list[sint]:
+  wrm_info_dw = pm4.WAIT_REG_MEM_MEM_SPACE(int(mem is not None)) | pm4.WAIT_REG_MEM_OPERATION(int(mem is None and reg_done > 0)) \
+              | pm4.WAIT_REG_MEM_FUNCTION(op) | pm4.WAIT_REG_MEM_ENGINE(0)
+  return pkt3(pm4.PACKET3_WAIT_REG_MEM, wrm_info_dw, *((mem,) if mem is not None else (reg, reg_done)), value, mask, 4)
 
-  def wait_reg_mem(self, value, mask=0xffffffff, mem=None, reg=None, reg_done=0, op=WAIT_REG_MEM_FUNCTION_GEQ):
-    wrm_info_dw = self.pm4.WAIT_REG_MEM_MEM_SPACE(int(mem is not None)) | self.pm4.WAIT_REG_MEM_OPERATION(int(mem is None and reg_done > 0)) \
-                | self.pm4.WAIT_REG_MEM_FUNCTION(op) | self.pm4.WAIT_REG_MEM_ENGINE(0)
-    self.pkt3(self.pm4.PACKET3_WAIT_REG_MEM, wrm_info_dw, *((mem,) if mem is not None else (reg, reg_done)), value, mask, 4)
+def acquire_mem(gc:AMDIP, addr=0x0, sz=(1 << 64)-1, gli=1, glm=1, glk=1, glv=1, gl1=1, gl2=1) -> list[sint]:
+  if gc.version[0] != 9:
+    cache_flags_dw = pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLI_INV(gli) \
+                   | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLM_INV(glm) | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLM_WB(glm) \
+                   | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLK_INV(glk) | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLK_WB(glk) \
+                   | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLV_INV(glv) | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL1_INV(gl1) \
+                   | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL2_INV(gl2) | pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL2_WB(gl2)
+    return pkt3(pm4.PACKET3_ACQUIRE_MEM, 0, *data64_le(sz), *data64_le(addr), 0, cache_flags_dw)
+  cp_coher_cntl = pm4_soc15.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_SH_ICACHE_ACTION_ENA(gli) | \
+                  pm4_soc15.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_SH_KCACHE_ACTION_ENA(glk) | \
+                  pm4_soc15.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TC_ACTION_ENA(gl2) | \
+                  pm4_soc15.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TCL1_ACTION_ENA(gl1) | \
+                  pm4_soc15.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TC_WB_ACTION_ENA(gl2)
+  return pkt3(pm4.PACKET3_ACQUIRE_MEM, cp_coher_cntl, *data64_le(sz), *data64_le(addr), 0x0000000A)
 
-  def acquire_mem(self, addr=0x0, sz=(1 << 64)-1, gli=1, glm=1, glk=1, glv=1, gl1=1, gl2=1):
-    if self.gc.version[0] != 9:
-      cache_flags_dw = self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLI_INV(gli) \
-                     | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLM_INV(glm) | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLM_WB(glm) \
-                     | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLK_INV(glk) | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLK_WB(glk) \
-                     | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GLV_INV(glv) | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL1_INV(gl1) \
-                     | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL2_INV(gl2) | self.pm4.PACKET3_ACQUIRE_MEM_GCR_CNTL_GL2_WB(gl2)
-      return self.pkt3(self.pm4.PACKET3_ACQUIRE_MEM, 0, *data64_le(sz), *data64_le(addr), 0, cache_flags_dw)
-    cp_coher_cntl = self.pm4.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_SH_ICACHE_ACTION_ENA(gli) | \
-                    self.pm4.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_SH_KCACHE_ACTION_ENA(glk) | \
-                    self.pm4.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TC_ACTION_ENA(gl2) | \
-                    self.pm4.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TCL1_ACTION_ENA(gl1) | \
-                    self.pm4.PACKET3_ACQUIRE_MEM_CP_COHER_CNTL_TC_WB_ACTION_ENA(gl2)
-    return self.pkt3(self.pm4.PACKET3_ACQUIRE_MEM, cp_coher_cntl, *data64_le(sz), *data64_le(addr), 0x0000000A)
+def release_mem(gc:AMDIP, address:UOp, value=0, data_sel=0, int_sel=2, cache_flush=False) -> list[sint]:
+  if gc.version[0] != 9:
+    cache_flags_dw = 0 if not cache_flush else (pm4.PACKET3_RELEASE_MEM_GCR_GLV_INV | pm4.PACKET3_RELEASE_MEM_GCR_GL1_INV \
+                   | pm4.PACKET3_RELEASE_MEM_GCR_GL2_INV | pm4.PACKET3_RELEASE_MEM_GCR_GLM_WB \
+                   | pm4.PACKET3_RELEASE_MEM_GCR_GLM_INV | pm4.PACKET3_RELEASE_MEM_GCR_GL2_WB | pm4.PACKET3_RELEASE_MEM_GCR_SEQ)
+    event_dw = pm4.PACKET3_RELEASE_MEM_EVENT_TYPE(pm4.CACHE_FLUSH_AND_INV_TS_EVENT) \
+             | pm4.PACKET3_RELEASE_MEM_EVENT_INDEX(pm4.event_index__mec_release_mem__end_of_pipe)
+    memsel_dw = pm4.PACKET3_RELEASE_MEM_DATA_SEL(data_sel) | pm4.PACKET3_RELEASE_MEM_INT_SEL(int_sel) \
+              | pm4.PACKET3_RELEASE_MEM_DST_SEL(0)
+  else:
+    cache_flags_dw = 0 if not cache_flush else (pm4_soc15.EOP_TC_WB_ACTION_EN | pm4_soc15.EOP_TC_NC_ACTION_EN)
+    event_dw = pm4.EVENT_TYPE(pm4.CACHE_FLUSH_AND_INV_TS_EVENT) | \
+               pm4.EVENT_INDEX(pm4.event_index__mec_release_mem__end_of_pipe)
+    memsel_dw = pm4_soc15.DATA_SEL(data_sel) | pm4_soc15.INT_SEL(int_sel)
+  return pkt3(pm4.PACKET3_RELEASE_MEM, event_dw | cache_flags_dw, memsel_dw, address, UOp.const(value, dtypes.uint64), 0)
 
-  def release_mem(self, address=0x0, value=0, data_sel=0, int_sel=2, ctxid=0, cache_flush=False):
-    if self.gc.version[0] != 9:
-      cache_flags_dw = 0 if not cache_flush else (self.pm4.PACKET3_RELEASE_MEM_GCR_GLV_INV | self.pm4.PACKET3_RELEASE_MEM_GCR_GL1_INV \
-                     | self.pm4.PACKET3_RELEASE_MEM_GCR_GL2_INV | self.pm4.PACKET3_RELEASE_MEM_GCR_GLM_WB \
-                     | self.pm4.PACKET3_RELEASE_MEM_GCR_GLM_INV | self.pm4.PACKET3_RELEASE_MEM_GCR_GL2_WB | self.pm4.PACKET3_RELEASE_MEM_GCR_SEQ)
-      event_dw = self.pm4.PACKET3_RELEASE_MEM_EVENT_TYPE(self.pm4.CACHE_FLUSH_AND_INV_TS_EVENT) \
-               | self.pm4.PACKET3_RELEASE_MEM_EVENT_INDEX(self.pm4.event_index__mec_release_mem__end_of_pipe)
-      memsel_dw = self.pm4.PACKET3_RELEASE_MEM_DATA_SEL(data_sel) | self.pm4.PACKET3_RELEASE_MEM_INT_SEL(int_sel) \
-                | self.pm4.PACKET3_RELEASE_MEM_DST_SEL(0)
-    else:
-      cache_flags_dw = 0 if not cache_flush else (self.pm4.EOP_TC_WB_ACTION_EN | self.pm4.EOP_TC_NC_ACTION_EN)
-      event_dw = self.pm4.EVENT_TYPE(self.pm4.CACHE_FLUSH_AND_INV_TS_EVENT) | \
-                 self.pm4.EVENT_INDEX(self.pm4.event_index__mec_release_mem__end_of_pipe)
-      memsel_dw = self.pm4.DATA_SEL(data_sel) | self.pm4.INT_SEL(int_sel)
-      ctxid = 0
-    addr_w = address if isinstance(address, UOp) else UOp.const(address, dtypes.uint64)
-    val_w = UOp.const(value, dtypes.uint64)
-    self.pkt3(self.pm4.PACKET3_RELEASE_MEM, event_dw | cache_flags_dw, memsel_dw, addr_w, val_w, ctxid)
+def mec_memory_barrier(dev:str) -> list[sint]:
+  req, done = hdp_flush_for(dev)
+  flush = wait_reg_mem(reg=req.addr[0], reg_done=done.addr[0], value=(m:=req.fields_mask('cp2')), mask=m, op=WAIT_REG_MEM_FUNCTION_EQ)
+  return flush + acquire_mem(gc_for(dev))
 
-  def memory_barrier(self):
-    req, done = hdp_flush_for(self.devs[0])
-    self.wait_reg_mem(reg=req.addr[0], reg_done=done.addr[0], value=(m:=req.fields_mask('cp2')), mask=m, op=WAIT_REG_MEM_FUNCTION_EQ)
-    self.acquire_mem()
-
-  def spi_config(self, tracing:bool):
-    self.wreg(self.gc.regSPI_CONFIG_CNTL, ps_pkr_priority_cntl=3, exp_priority_order=3, gpr_write_priority=0x2c688,
+def spi_config(dev:str, tracing:bool) -> list[sint]:
+  return wreg(gc_for(dev).regSPI_CONFIG_CNTL, ps_pkr_priority_cntl=3, exp_priority_order=3, gpr_write_priority=0x2c688,
               enable_sqg_bop_events=int(tracing), enable_sqg_top_events=int(tracing))
 
-  ### profiling: a kernel's slot holds its counters and trace until a synchronize reads them back
+### profiling: a kernel's slot holds its counters and trace until a synchronize reads them back
 
-  def prof_buf(self, name:str, dtype:DType, size:int) -> UOp: return UOp.extern((size,), dtype, self.devs[0], name)
+def pmc_on() -> bool: return PROFILE > 0 and PMC > 0
+def sqtt_on() -> bool: return PROFILE > 0 and SQTT > 0
+def prof_slots() -> int: return getenv("PROF_SLOTS", 32)
+def prof_buf(dev:str, name:str, dtype:DType, size:int) -> UOp: return UOp.extern((size,), dtype, dev, name)
+def prof_slot(dev:str, nth:int) -> UOp: return (prof_buf(dev, "prof_log", dtypes.uint64, 1 + prof_slots()).index(0).load() + nth) % prof_slots()
 
-  def prof_start(self, info:ProgramInfo, lib:UOp) -> UOp:
-    log = self.prof_buf("prof_log", dtypes.uint64, 1 + self.slots)
-    slot = (log.index(0).load() + len(self.profiled)) % self.slots
-    self.profiled.append(log.index(1 + slot.cast(dtypes.int)).store(UOp.const(unwrap_view(lib)[0].arg.slot, dtypes.uint64)))
-    if self.sqtt:
-      self.sqtt_start(slot)
-      self.sqtt_setup_exec(info)
-    return slot
+### PMC
 
-  def prof_stop(self, slot:UOp):
-    self.exec_barrier()
-    if self.pmc: self.pmc_read(slot)
-    if self.sqtt: self.sqtt_stop(slot)
+def pmc_schedule(dev:str) -> list[tuple[PMCSample, AMDReg, int]]: # each counter's sample, select register and event
+  t, gc, xccs, gfx9 = Device.target_for(dev), gc_for(dev), xccs_for(dev), gc_for(dev).version[0] == 9
+  # validate counters: SQ for SIMD busy/instruction counts, LDS stats, GRBM for GPU cycles, L2 cache hits/misses
+  counters, (l2, lds), end_off, sched = import_pmc(t.arch), ("TCC", "SQ") if gfx9 else ("GL2C", "SQC"), 0, []
+  pmc_default = f"SQ_BUSY_CYCLES,SQ_INSTS_VALU,SQ_INSTS_SALU,{lds}_LDS_IDX_ACTIVE,{lds}_LDS_BANK_CONFLICT,GRBM_GUI_ACTIVE,{l2}_HIT,{l2}_MISS"
+  block2pid:dict[str, itertools.count] = collections.defaultdict(itertools.count)
+  for name in getenv("PMC_COUNTERS", pmc_default).split(","):
+    if name not in counters: raise RuntimeError(f"PMC counter {name} is not supported. Available: {','.join(counters.keys())}")
+    block, idx = counters[name]
+    # sq block on gfx11+ goes down to wgps
+    inst_cnt, se_cnt, sa_cnt, wgp_cnt = {"GRBM": (1, 1, 1, 1), "GL2C": (32, 1, 1, 1), "TCC": (16, 1, 1, 1),
+      "SQ": (1, se_for(dev)) + ((1, 1) if gfx9 else (2, int(t.get("cu_per_sa")) // 2))}[block]
+    end_off += (rec_size:=prod((xccs, inst_cnt, se_cnt, sa_cnt, wgp_cnt)) * 8)
+    # gfx11+ and later require even-numbered SQ *_SELECT registers
+    regsample = f'reg{block}_PERFCOUNTER{(pcid:=next(block2pid[block]))}'
+    if (regsel:=getattr(gc, (f'reg{block}_PERFCOUNTER{(pcid*2) if not gfx9 and block=="SQ" else pcid}_SELECT'), None)) is None:
+      raise RuntimeError(f'{block} is out of perfcounter registers: ({regsample} is not found)')
+    sched.append((PMCSample(name, block, xccs, inst_cnt, se_cnt, sa_cnt, wgp_cnt, end_off-rec_size, rec_size, regsample), regsel, idx))
+  return sched
 
-  def prof_bump(self, cmdbuf:UOp) -> UOp:
-    if not self.profiled: return cmdbuf
-    log = self.prof_buf("prof_log", dtypes.uint64, 1 + self.slots)
-    return cmdbuf.after(log.after(cmdbuf, *self.profiled).index(0).store(log.index(0).load() + len(self.profiled)))
+def pmc_reset_counters(gc:AMDIP, en=True) -> list[sint]:
+  perfmon = gc.regCP_PERFMON_CNTL if gc.version[0] <= 11 else gc.regCP_PERFMON_CNTL_1
+  return set_grbm(gc) + wreg(perfmon, perfmon_state=0) + (wreg(perfmon, perfmon_state=1) if en else [])
 
-  ### PMC
+def pmc_start(dev:str) -> list[sint]: # every submit
+  gc = gc_for(dev)
+  pkts = pmc_reset_counters(gc, en=False)
+  pkts += wreg(gc.regSQ_PERFCOUNTER_CTRL, cs_en=1, ps_en=1, gs_en=1, hs_en=1, **({'vmid_mask':0xffff} if (gfx9:=gc.version[0] == 9) else {}))
+  if not gfx9: pkts += wreg(gc.regSQ_PERFCOUNTER_CTRL2, force_en=1, vmid_en=0xffff)
 
-  @staticmethod
-  def pmc_schedule(dev:str) -> list[tuple[PMCSample, AMDReg, int]]: # each counter's sample, select register and event
-    t, gc, xccs, gfx9 = Device.target_for(dev), gc_for(dev), xccs_for(dev), gc_for(dev).version[0] == 9
-    # validate counters: SQ for SIMD busy/instruction counts, LDS stats, GRBM for GPU cycles, L2 cache hits/misses
-    counters, (l2, lds), end_off, sched = import_pmc(t.arch), ("TCC", "SQ") if gfx9 else ("GL2C", "SQC"), 0, []
-    pmc_default = f"SQ_BUSY_CYCLES,SQ_INSTS_VALU,SQ_INSTS_SALU,{lds}_LDS_IDX_ACTIVE,{lds}_LDS_BANK_CONFLICT,GRBM_GUI_ACTIVE,{l2}_HIT,{l2}_MISS"
-    block2pid:dict[str, itertools.count] = collections.defaultdict(itertools.count)
-    for name in getenv("PMC_COUNTERS", pmc_default).split(","):
-      if name not in counters: raise RuntimeError(f"PMC counter {name} is not supported. Available: {','.join(counters.keys())}")
-      block, idx = counters[name]
-      # sq block on gfx11+ goes down to wgps
-      inst_cnt, se_cnt, sa_cnt, wgp_cnt = {"GRBM": (1, 1, 1, 1), "GL2C": (32, 1, 1, 1), "TCC": (16, 1, 1, 1),
-        "SQ": (1, se_for(dev)) + ((1, 1) if gfx9 else (2, t.get("cu_per_sa", 0) // 2))}[block]
-      end_off += (rec_size:=prod((xccs, inst_cnt, se_cnt, sa_cnt, wgp_cnt)) * 8)
-      # gfx11+ and later require even-numbered SQ *_SELECT registers
-      regsample = f'reg{block}_PERFCOUNTER{(pcid:=next(block2pid[block]))}'
-      if (regsel:=getattr(gc, (f'reg{block}_PERFCOUNTER{(pcid*2) if not gfx9 and block=="SQ" else pcid}_SELECT'), None)) is None:
-        raise RuntimeError(f'{block} is out of perfcounter registers: ({regsample} is not found)')
-      sched.append((PMCSample(name, block, xccs, inst_cnt, se_cnt, sa_cnt, wgp_cnt, end_off-rec_size, rec_size, regsample), regsel, idx))
-    return sched
+  for smp, regsel, idx in pmc_schedule(dev):
+    pkts += wreg(regsel, perf_sel=idx, **({'simd_mask':0xf, 'sqc_bank_mask':0xf, 'sqc_client_mask':0xf} if gfx9 and smp.block == "SQ" else {}))
 
-  def pmc_reset_counters(self, en=True):
-    self.set_grbm()
-    self.wreg(self.gc.regCP_PERFMON_CNTL if self.gc.version[0] <= 11 else self.gc.regCP_PERFMON_CNTL_1, perfmon_state=0)
-    if en: self.wreg(self.gc.regCP_PERFMON_CNTL if self.gc.version[0] <= 11 else self.gc.regCP_PERFMON_CNTL_1, perfmon_state=1)
+  if gfx9: pkts += wreg(gc.regSQ_PERFCOUNTER_MASK, sh0_mask=0xffff, sh1_mask=0xffff)
+  return pkts + wreg(gc.regCOMPUTE_PERFCOUNT_ENABLE, 1) + pmc_reset_counters(gc, en=True)
 
-  def pmc_start(self): # every submit
-    self.pmc_reset_counters(en=False)
-    self.wreg(self.gc.regSQ_PERFCOUNTER_CTRL, cs_en=1, ps_en=1, gs_en=1, hs_en=1, **({'vmid_mask':0xffff} if (gfx9:=self.gc.version[0] == 9) else {}))
-    if not gfx9: self.wreg(self.gc.regSQ_PERFCOUNTER_CTRL2, force_en=1, vmid_en=0xffff)
+def pmc_read(devs:tuple[str, ...], slot:UOp) -> list[sint]:
+  dev, gc, sched = devs[0], gc_for(devs[0]), pmc_schedule(devs[0])
+  pmc_size, wgp_mask = sum(smp.size for smp, _, _ in sched), int(Device.target_for(dev).get("wgp_mask"))
+  buf = prof_buf(dev, "pmc_buf", dtypes.uint8, pmc_size * prof_slots()).getaddr(devs) + slot * pmc_size
+  pkts = set_grbm(gc) + wreg(gc.regCP_PERFMON_CNTL if gc.version[0] <= 11 else gc.regCP_PERFMON_CNTL_1, perfmon_state=1, perfmon_sample_enable=1)
 
-    for smp, regsel, idx in self.pmc_sched:
-      self.wreg(regsel, perf_sel=idx, **({'simd_mask':0xf, 'sqc_bank_mask':0xf, 'sqc_client_mask':0xf} if gfx9 and smp.block == "SQ" else {}))
+  for smp, _, _ in sched:
+    offset = itertools.count(smp.off, step=8)
 
-    if gfx9: self.wreg(self.gc.regSQ_PERFCOUNTER_MASK, sh0_mask=0xffff, sh1_mask=0xffff)
-    self.wreg(self.gc.regCOMPUTE_PERFCOUNT_ENABLE, 1)
-    self.pmc_reset_counters(en=True)
+    for xcc in range(smp.xcc):
+      block = list[sint]()
+      for inst, se_idx, sa_idx, wgp_idx in itertools.product(range(smp.inst), range(smp.se), range(smp.sa), range(smp.wgp)):
+        loff = next(offset)
+        if smp.wgp > 1 and not (wgp_mask >> ((se_idx * smp.sa + sa_idx) * smp.wgp + wgp_idx)) & 1: continue
+        grbm = {'se':se_idx} | ({'sh':sa_idx, 'wgp':wgp_idx} if gc.version[0] != 9 else {})
+        block += set_grbm(gc, **({'instance':inst} if smp.inst > 1 else grbm))
 
-  def pmc_read(self, slot:UOp):
-    pmc_size, wgp_mask = sum(smp.size for smp, _, _ in self.pmc_sched), Device.target_for(self.devs[0]).get("wgp_mask", -1)
-    buf = self.prof_buf("pmc_buf", dtypes.uint8, pmc_size * self.slots).getaddr(self.devs) + slot * pmc_size
-    self.set_grbm()
-    self.wreg(self.gc.regCP_PERFMON_CNTL if self.gc.version[0] <= 11 else self.gc.regCP_PERFMON_CNTL_1, perfmon_state=1, perfmon_sample_enable=1)
+        # Copy counter to memory (src_sel = perf, dst_sel = tc_l2)
+        lo, hi = getattr(gc, f'{smp.regsample}_LO'), getattr(gc, f'{smp.regsample}_HI', None)
+        block += pkt3(pm4.PACKET3_COPY_DATA, (2 << 8) | 4, lo.addr[0], 0, buf + loff)
+        if hi is not None: block += pkt3(pm4.PACKET3_COPY_DATA, (2 << 8) | 4, hi.addr[0], 0, buf + (loff + 4))
+      pkts += pred_exec(xccs_for(dev), 1 << xcc, block)
 
-    for smp, _, _ in self.pmc_sched:
-      offset = itertools.count(smp.off, step=8)
+  return pkts + pmc_reset_counters(gc, en=True)
 
-      for xcc in range(smp.xcc):
-        with self.pred_exec(xcc_mask=1 << xcc):
-          for inst, se_idx, sa_idx, wgp_idx in itertools.product(range(smp.inst), range(smp.se), range(smp.sa), range(smp.wgp)):
-            loff = next(offset)
-            if smp.wgp > 1 and not (wgp_mask >> ((se_idx * smp.sa + sa_idx) * smp.wgp + wgp_idx)) & 1: continue
-            grbm = {'se':se_idx} | ({'sh':sa_idx, 'wgp':wgp_idx} if self.gc.version[0] != 9 else {})
-            self.set_grbm(**({'instance':inst} if smp.inst > 1 else grbm))
+### SQTT
 
-            # Copy counter to memory (src_sel = perf, dst_sel = tc_l2)
-            lo, hi = getattr(self.gc, f'{smp.regsample}_LO'), getattr(self.gc, f'{smp.regsample}_HI', None)
-            self.pkt3(self.pm4.PACKET3_COPY_DATA, (2 << 8) | 4, lo.addr[0], 0, buf + loff)
-            if hi is not None: self.pkt3(self.pm4.PACKET3_COPY_DATA, (2 << 8) | 4, hi.addr[0], 0, buf + (loff + 4))
+def sqtt_config(gc:AMDIP, tracing:bool) -> list[sint]:
+  trace_ctrl = {'rt_freq': import_soc(gc.version).SQ_TT_RT_FREQ_4096_CLK} if gc.version < (12,0,0) else {}
+  return wreg(gc.regSQ_THREAD_TRACE_CTRL, draw_event_en=1, spi_stall_en=1, sq_stall_en=1, reg_at_hwm=2, hiwater=1, util_timer=1,
+    mode=int(tracing), **trace_ctrl)
 
-    self.pmc_reset_counters(en=True)
-
-  ### SQTT
-
-  def sqtt_config(self, tracing:bool):
-    trace_ctrl = {'rt_freq': self.soc.SQ_TT_RT_FREQ_4096_CLK} if self.gc.version < (12,0,0) else {}
-    self.wreg(self.gc.regSQ_THREAD_TRACE_CTRL, draw_event_en=1, spi_stall_en=1, sq_stall_en=1, reg_at_hwm=2, hiwater=1, util_timer=1,
-      mode=int(tracing), **trace_ctrl)
-
-  def sqtt_setup_exec(self, info:ProgramInfo):
-    if SQTT_LIMIT_SE:
-      t = Device.target_for(self.devs[0])
-      # Calculate number of CUs per SE to enable based on blocks count. 4 is maximum simd per CU, but on rdna we can trace only 1.
-      cu_per_se = prod([x if isinstance(x, int) else 1 for x in info.global_size]) // ((t.get("cu", 0) // self.se_cnt) * 4)
-      for xcc in range(self.xccs):
-        with self.pred_exec(xcc_mask=1 << xcc):
-          for i in range(8 if self.gc.version[0] != 9 else 4):
-            if SQTT_LIMIT_SE > 1: mask = 1 if SQTT_ITRACE_SE_MASK.value & (1 << i) else 0 # only run unmasked shader engines
-            else:
-              sa_mask = (1 << (t.get("cu_per_sa", 0) // 2)) - 1
-              cu_mask = (1 << (cu_per_se + (1 if i == 0 else 0))) - 1
-              mask = lo32((cu_mask & sa_mask) | (cu_mask & (sa_mask << 16)) << 16)
-            self.wreg(getattr(self.gc, f'regCOMPUTE_STATIC_THREAD_MGMT_SE{i}'), mask)
-
-  def sqtt_start(self, slot:UOp):
-    self.memory_barrier()
-    win, ses = (getenv("SQTT_BUFFER_SIZE", 256) << 20) // self.slots, self.se_cnt * self.xccs
-    base = self.prof_buf("sqtt_buf", dtypes.uint8, win * self.slots * ses).getaddr(self.devs) + slot * win
-    if self.gc.version[0] == 9:
-      self.set_grbm()
-      self.wreg(self.gc.regSQ_THREAD_TRACE_MASK, simd_en=0xf, cu_sel=0, sq_stall_en=1, spi_stall_en=1, reg_stall_en=1, vm_id_mask=0)
-      for se in range(ses):
-        mask = (__SQTT_MISC:=1<<0) | (__SQTT_TIME:=1<<1) | (__SQTT_REG:=1<<2) | (__SQTT_WAVE_START:=1<<3) | (__SQTT_WAVE_END:=1<<6) \
-             | (__SQTT_USERDATA:=1<<12) | (__SQTT_REG_CS:=1<<5) | (__SQTT_REG_CS_PRIV:=1<<15)
-        if (SQTT_ITRACE_SE_MASK.value >> se) & 0b1: mask |= (__SQTTINST:=1<<10) | (__SQTT_INST_PC:=1<<11) | (__SQTT_ISSUE:=1<<13)
-
-        buf0_lo, buf0_hi = [((base + se * self.slots * win) >> sh).cast(dtypes.uint32) for sh in (12, 44)]
-        with self.pred_exec(xcc_mask=1<<(se // self.se_cnt)):
-          self.set_grbm(se=se % self.se_cnt, sh=0)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_TOKEN_MASK, reg_mask=0xf, token_mask=mask)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_TOKEN_MASK2, inst_mask=0xffffffff)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BASE, buf0_lo)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BASE2, buf0_hi)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_SIZE, size=win >> 12)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_CTRL, reset_buffer=1)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_MODE, mask_cs=1, autoflush_en=1, mode=1)
+def sqtt_setup_exec(dev:str, xccs:int, info:ProgramInfo) -> list[sint]:
+  if not SQTT_LIMIT_SE: return []
+  t, gc, block = Device.target_for(dev), gc_for(dev), list[sint]()
+  # Calculate number of CUs per SE to enable based on blocks count. 4 is maximum simd per CU, but on rdna we can trace only 1.
+  cu_per_se = prod([x if isinstance(x, int) else 1 for x in info.global_size]) // ((int(t.get("cu")) // se_for(dev)) * 4)
+  for i in range(8 if gc.version[0] != 9 else 4):
+    if SQTT_LIMIT_SE > 1: mask = 1 if SQTT_ITRACE_SE_MASK.value & (1 << i) else 0 # only run unmasked shader engines
     else:
-      self.spi_config(tracing=True)
-      # One buffer for one SE, mesa does it with a single buffer and ac_sqtt_get_data_offset, but this is simpler and should work just as well
-      for se in range(ses):
-        self.set_grbm(se=se, sh=0)
+      sa_mask = (1 << (int(t.get("cu_per_sa")) // 2)) - 1
+      cu_mask = (1 << (cu_per_se + (1 if i == 0 else 0))) - 1
+      mask = lo32((cu_mask & sa_mask) | (cu_mask & (sa_mask << 16)) << 16)
+    block += wreg(getattr(gc, f'regCOMPUTE_STATIC_THREAD_MGMT_SE{i}'), mask)
+  return [w for xcc in range(xccs) for w in pred_exec(xccs, 1 << xcc, block)]
 
-        buf0_lo, buf0_hi = [((base + se * self.slots * win) >> sh).cast(dtypes.uint32) for sh in (12, 44)]
-        if self.gc.version >= (12,0,0):
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BUF0_SIZE, size=win >> 12)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BUF0_BASE_LO, buf0_lo)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BUF0_BASE_HI, buf0_hi)
-        else:
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BUF0_SIZE, self.gc.regSQ_THREAD_TRACE_BUF0_SIZE.encode(size=win >> 12) | buf0_hi)
-          self.wreg(self.gc.regSQ_THREAD_TRACE_BUF0_BASE, buf0_lo)
-        # NOTE: SQTT can only trace instructions on one simd per se, this selects the simd in first wgp in first sa.
-        # For RGP to display instruction trace it has to see it on first SE. Howerver ACE/MEC/whatever does the dispatching starting with second se,
-        # and on amdgpu/non-AM it also does weird things with dispatch order inside se: around 7 times out of 10 it starts from the last cu, but
-        # sometimes not, especially if the kernel has more than one wavefront which means that kernels with small global size might get unlucky and
-        # be dispatched on something else and not be seen in instruction tracing tab. You can force the wavefronts of a kernel to be dispatched on the
-        # CUs you want to by disabling other CUs via bits in regCOMPUTE_STATIC_THREAD_MGMT_SE<x> and trace even kernels that only have one wavefront.
-        # Use SQTT_SIMD_SEL to select which SIMD to trace (0-3). Memory ops show different InstOp values (0x2x vs 0x5x) based on SIMD.
-        cs_wtype = (1 << 6) if self.gc.version >= (12,0,0) else self.soc.SQ_TT_WTYPE_INCLUDE_CS_BIT
-        self.wreg(self.gc.regSQ_THREAD_TRACE_MASK, wtype_include=cs_wtype, simd_sel=SQTT_SIMD_SEL.value, wgp_sel=0, sa_sel=0)
-        reg_include = self.soc.SQ_TT_TOKEN_MASK_SQDEC_BIT | self.soc.SQ_TT_TOKEN_MASK_SHDEC_BIT | self.soc.SQ_TT_TOKEN_MASK_GFXUDEC_BIT | \
-                      self.soc.SQ_TT_TOKEN_MASK_COMP_BIT | self.soc.SQ_TT_TOKEN_MASK_CONTEXT_BIT
-        token_exclude = SQTT_TOKEN_EXCLUDE.value | ((1 << self.soc.SQ_TT_TOKEN_EXCLUDE_PERF_SHIFT) if self.gc.version < (12,0,0) else 0)
-
-        # disable instr tracing
-        if not (SQTT_ITRACE_SE_MASK.value >> se) & 0b1:
-          # gfx12 doesn't have enums with all fields, so it's hardcoded, but it's the same as gfx11.
-          token_exclude |= (1 << self.soc.SQ_TT_TOKEN_EXCLUDE_VMEMEXEC_SHIFT | 1 << self.soc.SQ_TT_TOKEN_EXCLUDE_ALUEXEC_SHIFT | \
-                            1 << self.soc.SQ_TT_TOKEN_EXCLUDE_VALUINST_SHIFT | 1 << self.soc.SQ_TT_TOKEN_EXCLUDE_IMMEDIATE_SHIFT | \
-                            1 << self.soc.SQ_TT_TOKEN_EXCLUDE_INST_SHIFT) if self.gc.version < (12,0,0) else 0x927
-
-        self.wreg(self.gc.regSQ_THREAD_TRACE_TOKEN_MASK, reg_include=reg_include, token_exclude=token_exclude, bop_events_token_include=1,
-                  **({} if self.gc.version < (12,0,0) else {'exclude_barrier_wait': 1}))
-        self.sqtt_config(tracing=True)
-
-    self.set_grbm()
-    if self.gc.version[0] != 9: self.wreg(self.gc.regCOMPUTE_THREAD_TRACE_ENABLE, 1)
-    self.memory_barrier()
-
-  # Magic values from src/amd/common/ac_sqtt.c:ac_sqtt_emit_stop and src/amd/common/ac_sqtt.c:ac_sqtt_emit_wait
-  def sqtt_stop(self, slot:UOp):
-    self.memory_barrier()
-    self.set_grbm()
-    ses = self.se_cnt * self.xccs
-    wptrs = self.prof_buf("sqtt_wptrs", dtypes.uint32, self.slots * ses).getaddr(self.devs) + slot * (ses * 4)
-
-    # Start shutting everything down
-    if self.gc.version[0] == 9: self.wreg(self.gc.regSQ_THREAD_TRACE_MODE, mask_cs=1, autoflush_en=1, mode=0)
-    else:
-      self.wreg(self.gc.regCOMPUTE_THREAD_TRACE_ENABLE, 0)
-      self.pkt3(self.pm4.PACKET3_EVENT_WRITE, self.pm4.EVENT_TYPE(self.soc.THREAD_TRACE_FINISH) | self.pm4.EVENT_INDEX(0))
-
-    # For each SE wait for finish to complete and copy regSQ_THREAD_TRACE_WPTR to know where in the buffer trace data ends
+def sqtt_start(devs:tuple[str, ...], slot:UOp) -> list[sint]:
+  dev, gc, slots, se_cnt = devs[0], gc_for(devs[0]), prof_slots(), se_for(devs[0])
+  soc, pkts = import_soc(gc.version), mec_memory_barrier(dev)
+  win, ses = (getenv("SQTT_BUFFER_SIZE", 256) << 20) // slots, se_cnt * xccs_for(dev)
+  base = prof_buf(dev, "sqtt_buf", dtypes.uint8, win * slots * ses).getaddr(devs) + slot * win
+  if gc.version[0] == 9:
+    pkts += set_grbm(gc)
+    pkts += wreg(gc.regSQ_THREAD_TRACE_MASK, simd_en=0xf, cu_sel=0, sq_stall_en=1, spi_stall_en=1, reg_stall_en=1, vm_id_mask=0)
     for se in range(ses):
-      with self.pred_exec(xcc_mask=1<<(se // self.se_cnt)):
-        self.set_grbm(se=se % self.se_cnt, sh=0)
+      mask = (__SQTT_MISC:=1<<0) | (__SQTT_TIME:=1<<1) | (__SQTT_REG:=1<<2) | (__SQTT_WAVE_START:=1<<3) | (__SQTT_WAVE_END:=1<<6) \
+           | (__SQTT_USERDATA:=1<<12) | (__SQTT_REG_CS:=1<<5) | (__SQTT_REG_CS_PRIV:=1<<15)
+      if (SQTT_ITRACE_SE_MASK.value >> se) & 0b1: mask |= (__SQTTINST:=1<<10) | (__SQTT_INST_PC:=1<<11) | (__SQTT_ISSUE:=1<<13)
 
-        regstatus = self.gc.regSQ_THREAD_TRACE_STATUS.addr[0] - (self.pm4.PACKET3_SET_UCONFIG_REG_START if self.gc.version[0] == 9 else 0)
-        if self.gc.version[0] != 9:
-          self.wait_reg_mem(reg=regstatus, mask=self.gc.regSQ_THREAD_TRACE_STATUS.fields_mask('finish_pending'), op=WAIT_REG_MEM_FUNCTION_EQ, value=0)
-          self.sqtt_config(tracing=False)
-        self.wait_reg_mem(reg=regstatus, mask=self.gc.regSQ_THREAD_TRACE_STATUS.fields_mask('busy'), op=WAIT_REG_MEM_FUNCTION_EQ, value=0)
-        self.pkt3(self.pm4.PACKET3_EVENT_WRITE, self.pm4.EVENT_TYPE(self.soc.CS_PARTIAL_FLUSH) | self.pm4.EVENT_INDEX(EVENT_INDEX_PARTIAL_FLUSH))
+      buf0_lo, buf0_hi = [((base + se * slots * win) >> sh).cast(dtypes.uint32) for sh in (12, 44)]
+      block = set_grbm(gc, se=se % se_cnt, sh=0)
+      block += wreg(gc.regSQ_THREAD_TRACE_TOKEN_MASK, reg_mask=0xf, token_mask=mask)
+      block += wreg(gc.regSQ_THREAD_TRACE_TOKEN_MASK2, inst_mask=0xffffffff)
+      block += wreg(gc.regSQ_THREAD_TRACE_BASE, buf0_lo) + wreg(gc.regSQ_THREAD_TRACE_BASE2, buf0_hi)
+      block += wreg(gc.regSQ_THREAD_TRACE_SIZE, size=win >> 12)
+      block += wreg(gc.regSQ_THREAD_TRACE_CTRL, reset_buffer=1)
+      block += wreg(gc.regSQ_THREAD_TRACE_MODE, mask_cs=1, autoflush_en=1, mode=1)
+      pkts += pred_exec(xccs_for(dev), 1<<(se // se_cnt), block)
+  else:
+    pkts += spi_config(dev, tracing=True)
+    # One buffer for one SE, mesa does it with a single buffer and ac_sqtt_get_data_offset, but this is simpler and should work just as well
+    for se in range(ses):
+      pkts += set_grbm(gc, se=se, sh=0)
 
-        # Copy WPTR to memory (src_sel = perf, dst_sel = tc_l2, wr_confirm = True)
-        self.pkt3(self.pm4.PACKET3_COPY_DATA, 1 << 20 | 2 << 8 | 4, self.gc.regSQ_THREAD_TRACE_WPTR.addr[0], 0, wptrs + se * 4)
+      buf0_lo, buf0_hi = [((base + se * slots * win) >> sh).cast(dtypes.uint32) for sh in (12, 44)]
+      if gc.version >= (12,0,0):
+        pkts += wreg(gc.regSQ_THREAD_TRACE_BUF0_SIZE, size=win >> 12)
+        pkts += wreg(gc.regSQ_THREAD_TRACE_BUF0_BASE_LO, buf0_lo)
+        pkts += wreg(gc.regSQ_THREAD_TRACE_BUF0_BASE_HI, buf0_hi)
+      else:
+        pkts += wreg(gc.regSQ_THREAD_TRACE_BUF0_SIZE, gc.regSQ_THREAD_TRACE_BUF0_SIZE.encode(size=win >> 12) | buf0_hi)
+        pkts += wreg(gc.regSQ_THREAD_TRACE_BUF0_BASE, buf0_lo)
+      # NOTE: SQTT can only trace instructions on one simd per se, this selects the simd in first wgp in first sa.
+      # For RGP to display instruction trace it has to see it on first SE. Howerver ACE/MEC/whatever does the dispatching starting with second se,
+      # and on amdgpu/non-AM it also does weird things with dispatch order inside se: around 7 times out of 10 it starts from the last cu, but
+      # sometimes not, especially if the kernel has more than one wavefront which means that kernels with small global size might get unlucky and
+      # be dispatched on something else and not be seen in instruction tracing tab. You can force the wavefronts of a kernel to be dispatched on the
+      # CUs you want to by disabling other CUs via bits in regCOMPUTE_STATIC_THREAD_MGMT_SE<x> and trace even kernels that only have one wavefront.
+      # Use SQTT_SIMD_SEL to select which SIMD to trace (0-3). Memory ops show different InstOp values (0x2x vs 0x5x) based on SIMD.
+      cs_wtype = (1 << 6) if gc.version >= (12,0,0) else soc.SQ_TT_WTYPE_INCLUDE_CS_BIT
+      pkts += wreg(gc.regSQ_THREAD_TRACE_MASK, wtype_include=cs_wtype, simd_sel=SQTT_SIMD_SEL.value, wgp_sel=0, sa_sel=0)
+      reg_include = soc.SQ_TT_TOKEN_MASK_SQDEC_BIT | soc.SQ_TT_TOKEN_MASK_SHDEC_BIT | soc.SQ_TT_TOKEN_MASK_GFXUDEC_BIT | \
+                    soc.SQ_TT_TOKEN_MASK_COMP_BIT | soc.SQ_TT_TOKEN_MASK_CONTEXT_BIT
+      token_exclude = SQTT_TOKEN_EXCLUDE.value | ((1 << soc.SQ_TT_TOKEN_EXCLUDE_PERF_SHIFT) if gc.version < (12,0,0) else 0)
 
-    self.set_grbm()
-    if self.gc.version[0] != 9: self.spi_config(tracing=False)
-    self.memory_barrier()
+      # disable instr tracing
+      if not (SQTT_ITRACE_SE_MASK.value >> se) & 0b1:
+        # gfx12 doesn't have enums with all fields, so it's hardcoded, but it's the same as gfx11.
+        token_exclude |= (1 << soc.SQ_TT_TOKEN_EXCLUDE_VMEMEXEC_SHIFT | 1 << soc.SQ_TT_TOKEN_EXCLUDE_ALUEXEC_SHIFT | \
+                          1 << soc.SQ_TT_TOKEN_EXCLUDE_VALUINST_SHIFT | 1 << soc.SQ_TT_TOKEN_EXCLUDE_IMMEDIATE_SHIFT | \
+                          1 << soc.SQ_TT_TOKEN_EXCLUDE_INST_SHIFT) if gc.version < (12,0,0) else 0x927
 
-  ### exec
+      pkts += wreg(gc.regSQ_THREAD_TRACE_TOKEN_MASK, reg_include=reg_include, token_exclude=token_exclude, bop_events_token_include=1,
+                   **({} if gc.version < (12,0,0) else {'exclude_barrier_wait': 1}))
+      pkts += sqtt_config(gc, tracing=True)
 
-  def kernargs(self, call:UOp, prg:UOp, data:AMDProgramData) -> UOp:
-    if not data.kernargs_segment_size and not data.enable_dispatch_ptr: return UOp.const(0, dtypes.uint64) # no kernargs, nothing to point at
-    args = get_call_kernel_args(call, prg, self.devs)
-    words = pack_args(layout_args(args), data.kernargs_segment_size)
-    if data.enable_dispatch_ptr: words += dispatch_packet(data, prg.arg.launch_dims(call))
-    return UOp(Ops.LINEAR, src=tuple(words), arg="kernargs").getaddr(self.devs)
+  pkts += set_grbm(gc)
+  if gc.version[0] != 9: pkts += wreg(gc.regCOMPUTE_THREAD_TRACE_ENABLE, 1)
+  return pkts + mec_memory_barrier(dev)
 
-  def exec(self, call:UOp, prg:UOp):
-    data, lib = amd_build_program(prg, self.devs)
+# Magic values from src/amd/common/ac_sqtt.c:ac_sqtt_emit_stop and src/amd/common/ac_sqtt.c:ac_sqtt_emit_wait
+def sqtt_stop(devs:tuple[str, ...], slot:UOp) -> list[sint]:
+  dev, gc, se_cnt = devs[0], gc_for(devs[0]), se_for(devs[0])
+  soc, pkts = import_soc(gc.version), mec_memory_barrier(dev) + set_grbm(gc)
+  ses = se_cnt * xccs_for(dev)
+  wptrs = prof_buf(dev, "sqtt_wptrs", dtypes.uint32, prof_slots() * ses).getaddr(devs) + slot * (ses * 4)
 
-    prog_addr = lib.getaddr(self.devs) + data.entry_point_offset
-    args_addr = self.kernargs(call, prg, data)
-    scratch_addr = UOp.extern((data.private_segment_size,), dtypes.uint8, self.devs[0], "scratch").getaddr(self.devs)
+  # Start shutting everything down
+  if gc.version[0] == 9: pkts += wreg(gc.regSQ_THREAD_TRACE_MODE, mask_cs=1, autoflush_en=1, mode=0)
+  else:
+    pkts += wreg(gc.regCOMPUTE_THREAD_TRACE_ENABLE, 0)
+    pkts += pkt3(pm4.PACKET3_EVENT_WRITE, pm4.EVENT_TYPE(soc.THREAD_TRACE_FINISH) | pm4.EVENT_INDEX(0))
 
-    user_regs:list = []
-    if data.enable_private_segment_sgpr: user_regs = [scratch_addr | (1 << 63), 0xffffffff, 0x20c14000]
-    if data.enable_dispatch_ptr: user_regs += [args_addr + data.kernargs_segment_size]
-    user_regs += [args_addr]
+  # For each SE wait for finish to complete and copy regSQ_THREAD_TRACE_WPTR to know where in the buffer trace data ends
+  for se in range(ses):
+    block = set_grbm(gc, se=se % se_cnt, sh=0)
+    regstatus = gc.regSQ_THREAD_TRACE_STATUS.addr[0] - (pm4.PACKET3_SET_UCONFIG_REG_START if gc.version[0] == 9 else 0)
+    if gc.version[0] != 9:
+      block += wait_reg_mem(reg=regstatus, mask=gc.regSQ_THREAD_TRACE_STATUS.fields_mask('finish_pending'), op=WAIT_REG_MEM_FUNCTION_EQ, value=0)
+      block += sqtt_config(gc, tracing=False)
+    block += wait_reg_mem(reg=regstatus, mask=gc.regSQ_THREAD_TRACE_STATUS.fields_mask('busy'), op=WAIT_REG_MEM_FUNCTION_EQ, value=0)
+    block += pkt3(pm4.PACKET3_EVENT_WRITE, pm4.EVENT_TYPE(soc.CS_PARTIAL_FLUSH) | pm4.EVENT_INDEX(EVENT_INDEX_PARTIAL_FLUSH))
 
-    dispatch_init = self.gc.regCOMPUTE_DISPATCH_INITIATOR.encode(
-      **({'cs_w32_en': int(data.wave32)} if self.gc.version[0] != 9 else {}), force_start_at_000=1, compute_shader_en=1)
-    if data.private_segment_size: self.exec_barrier() # kernels share the scratch ring, each with its own TMPRING wave size
-    self.acquire_mem(gli=0, gl2=0)
-    if self.pmc or self.sqtt: slot = self.prof_start(prg.arg, lib)
-    self.wreg(self.gc.regCOMPUTE_PGM_LO, prog_addr >> 8)
-    self.wreg(self.gc.regCOMPUTE_PGM_RSRC1, data.rsrc1, data.rsrc2)
-    self.wreg(self.gc.regCOMPUTE_PGM_RSRC3, data.rsrc3)
-    self.wreg(self.gc.regCOMPUTE_TMPRING_SIZE, waves=waves_for(self.devs[0]), wavesize=scratch_wavesize(self.devs[0], data.private_segment_size))
-    for xcc_id in range(self.xccs): # architected flat scratch: each xcc gets its part
-      with self.pred_exec(xcc_mask=1 << xcc_id):
-        self.wreg(self.gc.regCOMPUTE_DISPATCH_SCRATCH_BASE_LO, (scratch_addr + data.private_segment_size // self.xccs * xcc_id) >> 8)
-    self.wreg(self.gc.regCOMPUTE_RESTART_X, 0, 0, 0)
-    self.wreg(self.gc.regCOMPUTE_USER_DATA_0, *user_regs)
-    self.wreg(self.gc.regCOMPUTE_RESOURCE_LIMITS, self.gc.regCOMPUTE_RESOURCE_LIMITS.encode(waves_per_sh=getenv("WAVES_PER_SH")))
-    global_size, local_size = prg.arg.launch_dims(call)
-    self.wreg(self.gc.regCOMPUTE_START_X, 0, 0, 0, *local_size, 0, 0)
-    self.pkt3(self.pm4.PACKET3_DISPATCH_DIRECT, *global_size, dispatch_init)
-    if self.sqtt: self.pkt3(self.pm4.PACKET3_EVENT_WRITE, self.pm4.EVENT_TYPE(self.soc.THREAD_TRACE_MARKER) | self.pm4.EVENT_INDEX(0))
-    if self.pmc or self.sqtt: self.prof_stop(slot)
+    # Copy WPTR to memory (src_sel = perf, dst_sel = tc_l2, wr_confirm = True)
+    block += pkt3(pm4.PACKET3_COPY_DATA, 1 << 20 | 2 << 8 | 4, gc.regSQ_THREAD_TRACE_WPTR.addr[0], 0, wptrs + se * 4)
+    pkts += pred_exec(xccs_for(dev), 1<<(se // se_cnt), block)
 
-  def exec_barrier(self):
-    self.pkt3(self.pm4.PACKET3_EVENT_WRITE, self.pm4.EVENT_TYPE(self.soc.CS_PARTIAL_FLUSH) | self.pm4.EVENT_INDEX(EVENT_INDEX_PARTIAL_FLUSH))
+  pkts += set_grbm(gc)
+  if gc.version[0] != 9: pkts += spi_config(dev, tracing=False)
+  if SQTT_LIMIT_SE: # the cu masks stick, turn every cu back on
+    for i in range(8 if gc.version[0] != 9 else 4): pkts += wreg(getattr(gc, f'regCOMPUTE_STATIC_THREAD_MGMT_SE{i}'), 0xffffffff)
+  return pkts + mec_memory_barrier(dev)
 
-  def wait(self, signal:UOp, value:UOp): self.wait_reg_mem(value.cast(dtypes.uint32), mem=signal.getaddr(self.devs))
+### exec
 
-  def timestamp(self, signal:UOp):
-    with self.pred_exec(xcc_mask=0b1):
-      self.release_mem(signal.getaddr(self.devs) + UOp.const(8, dtypes.uint64), 0, self.pm4.data_sel__mec_release_mem__send_gpu_clock_counter,
-                       self.pm4.int_sel__mec_release_mem__none)
+def amd_kernargs(devs:tuple[str, ...], call:UOp, prg:UOp, data:AMDProgramData) -> UOp:
+  if not data.kernargs_segment_size and not data.enable_dispatch_ptr: return UOp.const(0, dtypes.uint64) # no kernargs, nothing to point at
+  args = get_call_kernel_args(call, prg, devs)
+  words = pack_args(layout_args(args), data.kernargs_segment_size)
+  if data.enable_dispatch_ptr: words += dispatch_packet(data, prg.arg.launch_dims(call))
+  return UOp(Ops.LINEAR, src=tuple(words), arg="kernargs").getaddr(devs)
 
-  def signal(self, signal:UOp, value:UOp):
-    with self.pred_exec(xcc_mask=0b1):
-      self.release_mem(signal.getaddr(self.devs), value, self.pm4.data_sel__mec_release_mem__send_32_bit_low,
-                       self.pm4.int_sel__mec_release_mem__send_interrupt_after_write_confirm, cache_flush=True)
+def mec_exec(ctx:MECCtx, call:UOp, prg:UOp) -> list[sint]:
+  devs, dev, gc, xccs, pkts = ctx.devs, ctx.devs[0], ctx.gc, ctx.xccs, list[sint]()
+  data, lib = amd_build_program(prg, devs)
 
-  def submit(self, cmdbuf:UOp) -> UOp: # the ring gets an indirect buffer packet: 4 dwords, put stays aligned so it never wraps mid packet
-    base, off = unwrap_view(cmdbuf)
-    blob = struct.pack("IIII", self.pm4.PACKET3(self.pm4.PACKET3_INDIRECT_BUFFER, 2), 0, 0, cmdbuf.max_numel() // 4 | self.pm4.INDIRECT_BUFFER_VALID)
-    ib = UOp.alloc((16,), dtypes.uint8, device=host_of(self.devs[0]), name=to_name("ib", self.queue))
-    return amd_push(self.prof_bump(cmdbuf), patch(ib, [(4, base.getaddr(self.devs) + off)], blob), *_queue_args(self))
+  prog_addr = lib.getaddr(devs) + data.entry_point_offset
+  args_addr = amd_kernargs(devs, call, prg, data)
+  if data.private_segment_size or data.enable_private_segment_sgpr:
+    scratch_addr = UOp.extern((data.private_segment_size,), dtypes.uint8, dev, "scratch").getaddr(devs)
 
-class AMDComputeAQLQueue(AMDComputeQueue): # the ring holds 64 byte aql packets: a dispatch per kernel, the pm4 between them wrapped as an ib
-  def __init__(self, submit):
-    super().__init__(submit)
-    self.cmd_addr = UOp.variable("cmdbuf", 0, 2**48, dtypes.uint64) # the packets point into the cmdbuf, its address binds at submit
-    self.pkts:list[UOp] = []
-    self.run_start = 0
+  user_regs:list = []
+  if data.enable_private_segment_sgpr: user_regs = [scratch_addr | (1 << 63), 0xffffffff, 0x20c14000]
+  if data.enable_dispatch_ptr: user_regs += [args_addr + data.kernargs_segment_size]
+  user_regs += [args_addr]
 
-  def close_run(self, end:int):
-    if end > self.run_start:
-      hdr = AQL_HDR | (hsa.HSA_PACKET_TYPE_VENDOR_SPECIFIC << hsa.HSA_PACKET_HEADER_TYPE) | (1 << 16)
-      ib = [self.pm4.PACKET3(self.pm4.PACKET3_INDIRECT_BUFFER, 2), self.cmd_addr + self.run_start,
-            (end - self.run_start) // 4 | self.pm4.INDIRECT_BUFFER_VALID]
-      self.pkts += [UOp.const(w, dtypes.uint32) if isinstance(w, int) else w for w in [hdr, *ib, 10, *[0] * 10]]
-    self.run_start = end
+  dispatch_init = gc.regCOMPUTE_DISPATCH_INITIATOR.encode(
+    **({'cs_w32_en': int(data.wave32)} if gc.version[0] != 9 else {}), force_start_at_000=1, compute_shader_en=1)
+  if data.private_segment_size: # kernels share the scratch ring, each with its own TMPRING wave size
+    pkts += mec_exec_barrier(ctx)
+    pkts += wreg(gc.regCOMPUTE_TMPRING_SIZE, waves=waves_for(dev), wavesize=scratch_wavesize(dev, data.private_segment_size))
+    for xcc_id in range(xccs): # architected flat scratch: each xcc gets its ring of waves. xccs are gfx9, its wave size is in 1024 bytes
+      pkts += pred_exec(xccs, 1 << xcc_id, wreg(gc.regCOMPUTE_DISPATCH_SCRATCH_BASE_LO, scratch_addr >> 8))
+      scratch_addr += waves_for(dev).cast(dtypes.uint64) * (scratch_wavesize(dev, data.private_segment_size) * 1024)
+  if pmc_on() or sqtt_on():
+    slot = prof_slot(dev, next(ctx.nth))
+    if sqtt_on(): pkts += sqtt_start(devs, slot) + sqtt_setup_exec(dev, xccs, prg.arg)
+  pkts += wreg(gc.regCOMPUTE_PGM_LO, prog_addr >> 8)
+  pkts += wreg(gc.regCOMPUTE_PGM_RSRC1, data.rsrc1, data.rsrc2)
+  pkts += wreg(gc.regCOMPUTE_PGM_RSRC3, data.rsrc3)
+  pkts += wreg(gc.regCOMPUTE_RESTART_X, 0, 0, 0)
+  pkts += wreg(gc.regCOMPUTE_USER_DATA_0, *user_regs)
+  pkts += wreg(gc.regCOMPUTE_RESOURCE_LIMITS, gc.regCOMPUTE_RESOURCE_LIMITS.encode(waves_per_sh=getenv("WAVES_PER_SH")))
+  global_size, local_size = prg.arg.launch_dims(call)
+  pkts += wreg(gc.regCOMPUTE_START_X, 0, 0, 0, *local_size, 0, 0)
+  pkts += pkt3(pm4.PACKET3_DISPATCH_DIRECT, *global_size, dispatch_init)
+  if sqtt_on(): pkts += pkt3(pm4.PACKET3_EVENT_WRITE, pm4.EVENT_TYPE(import_soc(gc.version).THREAD_TRACE_MARKER) | pm4.EVENT_INDEX(0))
+  if pmc_on() or sqtt_on():
+    pkts += mec_exec_barrier(ctx)
+    if pmc_on(): pkts += pmc_read(devs, slot)
+    if sqtt_on(): pkts += sqtt_stop(devs, slot)
+  return pkts
 
-  def signal(self, signal:UOp, value:UOp):
-    self.close_run(len(self.blob)) # close pm4, so we can sync xccs. without that wait-signal can race
-    super().signal(signal, value)
+class MECCtx(NamedTuple): devs:tuple[str, ...]; gc:AMDIP; xccs:int; nth:Iterator[int] # noqa: E702
 
-  def exec_barrier(self): pass
+def mec_exec_barrier(ctx:MECCtx) -> list[sint]:
+  pkts = pkt3(pm4.PACKET3_EVENT_WRITE, pm4.EVENT_TYPE(import_soc(ctx.gc.version).CS_PARTIAL_FLUSH) | pm4.EVENT_INDEX(EVENT_INDEX_PARTIAL_FLUSH))
+  if ctx.xccs > 1: # xccs meet in the barrier program, a wave on each: once it ends every xcc is done and sees the memory of the others
+    barrier = UOp.extern((0x1000,), dtypes.uint8, ctx.devs[0], "xcc_barrier_prog").getaddr(ctx.devs)
+    pkts += wreg(ctx.gc.regCOMPUTE_PGM_LO, (barrier + 256) >> 8)
+    pkts += wreg(ctx.gc.regCOMPUTE_PGM_RSRC1, 0, ctx.gc.regCOMPUTE_PGM_RSRC2.encode(user_sgpr=2))
+    pkts += wreg(ctx.gc.regCOMPUTE_PGM_RSRC3, 0)
+    pkts += wreg(ctx.gc.regCOMPUTE_USER_DATA_0, barrier)
+    pkts += wreg(ctx.gc.regCOMPUTE_START_X, 0, 0, 0, 1, 1, 1, 0, 0)
+    dispatch_init = ctx.gc.regCOMPUTE_DISPATCH_INITIATOR.encode(force_start_at_000=1, compute_shader_en=1)
+    pkts += pkt3(pm4.PACKET3_DISPATCH_DIRECT, ctx.xccs, 1, 1, dispatch_init)
+    pkts += pkt3(pm4.PACKET3_EVENT_WRITE, pm4.EVENT_TYPE(import_soc(ctx.gc.version).CS_PARTIAL_FLUSH) | pm4.EVENT_INDEX(EVENT_INDEX_PARTIAL_FLUSH))
+  # invalidate once nothing runs. invalidating while an earlier kernel still runs sometimes gives the next kernel wrong results
+  return pkts + acquire_mem(ctx.gc, gli=0, gl2=0)
 
-  def exec(self, call:UOp, prg:UOp):
-    data, lib = amd_build_program(prg, self.devs)
-    self.deps += (UOp.extern((data.private_segment_size,), dtypes.uint8, self.devs[0], "scratch"),) # the queue descriptor holds the scratch
-    if self.pmc or self.sqtt: slot = self.prof_start(prg.arg, lib)
-    self.close_run(len(self.blob))
-    pkt = dispatch_packet(data, prg.arg.launch_dims(call), lib.getaddr(self.devs) + data.desc_offset, self.kernargs(call, prg, data))
-    self.pkts += [UOp.const(w, dtypes.uint32) if isinstance(w, int) else w for w in pkt]
-    self.run_start = len(self.blob)
-    if self.pmc or self.sqtt: self.prof_stop(slot)
+def mec_release(ctx:MECCtx, address:UOp, value, data_sel:int, int_sel:int, cache_flush=False) -> list[sint]:
+  barrier = mec_exec_barrier(ctx) if ctx.xccs > 1 else []
+  return barrier + pred_exec(ctx.xccs, 0b1, release_mem(ctx.gc, address, value, data_sel, int_sel, cache_flush))
 
-  def submit(self, cmdbuf:UOp) -> UOp: # the doorbell is the last packet's index
-    self.close_run(cmdbuf.max_numel())
-    base, off = unwrap_view(cmdbuf)
-    self.blob, self.patches = bytearray(), [] # q again, for the aql stream
-    self.q(*UOp.sink(*self.pkts).substitute({self.cmd_addr: base.getaddr(self.devs) + off}).src)
-    aql = encode_cmdbuf(self, name="aql", device=host_of(self.devs[0]))
-    return amd_push(self.prof_bump(cmdbuf), aql, *_queue_args(self), unit=64, doorbell_lag=1)
+def mec_start(ctx:MECCtx) -> list[sint]:
+  pkts = acquire_mem(ctx.gc, gli=0, gl2=0)
+  if ctx.xccs > 1: # every xcc runs the ring and takes its thread groups of a dispatch. kfd leaves that unset on a pm4 queue
+    pkts += wreg(ctx.gc.regCOMPUTE_TG_CHUNK_SIZE, 1)
+    xcc_id = AMDReg("regCOMPUTE_CURRENT_LOGIC_XCC_ID", 0xe25, 0, {}, ctx.gc.bases)
+    for xcc in range(ctx.xccs): pkts += pred_exec(ctx.xccs, 1 << xcc, wreg(xcc_id, xcc))
+  return pkts + pmc_start(ctx.devs[0]) if pmc_on() else pkts
+
+class MECRenderer(QueueRenderer):
+  isel_matcher = PatternMatcher([
+    (UPat(Ops.PARAM), mec_start),
+    (UPat(Ops.CALL, src=(UPat(Ops.PROGRAM, name="prg"),), name="call", allow_any_len=True), mec_exec),
+    (UPat(Ops.BARRIER, name="b"), lambda ctx, b: mec_memory_barrier(ctx.devs[0]) if b.arg == "system" else mec_exec_barrier(ctx)),
+    (UPat.var("sig").after(UPat(Ops.RANGE, name="r")).index(UPat.const(0)).load(name="x").backedge(UPat.var("r"), UPat.var("x") < UPat.var("val")),
+     lambda ctx, sig, x, r, val: wait_reg_mem(val.cast(dtypes.uint32), mem=sig.getaddr(ctx.devs))),
+    (UPat.native("timestamp").call(UPat.var("sig")), lambda ctx, sig: mec_release(ctx, sig.getaddr(ctx.devs) + UOp.const(8, dtypes.uint64), 0,
+     pm4.data_sel__mec_release_mem__send_gpu_clock_counter, pm4.int_sel__mec_release_mem__none)),
+    (UPat.var("sig").index(UPat.const(0)).store(UPat.var("val")), lambda ctx, sig, val: mec_release(ctx, sig.getaddr(ctx.devs), val,
+     pm4.data_sel__mec_release_mem__send_32_bit_low, pm4.int_sel__mec_release_mem__send_interrupt_after_write_confirm, cache_flush=True)),
+  ])
+  def ctx(self, q:UOp) -> MECCtx: return MECCtx((q.device,), gc_for(q.device), xccs_for(q.device), itertools.count())
+
+def amd_compute_submit(s:UOp, q:UOp, renderer:type[QueueRenderer]=MECRenderer) -> UOp:
+  dev, devs, cmdbuf, log = q.device, (q.device,), assemble(s, renderer), prof_buf(q.device, "prof_log", dtypes.uint64, 1 + prof_slots())
+  prgs = [c.body for c in s.without_after.body.src if c.op is Ops.CALL and c.body.op is Ops.PROGRAM] if pmc_on() or sqtt_on() else []
+  keys = [UOp.const(int.from_bytes(prg.key[:8], "little"), dtypes.uint64) for prg in prgs]
+  profiled = [log.index(1 + prof_slot(dev, nth).cast(dtypes.int)).store(key) for nth, key in enumerate(keys)]
+  if profiled: cmdbuf = cmdbuf.after(log.after(cmdbuf, *profiled).index(0).store(log.index(0).load() + len(profiled)))
+
+  # the ring gets an indirect buffer packet: 4 dwords, put stays aligned so it never wraps mid packet
+  blob = struct.pack("IIII", pm4.PACKET3(pm4.PACKET3_INDIRECT_BUFFER, 2), 0, 0, cmdbuf.max_numel() // 4 | pm4.INDIRECT_BUFFER_VALID)
+  ib = UOp.alloc((16,), dtypes.uint8, device=host_of(dev), name=to_name("ib", q.arg.name))
+  return amd_push(cmdbuf, patch(ib, [(4, cmdbuf.storage_base.getaddr(devs))], blob), *_queue_args(q))
 
 # *****************
 # SDMA
 
-class AMDSDMAQueue(HWQueue):
-  def __init__(self, submit):
-    super().__init__(submit)
-    self.sdma = sdma_for(self.devs[0])
+def sdma_copy(devs:tuple[str, ...], dst:UOp, src:UOp, sz:int) -> list[sint]:
+  sdma, addrs, offs = sdma_for(devs[0]), (src.getaddr(devs), dst.getaddr(devs)), range(0, sz, SDMA_MAX_COPY)
+  op = sdma.SDMA_OP_COPY|sdma.SDMA_PKT_COPY_LINEAR_HEADER_SUB_OP(sdma.SDMA_SUBOP_COPY_LINEAR)
+  copies = [[op, min(sz-off, SDMA_MAX_COPY)-1, 0, *(a + UOp.const(off, dtypes.uint64) if off else a for a in addrs)] for off in offs]
+  return [w for copy in copies for w in copy]
 
-  def copy(self, dst:UOp, src:UOp, sz:int):
-    for off in range(0, sz, SDMA_MAX_COPY):
-      self.q(self.sdma.SDMA_OP_COPY|self.sdma.SDMA_PKT_COPY_LINEAR_HEADER_SUB_OP(self.sdma.SDMA_SUBOP_COPY_LINEAR), min(sz-off, SDMA_MAX_COPY)-1,
-            0, *(a + UOp.const(off, dtypes.uint64) if off else a for a in (src.getaddr(self.devs), dst.getaddr(self.devs))))
+def sdma_memory_barrier(devs:tuple[str, ...]) -> list[sint]:
+  (req, done), sdma = hdp_flush_for(devs[0]), sdma_for(devs[0])
+  op = sdma.SDMA_OP_POLL_REGMEM | sdma.SDMA_PKT_POLL_REGMEM_HEADER_HDP_FLUSH(1) | sdma.SDMA_PKT_POLL_REGMEM_HEADER_FUNC(WAIT_REG_MEM_FUNCTION_EQ)
+  dw5 = sdma.SDMA_PKT_POLL_REGMEM_DW5_INTERVAL(10) | sdma.SDMA_PKT_POLL_REGMEM_DW5_RETRY_COUNT(0xfff)
+  return [op, done.addr[0] << 2, req.addr[0] << 2, m:=req.fields_mask('sdma0'), m, dw5]
 
-  def memory_barrier(self):
-    (req, done), op = hdp_flush_for(self.devs[0]), self.sdma.SDMA_OP_POLL_REGMEM | self.sdma.SDMA_PKT_POLL_REGMEM_HEADER_HDP_FLUSH(1)
-    self.q(op | self.sdma.SDMA_PKT_POLL_REGMEM_HEADER_FUNC(WAIT_REG_MEM_FUNCTION_EQ), done.addr[0] << 2, req.addr[0] << 2,
-           m:=req.fields_mask('sdma0'), m, self.sdma.SDMA_PKT_POLL_REGMEM_DW5_INTERVAL(10) | self.sdma.SDMA_PKT_POLL_REGMEM_DW5_RETRY_COUNT(0xfff))
+def sdma_wait(devs:tuple[str, ...], signal:UOp, value:UOp) -> list[sint]:
+  sdma = sdma_for(devs[0])
+  op = sdma.SDMA_OP_POLL_REGMEM | sdma.SDMA_PKT_POLL_REGMEM_HEADER_FUNC(WAIT_REG_MEM_FUNCTION_GEQ) | sdma.SDMA_PKT_POLL_REGMEM_HEADER_MEM_POLL(1)
+  dw5 = sdma.SDMA_PKT_POLL_REGMEM_DW5_INTERVAL(0x04) | sdma.SDMA_PKT_POLL_REGMEM_DW5_RETRY_COUNT(0xfff)
+  return [op, signal.getaddr(devs), value.cast(dtypes.uint32), (1 << 8 * min(value.dtype.itemsize, 4)) - 1, dw5]
 
-  def wait(self, signal:UOp, value:UOp, eq:bool=False):
-    func = WAIT_REG_MEM_FUNCTION_EQ if eq else WAIT_REG_MEM_FUNCTION_GEQ
-    op = self.sdma.SDMA_OP_POLL_REGMEM | self.sdma.SDMA_PKT_POLL_REGMEM_HEADER_FUNC(func) | self.sdma.SDMA_PKT_POLL_REGMEM_HEADER_MEM_POLL(1)
-    self.q(op, signal.getaddr(self.devs), value.cast(dtypes.uint32), (1 << 8 * min(value.dtype.itemsize, 4)) - 1,
-           self.sdma.SDMA_PKT_POLL_REGMEM_DW5_INTERVAL(0x04) | self.sdma.SDMA_PKT_POLL_REGMEM_DW5_RETRY_COUNT(0xfff))
+def sdma_timestamp(devs:tuple[str, ...], signal:UOp) -> list[sint]:
+  sdma = sdma_for(devs[0])
+  op = sdma.SDMA_OP_TIMESTAMP | sdma.SDMA_PKT_TIMESTAMP_GET_HEADER_SUB_OP(sdma.SDMA_SUBOP_TIMESTAMP_GET_GLOBAL)
+  return [op, signal.getaddr(devs) + UOp.const(8, dtypes.uint64)]
 
-  def timestamp(self, signal:UOp):
-    self.q(self.sdma.SDMA_OP_TIMESTAMP | self.sdma.SDMA_PKT_TIMESTAMP_GET_HEADER_SUB_OP(self.sdma.SDMA_SUBOP_TIMESTAMP_GET_GLOBAL),
-           signal.getaddr(self.devs) + UOp.const(8, dtypes.uint64))
+def sdma_signal(devs:tuple[str, ...], signal:UOp, value:UOp) -> list[sint]:
+  sdma = sdma_for(devs[0])
+  op = sdma.SDMA_OP_FENCE | (sdma.SDMA_PKT_FENCE_HEADER_MTYPE(3) if gc_for(devs[0]).version[0] != 9 else 0)
+  return [op, signal.getaddr(devs), value.cast(dtypes.uint32), sdma.SDMA_OP_TRAP, 0]
 
-  def write(self, dst:UOp, *words):
-    self.q(self.sdma.SDMA_OP_WRITE | self.sdma.SDMA_PKT_WRITE_UNTILED_HEADER_SUB_OP(self.sdma.SDMA_SUBOP_WRITE_LINEAR), dst.getaddr(self.devs),
-           _dw(words) - 1, *words)
+pm_sdma = PatternMatcher([
+  (UPat(Ops.CALL, src=(UPat(Ops.STORE, name="st"), UPat(name="dst"), UPat(name="src")), allow_any_len=True),
+   lambda ctx, st, dst, src: sdma_copy(ctx, dst, src, st.src[1].max_numel() * st.src[1].dtype.itemsize)),
+  (UPat(Ops.BARRIER, arg="system"), lambda ctx: sdma_memory_barrier(ctx)),
+  (UPat.var("sig").after(UPat(Ops.RANGE, name="r")).index(UPat.const(0)).load(name="x").backedge(UPat.var("r"), UPat.var("x") < UPat.var("val")),
+   lambda ctx, sig, x, r, val: sdma_wait(ctx, sig, val)),
+  (UPat.native("timestamp").call(UPat.var("sig")), lambda ctx, sig: sdma_timestamp(ctx, sig)),
+  (UPat.var("sig").index(UPat.const(0)).store(UPat.var("val")), lambda ctx, sig, val: sdma_signal(ctx, sig, val)),
+])
 
-  def signal(self, signal:UOp, value:UOp):
-    op = self.sdma.SDMA_OP_FENCE | (self.sdma.SDMA_PKT_FENCE_HEADER_MTYPE(3) if gc_for(self.devs[0]).version[0] != 9 else 0)
-    self.q(op, signal.getaddr(self.devs), value.cast(dtypes.uint32), self.sdma.SDMA_OP_TRAP, 0)
-
-  def submit(self, cmdbuf:UOp) -> UOp: return amd_sdma_submit(cmdbuf, *_queue_args(self))
-
-  def encode(self) -> UOp: return self.submit(encode_cmdbuf(self, self.lin, device=host_of(self.devs[0])))
+class SDMARenderer(QueueRenderer): isel_matcher = pm_sdma
 
 @dataclass(frozen=True)
 class AMDProgramData:
-  desc_offset:int; entry_point_offset:int; rsrc1:int; rsrc2:int; rsrc3:int; wave32:bool # noqa: E702
+  entry_point_offset:int; rsrc1:int; rsrc2:int; rsrc3:int; wave32:bool # noqa: E702
   private_segment_size:int; group_segment_size:int; kernargs_segment_size:int # noqa: E702
   enable_dispatch_ptr:int; enable_private_segment_sgpr:int # noqa: E702
 
@@ -560,7 +526,7 @@ def _amd_program_image(dev:str, lib:bytes) -> tuple[AMDProgramData, bytes]:
     raise RuntimeError("Too many resources requested: group_segment_size")
   edp = desc.kernel_code_properties & hsa.AMD_KERNEL_CODE_PROPERTIES_ENABLE_SGPR_DISPATCH_PTR
 
-  data = AMDProgramData(desc_offset=rodata, entry_point_offset=rodata + desc.kernel_code_entry_byte_offset,
+  data = AMDProgramData(entry_point_offset=rodata + desc.kernel_code_entry_byte_offset,
     rsrc1=desc.compute_pgm_rsrc1 | ((1<<20) if gc_for(dev).version[0]==11 else 0),  # priv=1 on gfx11 for cwsr
     rsrc2=desc.compute_pgm_rsrc2 | (lds<<15), rsrc3=desc.compute_pgm_rsrc3, wave32=bool(desc.kernel_code_properties & 0x400),
     private_segment_size=desc.private_segment_fixed_size,
@@ -677,8 +643,7 @@ class KFDIface:
     stm = kfd.AMDKFD_IOC_UNMAP_MEMORY_FROM_GPU(self.kfd, handle=handle, device_ids_array_ptr=ctypes.addressof(gpus), n_devices=1)
     assert stm.n_success == 1
 
-  def create_queue(self, queue_type, ring, gart, rptr, wptr, eop_buffer=None, cwsr_buffer=None, ctl_stack_size=0, ctx_save_restore_size=0,
-                   xcc_id=0, idx=0):
+  def create_queue(self, queue_type, ring, gart, rptr, wptr, eop_buffer=None, cwsr_buffer=None, ctl_stack_size=0, ctx_save_restore_size=0, idx=0):
     if not hasattr(self, 'queue_event_arr'):
       if not hasattr(KFDIface, 'event_page'):
         KFDIface.event_page = Buffer(self.dev.device, 0x8000, options=BufferSpec(uncached=True), preallocate=True, allocator=self.dev.allocator)
@@ -688,20 +653,22 @@ class KFDIface:
         KFDIface.kfd, event_type=t, auto_reset=int(t == kfd.KFD_IOC_EVENT_SIGNAL)).event_id)
         for t in (kfd.KFD_IOC_EVENT_SIGNAL, kfd.KFD_IOC_EVENT_MEMORY, kfd.KFD_IOC_EVENT_HW_EXCEPTION)])
 
-    queue = kfd.AMDKFD_IOC_CREATE_QUEUE(KFDIface.kfd, ring_base_address=ring._buf, ring_size=ring.nbytes, gpu_id=self.gpu_id,
+    # a pm4 compute queue runs on one xcc: each xcc gets its queue on the same ring, their doorbells are in a row
+    xccs = self.dev.xccs if queue_type == kfd.KFD_IOC_QUEUE_TYPE_COMPUTE else 1
+    queues = [kfd.AMDKFD_IOC_CREATE_QUEUE(KFDIface.kfd, ring_base_address=ring._buf, ring_size=ring.nbytes, gpu_id=self.gpu_id,
       queue_type=queue_type, queue_percentage=kfd.KFD_MAX_QUEUE_PERCENTAGE|(xcc_id<<8), queue_priority=getenv("AMD_KFD_QUEUE_PRIORITY", 7),
       eop_buffer_address=eop_buffer._buf if eop_buffer else 0, eop_buffer_size=eop_buffer.nbytes if eop_buffer else 0,
       ctl_stack_size=ctl_stack_size, ctx_save_restore_address=cwsr_buffer._buf if cwsr_buffer else 0, ctx_save_restore_size=ctx_save_restore_size,
-      write_pointer_address=gart._buf+wptr, read_pointer_address=gart._buf+rptr+8*xcc_id)
+      write_pointer_address=gart._buf+wptr, read_pointer_address=gart._buf+rptr+8*xcc_id) for xcc_id in range(xccs)]
 
     if not hasattr(self, 'doorbells'):
-      self.doorbells_base = queue.doorbell_offset & (~0x1fff) # doorbell is two pages
+      self.doorbells_base = queues[0].doorbell_offset & (~0x1fff) # doorbell is two pages
       self.doorbells = cast(FileIOInterface, KFDIface.kfd).mmap(0, 0x2000, mmap.PROT_READ|mmap.PROT_WRITE, mmap.MAP_SHARED, self.doorbells_base)
 
     (put_value := Buffer("CPU", 8, preallocate=True)).host.view(fmt='Q')[0] = 0
-    doorbell = Buffer("CPU", 8,
-      options=BufferSpec(external_ptr=self.doorbells + queue.doorbell_offset - self.doorbells_base), preallocate=True)
-    return AMDQueueDesc(ring=ring, doorbell=doorbell, read_ptr=gart.view(8, rptr+8*xcc_id).ensure_allocated(),
+    doorbell = Buffer("CPU", 8 * xccs,
+      options=BufferSpec(external_ptr=self.doorbells + queues[0].doorbell_offset - self.doorbells_base), preallocate=True)
+    return AMDQueueDesc(ring=ring, doorbell=doorbell, read_ptr=gart.view(8, rptr).ensure_allocated(),
       write_ptr=gart.view(8, wptr).ensure_allocated(), put_value=put_value, eop_buffer=eop_buffer, cwsr_buffer=cwsr_buffer)
 
   def sleep(self, tm:int):
@@ -772,8 +739,7 @@ class PCIIface(PCIIfaceBase):
       'simd_arrays_per_engine': max_sh_per_se, 'lds_size_in_kb': self.dev_impl.gc_info.gc_lds_size, 'num_xcc': self.dev_impl.gfx.xccs,
       'gfx_target_version': {90403: 90402}.get(gfxver, gfxver)}
 
-  def create_queue(self, queue_type, ring, gart, rptr, wptr, eop_buffer=None, cwsr_buffer=None, ctl_stack_size=0, ctx_save_restore_size=0,
-                   xcc_id=0, idx=0):
+  def create_queue(self, queue_type, ring, gart, rptr, wptr, eop_buffer=None, cwsr_buffer=None, ctl_stack_size=0, ctx_save_restore_size=0, idx=0):
     assert cwsr_buffer is None, "no cwsr buffer for am"
 
     rcvr_params: tuple
@@ -781,29 +747,29 @@ class PCIIface(PCIIfaceBase):
       doorbell_index = self.dev_impl.sdma.setup_ring(*(rcvr_params:=(ring._buf, ring.nbytes, gart._buf+rptr, gart._buf+wptr, idx)))
     else:
       doorbell_index = self.dev_impl.gfx.setup_ring(*(rcvr_params:=(ring._buf, ring.nbytes, gart._buf+rptr,
-        gart._buf+wptr, eop_buffer._buf, eop_buffer.nbytes, is_aql:=(queue_type==kfd.KFD_IOC_QUEUE_TYPE_COMPUTE_AQL), is_aql)))
+        gart._buf+wptr, eop_buffer._buf, eop_buffer.nbytes, idx)))
 
-    put_value = Buffer(host:=self.dev.host, 8, initial_value=bytes(8))
+    put_value = Buffer(host:=self.host or host_of(), 8, initial_value=bytes(8))
     doorbell = Buffer(host, 8, options=BufferSpec(external_ptr=self.dev_impl.doorbell64.addr + doorbell_index*8), preallocate=True)
     return AMDQueueDesc(ring=ring, doorbell=doorbell, read_ptr=gart.view(8, rptr).ensure_allocated(),
       write_ptr=gart.view(8, wptr).ensure_allocated(), put_value=put_value, eop_buffer=eop_buffer, params=rcvr_params)
 
-  def _collect_interrupts(self, reset=False, drain_only=False):
+  def _collect_interrupts(self, reset=False):
     d = self.dev
-    if drain_only: d.iface.dev_impl.ih.drain()
-    else: d.iface.dev_impl.ih.interrupt_handler()
+    d.iface.dev_impl.ih.interrupt_handler()
 
     if reset and d.iface.dev_impl.recover(force=True):
       for q, ip in [(d.compute_queue, d.iface.dev_impl.gfx), *[(q, d.iface.dev_impl.sdma) for q in d.sdma_queues.values()]]:
         for b in (q.put_value, q.read_ptr, q.write_ptr): b.host.view(fmt='Q')[0] = 0
         ip.setup_ring(*q.params)
-      for tl in (x.timeline.host.view(fmt='Q') for x in (d, Device[d.host])): tl[0] = tl[1] # the host waits on this device too
+      if d.xccs > 1: d.xcc_barrier_prog.host.view(fmt='I')[0] = 0
+      for tl in (x.timeline.host.view(fmt='Q') for x in (d, Device[host_of(d.device)])): tl[0] = tl[1] # the host waits on this device too
       d.error_state.host.view(fmt='q')[0] = 0
       if d.is_usb: usb_reset(d)
 
   def sleep(self, timeout):
     if hasattr(self.pci_dev, 'irq_poller') and self.pci_dev.irq_poller is not None and (events_cnt:=len(self.pci_dev.irq_poller.poll(timeout))):
-      self.pci_dev.irq_fd.read(8 * events_cnt)
+      self.pci_dev.irq_fd.read(8 * events_cnt, binary=True)
     self._collect_interrupts()
     if self.dev_impl.is_err_state: raise RuntimeError("Device is in error state")
 
@@ -879,18 +845,18 @@ class AMDDevice(Compiled):
     super().__init__(device, allocator, None, arch=self.arch, props={"gc": gc, "nbio": nbio, "xccs": self.xccs,
                      "se": self.se_cnt, "cu": self.cu_cnt, "cu_per_sa": self.iface.props['cu_per_simd_array'],
                      "lds": self.iface.props['lds_size_in_kb'], "wgp_mask": wgp_mask,
-                     "aql": DEV.target("AMD").get("aql", int(self.xccs > 1)), "copy": 0})
+                     "doorbells": 1 if self.is_am() else self.xccs, "copy": 0})
     self.props["copy"] = int(self.sdma_queue(0) is not None) # queue setup allocates buffers that check it
 
     # Scratch setup
     self.max_private_segment_size = 0
-    self.scratch_waves = (self.iface.props['max_slots_scratch_cu'] * self.cu_cnt // (self.se_cnt if self.target[0] != 9 else 1)) & 0xfff
+    waves = (self.iface.props['max_slots_scratch_cu'] * self.cu_cnt // (self.se_cnt if self.target[0] != 9 else 1)) & 0xfff
     # the ring and its pointers of every queue it can make, made on first use
     queues = {"COMPUTE:0": lambda: self.compute_queue} | {f"COPY:{i}": functools.partial(self.sdma_queue, i) for i in range(8)}
     names = ("ring", "write_ptr", "doorbell", "put_value")
     Compiled.link_bufs |= {to_name(self.device, n, q): lambda b, n=n, f=f: getattr(f(), n) for q, f in queues.items() for n in names}
-    Compiled.link_bufs |= {to_name(self.device, "scratch"): lambda b: self.scratch_buffer(b.max_numel())}
-    Compiled.pm_link += PatternMatcher([(UPat(Ops.EXTERN, arg=waves_for(device).arg), lambda d=self: UOp.const(d.scratch_waves, dtypes.u32))])
+    Compiled.link_bufs |= {to_name(self.device, "waves"): waves, to_name(self.device, "scratch"): lambda b: self.scratch_buffer(b.max_numel())}
+    Compiled.link_bufs |= {to_name(self.device, "xcc_barrier_prog"): lambda b: self.xcc_barrier_prog}
     if self.is_usb: setup_usb_rules(self)
 
     # SQTT is disabled by default because of runtime overhead and big file sizes (~200mb to Tensor.full() two 4096x4096 tensors and matmul them)
@@ -912,14 +878,6 @@ class AMDDevice(Compiled):
     ring = Buffer(self.device, ring_size, options=spec, preallocate=True, allocator=self.allocator)
     gart = Buffer(self.device, 0x100, options=spec, initial_value=bytes(0x100), allocator=self.allocator)
 
-    if queue_type == kfd.KFD_IOC_QUEUE_TYPE_COMPUTE_AQL:
-      self.aql_gart = gart
-      self.aql_desc = hsa.amd_queue_t(queue_properties=hsa.AMD_QUEUE_PROPERTIES_IS_PTR64 | hsa.AMD_QUEUE_PROPERTIES_ENABLE_PROFILING,
-        read_dispatch_id_field_base_byte_offset=getattr(hsa.amd_queue_t, 'read_dispatch_id').offset,
-        max_cu_id=(self.cu_cnt * self.xccs) - 1, max_wave_id=self.waves_per_cu - 1)
-      if hasattr(self, 'scratch'): self.aql_scratch()
-      else: self.aql_gart.host.view(fmt='B')[:ctypes.sizeof(self.aql_desc)] = bytes(self.aql_desc)
-
     cwsr_buffer_size = round_up((ctx_save_restore_size + debug_memory_size) * self.xccs, mmap.PAGESIZE)
     cwsr_buffer = Buffer(self.device, cwsr_buffer_size, preallocate=True, allocator=self.allocator) if ctx_save_restore_size else None
     eop_buffer = Buffer(self.device, eop_buffer_size, preallocate=True, allocator=self.allocator) if eop_buffer_size else None
@@ -936,9 +894,20 @@ class AMDDevice(Compiled):
     vgpr_size_per_cu = 0x60000 if self.target in {(11,0,0), (11,0,1), (11,5,1), (12,0,0), (12,0,1)} else 0x80000 if self.target[0] == 9 else 0x40000
     wg_data_size = round_up((vgpr_size_per_cu + sgrp_size_per_cu + lds_size_per_cu + hwreg_size_per_cu) * self.cu_cnt, mmap.PAGESIZE)
     ctl_stack_size = round_up((12 if self.target[0] != 9 else 8) * self.wave_cnt + 8 + 40, mmap.PAGESIZE)
-    return self.create_queue(kfd.KFD_IOC_QUEUE_TYPE_COMPUTE_AQL if self.props["aql"] else kfd.KFD_IOC_QUEUE_TYPE_COMPUTE, RING_SIZE,
-      eop_buffer_size=0x1000, ctx_save_restore_size=0 if self.is_am() else wg_data_size + ctl_stack_size, ctl_stack_size=ctl_stack_size,
-      debug_memory_size=round_up(self.wave_cnt * 32, 64))
+    return self.create_queue(kfd.KFD_IOC_QUEUE_TYPE_COMPUTE, RING_SIZE, eop_buffer_size=0x1000, ctl_stack_size=ctl_stack_size,
+      ctx_save_restore_size=0 if self.is_am() else wg_data_size + ctl_stack_size, debug_memory_size=round_up(self.wave_cnt * 32, 64))
+
+  @functools.cached_property
+  def xcc_barrier_prog(self) -> Buffer: # a count, and at 256 the program: a wave flushes its l2, counts in and spins until all xccs did
+    from tinygrad.runtime.autogen.amd.cdna import ins
+    from tinygrad.renderer.amd.dsl import v, s
+    enter = [ins.buffer_wbl2(sc0=1, sc1=1), ins.s_waitcnt(0x0f70), ins.v_mov_b32_e32(v[0], 0), ins.v_mov_b32_e32(v[1], 1)]
+    enter += [ins.global_atomic_add(vdst=v[1], addr=v[0], data=v[1], saddr=s[0:1], sc0=1, sc1=1), ins.buffer_inv(sc0=1, sc1=1), ins.s_waitcnt(0x0f70)]
+    # the count leaves the block of xccs it was in once every xcc counted in
+    spin = [ins.global_load_dword(vdst=v[2], addr=v[0], saddr=s[0:1], sc0=1, sc1=1), ins.s_waitcnt(0x0f70), ins.v_xor_b32_e32(v[2], v[2], v[1])]
+    spin += [ins.v_cmp_gt_u32_e32(self.xccs, v[2]), ins.s_cbranch_vccnz(-6 & 0xffff), ins.s_endpgm()]
+    image = bytes(256) + b"".join(i.to_bytes() for i in enter + spin)
+    return Buffer(self.device, 0x1000, options=BufferSpec(nolru=True, cpu_access=True), initial_value=image.ljust(0x1000, b"\0"))
 
   def sdma_queue(self, idx:int):
     if getenv("AMD_DISABLE_SDMA"): return None
@@ -956,24 +925,7 @@ class AMDDevice(Compiled):
       size_per_xcc = size_per_thread * lanes_per_wave * self.iface.props['max_slots_scratch_cu'] * self.cu_cnt
       self.scratch = Buffer(self.device, size_per_xcc * self.xccs, options=BufferSpec(nolru=True), preallocate=True)
       self.max_private_segment_size = private_segment_size
-      if hasattr(self, 'aql_desc'): self.aql_scratch()
     return self.scratch
-
-  def aql_scratch(self):
-    gfx9_rsrc = {'NUM_FORMAT':hsa.BUF_NUM_FORMAT_UINT, 'DATA_FORMAT':hsa.BUF_DATA_FORMAT_32, 'ELEMENT_SIZE':1, 'INDEX_STRIDE':3}
-    rsrc = {'DST_SEL_X':hsa.SQ_SEL_X, 'DST_SEL_Y':hsa.SQ_SEL_Y, 'DST_SEL_Z':hsa.SQ_SEL_Z, 'DST_SEL_W':hsa.SQ_SEL_W, 'ADD_TID_ENABLE':1,
-            'TYPE':hsa.SQ_RSRC_BUF, **(gfx9_rsrc if self.target[0] == 9 else {'FORMAT':hsa.BUF_FORMAT_32_UINT, 'OOB_SELECT':2})}
-    rsrc1_t = getattr(hsa, f'union_SQ_BUF_RSRC_WORD1{"_GFX11" if self.target[0] != 9 else ""}_bitfields')
-    rsrc3_t = getattr(hsa, f'union_SQ_BUF_RSRC_WORD3{"_GFX"+str(self.target[0]) if self.target[0] != 9 else ""}_bitfields')
-
-    base = self.scratch._buf
-    self.aql_desc.scratch_backing_memory_location = base
-    self.aql_desc.scratch_wave64_lane_byte_size = self.max_private_segment_size
-    self.aql_desc.scratch_resource_descriptor[:] = [lo32(base), int.from_bytes(rsrc1_t(BASE_ADDRESS_HI=hi32(base), SWIZZLE_ENABLE=1), 'little'),
-                                                    lo32(self.scratch.nbytes // self.xccs), int.from_bytes(bytes(rsrc3_t(**rsrc)), 'little')]
-    self.aql_desc.compute_tmpring_size = gc_for(self.device).regCOMPUTE_TMPRING_SIZE.encode(waves=self.scratch_waves,
-      wavesize=scratch_wavesize(self.device, self.max_private_segment_size))
-    self.aql_gart.host.view(fmt='B')[:ctypes.sizeof(self.aql_desc)] = bytes(self.aql_desc)
 
   def _prof_buffer(self, size:int, dtype, host:bool=True) -> Buffer:
     buf = Buffer(self.device, size * dtype.itemsize, options=BufferSpec(host=host, nolru=True, uncached=host, cpu_access=True), preallocate=True)
@@ -983,7 +935,7 @@ class AMDDevice(Compiled):
   @functools.cached_property
   def prof_log(self) -> Buffer: return self._prof_buffer(1 + self.prof_slots, dtypes.uint64)
   @functools.cached_property
-  def pmc_sched(self) -> list[PMCSample]: return [smp for smp, _, _ in AMDComputeQueue.pmc_schedule(self.device)]
+  def pmc_sched(self) -> list[PMCSample]: return [smp for smp, _, _ in pmc_schedule(self.device)]
   @property
   def pmc_size(self) -> int: return self.pmc_sched[-1].off + self.pmc_sched[-1].size
   @functools.cached_property
@@ -1022,7 +974,7 @@ class AMDDevice(Compiled):
   def on_device_hang(self): self.iface.on_device_hang()
 
 Compiled.pm_encode += PatternMatcher([
-  (UPat.sink(arg=KernelInfo("amd_compute_submit")).call(UPat(name="q")).after(allow_any_len=True, name="s"),
-   lambda s, q: (AMDComputeAQLQueue if Device.target_for(q.device).get("aql", int(xccs_for(q.device) > 1)) else AMDComputeQueue)(s).encode()),
-  (UPat.sink(arg=KernelInfo("amd_copy_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: AMDSDMAQueue(s).encode()),
+  (UPat.sink(arg=KernelInfo("amd_compute_submit")).call(UPat(name="q")).after(allow_any_len=True, name="s"), amd_compute_submit),
+  (UPat.sink(arg=KernelInfo("amd_copy_submit")).call(UPat(name="q")).after(allow_any_len=True, name="s"),
+   lambda s, q: amd_sdma_submit(assemble(s, SDMARenderer, host_of(q.device)), *_queue_args(q))),
 ])

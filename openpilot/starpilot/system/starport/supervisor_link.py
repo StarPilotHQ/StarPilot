@@ -12,7 +12,7 @@ from openpilot.starpilot.system.starport import device_health, reachability
 
 
 LINK_CHECK_INTERVAL = 1.0    # how often the link watcher asks whether the car's Wi-Fi is still up
-LINK_CHECK_SLOW = 1.0        # a link check slower than this is logged (NetworkManager answers over D-Bus)
+LINK_CHECK_SLOW = 1.0        # a link check slower than this is logged (networkd answers over its socket)
 
 
 class StrayLinkError(RuntimeError):
@@ -69,9 +69,8 @@ def _where(error: BaseException, depth: int = 4) -> list[str]:
 class LinkWatch:
   """Checks the lease off the streaming thread.
 
-  NetworkManager can take seconds to answer over D-Bus (a 5 s timeout ended three Toyota sessions on
-  2026-10-08 before the car granted focus). A slow or failed check must neither stall video nor end the
-  session; only a definite "not connected" does. The socket itself still fails fast on a real loss.
+  A slow or failed check must neither stall video nor end the session; only a definite "not connected" does.
+  The socket itself still fails fast on a real loss.
   """
 
   def __init__(self, lease, log: Callable[..., None], interval: float = LINK_CHECK_INTERVAL):
@@ -87,7 +86,7 @@ class LinkWatch:
     return self
 
   def stop(self) -> None:
-    self._stop.set()  # a check stuck in D-Bus finishes on its own timeout; nothing waits for it
+    self._stop.set()  # a stuck check finishes on its own timeout; nothing waits for it
 
   def _run(self) -> None:
     check = getattr(self.lease, "still_connected", None)

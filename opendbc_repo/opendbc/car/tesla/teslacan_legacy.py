@@ -8,6 +8,7 @@ class ModelSHW1CAN:
 
   def __init__(self, packer):
     self.packer = packer
+    self.powertrain = None
     self.jerk_upper = CarControllerParams.JERK_LIMIT_MAX
     self.jerk_lower = CarControllerParams.JERK_LIMIT_MIN
 
@@ -16,9 +17,15 @@ class ModelSHW1CAN:
     return ((address & 0xFF) + ((address >> 8) & 0xFF) + sum(data)) & 0xFF
 
   def _command(self, name, values, checksum_signal):
-    address, data, _ = self.packer.make_can_msg(name, CANBUS.party, values)
-    values[checksum_signal] = self.checksum(address, data[:-1])
-    return self.packer.make_can_msg(name, CANBUS.party, values)
+    external = self.powertrain is not None and name == "DAS_control"
+    packer, bus = (self.powertrain, 4) if external else (self.packer, CANBUS.party)
+    address, data, _ = packer.make_can_msg(name, bus, values)
+    # Raven transmits 0x2BF with the original 0x2B9 checksum seed.
+    values[checksum_signal] = self.checksum(0x2B9 if external else address, data[:-1])
+    return packer.make_can_msg(name, bus, values)
+
+  def create_monitor(self, counter):
+    return self._command("APS_eacMonitor", {"APS_eacMonitorCounter": counter % 16, "APS_eacAllow": 1}, "APS_eacMonitorChecksum")
 
   def create_steering_control(self, counter, angle, enabled):
     return self._command("DAS_steeringControl", {

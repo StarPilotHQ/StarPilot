@@ -57,7 +57,7 @@ def test_checked_bolt_unsupported_gear_blocks_entry_and_disables_immediately(ide
     assert events.contains(ET.SOFT_DISABLE)
     message = next(event for event in events.to_msg() if event.name == Name.wrongGear)
     assert message.noEntry and message.userDisable and message.softDisable and not message.immediateDisable
-    alerts = events.create_alerts([ET.NO_ENTRY, ET.USER_DISABLE])
+    alerts = events.create_alerts([ET.NO_ENTRY, ET.USER_DISABLE], [cp, current, None, False, 300, None])
     assert any('Gear not D' in (alert.alert_text_1, alert.alert_text_2) for alert in alerts)
     assert disarming_fault(events.to_msg(), current) == (gear == Gear.unknown)
   machine = StateMachine()
@@ -94,7 +94,7 @@ def test_conventional_bolt_accepts_only_verified_forward_regen(identity, removed
       _, events = events_for(cp, current, previous)
       recognized_regen = prndl2 in (5, 7)
       assert ci.CS.gm_regen_gear == recognized_regen
-      alerts = [alert for alert in events.create_alerts([ET.NO_ENTRY, ET.USER_DISABLE])
+      alerts = [alert for alert in events.create_alerts([ET.NO_ENTRY, ET.USER_DISABLE], [cp, current, None, False, 300, None])
                 if alert.alert_type.startswith('wrongGear/')]
       regen_gear = 5 if identity == CAR.CHEVROLET_BOLT_CC_2022_2023 else 7
       paddle_forward = prndl2 == regen_gear and manual and paddle

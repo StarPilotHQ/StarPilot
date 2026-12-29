@@ -4,7 +4,7 @@ import { NAV } from '../web/js/bottom-nav.js'
 import { CONTROL_CATEGORIES } from '../web/js/settings.js'
 
 assert.deepEqual(NAV.map(item => item.name), ['Home', 'Settings', 'Navigation', 'Updates', 'ZeroG Store', 'Routes'])
-assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup"])
+assert.deepEqual(CONTROL_CATEGORIES.find(item => item.id === "navigation").tools, ["/navigation", "/navigation/maps", "/navigation/setup", "/navigation/experimental"])
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../web/css/galaxy.css', import.meta.url), 'utf8')
 assert.match(app, /class="gx-nav-section gx-nav-section--controls"/)

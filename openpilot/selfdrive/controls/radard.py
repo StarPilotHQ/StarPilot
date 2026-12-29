@@ -33,6 +33,11 @@ _LEAD_ACCEL_TAU = 1.5
 # stationary qualification parameters
 V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
+ROADSIDE_MAX_SPEED = 1.  # m/s
+ROADSIDE_SPEED_GAP = 4.  # m/s
+ROADSIDE_PATH_OFFSET, ROADSIDE_EDGE_PATH_OFFSET = 2.5, 1.8  # m
+ROADSIDE_EDGE_OFFSET, ROADSIDE_EDGE_STD = 1., .5  # m
+
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 
 RAW_TRACK_MIN_CNT = 5  # 20 Hz updates
@@ -138,6 +143,21 @@ class Track:
       y_rel += float(np.interp(self.dRel + RADAR_TO_CAMERA, path[0], path[1]))
     return abs(y_rel) < 1.0
 
+  def roadside(self, v_ego: float, lead_speed: float, path: tuple[np.ndarray, np.ndarray] | None,
+               edges: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None) -> bool:
+    # a sign or parked car beside the planned path is not the moving car the model sees
+    speed, distance = v_ego + self.vRel, self.dRel + RADAR_TO_CAMERA
+    if path is None or abs(speed) > ROADSIDE_MAX_SPEED or lead_speed - speed < ROADSIDE_SPEED_GAP or path[0][-1] < distance:
+      return False
+    offset = abs(self.yRel + float(np.interp(distance, path[0], path[1])))
+    if offset > ROADSIDE_PATH_OFFSET:
+      return True
+    if edges is None or offset < ROADSIDE_EDGE_PATH_OFFSET:
+      return False
+    x, left, right = edges
+    return bool(-self.yRel > np.interp(distance, x, right) + ROADSIDE_EDGE_OFFSET or
+                -self.yRel < np.interp(distance, x, left) - ROADSIDE_EDGE_OFFSET)
+
   def __str__(self):
     ret = f"x: {self.dRel:4.1f}  y: {self.yRel:4.1f}  v: {self.vRel:4.1f}  a: {self.aLeadK:4.1f}"
     return ret
@@ -190,12 +210,15 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, lead_prob: float, low_speed_override: bool = True,
-             path: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
+             path: tuple[np.ndarray, np.ndarray] | None = None,
+             match_path: tuple[np.ndarray, np.ndarray] | None = None,
+             edges: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
+  track = None
   if len(tracks) > 0 and ready and lead_prob > .5:
-    track = match_vision_to_track(v_ego, lead_msg, tracks)
-  else:
-    track = None
+    candidates = {i: t for i, t in tracks.items() if not t.roadside(v_ego, lead_msg.v[0], match_path, edges)}
+    if candidates:
+      track = match_vision_to_track(v_ego, lead_msg, candidates)
 
   lead_dict = {'present': False}
   if track is not None:
@@ -280,16 +303,31 @@ def _has(message, field: str) -> bool:
   return has is None or bool(has(field))
 
 
-def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
+def model_path(model, *, until_turned: bool = False) -> tuple[np.ndarray, np.ndarray] | None:
   if not _has(model, 'position'):
     return None
   position = model.position
   if not _has(position, 'x') or not _has(position, 'y'):
     return None
   x, y = np.asarray(position.x, dtype=float), np.asarray(position.y, dtype=float)
-  if len(x) < 2 or len(x) != len(y) or not np.isfinite(x).all() or not np.isfinite(y).all() or (x[1:] < x[:-1]).any():
+  if len(x) < 2 or len(x) != len(y) or not np.isfinite(x).all() or not np.isfinite(y).all():
     return None
+  back = np.flatnonzero(x[1:] < x[:-1])
+  if len(back):
+    if not until_turned or back[0] < 1:
+      return None
+    x, y = x[:back[0] + 1], y[:back[0] + 1]
   return x, y
+
+
+def road_edges(model) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+  if len(model.roadEdges) != 2 or len(model.roadEdgeStds) != 2:
+    return None
+  x, left, right = (np.asarray(values, dtype=float) for values in (model.roadEdges[1].x, model.roadEdges[0].y, model.roadEdges[1].y))
+  if len(x) < 2 or not len(x) == len(left) == len(right) or not np.isfinite((x, left, right)).all() or (x[1:] < x[:-1]).any():
+    return None
+  stds = model.roadEdgeStds
+  return x, left if stds[0] < ROADSIDE_EDGE_STD else np.full_like(x, -np.inf), right if stds[1] < ROADSIDE_EDGE_STD else np.full_like(x, np.inf)
 
 
 class RadarD:
@@ -477,11 +515,16 @@ class RadarD:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
         low_speed = self.v_ego < V_EGO_STATIONARY and bool(self.tracks)
+        roadside = any(abs(self.v_ego + track.vRel) <= ROADSIDE_MAX_SPEED for track in self.tracks.values()) and any(
+          len(lead.v) and lead.v[0] >= ROADSIDE_SPEED_GAP - ROADSIDE_MAX_SPEED for lead in leads)
+        edges = road_edges(model) if roadside else None
+        path = model_path(model) if low_speed and self.path_aware_low_speed else None
+        match_path = model_path(model, until_turned=True) if roadside else None
         lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads[0], model_v_ego, self.lead_prob_filters[0].x,
                             low_speed_override=low_speed,
-                            path=model_path(model) if low_speed and self.path_aware_low_speed else None)
+                            path=path, match_path=match_path, edges=edges)
         lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads[1], model_v_ego,
-                            self.lead_prob_filters[1].x, low_speed_override=False)
+                            self.lead_prob_filters[1].x, low_speed_override=False, match_path=match_path, edges=edges)
         if self.ford_raw_lead:
           self.ford_lead_memory[0].update(lead_one)
           self.ford_lead_memory[1].update(lead_two)

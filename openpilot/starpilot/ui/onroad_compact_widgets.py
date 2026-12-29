@@ -24,6 +24,7 @@ from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.wheel_feedback import WheelFeedbackFade
 from openpilot.starpilot.ui.speed_limit_widget import SpeedLimitWidget
 from openpilot.starpilot.ui.moon import draw_moon
+from openpilot.starpilot.ui.umbra import menu_theme
 from openpilot.starpilot.ui.onroad_conditional import BOOST_COLOR, boost_displayed, draw_boost_arrow
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 
@@ -131,6 +132,8 @@ class CompactHudRenderer:
         rl.draw_circle_gradient(rl.Vector2(81 + mx, 81 + my), 81, shadow, rl.BLANK)
       except (RuntimeError, TypeError):
         draw_circle_gradient_legacy(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
+      if menu_theme.panels:
+        menu_theme.panel(rl.Rectangle(mx + 3, my + 3, 140, 154), opacity=.8 * set_speed_alpha)
       red, green, blue, alpha = rgba(state.customization, "text", "compact", "max_speed")
       color = rl.Color(red, green, blue, int(alpha * 0.9 * set_speed_alpha))
       speed_size = 112
@@ -326,9 +329,16 @@ class MiciSidebarWidgets:
       return
     x, top = self.stack or (467, 15)
     x += self.slide_x
-    rl.draw_rectangle_rounded(rl.Rectangle(x + 7, top, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
+    rail = rl.Rectangle(x + 7, top, 46, 210)
+    if menu_theme.panels:
+      fill = rl.Color(*menu_theme.panels[0], 214)
+      divider = rl.Color(*menu_theme.panels[1], 144)
+    else:
+      fill = rl.Color(6, 10, 18, 186)
+      divider = rl.Color(244, 248, 255, 73)
+    rl.draw_rectangle_rounded(rail, .92, 14, fill)
     for y in (top + 67, top + 138):
-      rl.draw_line(x + 17, y, x + 43, y, rl.Color(244, 248, 255, 73))
+      rl.draw_line(x + 17, y, x + 43, y, divider)
 
   def render(self, rect: rl.Rectangle, state: OnroadState, *, widget=None, sprite=False) -> None:
     if state.alert.critical or state.alert.size == AlertSize.FULL:

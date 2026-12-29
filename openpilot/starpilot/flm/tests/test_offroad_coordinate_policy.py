@@ -100,6 +100,12 @@ class TestCrossDriveEvidence(unittest.TestCase):
       cohort = assessment.groups[0]['cohorts'][0]
       self.assertEqual(cohort['proposal']['parameter'], 'ff_gain_left')
       self.assertGreater(cohort['proposal']['delta'], 0)
+      from openpilot.starpilot.flm.offroad_worker import recorded_recommendations
+
+      accepted = dict(values(), ff_gain_left=cohort['proposal']['values']['ff_gain_left'])
+      rescanned = _assess_inputs(inventory, pooled, accepted, permitted=lambda: True, sources=sources, route_order=order)
+      self.assertEqual(rescanned.groups[0]['cohorts'][0]['proposal']['values']['ff_gain_left'], accepted['ff_gain_left'])
+      self.assertFalse(any(row['parameter'] == 'ff_gain_left' for row in recorded_recommendations(rescanned, accepted, rescanned.report())))
       owners = {w.identity: w.points[0].route for rows in pooled.windows.values() for w in rows}
       train, heldout = ({owners[key] for key in cohort[role]['windows']} for role in ('training', 'heldout'))
       self.assertEqual((len(train), len(heldout)), (2, 2))

@@ -21,6 +21,16 @@ inline bool volkswagen_pq_aol_param(uint16_t param) {
 }
 inline constexpr AolSafetyProfile VOLKSWAGEN_PQ_AOL_PROFILE{21U, volkswagen_pq_aol_param, true};
 
+// Watch for the first longitudinal request between health polls. A wakeup only
+// schedules a normal handshake; permission still comes from the native reply.
+inline bool volkswagen_watch_long_request(bool onroad, bool healthy, const AolWritePlan &plan, const AolOutcome &outcome) {
+  return onroad && healthy && plan.capable && (plan.request_mask & 2U) == 0U &&
+         outcome.compatible && !outcome.session.empty() && outcome.status &&
+         outcome.status->safety_mode == VOLKSWAGEN_LONG_AOL_PROFILE.mode &&
+         volkswagen_long_aol_param(outcome.status->safety_param) &&
+         (outcome.status->request_mask & 2U) == 0U;
+}
+
 // One confirmation between normal health ticks for the first manual MQB OP-long request.
 class VolkswagenManualAolStartupPoll {
 public:

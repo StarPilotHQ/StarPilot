@@ -2,13 +2,13 @@ from __future__ import annotations
 import os, ctypes, contextlib, re, functools, mmap, struct, array, itertools
 from typing import Any
 from dataclasses import dataclass, replace
-from tinygrad.runtime.support.hcq2 import HWQueue, patch, to_name, unwrap_view, make_submit, timeline, HCQInfo, lower_call, hcq_link
-from tinygrad.runtime.support.hcq2 import layout_args, make_program, ins
+from tinygrad.codegen.hcq2 import patch, to_name, make_submit, queue_param, timeline, HCQInfo, QueueRenderer, assemble
+from tinygrad.codegen.hcq2 import layout_args, pack_args, make_program, poll, get_call_kernel_args, get_call_arg_uops
 from tinygrad.runtime.support.memory import MMIOInterface, BumpAllocator
 from tinygrad.runtime.support.system import FileIOInterface, filter_visible_devices, PCIIfaceBase, MAP_FIXED
-from tinygrad.uop.ops import Ops, UOp, UPat, PatternMatcher, KernelInfo, uopfunc
-from tinygrad.engine.realize import get_call_kernel_args, run_linear
-from tinygrad.codegen.compile import get_call_arg_uops, lower_and_compile
+from tinygrad.uop.ops import sint, Ops, UOp, UPat, PatternMatcher, KernelInfo, uopfunc
+from tinygrad.engine.realize import run_linear, link_linear
+from tinygrad.codegen.compile import lower_and_compile, lower_call
 from tinygrad.device import BufferStorage, Buffer, BufferSpec, Allocator, Compiled, Device, host_of
 from tinygrad.renderer import TinyELF
 from tinygrad.dtype import dtypes, DType, AddrSpace
@@ -17,6 +17,7 @@ from tinygrad.renderer.ptx import PTXRenderer
 from tinygrad.renderer.cstyle import CUDARenderer, NVCCRenderer
 from tinygrad.runtime import autogen
 from tinygrad.runtime.autogen import nv_570, mesa
+from tinygrad.runtime.support import c
 from tinygrad.runtime.support.elf import elf_loader
 from tinygrad.runtime.support.nv.nvdev import NVDev, NVMemoryManager
 from tinygrad.renderer.nir import NAKRenderer
@@ -51,34 +52,15 @@ def nv_iowr(fd:FileIOInterface, nr, args, cmd=None):
 def nvm(subc:int, mthd:int|UOp, *vals, typ=2) -> list:
   return [(typ << 28) | (sum(v.dtype.itemsize // 4 if isinstance(v, UOp) else 1 for v in vals) << 16) | (subc << 13) | (mthd >> 2), *vals]
 
-class QMD:
-  fields: dict[str, dict[str, tuple[int, int]]] = {}
-
-  def __init__(self, dev:str, blob:bytearray|None=None):
-    self.ver, self.sz = (5, 0x60) if sm_version_for(dev) >= 0xa00 else (3, 0x40)
-
-    # Init fields from module
-    if (pref:="NVCEC0_QMDV05_00" if self.ver == 5 else "NVC6C0_QMDV03_00") not in QMD.fields:
-      QMD.fields[pref] = {**{name[len(pref)+1:]: dt for name,dt in nv_gpu.__dict__.items() if name.startswith(pref) and isinstance(dt, tuple)},
-        **{name[len(pref)+1:]+f"_{i}": dt(i) for name,dt in nv_gpu.__dict__.items() for i in range(8) if name.startswith(pref) and callable(dt)}}
-
-    self.mv, self.pref = (bytearray(self.sz * 4) if blob is None else blob), pref
-    self.patches:dict[int, UOp] = {}
-
-  def read(self, k:str) -> int:
-    hi, lo = QMD.fields[self.pref][k.upper()]
-    return (int.from_bytes(self.mv[lo//8:hi//8+1], "little") >> (lo % 8)) & ((1 << (hi - lo + 1)) - 1)
-
+class QMD(c.Struct):
+  ver:int; bits:dict[str, tuple[int, int]]; patches:dict[int, UOp] # noqa: E702
   def write(self, **kwargs:int|UOp):
     for k, v in kwargs.items():
-      hi, lo = QMD.fields[self.pref][k.upper()]
+      hi, lo = self.bits[k.upper()]
       if isinstance(v, UOp):
         assert lo % 8 == 0, f"{k} is not byte aligned"
         self.patches[lo // 8] = v.ccast(next(t for t in (dtypes.uint64, dtypes.uint32, dtypes.uint16, dtypes.uint8) if t.itemsize * 8 <= hi - lo + 1))
-      else:
-        if v >> (hi - lo + 1): raise ValueError(f"{k}={v:#x} does not fit")
-        mask, num = ((1 << (hi - lo + 1)) - 1) << (lo % 8), int.from_bytes(self.mv[lo//8:hi//8+1], "little")
-        self.mv[lo//8:hi//8+1] = ((num & ~mask) | (v << (lo % 8))).to_bytes(hi//8 - lo//8 + 1, "little")
+      else: setattr(self, k, v)
 
   def set_addr(self, name:str, addr:UOp, sfx:str=""): self.write(**{f"{name}_lower{sfx}": addr, f"{name}_upper{sfx}": addr >> 32})
   def set_constant_buf_addr(self, i:int, addr:UOp):
@@ -87,7 +69,7 @@ class QMD:
     self.set_addr("program_address", addr >> (4 if self.ver >= 4 else 0), "_shifted4" if self.ver >= 4 else "")
     self.set_addr("program_prefetch_addr", addr >> 8, "_shifted")
   def set_release(self, addr:UOp, payload:UOp, timestamp:bool=False) -> bool:
-    if (i:=next((i for i in range(2) if not self.read(f"release{i}_enable")), None)) is None: return False
+    if (i:=next((i for i in range(2) if not getattr(self, f"release{i}_enable")), None)) is None: return False
     self.set_addr(f"release_semaphore{i}_addr" if self.ver >= 4 else f"release{i}_address", addr)
     self.set_addr(f"release_semaphore{i}_payload" if self.ver >= 4 else f"release{i}_payload", payload)
     self.write(**{f"release{i}_enable": 1, f"release_structure_size_{i}" if self.ver >= 4 else f"release{i}_structure_size": 0 if timestamp else 2},
@@ -96,6 +78,14 @@ class QMD:
   @property
   def grid(self) -> tuple[str, ...]:
     return ("grid_width", "grid_height", "grid_depth") if self.ver >= 4 else ("cta_raster_width", "cta_raster_height", "cta_raster_depth")
+
+@functools.cache
+def qmd_t(ver:int) -> type[QMD]:
+  pref, size = ("NVCEC0_QMDV05_00", 0x180) if ver == 5 else ("NVC6C0_QMDV03_00", 0x100)
+  bits = {**{name[len(pref)+1:]: dt for name,dt in nv_gpu.__dict__.items() if name.startswith(pref) and isinstance(dt, tuple)},
+    **{name[len(pref)+1:]+f"_{i}": dt(i) for name,dt in nv_gpu.__dict__.items() for i in range(8) if name.startswith(pref) and callable(dt)}}
+  fields = {name.lower(): c.Field(ctypes.c_uint32, lo // 8, hi - lo + 1, lo % 8) for name, (hi, lo) in bits.items()}
+  return type(pref, (QMD,), {"_fields_": [("_mem_", ctypes.c_byte * size)], "ver": ver, "bits": bits, **fields})
 
 # *****************
 # queues
@@ -108,136 +98,134 @@ def nv_submit(cmdbuf:UOp, ring:UOp, gpput:UOp, doorbell:UOp, put:UOp, token:UOp)
   queued = UOp.barrier(gpput.after(written).index(0).store(((p + 1) % n).cast(dtypes.uint32)))
   return doorbell.after(queued).index(0).store(token).sink()
 
-class NVQueue(HWQueue):
-  q_rewrite = HWQueue.q_rewrite + PatternMatcher([
-    (UPat(Ops.CALL, src=(UPat.native("nv"),), allow_any_len=True, name="u"), lambda ctx, u: ctx.q(*u.src[1:])),
-  ])
+def nv_queue_submit(s:UOp, renderer:type[QueueRenderer]) -> UOp:
+  dev, queue = (q:=s.without_after.src[1]).device, q.arg.name
+  bufs = (("ring", (GPFIFO_ENTRIES,), dtypes.u64, dev), ("gpput", (1,), dtypes.u32, dev), ("doorbell", (1,), dtypes.u32, dev),
+          ("put_value", (1,), dtypes.u64, host_of(dev)), ("token", (), dtypes.u32, None))
+  return nv_submit(assemble(s, renderer), *[UOp.extern(sz, dt, d, to_name(dev, n, queue)) for n, sz, dt, d in bufs])
 
-  def nvm(self, subc:int, mthd:int|UOp, *vals, typ=2): self.q(*nvm(subc, mthd, *vals, typ=typ))
+def nv_host_sem(addr:UOp, value:UOp, **flags:str) -> list[sint]:
+  return nvm(0, nv_gpu.NVC56F_SEM_ADDR_LO, addr, value.ccast(dtypes.uint64), nv_flags("NVC56F_SEM_EXECUTE", payload_size="64bit", **flags))
 
-  def sem(self, addr:UOp, value:UOp, **flags:str):
-    self.nvm(0, nv_gpu.NVC56F_SEM_ADDR_LO, addr, value.ccast(dtypes.uint64), nv_flags("NVC56F_SEM_EXECUTE", payload_size="64bit", **flags))
+def nv_host_release(devs:tuple[str, ...], signal:UOp, value:UOp, timestamp:bool=False) -> list[sint]:
+  sem = nv_host_sem(signal.getaddr(devs), value, operation="release", release_wfi="en", release_timestamp="en" if timestamp else "dis")
+  return sem if timestamp else sem + nvm(0, nv_gpu.NVC56F_NON_STALL_INTERRUPT, 0x0)
 
-  def wait(self, signal:UOp, value:UOp): self.sem(signal.getaddr(self.devs), value, operation="acq_circ_geq")
-  def signal(self, signal:UOp, value:UOp): self.release(signal, value)
-  def timestamp(self, signal:UOp): self.release(signal, UOp.const(0, dtypes.uint64), timestamp=True)
-  def release(self, signal:UOp, value:UOp, timestamp:bool=False):
-    self.sem(signal.getaddr(self.devs), value, operation="release", release_wfi="en", release_timestamp="en" if timestamp else "dis")
-    if not timestamp: self.nvm(0, nv_gpu.NVC56F_NON_STALL_INTERRUPT, 0x0)
+pm_nv_host = PatternMatcher([
+  (UPat(Ops.BINARY, name="words"), lambda words: [words]),
+  (UPat.var("sig").after(UPat(Ops.RANGE, name="r")).index(UPat.const(0)).load(name="x").backedge(UPat.var("r"), UPat.var("x") < UPat.var("val")),
+   lambda ctx, sig, x, r, val: nv_host_sem(sig.getaddr(ctx), val, operation="acq_circ_geq")),
+  (UPat.native("timestamp").call(UPat.var("sig")), lambda ctx, sig: nv_host_release(ctx, sig, UOp.const(0, dtypes.uint64), timestamp=True)),
+  (UPat.var("sig").index(UPat.const(0)).store(UPat.var("val")), lambda ctx, sig, val: nv_host_release(ctx, sig, val)),
+])
 
-  def submit(self, cmdbuf:UOp) -> UOp:
-    dev = self.devs[0]
-    bufs = (("ring", dtypes.uint64, GPFIFO_ENTRIES, dev), ("gpput", dtypes.uint32, 1, dev), ("doorbell", dtypes.uint32, 1, dev),
-            ("put_value", dtypes.uint64, 1, host_of(dev)))
-    ring, gpput, doorbell, put = [UOp.extern((sz,), dt, d, to_name(dev, nm, self.queue)) for nm, dt, sz, d in bufs]
-    return nv_submit(cmdbuf, ring, gpput, doorbell, put, UOp.variable(to_name(dev, "token", self.queue), 0, 2**32 - 1, dtypes.uint32))
+def nv_qmd(devs:tuple[str, ...], call:UOp, data:NVProgramData, lib:UOp) -> QMD:
+  global_size, local_size = call.body.arg.launch_dims(call)
+  if prod(local_size) > 1024 or data.max_threads < prod(local_size):
+    raise RuntimeError(f"Too many resources requested for launch, {prod(local_size)=}, {data.max_threads=}")
+  if any(g > mx for g,mx in zip(global_size, [2147483647, 65535, 65535]) if isinstance(g, int)) or \
+     any(l > mx for l,mx in zip(local_size, [1024, 1024, 64])):
+    raise RuntimeError(f"Invalid global/local dims {global_size=}, {local_size=}")
 
-class NVComputeQueue(NVQueue):
-  def __init__(self, submit):
-    super().__init__(submit)
+  (qmd:=type(data.qmd).from_buffer_copy(data.qmd)).patches = {}
+  qmd.write(**dict(zip(qmd.grid, global_size)), **{f"cta_thread_dimension{j}": l for j, l in enumerate(local_size)})
+  qmd.set_program_addr(lib.getaddr(devs) + data.prog_off)
+  args = get_call_kernel_args(call, call.body, devs)
+  # constant buffer 0: the driver params. mockgpu wants every arg 64 bit
+  words = pack_args(layout_args([a.ccast(dtypes.uint64) for a in args] if data.mock else args), data.kernargs_size - len(data.cbuf_0) * 4)
+  cbuf0 = UOp(Ops.LINEAR, src=(UOp(Ops.BINARY, arg=array.array('I', data.cbuf_0).tobytes()), *words), arg="qmd")
+  for j, (off, _) in data.constbufs.items(): qmd.set_constant_buf_addr(j, cbuf0.getaddr(devs) if j == 0 else lib.getaddr(devs) + off)
+  return qmd
 
-    progs = [nv_build_program(u.body, self.devs)[0] for u in self.lin.src if u.op is Ops.CALL and u.body.op is Ops.PROGRAM]
-    slm, t = max([p.slm for p in progs], default=0), Device.target_for(self.devs[0])
-    self.lmem_per_tpc = round_up(round_up(slm * 32, 0x200) * t.get("warps_per_sm", 0) * t.get("sm_per_tpc", 0), 0x8000)
-    self.lmem_size = self.lmem_per_tpc * t.get("tpc_per_gpc", 0) * t.get("gpcs", 0)
-    self.qmd_sz = round_up(QMD(self.devs[0]).sz * 4, 256)
-    self.stride = self.qmd_sz + max([p.kernargs_size for p in progs], default=0)
-    self.qmd_buf = UOp.alloc((len(progs) * self.stride,), dtypes.uint8, device=self.devs[0], name=to_name("qmd", self.queue))
-    self.qmds:list[QMD] = []
-    self.prev_qmd:QMD|None = None # the launch the next one chains onto
+class NVComputeRenderer(QueueRenderer):
+  isel_matcher = PatternMatcher([
+    (UPat(Ops.BARRIER, arg="system"), lambda: nvm(1, nv_gpu.NVC6C0_INVALIDATE_SHADER_CACHES_NO_WFI,
+      nv_flags("NVC6C0_INVALIDATE_SHADER_CACHES_NO_WFI", instruction="true", global_data="true", constant="true"))),
+  ]) + pm_nv_host
 
-  def wait(self, signal:UOp, value:UOp):
-    self.prev_qmd = None
-    super().wait(signal, value)
+  def select(self, q:UOp, lines:tuple[UOp, ...]) -> list[UOp|int]:
+    devs, t = (q.device,), Device.target_for(q.device)
+    progs = {u: nv_build_program(u.body, devs) for u in lines if u.op is Ops.CALL and u.body.op is Ops.PROGRAM}
+    slm = max([data.slm for data, _ in progs.values()], default=0)
+    lmem_per_tpc = round_up(round_up(slm * 32, 0x200) * t.get("warps_per_sm", 0) * t.get("sm_per_tpc", 0), 0x8000)
+    lmem = UOp.extern((lmem_per_tpc * t.get("tpc_per_gpc", 0) * t.get("gpcs", 0),), dtypes.uint8, q.device, "local_mem")
+    setup = nvm(1, nv_gpu.NVC6C0_SET_SHADER_LOCAL_MEMORY_A, *hilo(lmem.getaddr(devs)))
+    setup += nvm(1, nv_gpu.NVC6C0_SET_SHADER_LOCAL_MEMORY_NON_THROTTLED_A, *data64(lmem_per_tpc), 0xff)
 
-  def release(self, signal:UOp, value:UOp, timestamp:bool=False):
-    if self.prev_qmd is None or not self.prev_qmd.set_release(signal.getaddr(self.devs), value, timestamp):
-      self.prev_qmd = None
-      super().release(signal, value, timestamp)
+    words, chain = list[sint](), list[QMD]() # the launches that chain into one
+    for u in (*lines, None):
+      if u in progs:
+        chain.append(nv_qmd(devs, u, *progs[u]))
+        continue
+      if u is not None and u.op is Ops.BARRIER and u.arg is None: continue
+      if chain and u is not None and u.op is Ops.STORE and chain[-1].set_release(u.src[0].src[0].getaddr(devs), u.src[1]): continue
+      if chain and u is not None and u.op is Ops.CALL and u.body is UOp.native("timestamp") and \
+         chain[-1].set_release(u.src[1].getaddr(devs), UOp.const(0, dtypes.uint64), True): continue
 
-  def submit(self, cmdbuf:UOp) -> UOp:
-    if self.qmds:
-      patches = [(i * self.stride + off, w) for i, q in enumerate(self.qmds) for off, w in q.patches.items()]
-      cmdbuf = cmdbuf.after(patch(self.qmd_buf.after(cmdbuf), patches, b"".join(q.mv for q in self.qmds)))
-    return super().submit(cmdbuf)
+      if chain:
+        block = None
+        for qmd in reversed(chain):
+          if block is not None:
+            qmd.write(dependent_qmd0_pointer=block.getaddr(devs) >> 8, dependent_qmd0_action=1, dependent_qmd0_prefetch=1, dependent_qmd0_enable=1)
+          block = UOp(Ops.LINEAR, src=tuple(pack_args(list(qmd.patches.items()), round_up(ctypes.sizeof(qmd), 256), bytes(qmd))), arg="qmd")
+        words += setup
+        if PMA.value > 0 and PROFILE >= 1: words += nvm(1, nv_gpu.NVC6C0_PM_TRIGGER, 0)
+        words += nvm(1, nv_gpu.NVC6C0_SEND_PCAS_A, (unwrap(block).getaddr(devs) >> 8).cast(dtypes.uint32))
+        words += nvm(1, nv_gpu.NVC6C0_SEND_SIGNALING_PCAS2_B, nv_gpu.NVC6C0_SEND_SIGNALING_PCAS2_B_PCAS_ACTION_PREFETCH_SCHEDULE)
+        setup, chain = [], []
+      if u is not None: words += self.select_line(u, devs)
+    return words
 
-  def memory_barrier(self):
-    self.prev_qmd = None
-    self.nvm(1, nv_gpu.NVC6C0_INVALIDATE_SHADER_CACHES_NO_WFI,
-             nv_flags("NVC6C0_INVALIDATE_SHADER_CACHES_NO_WFI", instruction="true", global_data="true", constant="true"))
+def nv_copy(devs:tuple[str, ...], dest:UOp, src:UOp, sz:int) -> list[sint]:
+  dest, src, words = dest.getaddr(devs), src.getaddr(devs), list[sint]()
+  for off in range(0, sz, step:=(1 << 31)):
+    words += nvm(4, nv_gpu.NVC6B5_OFFSET_IN_UPPER, *hilo(src + UOp.const(off, dtypes.uint64)), *hilo(dest + UOp.const(off, dtypes.uint64)))
+    words += nvm(4, nv_gpu.NVC6B5_LINE_LENGTH_IN, min(sz - off, step))
+    flags = nv_flags("NVC6B5_LAUNCH_DMA", data_transfer_type="non_pipelined", src_memory_layout="pitch", dst_memory_layout="pitch")
+    words += nvm(4, nv_gpu.NVC6B5_LAUNCH_DMA, flags)
+  return words
 
-  def exec(self, call:UOp, prg:UOp):
-    data, lib = nv_build_program(prg, self.devs)
-    global_size, local_size = prg.arg.launch_dims(call)
-    if prod(local_size) > 1024 or data.max_threads < prod(local_size):
-      raise RuntimeError(f"Too many resources requested for launch, {prod(local_size)=}, {data.max_threads=}")
-    if any(g > mx for g,mx in zip(global_size, [2147483647, 65535, 65535]) if isinstance(g, int)) or \
-       any(l > mx for l,mx in zip(local_size, [1024, 1024, 64])):
-      raise RuntimeError(f"Invalid global/local dims {global_size=}, {local_size=}")
+# a one word release writes just the payload, a four word one the timestamp after it
+def nv_copy_release(devs:tuple[str, ...], signal:UOp, value:UOp, typ:str) -> list[sint]:
+  words = nvm(4, nv_gpu.NVC6B5_SET_SEMAPHORE_A, *hilo(signal.getaddr(devs)), value.ccast(dtypes.uint32))
+  return words + nvm(4, nv_gpu.NVC6B5_LAUNCH_DMA, nv_flags("NVC6B5_LAUNCH_DMA", flush_enable="true", semaphore_type=f"release_{typ}_word_semaphore"))
 
-    qmd_addr = self.qmd_buf.getaddr(self.devs) + UOp.const(len(self.qmds) * self.stride, dtypes.uint64)
-    qmd = QMD(self.devs[0], data.qmd.mv.ljust(self.stride, b"\0")) # the program's template, in a slot of its own
-    qmd.write(**dict(zip(qmd.grid, global_size)), **{f"cta_thread_dimension{j}": l for j, l in enumerate(local_size)})
-    qmd.set_program_addr(lib.getaddr(self.devs) + data.prog_off)
-    for j, (off, _) in data.constbufs.items():
-      qmd.set_constant_buf_addr(j, qmd_addr + UOp.const(self.qmd_sz, dtypes.uint64) if j == 0 else lib.getaddr(self.devs) + off)
-    args = get_call_kernel_args(call, prg, self.devs)
-    qmd.mv[self.qmd_sz:(at:=self.qmd_sz + len(data.cbuf_0) * 4)] = array.array('I', data.cbuf_0).tobytes() # constant buffer 0: the driver params
-    qmd.patches |= dict(layout_args([a.ccast(dtypes.uint64) for a in args] if data.mock else args, at)) # mockgpu wants every arg 64 bit
+class NVCopyRenderer(QueueRenderer):
+  isel_matcher = PatternMatcher([
+    (UPat(Ops.CALL, src=(UPat(Ops.STORE, name="st"), UPat(name="dst"), UPat(name="src")), allow_any_len=True),
+     lambda ctx, st, dst, src: nv_copy(ctx, dst, src, st.src[1].max_numel() * st.src[1].dtype.itemsize)),
+    (UPat.native("timestamp").call(UPat.var("sig")), lambda ctx, sig: nv_copy_release(ctx, sig, UOp.const(0, dtypes.uint32), "four")),
+    (UPat.var("sig").index(UPat.const(0)).store(UPat.var("val")), lambda ctx, sig, val: nv_copy_release(ctx, sig, val, "one")),
+  ]) + pm_nv_host
 
-    if not self.qmds:
-      lmem = UOp.extern((self.lmem_size,), dtypes.uint8, self.devs[0], "local_mem")
-      self.nvm(1, nv_gpu.NVC6C0_SET_SHADER_LOCAL_MEMORY_A, *hilo(lmem.getaddr(self.devs)))
-      self.nvm(1, nv_gpu.NVC6C0_SET_SHADER_LOCAL_MEMORY_NON_THROTTLED_A, *data64(self.lmem_per_tpc), 0xff)
-    if self.prev_qmd is None:
-      if PMA.value > 0 and PROFILE >= 1: self.nvm(1, nv_gpu.NVC6C0_PM_TRIGGER, 0)
-      self.nvm(1, nv_gpu.NVC6C0_SEND_PCAS_A, (qmd_addr >> 8).cast(dtypes.uint32))
-      self.nvm(1, nv_gpu.NVC6C0_SEND_SIGNALING_PCAS2_B, nv_gpu.NVC6C0_SEND_SIGNALING_PCAS2_B_PCAS_ACTION_PREFETCH_SCHEDULE)
-    else: self.prev_qmd.write(dependent_qmd0_pointer=qmd_addr >> 8, dependent_qmd0_action=1, dependent_qmd0_prefetch=1, dependent_qmd0_enable=1)
-    self.qmds.append(qmd)
-    self.prev_qmd = qmd
+def nv_encdec(ctx:tuple[str, ...], call:UOp, ast:UOp) -> list[sint]:
+  assert all(b.buffer_view[1] % 0x100 == 0 for b in get_call_arg_uops(call)), "all buffers must be 0x100 aligned"
+  # decoder offsets are in 256-byte units
+  bufout, bufin, desc, *hist = [(b.getaddr(ctx) >> 8).cast(dtypes.uint32) for b in get_call_arg_uops(call)]
+  h, w, frame_pos = 2 * ast.src[0].src[1].val // 3, ast.src[0].src[2].val, ast.src[0].src[0].replace(op=Ops.PARAM).cast(dtypes.int32)
+  coloc_sz = round_up((round_up(h, 64) * round_up(h, 64)) + (round_up(w, 64) * round_up(h, 64) // 16), 2 << 20)
+  intra_top_off = round_up(h, 64) * (608 + 4864 + 152 + 2000)
+  intra_unk_off = round_up(intra_top_off, 0x10000) + (64 << 10)
+  intra_unk_size = (2 << 20) if sm_version_for(ctx[0]) >= 0xa00 else 0
+  sizes = {"vid_coloc": coloc_sz, "vid_filter": round_up(intra_unk_off + intra_unk_size, 2 << 20), "vid_stat": 0x1000}
+  coloc, filt, stat = [(UOp.extern((sz,), dtypes.uint8, ctx[0], n).getaddr(ctx) >> 8).cast(dtypes.uint32) for n, sz in sizes.items()]
 
-class NVCopyQueue(NVQueue):
-  def copy(self, dest:UOp, src:UOp, sz:int):
-    dest, src = dest.getaddr(self.devs), src.getaddr(self.devs)
-    for off in range(0, sz, step:=(1 << 31)):
-      self.nvm(4, nv_gpu.NVC6B5_OFFSET_IN_UPPER, *hilo(src + UOp.const(off, dtypes.uint64)), *hilo(dest + UOp.const(off, dtypes.uint64)))
-      self.nvm(4, nv_gpu.NVC6B5_LINE_LENGTH_IN, min(sz - off, step))
-      self.nvm(4, nv_gpu.NVC6B5_LAUNCH_DMA,
-               nv_flags("NVC6B5_LAUNCH_DMA", data_transfer_type="non_pipelined", src_memory_layout="pitch", dst_memory_layout="pitch"))
+  words = nvm(4, nv_gpu.NVC9B0_SET_APPLICATION_ID, nv_gpu.NVC9B0_SET_APPLICATION_ID_ID_HEVC)
+  words += nvm(4, nv_gpu.NVC9B0_SET_CONTROL_PARAMS, nv_flags("NVC9B0_SET_CONTROL_PARAMS", codec_type="hevc", testrun_env="prod_run", gptimer_on=1,
+               err_conceal_on=1, mbtimer_on=1, event_trace_logging_on=1))
+  words += nvm(4, nv_gpu.NVC9B0_SET_DRV_PIC_SETUP_OFFSET, desc, bufin)
+  for pos, buf in zip([(frame_pos-x) % (len(hist) + 1) for x in range(len(hist), 0, -1)] + [frame_pos], hist + [bufout]):
+    words += nvm(4, nv_gpu.NVC9B0_SET_PICTURE_LUMA_OFFSET0 + pos*4, buf)
+    words += nvm(4, nv_gpu.NVC9B0_SET_PICTURE_CHROMA_OFFSET0 + pos*4, buf + (round_up(w, 64) * round_up(h, 64) >> 8))
+  words += nvm(4, nv_gpu.NVC9B0_SET_COLOC_DATA_OFFSET, coloc)
+  words += nvm(4, nv_gpu.NVC9B0_SET_NVDEC_STATUS_OFFSET, stat)
+  words += nvm(4, nv_gpu.NVC9B0_HEVC_SET_TILE_SIZES_OFFSET, desc + 2, filt)
+  words += nvm(4, nv_gpu.NVC9B0_SET_INTRA_TOP_BUF_OFFSET, filt + (intra_top_off >> 8))
+  if intra_unk_size: words += nvm(4, 0x4dc, filt + (intra_unk_off >> 8))
+  return words + nvm(4, nv_gpu.NVC9B0_EXECUTE, 0)
 
-  def semaphore(self, addr:UOp, value:UOp, typ:str): # a one word release writes just the payload, a four word one the timestamp after it
-    self.nvm(4, nv_gpu.NVC6B5_SET_SEMAPHORE_A, *hilo(addr), value.ccast(dtypes.uint32))
-    self.nvm(4, nv_gpu.NVC6B5_LAUNCH_DMA, nv_flags("NVC6B5_LAUNCH_DMA", flush_enable="true", semaphore_type=f"release_{typ}_word_semaphore"))
-  def timestamp(self, signal:UOp): self.semaphore(signal.getaddr(self.devs), UOp.const(0, dtypes.uint32), "four")
-  def signal(self, signal:UOp, value:UOp): self.semaphore(signal.getaddr(self.devs), value, "one")
-
-class NVEncDecQueue(NVQueue):
-  def encdec(self, call:UOp, ast:UOp):
-    assert all(unwrap_view(b)[1] % 0x100 == 0 for b in get_call_arg_uops(call)), "all buffers must be 0x100 aligned"
-    # decoder offsets are in 256-byte units
-    bufout, bufin, desc, *hist = [(b.getaddr(self.devs) >> 8).cast(dtypes.uint32) for b in get_call_arg_uops(call)]
-    h, w, frame_pos = 2 * ast.src[0].src[1].val // 3, ast.src[0].src[2].val, ast.src[0].src[0].replace(op=Ops.PARAM).cast(dtypes.int32)
-    coloc_sz = round_up((round_up(h, 64) * round_up(h, 64)) + (round_up(w, 64) * round_up(h, 64) // 16), 2 << 20)
-    intra_top_off = round_up(h, 64) * (608 + 4864 + 152 + 2000)
-    intra_unk_off = round_up(intra_top_off, 0x10000) + (64 << 10)
-    intra_unk_size = (2 << 20) if sm_version_for(self.devs[0]) >= 0xa00 else 0
-    sizes = {"vid_coloc": coloc_sz, "vid_filter": round_up(intra_unk_off + intra_unk_size, 2 << 20), "vid_stat": 0x1000}
-    coloc, filt, stat = [(UOp.extern((sz,), dtypes.uint8, self.devs[0], n).getaddr(self.devs) >> 8).cast(dtypes.uint32) for n, sz in sizes.items()]
-
-    self.nvm(4, nv_gpu.NVC9B0_SET_APPLICATION_ID, nv_gpu.NVC9B0_SET_APPLICATION_ID_ID_HEVC)
-    self.nvm(4, nv_gpu.NVC9B0_SET_CONTROL_PARAMS, nv_flags("NVC9B0_SET_CONTROL_PARAMS", codec_type="hevc", testrun_env="prod_run", gptimer_on=1,
-             err_conceal_on=1, mbtimer_on=1, event_trace_logging_on=1))
-    self.nvm(4, nv_gpu.NVC9B0_SET_DRV_PIC_SETUP_OFFSET, desc, bufin)
-    for pos, buf in zip([(frame_pos-x) % (len(hist) + 1) for x in range(len(hist), 0, -1)] + [frame_pos], hist + [bufout]):
-      self.nvm(4, nv_gpu.NVC9B0_SET_PICTURE_LUMA_OFFSET0 + pos*4, buf)
-      self.nvm(4, nv_gpu.NVC9B0_SET_PICTURE_CHROMA_OFFSET0 + pos*4, buf + (round_up(w, 64) * round_up(h, 64) >> 8))
-    self.nvm(4, nv_gpu.NVC9B0_SET_COLOC_DATA_OFFSET, coloc)
-    self.nvm(4, nv_gpu.NVC9B0_SET_NVDEC_STATUS_OFFSET, stat)
-    self.nvm(4, nv_gpu.NVC9B0_HEVC_SET_TILE_SIZES_OFFSET, desc + 2, filt)
-    self.nvm(4, nv_gpu.NVC9B0_SET_INTRA_TOP_BUF_OFFSET, filt + (intra_top_off >> 8))
-    if intra_unk_size: self.nvm(4, 0x4dc, filt + (intra_unk_off >> 8))
-    self.nvm(4, nv_gpu.NVC9B0_EXECUTE, 0)
+class NVEncDecRenderer(QueueRenderer):
+  isel_matcher = PatternMatcher([(UPat(Ops.CALL, src=(UPat.native("encdec", name="ast"),), name="call", allow_any_len=True), nv_encdec)]) + pm_nv_host
 
 # *****************
 # programs
@@ -306,8 +294,7 @@ class NVProgramData:
     smem_cfg = min(shmem_conf * 1024 for shmem_conf in [32, 64, 100] if shmem_conf * 1024 >= shmem) // 4096 + 1
 
     # the program and constant buffer addresses are patched into a copy of this at exec, everything else is the same for every launch
-    self.qmd = QMD(dev)
-    self.qmd.write(**qmd, qmd_group_id=0x3f, invalidate_texture_header_cache=1, invalidate_texture_sampler_cache=1,
+    self.qmd = qmd_t(5 if sm >= 0xa00 else 3)(**qmd, qmd_group_id=0x3f, invalidate_texture_header_cache=1, invalidate_texture_sampler_cache=1,
       invalidate_texture_data_cache=1, invalidate_shader_data_cache=1, api_visible_call_limit=1, sampler_index=1, barrier_count=1,
       cwd_membar_type=nv_gpu.NVC6C0_QMDV03_00_CWD_MEMBAR_TYPE_L1_SYSMEMBAR, constant_buffer_invalidate_0=1, min_sm_config_shared_mem_size=smem_cfg,
       target_sm_config_shared_mem_size=smem_cfg, max_sm_config_shared_mem_size=0x1a, program_prefetch_size=min(prog_sz>>8, 0x1ff),
@@ -501,16 +488,15 @@ class NVKIface:
 
   def free(self, storage:BufferStorage):
     mem = storage.meta
-    if mem.hMemory > NVKIface.host_object_enumerator: # not a host object, clear phys mem.
-      made = nv_gpu.NVOS00_PARAMETERS(hRoot=self.root, hObjectParent=self.dev.nvdevice, hObjectOld=mem.hMemory)
-      nv_iowr(self.fd_ctl, nv_gpu.NV_ESC_RM_FREE, made)
-      if made.status != 0: raise RuntimeError(f"_gpu_free returned {get_error_str(made.status)}")
+    made = nv_gpu.NVOS00_PARAMETERS(hRoot=self.root, hObjectParent=self.dev.nvdevice, hObjectOld=mem.hMemory)
+    nv_iowr(self.fd_ctl, nv_gpu.NV_ESC_RM_FREE, made)
+    if made.status != 0: raise RuntimeError(f"_gpu_free returned {get_error_str(made.status)}")
     self.uvm(nv_gpu.UVM_FREE, nv_gpu.UVM_FREE_PARAMS(base=storage.buf, length=mem.length))
     if storage.host is not None: FileIOInterface.munmap(storage.buf, mem.length)
 
   def unmap(self, mapping:BufferStorage):
     mem, owns_range = mapping.meta
-    if owns_range: self.uvm(nv_gpu.UVM_FREE, nv_gpu.UVM_FREE_PARAMS(base=mapping.buf, length=mem.length))
+    if owns_range: self.free(replace(mapping, meta=mem, host=None))
 
   def _gpu_uvm_map(self, va_base, size, mem_handle, create_range=True, has_cpu_mapping=False) -> BufferStorage:
     if create_range:
@@ -573,9 +559,9 @@ class PCIIface(PCIIfaceBase):
 class MOCKIface(NVKIface): pass
 
 Compiled.pm_encode += PatternMatcher([
-  (UPat.sink(arg=KernelInfo("nv_compute_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: NVComputeQueue(s).encode()),
-  (UPat.sink(arg=KernelInfo("nv_copy_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: NVCopyQueue(s).encode()),
-  (UPat.sink(arg=KernelInfo("nv_encdec_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: NVEncDecQueue(s).encode()),
+  (UPat.sink(arg=KernelInfo("nv_compute_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: nv_queue_submit(s, NVComputeRenderer)),
+  (UPat.sink(arg=KernelInfo("nv_copy_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: nv_queue_submit(s, NVCopyRenderer)),
+  (UPat.sink(arg=KernelInfo("nv_encdec_submit")).call(UPat()).after(allow_any_len=True, name="s"), lambda s: nv_queue_submit(s, NVEncDecRenderer)),
 ])
 
 class NVDevice(Compiled):
@@ -617,7 +603,6 @@ class NVDevice(Compiled):
     # FIXME: no idea how to convert this for blackwells
     self.arch: str = "sm_120" if self.sm_version==0xa04 else f"sm_{(self.sm_version>>8)&0xff}{(val>>4) if (val:=self.sm_version&0xff) > 0xf else val}"
 
-    self.var_vals:dict[str, int] = {}
     self.bufs:dict[str, Buffer] = {}
 
     super().__init__(device, NVAllocator(self), None, arch=self.arch, props={"sm_version": self.sm_version, "gpcs": self.num_gpcs,
@@ -625,7 +610,7 @@ class NVDevice(Compiled):
 
     self.pma_enabled, self.pma_exec_counter = PMA.value > 0 and PROFILE >= 1, itertools.count(0)
 
-    queues, names = ("COMPUTE:0", "COPY:0", "ENCDEC:0"), ("ring", "gpput", "doorbell", "put_value")
+    queues, names = ("COMPUTE:0", "COPY:0", "ENCDEC:0"), ("ring", "gpput", "doorbell", "put_value", "token")
     bufs = ("local_mem", "vid_coloc", "vid_filter", "vid_stat")
     Compiled.link_bufs |= {to_name(self.device, n, q): lambda b, n=n, q=q: getattr(self.fifos[q], n) for q in queues for n in names}
     Compiled.link_bufs |= {to_name(self.device, n): lambda b, n=n: self._ensure_buf(n, b.max_numel()) for n in bufs}
@@ -635,11 +620,11 @@ class NVDevice(Compiled):
     mem = self.iface.alloc(3<<20, contiguous=True, cpu_access=True, force_devmem=True, map_flags=nv_gpu.NVOS33_FLAGS_CACHING_TYPE_WRITECOMBINED<<23)
     self.gpfifo_buf = Buffer(self.device, 3<<20, opaque=mem)
 
-    compute = self._new_gpu_fifo("COMPUTE:0", self.ctxshare, self.channel_group, offset=0, compute=True)
-    copy = self._new_gpu_fifo("COPY:0", self.ctxshare, self.channel_group, offset=0x100000)
+    compute = self._new_gpu_fifo(self.ctxshare, self.channel_group, offset=0, compute=True)
+    copy = self._new_gpu_fifo(self.ctxshare, self.channel_group, offset=0x100000)
     self.iface.rm_control(self.channel_group, nv_gpu.NVA06C_CTRL_CMD_GPFIFO_SCHEDULE, nv_gpu.NVA06C_CTRL_GPFIFO_SCHEDULE_PARAMS(bEnable=1))
     self.fifos = {"COMPUTE:0": compute, "COPY:0": copy}
-    if self.iface.viddec_class is not None: self.fifos["ENCDEC:0"] = self._new_gpu_fifo("ENCDEC:0", 0, self.nvdevice, offset=0x200000, video=True)
+    if self.iface.viddec_class is not None: self.fifos["ENCDEC:0"] = self._new_gpu_fifo(0, self.nvdevice, offset=0x200000, video=True)
 
     self._submit_cmds("COMPUTE:0", *nvm(1, nv_gpu.NVC6C0_SET_OBJECT, self.iface.compute_class),
                        *nvm(1, nv_gpu.NVC6C0_SET_SHADER_LOCAL_MEMORY_WINDOW_A, *data64(LOCAL_MEM_WINDOW)),
@@ -650,7 +635,7 @@ class NVDevice(Compiled):
     if self.pma_enabled: self._prof_init() # the sampler binds to the channel group, so it only comes up once the channels do
     return self.fifos
 
-  def _new_gpu_fifo(self, name:str, ctxshare, channel_group, offset=0, entries=GPFIFO_ENTRIES, compute=False, video=False) -> GPFifo:
+  def _new_gpu_fifo(self, ctxshare, channel_group, offset=0, entries=GPFIFO_ENTRIES, compute=False, video=False) -> GPFifo:
     notifier = Buffer(self.device, size:=48 << 20, opaque=self.iface.alloc(size, uncached=True))
     params = nv_gpu.NV_CHANNELGPFIFO_ALLOCATION_PARAMETERS(gpFifoOffset=self.gpfifo_buf._buf+offset, gpFifoEntries=entries,
       hObjectError=notifier.meta.hMemory, hObjectBuffer=self.virtmem if video else self.gpfifo_buf.meta.hMemory,
@@ -675,12 +660,10 @@ class NVDevice(Compiled):
     if ctxshare != 0: self.iface.setup_gpfifo_vm(gpfifo)
 
     gpput_off = offset + entries*8 + getattr(nv_gpu.AmpereAControlGPFifo, 'GPPut').offset
-    fifo = GPFifo(ring=self.gpfifo_buf.view(entries * 8, offset).ensure_allocated(),
+    return GPFifo(ring=self.gpfifo_buf.view(entries * 8, offset).ensure_allocated(),
       gpput=self.gpfifo_buf.view(4, gpput_off).ensure_allocated(),
       doorbell=Buffer("CPU", 4, options=BufferSpec(external_ptr=self.gpu_mmio.addr + 0x90), preallocate=True),
       put_value=Buffer("CPU", 8, initial_value=bytes(8)), notifier=notifier, entries=entries, token=ws_token_params.workSubmitToken)
-    self.var_vals[to_name(self.device, "token", name)] = fifo.token
-    return fifo
 
   def _query_gpu_info(self, *reqs):
     nvrs = [getattr(nv_gpu,'NV2080_CTRL_GR_INFO_INDEX_'+r.upper(), getattr(nv_gpu,'NV2080_CTRL_GR_INFO_INDEX_LITTER_'+r.upper(), None)) for r in reqs]
@@ -698,11 +681,11 @@ class NVDevice(Compiled):
   def _submit_cmds(self, queue:str, *cmds:int): # channel setup uses the same runtime submit as kernels
     tl = timeline(self.device)
     value = tl.index(1).load()
-    submit = make_submit(ins("wait", tl, value), ins("nv", UOp(Ops.BINARY, arg=array.array('I', cmds).tobytes())), ins("store", tl, value + 1),
-                         dev=self.device, queue=queue, deps=(tl,))
+    submit = make_submit(poll(tl, value), UOp(Ops.BINARY, arg=array.array('I', cmds).tobytes()), tl.index(0).store(value + 1),
+                         q=queue_param(self.device, queue), deps=(tl,))
     call = UOp.sink(tl.after(submit).index(1).store(value + 1), arg=KernelInfo("nv_setup")).call(hcq=HCQInfo((self.device,)))
     linear = lower_and_compile(UOp(Ops.LINEAR, src=(unwrap(lower_call(call)),)))
-    run_linear(hcq_link(linear), jit=True, update_stats=False, wait=True)
+    run_linear(link_linear(linear), jit=True, update_stats=False, wait=True)
 
   def _ensure_buf(self, name:str, sz:int) -> Buffer:
     if name not in self.bufs or self.bufs[name].nbytes < sz:

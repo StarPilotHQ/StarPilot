@@ -339,3 +339,122 @@ class TestNativePorts(TestCase):
     second.flash.side_effect = None
     with self.assertRaisesRegex(ValueError, "signature"):
       run()
+
+  def test_controller_and_board_files_are_pinned_and_disclosed(self):
+    app = native.BOARD_MAIN
+    host = "openpilot/selfdrive/controls/controlsd.py"
+    for name in (host, "openpilot/selfdrive/car/card.py", "openpilot/selfdrive/selfdrived/selfdrived.py",
+                 "openpilot/selfdrive/controls/plannerd.py", "openpilot/selfdrive/controls/lib/longcontrol.py"):
+      self.assertTrue(native.supported(name, False))
+    for name in ("openpilot/selfdrive/__init__.py", "openpilot/selfdrive/controls/lib/__init__.py",
+                 "openpilot/selfdrive/pandad/pandad.py", "panda/board/bootstub.c", "panda/board/drivers/can_common.h",
+                 "panda/SConscript", "panda/board/obj/panda_h7.bin.signed"):
+      self.assertFalse(native.supported(name, True))
+    self.assertFalse(native.supported(app, False))
+    files = [{"path": name, "size": 4, "sha256": "9"*64} for name in (app, host)]
+    item = dict(self.port, experimental=True, files=files, requires={host: "a"*40},
+                port={"platforms": self.rule["platforms"], "dashcam": True, "firmware": {"panda_h7": "f"*64}})
+    with self.assertRaisesRegex(ValueError, "Pin each"):
+      native.validate_port(item)
+    item["requires"][app] = "b"*40
+    package = zg.package(self.source, item)
+    self.assertIn("Replaces shared driving code for all vehicles", package["changes"])
+    self.assertIn("Changes Panda board startup", package["changes"])
+
+  def test_board_startup_keeps_release_init_order_and_protected_sections(self):
+    begin = b"  current_board->init();\n"
+    end = b"  // init to SILENT and can silent\n"
+    original = b"entry\n" + begin + b"  harness_init();\n" + end + b"watchdog\n"
+    native.check_board_startup(original, original.replace(end, b"  /* added initialization */\n" + end))
+    for changed in (original.replace(b"entry", b"changed"), original.replace(b"watchdog", b""), original.replace(begin, b""),
+                    original.replace(begin + b"  harness_init();\n", b"  harness_init();\n" + begin)):
+      with self.assertRaises(ValueError):
+        native.check_board_startup(original, changed)
+
+  def test_controller_uses_only_staged_overrides_in_a_fresh_process(self):
+    import os
+    import subprocess
+    import sys
+    folder = self.root / "openpilot/selfdrive/controls/lib"
+    folder.mkdir(parents=True)
+    (folder / "longcontrol.py").write_text("MARKER = 10")
+    code = """
+from pathlib import Path
+from openpilot.selfdrive import use_controller_paths
+use_controller_paths(Path.cwd())
+from openpilot.selfdrive.controls.lib import longcontrol, drive_helpers
+assert longcontrol.MARKER == 10
+assert Path(longcontrol.__file__).resolve().is_relative_to(Path.cwd())
+assert not Path(drive_helpers.__file__).resolve().is_relative_to(Path.cwd())
+"""
+    subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root, check=True, timeout=20,
+                   env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
+
+  def test_port_data_scopes_and_reader_errors(self):
+    for root in ["opendbc_repo/opendbc/car/dodge/", "opendbc_repo/opendbc/dbc/", "openpilot/starpilot/car/dodge/"]:
+      for name, content in [("calibration-v1.json", b'{"a":[1,2]}'), ("mapping.csv", b"key,value\nx,0\n"), ("model.toml", b"x=2")]:
+        self.assertTrue(native.supported(root + name, False))
+        native.validate_text(root + name, content)
+    for bad in ("../secret.json", "openpilot/common/params.json", "openpilot/starpilot/car/dodge/../file.csv",
+                "panda/board/table.json", "openpilot/starpilot/car/dodge/raw.bin"):
+      self.assertFalse(native.supported(bad, True))
+    for name, raw in [("a.json", b'{"a":2,"a":3}'), ("a.json", b"NaN"), ("b.toml", b"["), ("c.csv", b'"missing'),
+                      ("c.csv", b"\xff"), ("a.py", b"if !"), ("d.h", b"\0")]:
+      with self.assertRaisesRegex(ValueError, name):
+        native.validate_text(name, raw)
+
+  def test_external_firmware_wakes_internal_spi_panda_on_cold_boot(self):
+    from openpilot.selfdrive.pandad import pandad as pandad_mod
+
+    # Comma 4 (mici) cold boot: STM_RST_N holds SPI Panda asleep until reset_internal_panda() pulses it.
+    events = []
+    lists = [[], [], ["0123456789abcdef01234567"]]
+    def fake_reset():
+      events.append("reset")
+    def fake_list():
+      events.append("list")
+      return lists.pop(0) if lists else ["0123456789abcdef01234567"]
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="mici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda", side_effect=fake_reset),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True),
+          mock.patch.object(pandad_mod.Panda, "list", return_value=["a" * 24]) as all_boards,
+          mock.patch.object(pandad_mod.Panda, "spi_list", side_effect=fake_list),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=[]),
+          mock.patch.object(pandad_mod.time, "sleep")):
+      self.assertTrue(pandad_mod.wake_internal_panda(timeout=1.0))
+    all_boards.assert_not_called()
+    self.assertEqual(events, ["reset", "list", "list", "list"])
+
+    # Comma 3 (tici): reset_internal_panda() runs before wait_for_internal_panda() with no SPI poll loop.
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda") as reset_mock,
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True) as wait_mock,
+          mock.patch.object(pandad_mod.Panda, "spi_list") as list_mock):
+      self.assertTrue(pandad_mod.wake_internal_panda(timeout=1.0))
+    reset_mock.assert_called_once()
+    wait_mock.assert_called_once()
+    list_mock.assert_not_called()
+
+    # Silent SPI times out cleanly and fails closed; SIGINT stops promptly.
+    clock = iter([0.0, 0.05, 0.2])
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tizi"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True),
+          mock.patch.object(pandad_mod.Panda, "spi_list", return_value=[]),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=[]),
+          mock.patch.object(pandad_mod.time, "monotonic", side_effect=clock),
+          mock.patch.object(pandad_mod.time, "sleep")):
+      self.assertFalse(pandad_mod.wake_internal_panda(timeout=0.1))
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="mici"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod, "wait_for_internal_panda", return_value=True)):
+      self.assertFalse(pandad_mod.wake_internal_panda(timeout=1.0, running=lambda: False))
+
+    with (mock.patch.object(pandad_mod.HARDWARE, "get_device_type", return_value="tizi"),
+          mock.patch.object(pandad_mod.HARDWARE, "reset_internal_panda"),
+          mock.patch.object(pandad_mod.Panda, "spi_list", return_value=[]),
+          mock.patch.object(pandad_mod.PandaDFU, "list", return_value=["recovery"]),
+          mock.patch.object(pandad_mod.time, "sleep", side_effect=AssertionError)):
+      self.assertFalse(pandad_mod.wake_internal_panda())

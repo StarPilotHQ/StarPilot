@@ -21,7 +21,7 @@ def test_manual_stock_prius_retrofit_factory_and_policy(alpha, zss):
   cp = factory(alpha=alpha, zss=zss)
   before = cp.to_dict()
   assert not cp.openpilotLongitudinalControl and cp.pcmCruise and not cp.dashcamOnly
-  assert cp.safetyConfigs[0].safetyParam == 585
+  assert cp.safetyConfigs[0].safetyParam == 566
   assert cp.flags == int(ToyotaFlags.HYBRID) | (int(ToyotaFlags.ZSS) if zss else 0)
   assert cp.steerActuatorDelay == struct.unpack('<f', struct.pack('<f', .14))[0]
   assert cp.lateralTuning.torque.steeringAngleDeadzoneDeg == struct.unpack('<f', struct.pack('<f', .3))[0]

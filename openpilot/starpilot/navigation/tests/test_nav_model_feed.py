@@ -339,11 +339,6 @@ def test_parked_setting_and_process_on_any_car(tmp_path, monkeypatch):
   params.put_bool('ChestnutActive', False, block=True)
   assert not run(True, params, cp)
   params.put_bool('ChestnutActive', True, block=True)
-  command = next(r for r in owner.snapshot('vehicle', parked=True, system_long=True, lateral_context=True, metric=True).rows
-                 if r.key == feed.COMMAND_PARAM)
-  assert params.get_default_value(feed.COMMAND_PARAM) is True and feed.command_enabled(params)
-  off = row_change(command)
-  assert off.value == 'Off' and owner.apply(replace(off, confirmation=True)) and not feed.command_enabled(params)
   request = replace(row_change(row(True)), confirmation=True)
   cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
   assert row(True).available and not owner.apply(request) and run(True, params, cp)
@@ -352,7 +347,7 @@ def test_parked_setting_and_process_on_any_car(tmp_path, monkeypatch):
 def test_draws_only_for_a_loaded_nav_model(monkeypatch):
   from openpilot.starpilot.navigation import navmapd
   from openpilot.system.manager.process_health import ANCILLARY_PROCESSES
-  for load, expected in ((None, False), (NS(model_id='springbock'), False), (NS(model_id='n16'), True)):
+  for load, expected in ((None, False), (NS(model_id='springbock'), False), (NS(model_id='n16-nav'), True)):
     monkeypatch.setattr(navmapd, 'read_receipt', lambda load=load: load)
     assert navmapd.nav_model_loaded() is expected
   assert 'navmapd' in ANCILLARY_PROCESSES

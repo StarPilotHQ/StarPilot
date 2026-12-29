@@ -5,6 +5,13 @@ from opendbc.car.tesla.values import CAR
 Ecu = CarParams.Ecu
 
 FW_VERSIONS = {
+  CAR.TESLA_MODEL_S_HW3: {
+    (Ecu.eps, 0x730, None): [
+      b'SX_0.0.0 (99),S013.7',
+      b'SX_0.0.0 (99),SR013.7',
+      b'TeM3_SP_XP002p2_0.0.0 (34),SP003.9.2',
+    ],
+  },
   CAR.TESLA_MODEL_S_HW1: {
     (Ecu.eps, 0x730, None): [b'1016704-00-HAA' + b'\x00' * 10, b'\x10\x00A'],
   },

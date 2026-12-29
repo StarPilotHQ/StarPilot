@@ -71,12 +71,50 @@ def test_other_cars_get_route_help(route, car):
   assert select(route) == D.turnRight
 
 
-def test_lane_requests_need_blind_spot_sensors(route):
+def test_blind_spot_sensors_are_read_per_brand(route):
   assert route.owner.has_bsm
   camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
   assert not TurnIntent(route.params, camry.as_reader()).has_bsm
-  assert TurnIntent(route.params, NS(brand='hyundai', enableBsm=True, flags=0)).has_bsm
-  assert not TurnIntent(route.params, NS(brand='hyundai', enableBsm=False, flags=2)).has_bsm
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  from opendbc.car.mazda.interface import CarInterface as Mazda
+  from opendbc.car.mazda.values import CAR as MAZDA
+  ioniq = Hyundai.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  ioniq.flags = int(ToyotaFlags.HAS_BSM)
+  ioniq.deprecated.enableBsm = False
+  assert not TurnIntent(route.params, ioniq.as_reader()).has_bsm
+  ioniq.deprecated.enableBsm = True
+  assert TurnIntent(route.params, ioniq.as_reader()).has_bsm
+  assert TurnIntent(route.params, Mazda.get_non_essential_params(MAZDA.MAZDA_CX5_2022).as_reader()).has_bsm
+  assert not TurnIntent(route.params, None).has_bsm
+
+
+def test_a_car_with_blind_spot_sensors_gets_a_lane_request_only_with_the_switch_on(route):
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  cp = Hyundai.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  cp.deprecated.enableBsm = True
+  route.step.distanceMeters = 200.
+  route.owner = TurnIntent(route.params, cp.as_reader())
+  select(route)
+  assert route.owner.lane_request == 1
+  route.params.put_bool('NavAutoDrive', False, block=True)
+  route.owner = TurnIntent(route.params, cp.as_reader())
+  select(route)
+  assert route.owner.lane_request == 0
+
+
+def test_a_car_without_blind_spot_sensors_gets_a_lane_request_for_the_driver_to_signal(route):
+  camry = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  route.step.distanceMeters = 200.
+  route.owner = TurnIntent(route.params, camry.as_reader())
+  assert not route.owner.has_bsm
+  select(route)
+  assert route.owner.lane_request == 1
+  route.params.put_bool('NavAutoDrive', False, block=True)
+  route.owner = TurnIntent(route.params, camry.as_reader())
+  select(route)
+  assert route.owner.lane_request == 0
 
 
 @pytest.mark.parametrize('side,expected', [('left', D.turnLeft), ('sharpLeft', D.turnLeft), ('right', D.turnRight),
@@ -212,6 +250,18 @@ def test_cue_asks_nothing_once_the_wheel_is_over(route, side, angle):
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) == ('autoLeft' if side == 'left' else 'autoRight')
 
 
+@pytest.mark.parametrize('kind,speed,expected', [('arrive', 6.9, 6.1), ('arrive', 5.8, 5.655), ('arrive', 11.2, 9.694)])
+def test_a_late_arrival_notice_brakes_gently(route, kind, speed, expected):
+  from openpilot.starpilot.navigation import intent
+  route.sm['carControl'].longActive = True
+  route.sm.alive['modelV2'] = False
+  route.cs.vEgo, route.step.distanceMeters = speed, 35.
+  route.step.maneuverType, route.step.maneuverModifier = kind, 'left'
+  route.nav.locationMonoTime = NOW
+  route.nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert intent.cruise_ceiling(route.sm, route.cp, NOW, 15., auto_drive=True, model_guided=False) == pytest.approx(expected, abs=.01)
+
+
 def test_signal_away_from_a_routed_turn_ends_its_slowdown(route, monkeypatch):
   from openpilot.starpilot.navigation import intent
   route.sm['carControl'].longActive = True
@@ -241,15 +291,12 @@ def test_lane_approach(route, kind, speed, distance, expected):
   assert route.owner.lane_request == expected
 
 
-@pytest.mark.parametrize('gate', ['bsm', 'off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
+@pytest.mark.parametrize('gate', ['off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
                                   'stop', 'stale', 'lat', 'noSide'])
 def test_lane_request_gates(armed, route, gate):
   route.cs.vEgo = 27.
   route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'fork', 'slightLeft', 600.
-  if gate == 'bsm':
-    route.cp.flags &= ~int(ToyotaFlags.HAS_BSM)
-    route.owner = TurnIntent(route.params, route.cp.as_reader())
-  elif gate == 'off':
+  if gate == 'off':
     route.params.put_bool('NavAutoDrive', False, block=True)
   elif gate == 'stop':
     route.sm['longitudinalPlan'].shouldStop = True

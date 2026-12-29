@@ -75,6 +75,12 @@ class CAR(Platforms):
     },
   )
 
+  TESLA_MODEL_S_HW3 = TeslaPlatformConfig(
+    [CarDocs("Tesla Model S Raven (HW3, XNOR dual Panda) 2019-20", "All", support_type=SupportType.COMMUNITY, support_link="#community")],
+    CarSpecs(mass=2100., wheelbase=2.960, steerRatio=15.0),
+    {Bus.chassis: 'tesla_can', Bus.party: 'tesla_raven_party', Bus.pt: 'tesla_powertrain', Bus.radar: 'tesla_radar_continental_generated'},
+  )
+
   TESLA_MODEL_S_HW1 = TeslaPlatformConfig(
     [CarDocs("Tesla Model S (with HW1) 2014-16", "All", support_type=SupportType.COMMUNITY, support_link="#community")],
     CarSpecs(mass=2100., wheelbase=2.960, steerRatio=15.0),
@@ -87,7 +93,7 @@ class CAR(Platforms):
   )
 
 FW_QUERY_CONFIG = FwQueryConfig(
-  fw_version_regex=br"(?:.+,[EYX]\d?[A-Z]*\d{3}\.\d+(?:\.\d+)?|1016704-00-HAA\x00{10}|\x10\x00A)",
+  fw_version_regex=br"(?:.+,[EYXS]\d?[A-Z]*\d{3}\.\d+(?:\.\d+)?|1016704-00-HAA\x00{10}|\x10\x00A)",
   requests=[
     Request(
       [StdQueries.TESTER_PRESENT_REQUEST, StdQueries.SUPPLIER_SOFTWARE_VERSION_REQUEST],
@@ -132,6 +138,8 @@ class CarControllerParams:
 class TeslaSafetyFlags(IntFlag):
   LONG_CONTROL = 1
   HW1 = 16
+  RAVEN = 8224
+  RAVEN_POWERTRAIN = 8228
   SCROLL_SPEED_SYNC = 4096  # 2048 is the ordinary AOL word
   COOP_STEERING = 256
   AOL_SCREEN_BUTTON = 512

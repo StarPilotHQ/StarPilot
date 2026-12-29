@@ -5,7 +5,7 @@ from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.starpilot.car.toyota.tests import test_pedal_caller_native as helpers
 
 source_matched_native = helpers.source_matched_native
-WORDS = (0x8049, 0x8249, 0x8449, 0x8649)
+WORDS = (0x8036, 0x8236, 0x8049, 0x8249, 0x8449, 0x8649)
 
 
 class Physical:

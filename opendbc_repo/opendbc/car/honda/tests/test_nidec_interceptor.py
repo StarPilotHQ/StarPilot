@@ -346,3 +346,51 @@ def test_odyssey_coast_pedal_is_continuous(factor):
   assert all(0. <= a - b <= .00376 for a, b in zip(commands[:-1], commands[1:], strict=True))
   assert owner.update(cc, cs, 0., .13, wind, brake_applied=True) == 0.
   assert owner.update(cc, cs, .05, 0., wind) == pytest.approx(.15 + wind * factor * .75)
+
+
+def test_ridgeline_wind_recovers_during_powered_coast():
+  owner = NidecInterceptor(factory(CAR.HONDA_RIDGELINE))
+  owner.set_factors(.808, 4.919)
+  cc = structs.CarControl(longActive=True)
+  cc.actuators.longControlState = "pid"
+  cs = SimpleNamespace(out=SimpleNamespace(vEgo=31., aEgo=0., gasPressed=False, brakePressed=False))
+  wind = .132
+  assert owner.update(cc, cs, 0., 0., wind) == pytest.approx(.37125)
+  cc.actuators.accel = -.36
+  for _ in range(50):
+    assert owner.update(cc, cs, 0., .075, wind) > 0.
+  learned = owner.bosch_wind_factor
+  assert learned == pytest.approx(3.75 / (1. + wind * 4.8 / 5000.) ** 50)
+  assert owner.bosch_gas_factor == .808
+  cs.out.aEgo = -.6
+  owner.update(cc, cs, 0., .075, wind)
+  cs.out.aEgo = 0.
+  assert owner.update(cc, cs, 0., wind, wind) == pytest.approx(0.)
+  assert owner.update(cc, cs, 0., .14, wind) == 0.
+  assert owner.update(cc, cs, 0., .075, wind, brake_applied=True) == 0.
+  for field in ("brakePressed", "gasPressed"):
+    setattr(cs.out, field, True)
+    assert owner.update(cc, cs, .1, 0., wind) == 0.
+    setattr(cs.out, field, False)
+  cc.longActive = False
+  assert owner.update(cc, cs, .1, 0., wind) == 0.
+  assert owner.bosch_wind_factor == learned
+
+
+def test_ridgeline_wind_reset_climbs_within_vehicle_limit():
+  owner = NidecInterceptor(factory(CAR.HONDA_RIDGELINE))
+  cc = structs.CarControl(longActive=True)
+  cc.actuators.longControlState = "pid"
+  cc.actuators.accel = .24
+  cs = SimpleNamespace(out=SimpleNamespace(vEgo=16., aEgo=0., gasPressed=False, brakePressed=False))
+  owner.update(cc, cs, .05, 0., .064)
+  assert owner.bosch_wind_factor > 1.
+  assert owner.bosch_gas_factor > 1.
+  owner.set_factors(1., 3.75)
+  owner.update(cc, cs, .05, 0., .064)
+  assert owner.bosch_wind_factor == 3.75
+  owner.set_factors(1., 5.1)
+  assert owner.bosch_wind_factor == 1.
+  civic = NidecInterceptor(factory(CAR.HONDA_CIVIC))
+  civic.set_factors(1., 4.919)
+  assert civic.bosch_wind_factor == 4.919

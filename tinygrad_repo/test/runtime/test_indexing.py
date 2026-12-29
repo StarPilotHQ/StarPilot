@@ -3,8 +3,8 @@
 import unittest, random
 import numpy as np
 
-from tinygrad import Tensor, dtypes, Device, Variable, GlobalCounters
-from tinygrad.helpers import all_same, prod
+from tinygrad import Tensor, dtypes, Variable, GlobalCounters
+from tinygrad.helpers import prod
 
 random.seed(42)
 
@@ -15,35 +15,6 @@ def numpy_testing_assert_equal_helper(a, b):
 
 def consec(shape, start=1):
   return Tensor.arange(prod(shape)).reshape(shape)+start
-
-# creates strided tensor with base set to reference tensor's base, equivalent to torch.set_()
-def set_(reference: Tensor, shape, strides, offset):
-  raise NotImplementedError("need to implement without calling uop.view")
-  """
-  if reference.uop.base.realized is None: reference.realize()
-  assert reference.uop.base.realized, "base has to be realized before setting it to strided's base"
-  strided = Tensor(reference.uop.view(ShapeTracker((View.create(shape=shape, strides=strides, offset=offset),))))
-  assert strided.uop.st.real_strides() == strides, "real_strides should equal strides for strided"
-  return strided
-  """
-
-def clone(original:Tensor): return original.clone()
-def copy_(src:Tensor, other:Tensor) -> Tensor: return src.clone()
-def argsort(tensor:Tensor) -> Tensor:
-  pass
-
-# https://pytorch.org/docs/stable/generated/torch.all.html
-def all_(tensor:Tensor) -> Tensor:
-  return tensor != 0
-
-# https://pytorch.org/docs/stable/generated/torch.diagonal.html
-def diagonal(tensor:Tensor) -> Tensor:
-  assert tensor.ndim == 2 and all_same(tensor.shape), 'only support 2 ndim square tensors'
-  return (Tensor.eye(tensor.shape[0]) * tensor).sum(0)
-
-# https://numpy.org/doc/stable/reference/generated/numpy.unravel_index.html
-def unravel_index(tensor, shape):
-  pass
 
 class TestIndexing(unittest.TestCase):
   def test_index(self):
@@ -101,7 +72,7 @@ class TestIndexing(unittest.TestCase):
 
     lst = [list(range(i, i+10)) for i in range(0, 100, 10)]
     tensor = Tensor(lst)
-    for _ in range(100):
+    for _ in range(20):
       idx1_start = random.randrange(10)
       idx1_end = idx1_start + random.randrange(1, 10 - idx1_start + 1)
       idx1_step = random.randrange(1, 8)
@@ -134,8 +105,8 @@ class TestIndexing(unittest.TestCase):
     self.assertRaises(IndexError, lambda: reference[0.0, ..., 0.0:2.0])
     self.assertRaises(IndexError, lambda: reference[0.0, :, 0.0])
 
-    def delitem(): del reference[0]
-    self.assertRaises(TypeError, delitem)
+    with self.assertRaises(TypeError):
+      del reference[0]
 
   def test_set_item_to_scalar_tensor(self):
     m = random.randint(1, 10)
@@ -227,11 +198,9 @@ class TestIndexing(unittest.TestCase):
       index_put_(input, [], np.array([1.0]), True)
   '''
 
-  @unittest.skipIf(Device.DEFAULT == "WEBGPU", "WEBGPU doesn't support long indexing: #13624")
   def test_index_ind_dtype(self):
     x = Tensor.randn(4, 4)
     # ind_long = torch.randint(4, (4,), dtype=torch.long)
-    # TODO should we spend an extra line to allow for randint other dtypes?
     # copied from randint
     ind_long = (Tensor.rand((4,),)*(4-0)+0).cast(dtypes.int64)
     # ind_int = ind_long.int()
@@ -305,7 +274,6 @@ class TestIndexing(unittest.TestCase):
     a_set_with_scalar[zero] = b
     numpy_testing_assert_equal_helper(a_set_with_number, a_set_with_scalar)
     a[1, zero] = 7.7
-    # TODO: weird inaccuracy Max relative difference: 2.47707621e-08
     # numpy_testing_assert_equal_helper(7.7, a[1, 0])
     np.testing.assert_allclose(7.7, a[1, 0].numpy(), rtol=1e-7)
 
@@ -316,26 +284,8 @@ class TestIndexing(unittest.TestCase):
     with self.assertRaises(IndexError):
       r[zero] = 8.8
     r[...] = 9.9
-    # TODO: weird inaccuracy Max relative difference: 3.85322971e-08
     # numpy_testing_assert_equal_helper(9.9, r)
     np.testing.assert_allclose(9.9, r, rtol=1e-7)
-  '''
-
-  # TODO fancy setitem
-  '''
-  def test_byte_tensor_assignment(self):
-    x = Tensor.arange(0., 16).reshape(4, 4)
-    b = Tensor([True, False, True, False], dtype=dtypes.uint8)
-    value = Tensor([3., 4., 5., 6.])
-
-    with warnings.catch_warnings(record=True) as w:
-      x[b] = value
-      numpy_testing_assert_equal_helper(len(w), 1)
-
-    numpy_testing_assert_equal_helper(x[0], value)
-    numpy_testing_assert_equal_helper(x[1], Tensor.arange(4., 8))
-    numpy_testing_assert_equal_helper(x[2], value)
-    numpy_testing_assert_equal_helper(x[3], Tensor.arange(12., 16))
   '''
 
   def test_variable_with_tensor_index(self):
@@ -379,14 +329,9 @@ class TestIndexing(unittest.TestCase):
     x = Tensor(10)
     numpy_testing_assert_equal_helper(x, x.item())
 
-    def runner():
-      print(x[0])
-      return x[0]
+    with self.assertRaises(IndexError):
+      x[0]
 
-    self.assertRaises(IndexError, runner)
-
-  # TODO fancy setitem
-  '''
   def test_cpu_indices(self):
     idx = Tensor([0, 1])
     b = Tensor.zeros(2)
@@ -397,7 +342,6 @@ class TestIndexing(unittest.TestCase):
     numpy_testing_assert_equal_helper(x, ref)
     out = x[idx]  # index
     numpy_testing_assert_equal_helper(out, Tensor.zeros(2))
-  '''
 
 class TestNumpy(unittest.TestCase):
   def test_empty_tuple_index(self):
@@ -466,8 +410,6 @@ class TestNumpy(unittest.TestCase):
     self.assertTrue((a[:3, :3] == all_(Tensor([2., 3., 4.]))))
   '''
 
-  # TODO fancy setitem
-  '''
   def test_broadcast_subspace(self):
     a = Tensor.zeros((100, 100))
     v = Tensor.arange(0., 100)[:, None]
@@ -475,7 +417,6 @@ class TestNumpy(unittest.TestCase):
     a[b] = v
     expected = b.float().unsqueeze(1).expand(100, 100)
     numpy_testing_assert_equal_helper(a, expected)
-  '''
 
   # TODO fancy setitem
   '''

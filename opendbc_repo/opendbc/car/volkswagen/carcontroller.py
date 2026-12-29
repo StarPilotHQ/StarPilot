@@ -57,6 +57,7 @@ class CarController(CarControllerBase):
       self.CCS = mqbcan
 
     self.apply_torque_last = 0
+    self.next_aol_ldw_frame = 0
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
@@ -75,7 +76,8 @@ class CarController(CarControllerBase):
     hud_control = CC.hudControl
     can_sends = []
     # The local pedal sample can precede the next controls update by a transmit cycle.
-    mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (CS.out.gasPressed or CS.out.parkingBrake)
+    mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (
+      CS.out.gasPressed or CS.out.parkingBrake or (CS.out.brakePressed and not CS.out.standstill))
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
     lat_active = CC.latActive and not mqb_acc_fault
 
@@ -187,15 +189,20 @@ class CarController(CarControllerBase):
 
     # **** HUD Controls ***************************************************** #
 
-    if self.frame % self.CCP.LDW_STEP == 0:
-      if not mqb_aol or (lat_active and self.apply_torque_last != 0):
-        hud_alert = 0
-        if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
-            not (self.mqb_hud and self.mute_cluster_takeover)):
-          hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
-        can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
-                                                         CS.out.steeringPressed, hud_alert, hud_control))
-
+    # Retry a missed HUD slot on the next owned HCA frame, then resume the normal cadence.
+    ldw_due = self.frame % self.CCP.LDW_STEP == 0
+    if mqb_aol:
+      ldw_due = (lat_active and self.frame % self.CCP.STEER_STEP == 0 and self.apply_torque_last != 0 and
+                 self.frame >= self.next_aol_ldw_frame)
+      if ldw_due:
+        self.next_aol_ldw_frame = self.frame + self.CCP.LDW_STEP
+    if ldw_due:
+      hud_alert = 0
+      if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
+          not (self.mqb_hud and self.mute_cluster_takeover)):
+        hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
+      can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
+                                                       CS.out.steeringPressed, hud_alert, hud_control))
     if hud_control.leadDistanceBars != self.lead_distance_bars_last:
       self.distance_bar_frame = self.frame
 

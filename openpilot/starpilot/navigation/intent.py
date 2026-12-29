@@ -25,6 +25,7 @@ KEEP_DISTANCE_M = 300.
 HIGHWAY_SPEED = 20.
 STOP_LEFT_MPS = 3.  # faster than this after a stop, a new stop request is a new approach
 ARRIVE_MPH = 10.
+ARRIVE_BRAKE = .8
 TURN_KINDS = ('turn', 'end of road')
 OVERRIDE_ARM_NS = 1_000_000_000
 STEER_OVERRIDE_NS = 300_000_000
@@ -178,6 +179,11 @@ def approach_profile(maneuver) -> tuple[float, float]:
   return (.75, 20.) if ordinary else (.45, 8.)
 
 
+def arrive_brake(speed: float, distance: float) -> float:
+  """Gentle braking for the destination, and more only when a late notice needs it."""
+  return max(ARRIVE_BRAKE, (speed ** 2 - (ARRIVE_MPH * CV.MPH_TO_MS) ** 2) / (2. * max(distance, 1.)))
+
+
 def route_side_curvature(model, direction: int) -> float | None:
   """Largest planned curvature toward the route side over the next 4 s, held over two model steps."""
   from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -264,6 +270,8 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
                         auto_drive=auto_drive, model=turn_model, model_guided=model_guided, torque_hold=corolla_routing(CP))
+    if target is not None and kind_of(instruction) == 'arrive' and instruction.maneuverModifier != 'uturn':
+      target = max(target, cs.vEgo - arrive_brake(cs.vEgo, (instruction.distanceMeters if distance is None else distance) - traveled))
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
   hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive and not model_guided and not skip else None
@@ -364,7 +372,7 @@ def turn_cue(sm, CP, now_ns: int, *, turn_initiation: bool = True, auto_drive: b
       if direction and _cue_override.update(maneuver_key(nav), cs, now_ns, direction, True, distance):
         direction = 0
       # The signal cancels itself partway through the turn; nothing is asked of the driver once the wheel is over.
-      turning = cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
+      turning = auto_drive and cs.steeringAngleDeg * -route_direction(instruction) >= ARM_ANGLE_DEG
       if (direction and not turning and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
           not (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
         return 'autoLeft' if direction < 0 else 'autoRight'
@@ -434,17 +442,15 @@ _cue_override = RouteOverride()
 
 class TurnIntent:
   def __init__(self, params=None, cp=None):
-    from opendbc.car.toyota.values import ToyotaFlags
     from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    from openpilot.starpilot.navigation.blind_spot import blind_spot_sensors
     from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
     self.model_y = bool(cp is not None and cp.brand == 'tesla' and cp.carFingerprint == 'TESLA_MODEL_Y')
     self.departure_sample = None
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
     self.auto_drive = TurnInitiationPreference(params, 'NavAutoDrive') if self.steering_capable and params is not None else None
-    toyota = getattr(cp, 'brand', None) == 'toyota'
-    self.has_bsm = bool(cp is not None and getattr(cp, 'enableBsm', toyota) and
-                        (not toyota or getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM))
+    self.has_bsm = blind_spot_sensors(cp)
     self.lane_request = 0
     self.approach_direction = 0
     self.approach_turn = False
@@ -543,7 +549,7 @@ class TurnIntent:
     if (self.held_for_stop(sm, nav, now_ns, model_stop, on_route=True) or stop_ahead or self.override.cancelled or
         not sm['carControl'].latActive or cs.standstill or cs.vEgo <= 0 or (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
       return current_desire
-    if self.has_bsm and distance > max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M):
+    if distance > max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M):
       self.lane_request = direction
     if current_desire != log.Desire.none:
       return current_desire

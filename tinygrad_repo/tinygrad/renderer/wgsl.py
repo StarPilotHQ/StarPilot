@@ -1,3 +1,4 @@
+import math
 from tinygrad.dtype import DType, dtypes, truncate, AddrSpace
 from tinygrad.uop.ops import UOp, Ops, PatternMatcher, UPat
 from tinygrad.renderer.cstyle import CStyleLanguage, base_rewrite, pm_narrow_uint
@@ -59,7 +60,7 @@ class WGSLRenderer(CStyleLanguage):
   code_for_workitem = {"g": lambda x: f"i32(gindex.{'xyz'[int(x)]})", "l": lambda x: f"i32(lindex.{'xyz'[int(x)]})"}
   extra_matcher = pm_narrow_uint + wgsl_matcher
   supports_float4 = False
-  barrier = "workgroupBarrier();"
+  barrier = {**CStyleLanguage.barrier, None: "workgroupBarrier();"}
   code_for_op = {**CStyleLanguage.code_for_op, Ops.WHERE: lambda a,b,c,dtype: f"select({c},{b},{a})"}
   nan = "nan()"
   type_map = { dtypes.float: "f32", dtypes.uchar: "u32", dtypes.ushort: "u32", dtypes.short: "i32",
@@ -72,6 +73,9 @@ class WGSLRenderer(CStyleLanguage):
     (UPat.cvar("c").cast((dtypes.uchar, dtypes.ushort, dtypes.uint32)), lambda c: f"{c.val&0xFFFFFFFF}u"),
     # a negative const must state its type: contextual conversion of a bare abstract int rejects it in a u32 position
     (UPat.cvar("c").cast(dtypes.int32, name="x"), lambda ctx,x,c: f"i32({v})" if (v:=truncate[x.dtype](c.val)) < 0 else f"{v}"),
+    # tint drops the sign of a -0.0 literal
+    (UPat.cvar("c").cast((dtypes.float, dtypes.half), name="x"), lambda ctx,x,c:
+     f"{ctx.type_map[x.dtype]}(bitcast<f32>(0x80000000u))" if c.val == 0 and math.copysign(1, c.val) < 0 else None),
     (UPat(Ops.BUFFER, name="x"), lambda ctx,x:
      f"var{'<workgroup>' if x.addrspace == AddrSpace.LOCAL else ''} {ctx[x]}: array<{ctx.buf_map(x)},{_packed_size(x)}>;"),
     (UPat(Ops.BITCAST, dtype=dtypes.half, name="x", src=(UPat(dtype=(dtypes.short, dtypes.ushort, dtypes.uint32),),)),

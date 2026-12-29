@@ -1,5 +1,5 @@
 from opendbc.car.hyundai import escc
-from opendbc.car.hyundai.generic_hda2_startup import carnival_long
+from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
@@ -813,6 +813,8 @@ class CarState(CarStateBase):
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
     if CP.deprecated.enableBsm and self.optional_rear_bsm:
       msgs.append(("ADAS_CMD_50_50ms", math.nan))
+    elif CP.deprecated.enableBsm and CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and carnival_local_can(CP):
+      msgs.append(("ADAS_CMD_50_50ms", 20))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
     if CP.flags & HyundaiFlags.EV:
@@ -840,7 +842,8 @@ class CarState(CarStateBase):
     elif not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING and CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CARNIVAL_ALT_RESUME:
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_aol_qualified
-    if stock_aol_qualified(CP):
+    if stock_aol_qualified(CP) or (CP.carFingerprint == CAR.KIA_SORENTO_2024 and CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and
+                                   CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       msgs = [(name, frequency) for name, frequency in msgs if name != "CRUISE_BUTTONS_ALT"]
       msgs.append(("CRUISE_BUTTONS_ALT", 50 if CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS else math.nan))
     if CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING:

@@ -1,4 +1,4 @@
-"""Focused current EPS73 joins: physical source refusal/recovery and AOL OFF."""
+"""Focused current EPS54 joins: physical source refusal/recovery and AOL OFF."""
 import pytest
 from opendbc.car import Bus
 from opendbc.car.toyota import prius_advert_filter, prius_retrofit_advert as owner
@@ -39,7 +39,7 @@ def test_eps73_current_source_refusal_recovery_and_ordinary(stock,fault,host_hea
     parser=host.CI.can_parsers[Bus.pt]
     assert isinstance(parser,prius_advert_filter.PriusAdvertCANParser)
     assert 'SDSU' not in parser.vl and 0x2FF not in parser.message_states
-    assert host.CI.CS.eps_torque_scale==.73 and owner.configured(host.CP)
+    assert host.CI.CS.eps_torque_scale==.54 and owner.configured(host.CP)
     if fault!='ordinary-aol-off' and 301<=tick<308:
       assert not cc.latActive and not cc.longActive and safety.aol_get_permission_mask()==0
     if tick>=480 or fault=='ordinary-aol-off' and tick>=220:

@@ -28,8 +28,6 @@ class InvalidType:
   def __new__(cls):
     if cls._instance is None: cls._instance = object.__new__(cls)
     return cls._instance
-  def __eq__(self, other): return self is other if isinstance(other, InvalidType) else NotImplemented  # foreign types get the reflected eq
-  def __hash__(self): return id(self)
   def __repr__(self): return "Invalid"
   def __reduce__(self): return (InvalidType, ())  # unpickle returns the singleton
   def __format__(self, spec): return "Invalid"
@@ -89,6 +87,7 @@ class DType(metaclass=DTypeMetaClass):
       return ConstFloat(truncate.get(self, float)(float(val)))
     # int is the default
     return bool(val) if dtypes.is_bool(self) else int(val)
+  def is_pos_zero(self, val:ConstType) -> bool: return val == 0 and math.copysign(1, self.const(val)) > 0
 
 
 class DTypes:
@@ -280,7 +279,7 @@ def fp8_to_float(x: int, dtype: DType) -> float:
   val = (mantissa / (mant_max + 1)) * 2 ** (1 - bias) if exp == 0 else (1 + mantissa / (mant_max + 1)) * 2 ** (exp - bias)
   return -val if sign else val
 
-def storage_fmt_for_dtype(dtype:DType): return 'H' if dtype == dtypes.bfloat16 else 'B' if dtype in dtypes.fp8s else dtype.fmt
+def storage_fmt_for_dtype(dtype:DType): return 'H' if dtype == dtypes.bfloat16 else 'B' if dtype in dtypes.fp8s+(dtypes.bool,) else dtype.fmt
 
 def to_storage_scalar(x, dtype:DType):
   if dtype == dtypes.half: return float_to_fp16(x)
@@ -291,6 +290,7 @@ def to_storage_scalar(x, dtype:DType):
 def from_storage_scalar(x, dtype:DType):
   if dtype == dtypes.bfloat16: return struct.unpack('f', struct.pack('I', (x & 0xFFFF) << 16))[0]
   if dtype in dtypes.fp8s: return fp8_to_float(int(x), dtype)
+  if dtype == dtypes.bool: return bool(x)
   return x
 
 truncate: dict[DType, Callable] = {dtypes.bool: bool,

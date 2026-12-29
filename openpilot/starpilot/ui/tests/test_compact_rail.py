@@ -124,3 +124,51 @@ def test_moved_stack_uses_nearest_edge_and_tracks_taps(x):
   assert m.personality_target((0, 0, 0, 0)) == (x, 146, x + 60, 226)
   m.update(state, 'green', 'chill', 6)
   assert m.personality_target((0, 0, 0, 0)) is None
+
+
+def test_starboard_surfaces_preserve_rail_and_fade(monkeypatch):
+  from types import SimpleNamespace
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, rl
+  from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert
+  from openpilot.starpilot.ui.umbra import menu_theme
+
+  state = drive()
+  palette = {"cardFill": "#072B31ED", "cardBorder": "#56F3D3CB"}
+  state.customization["palette"].update(palette)
+  layer = {"starboard": [{"palette": palette}]}
+  monkeypatch.setattr(menu_theme, "panels", None)
+  monkeypatch.setattr(menu_theme, "active", lambda root: layer)
+  menu_theme.update_panels(state.customization)
+  assert menu_theme.panels[:2] == ((7, 43, 49), (86, 243, 211))
+  fill, edge = Mock(), Mock()
+  monkeypatch.setattr(rl, "draw_rectangle_rounded", fill)
+  monkeypatch.setattr(rl, "draw_rectangle_rounded_lines_ex", edge)
+  monkeypatch.setattr(rl, "draw_circle_gradient", Mock())
+  monkeypatch.setattr(rl, "draw_line", Mock())
+  rail = SimpleNamespace(stack=(467, 15), slide_x=0, tucked=False)
+  for alert in (OnroadAlert(critical=True), OnroadAlert(size=AlertSize.FULL)):
+    MiciSidebarWidgets.background(rail, replace(state, alert=alert))
+  fill.assert_not_called()
+  MiciSidebarWidgets.background(rail, state)
+  fill.assert_called_once()
+  assert fill.call_args.args[0].width == 46
+  assert fill.call_args.args[-1].a == 214
+  rail.stack, rail.slide_x = (40, 20), -6
+  MiciSidebarWidgets.background(rail, state)
+  rect = fill.call_args.args[0]
+  assert (rect.x, rect.y, rect.width, rect.height) == (41, 20, 46, 210)
+  edge.assert_not_called()
+  hud = SimpleNamespace(fonts=Mock(), _set_speed_opacity=lambda *_: .5)
+  hud.fonts.measure.return_value.width = 80
+  CompactHudRenderer.render_max_speed(hud, state)
+  assert fill.call_args.args[-1].a == 102
+  edge.assert_called_once()
+  hud._set_speed_opacity = lambda *_: 0
+  CompactHudRenderer.render_max_speed(hud, state)
+  edge.assert_called_once()
+  layer["starboard"] = [{"widgetColors": {}}]
+  menu_theme.update_panels(state.customization)
+  assert menu_theme.panels is None
+  MiciSidebarWidgets.background(rail, state)
+  edge.assert_called_once()

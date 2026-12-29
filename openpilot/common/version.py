@@ -101,9 +101,18 @@ class BuildMetadata:
 
   @property
   def standard_startup(self) -> bool:
-    starpilot_origins = ('github.com/starpilothq/starpilot', 'github.com/firestar5683/starpilot', 'gitlab.com/starpilothq/starpilot')
-    if self.openpilot.git_normalized_origin.lower() in starpilot_origins:
-      return self.channel in ('stable', 'StarPilot', 'Dom', 'testing')
+    # The startup reminder is independent of release trust and update eligibility.
+    if self.channel == 'stable':
+      return True
+
+    from openpilot.starpilot.software.update_sources import official_origin
+
+    origin = self.openpilot.git_origin
+    # Packaged build metadata may already contain the normalized host/path.
+    if origin.lower().startswith(('github.com/', 'gitlab.com/')):
+      origin = 'https://' + origin
+    if official_origin(origin):
+      return self.channel in ('StarPilot', 'Dom', 'testing')
     return self.openpilot.comma_remote and self.tested_channel
 
   @property
@@ -140,6 +149,12 @@ def build_metadata_from_dict(build_metadata: dict) -> BuildMetadata:
 
 
 def get_build_metadata(path: str = BASEDIR) -> BuildMetadata:
+  release = os.environ.get("STARPILOT_ZEROG_RELEASE")
+  if release and path == BASEDIR and release != BASEDIR:
+    metadata = get_build_metadata(release)
+    metadata.openpilot.is_dirty = True
+    metadata.openpilot.build_style = "zerog"
+    return metadata
   build_metadata_path = pathlib.Path(path) / BUILD_METADATA_FILENAME
 
   if build_metadata_path.exists():
