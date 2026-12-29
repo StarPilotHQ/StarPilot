@@ -11,7 +11,9 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.starpilot.ui import software_fills
 from openpilot.starpilot.ui.presentation import Profile
+from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.startup import select_ui
 from openpilot.starpilot.ui.wheel_input import poll_screen_off_wheel
 
@@ -63,6 +65,8 @@ def main():
   selection = select_ui(Profile.LARGE if BIG_UI else Profile.COMPACT, os.environ)
   print(f"UI: {'StarPilot' if selection.custom else 'upstream'} selected ({selection.reason})", file=sys.stderr, flush=True)
   star_ui = selection.custom
+  if BIG_UI and getattr(getattr(rl, "cpu", None), "software", False):
+    software_fills.install(rl)
   gui_app.init_window("UI")
   if star_ui:
     from openpilot.starpilot.ui.runtime_app import StarMainLayout, StarMiciMainLayout

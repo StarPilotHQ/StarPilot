@@ -280,11 +280,11 @@ class DrawUpdates(dict):
 
 
 class Compositor:
-  def __init__(self, profile: str, width: int, height: int, *, nv12: bool, wide: bool, cabin: bool):
-    from openpilot.starpilot.system.starport.headless_egl import HeadlessContext, FrameReadback
-    from openpilot.starpilot.system.starport import gpu_nv12
+  def __init__(self, profile: str, width: int, height: int, *, wide: bool, cabin: bool):
+    from openpilot.starpilot.replay.software_render import SoftwareContext, SoftwareReadback
+    from openpilot.starpilot.ui import software_fills
     self.resources = ExitStack()
-    self.context = HeadlessContext(width, height)
+    self.context = SoftwareContext(width, height)
     self.resources.callback(self.context.close)
     try:
       from openpilot.starpilot.ui.raylib import rl
@@ -292,6 +292,8 @@ class Compositor:
       from openpilot.selfdrive.ui.ui_state import ui_state
       from openpilot.starpilot.ui.presentation import BitmapFonts, Profile, default_font_directory, shared_gui_fonts
       from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter
+      if rl.cpu.software:
+        software_fills.install(rl)
       self.rl, self.gui, self.ui = rl, gui_app, ui_state
       self.wide, self.cabin = wide, cabin
       self.wall_minus_mono_ns = None
@@ -334,16 +336,7 @@ class Compositor:
       if not self.content.id:
         raise RuntimeError('Replay content target unavailable')
       self.resources.callback(rl.unload_render_texture, self.content)
-      self.converter = gpu_nv12.Nv12Converter(width, height, compose=True) if nv12 else None
-      if self.converter is not None:
-        self.resources.callback(self.converter.close)
-      self.output = None if nv12 else rl.load_render_texture(width, height)
-      if self.output is not None:
-        if not self.output.id:
-          raise RuntimeError('Replay RGBA target unavailable')
-        self.resources.callback(rl.unload_render_texture, self.output)
-      self.readback = FrameReadback(width * height * (3 if nv12 else 8) // 2, asynchronous=True)
-      self.resources.callback(self.readback.close)
+      self.readback = SoftwareReadback(width, height)
       self.meta: tuple[int, float, int] | None = None
       self.epoch = None
       self.last_route_frame = None
@@ -556,7 +549,6 @@ class Compositor:
     if sample is None or sample.now_ns is None:
       return False
     key = epoch, sample.now_ns
-    from openpilot.starpilot.system.starport import gpu_nv12
     from openpilot.starpilot.ui.shell import ShellMode
     rl = self.rl
     self.context.begin_frame(cast(int, sample.now_ns) / 1e9)
@@ -578,12 +570,7 @@ class Compositor:
       rl.end_texture_mode()
     if not self.primary_ready:
       return False
-    if self.output is not None:
-      gpu_nv12.compose_rgba(self.content.texture, self.output, 0, 0)
-      regions = [(self.output.id, self.width, self.height, 0)]
-    else:
-      regions = self.converter.convert(self.content.texture)
-    self.readback.start(regions)
+    self.readback.start(self.content)
     self.meta = epoch, position, now_ns
     self.last_route_frame = key
     self.gui._frame += 1
@@ -591,7 +578,7 @@ class Compositor:
 
   @contextmanager
   def finish(self):
-    if not self.readback.pending or not self.readback.ready():
+    if not self.readback.pending:
       yield None
       return
     try:
@@ -633,7 +620,7 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
   with ExitStack() as resources:
     engine = Engine(route_id, data_dir, wide=wide, cabin=cabin, start_segment=start_segment, preload_seek=not export_budget)
     resources.callback(engine.close)
-    core = Compositor(profile, width, height, nv12=target == 'web', wide=wide, cabin=cabin)
+    core = Compositor(profile, width, height, wide=wide, cabin=cabin)
     resources.callback(core.close)
     def commands():
       try:
@@ -671,8 +658,6 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
       from openpilot.starpilot.system.starport.hw_encoder import HardwareH264Encoder
       from openpilot.starpilot.replay.export import BITRATE_KBPS
       encoder = HardwareH264Encoder(width, height, bitrate_kbps=BITRATE_KBPS)
-      if not encoder.supports_nv12:
-        raise RuntimeError('Replay requires the existing NV12 hardware encoder ABI')
       resources.callback(encoder.close)
       if not export_budget:
         # Playback fragments are bounded and disposable; avoid flash writeback stalls.
@@ -718,13 +703,13 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
               publisher.publish(pixels, epoch=epoch, position=position, captured_ns=captured_ns)
             elif export_budget:
               if exporter is not None and encoder is not None:
-                packet, keyframe = encoder.encode_nv12(pixels, keyframe=not exporter.seen or epoch != published_epoch or exporter.frames % 10 == 0)
+                packet, keyframe = encoder.encode_rgba(pixels, keyframe=not exporter.seen or epoch != published_epoch or exporter.frames % 10 == 0)
                 exporter.frame(packet, position=position, keyframe=keyframe)
                 published_epoch, published_at = epoch, captured_ns / 1e9
             elif media is not None and encoder is not None:
               new_epoch = epoch != media.epoch
               pts_us, keyframe = timeline.next(epoch, captured_ns)
-              packet, actual_keyframe = encoder.encode_nv12(pixels, keyframe=keyframe)
+              packet, actual_keyframe = encoder.encode_rgba(pixels, keyframe=keyframe)
               if new_epoch:
                 if mux is not None:
                   mux.close()

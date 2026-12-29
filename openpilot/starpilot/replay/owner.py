@@ -28,7 +28,6 @@ import uuid
 from openpilot.starpilot.replay.client import MAX_REQUEST, MAX_RESPONSE, MAX_WORKER_STATUS, encode, parse, receive, replay_root
 from openpilot.starpilot.replay.export import BITRATE_KBPS, EXPORT_TTL, MAX_EXPORT_BYTES, disk_budget
 from openpilot.starpilot.replay.timeline import file_identity, read_page
-from openpilot.starpilot.ui.native.renderer import FORCE_ENV
 from openpilot.tools.replay.display_clock import RECORD
 
 
@@ -682,7 +681,7 @@ class ReplayOwner:
       env.update(OPENPILOT_PREFIX=prefix, PARAMS_ROOT=str(directory / 'params'), COMMA_CACHE=str(directory / 'cache'),
                  SP_REPLAY_CONTEXT='1', SP_REPLAY_CLOCK_PATH=str(ipc / 'display-clock'), STARPILOT_PROJECTION_READ_ONLY='1',
                  STARPILOT_GALAXY_DISABLE='1', STARPILOT_CLOUD_DISABLED='1', BIG='1' if self.profile == 'large' else '0',
-                 DISABLE_COLOR_CORRECTION='1', **{FORCE_ENV: '1'})
+                 DISABLE_COLOR_CORRECTION='1')
       command = [sys.executable, '-m', 'openpilot.starpilot.replay.render', '--session-dir', str(directory),
                  '--route-id', route_id, '--data-dir', str(self.catalog.root), '--target', target, '--profile', self.profile]
       if segment is not None:

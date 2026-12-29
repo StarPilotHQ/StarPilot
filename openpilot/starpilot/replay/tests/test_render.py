@@ -125,8 +125,6 @@ def test_recorded_camera_preview_does_not_require_initial_device_state(frame_rea
   core.profile = Profile.LARGE
   core.view = Mock()
   core.view.render.side_effect = lambda state: setattr(core, 'primary_ready', state.camera_available)
-  core.output = None
-  core.converter = Mock()
   core.readback = Mock()
   assert core.draw(2, 0, 9_000_000_000) is frame_ready
   if not frame_ready:
@@ -180,8 +178,7 @@ def draw_core(request):
   core.rl, core.content = Mock(), Mock()
   core.gui = SimpleNamespace(_render_prepare=[Mock()], _frame=0)
   core.scale = 1
-  core.view, core.converter, core.readback = Mock(), Mock(), Mock()
-  core.output = None
+  core.view, core.readback = Mock(), Mock()
 
   def paint(*args, **kwargs):
     assert kwargs['poll_camera'] is False
@@ -1023,8 +1020,8 @@ def test_web_delivery_times_packets_and_flushes_pause_end_and_stall(tmp_path, mo
                                                if step[0] in delivered else None)
   core.draw.return_value = True
   monkeypatch.setattr(render, 'Compositor', lambda *args, **kwargs: core)
-  encoder = Mock(supports_nv12=True)
-  encoder.encode_nv12.side_effect = lambda pixels, keyframe: (b'packet', keyframe)
+  encoder = Mock()
+  encoder.encode_rgba.side_effect = lambda pixels, keyframe: (b'packet', keyframe)
   monkeypatch.setattr('openpilot.starpilot.system.starport.hw_encoder.HardwareH264Encoder', lambda *args, **kwargs: encoder)
   muxes = []
   def new_mux(*args):
