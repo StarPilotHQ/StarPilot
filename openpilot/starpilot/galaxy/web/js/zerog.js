@@ -253,7 +253,7 @@ export const ZeroGPage = {
         if (!this.state.local || !this.$refs.pat) return
         const token = this.$refs.pat.value.trim()
         this.$refs.pat.value = ""
-        if (ref.includes("#zerog=")) { this.error = "Enter the private repo as owner/repo@branch."; return }
+        if (ref.includes("#zerog=")) { this.error = "Enter the private repo as owner/repo or owner/repo@branch."; return }
         return this.run("inspect", {host: this.host, ref, token})
       }
       if (!ref.includes("#zerog=")) return this.run("inspect", {host: this.host, ref})
@@ -378,7 +378,8 @@ export const ZeroGPage = {
         }
         if (action === "inspect") {
           if (args.shared && args.commit !== data.source.commit) throw new Error("This branch has changed. Ask for a new package link.")
-          this.pending = { action: "add", args, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
+          const ref = data.source.project + "@" + data.source.branch
+          this.pending = { action: "add", args: { ...args, host: data.source.host, ref }, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
             access: this.owner(data.source, data.source.commit), trusted: false }
           return
         }
@@ -456,7 +457,7 @@ export const ZeroGPage = {
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
           <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="if(host!==item) privateRepo=false;host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
-          <label>Username, username/branch, repo URL or package link<input required maxlength="680" v-model="refText" class="gx-field" placeholder="firestar5683/main" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label>Username, owner/repo, repo URL or package link<input required maxlength="680" v-model="refText" class="gx-field" placeholder="firestar5683/ZeroG" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label v-if="state.local"><input type="checkbox" v-model="privateRepo"> Private repository</label>
           <p v-else>Connect directly to Galaxy to add a private repo.</p>
           <template v-if="privateRepo && state.local">
@@ -465,8 +466,8 @@ export const ZeroGPage = {
             <p>{{host==='github'?'Select just this repo and grant Contents read access.':'Use read_api. Prefer a project token for just this repo.'}} Galaxy remembers the token for this session only. The catalog and installed files stay on the device.</p>
           </template>
           <div class="zg-row"><button class="gx-btn" :disabled="locked || !refText.trim()">Find packages</button>
-          <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/main'">Use Firestar’s repo</button></div>
-          <p>Only add repos from people you trust. For a beta branch, enter username/beta and turn on Show betas in Browse.</p>
+          <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/ZeroG@main'">Use Firestar’s repo</button></div>
+          <p>Only add repos from people you trust. Use owner/repo@branch to pick a branch. For betas, turn on Show betas in Browse.</p>
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
         <div class="zg-head zg-wrap"><h2>Your sources</h2>

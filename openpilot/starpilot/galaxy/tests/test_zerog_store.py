@@ -72,7 +72,7 @@ class TestZeroGStore(TestCase):
   def test_reviewed_package_overlays_manual_repo_without_trusting_other_packages(self):
     head = "a" * 40
     index = {"format": 1, "name": "Test", "modules": [dict(self.pkg, version="2.0.0"), dict(self.pkg, id="other")]}
-    get = mock.Mock(side_effect=[zg.encode({"commit": {"id": head}}), zg.encode(index)])
+    get = mock.Mock(side_effect=[zg.NotFound("No such repo"), zg.encode({"commit": {"id": head}}), zg.encode(index)])
     self.page("add", host="gitlab", ref="someone/main", trust=f"gitlab.com/someone/ZeroG@{head}#", get=get)
     self.fetch.return_value = self.release(1)
     source, = self.page("refreshStore")["sources"]

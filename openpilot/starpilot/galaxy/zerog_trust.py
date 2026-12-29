@@ -88,8 +88,8 @@ def main():
 
   if args.action == "inspect":
     if not args.host or not args.source:
-      parser.error("Specify a host and username/branch or owner/repo@branch")
-    source = zg.resolve_source(*zg.source_ref(args.host, args.source), get)
+      parser.error("Specify a host and a username, owner/repo or owner/repo@branch")
+    source = zg.resolve_source(*zg.public_ref(args.host, args.source, get), get)
     modules = zg.decode(get(zg.raw_url(source, "zerog.json"), 256 * 1024))["modules"]
     source.pop("id")
     source["packages"] = {m["id"]: {"version": m["version"], "sha256": zg.digest(zg.encode(m))} for m in modules}

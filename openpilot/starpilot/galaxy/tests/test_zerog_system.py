@@ -134,7 +134,7 @@ class TestSystemPackage(TestCase):
 
     self.owner = "github.com/local/ZeroG@" + "a" * 40 + "#"
     self.page = lambda payload=None: zg.manage(payload, lambda: True, lambda: None, self.root, fetch=fetch, local=True)
-    result = self.page({"action": "add", "host": "github", "ref": "local/main", "revision": self.page()["revision"], "trust": self.owner})
+    result = self.page({"action": "add", "host": "github", "ref": "local/ZeroG@main", "revision": self.page()["revision"], "trust": self.owner})
     self.catalog = result["sources"][-1]
 
   def change(self, action, module, **kwargs):

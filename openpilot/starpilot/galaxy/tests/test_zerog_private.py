@@ -12,10 +12,10 @@ SECRET = "local-test-value"
 COMMIT = "a" * 40
 
 
-@pytest.mark.parametrize("host, project", [("github", "owner/ZeroG"), ("gitlab", "team/test/ZeroG")])
+@pytest.mark.parametrize("host, project", [("github", "owner/custom-repo"), ("gitlab", "team/test/ZeroG")])
 def test_private_install(tmp_path, host, project):
   github = host == "github"
-  api = "https://api.github.com/repos/owner/ZeroG" if github else "https://gitlab.com/api/v4/projects/team%2Ftest%2FZeroG"
+  api = "https://api.github.com/repos/owner/custom-repo" if github else "https://gitlab.com/api/v4/projects/team%2Ftest%2FZeroG"
   branch = api + ("/branches/" if github else "/repository/branches/") + "test%2Fone"
   auth = {"Authorization": "Bearer " + SECRET} if github else {"PRIVATE-TOKEN": SECRET}
   theme = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
@@ -51,13 +51,14 @@ def test_private_install(tmp_path, host, project):
       return request(dict(action=action, revision=state["revision"], **kwargs))
     return state
 
-  args = {"host": host, "ref": project + "@", "token": SECRET}
+  args = {"host": host, "ref": project, "token": SECRET}
   with pytest.raises(zg.Invalid, match="directly"):
     manage("inspect", **args, local=False)
   with pytest.raises(zg.Invalid, match="same provider"):
     manage("inspect", host="gitlab" if github else "github", ref=f"https://{host}.com/{project}", token=SECRET)
   assert not calls
   source = manage("inspect", **args)["source"]
+  assert source == manage("inspect", **{**args, "ref": project + "@"})["source"]
   assert not session
   sid = source["id"]
   trust = f"{host}.com/{project}@{COMMIT}#"
@@ -82,6 +83,19 @@ def test_private_install(tmp_path, host, project):
   manage("uninstall", source=sid, id="test")
   manage("remove", source=sid)
   assert not session
+
+
+def test_private_shorthand_never_probes_another_repo(tmp_path, monkeypatch):
+  api = "https://api.github.com/repos/owner/custom-repo"
+  opener = Mock()
+  opener.open.side_effect = HTTPError(api, 404, SECRET, {}, None)
+  monkeypatch.setattr(zg, "build_opener", lambda policy: opener)
+  def manage(payload=None):
+    return zg.manage(payload, lambda: True, lambda: None, tmp_path, local=True, tokens={})
+  with pytest.raises(zg.Invalid, match="Private repository returned HTTP 404"):
+    manage({"action": "inspect", "revision": manage()["revision"], "host": "github", "ref": "owner/custom-repo", "token": SECRET})
+  opener.open.assert_called_once()
+  assert opener.open.call_args.args[0].full_url == api
 
 
 def test_credential_scope_and_redaction(monkeypatch):

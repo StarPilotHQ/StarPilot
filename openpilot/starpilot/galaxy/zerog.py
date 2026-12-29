@@ -34,6 +34,10 @@ class Invalid(ValueError):
   pass
 
 
+class NotFound(Invalid):
+  pass
+
+
 def require(ok, message="Invalid ZeroG package"):
   if not ok:
     raise Invalid(message)
@@ -74,11 +78,13 @@ def source_ref(host, ref):
     project = project.removesuffix(".git")
   elif "@" in ref:
     project, branch = ref.split("@", 1)
+  elif ref.count("/") == 1 or (host == "gitlab" and "/" in ref):
+    project = ref.removesuffix(".git")
   else:
     owner, _, branch = ref.partition("/")
     project = owner + "/ZeroG"
   require(not project.lower().endswith(".git") and host in ("github", "gitlab") and 2 <= len(project.split("/")) <= (2 if host == "github" else 6) and
-          all(re.fullmatch(SLUG, part) for part in project.split("/")), "Use username/branch or owner/repo@branch")
+          all(re.fullmatch(SLUG, part) for part in project.split("/")), "Use a username, owner/repo or owner/repo@branch")
   require(not branch or all(re.fullmatch(SLUG, part) for part in branch.split("/")), "Invalid branch")
   return host, project, branch
 
@@ -106,7 +112,8 @@ def download(url, limit, allowed, deadline, *, headers=None, connection=None):
   except HTTPError as e:
     if headers:
       raise Invalid(f"Private repository returned HTTP {e.code}. Check the repo, branch, token access and zerog.json.") from None
-    raise Invalid(f"Repository returned HTTP {e.code}. Check the repo, branch and zerog.json.") from None
+    error = NotFound if e.code == 404 else Invalid
+    raise error(f"Repository returned HTTP {e.code}. Check the repo, branch and zerog.json.") from None
   except (OSError, URLError) as e:
     raise Invalid("Could not reach the repository. Check the connection.") from e
 
@@ -351,12 +358,29 @@ def with_previews(source, get):
   return source
 
 
+def default_branch(host, project, get):
+  branch = label(decode(get(repo_api(host, project), 65536))["default_branch"])
+  source_ref(host, f"{project}@{branch}")
+  return branch
+
+
+def public_ref(host, ref, get):
+  host, project, branch = source_ref(host, ref)
+  # Older Galaxy versions used owner/branch for owner/ZeroG. Only a missing public repo is ambiguous.
+  if project == ref.strip() and not project.endswith("/ZeroG"):
+    try:
+      branch = default_branch(host, project, get)
+    except NotFound:
+      owner, branch = project.split("/", 1)
+      project = owner + "/ZeroG"
+  return host, project, branch
+
+
 def resolve_source(host, project, branch, get):
   github = host == "github"
   api = repo_api(host, project)
   if not branch:
-    branch = label(decode(get(api, 65536))["default_branch"])
-    source_ref(host, f"{project}@{branch}")
+    branch = default_branch(host, project, get)
   ref = quote(branch, safe="")
   data = decode(get(f"{api}/branches/{ref}" if github else f"{api}/repository/branches/{ref}", 131072))
   commit = data["commit"]["sha" if github else "id"]
@@ -776,11 +800,12 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         if action == "import":
           updated = development().catalog()
         elif action != "refresh":
-          spec = source_ref(payload["host"], payload["ref"])
-          auth = None
           if "token" in payload:
+            spec = source_ref(payload["host"], payload["ref"])
             require(spec[0] == payload["host"], "Select the same provider as the repository URL.")
             auth = spec[0], spec[1], payload["token"]
+          else:
+            spec = public_ref(payload["host"], payload["ref"], get)
         else:
           old = lookup(sources, payload["source"])
           require(old["host"] != "local", "Review the new upload under Sources.")

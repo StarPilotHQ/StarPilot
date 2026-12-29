@@ -11,6 +11,27 @@ function page() {
   return vm
 }
 
+test("Confirm adds the exact repository and branch shown during review", async () => {
+  const vm = page()
+  const source = { host: "github", project: "owner/custom-repo", branch: "release/one", commit: "a".repeat(40) }
+  vm.refText = " owner/custom-repo "
+  vm.requestState = async (action, args) => {
+    assert.equal(action, "inspect")
+    assert.equal(args.ref, source.project)
+    return { source }
+  }
+  await vm.find()
+  assert.equal(vm.pending.access.repo, "github.com/" + source.project)
+  assert.equal(vm.pending.trusted, false)
+  vm.pending.trusted = true
+  vm.run = (action, args) => {
+    assert.equal(action, "add")
+    assert.equal(args.ref, "owner/custom-repo@release/one")
+    assert.equal(args.trust, "github.com/owner/custom-repo@" + source.commit + "#")
+  }
+  vm.confirm()
+})
+
 test("Leaving the page stops a batch before the next source", async t => {
   const vm = page()
   let release
