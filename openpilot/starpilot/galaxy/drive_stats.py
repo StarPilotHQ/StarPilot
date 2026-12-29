@@ -16,6 +16,7 @@ import time
 
 from openpilot.starpilot.galaxy.drive_history import DriveHistory, MAX_ROOT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE
 from openpilot.starpilot.galaxy.drive_analysis import ANALYSIS_VERSION, recording_inventory
+from openpilot.starpilot.galaxy.live_drives import FILE_NAME as LIVE_FILE_NAME, merge as merge_live, read_live
 from openpilot.starpilot.storage import galaxy_storage_root
 
 SOURCE_LIMITATIONS = frozenset({'Route has no observed duration', 'End of route was not recorded',
@@ -149,6 +150,8 @@ def _personal_records(drives: list[dict], zone: tzinfo) -> list[dict]:
     weekly[day - timedelta(days=day.weekday())] += drive['distanceMeters']
     if drive.get('distractedMoments') == 0:
       undistracted.append(drive)
+    if drive.get('unresponsiveMoments') is None:
+      continue  # Unknown attention neither extends nor ends the streak.
     clean = drive.get('unresponsiveMoments') == 0
     if clean:
       clean_streak += 1
@@ -571,6 +574,9 @@ class DriveStatsOwner:
       return {identifier: self._records[identifier]['startTime'] for identifier in route_ids
               if identifier in self._records and self._records[identifier].get('startTime') is not None}
 
+  def _merged(self) -> dict[str, dict]:
+    return merge_live(self._records, read_live(self.store.with_name(LIVE_FILE_NAME)))
+
   def diagnostics(self) -> dict:
     """Existing worker/cache state only; no routes, locations or new instrumentation."""
     with self._lock:
@@ -608,7 +614,8 @@ class DriveStatsOwner:
     day = now.date()
     monday = day - timedelta(days=day.weekday())
     dates = [(monday + timedelta(days=n)).isoformat() for n in range(7)]
-    recent = sorted(self._records.values(), key=lambda r: (r.get('startTime') or 0, r['routeId']), reverse=True)
+    merged = self._merged()
+    recent = sorted(merged.values(), key=lambda r: (r.get('startTime') or 0, r['routeId']), reverse=True)
     complete = [r for r in recent if _has_stats(r) and not r['ignored']]
     week = []
     past_seven_days = []
@@ -678,10 +685,10 @@ class DriveStatsOwner:
             'recentDrives': [public(r) for r in recent[:RECENT_LIMIT]], 'records': records, 'models': models,
             'coverage': {'scope': 'analyzedLocalRoutes', 'timezone': timezone, 'partialHistory': True,
                          'scanIncomplete': self._scan_incomplete, 'scanned': self._scanned,
-                         'cachedRoutes': len(self._records), 'completeRoutes': sum(r['complete'] for r in self._records.values()),
-                         'incompleteRoutes': sum(not r['complete'] for r in self._records.values()),
-                         'partialRoutes': sum(r.get('partial') is True and not r['ignored'] for r in self._records.values()),
-                         'ignoredRoutes': sum(r['ignored'] for r in self._records.values()),
+                         'cachedRoutes': len(merged), 'completeRoutes': sum(r['complete'] for r in merged.values()),
+                         'incompleteRoutes': sum(not r['complete'] for r in merged.values()),
+                         'partialRoutes': sum(r.get('partial') is True and not r['ignored'] for r in merged.values()),
+                         'ignoredRoutes': sum(r['ignored'] for r in merged.values()),
                          'truncated': self._truncated, 'cacheCorrupt': self._corrupt}}
 
   def ignore(self, route_id: str, ignored: bool, authorized: Callable[[], bool]) -> dict:
@@ -691,6 +698,8 @@ class DriveStatsOwner:
       raise ValueError('Invalid route selection')
     with self._lock:
       record = self._records.get(route_id)
+      if record is None and route_id in (merged := self._merged()):
+        record = self._records[route_id] = merged[route_id]
       if record is None:
         raise ValueError('Unknown route')
       if record['ignored'] != ignored:

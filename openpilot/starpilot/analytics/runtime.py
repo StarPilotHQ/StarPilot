@@ -120,6 +120,7 @@ class AnalyticsWorker:
     self.pending, self.initial_sent = False, False
     self.awaiting_identity = False
     self.attempts, self.retry_at = 0, 0.0
+    self.live_drive = None
 
   def fresh(self, service, max_age=2.0):
     stamp = self.source.logMonoTime[service]
@@ -137,6 +138,25 @@ class AnalyticsWorker:
     self.params.put('UsageStatsState', self.state, block=True)
     self.last_persist = self.monotonic()
 
+  def model_label(self):
+    name = self.context.get('driving_model')
+    variant = self.context.get('metrics', {}).get('model_variant')
+    label = {'small': 'Small', 'chestnut': 'Chestnut big'}.get(variant)
+    return f'{name} ({label})' if name and label else name
+
+  def record_drive(self, started, now, elapsed):
+    if self.live_drive is None:
+      return
+    try:
+      car = self.fresh('carState', .25)
+      self.live_drive.update(started=started, now=now, wall=self.wall() if self.clock_valid() else None, elapsed=elapsed,
+                             speed=float(self.source['carState'].vEgo) if car else None,
+                             enabled=bool(self.fresh('selfdriveState', .25) and self.source['selfdriveState'].enabled),
+                             lateral=bool(self.fresh('carControl', .25) and self.source['carControl'].latActive),
+                             model=self.model_label() if self.previous_started and started else None)
+    except Exception:
+      pass  # Optional history can never stop usage counting.
+
   def poll_once(self):
     self.source.update(0)
     now = self.monotonic()
@@ -150,6 +170,7 @@ class AnalyticsWorker:
         self.state['month'] = month
         self.counters['current_months_meters'] = 0
     started = bool(self.source['deviceState'].started)
+    self.record_drive(started, now, elapsed)
     if started:
       if self.previous_started is not True:
         self.context = {}
@@ -288,8 +309,13 @@ def build_worker():
     metrics['update_host'] = 1
   elif origin == GITLAB_ORIGIN:
     metrics['update_host'] = 2
-  return AnalyticsWorker(Params(), messaging.SubMaster(list(SERVICES)),
-                         metadata={'branch': metadata.channel, 'device': HARDWARE.get_device_type(), 'metrics': metrics})
+  from openpilot.starpilot.galaxy.live_drives import FILE_NAME, LiveDriveRecorder
+  from openpilot.starpilot.storage import galaxy_storage_root
+  params = Params()
+  worker = AnalyticsWorker(params, messaging.SubMaster(list(SERVICES)),
+                           metadata={'branch': metadata.channel, 'device': HARDWARE.get_device_type(), 'metrics': metrics})
+  worker.live_drive = LiveDriveRecorder(galaxy_storage_root() / FILE_NAME, lambda: params.get('CurrentRoute'))
+  return worker
 
 
 def main():
@@ -300,6 +326,8 @@ def main():
   for sig in (signal.SIGINT, signal.SIGTERM):
     signal.signal(sig, lambda *_: worker.stop_event.set())
   worker.run()
+  if worker.live_drive is not None and worker.live_drive.started_at is not None:
+    worker.record_drive(False, worker.monotonic(), 0.)
   worker.persist()
 
 
