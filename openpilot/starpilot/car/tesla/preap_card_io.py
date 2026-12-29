@@ -82,6 +82,7 @@ PREIMPORT = (
   'openpilot.starpilot.car.ford.reverse_intent',
   'openpilot.starpilot.car.gm.aol',
   'openpilot.starpilot.car.honda.cluster',
+  'openpilot.starpilot.car.honda.takeover_fallback',
   'openpilot.starpilot.car.hyundai',
   'openpilot.starpilot.car.hyundai.aol',
   'openpilot.starpilot.car.hyundai.button_migration',

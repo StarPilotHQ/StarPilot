@@ -62,6 +62,7 @@ def test_camera_reading_far_cars_too_far_is_still_the_same_car(distance, same):
     lead = policy.lead(camera(distance=distance), V, [(1, 86.0, 0.0, -10.0)])
   assert (lead is not None) == same
   if same:
+    assert lead is not None
     assert lead['dRel'] == min(distance, 86.0) and lead['vLead'] == pytest.approx(V - 10.0)
 
 
@@ -86,7 +87,8 @@ def test_a_car_that_brakes_is_followed_down():
   policy = CanfdLeadPolicy()
   run(policy, HOLD_FRAMES)
   out = [policy.lead(None, V, [(1, 105.0, 0.0, -6.0 - 4.0 * DT_MDL * i)]) for i in range(20)]
-  assert all(out) and out[-1]['vLead'] < V - 9.0
+  last = out[-1]
+  assert all(out) and last is not None and last['vLead'] < V - 9.0
 
 
 def test_a_new_vehicle_under_the_same_id_starts_over():
@@ -139,6 +141,7 @@ def lead_one(sm, enabled=True, **kw) -> log.RadarState.LeadData:
   for _ in range(HOLD_FRAMES + 2):
     radard.update(sm, sm['radarTracks'])
   assert radard.tracks == {}
+  assert radard.radar_state is not None
   return radard.radar_state.leadOne
 
 

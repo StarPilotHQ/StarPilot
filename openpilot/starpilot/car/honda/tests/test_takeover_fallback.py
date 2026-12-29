@@ -1,6 +1,7 @@
 """Accord 11G alpha long: a failed radar takeover puts the next start on stock ACC and tells the driver."""
 import threading
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -139,6 +140,6 @@ def test_card_settings_thread_runs_the_fallback(tmp_path, monkeypatch, reason, a
   params = CardParams()
   owner = SimpleNamespace(params=params, CI=SimpleNamespace(CS=car_state(reason)))
   with pytest.raises(Stop):
-    card.Car.params_thread(owner, threading.Event())
+    card.Car.params_thread(cast(card.Car, owner), threading.Event())
   assert params.get_bool(ALPHA_LONG_KEY) == alpha_stays_on
   assert (tmp_path / "note.json").exists() != alpha_stays_on

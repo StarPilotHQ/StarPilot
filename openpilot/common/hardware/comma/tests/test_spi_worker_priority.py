@@ -52,7 +52,9 @@ class TestSpiWorkerPriority(unittest.TestCase):
   def test_worker_runs_above_the_planner_and_below_pandad(self):
     from openpilot.common.realtime import Priority
     root = SOURCE.parents[3]
-    pandad = int(re.search(r"set_realtime_priority\((\d+)\)", (root / "selfdrive/pandad/main.cc").read_text()).group(1))
+    match = re.search(r"set_realtime_priority\((\d+)\)", (root / "selfdrive/pandad/main.cc").read_text())
+    assert match is not None
+    pandad = int(match.group(1))
     initialize, events = startup()
     initialize()
     worker = next(int(c.args[0][4]) for c in events.command.call_args_list if c.args[0][1] == "chrt")
