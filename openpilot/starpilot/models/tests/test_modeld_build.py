@@ -76,7 +76,7 @@ def test_missing_llvm_pc_skips_graph_before_probe_or_compilation(graph, monkeypa
 @pytest.mark.parametrize("arch,llvm,backend", [
   ("aarch64", "libLLVM.so", "DEV=CPU:LLVM"),
   ("Darwin", None, "DEV=METAL HCQ_RUNTIME_DEV=CPU:CLANG JIT=2"),
-  ("comma_arm64", None, "DEV=QCOM IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1"),
+  ("comma_arm64", None, "DEV=QCOM:IR3 IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1"),
 ])
 def test_supported_backend_retains_models_and_camera_warp_graph(graph, monkeypatch, arch, llvm, backend):
   evaluate, env, present = graph

@@ -60,13 +60,13 @@ def sha256_file(path: Path) -> str:
 def compile_env(gpu: bool = False) -> dict[str, str]:
   env = dict(os.environ)
   env["PYTHONPATH"] = os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "tinygrad_repo"), env.get("PYTHONPATH", "")))
-  defaults = {"DEV": "QCOM", "IMAGE": "1", "FLOAT16": "1", "NOLOCALS": "1", "JIT_BATCH_SIZE": "0", "OPENPILOT_HACKS": "1"}
+  defaults = {"DEV": "QCOM:IR3", "IMAGE": "1", "FLOAT16": "1", "NOLOCALS": "1", "JIT_BATCH_SIZE": "0", "OPENPILOT_HACKS": "1"}
   for key, value in defaults.items():
     env.setdefault(key, value)
   if gpu:
     for key in ("IMAGE", "NOLOCALS", "OPENPILOT_HACKS"):
       env.pop(key, None)
-    env.update(DEV="USB+AMD:LLVM", WARP_DEV="QCOM", GMMU="0", TC_OPT="2", TC_MIN_GLOBALS="32")
+    env.update(DEV="USB+AMD:LLVM;QCOM:IR3", WARP_DEV="QCOM", GMMU="0", TC_OPT="2", TC_MIN_GLOBALS="32")
   return env
 
 
@@ -161,9 +161,9 @@ def main(argv=None):
     identity = native_identity() if args.native else {"artifact_abi": "tinygrad_single_v1_arena", "compiler_revision": bank_compiler_revision()}
     receipt = {"model_id": args.model, "behavior_version": args.version, "model_type": model_type, **identity,
                "source_sha256": before, "artifact_sha256": sha256_file(staged), "artifact_size": staged.stat().st_size,
-               "execution_device": env["DEV"]}
+               "execution_device": env["DEV"].split(";")[0]}
     if not args.native:
-      receipt.update(warp_device=env.get("WARP_DEV", env["DEV"]), image_history_pipeline=args.image_history_pipeline,
+      receipt.update(warp_device=env["DEV"].split(";")[-1], image_history_pipeline=args.image_history_pipeline,
                      camera_resolutions=[[1928, 1208], [1344, 760]])
     staged.replace(output)
     receipt_path = output.with_suffix(".build.json")
