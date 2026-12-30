@@ -77,12 +77,15 @@ def output(value):
 
 class Context:
   """Local storage is explicit. Event data and last output stay in memory."""
-  def __init__(self, root, base, item, items):
+  def __init__(self, root, base, item, items, *, worker_name=None):
     from openpilot.starpilot.software.zerog_plan import optional_versions
     self.optional = optional_versions(item, items)
     self.settings = dict(item.get("settingValues", {}))
     self._private = {r["id"]: ext.secret_file(root, item, r["id"]) for r in item.get("settings", []) if r["type"] == "secret"}
-    self._topics = ext.spec(item).get("service", {}).get("publish", [])
+    self._topics = [] if worker_name else ext.spec(item).get("service", {}).get("publish", [])
+    if worker_name:
+      from openpilot.starpilot.software.zerog_snapshots import Snapshots
+      self.snapshots = Snapshots(root, item, worker_name)
     self.outbox = {}
     self.libraries = ext.libraries(base, item, items)
     self.files = base / ext.location(item["manifest"])
@@ -90,7 +93,10 @@ class Context:
     self.storage = None
     if "storage" in ext.spec(item)["access"]:
       import hashlib
-      key = hashlib.sha256(encode([item["source"], item["id"]])).hexdigest()
+      identity = [item["source"], item["id"]]
+      if worker_name:
+        identity.append(worker_name)
+      key = hashlib.sha256(encode(identity)).hexdigest()
       self.storage = root / "storage" / key
       self.state = read(self.storage)
 
@@ -127,7 +133,45 @@ def linux_peak_kib(pid):
   raise ValueError("Worker memory information unavailable")
 
 
-def worker(root, slot, manifest, link, *, metered=False):
+def reply(link, elapsed, limited, *, data=None, messages=None, steps=None):
+  usage = resource.getrusage(resource.RUSAGE_SELF)
+  peak = linux_peak_kib("self") if sys.platform == "linux" else usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
+  link.sendall(encode({"data": data, "messages": messages or {}, "dataLimited": limited, "steps": steps,
+                       "elapsed": elapsed, "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
+
+
+def run_steps(link, step, context, interval, budget):
+  """Run on the child's own clock. Only heartbeat replies cross the supervisor socket."""
+  import select
+  due = steps = peak = denied = 0
+  first = True
+  if not link.recv(PACKET):
+    return
+  # A stalled supervisor cannot renew permission to keep running in the current mode.
+  expires = time.monotonic() + TIMEOUT
+  while (start := time.monotonic()) < expires:
+    if start >= due:
+      step(context)
+      elapsed = time.monotonic() - start
+      if elapsed >= TIMEOUT:
+        raise TimeoutError("Worker step timed out")
+      steps += 1
+      peak = max(peak, int(elapsed * 1e6))
+      # Skip missed periods. Do not run catch-up batches after a slow step.
+      due = start + interval if elapsed < interval else start + elapsed + interval
+    if not first:
+      if not select.select([link], [], [], max(0., min(due, expires) - time.monotonic()))[0]:
+        continue
+      if not link.recv(PACKET):
+        return
+      expires = time.monotonic() + TIMEOUT
+    first = False
+    reply(link, peak, bool(budget and budget.denied != denied), steps=steps)
+    denied = budget.denied if budget else 0
+    peak = 0
+
+
+def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
   if hasattr(os, "sched_setscheduler"):
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
   os.nice(10)
@@ -149,7 +193,13 @@ def worker(root, slot, manifest, link, *, metered=False):
   elif metered:
     from openpilot.starpilot.software import zerog_meter
     budget = zerog_meter.install(root, write)
-  context = Context(root, base, item, items)
+  context = Context(root, base, item, items, worker_name=worker_name)
+  if worker_name:
+    cfg = ext.spec(item)["workers"][worker_name]
+    if not ext.enabled(cfg, context.settings):
+      return
+    module = ext.code_module(base, item, items, "worker_" + worker_name)
+    return run_steps(link, module.step, context, cfg.get("intervalMs", 1000) / 1000, budget)
   module = ext.code_module(base, item, items, "service")
   sounds = ext.spec(item).get("sounds", {})
   player = None
@@ -173,26 +223,28 @@ def worker(root, slot, manifest, link, *, metered=False):
           result = output(value)
         if event in sounds and (player is None or player.poll() is not None):
           player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
-      usage = resource.getrusage(resource.RUSAGE_SELF)
-      peak = linux_peak_kib("self") if sys.platform == "linux" else usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
-      link.sendall(encode({"data": result, "messages": context.outbox, "dataLimited": bool(budget and budget.denied != denied),
-                           "elapsed": (time.monotonic_ns() - start) // 1000, "rss": peak, "cpu": round(usage.ru_utime + usage.ru_stime, 6)}))
+      reply(link, (time.monotonic_ns() - start) // 1000, bool(budget and budget.denied != denied), data=result, messages=context.outbox)
   finally:
     if player is not None and player.poll() is None:
       player.kill()
       player.wait()
 
 
+def worker_path(directory, item, name):
+  return directory / (item["manifest"] + "-" + name)
+
+
 class Service:
-  def __init__(self, item, directory, root=ROOT):
-    self.root, self.item = root, item
-    self.config = ext.spec(item)["service"]
+  def __init__(self, item, directory, root=ROOT, *, worker_name=None):
+    self.root, self.item, self.worker_name = root, item, worker_name
+    cfg = ext.spec(item)
+    self.config = dict(cfg["workers"][worker_name], events=["tick"], period=1) if worker_name else cfg["service"]
     self.events = set(self.config["events"])
     self.outbox = {}
     self.filters = {tuple(pair) for pair in self.config.get("can", [])}
     self.network = "network" in ext.spec(item)["access"]
     self.metered = False
-    self.path = directory / item["manifest"]
+    self.path = worker_path(directory, item, worker_name) if worker_name else directory / item["manifest"]
     self.child = self.link = None
     self.deadline = self.next_tick = self.next_report = 0.
     self.failed = False
@@ -215,6 +267,8 @@ class Service:
     env = {k: v for k, v in os.environ.items() if k in ("PYTHONPATH", "PATH", "LD_LIBRARY_PATH", "LANG", "VIRTUAL_ENV")}
     env.update(PYTHONNOUSERSITE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
     args = [sys.executable, "-B", "-m", __name__, str(self.root), self.item["slot"], self.item["manifest"], str(peer.fileno())]
+    if self.worker_name:
+      args.append("--worker=" + self.worker_name)
     if self.metered:
       args.append("--metered")
     with peer:
@@ -237,6 +291,8 @@ class Service:
       self.link.close()
       self.link = None
     self.deadline = 0.
+    if self.worker_name:
+      self.next_tick = 0.
     self.pending.clear()
     self.outbox.clear()
 
@@ -302,6 +358,8 @@ class Service:
     for name, data in messages.items():
       self.outbox[name] = output(data)
     self.metrics["calls"] += 1
+    if self.worker_name:
+      self.metrics["steps"] = packet["steps"]
     if self.network:
       self.metrics["dataLimited"] = bool(packet.get("dataLimited"))
     self.metrics["maxUs"] = max(self.metrics["maxUs"], int(packet["elapsed"]))
@@ -471,7 +529,8 @@ def supervise(services, sm, events, root):
     from openpilot.cereal import messaging
     can = messaging.sub_sock("can", conflate=False)
   messages = any(s.config.get("publish") for s in services)
-  interval = .25 if len(events.topics) > 1 or filters or messages else 1.
+  workers = any(s.worker_name for s in services)
+  interval = .25 if len(events.topics) > 1 or filters or messages or workers else 1.
   next_sample = 0.
   while any(not s.failed for s in services):
     now = time.monotonic()
@@ -486,6 +545,9 @@ def supervise(services, sm, events, root):
         changes["can"] = can_sample(can, filters, time.monotonic_ns())
       if messages:
         changes["message"] = sample_messages(services)
+      if workers and ("onroad" in changes or "offroad" in changes):
+        # Stop workers from the previous phase before starting the next group.
+        services.sort(key=lambda s: s.config.get("mode") == ("driving" if events.driving else "parked"))
       next_sample = now + interval
     links = []
     for service in services:
@@ -500,13 +562,26 @@ def supervise(services, sm, events, root):
     select.select(links, [], [], max(0., next_sample - time.monotonic()))
 
 
+def configured(items, directory, root=ROOT):
+  services = []
+  for item in items:
+    cfg = ext.spec(item)
+    settings = item.get("settingValues", {})
+    if cfg.get("service") and ext.enabled(cfg["service"], settings):
+      services.append(Service(item, directory, root))
+    for name, worker_cfg in cfg.get("workers", {}).items():
+      if ext.enabled(worker_cfg, settings):
+        services.append(Service(item, directory, root, worker_name=name))
+  return services
+
+
 def main():
   from openpilot.cereal import messaging
   slot = os.environ["STARPILOT_ZEROG_SLOT"]
   directory = current()
   directory.mkdir(mode=0o700, exist_ok=True)
   items = ext.active(ROOT, slot)
-  services = [Service(i, directory) for i in items if (cfg := ext.spec(i).get("service")) and ext.enabled(cfg, i.get("settingValues", {}))]
+  services = configured(items, directory)
   if not services:
     return
   events = Events(set.union(*(s.events for s in services)))
@@ -520,4 +595,5 @@ def main():
 
 if __name__ == "__main__":
   with socket.socket(fileno=int(sys.argv[4])) as channel:
-    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel, metered="--metered" in sys.argv[5:])
+    name = next((arg.removeprefix("--worker=") for arg in sys.argv[5:] if arg.startswith("--worker=")), None)
+    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel, metered="--metered" in sys.argv[5:], worker_name=name)

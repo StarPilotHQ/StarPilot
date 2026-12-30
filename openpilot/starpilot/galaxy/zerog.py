@@ -306,6 +306,7 @@ def package(source, item):
         changes = ["Extension · restart required"]
       changes.extend("Library · " + pin["source"] + " " + pin["version"] for pin in ext.get("imports", {}).values())
       changes.extend("Binds " + key for key in ext.get("bindings", {}))
+      changes.extend(f"Background worker · {key} ({cfg['mode']})" for key, cfg in ext.get("workers", {}).items())
       if "style" in ext:
         from openpilot.starpilot.galaxy import starboard
         settings_schema([*settings, *starboard.rows(ext["style"])])
@@ -458,6 +459,7 @@ def parse_group(source, index):
   require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
   packages = [package(source, item) for item in modules]
   require(index["format"] >= 12 or not any(plan.advanced(pkg) for pkg in packages), "These features require catalog format 12")
+  require(index["format"] >= 14 or not any(plan.workers(pkg) for pkg in packages), "Background workers require catalog format 14")
   require(index["format"] >= 13 or not any(plan.head_pose(pkg) for pkg in packages),
           "Head pose requires catalog format 13")
   return packages
@@ -526,6 +528,7 @@ def check_packages(installed):
   from openpilot.starpilot.software import zerog_extensions as extensions
   contributions = [(extensions.spec(i), i.get("settingValues", {})) for i in enabled]
   services = sum("service" in cfg and extensions.enabled(cfg["service"], values) for cfg, values in contributions)
+  services += sum(extensions.enabled(worker, values) for cfg, values in contributions for worker in cfg.get("workers", {}).values())
   require(services <= 6, "Disable a background service first. Six services are already enabled.")
   views = [v for cfg, values in contributions for v in cfg.get("views", []) if extensions.enabled(v, values)]
   for surface, limit in (("road", 1), ("home", 3)):
@@ -743,6 +746,13 @@ def clean(root, state):
     for path in private.iterdir():
       if re.fullmatch("[0-9a-f]{64}", path.name) and path not in keep_private:
         path.unlink(missing_ok=True)
+  snapshots = root / "snapshots"
+  if snapshots.is_dir() and not snapshots.is_symlink():
+    from openpilot.starpilot.software.zerog_snapshots import directory as snapshot_dir
+    keep_snapshots = {snapshot_dir(root, i) for i in state["installed"] + saved + native.members(state.get("native", {}).get("good")) if plan.workers(i)}
+    for path in snapshots.iterdir():
+      if re.fullmatch("[0-9a-f]{64}", path.name) and path not in keep_snapshots and path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
   inputs = root / "inputs"
   if inputs.is_dir() and not inputs.is_symlink():
     packages = state["installed"] + saved + native.members(state.get("native", {}).get("good"))

@@ -98,6 +98,20 @@ def module_settings(module_id, *, source=None, root=ROOT):
   return {}
 
 
+def module_snapshot(module_id, name, *, source=None, root=ROOT):
+  """Read at startup, outside the control loop. Missing, ambiguous or incomplete data returns None."""
+  from openpilot.starpilot.software import zerog_extensions as ext
+  from openpilot.starpilot.software.zerog_snapshots import Snapshots
+  try:
+    items = ext.active(root, os.environ.get("STARPILOT_ZEROG_SLOT", ""))
+    matches = [i for i in items if i["id"] == module_id and (source is None or i["source"] == source)]
+    if len(matches) == 1:
+      return Snapshots(root, matches[0]).read(name)
+  except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    pass
+  return None
+
+
 def asset(key, root=ROOT):
   digest = active(root).get(key)
   if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):

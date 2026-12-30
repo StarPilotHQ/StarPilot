@@ -145,7 +145,8 @@ def validate_port(item):
   require(not any(p.endswith(".wav") and p in item.get("requires", {}) for p in paths), "Add a new sound instead of replacing a release alert")
   accepts = zerog_system.supported if system else supported
   require(paths and all(accepts(path, bool(images)) for path in paths), "Unsupported external port file or missing firmware receipt")
-  require(all(p in item.get("requires", {}) for p in paths if p == BOARD_MAIN or (not system and controller(p))),
+  # Library additions are checked against the exact target tree before extraction.
+  require(all(p in item.get("requires", {}) for p in paths if p == BOARD_MAIN or (not system and controller(p) and "/lib/" not in p)),
           "Pin each shared controller and board startup file to the release")
   return rule
 
@@ -554,7 +555,15 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
     dest = work / "slot"
     dest.mkdir()
     trees = [DBC, "panda", "upstream-sync.json"] if rebuild else [DBC]
-    trees.extend(name for name in files if controller(name))
+    if not system:
+      for name, contributions in files.items():
+        if not controller(name):
+          continue
+        if all(name in pkg.get("requires", {}) for pkg, _ in contributions):
+          trees.append(name)
+        else:
+          with compat.checking(*(pkg for pkg, _ in contributions), path=name):
+            require(not reader("ls-tree", head, "--", name), "Port must pin each file it replaces")
     if any(name.startswith("openpilot/starpilot/car/") for name in files):
       trees.append("openpilot/starpilot/car")
     if system:

@@ -35,7 +35,7 @@ def test_edition_and_transaction(repo):
   with pytest.raises(zg.Invalid, match="format 12"):
     zg.parse_catalog(dict(repo.state["sources"][-1]), dict(index, format=11))
   index["modules"].remove(theme)
-  index["editions"] = [{"format": 12, "modules": [theme]}, {"format": 13, "modules": [{"id": "future"}]}]
+  index["editions"] = [{"format": 12, "modules": [theme]}, {"format": zg.plan.FORMAT + 1, "modules": [{"id": "future"}]}]
   repo.data["zerog.json"] = zg.encode(index)
   repo.run_action("refresh", source=repo.source)
   assert repo.state["sources"][-1]["unsupported"] == 1

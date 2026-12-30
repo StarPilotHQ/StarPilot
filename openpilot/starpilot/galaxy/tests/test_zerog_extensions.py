@@ -881,3 +881,163 @@ def test_head_pose_update_guard(tmp_path):
   api["HeadPose"] = 1
   compat.check_revision(reader, "HEAD", tmp_path)
   assert not blocked.exists()
+
+
+def worker_pair():
+  workers = {"capture": {"mode": "driving", "intervalMs": 20, "outputs": ["data"]},
+             "process": {"mode": "parked", "intervalMs": 1000, "outputs": ["result"]}}
+  files = {"extension/worker_capture.py": b"""def step(ctx):
+  ctx.state["n"] = ctx.state.get("n", 0) + 1
+  if ctx.state["n"] == 3:
+    ctx.snapshots.publish("data", b"three")
+""", "extension/worker_process.py": b"""def step(ctx):
+  raw = ctx.snapshots.read("data")
+  if raw:
+    ctx.snapshots.publish("result", raw.upper())
+"""}
+  return module(["python", "storage"], workers=workers), files
+
+
+def test_worker_contract():
+  item, files = worker_pair()
+  package(item, files)
+  with pytest.raises(zg.Invalid, match="format 14"):
+    zg.parse_group(SOURCE, {"format": 13, "modules": [item]})
+  assert zg.parse_group(SOURCE, {"format": 14, "modules": [item]})
+  for change in ({"mode": "always"}, {"intervalMs": 1}, {"intervalMs": True}, {"outputs": ["data"]}, {"outputs": ["../a"]},
+                 {"when": "missing"}, {"command": "test"}):
+    item, files = worker_pair()
+    ext.spec(item)["workers"]["process"].update(change)
+    with pytest.raises(zg.Invalid):
+      package(item, files)
+  item, files = worker_pair()
+  with pytest.raises(zg.Invalid, match="worker_NAME"):
+    package(item, {"extension/worker_capture.py": files["extension/worker_capture.py"]})
+  ext.spec(item)["access"].remove("storage")
+  with pytest.raises(zg.Invalid, match="storage"):
+    package(item, files)
+  for code in (b"async def step(ctx): pass", b"def step(): pass", b"def handle(ctx): pass"):
+    with pytest.raises(ValueError, match="step"):
+      ext.check_component("worker_capture.py", code, ext.spec(item))
+
+
+def test_worker_toggles_and_total_limit(tmp_path):
+  item, files = worker_pair()
+  item["settings"] = [{"id": "enable", "type": "toggle", "label": "Enable process", "default": True}]
+  ext.spec(item)["workers"]["process"]["when"] = "enable"
+  pkg = package(item, files)
+  pkg["settingValues"] = {"enable": False}
+  assert [s.worker_name for s in services.configured([pkg], tmp_path)] == ["capture"]
+  all_items = [pkg, *(dict(service(), id=str(i)) for i in range(5))]
+  zg.check_packages(all_items)
+  pkg["settingValues"]["enable"] = True
+  with pytest.raises(zg.Invalid, match="Six services"):
+    zg.check_packages(all_items)
+
+
+def test_worker_stops_if_supervisor_stalls(monkeypatch):
+  import select
+  clock = [0.]
+  waits = []
+
+  def wait(readers, writers, errors, timeout):
+    waits.append(timeout)
+    clock[0] += timeout
+    return [], [], []
+
+  monkeypatch.setattr(select, "select", wait)
+  monkeypatch.setattr(services, "time", Obj(monotonic=lambda: clock[0]))
+  monkeypatch.setattr(services, "reply", Mock())
+  step = Mock()
+  services.run_steps(Mock(), step, None, 60, None)
+  step.assert_called_once_with(None)
+  assert waits == [services.TIMEOUT]
+
+
+def test_worker_pair_handoff_and_recovery(tmp_path, monkeypatch):
+  import time
+  from openpilot.starpilot.zerog import module_snapshot
+  from openpilot.starpilot.software.zerog_snapshots import Snapshots
+  item, files = worker_pair()
+  pkg = package(item, files)
+  pkg["consent"] = pkg["manifest"]
+  directory = ext.folder(tmp_path, pkg)
+  directory.mkdir(parents=True)
+  for path, code in files.items():
+    (directory / Path(path).name).write_bytes(code)
+  (directory.parent / "index.json").write_text(json.dumps({pkg["manifest"]: {"bindings": {}, "skipped": []}}))
+  state = {"installed": [pkg], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  first, second = services.configured([pkg], tmp_path, tmp_path)
+  snapshots = Snapshots(tmp_path, pkg, "process")
+
+  def switch(driving):
+    for task in (first, second):
+      task.send({}, driving, time.monotonic())
+      while task.deadline:
+        task.collect(time.monotonic())
+        time.sleep(.005)
+      assert not task.failed
+
+  try:
+    switch(None)
+    assert not first.child and not second.child
+    switch(True)
+    assert first.child and not second.child
+    end = time.monotonic() + 2
+    while snapshots.read("data") is None and time.monotonic() < end:
+      time.sleep(.01)
+    assert snapshots.read("data") == b"three"
+    assert module_snapshot("test", "result", root=tmp_path) is None
+    switch(False)
+    assert not first.child and second.child
+    statuses = panels.panels(tmp_path)[0]["workers"]
+    assert [s["status"] for s in statuses] == ["Waiting", "Running"]
+    assert statuses[1]["steps"] >= 1 and statuses[1]["peakKiB"] > 0
+    switch(None)
+    assert not first.child and not second.child
+    assert module_snapshot("test", "result", root=tmp_path) == b"THREE"
+    assert module_snapshot("test", "result", source="other", root=tmp_path) is None
+    assert Snapshots(tmp_path, dict(pkg, source="other")).read("result") is None
+    assert Snapshots(tmp_path, dict(pkg, manifest="b" * 64)).read("result") is None
+    assert Snapshots(tmp_path, dict(pkg, slot="b" * 64)).read("result") == b"THREE"
+    with pytest.raises(PermissionError):
+      snapshots.publish("data", b"wrong writer")
+    with pytest.raises(ValueError):
+      snapshots.publish("result", b"x" * (4 * 1024 * 1024 + 1))
+    (snapshots.folder / ".result").write_bytes(b"unfinished")
+    assert snapshots.read("result") == b"THREE"
+    (snapshots.folder / "result").write_bytes(b"bad")
+    assert snapshots.read("result") is None
+    snapshots.publish("result", b"repaired")
+    assert module_snapshot("test", "result", root=tmp_path) == b"repaired"
+    request_safe_mode(tmp_path)
+    assert module_snapshot("test", "result", root=tmp_path) is None
+  finally:
+    first.stop()
+    second.stop()
+
+
+def test_new_workers_block_unsupported_target(tmp_path):
+  from openpilot.starpilot.software import zerog_compat as compat
+  pkg = package(*worker_pair())
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "active": {}, "sources": []}))
+  api = {"Port": 1, "ExternalPort": 1, "SystemRebuild": 1, "Extensions": 1}
+
+  def reader(command, *args):
+    if command == "rev-parse":
+      return "a" * 40
+    if command == "ls-tree":
+      return "100644 blob 123" if args[-1] == compat.API else ""
+    assert command == "show" and args[-1].endswith(":" + compat.API)
+    return json.dumps(api)
+
+  with pytest.raises(ValueError, match="incompatible"):
+    compat.check_revision(reader, "HEAD", tmp_path)
+  blocked = tmp_path / "blocked.json"
+  assert "background workers" in json.loads(blocked.read_text())["conflicts"][0]["reason"]
+  api["Workers"] = 1
+  compat.check_revision(reader, "HEAD", tmp_path)
+  assert not blocked.exists()
