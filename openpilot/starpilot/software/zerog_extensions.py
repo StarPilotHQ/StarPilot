@@ -47,7 +47,7 @@ STREAMS = {
 EVENTS = ("startup", "tick", "engage", "disengage", "onroad", "offroad", "action", "can", "message", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
 ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
-          "sensors", "actions", "display", "models", "can", "messages")
+          "sensors", "actions", "display", "models", "can", "messages", "head_pose")
 ROOT_KEYS = {"version", "access", "views", "service", "bindings", "imports", "exports", "models", "sounds", "style", "aliases"}
 
 
@@ -176,6 +176,9 @@ def validate(item, files):
   aliases = ext.get("aliases", {})
   bindings = ext.get("bindings", {})
   require(type(bindings) is dict and len(bindings) <= 64 and type(aliases) is dict and aliases.keys() <= bindings.keys(), "Invalid bindings or aliases")
+  if "head_pose" in access:
+    require("road.render" in bindings, "Head pose requires the road.render binding")
+    needed.add("display")
   if bindings:
     from openpilot.starpilot.software import zerog_hooks
     require("extension/hooks.py" in files and not item["port"].get("hooks"), "Put extension bindings in extension/hooks.py")

@@ -191,6 +191,8 @@ def check_revision(git, target, root=None):
       reason, paths = "This release cannot check package dependencies", []
     elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
       reason, paths = "This release does not support ZeroG extensions", []
+    elif zerog_plan.head_pose(item) and api.get("HeadPose") != 1:
+      reason, paths = "This release cannot provide head position to display hooks", []
     elif item.get("starboard") and api.get("StarBoard") != 1:
       reason, paths = "This release does not support StarBoard layers", []
     elif (item.get("requiredProvider") or policy.isolated(item)) and item["kind"] != "Source" and api.get("RequiredProvider") != 1:

@@ -3,7 +3,7 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 12
+FORMAT = 13
 
 
 def matches(version, requirement):
@@ -16,6 +16,10 @@ def matches(version, requirement):
   # A caret keeps the first nonzero component fixed. Tilde allows patch updates.
   keep = 2 if requirement.startswith("~") else next((i + 1 for i, v in enumerate(minimum) if v), 3)
   return current >= minimum and current[:keep] == minimum[:keep]
+
+
+def head_pose(item):
+  return "head_pose" in item.get("port", {}).get("extension", {}).get("access", [])
 
 
 def advanced(item):

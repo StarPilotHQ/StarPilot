@@ -744,3 +744,140 @@ def handle(event, data, ctx):
     server.shutdown()
     server.server_close()
     thread.join(2)
+
+
+def pose_frame():
+  from openpilot.cereal import log
+
+  class Messages(dict):
+    pass
+
+  driver = log.DriverStateV2.new_message()
+  monitor = log.DriverMonitoringState.new_message()
+  monitor.visionPolicyState.faceDetected = True
+  for face, x in ((driver.leftDriverData, -0.2), (driver.rightDriverData, 0.2)):
+    face.faceProb = 0.98
+    face.facePosition = [x, 0.1]
+    face.faceOrientation = [0.1, 0.2, 0.3]
+  sm = Messages(driverStateV2=driver, driverMonitoringState=monitor)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = dict.fromkeys(sm, True)
+  sm.logMonoTime = dict.fromkeys(sm, 1_000_000_000)
+  sm.recv_frame = dict.fromkeys(sm, 2)
+  return Obj(started=True, started_frame=1, sm=sm)
+
+
+def test_head_pose_only_projects_fresh_driver_geometry():
+  from openpilot.starpilot.software.zerog_pose import sample
+  ui = pose_frame()
+
+  def current():
+    return sample(ui, 1_050_000_000)
+
+  pose = current()
+  assert pose._fields == ("x", "y", "pitch", "yaw", "roll")
+  assert tuple(pose) == pytest.approx((-0.2, 0.1, 0.1, 0.2, 0.3))
+  with pytest.raises(AttributeError):
+    pose.x = 1
+  monitor = ui.sm["driverMonitoringState"]
+  monitor.isRHD = True
+  assert current().x == pytest.approx(0.2)
+  for key in ui.sm:
+    for values, bad in ((ui.sm.valid, False), (ui.sm.alive, False), (ui.sm.logMonoTime, 1_100_000_000),
+                        (ui.sm.logMonoTime, 800_000_000), (ui.sm.recv_frame, 1)):
+      saved = values[key]
+      values[key] = bad
+      assert current() is None
+      values[key] = saved
+  ui.started = False
+  assert current() is None
+  ui.started = True
+  vision = monitor.visionPolicyState
+  face = ui.sm["driverStateV2"].rightDriverData
+  for target, field, bad in ((vision, "faceDetected", False), (vision.pose, "uncertainty", 0.5), (face, "faceProb", 0.2),
+                             (face, "facePosition", [math.nan, 0.]), (face, "facePosition", [1., 0.]),
+                             (face, "faceOrientation", []), (face, "faceOrientation", [0., math.inf, 0.])):
+    value = getattr(target, field)
+    saved = value if isinstance(value, (bool, float)) else list(value)
+    setattr(target, field, bad)
+    assert current() is None
+    setattr(target, field, saved)
+    assert current().x == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("requested", [True, False])
+def test_head_pose_is_opt_in_and_only_on_road_render(tmp_path, monkeypatch, requested):
+  import sys
+  from types import ModuleType
+  from openpilot.starpilot.software import zerog_pose
+  access = ["python", "display"] + (["head_pose"] if requested else [])
+  files = {"extension/hooks.py": b"""def show(next_call, settings, *args, **kwargs):
+  return next_call(*args, **kwargs), getattr(next_call, 'head_pose', 'absent')
+"""}
+  item = module(access, bindings={"road.render": "show", "home.render": "show"})
+  pkg = package(item, files)
+  if requested:
+    with pytest.raises(zg.Invalid, match="road.render"):
+      package(module(access, bindings={"home.render": "show"}), files)
+    with pytest.raises(zg.Invalid, match="display"):
+      package(module(["python", "head_pose"], bindings={"road.render": "show"}), files)
+    with pytest.raises(zg.Invalid, match="format 13"):
+      zg.parse_group(SOURCE, {"format": 12, "modules": [item]})
+    assert zg.parse_group(SOURCE, {"format": 13, "modules": [item]})[0]["manifest"] == pkg["manifest"]
+  base = tmp_path / SLOT
+  directory = base / ext.location(pkg["manifest"])
+  directory.mkdir(parents=True)
+  (directory / "hooks.py").write_bytes(files["extension/hooks.py"])
+  pkg["consent"] = pkg["manifest"]
+  plan = {"bindings": {ext.BINDINGS[k]: "show" for k in ext.spec(pkg)["bindings"]}}
+  (base / ext.DIRECTORY / "index.json").write_text(json.dumps({pkg["manifest"]: plan}))
+  hooks = {}
+  # Simulate registration before either UI module is imported at startup.
+  for key in plan["bindings"]:
+    monkeypatch.delitem(sys.modules, key.split(":")[0], raising=False)
+  ext.register(base, {"installed": [pkg]}, hooks)
+  ui = pose_frame()
+  monkeypatch.setitem(sys.modules, "openpilot.selfdrive.ui.ui_state", Obj(ui_state=ui))
+  monkeypatch.setattr(zerog_pose, "time", Obj(monotonic_ns=lambda: 1_050_000_000))
+  for key in ("home.render", "road.render"):
+    name, target = ext.BINDINGS[key].split(":")
+    cls = target.split(".")[0]
+    path = tmp_path / (key + ".py")
+    path.write_text(f"class {cls}:\n  def render(self, state): return state\n")
+    loader = zerog_hooks.HookLoader(name, str(path))
+    loader.hooks = hooks[name]
+    native = ModuleType(name)
+    loader.exec_module(native)
+    view = getattr(native, cls)()
+    original, pose = view.render("frame")
+    assert original == "frame"
+    if requested and key == "road.render":
+      assert pose.x == pytest.approx(-0.2)
+      ui.started = False
+      assert view.render("next") == ("next", None)
+    else:
+      assert pose == "absent"
+
+
+def test_head_pose_update_guard(tmp_path):
+  from openpilot.starpilot.software import zerog_compat as compat
+  item = module(["python", "display", "head_pose"], bindings={"road.render": "show"})
+  pkg = package(item, {"extension/hooks.py": b"pass"})
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "active": {}, "sources": []}))
+  api = {"Port": 1, "ExternalPort": 1, "SystemRebuild": 1, "Extensions": 1, "Studio": 1}
+
+  def reader(command, *args):
+    if command == "rev-parse":
+      return "a" * 40
+    if command == "ls-tree":
+      return "100644 blob 123" if args[-1] == compat.API else ""
+    assert command == "show" and args[-1].endswith(":" + compat.API)
+    return json.dumps(api)
+
+  with pytest.raises(ValueError, match="incompatible"):
+    compat.check_revision(reader, "HEAD", tmp_path)
+  blocked = tmp_path / "blocked.json"
+  assert "head position" in json.loads(blocked.read_text())["conflicts"][0]["reason"]
+  api["HeadPose"] = 1
+  compat.check_revision(reader, "HEAD", tmp_path)
+  assert not blocked.exists()

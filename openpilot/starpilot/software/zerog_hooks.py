@@ -234,8 +234,12 @@ class HookLoader(SourceFileLoader):
       if file is None:
         callback = opts["callback"]
       elif "extension" in opts:
-        from openpilot.starpilot.software.zerog_extensions import code_module
-        callback = getattr(code_module(*opts["extension"], "hooks"), opts["handler"])
+        from openpilot.starpilot.software.zerog_extensions import BINDINGS, code_module, spec
+        base, item, items = opts["extension"]
+        callback = getattr(code_module(base, item, items, "hooks"), opts["handler"])
+        if module.__name__ + ":" + target == BINDINGS["road.render"] and "head_pose" in spec(item)["access"]:
+          from openpilot.starpilot.software.zerog_pose import with_head_pose
+          callback = with_head_pose(callback)
       else:
         callback = getattr(load(file, sha), opts["handler"])
       wrapper = wrap_async if kind == "async" else wrap

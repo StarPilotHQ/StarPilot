@@ -165,6 +165,9 @@ export const ZeroGPage = {
   mounted() { this.run() },
   beforeUnmount() { this.controller.abort() },
   methods: {
+    accessLabel(extension) {
+      return extension.access.map(key => key === "head_pose" ? "Head position and rotation (read-only)" : key).join(", ") || "No optional APIs"
+    },
     settingRows(pkg) {
       return (pkg.settings || []).map(s => {
         const value = pkg.settingValues[s.id]
@@ -636,7 +639,7 @@ export const ZeroGPage = {
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
             <p v-if="current.port.system">Builds a separate copy of StarPilot. Leave over 6 GiB free. This code can access your data and affect every vehicle.</p>
             <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
-            <p v-if="current.port.extension">Requested access · {{current.port.extension.access.join(', ') || 'No optional APIs'}}. Trusted code can access more than it declares.</p>
+            <p v-if="current.port.extension">Requested access · {{accessLabel(current.port.extension)}}. Trusted code can access more than it declares.</p>
             <p v-else-if="current.port.hooks">Hooks API {{current.port.hooks}} · Runs inside StarPilot. This code can read your data and affect every vehicle.</p>
             <p v-else-if="current.port.radar">Radar API {{current.port.radar}} · {{current.port.platforms.join(', ')}}. Only runs without active factory radar.</p>
             <p v-else>Built from StarPilot {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ') || 'All vehicles'}}</p>
@@ -788,7 +791,7 @@ export const ZeroGPage = {
           <a v-if="part.url" class="gx-link" target="_blank" rel="noopener noreferrer" :href="part.url">Review these files</a>
           <GxNotice tone="warn" title="Do you trust this owner?">Anyone can publish a module or copy an author’s name. Check the repo and the changes. A malicious module could contain malware or put your vehicle at risk. StarPilot isn’t responsible for what you install.</GxNotice>
           <GxNotice v-if="part.extension" tone="danger" title="Extension access">
-            {{part.extension.access.join(', ') || 'No optional APIs'}}. Code can read device data and affect your vehicle. These declarations are not a sandbox.
+            {{accessLabel(part.extension)}}. Code can read device data and affect your vehicle. These declarations are not a sandbox.
           </GxNotice>
           <GxNotice v-if="part.hooks" tone="danger" title="Runtime hooks">This code runs inside StarPilot with access to your device and vehicle functions. Only install it if you trust the owner and have reviewed the code.</GxNotice>
           <GxNotice v-if="part.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>

@@ -223,3 +223,9 @@ test("A partial catalog refresh identifies the unavailable repo on open and duri
   assert.match(vm.message, /Checked 1 of 2/)
   assert.match(vm.error, /owner\/other/)
 })
+
+test("Review spells out read-only head tracking access", () => {
+  const vm = page()
+  assert.equal(vm.accessLabel({ access: ["display", "head_pose"] }), "display, Head position and rotation (read-only)")
+  assert.equal(vm.accessLabel({ access: [] }), "No optional APIs")
+})
