@@ -192,7 +192,7 @@ class ControllerFeature:
     preference = read_preference(self.params, CP, legacy_snapshot=(learning, learning_readable))
     learning_valid = learning_readable and preference.valid
     allowed = valid and learning_valid and self.authority('preferences')
-    reason = ('Choose the steering controller for your next drive. ' + TUNING_GUIDANCE if valid and learning_valid else
+    reason = ('Saved tuning changes stay with their controller. Auto Learn requires torque steering. ' + TUNING_GUIDANCE if valid and learning_valid else
               'Saved steering preferences are unreadable or invalid; no change was made.')
     return FeatureRow(DOCUMENT_KEY, 'Steering Controller', value, raw, choices if valid else (),
                       available=allowed, reason=reason, capability=capability,

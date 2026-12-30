@@ -47,6 +47,42 @@ class TestFindingAcceptance(unittest.TestCase):
   def raw(self):
     return read_saved(self.params, DOCUMENT_KEY, 16384)[0]
 
+  def test_controller_change_recovery_preserves_history_and_rechecks_selection(self):
+    from openpilot.starpilot.lateral.controller_selection import ControllerMode, DOCUMENT_KEY as SELECTION, replace_mode
+
+    session = self.fixture.identity
+    def select(mode):
+      Path(self.params.get_param_path(SELECTION)).write_bytes(replace_mode(None, self.cp, mode))
+      self.settings.forget_reads()
+
+    def reset_preview():
+      page = self.settings.page('tuning', *session)
+      index = next(i for i, row in enumerate(page['rows']) if row['id'] == 'torque:surface:reset')
+      self.assertIn('StarPilot', page['rows'][index]['tuningReview'])
+      self.assertIn('standard torque', page['rows'][index]['tuningReview'])
+      self.assertFalse(any(r['available'] for r in page['rows'] if r.get('coordinate')))
+      intent = self.settings.preview(page['view'], index, 0, *session)
+      self.assertIn('accepted findings', intent['question'])
+      return intent['intent']
+
+    select(ControllerMode.STARPILOT)
+    self.accept()
+    previous, history = self.raw(), self.fixture.stored()
+    select(ControllerMode.STANDARD)
+    with self.assertRaisesRegex(ValueError, 'Your tune'):
+      self.accept()
+    stale = reset_preview()
+    select(ControllerMode.STARPILOT)
+    self.assertFalse(self.settings.confirm(stale, *session))
+    self.assertEqual(previous, self.raw())
+    self.assertIn('ff_gain_left', selected_manual(self.cp, self.params).automatic)
+    select(ControllerMode.STANDARD)
+    self.assertTrue(self.settings.confirm(reset_preview(), *session))
+    self.assertIsNone(selected_manual(self.cp, self.params))
+    self.assertEqual(history, self.fixture.stored())
+    self.assertEqual(self.accept()['learning'], 'automatic')
+    self.assertEqual(selected_manual(self.cp, self.params).context[1], 'standard')
+
   def test_every_supported_coordinate_can_be_accepted_without_locking_it(self):
     for name in ROUTE_NAMES:
       with self.subTest(name=name):

@@ -534,6 +534,7 @@ def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMP
           **({"coordinate": row.key.removeprefix("torque:surface:")} if row.key.startswith("torque:surface:") and row.key != "torque:surface:reset" else {}),
           **({"acceptedFindingValue": row.accepted_finding_value} if row.accepted_finding_value is not None else {}),
           **({"coordinateLocked": row.coordinate_locked} if row.coordinate_locked is not None else {}),
+          **({"tuningReview": row.tuning_review} if row.tuning_review else {}),
           **({"learningEligible": row.learning_eligible} if row.learning_eligible is not None else {}),
           "heading": is_heading(row.key), "collapsed": bool(row.collapsed),
           **({"status": True} if row.status else {}),
@@ -603,7 +604,7 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
     return (f"Save {row.label.lower()} as {request.value}? Personalities set to Use global preset follow this choice; " +
             "explicit personality overrides stay unchanged.")
   if key == "torque:surface:reset":
-    return "Remove the thirty manual overrides for this vehicle? Saved Auto Learn history is kept."
+    return "Clear accepted findings, manual overrides and restored tuning values for this vehicle? Auto Learn history and calibration stay unchanged."
   if key == "torque_gain_rebase":
     return "Apply the saved steering response to the selected controller and current vehicle tune? Friction and other models stay unchanged."
   if key == "torque_rebase":

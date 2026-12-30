@@ -221,6 +221,8 @@ def selected_manual(cp, params):
   if profile is None or profile.manual_coordinates is None:
     return None
   owner, status = load(cp, read_selection(params, cp).mode, params)
+  if status == 'context_changed':
+    raise ValueError('Saved changes belong to a different steering setup. Open Your tune to switch back or reset your changes.')
   if status not in ('configured', 'not_configured'):
     raise ValueError('Manual coordinate settings require review: ' + status)
   return None if owner is None else owner.profile

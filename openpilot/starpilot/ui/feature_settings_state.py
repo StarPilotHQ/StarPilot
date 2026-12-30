@@ -133,6 +133,7 @@ class FeatureRow:
   level: SettingLevel | None = None  # None inherits the containing category.
   disabled_reason: str = ""
   action_reasons: tuple[str, ...] = ()
+  tuning_review: str = ""
 
 
 @dataclass(frozen=True)

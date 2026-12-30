@@ -226,8 +226,8 @@ DESCRIPTIONS = {
 # These are initialization explanations, not a second defaults table.
 INITIALIZATION = {
   'VolkswagenMuteClusterTakeover': 'Applies after the next startup.',
-  'LateralControllerSelection': ('Applies when driving processes next start: the controller class, vehicle policy and ' +
-    'PID/filter state are constructed together.'),
+  'LateralControllerSelection': ('Applies on the next drive. Saved tuning changes stay with the controller you used. ' +
+    'Auto Learn requires torque steering.'),
   'UseStarPilotLongitudinalPlanner': 'Applies when the planner next starts: each choice runs a different planner process with its own subscriptions and state.',
   'TurnAssist': ('Applies when driving processes next start: the selected torque controller creates its ' +
     'low-speed feedback controller and filter state at initialization.'),
@@ -408,7 +408,7 @@ def purpose(row):
   if key.startswith('pip:mask:'):
     return 'Moves the camera-image crop center along the indicated axis.'
   if key.startswith('torque:surface:'):
-    return ('Removes the thirty manual steering overrides while keeping saved Auto Learn history.'
+    return ('Clears accepted findings and manual overrides for this vehicle. Keeps Auto Learn history.'
             if key == 'torque:surface:reset' else
             FLM_DESCRIPTIONS.get(key.removeprefix('torque:surface:')))
   if key.startswith('torque:'):

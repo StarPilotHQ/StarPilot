@@ -49,10 +49,15 @@ assert.equal(calls.length, 3)
 vm.manualState.error = ''
 const resetIndex = vm.manualState.data.rows.length
 vm.manualState.data.rows.push({ label: 'Reset manual tune', value: 'Reset', choices: ['Reset'], confirm: true, available: true, action: true })
-await vm.reviewManualReset(resetIndex, 1)
+vm.report = { preference: { version: 1, valid: true, enabled: true, parked: true, vehicle: 'TEST', controller: 'torque' } }
+assert.equal(vm.canReviewFindings, true)
+vm.manualState.data.rows[resetIndex].tuningReview = 'Switch back or reset your changes.'
+assert.equal(vm.tuningReview, 'Switch back or reset your changes.')
+assert.equal(vm.canReviewFindings, false, 'A different steering setup requires review before acceptance')
+await vm.reviewManualReset(resetIndex, 0)
 assert.equal(vm.manualResetRequested, true)
 assert(vm.manualState.pending, 'Reset is held for explicit confirmation')
-assert.deepEqual(calls.at(-1).body, { view: 'saved-view', row: resetIndex, direction: 1 })
+assert.deepEqual(calls.at(-1).body, { view: 'saved-view', row: resetIndex, direction: 0 })
 vm.cancelManualReset()
 assert.equal(vm.manualState.pending, null)
 assert.equal(vm.manualResetRequested, false)
