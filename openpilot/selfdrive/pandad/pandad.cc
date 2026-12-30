@@ -493,6 +493,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
   RateKeeper rk("pandad", 100);
   SubMaster sm({"selfdriveState", "deviceState", "carState", "carControl", "aolIntentWire"});
   SubMaster axis_sm({"aolAxisState"});
+  std::optional<SubMaster> vw_button_sm;
   bool watch_vw_long = false;
   PubMaster pm({"can", "pandaStates", "peripheralState", "aolSafetyWire"});
   PandaSafety panda_safety(pandas);
@@ -531,6 +532,23 @@ void pandad_run(std::vector<Panda *> &pandas) {
     // radar regulating alone. Only wake on a new MQB longitudinal request.
     const bool scheduled_poll = rk.frame() % 10 == 0 || vw_startup_poll.due(rk.frame()) || retry_lightning_axis;
     if (scheduled_poll || watch_vw_long) axis_sm.update(0);
+    if (watch_vw_long && !scheduled_poll) {
+      if (!vw_button_sm) vw_button_sm.emplace(std::vector<const char *>{"carState"});
+      vw_button_sm->update(0);
+      if (vw_button_sm->updated("carState") && vw_button_sm->allAliveAndValid({"carState"}) &&
+          axis_sm.allAliveAndValid({"aolAxisState"})) {
+        auto state = (*vw_button_sm)["carState"];
+        auto cs = state.getCarState();
+        auto axis = axis_sm["aolAxisState"].getAolAxisState();
+        if (cs.getCanValid() && !cs.getCanTimeout() && !cs.getAccFaulted() && axis.getQualified() &&
+            volkswagen_wait_for_long_request(cs.getButtonEnable(), axis.getDesiredLongitudinal(),
+                                             axis.getSourceCarStateMonoTime(), state.getLogMonoTime(), aol_monotonic_ns(),
+                                             rk.nextFrameTime() * 1000. - millis_since_boot())) {
+          // Only listen for a new axis. carState cannot request or authorize control.
+          axis_sm.update(2);
+        }
+      }
+    }
     const bool vw_long_wakeup = watch_vw_long && !scheduled_poll && axis_sm.updated("aolAxisState") &&
         axis_sm.allAliveAndValid({"aolAxisState"}) && axis_sm["aolAxisState"].getAolAxisState().getQualified() &&
         axis_sm["aolAxisState"].getAolAxisState().getDesiredLongitudinal();

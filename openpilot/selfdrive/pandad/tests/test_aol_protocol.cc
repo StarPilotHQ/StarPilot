@@ -120,6 +120,20 @@ static void test_manual_mqb_startup_poll() {
   }
 }
 
+static void test_mqb_release_poll() {
+  // The previous axis was still current at the first poll after the SET release.
+  constexpr uint64_t source = 33353940000ULL, release = 33365671081ULL, now = 33369833000ULL;
+  assert(volkswagen_wait_for_long_request(true, false, source, release, now, 8.));
+  assert(!volkswagen_wait_for_long_request(false, false, source, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, true, source, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, 0, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, release, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, now, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, release - 1U, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, release + 10000000ULL, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, now, 7.99));
+}
+
 static void test_mqb_long_wakeup() {
   for (uint16_t param : {9U, 25U, 41U, 0x49U, 0x59U, 0x69U}) {
     const AolWritePlan lat{true, 1U, false};
@@ -146,6 +160,7 @@ static void test_mqb_long_wakeup() {
 }
 
 int main() {
+  test_mqb_release_poll();
   test_mqb_long_wakeup();
   test_manual_mqb_startup_poll();
   for (uint32_t word = 0U; word <= 65535U; word++) {
