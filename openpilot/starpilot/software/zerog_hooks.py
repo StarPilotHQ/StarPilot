@@ -1,22 +1,21 @@
 """ZeroG runtime hooks. Attach wrappers only to declared Python definitions in the verified boot slot."""
 import ast
-from functools import cache, wraps
+from functools import cache
 import hashlib
 from importlib.machinery import PathFinder, SourceFileLoader
 from types import ModuleType
 import inspect
 import json
-import logging
 from pathlib import Path
 import re
 import sys
 
+from openpilot.starpilot.software.zerog_dispatch import LOG as LOG, wrap as wrap, wrap_async as wrap_async
 from openpilot.starpilot.zerog import ROOT, read_state
 
 DIRECTORY = ".zerog-hooks"
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 TARGET = re.compile(rf"((?:openpilot|opendbc[.]car)(?:[.]{IDENT})+):({IDENT}(?:[.]{IDENT})*)(?:@(get|set|async))?")
-LOG = logging.getLogger("zerog.hooks")
 
 
 def source_path(target):
@@ -110,83 +109,6 @@ def check(targets, code, source):
   return skipped
 
 
-def wrap(original, callback, settings, label):
-  enabled = True
-
-  @wraps(original)
-  def invoke(*args, **kwargs):
-    nonlocal enabled
-    if not enabled:
-      return original(*args, **kwargs)
-    called = False
-    result = failure = None
-
-    def next_call(*a, **kw):
-      nonlocal called, result, failure
-      if called:
-        raise ValueError("A hook can call the next function only once")
-      called = True
-      try:
-        result = original(*a, **kw)
-        return result
-      except BaseException as error:
-        failure = error
-        raise
-
-    try:
-      value = callback(next_call, settings, *args, **kwargs)
-    except (Exception, SystemExit):
-      if failure is not None:
-        raise failure from None
-      enabled = False
-      LOG.exception("Bypassing failed ZeroG hook %s", label)
-      # Never replay side effects when a wrapper fails after calling through.
-      return result if called else original(*args, **kwargs)
-    if failure is not None:
-      raise failure
-    return value
-
-  return invoke
-
-
-def wrap_async(original, callback, settings, label):
-  enabled = True
-
-  @wraps(original)
-  async def invoke(*args, **kwargs):
-    nonlocal enabled
-    if not enabled:
-      return await original(*args, **kwargs)
-    called = False
-    result = failure = None
-
-    async def next_call(*a, **kw):
-      nonlocal called, result, failure
-      if called:
-        raise ValueError("A hook can call the next function only once")
-      called = True
-      try:
-        result = await original(*a, **kw)
-        return result
-      except BaseException as error:
-        failure = error
-        raise
-
-    try:
-      value = await callback(next_call, settings, *args, **kwargs)
-    except (Exception, SystemExit):
-      if failure is not None:
-        raise failure from None
-      enabled = False
-      LOG.exception("Bypassing failed ZeroG hook %s", label)
-      return result if called else await original(*args, **kwargs)
-    if failure is not None:
-      raise failure
-    return value
-
-  return invoke
-
-
 def location(manifest):
   return f"{DIRECTORY}/{manifest}.py"
 
@@ -206,6 +128,14 @@ def load(file, sha):
     sys.modules.pop(name, None)
     raise
   return module
+
+
+def control_budget(module, target):
+  # Per-tick controller callbacks run at 100 Hz. Constructors and setup can take longer.
+  if target.endswith(".update") and (module.startswith("openpilot.selfdrive.controls.lib.") or
+                                     (module.startswith("opendbc.car.") and module.endswith(".carcontroller"))):
+    return 10_000_000
+  return 0
 
 
 class HookLoader(SourceFileLoader):
@@ -242,8 +172,10 @@ class HookLoader(SourceFileLoader):
           callback = with_head_pose(callback)
       else:
         callback = getattr(load(file, sha), opts["handler"])
-      wrapper = wrap_async if kind == "async" else wrap
-      wrapped = wrapper(func, callback, settings, label)
+      if kind == "async":
+        wrapped = wrap_async(func, callback, settings, label)
+      else:
+        wrapped = wrap(func, callback, settings, label, budget_ns=control_budget(module.__name__, target))
       setattr(owner, field, bind(wrapped) if bind else wrapped)
 
 

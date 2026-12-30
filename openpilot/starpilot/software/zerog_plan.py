@@ -1,9 +1,25 @@
 """Pure package selection. Resolve only the exact sources the owner already added."""
+import hashlib
+import json
 import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
 FORMAT = 14
+REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
+
+
+def spec(item):
+  return item.get("port", {}).get("extension", {})
+
+
+def dependency(ref):
+  match = re.fullmatch(REF, ref)
+  if not match or len(ref) > 256:
+    raise ValueError("ZeroG extension · Use host/owner/repo@branch#id for library imports")
+  host, project, branch, module = match.groups()
+  key = hashlib.sha256(json.dumps([host, project, branch], separators=(",", ":")).encode()).hexdigest()[:20]
+  return key, module
 
 
 def matches(version, requirement):
@@ -34,7 +50,6 @@ def advanced(item):
 
 
 def requirements(item):
-  from openpilot.starpilot.software.zerog_extensions import dependency, spec
   for name, version in item.get("depends", {}).items():
     yield (item["source"], name), version, name
   for pin in spec(item).get("imports", {}).values():

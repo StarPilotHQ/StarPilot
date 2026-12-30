@@ -258,3 +258,46 @@ def test_async_failures_and_cancellation():
     with pytest.raises(error):
       asyncio.run(hooks.wrap_async(original, suppress, {}, "test")())
     original.assert_awaited_once()
+
+
+def test_slow_controller_is_charged_only_for_its_own_work(monkeypatch, caplog):
+  from openpilot.starpilot.software import zerog_dispatch
+  budget = hooks.control_budget("openpilot.selfdrive.controls.lib.longcontrol", "LongControl.update")
+  assert budget == 10_000_000
+  assert hooks.control_budget("openpilot.selfdrive.controls.lib.lateral_controller_factory", "create_lateral_controller") == 0
+  assert hooks.control_budget("openpilot.selfdrive.ui.panel", "Panel.update") == 0
+  now = 0
+  monkeypatch.setattr(zerog_dispatch, "monotonic_ns", lambda: now)
+  calls = []
+
+  def original(value):
+    nonlocal now
+    calls.append("original")
+    now += 5 * budget
+    return value
+
+  def slow(next_call, settings, value):
+    nonlocal now
+    calls.append("slow")
+    now += budget if value != 2 else 1
+    return next_call(value) + 1
+
+  def fast(next_call, settings, value):
+    calls.append("fast")
+    return next_call(value)
+
+  inner = hooks.wrap(original, slow, {}, "inner", budget_ns=budget)
+  chain = hooks.wrap(inner, fast, {}, "outer", budget_ns=budget)
+  assert [chain(i) for i in range(12)] == list(range(1, 13))
+  assert calls.count("original") == calls.count("fast") == calls.count("slow") == 12
+  assert caplog.text.count("Slow ZeroG hook inner") == 1
+  assert "outer" not in caplog.text
+
+
+def test_hook_without_deadline_does_not_read_a_clock(monkeypatch):
+  from openpilot.starpilot.software import zerog_dispatch
+  clock = Mock(side_effect=AssertionError("unexpected clock read"))
+  monkeypatch.setattr(zerog_dispatch, "monotonic_ns", clock)
+  wrapped = hooks.wrap(lambda x: x, lambda call, settings, x: call(x) + 1, {}, "panel")
+  assert wrapped(2) == 3
+  clock.assert_not_called()

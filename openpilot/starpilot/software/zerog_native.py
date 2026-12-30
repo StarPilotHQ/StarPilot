@@ -139,7 +139,7 @@ def validate_port(item):
     return rule
   registry.validate(rule.get("safetyMode"), paths, item.get("requires", {}))
   if not platforms:
-    require(system and not rule["dashcam"] and not images and all(p.startswith((
+    require(system and not rule["dashcam"] and not images and all(zerog_system.device_library(p) or p.startswith((
       "openpilot/starpilot/ui/", "openpilot/starpilot/galaxy/", "openpilot/selfdrive/assets/", "openpilot/selfdrive/ui/",
       "openpilot/system/ui/")) for p in paths), "Provide a platform for vehicle, service or firmware changes")
   require(not any(p.endswith(".wav") and p in item.get("requires", {}) for p in paths), "Add a new sound instead of replacing a release alert")
@@ -238,12 +238,12 @@ def run_child(args, cwd, env, allowed, timeout, *, private=False, diagnostics=No
               raise diagnostics[key]
           raise ValueError("Port checks or Panda build failed. The previous install is unchanged.")
       finally:
-        if process.poll() is None:
-          try:
-            os.killpg(process.pid, signal.SIGKILL)
-          except ProcessLookupError:
-            pass
-          process.wait()
+        # Each check owns a session. Stop helpers left behind by an exited entry point.
+        try:
+          os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+          pass
+        process.wait()
 
 
 def module_request(payload, allowed, root=ROOT):
@@ -348,7 +348,7 @@ def safety_dependencies(repo, head, work, allowed):
   return os.pathsep.join(paths)
 
 
-def safety_tests(files, model=None):
+def safety_tests(files, model=None, *, full=False):
   import unittest
   from opendbc.safety.tests.libsafety import libsafety_py
   require(Path(libsafety_py.__file__).resolve().is_relative_to(Path.cwd() / DBC), "Wrong safety test import")
@@ -358,6 +358,15 @@ def safety_tests(files, model=None):
     safety = libsafety_py.libsafety
     require(safety.set_safety_hooks(model, 0) == 0 and not safety.get_controls_allowed(), "New safety mode must start disarmed")
     require(safety.set_safety_hooks(0, 0) == 0 and not safety.get_controls_allowed(), "Cannot restore silent mode")
+  if full:
+    # Match the release unittest discovery roots. Keep the two native test catalogs separate.
+    root = Path.cwd() / "opendbc_repo"
+    for directory in (tests, Path(DBC) / "bluepilot_lateral/safety/tests"):
+      require(any(directory.glob("test_*.py")), f"Missing native safety suite in {directory}")
+      suite = unittest.TestLoader().discover(str(directory.resolve()), top_level_dir=str(root))
+      result = unittest.TextTestRunner(failfast=True).run(suite)
+      require(result.wasSuccessful() and result.testsRun > len(result.skipped), f"Native safety tests failed in {directory}")
+    return
   names = {"test_defaults"}
   for path in files:
     if path.startswith(DBC + "/safety/modes/"):
@@ -472,134 +481,145 @@ def merge_file(repo, work, name, base, current, incoming, conflict):
     raise ValueError(conflict) from None
 
 
-def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None, package_get=None):
-  items = [item, *others]
-  rules = [approval(i) for i in items]
-  repo = repo or compat.REPO
-  reader = compat.local_reader(repo)
-  initial = reader("rev-parse", "HEAD").strip()
-  head = target or initial
-  tree = reader("rev-parse", head + ":" + DBC).strip()
-  system = any(r.get("system") for r in rules)
-  images = {}
-  files = {}
-  appends = {}
-  platforms = {}
-  modes = set()
-  radars = set()
-  hooks = [i for i in items if i.get("port", {}).get("hooks")]
-  extended = [p for p in items if extensions.spec(p)]
-  for package, rule in zip(items, rules, strict=True):
-    if "port" in package:
-      if head != package["base"]:
-        require(compat.rebuildable(package), "External port requires its exact StarPilot revision.")
-        reason, paths = compat.dependencies(package, reader, head)
-        require(not reason, f"{reason}. {' '.join(paths[:1])}")
-        package["builtFor"] = head
-      else:
-        package.pop("builtFor", None)
-    else:
-      require(tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
-      appends[package["manifest"]] = rule.get("appendOnly", {})
-    limit = MAX_SYSTEM_SOURCE if rule.get("system") else MAX_SOURCE
-    require(not package.get("deleted") and package["size"] <= limit, "Unsupported port size or deletions")
-    firmware = rule.get("firmware", {})
-    for key, sha in firmware.items():
-      require(images.get(key, sha) == sha, f"Conflicting Panda builds for {key}. Use a package with a reviewed combined build.")
-      images[key] = sha
-    if rule.get("safetyMode"):
-      modes.add(rule["safetyMode"])
-    if rule.get("radar"):
-      require(radars.isdisjoint(rule["platforms"]), "Choose one radar decoder per vehicle")
-      radars.update(rule["platforms"])
-    for platform in rule["platforms"]:
-      require(platforms.setdefault(platform, rule["dashcam"]) == rule["dashcam"], f"Conflicting Dashcam Mode for {platform}")
-    accepts = zerog_system.supported if rule.get("system") else supported
-    for entry in package["files"]:
-      name = entry["path"]
-      if not name.startswith("pictures/"):
-        if rule.get("extension") and name.startswith("extension/"):
-          name = extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
-        elif rule.get("hooks"):
-          name = zerog_hooks.location(package["manifest"])
-        elif rule.get("radar"):
-          name = zerog_radar.location(package["manifest"]) + "/" + name
+class _Build:
+  """Resolve all contributions against one release, then publish a single verified slot."""
+
+  def __init__(self, root, items, allowed, repo, target, rebuild):
+    self.root = root
+    self.ports = root / "ports"
+    self.items = items
+    self.allowed = allowed
+    self.repo = repo
+    self.target = target
+    self.rules = [approval(i) for i in self.items]
+    self.reader = compat.local_reader(self.repo)
+    self.initial = self.reader("rev-parse", "HEAD").strip()
+    self.head = self.target or self.initial
+    self.tree = self.reader("rev-parse", self.head + ":" + DBC).strip()
+    self.system = any(r.get("system") for r in self.rules)
+    self.images = {}
+    self.files = {}
+    self.appends = {}
+    self.platforms = {}
+    self.hooks = [i for i in self.items if i.get("port", {}).get("hooks")]
+    self.extended = [p for p in self.items if extensions.spec(p)]
+    self.collect(rebuild)
+
+  def collect(self, rebuild):
+    modes = set()
+    radars = set()
+    for package, rule in zip(self.items, self.rules, strict=True):
+      if "port" in package:
+        if self.head != package["base"]:
+          require(compat.rebuildable(package), "External port requires its exact StarPilot revision.")
+          reason, paths = compat.dependencies(package, self.reader, self.head)
+          require(not reason, f"{reason}. {' '.join(paths[:1])}")
+          package["builtFor"] = self.head
         else:
-          require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
-                  "Unsupported native file")
-        files.setdefault(name, []).append((package, entry))
-  require(all(provider_ready(i) for i in items), PROVIDER_MESSAGE)
-  # Each local action belongs to its original module, even when handlers share a filename.
-  handlers = files.pop(zerog_system.MODULE_API, [])
-  require(len({i["id"] for i, _ in handlers}) == len(handlers), "Two Galaxy handlers use the same module ID")
-  diagnostics = {}
-  for package, entry in handlers:
-    path = zerog_system.handler_path(package["manifest"]) if len(handlers) > 1 else zerog_system.MODULE_API
-    files[path] = [(package, entry)]
-    reason = f'{package["name"]} needs a synchronous handle(action, data) function in module_api.py.'
-    diagnostics[path] = compat.PackageConflict([package], reason, zerog_system.MODULE_API)
-  require(len(modes) <= 1, "Conflicting SafetyModel numbers. Register the modes in a combined release.")
-  mode = next(iter(modes), None)
-  rebuild = (rebuild and not system and not radars and not hooks and not extended) or bool(images)
-  ports = root / "ports"
-  ports.mkdir(mode=0o700, exist_ok=True)
-  if ports.is_symlink():
-    raise BuildUnavailable("Check ZeroG storage before building.")
-  free = shutil.disk_usage(ports).free
-  if system and free <= 6 * 1024**3:
-    raise BuildUnavailable("Free at least 6 GB before building a system package.")
-  if free <= 256 * 1024**2:
-    raise BuildUnavailable("Free at least 256 MB before building.")
-  with tempfile.TemporaryDirectory(dir=ports) as tmp:
-    work = Path(tmp)
-    dest = work / "slot"
-    dest.mkdir()
-    trees = [DBC, "panda", "upstream-sync.json"] if rebuild else [DBC]
-    if not system:
-      for name, contributions in files.items():
+          package.pop("builtFor", None)
+      else:
+        require(self.tree == rule["opendbc"], "Port base changed. Check for a compatible package.")
+        self.appends[package["manifest"]] = rule.get("appendOnly", {})
+      limit = MAX_SYSTEM_SOURCE if rule.get("system") else MAX_SOURCE
+      require(not package.get("deleted") and package["size"] <= limit, "Unsupported port size or deletions")
+      firmware = rule.get("firmware", {})
+      for key, sha in firmware.items():
+        require(self.images.get(key, sha) == sha, f"Conflicting Panda builds for {key}. Use a package with a reviewed combined build.")
+        self.images[key] = sha
+      if rule.get("safetyMode"):
+        modes.add(rule["safetyMode"])
+      if rule.get("radar"):
+        require(radars.isdisjoint(rule["platforms"]), "Choose one radar decoder per vehicle")
+        radars.update(rule["platforms"])
+      for platform in rule["platforms"]:
+        require(self.platforms.setdefault(platform, rule["dashcam"]) == rule["dashcam"], f"Conflicting Dashcam Mode for {platform}")
+      accepts = zerog_system.supported if rule.get("system") else supported
+      for entry in package["files"]:
+        name = entry["path"]
+        if not name.startswith("pictures/"):
+          if rule.get("extension") and name.startswith("extension/"):
+            name = extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
+          elif rule.get("hooks"):
+            name = zerog_hooks.location(package["manifest"])
+          elif rule.get("radar"):
+            name = zerog_radar.location(package["manifest"]) + "/" + name
+          else:
+            require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
+                    "Unsupported native file")
+          self.files.setdefault(name, []).append((package, entry))
+    require(all(provider_ready(i) for i in self.items), PROVIDER_MESSAGE)
+    # Each local action belongs to its original module, even when handlers share a filename.
+    handlers = self.files.pop(zerog_system.MODULE_API, [])
+    require(len({i["id"] for i, _ in handlers}) == len(handlers), "Two Galaxy handlers use the same module ID")
+    self.diagnostics = {}
+    for package, entry in handlers:
+      path = zerog_system.handler_path(package["manifest"]) if len(handlers) > 1 else zerog_system.MODULE_API
+      self.files[path] = [(package, entry)]
+      reason = f'{package["name"]} needs a synchronous handle(action, data) function in module_api.py.'
+      self.diagnostics[path] = compat.PackageConflict([package], reason, zerog_system.MODULE_API)
+    require(len(modes) <= 1, "Conflicting SafetyModel numbers. Register the modes in a combined release.")
+    self.mode = next(iter(modes), None)
+    self.rebuild = (rebuild and not self.system and not radars and not self.hooks and not self.extended) or bool(self.images)
+
+  def check_storage(self):
+    self.ports.mkdir(mode=0o700, exist_ok=True)
+    if self.ports.is_symlink():
+      raise BuildUnavailable("Check ZeroG storage before building.")
+    free = shutil.disk_usage(self.ports).free
+    if self.system and free <= 6 * 1024**3:
+      raise BuildUnavailable("Free at least 6 GB before building a system package.")
+    if free <= 256 * 1024**2:
+      raise BuildUnavailable("Free at least 256 MB before building.")
+
+  def checkout(self, dest, work):
+    trees = [DBC, "panda", "upstream-sync.json"] if self.rebuild else [DBC]
+    if not self.system:
+      for name, contributions in self.files.items():
         if not controller(name):
           continue
         if all(name in pkg.get("requires", {}) for pkg, _ in contributions):
           trees.append(name)
         else:
           with compat.checking(*(pkg for pkg, _ in contributions), path=name):
-            require(not reader("ls-tree", head, "--", name), "Port must pin each file it replaces")
-    if any(name.startswith("openpilot/starpilot/car/") for name in files):
+            require(not self.reader("ls-tree", self.head, "--", name), "Port must pin each file it replaces")
+    if any(name.startswith("openpilot/starpilot/car/") for name in self.files):
       trees.append("openpilot/starpilot/car")
-    if system:
-      zerog_system.checkout(repo, head, dest, work)
+    if self.system:
+      zerog_system.checkout(self.repo, self.head, dest, work)
     else:
-      with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", head, "--", *trees))) as archive:
+      with tarfile.open(fileobj=io.BytesIO(git(self.repo, "archive", self.head, "--", *trees))) as archive:
         archive.extractall(dest, filter="data")
+
+  def merge(self, dest, work, get, package_get):
     model = None
-    for name, contributions in files.items():
+    for name, contributions in self.files.items():
       path = dest / name
       require(path.resolve() == dest.resolve() / name, "Port cannot replace or follow a link")
       base = path.read_bytes() if path.is_file() else None
-      original = reader("rev-parse", head + ":" + name).strip() if base is not None else None
+      original = self.reader("rev-parse", self.head + ":" + name).strip() if base is not None else None
       raw = base
       owners = []
       for package, entry in contributions:
         require(not path.exists() or name in package["requires"], "Port must pin each file it replaces")
         # Only a release pin may move an approved append to a different base.
-        pin = appends.get(package["manifest"], {}).get(name)
+        pin = self.appends.get(package["manifest"], {}).get(name)
         expected = pin["onto"] if pin else package["requires"].get(name)
         adapt = original and expected and compat.rebuildable(package)
-        require(expected == original or (adapt and package["base"] != head), f"Port replacement base changed for {name}")
-        installed = ports / package["slot"] / name if target else None
-        data = source_bytes(root, package, entry, get, allowed, package_get, installed=installed)
+        require(expected == original or (adapt and package["base"] != self.head), f"Port replacement base changed for {name}")
+        installed = self.ports / package["slot"] / name if self.target else None
+        data = source_bytes(self.root, package, entry, get, self.allowed, package_get, installed=installed)
         if adapt:
-          published = release_source(root, repo, package, name, base, original, get, allowed)
+          published = release_source(self.root, self.repo, package, name, base, original, get, self.allowed)
           if expected != original:
             with compat.checking(package, path=name):
-              data = merge_file(repo, work, name, published, base, data, f'Cannot merge {name} for {package["name"]} with StarPilot.')
+              data = merge_file(self.repo, work, name, published, base, data, f'Cannot merge {name} for {package["name"]} with StarPilot.')
         if pin:
           prefix = data[:pin["prefixBytes"]]
-          require(git(repo, "hash-object", "--stdin", data=prefix).decode().strip() == package["requires"][name],
+          require(git(self.repo, "hash-object", "--stdin", data=prefix).decode().strip() == package["requires"][name],
                   "Expected an append-only change")
           data = base + data[len(prefix):]
           require(hashlib.sha256(data).hexdigest() == pin["sha256"], "Unreviewed port merge")
-        with compat.checking(package, path=entry["path"] if name in diagnostics else name):
+        with compat.checking(package, path=entry["path"] if name in self.diagnostics else name):
           validate_payload(name, data)
           policy.review(name, base, data)
           if name == registry.SCHEMA:
@@ -613,43 +633,49 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
           names = " + ".join(owner["name"] for owner in owners)
           conflict = f"Cannot merge {name} for {names}. Disable one module or use compatible versions."
           with compat.checking(*owners, path=name):
-            raw = merge_file(repo, work, name, base, raw, data, conflict)
+            raw = merge_file(self.repo, work, name, base, raw, data, conflict)
       with compat.checking(*owners, path=name):
         if len(contributions) > 1:
           validate_payload(name, raw)
           policy.review(name, base, raw)
         if name == registry.SCHEMA:
-          model = registry.number(mode, base, raw)
-        if system and name in (BOARD_MAIN, zerog_system.MANAGER):
+          model = registry.number(self.mode, base, raw)
+        if self.system and name in (BOARD_MAIN, zerog_system.MANAGER):
           zerog_system.check_replacement(name, base, raw)
         elif name == BOARD_MAIN:
           check_board_startup(base, raw)
       path.parent.mkdir(parents=True, exist_ok=True)
       path.write_bytes(raw)
-    release = repo
-    if not system and head != initial:
+    return model
+
+  def prepare_runtime(self, dest, work, model):
+    release = self.repo
+    if not self.system and self.head != self.initial:
       # Fast Update still has the previous checkout. Preflight against the target imports.
       release = work / "release"
       release.mkdir()
-      zerog_system.checkout(repo, head, release, work)
-    env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", release)),
+      zerog_system.checkout(self.repo, self.head, release, work)
+    env = {"PATH": os.environ["PATH"], "HOME": str(work), "PYTHONPATH": os.pathsep.join(str(p) for p in (dest / "opendbc_repo", release)),
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "PARAMS_ROOT": str(work / "params")}
-    if mode:
-      registry.register(dest, mode, model)
-    if system:
+    if self.mode:
+      registry.register(dest, self.mode, model)
+    if self.system:
       env["PYTHONPATH"] = str(dest)
-      env["STARPILOT_ZEROG_RELEASE"] = str(repo)
-      zerog_system.build(dest, env, allowed, run_child)
-    if hooks or extended:
+      env["STARPILOT_ZEROG_RELEASE"] = str(self.repo)
+      zerog_system.build(dest, env, self.allowed, run_child)
+    return release, env
+
+  def preflight(self, dest, release, env, model):
+    if self.hooks or self.extended:
       def hook_source(path):
         target_path = dest / path
-        if not system and not target_path.is_file():
+        if not self.system and not target_path.is_file():
           target_path = release / path
         return target_path.read_bytes()
 
-      if extended:
-        extensions.stage(extended, dest, hook_source, env, run_child, allowed)
-      for package in hooks:
+      if self.extended:
+        extensions.stage(self.extended, dest, hook_source, env, run_child, self.allowed)
+      for package in self.hooks:
         code = dest / zerog_hooks.location(package["manifest"])
         with compat.checking(package):
           skipped = zerog_hooks.check(package["port"]["targets"], code.read_bytes(), hook_source)
@@ -658,82 +684,102 @@ def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), r
         else:
           package.pop("skippedHooks", None)
         run_child([sys.executable, "-B", "-m", zerog_hooks.__name__, str(code), json.dumps(package["port"]["targets"])],
-                  dest, env, allowed, 10)
-      if hooks:
-        (dest / zerog_hooks.DIRECTORY / "index.json").write_text(json.dumps([zerog_hooks.plan(i) for i in hooks], sort_keys=True))
-    for package, rule in zip(items, rules, strict=True):
+                  dest, env, self.allowed, 10)
+      if self.hooks:
+        (dest / zerog_hooks.DIRECTORY / "index.json").write_text(json.dumps([zerog_hooks.plan(i) for i in self.hooks], sort_keys=True))
+    for package, rule in zip(self.items, self.rules, strict=True):
       if rule.get("radar"):
         directory = dest / zerog_radar.location(package["manifest"])
         for platform in rule["platforms"]:
           run_child([sys.executable, "-B", zerog_radar.__file__, str(directory), platform, json.dumps(package.get("settingValues", {})),
                      "check", str(rule["radar"])],
-                    dest, env, allowed, 10)
-    changed = json.dumps([name for name in files if name.endswith(".py") and not name.startswith((".zerog-radar/", ".zerog-hooks/", ".zerog-extensions/"))])
-    for dashcam in set(platforms.values()) or ({False} if system or not (hooks or extended) else set()):
-      names = [p for p, value in platforms.items() if value == dashcam]
-      check = [sys.executable, "-B", "-m", __name__, "system" if system else "check", json.dumps(names), json.dumps(dashcam)]
-      if system:
-        expected = model if any(r.get("safetyMode") and r["dashcam"] == dashcam for r in rules) else None
+                    dest, env, self.allowed, 10)
+    changed = json.dumps([name for name in self.files
+                          if name.endswith(".py") and not name.startswith((".zerog-radar/", ".zerog-hooks/", ".zerog-extensions/"))])
+    for dashcam in set(self.platforms.values()) or ({False} if self.system or not (self.hooks or self.extended) else set()):
+      names = [p for p, value in self.platforms.items() if value == dashcam]
+      check = [sys.executable, "-B", "-m", __name__, "system" if self.system else "check", json.dumps(names), json.dumps(dashcam)]
+      if self.system:
+        expected = model if any(r.get("safetyMode") and r["dashcam"] == dashcam for r in self.rules) else None
         check.extend([changed, json.dumps(expected)])
-      run_child(check, dest, env, allowed, 45, diagnostics=diagnostics)
-    if rebuild:
-      if images:
-        deps = safety_dependencies(repo, head, work, allowed)
-        run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps(list(files)), json.dumps(model)],
-                  dest, dict(env, PYTHONPATH=deps + os.pathsep + env["PYTHONPATH"], SAFETY_UBSAN_TRAP="1", TMPDIR=tmp), allowed, 300)
-      if profile is None:
-        from openpilot.common.hardware import HARDWARE
-        model = HARDWARE.get_device_type()
-        require(model in ("tici", "tizi", "mici"), "Unsupported Panda hardware")
-        profile = "panda_h7" if model != "tici" else "panda_paired" if Path("/data/starpilot-c3-paired").is_file() else "panda"
-      env.update(GIT_DIR=reader("rev-parse", "--absolute-git-dir").strip(), GIT_WORK_TREE=str(dest), GIT_OPTIONAL_LOCKS="0")
-      require(all(not r.get("firmware") or profile in r["firmware"] for r in rules), "The port lacks a build for this device")
+      run_child(check, dest, env, self.allowed, 45, diagnostics=self.diagnostics)
+
+  def firmware(self, dest, work, env, model, profile):
+    if self.images:
+      deps = safety_dependencies(self.repo, self.head, work, self.allowed)
+      run_child([sys.executable, "-B", "-m", __name__, "safety", json.dumps(list(self.files)), json.dumps(model)],
+                dest, dict(env, PYTHONPATH=deps + os.pathsep + env["PYTHONPATH"], SAFETY_UBSAN_TRAP="1", TMPDIR=str(work)), self.allowed, 300)
+    if profile is None:
+      from openpilot.common.hardware import HARDWARE
+      device = HARDWARE.get_device_type()
+      require(device in ("tici", "tizi", "mici"), "Unsupported Panda hardware")
+      profile = "panda_h7" if device != "tici" else "panda_paired" if Path("/data/starpilot-c3-paired").is_file() else "panda"
+    env.update(GIT_DIR=self.reader("rev-parse", "--absolute-git-dir").strip(), GIT_WORK_TREE=str(dest), GIT_OPTIONAL_LOCKS="0")
+    require(all(not r.get("firmware") or profile in r["firmware"] for r in self.rules), "The port lacks a build for this device")
+    shutil.rmtree(dest / "panda/board/obj")
+    built = {key: build_panda(dest, env, self.allowed, key) for key in sorted(self.images or [profile])}
+    require(not self.images or built == self.images, "Panda build differs from the reviewed firmware. Previous install retained.")
+    for package in self.items:
+      package["build"] = profile + " · " + built[profile]
+    for key in self.images:
+      name = key + ".bin.signed"
+      (dest / "panda/board/obj" / name).rename(work / name)
+    if self.system:
       shutil.rmtree(dest / "panda/board/obj")
-      built = {key: build_panda(dest, env, allowed, key) for key in sorted(images or [profile])}
-      require(not images or built == images, "Panda build differs from the reviewed firmware. Previous install retained.")
-      for package in items:
-        package["build"] = profile + " · " + built[profile]
-      for key in images:
+    else:
+      shutil.rmtree(dest / "panda")
+    if self.images:
+      (dest / "panda/board/obj").mkdir(parents=True)
+      (dest / "openpilot/selfdrive/pandad").mkdir(parents=True, exist_ok=True)
+      for key in self.images:
         name = key + ".bin.signed"
-        (dest / "panda/board/obj" / name).rename(work / name)
-      if system:
-        shutil.rmtree(dest / "panda/board/obj")
-      else:
-        shutil.rmtree(dest / "panda")
-      if images:
-        (dest / "panda/board/obj").mkdir(parents=True)
-        (dest / "openpilot/selfdrive/pandad").mkdir(parents=True, exist_ok=True)
-        for key in images:
-          name = key + ".bin.signed"
-          (work / name).rename(dest / "panda/board/obj" / name)
-      if not system:
-        (dest / "upstream-sync.json").unlink()
-    require(allowed() and reader("rev-parse", "HEAD").strip() == initial, "StarPilot or parked state changed during installation")
-    if others or any(i.get("builtFor") for i in items):
-      (dest / ".zerog-modules").write_bytes(receipt(items))
-    slot = zerog_system.digest(dest) if system else tree_digest(dest)
-    for package, rule in zip(items, rules, strict=True):
-      package.update(tree=tree, slot=slot, platforms=[] if rule.get("radar") else rule["platforms"])
-      if others:
+        (work / name).rename(dest / "panda/board/obj" / name)
+    if not self.system:
+      (dest / "upstream-sync.json").unlink()
+
+  def publish(self, dest, work):
+    require(self.allowed() and self.reader("rev-parse", "HEAD").strip() == self.initial, "StarPilot or parked state changed during installation")
+    if len(self.items) > 1 or any(i.get("builtFor") for i in self.items):
+      (dest / ".zerog-modules").write_bytes(receipt(self.items))
+    slot = zerog_system.digest(dest) if self.system else tree_digest(dest)
+    for package, rule in zip(self.items, self.rules, strict=True):
+      package.update(tree=self.tree, slot=slot, platforms=[] if rule.get("radar") else rule["platforms"])
+      if len(self.items) > 1:
         package["combined"] = True
       else:
         package.pop("combined", None)
-      if not rebuild:
+      if not self.rebuild:
         package.pop("build", None)
-    if files:
-      sync_dir(root / "inputs")
-    path = ports / slot
+    if self.files:
+      sync_dir(self.root / "inputs")
+    path = self.ports / slot
     if path.exists():
       try:
-        check_slot(root, selection(items), repo=repo, target=head)
+        check_slot(self.root, selection(self.items), repo=self.repo, target=self.head)
         return
       except BuildUnavailable:
         # A damaged pending build can hash to the same destination on every retry.
-        if not target or not allowed() or not disposable_build(root, target, slot):
+        if not self.target or not self.allowed() or not disposable_build(self.root, self.target, slot):
           raise
         os.replace(path, work / "damaged")
     os.replace(dest, path)
-    sync_dir(ports)
+    sync_dir(self.ports)
+
+
+def stage(root, item, get, allowed, *, rebuild=False, profile=None, others=(), repo=None, target=None, package_get=None):
+  build = _Build(root, [item, *others], allowed, repo or compat.REPO, target, rebuild)
+  build.check_storage()
+  with tempfile.TemporaryDirectory(dir=build.ports) as tmp:
+    work = Path(tmp)
+    dest = work / "slot"
+    dest.mkdir()
+    build.checkout(dest, work)
+    model = build.merge(dest, work, get, package_get)
+    release, env = build.prepare_runtime(dest, work, model)
+    build.preflight(dest, release, env, model)
+    if build.rebuild:
+      build.firmware(dest, work, env, model, profile)
+    build.publish(dest, work)
 
 
 def disposable_build(root, target, slot):
@@ -938,6 +984,8 @@ if __name__ == "__main__":
       sys.stdout.flush()
       print(error, error.path, sep="\n", file=sys.stderr)
       sys.exit(os.EX_DATAERR)
+  elif sys.argv[1] == "safety-all":
+    safety_tests([], full=True)
   elif sys.argv[1] == "safety":
     safety_tests(json.loads(sys.argv[2]), json.loads(sys.argv[3]) if len(sys.argv) > 3 else None)
   elif sys.argv[1] == "boot":

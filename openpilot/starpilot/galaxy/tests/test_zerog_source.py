@@ -151,3 +151,16 @@ class TestSourceBuild(TestCase):
     duplicate.write_text(before)
     with self.assertRaisesRegex(ValueError, "both the old and new"):
       source.compose(self.repo, [layer], target, None)
+
+  def test_native_checks_only_for_trusted_safety_builds(self):
+    with mock.patch.object(source.subprocess, "run") as run:
+      env = {"HOME": "/tmp"}
+      source.check_native_build(Path("."), ["openpilot/selfdrive/ui/ui.py"], env)
+      run.assert_not_called()
+      source.check_native_build(Path("."), ["opendbc_repo/opendbc/safety/ignition.h"], env)
+      assert run.call_args.args[0][-1] == "safety-all"
+      assert run.call_args.kwargs["check"]
+      assert run.call_args.kwargs["env"]["SAFETY_UBSAN_TRAP"] == "1"
+      run.side_effect = subprocess.CalledProcessError(1, "safety")
+      with self.assertRaises(subprocess.CalledProcessError):
+        source.check_native_build(Path("."), ["panda/board/main.c"], env)

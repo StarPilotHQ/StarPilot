@@ -792,6 +792,29 @@ class TestSystemPackage(TestCase):
       with self.assertRaisesRegex(ValueError, "platform"):
         native.validate_port(dict(row, port=dict(row["port"], **fields)))
 
+  def test_vendored_extension_must_resolve_inside_the_slot(self):
+    from openpilot.common import vendor_manifest
+    path = "device_repo/device/client.py"
+    with mock.patch.object(vendor_manifest, "EXTENSIONS", {"device_repo"}):
+      self.assertTrue(system.supported(path, False))
+      self.assertTrue(system.device_library(path))
+      self.assertTrue(system.supported("device_repo/device/protocol/frame.py", False))
+      self.assertEqual(system.vendor_module("device_repo/device/__init__.py"), "device")
+      for bad in ("device_repo/other/client.py", "device_repo/device/../main.py", "device_repo/device/tests/fixture.py",
+                  "device_repo/device/driver.so", "device_repo/device/install.sh", "other_repo/other/client.py"):
+        self.assertFalse(system.supported(bad, False), bad)
+      with mock.patch("importlib.util.find_spec") as spec:
+        spec.return_value.origin = str(Path.cwd() / path)
+        system.check_processes([], [path])
+        spec.assert_called_once_with("device.client")
+        spec.side_effect = ModuleNotFoundError("device")
+        with self.assertRaisesRegex(ValueError, "Wrong system package import"):
+          system.check_processes([], [path])
+        spec.side_effect = None
+        spec.return_value.origin = str(self.dir / path)
+        with self.assertRaisesRegex(ValueError, "Wrong system package import"):
+          system.check_processes([], [path])
+
   def test_system_media_limits(self):
     import io
     import wave

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from openpilot.starpilot.software import zerog_registry as registry
@@ -335,6 +336,15 @@ def compose(repo, modules, target, output, *, checkout=None):
     return report
 
 
+def check_native_build(work, changed, env):
+  # Only the explicit, trusted developer build can execute the combined tree's tests.
+  if any(path.startswith(("opendbc_repo/opendbc/safety/", "panda/")) for path in changed):
+    # Run this builder's checker against the target. Older targets silently ignore unknown CLI commands.
+    checker = Path(__file__).resolve().parents[1] / "software/zerog_native.py"
+    subprocess.run([sys.executable, "-B", str(checker), "safety-all"],
+                   cwd=work, env=dict(env, SAFETY_UBSAN_TRAP="1", TMPDIR=env["HOME"], OPENBLAS_NUM_THREADS="1"), check=True, timeout=3600)
+
+
 def build(repo, modules, target, output, *, run_build=False):
   """Prepare a complete source tree. Only explicitly trusted builds execute the combined sources."""
   output = output.absolute()
@@ -357,13 +367,15 @@ def build(repo, modules, target, output, *, run_build=False):
       if len(args) > 5:
         subprocess.run(args, cwd=work, check=True, stdout=subprocess.DEVNULL, timeout=60)
     if run_build:
+      from openpilot.starpilot.software.zerog_system import LINKS
       # Use the builder's toolchain. Do not inherit a live checkout, signing keys or device Params.
       env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-             "PYTHONPATH": os.pathsep.join(str(work / p) for p in ("", "opendbc_repo", "msgq_repo", "rednose_repo", "tinygrad_repo")),
+             "PYTHONPATH": os.pathsep.join([str(work), *(str(work / (name + "_repo")) for name in LINKS)]),
              "PARAMS_ROOT": str(Path(tmp) / "params"), "SCONS_CACHE": str(Path(tmp) / "cache"),
              "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0"}
       for args in (["-c"], ["-j2"]):
         subprocess.run(["scons", *args], cwd=work, env=env, check=True, timeout=3600)
+      check_native_build(work, report["changed"], env)
     if output.exists() or output.is_symlink():
       raise ValueError("Output already exists")
     work.rename(output)

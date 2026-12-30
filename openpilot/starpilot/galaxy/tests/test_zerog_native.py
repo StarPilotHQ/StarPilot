@@ -289,6 +289,15 @@ class TestNativePorts(TestCase):
     zg.confirm_release(payload, manifest, True)
     self.assertEqual(native.approval(dict(manifest, consent=payload["port"])), manifest["port"])
 
+  def test_finished_preflight_still_cleans_up_its_process_group(self):
+    with mock.patch.object(native.subprocess, "Popen") as start, mock.patch.object(native.os, "killpg") as kill:
+      child = start.return_value.__enter__.return_value
+      child.poll.return_value = child.returncode = 0
+      native.run_child(["check"], self.root, {}, lambda: True, 1)
+      self.assertTrue(start.call_args.kwargs["start_new_session"])
+      kill.assert_called_once_with(child.pid, native.signal.SIGKILL)
+      child.wait.assert_called_once()
+
   def test_safety_dependencies_are_pinned_to_the_release(self):
     url = "https://files.pythonhosted.org/packages/"
     def lockfile(origin, digest):

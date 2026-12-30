@@ -44,6 +44,14 @@ class TestZeroG(TestCase):
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
 
+  def test_revision_only_never_writes_or_fetches(self):
+    path = self.root / "state.json"
+    original = path.read_bytes()
+    revision = zg.manage(None, lambda: True, lambda: None, self.root, self.fail, local=True, revision_only=True)
+    self.assertEqual(revision, {"revision": self.state["revision"]})
+    self.assertEqual(path.read_bytes(), original)
+    self.assertFalse(zg.LOCK.locked())
+
   def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
     repository = "https://huggingface.co/example/models/resolve/main"
     raw = self.data["models.json"] = zg.encode({"repository": repository})

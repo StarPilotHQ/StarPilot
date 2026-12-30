@@ -4,11 +4,12 @@ import json
 import re
 from pathlib import Path
 
+from openpilot.starpilot.software.zerog_plan import REF as REF, dependency as dependency, spec as spec
+
 API = 1
 DIRECTORY = ".zerog-extensions"
 NAME = r"[a-z][a-z0-9_]{0,47}"
 KEY = r"[A-Za-z_][A-Za-z0-9_]{0,63}"
-REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 # Public names survive source moves. Each slot is checked against the target release before activation.
 BINDINGS = {
   "model.action": "openpilot.selfdrive.modeld.modeld:get_action_from_model",
@@ -57,10 +58,6 @@ def require(ok, why):
     raise ValueError("ZeroG extension · " + why)
 
 
-def spec(item):
-  return item.get("port", {}).get("extension", {})
-
-
 def enabled(component, values):
   return "when" not in component or values.get(component["when"]) is True
 
@@ -74,14 +71,6 @@ def secret_file(root, item, key):
 def location(manifest):
   require(isinstance(manifest, str) and re.fullmatch("[a-f0-9]{64}", manifest), "Invalid module identity")
   return DIRECTORY + "/" + manifest
-
-
-def dependency(ref):
-  match = re.fullmatch(REF, ref)
-  require(match and len(ref) <= 256, "Use host/owner/repo@branch#id for library imports")
-  host, project, branch, module = match.groups()
-  key = hashlib.sha256(json.dumps([host, project, branch], separators=(",", ":")).encode()).hexdigest()[:20]
-  return key, module
 
 
 def records(values, limit, pattern, message):
