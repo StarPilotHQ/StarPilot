@@ -77,8 +77,8 @@ def run(renderer, sm, frames=1, markers=SHOWN):
     renderer._update_markers(sm)
 
 
-def lead(d, y=0., v=0.):
-  return NS(present=True, dRel=d, yRel=y, vRel=v, vLead=10. + v)
+def lead(d, y=0., v=0., radar=False, prob=.9):
+  return NS(present=True, dRel=d, yRel=y, vRel=v, vLead=10. + v, radar=radar, modelProb=prob)
 
 
 def test_screen_choices_come_from_one_place():
@@ -121,6 +121,70 @@ def test_e2e_lead_labels_and_stale_speed():
   sm.valid['carState'] = False
   result = renderer._lead_source(sm)
   assert result is not None and result[1].vRel is None
+
+
+def e2e_messages(radar_lead, camera_prob, speed=30.):
+  sm = messages(radar_lead, source=pm.E2E)
+  sm['modelV2'].leadsV3 = [NS(prob=camera_prob, x=[70. + pm.RADAR_TO_CAMERA], y=[0.], v=[25.])]
+  sm['carState'].vEgo = speed
+  return sm
+
+
+def test_e2e_uses_the_radar_distance_when_radar_has_the_camera_lead():
+  renderer = Renderer()
+
+  def shown(sm):
+    source = renderer._lead_source(sm)
+    assert source is not None
+    return source[1].dRel
+
+  assert shown(e2e_messages(lead(60., radar=True, prob=.8), .9)) == 60.
+  assert shown(e2e_messages(lead(60., radar=False, prob=.8), .9)) == pytest.approx(70.), 'no matched radar track'
+  assert shown(e2e_messages(lead(float('nan'), radar=True, prob=.8), .9)) == pytest.approx(70.), 'unusable radar numbers'
+  stale = e2e_messages(lead(60., radar=True, prob=.8), .9)
+  stale.valid['radarState'] = False
+  assert shown(stale) == pytest.approx(70.)
+
+
+@pytest.mark.parametrize('source', [LEAD0, pm.E2E])
+def test_early_radar_lead_is_drawn_past_the_normal_range_and_returns_to_normal(source):
+  renderer = Renderer()
+  sm = e2e_messages(lead(110., v=-6., radar=True, prob=0.), .1)
+  sm['longitudinalPlan'].longitudinalPlanSource = source
+  run(renderer, sm, 60)
+  info = renderer._lead.info
+  assert renderer._lead.early and renderer._lead.box is not None and info is not None and info.dRel == 110.
+  sm['radarState'].leadOne = lead(90., v=-6., radar=True, prob=.8)
+  run(renderer, sm, 60)
+  info = renderer._lead.info
+  assert not renderer._lead.early and renderer._lead.box is not None and info is not None and info.dRel == 90.
+  sm['radarState'].leadOne = lead(110., v=-6., radar=True, prob=.8)
+  run(renderer, sm, 60)
+  assert renderer._lead.box is None, 'a camera-confirmed lead keeps the normal range'
+  sm['radarState'].leadOne = lead(160., v=-6., radar=True, prob=0.)
+  run(renderer, sm, 60)
+  assert renderer._lead.box is None
+
+
+def test_low_speed_radar_lead_is_not_an_early_one():
+  renderer = Renderer()
+  run(renderer, e2e_messages(lead(15., radar=True, prob=0.), .1, speed=3.), 60)
+  assert renderer._lead.box is None, 'in e2e the camera lead still decides'
+  sm = messages(lead(15., radar=True, prob=0.))
+  run(renderer, sm, 60)
+  assert renderer._lead.box is not None and not renderer._lead.early
+
+
+@pytest.mark.parametrize('prob,early', [(0., True), (.8, False)])
+def test_early_radar_lead_is_painted_in_its_own_color(monkeypatch, prob, early):
+  renderer, painted, texts = Renderer(), [], []
+  monkeypatch.setattr(pm, 'draw_polygon', lambda rect, strip, color: painted.append((color.r, color.g, color.b)))
+  monkeypatch.setattr(renderer, '_draw_lead_info', lambda line, text, alpha, avoid, color: texts.append((text, color)))
+  markers = pm.PathMarkerInput(indicator=True, info_mode=int(LeadInfoMode.DISTANCE), metric=True)
+  run(renderer, e2e_messages(lead(80., v=-6., radar=True, prob=prob), .1), 60, markers)
+  renderer._draw_markers()
+  expected = pm.EARLY_COLOR if early else (255, 255, 255)
+  assert painted == [expected] and texts == [('80 m', expected)]
 
 
 @pytest.mark.parametrize('field,value', [('dRel', float('nan')), ('yRel', float('inf')), ('vRel', 'bad'), ('dRel', -1.)])

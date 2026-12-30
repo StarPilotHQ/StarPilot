@@ -20,6 +20,9 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 E2E = log.LongitudinalPlan.LongitudinalPlanSource.e2e
 MAX_DRAW_DISTANCE = 100.0  # m
+EARLY_DRAW_DISTANCE = 150.0  # m, an early radar lead is usually found beyond the normal range
+EARLY_MIN_SPEED = 10.0  # m/s, radard's low-speed radar leads also carry no camera probability; early ones start far faster
+EARLY_COLOR = (64, 216, 255)
 STRIP_DEPTH = 0.6  # m of road a line covers
 LEAD_HALF_WIDTH = 0.9  # m, half a car's width, which is also the drawn path's
 WIDTH_CAP = 0.3  # a lead line is never wider than this share of the screen
@@ -69,6 +72,23 @@ def valid_lead_numbers(lead) -> bool:
     return False
 
 
+def early_radar_lead(sm):
+  """The lead early radar detection found before the camera did, or None. Only that path publishes a radar lead with
+  no camera probability at speed; ordinary radar leads need the camera above 0.5."""
+  if not sm.valid['radarState'] or not sm.valid['carState'] or not sm['carState'].vEgo > EARLY_MIN_SPEED:
+    return None
+  lead = sm['radarState'].leadOne
+  return lead if lead.present and lead.radar and lead.modelProb == 0.0 else None
+
+
+def radar_measured_lead(sm):
+  """The followed car as radar measures it, when radard matched a radar track to the camera's lead; None otherwise."""
+  if not sm.valid['radarState']:
+    return None
+  lead = sm['radarState'].leadOne
+  return lead if lead.present and lead.radar and lead.modelProb > 0.0 and valid_lead_numbers(lead) else None
+
+
 def urgency(d_rel: float, v_rel: float | None) -> float:
   if d_rel >= URGENCY_DISTANCE:
     return 0.0
@@ -92,6 +112,7 @@ class LeadMarker:
     self.d_raw = 0.0  # last accepted camera distance
     self.held_frames = 0  # frames a farther reading has lasted
     self.gliding = False
+    self.early = False  # found by radar alone, ahead of the camera
     self.d_filter = FirstOrderFilter(0.0, 0.2, 1 / gui_app.target_fps, initialized=False)
     self.fade_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
@@ -192,12 +213,13 @@ class PathMarkers:
     return 0.0, 0.0
 
   def _lead_source(self, sm) -> tuple[float, object] | None:
-    """(camera distance, display values) of the car being followed, from the model in e2e and radar otherwise.
+    """(camera distance, display values) of the car being followed: radar's measurement whenever it has the car, and the
+    model's estimate in e2e otherwise, so the number doesn't jump as the two hand over.
 
     Only the first lead: the second is the model's guess at the lead two seconds from now, not a second car."""
     plan, model = sm['longitudinalPlan'], sm['modelV2']
-    info = None
-    if sm.valid['longitudinalPlan'] and sm.valid['modelV2'] and plan.longitudinalPlanSource == E2E and len(model.leadsV3):
+    info = early_radar_lead(sm) or radar_measured_lead(sm)
+    if info is None and sm.valid['longitudinalPlan'] and sm.valid['modelV2'] and plan.longitudinalPlanSource == E2E and len(model.leadsV3):
       ego_speed = sm['carState'].vEgo if sm.all_checks(['carState']) else None
       if ego_speed is not None and not math.isfinite(ego_speed):
         ego_speed = None
@@ -206,7 +228,7 @@ class PathMarkers:
         info = SimpleNamespace(present=candidate.prob > 0.5, dRel=candidate.x[0] - RADAR_TO_CAMERA,
                                yRel=-candidate.y[0], vRel=candidate.v[0] - ego_speed if ego_speed is not None else None,
                                vLead=candidate.v[0])
-    elif sm.valid['radarState']:
+    elif info is None and sm.valid['radarState']:
       info = sm['radarState'].leadOne
     if info is None or not info.present or not valid_lead_numbers(info):
       return None
@@ -224,7 +246,9 @@ class PathMarkers:
     calm, urgent = LEAD_OPACITY[disengaged]
 
     lead, box = self._lead, None
-    if source is not None and source[0] < MAX_DRAW_DISTANCE:
+    early = source is not None and early_radar_lead(sm) is not None
+    if source is not None and source[0] < (EARLY_DRAW_DISTANCE if early else MAX_DRAW_DISTANCE):
+      lead.early = early
       lead.follow(*source)
       # centered on the path, so the line never follows the car's drift within its lane
       d = lead.d_filter.x
@@ -304,14 +328,16 @@ class PathMarkers:
     if lead.box is None or lead.strip is None:
       return
     alpha = lead.fade_filter.x
-    color = lead_marker_color(self.road_style, alpha)
+    color = rl.Color(*EARLY_COLOR, int(255 * alpha)) if lead.early else lead_marker_color(self.road_style, alpha)
     draw_polygon(self._rect, lead.strip, color if color is not None else rl.Color(255, 255, 255, int(255 * alpha)))
     markers = self._marker_input()
     text = format_lead_info(lead.info, markers.info_mode, markers.metric) if lead.info is not None else ""
     if text:
-      self._draw_lead_info(lead.box, text, min(1.0, alpha / LEAD_OPACITY[True][0]), stop.box)
+      self._draw_lead_info(lead.box, text, min(1.0, alpha / LEAD_OPACITY[True][0]), stop.box,
+                           EARLY_COLOR if lead.early else (255, 255, 255))
 
-  def _draw_lead_info(self, line: rl.Rectangle, text: str, alpha: float, avoid: rl.Rectangle | None):
+  def _draw_lead_info(self, line: rl.Rectangle, text: str, alpha: float, avoid: rl.Rectangle | None,
+                      color: tuple[int, int, int] = (255, 255, 255)):
     """The number over a smaller unit, as large as fits the path under the lead line (LEAD_INFO_MIN to LEAD_INFO_FONT); centered
     below the line, or above it when there's no room or it would cover the stop line. Fades out below TEXT_MIN."""
     font, gap, rect = gui_app.font(FontWeight.SEMI_BOLD), self.LINE_PX[1], self._rect
@@ -338,5 +364,5 @@ class PathMarkers:
       x = center - label_width / 2
       for dx, dy in ((-o, -o), (0, -o), (o, -o), (-o, 0), (o, 0), (-o, o), (0, o), (o, o)):
         rl.draw_text_ex(font, label, rl.Vector2(x + dx, y + dy), label_size, 0, rl.Color(0, 0, 0, a))
-      rl.draw_text_ex(font, label, rl.Vector2(x, y), label_size, 0, rl.Color(255, 255, 255, a))
+      rl.draw_text_ex(font, label, rl.Vector2(x, y), label_size, 0, rl.Color(*color, a))
       y += label_size * FONT_SCALE

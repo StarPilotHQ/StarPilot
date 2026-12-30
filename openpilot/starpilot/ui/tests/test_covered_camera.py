@@ -113,7 +113,7 @@ def test_covered_model_keeps_filters_geometry_leads_and_reveal_pixels(monkeypatc
                 carOutput=NS(actuatorsOutput=NS(torque=.7)), carState=NS(vEgo=20., brakePressed=False),
                 selfdriveState=NS(experimentalMode=False, enabled=True, engageable=True),
                 longitudinalPlan=NS(allowThrottle=False, longitudinalPlanSource="lead0"),
-                radarState=NS(leadOne=NS(present=True, dRel=25., yRel=0., vRel=-1., vLead=19.), leadTwo=NS(present=False)))
+                radarState=NS(leadOne=NS(present=True, dRel=25., yRel=0., vRel=-1., vLead=19., radar=True, modelProb=.9), leadTwo=NS(present=False)))
   clock = [1_000_000_000]
   ui = NS(sm=sm, started_frame=1, status=module.UIStatus.ENGAGED, params=Mock(), display_time_ns=lambda: clock[0])
   monkeypatch.setattr(module, 'ui_state', ui)
