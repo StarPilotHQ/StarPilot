@@ -1,4 +1,4 @@
-"""The default catalog is a signed snapshot. Only Galaxy refreshes it, while parked."""
+"""Signed package approvals and the offline starter catalog."""
 import base64
 from http.client import HTTPException
 from pathlib import Path
@@ -19,20 +19,24 @@ CACHE = "store-v1.json"
 
 
 def download():
+  return resource(URL, MAX_SIZE)
+
+
+def resource(url, limit):
   from openpilot.starpilot.software.zerog_policy import Connection, CONNECTION
   connection = Connection()
   if not connection.allowed():
     raise ValueError(CONNECTION)
-  with urlopen(URL, timeout=6) as response:
+  with urlopen(url, timeout=6) as response:
     if not response.geturl().startswith("https://"):
       raise ValueError("Insecure catalog redirect")
     data = bytearray()
     while connection.allowed():
-      chunk = response.read(min(65536, MAX_SIZE + 1 - len(data)))
+      chunk = response.read(min(65536, limit + 1 - len(data)))
       if not chunk:
         return bytes(data)
       data.extend(chunk)
-      if len(data) > MAX_SIZE:
+      if len(data) > limit:
         raise ValueError("Catalog too large")
     raise ValueError(CONNECTION)
 
@@ -55,22 +59,29 @@ def verify(raw):
   zg.require(type(data["sources"]) is list and len(data["sources"]) <= 128)
   sources, entries = {}, []
   for row in data["sources"]:
-    host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
-    sid = trust.key(host, project, branch)
-    zg.require(branch and sid not in sources and re.fullmatch(zg.REV, row["commit"]))
-    source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": sid}
-    sources[sid] = zg.parse_catalog(source, row["index"])
-    pins = {}
-    for pkg in source["packages"]:
-      images = row["pictures"].get(pkg["id"], [])
-      zg.require(type(images) is list and len(images) == len(pkg["pictures"]))
-      for image in images:
-        zg.require(image.startswith("data:image/webp;base64,"))
-        base64.b64decode(image.split(",", 1)[1], validate=True)
-      pkg["pictures"] = images
-      pins[pkg["id"]] = {"version": pkg["version"], "sha256": pkg["manifest"]}
-    entries.append({"host": host, "project": project, "branch": branch, "commit": row["commit"], "packages": pins})
+    source = parse_source(row)
+    zg.require(source["id"] not in sources)
+    sources[source["id"]] = source
+    pins = {p["id"]: {"version": p["version"], "sha256": p["manifest"]} for p in source["packages"]}
+    entries.append({k: source[k] for k in ("host", "project", "branch", "commit")} | {"packages": pins})
   return sources, entries, revision
+
+
+def parse_source(row):
+  """Reconstruct URLs and validate module metadata. Only verify() issues approvals."""
+  from openpilot.starpilot.galaxy import zerog as zg
+  host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
+  zg.require(branch and re.fullmatch(zg.REV, row["commit"]))
+  source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": trust.key(host, project, branch)}
+  source = zg.parse_catalog(source, row["index"])
+  for pkg in source["packages"]:
+    images = row["pictures"].get(pkg["id"], [])
+    zg.require(type(images) is list and len(images) == len(pkg["pictures"]))
+    for image in images:
+      zg.require(image.startswith("data:image/webp;base64,"))
+      base64.b64decode(image.split(",", 1)[1], validate=True)
+    pkg["pictures"] = images
+  return source
 
 
 def load(root: Path):
@@ -100,6 +111,6 @@ def refresh(root: Path, revision, allowed):
       raise ValueError("Conflicting catalog revision")
     zg.save(root / CACHE, raw, allowed)
     zg.sync_dir(root)
-    return (*catalog, False)
+    return (*catalog, raw)
   except (ImportError, HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
     raise zg.Invalid("Couldn’t update the ZeroG catalog. Showing saved packages.") from None

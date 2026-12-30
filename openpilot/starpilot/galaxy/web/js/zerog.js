@@ -429,6 +429,7 @@ export const ZeroGPage = {
               const data = source.default ? await this.requestState("refreshStore") : await this.requestState("refresh", { source: source.id })
               if (!data) return
               this.state = data
+              if (source.default && data.featuredFailures?.length) failed.push(data.featuredFailures.join(", "))
               if (!data.parked || data.safeMode || data.damaged) return
             } catch (e) {
               if (this.stale || e.status === 403) throw e
@@ -461,7 +462,7 @@ export const ZeroGPage = {
           this.progress = "Checking for new packages…"
           const updated = await this.requestState("refreshStore")
           if (!updated) return
-          data = { ...updated, message: data.message }
+          data = { ...updated, message: updated.featuredFailures?.length ? updated.message : data.message }
         }
         if (action === "inspect") {
           if (args.shared && args.commit !== data.source.commit) throw new Error("This branch has changed. Ask for a new package link.")

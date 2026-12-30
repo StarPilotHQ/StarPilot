@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 import wave
 
-from openpilot.starpilot.galaxy import zerog_history as history, zerog_store as store, zerog_trust as trust
+from openpilot.starpilot.galaxy import zerog_featured as featured, zerog_history as history, zerog_store as store, zerog_trust as trust
 from openpilot.starpilot.software import zerog_compat as compat, zerog_plan as plan
 from openpilot.starpilot.software import zerog_native as native, zerog_policy as policy
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
@@ -604,8 +604,7 @@ def confirm_release(payload, item, local):
 
 
 def listing(source, bundled, entries):
-  # A manually cached catalog may predate the starter list. Keep the reviewed
-  # revision for each curated package and never extend approval to its siblings.
+  # Merge public listings with manual sources. Only exact package approvals carry trust.
   sid = source["id"]
   curated = bundled.get(sid)
   packages = {pkg["id"]: dict(pkg) for pkg in source["packages"]}
@@ -813,11 +812,15 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
         tokens.clear()
       payload = None
       message = "Saved the damaged list on this device. Exit Safe Mode to add your packages again."
-    bundled, entries, serial, due = store.load(root)
+    approved, entries, serial, due = store.load(root)
+    bundled, listing_hash, expired = featured.load(root, approved)
+    due = due or expired
     if "hidden" not in state:
       legacy = trust.key("github", "firestar5683/ZeroG", "main")
       state["hidden"] = [legacy] if (root / "state.json").exists() and "default" not in state["sources"] else []
     def revision():
+      if listing_hash:
+        return digest(encode([state, serial, listing_hash]))
       return digest(encode([state, serial] if serial else state))
 
     if revision_only:
@@ -863,12 +866,15 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           cleanup = True
           message = "Restore point saved."
       payload = None
+    failed = []
     if payload is not None and payload.get("action") == "refreshStore":
       require(not safe_mode(root), "Exit Safe Mode first.")
       require(payload.get("revision") == revision(), "Catalog changed. Reload ZeroG.")
-      bundled, entries, serial, due = store.refresh(root, serial, allowed)
+      approved, entries, serial, snapshot = store.refresh(root, serial, allowed)
+      bundled, listing_hash, failed = featured.refresh(root, listing_hash, allowed, fetch, approved, snapshot)
+      due = False
       payload = None
-      message = "ZeroG catalog updated."
+      message = "Couldn’t check " + ", ".join(failed) + "." if failed else "ZeroG catalog updated."
     if payload is not None and payload.get("action") == "disconnect":
       require(allowed() and payload.get("revision") == revision(), "Park and reload ZeroG.")
       require(tokens is not None and payload["source"] in tokens, "Connect directly to Galaxy to forget a token.")
@@ -1241,7 +1247,8 @@ def manage(payload, allowed, vehicle, root=ROOT, fetch=download, selection=None,
           package["requiredProvider"] = "konik"
           package["providerRevision"] = provider_revision
     return {"accent": state["active"].get("starboardAccent"), "safeMode": safe_mode(root), "native": native.summary(state),
-            "revision": revision(), "storeDue": due, "local": local, "history": history.summaries(root) if local and not recovery else [],
+            "revision": revision(), "storeDue": due, "featuredFailures": failed, "local": local,
+            "history": history.summaries(root) if local and not recovery else [],
             "isolate": isolation(installed) if local and not recovery else [],
             "development": local and (root / "inbox.zip").is_file(),
             "sources": sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
