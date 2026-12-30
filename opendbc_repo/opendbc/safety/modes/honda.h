@@ -755,7 +755,15 @@ static bool honda_nidec_fwd_hook(int bus_num, int addr) {
   return block_msg;
 }
 
+// A gearbox frame arriving after fingerprinting contradicts the manual Fit profile.
+static void honda_nidec_optional_rx_hook(const CANPacket_t *msg) {
+  if (honda_stock_aol_flag(HONDA_STOCK_MANUAL) && (msg_matches(msg, 0x191U, 0U, 8U) || msg_matches(msg, 0x1A3U, 0U, 8U))) {
+    honda_stock_aol_set_flag(HONDA_STOCK_GEAR_CONFLICT, true);
+  }
+}
+
 const safety_hooks honda_nidec_hooks = {
+  .optional_rx = honda_nidec_optional_rx_hook,
   .init = honda_nidec_init,
   .rx = honda_rx_hook,
   .tx = honda_tx_hook,
