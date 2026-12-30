@@ -5,13 +5,19 @@ import time
 
 from openpilot.cereal import log, messaging
 from openpilot.common.hardware import COMMA_HARDWARE, HARDWARE
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.time_helpers import refresh_local_timezone
 from openpilot.common.realtime import Priority, config_realtime_process, drop_realtime, set_core_affinity
+from openpilot.starpilot.ui.native.renderer import use_screen_layers
+
+use_screen_layers(HARDWARE.get_device_type() if COMMA_HARDWARE else "")  # before anything imports Raylib
+
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.starpilot.ui import software_fills
+from openpilot.starpilot.ui.native.screen_layers import install as install_screen_layers
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.startup import select_ui
@@ -68,6 +74,9 @@ def main():
   if BIG_UI and getattr(getattr(rl, "cpu", None), "software", False):
     software_fills.install(rl)
   gui_app.init_window("UI")
+  screen_layers = install_screen_layers()
+  if screen_layers is not None:
+    cloudlog.event("screen layers", **screen_layers.state())
   if star_ui:
     from openpilot.starpilot.ui.runtime_app import StarMainLayout, StarMiciMainLayout
     from openpilot.starpilot.ui.layout_preview_runtime import LayoutPreviewRuntime

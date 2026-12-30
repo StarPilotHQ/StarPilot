@@ -1,0 +1,790 @@
+diff --git a/setup.py b/setup.py
+index 615a800..1bed1b2 100644
+--- a/setup.py
++++ b/setup.py
+@@ -83,7 +83,7 @@ class BuildBindings(build_ext):
+             target = {"desktop": "PLATFORM_DESKTOP_RGFW", "headless": "PLATFORM_HEADLESS", "comma": "PLATFORM_COMMA"}[
+                 backend
+             ]
+-            flags = ["-fPIC", "-fvisibility=hidden"]
++            flags = ["-fPIC", "-fvisibility=hidden", "-DBUILD_LIBTYPE_SHARED"]
+             if SYSTEM == "Darwin":
+                 # Match the extension's architecture slices, including universal2 Python.
+                 configured = shlex.split(sysconfig.get_config_var("CFLAGS") or "")
+@@ -140,7 +140,8 @@ extensions = [
+         include_dirs=[str(ROOT / "src"), str(nb / "include"), str(nb / "ext" / "robin_map" / "include")],
+         define_macros=[("RAYLIB_MODULE", f"_raylib_{backend}")],
+         libraries=libraries(backend),
+-        extra_compile_args=["-std=c++17", "-fvisibility=hidden"],
++        extra_compile_args=["-std=c++17", "-fvisibility=hidden", "-DPy_LIMITED_API=0x030C0000"],
++        py_limited_api=True,
+         extra_link_args=[flag for framework in frameworks for flag in ["-framework", framework]],
+         depends=["python/functions.h", "python/cpu.h", "src/rcpu.h", "src/rcpu_rlsw.c", "src/raylib.h", "src/rlgl.h", "src/raymath.h"],
+         language="c++",
+diff --git a/src/Makefile b/src/Makefile
+index c60f7ee..aa685d2 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -906,6 +906,7 @@ rtext.o : rtext.c raylib.h
+ 	$(CC) -c $< $(CFLAGS) $(INCLUDE_PATHS)
+ 
+ # Compile software rasterizer module
++rcpu.o: CFLAGS += -O3
+ rcpu.o : rcpu.c rcpu.h
+ 	$(CC) -c $< $(CFLAGS) $(INCLUDE_PATHS)
+ 
+diff --git a/src/external/rlsw.h b/src/external/rlsw.h
+index b460d52..a108a2b 100644
+--- a/src/external/rlsw.h
++++ b/src/external/rlsw.h
+@@ -2809,6 +2809,18 @@ FOREACH_FACTOR(GEN_ROW)
+ 
+ // 2D dispatch table indexed by compact src/dst factor indices
+ #define SW_BLEND_FACTOR_COUNT 11
++// StarPilot: what alpha blending leaves in the screen's own alpha is how much it covers, like rcpu's, so that the screen can lie
++// over a camera frame. GL's would square the source's alpha, which render textures keep
++static void sw_blend_over(float *SW_RESTRICT dst, const float *SW_RESTRICT src)
++{
++    float uncovered = 1.0f - src[3];
++    float covers = (RLSW.colorBuffer == &RLSW.framebuffer.color)? 1.0f : src[3];
++    dst[0] = src[3]*src[0] + uncovered*dst[0];
++    dst[1] = src[3]*src[1] + uncovered*dst[1];
++    dst[2] = src[3]*src[2] + uncovered*dst[2];
++    dst[3] = covers*src[3] + uncovered*dst[3];
++}
++
+ static const sw_blend_f SW_BLEND_TABLE[SW_BLEND_FACTOR_COUNT][SW_BLEND_FACTOR_COUNT] = {
+     FOREACH_FACTOR(GEN_TABLE_ROW)
+ };
+@@ -3964,7 +3976,7 @@ bool swInit(int w, int h)
+ 
+     RLSW.srcFactor = SW_SRC_ALPHA;
+     RLSW.dstFactor = SW_ONE_MINUS_SRC_ALPHA;
+-    RLSW.blendFunc = sw_blend_SRC_ALPHA_ONE_MINUS_SRC_ALPHA;
++    RLSW.blendFunc = sw_blend_over;
+ 
+     RLSW.drawMode = SW_DRAW_INVALID;
+     RLSW.polyMode = SW_FILL;
+@@ -4274,7 +4286,7 @@ void swBlendFunc(SWfactor sfactor, SWfactor dfactor)
+     RLSW.srcFactor = sfactor;
+     RLSW.dstFactor = dfactor;
+     RLSW.blendFlags = sw_blend_compute_flags(sfactor, dfactor);
+-    RLSW.blendFunc = SW_BLEND_TABLE[sIndex][dIndex];
++    RLSW.blendFunc = (sfactor == SW_SRC_ALPHA && dfactor == SW_ONE_MINUS_SRC_ALPHA)? sw_blend_over : SW_BLEND_TABLE[sIndex][dIndex];
+ }
+ 
+ void swPolygonMode(SWpoly mode)
+diff --git a/src/platforms/rcore_comma.c b/src/platforms/rcore_comma.c
+index 91c379d..51fcdee 100644
+--- a/src/platforms/rcore_comma.c
++++ b/src/platforms/rcore_comma.c
+@@ -102,6 +102,25 @@ struct drm_platform {
+ };
+ 
+ 
++// StarPilot: a camera frame (NV12 in Venus's layout) to show under what's drawn, where that is transparent, on a plane of
++// its own. RLAPI is declared here and not in raylib.h, as only ctypes calls it (openpilot/starpilot/ui/native/screen_layers.py)
++typedef struct {
++  int fd;                // dmabuf
++  uint32_t size;         // of the dmabuf
++  int32_t width, height, stride, uv_offset;
++  uint64_t frame;        // a new value for a new picture
++  int32_t source[4];     // x, y, width and height in the frame, all even
++  int32_t target[4];     // the same on the panel held in landscape, in its own pixels
++  int32_t mirrored;
++  uint8_t csc[144];      // struct sde_drm_csc_v1
++} CommaCameraFrame;
++
++// for the frame being drawn only. 0, or a negative errno: draw it yourself, this one (-EAGAIN) or this and all later ones
++RLAPI int CommaDrawCamera(const CommaCameraFrame *frame);
++// the panel's width and height, the drawn width and height, whether the camera is on its plane, why it can't be, and the
++// scissor in drawn pixels from the top left: x, y, width, height
++RLAPI void CommaDisplayState(int state[10]);
++
+ typedef struct {
+     struct touch touch;
+     struct drm_platform drm;
+@@ -460,8 +479,8 @@ static void check_crtc(void) {
+   drmModeFreeCrtc(crtc);
+ }
+ 
+-static int init_screen(void) {
+-  int ret = display_init();
++static int init_screen(int width, int height) {
++  int ret = display_init(width, height);
+   if (ret) {
+     TRACELOG(LOG_WARNING, "COMMA: Failed to initialize the display: %s", strerror(-ret));
+     return -1;
+@@ -747,9 +766,11 @@ static int flip_framebuffer(uint32_t framebuffer) {
+ 
+ // show a framebuffer at the next vblank, and wait for it
+ static bool present_framebuffer(uint32_t framebuffer) {
++  if (layers.ready) {
++    if (!layers_present(framebuffer)) return false;
+   // Closing another client's DRM file can remove the active framebuffer and
+   // disable the CRTC. Restore it when page flipping is no longer possible.
+-  if (platform.drm.needs_modeset || flip_framebuffer(framebuffer) != 0) {
++  } else if (platform.drm.needs_modeset || flip_framebuffer(framebuffer) != 0) {
+     if (!platform.drm.needs_modeset) TRACELOG(LOG_WARNING, "COMMA: Failed to page flip");
+     if (drmModeSetCrtc(platform.drm.fd, platform.drm.crtc_id, framebuffer, 0, 0, &platform.drm.connector_id, 1, &platform.drm.mode) != 0) {
+       TRACELOG(LOG_WARNING, "COMMA: Failed to set CRTC");
+@@ -762,7 +783,7 @@ static bool present_framebuffer(uint32_t framebuffer) {
+   static uint32_t vblank_id = 0;
+   drmVBlank v = {0};
+   v.request.type = DRM_VBLANK_RELATIVE;
+-  v.request.sequence = platform.drm.fb_id_prop ? 0 : 1;  // the atomic commit already waited, only read the count
++  v.request.sequence = platform.drm.fb_id_prop || layers.ready ? 0 : 1;  // the atomic commit already waited, only read the count
+   drmWaitVBlank(platform.drm.fd, &v);
+   if (platform.debug_mode) {
+     if ((v.reply.sequence - vblank_id) > 1) {
+@@ -924,9 +945,11 @@ void PollInputEvents(void) {
+       } else if (event.code == ABS_MT_TRACKING_ID) { // finger on screen or not
+         platform.touch.fingers[slot].state = event.value == -1 ? FINGER_STATE_REMOVING : FINGER_STATE_TOUCHING;
+       } else if (event.code == ABS_MT_POSITION_X) {
+-        platform.touch.fingers[slot].y = (1 - platform.canonical_zero) * (CORE.Window.screen.height - event.value) + (platform.canonical_zero * event.value);
++        int y = event.value * CORE.Window.screen.height / platform.drm.mode.hdisplay;  // the panel's pixels, to the drawn ones
++        platform.touch.fingers[slot].y = (1 - platform.canonical_zero) * (CORE.Window.screen.height - y) + (platform.canonical_zero * y);
+       } else if (event.code == ABS_MT_POSITION_Y) {
+-        platform.touch.fingers[slot].x = platform.canonical_zero * (CORE.Window.screen.width - event.value) + ((1 - platform.canonical_zero) * event.value);
++        int x = event.value * CORE.Window.screen.width / platform.drm.mode.vdisplay;
++        platform.touch.fingers[slot].x = platform.canonical_zero * (CORE.Window.screen.width - x) + ((1 - platform.canonical_zero) * x);
+       }
+     }
+   }
+@@ -950,8 +973,23 @@ int InitPlatform(void) {
+     return -1;
+   }
+ 
+-  CORE.Window.screen.width = platform.drm.mode.vdisplay;
+-  CORE.Window.screen.height = platform.drm.mode.hdisplay;
++
++  platform.canonical_zero = is_comma_four();
++
++  // event2 is what this was opened as before AGNOS 21
++  if (init_touch("/dev/input/by-path/platform-894000.i2c-event") && init_touch("/dev/input/event2")) {
++    TRACELOG(LOG_FATAL, "COMMA: Failed to initialize touch device");
++    return -1;
++  }
++
++  // the size asked for, when the display can enlarge that to the panel, else the panel's
++  if (init_screen(CORE.Window.screen.width, CORE.Window.screen.height)) {
++    TRACELOG(LOG_FATAL, "COMMA: Failed to initialize screen");
++    return -1;
++  }
++
++  CORE.Window.screen.width = display.width;
++  CORE.Window.screen.height = display.height;
+ 
+   CORE.Window.display.width = CORE.Window.screen.width;
+   CORE.Window.display.height = CORE.Window.screen.height;
+@@ -965,19 +1003,6 @@ int InitPlatform(void) {
+   CORE.Window.renderOffset.y = 0;
+ 
+ 
+-  platform.canonical_zero = is_comma_four();
+-
+-  if (init_touch("/dev/input/by-path/platform-894000.i2c-event")) {
+-    TRACELOG(LOG_FATAL, "COMMA: Failed to initialize touch device");
+-    return -1;
+-  }
+-
+-  if (init_screen()) {
+-    TRACELOG(LOG_FATAL, "COMMA: Failed to initialize screen");
+-    return -1;
+-  }
+-
+-
+   const char *d = getenv("MAGIC_DEBUG");
+   platform.debug_mode = (d && d[0] == '1');
+ 
+diff --git a/src/platforms/rcore_comma_display.c b/src/platforms/rcore_comma_display.c
+index 678d7e1..b1d832c 100644
+--- a/src/platforms/rcore_comma_display.c
++++ b/src/platforms/rcore_comma_display.c
+@@ -57,6 +57,7 @@ typedef struct {
+ } display_buffer;
+ 
+ static struct {
++  int width, height;  // of the target, the panel's own size unless a smaller one was asked for
+   int ion_fd, heap_fd;  // only the kernel's one is open
+   int rotator_fd;
+   enum v4l2_memory rotator_memory;
+@@ -102,7 +103,10 @@ static void buffer_free(display_buffer *buffer) {
+   *buffer = (display_buffer){0};
+ }
+ 
++static void layers_close(void);
++
+ static void display_close(void) {
++  layers_close();
+   // the framebuffers go with the platform's DRM fd
+   for (int i = 0; i < 2; i++) buffer_free(&display.panel[i]);
+   buffer_free(&display.target);
+@@ -113,9 +117,19 @@ static void display_close(void) {
+   display.ion_fd = display.heap_fd = display.rotator_fd = -1;
+ }
+ 
++static int add_framebuffer(const display_buffer *buffer, int width, int height, uint32_t format, uint32_t pitch, uint32_t uv_offset,
++                           uint32_t *framebuffer) {
++  uint32_t handle;
++  if (drmPrimeFDToHandle(platform.drm.render_fd, buffer->fd, &handle)) return -errno;
++  uint32_t handles[4] = {handle, uv_offset ? handle : 0};
++  uint32_t pitches[4] = {pitch, uv_offset ? pitch : 0};
++  uint32_t offsets[4] = {0, uv_offset};
++  return drmModeAddFB2(platform.drm.render_fd, width, height, format, handles, pitches, offsets, framebuffer, 0) ? -errno : 0;
++}
++
+ static int display_setup(void) {
+-  int panel_width = platform.drm.mode.hdisplay;
+-  int panel_height = platform.drm.mode.vdisplay;
++  int panel_width = display.height;  // the rotated target's, which the panel's plane enlarges when it's smaller
++  int panel_height = display.width;
+   struct v4l2_control rotate = {.id = V4L2_CID_ROTATE, .value = platform.canonical_zero ? 270 : 90};
+   struct v4l2_control flip = {.id = V4L2_CID_VFLIP, .value = 1};
+   // the v4l2 and DRM fourccs are the same
+@@ -133,13 +147,9 @@ static int display_setup(void) {
+   for (int i = 0; i < 2; i++) {
+     ret = buffer_alloc(&display.panel[i], out.fmt.pix.sizeimage, false);
+     if (ret) return ret;
+-    uint32_t handle;
+-    if (drmPrimeFDToHandle(platform.drm.render_fd, display.panel[i].fd, &handle)) return -errno;
+-    uint32_t handles[4] = {handle};
+-    uint32_t pitches[4] = {out.fmt.pix.bytesperline};
+-    uint32_t offsets[4] = {0};
+-    if (drmModeAddFB2(platform.drm.render_fd, panel_width, panel_height, DRM_FORMAT_ABGR8888, handles, pitches, offsets,
+-                      &display.framebuffers[i], 0)) return -errno;
++    ret = add_framebuffer(&display.panel[i], panel_width, panel_height, DRM_FORMAT_ABGR8888, out.fmt.pix.bytesperline, 0,
++                          &display.framebuffers[i]);
++    if (ret) return ret;
+   }
+ 
+   // the 4.9 rotator takes the dmabuf fd as the user pointer
+@@ -183,21 +193,48 @@ static int find_primary_plane(void) {
+   return platform.drm.fb_id_prop ? 0 : -ENODEV;
+ }
+ 
++static bool display_smaller(void) {
++  return display.width != platform.drm.mode.vdisplay || display.height != platform.drm.mode.hdisplay;
++}
++
++static int layers_init(void);
++static int layers_test(void);
++
+ // 0 or a negative errno
+-static int display_init(void) {
++static int display_open(int width, int height) {
++  display.width = width;
++  display.height = height;
+   display.ion_fd = open("/dev/ion", O_RDWR | O_CLOEXEC);
+   if (display.ion_fd < 0) display.heap_fd = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
+   if (display.ion_fd < 0 && display.heap_fd < 0) return -errno;
+   display.rotator_fd = open("/dev/video2", O_RDWR | O_CLOEXEC);  // sde_rotator, a v4l2 mem2mem device
+   int ret = display.rotator_fd < 0 ? -errno : display_setup();
+   if (!ret && display.heap_fd >= 0) ret = find_primary_plane();
++  if (!ret && display_smaller()) {
++    ret = layers_init();
++    if (!ret) ret = layers_test();
++  }
+   if (ret) display_close();
+   return ret;
+ }
+ 
++// a target of the size asked for when it has the panel's shape and the display can enlarge it, else of the panel's size
++static int display_init(int width, int height) {
++  int full_width = platform.drm.mode.vdisplay;
++  int full_height = platform.drm.mode.hdisplay;
++  int skew = width * full_height - height * full_width;
++  bool smaller = width > 0 && width < full_width && height > 0 && width % 2 == 0 && height % 2 == 0 && abs(skew) <= 2 * full_width;
++  if (smaller) {
++    int ret = display_open(width, height);
++    if (!ret) return 0;
++    TRACELOG(LOG_WARNING, "COMMA: Failed to draw smaller, using the panel's size: %s", strerror(-ret));
++  }
++  return display_open(full_width, full_height);
++}
++
+ // the target to draw into, when it's width x height
+ static uint8_t *display_target(int width, int height) {
+-  bool fits = width == platform.drm.mode.vdisplay && height == platform.drm.mode.hdisplay;
++  bool fits = width == display.width && height == display.height;
+   return fits ? display.target.map : NULL;
+ }
+ 
+@@ -224,28 +261,28 @@ static int set_crtc_blob(const char *name, const void *data, uint32_t size) {
+   return ret;
+ }
+ 
+-static int rotator_queue(int type, int index, const display_buffer *buffer) {
++static int rotator_queue(int fd, int type, int index, const display_buffer *buffer) {
+   struct v4l2_buffer queued = {.type = type, .memory = display.rotator_memory, .index = index, .length = buffer->size,
+                                .bytesused = buffer->size};
+   if (display.rotator_memory == V4L2_MEMORY_USERPTR) queued.m.userptr = buffer->fd;
+   else queued.m.fd = buffer->fd;
+-  return ioctl(display.rotator_fd, VIDIOC_QBUF, &queued) ? -errno : 0;
++  return ioctl(fd, VIDIOC_QBUF, &queued) ? -errno : 0;
+ }
+ 
+-static int rotator_wait(int type) {
++static int rotator_wait(int fd, int type) {
+   struct v4l2_buffer done = {.type = type, .memory = display.rotator_memory};
+-  while (ioctl(display.rotator_fd, VIDIOC_DQBUF, &done)) if (errno != EINTR) return -errno;
++  while (ioctl(fd, VIDIOC_DQBUF, &done)) if (errno != EINTR) return -errno;
+   return done.flags & V4L2_BUF_FLAG_ERROR ? -EIO : 0;
+ }
+ 
+ // restarting the rotator's queues returns any buffers still in them
+-static void rotator_restart(void) {
++static void rotator_restart(int fd) {
+   int output = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+   int capture = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+-  ioctl(display.rotator_fd, VIDIOC_STREAMOFF, &output);
+-  ioctl(display.rotator_fd, VIDIOC_STREAMOFF, &capture);
+-  ioctl(display.rotator_fd, VIDIOC_STREAMON, &output);
+-  ioctl(display.rotator_fd, VIDIOC_STREAMON, &capture);
++  ioctl(fd, VIDIOC_STREAMOFF, &output);
++  ioctl(fd, VIDIOC_STREAMOFF, &capture);
++  ioctl(fd, VIDIOC_STREAMON, &output);
++  ioctl(fd, VIDIOC_STREAMON, &capture);
+ }
+ 
+ // write what was drawn from the CPU's caches to memory, for the rotator
+@@ -264,12 +301,12 @@ static int display_rotate(uint32_t *framebuffer) {
+   int ret = clean_target();
+   if (ret) return ret;
+ 
+-  ret = rotator_queue(V4L2_BUF_TYPE_VIDEO_OUTPUT, 0, &display.target);
+-  if (!ret) ret = rotator_queue(V4L2_BUF_TYPE_VIDEO_CAPTURE, display.back, &display.panel[display.back]);
+-  if (!ret) ret = rotator_wait(V4L2_BUF_TYPE_VIDEO_CAPTURE);
+-  if (!ret) ret = rotator_wait(V4L2_BUF_TYPE_VIDEO_OUTPUT);
++  ret = rotator_queue(display.rotator_fd, V4L2_BUF_TYPE_VIDEO_OUTPUT, 0, &display.target);
++  if (!ret) ret = rotator_queue(display.rotator_fd, V4L2_BUF_TYPE_VIDEO_CAPTURE, display.back, &display.panel[display.back]);
++  if (!ret) ret = rotator_wait(display.rotator_fd, V4L2_BUF_TYPE_VIDEO_CAPTURE);
++  if (!ret) ret = rotator_wait(display.rotator_fd, V4L2_BUF_TYPE_VIDEO_OUTPUT);
+   if (ret) {
+-    rotator_restart();
++    rotator_restart(display.rotator_fd);
+     return ret;
+   }
+   *framebuffer = display.framebuffers[display.back];
+@@ -280,3 +317,408 @@ static int display_rotate(uint32_t *framebuffer) {
+ static void display_shown(void) {
+   display.back ^= 1;
+ }
++
++// ***** layers *****
++// StarPilot: a target smaller than the panel, enlarged by the panel's plane, and a camera frame on a plane under it.
++// both need the planes' positions, so frames are then shown with atomic commits. off, nothing below runs.
++
++enum {
++  PLANE_FB_ID, PLANE_CRTC_ID, PLANE_SRC_X, PLANE_SRC_Y, PLANE_SRC_W, PLANE_SRC_H, PLANE_CRTC_X, PLANE_CRTC_Y, PLANE_CRTC_W,
++  PLANE_CRTC_H, PLANE_ZPOS, PLANE_BLEND_OP, PLANE_ROTATION, PLANE_CSC, PLANE_PROPS
++};
++static const char *plane_prop_names[PLANE_PROPS] = {
++  "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W",
++  "CRTC_H", "zpos", "blend_op", "rotation", "csc_v1"
++};
++enum { BLEND_OPAQUE = 1, BLEND_PREMULTIPLIED = 2 };                      // sde_drm.h
++enum { ROTATE_0 = 1 << 0, REFLECT_X = 1 << 4, REFLECT_Y = 1 << 5 };      // drm_crtc.h
++#define ROTATOR_FORMAT_NV12_VENUS v4l2_fourcc('Q', 'N', 'V', '2')
++
++typedef struct {
++  uint32_t id;
++  uint32_t props[PLANE_PROPS];
++  uint64_t values[PLANE_PROPS];  // when it was found
++} display_plane;
++
++typedef struct { int x, y, width, height; } display_rect;
++
++static struct {
++  bool ready;
++  display_plane screen, camera;  // the camera's id is 0 when no plane is free
++  display_buffer black;          // the panel's size, as a modeset takes no smaller framebuffer
++  uint32_t black_framebuffer;
++  bool changed;                  // the panel's plane isn't as it was found
++} layers;
++
++#define CAMERA_BUFFERS 3  // on screen, being rotated, and the one after it
++static struct {
++  int rotator_fd;
++  int width, height, stride;  // of the frames
++  display_buffer rotated[CAMERA_BUFFERS];
++  uint32_t framebuffers[CAMERA_BUFFERS];
++  bool rotating;
++  bool drawn;                 // in the frame being drawn
++  bool on_screen;
++  int error;                  // no camera layer until the platform restarts
++  int current, shown;         // buffers, -1 for none
++  uint64_t frame;             // in the current buffer
++  display_rect source, target;
++  bool mirrored;
++  uint8_t csc[144];           // struct sde_drm_csc_v1
++} camera = {.rotator_fd = -1, .current = -1, .shown = -1};
++
++static int read_plane(uint32_t id, display_plane *plane) {
++  *plane = (display_plane){.id = id};
++  drmModeObjectProperties *properties = drmModeObjectGetProperties(platform.drm.fd, id, DRM_MODE_OBJECT_PLANE);
++  if (!properties) return -errno;
++  for (uint32_t i = 0; i < properties->count_props; i++) {
++    drmModePropertyRes *property = drmModeGetProperty(platform.drm.fd, properties->props[i]);
++    for (int p = 0; property && p < PLANE_PROPS; p++) {
++      if (strcmp(property->name, plane_prop_names[p])) continue;
++      plane->props[p] = property->prop_id;
++      plane->values[p] = properties->prop_values[i];
++    }
++    drmModeFreeProperty(property);
++  }
++  drmModeFreeObjectProperties(properties);
++  for (int p = 0; p <= PLANE_BLEND_OP; p++) if (!plane->props[p]) return -ENOENT;
++  return 0;
++}
++
++static bool plane_is_primary(uint32_t id) {
++  bool primary = false;
++  drmModeObjectProperties *properties = drmModeObjectGetProperties(platform.drm.fd, id, DRM_MODE_OBJECT_PLANE);
++  for (uint32_t i = 0; properties && i < properties->count_props; i++) {
++    drmModePropertyRes *property = drmModeGetProperty(platform.drm.fd, properties->props[i]);
++    if (property && strcmp(property->name, "type") == 0) primary = properties->prop_values[i] == DRM_PLANE_TYPE_PRIMARY;
++    drmModeFreeProperty(property);
++  }
++  drmModeFreeObjectProperties(properties);
++  return primary;
++}
++
++// the panel's plane, and the last free one that takes NV12 for the camera, which StarPort's display engine leaves alone
++static int layers_init(void) {
++  if (layers.ready) return 0;
++  if (drmSetClientCap(platform.drm.fd, DRM_CLIENT_CAP_ATOMIC, 1)) return -errno;
++  uint32_t first_primary = 0, video = 0, on_panel[2] = {0};
++  drmModePlaneRes *planes = drmModeGetPlaneResources(platform.drm.fd);
++  if (!planes) return -errno;
++  for (uint32_t i = 0; i < planes->count_planes; i++) {
++    drmModePlane *plane = drmModeGetPlane(platform.drm.fd, planes->planes[i]);
++    if (plane && (plane->possible_crtcs & 1)) {  // the platform uses the first CRTC
++      bool primary = plane_is_primary(plane->plane_id);
++      if (primary && !first_primary) first_primary = plane->plane_id;
++      if (plane->crtc_id == platform.drm.crtc_id) on_panel[on_panel[0] != 0] = plane->plane_id;
++      // other CRTCs have a primary plane too, which an atomic commit can use on this one
++      bool unused = !plane->crtc_id && !plane->fb_id && plane->plane_id != first_primary;
++      for (uint32_t f = 0; unused && f < plane->count_formats; f++) if (plane->formats[f] == DRM_FORMAT_NV12) video = plane->plane_id;
++    }
++    drmModeFreePlane(plane);
++  }
++  drmModeFreePlaneResources(planes);
++  uint32_t screen = on_panel[0] ? on_panel[0] : first_primary;
++  if (!screen) return -ENODEV;
++
++  int ret = read_plane(screen, &layers.screen);
++  if (ret) return ret;
++  if (on_panel[1]) {
++    // a UI that was killed left its camera under the panel's plane. it's this one's now, and off in the next commit without it
++    display_plane other;
++    ret = read_plane(on_panel[1], &other);
++    if (ret) return ret;
++    video = other.id;
++    if (other.values[PLANE_ZPOS] > layers.screen.values[PLANE_ZPOS]) {
++      video = layers.screen.id;
++      layers.screen = other;
++    }
++    camera.on_screen = true;
++  }
++  if (layers.screen.values[PLANE_BLEND_OP] == BLEND_PREMULTIPLIED) {  // left by it too
++    layers.screen.values[PLANE_ZPOS] = 0;
++    layers.screen.values[PLANE_BLEND_OP] = BLEND_OPAQUE;
++  }
++  if (video && (read_plane(video, &layers.camera) || !layers.camera.props[PLANE_ROTATION] || !layers.camera.props[PLANE_CSC])) {
++    layers.camera = (display_plane){0};
++  }
++  if (display_smaller()) {
++    int width = platform.drm.mode.hdisplay, height = platform.drm.mode.vdisplay;
++    ret = buffer_alloc(&layers.black, (size_t)width * height * 4, false);
++    if (ret) return ret;
++    uint32_t *pixels = (uint32_t *)layers.black.map;
++    for (size_t i = 0; i < (size_t)width * height; i++) pixels[i] = 0xff000000;
++    ret = add_framebuffer(&layers.black, width, height, DRM_FORMAT_ABGR8888, width * 4, 0, &layers.black_framebuffer);
++    if (ret) return ret;
++  }
++  layers.ready = true;
++  return 0;
++}
++
++static int add_plane(drmModeAtomicReq *req, const display_plane *plane, uint32_t framebuffer, display_rect source, display_rect target,
++                     int zpos, int blend) {
++  const uint64_t values[PLANE_BLEND_OP + 1] = {
++    framebuffer, platform.drm.crtc_id, (uint64_t)source.x << 16, (uint64_t)source.y << 16, (uint64_t)source.width << 16,
++    (uint64_t)source.height << 16, target.x, target.y, target.width, target.height, zpos, blend
++  };
++  for (int p = 0; p <= PLANE_BLEND_OP; p++) {
++    int ret = drmModeAtomicAddProperty(req, plane->id, plane->props[p], values[p]);
++    if (ret < 0) return ret;
++  }
++  return 0;
++}
++
++static int add_property(drmModeAtomicReq *req, const display_plane *plane, int prop, uint64_t value) {
++  int ret = drmModeAtomicAddProperty(req, plane->id, plane->props[prop], value);
++  return ret < 0 ? ret : 0;
++}
++
++// the camera's frame goes through the rotator like the target, whose rows are bottom up where the frame's are top down.
++// so it comes out mirrored across the panel's width, which the plane undoes whichever way the panel is mounted
++static int add_camera(drmModeAtomicReq *req) {
++  display_rect s = camera.source, t = camera.target, source, target;
++  if (platform.canonical_zero) {
++    source = (display_rect){camera.height - s.y - s.height, camera.width - s.x - s.width, s.height, s.width};
++    target = (display_rect){t.y, platform.drm.mode.vdisplay - t.x - t.width, t.height, t.width};
++  } else {
++    source = (display_rect){s.y, s.x, s.height, s.width};
++    target = (display_rect){platform.drm.mode.hdisplay - t.y - t.height, t.x, t.height, t.width};
++  }
++  int ret = add_plane(req, &layers.camera, camera.framebuffers[camera.current], source, target, 0, BLEND_OPAQUE);
++  if (!ret) ret = add_property(req, &layers.camera, PLANE_ROTATION, ROTATE_0 | REFLECT_X | (camera.mirrored ? REFLECT_Y : 0));
++  if (!ret) ret = add_property(req, &layers.camera, PLANE_CSC, (uintptr_t)camera.csc);
++  return ret;
++}
++
++static int camera_off(drmModeAtomicReq *req) {
++  int ret = add_property(req, &layers.camera, PLANE_FB_ID, 0);
++  if (!ret) ret = add_property(req, &layers.camera, PLANE_CRTC_ID, 0);
++  if (!ret) ret = add_property(req, &layers.camera, PLANE_CSC, 0);
++  return ret;
++}
++
++// a commit can still find the last one finishing, or be interrupted
++static int commit(drmModeAtomicReq *req, uint32_t flags) {
++  for (int attempt = 0; ; attempt++) {
++    int ret = drmModeAtomicCommit(platform.drm.fd, req, flags, NULL);
++    if ((ret != -EBUSY && ret != -EINTR && ret != -EAGAIN) || attempt == 100) return ret;
++    nanosleep(&(struct timespec){.tv_nsec = 500000}, NULL);
++  }
++}
++
++// show the target's framebuffer, over the camera when it's wanted, at the next vblank
++static int layers_commit(uint32_t framebuffer, bool with_camera, uint32_t flags) {
++  drmModeAtomicReq *req = drmModeAtomicAlloc();
++  if (!req) return -ENOMEM;
++  int ret = add_plane(req, &layers.screen, framebuffer, (display_rect){0, 0, display.height, display.width},
++                      (display_rect){0, 0, platform.drm.mode.hdisplay, platform.drm.mode.vdisplay}, with_camera ? 1 : 0,
++                      with_camera ? BLEND_PREMULTIPLIED : BLEND_OPAQUE);
++  if (!ret && with_camera) ret = add_camera(req);
++  if (!ret && !with_camera && camera.on_screen) ret = camera_off(req);
++  if (!ret) ret = commit(req, flags);
++  if (!ret && !(flags & DRM_MODE_ATOMIC_TEST_ONLY)) layers.changed = true;
++  drmModeAtomicFree(req);
++  return ret;
++}
++
++static int layers_test(void) {
++  return layers_commit(display.framebuffers[0], false, DRM_MODE_ATOMIC_TEST_ONLY);
++}
++
++static void camera_close(void);
++
++// after this the camera is drawn on the CPU again
++static void camera_fail(int error) {
++  TRACELOG(LOG_WARNING, "COMMA: No camera layer: %s", strerror(-error));
++  if (camera.rotating) rotator_restart(camera.rotator_fd);
++  if (!camera.on_screen) camera_close();
++  camera.rotating = false;
++  camera.drawn = false;
++  camera.current = -1;
++  camera.error = error;
++}
++
++static int camera_wait(void) {
++  if (!camera.rotating) return 0;
++  int ret = rotator_wait(camera.rotator_fd, V4L2_BUF_TYPE_VIDEO_CAPTURE);
++  if (!ret) ret = rotator_wait(camera.rotator_fd, V4L2_BUF_TYPE_VIDEO_OUTPUT);
++  if (!ret) camera.rotating = false;
++  return ret;
++}
++
++// show a frame with its layers and wait for it. false when the display won't take it
++static bool layers_present(uint32_t framebuffer) {
++  int waited = camera_wait();
++  if (waited) camera_fail(waited);
++  bool with_camera = camera.drawn;
++  camera.drawn = false;
++
++  int ret = platform.drm.needs_modeset ? -EINVAL : layers_commit(framebuffer, with_camera, 0);
++  if (ret) {
++    // another client's closing can have turned the CRTC off, which takes a modeset
++    uint32_t full = layers.black_framebuffer ? layers.black_framebuffer : framebuffer;
++    platform.drm.needs_modeset = true;
++    if (drmModeSetCrtc(platform.drm.fd, platform.drm.crtc_id, full, 0, 0, &platform.drm.connector_id, 1, &platform.drm.mode)) {
++      TRACELOG(LOG_WARNING, "COMMA: Failed to set CRTC");
++      return false;
++    }
++    ret = layers_commit(framebuffer, with_camera, 0);
++    if (ret && with_camera) {
++      camera_fail(ret);
++      with_camera = false;
++      ret = layers_commit(framebuffer, false, 0);
++    }
++    if (ret) {
++      TRACELOG(LOG_WARNING, "COMMA: Failed to show the frame's layers: %s", strerror(-ret));
++      return false;
++    }
++    platform.drm.needs_modeset = false;
++  }
++  camera.on_screen = with_camera;
++  camera.shown = with_camera ? camera.current : -1;
++  return true;
++}
++
++// the panel's plane goes back to how it was found, for the next client's page flips
++static void layers_restore(void) {
++  drmModeAtomicReq *req = drmModeAtomicAlloc();
++  if (!req) return;
++  uint32_t framebuffer = layers.black_framebuffer ? layers.black_framebuffer : display.framebuffers[display.back ^ 1];
++  display_rect panel = {0, 0, platform.drm.mode.hdisplay, platform.drm.mode.vdisplay};
++  int ret = add_plane(req, &layers.screen, framebuffer, panel, panel, (int)layers.screen.values[PLANE_ZPOS],
++                      (int)layers.screen.values[PLANE_BLEND_OP]);
++  if (!ret && camera.on_screen) ret = camera_off(req);
++  if (!ret) ret = commit(req, 0);
++  if (ret) TRACELOG(LOG_WARNING, "COMMA: Failed to restore the panel's plane: %s", strerror(-ret));
++  drmModeAtomicFree(req);
++}
++
++static void camera_close(void) {
++  if (camera.rotator_fd >= 0) close(camera.rotator_fd);  // which also ends a rotation
++  for (int i = 0; i < CAMERA_BUFFERS; i++) {
++    if (camera.framebuffers[i]) drmModeRmFB(platform.drm.render_fd, camera.framebuffers[i]);
++    buffer_free(&camera.rotated[i]);
++  }
++  memset(&camera, 0, sizeof(camera));
++  camera.rotator_fd = camera.current = camera.shown = -1;
++}
++
++static void layers_close(void) {
++  if (layers.changed) layers_restore();
++  camera_close();
++  buffer_free(&layers.black);
++  memset(&layers, 0, sizeof(layers));
++}
++
++// a rotator context and its buffers for frames of one size
++static int camera_setup(int width, int height, int stride) {
++  camera.rotator_fd = open("/dev/video2", O_RDWR | O_CLOEXEC);
++  if (camera.rotator_fd < 0) return -errno;
++  struct v4l2_control rotate = {.id = V4L2_CID_ROTATE, .value = platform.canonical_zero ? 270 : 90};
++  struct v4l2_control flip = {.id = V4L2_CID_VFLIP, .value = 1};
++  struct v4l2_format in = {.type = V4L2_BUF_TYPE_VIDEO_OUTPUT,
++                           .fmt.pix = {.width = width, .height = height, .pixelformat = ROTATOR_FORMAT_NV12_VENUS}};
++  struct v4l2_format out = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
++                            .fmt.pix = {.width = height, .height = width, .pixelformat = ROTATOR_FORMAT_NV12_VENUS}};
++  if (ioctl(camera.rotator_fd, VIDIOC_S_CTRL, &rotate) || ioctl(camera.rotator_fd, VIDIOC_S_CTRL, &flip)) return -errno;
++  if (ioctl(camera.rotator_fd, VIDIOC_S_FMT, &in) || ioctl(camera.rotator_fd, VIDIOC_S_FMT, &out)) return -errno;
++  if (in.fmt.pix.bytesperline != (uint32_t)stride || in.fmt.pix.width != (uint32_t)width || in.fmt.pix.height != (uint32_t)height ||
++      out.fmt.pix.width != (uint32_t)height || out.fmt.pix.height != (uint32_t)width) return -EINVAL;
++  camera.width = width;
++  camera.height = height;
++  camera.stride = stride;
++
++  uint32_t uv_offset = out.fmt.pix.bytesperline * ((width + 31) & ~31);
++  for (int i = 0; i < CAMERA_BUFFERS; i++) {
++    int ret = buffer_alloc(&camera.rotated[i], (out.fmt.pix.sizeimage + 4095) & ~4095u, false);
++    if (!ret) ret = add_framebuffer(&camera.rotated[i], height, width, DRM_FORMAT_NV12, out.fmt.pix.bytesperline, uv_offset,
++                                    &camera.framebuffers[i]);
++    if (ret) return ret;
++  }
++  struct v4l2_requestbuffers requests[2] = {
++    {.count = 1, .type = V4L2_BUF_TYPE_VIDEO_OUTPUT, .memory = display.rotator_memory},
++    {.count = CAMERA_BUFFERS, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = display.rotator_memory}};
++  for (int i = 0; i < 2; i++) {
++    if (ioctl(camera.rotator_fd, VIDIOC_REQBUFS, &requests[i])) return -errno;
++    if (ioctl(camera.rotator_fd, VIDIOC_STREAMON, &requests[i].type)) return -errno;
++  }
++  return 0;
++}
++
++static bool even_inside(const int *rect, int width, int height) {
++  bool even = !((rect[0] | rect[1] | rect[2] | rect[3]) & 1);
++  return even && rect[0] >= 0 && rect[1] >= 0 && rect[2] >= 2 && rect[3] >= 2 && rect[0] + rect[2] <= width && rect[1] + rect[3] <= height;
++}
++
++static int camera_draw(const CommaCameraFrame *frame) {
++  if (camera.error) return camera.error;
++  if (platform.drm.needs_modeset) return -EAGAIN;  // nothing can be tested or shown before it
++  int ret = layers_init();
++  if (ret) return ret;
++  if (!layers.camera.id) return -ENODEV;
++  const int *t = frame->target;
++  // the rotator reads Venus's layout: the chroma after rows padded to 32
++  if (frame->uv_offset != frame->stride * ((frame->height + 31) & ~31) || !even_inside(frame->source, frame->width, frame->height) ||
++      t[0] < 0 || t[1] < 0 || t[2] < 1 || t[3] < 1 || t[0] + t[2] > platform.drm.mode.vdisplay ||
++      t[1] + t[3] > platform.drm.mode.hdisplay) return -EINVAL;
++
++  bool fits = camera.width == frame->width && camera.height == frame->height && camera.stride == frame->stride;
++  bool first = !fits;
++  if (!fits) {
++    if (camera.on_screen) {
++      // its buffers are about to go
++      ret = layers_commit(display.framebuffers[display.back ^ 1], false, 0);
++      if (ret) return ret;
++      camera.on_screen = false;
++    }
++    camera_close();
++    ret = camera_setup(frame->width, frame->height, frame->stride);
++    if (ret) return ret;
++  }
++
++  if (first || camera.current < 0 || camera.frame != frame->frame) {
++    ret = camera_wait();
++    if (ret) return ret;
++    int next = 0;
++    while (next == camera.shown || next == camera.current) next++;
++    display_buffer input = {.fd = frame->fd, .size = frame->size};
++    ret = rotator_queue(camera.rotator_fd, V4L2_BUF_TYPE_VIDEO_OUTPUT, 0, &input);
++    if (!ret) {
++      camera.rotating = true;
++      ret = rotator_queue(camera.rotator_fd, V4L2_BUF_TYPE_VIDEO_CAPTURE, next, &camera.rotated[next]);
++    }
++    if (ret) return ret;
++    camera.current = next;
++    camera.frame = frame->frame;
++  }
++  camera.source = (display_rect){frame->source[0], frame->source[1], frame->source[2], frame->source[3]};
++  camera.target = (display_rect){t[0], t[1], t[2], t[3]};
++  camera.mirrored = frame->mirrored;
++  memcpy(camera.csc, frame->csc, sizeof(camera.csc));
++  if (first) {
++    ret = layers_commit(display.framebuffers[display.back ^ 1], true, DRM_MODE_ATOMIC_TEST_ONLY);
++    if (ret) return ret;
++  }
++  camera.drawn = true;
++  return 0;
++}
++
++int CommaDrawCamera(const CommaCameraFrame *frame) {
++  if (platform.drm.fd < 0 || display.rotator_fd < 0) return -ENODEV;
++  int ret = camera_draw(frame);
++  if (ret && ret != -EAGAIN && !camera.error) camera_fail(ret);
++  return ret;
++}
++
++void CommaDisplayState(int state[10]) {
++  state[0] = platform.drm.mode.vdisplay;
++  state[1] = platform.drm.mode.hdisplay;
++  state[2] = display.width;
++  state[3] = display.height;
++  state[4] = camera.on_screen;
++  state[5] = camera.error;
++  bool scissor = RLSW.userState & SW_STATE_SCISSOR_TEST;
++  state[6] = scissor ? RLSW.scMin[0] : 0;
++  state[7] = scissor ? display.height - RLSW.scMax[1] : 0;
++  state[8] = scissor ? RLSW.scMax[0] - RLSW.scMin[0] : display.width;
++  state[9] = scissor ? RLSW.scMax[1] - RLSW.scMin[1] : display.height;
++}
+diff --git a/src/rcpu.c b/src/rcpu.c
+index 4595c17..52e8a67 100644
+--- a/src/rcpu.c
++++ b/src/rcpu.c
+@@ -674,7 +674,7 @@ void cr_nv12(const uint8_t *y_plane, const uint8_t *uv_plane, int stride, int wi
+     NV.redrawn = true;
+     return;
+   }
+-  bool keep = (same || NV.redrawn) && reserve_nv12_pixels((size_t)n * (y1 - y0));
++  bool keep = (same || NV.redrawn || (size_t)n * (y1 - y0) <= 536 * 240) && reserve_nv12_pixels((size_t)n * (y1 - y0));
+   NV.redrawn = same;
+   NV.params = params;
+ 
