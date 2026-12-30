@@ -257,6 +257,22 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
 
   absent = (255, 0, 2047, 0)
   assert target(20) == (10, 35, 372, -38)
+  command.enabled = True
+  command.hudControl.leadDistanceBars = 2
+
+  def gap():
+    frames = sender.commands(20, command, ci.CS, 0., False, 60., lead_inputs=inputs)
+    data = next(data for addr, data, _ in frames if addr == 0x421)
+    assert data[0] == hyundai_checksum(data[1:])
+    return int.from_bytes(data, 'little') >> 50 & 2047
+
+  assert gap() == 394
+  command.enabled = False
+  assert gap() == 2046
+  command.enabled = True
+  ci.CS.adrv_current = False
+  assert gap() == 2046
+  ci.CS.adrv_current = True
   point.dRel = 55.
   assert target(20) == (255, 35, 372, -38)
   point.dRel = 37.

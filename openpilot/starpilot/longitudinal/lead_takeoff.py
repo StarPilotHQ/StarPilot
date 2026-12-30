@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 
 from opendbc.car.honda.nidec_interceptor import odyssey_pedal
+from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
@@ -266,6 +267,8 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                  float(follow_seconds), leads, bool(blocked or not light_current or stop_plan.takeoff_light or
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
                  maximum_breakaway=not odyssey_pedal(cp) and not corolla and
+                                   not (getattr(cp, "brand", "") == "hyundai" and cp.carFingerprint == "HYUNDAI_PALISADE_2023" and
+                                        int(getattr(cp, "flags", 0)) & HyundaiFlags.CANFD_LKA_STEER_MSG) and
                                    (getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
                                     bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
                  track_swap_tolerant=corolla, queue_creep=stop_plan.queue_creep,

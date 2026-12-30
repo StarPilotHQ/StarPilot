@@ -297,3 +297,38 @@ def test_mixed_brake_join_requires_exact_final_marked_profile(identity, change):
   cs.cruiseState.available = True
   assert early_native_long_withdrawal_supported(cp) == (change == 'none')
   assert classic_brake_withdrawal(cp, cs) == (change == 'none')
+
+
+@pytest.mark.parametrize('grant', [True, False])
+def test_palisade_held_brake_after_axis_deadline(grant):
+  from contextlib import ExitStack
+  from openpilot.common.prefix import OpenpilotPrefix
+  from openpilot.starpilot.aol.tests.test_ioniq_availability import IoniqAvailabilityTests
+
+  case = IoniqAvailabilityTests(methodName='runTest')
+  with ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cleanup.enter_context(OpenpilotPrefix())
+    sd, _, drive = case._authority_callers(True, cp=profile('palisade_hdaii'), genuine_events=True)
+    for tick in range(10):
+      drive(tick)
+    for tick in range(10, 15):
+      axis, state, command = drive(tick, brake=True, long_allowed=False, native_request_long=False, panda_controls_allowed=False)
+      assert not state.enabled and axis.lateralActive and not command.longActive
+    from unittest.mock import patch
+    publish = sd._expire_axis_continuity
+
+    def after_delay(cs, *args, **kwargs):
+      sd.sm.logMonoTime['carControl'] = sd.aol_car_state_log_ns - 39_000_000
+      return publish(cs, *args, **kwargs)
+
+    with patch.object(sd, "_expire_axis_continuity", after_delay):
+      axis, state, command = drive(18, offset_ns=2_800_000, brake=True, allowed=grant, native_request_lat=grant,
+                                  native_request_long=False, long_allowed=False, panda_controls_allowed=False)
+    assert not state.enabled and not axis.longitudinalActive and not command.longActive
+    assert not axis.lateralActive and not command.latActive
+    if grant:
+      assert axis.desiredLateral and not sd.aol_authority_lost and log.OnroadEvent.EventName.controlsMismatch not in sd.events.names
+      axis, state, command = drive(19, offset_ns=2_800_000, brake=True, native_request_long=False,
+                                   long_allowed=False, panda_controls_allowed=False)
+      assert axis.lateralActive and command.latActive and not command.longActive and not state.enabled

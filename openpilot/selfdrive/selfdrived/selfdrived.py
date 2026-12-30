@@ -2091,8 +2091,20 @@ class SelfdriveD:
     non_scc_already_off = bool(user_disable and fresh_successor and decision.desired_lateral and
       not decision.desired_longitudinal and not decision.longitudinal_active and intent.allowedLatch and intent.lateralArmed and
       not intent.pauseLateral and self.factory_non_scc_cruise_already_off(CS, proof))
+    palisade_brake = False
+    if (fresh_successor and user_disable and self.CP.carFingerprint == 'HYUNDAI_PALISADE_2023' and
+        proof[6] and not proof[7] and decision.desired_lateral and not decision.desired_longitudinal and
+        intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral and CS.brakePressed and
+        now_ns - proof[2] <= SAFETY_MAX_AGE_NS and not getattr(self, 'car_state_queue_invalid', False)):
+      from opendbc.car.hyundai.blended_stock_aol import qualified_alpha
+      palisade_brake = (qualified_alpha(self.CP, marked_only=True) and self.CP.safetyConfigs[0].safetyParam == 0x2014 and
+        all(valid and sample.canValid and not sample.canTimeout and not sample.steerFaultTemporary and
+            not sample.steerFaultPermanent and not sample.steeringDisengage and not sample.accFaulted and
+            not sample.buttonEvents and sample.gearShifter == car.CarState.GearShifter.drive and
+            sample.cruiseState.available and not sample.cruiseState.enabled
+            for sample, valid in ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ()))))
     held_brake, held_gas = self.held_axis_override_wait(CS, proof, now_ns,
-      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off),
+      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off or palisade_brake),
       fresh_mqb_brake=fresh_mqb_brake)
     if non_scc_already_off:
       user_disable = any(event.userDisable and event.name != EventName.pcmDisable and
@@ -2119,6 +2131,10 @@ class SelfdriveD:
           (not decision.longitudinal_active or native.requestedLongitudinal and native.longitudinalAllowed) and
           (not self.events.contains(ET.SOFT_DISABLE) or
            fresh_ordinary_lag_continuation(self, CS, intent, native, now_ns))):
+        if palisade_brake and held_brake and now_ns - int(self.sm.logMonoTime['carControl']) > INTENT_MAX_AGE_NS:
+          # Keep intent only until controls publishes a fresh sample after the gap.
+          self.aol_axis_decision = AxisDecision(desired_lateral=True, native_acknowledged=True)
+          return True
         # The old lease still expires at consumers. A newly validated source
         # supplies its own permission without restoring a disengaged state.
         return False

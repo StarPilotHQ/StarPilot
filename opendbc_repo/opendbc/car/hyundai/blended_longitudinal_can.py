@@ -66,7 +66,7 @@ def create_acc_commands_can_canfd_blended(packer, enabled, accel, upper_jerk, id
 
 
 def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_last, upper_jerk, idx,
-                                               hud_control, set_speed, stopping, long_override, use_fca, CP, *, lead=None):
+                                               hud_control, set_speed, stopping, long_override, use_fca, CP, *, lead=None, reference_gap=204.6):
   commands = []
   bus = CanBus(CP).ECAN
   jerk = 5.0
@@ -93,6 +93,7 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
       "TauGapSet": hud_control.leadDistanceBars,
       "VSetDis": set_speed,
       "ACC_ObjDist": lead.distance if visible else 204.6,
+      "ACC_ObjDist_Ref": reference_gap if enabled else 204.6,
       "ACCMode": 2 if enabled and long_override else 1 if enabled else 0,
       "StopReq": 1 if stopping else 0,
     }),

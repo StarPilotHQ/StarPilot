@@ -333,6 +333,26 @@ def test_gas_corolla_keeps_departure_floor_without_maximum_pulse(hybrid):
   assert LeadTakeoff().step(True, selected, .2, False) == (3.5 if hybrid else .25, False)
 
 
+@pytest.mark.parametrize('hdaii', [False, True])
+def test_palisade_close_lead_departure(hdaii):
+  from opendbc.car.hyundai.tests.test_palisade_2023 import params
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+
+  cp = params('hdaii' if hdaii else 'hdai')
+  cp.openpilotLongitudinalControl = True
+  sm = NativeFrame()
+  sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
+  sm['carState'].vEgo, sm['carState'].standstill = 0., True
+  observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
+                     now_ns=NOW, drive_id=DRIVE, acceleration_max=2., mpc_accel=.2, follow_seconds=1.25)
+  assert observed is not None and observed.maximum_breakaway is not hdaii
+  lead = replace(frame().leads[0], distance=5.9, speed=1., acceleration=.5)
+  selected = replace(frame(leads=(lead,), model_accel=.15, acceleration_max=2.), maximum_breakaway=observed.maximum_breakaway)
+  assert LeadTakeoff().step(True, selected, .2, False) == (.25 if hdaii else 2., False)
+  stopped = replace(selected, leads=(replace(lead, speed=0., acceleration=0.),))
+  assert LeadTakeoff().step(True, stopped, 0., True) == (0., True)
+
+
 def test_every_other_registered_platform_retains_maximum_breakaway():
   from opendbc.car.values import PLATFORMS
   for fingerprint in PLATFORMS:
