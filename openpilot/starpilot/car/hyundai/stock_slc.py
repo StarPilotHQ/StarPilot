@@ -183,6 +183,11 @@ class Adjustment:
     send_window = now - button_ns <= BUTTON_SEND_AGE_NS
     if self.retry_missed_step:
       send_window = send_window and card.CI.CC.frame >= self.next_button_frame
+      # Two 50 Hz streams can put the retry back in the same slot as the missed press.
+      # Prefer the end of the current SCC cycle, leaving time for SET deferral.
+      if (self.awaiting and limit is not None and limit.acceptedSource == Source.DASHBOARD and
+          ACK_NS < now - self.sent_at < ACK_NS + 150_000_000):
+        send_window = send_window and 17_000_000 <= now - scc_ns < 20_000_000
     button = self.step(now, identity, action, speed, target, send_window=send_window, shared_batch=button_ns == scc_ns)
     if button is None:
       return None

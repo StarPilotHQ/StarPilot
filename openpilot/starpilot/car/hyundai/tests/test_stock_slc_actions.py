@@ -374,3 +374,42 @@ def test_large_adjustment_deadline_does_not_slide():
     assert a.step(now, ('same',), start if not i else 0, 40 + i, 120) == Buttons.RES_ACCEL
   assert a.step(start + 15_250_000_000, ('same',), 0, 101, 120) is None
   assert a.identity is None
+
+
+@pytest.mark.parametrize('below', (False, True))
+@pytest.mark.parametrize('case', ('later', 'fallback', 'brake', 'cancel', 'ack', 'stale'))
+def test_ioniq_5_dashboard_retry_phase(below, case):
+  card, cs, cc, start = stock_slc_inputs('dashboard', 'automatic', True, below)
+  limit = card.sm['slcState']
+  limit.sourceEpisode, limit.sourceProducerSessionId = 1, 'card'
+  parser, packer = card.CI.can_parsers[Bus.pt], card.CI.CC.packer
+  adjustment = Adjustment(retry_missed_step=True)
+
+  def tick(ms, age, speed=80):
+    now = start + ms * 1_000_000
+    card.CI.CC.frame = ms // 10
+    limit.frameMonoTime = limit.sourceObservedMonoTime = now
+    limit.sourceValidUntilMonoTime = now + 250_000_000
+    card.CI.CS.dashboard_limit = SimpleNamespace(observation=SimpleNamespace(
+      status='valid', episode=1, observed_ns=now, valid_until_ns=limit.sourceValidUntilMonoTime, speed_mps=limit.speedLimit))
+    card.sm = Subscriptions(now, limit)
+    parser.update([(now - (18_000_000 if age >= 8 else 15_000_000), [packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': speed})]),
+                   (now - age * 1_000_000, [packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': ms // 20 % 15}),
+                                            packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0})])])
+    return adjustment.update(card, cs, cc, now)
+
+  button = Buttons.SET_DECEL if below else Buttons.RES_ACCEL
+  assert tick(0, 6)[1][2] == button
+  assert tick(460, 6) is None
+  cs.brakePressed = case == 'brake'
+  cc.cruiseControl.cancel = case == 'cancel'
+  if case == 'ack':
+    assert tick(480, 8, 79 if below else 81) is None
+    return
+  if case == 'fallback':
+    assert tick(600, 6)[1][2] == button
+  elif case == 'later':
+    assert tick(480, 8)[1][2] == button
+  else:
+    assert tick(480, 11 if case == 'stale' else 8) is None
+  assert tick(1080, 8) is None
