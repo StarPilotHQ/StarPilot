@@ -240,6 +240,15 @@ class RemotePairingTest(unittest.TestCase):
       self.assertIsNone(default_remote_pairing().read())
     self.assertIsNone(self.owner.current_generation())
 
+  def test_single_local_device_name_without_pairing(self):
+    path = '/api/galaxy/device-name'
+    origin = f'http://127.0.0.1:{self.local.server_port}'
+    cookie = self.request(self.local, '/api/auth/session')[2]['Set-Cookie'].split(';', 1)[0]
+    self.assertEqual(json.loads(self.request(self.local, path, cookie=cookie)[1]), {'name': ''})
+    for name in ('Desk comma', ''):
+      self.assertEqual(self.request(self.local, path, method='POST', origin=origin, cookie=cookie, payload={'name': name})[0], 200)
+      self.assertEqual(json.loads(self.request(self.local, path, cookie=cookie)[1]), {'name': name})
+
   def test_device_name_is_authenticated_persistent_and_independent_of_pairing(self):
     self.assertTrue(self.owner.configure('password123', lambda: True))
     slug = self.pairing.pair(hashlib.sha256(b'password123').hexdigest())

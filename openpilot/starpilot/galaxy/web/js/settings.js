@@ -1,5 +1,6 @@
 import { ZeroGPage, StarBoardPreview } from "./zerog.js"
 import { categoryBar } from "./controls-category-selector.js"
+import { DeviceNameSettings } from "./device-picker.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { requestJson } from "./startup.js"
@@ -494,7 +495,7 @@ export const ControlsSection = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
+  components: { DeviceNameSettings, ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Settings" },
@@ -929,6 +930,7 @@ export const SettingsPage = {
         <div v-if="!phoneOpen" class="gx-panel-stage" :style="{'--panel-direction': state.panelDirection}">
           <Transition name="gx-panel" @before-enter="$event.inert = false" @before-leave="$event.inert = true">
           <div v-if="state.data || vehicleSection" :key="vehicleSection ? 'vehicle' : state.data.page + (initialPage === 'hub' ? controlCategory.id : activeSection.id)" class="gx-settings__body">
+            <DeviceNameSettings v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'system'" :unauthorized="unauthorized" />
             <div v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCards.length" class="gx-controls-hub">
               <GxCollapse v-for="card in controlCards" :key="card.id">
                 <section v-if="card.plain" v-show="card.visible" class="gx-card gx-controls-group"><ControlsRows :rows="card.rows" @open="openRow" /></section>
