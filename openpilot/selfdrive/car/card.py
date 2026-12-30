@@ -1940,6 +1940,39 @@ class Car(VehicleKeepalive):
         return self._step()
     return self._step()
 
+  def refresh_mqb_engagement(self, CS):
+    # A native grant can arrive between the last standby command and the next
+    # 50 Hz ACC slot. Pick up a queued controlsd command without waiting a cycle.
+    from opendbc.car.volkswagen.long_aol import qualified
+    from opendbc.car.volkswagen.values import CarControllerParams
+    sm = self.sm
+    cc = sm['carControl']
+    if (not self.ci_initialized or not cc.enabled or cc.longActive or cc.cruiseControl.cancel or
+        not CS.canValid or CS.canTimeout or CS.accFaulted or CS.gasPressed or CS.brakePressed or CS.parkingBrake or
+        not CS.cruiseState.available or CS.cruiseState.enabled or CS.buttonEvents or
+        not qualified(self.CP, marked_only=True) or self.CI.CC.frame % CarControllerParams.ACC_CONTROL_STEP or
+        not sm.all_checks(['carControl'])):
+      return
+
+    now = time.monotonic_ns()
+    axis = current_axis(sm, now_ns=now)
+    if (axis is None or not axis.nativeAcknowledged or not axis.desiredLongitudinal or not axis.longitudinalActive or
+        not 0 < sm.logMonoTime['carControl'] < axis.observedMonoTime or now - sm.logMonoTime['carControl'] > AXIS_MAX_AGE_NS):
+      return
+    native = current_native(sm, self.CP, now_ns=now, axis_session_id=axis.sessionId)
+    if native is None or not native.requestedLongitudinal or not native.longitudinalAllowed:
+      return
+    msg = messaging.recv_one_or_none(sm.sock['carControl'])
+    if msg is not None:
+      received = time.monotonic_ns()
+      sm.update_msgs(received * 1e-9, [msg], same_frame=True)
+      # Never extend an expired grant or use a command from before the acknowledgment.
+      control = sm['carControl']
+      if (control.longActive and
+          (not control.enabled or control.cruiseControl.cancel or control.cruiseControl.override or
+           not axis.observedMonoTime <= msg.logMonoTime <= received <= min(axis.validUntilMonoTime, native.validUntilMonoTime))):
+        sm.valid['carControl'] = False
+
   def _step(self):
     radar_hold = getattr(self, 'prius_radar_stop', None)
     CS, RD = self.state_update(defer_radar=radar_hold is None)
@@ -1989,6 +2022,8 @@ class Car(VehicleKeepalive):
                    self.sm.seen['onroadEvents'])
     if not getattr(self, 'kona_radar_capture', False):
       if not self.CP.passive and initialized:
+        if not REPLAY and self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl and self.aol_replay:
+          self.refresh_mqb_engagement(CS)
         self.controls_update(CS, self.sm['carControl'])
       elif self.ioniq6_startup_keepalive():
         self.controls_update(CS, self.sm['carControl'], initialize_only=True)

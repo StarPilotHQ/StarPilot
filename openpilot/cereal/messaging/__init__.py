@@ -264,9 +264,10 @@ class SubMaster:
       msgs.append(recv_one_or_none(self.sock[s]))
     self.update_msgs(time.monotonic(), msgs)
 
-  def update_msgs(self, cur_time: float, msgs: list[capnp.lib.capnp._DynamicStructReader]) -> None:
-    self.frame += 1
-    self.updated = dict.fromkeys(self.services, False)
+  def update_msgs(self, cur_time: float, msgs: list[capnp.lib.capnp._DynamicStructReader], *, same_frame: bool = False) -> None:
+    if not same_frame:
+      self.frame += 1
+      self.updated = dict.fromkeys(self.services, False)
     for msg in msgs:
       if msg is None:
         continue

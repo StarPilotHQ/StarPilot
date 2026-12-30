@@ -143,3 +143,64 @@ def test_gateway_long_profile_rejects_changed_identity_bus_and_safety_context(ma
   altered = structs.CarParams(**cp.to_dict())
   altered.safetyConfigs[0].safetyModel = structs.CarParams.SafetyModel.volkswagenMeb
   assert not long_qualified(altered)
+
+
+@pytest.mark.parametrize("case", ("queued", "empty", "withdrawn", "invalid", "future", "old", "expires", "cancel", "override",
+                                   "gas", "brake", "parking", "fault", "can", "slot", "stock", "unmarked", "session", "denied", "unacked"))
+def test_gateway_first_acc_slot_uses_only_fresh_approved_control(case, monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.car import card
+
+  cp = params(sorted(MQB_CARS)[0], alpha=case != "stock", gateway=True)
+  if case != "unmarked":
+    cp.safetyConfigs[0].safetyParam |= policy_for(cp).safety_param_addition
+    cp.alternativeExperience = 32
+  cs = structs.CarState(canValid=case != "can", gasPressed=case == "gas", brakePressed=case == "brake",
+                        parkingBrake=case == "parking", accFaulted=case == "fault", gearShifter=structs.CarState.GearShifter.drive)
+  cs.cruiseState.available = True
+  sm = messaging.SubMaster(["carControl", "aolAxisState", "aolSafetyWire"])
+  owner = card.Car.__new__(card.Car)
+  owner.sm, owner.CP, owner.CI, owner.ci_initialized = sm, cp, CarInterface(cp), True
+  owner.CI.CC.frame = int(case == "slot")
+  now = 2_000_000_000
+  for tick in range(100):
+    stamp = now - (100 - tick) * 10_000_000
+    standby = messaging.new_message("carControl", valid=True, logMonoTime=stamp)
+    standby.carControl.enabled = True
+    sm.update_msgs(stamp * 1e-9, [standby])
+  proof = now - 8_000_000
+  expiry = now + (1 if case == "expires" else 20_000_000)
+  axis = messaging.new_message("aolAxisState", valid=True, logMonoTime=proof)
+  axis.aolAxisState.sessionId = "drive"
+  axis.aolAxisState.observedMonoTime = proof
+  axis.aolAxisState.validUntilMonoTime = expiry
+  axis.aolAxisState.qualified = axis.aolAxisState.desiredLongitudinal = axis.aolAxisState.longitudinalActive = True
+  axis.aolAxisState.nativeAcknowledged = case != "unacked"
+  wire = messaging.new_message(None, valid=True, logMonoTime=proof)
+  wire.aolSafetyWire = encode_safety(SafetyState(1, True, proof, expiry, 15, cp.safetyConfigs[0].safetyParam, False,
+                                               case != "denied", False, True, "panda", "other" if case == "session" else "drive"))
+  sm.update_msgs((now - 5_000_000) * 1e-9, [axis, wire])
+  frame = sm.frame
+  msg = messaging.new_message("carControl", valid=case != "invalid", logMonoTime={"future": now + 10, "old": proof - 1}.get(case, now - 2_000_000))
+  msg.carControl.enabled = msg.carControl.longActive = case != "withdrawn"
+  msg.carControl.cruiseControl.cancel = case == "cancel"
+  msg.carControl.cruiseControl.override = case == "override"
+  msg.carControl.actuators.accel = -0.47
+  sock = Mock()
+  sock.receive.return_value = None if case == "empty" else msg.to_bytes()
+  sm.sock["carControl"] = sock
+  monkeypatch.setattr(card, "time", SimpleNamespace(monotonic_ns=iter([now, now + 2]).__next__))
+  owner.refresh_mqb_engagement(cs)
+  assert sm.frame == frame and sm.updated["aolAxisState"] and sm.updated["aolSafetyWire"]
+  if case in ("queued", "empty", "withdrawn", "invalid", "future", "old", "expires", "cancel", "override"):
+    sock.receive.assert_called_once_with(non_blocking=True)
+  else:
+    sock.receive.assert_not_called()
+  if case == "queued":
+    assert sm.valid["carControl"] and sm["carControl"].longActive and sm["carControl"].actuators.accel == pytest.approx(-0.47)
+    assert sm.logMonoTime["carControl"] == msg.logMonoTime and sm.recv_frame["carControl"] == frame
+  else:
+    assert not (sm.valid["carControl"] and sm["carControl"].longActive)
+    if case == "withdrawn":
+      assert not sm["carControl"].enabled
