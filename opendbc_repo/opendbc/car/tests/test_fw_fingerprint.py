@@ -329,22 +329,40 @@ class TestFwFingerprintTiming(unittest.TestCase):
   def test_ford_firmware_queries_cover_both_panda_buses(self):
     requests = FW_QUERY_CONFIGS['ford'].requests
     fingerprint_requests = [request for request in requests if not request.logging]
-    assert len(requests) == 16
+    assert len(requests) == 17
     assert [request.bus for request in fingerprint_requests] == [0, 4]
     first, second = fingerprint_requests
     assert first.request == second.request
     assert first.response == second.response
     assert first.whitelist_ecus == second.whitelist_ecus
 
+  def test_ford_steering_data_file_is_observation_only(self):
+    calls = []
+
+    def responses(query, timeout):
+      if query.request[-1] != b'\x22\xf1\x0a':
+        return {}
+      calls.append((query.bus, query.msg_addrs, query.response[-1]))
+      return {(0x730, None): b'RL38-14D007-DD'}
+
+    with patch("opendbc.car.isotp_parallel_query.IsoTpParallelQuery.get_data", responses):
+      fw = get_fw_versions(self.fake_can_recv, self.fake_can_send, lambda _: None, 'ford', normal_bus_only=True)
+      retry = get_fw_versions(self.fake_can_recv, self.fake_can_send, lambda _: None, 'ford',
+                              normal_bus_only=True, query_bus=0, identification_address=0x730)
+    assert calls == [(0, {(0x730, None): 0x738}, b'\x62\xf1\x0a')]
+    assert len(fw) == 1 and fw[0].ecu == Ecu.eps and fw[0].logging
+    assert fw[0].fwVersion == b'RL38-14D007-DD'
+    assert not build_fw_dict(fw) and not retry
+
   def test_fw_query_timing(self):
-    total_ref_time = 9.25
+    total_ref_time = 9.35
     brand_ref_times = {
       'gm': 1.0,
       'gwm': 0.65,
       'body': 0.1,
       'byd': 0.0,
       'chrysler': 0.3,
-      'ford': 1.6,
+      'ford': 1.7,
       'honda': 0.45,
       'hyundai': 0.65,
       'mazda': 0.1,
