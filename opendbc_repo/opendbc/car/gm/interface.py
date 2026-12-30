@@ -497,9 +497,9 @@ class CarInterface(CarInterfaceBase):
                   0x1F5: 8, 0xBD: 7, 0xF1: 6, 0x232: 8}
       sources_present = all(pt.get(a) == length for a, length in required.items())
       # L&P OBD-II factory ACC carries chassis on bus 2 without a radar feed on bus 1.
-      # Require the observed PT and chassis layout, distinct from the flashed BE car.
+      # The 0x23D frame is intermittent at startup. Only use the shared PT and chassis layout.
       obd_volt = (sources_present and all(pt.get(a) == size for a, size in
-                  ((0xBE, 6), (0x121, 8), (0x134, 4), (0x233, 5), (0x235, 5), (0x23D, 1))) and
+                  ((0xBE, 6), (0x121, 8), (0x134, 4), (0x233, 5), (0x235, 5))) and
                   all(camera.get(a) == size for a, size in ((0x170, 8), (0x180, 8), (0x184, 6), (0x230, 6))) and
                   0x180 not in pt and not any(a in bus for bus in (pt, camera) for a in (0x201, 0x2CB, 0x2FF, 0x315, 0x320, 0x370)) and
                   not any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.CHASSIS)))

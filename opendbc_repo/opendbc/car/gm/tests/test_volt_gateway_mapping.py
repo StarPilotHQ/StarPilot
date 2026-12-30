@@ -115,12 +115,19 @@ if __name__ == '__main__':
 
 
 def test_factory_acc_volt_obd_without_radar_feed():
+  for has_23d in (False, True):
+    check_factory_acc_volt_obd(has_23d)
+
+
+def check_factory_acc_volt_obd(has_23d):
   from opendbc.car.gm.aol import qualified_gm
   from opendbc.car.gm.radar_interface import RadarInterface
 
   fp = gen_empty_fingerprint()
   fp[0] = {0x184: 8, 0x34A: 5, 0x348: 5, 0x1C4: 8, 0xC9: 8, 0x1E1: 7, 0x1F5: 8, 0xBD: 7,
-           0xF1: 6, 0x232: 8, 0xBE: 6, 0x121: 8, 0x134: 4, 0x233: 5, 0x235: 5, 0x23D: 1}
+           0xF1: 6, 0x232: 8, 0xBE: 6, 0x121: 8, 0x134: 4, 0x233: 5, 0x235: 5}
+  if has_23d:
+    fp[0][0x23D] = 1
   fp[2] = {0x170: 8, 0x180: 8, 0x184: 6, 0x230: 6}
   for release in (False, True):
     cp = CarInterface.get_params(CAR.CHEVROLET_VOLT, fp, [], False, release, False)
