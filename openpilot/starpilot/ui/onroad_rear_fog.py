@@ -6,6 +6,9 @@ from functools import lru_cache
 from openpilot.starpilot.car.ford.rear_fog import boot_time_ns, fresh
 from openpilot.starpilot.ui.onroad_customization import placement
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.retained import Retained
+
+_retained = Retained()
 
 
 @lru_cache(maxsize=2)
@@ -27,6 +30,11 @@ def render_rear_fog(state, profile):
     return
   x, y = position["x"], position["y"]
   scale = 1.0 if str(profile) == "large" else .4
+  # About a hundred round-capped strokes: the software car view draws them once and then blits the icon.
+  _retained.draw((x, y, scale), (x + 8 * scale, y - 3 * scale, 102 * scale, 74 * scale), lambda: _draw(x, y, scale))
+
+
+def _draw(x, y, scale):
   amber = rl.Color(255, 184, 0, 255)
   for start, end in _segments(x, y, scale):
     rl.draw_line_ex(start, end, 4.5 * scale, amber)

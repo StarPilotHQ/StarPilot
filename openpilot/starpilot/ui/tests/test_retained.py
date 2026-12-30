@@ -91,3 +91,9 @@ def test_cache_failure_logs_once_and_a_later_frame_recovers(fake, monkeypatch):
   assert attempts == 3 and draw.call_count == 6
   assert fake[2][0] == "blit"
   report.assert_called_once()
+
+
+def test_widget_caches_follow_the_language_shown():
+  from openpilot.starpilot.ui import onroad_jetlink, onroad_signal, onroad_uniden
+  for module in (onroad_jetlink, onroad_signal, onroad_uniden):
+    assert isinstance(module.multilang.language, str), module.__name__  # only read on the car screen's CPU renderer

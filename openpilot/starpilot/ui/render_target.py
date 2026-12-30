@@ -132,6 +132,23 @@ def load_render_target(target: rl.RenderTexture) -> rl.Image:
   return image
 
 
+def _measure_coverage(premultiplied: np.ndarray, over_white: np.ndarray) -> None:
+  """Set the alpha of a drawing over transparent from the same drawing over white, only where it drew."""
+  # Opaque white looks untouched over white, and faint color can round to nothing over transparent.
+  drawn = (premultiplied.view(np.uint32)[:, :, 0] != 0) | (over_white.view(np.uint32)[:, :, 0] != 0xFFFFFFFF)
+  rows = np.flatnonzero(drawn.any(axis=1))
+  if not rows.size:
+    return
+  cols = np.flatnonzero(drawn[rows[0]:rows[-1] + 1].any(axis=0))
+  area = np.s_[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+  color = [premultiplied[area][:, :, channel].astype(np.int16) for channel in range(3)]
+  white = [over_white[area][:, :, channel] - color[channel] for channel in range(3)]
+  # Blending rounds, so the channel that shows the most white is the closest.
+  coverage = 255 - np.maximum(np.maximum(white[0], white[1]), white[2])
+  # Premultiplied color never exceeds its coverage.
+  premultiplied[area][:, :, 3] = np.minimum(np.maximum(coverage, np.maximum(np.maximum(color[0], color[1]), color[2])), 255)
+
+
 def load_transparent_render(target: rl.RenderTexture, draw: Callable[[], None], *,
                             read: Callable[[rl.RenderTexture], rl.Image] = load_render_target) -> rl.Image:
   """Read back stable drawing as premultiplied color and coverage."""
@@ -161,13 +178,9 @@ def load_transparent_render(target: rl.RenderTexture, draw: Callable[[], None], 
     try:
       over_white = render(rl.WHITE)
       try:
-        count = target.texture.width * target.texture.height * 4
-        premultiplied = np.frombuffer(image.data, dtype=np.uint8, count=count).reshape(-1, 4)
-        shown = np.frombuffer(over_white.data, dtype=np.uint8, count=count).reshape(-1, 4)[:, :3].astype(np.int16)
-        # Blending rounds, so the channel that shows the most white is the closest.
-        coverage = 255 - (shown - premultiplied[:, :3]).max(axis=1)
-        # Premultiplied color never exceeds its coverage.
-        premultiplied[:, 3] = np.clip(coverage, premultiplied[:, :3].max(axis=1), 255)
+        width, height = target.texture.width, target.texture.height
+        _measure_coverage(np.frombuffer(image.data, dtype=np.uint8, count=width * height * 4).reshape(height, width, 4),
+                          np.frombuffer(over_white.data, dtype=np.uint8, count=width * height * 4).reshape(height, width, 4))
         measured = True
       finally:
         rl.unload_image(over_white)

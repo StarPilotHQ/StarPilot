@@ -38,7 +38,7 @@ from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW
                                                            SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
 from openpilot.starpilot.system.starport.supervisor_status import STATE_LABELS, STAGE_STEPS
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
-from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
+from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource
 from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_H265, TLS_STYLES, AuthenticationRejected, PeerRequestedStop,
                                                          ProjectionSession, SharedRadioStall, next_tls_style)
 
@@ -2106,10 +2106,7 @@ class Supervisor:
                            mode.content_left, mode.content_top)
     self.log("frame_pipeline", nv12=bool(flags & FLAG_NV12), async_readback=bool(flags & FLAG_ASYNC_READBACK),
              target_fps=fps, encoder=getattr(encoder, "backend", "libx264"))
-    view = config["view"]
-    if view == "car" and not self._synthetic and self._renderer_command is None and not renderer_available():
-      view = "unavailable"
-    source = ViewSource(view, request, self.log, synthetic=self._synthetic,
+    source = ViewSource(config["view"], request, self.log, synthetic=self._synthetic,
                         mirror_path=self._frame_path or DEFAULT_FRAME_PATH, car_path=self._car_frame_path,
                         touch_path=self._touch_path, control_path=self._control_path, renderer_command=self._renderer_command,
                         renderer_log=identity_store.LOG_DIR / "car_ui.log")

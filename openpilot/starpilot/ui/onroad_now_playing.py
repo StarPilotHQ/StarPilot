@@ -427,6 +427,9 @@ class NowPlayingWidget:
     if texture is None:
       rl.draw_rectangle_rounded(rect, min(1.0, 2 * radius / min(rect.width, rect.height)), 24, rl.Color(*WASH, round(255 * opacity)))
       return
+    sink = getattr(self, 'projection_cover', None)
+    if sink is not None and sink(rect, radius, opacity, self.artwork, COVER_TINT):
+      return
     tint = rl.Color(*COVER_TINT, round(255 * opacity))
     band = texture.height * rect.height / rect.width
     scale = texture.width / rect.width

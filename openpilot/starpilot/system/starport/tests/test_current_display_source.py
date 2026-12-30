@@ -55,7 +55,7 @@ class TestCurrentDisplaySource(unittest.TestCase):
     source = (SOURCE / "current_car_ui.py").read_text()
     self.assertIn("content = rl.load_render_texture(geometry.width, geometry.height)", source)
     self.assertIn("margin_w=request.margin_w, margin_h=request.margin_h, compose=True", source)
-    self.assertIn("output = rl.load_render_texture(request.width, request.height) if converter is None else None", source)
+    self.assertIn("output = rl.load_render_texture(request.width, request.height) if converter is None and not software else None", source)
     self.assertIn("regions = converter.convert(content.texture) if converter is not None else rgba_regions", source)
 
   def test_scissors_follow_the_ui_scale(self):
@@ -98,3 +98,11 @@ class TestReadbackFallback(unittest.TestCase):
     with self.assertRaises(RuntimeError):
       create_readback(factory, 12, False)
     factory.assert_called_once_with(12, asynchronous=False)
+
+
+def test_software_renderer_draws_into_a_screen_buffer_the_size_of_the_visible_area():
+  from openpilot.starpilot.system.starport.current_car_ui import headless_size
+  from openpilot.starpilot.system.starport.projection_geometry import projection_geometry
+  geometry = projection_geometry(1280, 720, 0, 240)  # a head unit with display margins
+  assert headless_size(1280, 720, geometry, True) == (geometry.width, geometry.height) == (1280, 480)
+  assert headless_size(1280, 720, geometry, False) == (1280, 720)  # the GPU path composes the margins itself

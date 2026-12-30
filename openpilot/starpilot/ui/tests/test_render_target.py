@@ -8,7 +8,7 @@ import pytest
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.starpilot.ui.raylib import rl
-from openpilot.starpilot.ui.render_target import load_render_target, load_transparent_render
+from openpilot.starpilot.ui.render_target import _measure_coverage, load_render_target, load_transparent_render
 
 
 def test_software_readback_keeps_colors_orientation_and_current_target():
@@ -89,6 +89,18 @@ def test_transparent_render_keeps_each_pixels_coverage():
     rl.unload_render_texture(target)
     if owns_window:
       rl.close_window()
+
+
+def test_coverage_is_measured_wherever_either_pass_drew():
+  over_black, over_white = np.zeros((6, 8, 4), np.uint8), np.full((6, 8, 4), 255, np.uint8)
+  _measure_coverage(over_black, over_white)
+  assert not over_black.any(), "nothing drawn stays transparent"
+  over_black[1, 2] = (255, 255, 255, 255)  # opaque white leaves the white pass untouched
+  over_white[4, 6] = (247, 247, 247, 247)  # faint black rounds to nothing over transparent
+  _measure_coverage(over_black, over_white)
+  assert tuple(over_black[1, 2]) == (255, 255, 255, 255)
+  assert tuple(over_black[4, 6]) == (0, 0, 0, 8)
+  assert np.count_nonzero(over_black[:, :, 3]) == 2
 
 
 if __name__ == "__main__":
