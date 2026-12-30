@@ -222,18 +222,22 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
             filtered += blend * float(np.clip(road - filtered, -.08, .08))
           # Smooth buildup without carrying a larger correction through an unwind or reversal.
           limited = min(max(filtered, 0.), future) if future >= 0. else max(min(filtered, 0.), future)
+          if self.ev6_stock_curve and self.ev6_curve_active and 15. < speed < 23. and demand < .35 and future * jerk < 0.:
+            # Release small corrections earlier without adding torque or reversing the request.
+            blend = min(1., (speed - 15.) / 2., (23. - speed) / 2., (.35 - demand) / .12)
+            release = blend * min(.12, .65 * abs(jerk))
+            limited = max(0., limited - release) if future > 0. else min(0., limited + release)
           correction = limited - future
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
           path.initialized = self.ev6_road_path.initialized = False
           self.ev6_tracking_trim.x = 0.
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
-      # Positive curvature is a right turn here. Fade the extra feedforward
-      # as the bend tightens, preserving the bank-adjusted base and feedback.
-      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value > 0. and ff_scale > 1.:
-        demand = min(setpoint, self.future_lateral_accel)
-        if demand > 1.6:
-          weight = min(1., (speed - 23.) / 4., (demand - 1.6) / .6)
+      # Stock HDA I can overtrack sustained highway curves in either direction.
+      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value * setpoint > 0. and ff_scale > 1.:
+        demand = min(abs(setpoint), abs(self.future_lateral_accel))
+        if demand > .65 and setpoint * self.future_lateral_accel > 0.:
+          weight = min(1., (speed - 23.) / 4., (demand - .65) / .55)
           ff_scale -= weight * (ff_scale - 1.)
       if (17.0 < speed < 23.0 and 0.65 < abs(setpoint) < 3.1 and jerk != 0.0 and
           not (self.steering_pressed or self.previous_pressed)):
