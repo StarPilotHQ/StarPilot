@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 DEFAULT_ROOT = Path('/data/starpilot/soloist')
@@ -53,3 +54,18 @@ def private_dir(path: Path) -> Path:
 def enabled(layout: Layout | None = None) -> bool:
   """Cheap manager predicate: one stat, no Params key, no JSON parsing."""
   return (layout or Layout.default()).enabled_flag.exists()
+
+
+@lru_cache(maxsize=1)
+def module_audio() -> bool:
+  """An active ZeroG module with audio access and a driving worker plays through the car speakers. Module changes need a restart."""
+  slot = os.environ.get('STARPILOT_ZEROG_SLOT')
+  if not slot:
+    return False
+  from openpilot.starpilot.software import zerog_extensions as ext, zerog_plan as plan
+  from openpilot.starpilot.zerog import ROOT
+  try:
+    return any('audio' in ext.spec(item)['access'] and worker['mode'] == 'driving' and ext.enabled(worker, item.get('settingValues', {}))
+               for item in ext.active(ROOT, slot) for worker in plan.workers(item).values())
+  except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    return False
