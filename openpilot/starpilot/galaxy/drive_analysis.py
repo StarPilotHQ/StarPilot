@@ -13,7 +13,7 @@ import stat
 import time
 
 from openpilot.starpilot.flm.local_logs import DIR_FLAGS, FILE_FLAGS, MAX_COMPRESSED_BYTES, LocalLogUnavailable
-from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_segment
+from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_full_rlog_segment, decode_segment
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
@@ -28,7 +28,7 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 8
+ANALYSIS_VERSION = 9
 TAKEOVER_MIN_SPEED = 1.0
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
@@ -317,7 +317,7 @@ def _rlog_model_loads(root, route, names, allowed):
       total += len(compressed)
       if total > MAX_ROUTE_COMPRESSED_BYTES:
         return []
-      for event in decode_segment(compressed, codec, cancelled=lambda: not permitted()):
+      for event in decode_full_rlog_segment(compressed, codec, cancelled=lambda: not permitted(), retain=frozenset({'logMessage'})):
         if event.valid and event.which() == 'logMessage':
           raw = str(event.logMessage)
           if (load := logged_model_load(raw)) is not None and 0 < load.loaded_mono_ns <= event.logMonoTime:
@@ -422,7 +422,9 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       if compressed_total > MAX_ROUTE_COMPRESSED_BYTES:
         raise _Incomplete('Route source changed or exceeds analysis limit')
       try:
-        events = decode_segment(compressed, codec, cancelled=lambda: not allowed(),
+        # A segment can have only an rlog even on the initial qlog-preferred pass.
+        decode = decode_full_rlog_segment if source_evidence[2].startswith('rlog.') else decode_segment
+        events = decode(compressed, codec, cancelled=lambda: not allowed(),
                                 retain=frozenset(('clocks', 'initData', 'logMessage', 'modelV2', 'drivingModelData',
                                                   'carState', 'selfdriveState', 'carControl', 'onroadEvents', 'sentinel',
                                                   'gpsLocation', 'gpsLocationExternal')))
@@ -482,17 +484,17 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
           model_outputs.append((stamp, bool(getattr(event, kind).big)))
         elif kind == 'carState':
           speed = float(event.carState.vEgo)
-          if not math.isfinite(speed) or not -.5 <= speed <= MAX_SPEED_MPS or (last_car is not None and stamp <= last_car):
+          if not math.isfinite(speed) or abs(speed) > MAX_SPEED_MPS or (last_car is not None and stamp <= last_car):
             coverage_gap = True
             previous_car = None
             continue
-          speed = max(0.0, speed)
           if previous_car is not None:
             delta = (stamp - previous_car[0]) / 1e9
             if delta > MAX_PAIR_SECONDS:
               coverage_gap = True
             else:
-              distance += (previous_car[1] + speed) * .5 * delta
+              # Distance is unsigned. Keep signed speed for the forward takeover check.
+              distance += (abs(previous_car[1]) + abs(speed)) * .5 * delta
               car_pairs += 1
           first_car = stamp if first_car is None else first_car
           last_car = stamp
