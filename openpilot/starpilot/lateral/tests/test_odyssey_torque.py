@@ -134,6 +134,10 @@ def test_modified_odyssey_highway_damping(direction):
   for speed, trim in ((24., .12), (25.5, .15), (27., .18), (32., .18), (36., .18), (37., .09), (38., 0.)):
     assert correct(speed) == pytest.approx(value - direction * trim)
   assert correct(32., activity=.9) == value
+  assert correct(30., activity=1.4, target=1.2) == pytest.approx(value - direction * .18)
+  assert correct(26., target=1.2) == pytest.approx(value - direction * .16)
+  assert correct(24., target=1.2) == pytest.approx(value - direction * .12 * .25 / .55)
+  assert correct(30., target=1.4) == pytest.approx(value - direction * .09)
   assert correct(32., target=1.5) == value
   assert correct(32., jerk=1.) == value
   assert policy.output_context(value, .4 * direction, 0., 0., 32.) == value
