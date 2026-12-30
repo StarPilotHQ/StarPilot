@@ -69,7 +69,12 @@ def navigation_idle(sm, now_ns: int) -> bool:
     nav = navigation_state(sm[SERVICE])
     stamp = sm.logMonoTime[SERVICE]
     return (sm.valid[SERVICE] and sm.alive[SERVICE] and nav is not None and
-            nav.status in ('noDestination', 'disabled') and not nav.controlValid and
+            not nav.controlValid and (nav.status in ('noDestination', 'disabled') or
+              (nav.status == 'waitingForLocation' and nav.enabled and nav.source == 'savedPreview' and
+               nav.sessionId and nav.revision and not nav.locationMonoTime and not nav.observationMonoTime and
+               not nav.instruction.maneuverType and not nav.instruction.maneuverModifier and
+               not sm['carState'].steeringPressed and not sm['carState'].steeringDisengage and
+               abs(sm['carState'].steeringAngleDeg) < ARM_ANGLE_DEG)) and
             0 < sm['deviceState'].startedMonoTime == nav.startedMonoTime <= nav.frameMonoTime <= stamp <= now_ns <= nav.frameMonoTime + MAX_AGE_NS)
   except (KeyError, AttributeError, TypeError):
     return False
