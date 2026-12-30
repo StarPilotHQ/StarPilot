@@ -5,7 +5,7 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 14
+FORMAT = 15
 REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 
 
@@ -36,6 +36,15 @@ def matches(version, requirement):
 
 def workers(item):
   return item.get("port", {}).get("extension", {}).get("workers", {})
+
+
+def networked(item, config):
+  """A job follows the module's network access unless it opts out."""
+  return "network" in spec(item).get("access", []) and config.get("network", True)
+
+
+def job_network(item):
+  return any("network" in config for config in (spec(item).get("service") or {}, *workers(item).values()))
 
 
 def head_pose(item):

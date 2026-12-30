@@ -921,6 +921,90 @@ def test_worker_contract():
       ext.check_component("worker_capture.py", code, ext.spec(item))
 
 
+def mixed_network(network=False):
+  worker = {"mode": "driving", "intervalMs": 20}
+  if network is not None:
+    worker["network"] = network
+  return module(["python", "network"], service={"events": ["tick"], "period": 1}, workers={"player": worker})
+
+
+def test_job_network_contract():
+  files = {"extension/service.py": b"def handle(event, data, ctx): return None", "extension/worker_player.py": b"def step(ctx): pass"}
+  item, inherited = mixed_network(), mixed_network(None)
+  for each in (item, inherited):
+    package(each, files)
+  with pytest.raises(zg.Invalid, match="format 15"):
+    zg.parse_group(SOURCE, {"format": 14, "modules": [item]})
+  assert zg.parse_group(SOURCE, {"format": 15, "modules": [item]})
+  assert zg.parse_group(SOURCE, {"format": 14, "modules": [inherited]})
+  for value in (0, "false", None):
+    item = mixed_network()
+    ext.spec(item)["workers"]["player"]["network"] = value
+    with pytest.raises(zg.Invalid, match="network"):
+      package(item, files)
+  for value in (True, False):
+    item = mixed_network(value)
+    ext.spec(item)["access"].remove("network")
+    with pytest.raises(zg.Invalid, match="network"):
+      package(item, files)
+
+
+@pytest.mark.parametrize("network, running", [(False, True), (True, False), (None, False)])
+def test_offline_job_keeps_running(tmp_path, monkeypatch, network, running):
+  files = {"extension/service.py": b"def handle(event, data, ctx): return None", "extension/worker_player.py": b"def step(ctx): pass"}
+  item = package(mixed_network(network), files)
+  service, player = services.configured([item], tmp_path)
+  monkeypatch.setattr(services.os, "killpg", Mock())
+  for connection in ({"online": False}, {"online": True, "metered": True}):
+    for job, kept in ((service, False), (player, running)):
+      job.metered = False
+      job.child, job.link, job.deadline = Mock(pid=123), Mock(), 20.
+      job.start = Mock(side_effect=lambda now, job=job: setattr(job, "link", Mock()))
+      child = job.child
+      job.send({}, True, 10., **connection)
+      assert (job.child is child) == kept
+      job.stop()
+
+
+def test_offline_job_cannot_open_connections(tmp_path):
+  import time
+  code = b"""import socket
+def step(ctx):
+  try:
+    socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()
+    result = b"connected"
+  except PermissionError:
+    result = b"blocked"
+  ctx.snapshots.publish("result", result)
+"""
+  files = {"extension/service.py": b"def handle(event, data, ctx): return None", "extension/worker_player.py": code}
+  for network, expected in ((False, b"blocked"), (True, b"connected")):
+    root = tmp_path / str(network)
+    item = mixed_network(network)
+    ext.spec(item)["access"].append("storage")
+    ext.spec(item)["workers"]["player"]["outputs"] = ["result"]
+    item = package(item, files)
+    item["consent"] = item["manifest"]
+    directory = ext.folder(root, item)
+    directory.mkdir(parents=True)
+    (directory / "worker_player.py").write_bytes(code)
+    (root / "state.json").write_text(json.dumps({"installed": [item], "sources": [], "active": {}}))
+    player = services.Service(item, root, root, worker_name="player")
+    from openpilot.starpilot.software.zerog_snapshots import Snapshots
+    reader = Snapshots(root, item, "player")
+    try:
+      limit = time.monotonic() + 10
+      while reader.read("result") is None and time.monotonic() < limit:
+        player.next_tick = 0.
+        player.send({}, True, time.monotonic(), online=True)
+        player.collect(time.monotonic())
+        assert not player.failed
+        time.sleep(.01)
+      assert reader.read("result") == expected
+    finally:
+      player.stop()
+
+
 def test_worker_toggles_and_total_limit(tmp_path):
   item, files = worker_pair()
   item["settings"] = [{"id": "enable", "type": "toggle", "label": "Enable process", "default": True}]
@@ -1039,5 +1123,13 @@ def test_new_workers_block_unsupported_target(tmp_path):
   blocked = tmp_path / "blocked.json"
   assert "background workers" in json.loads(blocked.read_text())["conflicts"][0]["reason"]
   api["Workers"] = 1
+  compat.check_revision(reader, "HEAD", tmp_path)
+  assert not blocked.exists()
+  files = {"extension/service.py": b"def handle(event, data, ctx): return None", "extension/worker_player.py": b"def step(ctx): pass"}
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [package(mixed_network(), files)], "active": {}, "sources": []}))
+  with pytest.raises(ValueError, match="incompatible"):
+    compat.check_revision(reader, "HEAD", tmp_path)
+  assert "each background job" in json.loads(blocked.read_text())["conflicts"][0]["reason"]
+  api["JobNetwork"] = 1
   compat.check_revision(reader, "HEAD", tmp_path)
   assert not blocked.exists()

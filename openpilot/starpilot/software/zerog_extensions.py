@@ -78,6 +78,11 @@ def records(values, limit, pattern, message):
           and len(set(values)) == len(values), message)
 
 
+def job_network(config, access):
+  require("network" not in config or type(config["network"]) is bool and "network" in access,
+          "Set network to true or false on a job and declare network access")
+
+
 def validate(item, files):
   ext = spec(item)
   require(type(ext) is dict and not ext.keys() - ROOT_KEYS and type(ext.get("version")) is int and ext["version"] == API,
@@ -98,11 +103,12 @@ def validate(item, files):
   outputs = []
   for name, cfg in workers.items():
     require(re.fullmatch(NAME, name) and f"extension/worker_{name}.py" in files, "Supply extension/worker_NAME.py for each worker")
-    require(type(cfg) is dict and cfg.keys() <= {"mode", "intervalMs", "when", "outputs"} and cfg.get("mode") in ("driving", "parked"),
+    require(type(cfg) is dict and cfg.keys() <= {"mode", "intervalMs", "when", "outputs", "network"} and cfg.get("mode") in ("driving", "parked"),
             "Choose driving or parked for each worker")
     interval = cfg.get("intervalMs", 1000)
     require(type(interval) is int and 10 <= interval <= 60000, "Worker interval must be 10–60000 ms")
     require("when" not in cfg or cfg["when"] in toggles, "The worker switch must be a declared toggle")
+    job_network(cfg, access)
     records(cfg.get("outputs", []), 8, NAME, "Invalid worker output")
     outputs.extend(cfg.get("outputs", []))
   records(outputs, 8, NAME, "Declare at most eight snapshots with one writer per name")
@@ -110,13 +116,14 @@ def validate(item, files):
     needed.add("storage")
   service = ext.get("service")
   if service is not None:
-    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe"}
+    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe", "network"}
             and "extension/service.py" in files,
             "Supply extension/service.py and a service event list")
     events = service.get("events")
     records(events, len(EVENTS), NAME, "Declare service.events")
     require(events and set(events) <= set(EVENTS) and service.get("mode", "always") in ("always", "parked", "driving"), "Unknown event or mode")
     require("when" not in service or service["when"] in toggles, "The service switch must be a declared toggle")
+    job_network(service, access)
     filters = service.get("can", [])
     require(type(filters) is list and len(filters) <= 16 and bool(filters) == ("can" in events), "List the CAN bus and ID for each subscription")
     seen = set()

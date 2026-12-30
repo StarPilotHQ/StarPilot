@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from openpilot.starpilot.software import zerog_extensions as ext, zerog_policy as policy
+from openpilot.starpilot.software import zerog_extensions as ext, zerog_plan as plan, zerog_policy as policy
 from openpilot.starpilot.zerog import ROOT, safe_mode
 
 PACKET = 8192
@@ -185,7 +185,8 @@ def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
   item = next(i for i in items if i["manifest"] == manifest)
   base = root / "ports" / slot
   budget = None
-  if "network" not in ext.spec(item)["access"]:
+  config = ext.spec(item)["workers"][worker_name] if worker_name else ext.spec(item)["service"]
+  if not plan.networked(item, config):
     def local_only(event, args):
       if event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6):
         raise PermissionError("This service has no network access")
@@ -195,11 +196,10 @@ def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
     budget = zerog_meter.install(root, write)
   context = Context(root, base, item, items, worker_name=worker_name)
   if worker_name:
-    cfg = ext.spec(item)["workers"][worker_name]
-    if not ext.enabled(cfg, context.settings):
+    if not ext.enabled(config, context.settings):
       return
     module = ext.code_module(base, item, items, "worker_" + worker_name)
-    return run_steps(link, module.step, context, cfg.get("intervalMs", 1000) / 1000, budget)
+    return run_steps(link, module.step, context, config.get("intervalMs", 1000) / 1000, budget)
   module = ext.code_module(base, item, items, "service")
   sounds = ext.spec(item).get("sounds", {})
   player = None
@@ -242,7 +242,7 @@ class Service:
     self.events = set(self.config["events"])
     self.outbox = {}
     self.filters = {tuple(pair) for pair in self.config.get("can", [])}
-    self.network = "network" in ext.spec(item)["access"]
+    self.network = plan.networked(item, self.config)
     self.metered = False
     self.path = worker_path(directory, item, worker_name) if worker_name else directory / item["manifest"]
     self.child = self.link = None
