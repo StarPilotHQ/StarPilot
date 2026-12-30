@@ -22,7 +22,6 @@ class CarState(CarStateBase):
     super().__init__(CP)
 
     self.steer_and_ap_stalk_msg = {}
-    self.eps_stock_values = {}
     self.camera_stock_values = {}
     self.longitudinal_stock_values = {}
     self.hud_stock_values = {}
@@ -31,7 +30,6 @@ class CarState(CarStateBase):
     self.prev_activation_lever_pulled = False
     self.main_on = False
     self.acc_enabled = False
-    self.steer_fault_temporary_counter = 0
     self.eps_refusing_counter = 0
     # Published by CarController each frame: this codebase gives CarState no
     # access to CarControl, and the EPS-refusal check below only means
@@ -40,6 +38,8 @@ class CarState(CarStateBase):
 
     # Stop & Go: track cruise state to distinguish standstill from real fault
     self.cruise_state_2 = 0
+    self.wait_for_driver = False
+    self.was_stopped = False
 
     self.prev_distance_button = 0
 
@@ -50,7 +50,6 @@ class CarState(CarStateBase):
     ret = structs.CarState()
 
     self.steer_and_ap_stalk_msg = copy.copy(cp.vl["STEER_AND_AP_STALK"])
-    self.eps_stock_values = copy.copy(cp.vl["RX_STEER_RELATED"])
     self.camera_stock_values = copy.copy(cp_cam.vl["STEER_CMD"])
     self.longitudinal_stock_values = copy.copy(cp_cam.vl["ACC_CMD"])
     self.hud_stock_values = copy.copy(cp_cam.vl["LATERAL_STATE"])
@@ -62,19 +61,11 @@ class CarState(CarStateBase):
       cp.vl["WHEEL_SPEEDS"]["REAR_RIGHT_WHEEL_SPEED"],
     )
 
-    # Stop & Go fix:
-    # The GWM H6 GT has no native Stop & Go - the ACC module deactivates
-    # (CRUISE_STATE_2 -> 0) whenever the car stops. This is expected behaviour,
-    # NOT a real ACC fault. We must NOT propagate this as accFaulted, otherwise
-    # openpilot drops longitudinal control at every stop and can never resume.
-    #
-    # Real faults (hardware/comms errors) show up through steerFault paths and
-    # other signals. The resume pulse in carcontroller re-engages the ACC ECU.
     self.cruise_state_2 = int(cp_cam.vl["ACC"]["CRUISE_STATE_2"])
 
     if self.CP.openpilotLongitudinalControl:
       # Standstill deactivation (CRUISE_STATE_2 = 2, sometimes 1) is normal on
-      # this car and handled by the resume pulse - never fault on it. State 0
+      # this car while waiting for the driver to resume. State 0
       # while MOVING is a real ACC ECU fault: observed on route 00000061
       # (seg 8, t=625.7), the ECU dropped to 0 one second into a stop&go
       # launch, locked its reported set speed at 30 km/h (its minimum) and
@@ -108,21 +99,12 @@ class CarState(CarStateBase):
     ret.steeringRateDeg = cp.vl["STEER_AND_AP_STALK"]["STEERING_RATE"] * \
                           (-1 if (cp.vl["STEER_AND_AP_STALK"]["RATE_DIRECTION"] > 0) else 1)
 
-    # Two independent 1 s debounces, both surfaced as steerFaultTemporary:
-    #   EPS_FAULT_PERMANENT  - the EPS latched its own permanent fault flag.
-    #   A_RX_STEER_REQUESTED - the EPS stopped honouring our torque request
-    #                          while openpilot was steering (silent refusal).
-    # The second gate uses self.lat_active, which CarController sets one frame
-    # earlier; a single frame of lag is immaterial against a 100 frame debounce.
-    self.steer_fault_temporary_counter = (self.steer_fault_temporary_counter + 1) \
-                                          if (cp.vl["RX_STEER_RELATED"]["EPS_FAULT_PERMANENT"] == 1) else 0
-
+    ret.steerFaultPermanent = bool(cp.vl["RX_STEER_RELATED"]["EPS_FAULT_PERMANENT"])
     eps_obeying = cp.vl["RX_STEER_RELATED"]["A_RX_STEER_REQUESTED"] == 1
     self.eps_refusing_counter = (self.eps_refusing_counter + 1) \
                                  if (self.lat_active and not eps_obeying) else 0
 
-    ret.steerFaultTemporary = self.steer_fault_temporary_counter > 100 or self.eps_refusing_counter > 100
-    ret.steerFaultPermanent = False
+    ret.steerFaultTemporary = self.eps_refusing_counter > 100
 
     ret.steeringTorque = cp.vl["RX_STEER_RELATED"]["B_RX_DRIVER_TORQUE"]
     ret.steeringTorqueEps = cp.vl["RX_STEER_RELATED"]["B_RX_EPS_TORQUE"]
@@ -154,18 +136,26 @@ class CarState(CarStateBase):
     # both, which gives openpilot the enabled rising edge (pcmEnable) it
     # needs to resume ACC after a brake-only disengage - without having to
     # cancel lateral first.
-    if cp.vl["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"]:
+    self.is_activation_lever_pulled = bool(cp.vl["STEER_AND_AP_STALK"]["AP_ENABLE_COMMAND"])
+    if ret.standstill and not self.was_stopped:
+      self.wait_for_driver = True
+    self.was_stopped = ret.standstill
+    if cp.vl["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"] or ret.steerFaultPermanent:
       self.main_on = False
       self.acc_enabled = False
-
-    if ret.brakePressed:
+      self.wait_for_driver = True
+    elif ret.brakePressed:
       self.acc_enabled = False
-
-    self.is_activation_lever_pulled = bool(cp.vl["STEER_AND_AP_STALK"]["AP_ENABLE_COMMAND"])
-    if not self.is_activation_lever_pulled and self.prev_activation_lever_pulled:
+      self.wait_for_driver = True
+    elif self.is_activation_lever_pulled and not self.prev_activation_lever_pulled:
+      self.wait_for_driver = False
+    elif not self.is_activation_lever_pulled and self.prev_activation_lever_pulled and not self.wait_for_driver:
       self.main_on = True
       self.acc_enabled = True
     self.prev_activation_lever_pulled = self.is_activation_lever_pulled
+
+    if self.CP.openpilotLongitudinalControl:
+      ret.cruiseState.standstill = self.wait_for_driver or (ret.standstill and self.cruise_state_2 < 3)
 
     ret.cruiseState.available = self.main_on
     ret.cruiseState.enabled = self.acc_enabled

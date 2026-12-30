@@ -42,11 +42,11 @@ class TestGwmSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyTest,
   SAFETY_MODEL = CarParams.SafetyModel.gwm
   SAFETY_PARAM = GwmFlags.LONG_CONTROL
 
-  # Steer command, longitudinal command, HUD on bus 0; EPS feedback and the
+  # Steer command, longitudinal command, HUD on bus 0; the
   # stalk stream are re-emitted toward the camera on bus 2.
-  TX_MSGS = [[0x12B, 0], [0x143, 0], [0x23D, 0], [0x147, 2], [0xA1, 2]]
-  RELAY_MALFUNCTION_ADDRS = {0: (0x12B, 0x143, 0x23D), 2: (0x147, 0xA1)}
-  FWD_BLACKLISTED_ADDRS = {0: [0x147, 0xA1], 2: [0x12B, 0x143, 0x23D]}
+  TX_MSGS = [[0x12B, 0], [0x143, 0], [0x23D, 0], [0xA1, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x12B, 0x143, 0x23D), 2: (0xA1,)}
+  FWD_BLACKLISTED_ADDRS = {0: [0xA1], 2: [0x12B, 0x143, 0x23D]}
 
   MAX_RATE_UP = 4
   MAX_RATE_DOWN = 6
@@ -105,6 +105,35 @@ class TestGwmSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyTest,
     # produced no rising edge - a permanent "Controls Mismatch". The behaviour
     # that matters is covered by test_stalk_engage_and_cancel below.
     pass
+
+  def test_driver_only_resume(self):
+    def stalk(**values):
+      return self.packer.make_can_msg_safety("STEER_AND_AP_STALK", 2, values, fix_checksum=fix_checksum)
+
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1)))
+    self.assertTrue(self._rx(self._speed_msg(0)))
+    self.assertFalse(self._tx(self._send_gas_msg(100)))
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.assertTrue(self._rx(self._pcm_status_msg(True)))
+    self.assertTrue(self._tx(stalk(AP_ENABLE_COMMAND=1)))
+    self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1, AP_CANCEL_COMMAND=1)))
+    self.assertTrue(self._tx(stalk(AP_CANCEL_COMMAND=1)))
+    self.assertTrue(self._tx(self._send_gas_msg(100)))
+    self.safety.set_timer(60000)
+    self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1)))
+    self.assertTrue(self._rx(self._pcm_status_msg(False)))
+    self.assertFalse(self._tx(stalk()))
+    self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1)))
+    self.assertTrue(self._tx(stalk(AP_CANCEL_COMMAND=1)))
+
+  def test_eps_fault_disarms_and_feedback_is_forwarded(self):
+    self.assertTrue(self._rx(self._pcm_status_msg(True)))
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("RX_STEER_RELATED", 0, {"EPS_FAULT_PERMANENT": 1})))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self._tx(self._torque_cmd_msg(4)))
+    self.assertEqual(self.safety.safety_fwd_hook(0, 0x147), 2)
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("RX_STEER_RELATED", 2, {"B_RX_DRIVER_TORQUE": 100})))
 
   def test_stalk_engage_and_cancel(self):
     # Pull latches controls on its rising edge, and only on the edge.

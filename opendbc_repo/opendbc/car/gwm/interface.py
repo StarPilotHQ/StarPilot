@@ -26,16 +26,13 @@ class CarInterface(CarInterfaceBase):
 
     ret.radarUnavailable = True
 
-    ret.alphaLongitudinalAvailable = True
-    if alpha_long:
+    ret.alphaLongitudinalAvailable = not is_release
+    if alpha_long and ret.alphaLongitudinalAvailable:
       ret.openpilotLongitudinalControl = True
       ret.safetyConfigs[-1].safetyParam |= GwmFlags.LONG_CONTROL.value
 
-      # Stop & Go: enabled so openpilot holds at standstill and resumes.
-      # The GWM H6 GT has no native S&G - resume is handled in carcontroller
-      # via an AP_ENABLE_COMMAND pulse when the planner wants to start moving.
-      ret.autoResumeSng = True
-
+      # The driver must pull the stalk again at a stop.
+      ret.autoResumeSng = False
       ret.longitudinalActuatorDelay = 0.25
 
       # stopAccel: accel command sent while holding at standstill (m/s^2).

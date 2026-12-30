@@ -105,34 +105,7 @@ def create_longitudinal_command(packer: CANPacker, CAN: CanBus, longitudinal_sto
   return packer.make_can_msg("ACC_CMD", CAN.main, values)
 
 
-def create_wheel_touch(packer: CANPacker, CAN: CanBus, eps_stock_values, ea_simulated_torque: float):
-  values = {s: eps_stock_values[s] for s in [
-    "A_CRC_X61",
-    "A_BYPASSME_2",
-    "A_RX_STEER_REQUESTED",
-    "A_BYPASSME_1",
-    "A_COUNTER",
-    "B_CRC_X61",
-    "B_RX_DRIVER_TORQUE",
-    "B_BYPASSME_1",
-    "B_BYPASSME_2",
-    "B_RX_EPS_TORQUE",
-    "B_COUNTER",
-    "B_BYPASSME_3",
-  ]}
-
-  values.update({
-    "B_RX_DRIVER_TORQUE": ea_simulated_torque,
-  })
-
-  # calculate checksum
-  dat = packer.make_can_msg("RX_STEER_RELATED", 0, values)[1]
-  values["B_CRC_X61"] = checksum(dat[9:16], 0x61)
-
-  return packer.make_can_msg("RX_STEER_RELATED", CAN.camera, values)
-
-
-def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_msg, cancel_command=False, resume_command=False):
+def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_msg, cancel_command=False, inhibit_enable=False):
   values = {s: stock_msg[s] for s in [
     "STEERING_ANGLE",
     "STEERING_DIRECTION",
@@ -144,11 +117,13 @@ def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_m
     "AP_INCREASE_DISTANCE_COMMAND",
   ]}
 
+  cancel = stock_msg["AP_CANCEL_COMMAND"] or cancel_command
+  if cancel:
+    for key in ("AP_DECREASE_SPEED_COMMAND", "AP_INCREASE_SPEED_COMMAND", "AP_REDUCE_DISTANCE_COMMAND", "AP_INCREASE_DISTANCE_COMMAND"):
+      values[key] = 0
   values |= {
-    "AP_CANCEL_COMMAND": stock_msg["AP_CANCEL_COMMAND"] or cancel_command,
-    # resume_command simulates pressing the AP stalk rearward (AP_ENABLE_COMMAND)
-    # to re-engage the ACC ECU after a standstill - Stop & Go resume pulse.
-    "AP_ENABLE_COMMAND": 1 if resume_command else stock_msg["AP_ENABLE_COMMAND"],
+    "AP_CANCEL_COMMAND": cancel,
+    "AP_ENABLE_COMMAND": 0 if cancel or inhibit_enable else stock_msg["AP_ENABLE_COMMAND"],
     "COUNTER": counter,
   }
 

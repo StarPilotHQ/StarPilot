@@ -31,6 +31,12 @@
 #define GWM_MAX_COUNTER 14U
 
 static bool gwm_longitudinal = false;
+static bool gwm_wait_for_driver = false;
+static bool gwm_stopped = false;
+static uint32_t gwm_stalk_ts = 0U;
+static uint8_t gwm_buttons = 0U;
+static uint8_t gwm_speed_buttons = 0U;
+static bool gwm_eps_fault = false;
 
 static const TorqueSteeringLimits GWM_STEERING_LIMITS = {
   // 253: validated over the original 700 km trip. Higher caps drove the EPS
@@ -113,6 +119,10 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       uint32_t rr = ((msg->data[43] << 8) | msg->data[44]) & 0x1FFFU;
       float speed = (float)((fr + rr + rl + fl) / 4.0f * 0.05924739f * GWM_KPH_TO_MS);
       vehicle_moving = speed > 0.0f;
+      if (!vehicle_moving && !gwm_stopped) {
+        gwm_wait_for_driver = true;
+      }
+      gwm_stopped = !vehicle_moving;
       UPDATE_VEHICLE_SPEED(speed);
     }
 
@@ -121,6 +131,11 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
     }
 
     if (msg->addr == GWM_RX_STEER_RELATED) {
+      gwm_eps_fault = GET_BIT(msg, 125U);
+      if (gwm_eps_fault) {
+        controls_allowed = false;
+        acc_main_on = false;
+      }
       int torque_meas_new = ((msg->data[13] & 0x7U) << 8) | (msg->data[14]);
       torque_meas_new = to_signed(torque_meas_new, 11) + 548;
       update_sample(&torque_meas, torque_meas_new);
@@ -132,6 +147,9 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
 
     // state machine to enter and exit controls for button enabling
     if (msg->addr == GWM_ADAS_ACTIVATION) {
+      gwm_buttons = msg->data[5] & 0xF0U;
+      gwm_speed_buttons = msg->data[6] & 0xCU;
+      gwm_stalk_ts = microsecond_timer_get();
       bool cruise_button = GET_BIT(msg, 47U);
       // (Re)enter controls on every rising edge of the stalk pull, directly
       // (button-style engagement, like hyundai/gm). This must not go through
@@ -140,7 +158,8 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       // disengage produced no rising edge on acc_main_on and controls_allowed
       // stayed latched false while openpilot re-engaged -> permanent
       // "Controls Mismatch" (confirmed in route 0000005b--75dacbd411).
-      if (cruise_button && !cruise_button_prev) {
+      if (cruise_button && !cruise_button_prev && !brake_pressed && !gwm_eps_fault && !GET_BIT(msg, 46U)) {
+        gwm_wait_for_driver = false;
         acc_main_on = true;
         controls_allowed = true;
       }
@@ -149,6 +168,7 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       // Always On Lateral keeps steering with a foot on the brake.
       bool cancel_button = GET_BIT(msg, 46U);
       if (cancel_button) {
+        gwm_wait_for_driver = true;
         acc_main_on = false;
         controls_allowed = false;
       }
@@ -161,11 +181,26 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
   bool tx = true;
   bool violation = false;
 
+  // The host may add Cancel, never a stalk pull or a speed/gap button.
+  if (msg_matches(msg, GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8U)) {
+    const bool cancel = GET_BIT(msg, 46U);
+    const uint8_t buttons = msg->data[5] & 0xB0U;
+    const uint8_t speed_buttons = msg->data[6] & 0xCU;
+    const bool stale = safety_get_ts_elapsed(microsecond_timer_get(), gwm_stalk_ts) > 50000U;
+    violation |= (buttons & (uint8_t)~gwm_buttons) != 0U;
+    violation |= (speed_buttons & (uint8_t)~gwm_speed_buttons) != 0U;
+    violation |= (stale || cancel || ((gwm_buttons & 0x40U) != 0U)) && ((buttons != 0U) || (speed_buttons != 0U));
+    violation |= ((gwm_buttons & 0x40U) != 0U) && !cancel;
+    violation |= GET_BIT(msg, 47U) && (brake_pressed || gwm_eps_fault);
+    violation |= gwm_get_checksum(msg) != gwm_compute_checksum(msg);
+  }
+
   if (msg->bus == GWM_MAIN_BUS) {
     if (msg->addr == GWM_STEER_CMD) {
       int desired_torque = (((msg->data[12] & 0x7FU) << 3) | ((msg->data[13] & 0xE0U) >> 5));
       desired_torque = to_signed(desired_torque, 10) + 1;
       bool steer_req = GET_BIT(msg, 125U);
+      violation |= gwm_eps_fault && (steer_req || (desired_torque != 0));
       violation |= steer_torque_cmd_checks(desired_torque, steer_req, GWM_STEERING_LIMITS);
     }
 
@@ -176,6 +211,7 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 
       int gas_raw = ((msg->data[27] & 0x1FU) << 8) | (msg->data[28]);
       gas_raw = gas_raw - 192;
+      violation |= (gas_raw > 0) && (gwm_wait_for_driver || (brake_raw != 0));
       violation |= longitudinal_gas_checks(gas_raw, GWM_LONG_LIMITS);
     }
   }
@@ -189,7 +225,7 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 // No fwd hook: every message openpilot spoofs is declared in the TX list with
 // .check_relay = true, and the generic forwarder already blocks a stock copy
 // from reaching the destination bus for those addresses. The stock copies all
-// arrive on the opposite bus from where we transmit (stalk and EPS feedback
+// arrive on the opposite bus from where we transmit (stalk
 // from bus 0, STEER_CMD / HUD / ACC_CMD from the camera on bus 2), so this
 // reproduces the hand-written blocking the FrogPilot port validated on the
 // road - and GWM_LONG_CONTROL is still only blocked when openpilot owns
@@ -197,15 +233,13 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 
 static safety_config gwm_init(uint16_t param) {
   static const CanMsg GWM_TX_MSGS[] = {
-    {GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8, .check_relay = true},   // Stalk stream (cancel / S&G resume)
-    {GWM_RX_STEER_RELATED, GWM_CAMERA_BUS, 64, .check_relay = true}, // EPS steering feedback to camera
+    {GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8, .check_relay = true},   // Stalk stream (physical buttons / cancel)
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},          // Steering command
     {GWM_HUD, GWM_MAIN_BUS, 64, .check_relay = true},                // HUD and dashboard
   };
 
   static const CanMsg GWM_LONG_TX_MSGS[] = {
-    {GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8, .check_relay = true},   // Stalk stream (cancel / S&G resume)
-    {GWM_RX_STEER_RELATED, GWM_CAMERA_BUS, 64, .check_relay = true}, // EPS steering feedback to camera
+    {GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8, .check_relay = true},   // Stalk stream (physical buttons / cancel)
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},          // Steering command
     {GWM_LONG_CONTROL, GWM_MAIN_BUS, 64, .check_relay = true},       // Longitudinal control message from camera
     {GWM_HUD, GWM_MAIN_BUS, 64, .check_relay = true},                // HUD and dashboard
@@ -230,20 +264,23 @@ static safety_config gwm_init(uint16_t param) {
     {.msg = {{GWM_RX_STEER_RELATED, GWM_MAIN_BUS, 64, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
+  gwm_buttons = 0U;
+  gwm_speed_buttons = 0U;
+  gwm_stalk_ts = 0U;
+  gwm_eps_fault = false;
+  gwm_stopped = false;
+  gwm_wait_for_driver = false;
   gwm_longitudinal = false;
   #ifdef ALLOW_DEBUG
-    const int FLAG_GWM_LONG_CONTROL = 1;
-    gwm_longitudinal = GET_FLAG(param, FLAG_GWM_LONG_CONTROL);
+    const uint16_t FLAG_GWM_LONG_CONTROL = 1U;
+    gwm_longitudinal = param == FLAG_GWM_LONG_CONTROL;
   #else
     SAFETY_UNUSED(param);
   #endif
 
-  // Always On Lateral. Qualified on the safety word rather than on
-  // gwm_longitudinal, which only exists in ALLOW_DEBUG builds; the host side
-  // (starpilot/car/gwm/aol.py) admits the same single profile. The param test
-  // is intentionally unconditional so a release build qualifies identically.
+  // Never advertise a longitudinal axis without the matching TX profile.
   gwm_aol_reset();
-  gwm_aol_enabled = ((unsigned int)alternative_experience == 32U) && ((unsigned int)param == 1U);
+  gwm_aol_enabled = ((unsigned int)alternative_experience == 32U) && gwm_longitudinal;
   if (gwm_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = gwm_aol_reset,
