@@ -161,6 +161,8 @@ class ModelTurnAssist:
     self.turn_hold_handoff_t = 0.0
     self.turn_blinker_swept = 0.0
     self.turn_hold_done = False
+    self.finishing_turn = False
+    self.path_match_t = 0.
 
   def reset(self):
     self.reset_turn()
@@ -213,6 +215,8 @@ class ModelTurnAssist:
       self.turn_hold_swept = 0.0
       self.turn_hold_handoff_t = 0.0
       self.turn_hold_done = False
+      self.finishing_turn = False
+      self.path_match_t = 0.
     else:
       if self.turn_hold_curvature == 0.0:
         self.turn_hold_swept = 0.0
@@ -247,12 +251,32 @@ class ModelTurnAssist:
         self.turn_hold_handoff_t += DT_CTRL
       elif self.turn_hold_curvature == 0.0 or self.turn_hold_handoff_t <= CURVATURE_HOLD_HANDOFF_TIME:
         self.turn_hold_handoff_t = 0.0
+      if (self.turn_hold_curvature != 0. and handoff_path_curvature > 0. and
+          new_desired_curvature * blinker_dir >= handoff_path_curvature):
+        self.path_match_t += DT_CTRL
+      else:
+        self.path_match_t = 0.
       # Keep earned handoff eligibility while the near path still needs the turn.
       if CC.latActive and self.turn_hold_curvature != 0.0 and self.turn_hold_handoff_t > CURVATURE_HOLD_HANDOFF_TIME and (
           handoff_path_curvature <= 0.0 or
           new_desired_curvature * math.copysign(1.0, self.turn_hold_curvature) >= CURVATURE_HOLD_HANDOFF_FRAC * handoff_path_curvature):
-        self.turn_hold_curvature = 0.0
-        self.turn_hold_done = True
+        self.finishing_turn = True
+      if self.finishing_turn:
+        # A shallow initial hold can be caught before the bend. While rolling,
+        # ease out only within the current path, measured turn and previous hold.
+        demand = new_desired_curvature * blinker_dir
+        limit = min(handoff_path_curvature, self.curvature * blinker_dir, demand / CURVATURE_HOLD_HANDOFF_FRAC)
+        if (anticipate and CC.latActive and not turn_exiting and not CS.steeringPressed and
+            CS.vEgo > CURVATURE_HOLD_HARD_SPEED and self.turn_hold_curvature * blinker_dir > 0. and
+            self.path_match_t <= CURVATURE_HOLD_HANDOFF_TIME and model_v2.meta.laneChangeState == 0 and
+            demand > CURVATURE_HOLD_CONFIRM_MIN and handoff_path_curvature > CURVATURE_HOLD_CONFIRM_MIN and
+            not CS.steeringDisengage and not CS.brakePressed and
+            math.isfinite(self.curvature) and self.curvature * blinker_dir > CURVATURE_HOLD_CONFIRM_MIN):
+          self.turn_hold_curvature = blinker_dir * min(abs(self.turn_hold_curvature), max(demand, limit))
+        else:
+          self.finishing_turn = False
+          self.turn_hold_curvature = 0.0
+          self.turn_hold_done = True
       if blinker_dir == 0.0:
         self.turn_hold_done = False
       elif (CC.latActive and CS.steeringPressed and (CS.steeringTorque * blinker_dir < 0.0) and
