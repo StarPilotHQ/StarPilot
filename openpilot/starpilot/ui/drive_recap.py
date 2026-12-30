@@ -129,6 +129,8 @@ class DriveRecap(Widget):
     self.exiting = self.switch = self.press = None
     self.offset = 0.
     self.detail = False
+    self.slide_from = 0.
+    self.detail_start = now
     self.points = self._trace(trip)
     gui_app.push_widget(self)
 
@@ -142,6 +144,7 @@ class DriveRecap(Widget):
 
   def _handle_mouse_press(self, pos):
     if not self.exiting:
+      self.slide_from = self._page_position(time.monotonic())
       self.press = pos.x, pos.y
 
   def _handle_mouse_event(self, event):
@@ -150,17 +153,38 @@ class DriveRecap(Widget):
     dx, dy = event.pos.x - self.press[0], event.pos.y - self.press[1]
     self.offset = dx / self.rect.width if abs(dx) > abs(dy) else 0.
     if event.left_released:
+      now = time.monotonic()
+      position = self._page_position(now)
       self.press = None
       if abs(self.offset) >= .16:
-        self.exiting = time.monotonic()
+        if self._toward_page():
+          self.offset = 0.
+          self._flip(now, position)
+        else:
+          self.exiting = now
       else:
         self.offset = 0.
         if max(abs(dx), abs(dy)) < self.rect.width * .035:
-          self._flip(time.monotonic())
+          self._flip(now, position)
+        elif self.small and position != self.detail:
+          self.slide_from, self.switch = position, now
 
-  def _flip(self, now):
+  def _toward_page(self):
+    return self.small and (self.offset > 0 if self.detail else self.offset < 0)
+
+  def _page_position(self, now):
+    if self.press is not None:
+      return min(1., max(0., self.slide_from - self.offset)) if self._toward_page() else self.slide_from
+    if self.reduced or self.switch is None:
+      return float(self.detail)
+    return self.slide_from + (self.detail - self.slide_from) * ease((now - self.switch) / .52)
+
+  def _flip(self, now, position=0.):
+    self.slide_from = position
     self.detail = not self.detail
     self.switch = now
+    if self.detail and position == 0:
+      self.detail_start = now
 
   def _trace(self, trip):
     # Average into screen columns once at shutdown. Keep the strongest braking point.
@@ -177,9 +201,9 @@ class DriveRecap(Widget):
       return
     now = time.monotonic()
     age = now - self.opened
-    if self.switch is None and age >= 4.25 and self.press is None:
+    if self.switch is None and age >= 4.25 and self.press is None and self.exiting is None:
       self._flip(now)
-    shift = self.offset
+    shift = 0. if self._toward_page() else self.offset
     if self.exiting:
       shift += (math.copysign(1, shift) - shift) * ease((now - self.exiting) / .28)
     enter = 1 if self.reduced else ease(age / .6)
@@ -218,12 +242,12 @@ class DriveRecap(Widget):
     factor = 3.6 if self.metric else 2.23694
     distance = f"{trip.distance / 1000:.1f} km" if self.metric else f"{trip.distance / 1609.344:.1f} mi"
     stats = (distance, duration(trip.seconds), f"{trip.distance * factor / trip.seconds:.0f} {unit}")
-    t = now - self.switch if self.switch is not None else age
-    slide = 1 if self.reduced or self.switch is None else ease(t / .52)
     braking = f"{trip.braking:.1f} m/s²"
     if self.small:
+      position = self._page_position(now)
       for detail in (False, True):
-        x = (detail - (slide if self.detail else 1 - slide)) * w
+        x = (detail - position) * w
+        t = now - self.detail_start if detail else age
         if abs(x) >= w:
           continue
         rl.rl_push_matrix()

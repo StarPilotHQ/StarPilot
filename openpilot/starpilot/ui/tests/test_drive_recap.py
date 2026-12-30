@@ -85,9 +85,34 @@ def test_swipe_and_tap(drive, direction):
   page._handle_mouse_press(NS(x=100, y=50))
   page._handle_mouse_event(NS(pos=NS(x=100, y=50), left_released=True))
   assert page.detail
+  tick(6)
   page._handle_mouse_press(NS(x=100, y=50))
   page._handle_mouse_event(NS(pos=NS(x=100 + page.rect.width * direction * .25, y=50), left_released=True))
-  tick(5.3)
+  tick(6.3)
+  if page.small and direction == 1:
+    assert stack[-1] is page and not page.detail
+  else:
+    assert len(stack) == 1
+
+
+def test_swipe_between_pages_then_beyond_edge(drive):
+  page, tick, _, stack = drive
+  tick(5)
+  page.set_rect(recap.rl.Rectangle(0, 0, *page.layout.star.profile.size))
+
+  def swipe(direction):
+    page._handle_mouse_press(NS(x=page.rect.width / 2, y=50))
+    page._handle_mouse_event(NS(pos=NS(x=page.rect.width * (.5 + direction * .3), y=50), left_released=True))
+
+  swipe(-1)
+  tick(6)
+  if page.small:
+    assert stack[-1] is page and page.detail
+    swipe(1)
+    tick(7)
+    assert stack[-1] is page and not page.detail
+    swipe(1)
+    tick(8)
   assert len(stack) == 1
 
 
