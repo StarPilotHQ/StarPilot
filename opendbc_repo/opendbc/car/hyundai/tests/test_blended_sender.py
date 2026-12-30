@@ -207,15 +207,16 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
   inputs = Mock()
   command = structs.CarControl()
   command.hudControl.leadVisible = True
-  lead = SimpleNamespace(present=True, distance=37.2, relative_speed=-3.8)
+  lead = SimpleNamespace(present=True, distance=37.2, relative_speed=-3.8, radar_track_id=81)
   for frame, (enabled, visible, target, expected) in enumerate((
       (False, True, lead, (37.2, -3.8, 0, 1)),
       (True, True, lead, (37.2, -3.8, 0, 2)),
       (True, True, SimpleNamespace(present=True, distance=11.6, relative_speed=1.3), (11.6, 1.3, 0, 2)),
-      (True, True, None, (204.6, 31., 1, 0)),
-      (True, False, lead, (204.6, 31., 1, 0)),
-      (True, True, SimpleNamespace(present=False), (204.6, 31., 1, 0)),
-      (True, True, SimpleNamespace(present=True, distance=float('nan'), relative_speed=0.), (204.6, 31., 1, 0)),
+      (True, True, None, (204.6, 34.6, 1, 0)),
+      (True, False, lead, (204.6, 34.6, 1, 0)),
+      (True, True, SimpleNamespace(present=False), (204.6, 34.6, 1, 0)),
+      (True, True, SimpleNamespace(present=True, distance=float('nan'), relative_speed=0.), (204.6, 34.6, 1, 0)),
+      (True, True, SimpleNamespace(present=True, distance=21., relative_speed=-16.5), (204.6, 34.6, 1, 0)),
   )):
     command.enabled = enabled
     command.hudControl.leadVisible = visible
@@ -232,6 +233,56 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
       mask = (0x7ff << 16) if addr == 0x421 else (0x1ff << 16) | (1 << 27) | (7 << 51)
       assert not (int.from_bytes(data, 'little') ^ int.from_bytes(old_data, 'little')) & ~(mask | 0xff)
     packets = {a: data for a, data, _ in actual}
+    assert int.from_bytes(packets[0x389][2:4], 'little') & 511 == round(164 + expected[1] * 10)
     for key, value in zip(('ACC_ObjDist', 'ACC_ObjRelSpd', 'ObjValid', 'ObjStatus'), expected, strict=True):
       addr = 0x421 if key == 'ACC_ObjDist' else 0x389
       assert abs(decode(ci, addr, packets[addr], key) - value) < 1e-6
+
+  ci.CS.adrv_current = True
+  ci.CS.adrv_speed, ci.CS.adrv_yaw_rate, ci.CS.adrv_radius_yaw_rate = 23., 0., 0.
+  ci.CS.adrv_now = 1_000_000_000
+  ci.CS.adrv_tracks = (ci.CS.adrv_now, [])
+  point = SimpleNamespace(dRel=37., vRel=-3.8)
+  ci.CS.adrv_slots = {81: (10, point)}
+  ci.CS.adrv_camera = (ci.CS.adrv_now, 35, 38.)
+  ci.CS.out = ci.CS.out.as_reader().as_builder()
+  ci.CS.out.gearShifter = structs.CarState.GearShifter.drive
+  inputs.update.return_value = SimpleNamespace(radar=lead)
+
+  def target(frame):
+    data = sender.commands(frame, command, ci.CS, 0., False, 60., lead_inputs=inputs)[0][1]
+    word = int.from_bytes(data, 'little')
+    assert (word >> 144) & 127 == 23
+    return data[14], data[17], (word >> 151) & 2047, (((word >> 162) & 2047) ^ 1024) - 1024
+
+  absent = (255, 0, 2047, 0)
+  assert target(20) == (10, 35, 372, -38)
+  point.dRel = 55.
+  assert target(20) == (255, 35, 372, -38)
+  point.dRel = 37.
+  lead.relative_speed = -.75
+  assert target(20) == (255, 35, 372, -7)
+  packets = {a: data for a, data, _ in sender.commands(20, command, ci.CS, 0., False, 60., lead_inputs=inputs)}
+  assert packets[0x389][2] == 157
+  inputs.update.return_value = None
+  assert target(21) == absent
+  inputs.update.return_value = SimpleNamespace(radar=lead)
+  lead.radar_track_id = -1
+  lead.relative_speed = -3.8
+  ci.CS.adrv_camera = (ci.CS.adrv_now, 35, 60.)
+  assert target(22) == (255, 0, 372, -38)
+  ci.CS.adrv_camera = (ci.CS.adrv_now, 35, 38.)
+  ci.CS.adrv_now += 60_000_001
+  assert target(23) == (255, 0, 372, -38)
+  ci.CS.adrv_now += 40_000_000
+  assert target(24) == absent
+  ci.CS.adrv_tracks = (ci.CS.adrv_now, [])
+  ci.CS.out.gearShifter = structs.CarState.GearShifter.reverse
+  assert target(25) == absent
+
+
+def test_hdai_keeps_original_relative_speed_bytes():
+  ci = selected_interface(False)
+  frames = ci.CC.blended_longitudinal.commands(0, structs.CarControl(), ci.CS, 0., False, 60.)
+  data = next(data for addr, data, _ in frames if addr == 0x389)
+  assert int.from_bytes(data[2:4], 'little') & 511 == 200

@@ -189,6 +189,8 @@ class CarState(CarStateBase):
     self.adrv_current = False
     self.adrv_radius_yaw_rate = None
     self.adrv_tracks = (0, ())
+    self.adrv_slots = {}
+    self.adrv_camera = (0, 0, 0.)
     self.blended_camera_current = False
     self.blended_camera_updated = False
     self.ray_pedal_valid = False

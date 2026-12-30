@@ -128,14 +128,22 @@ def test_palisade_motion_and_neighbor_display():
     '1_STATE': 3, '1_MOTION_STATE': 2, '1_LONG_DIST': 15., '1_LAT_DIST': 3.,
     '2_STATE': 4, '2_MOTION_STATE': 2, '2_LONG_DIST': 32., '2_LAT_DIST': -3.5,
   })
-  result = radar.update((1_190_000_000, bank))
+  pt = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  camera = pt.make_can_msg('CAM_0x180', 2, {'OBJECT_STATUS': 0x2D, 'OBJECT_ID': 228, 'OBJECT_DISTANCE': 15.})
+  result = radar.update((1_190_000_000, bank + [camera]))
+  assert ci.CS.adrv_camera[:2] == (1_190_000_000, 228)
+  assert ci.CS.adrv_camera[2] == pytest.approx(15., abs=.03)
+  assert ci.CS.adrv_slots[result.points[1].trackId][0] == 1
+  corrupted = bytearray(camera[1])
+  corrupted[5] ^= 16
+  radar.update((1_200_000_000, [(0x180, bytes(corrupted), 2)]))
+  assert ci.CS.adrv_camera[:2] == (1_190_000_000, 228)
   assert not result.errors.canError
   stamp, moving = ci.CS.adrv_tracks
   assert stamp == 1_190_000_000
   assert can.side_distances(moving, 0.) == (15., 32.)
   assert can.side_distances(moving, .01) == (15., 0.)
   assert can.side_distances([(90., 2.), (21., 0.)], 0.) == (0., 0.)
-  pt = CANPacker(DBC[cp.carFingerprint][Bus.pt])
   msg = can.create_blended_adrv_messages(pt, CanBus(cp), 0, ci.CS, False)[0]
   assert msg[0] == 0x51 and msg[2] == 0 and msg[1][12:14] == b'\x00\x20'
   assert msg[1][28] == 0x10

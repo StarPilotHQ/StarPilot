@@ -45,7 +45,7 @@ def create_acc_commands_can_canfd_blended(packer, enabled, accel, upper_jerk, id
   commands.append(packer.make_can_msg("SCC12", bus, scc12_values))
 
   scc14_values = {
-    "ACC_ObjRelSpd": 0,
+    "ACC_ObjRelSpd": 3.6,  # Preserve HDA I raw 200 with the corrected SCC14 offset.
     "ObjValid": 1,
     "ObjStatus": 1,
     "COUNTER": idx % 0x10,
@@ -79,8 +79,7 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
 
   # Stock mixed HDA II uses inverted validity and raw 2046/510 for no target.
   # ACC_ObjDist_Ref is the reference gap, distinct from measured range.
-  visible = (hud_control.leadVisible and lead is not None and lead.present and
-             0.1 <= lead.distance <= 204.5 and -20. <= lead.relative_speed <= 30.9)
+  visible = lead is not None
   message_values = [
     ("SCC11", {
       "aReqRaw": accel_raw,
@@ -98,7 +97,8 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
       "StopReq": 1 if stopping else 0,
     }),
     ("SCC14", {
-      "ACC_ObjRelSpd": lead.relative_speed if visible else 31.,
+      # Quantize before the DBC offset so half steps round exactly as in 0x51.
+      "ACC_ObjRelSpd": math.floor(lead.relative_speed * 10 + .5) / 10 if visible else 34.6,
       "ObjValid": int(not visible),
       "ObjStatus": (2 if enabled else 1) if visible else 0,
     }),
@@ -138,7 +138,7 @@ def _clip_int(x: float, lo: int, hi: int) -> int:
 
 def adrv_0x51_can_canfd_blended_data(counter: int, forward_gear: bool, reverse_gear: bool, speed: float,
                                      yaw_rate_deg: float, steer_angle_deg: float, acc_engaged: bool,
-                                     radius_yaw_rate_deg: float | None = None) -> bytes:
+                                     radius_yaw_rate_deg: float | None = None, *, target=None) -> bytes:
   # speed in m/s (not signed), yaw rate in deg/s and steering angle in deg, both left-positive as on ESP12 / SAS11
   # radius_yaw_rate_deg: the yaw rate for the path radius only (bytes 12-13), None = yaw_rate_deg; bytes 4-5 always carry yaw_rate_deg
   yaw = _clip_int(yaw_rate_deg * 100., -0x8000, 0x7FFF)
@@ -161,13 +161,15 @@ def adrv_0x51_can_canfd_blended_data(counter: int, forward_gear: bool, reverse_g
   dat[6:8] = steer.to_bytes(2, 'little', signed=True)
   dat[8:10] = spd.to_bytes(2, 'little')
   dat[12:14] = (radius & 0x3FFF).to_bytes(2, 'little')
-  dat[14] = 0xFF  # no target
+  # Primary target only. Factory frames also carry range and speed without an associated sensor ID.
+  slot, camera_id, distance, relative = target if target is not None else (0xFF, 0, 0x7FF, 0)
+  dat[14] = slot
   dat[15] = 0xFF  # no target
   dat[16] = 0x02 if acc_engaged and spd >= ADRV_0x51_ACC_MOVING_SPEED else 0x00  # the ADRV clears it at a stop
-  dat[18] = 0x80 | min(spd // 100, 0x7F)  # bit 7: lowest bit of the target distance (none = all ones)
-  dat[19] = 0xFF  # target distance: none
-  dat[20] = 0x03  # target distance (bits 0-1): none; target relative speed (bits 2-7): 0
-  dat[21] = 0xE0  # target relative speed (bits 0-4): 0
+  dat[17] = camera_id
+  # Bits 151 and 162 start the 11-bit decimetre range and signed 0.1 m/s relative speed.
+  fields = min(spd // 100, 0x7F) | (distance << 7) | ((relative & 0x7FF) << 18) | 0xE0000000
+  dat[18:22] = fields.to_bytes(4, 'little')
   dat[22] = 0xFF
   dat[25] = 0x40
   dat[26] = 0x1F
@@ -245,11 +247,25 @@ def create_radar_aux_messages(packer, CAN, frame, hda2=False, *, bars=0, sides=N
   return commands
 
 
-def create_blended_adrv_messages(packer, CAN, frame, CS=None, engaged=False):
+def create_blended_adrv_messages(packer, CAN, frame, CS=None, engaged=False, *, lead=None):
   msg = packer.make_can_msg("ADRV_0x51", CAN.ACAN, {})
   if CS is None or not getattr(CS, 'adrv_current', False):
     return [msg]
   gear = CS.out.gearShifter
-  data = adrv_0x51_can_canfd_blended_data(msg[1][2], gear in ADRV_0x51_FORWARD_GEARS, gear == structs.CarState.GearShifter.reverse,
-                                         CS.adrv_speed, CS.adrv_yaw_rate, CS.out.steeringAngleDeg, engaged, CS.adrv_radius_yaw_rate)
+  forward = gear in ADRV_0x51_FORWARD_GEARS
+  target = None
+  stamp, _ = CS.adrv_tracks
+  if forward and lead is not None and lead.distance <= 200. and stamp and 0 <= CS.adrv_now - stamp <= 100_000_000:
+    # A hardware slot can change objects before the next radarState update.
+    slot, point = CS.adrv_slots.get(lead.radar_track_id, (0xFF, None))
+    if point is not None and (abs(point.dRel - lead.distance) > max(2., .2 * abs(lead.relative_speed)) or
+                              abs(point.vRel - lead.relative_speed) > 2.5):
+      slot = 0xFF
+    cam_stamp, camera_id, cam_distance = CS.adrv_camera
+    if not (cam_stamp and 0 <= CS.adrv_now - cam_stamp <= 60_000_000 and
+            cam_distance > 1. and abs(cam_distance - lead.distance) <= max(3., .15 * lead.distance)):
+      camera_id = 0
+    target = (slot, camera_id, math.floor(lead.distance * 10 + .5), math.floor(lead.relative_speed * 10 + .5))
+  data = adrv_0x51_can_canfd_blended_data(msg[1][2], forward, gear == structs.CarState.GearShifter.reverse,
+                                         CS.adrv_speed, CS.adrv_yaw_rate, CS.out.steeringAngleDeg, engaged, CS.adrv_radius_yaw_rate, target=target)
   return [(msg[0], data, msg[2])]

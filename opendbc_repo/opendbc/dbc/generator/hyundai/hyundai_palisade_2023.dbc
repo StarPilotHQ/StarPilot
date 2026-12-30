@@ -385,7 +385,7 @@ BO_ 903 WHL_PUL11: 6 XXX
  SG_ WHL_PUL_RR : 24|8@1+ (0.5,0) [0|0] "" XXX
 
 BO_ 905 SCC14: 8 XXX
- SG_ ACC_ObjRelSpd : 16|9@1+ (0.1,-20) [-20|31.1] "m/s" ABS,ESC
+ SG_ ACC_ObjRelSpd : 16|9@1+ (0.1,-16.4) [-16.4|34.7] "m/s" ABS,ESC
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|0] "" XXX
  SG_ COUNTER : 12|4@1+ (1,0) [0|0] "" XXX
  SG_ ObjValid : 27|1@1+ (1,0) [0|1] "" CLU,ESC,TCU

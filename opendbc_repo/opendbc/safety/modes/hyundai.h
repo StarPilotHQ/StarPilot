@@ -703,7 +703,7 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
       tx = false;
     }
   }
-  // Palisade HDA II: retain the original neutral frame, or allow only motion with no radar target.
+  // Palisade HDA II: retain neutral and motion-only frames. Bound the primary display target to forward gear.
   if (hyundai_blended_alpha && (msg->addr == 0x51U)) {
     if (msg->data[3] == 0U) {
       for (unsigned int i = 4U; i < 32U; i++) {
@@ -717,10 +717,16 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
       const bool engaged = msg->data[28] == 0x50U;
       const bool radius_ok = (speed == 0U) ? (radius == 8192U) : ((radius >= 10U) && (radius <= 16374U) && (radius != 8192U));
       const unsigned int status = (engaged && (speed >= 30U)) ? 2U : 0U;
+      const uint32_t fields = GET_BYTES_LE(msg, 18, 4);
+      const uint32_t distance = (fields >> 7U) & 0x7FFU;
+      const int relative = to_signed((fields >> 18U) & 0x7FFU, 11);
+      const bool no_target = (distance == 2047U) && (relative == 0) && (msg->data[14] == 255U) && (msg->data[17] == 0U);
+      const bool target = (msg->data[3] == 9U) && ((msg->data[14] < 32U) || (msg->data[14] == 255U)) &&
+                          (distance > 0U) && (distance <= 2000U) && (relative >= -164) && (relative <= 345);
       if (!hyundai_blended_hda2 || ((msg->data[3] != 8U) && (msg->data[3] != 9U)) ||
           (speed > 10000U) || !radius_ok || (GET_BYTES_LE(msg, 10, 2) != 0U) ||
-          (GET_BYTES_LE(msg, 14, 2) != 65535U) || (GET_BYTES_LE(msg, 16, 2) != status) ||
-          (msg->data[18] != (0x80U | (speed / 100U))) || (GET_BYTES_LE(msg, 19, 4) != 0xFFE003FFU) ||
+          (!no_target && !target) || (msg->data[15] != 255U) || (msg->data[16] != status) ||
+          ((fields & 0x7FU) != (speed / 100U)) || ((fields >> 29U) != 7U) || (msg->data[22] != 255U) ||
           (GET_BYTES_LE(msg, 23, 4) != 0x1F400000U) || (msg->data[27] != 0U) ||
           (GET_BYTES_LE(msg, 28, 4) != (engaged ? 0x50U : 0x10U))) {
         tx = false;

@@ -14,6 +14,7 @@ class PrimaryLead:
   present: bool
   distance: float
   relative_speed: float
+  radar_track_id: int = -1
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,8 @@ class RadarLeadContext:
       distance, relative = (float(lead.dRel), float(lead.vRel)) if lead.present else (0., 0.)
       if not math.isfinite(distance) or not math.isfinite(relative):
         return None
-      return PrimaryLead(stamp, receipt, lead.present, max(distance, 0.), relative)
+      track_id = getattr(lead, 'radarTrackId', -1) if getattr(lead, 'radar', False) else -1
+      return PrimaryLead(stamp, receipt, lead.present, max(distance, 0.), relative, track_id)
     except (OSError, AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return None
 

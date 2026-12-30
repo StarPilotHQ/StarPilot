@@ -276,6 +276,10 @@ class RadarInterface(RadarInterfaceBase):
     self.trigger_msg = self.start_addr + (RADAR_MSG_COUNT if self.g90 else self.msg_count) - 1
 
     self.palisade_state = None
+    # Optional display input stays independent of carState and radar validity.
+    if self.gv70 and blended_track_radar(CP) and CP.openpilotLongitudinalControl and not CP.radarUnavailable:
+      self.adrv_camera = CANParser(DBC[CP.carFingerprint][Bus.pt], [("CAM_0x180", 33)], CanBus(CP).CAM, store_history=False)
+      self.adrv_camera.message_states[0x180].require_exact_size = True
     self.radar_off_can = CP.radarUnavailable
     self.rcp = get_radar_can_parser(CP, camera_family)
 
@@ -301,6 +305,11 @@ class RadarInterface(RadarInterfaceBase):
 
     checked_mrr35 = self.mrr35 and (self.CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 or self.camera_family == 2)
     if (self.g90 or self.mrr30 or self.gv70 or checked_mrr35) and can_strings:
+      if self.palisade_state is not None and self.adrv_camera.update(can_strings):
+        cam = self.adrv_camera.vl[0x180]
+        # In-lane object in the first slot. Range calibration from yufeng66/opendbc ce883783.
+        object_id = int(cam["OBJECT_ID"]) if cam["OBJECT_STATUS"] in (0x2D, 0x28) else 0
+        self.palisade_state.adrv_camera = (self.adrv_camera.ts_nanos[0x180]["COUNTER"], object_id, cam["OBJECT_DISTANCE"])
       radar_bus = self.rcp.bus
       end_addr = self.start_addr + self.msg_count
       expected_length = 8 if self.g90 else 32 if self.mrr30 or self.gv70 else 24
@@ -392,6 +401,7 @@ class RadarInterface(RadarInterfaceBase):
     if self.mrr30 or self.gv70:
       trigger_time = self.rcp.ts_nanos[self.trigger_msg]["1_LONG_DIST"]
       if self.palisade_state is not None:
+        self.palisade_state.adrv_slots.clear()
         self.palisade_state.adrv_tracks = (trigger_time, []) if self.rcp.can_valid else (0, ())
       camera_tracks = self.camera_family == 1
       cycle_ns = MRR35_RADAR_CYCLE_NS if camera_tracks else GV70_RADAR_CYCLE_NS if self.gv70 else MRR30_RADAR_CYCLE_NS
@@ -416,8 +426,10 @@ class RadarInterface(RadarInterfaceBase):
             point.dRel = msg[f"{index}_LONG_DIST"]
             point.yRel = self.camera_radar_sign * msg[f"{index}_LAT_DIST"]
             point.vRel = msg[f"{index}_REL_SPEED"]
-            if self.palisade_state is not None and self.rcp.can_valid and msg[f"{index}_MOTION_STATE"] == 2:
-              self.palisade_state.adrv_tracks[1].append((point.dRel, point.yRel))
+            if self.palisade_state is not None and self.palisade_state.adrv_tracks[0]:
+              self.palisade_state.adrv_slots[point.trackId] = (track_key - 2 * self.start_addr, point)
+              if msg[f"{index}_MOTION_STATE"] == 2:
+                self.palisade_state.adrv_tracks[1].append((point.dRel, point.yRel))
           elif track_key in self.pts:
             del self.pts[track_key]
         continue
