@@ -143,14 +143,18 @@ def _fixed_small(root, prefs) -> bool:
           and not laboratory.configuration(root)['enabled'])
 
 
-def _legacy_monitoring(device, prefs) -> bool:
-  return device == 'tizi' and prefs['small'] == 'chronos-1-1' and not prefs['big'] and not prefs['randomizer']
-
-
 def _native_download(prefs):
   from openpilot.starpilot.models import jetlink_adapter, manager
 
   return None if jetlink_adapter.link_set() else manager.native_selection(prefs['small'], manager.ROOT)
+
+
+def _legacy_monitoring(device, prefs) -> bool:
+  from openpilot.starpilot.models import manager
+
+  # On comma 3X, native monitoring adds about 10 ms to every frame of a model on the older runtime.
+  return (device == 'tizi' and prefs['small'] != manager.DEFAULT_SMALL and not prefs['big'] and not prefs['randomizer']
+          and _native_download(prefs) is None)
 
 
 def prepare(role: str) -> bool:

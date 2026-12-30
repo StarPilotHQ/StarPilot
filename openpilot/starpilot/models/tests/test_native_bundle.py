@@ -63,20 +63,25 @@ def test_inventory_rejects_link(tmp_path):
     native.source_hash(tmp_path)
 
 
-@pytest.mark.parametrize("device,small,big,randomizer,legacy", [
-  ("tizi", "chronos-1-1", "", False, True),
-  ("mici", "chronos-1-1", "", False, False),
-  ("tizi", "chronos-1-1", "big", False, False),
-  ("tizi", "chronos-1-1", "", True, False),
-  ("tizi", manager.DEFAULT_SMALL, "", False, False),
+@pytest.mark.parametrize("device,small,big,randomizer,native_build,legacy", [
+  ("tizi", "chronos-1-1", "", False, False, True),
+  ("tizi", "spz_polaris_thuban", "", False, False, True),
+  ("tizi", "spz_polaris_thuban", "", False, True, False),
+  ("mici", "spz_polaris_thuban", "", False, False, False),
+  ("mici", "chronos-1-1", "", False, False, False),
+  ("tizi", "chronos-1-1", "big", False, False, False),
+  ("tizi", "chronos-1-1", "", True, False, False),
+  ("tizi", manager.DEFAULT_SMALL, "", False, False, False),
 ])
-def test_chronos_monitoring_runtime(monkeypatch, device, small, big, randomizer, legacy):
+def test_monitoring_follows_driving_runtime(monkeypatch, device, small, big, randomizer, native_build, legacy):
   from openpilot.common import hardware
 
   calls = []
   monkeypatch.setattr(hardware, "AGNOS", True)
   monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
   monkeypatch.setattr(manager, "preferences", lambda: {"small": small, "big": big, "randomizer": randomizer})
+  monkeypatch.setattr(jetlink_adapter, "link_set", lambda: False)
+  monkeypatch.setattr(manager, "native_selection", lambda model, root: object() if native_build else None)
   monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
   monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
   monkeypatch.setattr(native, "activate", lambda role: calls.append(("native", role)))
@@ -86,7 +91,7 @@ def test_chronos_monitoring_runtime(monkeypatch, device, small, big, randomizer,
 
 @pytest.mark.parametrize("device,model,priority,expected", [
   ("mici", "spz_polaris_vega", "12", "8"),
-  ("tizi", "spz_polaris_vega2", "12", "8"),
+  ("tizi", "spz_polaris_vega2", "12", "12"),
   ("tici", "spz_polaris_vega", "12", "8"),
   ("mici", "spz_polaris_vega", "4", "4"),
   ("tizi", "chronos-1-1", "12", "12"),
