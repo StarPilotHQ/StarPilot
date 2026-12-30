@@ -968,6 +968,7 @@ class ModelManager:
       self._refresh()
       self._check_cancelled()
       entries = catalog(self.root)
+      without_native: list[str] = []
       variant = payload.get("variant", "standard")
       nav = self.nav_enabled()
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
@@ -985,9 +986,18 @@ class ModelManager:
               entry = artifact_entry(mid, entries, current)
               self._publish_job(model=mid, detail={"phase": "downloading", "model": mid, "index": index, "count": len(pending),
                                                    "received": 0, "total": entry.get("artifact_size", 0), "rate": 0})
-              self._download(mid, entry, current)
+              try:
+                self._download(mid, entry, current)
+              except (OSError, ValueError, KeyError, TimeoutError):
+                self._check_cancelled()
+                if current != 'native':
+                  raise
+                logging.warning("The native build of %s did not download", mid, exc_info=True)
+                without_native.append(entries[mid]["name"])
       self._check_cancelled()
       self.progress = "Catalog updated" if action == "refresh_manifest" else "Downloaded!"
+      if without_native:
+        self.progress += f" The native build failed for {', '.join(without_native)}, so the ordinary one will run."
       failed = False
     except (OSError, ValueError, KeyError, TimeoutError) as error:
       failed = True

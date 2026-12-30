@@ -51,7 +51,7 @@ The native build goes beside the ordinary one, which stays the entry's main arti
 }
 ```
 
-The file is `<id>_driving_native_tinygrad.pkl`, next to `<id>_driving_tinygrad.pkl`. Downloading the model gets both. `modeld` uses the native build when the small model drives alone. With a big model, Model Laboratory, the randomizer or Jetlink on, or without a valid native file, it uses the ordinary build. If a native build fails to load, `modeld` runs Scarab for that drive and records `selected-load-failed`.
+The file is `<id>_driving_native_tinygrad.pkl`, next to `<id>_driving_tinygrad.pkl`. Downloading the model gets both, and still installs the ordinary one if the native file can't be downloaded. `modeld` uses the native build when the small model drives alone. With a big model, Model Laboratory, the randomizer or Jetlink on, or without a valid native file, it uses the ordinary build. If a native build fails to load, `modeld` runs Scarab for that drive and records `selected-load-failed`.
 
 To make one, run `scripts/model_compiler.py --native --model <id> --version <version>` on a parked comma. It needs a `driving_supercombo.onnx` that takes `new_img` and keeps its history in inputs with matching `next_` outputs. Other models need a new ONNX export first. The compiler checks that the finished file gives exactly the same outputs, then starts it the way `modeld` does at both camera sizes.
 

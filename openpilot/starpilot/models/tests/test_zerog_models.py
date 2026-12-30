@@ -49,7 +49,10 @@ class ZeroGModelsTest(unittest.TestCase):
     if url.startswith("https://huggingface.co/buckets/"):
       return io.BytesIO(json.dumps(self.official).encode())
     if url.startswith(f"{SOURCE}/models/{GENERATION}/test-one/test-one_driving_"):
-      return io.BytesIO(self.native if url.endswith("_driving_native_tinygrad.pkl") else self.data)
+      data = self.native if url.endswith("_driving_native_tinygrad.pkl") else self.data
+      if isinstance(data, Exception):
+        raise data
+      return io.BytesIO(data)
     source = url.removesuffix("/manifest.json")
     if source not in self.lists:
       raise URLError("offline")
@@ -139,6 +142,35 @@ class ZeroGModelsTest(unittest.TestCase):
     self.act("active", profile="small", model=DEFAULT_SMALL)
     self.manager.action("delete", {"model": "test-one"})
     self.assertFalse(standard.exists() or native.exists())
+
+  def test_failed_native_download_still_installs_the_ordinary_build(self):
+    self.row["native_artifact"] = self.native_artifact()
+    self.refresh()
+    standard, native = (artifact_path("test-one", self.root, variant) for variant in ("standard", "native"))
+    good = self.native
+    for self.native in (good[::-1], URLError("not uploaded")):
+      with self.subTest(native=self.native):
+        self.assertEqual(self.act("download", model="test-one"), "Downloaded! The native build failed for Test One, so the ordinary one will run.")
+        self.assertEqual((standard.read_bytes(), native.exists()), (self.data, False))
+        self.assertIsNone(native_selection("test-one", self.root))
+        standard.unlink()
+    self.native = good
+    self.assertEqual(self.act("download", model="test-one"), "Downloaded!")
+    self.assertTrue(standard.exists() and native.exists())
+
+  def test_cancelling_during_the_native_download_stops_the_whole_job(self):
+    self.row["native_artifact"] = self.native_artifact()
+    self.refresh()
+    opener = self.manager.opener
+
+    def cancelling(url, timeout):
+      if url.endswith("_driving_native_tinygrad.pkl"):
+        self.manager.action("cancel", {})
+      return opener(url, timeout)
+
+    self.manager.opener = cancelling
+    self.assertEqual(self.act("download", model="test-one"), "Download cancelled")
+    self.assertFalse(list(self.root.rglob("*.pkl")))
 
   def test_model_without_a_native_build_has_no_native_selection(self):
     self.select()
