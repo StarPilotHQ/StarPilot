@@ -61,6 +61,10 @@ class CarController(CarControllerBase):
     self.ldw_camera_warning_ns = 0
     self.ldw_cluster_warning_ns = 0
     self.keep_ldw_warning = False
+    self.acc_hud_handoff = self.mqb_hud and CP.openpilotLongitudinalControl and self.CAN.ext == self.CAN.cam
+    self.acc_hud_stock_ns = 0
+    self.acc_hud_next = 0
+    self.acc_hud_pending: bytes | None = None
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
@@ -70,6 +74,23 @@ class CarController(CarControllerBase):
     self.distance_bar_frame = 0
     self.gra_acc_counter_last = None
     self.hca_mitigation = HCAMitigation(self.CCP)
+
+  def observe_acc_hud_handoff(self, can_packets):
+    # While the relay is closed the cluster still sees the radar's ACC_02.
+    # Panda can reject several host attempts before switching to VW safety.
+    for ts, frames in can_packets:
+      for addr, data, src in frames:
+        if addr != 0x30C or len(data) != 8:
+          continue
+        if src == self.CAN.pt + 128:
+          self.acc_hud_handoff = False
+          return
+        if src == self.CAN.pt + 192 and data == self.acc_hud_pending:
+          self.acc_hud_pending = None
+        if src == self.CAN.pt and ts > self.acc_hud_stock_ns and (addr, data, self.CAN.cam) in frames:
+          if mqbcan.volkswagen_mqb_meb_checksum(addr, None, bytearray(data)) == data[0]:
+            self.acc_hud_stock_ns = ts
+            self.acc_hud_next = (data[1] + 1) & 0xF
 
   def observe_ldw_handoff(self, can_packets, cam):
     # A zero-torque handoff can expose the camera's continuous Lane Assist warning.
@@ -254,8 +275,17 @@ class CarController(CarControllerBase):
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset
         set_speed = hud_control.setSpeed * CV.MS_TO_KPH
-        can_sends.append(self.CCS.create_acc_hud_control(self.packer_pt, self.CAN.pt, acc_hud_status, set_speed,
-                                                         lead_distance, hud_control.leadDistanceBars))
+        if self.acc_hud_handoff:
+          # Never retry an unconfirmed counter. Accept stock data for at most two HUD periods.
+          if self.acc_hud_pending is not None or self.frame >= 100:
+            self.acc_hud_handoff = False
+          elif 0 < self.acc_hud_stock_ns <= now_nanos < self.acc_hud_stock_ns + 120_000_000:
+            self.packer_pt.counters[0x30C] = self.acc_hud_next
+        hud = self.CCS.create_acc_hud_control(self.packer_pt, self.CAN.pt, acc_hud_status, set_speed,
+                                              lead_distance, hud_control.leadDistanceBars)
+        if self.acc_hud_handoff:
+          self.acc_hud_pending = hud[1]
+        can_sends.append(hud)
 
     # **** Stock ACC Button Controls **************************************** #
 

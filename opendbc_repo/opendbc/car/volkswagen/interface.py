@@ -16,6 +16,8 @@ class CarInterface(CarInterfaceBase):
 
   def update(self, can_packets):
     state = super().update(can_packets)
+    if isinstance(self.CC, CarController) and self.CC.acc_hud_handoff:
+      self.CC.observe_acc_hud_handoff(can_packets)
     if isinstance(self.CC, CarController) and long_aol_qualified(self.CP, marked_only=True):
       self.CC.observe_ldw_handoff(can_packets, self.can_parsers[Bus.cam])
     return state
