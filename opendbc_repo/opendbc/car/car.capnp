@@ -652,6 +652,7 @@ struct CarParams {
     mg @38;
     teslaPreap @39;
     leapmotor @40;
+    gwm @41;
   }
 
   enum SteerControlType {
