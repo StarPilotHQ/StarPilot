@@ -63,3 +63,35 @@ def test_real_duplicate_segment_numbers_still_refuse(tmp_path):
   (alias / first.name).write_bytes(first.read_bytes())
   with pytest.raises(RouteInputError, match='Duplicate original segment number'):
     partial_inventory(tmp_path, name, permitted=lambda: True)
+
+
+@pytest.mark.parametrize('uploaded', ['qlog.zst', 'qlog.bz2', 'rlog.zst'])
+def test_upload_during_fit_preserves_full_log_review_only_for_unused_qlog(tmp_path, uploaded):
+  from openpilot.system.loggerd.xattr_cache import setxattr
+
+  root = tmp_path / 'logs'
+  name, path, _ = recordings.TestPartialDriveReview().segment(root, 18, 0, ending='endOfRoute')
+  target = path.with_name(uploaded)
+  if target != path:
+    target.write_bytes(b'companion')
+  _, worker = recordings.TestRouteFaultIsolation().setup_worker(str(tmp_path), name)
+  assess = worker.assessor
+
+  def upload(*args, **kwargs):
+    result = assess(*args, **kwargs)
+    before = target.stat()
+    setxattr(str(target), 'user.upload', b'1')
+    after = target.stat()
+    assert before.st_ctime_ns != after.st_ctime_ns and before.st_mtime_ns == after.st_mtime_ns
+    return result
+
+  worker.assessor = upload
+  if target == path:
+    with pytest.raises(ValueError, match='Source or settings changed after fitting'):
+      worker.run_once()
+  else:
+    assert worker.run_once()['completed_route'] == name
+    route = partial_inventory(root, name, permitted=lambda: True)
+    before = source_revisions(root, route)
+    target.write_bytes(b'changed size')
+    assert source_revisions(root, route) != before
