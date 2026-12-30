@@ -148,6 +148,7 @@ std::optional<std::string> Panda::get_serial() {
 bool Panda::up_to_date() {
   const char *filename = nullptr;
   switch (hw_type) {
+    case cereal::PandaState::PandaType::BLACK_PANDA:
     case cereal::PandaState::PandaType::DOS:
       filename = "panda.bin.signed";
       break;
