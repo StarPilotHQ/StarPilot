@@ -294,3 +294,105 @@ def test_gateway_moving_gas_override(case, monkeypatch):
     assert data[290] >> 24 & 2047 == data[302] >> 53 == 2046
     assert data[302] >> 32 & 255 == 254
     assert not (data[290] >> 56 & 3 or data[302] >> 28 & 31)
+
+
+@pytest.mark.parametrize('case', (
+  'active', 'stopped', 'manual', 'plain', 'stock', 'camera', 'disabled', 'lat_only', 'inactive', 'gas', 'brake', 'parking',
+  'can', 'timeout', 'fault', 'main_off', 'limiter', 'override', 'button', 'cancel', 'invalid', 'stale', 'bad_freq', 'old_state',
+  'wrong_panda', 'heartbeat', 'no_permission', 'rx_invalid', 'unacked', 'wrong_session', 'grant_expired', 'denied',
+))
+def test_mqb_cruise_mismatch_requires_unexplained_engine_control(case, monkeypatch):
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.car import startup_panda
+  from openpilot.selfdrive.controls.controlsd import cruise_cancel_requested
+  from openpilot.selfdrive.selfdrived import selfdrived
+
+  cp = params(sorted(MQB_CARS)[0], manual=case == 'manual', alpha=case != 'stock', gateway=case != 'camera')
+  drive = selfdrived.SelfdriveD.__new__(selfdrived.SelfdriveD)
+  drive.CP = cp
+  drive.aol_replay = case != 'plain'
+  if drive.aol_replay:
+    cp.safetyConfigs[0].safetyParam |= policy_for(cp).safety_param_addition
+    cp.alternativeExperience = 32
+  drive.aol_session_id = 'vehicle'
+  drive.aol_axis_decision = selfdrived.AxisDecision(desired_longitudinal=True, longitudinal_active=True, native_acknowledged=case != 'unacked')
+  drive.active = drive.enabled = case != 'disabled'
+  drive.events = selfdrived.Events()
+  cs = structs.CarState(canValid=case != 'can', canTimeout=case == 'timeout', standstill=case == 'stopped', gearShifter='drive',
+                        gasPressed=case == 'gas', brakePressed=case == 'brake', parkingBrake=case == 'parking', accFaulted=case == 'fault')
+  cs.cruiseState.available = case != 'main_off'
+  cs.cruiseState.enabled = True
+  cs.cruiseState.nonAdaptive = case == 'limiter'
+  if case == 'button':
+    cs.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
+  now = 2_000_000_000
+  clock = SimpleNamespace(monotonic_ns=lambda: now, clock_gettime_ns=lambda _: now, CLOCK_BOOTTIME=0)
+  monkeypatch.setattr(startup_panda, 'time', clock)
+  monkeypatch.setattr(selfdrived, 'time', clock)
+  drive.conditional_car_state_valid = True
+  drive.aol_car_state_log_ns = 1 if case == 'old_state' else now
+  sm = drive.sm = messaging.SubMaster(['carControl', 'pandaStates', 'aolSafetyWire'])
+  for i in range(101):
+    stamp = now - (100 - i) * 10_000_000
+    batch = []
+    if i % 10 == 0:
+      ps = messaging.new_message('pandaStates', 1, valid=True, logMonoTime=stamp)
+      panda = ps.pandaStates[0]
+      panda.safetyModel = cp.safetyConfigs[0].safetyModel
+      panda.safetyParam = cp.safetyConfigs[0].safetyParam ^ int(case == 'wrong_panda')
+      panda.alternativeExperience = cp.alternativeExperience
+      panda.controlsAllowed = case != 'no_permission'
+      panda.safetyRxChecksInvalid = case == 'rx_invalid'
+      panda.heartbeatLost = case == 'heartbeat'
+      batch.append(ps)
+    msg = messaging.new_message('carControl', valid=case != 'invalid', logMonoTime=stamp)
+    cc = msg.carControl
+    cc.enabled = case not in ('disabled', 'lat_only')
+    cc.longActive = cc.enabled and case != 'inactive'
+    cc.cruiseControl.override = case == 'override'
+    cc.cruiseControl.cancel = case == 'cancel' or cruise_cancel_requested(cp, cs, cc)
+    if case != 'stale' or i <= 96:
+      batch.append(msg)
+    sm.update_msgs(stamp * 1e-9, batch)
+
+  wire = messaging.new_message(None, valid=True, logMonoTime=now - 2)
+  wire.aolSafetyWire = encode_safety(SafetyState(1, True, now - 2, now - 1 if case == 'grant_expired' else now + 10_000_000,
+                                                15, cp.safetyConfigs[0].safetyParam, False, case != 'denied', False, True,
+                                                'panda', 'other' if case == 'wrong_session' else 'vehicle'))
+  sm.update_msgs(now * 1e-9, [wire])
+  if case == 'bad_freq':
+    sm.freq_ok['carControl'] = False
+  expected = case in ('active', 'stopped', 'manual', 'plain', 'stock')
+  if expected or case in ('disabled', 'gas', 'brake', 'parking', 'fault', 'override', 'button', 'camera', 'inactive', 'lat_only'):
+    assert sm['carControl'].cruiseControl.cancel != expected
+  drive.cruise_mismatch_counter = 599
+  drive._update_cruise_mismatch_event(cs)
+  assert selfdrived.EventName.cruiseMismatch not in drive.events.names
+  assert drive.cruise_mismatch_counter == (0 if expected else 600)
+  drive._update_cruise_mismatch_event(cs)
+  assert (selfdrived.EventName.cruiseMismatch in drive.events.names) != expected
+  cs.cruiseState.enabled = False
+  drive._update_cruise_mismatch_event(cs)
+  assert drive.cruise_mismatch_counter == 0
+
+
+@pytest.mark.parametrize('manual', [False, True])
+def test_mqb_physical_cancel_precedes_controls_update(manual):
+  from opendbc.can import CANPacker
+  cp = params(sorted(MQB_CARS)[0], manual=manual, alpha=True, gateway=True)
+  ci = CarInterface(cp)
+  packer = CANPacker('vw_mqb')
+  control = structs.CarControl(enabled=True, longActive=True)
+  control.actuators.accel = 0.45
+  ci.update([(900_000_000, [])])
+  for frame, cancel in ((0, False), (6, True), (12, True)):
+    stamp = 1_000_000_000 + frame * 10_000_000
+    ci.update([(stamp, [packer.make_can_msg('GRA_ACC_01', 0, {'GRA_Hauptschalter': 1, 'GRA_Abbrechen': cancel}),
+                        packer.make_can_msg('TSK_06', 0, {'TSK_Status': 3})])])
+    ci.CC.frame = frame
+    act, sent = ci.apply(control.as_reader(), stamp)
+    data = {addr: int.from_bytes(payload, 'little') for addr, payload, _ in sent}
+    assert (act.accel == 0) == cancel
+    assert data[290] >> 60 & 7 == data[780] >> 61 == (2 if cancel else 3)
+    assert data[290] >> 24 & 2047 == data[302] >> 53 == (2046 if cancel else 1534)
+    assert 0x12b not in data

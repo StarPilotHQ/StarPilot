@@ -12,6 +12,7 @@ import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import log
 from opendbc.car.structs import car
+from opendbc.car.volkswagen.long_aol import mqb_long_owns_cruise
 from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
 from opendbc.car.hyundai.non_scc_aol import early_kona_ev_label_profile
@@ -534,10 +535,35 @@ class SelfdriveD:
         (CS.regenBraking and (not previous.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
 
+  def _mqb_cruise_matches_command(self, CS):
+    from openpilot.selfdrive.car.startup_panda import panda_identity_current
+    sm = self.sm
+    cc = sm['carControl']
+    if (not self.enabled or not self.active or cc.cruiseControl.cancel or not mqb_long_owns_cruise(self.CP, CS, cc) or
+        not self.conditional_car_state_valid or not sm.all_checks(['carControl', 'pandaStates'])):
+      return False
+
+    now = time.monotonic_ns()
+    if (not 0 < self.aol_car_state_log_ns <= now <= self.aol_car_state_log_ns + INTENT_MAX_AGE_NS or
+        not 0 < sm.logMonoTime['carControl'] <= now <= sm.logMonoTime['carControl'] + INTENT_MAX_AGE_NS or
+        not panda_identity_current(self)):
+      return False
+    pandas = sm['pandaStates']
+    if not pandas[-1].controlsAllowed or any(ps.faults or ps.safetyRxChecksInvalid or ps.heartbeatLost for ps in pandas):
+      return False
+    if not self.CP.alternativeExperience:
+      return True
+    axes = self.aol_axis_decision
+    if not (self.aol_replay and axes.native_acknowledged and axes.desired_longitudinal and axes.longitudinal_active):
+      return False
+    native = current_native(sm, self.CP, now_ns=now, axis_session_id=self.aol_session_id)
+    return bool(native is not None and native.requestedLongitudinal and native.longitudinalAllowed)
+
   def _update_cruise_mismatch_event(self, CS):
     # Check for mismatch between openpilot and car's PCM
     cruise_mismatch = (CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise) and
                        not getattr(self, 'kona_factory_pedal_override', False) and
+                       not (self.CP.brand == 'volkswagen' and self._mqb_cruise_matches_command(CS)) and
                        not volvo_c1_stock_acc_owns_cruise(self.CP.carFingerprint, self.CP.pcmCruise, self.enabled))
     self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
     if self.cruise_mismatch_counter > int(6. / DT_CTRL):

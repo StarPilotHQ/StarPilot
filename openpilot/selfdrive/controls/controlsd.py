@@ -25,6 +25,7 @@ from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
 from opendbc.car.vehicle_model import VehicleModel
+from opendbc.car.volkswagen.long_aol import mqb_long_owns_cruise
 from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
@@ -119,7 +120,7 @@ def cruise_cancel_requested(cp, cs, cc):
   if not cc.enabled:
     return cp.brand != "volvo" or cp.openpilotLongitudinalControl or not volvo_c1_stock_acc_owns_cruise(
       cp.carFingerprint, cp.pcmCruise, cc.enabled)
-  if cp.pcmCruise:
+  if cp.pcmCruise or (cp.brand == 'volkswagen' and mqb_long_owns_cruise(cp, cs, cc)):
     return False
   # Pre-AP pedal-less ACC adjusts the factory cruise setpoint, so it needs cruise running.
   if cp.brand != 'tesla' or not no_pedal_acc_qualified(cp):
