@@ -47,7 +47,7 @@ def test_native_only_for_bundled_small(tmp_path, monkeypatch, other):
   bundled = other in (None, "download")
   assert native.prepare("driving") == bundled
   assert calls == [("native" if bundled else "legacy", "driving")]
-  assert os.environ["QCOM_PRIORITY"] == ("8" if other == "small" else "12")
+  assert os.environ["QCOM_PRIORITY"] == ("12" if bundled else "8")
 
 
 def test_inventory_rejects_link(tmp_path):
@@ -69,8 +69,11 @@ def test_inventory_rejects_link(tmp_path):
   ("tizi", "spz_polaris_thuban", "", False, True, False),
   ("mici", "spz_polaris_thuban", "", False, False, False),
   ("mici", "chronos-1-1", "", False, False, False),
-  ("tizi", "chronos-1-1", "big", False, False, False),
-  ("tizi", "chronos-1-1", "", True, False, False),
+  ("tizi", "chronos-1-1", "big", False, False, True),
+  ("tizi", "spz_polaris_thuban", "big", False, True, True),
+  ("tizi", manager.DEFAULT_SMALL, "big", False, False, True),
+  ("tizi", "chronos-1-1", "", True, False, True),
+  ("mici", "spz_polaris_thuban", "big", False, False, False),
   ("tizi", manager.DEFAULT_SMALL, "", False, False, False),
 ])
 def test_monitoring_follows_driving_runtime(monkeypatch, device, small, big, randomizer, native_build, legacy):
@@ -81,6 +84,8 @@ def test_monitoring_follows_driving_runtime(monkeypatch, device, small, big, ran
   monkeypatch.setattr(hardware.HARDWARE, "get_device_type", lambda: device)
   monkeypatch.setattr(manager, "preferences", lambda: {"small": small, "big": big, "randomizer": randomizer})
   monkeypatch.setattr(jetlink_adapter, "link_set", lambda: False)
+  monkeypatch.setattr(jetlink_adapter, "link_on", lambda: False)
+  monkeypatch.setattr(laboratory, "configuration", lambda root: {"enabled": False})
   monkeypatch.setattr(manager, "native_selection", lambda model, root: object() if native_build else None)
   monkeypatch.setattr(native.runtime, "selected_legacy", lambda: False)
   monkeypatch.setattr(native.runtime, "prepare", lambda role: calls.append(("legacy", role)))
