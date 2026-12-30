@@ -330,7 +330,7 @@ def check_original_native(cp, controls, outputs, commands, *, require_change=Tru
     before = history.rollout(baseline, start, end)
     if set(before) != set(originals) or any(before[stamp] != delivered(originals[stamp]) for stamp in before):
       return {'qualified': False, 'reason': 'original_encoder_reconstruction_mismatch'}
-    after = history.rollout(candidate, start, end, allow_unclipped_equal_output=True)
+    after = history.rollout(candidate, start, end, allow_unclipped_equal_output=True, allow_limited_equal_output=True)
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as error:
     return {'qualified': False, 'reason': 'original_encoder_or_candidate_quality_refused', 'detail': str(error)[:160]}
   unchanged = set(unchanged_inhibited)
@@ -341,7 +341,7 @@ def check_original_native(cp, controls, outputs, commands, *, require_change=Tru
     'qualified': bool(changed or not require_change),
     'reason': 'registered_encoder_trial_only' if require_change else 'original_registered_encoder_observed',
     'original_decoded_emissions': len(originals),
-    'limiter_policy': 'same_state_equal_output_unclipped_v1',
+    'limiter_policy': 'same_state_equal_output_one_count_v2',
     'candidate_changed_emissions': changed,
     'physical_improvement_proven': False,
     'hardware_current_permission': False,

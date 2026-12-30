@@ -102,12 +102,22 @@ def main():
     from openpilot.starpilot.ui.stream_pacing import StreamPacing
     pacing = StreamPacing(rate=gui_app.set_paced_fps)
   device.defer_ignition_wake = star_ui and not BIG_UI
+  recap = None
+  if star_ui and ui_state.replay_clock is None:
+    from openpilot.starpilot.ui.drive_recap import DriveRecap
+    recap = DriveRecap(layout)
+
+  def before_frame():
+    update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition, pacing=pacing)
+    if recap is not None:
+      recap.poll(ui_state, device.awake)
+
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     home_ignition = layout.poll_home_ignition if star_ui and not BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(
-      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition, pacing=pacing),
+      before_frame=before_frame,
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:

@@ -110,6 +110,16 @@ const switched = control({ ...numeric, choices: ["Off", "On"], value: "Off", ste
 await switched.vm.onSwitch({ target: { checked: true } })
 assert.deepEqual(switched.commits, [[7, "On"]])
 
+for (const [value, commits, events] of [["Off", [], [["review", 7, 1]]], ["On", [[7, "Off"]], []]]) {
+  const warned = control({ ...numeric, choices: ["Off", "On"], value, step: 0, confirmOn: true })
+  const emitted = [], target = { checked: value === "Off" }
+  warned.vm.$emit = (...args) => emitted.push(args)
+  await warned.vm.onSwitch({ target })
+  assert.deepEqual(warned.commits, commits)
+  assert.deepEqual(emitted, events)
+  assert.equal(target.checked, false)
+}
+
 const unconfirmed = control({ label: "Switch", choices: ["Off", "On"], value: "Off", available: true, action: true })
 unconfirmed.vm.feedback = "saved"
 unconfirmed.vm.$nextTick = async () => {}

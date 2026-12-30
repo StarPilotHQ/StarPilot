@@ -226,7 +226,10 @@ class TransportPauseFeedback(HondaTransportPause):
     # Pre-AP withholds LONG during 0x551 wake or gas. Keep healthy LAT armed during the 1 s long_denial_expired window.
     from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_pedal_early_long
     preap_pedal = cp.brand == 'tesla' and preap_pedal_early_long(cp)
-    early_long = (gm or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or
+    # Accord 11G long: Card confirms the brake up to two cycles after panda has withdrawn LONG for it.
+    from opendbc.car.honda.canfd_longitudinal import qualified as honda_canfd_long_qualified
+    honda_canfd_long = cp.brand == 'honda' and honda_canfd_long_qualified(cp)
+    early_long = (gm or honda_canfd_long or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or
                   ford_withdrawal or ford_long or volkswagen_withdrawal or tesla_withdrawal or preap_pedal)
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner, gm_physical_pedal_withdrawal
     gm_pedal = gm_physical_pedal_withdrawal(cp, cs) and not f1_conventional_lateral_owner(cp)

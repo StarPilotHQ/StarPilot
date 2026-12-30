@@ -23,6 +23,20 @@ D_NEAR = 2.0
 D_MAX = 100.0
 LOOKAHEAD = np.linspace(D_NEAR, D_MAX, NUM_PTS)               # look-ahead distance of each offset
 GAIN = 6.27 + 0.0106 * LOOKAHEAD + 0.000354 * LOOKAHEAD ** 2  # raw units per meter of lateral, fit to the stock encoding
+# Bosch CAN FD (Accord 11G) radar encoding, from eyezenheim2/opendbc: fit per look-ahead index by regressing the stock
+# radar's raw offsets against modelV2's lane-center lateral over one factory-ACC drive (187 paired sweeps, lane-line
+# probs >= 0.4). The stock radar uses ~29-37 raw/m over the rendered 2-55 m, ~4.6-5.1x the radarless law; this is the
+# correlation-weighted quadratic fit of the per-index gains.
+GAIN_CANFD = 29.3 + 0.243 * LOOKAHEAD - 0.00228 * LOOKAHEAD ** 2
+
+
+def curve_boost(d: float) -> float:
+  """CAN FD only: ratio of the CAN FD gain law to the radarless one at look-ahead distance d. The lead marker's
+  LAT_SCALE was tuned against the radarless (flatter) lanes; scaling the lead's lateral by this ratio keeps the marker
+  on the CAN FD lane, which carries the full stock curvature."""
+  d = min(max(float(d), D_NEAR), D_MAX)
+  return (29.3 + 0.243 * d - 0.00228 * d ** 2) / (6.27 + 0.0106 * d + 0.000354 * d ** 2)
+
 
 LANE_LINE_ON = 3            # LEFT_LANE / RIGHT_LANE shown value
 LANE_LENGTH_MAX_VALUE = 33  # full dash reach (have not seen/tested higher)
@@ -37,10 +51,20 @@ DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
 DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
 DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
 
+# CAN FD has no LKAS_HUD_2: the dash reads the drawn length from the stock radar's in-band terminator (the first
+# OFFSET_UNAVAILABLE after a valid prefix), cross-checked against RADAR_LEAD's LANE_PATH_LENGTH; a mismatch suppresses
+# the lanes. The stock valid-point count is a function of speed only (eyezenheim2/opendbc, from factory-ACC logs).
+CANFD_MAX_VALID_PTS = 23
+CANFD_MIN_VALID_PTS = 6
+CANFD_IDLE_OFFSETS = [0] * CANFD_MIN_VALID_PTS + [OFFSET_UNAVAILABLE] * (NUM_PTS - CANFD_MIN_VALID_PTS)
+CANFD_LEN_INTERCEPT = 6.74
+CANFD_LEN_SLOPE = 0.862  # points per m/s
 
-def _encode(lat):
+
+def _encode(lat, canfd: bool = False):
   # lane-center lateral (m, +left) at each LOOKAHEAD -> raw offsets; stock offset = -OP lateral
-  raw = np.clip(np.round(-GAIN * np.asarray(lat, dtype=float)), -OFFSET_VALID_MAX, OFFSET_VALID_MAX)
+  gain = GAIN_CANFD if canfd else GAIN
+  raw = np.clip(np.round(-gain * np.asarray(lat, dtype=float)), -OFFSET_VALID_MAX, OFFSET_VALID_MAX)
   return [int(v) for v in raw]
 
 
@@ -53,11 +77,28 @@ def encode_lane_path(x, y):
   return _encode(np.interp(LOOKAHEAD, x, y))
 
 
-def encode_lane_path_poly(poly, valid=True):
+def encode_lane_path_poly(poly, valid=True, canfd: bool = False):
   """OP lane-center cubic [c0, c1, c2, c3] (m, +left) -> 40 raw offsets. On-car path, fit upstream in controlsd."""
   if not valid or len(poly) == 0:
     return [OFFSET_UNAVAILABLE] * NUM_PTS
-  return _encode(np.polyval(list(poly)[::-1], LOOKAHEAD))  # polyval wants highest-degree-first
+  return _encode(np.polyval(list(poly)[::-1], LOOKAHEAD), canfd)  # polyval wants highest-degree-first
+
+
+def canfd_lane_length(dash_lane) -> int:
+  """Valid-point count of the CAN FD path; the stock radar mirrors it in RADAR_LEAD's LANE_PATH_LENGTH (6 = idle)."""
+  if dash_lane.reach <= 0.0 or dash_lane.offsets[0] == OFFSET_UNAVAILABLE:
+    return CANFD_MIN_VALID_PTS
+  n = round(CANFD_LEN_INTERCEPT + CANFD_LEN_SLOPE * dash_lane.v_ego)
+  return max(CANFD_MIN_VALID_PTS, min(CANFD_MAX_VALID_PTS, n))
+
+
+def canfd_lane_offsets(dash_lane) -> list[int]:
+  """A DashLane's 40 offsets in the stock CAN FD form: a valid prefix of canfd_lane_length points, then the
+  terminator; the stock idle path when there is nothing to draw."""
+  if dash_lane.reach <= 0.0 or dash_lane.offsets[0] == OFFSET_UNAVAILABLE:
+    return list(CANFD_IDLE_OFFSETS)
+  n_valid = canfd_lane_length(dash_lane)
+  return list(dash_lane.offsets[:n_valid]) + [OFFSET_UNAVAILABLE] * (NUM_PTS - n_valid)
 
 
 def create_lane_path(packer, bus, offsets, mux):
@@ -133,6 +174,7 @@ class DashLane:
   left_line: bool
   right_line: bool
   lane_cross: int = 0
+  v_ego: float = 0.0   # m/s at fit time: the CAN FD valid-point count (canfd_lane_length)
 
 
 class LanePathFitter:
@@ -141,7 +183,7 @@ class LanePathFitter:
     self._left_on = False
     self._right_on = False
 
-  def update(self, model, v_ego, lead_d) -> DashLane:
+  def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
     """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
     Returns blank when the model is missing/invalid, no ego line is confident, or the reach rounds to zero.
     Reach is the drawn length based on speed and lead distance. We don't show full reach as at low speeds because
@@ -158,4 +200,4 @@ class LanePathFitter:
     reach = float(np.clip(max(v_ego / DASH_PATH_FULL_LEN_SPEED, lead_d / DASH_PATH_LEAD_FULL_DIST, DASH_PATH_MIN_REACH), 0.0, 1.0))
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       return blank
-    return DashLane(encode_lane_path_poly(poly), reach, left_on, right_on)
+    return DashLane(encode_lane_path_poly(poly, canfd=canfd), reach, left_on, right_on, v_ego=float(v_ego))

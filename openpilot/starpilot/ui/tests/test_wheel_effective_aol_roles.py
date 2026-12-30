@@ -166,3 +166,21 @@ def test_odyssey_default_lkas_matches_intent_and_preserves_saved_action(tmp_path
     intent.update(cs, now_ns=4, fault_active=False)
     assert not intent.allowed_latch
   assert params.get('LKASButtonControl') == saved
+
+
+def test_cruise_only_requires_stock_cruise_and_independent_lkas(tmp_path):
+  params = Params(str(tmp_path))
+  stock, alpha = candidate(False)
+  wheel = WheelFeature(owner(params, stock))
+  main = 'MainCruiseButtonControl'
+  assert 'Cruise Only' not in wheel.choices(main)
+  params.put_bool('AlwaysOnLateral', True, block=True)
+  params.put('LKASButtonControl', 9, block=True)
+  assert 'Cruise Only' in wheel.choices(main)
+  assert 'Cruise Only' not in wheel.choices('LKASButtonControl')
+  assert 'Cruise Only' not in WheelFeature(owner(params, alpha)).choices(main)
+  row = next(r for r in wheel.rows() if r.key == 'wheel:' + main)
+  assert wheel.apply(SimpleNamespace(key=row.key, value='Cruise Only', expected=row.source, capability=row.capability))
+  assert params.get(main) == 17
+  from openpilot.starpilot.galaxy.restart_needs import CAR, need
+  assert need(row.key, 'Off', 'Cruise Only') == need(row.key, 'Cruise Only', 'Off') == CAR

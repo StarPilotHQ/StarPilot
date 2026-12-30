@@ -1204,7 +1204,7 @@ class RuntimeSnapshotAdapter:
                            always_on_dm=_flag(params, "AlwaysOnDM"), right_hand_driving=_flag(params, "IsRhdDetected"),
                            record_front=_flag(params, "RecordFront"),
                            record_audio=_flag(params, "RecordAudio"), metric=bool(ui.is_metric), personality=persona,
-                           unavailable=frozenset((ToggleKey.SAFE_MODE,)) | (
+                           unavailable=(
                              frozenset((ToggleKey.ALWAYS_ON_DM,)) if _flag(params, "AlwaysOnDMLock") else frozenset()) | (
                              frozenset() if confirmed_offroad and not _flag(params, "IsDriverViewEnabled") else
                              frozenset((ToggleKey.RIGHT_HAND_DRIVING,))))

@@ -112,3 +112,39 @@ class TestVoltGatewayMapping(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+def test_factory_acc_volt_obd_without_radar_feed():
+  for has_23d in (False, True):
+    check_factory_acc_volt_obd(has_23d)
+
+
+def check_factory_acc_volt_obd(has_23d):
+  from opendbc.car.gm.aol import qualified_gm
+  from opendbc.car.gm.radar_interface import RadarInterface
+
+  fp = gen_empty_fingerprint()
+  fp[0] = {0x184: 8, 0x34A: 5, 0x348: 5, 0x1C4: 8, 0xC9: 8, 0x1E1: 7, 0x1F5: 8, 0xBD: 7,
+           0xF1: 6, 0x232: 8, 0xBE: 6, 0x121: 8, 0x134: 4, 0x233: 5, 0x235: 5}
+  if has_23d:
+    fp[0][0x23D] = 1
+  fp[2] = {0x170: 8, 0x180: 8, 0x184: 6, 0x230: 6}
+  for release in (False, True):
+    cp = CarInterface.get_params(CAR.CHEVROLET_VOLT, fp, [], False, release, False)
+    cp.alternativeExperience = 32
+    assert not cp.dashcamOnly and not cp.pcmCruise and not cp.alphaLongitudinalAvailable
+    assert cp.radarUnavailable and RadarInterface(cp).rcp is None
+    assert cp.openpilotLongitudinalControl and profiles_supported(cp) and qualified_gm(cp)
+    assert cp.safetyConfigs[0].safetyParam == 0x4004
+    controller, msgs = command(cp, accel=-2., speed=15., orientation=[], frame=20)
+    assert controller.volt_gateway_long
+    assert {(0x315, 2), (0x2CB, 0), (0x370, 0)} <= {(a, b) for a, _, b in msgs}
+    assert all(bus != 1 for _, _, bus in msgs)
+    cp.safetyConfigs[0].safetyParam = 0xC004
+    assert not profiles_supported(cp)
+
+  for bus, address, length in ((0, 0xBE, 8), (0, 0x121, 1), (0, 0x2FF, 4), (1, 0x123, 8),
+                               (2, 0x180, 4), (2, 0x184, 8), (2, 0x320, 6), (2, 0x315, 5)):
+    changed = {**fp, bus: {**fp[bus], address: length}}
+    cp = CarInterface.get_params(CAR.CHEVROLET_VOLT, changed, [], True, False, False)
+    assert cp.dashcamOnly and not profiles_supported(cp)

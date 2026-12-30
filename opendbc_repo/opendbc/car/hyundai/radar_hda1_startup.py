@@ -5,7 +5,7 @@ import time
 from opendbc.can.parser import MAX_BAD_COUNTER
 from opendbc.car import Bus
 from opendbc.car.hyundai.canfd_owner import config_index
-from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified
+from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
 from opendbc.car.hyundai.ecu_startup import Outcome, stock_copy
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -69,18 +69,23 @@ class RadarHDA1Startup(ContinuousECUStartup):
       raise RuntimeError("Radar HDA-I finalization requires configured startup")
     if self.prepared_for(ci.CP):
       return
-    if self.outcome not in (Outcome.STOCK_UNTOUCHED, Outcome.STOCK_RESTORED) or not stock_qualified(ci.CP, marked_only=True):
+    long_aol = (self.outcome is Outcome.SENT_UNCONFIRMED and ci.CP.carFingerprint == CAR.KIA_SORENTO_HEV_4TH_GEN
+                and qualified_long(ci.CP, marked_only=True))
+    if not long_aol and (self.outcome not in (Outcome.STOCK_UNTOUCHED, Outcome.STOCK_RESTORED) or
+                         not stock_qualified(ci.CP, marked_only=True)):
       raise RuntimeError("Radar HDA-I startup does not admit this AOL configuration")
     expected: Any = deepcopy(self.prepared_cp)
     configs = expected.get("safetyConfigs", [])
     if (
       len(configs) != 1
       or configs[0]["safetyModel"] != "hyundaiCanfd"
-      or configs[0]["safetyParam"] not in (0, 2, 0x20, 0x22)
+      or configs[0]["safetyParam"] not in ((0x26,) if long_aol else (0, 2, 0x20, 0x22))
       or expected["alternativeExperience"] != 0
     ):
-      raise RuntimeError("Radar HDA-I prepared stock profile cannot be finalized")
+      raise RuntimeError("Radar HDA-I prepared profile cannot be finalized")
     configs[0]["safetyParam"] |= 0x800
+    if long_aol:
+      expected["alternativeExperience"] = 32
     if ci.CP.to_dict() != expected:
       raise RuntimeError("Radar HDA-I finalization changed unrelated CarParams")
     self.prepared_cp = expected

@@ -31,6 +31,21 @@ def is_handler(path):
   return path == MODULE_API or bool(re.fullmatch(re.escape(MODULE_API[:-3]) + r"_[0-9a-f]{64}[.]py", path))
 
 
+def vendor_module(path):
+  """Map a Python source under a release-declared extension to its import name."""
+  from openpilot.common.vendor_manifest import EXTENSIONS
+  repo, _, relative = path.partition("/")
+  if repo in EXTENSIONS and relative.startswith(repo.removesuffix("_repo") + "/") and relative.endswith(".py"):
+    parts = relative[:-3].split("/")
+    if all(part.isidentifier() and part.isascii() for part in parts):
+      return ".".join(parts).removesuffix(".__init__")
+  return None
+
+
+def device_library(path):
+  return vendor_module(path) is not None or (path.startswith("openpilot/starpilot/models/") and path.endswith(".py"))
+
+
 def supported(path, firmware):
   from openpilot.starpilot.software import zerog_policy as policy
   if policy.protected(path) or (path != MODULE_API and is_handler(path)):
@@ -42,7 +57,7 @@ def supported(path, firmware):
     return False
   if path.startswith(("opendbc_repo/opendbc/safety/", "panda/")):
     return firmware and (path == BOARD_MAIN or bool(re.fullmatch(r"opendbc_repo/opendbc/safety/(?:modes/[a-z0-9_]+|ignition)[.]h", path)))
-  if path == WEB_MANIFEST or media_file(path):
+  if path == WEB_MANIFEST or media_file(path) or vendor_module(path):
     return True
   if path.endswith("/aol_policy.h") and not firmware:
     return False
@@ -88,17 +103,64 @@ def check_replacement(path, original, proposed):
       raise ValueError("Keep ZeroG startup confirmation in manager")
 
 
+class InvalidHandler(ValueError):
+  def __init__(self, path):
+    super().__init__("Use a synchronous handle(action, data) function in module_api.py.")
+    self.path = path
+
+
+def check_handler_source(path, raw):
+  # Catch a plain definition in the catalog and before a full build. A decorator
+  # or a later assignment can replace the function, so leave those to preflight.
+  import ast
+  for node in reversed(ast.parse(raw).body):
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.decorator_list:
+      return
+    if node.name == "handle":
+      args = node.args
+      positional = len(args.posonlyargs) + len(args.args)
+      if (isinstance(node, ast.AsyncFunctionDef) or positional - len(args.defaults) > 2 or
+          (positional < 2 and not args.vararg) or None in args.kw_defaults):
+        raise InvalidHandler(path)
+      return
+
+
+def check_handler(path, handle):
+  # Check the exact call shape without triggering a module action during installation.
+  import inspect
+  if not callable(handle):
+    raise InvalidHandler(path)
+  for fn in (handle, handle.__call__):
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
+      raise InvalidHandler(path)
+  try:
+    inspect.signature(handle).bind("action", {})
+  except (TypeError, ValueError) as error:
+    raise InvalidHandler(path) from error
+
+
 def check_processes(processes, changed):
   # Import changed process entry points without starting the processes or connecting to the vehicle.
   entries = {p.module for p in processes if getattr(p, "module", None)}
   for path in changed:
+    vendor = vendor_module(path)
+    if vendor:
+      from importlib.util import find_spec
+      try:
+        spec = find_spec(vendor)
+      except (ImportError, ValueError) as exc:
+        raise ValueError("Wrong system package import for " + vendor) from exc
+      if spec is None or not spec.origin or Path(spec.origin).resolve() != Path.cwd() / path:
+        raise ValueError("Wrong system package import for " + vendor)
+      continue
     name = path.removesuffix(".py").replace("/", ".")
     if name in entries or controller(path) or is_handler(path):
       module = import_module(name)
       if Path(module.__file__).resolve() != Path.cwd() / path:
         raise ValueError("Wrong system package import for " + name)
-      entry = "handle" if is_handler(path) else "main"
-      if (name in entries or "/lib/" not in path) and not callable(getattr(module, entry, None)):
+      if is_handler(path):
+        check_handler(path, getattr(module, "handle", None))
+      elif (name in entries or "/lib/" not in path) and not callable(getattr(module, "main", None)):
         raise ValueError("Missing process entry point for " + name)
 
 

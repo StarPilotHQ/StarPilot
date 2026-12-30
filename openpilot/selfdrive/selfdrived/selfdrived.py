@@ -12,6 +12,7 @@ import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import log
 from opendbc.car.structs import car
+from opendbc.car.volkswagen.long_aol import mqb_long_owns_cruise
 from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
 from opendbc.car.hyundai.non_scc_aol import early_kona_ev_label_profile
@@ -45,6 +46,8 @@ from openpilot.starpilot.spot_monitor.preferences import read_preferences as rea
 from openpilot.starpilot.spot_monitor.warning_source import SpotWarningSource
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
+from openpilot.starpilot.car.honda.takeover_fallback import ALERT_TYPE as HONDA_ACC_FALLBACK, FallbackNotice
+from openpilot.starpilot.audio.speed_control_notice import ALERT_TYPE as SPEED_CONTROL_NOTICE, SpeedControlNotice
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
 from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState, EVENT_TYPE as FORCE_STOP_HOLD
@@ -392,6 +395,8 @@ class SelfdriveD:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     # Observational only. Do not cache this qualification for authority decisions.
 
+    self.honda_acc_fallback = FallbackNotice(self.CP)
+
     # Determine startup event
     self.startup_event = EventName.startup if build_metadata.standard_startup else EventName.startupMaster
     if HARDWARE.get_device_type() == 'mici':
@@ -530,10 +535,35 @@ class SelfdriveD:
         (CS.regenBraking and (not previous.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
 
+  def _mqb_cruise_matches_command(self, CS):
+    from openpilot.selfdrive.car.startup_panda import panda_identity_current
+    sm = self.sm
+    cc = sm['carControl']
+    if (not self.enabled or not self.active or cc.cruiseControl.cancel or not mqb_long_owns_cruise(self.CP, CS, cc) or
+        not self.conditional_car_state_valid or not sm.all_checks(['carControl', 'pandaStates'])):
+      return False
+
+    now = time.monotonic_ns()
+    if (not 0 < self.aol_car_state_log_ns <= now <= self.aol_car_state_log_ns + INTENT_MAX_AGE_NS or
+        not 0 < sm.logMonoTime['carControl'] <= now <= sm.logMonoTime['carControl'] + INTENT_MAX_AGE_NS or
+        not panda_identity_current(self)):
+      return False
+    pandas = sm['pandaStates']
+    if not pandas[-1].controlsAllowed or any(ps.faults or ps.safetyRxChecksInvalid or ps.heartbeatLost for ps in pandas):
+      return False
+    if not self.CP.alternativeExperience:
+      return True
+    axes = self.aol_axis_decision
+    if not (self.aol_replay and axes.native_acknowledged and axes.desired_longitudinal and axes.longitudinal_active):
+      return False
+    native = current_native(sm, self.CP, now_ns=now, axis_session_id=self.aol_session_id)
+    return bool(native is not None and native.requestedLongitudinal and native.longitudinalAllowed)
+
   def _update_cruise_mismatch_event(self, CS):
     # Check for mismatch between openpilot and car's PCM
     cruise_mismatch = (CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise) and
                        not getattr(self, 'kona_factory_pedal_override', False) and
+                       not (self.CP.brand == 'volkswagen' and self._mqb_cruise_matches_command(CS)) and
                        not volvo_c1_stock_acc_owns_cruise(self.CP.carFingerprint, self.CP.pcmCruise, self.enabled))
     self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
     if self.cruise_mismatch_counter > int(6. / DT_CTRL):
@@ -1683,6 +1713,20 @@ class SelfdriveD:
       speed_alert.alert_type = 'speedTooHigh/warning'
       speed_alert.event_type = 'aolSpeedPause'
       alerts.append(speed_alert)
+    if not hasattr(self, 'speed_control_notice'):
+      self.speed_control_notice = SpeedControlNotice()
+    notice = self.speed_control_notice.update(self.CP, enabled=self.enabled, steering=self.aol_axis_decision.lateral_active,
+                                              now_ns=now_ns)
+    if notice is not None:
+      alerts.append(notice)
+    else:
+      self.AM.alerts.pop(SPEED_CONTROL_NOTICE, None)
+    fallback_notice = getattr(self, 'honda_acc_fallback', None)
+    fallback_alert = fallback_notice.update(ready=self.initialized, now_ns=now_ns) if fallback_notice is not None else None
+    if fallback_alert is not None:
+      alerts.append(fallback_alert)
+    else:
+      self.AM.alerts.pop(HONDA_ACC_FALLBACK, None)
     if getattr(self, 'jetlink_link_lost', False):
       alerts.append(jetlink_lost_alert())
     if (self.CP.brand == 'ford' or getattr(self, 'hkg_angle_steering', False)) and CS.steeringPressed:
@@ -2047,8 +2091,20 @@ class SelfdriveD:
     non_scc_already_off = bool(user_disable and fresh_successor and decision.desired_lateral and
       not decision.desired_longitudinal and not decision.longitudinal_active and intent.allowedLatch and intent.lateralArmed and
       not intent.pauseLateral and self.factory_non_scc_cruise_already_off(CS, proof))
+    palisade_brake = False
+    if (fresh_successor and user_disable and self.CP.carFingerprint == 'HYUNDAI_PALISADE_2023' and
+        proof[6] and not proof[7] and decision.desired_lateral and not decision.desired_longitudinal and
+        intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral and CS.brakePressed and
+        now_ns - proof[2] <= SAFETY_MAX_AGE_NS and not getattr(self, 'car_state_queue_invalid', False)):
+      from opendbc.car.hyundai.blended_stock_aol import qualified_alpha
+      palisade_brake = (qualified_alpha(self.CP, marked_only=True) and self.CP.safetyConfigs[0].safetyParam == 0x2014 and
+        all(valid and sample.canValid and not sample.canTimeout and not sample.steerFaultTemporary and
+            not sample.steerFaultPermanent and not sample.steeringDisengage and not sample.accFaulted and
+            not sample.buttonEvents and sample.gearShifter == car.CarState.GearShifter.drive and
+            sample.cruiseState.available and not sample.cruiseState.enabled
+            for sample, valid in ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ()))))
     held_brake, held_gas = self.held_axis_override_wait(CS, proof, now_ns,
-      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off),
+      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off or palisade_brake),
       fresh_mqb_brake=fresh_mqb_brake)
     if non_scc_already_off:
       user_disable = any(event.userDisable and event.name != EventName.pcmDisable and
@@ -2075,6 +2131,10 @@ class SelfdriveD:
           (not decision.longitudinal_active or native.requestedLongitudinal and native.longitudinalAllowed) and
           (not self.events.contains(ET.SOFT_DISABLE) or
            fresh_ordinary_lag_continuation(self, CS, intent, native, now_ns))):
+        if palisade_brake and held_brake and now_ns - int(self.sm.logMonoTime['carControl']) > INTENT_MAX_AGE_NS:
+          # Keep intent only until controls publishes a fresh sample after the gap.
+          self.aol_axis_decision = AxisDecision(desired_lateral=True, native_acknowledged=True)
+          return True
         # The old lease still expires at consumers. A newly validated source
         # supplies its own permission without restoring a disengaged state.
         return False
@@ -2473,8 +2533,11 @@ class SelfdriveD:
     from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_long_withdrawal
     preap_pedal = preap_long_withdrawal(self.CP)
     from opendbc.car.gm.values import is_bolt_euv_longitudinal
+    from opendbc.car.honda.canfd_longitudinal import qualified as honda_canfd_long_qualified
     # The regen paddle can drop native LONG while the driver is already steering.
+    # So can the brake on the Accord 11G: panda reads the pedal a frame before Card publishes it.
     steering_override_allowed = (ordinary_ford or toyota_longitudinal or is_bolt_euv_longitudinal(self.CP) or
+                                 honda_canfd_long_qualified(self.CP) or
                                  self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))

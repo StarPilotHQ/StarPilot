@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from openpilot.starpilot.analytics.runtime import AnalyticsWorker
+from openpilot.starpilot.galaxy.live_drives import LiveDriveRecorder, read_live
 
 
 def jetlink(record):
@@ -387,3 +388,72 @@ def test_real_worker_metadata_reports_product_major_independently_of_branch(orig
   if host is not None:
     metrics['update_host'] = host
   assert factory.call_args.kwargs['metadata']['metrics'] == metrics
+
+
+def drive(obj, source, clock, seconds):
+  for _ in range(round(seconds * 10)):
+    clock[0] += .1
+    source.logMonoTime.update({name: int(clock[0] * 1e9) for name in ('deviceState', 'carState', 'carControl', 'selfdriveState')})
+    obj.poll_once()
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_drive_distance_is_saved_while_driving_and_continues_after_a_restart(tmp_path, interrupted):
+  route, path = '0000002a--0123456789', tmp_path / 'live-drives.json'
+  current = {'route': '00000029--0123456789'}  # The previous name can remain for a moment.
+  obj, values, source, clock, _ = worker()
+  obj.live_drive = LiveDriveRecorder(path, lambda: current['route'])
+  source.data['deviceState'].started = True
+  values['IsOffroad'] = False
+  drive(obj, source, clock, 2)
+  assert not path.exists()
+  current['route'] = route
+  drive(obj, source, clock, 58.5)
+  assert abs(read_live(path)[route]['distanceMeters'] - 600) < 5  # Saved before the drive ends.
+  source.data['selfdriveState'].enabled = True
+  drive(obj, source, clock, 59.5)
+  if interrupted:
+    drive(obj, source, clock, .2)  # Lose the worker after a checkpoint, without a shutdown callback.
+  else:
+    obj.record_drive(False, clock[0], 0.)
+
+  obj.live_drive = LiveDriveRecorder(path, lambda: current['route'])
+  drive(obj, source, clock, 60)
+  source.data['deviceState'].started = False
+  drive(obj, source, clock, .2)
+  saved = read_live(path)
+  assert list(saved) == [route]
+  assert abs(saved[route]['distanceMeters'] - 1800) < 5
+  assert abs(saved[route]['durationSeconds'] - 180) < 1
+  assert abs(saved[route]['engagedSeconds'] - 119.5) < 1
+  assert abs(saved[route]['aolSeconds'] - 60.5) < 1
+
+
+def test_drive_recorder_failure_never_stops_usage_counting():
+  obj, values, source, clock, _ = worker()
+  obj.live_drive = Mock()
+  obj.live_drive.update.side_effect = OSError
+  source.data['deviceState'].started = True
+  values['IsOffroad'] = False
+  drive(obj, source, clock, 1)
+  assert obj.counters['meters'] > 9
+
+
+def test_checkpoints_leave_parked_history_untouched(tmp_path):
+  path = tmp_path / 'live-drives.json'
+  route = '00000025--0123456789'
+  recorder = LiveDriveRecorder(path, lambda: route)
+  def sample(now, started=True):
+    recorder.update(started=started, now=now, wall=1000 + now, elapsed=float(started), speed=10., enabled=True, lateral=True)
+
+  sample(0)
+  sample(10, False)
+  archive = path.read_bytes()
+  route = '00000026--0123456789'
+  sample(20)
+  sample(80)
+  assert path.read_bytes() == archive
+  assert len(read_live(path)) == 2
+  sample(81, False)
+  assert len(read_live(path)) == 2
+  assert not path.with_suffix('.pending').exists()

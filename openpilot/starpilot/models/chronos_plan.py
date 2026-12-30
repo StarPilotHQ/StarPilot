@@ -24,6 +24,7 @@ MAGIC = b"SPTGPLN1"
 METADATA_TYPES = ("slice", "tuple", "list", "dict", "set", "frozenset", "complex")
 CHRONOS_FORMAT = "sunny_chronos_qcom_v1"
 ROAD_CONTEXT_FORMAT = "sunny_road_context_qcom_v1"
+PLAN_FORMAT = "sunny_plan_qcom_v1"
 STANDARD_WARP_SHA256 = (
   "d776c72125156b5dd3eb59768409401e28c8a52a3a619cd3b9f02c10a156fda6",
   "580fadf61ded34b4b19f0ba1f5e4b61c0ea489ca34a0952ccf2878593e3f68c4",

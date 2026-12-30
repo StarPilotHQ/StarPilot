@@ -125,3 +125,34 @@ def test_backend_refuses_route_collision(tmp_path, monkeypatch):
   with pytest.raises(RuntimeError, match='conflicts'):
     worker.Backend().start({**PAYLOAD, 'peer': PEER}, [{'dst': '198.19.0.0/24', 'dev': 'wlan0'}])
   assert not (tmp_path / 'owned').exists()
+
+
+def test_pan_handoff_and_android_byte_attribution(tmp_path, monkeypatch):
+  from openpilot.starpilot.galaxy import companion
+  pan_status = tmp_path / 'pan.json'
+  android_status = tmp_path / 'android.json'
+  owner = CompanionRegistry(tmp_path / 'settings', tmp_path / 'lease', android_status, clock=lambda: 100)
+  owner.heartbeat(PAYLOAD, PEER)
+
+  # Verified PAN active -> phone_uplink_active() is True, but Android snapshot does NOT report active or steal bytes
+  atomic_json(pan_status, {'carryingDefault': True, 'internetOk': True, 'interface': 'bnep0', 'updated': 99})
+  monkeypatch.setattr(companion, 'STATUS_PATH', android_status)
+  monkeypatch.setattr(companion, 'pan_uplink_active', lambda clock=companion.time.monotonic: pan_status.exists() and
+                      json.loads(pan_status.read_text()).get('internetOk', False))
+  assert phone_uplink_active(clock=lambda: 100) is True
+  snap = owner.snapshot()
+  assert snap['active'] is False
+  assert snap['bytes'] == 100
+
+  # other_internet includes verified bnep0 and excludes aa0 or unhealthy bnep0
+  routes = [{'dst': 'default', 'dev': 'aa0'}, {'dst': 'default', 'dev': 'bnep0'}, {'dst': 'default', 'dev': 'spuplink0'}]
+  seen = []
+  assert other_internet(routes, lambda iface: seen.append(iface) or True, pan_status_path=pan_status) is True
+  assert seen == ['bnep0']
+
+  # Unhealthy PAN (e.g. iPhone lost cellular) is skipped so Android takes over immediately
+  atomic_json(pan_status, {'carryingDefault': False, 'internetOk': False, 'interface': 'bnep0', 'updated': 99})
+  with monkeypatch.context() as m:
+    from openpilot.starpilot.galaxy import companion_uplink_worker as worker
+    m.setattr(worker, 'pan_interface_unhealthy', lambda iface, path=None: iface == 'bnep0')
+    assert other_internet(routes, lambda _iface: True, pan_status_path=pan_status) is False

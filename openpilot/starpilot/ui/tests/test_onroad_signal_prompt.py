@@ -139,7 +139,7 @@ def chimes(publisher):
 
 def test_chimes_follow_the_maneuver_and_advanced_time_to_turn(route, chimes):
   _, car, nav, prompt = route
-  assert chimes(prompt()) == AudibleAlert.engage
+  assert chimes(prompt()) == AudibleAlert.prompt
   assert chimes(prompt()) == AudibleAlert.none
   car.leftBlinker = True
   assert chimes(prompt()) == AudibleAlert.none
@@ -155,16 +155,16 @@ def test_chimes_follow_the_maneuver_and_advanced_time_to_turn(route, chimes):
   nav.frameMonoTime = NOW
   assert chimes(prompt()) == AudibleAlert.none
   nav.instruction.remainingDistanceMeters = 4000.  # another junction, same road name and direction
-  assert chimes(prompt()) == AudibleAlert.engage
+  assert chimes(prompt()) == AudibleAlert.prompt
 
 
 def test_lane_and_turn_are_separate_prompts_and_empty_or_stale_is_silent(chimes):
   lane, turn = road('laneRight').signal_prompt, road('autoRight').signal_prompt
   assert chimes(road('').signal_prompt) == AudibleAlert.none
   assert chimes(lane, age=1_000_000_000) == AudibleAlert.none
-  assert chimes(lane) == AudibleAlert.engage
+  assert chimes(lane) == AudibleAlert.prompt
   assert chimes(replace(lane, distance_m=5.)) == AudibleAlert.none
-  assert chimes(turn) == AudibleAlert.engage
+  assert chimes(turn) == AudibleAlert.prompt
   assert chimes(lane) == AudibleAlert.none
   assert chimes(turn) == AudibleAlert.none
   late = replace(turn, maneuver_key=('b',), turn_imminent=True)
@@ -194,8 +194,10 @@ def test_soundd_keeps_native_priority_and_uses_only_one_shot_sounds(route, tmp_p
     sound.get_audible_alert(sm)
     assert sound.current_alert == AudibleAlert.warningImmediate
     sm['selfdriveState'].alertSound = 'none'
-    for alert in (AudibleAlert.engage, AudibleAlert.prompt):
-      publisher.update(replace(prompt(), turn_imminent=alert == AudibleAlert.prompt), NOW)
+    alert = AudibleAlert.prompt
+    assert sound_list[alert][0] == 'warning.wav'
+    for imminent in (False, True):
+      publisher.update(replace(prompt(), turn_imminent=imminent), NOW)
       sound.get_audible_alert(sm)
       assert sound.current_alert == alert and sound_list[alert][1] == 1
       assert sound.alert_volume_key(alert) == 'PromptVolume'

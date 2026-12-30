@@ -337,6 +337,8 @@ export const LogHelp = {
         <WikiHelp path="/logs/help" />
       </header>
 
+      <p class="gx-note">Using ZeroG? If the problem goes away after you disable a module and restart while parked, open <a class="gx-link" href="#/zerog">ZeroG → Installed</a> and tap <strong>Report a problem</strong> on that module. Report safety concerns to StarPilot right away. Don’t try to recreate them on the road.</p>
+
       <div class="gx-log-help__tabs gx-segmented gx-segmented--cards" role="tablist" aria-label="Log report type">
         <button v-for="item in topics" :key="item.id" type="button" role="tab"
           class="gx-card gx-log-help__tab"

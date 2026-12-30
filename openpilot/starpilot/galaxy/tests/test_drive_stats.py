@@ -12,6 +12,7 @@ from unittest import mock
 
 from openpilot.starpilot.galaxy import drive_stats
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner, MAX_CACHED_ROUTES
+from openpilot.starpilot.galaxy.live_drives import FILE_NAME, write_live
 
 NOW = datetime(2026, 9, 27, 12, tzinfo=UTC).timestamp()
 
@@ -790,6 +791,61 @@ class DriveStatsTest(unittest.TestCase):
       bounded._bound()
       self.assertEqual(len(bounded._records), MAX_CACHED_ROUTES)
       self.assertTrue(bounded._truncated)
+
+  def live(self, distance=5000.0, **changes):
+    drive = {'distanceMeters': distance, 'durationSeconds': 300.0, 'engagedSeconds': 120.0, 'aolSeconds': 60.0,
+             'startTime': NOW - 300, 'endTime': NOW, 'model': 'Live Model', **changes}
+    return drive
+
+  def test_live_count_keeps_a_drive_whose_recordings_were_deleted(self):
+    self.history.routes.clear()
+    name = '00000025--0123456789'
+    write_live(self.store.with_name(FILE_NAME), {name: self.live()})
+    owner = self.owner(permitted=lambda: False)
+    data = owner.snapshot()
+    self.assertEqual((data['totals']['drives'], data['totals']['distanceMeters']), (1, 5000))
+    self.assertEqual(data['week']['distanceMeters'], 5000)
+    self.assertEqual(data['lastDrive']['routeId'], name)
+    self.assertEqual(data['lastDrive']['engagedPercent'], 40)
+    self.assertEqual(owner.last_drive()['lastDrive']['routeId'], name)
+    self.assertIsNone(data['lastDrive']['distractedMoments'])
+    self.assertNotIn('sourceSignature', data['lastDrive'])
+    with mock.patch.object(drive_stats, 'read_live', side_effect=AssertionError):
+      self.assertEqual(owner.last_drive()['lastDrive']['routeId'], name)
+    write_live(self.store.with_name(FILE_NAME), {name: self.live(6000)})
+    self.assertEqual(owner.last_drive()['lastDrive']['distanceMeters'], 6000)
+    write_live(self.store.with_name(FILE_NAME), {name: self.live()})
+    owner.ignore(name, True, lambda: True)
+    self.assertIsNone(owner.last_drive()['lastDrive'])
+    restarted = self.owner(permitted=lambda: False)
+    self.assertFalse(restarted.snapshot()['coverage']['cacheCorrupt'])
+    self.assertEqual(restarted.snapshot()['totals']['drives'], 0)
+    self.assertEqual(restarted.ignore(name, False, lambda: True)['totals']['distanceMeters'], 5000)
+
+  def test_live_count_replaces_only_incomplete_recording_analysis(self):
+    whole, short, unreadable = '00000026--0123456789', '00000027--0123456789', '00000028--0123456789'
+    owner = self.owner(permitted=lambda: False)
+    for name, distance in ((whole, 4950.0), (short, 1000.0)):
+      owner._records[name] = dict(analyzed(self.root, route(name), lambda: True), distanceMeters=distance,
+                                  ignored=False, sourceSignature='recording')
+    owner._records[unreadable] = dict.fromkeys(('startTime', 'endTime', 'distanceMeters', 'durationSeconds', 'engagedSeconds'))
+    owner._records[unreadable].update(routeId=unreadable, complete=False, ignored=False, segmentCount=0, sourceSignature='recording')
+    write_live(self.store.with_name(FILE_NAME), {name: self.live() for name in (whole, short, unreadable)})
+    data = owner.snapshot()
+    self.assertEqual(data['totals']['distanceMeters'], 4950 + 5000 + 5000)
+    self.assertEqual(data['totals']['drives'], 3)
+    self.assertEqual({drive['routeId']: drive['model'] for drive in data['recentDrives']},
+                     {whole: 'Test Model', short: 'Live Model', unreadable: 'Live Model'})
+    self.assertEqual({row['id']: row['value'] for row in data['records']}['cleanDriveStreak'], 1)
+
+  def test_invalid_live_file_never_hides_recorded_drives(self):
+    owner = self.owner()
+    owner._run()
+    path = self.store.with_name(FILE_NAME)
+    for raw in ('{', '[]', '{"version":2,"drives":{}}', '{"version":1,"drives":{"../x":{}}}',
+                '{"version":1,"drives":{"00000025--0123456789":{"distanceMeters":NaN}}}'):
+      path.write_text(raw)
+      self.assertEqual(owner.snapshot()['totals']['distanceMeters'], 1000)
 
 
 if __name__ == '__main__':

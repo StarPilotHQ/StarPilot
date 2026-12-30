@@ -280,3 +280,36 @@ class TestBluetoothCompact(unittest.TestCase):
     touch.press(45, 75, paired)
     touch.release(45, 75, paired)
     self.assertEqual(emitted[-1].destination.destination, Destination.DEVELOPER)
+
+  def test_paired_phone_device_page_exposes_bluetooth_hotspot_controls(self):
+    class Button:
+      def __init__(self, label, subtitle="", *args, **kwargs):
+        self.label, self.subtitle, self.click = label, subtitle, None
+      def set_click_callback(self, callback):
+        self.click = callback
+      def set_enabled(self, callback):
+        self.enabled = callback
+
+    page = BluetoothCompact.__new__(BluetoothCompact)
+    page.icon = object()
+    page.pending = None
+    page.queued = None
+    page.operation = ""
+    page.return_to_root = False
+    page.device_page = None
+    page.device_address = None
+    page.status = {
+      "available": True, "parked": True, "powered": True,
+      "devices": [{"address": "AA:BB:CC:DD:EE:FF", "name": "Pat iPhone", "paired": True, "connected": True, "phone": True}],
+      "pan": {"version": 1, "enabled": True, "address": "AA:BB:CC:DD:EE:FF", "state": "error", "errorCode": "hotspot_unavailable"},
+    }
+    device_page = NS(_scroller=NS(items=[]))
+    device_page._scroller.add_widgets = device_page._scroller.items.extend
+    with patch("openpilot.starpilot.ui.bluetooth_compact.BigButton", Button), \
+         patch("openpilot.starpilot.ui.bluetooth_compact.GreyBigButton", Button), \
+         patch("openpilot.starpilot.ui.bluetooth_compact.NavScroller", return_value=device_page), \
+         patch("openpilot.starpilot.ui.bluetooth_compact.gui_app.push_widget"):
+      page._open_device("AA:BB:CC:DD:EE:FF")
+    labels = [(item.label, item.subtitle) for item in device_page._scroller.items]
+    self.assertIn(("use bluetooth hotspot", "hotspot unavailable"), labels)
+    self.assertIn(("retry hotspot", "reconnect personal hotspot"), labels)

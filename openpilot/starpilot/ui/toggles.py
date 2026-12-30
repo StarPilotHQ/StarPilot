@@ -13,7 +13,6 @@ from openpilot.starpilot.ui.toggles_state import Personality, ToggleKey, Toggles
 
 
 ROWS = (("Enable openpilot", "chffr_wheel.png", "enabled"),
-        ("Safe Mode", "warning.png", "safe_mode"),
         ("Disengage on Accelerator Pedal", "disengage_on_accelerator.png", "disengage_accelerator"),
         ("Driving Personality", "speed_limit.png", "personality"),
         ("Enable Lane Departure Warnings", "warning.png", "lane_departure"),

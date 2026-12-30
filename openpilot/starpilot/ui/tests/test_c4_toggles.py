@@ -18,33 +18,6 @@ from openpilot.selfdrive.ui.mici.widgets import button
 from openpilot.system.ui.lib.application import gui_app, MousePos
 
 
-class TestC4SafeMode(unittest.TestCase):
-  def test_safe_mode_preserves_legacy_choice_and_relaxes_personality(self):
-    with tempfile.TemporaryDirectory() as directory:
-      params = Params(directory)
-      params.put_bool("SafeMode", True, block=True)
-      params.put_bool("ExperimentalMode", True, block=True)
-      params.put("LongitudinalPersonality", 0, block=True)
-      panel = toggles.TogglesLayoutMici.__new__(toggles.TogglesLayoutMici)
-      panel._safe_mode_btn = Mock()
-      panel._experimental_btn = Mock()
-      panel._personality_toggle = Mock()
-      panel._metric_toggle = Mock()
-      panel._initial_cruise_speed = Mock(spec=toggles.InitialCruiseSpeedButton)
-      self.enterContext(patch.object(panel, "_slc_offsets", NS(_raw=lambda _key: b"0"), create=True))
-      toggles_to_refresh = (("SafeMode", panel._safe_mode_btn), ("ExperimentalMode", panel._experimental_btn))
-      self.enterContext(patch.object(panel, "_refresh_toggles", toggles_to_refresh, create=True))
-      fake_ui = NS(params=params, CP=None, update_params=Mock())
-      with patch.object(toggles, "ui_state", fake_ui):
-        panel._update_toggles()
-      panel._initial_cruise_speed.refresh.assert_called_once_with()
-      self.assertTrue(params.get_bool("ExperimentalMode"))
-      self.assertEqual(params.get("LongitudinalPersonality"), 2)
-      panel._experimental_btn.set_enabled.assert_not_called()
-      panel._personality_toggle.set_enabled.assert_called_once_with(False)
-      panel._personality_toggle.set_value.assert_called_once_with("relaxed")
-
-
 class TestC4Toggles(unittest.TestCase):
   def setUp(self):
     directory = tempfile.TemporaryDirectory()
@@ -61,6 +34,15 @@ class TestC4Toggles(unittest.TestCase):
     self.enterContext(patch.object(gui_app, "texture", return_value=NS(width=64, height=64)))
     self.panel = toggles.TogglesLayoutMici()
     self.audio = next(item for key, item in self.panel._refresh_toggles if key == "RecordAudio")
+
+  def test_no_legacy_safe_mode_or_personality_override(self):
+    self.assertNotIn("SafeMode", dict(self.panel._refresh_toggles))
+    self.params.put_bool("SafeMode", True, block=True)
+    self.params.put_bool("ExperimentalMode", True, block=True)
+    self.params.put("LongitudinalPersonality", 0, block=True)
+    self.panel._update_toggles()
+    self.assertTrue(self.params.get_bool("ExperimentalMode"))
+    self.assertEqual(self.params.get("LongitudinalPersonality"), 0)
 
   def test_accelerator_toggle_saves_shared_param_without_restart(self):
     accelerator = dict(self.panel._refresh_toggles)["DisengageOnAccelerator"]

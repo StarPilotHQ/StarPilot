@@ -80,13 +80,13 @@ export const StarBoardPreview = {
 }
 
 const PAGE_SIZE = 24
-const BUILD_ACTIONS = new Set(["install", "enable", "disable", "uninstall", "rebuild", "restore", "reset", "disableBlocked", "setting"])
+const BUILD_ACTIONS = new Set(["apply", "isolate", "install", "enable", "disable", "uninstall", "rebuild", "restore", "reset", "disableBlocked", "setting"])
 
 export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview, ModulePanels },
   props: { unauthorized: Function, settingsOnly: Boolean },
-  data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", selected: "", pending: null,
-    buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
+  data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", category: "", showCategories: false, selected: "", pending: null,
+    setupName: "", collection: "", queue: [], buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
     installedByKey() { return new Map(this.state.installed.map(item => [this.key(item), item])) },
@@ -116,10 +116,21 @@ export const ZeroGPage = {
       const { compare } = new Intl.Collator(undefined, { numeric: true })
       return [...items].sort((a, b) => compare(a.name, b.name))
     },
-    rows() {
+    matches() {
       const query = this.search.trim().toLowerCase()
       return this.sorted.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || this.typeName(p) === this.filter) &&
-        (!query || [p.name, p.id, p.author, this.sourceLabel(p), p.description, ...p.vehicles].join(" ").toLowerCase().includes(query)))
+        (!query || [p.name, p.id, p.author, this.sourceLabel(p), p.description, ...p.vehicles, ...(p.categories || [])].join(" ").toLowerCase().includes(query)))
+    },
+    categories() {
+      const counts = new Map()
+      if (this.category) counts.set(this.category, 0)
+      for (const p of this.matches) {
+        for (const name of p.categories || []) counts.set(name, (counts.get(name) || 0) + 1)
+      }
+      return Array.from(counts).sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
+    },
+    rows() {
+      return this.category ? this.matches.filter(p => p.categories?.includes(this.category)) : this.matches
     },
     duplicates() {
       const seen = new Set()
@@ -143,12 +154,31 @@ export const ZeroGPage = {
       })
     },
     currentSource() { return this.sourceById.get(this.current?.source) },
+    queuedKeys() { return new Set(this.queue.map(item => this.key(item))) },
+    eligibleUpdates() {
+      return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.available(p) && !p.providerRevision)
+    },
+    isolated() {
+      const ids = new Set((this.state.isolate || []).map(pair => pair.join("/")))
+      return this.state.installed.filter(p => ids.has(this.key(p)))
+    },
+    approved() {
+      return (this.pending?.review || [this.pending]).every(p => p && (!p.access || p.trusted) &&
+        (!(p.port || p.restore) || p.approved) && (!(p.beta || p.experimental) || p.risk))
+    },
+    radarReport() {
+      const pkg = this.current && this.installed(this.current)
+      return pkg?.enabled && pkg.manifest === this.current.manifest ? pkg.radarReport : null
+    },
     current() { return this.rows.find(p => this.key(p) === this.selected) },
     locked() { return this.stale || !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
   mounted() { this.run() },
   beforeUnmount() { this.controller.abort() },
   methods: {
+    accessLabel(extension) {
+      return extension.access.map(key => key === "head_pose" ? "Head position and rotation (read-only)" : key).join(", ") || "No optional APIs"
+    },
     settingRows(pkg) {
       return (pkg.settings || []).map(s => {
         const value = pkg.settingValues[s.id]
@@ -156,20 +186,22 @@ export const ZeroGPage = {
           label: s.label, value, reason: s.description, available: true, action: true, choices: s.choices,
           minimum: s.min, maximum: s.max, step: s.step,
         }
-        return { ...row, id: s.id, defaultValue: s.type === "toggle" ? (s.default ? "On" : "Off") : s.default }
+        return { ...row, id: s.id, type: s.type, description: s.description, defaultValue: s.type === "toggle" ? (s.default ? "On" : "Off") : s.default }
       })
     },
     async saveSetting(pkg, index, value) {
       if (this.locked) return false
       const s = pkg.settings[index]
       const next = s.type === "toggle" ? value === "On" : s.type === "slider" ? Number(value) : value
-      await this.run("setting", { source: pkg.source, id: pkg.id, key: s.id, value: next })
-      return !this.error && this.installed(pkg)?.settingValues?.[s.id] === next
+      await this.run(s.type === "secret" ? "secret" : "setting", { source: pkg.source, id: pkg.id, key: s.id, value: next })
+      return !this.error && (s.type === "secret" || this.installed(pkg)?.settingValues?.[s.id] === next)
     },
     relations(pkg) {
       const installed = this.state.installed.filter(p => p.source === pkg.source && p.enabled && p.kind !== "Source")
       return [...Object.entries(pkg.depends || {}).map(([id, version]) => ({
-        id, label: id + " " + version, ok: installed.some(p => p.id === id && p.version === version), type: "Requires",
+        id, label: id + " " + version, ok: pkg.matched?.includes(id), type: "Requires",
+      })), ...Object.entries(pkg.optionalDepends || {}).map(([id, version]) => ({
+        id, label: id + " " + version, ok: pkg.matched?.includes(id), type: "Optional",
       })), ...(pkg.conflicts || []).map(id => ({
         id, label: id, ok: !installed.some(p => p.id === id), type: "Conflicts with",
       }))]
@@ -180,6 +212,17 @@ export const ZeroGPage = {
     preview(p) {
       const installed = this.installed(p)
       return installed?.starboard && installed.version === p.version ? installed : p
+    },
+    projectLink(p) {
+      const { host, project } = this.sourceById.get(p.source) || {}
+      if (!project || !["github", "gitlab"].includes(host)) return ""
+      return "https://" + host + ".com/" + project.split("/").map(encodeURIComponent).join("/")
+    },
+    issueTracker(p) {
+      const source = this.sourceById.get(p.source)
+      const repo = this.projectLink(p)
+      if (!repo || !(source.issuesEnabled ?? p.issues)) return ""
+      return repo + (source.host === "github" ? "/issues" : "/-/issues")
     },
     sourceLabel(p) {
       const source = this.sourceById.get(p.source)
@@ -204,6 +247,11 @@ export const ZeroGPage = {
       this.shareLink = this.message = this.sourceFilter = this.search = this.selected = ""
       this.tab = tab
       this.filter = "All"
+      this.chooseCategory("")
+    },
+    chooseCategory(name) {
+      this.category = name
+      this.showCategories = false
       this.limit = PAGE_SIZE
     },
     details(p) {
@@ -215,9 +263,19 @@ export const ZeroGPage = {
       this.selected = this.shareLink = ""
       this.$nextTick(() => this.$refs.tiles?.find(el => el.dataset.key === key)?.focus())
     },
-    typeName(p) { return p.port?.extension ? "Extension" : p.port?.hooks ? "Hooks" : p.port?.radar ? "Radar" : p.port?.system ? "System" : p.kind },
+    typeName(p) {
+      const ext = p.port?.extension
+      if (p.port?.system) return "System"
+      if (p.port?.radar) return "Radar"
+      if (p.port?.hooks || ext?.bindings) return "Hooks"
+      if (ext?.views?.length) return ext.views.some(v => ["home", "road"].includes(v.surface)) ? "Widget" : "Dashboard"
+      if (ext?.service) return "Service"
+      if (ext?.exports) return "Library"
+      return ext ? "Extension" : p.kind
+    },
     icon(p) {
-      if (p.port?.system) return "bi-cpu"
+      const glyph = { System: "cpu", Radar: "broadcast", Hooks: "braces", Widget: "grid", Service: "activity", Library: "bookshelf", Dashboard: "columns-gap" }
+      if (glyph[this.typeName(p)]) return "bi-" + glyph[this.typeName(p)]
       return { Sound: "bi-soundwave", Port: "bi-car-front", Vehicle: "bi-car-front", Theme: "bi-palette",
         Source: "bi-code-slash", Bundle: "bi-boxes" }[p.kind] || "bi-box-seam"
     },
@@ -247,13 +305,56 @@ export const ZeroGPage = {
       this.selected = this.key(pkg)
       return true
     },
+    reviewChanges(packages) {
+      return this.run("plan", { requests: packages.map(({ source, id }) => ({ source, id })) })
+    },
+    toggleQueue(pkg) {
+      const key = this.key(pkg)
+      if (this.queuedKeys.has(key)) this.queue = this.queue.filter(p => this.key(p) !== key)
+      else if (this.queue.length >= 64) this.error = "Review up to 64 packages at a time."
+      else this.queue.push({ source: pkg.source, id: pkg.id, manifest: pkg.manifest, name: pkg.name, version: pkg.version })
+    },
+    reviewQueue() {
+      const available = new Map(this.packages.map(p => [this.key(p), p]))
+      const changed = this.queue.find(p => available.get(this.key(p))?.manifest !== p.manifest)
+      if (changed) {
+        this.error = changed.name + " changed or was removed. Remove it from the queue and check the source again."
+        return
+      }
+      return this.reviewChanges(this.queue)
+    },
+    shareSetup() {
+      const packages = []
+      for (const item of this.state.installed) {
+        if (!item.enabled || item.kind === "Source") continue
+        const source = this.sourceById.get(item.source)
+        if (!source?.project || source.private || source.host === "local") continue
+        packages.push([this.sourceLabel(item), item.id, item.manifest])
+      }
+      if (!packages.length) { this.error = "No enabled public packages to share."; return }
+      this.collection = JSON.stringify({ zerog: 1, packages })
+    },
+    openCollection(ref) {
+      try {
+        const data = JSON.parse(ref)
+        if (data.zerog !== 1 || !data.packages.length || data.packages.length > 64) throw new Error()
+        const selected = data.packages.map(([source, id, manifest]) => this.packages.find(p =>
+          this.sourceLabel(p) === source && p.id === id && p.manifest === manifest))
+        if (selected.some(p => !p)) {
+          this.error = "Add the listed sources first and check the exact versions. Nothing was installed."
+          return
+        }
+        return this.reviewChanges(selected)
+      } catch { this.error = "Invalid ZeroG collection." }
+    },
     find() {
       const ref = this.refText.trim()
+      if (!this.privateRepo && ref.startsWith("{")) return this.openCollection(ref)
       if (this.privateRepo) {
         if (!this.state.local || !this.$refs.pat) return
         const token = this.$refs.pat.value.trim()
         this.$refs.pat.value = ""
-        if (ref.includes("#zerog=")) { this.error = "Enter the private repo as owner/repo@branch."; return }
+        if (ref.includes("#zerog=")) { this.error = "Enter the private repo as owner/repo or owner/repo@branch."; return }
         return this.run("inspect", {host: this.host, ref, token})
       }
       if (!ref.includes("#zerog=")) return this.run("inspect", {host: this.host, ref})
@@ -265,8 +366,12 @@ export const ZeroGPage = {
       } catch { this.error = "Invalid ZeroG branch." }
     },
     request(action, p) {
+      if (action === "install" && !(p.providerRevision && p.port)) return this.reviewChanges([p])
+      if (action === "disable") return this.run(action, { source: p.source, id: p.id })
+      this.pending = this.proposal(action, p)
+    },
+    proposal(action, p) {
       const args = { source: p.source, id: p.id }
-      if (action === "disable") return this.run(action, args)
       if (action === "disableBlocked") args.target = this.state.blocked.target
       const pkg = action === "enable" ? this.installed(p) : p
       const source = this.sourceById.get(pkg.source)
@@ -282,7 +387,7 @@ export const ZeroGPage = {
         !pkg.testedOn.includes(this.state.starpilotVersion)
       const peers = pkg.kind === "Port" && (action === "enable" || this.installed(pkg)?.enabled !== false)
         ? this.state.installed.filter(i => i.kind === "Port" && i.enabled && this.key(i) !== this.key(pkg)).map(i => i.name) : []
-      this.pending = { action: configure ? "configure" : action, args, access, beta, experimental, peers, testedOn: unlisted ? pkg.testedOn : null,
+      return { action: configure ? "configure" : action, args, access, beta, experimental, peers, testedOn: unlisted ? pkg.testedOn : null,
         extension: access && pkg.port?.extension, port: access && pkg.port ? pkg.manifest : null, system: !!access && !!pkg.port?.system, hooks: !!access && !!pkg.port?.hooks,
         firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: configure ? "Switch to Konik?" : question + (pkg.name ? " " + pkg.name : "") + "?",
         message: configure ? "New recordings will go to Konik after reboot. Previous recordings stay with their original provider. Reboot while parked, then return to finish installing " + pkg.name + "." :
@@ -299,22 +404,22 @@ export const ZeroGPage = {
           (point.firmware ? "This includes Panda firmware. Keep the vehicle off and power connected." : ""),
         restore: point, approved: false }
     },
+    approvalFor(p) {
+      const args = { ...p.args }
+      if (p.access) args.trust = p.access.trust
+      if (p.port) {
+        args.port = p.port
+        if (p.extension) args.extension = p.port
+        if (p.hooks) args.hooks = p.port
+        if (p.system) args.system = p.port
+      }
+      if (p.beta || p.experimental) Object.assign(args, { beta: !!p.beta, experimental: !!p.experimental })
+      return args
+    },
     confirm() {
-      const { action, args, access, trusted } = this.pending
-      if ((access && !trusted) || (this.pending.restore && !this.pending.approved)) return
-      if (this.pending.port) {
-        if (!this.pending.approved) return
-        args.port = this.pending.port
-        if (this.pending.extension) args.extension = this.pending.port
-        if (this.pending.hooks) args.hooks = this.pending.port
-        if (this.pending.system) args.system = this.pending.port
-      }
-      if (this.pending.beta || this.pending.experimental) {
-        if (!this.pending.risk) return
-        args.beta = !!this.pending.beta
-        args.experimental = !!this.pending.experimental
-      }
-      this.run(action, access ? { ...args, trust: access.trust } : args)
+      if (!this.approved) return
+      const { action, args, review } = this.pending
+      this.run(action, review ? { ...args, approvals: review.map(p => this.approvalFor(p)) } : this.approvalFor(this.pending))
     },
     async requestState(action, args) {
       // Source downloads have a 35 s budget. A native build can take 15 minutes after downloading.
@@ -341,7 +446,7 @@ export const ZeroGPage = {
         (action === "disable" && this.installed(args)?.kind === "Port")
       this.pending = null
       this.busy = action || "loading"
-      this.buildingSystem = !!args.system || (portChange && this.state.installed.some(i => i.enabled && i.port?.system))
+      this.buildingSystem = !!args.system || !!args.approvals?.some(p => p.system) || (portChange && this.state.installed.some(i => i.enabled && i.port?.system))
       this.error = this.message = ""
       try {
         if (action === "refreshAll") {
@@ -354,9 +459,10 @@ export const ZeroGPage = {
               const data = source.default ? await this.requestState("refreshStore") : await this.requestState("refresh", { source: source.id })
               if (!data) return
               this.state = data
+              if (source.default && data.featuredFailures?.length) failed.push(data.featuredFailures.join(", "))
               if (!data.parked || data.safeMode || data.damaged) return
             } catch (e) {
-              if (this.stale || e.status === 403) throw e
+              if (this.stale || e.status === 403 || e.code === "zerog_network") throw e
               failed.push(source.default ? source.name : source.project + "@" + source.branch)
             }
           }
@@ -368,17 +474,30 @@ export const ZeroGPage = {
         }
         let data = await this.requestState(action, args)
         if (!data) return
+        if (action === "plan") {
+          const review = data.packages.map(row => {
+            const pkg = this.packages.find(p => this.key(p) === this.key(row))
+            if (!pkg || pkg.manifest !== row.manifest || pkg.commit !== row.commit) throw new Error("Catalog changed. Reload ZeroG.")
+            return { ...this.proposal("install", pkg), title: row.operation + " " + pkg.name, previous: row.previous }
+          })
+          this.pending = { action: "apply", args: { ...args, signature: data.signature }, review, title: "Review changes",
+            message: review.length + (review.length === 1 ? " package" : " packages") +
+              (data.restart ? " · Combined build and restart" : " · No restart") + " · Restore point saved automatically",
+            merge: data.merge }
+          return
+        }
         if (!action) this.stale = false
         if (!action && !this.settingsOnly && data.storeDue && data.parked && !data.safeMode && !data.damaged) {
           this.state = data
           this.progress = "Checking for new packages…"
           const updated = await this.requestState("refreshStore")
           if (!updated) return
-          data = { ...updated, message: data.message }
+          data = { ...updated, message: updated.featuredFailures?.length ? updated.message : data.message }
         }
         if (action === "inspect") {
           if (args.shared && args.commit !== data.source.commit) throw new Error("This branch has changed. Ask for a new package link.")
-          this.pending = { action: "add", args, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
+          const ref = data.source.project + "@" + data.source.branch
+          this.pending = { action: "add", args: { ...args, host: data.source.host, ref }, title: "Add this source?", message: "Adding a source lists its packages. Nothing is installed.",
             access: this.owner(data.source, data.source.commit), trusted: false }
           return
         }
@@ -393,7 +512,13 @@ export const ZeroGPage = {
           this.open("Browse")
           if (args.shared && !this.review(args.shared)) this.error = "That exact version is unavailable. Nothing was installed."
         }
-        if (action === "install" || action === "track") this.open("Installed")
+        if (action === "install" || action === "apply" || action === "track") {
+          const applied = new Set((args.approvals || [args]).map(p => this.key(p)))
+          this.queue = this.queue.filter(p => !applied.has(this.key(p)))
+          this.refText = ""
+          this.open("Installed")
+        }
+        if (action === "checkpoint") this.setupName = ""
         if (action === "uninstall") this.selected = ""
         this.message = data.message || ""
       } catch (e) { this.error = e.message || "Connection lost. Refresh to check the result." }
@@ -409,6 +534,17 @@ export const ZeroGPage = {
       <nav v-if="!settingsOnly" class="zg-tabs" aria-label="ZeroG">
         <button v-for="t in ['Browse','Installed','Updates','Sources']" :key="t" :aria-pressed="t === tab" @click="open(t)">{{t}}<small v-if="t === 'Updates' && updates.length">{{updates.length}}</small></button>
       </nav>
+      <div v-if="queue.length" class="zg-queue zg-head zg-wrap">
+        <details>
+          <summary><i class="bi bi-stack"></i> {{queue.length}} queued</summary>
+          <div v-for="pkg in queue" :key="key(pkg)" class="zg-head zg-wrap">
+            <div><strong>{{pkg.name}} · {{pkg.version}}</strong><p class="gx-note">{{sourceLabel(pkg)}}</p></div>
+            <button class="gx-btn gx-btn--text" :disabled="locked" @click="toggleQueue(pkg)">Remove</button>
+          </div>
+        </details>
+        <div class="zg-row"><button class="gx-btn gx-btn--text" :disabled="locked" @click="queue=[]">Clear</button>
+          <button class="gx-btn" :disabled="locked" @click="reviewQueue">Review changes</button></div>
+      </div>
       <GxNotice v-if="error" tone="danger">{{error}} <button class="gx-btn gx-btn--text" @click="run()">Reload</button></GxNotice>
       <p role="status" v-if="busy || message" class="gx-note">{{progress || (busy && buildingSystem ? 'Building and checking the full system. Stay parked and keep power connected. This can take a while.' : busy==='rebuild' ? 'Building Panda and checking the port… Stay parked.' : busy ? 'Working…' : message)}}</p>
       <GxNotice v-if="state.parked === false">Park to make changes. <button class="gx-btn gx-btn--text" @click="run()">Check again</button></GxNotice>
@@ -444,7 +580,7 @@ export const ZeroGPage = {
           <template v-for="pkg in configurable" :key="key(pkg)">
             <slot :pkg="pkg" :expanded="expanded(pkg)" :toggle="() => expandedKey = expanded(pkg) ? '' : key(pkg)"
               :change="() => request(pkg.enabled ? 'disable' : 'enable', pkg)" :rows="settingRows(pkg)"
-              :save="(i, value) => saveSetting(pkg, i, value)" :locked="locked" />
+              :save="(i, value) => saveSetting(pkg, i, value)" :locked="locked" :local="state.local" />
           </template>
         </div>
       </template>
@@ -456,7 +592,7 @@ export const ZeroGPage = {
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
           <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="if(host!==item) privateRepo=false;host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
-          <label>Username, username/branch, repo URL or package link<input required maxlength="680" v-model="refText" class="gx-field" placeholder="firestar5683/main" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label>Username, repo, package link or collection<input required maxlength="32768" v-model="refText" class="gx-field" placeholder="firestar5683/ZeroG" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label v-if="state.local"><input type="checkbox" v-model="privateRepo"> Private repository</label>
           <p v-else>Connect directly to Galaxy to add a private repo.</p>
           <template v-if="privateRepo && state.local">
@@ -465,8 +601,8 @@ export const ZeroGPage = {
             <p>{{host==='github'?'Select just this repo and grant Contents read access.':'Use read_api. Prefer a project token for just this repo.'}} Galaxy remembers the token for this session only. The catalog and installed files stay on the device.</p>
           </template>
           <div class="zg-row"><button class="gx-btn" :disabled="locked || !refText.trim()">Find packages</button>
-          <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/main'">Use Firestar’s repo</button></div>
-          <p>Only add repos from people you trust. For a beta branch, enter username/beta and turn on Show betas in Browse.</p>
+          <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/ZeroG@main'">Use Firestar’s repo</button></div>
+          <p>Only add repos from people you trust. Use owner/repo@branch to pick a branch. For betas, turn on Show betas in Browse.</p>
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
         <div class="zg-head zg-wrap"><h2>Your sources</h2>
@@ -475,6 +611,7 @@ export const ZeroGPage = {
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3 v-if="s.host==='local'">Development upload</h3>
           <h3 v-else><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host==='local'?'On this device':s.host+'.com/'+s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
+          <p v-if="s.unsupported">{{s.unsupported}} packages need a newer StarPilot release.</p>
           <p v-if="s.private"><i class="bi bi-lock" aria-hidden="true"></i> Private · {{s.connected ? 'Connected for this session' : 'Reconnect to download updates'}}</p>
           <div class="zg-row">
           <button v-if="s.private && state.local" class="gx-btn gx-btn--tonal" :disabled="locked" @click="reconnect(s)">{{s.connected?'Replace token':'Reconnect'}}</button>
@@ -497,6 +634,22 @@ export const ZeroGPage = {
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <p>{{current.description}}</p>
+          <div v-if="projectLink(current) || current.discord" class="zg-row zg-wrap">
+            <a v-if="issueTracker(current)" class="gx-btn gx-btn--tonal" :href="issueTracker(current)" target="_blank" rel="noopener noreferrer">
+              <i class="bi bi-bug" aria-hidden="true"></i> Report a problem
+            </a>
+            <a v-else-if="projectLink(current)" class="gx-link" :href="projectLink(current)" target="_blank" rel="noopener noreferrer">Project page ↗</a>
+            <span v-if="current.discord">Developer’s Discord · @{{current.discord}}</span>
+          </div>
+          <p v-if="installed(current)" class="gx-note">If the issue goes away with this module disabled, tell the developer what happened. Include the installed version (v{{installed(current).version}}) and StarPilot {{state.starpilotVersion}}. Keep private logs out of public issues.</p>
+          <div v-if="current.categories?.length" class="zg-categories" aria-label="Package categories" role="group">
+            <button v-for="name in current.categories" :key="name" @click="open('Browse'); chooseCategory(name)">Browse {{name}}</button>
+          </div>
+          <div class="zg-facts">
+            <div><small>Vehicle</small><strong>{{current.vehicles.length ? available(current) ? 'Matches this vehicle' : 'Different vehicle' : current.port?.platforms?.length ? 'Listed platforms' : 'All vehicles'}}</strong></div>
+            <div><small>Activation</small><strong>{{current.kind==='Port' ? 'Restart required' : current.kind==='Source' ? 'Tracking only' : 'No restart'}}</strong></div>
+            <div><small>Package</small><strong>{{typeName(current)}} · {{Math.max(1,Math.ceil(current.size/1024))}} KiB</strong></div>
+          </div>
           <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
@@ -507,17 +660,24 @@ export const ZeroGPage = {
             This version may break features or prevent startup. Check the release notes first.
           </GxNotice>
           <span v-if="current.trusted" class="zg-good"><i class="bi bi-patch-check" aria-hidden="true"></i> Trusted package · This version is on StarPilot’s list.</span>
-          <div v-if="current.depends || current.conflicts" class="zg-row">
+          <div v-if="current.depends || current.conflicts || current.optionalDepends" class="zg-row">
             <span v-for="r in relations(current)" :key="r.id" class="zg-chip">
               <i :class="r.ok ? 'bi bi-check-circle zg-good' : 'bi bi-exclamation-triangle'" aria-hidden="true"></i>
-              {{r.type}} {{r.label}} · {{r.ok ? 'OK' : 'Check installed packages'}}
+              {{r.type}} {{r.label}} · {{r.ok ? 'OK' : r.type==='Optional' ? 'Inactive' : 'Check during review'}}
             </span>
+          </div>
+          <div v-if="radarReport" class="zg-panel">
+            <div class="zg-row">
+              <strong>Last radar report · {{radarReport.status}}</strong>
+              <button class="gx-btn gx-btn--text" :disabled="!!busy" @click="run()">Refresh</button>
+            </div>
+            <p v-if="radarReport.reason">{{radarReport.reason}}</p>
           </div>
           <GxNotice v-if="current.port" tone="danger" :title="current.port.extension ? 'ZeroG extension' : current.port.hooks ? 'Runtime hooks' : current.port.system ? 'Full system access' : 'External vehicle software'">
             The owner’s code runs on your comma during installation and at startup. Check the owner and all source changes first.
             <p v-if="current.port.system">Builds a separate copy of StarPilot. Leave over 6 GiB free. This code can access your data and affect every vehicle.</p>
             <p v-if="Object.keys(current.port.firmware).length">Rebuilds Panda from source and updates the board on restart. Turn the vehicle off and keep power connected.</p>
-            <p v-if="current.port.extension">Requested access · {{current.port.extension.access.join(', ') || 'No optional APIs'}}. Trusted code can access more than it declares.</p>
+            <p v-if="current.port.extension">Requested access · {{accessLabel(current.port.extension)}}. Trusted code can access more than it declares.</p>
             <p v-else-if="current.port.hooks">Hooks API {{current.port.hooks}} · Runs inside StarPilot. This code can read your data and affect every vehicle.</p>
             <p v-else-if="current.port.radar">Radar API {{current.port.radar}} · {{current.port.platforms.join(', ')}}. Only runs without active factory radar.</p>
             <p v-else>Built from StarPilot {{current.base.slice(0,10)}} · {{current.port.platforms.join(', ') || 'All vehicles'}}</p>
@@ -526,12 +686,15 @@ export const ZeroGPage = {
           <GxNotice v-if="current.kind==='Port' && !current.port?.extension">ZeroG builds enabled ports and system modules together. If changes can’t merge, your current build stays in place. If startup checks fail, restart again to roll back. Switch to Auto before disabling the port.</GxNotice>
           <p v-if="current.kind==='Source'">Tracking checks the port against StarPilot updates. No source or firmware is installed.</p>
           <GxNotice v-if="current.kind==='Vehicle'">Dashcam Mode only. Select the vehicle in Vehicle Settings after installing. Return to Auto before uninstalling.</GxNotice>
-          <strong class="zg-good" v-else-if="available(current) && current.kind !== 'Source' && current.kind !== 'Port'"><i aria-hidden="true" class="bi bi-check-circle"></i> {{current.vehicles.length?'Matches this vehicle':'All vehicles'}}</strong>
-          <GxNotice v-else-if="current.kind!=='Port'">{{current.kind === 'Source' ? 'Source package. Review and build separately before deployment.' : 'Vehicle match required.'}}</GxNotice>
-          <div class="zg-row">
+          <GxNotice v-else-if="current.kind!=='Port' && !available(current)">Vehicle match required.</GxNotice>
+          <div class="zg-row zg-wrap">
             <button v-if="currentSource?.private && !currentSource.connected && state.local && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
             <button v-else-if="current.kind !== 'Source' && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
             <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
+            <button v-if="current.kind!=='Source' && !current.providerRevision && (!installed(current) || updated(current)) && available(current)"
+              class="gx-btn gx-btn--tonal" :disabled="locked" @click="toggleQueue(current)">
+              {{queuedKeys.has(key(current)) ? 'Remove from queue' : 'Add to queue'}}
+            </button>
             <template v-if="installed(current)">
               <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
               <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">{{current.port?.extension ? 'Recheck extension' : current.port?.hooks ? 'Recheck hooks' : current.port?.radar ? 'Recheck radar' : current.port?.system ? 'Rebuild system' : 'Rebuild Panda'}}</button>
@@ -559,34 +722,59 @@ export const ZeroGPage = {
       </template>
       <template v-else>
         <details v-if="tab==='Installed' && state.local" class="zg-history">
-          <summary><i aria-hidden="true" class="bi bi-clock-history"></i> Restore points · {{state.history?.length || 0}}</summary>
-          <p>ZeroG keeps the last five setups, including settings and cached files. Reconnect removed sources before restoring.</p>
+          <summary><i aria-hidden="true" class="bi bi-clock-history"></i> Saved setups &amp; recovery · {{state.history?.length || 0}}</summary>
+          <form class="zg-row zg-wrap" @submit.prevent="run('checkpoint',{name:setupName.trim()})">
+            <input class="gx-field" placeholder="Name this setup" aria-label="Setup name" required maxlength="40" pattern="[a-zA-Z0-9 _\-]+" v-model="setupName">
+            <button class="gx-btn" :disabled="locked || state.native?.trial || !setupName.trim()">Save setup</button>
+          </form>
+          <div class="zg-row zg-wrap">
+            <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="shareSetup">Share public packages</button>
+            <button v-if="isolated.length" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial"
+              @click="pending={action:'isolate',args:{disable:state.isolate},title:'Narrow down a problem?',message:'Disable ' + isolated.map(p=>p.name).join(', ') +
+              ' together. Save a named setup first. Restart if prompted. If the problem remains, repeat with the remaining modules. Otherwise restore and check the disabled group individually.'}">Troubleshoot</button>
+          </div>
+          <label v-if="collection">Copy this collection and paste it into Add source. Private packages and settings are excluded.
+            <textarea class="gx-field" readonly :value="collection" @focus="$event.target.select()"></textarea></label>
+          <p>ZeroG keeps five recent restore points and up to eight named setups. Private fields stay on this device. Reconnect removed sources before restoring.</p>
           <div v-for="point in state.history" :key="point.key" class="zg-head">
-            <div><strong>{{new Date(point.time).toLocaleString()}}</strong>
+            <div><strong>{{point.name || new Date(point.time).toLocaleString()}}</strong>
               <p>{{point.packages.map(p=>p.name+' '+p.version).join(', ') || 'No modules'}}</p></div>
+            <button v-if="point.name" class="gx-btn gx-btn--text" :disabled="locked" @click="pending={action:'forgetProfile',args:{key:point.key},title:'Remove saved setup?',message:point.name}">Remove</button>
             <button class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="restore(point)">Restore</button>
           </div>
           <div class="zg-row">
             <button class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="run('checkpoint')">Save current setup</button>
-            <button v-if="state.history?.length" class="gx-btn gx-btn--text" :disabled="locked" @click="pending={action:'clearHistory',args:{},title:'Clear restore points?',message:'All saved setups and unused cached files will be removed.'}">Clear history</button>
+            <button v-if="state.history?.some(point=>!point.name)" class="gx-btn gx-btn--text" :disabled="locked" @click="pending={action:'clearHistory',args:{},title:'Clear restore points?',message:'Recent restore points and unused files will be removed. Your named setups will stay.'}">Clear history</button>
           </div>
         </details>
         <div v-if="tab==='Updates'" class="zg-head zg-wrap">
+          <button v-if="eligibleUpdates.length" class="gx-btn" :disabled="locked" @click="reviewChanges(eligibleUpdates)">Review {{eligibleUpdates.length}} {{eligibleUpdates.length===1?"update":"updates"}}</button>
           <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
           <button :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
         <template v-if="tab==='Browse' && packages.length">
+          <p class="gx-note">We check featured packages for signs of malicious code before listing them. Updates can change what they do. Only install what you trust. StarPilot isn’t responsible for third-party modules.</p>
           <div class="zg-search" @input="limit=pageSize">
-            <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages, authors or vehicles" aria-label="Search packages, authors or vehicles"></label>
+            <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages" aria-label="Search packages, authors or vehicles"></label>
             <select v-model="filter" aria-label="Package type"><option value="All">All types</option><option v-for="t in types" :key="t">{{t}}</option></select>
             <select v-if="sources.length>1" v-model="sourceFilter" aria-label="Package source"><option value="">All sources</option>
               <option v-for="s in sources" :key="s.id" :value="s.id">{{s.project}} · {{s.branch}}</option>
             </select>
           </div>
+          <div v-if="categories.length" class="zg-categories" role="group" aria-label="Browse by category"
+            :class="{'zg-categories--compact': categories.length>3 && !showCategories}">
+            <button :aria-pressed="!category" @click="chooseCategory('')">All <span>{{matches.length}}</span></button>
+            <button v-for="[name, count] in categories" :key="name" :aria-pressed="category===name" @click="chooseCategory(name)">
+              {{name}} <span>{{count}}</span>
+            </button>
+            <button v-if="categories.length>3" class="zg-categories-toggle" :aria-expanded="showCategories" @click="showCategories=!showCategories">
+              {{showCategories?'Less':'More'}} <i aria-hidden="true" class="bi" :class="showCategories?'bi-chevron-up':'bi-chevron-down'"></i>
+            </button>
+          </div>
           <div class="zg-head zg-results">
             <span role="status">{{rows.length}} {{rows.length===1?'package':'packages'}}</span>
-            <button v-if="sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
-            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta"> Show betas</label>
+            <button v-if="category || sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
+            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta" @change="limit=pageSize"> Show betas</label>
           </div>
         </template>
         <div class="zg-grid" v-if="rows.length">
@@ -602,12 +790,20 @@ export const ZeroGPage = {
                 <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
                 <small v-if="duplicates.has(p.name)" :title="sourceLabel(p) + ' · ' + p.id">{{sourceLabel(p)}}</small>
                 <span class="zg-description">{{p.description}}</span>
-                <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
+                <span class="zg-flags" v-if="p.categories?.length || p.channel==='beta' || p.experimental || installed(p)">
+                  <span class="zg-labels" v-if="p.categories?.length">{{p.categories.join(' · ')}}</span>
                   <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
                   <span v-if="installed(p)" class="zg-good">{{updated(p)?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
                 </span>
               </span>
               <i aria-hidden="true" class="bi bi-chevron-right"></i>
+            </button>
+            <a v-if="tab === 'Installed' && issueTracker(p)" class="gx-btn gx-btn--text" :href="issueTracker(p)"
+               target="_blank" rel="noopener noreferrer" :aria-label="'Report a problem with ' + p.name">
+              <i class="bi bi-bug" aria-hidden="true"></i> Report a problem
+            </a>
+            <button v-else-if="tab === 'Installed' && p.discord" class="gx-btn gx-btn--text" @click="details(p)" :aria-label="'Report a problem with ' + p.name + ' on Discord'">
+              <i class="bi bi-discord" aria-hidden="true"></i> Report a problem
             </button>
             <a v-if="tab === 'Installed' && p.settings?.length" class="gx-btn gx-btn--tonal" :href="'#' + settingsPath(p)" :aria-label="p.name + ' settings'">
               <i class="bi bi-sliders" aria-hidden="true"></i> Settings
@@ -639,25 +835,33 @@ export const ZeroGPage = {
           <GxNotice tone="danger">Restoring previously approved code can change vehicle behavior. Stay parked until startup checks finish.</GxNotice>
           <label><input type="checkbox" v-model="pending.approved"> I trust these versions and authorize the restore.</label>
         </template>
-        <template v-if="pending.access">
-          <strong v-if="pending.access.local">Development upload · Compare the SHA-256 digest with the one on your computer.</strong>
-          <a v-else class="gx-link" target="_blank" rel="noopener noreferrer" :href="'https://'+pending.access.repo">{{pending.access.repo}}</a>
-          <code>{{pending.access.branch}} · {{pending.access.commit}}</code>
-          <a v-if="pending.url" class="gx-link" target="_blank" rel="noopener noreferrer" :href="pending.url">Review these files</a>
+        <p v-if="pending.merge?.length">ZeroG will check shared files before applying anything. {{pending.merge.join(", ")}}</p>
+        <template v-for="part in pending.review || [pending]" :key="part.access?.trust || part.title">
+          <div v-if="pending.review" class="zg-review-title"><strong>{{part.title}}</strong>
+            <p v-if="part.previous">Installed version {{part.previous}}</p><p>{{part.message}}</p>
+            <GxNotice v-if="part.testedOn" tone="warn">The author tested {{part.testedOn.join(', ')}}. You’re on {{state.starpilotVersion}}. You can still try it.</GxNotice>
+          </div>
+          <template v-if="part.access">
+          <strong v-if="part.access.local">Development upload · Compare the SHA-256 digest with the one on your computer.</strong>
+          <a v-else class="gx-link" target="_blank" rel="noopener noreferrer" :href="'https://'+part.access.repo">{{part.access.repo}}</a>
+          <code>{{part.access.branch}} · {{part.access.commit}}</code>
+          <a v-if="part.url" class="gx-link" target="_blank" rel="noopener noreferrer" :href="part.url">Review these files</a>
           <GxNotice tone="warn" title="Do you trust this owner?">Anyone can publish a module or copy an author’s name. Check the repo and the changes. A malicious module could contain malware or put your vehicle at risk. StarPilot isn’t responsible for what you install.</GxNotice>
-          <GxNotice v-if="pending.extension" tone="danger" title="Extension access">
-            {{pending.extension.access.join(', ') || 'No optional APIs'}}. Code can read device data and affect your vehicle. These declarations are not a sandbox.
+          <GxNotice v-if="part.extension" tone="danger" title="Extension access">
+            {{accessLabel(part.extension)}}. Code can read device data and affect your vehicle. These declarations are not a sandbox.
+            <strong v-if="part.extension.bindings?.['navigation.speed']">This module can lower your speed unexpectedly, even for a turn you don’t take. Check its settings before driving.</strong>
           </GxNotice>
-          <GxNotice v-if="pending.hooks" tone="danger" title="Runtime hooks">This code runs inside StarPilot with access to your device and vehicle functions. Only install it if you trust the owner and have reviewed the code.</GxNotice>
-          <GxNotice v-if="pending.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>
-          <p v-if="pending.system && !pending.firmware">ZeroG will rebuild this same module when StarPilot updates. If the changes conflict, the update stops.</p>
-          <label v-if="pending.port"><input type="checkbox" v-model="pending.approved"> I authorize this exact version to {{pending.hooks ? 'run these hooks inside StarPilot' : pending.system ? 'build and run a complete StarPilot system' : pending.extension ? 'run this extension' : 'run vehicle code'}} on my device{{pending.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
-          <label v-if="pending.beta || pending.experimental"><input type="checkbox" v-model="pending.risk"> I want this {{pending.experimental?'experimental ':''}}{{pending.beta?'beta ':''}}release and understand it could break startup.</label>
-          <label><input type="checkbox" v-model="pending.trusted"> I trust {{pending.access.owner}} and have reviewed this {{pending.action==='add'?'source':'version'}}.</label>
+          <GxNotice v-if="part.hooks" tone="danger" title="Runtime hooks">This code runs inside StarPilot with access to your device and vehicle functions. Only install it if you trust the owner and have reviewed the code.</GxNotice>
+          <GxNotice v-if="part.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>
+          <p v-if="part.system && !part.firmware">ZeroG will rebuild this same module when StarPilot updates. If the changes conflict, the update stops.</p>
+          <label v-if="part.port"><input type="checkbox" v-model="part.approved"> I authorize this exact version to {{part.hooks ? 'run these hooks inside StarPilot' : part.system ? 'build and run a complete StarPilot system' : part.extension ? 'run this extension' : 'run vehicle code'}} on my device{{part.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
+          <label v-if="part.beta || part.experimental"><input type="checkbox" v-model="part.risk"> I want this {{part.experimental?'experimental ':''}}{{part.beta?'beta ':''}}release and understand it could break startup.</label>
+          <label><input type="checkbox" v-model="part.trusted"> I trust {{part.access.owner}} and have reviewed this {{part.action==='add'?'source':'version'}}.</label>
+        </template>
         </template>
         <template #actions>
           <button class="gx-btn gx-btn--text" @click="pending=null">Cancel</button>
-          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access}" :disabled="(pending.action==='repair' ? busy || !state.parked : locked) || (pending.access && !pending.trusted) || ((pending.port || pending.restore) && !pending.approved) || ((pending.beta || pending.experimental) && !pending.risk)" @click="confirm">{{pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
+          <button class="gx-btn" :class="{'gx-btn--danger':!pending.access && !pending.review}" :disabled="(pending.action==='repair' ? busy || !state.parked : locked) || !approved" @click="confirm">{{pending.action==='apply'?'Apply changes':pending.action==='disableBlocked'?'Disable and continue':'Confirm'}}</button>
         </template>
       </GxDialog>
     </section>`

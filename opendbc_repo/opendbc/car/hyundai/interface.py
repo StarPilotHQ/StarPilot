@@ -230,13 +230,24 @@ class CarInterface(CarInterfaceBase):
         if ret.flags & HyundaiFlags.CANFD_ANGLE_STEERING and candidate != CAR.KIA_EV6_2025 and 0xCB in fingerprint[CAN.CAM]:
           ret.flags |= HyundaiFlags.SEND_LFA.value
 
-      # The Middle East Sorento uses the ADAS ECU for steering and retains factory SCC.
-      if candidate == CAR.KIA_SORENTO_2024 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == SORENTO_MES_CAMERA_FW for fw in car_fw):
-        ret.alphaLongitudinalAvailable = False
-        if (lka_steering and fingerprint[CAN.ECAN].get(0x1AA) == 16 and 0x1CF not in fingerprint[CAN.ECAN] and
-            not ret.flags & HyundaiFlags.HYBRID):
+      # Never fall through to standard-button HDA II takeover on an unidentified alternate-button MQ4.
+      if candidate == CAR.KIA_SORENTO_2024:
+        mes = any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == SORENTO_MES_CAMERA_FW for fw in car_fw)
+        alternate = lka_steering and 0x1AA in fingerprint[CAN.ECAN] and 0x1CF not in fingerprint[CAN.ECAN]
+        if mes or alternate:
+          ret.alphaLongitudinalAvailable = False
+        if mes and alternate and fingerprint[CAN.ECAN][0x1AA] == 16 and not ret.flags & HyundaiFlags.HYBRID:
           ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
-        else:
+          from opendbc.car.hyundai.generic_hda2_startup import sorento_mes_firmware
+          ret.alphaLongitudinalAvailable = (
+            not is_release and (CAN.ACAN, CAN.ECAN, CAN.CAM) == (0, 1, 2) and sorento_mes_firmware(car_fw) and
+            not {0x35, 0x105}.intersection(fingerprint[1]) and 0x50 not in fingerprint[2] and
+            all(fingerprint[bus].get(addr) == length for bus, required in enumerate((
+              {0x100: 24, 0x500: 16},
+              {0x100: 32, 0x130: 16, 0x1A0: 32, 0x1BA: 24, 0x175: 24, 0xA0: 24, 0xEA: 24},
+              {0x110: 32, 0x362: 32})) for addr, length in required.items())
+          )
+        elif mes:
           ret.dashcamOnly = True
 
       # The Sportage 2026 identity is documented only without HDA II. A
@@ -245,7 +256,7 @@ class CarInterface(CarInterfaceBase):
         ret.dashcamOnly = True
 
       # Some LKA steering cars have alternative messages for gear checks
-      # ICE cars do not have 0x130; GEARS message on 0x40 or 0x70 instead
+      # Some ICE cars do not have 0x130; GEARS message on 0x40 or 0x70 instead
       if 0x130 not in fingerprint[CAN.ECAN]:
         if 0x40 not in fingerprint[CAN.ECAN]:
           ret.flags |= HyundaiFlags.CANFD_ALT_GEARS_2.value

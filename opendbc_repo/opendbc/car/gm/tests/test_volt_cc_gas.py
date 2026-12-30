@@ -176,3 +176,25 @@ def test_volt_cc_below_minimum_disables_long_and_sends_cancel():
   buttons = [m for m in sent if m[0] == 0x1E1]
   assert len(buttons) == 1 and buttons[0][1][5] >> 4 == CruiseButtons.CANCEL
   assert native('tx', buttons[0], now // 1000)
+
+
+def test_volt_cc_paddle_neutral_waits_for_eps_and_reports_refusal():
+  for recovered in (False, True):
+    _, ci, packer = fixture()
+    authority = ci.CS.steering_authority
+    cc = structs.CarControl()
+    frames = []
+    for tick in range(110):
+      now = 1_000_000_000 + tick * 10_000_000
+      status = int(tick < 65 or recovered and tick >= 75)
+      cs, _ = feed(ci, packer, now, counter=tick % 4, regen=40 <= tick < 47, eps_status=status)
+      cc.latActive = not 40 <= tick < 50
+      _, sent = ci.apply(cc.as_reader(), now)
+      frames.extend((tick, bool(data[0] & 8)) for addr, data, bus in sent if addr == 0x180 and bus == 0)
+      if 50 <= tick < 65:
+        assert authority.cancel_pause_ns
+    assert any(active for t, active in frames if t < 40)
+    assert not any(active for t, active in frames if 40 <= t < 65)
+    assert any(active for t, active in frames if 65 <= t < 75)
+    assert cs.steerFaultTemporary == authority.latched == (not recovered)
+    assert frames[-1][1] == recovered

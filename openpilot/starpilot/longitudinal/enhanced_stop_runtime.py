@@ -4,6 +4,7 @@ from dataclasses import replace
 import math
 
 from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal, is_bolt_pedal_profile
+from opendbc.car.honda.values import HondaFlags
 from openpilot.starpilot.conditional_mode.curve import frozen_raw_curve
 from openpilot.starpilot.conditional_mode.preferences import CEMOptions, decode_preferences, PreferenceError
 from openpilot.starpilot.conditional_mode.projection import _horizon
@@ -15,7 +16,7 @@ from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as alwa
 from openpilot.starpilot.longitudinal.enhanced_stop import (
   MODEL_SIGN_FINISH_DISTANCE_M, EnhancedStop, StopFrame, StopPlan, vehicle_tune,
 )
-from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
+from openpilot.starpilot.model_geometry import normalized_origin, road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
@@ -74,6 +75,33 @@ def model_slow_point(model, speed: float) -> float | None:
     if v <= 0. or i == len(velocity) - 1 or v <= velocity[i + 1]:
       return distance
   return None
+
+
+def _finish_light_stop(cp, model, frame, plan, policy, previous):
+  accord = cp.carFingerprint == 'HONDA_ACCORD' and cp.flags & HondaFlags.HYBRID
+  if not (accord or cp.carFingerprint == 'HYUNDAI_PALISADE_2023'):
+    return False
+  if not (plan.forcing and policy.from_light and plan.episode_ns and frame.model_ns - plan.episode_ns >= 1_000_000_000 and
+          frame.follow_model_stop and not plan.should_stop and
+          not (frame.sign or policy.sign_confirmed or policy.queue_line is not None or frame.tracking_lead or
+               frame.lead_present or frame.secondary_lead or frame.resume_requested or frame.pedal_override or
+               frame.standstill or frame.blinker or frame.driving_in_curve) and
+          math.isfinite(model.action.desiredAcceleration) and model.action.desiredAcceleration < 0.):
+    return False
+  # An Accord can creep above the normal stop threshold as the forecast starts moving again.
+  # Keep finishing only this same light stop while the model still requests braking.
+  if (accord and previous.should_stop and previous.forcing and previous.episode_ns == plan.episode_ns and
+      0 < frame.model_ns - previous.model_ns <= SOURCE_AGE_NS and 0. < frame.speed_mps <= 1.2):
+    return True
+  if not (0. < frame.speed_mps <= .9 and frame.acceleration_mps2 is not None and frame.acceleration_mps2 < 0. and
+          0. <= plan.tracked_distance_m <= (4. if accord else 0.)):
+    return False
+  x, v = model.position.x, model.velocity.x
+  if accord:
+    x = normalized_origin(tuple(x))
+  return (len(x) == len(v) == 33 and all(0. <= d <= 1.25 for d in x) and x[-1] > 0. and
+          abs(v[0] - frame.speed_mps) <= .3 and all(-.15 <= speed <= 1.2 for speed in v) and
+          all(abs(v[i]) <= .15 for i in range(20, 33)))
 
 
 def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
@@ -324,7 +352,9 @@ class EnhancedStopRuntime:
                         follow_model_stop=bool(state.experimentalMode and (self.offset == 0 or not distance_enabled)),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
-                                            math.isfinite(model.velocity.x[-1])))
+                                            math.isfinite(model.velocity.x[-1])),
+                        path_end_speed_mps=(float(model.velocity.x[-1]) if len(model.velocity.x) and
+                                            math.isfinite(model.velocity.x[-1]) else None))
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
@@ -354,7 +384,10 @@ class EnhancedStopRuntime:
           offset_ft = 8
         elif model_stop and not (frame.sign or self.policy.sign_confirmed):
           offset_ft = 4
+      previous = self.plan
       self.plan = self.policy.step(frame, tune, offset_ft)
+      if _finish_light_stop(cp, model, frame, self.plan, self.policy, previous):
+        self.plan = replace(self.plan, should_stop=True)
       if takeoff_enabled or monitor_queue:
         self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign, takeoff_enabled)
       return self.plan

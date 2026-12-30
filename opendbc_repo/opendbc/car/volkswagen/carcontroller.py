@@ -44,6 +44,7 @@ class CarController(CarControllerBase):
     self.packer_pt = CANPacker(dbc_names[Bus.pt])
     self.mqb_hud = dbc_names[Bus.pt] == "vw_mqb"
     self.mute_cluster_takeover = False
+    self.mqb_gas_override_ns = 0
     self.aeb_available = not CP.flags & VolkswagenFlags.PQ
 
     if CP.flags & VolkswagenFlags.MEB:
@@ -58,6 +59,13 @@ class CarController(CarControllerBase):
 
     self.apply_torque_last = 0
     self.next_aol_ldw_frame = 0
+    self.ldw_camera_warning_ns = 0
+    self.ldw_cluster_warning_ns = 0
+    self.keep_ldw_warning = False
+    self.acc_hud_handoff = self.mqb_hud and CP.openpilotLongitudinalControl and self.CAN.ext == self.CAN.cam
+    self.acc_hud_stock_ns = 0
+    self.acc_hud_next = 0
+    self.acc_hud_pending: bytes | None = None
     self.apply_curvature_last = 0.
     self.steering_power_last = 0
     self.accel_last = 0.
@@ -68,6 +76,43 @@ class CarController(CarControllerBase):
     self.gra_acc_counter_last = None
     self.hca_mitigation = HCAMitigation(self.CCP)
 
+  def observe_acc_hud_handoff(self, can_packets):
+    # While the relay is closed the cluster still sees the radar's ACC_02.
+    # Panda can reject several host attempts before switching to VW safety.
+    for ts, frames in can_packets:
+      for addr, data, src in frames:
+        if addr != 0x30C or len(data) != 8:
+          continue
+        if src == self.CAN.pt + 128:
+          self.acc_hud_handoff = False
+          return
+        if src == self.CAN.pt + 192 and data == self.acc_hud_pending:
+          self.acc_hud_pending = None
+        if src == self.CAN.pt and ts > self.acc_hud_stock_ns and (addr, data, self.CAN.cam) in frames:
+          if mqbcan.volkswagen_mqb_meb_checksum(addr, None, bytearray(data)) == data[0]:
+            self.acc_hud_stock_ns = ts
+            self.acc_hud_next = (data[1] + 1) & 0xF
+
+  def observe_ldw_handoff(self, can_packets, cam):
+    # A zero-torque handoff can expose the camera's continuous Lane Assist warning.
+    # Repeatedly clearing it on the next owned HUD frame retriggers the cluster chime.
+    self.keep_ldw_warning = False
+    now = can_packets[-1][0] if can_packets else 0
+    stamp = cam.ts_nanos["ACC_06"]["ACC_Status_ACC"]
+    if cam.vl["ACC_06"]["ACC_Status_ACC"] != 7 or not 0 < stamp <= now < stamp + 100_000_000:
+      self.ldw_camera_warning_ns = self.ldw_cluster_warning_ns = 0
+      return
+    for ts, frames in can_packets:
+      for addr, data, src in frames:
+        if addr == 0x397 and len(data) == 8:
+          warning = (data[2] & 0xF) == self.CCP.LDW_MESSAGES["laneAssistUnavailChime"]
+          if src == self.CAN.cam:
+            self.ldw_camera_warning_ns = ts if warning else 0
+          elif src == self.CAN.pt + 128:
+            self.ldw_cluster_warning_ns = ts if warning else 0
+    # Require both the camera and a real Panda TX echo within two 10 Hz HUD periods.
+    self.keep_ldw_warning = all(0 < t <= now < t + 200_000_000 for t in (self.ldw_camera_warning_ns, self.ldw_cluster_warning_ns))
+
   def update(self, CC, CS, now_nanos):
     _projection = self.learning_projection_observer
     if _projection is not None:
@@ -75,10 +120,14 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     can_sends = []
-    # The local pedal sample can precede the next controls update by a transmit cycle.
+    # The physical Cancel or pedal sample can precede the next controls update.
     mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (
-      CS.out.gasPressed or CS.out.parkingBrake or (CS.out.brakePressed and not CS.out.standstill))
+      CS.gra_stock_values.get("GRA_Abbrechen", 0) or CS.out.gasPressed or CS.out.parkingBrake or (CS.out.brakePressed and not CS.out.standstill))
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
+    # One apply only. Gas always keeps long_active false and both requests inactive.
+    driver_override = (0 < self.mqb_gas_override_ns == now_nanos and mqb_override and not mqb_acc_fault and
+                       CS.out.gasPressed and CC.enabled and not CC.longActive and CC.cruiseControl.override)
+    self.mqb_gas_override_ns = 0
     lat_active = CC.latActive and not mqb_acc_fault
 
     # Card finalizes the AOL safety configuration after constructing the controller.
@@ -173,7 +222,7 @@ class CarController(CarControllerBase):
           allow_transition = long_active if self.mqb_hud else True
           esp_hold = CS.esp_hold_confirmation and not mqb_acc_fault
           stopping = allow_transition and actuators.longControlState == LongCtrlState.stopping
-          acc_control = self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
+          acc_control = 4 if driver_override else self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
           accel = float(np.clip(actuators.accel, self.CCP.ACCEL_MIN, min(ACCEL_MAX_TAKEOFF, 3.0)) if long_active else 0)
           starting = allow_transition and actuators.longControlState == LongCtrlState.pid and (esp_hold or CS.out.vEgo < 0.25)
           can_sends.extend(self.CCS.create_acc_accel_control(self.packer_pt, self.CAN.pt, CS.acc_type, long_active, accel,
@@ -201,6 +250,8 @@ class CarController(CarControllerBase):
       if (hud_control.visualAlert in (VisualAlert.steerRequired, VisualAlert.ldw) and
           not (self.mqb_hud and self.mute_cluster_takeover)):
         hud_alert = self.CCP.LDW_MESSAGES["laneAssistTakeOver"]
+      elif mqb_aol and self.CP.openpilotLongitudinalControl and self.keep_ldw_warning:
+        hud_alert = self.CCP.LDW_MESSAGES["laneAssistUnavailChime"]
       can_sends.append(self.CCS.create_lka_hud_control(self.packer_pt, self.CAN.pt, CS.ldw_stock_values, lat_active,
                                                        CS.out.steeringPressed, hud_alert, hud_control))
     if hud_control.leadDistanceBars != self.lead_distance_bars_last:
@@ -225,12 +276,22 @@ class CarController(CarControllerBase):
           icon_position = self.lead_icon.update(self.hud_lead_distance_m if lead_visible else 0., CS.out.vEgo)
         if lead_visible:
           lead_distance = icon_position if CS.upscale_lead_car_signal and icon_position > 0 else (512 if CS.upscale_lead_car_signal else 8)
-        acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive and not mqb_override)
+        acc_hud_status = 4 if driver_override else self.CCS.acc_hud_status_value(
+          CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive and not mqb_override)
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset
         set_speed = hud_control.setSpeed * CV.MS_TO_KPH
-        can_sends.append(self.CCS.create_acc_hud_control(self.packer_pt, self.CAN.pt, acc_hud_status, set_speed,
-                                                         lead_distance, hud_control.leadDistanceBars))
+        if self.acc_hud_handoff:
+          # Never retry an unconfirmed counter. Accept stock data for at most two HUD periods.
+          if self.acc_hud_pending is not None or self.frame >= 100:
+            self.acc_hud_handoff = False
+          elif 0 < self.acc_hud_stock_ns <= now_nanos < self.acc_hud_stock_ns + 120_000_000:
+            self.packer_pt.counters[0x30C] = self.acc_hud_next
+        hud = self.CCS.create_acc_hud_control(self.packer_pt, self.CAN.pt, acc_hud_status, set_speed,
+                                              lead_distance, hud_control.leadDistanceBars)
+        if self.acc_hud_handoff:
+          self.acc_hud_pending = hud[1]
+        can_sends.append(hud)
 
     # **** Stock ACC Button Controls **************************************** #
 

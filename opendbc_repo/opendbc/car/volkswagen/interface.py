@@ -2,6 +2,7 @@ from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.volkswagen.carcontroller import CarController
 from opendbc.car.volkswagen.carstate import CarState
+from opendbc.car.volkswagen.long_aol import qualified as long_aol_qualified
 from opendbc.car.volkswagen.radar_interface import RadarInterface
 from opendbc.car.volkswagen.values import CanBus, CAR, DBC, NetworkLocation, TransmissionType, VolkswagenFlags, VolkswagenSafetyFlags
 
@@ -12,6 +13,14 @@ class CarInterface(CarInterfaceBase):
 
   DRIVABLE_GEARS = (structs.CarState.GearShifter.eco, structs.CarState.GearShifter.sport,
                     structs.CarState.GearShifter.manumatic)
+
+  def update(self, can_packets):
+    state = super().update(can_packets)
+    if isinstance(self.CC, CarController) and self.CC.acc_hud_handoff:
+      self.CC.observe_acc_hud_handoff(can_packets)
+    if isinstance(self.CC, CarController) and long_aol_qualified(self.CP, marked_only=True):
+      self.CC.observe_ldw_handoff(can_packets, self.can_parsers[Bus.cam])
+    return state
 
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate: CAR, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:

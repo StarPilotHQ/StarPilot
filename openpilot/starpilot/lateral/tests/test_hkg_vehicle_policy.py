@@ -332,7 +332,7 @@ def test_ev6_mid_speed_curve_feedforward_reduces_phase_swing(alpha, direction):
 
 
 @pytest.mark.parametrize('hda2,alpha', ((False, False), (True, False), (False, True), (True, True)))
-def test_ev6_highway_right_curve_feedforward(hda2, alpha):
+def test_ev6_highway_curve_feedforward(hda2, alpha):
   from opendbc.car.hyundai.values import HyundaiFlags
   from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
 
@@ -342,9 +342,11 @@ def test_ev6_highway_right_curve_feedforward(hda2, alpha):
   controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
   policy = controller.starpilot_extension.policy
   for speed, target, future, value, fraction in ((28., 2.3, 2.4, 2., 1.), (25., 2.3, 2.4, 2., .5),
-                                                  (28., 1.9, 2.4, 2., .5), (28., 1.5, 2.4, 2., 0.),
+                                                  (28., 1.9, 2.4, 2., 1.), (28., 1.5, 2.4, 2., 1.),
+                                                  (28., .925, 1., .8, .5), (28., -.925, -1., -.8, .5),
+                                                  (28., .65, .7, .6, 0.), (28., -.65, -.7, -.6, 0.),
                                                   (28., 2.3, -1., 2., 0.), (28., 2.3, 2.4, -1., 0.),
-                                                  (28., -2.3, -2.4, -2., 0.), (23., 2.3, 2.4, 2., 0.)):
+                                                  (28., -2.3, -2.4, -2., 1.), (23., 2.3, 2.4, 2., 0.)):
     policy.future_lateral_accel = future
     policy.ev6_curve_active = False
     original = policy.feedforward_context(value, target, 0., target, speed)
@@ -353,7 +355,7 @@ def test_ev6_highway_right_curve_feedforward(hda2, alpha):
     expected = original if alpha or hda2 else original - fraction * (original - base)
     assert policy.feedforward_context(value, target, 0., target, speed) == pytest.approx(expected)
     if fraction:
-      assert original > base
+      assert (original - base) * target > 0.
 
 
 @pytest.mark.parametrize('direction', (-1., 1.))
@@ -544,12 +546,16 @@ def test_ev6_hda1_earlier_shallow_response_only_at_road_speeds(speed, direction)
     return policy.feedforward_context(target, target, 0., 0., speed) / scale
 
   step(0.)
-  for _ in range(15):
+  for frame in range(15):
     response = direction * step(direction * .3)
+    if speed == 19. and frame == 5:
+      assert direction * policy.ev6_road_path.x > .15
   if speed == 14.:
     assert response == pytest.approx(.3)
   else:
     highway = .3 + policy.ev6_hda1_weight * (direction * policy.ev6_hda1_path.x - .3)
+    if speed == 30.:
+      assert .11 < response < .13
     if speed == 19.:
       assert highway < response <= highway + .08 + 1e-9
     else:
@@ -558,3 +564,137 @@ def test_ev6_hda1_earlier_shallow_response_only_at_road_speeds(speed, direction)
   assert direction * step(-.05 * direction) <= 0.
   step(direction)
   assert not policy.ev6_road_path.initialized and not policy.ev6_hda1_path.initialized
+
+
+@pytest.mark.parametrize('direction', [-1., 1.])
+def test_ioniq_5_hda2_straight_feedback(monkeypatch, direction):
+  from types import SimpleNamespace
+
+  from opendbc.car import gen_empty_fingerprint
+  from openpilot.starpilot.lateral.hkg_vehicle_policy import HKGShapedTorquePolicy
+
+  fp = gen_empty_fingerprint()
+  fp[2][0x50] = 16
+  fp[1][0x1cf] = 8
+  ci = interfaces[CAR.HYUNDAI_IONIQ_5]
+  cp = ci.get_params(CAR.HYUNDAI_IONIQ_5, fp, [], False, False, False)
+  policy = LatControlTorque(cp.as_reader(), ci(cp), .01, controller_mode=ControllerMode.STARPILOT).starpilot_extension.policy
+  assert policy.ioniq_5_hda2
+  monkeypatch.setattr(HKGShapedTorquePolicy, 'update', lambda *args: None)
+
+  def step(target=.12, jerk=.3, speed=27., active=True, pressed=False, signal=False, limited=False):
+    cs = SimpleNamespace(vEgo=speed, steeringPressed=pressed, leftBlinker=signal, rightBlinker=False)
+    policy.update(active, cs, None, None, False, direction * target / speed**2, limited, .3)
+    policy.feedforward_context(direction * target, direction * target, jerk, 0., speed)
+    return policy.pid_error_context(.1, direction * target, speed), policy.friction_context(direction * target, jerk, 0., speed)[0]
+
+  for _ in range(150):
+    assert step(jerk=0.)[0] == .1
+  baseline = step()
+  for reset in (dict(pressed=True), dict(signal=True), dict(speed=12.), dict(active=False), dict(limited=True), dict(target=.6)):
+    for i in range(150):
+      step(jerk=.3 if i % 100 < 50 else -.3)
+    error, threshold = step()
+    assert 0. < error < baseline[0]
+    assert threshold > baseline[1]
+    step(**reset)
+    assert step() == baseline
+
+  def request(target, jerk, bank=0.):
+    policy.future_lateral_accel = direction * target
+    return direction * policy.feedforward_context(direction * target - bank, direction * target, direction * jerk, 0., 28.)
+
+  steady = request(.14, 0.)
+  turn_in = request(.14, .4)
+  bank = request(.14, 0., .25)
+  for _ in range(150):
+    request(.14, .4)
+  assert request(.14, .4) == pytest.approx(turn_in)
+  eased = request(.14, 0.)
+  assert 0. < eased < steady
+  assert request(.14, 0., .25) - eased == pytest.approx(bank - steady)
+  assert request(0., -.3) == 0.
+  assert request(-.14, -.4) < 0.
+  step(pressed=True)
+  assert request(.14, 0.) == pytest.approx(steady)
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('alpha', (False, True))
+def test_ev6_hda1_tracking_taper_only_relaxes_for_persistent_understeer(direction, alpha, monkeypatch):
+  from types import SimpleNamespace
+
+  from opendbc.car import gen_empty_fingerprint
+  from openpilot.starpilot.lateral.hkg_vehicle_policy import HKGShapedTorquePolicy
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x1CF] = 8
+  ci = interfaces[CAR.KIA_EV6]
+  cp = ci.get_params(CAR.KIA_EV6, fp, [], alpha, False, False)
+  policy = LatControlTorque(cp.as_reader(), ci(cp), .01, controller_mode=ControllerMode.STARPILOT).starpilot_extension.policy
+  monkeypatch.setattr(HKGShapedTorquePolicy, 'update', lambda *args: None)
+  speed = 26.
+  target = direction * .25
+
+  def step(actual=0., active=True, pressed=False, signal=False, limited=False, safety=False, request=target, torque=.08):
+    cs = SimpleNamespace(vEgo=speed, steeringPressed=pressed, leftBlinker=signal, rightBlinker=False)
+    policy.update(active, cs, None, None, safety, request / speed**2, limited, .3)
+    policy.feedforward_context(request, request, 0., actual, speed)
+    return direction * policy.output_context(direction * torque, request, 0., actual, speed)
+
+  baseline = step(target)
+  for reset in (dict(active=False), dict(pressed=True), dict(signal=True), dict(limited=True), dict(request=1.)):
+    first = step()
+    for _ in range(50):
+      held = step()
+    assert baseline < first < held <= baseline * .76 / .64 + 1e-10
+    assert baseline < step(safety=True) < held
+    assert step(torque=0.) == 0.
+    assert step(target) == pytest.approx(baseline)
+    step(**reset)
+    assert policy.ev6_tracking_trim.x == 0.
+  for _ in range(50):
+    excess = step(2. * target)
+  assert 0. < excess < baseline
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('alpha', (False, True))
+def test_ev6_stock_camera_curve_and_small_correction_response(direction, alpha):
+  from opendbc.car import gen_empty_fingerprint
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x1CF] = 8
+  ci = interfaces[CAR.KIA_EV6]
+  cp = ci.get_params(CAR.KIA_EV6, fp, [], alpha, False, False)
+  policy = LatControlTorque(cp.as_reader(), ci(cp), .01, controller_mode=ControllerMode.STARPILOT).starpilot_extension.policy
+  assert policy.ev6_stock_curve == (not alpha)
+
+  def step(target, jerk, speed=28., bank=0., active=True):
+    demand = target * direction
+    policy.future_lateral_accel = demand
+    policy.ev6_curve_active = active
+    policy.ev6_hda1_weight = float(active)
+    scale = shaping.get_kia_ev6_ff_scale(demand, jerk * direction, speed) * shaping.get_kia_ev6_center_taper_scale(demand, speed)
+    return direction * policy.feedforward_context(demand - bank, demand, jerk * direction, 0., speed) / scale
+
+  assert step(1.3, 0., active=False) == pytest.approx(1.3)
+  assert step(1.3, 0., speed=23.) == pytest.approx(1.3)
+  arc = step(1.3, 0.)
+  if alpha:
+    assert arc == pytest.approx(1.3)
+  else:
+    assert 0. < arc < 1.3
+  assert step(1.3, 0., bank=direction * 1.5) == pytest.approx(-.2)
+  step(0., 0., 20.)
+  rise = step(.15, .3, 20.)
+  assert 0. < rise <= .15
+  steady = step(.15, 0., 20.)
+  unwind = step(.15, -.3, 20.)
+  if alpha:
+    assert unwind >= steady
+  else:
+    assert 0. <= unwind < steady
+  assert step(0., -.4, 20., bank=.25) == pytest.approx(-direction * .25)
+  assert -.15 <= step(-.15, .4, 20.) <= 0.

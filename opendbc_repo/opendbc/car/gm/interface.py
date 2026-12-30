@@ -490,11 +490,23 @@ class CarInterface(CarInterfaceBase):
             ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.VOLT_GATEWAY_ALT_BRAKE.value
 
     flashed_volt = False
+    obd_volt = False
     if candidate == CAR.CHEVROLET_VOLT and ret.radarUnavailable and not docs:
       pt, camera = fingerprint[CanBus.POWERTRAIN], fingerprint[CanBus.CAMERA]
       required = {0x184: 8, 0x34A: 5, 0x348: 5, 0x1C4: 8, 0xC9: 8, 0x1E1: 7,
                   0x1F5: 8, 0xBD: 7, 0xF1: 6, 0x232: 8}
-      flashed_volt = (not is_release and all(pt.get(a) == length for a, length in required.items()) and
+      sources_present = all(pt.get(a) == length for a, length in required.items())
+      # L&P OBD-II factory ACC carries chassis on bus 2 without a radar feed on bus 1.
+      # The 0x23D frame is intermittent at startup. Only use the shared PT and chassis layout.
+      obd_volt = (sources_present and all(pt.get(a) == size for a, size in
+                  ((0xBE, 6), (0x121, 8), (0x134, 4), (0x233, 5), (0x235, 5))) and
+                  all(camera.get(a) == size for a, size in ((0x170, 8), (0x180, 8), (0x184, 6), (0x230, 6))) and
+                  0x180 not in pt and not any(a in bus for bus in (pt, camera) for a in (0x201, 0x2CB, 0x2FF, 0x315, 0x320, 0x370)) and
+                  not any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.CHASSIS)))
+      if obd_volt:
+        ret.flags |= GMFlags.VOLT_OBD_NO_RADAR.value
+        ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.VOLT_GATEWAY_LONG.value
+      flashed_volt = (not is_release and sources_present and
                       not any(a in pt for a in (0xBE, 0x201, 0x2FF, 0x320)) and
                       not any(a in camera for a in (0x180, 0x320, 0x370)) and not fingerprint[CanBus.OBSTACLE])
       if flashed_volt:
@@ -529,7 +541,7 @@ class CarInterface(CarInterfaceBase):
     # These cars likely still work fine. Once a user confirms each car works and a test route is
     # added to opendbc/car/tests/routes.py, we can remove it from this list.
     ret.dashcamOnly = candidate in {CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA, CAR.CHEVROLET_MALIBU, CAR.BUICK_REGAL} or \
-                      (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable and not flashed_volt)
+                      (ret.networkLocation == NetworkLocation.gateway and ret.radarUnavailable and not flashed_volt and not obd_volt)
 
     # Start with a baseline tuning for all GM vehicles. Override tuning as needed in each model section below.
     ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0.], [0.]]

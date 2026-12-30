@@ -17,6 +17,7 @@ ended up with.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import threading
 import time
@@ -36,6 +37,9 @@ CONNECT_DELAY = 0.5
 INFERENCE_TIMEOUT = 0.2
 # between joins while neither end has the picked model and nothing else is built
 MODEL_WAIT = 60.0
+# one dial of the phone over Wi-Fi: a refused or unreachable one fails at once,
+# and a suspended app can leave one hanging. connect_patiently dials again
+DIAL_TIMEOUT = 1.0
 # how long the load may wait for the early gadget bind; a provisioning run may
 # still be letting go of the endpoints
 PRESENT_TIMEOUT = 5.0
@@ -55,6 +59,41 @@ class ModelMissing(RuntimeError):
   retry_after = MODEL_WAIT
   waiting = 'big model not downloaded yet'
   code = 'model_missing'   # waiting's progress code (status.PROGRESS_CODES)
+
+
+class ModelUnsupported(RuntimeError):
+  """The model takes an input this link would feed zeros: one the server does
+  not stage (an older server), one too big to be conditioning, or one nobody
+  has a value for (the model index has none for this model yet). Running it
+  would drive a policy comma never drives, so the small model stays. Nothing
+  short of an update or a newer index changes that, so the join asks again
+  after `retry_after`, and the panel says why (joining._join_loop)."""
+  retry_after = MODEL_WAIT
+  code = 'model_unsupported'   # waiting's progress code (status.PROGRESS_CODES)
+
+  def __init__(self, message: str, waiting: str):
+    super().__init__(message)
+    self.waiting = waiting
+
+
+def extra_input_values(parts, spec, ref: str | None) -> dict[str, float]:
+  """Each extra input's value (spec.ModelSpec.extra_input_names) when modeld
+  gives none: what comma's modeld gives it at the model's commit, from the
+  model index. Raises ModelUnsupported for a model that would run on zeros."""
+  names = spec.extra_input_names
+  if not names:
+    return {}
+  if big := spec.oversized_inputs:
+    raise ModelUnsupported(f"the model takes {', '.join(big)}, which is not a few floats a frame: jetlink does not know how to feed it",
+                           'big model not supported by jetlink yet')
+  if unstaged := spec.unstaged_inputs:
+    raise ModelUnsupported(f"the server does not stage {', '.join(unstaged)}: its jetlink is older than this model",
+                           'update jetlink on the device')
+  values = parts.models.input_values(ref, spec.sha256)
+  if missing := [n for n in names if n not in values]:
+    raise ModelUnsupported(f"no value known for {', '.join(missing)}: the model index has none for {spec.sha256[:16]}",
+                           'big model not supported by jetlink yet')
+  return {n: values[n] for n in names}
 
 
 def _left(deadline: float | None, default: float) -> float:
@@ -93,12 +132,14 @@ class Link:
   cycle. So an attempt that cannot use the link leaves it here rather than
   closing it, and only a deliberate close() lets go. On the cable the lease
   is the listener, and a client that died is replaced by the phone's next
-  dial on it.
+  dial on it. Over Wi-Fi (`dial`, the wifi setting's (host, port)) there is
+  no gadget and no lease: each open dials the phone.
   """
 
-  def __init__(self, log, name: str = 'modeld'):
+  def __init__(self, log, name: str = 'modeld', dial: tuple[str, int] | None = None):
     self.log = log
     self.name = name
+    self.dial = dial
     self.client = None
     self.loan = None
     self._lock = threading.Lock()
@@ -110,7 +151,13 @@ class Link:
     reusing it fails the next attempt with EBADF."""
     if self.client is not None and self.client.dead:
       self.close()
-    if self.client is None:
+    if self.client is None and self.dial is not None:
+      from jetlink.client import FRAME_TIMEOUT, JetlinkClient
+      host, port = self.dial
+      self.client = JetlinkClient.open_tcp(host, port, connect_timeout=DIAL_TIMEOUT, deadline=FRAME_TIMEOUT,
+                                           name=self.name)
+      self.log.warning("jetlink: dialed the phone at %s:%d over Wi-Fi", host, port)
+    elif self.client is None:
       from jetlink.comma import lending
       self.client = connect(self.log, name=self.name, loan=self._borrow(deadline),
                             wait=_left(deadline, lending.BORROW_TIMEOUT))
@@ -207,6 +254,9 @@ def connect_patiently(link: Link):
     except Exception as e:
       client, last = None, e
     if client is not None:
+      # over Wi-Fi there is no gadget, and the dial proved the phone is there
+      if link.dial is not None:
+        return client
       # over a phone's cable wait_for_host returns at once and a TCP client's
       # rebind is a no-op, so its network interface is never bounced
       if gadget.wait_for_host(max(0.0, deadline - time.monotonic()), bounce=client.rebind,
@@ -383,8 +433,14 @@ def open_link(parts, link: Link, should_stop=None):
     # that has never seen this model builds it, 102 to 294 s
     spec = ensure(parts, client, sha256, nbytes, path, progress=parts.progress.report_with_eta,
                   should_stop=should_stop, ref=selected.get('ref'), fetch=standin is None)
+    # read by JetlinkModelState for what modeld does not give
+    if values := extra_input_values(parts, spec, selected.get('ref') if standin is None else None):
+      spec = dataclasses.replace(spec, input_values=values)
     client.deadline = INFERENCE_TIMEOUT
     return client, spec
+  except ModelUnsupported:
+    # the link is fine, as for ModelMissing
+    raise
   except EngineMissing as e:
     # neither end has the bytes. Fetching them is a provisioning run's job;
     # clear the record if it named this model, so the next one does. The link

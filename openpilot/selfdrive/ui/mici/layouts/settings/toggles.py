@@ -34,7 +34,6 @@ class TogglesLayoutMici(PagedActions):
                                                                "Aggressive follows closer, with firmer gas and braking.\n" +
                                                                "Relaxed leaves more space.\n" +
                                                                "Use the steering wheel distance button on supported cars.")
-    self._safe_mode_btn = BigParamControl("safe mode", "SafeMode", toggle_callback=restart_needed_callback)
     disengage_on_accelerator = BigParamControl("disengage on accelerator", "DisengageOnAccelerator",
                                               description="When enabled, pressing the accelerator pedal will disengage openpilot.")
     self._initial_cruise_speed = InitialCruiseSpeedButton()
@@ -59,7 +58,6 @@ class TogglesLayoutMici(PagedActions):
 
     self._scroller.add_widgets([
       self._personality_toggle,
-      self._safe_mode_btn,
       disengage_on_accelerator,
       self._initial_cruise_speed,
       is_metric_toggle,
@@ -73,7 +71,6 @@ class TogglesLayoutMici(PagedActions):
 
     # Toggle lists
     self._refresh_toggles = (
-      ("SafeMode", self._safe_mode_btn),
       ("DisengageOnAccelerator", disengage_on_accelerator),
       ("IsMetric", is_metric_toggle),
       ("IsLdwEnabled", ldw_toggle),
@@ -116,14 +113,6 @@ class TogglesLayoutMici(PagedActions):
   def _update_toggles(self):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
-
-    safe_mode = ui_state.params.get_bool("SafeMode")
-    self._personality_toggle.disabled_reason = "Personality selection is unavailable in Safe Mode."
-    self._personality_toggle.set_enabled(not safe_mode)
-    if safe_mode:
-      if ui_state.params.get("LongitudinalPersonality", return_default=True) != int(log.LongitudinalPersonality.relaxed):
-        live_params(ui_state.params).put("LongitudinalPersonality", int(log.LongitudinalPersonality.relaxed), block=True)
-      self._personality_toggle.set_value("relaxed")
 
     # CP gating for End to End
     if ui_state.CP is not None:

@@ -71,6 +71,38 @@ class TestOffroadEqualNativeOutput(unittest.TestCase):
       with self.assertRaises(ValueError):
         candidate.step(event, unsafe)
 
+  def test_limited_output_requires_same_state_and_exact_packet_for_one_count(self):
+    from opendbc.car.gm.values import CAR as GM
+    from opendbc.car.hyundai.values import CAR as HYUNDAI
+    from opendbc.car.toyota.values import CAR as TOYOTA
+    from openpilot.starpilot.flm.tests.test_exact_local_emission import crossing, first_emission
+    from openpilot.starpilot.flm.torque_emission_replay import EncoderBranch
+
+    for platform in (TOYOTA.TOYOTA_COROLLA_TSS2, GM.GMC_ACADIA, HYUNDAI.HYUNDAI_IONIQ_6):
+      with self.subTest(platform=platform):
+        original, _, event, proposed = crossing(platform)
+        witness = event.witness
+        with self.assertRaisesRegex(ValueError, 'clipping regression'):
+          EncoderBranch().step(event, proposed)
+        replay = EncoderBranch(allow_limited_equal_output=True)
+        self.assertEqual(replay.step(event, proposed), witness.final_raw / witness.effective_max)
+        self.assertEqual(replay.previous, witness.final_raw)
+        for invalid in (3 / witness.effective_max, 4 / witness.effective_max):
+          with self.assertRaises(ValueError):
+            EncoderBranch(allow_limited_equal_output=True).step(event, invalid)
+        changed = EncoderBranch(allow_limited_equal_output=True)
+        changed.previous = witness.previous_torque - 1
+        with self.assertRaisesRegex(ValueError, 'clipping regression'):
+          changed.step(event, witness.requested_torque)
+        with self.assertRaises(ValueError):
+          EncoderBranch(allow_limited_equal_output=True).step(replace(event, limited=False), proposed)
+        with self.assertRaises(ValueError):
+          EncoderBranch(allow_limited_equal_output=True).step(event, proposed, actual=True)
+        _, following = first_emission(original, witness.requested_torque)
+        later = replace(event, witness=following, apply_ns=event.apply_ns + 30_000_000)
+        with self.assertRaises(ValueError):
+          replay.step(later, 1.)
+
   def test_equal_output_does_not_relax_original_or_legacy_quality(self):
     from opendbc.car.gm.values import CAR as GM
     from opendbc.car.hyundai.values import CAR as HYUNDAI

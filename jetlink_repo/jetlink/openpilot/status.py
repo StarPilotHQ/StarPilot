@@ -19,6 +19,7 @@ import time
 from typing import NamedTuple
 
 from jetlink.comma import gadget
+from jetlink.openpilot.interface import PORT_MODES, WIFI_DIAL
 
 # -- progress -----------------------------------------------------------------
 # Written by the provisioning run and the joining state, read by the UI: a
@@ -38,10 +39,10 @@ PROGRESS_MIN_INTERVAL = 0.25
 # server's stages are its own:
 # a server can add one, so a fork falls back to `msg` for a code it does not
 # know. A server message with no stage has no code
-PROGRESS_CODES = ('waiting_for_host', 'finding_model', 'model_missing', 'ready_waiting_window', 'reconnecting',
-                  'connecting', 'downloading', 'download_stalled', 'download_failed', 'downloaded_waiting_host',
+PROGRESS_CODES = ('waiting_for_host', 'finding_model', 'model_missing', 'model_unsupported', 'ready_waiting_window',
+                  'reconnecting', 'connecting', 'downloading', 'download_stalled', 'download_failed', 'downloaded_waiting_host',
                   'engine_ready', 'failed', 'download', 'upload', 'patch', 'parse', 'convert', 'compile', 'build',
-                  'load', 'warm')
+                  'load', 'warm', 'quiet')
 
 
 def estimated_build_seconds(size: int) -> int:
@@ -115,7 +116,7 @@ class Progress:
       args = {'got_mb': int(frac * size) >> 20, 'total_mb': size >> 20}
     if stage == 'download' and args:
       # the server downloading the model itself: not the comma's own 'downloading'
-      msg = f"jetson downloading {args['got_mb']} of {args['total_mb']} MB"
+      msg = f"device downloading {args['got_mb']} of {args['total_mb']} MB"
     self.report(stage, frac, msg, code=stage or None, args=args)
 
 
@@ -166,6 +167,8 @@ def link_transport(mode: str | None = None, live: dict | None = None) -> str:
   """What carries the link, for the panels: a host on the vendor interface,
   or an iPhone dialed in over the network one. `live` is the owner's record;
   without it, `mode` stands in until the owner has said. Never raises."""
+  if mode == 'wifi':
+    return "Wi-Fi ({}:{})".format(*WIFI_DIAL)
   try:
     if live is not None and live.get('link') in ('usb', 'cable'):
       kind, peer = live['link'], live.get('peer')
@@ -291,6 +294,9 @@ class Status(NamedTuple):
   active: bool = False          # the big model drives modeld's frames now, by the same record
   running_sha256: str | None = None      # the model it drives with, while active
   running_checkpoint: str | None = None
+  fetch: dict | None = None     # the comma's own download of the pick (fetch.FetchRun's record), while it stands
+  downloaded: bool = False      # the pick is on the comma whole and not built yet
+  standin_ref: str | None = None  # the catalog ref the stand-in is listed under, to go back to it
 
   @property
   def runnable(self) -> bool:
@@ -309,8 +315,9 @@ class Status(NamedTuple):
 
   @property
   def holds_port(self) -> bool:
-    """The link holds the comma's USB port, so ADB cannot have it."""
-    return self.enabled
+    """The link holds the comma's USB port, so ADB cannot have it. Over
+    Wi-Fi it does not."""
+    return self.enabled and self.mode in PORT_MODES
 
   @property
   def port_state(self) -> str | None:
@@ -402,6 +409,25 @@ class Status(NamedTuple):
     return 'failed'
 
 
+def fetch_record(parts, mode: str) -> dict | None:
+  """The fetch run's record while it says something true: a waiting one
+  stands on its own, one that downloads only while its run is alive. None with
+  the link to anything but USB, or no key. Never raises."""
+  key = parts.op.keys.fetch
+  if not key or mode != 'usb':
+    return None
+  try:
+    record = parts.op.get(key)
+  except Exception:
+    return None
+  if not isinstance(record, dict) or not isinstance(record.get('state'), str):
+    return None
+  from jetlink.openpilot.fetch import WAITING_STATES
+  if record['state'] in WAITING_STATES or gadget.pid_alive(record.get('pid')):
+    return record
+  return None
+
+
 def read(parts, mode: str) -> Status:
   """Everything at once, over the link setting the caller read: each file once."""
   record, live = owner_record()
@@ -411,8 +437,9 @@ def read(parts, mode: str) -> Status:
   # the last model the server built; the pick's, or the stand-in that drives
   # until the pick is built (link.open_link)
   built = parts.spec.built_sha() if enabled and reason is None else None
-  selected = parts.models.selected_model() if built is not None else None
+  selected = parts.models.selected_model() if enabled else None
   ready = built is not None and selected is not None and built == selected['oid']
+  standin = built if built is not None and not ready else None
   return Status(
     enabled=enabled,
     mode=mode,
@@ -424,11 +451,14 @@ def read(parts, mode: str) -> Status:
     progress=parts.progress.read(),
     model=parts.models.selected_model_name(),
     default_model=parts.models.default_model_name(),
-    standin=parts.models.name_for(built) if built is not None and not ready else None,
+    standin=parts.models.name_for(standin) if standin is not None else None,
     running=live_model.state,
     active=live_model.active,
     running_sha256=live_model.sha256,
     running_checkpoint=live_model.checkpoint,
+    fetch=fetch_record(parts, mode) if enabled else None,
+    downloaded=selected is not None and not ready and parts.models.has_file(selected),
+    standin_ref=parts.models.ref_for(standin) if standin is not None else None,
   )
 
 

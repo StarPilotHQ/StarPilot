@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from openpilot.starpilot.software import zerog_registry as registry
@@ -43,7 +44,12 @@ def validate_payload(name, raw):
   if name.startswith((".zerog-extensions/", "extension/")):
     name = "openpilot/starpilot/galaxy/web/assets/" + name.rsplit("/", 1)[-1]
   if not media_file(name):
-    return validate_text(name, raw)
+    validate_text(name, raw)
+    if name.startswith("openpilot/starpilot/galaxy/") and name.endswith(".py"):
+      from openpilot.starpilot.software import zerog_system
+      if zerog_system.is_handler(name):
+        zerog_system.check_handler_source(name, raw)
+    return
 
   import io
   audio = name.endswith(".wav")
@@ -330,6 +336,15 @@ def compose(repo, modules, target, output, *, checkout=None):
     return report
 
 
+def check_native_build(work, changed, env):
+  # Only the explicit, trusted developer build can execute the combined tree's tests.
+  if any(path.startswith(("opendbc_repo/opendbc/safety/", "panda/")) for path in changed):
+    # Run this builder's checker against the target. Older targets silently ignore unknown CLI commands.
+    checker = Path(__file__).resolve().parents[1] / "software/zerog_native.py"
+    subprocess.run([sys.executable, "-B", str(checker), "safety-all"],
+                   cwd=work, env=dict(env, SAFETY_UBSAN_TRAP="1", TMPDIR=env["HOME"], OPENBLAS_NUM_THREADS="1"), check=True, timeout=3600)
+
+
 def build(repo, modules, target, output, *, run_build=False):
   """Prepare a complete source tree. Only explicitly trusted builds execute the combined sources."""
   output = output.absolute()
@@ -352,13 +367,15 @@ def build(repo, modules, target, output, *, run_build=False):
       if len(args) > 5:
         subprocess.run(args, cwd=work, check=True, stdout=subprocess.DEVNULL, timeout=60)
     if run_build:
+      from openpilot.starpilot.software.zerog_system import LINKS
       # Use the builder's toolchain. Do not inherit a live checkout, signing keys or device Params.
       env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-             "PYTHONPATH": os.pathsep.join(str(work / p) for p in ("", "opendbc_repo", "msgq_repo", "rednose_repo", "tinygrad_repo")),
+             "PYTHONPATH": os.pathsep.join([str(work), *(str(work / (name + "_repo")) for name in LINKS)]),
              "PARAMS_ROOT": str(Path(tmp) / "params"), "SCONS_CACHE": str(Path(tmp) / "cache"),
              "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0"}
       for args in (["-c"], ["-j2"]):
         subprocess.run(["scons", *args], cwd=work, env=env, check=True, timeout=3600)
+      check_native_build(work, report["changed"], env)
     if output.exists() or output.is_symlink():
       raise ValueError("Output already exists")
     work.rename(output)
@@ -372,8 +389,16 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
   from openpilot.starpilot.software.zerog_native import MAX_SOURCE, MAX_SYSTEM_SOURCE, supported
   spec = zg.decode(metadata.read_bytes())
   if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
-      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "settings", "channel", "requiredProvider", "depends", "conflicts"}):
+      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "discord", "issues", "settings",
+                     "channel", "requiredProvider", "depends", "conflicts"}):
     raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
+  if type(spec.get("issues", False)) is not bool:
+    raise ValueError("Set issues to true if the project accepts bug reports")
+  if "discord" in spec and not (isinstance(spec["discord"], str) and re.fullmatch(zg.DISCORD, spec["discord"])):
+    raise ValueError("Enter a Discord username without the @")
+  labels = spec.get("categories", [])
+  if not (isinstance(labels, list) and len(labels) <= 3 and all(v in zg.plan.CATEGORIES for v in labels) and len(set(labels)) == len(labels)):
+    raise ValueError("Choose up to three different ZeroG categories")
   target = revision(repo, "HEAD")
   with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     tmp = Path(tmp)

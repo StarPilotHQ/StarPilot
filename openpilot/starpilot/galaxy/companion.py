@@ -9,6 +9,7 @@ import re
 import threading
 import time
 
+from openpilot.starpilot.bluetooth.pan import pan_carries_default_route, pan_uplink_active
 from openpilot.starpilot.galaxy.hotspot import ADDRESS, NETWORK, atomic_json, bounded_json
 
 COMPANION_PROTOCOL = 1
@@ -28,7 +29,7 @@ def fresh(value, now):
 _status_cache: dict = {}
 
 
-def phone_uplink_active(path=STATUS_PATH, clock=time.monotonic) -> bool:
+def android_uplink_active(path=STATUS_PATH, clock=time.monotonic) -> bool:
   # Guards call this per upload chunk; re-parse only when the file is replaced (atomic_json renames).
   try:
     st = os.lstat(path)
@@ -41,6 +42,12 @@ def phone_uplink_active(path=STATUS_PATH, clock=time.monotonic) -> bool:
     return cached[1] and fresh(cached[2], clock())
   except (OSError, ValueError, TypeError, AttributeError):
     return False
+
+
+def phone_uplink_active(path=None, clock=time.monotonic) -> bool:
+  if path is not None:
+    return android_uplink_active(path, clock)
+  return android_uplink_active(STATUS_PATH, clock) or pan_uplink_active(clock=clock) or pan_carries_default_route()
 
 
 def validate_lease(value):
@@ -106,7 +113,7 @@ class CompanionRegistry:
       if not self.enabled():
         atomic_json(self.path, {'enabled': True})
       atomic_json(self.lease_path, {**lease, 'updated': self.clock()})
-    return {'ok': True, 'enabled': True, 'active': phone_uplink_active(self.status_path, self.clock),
+    return {'ok': True, 'enabled': True, 'active': android_uplink_active(self.status_path, self.clock),
             'protocol': COMPANION_PROTOCOL, 'uploadDenyHosts': UPLOAD_DENY_HOSTS}
 
   def lease(self):
@@ -122,7 +129,7 @@ class CompanionRegistry:
       shipped = APK_PATH.with_suffix('.apk.version').read_text().strip()
     except OSError:
       shipped = ''
-    active = phone_uplink_active(self.status_path, self.clock)
+    active = android_uplink_active(self.status_path, self.clock)
     reason = ''
     try:
       runtime = bounded_json(self.status_path)

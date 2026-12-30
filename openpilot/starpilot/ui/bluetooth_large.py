@@ -98,11 +98,27 @@ class BluetoothLarge(Widget):
                 self.status and self.status.get("available") and self.queued is None and
                 (self.pending is None or self.operation == "snapshot"))
 
+  def _snapshot_with_pan(self, session=None):
+    result = self.owner.snapshot(session=session)
+    if isinstance(result, dict) and 'pan' not in result and hasattr(self.owner, 'pan_status'):
+      pan = self.owner.pan_status()
+      if pan is not None:
+        result = {**result, 'pan': pan}
+    return result
+
+  def _pan_request(self, operation: str, address: str | None, session=None):
+    pan_op = operation.removeprefix('pan_')
+    pan = self.owner.pan_action(pan_op, address=address, session=session)
+    result = self._snapshot_with_pan(session=session)
+    if isinstance(result, dict):
+      result = {**result, 'pan': pan}
+    return result
+
   def _snapshot(self):
     if self.pending is None:
       if self.executor is None:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="big-bluetooth")
-      self.pending = self.executor.submit(self.owner.snapshot, session=getattr(self, "session", None))
+      self.pending = self.executor.submit(self._snapshot_with_pan, session=getattr(self, "session", None))
       self.operation = "snapshot"
       self.pending_session = getattr(self, "session", None)
 
@@ -114,6 +130,8 @@ class BluetoothLarge(Widget):
       return
     status = self.status
     if operation == "power" and (status is None or not status.get("parked")):
+      return
+    if operation == "pan_enable" and (status is None or not status.get("parked")):
       return
     if pairing_action and operation == "pairing_response":
       prompt = ((self.status or {}).get("pairing") or {}).get("prompt")
@@ -139,6 +157,8 @@ class BluetoothLarge(Widget):
     elif operation == "auto_scan":
       # Opening the page never starts discovery while Android Auto holds the adapter.
       self.pending = self.executor.submit(self.owner.request, "scan", delegate=False)
+    elif operation in ("pan_enable", "pan_disable", "pan_retry"):
+      self.pending = self.executor.submit(self._pan_request, operation, address, getattr(self, "session", None))
     else:
       self.pending = self.executor.submit(self.owner.request, operation, address=address, enabled=enabled)
     self.operation = operation
@@ -248,13 +268,40 @@ class BluetoothLarge(Widget):
         self._request("pairing_response", prompt_id=prompt["id"], accepted=result == DialogResult.CONFIRM))
       self._show_pair_dialog(prompt, dialog)
 
+  @staticmethod
+  def _pan_description(pan: dict | None, selected: bool) -> str:
+    if not selected or not pan or not pan.get("enabled"):
+      return "Uses iPhone data in the order set on Galaxy's Networks page."
+    state = pan.get("state")
+    if state == "active":
+      return "Connected · Using this iPhone for comma internet."
+    if state == "standby":
+      return f"Standing by · {pan.get('detail') or 'A higher-ranked connection is in use.'}"
+    if state == "connected":
+      return ("Connected · Ready (Wi-Fi or cellular is currently primary)."
+              if pan.get("internetOk") else "Connected · Checking internet.")
+    if state == "connecting":
+      return "Connecting to Personal Hotspot…"
+    if state == "radio_off":
+      return "Waiting · Turn Bluetooth on to use hotspot."
+    if state == "error":
+      return {
+        "hotspot_unavailable": "Hotspot unavailable. Enable Allow Others to Join on your iPhone.",
+        "address_failed": "Address assignment failed. Toggle Personal Hotspot and retry.",
+        "internet_unavailable": "Internet unavailable. Check cellular data on your iPhone.",
+        "service_unavailable": "Bluetooth or NetworkManager is starting.",
+        "unsupported": "Not supported on this comma yet. It needs an AGNOS update.",
+      }.get(pan.get("errorCode") or "", str(pan.get("detail") or "Hotspot connection failed."))
+    return "Waiting for phone…"
+
   def _rebuild(self):
     status = self.status or {}
-    devices = tuple((item.get("address"), item.get("name"), item.get("paired"), item.get("connected"), item.get("trusted"))
+    devices = tuple((item.get("address"), item.get("name"), item.get("paired"), item.get("connected"), item.get("trusted"),
+                     item.get("phone"), item.get("iphone"), item.get("panCapable"))
                     for item in status.get("devices", ()))
     signature = repr((self.status is None, status.get("available"), status.get("powered"), status.get("parked"),
-                      status.get("discovering"), status.get("errorCode"), status.get("pairing"), devices,
-                      setup_status()))
+                      status.get("discovering"), status.get("errorCode"), status.get("pairing"), status.get("pan"),
+                      devices, setup_status()))
     if hasattr(self, "_scroller") and (self._touch_held or gui_app.mouse_events):
       return
     if signature == self._signature:
@@ -302,6 +349,22 @@ class BluetoothLarge(Widget):
         rows.append(button_item(device_label(device), operation.title(), description=address,
           callback=lambda a=address, op=operation: self._request(op, address=a), enabled=lambda: self.active and self._ready()))
         if device.get("paired"):
+          pan = status.get("pan")
+          pan_selected = bool(pan and pan.get("enabled") and pan.get("address") == address)
+          if device.get("iphone") or pan_selected:
+            rows.append(button_item(
+              "Use Bluetooth hotspot",
+              "Disable" if pan_selected else "Enable",
+              description=self._pan_description(pan, pan_selected),
+              callback=lambda a=address, sel=pan_selected: self._request(
+                "pan_disable" if sel else "pan_enable", address=None if sel else a),
+              enabled=lambda sel=pan_selected: self.active and self._ready() and (
+                sel or bool((self.status or {}).get("parked") and ((self.status or {}).get("pan") or {}).get("supported")))))
+            if pan_selected and pan and pan.get("state") in ("waiting_phone", "error"):
+              rows.append(button_item(
+                "Retry Bluetooth hotspot", "Retry",
+                callback=lambda: self._request("pan_retry"),
+                enabled=lambda: self.active and self._ready()))
           rows.append(button_item("Forget " + device_label(device), "Forget", callback=lambda a=address:
             self._confirm("Forget this Bluetooth device?", lambda: self._forget(a)),
             enabled=lambda: self.active and self._ready()))

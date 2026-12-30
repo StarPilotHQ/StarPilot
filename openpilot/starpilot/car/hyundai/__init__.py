@@ -57,13 +57,15 @@ def carnival_startup(cp, requested, recv=None):
   from opendbc.car.hyundai.generic_hda2_startup import CarnivalLocalCan, carnival_local_can, qualified
   from opendbc.car.hyundai.values import CAR
   if (requested and len(cp.safetyConfigs) == 1 and (cp.carFingerprint, cp.safetyConfigs[0].safetyParam) in (
-      (CAR.KIA_CARNIVAL_2025, 0x20B4), (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6)) and qualified(cp)):
+      (CAR.KIA_CARNIVAL_2025, 0x20B4), (CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6), (CAR.KIA_SORENTO_2024, 0xB4)) and qualified(cp)):
     from openpilot.common.swaglog import cloudlog
     local_can = carnival_local_can(cp)
+    sorento = cp.carFingerprint == CAR.KIA_SORENTO_2024
+    event = "sorento_stock_fallback" if sorento else "carnival_stock_fallback"
     if carnival_stock_hold().exists():
       # OnroadCycleRequested splits the recording. The hold alone selects stock, even if the snapshot is missing.
       details = {}
-      if cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
+      if not sorento and (local_can or cp.carFingerprint == CAR.KIA_CARNIVAL_2025):
         try:
           with carnival_stock_hold().open("rb") as f:
             snapshot = json.loads(f.read(512))
@@ -72,13 +74,15 @@ def carnival_startup(cp, requested, recv=None):
         except (OSError, ValueError, RecursionError):
           pass
       if local_can:
-        cloudlog.event("carnival_stock_fallback", reason="selective_takeover_unconfirmed", **details)
+        cloudlog.event(event, reason="selective_takeover_unconfirmed", **details)
       else:
-        cloudlog.event("carnival_stock_fallback", reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
+        cloudlog.event(event, reason="adas_conditions_not_correct", service=0x28, response=0x22, **details)
+      return stock_copy(cp), False
+    if sorento and recv is None:
       return stock_copy(cp), False
     if (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 or local_can) and recv is not None:
       stock = stock_copy(cp)
-      if not _carnival_parked(stock, recv, CarnivalLocalCan() if local_can else None):
-        cloudlog.event("carnival_stock_fallback", reason="park_or_local_can_unconfirmed" if local_can else "park_not_confirmed")
+      if not _carnival_parked(stock, recv, CarnivalLocalCan(require_rear=sorento) if local_can else None):
+        cloudlog.event(event, reason="park_or_local_can_unconfirmed" if local_can else "park_not_confirmed")
         return stock, False
   return cp, requested

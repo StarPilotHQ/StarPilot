@@ -8,7 +8,7 @@ const CARDS = {
       "ScreenBrightnessOnroad", "ScreenTimeout", "ScreenTimeoutOnroad"]),
     card("sleep", "Screen Sleep", "bi-moon-stars", ["TurnOffCommaScreen", "OnroadScreenOffMinutes", "KeepScreenOnGpuLoading"]),
     card("driving", "Driving Screen & Indicators", "bi-window-fullscreen", ["CameraView", "DriverCamera", "HideLeadMarker", "LeadInfo",
-      "ShowBrakeStatus", "WheelBrakeLights", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget", "HidePersonalityAlerts"]),
+      "ShowBrakeStatus", "WheelBrakeLights", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget", "HidePersonalityAlerts", "DisablePostDriveStats"]),
     card("border", "Border & Motion", "bi-border-outer", ["BlindSpotMetrics", "SignalMetrics", "DisableBorderAnimations", "ReduceBorderAnimations"],
       { collapsed: true, desc: "Colored border signals and how much they animate." }),
   ],

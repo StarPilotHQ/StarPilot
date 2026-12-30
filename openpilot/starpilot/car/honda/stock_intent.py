@@ -4,8 +4,13 @@ from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS
 from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType
 
 
+# With no LKAS button action chosen, the button toggles Always On Lateral on these cars (the Accord 11G's alpha long
+# and stock profiles both run the explicit latch, so the press would otherwise do nothing)
+LKAS_TOGGLE_DEFAULT_CARS = frozenset((CAR.HONDA_ODYSSEY_5G_MMR, CAR.HONDA_ACCORD_11G))
+
+
 def default_lkas_toggle(cp):
-  return cp.carFingerprint == CAR.HONDA_ODYSSEY_5G_MMR
+  return cp.carFingerprint in LKAS_TOGGLE_DEFAULT_CARS
 
 
 class HondaStockCardIntent(AolCardIntent):

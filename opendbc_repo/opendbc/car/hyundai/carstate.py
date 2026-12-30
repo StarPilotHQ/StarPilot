@@ -1,5 +1,5 @@
 from opendbc.car.hyundai import escc
-from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long
+from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long, sorento_mes_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
@@ -189,6 +189,8 @@ class CarState(CarStateBase):
     self.adrv_current = False
     self.adrv_radius_yaw_rate = None
     self.adrv_tracks = (0, ())
+    self.adrv_slots = {}
+    self.adrv_camera = (0, 0, 0.)
     self.blended_camera_current = False
     self.blended_camera_updated = False
     self.ray_pedal_valid = False
@@ -813,7 +815,7 @@ class CarState(CarStateBase):
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
     if CP.deprecated.enableBsm and self.optional_rear_bsm:
       msgs.append(("ADAS_CMD_50_50ms", math.nan))
-    elif CP.deprecated.enableBsm and CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and carnival_local_can(CP):
+    elif CP.deprecated.enableBsm and CP.carFingerprint in (CAR.KIA_CARNIVAL_2025, CAR.KIA_SORENTO_2024) and carnival_local_can(CP):
       msgs.append(("ADAS_CMD_50_50ms", 20))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
@@ -867,7 +869,7 @@ class CarState(CarStateBase):
         msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
       if not (ev9_long_qualified(CP) or pe_long_qualified(CP)):
         (cam_msgs if CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else msgs).append(("SCC_CONTROL", 50))
-    elif carnival_long(CP):
+    elif carnival_long(CP) or sorento_mes_long(CP):
       msgs = [(name, frequency) for name, frequency in msgs if name != "CRUISE_BUTTONS_ALT"]
       msgs.extend((("CRUISE_BUTTONS_ALT", 50), (self.accelerator_msg_canfd, 100), ("TCS", 50),
                    ("WHEEL_SPEEDS", 100), ("MDPS", 100), (self.gear_msg_canfd, 100),

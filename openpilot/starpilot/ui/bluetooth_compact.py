@@ -41,6 +41,8 @@ class BluetoothCompact(NavScroller):
     self.pair_dialog = None
     self.pair_dialog_id: str | None = None
     self.pairing_page: NavScroller | None = None
+    self.device_page: NavScroller | None = None
+    self.device_address: str | None = None
     self.app_only_phones: list = []
     self.app_only_stamp: object = ()
     self.icon = gui_app.texture("icons_mici/settings/bluetooth.png", 64, 64)
@@ -73,6 +75,8 @@ class BluetoothCompact(NavScroller):
     self.pair_dialog = None
     self.pair_dialog_id = None
     self.pairing_page = None
+    self.device_page = None
+    self.device_address = None
     super().hide_event()
 
   def _ready(self) -> bool:
@@ -88,11 +92,27 @@ class BluetoothCompact(NavScroller):
                 self.status and self.status.get("available") and self.queued is None and
                 (self.pending is None or self.operation == "snapshot"))
 
+  def _snapshot_with_pan(self, session=None):
+    result = self.owner.snapshot(session=session)
+    if isinstance(result, dict) and 'pan' not in result and hasattr(self.owner, 'pan_status'):
+      pan = self.owner.pan_status()
+      if pan is not None:
+        result = {**result, 'pan': pan}
+    return result
+
+  def _pan_request(self, operation: str, address: str | None, session=None):
+    pan_op = operation.removeprefix('pan_')
+    pan = self.owner.pan_action(pan_op, address=address, session=session)
+    result = self._snapshot_with_pan(session=session)
+    if isinstance(result, dict):
+      result = {**result, 'pan': pan}
+    return result
+
   def _snapshot(self):
     if self.pending is None:
       if self.executor is None:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="c4-bluetooth")
-      self.pending = self.executor.submit(self.owner.snapshot, session=getattr(self, "session", None))
+      self.pending = self.executor.submit(self._snapshot_with_pan, session=getattr(self, "session", None))
       self.operation = "snapshot"
       self.pending_session = getattr(self, "session", None)
 
@@ -104,6 +124,8 @@ class BluetoothCompact(NavScroller):
       return
     status = self.status
     if operation == "power" and (status is None or not status.get("parked")):
+      return
+    if operation == "pan_enable" and (status is None or not status.get("parked")):
       return
     if pairing_action and operation == "pairing_response":
       prompt = ((self.status or {}).get("pairing") or {}).get("prompt")
@@ -128,6 +150,8 @@ class BluetoothCompact(NavScroller):
       self.pending = self.executor.submit(self._device_request, operation, address)
     elif operation == "power":
       self.pending = self.executor.submit(self._power_request, bool(enabled))
+    elif operation in ("pan_enable", "pan_disable", "pan_retry"):
+      self.pending = self.executor.submit(self._pan_request, operation, address, getattr(self, "session", None))
     else:
       self.pending = self.executor.submit(self.owner.request, operation, address=address, enabled=enabled)
     self.operation = operation
@@ -302,6 +326,8 @@ class BluetoothCompact(NavScroller):
             cards.append(tile)
     if self.pairing_page is not None and gui_app.widget_in_stack(self.pairing_page):
       self._rebuild_pairing()
+    if self.device_page is not None and self.device_address and gui_app.widget_in_stack(self.device_page):
+      self._rebuild_device_page()
     self._scroller.items.clear()
     self._scroller.add_widgets(cards)
 
@@ -370,6 +396,71 @@ class BluetoothCompact(NavScroller):
   def _forget(self, address: str):
     self._request("forget", address=address, return_to_root=True)
 
+  @staticmethod
+  def _pan_subtitle(pan: dict | None, selected: bool) -> str:
+    if not selected or not pan or not pan.get("enabled"):
+      return "off - phone mobile data fallback"
+    state = pan.get("state")
+    if state == "active":
+      return "active - carrying traffic"
+    if state == "standby":
+      return "standby - better link in use"
+    if state == "connected":
+      return "connected - ready" if pan.get("internetOk") else "connected - checking internet"
+    if state == "connecting":
+      return "connecting hotspot"
+    if state == "radio_off":
+      return "waiting - bluetooth off"
+    if state == "error":
+      return {
+        "hotspot_unavailable": "hotspot unavailable",
+        "address_failed": "address assignment failed",
+        "internet_unavailable": "internet unavailable",
+        "service_unavailable": "service starting",
+        "unsupported": "not supported yet",
+      }.get(pan.get("errorCode") or "", "hotspot error")
+    return "waiting for phone"
+
+  def _rebuild_device_page(self):
+    if self.device_page is None or not self.device_address:
+      return
+    address = self.device_address
+    device = next((item for item in (self.status or {}).get("devices", ()) if item.get("address") == address), None)
+    if device is None or not device.get("paired"):
+      return
+    cards = [GreyBigButton(device_label(device), address.lower())]
+    connected = bool(device.get("connected"))
+    action = BigButton("disconnect" if connected else "connect", "saved device")
+    action.set_click_callback(lambda: self._request("disconnect" if connected else "connect", address=address,
+                                                    return_to_root=True))
+    action.set_enabled(self._ready)
+    action.disabled_reason = lambda: bluetooth_reason(self)
+    cards.append(action)
+    pan = (self.status or {}).get("pan")
+    pan_selected = bool(pan and pan.get("enabled") and pan.get("address") == address)
+    if device.get("iphone") or pan_selected:
+      hotspot = BigButton("use bluetooth hotspot", self._pan_subtitle(pan, pan_selected), scroll=True)
+      hotspot.set_click_callback(lambda a=address, sel=pan_selected: self._request(
+        "pan_disable" if sel else "pan_enable", address=None if sel else a))
+      hotspot.set_enabled(lambda sel=pan_selected: self._ready() and (sel or bool(
+        self.status and self.status.get("parked") and (self.status.get("pan") or {}).get("supported"))))
+      hotspot.disabled_reason = lambda: bluetooth_reason(self) if not self._ready() else OFFROAD
+      cards.append(hotspot)
+      if pan_selected and pan and pan.get("state") in ("waiting_phone", "error"):
+        retry = BigButton("retry hotspot", "reconnect personal hotspot")
+        retry.set_click_callback(lambda: self._request("pan_retry"))
+        retry.set_enabled(self._ready)
+        retry.disabled_reason = lambda: bluetooth_reason(self)
+        cards.append(retry)
+    forget = BigButton("forget device", "remove saved device")
+    forget.set_click_callback(lambda: gui_app.push_widget(BigConfirmationDialog(
+      "forget device", self.icon, lambda: self._forget(address), red=True)))
+    forget.set_enabled(self._ready)
+    forget.disabled_reason = lambda: bluetooth_reason(self)
+    cards.append(forget)
+    self.device_page._scroller.items.clear()
+    self.device_page._scroller.add_widgets(cards)
+
   def _open_device(self, address: str):
     device = next((item for item in (self.status or {}).get("devices", ()) if item.get("address") == address), None)
     if device is None:
@@ -382,20 +473,7 @@ class BluetoothCompact(NavScroller):
     if not device.get("paired"):
       self._request("pair", address=address)
       return
-    page = NavScroller()
-    cards = [GreyBigButton(device_label(device), address.lower())]
-    connected = bool(device.get("connected"))
-    action = BigButton("disconnect" if connected else "connect", "saved device")
-    action.set_click_callback(lambda: self._request("disconnect" if connected else "connect", address=address,
-                                                    return_to_root=True))
-    action.set_enabled(self._ready)
-    action.disabled_reason = lambda: bluetooth_reason(self)
-    cards.append(action)
-    forget = BigButton("forget device", "remove saved device")
-    forget.set_click_callback(lambda: gui_app.push_widget(BigConfirmationDialog(
-      "forget device", self.icon, lambda: self._forget(address), red=True)))
-    forget.set_enabled(self._ready)
-    forget.disabled_reason = lambda: bluetooth_reason(self)
-    cards.append(forget)
-    page._scroller.add_widgets(cards)
-    gui_app.push_widget(page)
+    self.device_page = NavScroller()
+    self.device_address = address
+    self._rebuild_device_page()
+    gui_app.push_widget(self.device_page)

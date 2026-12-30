@@ -97,12 +97,19 @@ export const ModulePanels = {
       <p v-if="error" role="alert">{{error}}</p>
       <p v-else-if="message" role="status">{{message}}</p>
       <details v-if="current" class="zg-ext-health">
-        <summary>Module activity · {{current.status.status || (current.dynamic ? 'Waiting for events' : 'No background service')}}</summary>
+        <summary>Module activity · {{current.status.status || (current.workers?.length ? 'Workers' : current.dynamic ? 'Waiting for events' : 'No background service')}}</summary>
         <div v-if="current.status.calls" class="zg-row">
           <span>{{current.status.cpuPercent}}% CPU</span>
           <span>{{(current.status.peakKiB/1024).toFixed(1)}} MiB peak</span>
           <span>{{current.status.calls}} batches</span>
           <span>{{(current.status.maxUs/1000).toFixed(2)}} ms slowest</span>
+        </div>
+        <div v-for="worker in current.workers" :key="worker.name" class="zg-row">
+          <strong>{{worker.name}}</strong><span>{{worker.mode}} · {{worker.status || 'Waiting'}}</span>
+          <template v-if="worker.steps">
+            <span>{{worker.cpuPercent}}% CPU</span><span>{{(worker.peakKiB/1024).toFixed(1)}} MiB peak</span>
+            <span>{{worker.steps}} steps</span><span>{{(worker.maxUs/1000).toFixed(2)}} ms slowest</span>
+          </template>
         </div>
         <code v-for="target in Object.keys(current.plan.bindings)" :key="target">{{target}}</code>
         <p v-for="target in current.plan.skipped" :key="target">{{target}} · unavailable on this release</p>

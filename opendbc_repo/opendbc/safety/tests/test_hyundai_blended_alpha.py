@@ -260,6 +260,23 @@ class TestHyundaiBlendedAlphaAol(unittest.TestCase):
     self.safety.set_timer(self.now)
     self.safety.set_aol_test_heartbeat(True)
 
+  def test_adrv_primary_target_bounds_and_no_authority(self):
+    from opendbc.car.hyundai.blended_longitudinal_can import adrv_0x51_can_canfd_blended_data
+
+    for ae in (0, 32):
+      for slot, cam, distance, speed, forward, valid in (
+          (10, 35, 595, -11, True, True), (255, 0, 1641, 39, True, True),
+          (31, 0, 1, -164, True, True), (255, 228, 2000, 345, True, True),
+          (32, 35, 595, -11, True, False), (10, 35, 595, -11, False, False),
+          (10, 0, 0, 0, True, False), (10, 0, 2001, 0, True, False),
+          (10, 0, 595, -165, True, False), (10, 0, 595, 346, True, False),
+          (255, 35, 2047, 0, True, False), (10, 0, 2047, 0, True, False), (255, 0, 2047, -1, True, False)):
+        self.reset(0x2014, ae)
+        data = adrv_0x51_can_canfd_blended_data(0, forward, False, 31., 0., 0., True, target=(slot, cam, distance, speed))
+        self.assertEqual(self.safety.safety_tx_hook(common.make_msg(0, 0x51, dat=data)), valid and not self.release)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
   def test_motion_and_side_displays_do_not_grant_control(self):
     from opendbc.car.hyundai import blended_longitudinal_can as can
     from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum

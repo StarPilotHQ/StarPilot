@@ -311,3 +311,50 @@ def test_wifi_name_toggle_defaults_off_and_adds_a_header_row():
         with patch.object(onroad_signal, 'rl'):
           widget.render(NS(customization=doc, alert=NS(size='none')))
         assert (shown in [call.args[0] for call in fonts.draw.call_args_list]) is enabled
+
+
+def test_read_signal_detects_bluetooth_pan_from_bnep_and_policy_routing(tmp_path):
+  with patch('openpilot.starpilot.bluetooth.pan.pan_uplink_active', return_value=False):
+    assert read(tmp_path, {'connected': False}, None, 'bnep0', ('connected', ('Pat iPhone',))) == Signal(
+      None, None, 'bt', 'LTE', 'connected', ('Pat iPhone',))
+  # Dead wlan0 default route still in /proc/net/route while PAN policy routing is active
+  with patch('openpilot.starpilot.bluetooth.pan.pan_uplink_active', return_value=True):
+    assert read(tmp_path, {'connected': False}, -90, 'wlan0', ('on', ())) == Signal(
+      None, 2, 'bt', 'LTE', 'connected', ())
+
+
+@pytest.mark.parametrize('style', ['ring', 'horizontal', 'vertical'])
+def test_signal_widget_renders_active_bluetooth_hotspot_across_all_styles(style):
+  from types import SimpleNamespace as NS
+  from unittest.mock import MagicMock
+  from openpilot.starpilot.ui import onroad_signal
+  from openpilot.starpilot.ui.onroad_customization import SIGNAL_SCALE
+  fonts = MagicMock()
+  fonts.vertical_ink.return_value = (0, 10)
+  fonts.measure.side_effect = lambda text, _role, size: NS(width=len(text) * size * 0.45)
+  widget = onroad_signal.SignalWidget(fonts)
+  widget.preview = Signal(None, None, 'bt', 'LTE', 'connected', ('iPhone 15',))
+  document = default_document()
+  document['layouts']['large'][SIGNAL_WIDGET].update(enabled=True, size=style)
+  with patch.object(onroad_signal, 'rl') as rl:
+    rl.Rectangle = lambda *args: args
+    widget.render(NS(customization=document, alert=NS(size='none')))
+  drawn = [(call.args[0], call.args[5]) for call in fonts.draw.call_args_list]
+  texts = [text for text, _ in drawn]
+  assert all('iPhone 15' not in label for label in texts)
+  assert ('BT Hotspot' if style == 'horizontal' else 'Hotspot', onroad_signal.ACCENT) in drawn
+  if style == 'ring':
+    assert rl.draw_rectangle_rounded.call_args_list[0].args[0][3] == pytest.approx(122 * SIGNAL_SCALE)
+
+  # Ring with bluetooth=False still indicates Hotspot instead of No link
+  if style == 'ring':
+    fonts.draw.reset_mock()
+    document['layouts']['large'][SIGNAL_WIDGET]['bluetooth'] = False
+    with patch.object(onroad_signal, 'rl') as rl:
+      rl.Rectangle = lambda *args: args
+      widget.render(NS(customization=document, alert=NS(size='none')))
+    assert ('Hotspot', onroad_signal.ACCENT) in [(call.args[0], call.args[5]) for call in fonts.draw.call_args_list]
+    assert 'No link' not in [call.args[0] for call in fonts.draw.call_args_list]
+
+  # Non-PAN connected Bluetooth keeps BT_BLUE and never displays Hotspot
+  assert onroad_signal._bt_color(Signal(2, 4, 'wifi', 'LTE', 'connected', ('iPhone 15',))) == onroad_signal.BT_BLUE

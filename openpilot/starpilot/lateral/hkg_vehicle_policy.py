@@ -75,6 +75,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.canfd = bool(cp.flags & HyundaiFlags.CANFD)
     self.ioniq_5_hda2 = self.profile == 'ioniq_5' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.ioniq_5_low_speed_feedback = False
+    self.ioniq_5_center = 0.
+    self.ioniq_5_center_active = False
+    self.ioniq_5_activity = FirstOrderFilter(0., .75, parent.dt) if self.ioniq_5_hda2 else None
     self.ioniq_5_limit_fraction = FirstOrderFilter(0., .45, parent.dt) if self.ioniq_5_hda2 else None
     self.ioniq_5_arc = 0.
     self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
@@ -82,7 +85,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_active = False
     self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
     self.ev6_curve_relief = 0.
-    self.ev6_road_path = FirstOrderFilter(0., .14, parent.dt, initialized=False) if ev6_hda1 else None
+    self.ev6_tracking_active = False
+    self.ev6_tracking_trim = FirstOrderFilter(0., .08, parent.dt) if ev6_hda1 else None
+    self.ev6_road_path = FirstOrderFilter(0., .06, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
@@ -113,6 +118,11 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
                                                                self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
     )
     if self.ioniq_5_hda2:
+      self.ioniq_5_center = 0.
+      self.ioniq_5_center_active = (active and not curvature_limited and cs.vEgo > 12. and
+                                    not (self.steering_pressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
+      if not self.ioniq_5_center_active:
+        self.ioniq_5_activity.x = 0.
       self.ioniq_5_arc = 0.
       if (not active or cs.vEgo <= 22. or abs(self.future_lateral_accel) <= .4 or
           self.steering_pressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
@@ -134,10 +144,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
       self.ev6_hda1_path.initialized = self.ev6_road_path.initialized = False
+      self.ev6_tracking_trim.x = 0.
       self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
       self.ev6_curve_active = True
+      self.ev6_tracking_active = not safety_limited
     if self.tucson_output is not None:
       self.tucson_output_active = (active and not (curvature_limited or self.steering_pressed or
                                                     self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
@@ -151,6 +163,23 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         weight = min((speed - 12.0) / 4.0, 1.0)
         correction = float(np.clip(self.ioniq_5_hda1_ff.x - self.future_lateral_accel, -0.24, 0.24))
         value += weight * correction
+      # Ease repeated small corrections without filtering the requested path or road roll.
+      if self.ioniq_5_hda2 and self.ioniq_5_center_active:
+        demand = max(abs(setpoint), abs(self.future_lateral_accel))
+        if demand >= .40:
+          self.ioniq_5_activity.x = 0.
+        else:
+          activity = self.ioniq_5_activity.update(min(abs(jerk), .4))
+          self.ioniq_5_center = (min(1., max(0., (activity - .08) / .16)) *
+                                 min(1., (speed - 12.) / 5.) * min(1., (.40 - demand) / .18))
+          # Ease a recurring correction as it levels off, preserving the initial response and road bank.
+          future = self.future_lateral_accel
+          if speed > 22. and future * setpoint > 0.:
+            shared = min(abs(setpoint), abs(future), .18)
+            growing = max(0., jerk if future > 0. else -jerk)
+            relief = max(0., shared - .48 * growing) * min(1., (speed - 22.) / 4.)
+            weight = min(.85, 1.4 * self.ioniq_5_center)
+            value -= weight * np.copysign(relief, future)
       ff_scale = shaping.get_ioniq_5_ff_scale(setpoint, jerk, speed)
       # Repeated rate limiting can put alternating turn-in and unwind gains out of phase with the rack.
       # Blend the gain, never the command, so a changing path still gets an immediate response.
@@ -183,6 +212,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         if self.ev6_hda1_weight > 0.:
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
+          # Shorten buildup on highway bends without carrying torque through a reversal.
+          path.update_alpha(.40 - .10 * min(1., max(0., (speed - 23.) / 4.)))
           filtered = path.update(future)
           # Respond earlier on secondary roads without changing the highway filter's history.
           road = self.ev6_road_path.update(future)
@@ -191,17 +222,22 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
             filtered += blend * float(np.clip(road - filtered, -.08, .08))
           # Smooth buildup without carrying a larger correction through an unwind or reversal.
           limited = min(max(filtered, 0.), future) if future >= 0. else max(min(filtered, 0.), future)
+          if self.ev6_stock_curve and self.ev6_curve_active and 15. < speed < 23. and demand < .35 and future * jerk < 0.:
+            # Release small corrections earlier without adding torque or reversing the request.
+            blend = min(1., (speed - 15.) / 2., (23. - speed) / 2., (.35 - demand) / .12)
+            release = blend * min(.12, .65 * abs(jerk))
+            limited = max(0., limited - release) if future > 0. else min(0., limited + release)
           correction = limited - future
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
           path.initialized = self.ev6_road_path.initialized = False
+          self.ev6_tracking_trim.x = 0.
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
-      # Positive curvature is a right turn here. Fade the extra feedforward
-      # as the bend tightens, preserving the bank-adjusted base and feedback.
-      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value > 0. and ff_scale > 1.:
-        demand = min(setpoint, self.future_lateral_accel)
-        if demand > 1.6:
-          weight = min(1., (speed - 23.) / 4., (demand - 1.6) / .6)
+      # Stock HDA I can overtrack sustained highway curves in either direction.
+      if self.ev6_stock_curve and self.ev6_curve_active and speed > 23. and value * setpoint > 0. and ff_scale > 1.:
+        demand = min(abs(setpoint), abs(self.future_lateral_accel))
+        if demand > .65 and setpoint * self.future_lateral_accel > 0.:
+          weight = min(1., (speed - 23.) / 4., (demand - .65) / .55)
           ff_scale -= weight * (ff_scale - 1.)
       if (17.0 < speed < 23.0 and 0.65 < abs(setpoint) < 3.1 and jerk != 0.0 and
           not (self.steering_pressed or self.previous_pressed)):
@@ -242,6 +278,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         high_speed = float(np.interp(speed, (28., 30., 33., 36.), (0., 1., 1., 0.)))
         shallow_arc = float(np.interp(abs(setpoint), (.35, .45, .70, .90), (0., 1., 1., 0.)))
         threshold += .80 * high_speed * shallow_arc
+      threshold += .75 * self.ioniq_5_center
       return threshold, 1 + (
         shaping.get_ioniq_5_friction_scale(speed, setpoint, jerk) - 1
       ) * shaping.get_ioniq_5_center_taper_scale(setpoint, speed)
@@ -291,8 +328,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     return (base, 1.0)
 
   def pid_error_context(self, error, setpoint, speed):
-    if self.ioniq_5_arc:
-      return error * (1. - .60 * self.ioniq_5_arc)
+    if self.ioniq_5_center or self.ioniq_5_arc:
+      return error * (1. - max(.60 * self.ioniq_5_arc, .45 * self.ioniq_5_center))
     if self.ioniq_5_low_speed_feedback:
       speed_weight = np.interp(speed, (2.5, 5., 9.5, 12.), (0., 1., 1., 0.))
       demand = max(abs(setpoint), abs(self.future_lateral_accel))
@@ -346,8 +383,17 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
       if self.ev6_hda1_weight:
-        # Ease shallow corrections without adding delay to steering reversals.
-        scale *= 1. - .36 * self.ev6_hda1_weight
+        # Restore some feedback on persistent drift, backing off as the car catches up.
+        taper = .36
+        if self.ev6_curve_active:
+          error = self.future_lateral_accel - measurement
+          predicted = error - .14 * self.measurement_filter.x if self.ev6_tracking_active else 0.
+          limit = min(.12 * abs(value), .14 * abs(error), .0224)
+          correction = self.ev6_tracking_trim.update(max(-limit, min(limit, .07 * predicted)))
+          self.ev6_tracking_trim.x = max(-limit, min(limit, correction))
+          if correction * error > 0. and value:
+            taper -= self.ev6_tracking_trim.x / value
+        scale *= 1. - taper * self.ev6_hda1_weight
       if self.ev6_stock_curve:
         # Ease into the turn less when measured acceleration already exceeds
         # both the delayed target and the upcoming request. Never add torque.

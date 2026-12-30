@@ -58,6 +58,23 @@ def get_default_route_iface():
     routes = [(int(route[6]), route[0]) for line in f.readlines()[1:] if (route := line.split())[1] == "00000000" and int(route[3], 16) & 0x1]
   return min(routes)[1] if routes else None
 
+
+def is_bluetooth_pan_iface(iface: str | None) -> bool:
+  if not iface or not iface.startswith('bnep'):
+    return False
+  from openpilot.starpilot.bluetooth.pan import is_pan_interface
+  return is_pan_interface(iface)
+
+
+def _bluetooth_pan_active() -> bool:
+  try:
+    if is_bluetooth_pan_iface(get_default_route_iface()):
+      return True
+  except (OSError, ValueError, IndexError):
+    pass
+  from openpilot.starpilot.bluetooth.pan import pan_uplink_active
+  return pan_uplink_active()
+
 _hwmon: dict[str, tuple[Path | None, float]] = {}
 
 
@@ -148,6 +165,8 @@ class HardwareComma(HardwareBase):
           return NetworkType.wifi
         if iface.startswith('eth'):
           return NetworkType.ethernet
+        if is_bluetooth_pan_iface(iface):
+          return NetworkType.cell4G
     except Exception:
       pass
 
@@ -221,13 +240,19 @@ class HardwareComma(HardwareBase):
           if -100 < dbm <= 0:
             network_strength = self.parse_strength(120 + max(-100, min(-20, dbm)))
       else:  # Cellular
-        network_strength = self.parse_strength(self.get_modem_state().get('signal_quality', 0))
+        ms = self.get_modem_state()
+        if not ms.get('connected') and _bluetooth_pan_active():
+          network_strength = NetworkStrength.good
+        else:
+          network_strength = self.parse_strength(ms.get('signal_quality', 0))
     except Exception:
       pass
 
     return network_strength
 
   def get_network_metered(self, network_type) -> bool:
+    if _bluetooth_pan_active():
+      return True
     if network_type in (NetworkType.cell2G, NetworkType.cell3G, NetworkType.cell4G, NetworkType.cell5G):
       if self.get_modem_state().get("iccid", "").startswith(WEBBING_ICCID_PREFIX):
         return True
@@ -423,7 +448,9 @@ class HardwareComma(HardwareBase):
       if status.get("Name", "").strip() != "spi0" or status.get("PPid", "").strip() != "2":
         raise ValueError("Expected a kernel SPI worker")
       subprocess.check_call(["sudo", "taskset", "-pc", "3", pid])
-      subprocess.check_call(["sudo", "chrt", "-f", "-p", "1", pid])
+      # plannerd and radard (CTRL_LOW, 51) also run on core 3. Below them, a CAN read can wait out a whole
+      # planner cycle for this worker. Stay under pandad (54).
+      subprocess.check_call(["sudo", "chrt", "-f", "-p", "52", pid])
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
       print(str(e))
 

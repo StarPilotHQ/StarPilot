@@ -18,14 +18,14 @@ def status(**kw):
 
 
 def read(value, latency=24.6):
-  with patch.object(adapter, 'link_on', return_value=True), \
+  with patch.object(adapter, 'link_set', return_value=True), \
        patch.object(adapter, 'hooks', return_value=NS(status=lambda: value)), \
        patch.object(jetlink_status, 'read_latency', return_value=latency):
     return read_status()
 
 
 def test_off_reads_nothing_of_jetlink():
-  with patch.object(adapter, 'link_on', return_value=False), patch.object(adapter, 'hooks') as hooks:
+  with patch.object(adapter, 'link_set', return_value=False), patch.object(adapter, 'hooks') as hooks:
     assert read_status() == JetlinkStatus()
     hooks.assert_not_called()
 
@@ -50,6 +50,13 @@ def test_off_reads_nothing_of_jetlink():
   ({'running': 'ready', 'model': 'ResFit', 'active_model': None},
    JetlinkStatus('Computer', 'ready', port='connected', offer=True, model='ResFit')),
   ({'enabled': False}, JetlinkStatus()),
+  # the comma's own download runs beside the link's progress
+  ({'progress': {'code': 'connecting'}, 'fetch': {'state': 'downloading', 'got': 1, 'total': 2}},
+   JetlinkStatus('Computer', 'connected', port='connected', building=True)),
+  ({'fetch': {'state': 'offline', 'got': 0, 'total': 2}}, JetlinkStatus('Computer', 'connected', port='connected')),
+  # over Wi-Fi the port is empty, and modeld's record says whether a phone answers
+  ({'mode': 'wifi', 'present': False, 'port_state': 'empty', 'running': 'running', 'active': True}, JetlinkStatus('iPhone', 'active', 24.6)),
+  ({'mode': 'wifi', 'present': False, 'port_state': 'empty', 'running': 'joining'}, JetlinkStatus('iPhone', 'disconnected')),
 ])
 def test_states(kw, expected):
   assert read(status(**kw)) == expected

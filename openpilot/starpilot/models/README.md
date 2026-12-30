@@ -36,6 +36,25 @@ Overrides are saved in `ModelPersonalityInputs` by model, entry `id`, and person
 
 An entry that is malformed, names an input `modeld` already fills, or does not match the loaded model is dropped on its own: it has no row and its input stays at zero. Models without the key are unchanged. Model Laboratory pairs do not use personality inputs. `modeld` logs the running model's options in use as a `modeld.personality_inputs` event on `modelIdentity`, on every change and every five seconds. `ModelPersonalityInputs` itself is not logged, because it also holds the choices saved for other models.
 
+## Native builds
+
+StarPilot carries two tinygrad versions. The bundled Scarab and driver monitoring run on `tinygrad_repo`; the catalog's builds run on the older one they were compiled with, because a pickled build only loads on the tinygrad that made it. A small model can also list a native build, which runs on `tinygrad_repo`. It uses sunnypilot's compiled plan format, a JSON header followed by GPU kernels and weights, so a tinygrad update can need changes to `runtime_bridge/plan.py` but no recompiled models.
+
+The native build goes beside the ordinary one, which stays the entry's main artifact:
+
+```json
+"native_artifact": {
+  "artifact_format": "sunny_plan_qcom_v1",
+  "artifact_sha256": "...",
+  "artifact_size": 89746046,
+  "artifact_chunk_count": 2
+}
+```
+
+The file is `<id>_driving_native_tinygrad.pkl`, next to `<id>_driving_tinygrad.pkl`. Downloading the model gets both, and still installs the ordinary one if the native file can't be downloaded. `modeld` uses the native build when the small model drives alone. With a big model, Model Laboratory, the randomizer or Jetlink on, or without a valid native file, it uses the ordinary build. If a native build fails to load, `modeld` runs Scarab for that drive and records `selected-load-failed`.
+
+To make one, run `scripts/model_compiler.py --native --model <id> --version <version>` on a parked comma. It needs a `driving_supercombo.onnx` that takes `new_img` and keeps its history in inputs with matching `next_` outputs. Other models need a new ONNX export first. The compiler checks that the finished file gives exactly the same outputs, then starts it the way `modeld` does at both camera sizes.
+
 ## Model Laboratory
 
 Laboratory artifact management uses separate AMD variants of small models. A standard on-device artifact or a Chestnut-class large model cannot substitute for one. The manifest declares each variant under `accelerator_artifacts.amd`, with `execution_device: "AMD"`, the current `compiler_revision`, and the same artifact format, digest, size, and chunk-count fields as ordinary catalog artifacts. Files are named `<id>_driving_amd_tinygrad.pkl` under the model's existing catalog directory. Deleting an AMD variant preserves the ordinary on-device model.
@@ -46,7 +65,7 @@ Paired inference is not integrated into modeld yet, so production reports `runti
 
 Jetlink is a separate remote model connection for comma 3X and comma 4. In Galaxy
 Model Manager, choose **Off**, **USB computer**, or **iPhone / iPad** while parked.
-Off is the default. USB covers supported Jetson, Mac, Linux, and Android hosts;
+Off is the default. USB covers supported Jetson, Mac, Windows, Linux, and Android hosts;
 iPhone uses the direct USB connection. Chestnut takes precedence when fitted.
 Wireless Android Auto can remain enabled.
 

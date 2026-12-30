@@ -5,7 +5,7 @@ import pytest
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.toyota.interface import CarInterface
-from opendbc.car.toyota.values import CAR, ToyotaFlags
+from opendbc.car.toyota.values import CAR, ToyotaFlags, ToyotaSafetyFlags
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.controls.radard import KalmanParams, RADAR_TO_CAMERA, RadarD, Track
@@ -60,6 +60,37 @@ def test_vehicle_scope():
   assert not profile(cp)
   assert RadarD(radar_available=True).far_lead is None
   assert RadarD(radar_available=True, far_lead_scale=True, use_voacc=True).far_lead is None
+
+
+def ars510_params(car):
+  cp = CarInterface.get_non_essential_params(car)
+  cp.flags = (cp.flags | int(ToyotaFlags.ARS510_RADAR)) & ~int(ToyotaFlags.DISABLE_RADAR)
+  cp.safetyConfigs[0].safetyParam &= ~int(ToyotaSafetyFlags.STOCK_LONGITUDINAL)
+  cp.openpilotLongitudinalControl = True
+  cp.radarUnavailable = cp.passive = cp.dashcamOnly = False
+  return cp
+
+
+@pytest.mark.parametrize("car", [CAR.TOYOTA_RAV4_TSS2_2022, CAR.TOYOTA_RAV4_TSS2_2023])
+def test_ars510_scope(tmp_path, car):
+  cp = ars510_params(car)
+  assert profile(cp) == (TOYOTA_KEY, 1.)
+  params = Params(str(tmp_path))
+  assert not selected(params, cp)
+  params.put_bool(TOYOTA_KEY, True, block=True)
+  assert selected(params, cp) == 1.
+  for key in ("UseVOACC", "SafeMode"):
+    params.put_bool(key, True, block=True)
+    assert not selected(params, cp)
+    params.put_bool(key, False, block=True)
+  cp.flags |= int(ToyotaFlags.DISABLE_RADAR)
+  assert profile(cp) is None
+  cp.flags &= ~int(ToyotaFlags.DISABLE_RADAR)
+  cp.safetyConfigs[0].safetyParam |= int(ToyotaSafetyFlags.STOCK_LONGITUDINAL)
+  assert profile(cp) is None
+  cp = ars510_params(car)
+  cp.flags &= ~int(ToyotaFlags.ARS510_RADAR)
+  assert profile(cp) is None
 
 
 class Sources(dict):

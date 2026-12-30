@@ -347,6 +347,9 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       break;
     // **** 0xe7: set power save state
     case 0xe7:
+      #if defined(STM32H7) && !defined(PANDA_HKG_REMOTE_START)
+      standby_can1 = (hw_type == HW_TYPE_CUATRO) && (req->param2 == 1U);
+      #endif
       set_power_save_state(req->param1 != 0U);
       break;
     // **** 0xe8: set can-fd auto swithing mode

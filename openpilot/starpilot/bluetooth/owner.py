@@ -258,7 +258,11 @@ class BlueZ:
       devices.append({'path': path, 'address': address, 'name': str(name)[:80],
                       'paired': props.get('Paired') is True, 'connected': props.get('Connected') is True,
                       'trusted': props.get('Trusted') is True,
-                      'audioSink': '0000110b-0000-1000-8000-00805f9b34fb' in profiles})
+                      'audioSink': '0000110b-0000-1000-8000-00805f9b34fb' in profiles,
+                      'panCapable': '00001116-0000-1000-8000-00805f9b34fb' in profiles,
+                      'iphone': '00000000-deca-fade-deca-deafdecacafe' in profiles,
+                      'phone': major_class == 2 or '00000000-deca-fade-deca-deafdecacafe' in profiles or
+                               '00001116-0000-1000-8000-00805f9b34fb' in profiles})
     return devices
 
   def ensure_name(self, path: str, adapter: dict) -> dict:
@@ -846,6 +850,16 @@ class BluetoothOwner:
 
     threading.Thread(target=worker, name='starport_forget_car', daemon=True).start()
 
+  @staticmethod
+  def _forget_pan_peer(address: str) -> None:
+    """Clear the forgotten phone's saved hotspot."""
+    try:
+      from openpilot.starpilot.bluetooth.pan import forget_saved_peer
+      forget_saved_peer(address)
+    except (OSError, ValueError):
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.warning('Bluetooth hotspot selection could not be cleared')
+
   def request(self, operation: str, *, address: str | None = None, enabled: bool | None = None,
               session: tuple | None = None, prompt_id: str | None = None, accepted: bool | None = None,
               value: str = '', power_on_for_starport: bool = False) -> dict:
@@ -967,6 +981,7 @@ class BluetoothOwner:
           assert address is not None
           self.uniden = None
           self._forget_starport_car(address)
+          self._forget_pan_peer(address)
       if operation == 'power' and not enabled:
         self.systemctl(['sudo', '-n', 'systemctl', 'stop', RADIO_UNIT], check=True, timeout=15)
         self.close()

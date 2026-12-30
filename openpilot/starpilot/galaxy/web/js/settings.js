@@ -1,5 +1,6 @@
 import { ZeroGPage, StarBoardPreview } from "./zerog.js"
 import { categoryBar } from "./controls-category-selector.js"
+import { DeviceNameSettings } from "./device-picker.js"
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { requestJson } from "./startup.js"
@@ -494,7 +495,7 @@ export const ControlsSection = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
+  components: { DeviceNameSettings, ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Settings" },
@@ -929,6 +930,7 @@ export const SettingsPage = {
         <div v-if="!phoneOpen" class="gx-panel-stage" :style="{'--panel-direction': state.panelDirection}">
           <Transition name="gx-panel" @before-enter="$event.inert = false" @before-leave="$event.inert = true">
           <div v-if="state.data || vehicleSection" :key="vehicleSection ? 'vehicle' : state.data.page + (initialPage === 'hub' ? controlCategory.id : activeSection.id)" class="gx-settings__body">
+            <DeviceNameSettings v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'system'" :unauthorized="unauthorized" />
             <div v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCards.length" class="gx-controls-hub">
               <GxCollapse v-for="card in controlCards" :key="card.id">
                 <section v-if="card.plain" v-show="card.visible" class="gx-card gx-controls-group"><ControlsRows :rows="card.rows" @open="openRow" /></section>
@@ -940,15 +942,26 @@ export const SettingsPage = {
               <CamerasPage :mode="mode" :unauthorized="unauthorized" embedded />
             </ControlsSection>
             <ZeroGPage v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'zerog'"
-              :unauthorized="unauthorized" settings-only v-slot="{ pkg, expanded, toggle, change, rows, save, locked }">
+              :unauthorized="unauthorized" settings-only v-slot="{ pkg, expanded, toggle, change, rows, save, locked, local }">
               <ControlsSection :id="'zerog-' + pkg.source + '-' + pkg.id" :title="pkg.name" icon="bi-box-seam" :open="expanded" @toggle="toggle" inset>
                 <div class="zg-row">
                   <span class="gx-note">{{pkg.owner}} · v{{pkg.version}} · {{pkg.enabled ? 'Enabled' : 'Disabled'}}</span>
                   <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="change">{{pkg.enabled ? 'Disable' : 'Enable'}}</button>
                 </div>
                 <StarBoardPreview v-if="pkg.starboard" :pkg="pkg" :save="save" :locked="locked" />
-                <GalaxySettingRow v-for="(row, i) in rows" v-show="row.id !== 'sbStyle' || !pkg.starboard" :key="row.id" :row="row" :index="i" :disabled="locked"
-                  :save-value="save" @reset-default="save(i, row.defaultValue)" />
+                <template v-for="(row, i) in rows" :key="row.id">
+                  <form v-if="row.type==='text' || row.type==='secret'" class="zg-input"
+                    @submit.prevent="save(i, $event.target.elements.field.value); if(row.type==='secret') $event.target.reset()">
+                    <label>{{row.label}}<input class="gx-field" name="field" :type="row.type==='secret'?'password':'text'" autocomplete="off"
+                      :value="row.type==='secret'?'':row.value" :maxlength="row.type==='secret'?1024:192" :disabled="locked || (row.type==='secret' && !local)"
+                      :placeholder="row.type==='secret' && pkg.configured?.includes(row.id)?'Saved · enter a replacement':''"></label>
+                    <button class="gx-btn gx-btn--tonal" :disabled="locked || (row.type==='secret' && !local)">Save</button>
+                    <p v-if="row.description" class="gx-note">{{row.description}}</p>
+                    <p v-if="row.type==='secret'" class="gx-note">{{local ? 'Use a trusted network. The module can read this field. Save an empty field to clear it.' : 'Connect directly to the device to edit private fields.'}}</p>
+                  </form>
+                  <GalaxySettingRow v-else v-show="row.id !== 'sbStyle' || !pkg.starboard" :row="row" :index="i" :disabled="locked"
+                    :save-value="save" @reset-default="save(i, row.defaultValue)" />
+                </template>
               </ControlsSection>
             </ZeroGPage>
             <ModelsPage v-if="initialPage === 'hub' && state.data?.page === 'hub' && controlCategory.id === 'models'" :mode="mode" :unauthorized="unauthorized" embedded />

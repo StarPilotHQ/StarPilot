@@ -51,7 +51,7 @@ class AppearanceSettingsTests(unittest.TestCase):
 
   def test_border_motion_shared_defaults_parked_writes_and_stale_edits(self):
     from openpilot.starpilot.ui.onroad_customization import read_customization, validate_document
-    for key in ("ReduceBorderAnimations", "DisableBorderAnimations"):
+    for key in ("DisablePostDriveStats", "ReduceBorderAnimations", "DisableBorderAnimations"):
       field = key[0].lower() + key[1:]
       before = read_customization(self.params)
       with self.assertRaises(ValueError):
@@ -76,11 +76,12 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
                      ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker", "LeadInfo",
-                      "BlindSpotMetrics", "SignalMetrics", "ReduceBorderAnimations", "DisableBorderAnimations",
+                      "BlindSpotMetrics", "SignalMetrics", "DisablePostDriveStats", "ReduceBorderAnimations", "DisableBorderAnimations",
                       "TurnByTurn:large", "TurnByTurnAutoHide:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "ReduceBorderAnimations", "DisableBorderAnimations",
+                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "DisablePostDriveStats",
+                      "ReduceBorderAnimations", "DisableBorderAnimations",
                       "TurnByTurn:compact",
                       "TurnByTurnAutoHide:compact", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.

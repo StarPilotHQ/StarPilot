@@ -104,12 +104,13 @@ def test_native_sources_limits_and_angle_denial(candidate, stock, experience):
   safety.set_alternative_experience(0)
   safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)
 
-def test_rav4_smartdsu_pedal_does_not_override_itself():
+@pytest.mark.parametrize('candidate, word', ((CAR.TOYOTA_RAV4, 0xB549), (CAR.TOYOTA_COROLLA, 0xB558)))
+def test_smartdsu_pedal_does_not_override_itself(candidate, word):
   safety = libsafety_py.libsafety
-  packer = CANPacker(DBC[CAR.TOYOTA_RAV4][Bus.pt])
+  packer = CANPacker(DBC[candidate][Bus.pt])
   safety.init_tests()
-  safety.set_alternative_experience(160)
-  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.toyota, 0xB549) == 0
+  safety.set_alternative_experience(32 if candidate == CAR.TOYOTA_COROLLA else 160)
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.toyota, word) == 0
   safety.set_aol_test_heartbeat(True)
   now = 1_000_000
   counter = 0
@@ -119,6 +120,8 @@ def test_rav4_smartdsu_pedal_does_not_override_itself():
     now += 20_000
     safety.set_timer(now)
     frames = helpers.physical(packer, cruise=cruise, gas=pcm_gas, brake=brake, stopped=True, sdsu=None)
+    if candidate == CAR.TOYOTA_COROLLA:
+      frames.append((0x2FF, bytes(4), 0))
     if pedal_present:
       frames.append(packer.make_can_msg('GAS_SENSOR', 0, {
         'INTERCEPTOR_GAS': 560 if pedal_gas else 479, 'INTERCEPTOR_GAS2': 1060 if pedal_gas else 978,
@@ -140,7 +143,10 @@ def test_rav4_smartdsu_pedal_does_not_override_itself():
   neutral = pedal.command(packer, 0, 1)
   departure = packer.make_can_msg('ACC_CONTROL', 0, {'ACCEL_CMD': .15, 'RELEASE_STANDSTILL': 1})
   try:
-    for fault in ('pedal_gas', 'brake', 'unhealthy', 'missing'):
+    faults = ('pedal_gas', 'brake', 'unhealthy', 'missing')
+    if candidate == CAR.TOYOTA_COROLLA:
+      faults += ('expired_echo',)
+    for fault in faults:
       for _ in range(30):
         tick(cruise=False)
       for _ in range(30):

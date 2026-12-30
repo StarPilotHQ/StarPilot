@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
+from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader
+from openpilot.starpilot.system.starport.settings import UPLOADS_PARAM
 
 import json
 import os
@@ -95,6 +97,7 @@ class Uploader:
     self.root = root
 
     self.params = Params()
+    self.streaming = StreamLeaseReader()
 
     try:
       os.nice(10)  # uploads are never urgent; stay out of the way of the cores AA and logging share
@@ -180,10 +183,19 @@ class Uploader:
       if priority_files and not priority_pending and logdir not in self.immediate_folders and logdir != "boot":
         self.settled[logdir] = dir_mtime
 
+  def projecting(self) -> bool:
+    """StarPort is showing on the car screen during a drive."""
+    return self.streaming() and not self.params.get_bool("IsOffroad")
+
   def next_file_to_upload(self, metered: bool) -> tuple[str, str, str] | None:
+    # Keep Connect current during projection. Filter after scanning so a deferred
+    # camera file still counts as pending when deciding whether a route is settled.
+    qlogs_only = self.projecting()
     # Finish the scan so the generator can settle completed routes.
     priority = immediate = None
     for candidate in self.list_upload_files(metered):
+      if qlogs_only and candidate[0] not in ("qlog", "qlog.zst"):
+        continue
       if immediate is not None:
         continue
       for folder in self.immediate_folders:
@@ -275,6 +287,8 @@ class Uploader:
   def step(self, network_type: int, metered: bool) -> bool | None:
     if phone_uplink_active() or (defer_upload and defer_upload()):
       return None
+    if self.projecting() and not self.params.get_bool(UPLOADS_PARAM):
+      return None
     d = self.next_file_to_upload(metered)
     if d is None:
       return None
@@ -325,18 +339,9 @@ def main(exit_event: threading.Event | None = None) -> None:
         time.sleep(60 if offroad else 5)
       continue
 
-    # StarPort's car display shares the little cores with this process: while it is on and driving, hold uploads
-    # until the drive ends. Sending a drive over Wi-Fi on arrival starved the renderer ("StarPilot display unavailable").
-    from openpilot.starpilot.system.starport.settings import enabled as starport_enabled
-    quiet = not offroad and starport_enabled(params)
-    if quiet:
-      if allow_sleep:
-        time.sleep(5)
-      continue
-    uploader.scan_pause = 0.0
     success = uploader.step(sm['deviceState'].networkType.raw, sm['deviceState'].networkMetered and not always_allow_uploads)
     if success is None:
-      backoff = 60 if offroad or quiet else 5  # nothing to send
+      backoff = 60 if offroad else 5  # nothing to send
     elif success:
       backoff = 0.1
     else:

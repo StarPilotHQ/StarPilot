@@ -320,6 +320,10 @@ class FakeJoinedModel:
     self.runs += 1
     return self.small.run(bufs, transforms, inputs, after_enqueue) if self.small is not None else {}
 
+  def clear_turn_desire(self) -> None:
+    # sunnypilot's modeld_v2 at the end of a turn: the small model's, if it keeps one
+    getattr(self.small, 'clear_turn_desire', lambda: None)()
+
   def get_action_from_model(self, *args):
     return ('action', args)
 

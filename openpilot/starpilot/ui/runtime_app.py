@@ -100,7 +100,7 @@ from openpilot.starpilot.ui.shell import ShellInput, ShellMode, ShellRequest, Sh
 from openpilot.starpilot.ui.software_state import DownloadLabel, SoftwareAction, SoftwareRequest
 from openpilot.starpilot.ui.toggles_state import Personality, ToggleKey, ToggleRequest
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.list_view import button_item, text_item, toggle_item
+from openpilot.system.ui.widgets.list_view import button_item, toggle_item
 from openpilot.starpilot.ui.compact_settings_page import StarCompactSettings as StarCompactSettings
 from openpilot.starpilot.ui.runtime_shell_page import StarShellPage as StarShellPage
 
@@ -1864,8 +1864,6 @@ class StarMainLayout(MainLayout):
     from openpilot.starpilot.ui.replay_settings import open_replay
     device_scroller.add_widget(button_item("Replay", "OPEN", callback=lambda: open_replay(self.star)))
     device_scroller._items.insert(1, device_scroller._items.pop())
-    toggle_items = self._large_panels[Destination.TOGGLES]._scroller._items
-    toggle_items.insert(2, text_item("Safe Mode", "N/A"))
     from openpilot.common.hardware import HARDWARE
     if cooling_available():
       self._add_aggressive_cooling(self._large_panels[Destination.DEVICE])

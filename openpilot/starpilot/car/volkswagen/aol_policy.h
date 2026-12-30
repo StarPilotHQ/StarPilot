@@ -31,6 +31,14 @@ inline bool volkswagen_watch_long_request(bool onroad, bool healthy, const AolWr
          (outcome.status->request_mask & 2U) == 0U;
 }
 
+// A SET/RES release can reach carState just before selfdrived publishes its
+// request. Spend at most 2 ms of idle time, leaving 6 ms for the normal handshake.
+inline bool volkswagen_wait_for_long_request(bool button_enable, bool pending_long, uint64_t axis_source_ns,
+                                             uint64_t state_ns, uint64_t now_ns, double remaining_ms) {
+  return button_enable && !pending_long && axis_source_ns > 0U && axis_source_ns < state_ns &&
+         state_ns <= now_ns && now_ns - state_ns < 10000000ULL && remaining_ms >= 8.;
+}
+
 // One confirmation between normal health ticks for the first manual MQB OP-long request.
 class VolkswagenManualAolStartupPoll {
 public:

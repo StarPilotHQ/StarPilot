@@ -98,7 +98,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, host_scenario='cancel_gap')
 
   def test_alpha_native_brake_precedes_host_and_health(self):
-    self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, native_brake_first=True)
+    self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=10, alpha=True, hybrid=True, native_brake_first=1)
 
   def test_diagnostic_during_recovered_reverse(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_BOSCH, word=0, fault='diagnostic')
@@ -108,11 +108,14 @@ class TestHondaCurrentCaller(unittest.TestCase):
 
   def run_current_caller(self, *, candidate, word, fault=None, alternate_brake=False, alpha=False, speed_mps=12.5,
                          pedal=False, host_scenario=None, serialized=False, eps_pedal=None, hybrid=False, eps_end=95,
-                         eps_repeat=None, eps_brake_end=None, native_brake_first=False, diagnostic_from_start=False):
+                         eps_repeat=None, eps_brake_end=None, native_brake_first: int = 0, diagnostic_from_start=False,
+                         driver_turning=None):
     safety = libsafety_py.libsafety
     with (
       OpenpilotPrefix(),
       patch('opendbc.car.honda.interface.disable_ecu', return_value=True),
+      # These wait on time.monotonic, which this test holds still
+      patch('opendbc.car.honda.interface.log_dtcs'),
       patch.dict(os.environ, {'SIMULATION': '1', 'AOL_REPLAY_RUNTIME': '0', 'FINGERPRINT': '', 'SKIP_FW_QUERY': '', 'DISABLE_FW_CACHE': '1'}),
     ):
       saved = Params()
@@ -186,6 +189,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
       safety.set_alternative_experience(32)
       self.assertEqual(safety.set_safety_hooks(cp.safetyConfigs[0].safetyModel.raw, word), 0)
       safety.set_aol_test_heartbeat(False)
+      canfd_long = getattr(ci.CS, 'canfd_radar', None) is not None
       pandad = PandadOrder(safety, Path(os.environ['HONDA_NATIVE_LIBRARY']), Path(os.environ['HONDA_PANDAD_BRIDGE']))
       if diagnostic_from_start:
         pandad.reported_diagnostic_mask = 1 << 3
@@ -210,7 +214,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
         cycles = 275 if rolling_lockout else 145
         for tick in range(cycles):
           now = base + tick * 10_000_000
-          reengage = host_scenario == 'long_reengage' and tick >= 131
+          reengage = host_scenario in ('long_reengage', 'paddle') and tick >= 131
+          # CAN FD alpha long: the radar is silent and the camera behind the open relay before Set is pressed
+          handed_over = canfd_long and tick >= 1
           cancelled = host_scenario in ('cancel', 'cancel_gap') and tick >= 40
           if host_scenario == 'settings_off' and tick == 135:
             from openpilot.starpilot.aol.intent import read_settings
@@ -220,18 +226,24 @@ class TestHondaCurrentCaller(unittest.TestCase):
           # SET press/release is the real first ordinary native grant, preceding engaged HB.
           eps_active = 80 <= tick < eps_end or eps_repeat is not None and eps_repeat[0] <= tick < eps_repeat[1]
           locked_out = rolling_lockout and 145 <= tick < 255
-          brake_active = ((51 if native_brake_first else 50) <= tick < 55 or
+          brake_active = ((50 + int(native_brake_first)) <= tick < 55 or
                           eps_pedal == 'brake' and (eps_active or eps_brake_end is not None and 80 <= tick < eps_brake_end))
+          # The driver turns the wheel into the stop, from before the brake until it is released
+          turning = driver_turning and 45 <= tick < 55
           incoming = stream.frames(
             cruise_button=2 if host_scenario in ('cancel', 'cancel_gap') and tick == 40 else
-              3 if tick == 20 or host_scenario == 'long_reengage' and tick == 130 else 0,
-            cruise=int(21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage),
+              3 if tick == 20 or host_scenario in ('long_reengage', 'paddle') and tick == 130 else 0,
+            cruise=int(21 <= tick < (50 + int(native_brake_first)) and not cancelled or reengage),
             brake=brake_active,
             eps=(2 if eps_pedal else 6) if eps_active else 3 if locked_out else 0,
             gas=20 if eps_pedal == 'gas' and eps_active else 0,
-            steering_torque=1301 if eps_pedal and 80 <= tick < 95 or 145 <= tick < 186 else 0,
+            steering_torque=1301 if eps_pedal and 80 <= tick < 95 or 145 <= tick < 186 or turning else 0,
             gear=2 if 110 <= tick < 125 else None,
             lkas=0, speed_kph=speed_mps * 3.6,
+            omit=((Bus.pt, 'ACC_CONTROL'), (Bus.pt, 'STEERING_CONTROL')) if handed_over else (),
+            # Pulled at 40 while engaged. Pulled again at 100, and like the real PCM only cleared after the
+            # next engagement: a stage that is merely still selected must not block Set.
+            regen_stage=3 if host_scenario == 'paddle' and (40 <= tick < 48 or 100 <= tick < 137) else 0,
           )
           safety.set_timer((now // 1000) & 0xFFFF_FFFF)
           if tick == 110 and fault == 'relay':
@@ -328,8 +340,10 @@ class TestHondaCurrentCaller(unittest.TestCase):
           self.assertEqual(cs.steerFaultTemporary, eps_active or locked_out)
           self.assertEqual(cs.gearShifter, structs.CarState.GearShifter.reverse if 110 <= tick < 125 else structs.CarState.GearShifter.drive)
           self.assertEqual(cs.brakePressed, brake_active)
-          self.assertTrue(cs.cruiseState.available)
-          self.assertEqual(cs.cruiseState.enabled, 21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage)
+          if canfd_long:
+            self.assertEqual(cs.cruiseState.available, ci.CS.canfd_radar.handover_complete)
+          self.assertTrue(cs.cruiseState.available or canfd_long and tick < 15)
+          self.assertEqual(cs.cruiseState.enabled, 21 <= tick < (50 + int(native_brake_first)) and not cancelled or reengage)
           intent = decode_intent(published['aolIntentWire'].aolIntentWire)
           assert intent is not None
           # Initial receipt is unavailable until actual negotiator completes its zero acknowledgment.
@@ -337,8 +351,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
           current_receipt = receipt if receipt is not None else absent
           early_order = None
           if native_brake_first and tick == 50:
-            def native_brake_edge():
-              physical = stream.frames(cruise=1, brake=True, speed_kph=speed_mps * 3.6)
+            def native_brake_edge(turning=turning):
+              physical = stream.frames(cruise=1, brake=True, speed_kph=speed_mps * 3.6,
+                                       steering_torque=1301 if turning else 0)
               for address, payload, bus in physical:
                 self.assertTrue(safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, payload)))
               self.assertFalse(safety.get_controls_allowed())
@@ -453,7 +468,8 @@ class TestHondaCurrentCaller(unittest.TestCase):
               if not previous.latActive:
                 self.assertEqual((tx['torque'], tx['request']), (0, False), row)
             else:
-              if (alpha and address in (0x1DF, 0x1C8) or pedal and address == 0x200) and tick == (40 if host_scenario in ('cancel', 'cancel_gap') else 50):
+              withdrawn_tick = 40 if host_scenario in ('cancel', 'cancel_gap', 'paddle') else 50
+              if (alpha and address in (0x1DF, 0x1C8) or pedal and address == 0x200) and tick == withdrawn_tick:
                 # Card applies the prior Controls envelope. Cancel or brake has
                 # already revoked LONG; the native hook must reject this
                 # in-flight positive command before the new envelope arrives.
@@ -467,7 +483,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
                   accepted = safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, positive))
                 self.assertFalse(accepted, row)
                 self.assertTrue(previous.longActive, row)
-                self.assertFalse(command.longActive or row['controls'] or row['permission'] & 2, row)
+                # panda does not read the paddle: there it is the withdrawn request that revokes LONG
+                self.assertFalse(command.longActive or row['permission'] & 2, row)
+                self.assertTrue(not row['controls'] or host_scenario == 'paddle', row)
               else:
                 self.assertTrue(accepted or fault == "relay" and tick >= 110, row)
               if alpha and address == 0x1DF and tick >= 52 and not reengage:
@@ -523,10 +541,18 @@ class TestHondaCurrentCaller(unittest.TestCase):
                 steer = [tx for tx in row['TX'] if 'torque' in tx]
                 self.assertTrue(steer, row)
                 self.assertTrue(all(tx['accepted'] and tx['torque'] == 0 and not tx['request'] for tx in steer), row)
-          if host_scenario == "long_reengage" and tick == 135:
+          if host_scenario == 'paddle' and tick in (38, 39):
+            self.assertTrue(command.latActive and command.longActive, row)
+          if host_scenario == 'paddle' and 40 <= tick < 50:
+            # The pull ends longitudinal at once, without the brake, Cancel or the PCM; steering never drops out
+            self.assertEqual(cs.regenBraking, True, row)
+            self.assertFalse(command.longActive or sd.enabled, row)
+            self.assertTrue(command.latActive and row['permission'] & 1, row)
+            self.assertNotIn('controlsMismatch', row['events'], row)
+          if host_scenario in ("long_reengage", "paddle") and tick == 135:
             self.assertTrue(command.latActive, row)
             self.assertFalse(command.longActive or row["permission"] & 2, row)
-          if host_scenario == "long_reengage" and tick == 144:
+          if host_scenario in ("long_reengage", "paddle") and tick == 144:
             self.assertTrue(command.latActive and command.longActive, row)
             self.assertEqual(row["permission"], 3, row)
           if host_scenario == 'cancel_gap' and tick >= 40:
@@ -540,6 +566,12 @@ class TestHondaCurrentCaller(unittest.TestCase):
             self.assertTrue(receipt is not None and early_order is not None, row)
             self.assertTrue(intent.allowedLatch and command.latActive, row)
             self.assertFalse(command.longActive, row)
+            self.assertNotIn('controlsMismatch', row['events'], row)
+          if driver_turning is not None and 48 <= tick < 55:
+            # Braking in a turn ends longitudinal at once, even when panda reads the pedal first; steering never drops out
+            self.assertEqual(cs.steeringPressed, driver_turning, row)
+            self.assertEqual(command.longActive, tick < 50, row)
+            self.assertTrue(command.latActive and intent.allowedLatch, row)
             self.assertNotIn('controlsMismatch', row['events'], row)
           if cancelled and tick >= 42:
             self.assertTrue(card.aol_card_intent.allowed_latch and intent.lateralArmed, row)

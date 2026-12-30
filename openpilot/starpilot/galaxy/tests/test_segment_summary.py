@@ -38,6 +38,16 @@ def write(root: Path, events) -> Path:
 
 
 class SegmentSummaryTest(unittest.TestCase):
+  def test_reverse_counts_distance_without_a_gap(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory).resolve()
+      write(root, [car(1_000_000_000, -2), control(1_000_000_000, False, False),
+                   car(2_000_000_000, 0), control(2_000_000_000, False, False),
+                   car(3_000_000_000, 4), control(3_000_000_000, True, True)])
+      result = SegmentSummary(root).snapshot(NAME, permitted=lambda: True)
+      self.assertEqual(result['estimatedDistanceMeters'], 3)
+      self.assertTrue(result['sampleCoverageComplete'])
+
   def test_two_axes_and_speed_distance_from_serialized_events(self):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory).resolve()
@@ -115,13 +125,13 @@ class SegmentSummaryTest(unittest.TestCase):
         SegmentSummary(root).snapshot(NAME, permitted=lambda: True)
       lock.unlink()
       from openpilot.starpilot.galaxy import segment_summary
-      decode = segment_summary.decode_segment
-      def mutate(data, codec, *, cancelled):
-        events = decode(data, codec, cancelled=cancelled)
+      decode = segment_summary.decode_full_rlog_segment
+      def mutate(data, codec, *, cancelled, retain):
+        events = decode(data, codec, cancelled=cancelled, retain=retain)
         with source.open('ab') as output:
           output.write(b'changed')
         return events
-      with patch.object(segment_summary, 'decode_segment', mutate), self.assertRaises(SegmentSummaryChanged):
+      with patch.object(segment_summary, 'decode_full_rlog_segment', mutate), self.assertRaises(SegmentSummaryChanged):
         SegmentSummary(root).snapshot(NAME, permitted=lambda: True)
       source.unlink()
       source.symlink_to('missing')

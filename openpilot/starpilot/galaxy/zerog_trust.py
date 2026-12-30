@@ -44,9 +44,16 @@ def compile_catalog(entries, get, *, online=False):
     zg.require(branch and sid not in result and re.fullmatch(zg.REV, row["commit"]), "Duplicate source or invalid pin")
     source = dict(host=host, project=project, branch=branch, commit=row["commit"], id=sid)
     index = zg.decode(get(zg.raw_url(source, "zerog.json"), 256 * 1024))
-    selected = [m for m in index["modules"] if m["id"] in row["packages"]]
+    selected = []
+    level = 1
+    for group in (index, *index.get("editions", [])):
+      matches = [m for m in group["modules"] if m["id"] in row["packages"]]
+      if matches:
+        zg.parse_group(source, {"format": group["format"], "modules": matches})
+        selected.extend(matches)
+        level = max(level, group["format"])
     zg.require(len(selected) == len(row["packages"]) and {m["id"] for m in selected} == row["packages"].keys(), "Missing or duplicate package")
-    index = {"name": index["name"], "format": index["format"], "modules": selected}
+    index = {"name": index["name"], "format": level, "modules": selected}
     source = zg.read_catalog(source, index, get)
     for p in source["packages"]:
       pin = approval(dict(p, source=sid), entries)
@@ -88,8 +95,8 @@ def main():
 
   if args.action == "inspect":
     if not args.host or not args.source:
-      parser.error("Specify a host and username/branch or owner/repo@branch")
-    source = zg.resolve_source(*zg.source_ref(args.host, args.source), get)
+      parser.error("Specify a host and a username, owner/repo or owner/repo@branch")
+    source = zg.resolve_source(*zg.public_ref(args.host, args.source, get), get)
     modules = zg.decode(get(zg.raw_url(source, "zerog.json"), 256 * 1024))["modules"]
     source.pop("id")
     source["packages"] = {m["id"]: {"version": m["version"], "sha256": zg.digest(zg.encode(m))} for m in modules}

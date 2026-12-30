@@ -736,6 +736,157 @@ class ForceStopTests(unittest.TestCase):
     self.assertAlmostEqual(approach_ceiling(tune, 100., .65, False, 10.), speeds[distances.index(100.)])
     self.assertAlmostEqual(approach_ceiling(vehicle_tune('OTHER'), 60., .65, True, 20.), math.sqrt(1.3 * 54))
 
+  def test_lightning_counts_down_through_a_collapsing_close_horizon(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    for model_stop in (False, True):
+      with self.subTest(model_stop=model_stop):
+        owner = EnhancedStop()
+        true, speed = 60., 8.
+        for tick in range(400):
+          horizon = true if true > 25. else true * .65
+          plan = owner.step(frame(tick, speed_mps=speed, horizon_m=horizon, model_should_stop=model_stop and true < 25.), tune)
+          if plan.forcing:
+            true -= speed * .05
+            speed = max(2., speed - .05)
+          if true < 12.:
+            break
+        self.assertTrue(plan.forcing)
+        if model_stop:
+          self.assertLessEqual(plan.tracked_distance_m, horizon + 1e-6)
+        else:
+          self.assertAlmostEqual(plan.tracked_distance_m, true, delta=1.)
+
+  def test_lightning_first_sign_range_corrects_a_short_countdown_once(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def tracked(tune, first_range, later_range=None, horizon=100.):
+      owner = EnhancedStop()
+      # Commit about 10 m short of the line, then close in to 33 m.
+      left = 95.
+      for tick in range(400):
+        ranged = left <= 33.
+        value = later_range if later_range is not None and left <= 28. else first_range
+        plan = owner.step(frame(tick, speed_mps=10., horizon_m=left - 10. if left > 80. else min(left, horizon), sign=ranged,
+                                vision_distance_m=value - (33. - left) if ranged else None), tune)
+        if left <= 25.:
+          return plan.tracked_distance_m
+        left -= .5
+      raise AssertionError('never reached the sign')
+
+    old = replace(tune, sign_cap_shortfall_m=None)
+    self.assertLess(tracked(old, 33.), 19.)
+    self.assertAlmostEqual(tracked(tune, 33.), 25., delta=1.)
+    self.assertAlmostEqual(tracked(tune, 33., horizon=30.), tracked(old, 33., horizon=30.))
+    short = next(value / 10 for value in range(200, 330) if tracked(tune, value / 10) != tracked(old, value / 10))
+    self.assertAlmostEqual(tracked(tune, short - .5, later_range=45.), tracked(old, short - .5, later_range=45.))
+    self.assertIsNone(vehicle_tune('HYUNDAI_IONIQ_6').sign_cap_shortfall_m)
+    self.assertIsNone(vehicle_tune('FORD_MUSTANG_MACH_E_MK1').sign_cap_shortfall_m)
+
+  def test_lightning_near_sign_range_corrects_the_countdown_only_over_a_clear_path(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def approach(tune, past_sign, seen_from=33., end=12., read_short=0., speed=8., model_stop=False):
+      owner = EnhancedStop()
+      # Commit about 10 m short of the line; the camera reads the sign `read_short` too close until 27 m.
+      left = 95.
+      for tick in range(800):
+        ranged = left <= seen_from
+        now = speed if left > 25. else min(speed, math.sqrt(2 * 1.4 * max(left - 4., .1)))
+        value = left - (read_short if left > 27. else 0.)
+        plan = owner.step(frame(tick, speed_mps=now, horizon_m=left - 10. if left > 80. else left + past_sign, sign=ranged,
+                                vision_distance_m=value if ranged else None,
+                                model_should_stop=model_stop and left <= 25.), tune)
+        if left <= end:
+          return plan
+        left -= now * .05
+      raise AssertionError('never reached the sign')
+
+    old = replace(tune, sign_clear_path_m=None)
+    for name, options in (('first range too short to correct', {'read_short': 6.}), ('sign seen late', {'seen_from': 14.})):
+      with self.subTest(name):
+        self.assertTrue(approach(old, 20., **options).tracked_distance_m < 7.)
+        plan = approach(tune, 20., **options)
+        self.assertGreater(plan.tracked_distance_m, 10.)
+        self.assertFalse(plan.should_stop)
+        # Drive 193: a railroad crossing in front of the sign keeps the model path short.
+        self.assertEqual(approach(tune, 7., **options), approach(old, 7., **options))
+        self.assertEqual(approach(tune, 20., model_stop=True, **options), approach(old, 20., model_stop=True, **options))
+    self.assertEqual(approach(tune, 20., seen_from=14., speed=2.5), approach(old, 20., seen_from=14., speed=2.5))
+    for fingerprint in ('HYUNDAI_IONIQ_6', 'FORD_MUSTANG_MACH_E_MK1', 'OTHER'):
+      self.assertIsNone(vehicle_tune(fingerprint).sign_clear_path_m)
+
+  def test_lightning_highway_path_end_brakes_gently_until_the_model_plans_a_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def drive(ratios, speed=31., tune=tune, **changes):
+      owner = EnhancedStop()
+      return [owner.step(frame(tick, speed_mps=speed, horizon_m=240., path_end_speed_mps=None if ratio is None else ratio * speed, **changes), tune)
+              for tick, ratio in enumerate(ratios)]
+
+    full = drive([None] * 20)
+    self.assertTrue(all(plan.obstacle_m is not None for plan in full))
+    ramp = drive([.78] * 10 + [.61] + [.77] * 9)
+    for tick, plan in enumerate(ramp):
+      self.assertIsNone(plan.obstacle_m)
+      self.assertGreater(plan.approach_distance_m, 0.)
+      self.assertAlmostEqual(plan.speed_ceiling_mps, 31. - .5 * .05 * (tick + 1) - (.7 * .05 if tick >= 10 else 0.))
+    stopping = drive([.78] * 5 + [.6] * 3)
+    self.assertEqual([plan.obstacle_m is not None for plan in stopping], [False] * 7 + [True])
+    for name, plans in (('stop from the first reading', drive([.7] * 20)), ('sign', drive([.78] * 20, sign=True)),
+                        ('model stop', drive([.78] * 20, model_should_stop=True))):
+      with self.subTest(name):
+        self.assertTrue(all(plan.obstacle_m is not None for plan in plans))
+    drops = []
+    for ratio in (.9, .76, .73, .69, .65, .621):
+      plans = drive([.78] * 5 + [ratio] * 10)
+      self.assertTrue(all(plan.obstacle_m is None for plan in plans))
+      drops.append((plans[-2].speed_ceiling_mps - plans[-1].speed_ceiling_mps) / .05)
+    for drop, expected in zip(drops, (.5, .5, .65, .85, 1.05, 1.195), strict=True):
+      self.assertAlmostEqual(drop, expected)
+    self.assertEqual(drive([.7] * 20), full)
+    self.assertEqual(drive([.9] * 20, speed=26.), drive([None] * 20, speed=26.))
+    self.assertEqual(drive([.9] * 20, tune=vehicle_tune('OTHER')), drive([None] * 20, tune=vehicle_tune('OTHER')))
+
+  def test_lightning_bend_is_not_a_stop_line_until_the_model_plans_a_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def drive(ratios, speed=23.5, lateral=1., tune=tune, **changes):
+      owner = EnhancedStop()
+      return [owner.step(frame(tick, speed_mps=speed, horizon_m=190., road_curvature=-lateral / speed ** 2,
+                               path_end_speed_mps=None if ratio is None else ratio * speed, **changes), tune)
+              for tick, ratio in enumerate(ratios)]
+
+    full = drive([None] * 20)
+    self.assertTrue(all(plan.speed_ceiling_mps is not None and plan.obstacle_m is not None for plan in full))
+    for plan in drive([.82] * 10 + [.44] * 2 + [.5] * 8):
+      self.assertIsNone(plan.speed_ceiling_mps)
+      self.assertIsNone(plan.obstacle_m)
+      self.assertGreater(plan.approach_distance_m, 0.)
+    stopping = drive([.82] * 5 + [.44] * 3 + [.8] * 5)
+    self.assertEqual([plan.obstacle_m is not None for plan in stopping], [False] * 7 + [True] * 6)
+    self.assertEqual([plan.speed_ceiling_mps is not None for plan in stopping], [False] * 7 + [True] * 6)
+    self.assertEqual(drive([.6] * 20), full)
+    owner = EnhancedStop()
+    straightened = [owner.step(frame(tick, speed_mps=23.5, horizon_m=190., road_curvature=(1. if tick < 5 else .4) / 23.5 ** 2,
+                                     path_end_speed_mps=.82 * 23.5), tune).obstacle_m is not None for tick in range(10)]
+    self.assertEqual(straightened, [False] * 5 + [True] * 5)
+    self.assertEqual(drive([.82] * 20, lateral=.3), drive([None] * 20, lateral=.3))
+    self.assertEqual(drive([.82] * 20, speed=17.), drive([None] * 20, speed=17.))
+    self.assertEqual(drive([.82] * 20, sign=True), drive([None] * 20, sign=True))
+    self.assertEqual(drive([.82] * 20, model_should_stop=True), drive([None] * 20, model_should_stop=True))
+    for car in ('OTHER', 'FORD_MUSTANG_MACH_E_MK1'):
+      self.assertEqual(drive([.82] * 20, tune=vehicle_tune(car)), drive([None] * 20, tune=vehicle_tune(car)))
+
+  def test_lightning_bend_still_commits_to_a_close_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+
+    def commit(ratio):
+      owner = EnhancedStop()
+      return next(tick for tick in range(60) if owner.step(frame(tick, speed_mps=20., horizon_m=95., road_curvature=.0025,
+                                                                path_end_speed_mps=ratio), tune).forcing)
+
+    self.assertEqual(commit(18.), commit(None))
+
   def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
     tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
     for tick in range(15):

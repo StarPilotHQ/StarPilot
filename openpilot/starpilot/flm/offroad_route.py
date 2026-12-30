@@ -131,8 +131,10 @@ def source_revisions(root, route):
   for number, path in enumerate(paths):
     try:
       value = path.lstat()
+      # FLM reads full rlogs. Marking a companion qlog uploaded changes only its ctime.
+      ctime = None if path.name in ('qlog.zst', 'qlog.bz2') else value.st_ctime_ns
       revisions.append((value.st_dev, value.st_ino, value.st_mode) if number == 0 else
-                       (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns))
+                       (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, ctime))
     except OSError as error:
       revisions.append(('unavailable', error.errno))
   return revisions

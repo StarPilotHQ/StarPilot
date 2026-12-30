@@ -355,6 +355,9 @@ assert.deepEqual(jetsonProgress({ code: 'upload', frac: 0.25, args: { got_mb: 19
 assert.deepEqual(jetsonProgress({ code: 'downloading', frac: 0.5, args: { got_mb: 383, total_mb: 766 } }), { percent: 50, label: 'Downloading · 50%', title: '383 of 766 MB' })
 assert.deepEqual(jetsonProgress({ code: 'build', frac: 0.4, msg: 'about 2 min left' }), { percent: 40, label: 'Building · about 2 min left', title: 'about 2 min left' })
 assert.equal(jetsonProgress({ code: 'engine_ready', frac: 1 }), null)
+assert.equal(jetsonProgress({ code: 'offline', frac: 0.5, msg: 'waiting for internet' }).label, 'Waiting for internet · 50%')
+// Wi-Fi is set over SSH only: Galaxy shows it when it is on, and never offers it
+assert.match(ModelsPage.template, /<option v-if="status\.jetlink\.mode === 'wifi'" value="wifi" disabled>/)
 assert.equal(jetsonProgress(null), null)
 const moving = { status: { jetlinkBig: true, jetlink: { progressDetail: { code: 'upload', frac: 0.1 } } }, activeBigModel: 'jetlink:1' }
 assert.equal(ModelsPage.methods.jetsonMoving.call(moving, { value: 'jetlink:1', jetson: jet }).label, 'Sending to Jetson · 10%')

@@ -2036,6 +2036,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   const uint16_t damping_profile_mask = HYUNDAI_PARAM_CANFD_ANGLE | 16U | HYUNDAI_PARAM_LONGITUDINAL | 8192U;
   hyundai_canfd_lkas_damping_100 = (param & damping_profile_mask) == (16U | HYUNDAI_PARAM_LONGITUDINAL | 8192U);
   const bool carnival_hybrid_long_requested = (param == 0x20B6U) || (param == 0x28B6U);
+  const bool sorento_mes_long = (param == 0x00B4U) || (param == 0x08B4U);
   const bool carnival_long_requested = (param == 0x20B4U) || (param == 0x28B4U) || carnival_hybrid_long_requested;
 
   if (hyundai_canfd_lkas_damping_100) {
@@ -2241,7 +2242,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   hyundai_canfd_angle_model = 0U;
 #ifdef ALLOW_DEBUG
   hyundai_canfd_ioniq6_long = ioniq6_long_requested;
-  hyundai_canfd_torque_ev_long = (param == 0x0015U) || (param == 0x0095U) || (torque_long_aol_requested && GET_FLAG(param, 16U) && !carnival_long_requested) || gv60_long_requested;
+  hyundai_canfd_torque_ev_long = (param == 0x0015U) || (param == 0x0095U) || (torque_long_aol_requested && GET_FLAG(param, 16U) && !carnival_long_requested && !sorento_mes_long) || gv60_long_requested;
 #endif
   hyundai_torque_aol_cancel_preserves_lateral = ioniq6_stock_aol_requested || torque_long_aol_requested ||
                                                (param == 0x8815U) || (param == 0x8895U);
@@ -2543,7 +2544,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       };
       if (carnival_hybrid_long_requested) {
         SET_RX_CHECKS(carnival_hybrid_long_rx_checks, ret);
-      } else if (carnival_long_requested) {
+      } else if (carnival_long_requested || sorento_mes_long) {
         SET_RX_CHECKS(carnival_long_rx_checks, ret);
       } else if (hyundai_canfd_alt_buttons) {
         SET_RX_CHECKS(hyundai_canfd_lka_alt_buttons_long_rx_checks, ret);

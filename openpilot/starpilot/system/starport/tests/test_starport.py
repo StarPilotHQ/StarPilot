@@ -1029,6 +1029,13 @@ def test_jetlink_delays_wired_but_does_not_stop_choosing_it(identity, tmp_path, 
     sup.start()
 
 
+def test_only_a_jetlink_on_the_port_blocks_wired(monkeypatch):
+  from openpilot.starpilot.system.starport.supervisor import jetlink_blocker
+  for held in (True, False):
+    monkeypatch.setattr("openpilot.starpilot.models.jetlink_adapter.holds_port", lambda held=held: held)
+    assert bool(jetlink_blocker()) is held
+
+
 def test_chestnut_still_stops_choosing_wired(identity, tmp_path, monkeypatch):
   from openpilot.starpilot.system.starport import supervisor as supervisor_module
   sup, _ = make_supervisor(identity, tmp_path, monkeypatch, lambda *a, **k: None)

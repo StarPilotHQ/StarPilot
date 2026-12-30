@@ -114,7 +114,7 @@ const auth = new LocalAuth({ publish: (update) => {
 
 createApp({
   components: { ModulePanels, FavoritesPage, AppDownloadReminder, ControlsCategorySelector, CustomizeNav, BarShortcuts, Home, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, ZeroGPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState },
-  data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, MOBILE_CATEGORIES, restingCategory: "", routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
+  data: () => ({ state, authState, authForm, route, NAV, CONTROL_CATEGORIES, MOBILE_CATEGORIES, routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
     moduleSurface() {
       if (!moduleSurfaces.value.length || this.authState.status !== "authenticated") return ""
@@ -170,7 +170,7 @@ createApp({
     else state.pageError = "This page could not finish loading."
     return false
   },
-  watch: { barCategory(id) { if (id) this.restingCategory = id },
+  watch: {
     'route.path'(path, previous) {
     state.barsHidden = false
     this.scrollBars?.reset(window.scrollY)
@@ -245,7 +245,6 @@ createApp({
     sessionExpired() { if (initializing) return; auth.expired(); initialize() },
   },
   mounted() {
-    try { this.restingCategory ||= localStorage.getItem("gx-controls-category") || "" } catch {}
     this.scrollBars = createScrollBars(window.scrollY)
     this.onPageScroll = () => {
       const blocked = scrollBarsBlocked(state, document)
@@ -388,12 +387,12 @@ createApp({
       </div></Transition></div></main>
       <nav class="gx-bottom-bar" aria-label="Primary navigation">
         <button type="button" class="gx-bottom-bar__home" :class="{active: route.path === '/'}" :aria-current="route.path === '/' ? 'page' : null" aria-label="Home" @click="go('/')"><i class="bi" :class="route.path === '/' ? 'bi-house-fill' : 'bi-house'" aria-hidden="true"></i></button>
-        <ControlsCategorySelector v-if="state.monitorMode === 'local' && authState.status === 'authenticated'" :categories="MOBILE_CATEGORIES" :selected="mobileCategoryId(barCategory)" :resting="mobileCategoryId(restingCategory)" :disabled="!!barPage?.busy" @select="selectBarCategory"
-          @edit="state.customize = 'bar'" v-slot="{ toggle }">
-          <BarShortcuts :destinations="destinations" :current="barPath" @go="openBarShortcut" @more="toggle" @edit="state.customize = 'bar'" />
+        <ControlsCategorySelector v-if="state.monitorMode === 'local' && authState.status === 'authenticated'" :categories="MOBILE_CATEGORIES" :selected="mobileCategoryId(barCategory)" :disabled="!!barPage?.busy" @select="selectBarCategory"
+          :destinations="destinations" v-slot="{ toggle, open, close, edit }">
+          <BarShortcuts :destinations="destinations" :current="barPath" :open="open" @go="close(); openBarShortcut($event)" @more="toggle" @edit="edit" />
         </ControlsCategorySelector>
       </nav>
-      <CustomizeNav v-if="state.customize" :bar="state.customize === 'bar'" :destinations="destinations" @close="state.customize = ''" />
+      <CustomizeNav v-if="state.customize" :destinations="destinations" @close="state.customize = ''" />
       <SaveFeedback />
     </div>
   `,

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -63,6 +64,37 @@ class TestSystemPackage(TestCase):
     row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
     return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
 
+  def test_new_controller_helper_and_worker_can_share_a_native_port(self):
+    path = "openpilot/selfdrive/controls/lib/sample_helper.py"
+    step = "extension/worker_sample.py"
+    code = {path: b"VALUE = 1\n", step: b"def step(ctx): pass\n"}
+    src = {"host": "github", "project": "owner/ZeroG", "commit": "a" * 40, "branch": "main"}
+    port = {"platforms": ["DODGE_INTREPID_2003"], "dashcam": True, "firmware": {},
+            "extension": {"version": 1, "access": ["python"], "workers": {"sample": {"mode": "parked"}}}}
+    files = [{"path": p, "size": len(raw), "sha256": zg.digest(raw)} for p, raw in code.items()]
+    row = zg.package(src, dict(json.loads(self.meta.read_bytes()), experimental=True, base=self.base, files=files, port=port))
+    item = dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+
+    def stage():
+      with mock.patch.object(native, "provider_ready", return_value=True), mock.patch.object(native, "run_child"):
+        native.stage(self.root, item, lambda url, _: code[url.split("/files/")[1]], lambda: True)
+
+    stage()
+    slot = self.root / "ports" / item["slot"]
+    self.assertEqual((slot / path).read_bytes(), code[path])
+    self.assertTrue((slot / ".zerog-extensions/services").exists())
+    self.assertFalse((self.repo / path).exists())
+    original = compat.local_reader(self.repo)
+
+    def occupied(command, *args):
+      if command == "ls-tree" and args[-1] == path:
+        return "100644 blob " + "1" * 40 + "\t" + path
+      return original(command, *args)
+
+    with mock.patch.object(compat, "local_reader", return_value=occupied), self.assertRaisesRegex(ValueError, "pin each file"):
+      stage()
+    self.assertEqual((slot / path).read_bytes(), code[path])
+
   def test_model_unpack_does_not_invalidate_system_slot(self):
     from openpilot.common.file_chunker import materialize_file_chunked, package_file
     self.enterContext(mock.patch.object(runtime, "ROOT", self.root))
@@ -123,6 +155,8 @@ class TestSystemPackage(TestCase):
                        "files": [{"path": self.js, "sha256": zg.digest(data), "size": len(data)}]})
 
     def fetch(url, *_):
+      if url == "https://api.github.com/repos/local/ZeroG":
+        return zg.encode({"has_issues": True})
       if "/branches/" in url:
         return zg.encode({"commit": {"sha": "a" * 40}})
       if url.endswith("zerog.json"):
@@ -133,8 +167,9 @@ class TestSystemPackage(TestCase):
 
     self.owner = "github.com/local/ZeroG@" + "a" * 40 + "#"
     self.page = lambda payload=None: zg.manage(payload, lambda: True, lambda: None, self.root, fetch=fetch, local=True)
-    result = self.page({"action": "add", "host": "github", "ref": "local/main", "revision": self.page()["revision"], "trust": self.owner})
+    result = self.page({"action": "add", "host": "github", "ref": "local/ZeroG@main", "revision": self.page()["revision"], "trust": self.owner})
     self.catalog = result["sources"][-1]
+    self.assertTrue(self.catalog["issuesEnabled"])
 
   def change(self, action, module, **kwargs):
     item = next(i for i in self.catalog["packages"] if i["id"] == module)
@@ -589,6 +624,53 @@ class TestSystemPackage(TestCase):
     compat.check_revision(reader, self.base, self.root)
     self.assertIsNone(compat.blocked(self.root, runtime.read_state(self.root)))
 
+  def test_catalog_checks_plain_galaxy_actions_without_importing_module_code(self):
+    for path in (system.MODULE_API, system.handler_path("b" * 64)):
+      for args in ("action, data", "a, /, b, extra=None", "*args", "a, b, *, extra=None"):
+        source.validate_payload(path, f"raise RuntimeError()\ndef handle({args}): pass".encode())
+      for args in ("data", "a, b, c", "a, *, b", "a, b, *, c"):
+        with self.assertRaisesRegex(ValueError, "handle"):
+          source.validate_payload(path, f"def handle({args}): pass".encode())
+      with self.assertRaisesRegex(ValueError, "handle"):
+        source.validate_payload(path, b"async def handle(action, data): pass")
+      # Decorators and aliases can change the call signature. Check those after import.
+      source.validate_payload(path, b"@adapter\ndef handle(data): pass")
+      source.validate_payload(path, b"def handle(data): pass\nhandle = adapter(handle)")
+    source.validate_payload("openpilot/other.py", b"def handle(data): pass")
+
+  def test_galaxy_handler_must_accept_the_actual_call_without_running_it(self):
+    def handle(action, data, extra=None):
+      self.fail("Preflight ran the handler")
+
+    async def asynchronous(action, data):
+      return {}
+
+    for path in (system.MODULE_API, system.handler_path("a" * 64)):
+      module = mock.Mock(__file__=str(Path.cwd() / path), handle=handle)
+      with mock.patch.object(system, "import_module", return_value=module):
+        system.check_processes([], [path])
+        for invalid in (None, lambda data: {}, lambda action, *, data: {}, lambda a, b, c: {}, asynchronous):
+          module.handle = invalid
+          with self.subTest(path=path, handler=invalid), self.assertRaisesRegex(ValueError, "handle"):
+            system.check_processes([], [path])
+
+  def test_child_diagnostics_require_a_known_entry_and_data_error(self):
+    entry = system.handler_path("a" * 64)
+    owner = {"id": "one"}
+    errors = {entry: compat.PackageConflict([owner], "Invalid handler", system.MODULE_API)}
+
+    def run(line, code):
+      args = [sys.executable, "-c", f"print({line!r}); raise SystemExit({code})"]
+      native.run_child(args, self.dir, {}, lambda: True, 5, diagnostics=errors)
+
+    with self.assertRaises(compat.PackageConflict) as result:
+      run(entry, os.EX_DATAERR)
+    self.assertEqual(result.exception.items, [owner])
+    self.assertEqual(result.exception.path, system.MODULE_API)
+    for line, code in ((entry, 1), ("unknown", os.EX_DATAERR)):
+      with self.assertRaisesRegex(ValueError, "Port checks"):
+        run(line, code)
+
   def test_process_imports_before_activation(self):
     path = "openpilot/system/loggerd/uploader.py"
     process = mock.Mock(module="openpilot.system.loggerd.uploader")
@@ -712,6 +794,29 @@ class TestSystemPackage(TestCase):
     for fields in ({"dashcam": True}, {"firmware": {"panda_h7": "a" * 64}}):
       with self.assertRaisesRegex(ValueError, "platform"):
         native.validate_port(dict(row, port=dict(row["port"], **fields)))
+
+  def test_vendored_extension_must_resolve_inside_the_slot(self):
+    from openpilot.common import vendor_manifest
+    path = "device_repo/device/client.py"
+    with mock.patch.object(vendor_manifest, "EXTENSIONS", {"device_repo"}):
+      self.assertTrue(system.supported(path, False))
+      self.assertTrue(system.device_library(path))
+      self.assertTrue(system.supported("device_repo/device/protocol/frame.py", False))
+      self.assertEqual(system.vendor_module("device_repo/device/__init__.py"), "device")
+      for bad in ("device_repo/other/client.py", "device_repo/device/../main.py", "device_repo/device/tests/fixture.py",
+                  "device_repo/device/driver.so", "device_repo/device/install.sh", "other_repo/other/client.py"):
+        self.assertFalse(system.supported(bad, False), bad)
+      with mock.patch("importlib.util.find_spec") as spec:
+        spec.return_value.origin = str(Path.cwd() / path)
+        system.check_processes([], [path])
+        spec.assert_called_once_with("device.client")
+        spec.side_effect = ModuleNotFoundError("device")
+        with self.assertRaisesRegex(ValueError, "Wrong system package import"):
+          system.check_processes([], [path])
+        spec.side_effect = None
+        spec.return_value.origin = str(self.dir / path)
+        with self.assertRaisesRegex(ValueError, "Wrong system package import"):
+          system.check_processes([], [path])
 
   def test_system_media_limits(self):
     import io

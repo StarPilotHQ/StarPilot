@@ -13,6 +13,7 @@ LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
 NAV_COOLDOWN_NS = 6_000_000_000
 STATUS_HOLD_TIME = 0.5
+MAX_MARKING_GAP = 0.5
 LANE_CHANGE_TAKEN_PROB = 0.5
 
 class DesireHelper:
@@ -27,6 +28,7 @@ class DesireHelper:
     self.lane_change_performed = False
     self.desire = log.Desire.none
     self.pre_lane_change_timer = 0.0
+    self.tracking_time = self.marking_gap = 0.
     self.width_dip_used = False
     self.auto_signal_blocked = False
     self.turn_signal_held = False
@@ -74,7 +76,7 @@ class DesireHelper:
     return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
   def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
-             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False):
+             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False, tracking_lane=False, marking_dip=False):
     v_ego = carstate.vEgo
     starting = self.lane_change_state == LaneChangeState.laneChangeStarting
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
@@ -109,6 +111,9 @@ class DesireHelper:
 
     self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
     self.prev_steering_pressed = carstate.steeringPressed
+
+    if self.lane_change_state != LaneChangeState.preLaneChange or nav_request or not one_blinker:
+      self.tracking_time = self.marking_gap = 0.
 
     if cancel_nav or not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
@@ -152,7 +157,17 @@ class DesireHelper:
         else:
           self.pre_lane_change_timer = 0.0
         delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
-        auto_ready = auto_allowed and auto_evidence and self.pre_lane_change_timer >= delay
+        # Keep signal-only progress separate from navigation and the width-dip allowance.
+        # A weak marking can pause the timer, but launch still needs full evidence.
+        if auto_allowed and one_blinker and not nav_request and (tracking_lane or auto_evidence):
+          self.tracking_time += DT_MDL
+          self.marking_gap = 0.
+        elif auto_allowed and marking_dip and self.marking_gap + DT_MDL <= MAX_MARKING_GAP:
+          self.marking_gap += DT_MDL
+        else:
+          self.tracking_time = self.marking_gap = 0.
+        tracked = self.tracking_time >= max(delay, .5)
+        auto_ready = auto_allowed and auto_evidence and (self.pre_lane_change_timer >= delay or tracked)
         self.auto_status = self.status(carstate, self.lane_change_direction, automatic, engaged, auto_evidence or pause_for_width)
 
         if not one_blinker or below_lane_change_speed:

@@ -79,7 +79,8 @@ class PolicyQueues:
       raise ValueError(f"warped {warped.shape} != {spec.warped_shape}")
     if packed.size != spec.packed_nelem:
       raise ValueError(f"packed {packed.size} != {spec.packed_nelem}")
-    desire, traffic_convention, action_t = (packed[at] for at, _ in spec.packed_layout.values())
+    layout = spec.packed_layout
+    desire, traffic_convention, action_t = (packed[layout[n][0]] for n in ('desire', 'traffic_convention', 'action_t'))
     for q, row in ((self.img_q, warped[0]), (self.big_img_q, warped[1]),
                    (self.desire_q, desire), (self.feat_q, self.prev_feat)):
       q[:-1] = q[1:]
@@ -94,4 +95,6 @@ class PolicyQueues:
       'traffic_convention': traffic_convention.astype(dtype).reshape(shapes['traffic_convention']),
       'action_t': action_t.astype(dtype).reshape(shapes['action_t']),
       'features_buffer': self.feat_q[::fs].copy().reshape(shapes['features_buffer']),
+      # inputs beyond the six (spec.ModelSpec.extra_input_names), as they came
+      **{n: packed[layout[n][0]].astype(dtype).reshape(shapes[n]) for n in spec.extra_inputs or ()},
     }

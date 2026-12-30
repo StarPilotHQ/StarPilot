@@ -62,13 +62,17 @@ def required(item):
   return "konik" if isolated(item) else item.get("requiredProvider")
 
 
-def unmetered(device):
-  return str(getattr(device, "networkType", "")) in ("wifi", "ethernet") and getattr(device, "networkMetered", True) is False
+def unmetered(device, *, allow_cellular=False):
+  if getattr(device, "networkMetered", True) is not False:
+    return False
+  kind = str(getattr(device, "networkType", ""))
+  return kind in ("wifi", "ethernet") or (allow_cellular and kind in ("cell2G", "cell3G", "cell4G", "cell5G"))
 
 
 class Connection:
   """Subscribe on first transfer only. Invalidate the last observation after three seconds."""
-  def __init__(self):
+  def __init__(self, *, allow_cellular=False):
+    self.allow_cellular = allow_cellular
     self.device = Path("/AGNOS").exists()
     self.sock = None
     self.until = 0.
@@ -86,7 +90,7 @@ class Connection:
       now = time.monotonic()
       if msg is not None:
         stamp = msg.logMonoTime / 1e9
-        self.until = stamp + 3 if msg.valid and stamp <= now and unmetered(msg.deviceState) else 0.
+        self.until = stamp + 3 if msg.valid and stamp <= now and unmetered(msg.deviceState, allow_cellular=self.allow_cellular) else 0.
       return now < self.until
     except (ImportError, OSError, RuntimeError, ValueError, AttributeError, TypeError):
       return False

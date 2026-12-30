@@ -26,8 +26,8 @@ KINDS = (CAR, COMMA, QUIET)
 # When the restart is needed. ALWAYS: every change. TURNING_ON: only turning the switch On (turning it Off is
 # live). STARTUP_ACTIONS: a button moved to or from an action that card fixes at startup.
 ALWAYS, TURNING_ON, STARTUP_ACTIONS = "always", "on", "startup-actions"
-# Wheel pause/AOL actions (wheel_actions.ACTIONS 3, 4, 9) and the Tesla three-finger tap's AOL choice (TeslaAOLScreenTap).
-STARTUP_ACTION_LABELS = frozenset(("Pause steering", "Pause longitudinal", "Toggle AOL", "Always On Lateral on/off"))
+# Wheel pause/AOL actions (wheel_actions.ACTIONS 3, 4, 9, 17) and the Tesla three-finger tap's AOL choice (TeslaAOLScreenTap).
+STARTUP_ACTION_LABELS = frozenset(("Cruise Only", "Pause steering", "Pause longitudinal", "Toggle AOL", "Always On Lateral on/off"))
 # Action rows save the same word every time; each press is a change.
 ACTION_VALUES = frozenset(("Reset", "confirm"))
 
@@ -46,7 +46,6 @@ NEEDS: dict[str, tuple[str, str]] = {
   "torque_reset": (CAR, ALWAYS),
   "torque_reset_profile": (CAR, ALWAYS),
   "LatSmoothSeconds": (CAR, ALWAYS),          # Subaru smoothing snapshot, frozen by card
-  "SafeMode": (CAR, ALWAYS),
   "DeveloperUI": (CAR, ALWAYS),               # Subaru smoothing controls switch, same snapshot
   "AlwaysOnLateral": (CAR, TURNING_ON),
   "tesla_input:screen_three_finger_tap": (CAR, STARTUP_ACTIONS),

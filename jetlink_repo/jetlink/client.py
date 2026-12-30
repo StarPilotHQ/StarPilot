@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import sys
 import time
 from collections import deque
@@ -112,6 +113,14 @@ class JetlinkClient:
     self.frames_lost = 0
     # take a server's offer of frame datagrams (_take_datagrams); False keeps frames on the stream, for A/B runs
     self.allow_datagrams = True
+    # does the server take frames in parts (FRAME_PART), by its hello
+    self.frame_parts = False
+    # the frame whose image went ahead as datagrams: its request follows it there
+    self._ahead_by_datagram: int | None = None
+    # a message's seq and its bytes go out together: the frame loop sends
+    # requests and a thread of it sends frames ahead (openpilot.ahead), and
+    # the server drops a seq below the last it saw
+    self._tx = threading.Lock()
 
   # -- construction ---------------------------------------------------------
 
@@ -139,9 +148,12 @@ class JetlinkClient:
     return cls(FfsTransport.borrowed(mount, udc, bounce=bounce, owner_gadget=owner_gadget), **kw)
 
   @classmethod
-  def open_tcp(cls, host: str, port: int = 5599, **kw) -> JetlinkClient:
+  def open_tcp(cls, host: str, port: int = 5599, connect_timeout: float = 5.0, **kw) -> JetlinkClient:
+    """Dial a server: a Jetson on the LAN, or a phone over its hotspot (the
+    wifi setting). `connect_timeout` bounds the connect alone; a suspended
+    iOS app can leave one hanging rather than refused."""
     from jetlink.transport.tcp import TcpTransport
-    return cls(TcpTransport.connect(host, port), **kw)
+    return cls(TcpTransport.connect(host, port, timeout=connect_timeout), **kw)
 
   @classmethod
   def open_listen(cls, address: str, timeout: float | None = None, **kw) -> JetlinkClient:
@@ -251,6 +263,7 @@ class JetlinkClient:
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': client})
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
     self._take_datagrams(resp)
+    self.frame_parts = bool(resp.get('frame_parts'))
     return resp
 
   def _take_datagrams(self, hello: dict) -> None:
@@ -408,9 +421,49 @@ class JetlinkClient:
 
   # -- inference ------------------------------------------------------------
 
-  def infer_begin(self, warped: np.ndarray, packed: np.ndarray, frame_id: int = 0,
+  def send_frame_part(self, frame_id: int, total: int, pieces, wait: bool = True, restart: bool = False) -> bool:
+    """Send pieces of frame `frame_id` ahead of its INFER_REQ: `pieces` is
+    (offset, buffer) each, where the buffer's bytes go in the frame, and
+    `total` is what all of the frame's parts will carry. The buffers go to
+    the kernel as they are (camera memory included); nothing is copied here.
+    No reply: infer_begin(preloaded=True) finds out whether they all arrived.
+
+    `restart` starts the frame over: parts already sent under this frame id
+    no longer count, as when a frame partly streamed is then sent whole.
+
+    Without `wait`, the part goes only where it can go without waiting for
+    the host, on the channel its request will follow it on
+    (Transport.send_ahead): a gadget's endpoint, or a phone's cable as
+    datagrams. False when it did not go; the frame is then sent whole. Safe
+    to call from a thread other than the frame loop's."""
+    if self.spec is None:
+      raise LinkError("ensure_engine() first")
+    if self.dead:
+      raise LinkError("link previously failed")
+    body = _frame_part(frame_id, total, pieces, restart)
+    try:
+      with self._tx:
+        seq = self._next_seq()
+        if wait:
+          self.t.send(P.Msg.FRAME_PART, seq, body, timeout=self.deadline)
+          return True
+        sent = self.t.send_ahead(P.Msg.FRAME_PART, seq, body)
+        self._ahead_by_datagram = frame_id if sent and self.t.datagrams else None
+        return sent
+    except LinkError:
+      self.dead = True
+      raise
+
+  def frame_sum(self, timeout: float = 1.0) -> tuple[int, int, int]:
+    """Debug: (s1, s2, bytes staged) for the frame as the server holds it."""
+    seq = self._next_seq()
+    self.t.send(P.Msg.FRAME_SUM, seq, timeout=timeout)
+    return P.unpack_frame_sum(self._expect(P.Msg.FRAME_SUM_RESP, seq, timeout).payload)
+
+  def infer_begin(self, warped: np.ndarray | None, packed: np.ndarray, frame_id: int = 0,
                   reset: bool = False, want_state: bool = False, deadline: float | None = None,
-                  skip_if_busy: bool = False) -> int | None:
+                  skip_if_busy: bool = False, preloaded: bool = False, last_pieces=None,
+                  total: int = 0) -> int | None:
     """Send a frame and return immediately with its sequence number.
 
     Split from infer_end so the caller can work while the Jetson is busy;
@@ -435,22 +488,34 @@ class JetlinkClient:
     if self.waiting_for() > self.deadline:
       self.dead = True
       raise LinkError(f"no answer to {len(self._in_flight)} frames in {self.deadline:.1f}s; link abandoned")
-    warped = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
     packed = _as_bytes(packed, self.spec.packed_nbytes, 'packed')
-    seq = self._next_seq()
     flags = ((P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0)
              | (P.Flag.WANT_HIDDEN if self.want_hidden else 0))
-    parts = (P.pack_infer_req(frame_id, flags), warped, packed)
-    sent = Sent(seq, frame_id, flags, time.monotonic())
+    if preloaded:
+      # the frame went ahead in send_frame_part; its last rows may ride here,
+      # behind the request, as a FRAME_PART's body (`last_pieces`, `total`)
+      parts = (P.pack_infer_req(frame_id, flags | P.Flag.FRAME_PRELOADED), packed)
+      if last_pieces:
+        parts = (*parts, *_frame_part(frame_id, total, last_pieces))
+    else:
+      parts = (P.pack_infer_req(frame_id, flags), _as_bytes(warped, self.spec.warped_nbytes, 'warped'), packed)
     timeout = self.deadline if deadline is None else deadline
     try:
-      if skip_if_busy and self.t.datagrams:
-        self.t.send_datagrams(P.Msg.INFER_REQ, seq, parts)
-      elif skip_if_busy:
-        if not self.t.try_send(P.Msg.INFER_REQ, seq, parts, timeout=timeout):
-          return None   # the seq is skipped; replies are matched by seq, not counted
-      else:
-        self.t.send(P.Msg.INFER_REQ, seq, parts, timeout=timeout)
+      with self._tx:
+        seq = self._next_seq()
+        sent = Sent(seq, frame_id, flags, time.monotonic())
+        # A request whose frame went ahead follows it on the channel it went
+        # by, where nothing can pass it: as a datagram behind an image sent
+        # as datagrams (and lost with it if a piece was, like a frame sent
+        # whole), else on the stream its parts are on.
+        behind_datagrams = preloaded and self._ahead_by_datagram == frame_id and self.t.datagrams
+        if behind_datagrams or (skip_if_busy and self.t.datagrams and not preloaded):
+          self.t.send_datagrams(P.Msg.INFER_REQ, seq, parts)
+        elif skip_if_busy:
+          if not self.t.try_send(P.Msg.INFER_REQ, seq, parts, timeout=timeout):
+            return None   # the seq is skipped; replies are matched by seq, not counted
+        else:
+          self.t.send(P.Msg.INFER_REQ, seq, parts, timeout=timeout)
     except LinkError:
       self.dead = True
       raise
@@ -640,6 +705,13 @@ def _whole_output(spec: ModelSpec, reply: np.ndarray, whole: bool) -> np.ndarray
   out[start:stop] = 0
   out[stop:] = reply[start:]
   return out
+
+
+def _frame_part(frame_id: int, total: int, pieces, restart: bool = False) -> tuple:
+  """A FRAME_PART's body for `pieces`, (offset, buffer) each: its head, then
+  the buffers as they are, nothing copied."""
+  views = [memoryview(b).cast('B') for _, b in pieces]
+  return (P.pack_frame_part(frame_id, total, [(o, v.nbytes) for (o, _), v in zip(pieces, views, strict=True)], restart=restart), *views)
 
 
 def _as_bytes(buf, expect: int, name: str) -> memoryview:

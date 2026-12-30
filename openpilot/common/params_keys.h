@@ -156,6 +156,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneCenteringStrength", {PERSISTENT, FLOAT, "1.5"}},
     {"UnidenConfig", {PERSISTENT | DONT_LOG, JSON}},
     {"StarPortEnabled", {PERSISTENT | DONT_LOG, BOOL, "0"}},
+    {"StarPortUploads", {PERSISTENT, BOOL, "0"}},
     {"AdvancedLateralTune", {PERSISTENT, BOOL}},
     {"LateralControllerSelection", {PERSISTENT | DONT_LOG, JSON}},
     {"SteeringLearningPreferences", {PERSISTENT, BYTES}},
@@ -464,5 +465,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"JetlinkModel", {PERSISTENT, JSON}},
     {"JetlinkSpec", {PERSISTENT | DONT_LOG, JSON}},
     {"JetlinkProgress", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
+    {"JetlinkFetch", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"Version", {PERSISTENT, STRING}},
 };

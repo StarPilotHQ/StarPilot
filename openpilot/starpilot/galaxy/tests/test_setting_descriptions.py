@@ -22,7 +22,13 @@ def test_all_expanded_description_keys_have_a_purpose_before_timing_or_warning()
     row = FeatureRow(key, 'Test action', 'On', reason='Saved for the next drive')
     text = purpose(row)
     assert text, key
-    first = description(row).split('.')[0].lower()
+    rendered = description(row)
+    if key in ("RecordAudio", "RecordFront"):
+      # Recording restrictions take priority. Unlocked rows have no warning.
+      assert rendered == f"{row.reason} {text}"
+      rendered = description(replace(row, available=True, reason=""))
+      assert rendered == text
+    first = rendered.split('.')[0].lower()
     assert not first.startswith(('saved', 'warning', 'requires', 'applies')), key
     assert not any(word in first for word in ('next drive', 'migration', 'does not', 'restart')), key
     assert row.reason == 'Saved for the next drive'  # Presentation does not mutate the canonical owner.
@@ -146,7 +152,7 @@ def test_manual_coordinate_purposes_preserve_startup_and_context_warnings():
     assert description(row).endswith(startup)
     assert description(replace(row, available=False, reason=changed)).endswith(changed)
   reset = FeatureRow('torque:surface:reset', 'Reset manual tune', 'Reset')
-  assert purpose(reset) == 'Removes the thirty manual steering overrides while keeping saved Auto Learn history.'
+  assert purpose(reset) == 'Clears accepted findings and manual overrides for this vehicle. Keeps Auto Learn history.'
 
 
 def test_manual_descriptions_explain_direction_dependencies_and_pid_limits():

@@ -60,6 +60,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import (
   PEDAL_OVERRIDE_BYTES, PEDAL_OVERRIDE_CHOICES, PEDAL_OVERRIDE_KEY, SOURCE_PRIORITY_KEYS, WHEEL_OVERRIDE_KEY, PedalOverride,
   VISION_MINIMUM_KEY, VISION_MINIMUM_MPH,
 )
+from openpilot.starpilot.system.starport.settings import UPLOADS_PARAM
 from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
@@ -112,7 +113,7 @@ from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_c
 
 
 GLOBAL_BOOL_PREFERENCES = frozenset((LEAD_APPROACH_KEY, LEAD_TAKEOFF_KEY, NUDGE_KEY, LOW_SPEED_CRUISE_ON_SET,
-                                     "DisengageOnAccelerator", AGGRESSIVE_COOLING_KEY))
+                                     "DisengageOnAccelerator", AGGRESSIVE_COOLING_KEY, UPLOADS_PARAM))
 
 
 def cooling_available() -> bool:
@@ -973,7 +974,9 @@ class FeatureSettingsOwner:
     if page == "data":
       title = "Data Uploads"
       rows = [self._bool_row("AlwaysAllowUploads", "Always Allow Uploads", self.authority("preferences"),
-                             "Allow queued full logs and videos on metered networks. Uses mobile data.")]
+                             "Allow queued full logs and videos on metered networks. Uses mobile data."),
+              self._bool_row(UPLOADS_PARAM, "Upload qlogs While StarPort Is Showing", self.authority("preferences"),
+                             "Upload only qlogs while StarPort is on the car screen. Everything else waits. Off holds qlogs too.")]
     elif page == "power":
       title = "Power & Cooling"
       if cooling_available():

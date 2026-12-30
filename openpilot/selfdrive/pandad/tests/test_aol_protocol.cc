@@ -120,6 +120,20 @@ static void test_manual_mqb_startup_poll() {
   }
 }
 
+static void test_mqb_release_poll() {
+  // The previous axis was still current at the first poll after the SET release.
+  constexpr uint64_t source = 33353940000ULL, release = 33365671081ULL, now = 33369833000ULL;
+  assert(volkswagen_wait_for_long_request(true, false, source, release, now, 8.));
+  assert(!volkswagen_wait_for_long_request(false, false, source, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, true, source, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, 0, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, release, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, now, release, now, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, release - 1U, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, release + 10000000ULL, 9.));
+  assert(!volkswagen_wait_for_long_request(true, false, source, release, now, 7.99));
+}
+
 static void test_mqb_long_wakeup() {
   for (uint16_t param : {9U, 25U, 41U, 0x49U, 0x59U, 0x69U}) {
     const AolWritePlan lat{true, 1U, false};
@@ -146,6 +160,7 @@ static void test_mqb_long_wakeup() {
 }
 
 int main() {
+  test_mqb_release_poll();
   test_mqb_long_wakeup();
   test_manual_mqb_startup_poll();
   for (uint32_t word = 0U; word <= 65535U; word++) {
@@ -591,7 +606,7 @@ int main() {
   constexpr uint16_t sportage_long_words[] = {0x0804U, 0x0806U, 0x080CU, 0x080EU, 0x0814U, 0x0816U,
                                               0x0894U, 0x0896U, 0x0824U, 0x0826U, 0x082CU, 0x082EU};
   for (uint32_t word = 0U; word <= 0xFFFFU; ++word) {
-    bool expected = word == 0x182EU || word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x28B6U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U || word == 0x7895U;
+    bool expected = word == 0x08B4U || word == 0x182EU || word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x28B6U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U || word == 0x7895U;
     expected = expected || word == 0xD491U || word == 0xD495U || word == 0xDC91U || word == 0xDC95U;
     for (uint16_t stock_word : stock_canfd_words) {
       expected = expected || word == stock_word;
@@ -645,19 +660,20 @@ int main() {
     stock_honda.safety_mode = 20U;
     stock_honda.safety_param = word;
     const bool classic = word == 34U || word == 35U || word == 163U;
-    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U ||
+    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 114U || word == 115U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U ||
                        word == 4096U || word == 4097U || word == 6178U || word == 6179U;
     assert(aol_capable(stock_honda, 20U, VEHICLE_REGISTRY) == (classic || stock));
     assert(aol_runtime_enabled(false, stock_honda, VEHICLE_REGISTRY) == stock);
     stock_honda.safety_mode = 1U;
-    const bool nidec = word == 0U || word == 4U || word == 64U || word == 260U || word == 544U || word == 548U || word == 608U || word == 804U;
+    const bool nidec = word == 0U || word == 4U || word == 64U || word == 260U || word == 544U || word == 548U || word == 608U || word == 804U || word == 1028U;
     assert(aol_capable(stock_honda, 1U, VEHICLE_REGISTRY) == nidec);
     assert(aol_runtime_enabled(false, stock_honda, VEHICLE_REGISTRY) == nidec);
     stock_honda.capability_flags = 0U;
     assert(!aol_capable(stock_honda, 1U, VEHICLE_REGISTRY));
   }
 
-  for (const uint16_t word : {1058U, 1059U, 1570U, 1571U, 2082U, 2083U, 2211U}) {
+  // Accord 11G alpha long + Always On Lateral: pandad must run the runtime, or selfdrived never sees aolSafetyWire
+  for (const uint16_t word : {1058U, 1059U, 1570U, 1571U, 2082U, 2083U, 2211U, 114U, 115U}) {
     auto marked_alt_honda = status();
     marked_alt_honda.safety_mode = 20U;
     marked_alt_honda.safety_param = word;

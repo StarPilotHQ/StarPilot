@@ -93,6 +93,33 @@ def test_wrapper_fails_without_duplicate_calls(calls):
   assert original.call_count == 2
 
 
+def test_speed_observer_only_records_extra_limits_without_affecting_call_chain(monkeypatch):
+  from openpilot.common.swaglog import cloudlog
+  emit = Mock()
+  monkeypatch.setattr(cloudlog, "event", emit)
+  ctx = {"daemon": "navmapd"}
+  monkeypatch.setattr(cloudlog, "get_ctx", lambda: ctx)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1)
+  inner = Mock(return_value=None)
+  limit = Mock(side_effect=lambda call, settings, *args, **kwargs: min(8., call(*args, **kwargs) or 10.))
+  wrapped = hooks.wrap(inner, limit, {}, "one", observe=hooks.speed_observer("a" * 64))
+  assert wrapped(None, None, 1, 10.) == 8.
+  emit.assert_not_called()
+  ctx["daemon"] = "plannerd"
+  assert wrapped(None, None, 1, 10.) == 8.
+  assert wrapped(cruise_mps=10.) == 8.
+  emit.assert_called_once_with("zerog.speed.v1", manifest="a" * 64, beforeMps=10., limitMps=8.)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1_000_000_001)
+  inner.return_value = 7.
+  assert wrapped(cruise_mps=10.) == 7.
+  assert emit.call_count == 1
+  inner.return_value = 9.
+  emit.side_effect = OSError()
+  assert wrapped(cruise_mps=10.) == 8.
+  assert inner.call_count == limit.call_count == 5
+  emit.assert_called_with("zerog.speed.v1", manifest="a" * 64, beforeMps=9., limitMps=8.)
+
+
 def test_original_fault_cannot_be_hidden():
   def suppress(next_call, settings):
     try:
@@ -258,3 +285,46 @@ def test_async_failures_and_cancellation():
     with pytest.raises(error):
       asyncio.run(hooks.wrap_async(original, suppress, {}, "test")())
     original.assert_awaited_once()
+
+
+def test_slow_controller_is_charged_only_for_its_own_work(monkeypatch, caplog):
+  from openpilot.starpilot.software import zerog_dispatch
+  budget = hooks.control_budget("openpilot.selfdrive.controls.lib.longcontrol", "LongControl.update")
+  assert budget == 10_000_000
+  assert hooks.control_budget("openpilot.selfdrive.controls.lib.lateral_controller_factory", "create_lateral_controller") == 0
+  assert hooks.control_budget("openpilot.selfdrive.ui.panel", "Panel.update") == 0
+  now = 0
+  monkeypatch.setattr(zerog_dispatch, "monotonic_ns", lambda: now)
+  calls = []
+
+  def original(value):
+    nonlocal now
+    calls.append("original")
+    now += 5 * budget
+    return value
+
+  def slow(next_call, settings, value):
+    nonlocal now
+    calls.append("slow")
+    now += budget if value != 2 else 1
+    return next_call(value) + 1
+
+  def fast(next_call, settings, value):
+    calls.append("fast")
+    return next_call(value)
+
+  inner = hooks.wrap(original, slow, {}, "inner", budget_ns=budget)
+  chain = hooks.wrap(inner, fast, {}, "outer", budget_ns=budget)
+  assert [chain(i) for i in range(12)] == list(range(1, 13))
+  assert calls.count("original") == calls.count("fast") == calls.count("slow") == 12
+  assert caplog.text.count("Slow ZeroG hook inner") == 1
+  assert "outer" not in caplog.text
+
+
+def test_hook_without_deadline_does_not_read_a_clock(monkeypatch):
+  from openpilot.starpilot.software import zerog_dispatch
+  clock = Mock(side_effect=AssertionError("unexpected clock read"))
+  monkeypatch.setattr(zerog_dispatch, "monotonic_ns", clock)
+  wrapped = hooks.wrap(lambda x: x, lambda call, settings, x: call(x) + 1, {}, "panel")
+  assert wrapped(2) == 3
+  clock.assert_not_called()

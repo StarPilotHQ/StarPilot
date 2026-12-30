@@ -362,8 +362,9 @@ cmd_gadget() {
     echo 0x02   > bDeviceSubClass
     echo 0x01   > bDeviceProtocol
   else
-    # the plain gadget: class per interface
-    echo 0x0100 > bcdDevice
+    # the plain gadget: class per interface. Not 0x0100, which it had without
+    # the os_desc below: Windows never asks a VID/PID/bcdDevice again
+    echo 0x0102 > bcdDevice
     echo 0x00   > bDeviceClass
     echo 0x00   > bDeviceSubClass
     echo 0x00   > bDeviceProtocol
@@ -383,6 +384,13 @@ cmd_gadget() {
   # self-powered, and as little as the spec allows: the Jetson has its own 12 V feed
   echo 0xC0 > configs/c.1/bmAttributes
   echo 8    > configs/c.1/MaxPower
+
+  # Windows' own WinUSB driver, for the interface whose descriptors ask for it
+  # (transport/ffs.py). An iPhone's gadget answers as it always did.
+  echo 0x4A    > os_desc/b_vendor_code
+  echo MSFT100 > os_desc/qw_sign
+  echo $((1 - ios)) > os_desc/use
+  [[ -L os_desc/c.1 ]] || ln -s "$GADGET/configs/c.1" os_desc/c.1 || fail "could not link configs/c.1 into os_desc"
 
   # the mkdir instantiates the function and registers functionfs, so a kernel
   # genuinely without it fails here
@@ -458,7 +466,8 @@ cmd_teardown() {
   net_remove
   if [[ -d "$GADGET" ]]; then
     echo "" > "$GADGET/UDC" 2>/dev/null || true
-    rm -f "$GADGET/configs/c.1/ffs.$FFS_NAME" 2>/dev/null || true
+    # configs/c.1 cannot go while os_desc links to it
+    rm -f "$GADGET/os_desc/c.1" "$GADGET/configs/c.1/ffs.$FFS_NAME" 2>/dev/null || true
     rmdir "$GADGET/configs/c.1/strings/0x409" 2>/dev/null || true
     # a config with a function still linked cannot go, and trying is a
     # configfs error worth not making
@@ -707,7 +716,8 @@ cmd_boot() {
   [[ $# -eq 1 ]] || usage
   local mode
   mode=$(cat "$1" 2>/dev/null) || return 0
-  [[ -n "$mode" && "$mode" != 0 ]] || return 0
+  # USB (1) and iOS (2) hold the port; off (0) and Wi-Fi (3) leave it alone
+  [[ "$mode" == 1 || "$mode" == 2 ]] || return 0
   cmd_draw off
 }
 

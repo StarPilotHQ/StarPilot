@@ -174,6 +174,9 @@ class RouteRuntime:
     if position is None:
       if self.route is not None:
         result['route'] = self.route.preview()
+        # Distinguish an initial saved-position preview from a live route losing GPS.
+        if drive_id and self.drive_start_pending and self.preview_only:
+          result['source'] = 'savedPreview'
       else:
         saved = self.owner.position_store.read()
         if saved is not None:

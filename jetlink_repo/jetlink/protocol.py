@@ -82,6 +82,12 @@ class Msg(IntEnum):
                        # The client stops using the link: it handed the model back or is exiting.
                        # The connection may stay for a later HELLO_REQ. An older server answers
                        # ERROR unknown_message, which the client discards (JetlinkClient.leave)
+  FRAME_PART = 20      # pieces of the next frame, sent while the camera still reads it out:
+                       # frame_id, total, count, flags (u32 each), (offset, length) per piece,
+                       # then the pieces' bytes. No reply. The INFER_REQ that follows carries
+                       # Flag.FRAME_PRELOADED and no image
+  FRAME_SUM = 21       # debug: sums over the frame as the server staged it
+  FRAME_SUM_RESP = 22  # s1, s2, bytes staged (u64 each)
 
 
 # Why a client stops using the link, LEAVE's json 'reason' (JetlinkClient.leave);
@@ -101,6 +107,7 @@ class Flag(IntEnum):
   WANT_HIDDEN = 1 << 2    # on INFER_REQ: keep hidden_state in the response, for
                           # a caller logging the whole output vector. 64 KB more
                           # on the big models; nothing else needs it.
+  FRAME_PRELOADED = 1 << 3  # on INFER_REQ: the frame came as FRAME_PARTs; no image in the payload
   PADDED = 1 << 7         # one pad byte follows the payload; see PACKET_MULTIPLE
 
 
@@ -178,6 +185,34 @@ def unpack_header(buf) -> tuple[int, int, int, int, int, int, int]:
   if version != VERSION:
     raise ProtocolError(f"peer speaks protocol v{version}, we speak v{VERSION}")
   return magic, version, msg_type, seq, flags, length, reserved
+
+
+_frame_part = struct.Struct('<IIII')
+_frame_piece = struct.Struct('<II')
+_frame_sum = struct.Struct('<QQQ')
+FRAME_PART_SIZE = _frame_part.size
+FRAME_PIECE_SIZE = _frame_piece.size
+# the most pieces one FRAME_PART carries: a server takes no part with more
+FRAME_PART_MAX_PIECES = 64
+
+
+# FRAME_PART's fourth word. RESTART: what came for this frame id before does
+# not count, the frame starts over with this part (a frame partly streamed and
+# then sent whole).
+FRAME_PART_RESTART = 1
+
+
+def pack_frame_part(frame_id: int, total: int, pieces, restart: bool = False) -> bytes:
+  """FRAME_PART's head for `pieces`, (offset, length) each, of a frame of
+  `total` bytes in all its parts."""
+  if len(pieces) > FRAME_PART_MAX_PIECES:
+    raise ProtocolError(f"a FRAME_PART carries at most {FRAME_PART_MAX_PIECES} pieces, not {len(pieces)}")
+  return (_frame_part.pack(frame_id, total, len(pieces), FRAME_PART_RESTART if restart else 0)
+          + b''.join(_frame_piece.pack(o, n) for o, n in pieces))
+
+
+def unpack_frame_sum(buf) -> tuple[int, int, int]:
+  return _frame_sum.unpack_from(buf)
 
 
 def pack_infer_req(frame_id: int, flags: int = 0) -> bytes:

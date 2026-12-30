@@ -4,6 +4,7 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.canfd_owner import STOCK_SLC_WORDS
+from opendbc.car.hyundai.canfd_stock_aol import SORENTO_MES_AOL
 from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.safety.tests.libsafety import libsafety_py
 
@@ -189,7 +190,13 @@ class HyundaiOrdinaryAngleOwnershipChecks:
         continue
       self.reset(word)
       self.safety.aol_set_host_request(3)
-      self.assertEqual(self.safety.aol_get_request_mask(), 0, hex(word))
+      # The stock Sorento uses the alternate buttons and LKA layout without the Carnival bit.
+      if word == 0x08B0:
+        self.assertEqual(word, SORENTO_MES_AOL)
+        self.assertEqual(self.safety.aol_get_request_mask(), 3)
+        self.assertFalse(self.safety.get_controls_allowed())
+      else:
+        self.assertEqual(self.safety.aol_get_request_mask(), 0, hex(word))
     self.reset()
     self.safety.aol_set_host_request(3)
     self.assertEqual(self.safety.aol_get_request_mask(), 1)

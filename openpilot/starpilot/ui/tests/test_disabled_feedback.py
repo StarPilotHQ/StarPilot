@@ -67,7 +67,7 @@ def test_widget_tap_only_when_disabled_and_still_on_top(page, monkeypatch, width
 @pytest.mark.parametrize("controller,state,x,y,reason", [
   (DeviceInput, DeviceState(offroad=False), 1900, 630, "Offroad"),
   (SoftwareInput, SoftwareState(available_actions=frozenset(), disabled_reason="Wait for the updater."), 1900, 470, "updater"),
-  (TogglesInput, TogglesState(unavailable=frozenset({ToggleKey.SAFE_MODE})), 1950, 240, "Safe Mode"),
+  (TogglesInput, TogglesState(unavailable=frozenset({ToggleKey.ALWAYS_ON_DM})), 1950, 800, "Driver monitoring"),
 ])
 def test_large_disabled_rows(page, controller, state, x, y, reason):
   emit = Mock()

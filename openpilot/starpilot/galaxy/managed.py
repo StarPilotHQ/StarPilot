@@ -114,6 +114,8 @@ def main() -> None:
   try:
     server.start_drive_history()
     server.warm_settings()
+    if os.environ.get('SP_HOST_RUNTIME') != '1':
+      server.start_bluetooth_pan()
     pairing = default_remote_pairing()
     remote_server = make_remote_server(server)
     try:

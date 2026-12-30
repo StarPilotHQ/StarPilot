@@ -25,7 +25,8 @@ Choose your computer. Each guide covers installation and connecting the comma.
 | --- | --- |
 | Jetson Orin Nano Super | [Set up a Jetson](docs/jetson.md) |
 | Apple silicon Mac | [Set up a Mac](docs/macos-app.md) |
-| Linux PC with an NVIDIA GPU | [Set up a Linux PC](docs/linux-pc.md) |
+| Linux PC with an NVIDIA, AMD or Intel GPU | [Set up a Linux PC](docs/linux-pc.md) |
+| Windows 11 PC with an NVIDIA, AMD or Intel GPU | [Try the experimental Windows app](docs/windows-app.md) |
 | iPhone or iPad with USB-C | [Install with TestFlight](docs/iphone-app.md) |
 | Android phone with USB 3 | [Try the experimental Android app](docs/android-app.md) |
 

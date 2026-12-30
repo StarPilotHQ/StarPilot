@@ -170,13 +170,18 @@ class BlendedLongitudinalController:
     from opendbc.car import make_tester_present_msg
     return [make_tester_present_msg(self.owner.address, self.owner.bus, suppress_response=True)]
 
-  def commands(self, frame, CC, CS, accel, stopping, set_speed):
+  def commands(self, frame, CC, CS, accel, stopping, set_speed, *, lead_inputs=None):
     if not self.owner.active():
       return []
     from opendbc.car.hyundai import blended_longitudinal_can as can
     cp = self.owner.cp
     hda2 = bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
-    messages = can.create_blended_adrv_messages(self.packer, self.CAN, frame, CS, CC.enabled) if hda2 else []
+    context = lead_inputs.update() if hda2 and lead_inputs is not None else None
+    lead = context.radar if context is not None else None
+    if not (CC.hudControl.leadVisible and lead is not None and lead.present and
+            0.1 <= lead.distance <= 204.5 and -16.4 <= lead.relative_speed <= 34.5):
+      lead = None
+    messages = can.create_blended_adrv_messages(self.packer, self.CAN, frame, CS, CC.enabled, lead=lead) if hda2 else []
     sides = None
     bars = 0
     if hda2 and getattr(CS, "adrv_current", False):
@@ -192,9 +197,16 @@ class BlendedLongitudinalController:
       jerk = 3.0 if CC.actuators.longControlState == structs.CarControl.Actuators.LongControlState.pid else 1.0
       use_fca = cp.flags & HyundaiFlags.USE_FCA.value
       if hda2:
+        # SCC12 displays the nominal following gap separately from the measured target.
+        # Use the three stock planner personalities. 204.6 is the factory inactive value.
+        reference_gap = 204.6
+        if (CC.enabled and bars in (1, 2, 3) and CS.out.gearShifter in can.ADRV_0x51_FORWARD_GEARS
+            and math.isfinite(CS.adrv_speed) and 0. <= CS.adrv_speed <= 80.):
+          reference_gap = round(6. + CS.adrv_speed * (1.25, 1.45, 1.75)[bars - 1], 1)
         messages.extend(can.create_acc_commands_can_canfd_blended_hda2(
           self.packer, CC.enabled, accel, self.accel_last, jerk, frame // 2, CC.hudControl,
-          set_speed, stopping and CS.out.vEgoRaw < .1, CC.cruiseControl.override, use_fca, cp))
+          set_speed, stopping and CS.out.vEgoRaw < .1, CC.cruiseControl.override, use_fca, cp,
+          lead=lead, reference_gap=reference_gap))
         self.accel_last = accel
       else:
         messages.extend(can.create_acc_commands_can_canfd_blended(

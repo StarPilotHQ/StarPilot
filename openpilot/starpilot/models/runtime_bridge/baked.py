@@ -1,18 +1,20 @@
 """Bundled QCOM inference using the catalog parser and the stock monitoring outputs."""
 
 import base64
-import pickle
+import io
 import time
 import os
 
 import numpy as np
 
+from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.models.chronos_plan import _MetadataUnpickler
 from openpilot.starpilot.models.runtime_bridge.execution import NativeInference
-from openpilot.starpilot.models.runtime_bridge.native import load
+from openpilot.starpilot.models.runtime_bridge.native import load, load_download, selected_download
 
 
 def slices(model):
-  return pickle.loads(base64.b64decode(model['metadata']['metadata']['output_slices']))
+  return _MetadataUnpickler(io.BytesIO(base64.b64decode(model['metadata']['metadata']['output_slices']))).load()
 
 
 def warp_for(prefix, w, h):
@@ -41,30 +43,35 @@ class Monitoring:
     return output, time.perf_counter() - start
 
 
-def driving(w, h, graph='scarab'):
+def small(w, h, selection=None, graph='scarab'):
+  """Start a downloaded native build, or a pinned graph without a selection."""
   from openpilot.common.realtime import DT_MDL
   from openpilot.common.transformations.model import calib_from_wide_framing
-  from openpilot.starpilot.models.catalog import DEFAULT_SMALL
-  from openpilot.starpilot.models.runner import CatalogModelState, REQUIRED_OUTPUTS, Parser
+  from openpilot.starpilot.models.catalog import DEFAULT_SMALL, SMALL_NAV
+  from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState, REQUIRED_OUTPUTS, Parser
   from openpilot.starpilot.models.personality_inputs import loaded_personality_inputs
   from openpilot.starpilot.models.runtime_bridge.start_hold import StartHold
   from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
-  class NativeModel(CatalogModelState):
+  class NativeSmall(CatalogModelState):
     wide_calib = None
-    host_inputs = ('desire', 'traffic_convention', 'action_t')
 
     def __init__(self):
-      model, self.receipt = load(graph)
+      model, self.receipt = load(graph) if selection is None else load_download(selection)
       warp = warp_for('road', w, h)
-      self.behavior_version = 'v16'
+      self.model_id, self.behavior_version = (DEFAULT_SMALL if graph == 'scarab' else graph, 'v16') if selection is None else (selection.small_id, selection.small_version)
       self.chestnut = False
-      self.model_id = DEFAULT_SMALL if graph == 'scarab' else graph
       self.model_type = 'supercombo'
       self.parser = Parser()
       self.output_slices = slices(model)
+      if (self.behavior_version in ('v14', 'v15', 'v16') and 'action' not in self.output_slices or
+          model['metadata']['metadata'].get('view') not in (None, 'standard')):
+        raise ValueError('Unsupported native model outputs or camera view')
       self.configure(model)
-      self.npy = {key: np.zeros(model['input_specs'][key][0], np.float32) for key in self.host_inputs}
+      self.npy = {name: np.zeros(shape, dtype) for name, (shape, dtype, _) in model['input_specs'].items()
+                  if name != 'new_img' and f'next_{name}' not in model['output_specs']}
+      if 'behavior_cond' in self.npy:
+        self.npy['behavior_cond'][:] = BEHAVIOR_COND
       self.npy['M_inv'] = np.zeros((2, 3, 3), np.float32)
       self.personality_inputs = loaded_personality_inputs(self.model_id, self.npy)
       self.prev_desire = np.zeros(8, np.float32)
@@ -89,9 +96,9 @@ def driving(w, h, graph='scarab'):
       desire[0] = 0
       self.npy['desire'][:] = self.pulse(desire)
       self.prev_desire[:] = desire
-      for name in self.host_inputs:
-        if name != 'desire' and name in inputs:
-          self.npy[name][:] = inputs[name]
+      for name, value in self.npy.items():
+        if name not in ('desire', 'M_inv') and name in inputs:
+          value[:] = inputs[name]
       for i, name in enumerate(self.vision_input_names):
         self.npy['M_inv'][i] = transforms[name]
       if timing is not None:
@@ -113,13 +120,11 @@ def driving(w, h, graph='scarab'):
         timing.mark()
       return parsed
 
-  class SmallNav(NativeModel):
+  class SmallNav(NativeSmall):
     """comma's small nav model: a map and road changes around the car, turn requests held while signaling, its own wide framing."""
-    host_inputs = (*NativeModel.host_inputs, 'nav_map', 'navigation')
-
     def configure(self, model):
       metadata = model['metadata']['metadata']
-      if metadata.get('nav_mode') != 'around_car':
+      if metadata.get('nav_mode') != 'around_car' or not {'nav_map', 'navigation'} <= model['input_specs'].keys():
         raise ValueError('Unexpected navigation inputs')
       self.wide_calib = calib_from_wide_framing(float(metadata['sbigmodel_fl']), float(metadata['sbigmodel_cy']))
       self.start = StartHold()
@@ -136,6 +141,18 @@ def driving(w, h, graph='scarab'):
         action.shouldStop = True
       return action
 
-  model = NativeModel() if graph == 'scarab' else SmallNav()
+  model = SmallNav() if selection is None and graph == SMALL_NAV else NativeSmall()
   model.warmup()
   return model, model.receipt
+
+
+def driving(w, h, graph='scarab'):
+  if graph != 'scarab':
+    return small(w, h, graph=graph)
+  selection = selected_download()
+  if selection is not None:
+    try:
+      return small(w, h, selection)
+    except Exception:
+      cloudlog.exception("selected small model load failed, using shipped Scarab")
+  return small(w, h)

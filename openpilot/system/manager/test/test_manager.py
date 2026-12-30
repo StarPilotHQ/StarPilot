@@ -48,6 +48,10 @@ class TestManager(OpenpilotTestCase):
       if k == b"LKASButtonControl":
         assert params.get(k) is None
         assert params.get(k, return_default=True) == 0
+      elif k == b"SafeMode":
+        assert default_value is False
+        assert params.get(k) is None
+        assert not params.get_bool(k)
       elif k == b"HighwaySmoothingLevel":
         assert default_value == 10.0
         assert params.get(k) is None

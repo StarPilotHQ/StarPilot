@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
+from urllib.error import HTTPError
 import wave
 
 from openpilot.starpilot import zerog as runtime
@@ -34,12 +35,22 @@ class TestZeroG(TestCase):
 
   def run_action(self, action="", **kwargs):
     def get(url, *_):
+      if url == "https://api.github.com/repos/example/branch":
+        raise zg.NotFound("No such repo")
       return self.data[url.split("/")[-1]]
     if action in ("install", "enable", "add", "track"):
       kwargs.setdefault("trust", "github.com/example/ZeroG@" + "1" * 40 + "#" + kwargs.get("id", ""))
     p = dict(action=action, revision=kwargs.pop("revision", self.state["revision"]), **kwargs) if action else None
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
+
+  def test_revision_only_never_writes_or_fetches(self):
+    path = self.root / "state.json"
+    original = path.read_bytes()
+    revision = zg.manage(None, lambda: True, lambda: None, self.root, self.fail, local=True, revision_only=True)
+    self.assertEqual(revision, {"revision": self.state["revision"]})
+    self.assertEqual(path.read_bytes(), original)
+    self.assertFalse(zg.LOCK.locked())
 
   def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
     repository = "https://huggingface.co/example/models/resolve/main"
@@ -59,6 +70,46 @@ class TestZeroG(TestCase):
     for bad in ("http://huggingface.co/a/b", "https://example.com/a/b", "https://huggingface.co/a/../b", "https://huggingface.co/a/b?x=1", 1):
       with self.assertRaises(zg.Invalid):
         zg.validate_asset("models.json", zg.encode({"repository": bad}), self.root, lambda: True)
+
+  def test_categories_do_not_change_approvals_or_vehicle_compatibility(self):
+    source = self.state["sources"][-1]
+    theme = zg.lookup(source["packages"], "test")
+    self.assertEqual(theme["categories"], ["Themes"])
+    self.assertEqual(zg.lookup(source["packages"], "vehicle")["categories"], ["Vehicle Specific"])
+    self.run_action("install", source=self.source, id="test")
+    index = zg.decode(self.data["zerog.json"])
+    index["categories"] = {"test": ["Vehicle Specific", "Widgets"], "vehicle": ["Navigation"]}
+    self.data["zerog.json"] = zg.encode(index)
+    self.run_action("refresh", source=self.source)
+    for item in (zg.lookup(self.state["sources"][-1]["packages"], "test"), self.state["installed"][0]):
+      self.assertEqual(set(item["categories"]), {"Vehicle Specific", "Widgets"})
+      self.assertEqual(item["manifest"], theme["manifest"])
+      self.assertEqual(item["vehicles"], [])
+    self.assertTrue(self.state["installed"][0]["enabled"])
+    selected = zg.featured.selected_index(index, {"test"})
+    self.assertEqual(selected["categories"], {"test": index["categories"]["test"]})
+    self.assertEqual(zg.parse_catalog(source.copy(), selected)["packages"][0]["manifest"], theme["manifest"])
+
+  def test_unrecognized_categories_do_not_hide_a_release(self):
+    index = zg.decode(self.data["zerog.json"])
+    source = self.state["sources"][-1]
+    for values in (True, "Themes", [], ["Driving"] * 4, ["<script>"], [{"test": True}]):
+      index["categories"] = {"test": values}
+      pkg = zg.lookup(zg.parse_catalog(source.copy(), index)["packages"], "test")
+      self.assertEqual(zg.plan.categories(pkg), ["Themes"])
+    index["categories"] = {"test": ["New group", "Widgets", "Widgets"]}
+    pkg = zg.lookup(zg.parse_catalog(source.copy(), index)["packages"], "test")
+    self.assertEqual(pkg["categories"], ["Widgets"])
+
+  def test_infer_categories_for_existing_packages(self):
+    self.assertEqual(zg.plan.categories({"kind": "Bundle"}), ["Themes", "Sounds"])
+    self.assertEqual(zg.plan.categories({"kind": "Theme", "vehicles": ["CAR"]}), ["Vehicle Specific", "Themes"])
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"platforms": ["CAR"], "radar": 2}}), ["Vehicle Specific", "Hardware"])
+    speed = {"bindings": {"navigation.speed": "limit"}}
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": speed}}), ["Driving", "Navigation"])
+    ext = {"bindings": {"lateral.controller": "update", "navigation.turn": "turn"}, "access": ["network"]}
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": ext}}), ["Driving", "Navigation", "Connectivity"])
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": {"service": {}}}}), ["Utilities"])
 
   def test_author_tested_releases_are_optional_and_pinned_per_package_version(self):
     from openpilot.starpilot.ui.brand import DISPLAY_VERSION
@@ -209,6 +260,7 @@ class TestZeroG(TestCase):
     def manage(payload=None, local=True):
       return zg.manage(payload, lambda: self.parked, lambda: None, self.root, local=local)
 
+    (self.root / "starting").write_text("a" * 32)
     path = self.root / "state.json"
     path.write_bytes(b'{"sources":[')
     page = manage()
@@ -240,9 +292,41 @@ class TestZeroG(TestCase):
     self.assertFalse(page["safeMode"])
     self.assertTrue(page["sources"])
     self.assertFalse(runtime.active(self.root))
+    self.assertEqual(runtime.start_attempt(self.root), "")
+    self.assertFalse(runtime.safe_mode(self.root))
+
+  def test_repo_shorthand_and_url_share_one_source(self):
+    project = "example/custom-repo"
+    self.data["custom-repo"] = zg.encode({"default_branch": "release", "has_issues": True})
+    self.data["release"] = zg.encode({"commit": {"sha": "2" * 40}})
+    for ref in (project, "https://github.com/" + project, project + "@release"):
+      self.run_action("add", host="github", ref=ref, trust=f"github.com/{project}@" + "2" * 40 + "#")
+      rows = [s for s in self.state["sources"] if s["project"] == project]
+      self.assertEqual(len(rows), 1)
+      self.assertEqual(rows[0]["branch"], "release")
+      self.assertTrue(rows[0]["issuesEnabled"])
+      self.assertEqual(rows[0]["id"], zg.trust.key("github", project, "release"))
+    self.assertEqual(self.state["installed"], [])
+
+  def test_only_a_missing_public_repo_falls_back_to_a_legacy_branch(self):
+    api = "https://api.github.com/repos/me/beta"
+    def missing_repo(url, limit):
+      self.assertEqual(url, api)
+      return zg.download(url, limit, lambda: True, 0)
+    with mock.patch.object(zg, "build_opener") as opener:
+      opener.return_value.open.side_effect = HTTPError(api, 404, "", {}, None)
+      self.assertEqual(zg.public_ref("github", "me/beta", missing_repo), ("github", "me/ZeroG", "beta"))
+    get = mock.Mock(side_effect=zg.Invalid("rate limited"))
+    for ref in ("https://github.com/me/beta", "me/beta@main", "me/ZeroG@beta"):
+      self.assertEqual(zg.public_ref("github", ref, get), zg.source_ref("github", ref))
+    get.assert_not_called()
+    with self.assertRaisesRegex(zg.Invalid, "rate limited"):
+      zg.public_ref("github", "me/beta", get)
 
   def test_hosts_and_path_validation(self):
     self.assertEqual(zg.source_ref("github", "me"), ("github", "me/ZeroG", ""))
+    for host in ("github", "gitlab"):
+      self.assertEqual(zg.source_ref(host, " me/custom-repo "), (host, "me/custom-repo", ""))
     self.assertEqual(zg.source_ref("github", "me/custom@beta"), ("github", "me/custom", "beta"))
     self.assertEqual(zg.source_ref("github", "https://gitlab.com/a/b/repo/-/tree/name"), ("gitlab", "a/b/repo", "name"))
     for ref in ("https://localhost/evil", "a/..", "https://github.com@other.org/a/b", "a/b@../c", "a//b"):
@@ -280,7 +364,24 @@ class TestZeroG(TestCase):
       self.run_action("install", source=self.source, id="test", trust=None)
     self.assertFalse(self.run_action()["installed"][0]["enabled"])
 
+  def test_issue_availability_is_host_metadata(self):
+    self.assertTrue(zg.issues_enabled("github", {"has_issues": True}))
+    self.assertFalse(zg.issues_enabled("github", {"has_issues": True, "archived": True}))
+    self.assertFalse(zg.issues_enabled("github", {"has_issues": "true"}))
+    self.assertTrue(zg.issues_enabled("gitlab", {"issues_access_level": "enabled"}))
+    for level in ("disabled", "private", None):
+      self.assertFalse(zg.issues_enabled("gitlab", {"issues_access_level": level, "issues_enabled": True}))
+    self.data["branch"] = zg.encode({"commit": {"sha": "a" * 40}})
+    def get(url, *_):
+      if url.endswith("/example/ZeroG"):
+        raise zg.Invalid("rate limited")
+      return self.data[url.split("/")[-1]]
+    source = zg.catalog("github", "example/ZeroG", "branch", get)
+    self.assertFalse(source["issuesEnabled"])
+    self.assertTrue(source["packages"])
+
   def test_gitlab_pin(self):
+    self.data["issues?per_page=1"] = b"[]"
     self.data["branch"] = zg.encode({"commit": {"id": "a" * 40}})
     urls = []
     def get(url, *_):
@@ -289,6 +390,8 @@ class TestZeroG(TestCase):
     source = zg.catalog("gitlab", "group/team/ZeroG", "branch", get)
     self.assertIn("/projects/group%2Fteam%2FZeroG/repository/branches/branch", urls[0])
     self.assertIn("/-/raw/" + "a" * 40 + "/zerog.json", urls[1])
+    self.assertEqual(urls[2], "https://gitlab.com/api/v4/projects/group%2Fteam%2FZeroG/issues?per_page=1")
+    self.assertTrue(source["issuesEnabled"])
     self.assertEqual(source["host"], "gitlab")
 
   def test_catalog_only_loads_image_support_for_verified_previews(self):

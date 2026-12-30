@@ -18,19 +18,22 @@ from openpilot.starpilot.longitudinal.inputs import LongitudinalInputs
 from openpilot.starpilot.longitudinal.toyota_output_policy import Lead
 
 
-def corolla_cp():
+def corolla_cp(status):
   fp = gen_empty_fingerprint()
-  fp[0].update({0x2FF: 8, 0x201: 6, 0x262: 5})
+  fp[0].update({0x2FF: status, 0x201: 6, 0x262: 5})
   cp = CarInterface.get_params(CAR.TOYOTA_COROLLA, fp, firmware(CAR.TOYOTA_COROLLA), False, False, False)
-  assert cp.safetyConfigs[0].safetyParam == 0xB158 and not cp.autoResumeSng and cp.minEnableSpeed == -1.
+  assert cp.safetyConfigs[0].safetyParam == {8: 0xB158, 4: 0xB558}[status]
+  assert not cp.autoResumeSng and cp.minEnableSpeed == -1.
   assert pedal.supports_standstill_resume(cp)
   return cp
 
 
-@pytest.fixture(params=[CAR.TOYOTA_RAV4, CAR.TOYOTA_COROLLA])
+@pytest.fixture(params=[(CAR.TOYOTA_RAV4, 4), (CAR.TOYOTA_COROLLA, 8), (CAR.TOYOTA_COROLLA, 4)],
+                ids=['rav4', 'corolla-sdsu', 'corolla-advert'])
 def cp(request):
-  if request.param == CAR.TOYOTA_COROLLA:
-    return corolla_cp()
+  car, status = request.param
+  if car == CAR.TOYOTA_COROLLA:
+    return corolla_cp(status)
   fp = gen_empty_fingerprint()
   fp[0].update({0x2FF: 4, 0x201: 6})
   cp = CarInterface.get_params(CAR.TOYOTA_RAV4, fp, firmware(CAR.TOYOTA_RAV4), False, False, False)
@@ -53,6 +56,7 @@ def test_plan_release_while_pcm_is_latched_drives_existing_pedal(cp, lead):
   cs = stop()
   ci.CS.out = cs.as_reader()
   ci.CS.pedal_ready = True
+  ci.CS.pedal_sample_ns = 1_000_000_000
   ci.CC.rav4h_filter_input = ci.CC.advert_filter_input = ci.CC.pedal_input = SimpleNamespace(update=lambda now: True)
   owner = LongControl(cp)
   cc = structs.CarControl(enabled=True, longActive=True)
@@ -78,6 +82,8 @@ def test_plan_release_while_pcm_is_latched_drives_existing_pedal(cp, lead):
         assert data[-1] == pedal.checksum(data)
         pedal_sent = True
   assert released and pedal_sent
+  if cp.safetyConfigs[0].safetyParam == 0xB558:
+    assert ci.CS.last_pedal_command_ns > 0
   assert log.OnroadEvent.EventName.resumeRequired not in CarEvents(cp).update(cs, cs, cc).names
 
 
@@ -122,14 +128,18 @@ def test_pedal_and_pcm_gas_feedback_follow_native_profile(cp, stopped):
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
 
   corolla = cp.carFingerprint == CAR.TOYOTA_COROLLA
+  advert = cp.safetyConfigs[0].safetyParam in (0xB549, 0xB558)
   for counter, (gas1, gas2, pcm_gas, sensor_fault, expected_gas) in enumerate((
     (479, 978, False, False, False),
-    (494, 989, True, False, False),   # PCM sees the interceptor output at driver-pedal idle.
+    (519, 1010, True, False, corolla),
+    (495, 983, True, False, False),   # PCM sees the interceptor output at driver-pedal idle.
     (560, 1060, False, False, True), # Real pedal input can precede PCM feedback.
     (494, 989, True, True, True),    # An invalid interceptor must not replace PCM feedback.
+    (495, 983, True, False, False),  # Last sample in the feedback window.
+    (519, 1010, True, False, corolla),
   )):
-    frames = physical(packer, cruise=True, gas=pcm_gas, stopped=stopped, sdsu=0 if corolla else None)
-    if not corolla:
+    frames = physical(packer, cruise=True, gas=pcm_gas, stopped=stopped, sdsu=None if advert else 0)
+    if advert:
       frames.append((0x2FF, bytes(4), 0))
     address, data, bus = packer.make_can_msg('GAS_SENSOR', 0, {
       'INTERCEPTOR_GAS': gas1, 'INTERCEPTOR_GAS2': gas2,
@@ -139,14 +149,17 @@ def test_pedal_and_pcm_gas_feedback_follow_native_profile(cp, stopped):
     if counter == 0 and corolla:
       # Register the dynamically requested PCM signals before checking their values.
       ci.update([(980_000_000, frames[:-1])])
+    if counter == 2:
+      ci.CS.last_pedal_command_ns = 1_000_000_000
     cs = ci.update([(1_000_000_000 + counter * 20_000_000, frames)])
     assert ci.CS.pedal_ready is not sensor_fault
-    assert cs.gasPressed == (expected_gas or (corolla and pcm_gas))
+    assert cs.gasPressed == (expected_gas or (not advert and pcm_gas))
     assert not sensor_fault or cs.accFaulted
 
 
 def test_corolla_resume_requires_exact_composite():
-  for car, status, sensor in ((CAR.TOYOTA_MATRIX_RETROFIT, 8, 6), (CAR.TOYOTA_COROLLA, 4, 6),
+  for car, status, sensor in ((CAR.TOYOTA_MATRIX_RETROFIT, 8, 6), (CAR.TOYOTA_MATRIX_RETROFIT, 4, 6),
+                              (CAR.TOYOTA_COROLLA, 5, 6), (CAR.TOYOTA_COROLLA, 4, None),
                               (CAR.TOYOTA_COROLLA, 8, None), (CAR.TOYOTA_COROLLA, 8, 7)):
     fp = gen_empty_fingerprint()
     fp[0][0x2FF] = status
@@ -156,8 +169,9 @@ def test_corolla_resume_requires_exact_composite():
     assert not pedal.supports_standstill_resume(other)
 
 
-def test_corolla_cached_accel_cannot_keep_pedal_active():
-  cp = corolla_cp()
+@pytest.mark.parametrize('status', (4, 8))
+def test_corolla_cached_accel_cannot_keep_pedal_active(status):
+  cp = corolla_cp(status)
   cs = SimpleNamespace(out=stop(), pedal_ready=True)
   cc = structs.CarControl(enabled=True, longActive=True)
   cc.actuators.longControlState = 'pid'

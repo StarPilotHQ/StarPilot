@@ -15,6 +15,8 @@ class LaneEvidence(Enum):
   UNAVAILABLE = auto()
   WIDTH_DIP = auto()
   AVAILABLE = auto()
+  TRACKING = auto()
+  MARKING_DIP = auto()
 
 
 def _points(line):
@@ -49,7 +51,8 @@ def adjacent_lane_evidence(model, direction: int, minimum_width_m: float) -> Lan
     if (not all(math.isfinite(value) and 0 <= value <= 1 for value in model.laneLineProbs) or
         not all(math.isfinite(value) and value >= 0 for value in list(model.laneLineStds) + list(model.roadEdgeStds))):
       return LaneEvidence.UNAVAILABLE
-    if min(model.laneLineProbs[inner], model.laneLineProbs[outer]) < MIN_MARKING_PROB:
+    outer_prob = model.laneLineProbs[outer]
+    if model.laneLineProbs[inner] < MIN_MARKING_PROB or outer_prob < .2:
       return LaneEvidence.UNAVAILABLE
     inner_points = _points(model.laneLines[inner])
     outer_points = _points(model.laneLines[outer])
@@ -66,6 +69,14 @@ def adjacent_lane_evidence(model, direction: int, minimum_width_m: float) -> Lan
     # A zero width preference still requires a marked lane inside the road edge.
     if width <= 0 or room < width or any(not 0 < lane_distances[i] <= edge_distances[i] for i in (0, 8, 12)):
       return LaneEvidence.UNAVAILABLE
+    if outer_prob < MIN_MARKING_PROB:
+      # Only track a well-localized parallel lane near the curb. These frames cannot authorize a change.
+      minimum = max(3., minimum_width_m)
+      if (model.laneLineProbs[inner] < .9 or model.laneLineStds[outer] > .25 or width < minimum or
+          not all(minimum <= lane_distances[i] <= 4.572 and 0. < edge_distances[i] - lane_distances[i] <= 1.5 and
+                  abs(lane_distances[i] - width) <= .3 for i in (0, 8, 12))):
+        return LaneEvidence.UNAVAILABLE
+      return LaneEvidence.TRACKING if outer_prob >= .5 else LaneEvidence.MARKING_DIP
     return LaneEvidence.AVAILABLE if width >= minimum_width_m else LaneEvidence.WIDTH_DIP
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
     return LaneEvidence.UNAVAILABLE

@@ -25,6 +25,12 @@ root or the manager user). `STARPILOT_STATS_TOKEN_FILE` selects another file.
 `UsageStatsStatus` records the local reporting state without secrets or response
 bodies. `UsageStatsState` retains counters and sanitized last-drive context.
 
+The same worker counts each drive's distance, duration, and engaged time while
+driving. It saves unfinished drives to `live-drives.pending` every minute and
+updates `live-drives.json` in private Galaxy storage when the drive ends. Galaxy uses this count when a drive's recordings
+are missing, unreadable, or cover less than 98% of the counted distance. Both
+files stay on the device and are excluded from the report.
+
 Run the mocked network, privacy, owner, and lifecycle checks with:
 
 ```sh

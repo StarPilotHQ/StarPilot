@@ -369,7 +369,101 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
                 assert expected_matches == matches, "Bad match"
 
 
+class TestMqbAccHudHandoff(unittest.TestCase):
+  @staticmethod
+  def interface(offset=0, alpha=True, gateway=True):
+    fingerprint = {bus: {} for bus in range(8)}
+    fingerprint[offset][0xAD] = fingerprint[offset + 2][0x126] = 8
+    if gateway:
+      fingerprint[offset + 1][0xFD] = 8
+    return CarInterface(CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False))
+
+  @staticmethod
+  def send(ci, ms, frames):
+    now = ms * 1_000_000
+    ci.update([(now, frames)])
+    ci.CC.frame = (ms - 1000) // 10
+    _, sent = ci.apply(structs.CarControl().as_reader(), now)
+    return next(data for addr, data, bus in sent if addr == 0x30C and bus == ci.CC.CAN.pt)
+
+  def test_takeover_after_rejected_frames(self):
+    packer = CANPacker("vw_mqb")
+    for offset in (0, 4):
+      for aol in (False, True):
+        ci = self.interface(offset)
+        if aol:
+          ci.CP.safetyConfigs[-1].safetyParam |= 8
+          ci.CP.alternativeExperience = 32
+
+        def mirrored(counter, offset=offset):
+          return [packer.make_can_msg("ACC_02", bus, {"COUNTER": counter}) for bus in (offset + 2, offset)]
+
+        first = self.send(ci, 1000, mirrored(14))
+        self.assertEqual(first[1] & 15, 15)
+        second = self.send(ci, 1060, [*mirrored(15), (0x30C, first, offset + 192)])
+        self.assertEqual(second[1] & 15, 0)
+        third = self.send(ci, 1120, [(0x30C, second, offset + 192), mirrored(0)[0]])
+        self.assertEqual(third, second)
+        fourth = self.send(ci, 1180, [(0x30C, third, offset + 128), *mirrored(8)])
+        self.assertEqual(fourth[1] & 15, 1)
+        self.assertEqual(self.send(ci, 1240, mirrored(9))[1] & 15, 2)
+
+  def test_no_resync_from_untrusted_or_stale_frames(self):
+    addr, data, _ = CANPacker("vw_mqb").make_can_msg("ACC_02", 0, {"COUNTER": 9})
+    bad = bytes([data[0] ^ 1]) + data[1:]
+    for src, dst, ms in ((data, None, 1000), (None, data, 1000), (bad, bad, 1000), (data, bad, 1000), (data, data, 1120)):
+      ci = self.interface()
+      ci.update([(1_000_000_000, [(addr, d, b) for b, d in ((2, src), (0, dst)) if d is not None])])
+      self.assertEqual(self.send(ci, ms, [])[1] & 15, 0)
+    ci = self.interface()
+    frames = [(addr, data, bus) for bus in (0, 2)]
+    self.assertEqual(self.send(ci, 1000, frames)[1] & 15, 10)
+    self.assertEqual(self.send(ci, 1060, [(addr, data, 192), *frames])[1] & 15, 11)
+    self.assertFalse(self.interface(alpha=False).CC.acc_hud_handoff)
+    self.assertFalse(self.interface(gateway=False).CC.acc_hud_handoff)
+
+
 class TestMqbEpsForwarding(unittest.TestCase):
+  def test_gateway_lane_warning_handoff(self):
+    for offset in (0, 4):
+      for alpha, aol in ((True, True), (False, True), (True, False)):
+        with self.subTest(offset=offset, alpha=alpha, aol=aol):
+          self.check_gateway_lane_warning_handoff(offset, alpha, aol)
+
+  def check_gateway_lane_warning_handoff(self, offset, alpha, aol):
+    fingerprint = {bus: {} for bus in range(8)}
+    fingerprint[offset][0xAD] = fingerprint[offset + 1][0xFD] = fingerprint[offset + 2][0x126] = 8
+    cp = CarInterface.get_params(CAR.SKODA_KODIAQ_MK1, fingerprint, [], alpha, False, False)
+    ci = CarInterface(cp)
+    if aol:
+      cp.safetyConfigs[-1].safetyParam |= 8
+      cp.alternativeExperience = 32
+    packer = CANPacker("vw_mqb")
+    control = structs.CarControl(latActive=True)
+    control.actuators.torque = .05
+
+    def hud(ms, camera, echo, alert="none", radar=7):
+      now = ms * 1_000_000
+      packets = [packer.make_can_msg("ACC_06", offset + 2, {"ACC_Status_ACC": radar})]
+      for bus, text in ((offset + 2, camera), (offset + 128, echo)):
+        if text is not None:
+          packets.append(packer.make_can_msg("LDW_02", bus, {"LDW_Texte": text}))
+      state = ci.update([(now, packets)])
+      self.assertFalse(state.accFaulted)
+      control.hudControl.visualAlert = alert
+      ci.CC.frame = ms // 10
+      _, sent = ci.apply(control.as_reader(), now)
+      return next(dat[2] & 15 for addr, dat, bus in sent if addr == 0x397 and bus == offset)
+
+    self.assertEqual(hud(1000, 1, 0), 0)
+    self.assertEqual(hud(1100, 1, 1), int(alpha and aol))
+    self.assertEqual(hud(1200, 1, 1, "steerRequired"), 8)
+    self.assertEqual(hud(1300, 0, 1), 0)
+    self.assertEqual(hud(1400, 1, 1, radar=2), 0)
+    self.assertEqual(hud(1500, 1, 1), int(alpha and aol))
+    self.assertEqual(hud(1700, None, 1), 0)
+    self.assertEqual(hud(1900, 1, None), 0)
+
   def test_mqb_hud_resumes_on_first_owned_steering_frame(self):
     for alpha in (False, True):
       for aol in (False, True):

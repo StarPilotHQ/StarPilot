@@ -24,7 +24,7 @@ from urllib.request import urlopen
 
 from openpilot.starpilot.models.nav_models import NAV_INFO, NAV_LOCKED, NAV_MODELS, NAV_RECOMMENDED, nav_models_enabled
 from openpilot.starpilot.models.jetlink_catalog import MAX_INDEX, JetlinkCatalog, catalog_versions, name_key
-from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
+from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, PLAN_FORMAT, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
   DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, NATIVE_ABI, RETIRED_CRUMBLY_SHA256, SMALL_NAV, SMALL_NAV_SHA256,
@@ -51,6 +51,8 @@ DOM_CATALOG_SHA256 = "363dd6d29182186bdaf6a32f0cd6f0bbf7d7720ee77cfd1538e3b82b87
 MODEL_RUNNER_REVISION = 2
 RUNTIME_ARTIFACT_KEYS = {"min_runner_revision", "artifact_format", "artifact_sha256", "artifact_size",
                          "artifact_chunk_count", "conversion_provenance", "validation"}
+# A key of its own, because earlier versions ignore keys they don't know but refuse a whole list over an unknown runtime artifact.
+NATIVE_KEY = "native_artifact"
 
 
 FAILURE_SHOWN_SECONDS = 600
@@ -147,6 +149,10 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
     runtime_artifacts = entry.get("runtime_artifacts", [])
     if not isinstance(runtime_artifacts, list):
       raise ModelError("Invalid runtime artifacts")
+    native = entry.get(NATIVE_KEY)
+    if NATIVE_KEY in entry and (not isinstance(native, dict) or set(native) - RUNTIME_ARTIFACT_KEYS or "min_runner_revision" in native or
+                               "artifact_sha256" not in native or "artifact_sha256" not in entry or entry.get("uses_external_gpu", False)):
+      raise ModelError("Invalid native artifact")
     revisions = set()
     for artifact in runtime_artifacts:
       if (not isinstance(artifact, dict) or set(artifact) - RUNTIME_ARTIFACT_KEYS or
@@ -156,27 +162,28 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
           artifact["min_runner_revision"] in revisions):
         raise ModelError("Invalid runtime artifact variant")
       revisions.add(artifact["min_runner_revision"])
-    for artifact in (entry, *variants.values(), *runtime_artifacts):
+    for artifact in (entry, *variants.values(), *runtime_artifacts, *((native,) if native is not None else ())):
       if "artifact_sha256" not in artifact:
         continue
+      expected_format = PLAN_FORMAT if artifact is native else ARTIFACT_ABI
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
       release = CHRONOS_RELEASES.get(model_id)
       chronos = (release is not None and data.get("manifest_version") in chronos_versions and
-                 artifact is entry and not variants and not runtime_artifacts and
+                 artifact is entry and not variants and not runtime_artifacts and native is None and
                  entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
                  not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == release.sha256 and
                  size == release.size and chunks == release.chunk_count and artifact.get("artifact_format") == CHRONOS_FORMAT)
-      road_context = (release is None and known is None and artifact is entry and not variants and not runtime_artifacts and
+      road_context = (release is None and known is None and artifact is entry and not variants and not runtime_artifacts and native is None and
                       data.get("manifest_version") in range(29, MANIFEST_VERSION + 1) and entry["version"] == "v16" and
                       not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
                       artifact.get("artifact_format") == ROAD_CONTEXT_FORMAT and type(size) is int and
                       sum(WARP_PART_SIZES) < size <= sum(WARP_PART_SIZES) + 512 * 1024**2)
-      native = (model_id == SMALL_NAV and artifact is entry and not variants and not runtime_artifacts and
-                entry["version"] == "v16" and not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
-                artifact.get("artifact_format") == NATIVE_ABI and artifact["artifact_sha256"] == SMALL_NAV_SHA256)
+      small_nav = (model_id == SMALL_NAV and artifact is entry and not variants and not runtime_artifacts and native is None and
+                   entry["version"] == "v16" and not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
+                   artifact.get("artifact_format") == NATIVE_ABI and artifact["artifact_sha256"] == SMALL_NAV_SHA256)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          (not (chronos or road_context or native) and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
+          (not (chronos or road_context or small_nav) and (release is not None or artifact.get("artifact_format") != expected_format))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
@@ -280,14 +287,14 @@ def artifact_path(model_id: str, root: Path = ROOT, variant: str = "standard", a
   entries = model_entries(root)
   if not isinstance(model_id, str) or model_id not in entries or model_id == BUNDLED_CURRENT:
     raise ModelError("Unknown downloadable model")
-  if variant not in ("standard", "amd") or (variant == "amd" and entries[model_id].uses_external_gpu):
+  if variant not in ("standard", "amd", "native") or (variant == "amd" and entries[model_id].uses_external_gpu):
     raise ModelError("Unknown model artifact variant")
   if variant == 'amd':
     if artifact is None:
       artifact = artifact_entry(model_id, catalog(root), variant)
     if artifact.get('_source_contract') == 'dom_v25_protocol5':
       return root / 'dom-v25' / model_id / artifact['artifact_filename']
-  suffix = "amd_" if variant == "amd" else ""
+  suffix = "" if variant == "standard" else f"{variant}_"
   return root / model_id / f"{model_id}_driving_{suffix}tinygrad.pkl"
 
 
@@ -295,6 +302,8 @@ def artifact_entry(model_id: str, entries: dict[str, dict], variant: str = "stan
   row = entries.get(model_id, {})
   if variant == "standard":
     return row
+  if variant == "native":
+    return row.get(NATIVE_KEY, {})
   if variant == "amd" and not row.get("uses_external_gpu") and row.get("model_lab_eligible") is True:
     return row.get("accelerator_artifacts", {}).get("amd", {})
   return {}
@@ -398,6 +407,15 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
                           entries[big]["version"] if big in entries else "current", allow_big,
                           (DEFAULT_SMALL_SHA256 if shipped else entries[small]["artifact_sha256"]) if small_path is not None else None,
                           entries[big]["artifact_sha256"] if big_path is not None else None)
+
+
+def native_selection(model_id: str, root: Path = ROOT) -> RuntimeSelection | None:
+  entries = catalog(root)
+  path = verified_artifact(model_id, entries, root, "native")
+  if path is None:
+    return None
+  return RuntimeSelection(model_id, path, entries[model_id]["version"], big_id="", allow_big=False,
+                          small_sha256=entries[model_id][NATIVE_KEY]["artifact_sha256"])
 
 
 class ModelManager:
@@ -716,7 +734,7 @@ class ModelManager:
                        "requiresGpu": requires_gpu, "gpuAvailable": gpu or not requires_gpu, "small": not requires_gpu,
                        "chestnut": requires_gpu,
                        "selectable": False if requires_gpu and jetlink_big else installed,
-                       "downloadAvailable": published, "artifactSize": row.get("artifact_size", 0),
+                       "downloadAvailable": published, "artifactSize": row.get("artifact_size", 0) + row.get(NATIVE_KEY, {}).get("artifact_size", 0),
                        "unavailableReason": "" if installed else "Checking artifact" if checking else
                        "Download required" if published else f"{GENERATION} download not published"})
       count = sum(bool(row["installed"]) for row in models)
@@ -904,7 +922,7 @@ class ModelManager:
         if set(payload) != {"model"}:
           raise ModelError("Invalid delete request")
         mid = payload["model"]
-        path = artifact_path(mid, self.root)
+        paths = {variant: artifact_path(mid, self.root, variant) for variant in ("native", "standard")}
         with state_lock(self.root):
           saved = preferences(self.root)
           if self._job_busy():
@@ -912,8 +930,9 @@ class ModelManager:
           if mid in (saved["small"], saved["big"]):
             raise ModelError("Select another model before deleting this one")
           self._require_parked()
-          path.unlink(missing_ok=True)
-          self.checked.pop(f"{mid}:standard", None)
+          for variant, path in paths.items():
+            path.unlink(missing_ok=True)
+            self.checked.pop(f"{mid}:{variant}", None)
         return {"message": "Downloaded model deleted"}
       raise ModelError("Unknown model action")
 
@@ -956,13 +975,16 @@ class ModelManager:
       self._refresh()
       self._check_cancelled()
       entries = catalog(self.root)
+      without_native: list[str] = []
       variant = payload.get("variant", "standard")
       nav = self.nav_enabled()
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
             if (nav or mid not in NAV_MODELS) and "artifact_sha256" in row and (not row.get("uses_external_gpu") or
               not payload.get("smallOnly") and (self.gpu_present() or payload.get("allowGpuWithoutGpu")))]
       if action != "refresh_manifest":
-        variants = {mid: ('standard', 'amd') if variant == 'amd' and 'artifact_sha256' in entries[mid] else (variant,) for mid in ids}
+        # The native build comes first: once the standard one is there, the model counts as installed and Get is gone.
+        variants = {mid: ('standard', 'amd') if variant == 'amd' and 'artifact_sha256' in entries[mid] else
+                    ('native', 'standard') if variant == 'standard' and NATIVE_KEY in entries[mid] else (variant,) for mid in ids}
         pending = [mid for mid in ids if any(not self._installed(mid, entries, current) for current in variants[mid])]
         for index, mid in enumerate(pending, 1):
           self._check_cancelled()
@@ -971,9 +993,18 @@ class ModelManager:
               entry = artifact_entry(mid, entries, current)
               self._publish_job(model=mid, detail={"phase": "downloading", "model": mid, "index": index, "count": len(pending),
                                                    "received": 0, "total": entry.get("artifact_size", 0), "rate": 0})
-              self._download(mid, entry, current)
+              try:
+                self._download(mid, entry, current)
+              except (OSError, ValueError, KeyError, TimeoutError):
+                self._check_cancelled()
+                if current != 'native':
+                  raise
+                logging.warning("The native build of %s did not download", mid, exc_info=True)
+                without_native.append(entries[mid]["name"])
       self._check_cancelled()
       self.progress = "Catalog updated" if action == "refresh_manifest" else "Downloaded!"
+      if without_native:
+        self.progress += f" The native build failed for {', '.join(without_native)}, so the ordinary one will run."
       failed = False
     except (OSError, ValueError, KeyError, TimeoutError) as error:
       failed = True

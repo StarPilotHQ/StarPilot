@@ -246,6 +246,67 @@ class ForceStopRuntimeTests(ForceStopRuntimeFixture):
           sm.valid['modelV2'] = False
         self.assertFalse(self.sample(sm).manual_hold)
 
+  def test_palisade_finishes_only_a_committed_no_lead_light_stop(self):
+    from dataclasses import replace
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import _finish_light_stop
+
+    self.cp.carFingerprint = 'HYUNDAI_PALISADE_2023'
+
+    def finish(model, frame, plan, policy):
+      return _finish_light_stop(self.cp, model, frame, plan, policy, StopPlan())
+
+    model = Frame(40, horizon=.8)['modelV2']
+    model.action.desiredAcceleration = -.4
+    model.velocity.x = [.8 - i * .05 for i in range(16)] + [0.] * 17
+    frame = stop_frame(40, speed_mps=.8, acceleration_mps2=-.4, follow_model_stop=True)
+    plan = StopPlan(forcing=True, episode_ns=BASE)
+    policy = self.owner.policy
+    policy.from_light = True
+    self.assertTrue(finish(model, frame, plan, policy))
+    for change in (dict(lead_present=True), dict(secondary_lead=True), dict(tracking_lead=True), dict(sign=True),
+                   dict(speed_mps=1.), dict(pedal_override=True), dict(resume_requested=True), dict(acceleration_mps2=.1),
+                   dict(standstill=True), dict(follow_model_stop=False), dict(blinker=True), dict(driving_in_curve=True)):
+      self.assertFalse(finish(model, replace(frame, **change), plan, policy))
+    for change in (dict(forcing=False), dict(episode_ns=frame.model_ns), dict(tracked_distance_m=1.)):
+      self.assertFalse(finish(model, frame, replace(plan, **change), policy))
+    for tail in (.5, float('nan')):
+      model.velocity.x = [.8] * 16 + [tail] * 17
+      self.assertFalse(finish(model, frame, plan, policy))
+
+  def test_accord_hybrid_finishes_only_the_same_braking_episode(self):
+    from dataclasses import replace
+    from opendbc.car.honda.values import HondaFlags
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import _finish_light_stop
+
+    cp = self.cp
+    cp.carFingerprint = CAR.HONDA_ACCORD
+    cp.flags = HondaFlags.HYBRID.value
+    model = Frame(40, horizon=.4)['modelV2']
+    model.action.desiredAcceleration = -.77
+    model.velocity.x = [.74 - i * .045 for i in range(16)] + [0.] * 17
+    frame = stop_frame(40, speed_mps=.83, acceleration_mps2=-.74, follow_model_stop=True)
+    plan = StopPlan(forcing=True, episode_ns=BASE, tracked_distance_m=3.84)
+    policy = self.owner.policy
+    policy.from_light = True
+    self.assertTrue(_finish_light_stop(cp, model, frame, plan, policy, StopPlan()))
+    self.assertFalse(_finish_light_stop(cp, model, frame, replace(plan, tracked_distance_m=8.), policy, StopPlan()))
+    self.assertFalse(_finish_light_stop(cp, model, replace(frame, acceleration_mps2=.1), plan, policy, StopPlan()))
+    cp.flags = 0
+    self.assertFalse(_finish_light_stop(cp, model, frame, plan, policy, StopPlan()))
+    cp.flags = HondaFlags.HYBRID.value
+    previous = replace(plan, model_ns=frame.model_ns - 50_000_000, should_stop=True)
+    model.velocity.x = [.4] * 33
+    model.action.desiredAcceleration = -.14
+    frame = replace(frame, speed_mps=.62, acceleration_mps2=.45)
+    self.assertTrue(_finish_light_stop(cp, model, frame, plan, policy, previous))
+    for old in (StopPlan(), replace(previous, episode_ns=BASE - 1), replace(previous, model_ns=BASE)):
+      self.assertFalse(_finish_light_stop(cp, model, frame, plan, policy, old))
+    for change in ({'lead_present': True}, {'resume_requested': True}, {'pedal_override': True}, {'standstill': True},
+                   {'blinker': True}, {'driving_in_curve': True}, {'speed_mps': 1.3}):
+      self.assertFalse(_finish_light_stop(cp, model, replace(frame, **change), plan, policy, previous))
+    model.action.desiredAcceleration = .1
+    self.assertFalse(_finish_light_stop(cp, model, frame, plan, policy, previous))
+
   def test_unconfirmed_stationary_forecast_tail_keeps_preview_tracking(self):
     from unittest.mock import patch
     from openpilot.starpilot.longitudinal.tests.test_ioniq6_start import candidate

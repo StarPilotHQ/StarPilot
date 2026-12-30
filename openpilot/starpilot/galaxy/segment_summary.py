@@ -13,7 +13,7 @@ import time
 
 from openpilot.starpilot.flm.local_logs import (DIR_FLAGS, FILE_FLAGS, LocalLogUnavailable, RLOGS,
                                                 read_closed_rlog)
-from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_segment
+from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_full_rlog_segment
 from openpilot.starpilot.galaxy.drive_history import MAX_SEGMENT_ENTRIES, SEGMENT_NAME
 
 
@@ -103,8 +103,8 @@ def _project(events, permitted: Callable[[], bool]) -> dict:
     kind = event.which()
     if kind == 'carState':
       stamp = int(event.logMonoTime)
-      speed = float(event.carState.vEgo)
-      if not event.valid or stamp <= 0 or not math.isfinite(speed) or not 0 <= speed <= MAX_SPEED_MPS:
+      speed = abs(float(event.carState.vEgo))
+      if not event.valid or stamp <= 0 or not math.isfinite(speed) or speed > MAX_SPEED_MPS:
         car_high_water = max(car_high_water, stamp)
         previous_car = None
         car_gaps += 1
@@ -179,7 +179,8 @@ class SegmentSummary:
         closed = read_closed_rlog(self.root, segment_name, permitted=allowed)
         if filename not in RLOGS or closed.codec != RLOGS[filename] or not current():
           raise SegmentSummaryChanged('Local recording identity changed')
-        events = decode_segment(closed.compressed, closed.codec, cancelled=lambda: not allowed())
+        events = decode_full_rlog_segment(closed.compressed, closed.codec, cancelled=lambda: not allowed(),
+                                          retain=frozenset({'carState', 'carControl'}))
         result = _project(events, allowed)
         if not allowed() or not current():
           raise SegmentSummaryChanged('Local recording identity changed')

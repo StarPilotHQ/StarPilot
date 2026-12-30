@@ -2,6 +2,7 @@
 import math
 
 from opendbc.car import Bus, structs, values
+from opendbc.car.toyota.ars510_preferences import supported as ars510_supported
 from opendbc.car.toyota.values import ToyotaFlags, ToyotaSafetyFlags
 from openpilot.starpilot.conditional_mode.adjacent import CLOCK_PAIR_MAX_SKEW_NS, MODEL_EOF_MAX_AGE_NS, MODEL_MAX_AGE_NS, _at, _geometry
 from openpilot.starpilot.saved_source import read_saved
@@ -10,7 +11,8 @@ KEY = "EarlyRadarLead"
 TOYOTA_KEY = "ToyotaFarRadarLead"
 
 # Only receivers with range, relative velocity and physical lateral position.
-# Excludes fixed-zero lateral estimates, wrapped ARS510 offsets and raw Doppler.
+# Excludes fixed-zero lateral estimates and raw Doppler. The ARS510 only reports the
+# target its own ACC follows; its lateral offset wraps past 20.95 m, far outside the lane.
 RADARS = {
   "ford": {"FORD_CADS"},
   "gm": {"gm_global_a_object"},
@@ -52,6 +54,12 @@ def profile(cp) -> tuple[str, float] | None:
   if cp.brand == "hyundai":
     scale = _hyundai_scale(cp)
     return (KEY, scale) if scale else None
+  if cp.brand == "toyota" and cp.flags & ToyotaFlags.ARS510_RADAR:
+    # These platforms list no radar DBC: the ARS510 receiver brings its own.
+    if (not ars510_supported(cp) or cp.flags & ToyotaFlags.DISABLE_RADAR or
+        active[0].safetyParam & ToyotaSafetyFlags.STOCK_LONGITUDINAL):
+      return None
+    return TOYOTA_KEY, 1.
   dbc = platform.config.dbc_dict.get(Bus.radar)
   if dbc not in RADARS.get(cp.brand, ()):
     return None

@@ -10,6 +10,7 @@ from openpilot.starpilot.aol.intent import AolCardIntent
 from openpilot.starpilot.car.honda import aol as honda
 from openpilot.starpilot.car.hyundai import aol as hyundai
 from openpilot.starpilot.car.gm import aol as gm
+from openpilot.starpilot.car.gwm import aol as gwm
 from openpilot.starpilot.car.ford import aol as ford
 from openpilot.starpilot.car.mazda import aol as mazda
 from openpilot.starpilot.car.chrysler import aol as chrysler
@@ -21,7 +22,7 @@ from openpilot.starpilot.car.volkswagen import aol as volkswagen
 from openpilot.starpilot.car.nissan import aol as nissan
 from openpilot.starpilot.car.volvo import aol as volvo
 
-_PORTS = {'honda': honda, 'hyundai': hyundai, 'gm': gm, 'ford': ford, 'mazda': mazda,
+_PORTS = {'honda': honda, 'hyundai': hyundai, 'gm': gm, 'gwm': gwm, 'ford': ford, 'mazda': mazda,
           'tesla': tesla, 'toyota': toyota, 'chrysler': chrysler, 'nissan': nissan, 'volkswagen': volkswagen, 'subaru': subaru, 'rivian': rivian,
           'volvo': volvo}
 _POLICY_CACHE_SIZE = 8
@@ -139,12 +140,22 @@ def native_latch_rejected(CP, native, *, state=None) -> bool:
     return False
 
 
+def cruise_only_supported(cp, policy):
+  from openpilot.starpilot.controllers.wheel_actions import button_reported
+  return (cp.pcmCruise and not cp.openpilotLongitudinalControl and policy.runtime_supported and
+          policy.settings_supported and policy.explicit_latch and not policy.fixed_cruise_buttons and
+          policy.lkas_button_supported and button_reported(cp, 'MainCruiseButtonControl') and
+          button_reported(cp, 'LKASButtonControl'))
+
+
 def create_intent(CP, settings, policy):
   port = _PORTS.get(CP.brand)
   factory = getattr(port, 'create_intent', None)
-  if factory is not None:
-    return factory(CP, settings)
-  return AolCardIntent(settings, explicit_latch=policy.explicit_latch)
+  intent = factory(CP, settings) if factory is not None else AolCardIntent(settings, explicit_latch=policy.explicit_latch)
+  if intent is not None and settings.cruise_only_requested and settings.enabled:
+    from openpilot.starpilot.aol.intent import AOL_TOGGLE
+    intent.cruise_only = settings.lkas_action == AOL_TOGGLE and cruise_only_supported(CP, policy)
+  return intent
 
 
 def ordinary_axis_request_allowed(CP, CS) -> bool:

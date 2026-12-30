@@ -128,6 +128,7 @@ def test_generation_discard_and_current_drive_control(tmp_path, route):
   assert result['status'] == 'guiding' and result['controlValid']
   result = runtime.update(14_000_000_000, None, 9_000_000_000)
   assert result['status'] == 'waitingForLocation' and not result['controlValid']
+  assert not result.get('source')
   result = runtime.update(15_000_000_000, (14_999_000_000, (0., 0.), 5., 90.), 14_000_000_000)
   assert result['status'] == 'routing' and not result['controlValid']
 
@@ -452,7 +453,7 @@ def test_saved_origin_preview_without_live_guidance(tmp_path, monkeypatch, route
   executor.jobs[0].set_result(route)
   preview = runtime.update(12, None, 1)
   assert preview['route'] == route.preview()
-  assert preview['status'] == 'waitingForLocation'
+  assert preview['status'] == 'waitingForLocation' and preview['source'] == 'savedPreview'
   assert preview['locationMonoTime'] == 0 and not preview['controlValid']
   assert preview['instruction'] == {} and preview['nextManeuver'] == {}
   assert owner.route_options(owner.read()['revision'])[0]['distanceMeters'] == route.total_distance

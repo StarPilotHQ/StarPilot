@@ -34,6 +34,7 @@ class AolSettings:
   main_wheel_action: bool = False
   lkas_wheel_action: bool = False
   lkas_unassigned: bool = True
+  cruise_only_requested: bool = False
 
   @property
   def default_lkas_toggle(self) -> bool:
@@ -83,12 +84,13 @@ def read_settings(params) -> AolSettings:
     lkas = 0 if saved_lkas is None else int(saved_lkas)
   except (TypeError, ValueError):
     lkas = None
+  from openpilot.starpilot.controllers.wheel_actions import CRUISE_ONLY
   main = _button_value(params, 'MainCruiseButtonControl')
   return AolSettings(
     enabled=params.get_bool('AlwaysOnLateral') and valid_pause, pause_brake_mps=pause_mps if valid_pause else 0.0,
     lkas_action=_axis_action(lkas), main_action=_axis_action(main),
     default_physical_buttons=lkas == 0 and main == 0,
-    main_wheel_action=main == ADOPT_SPEED_LIMIT,
+    main_wheel_action=main == ADOPT_SPEED_LIMIT, cruise_only_requested=main == CRUISE_ONLY,
     lkas_wheel_action=lkas in (1, 2, 6, 7, 8, 10, 11, 12, 13, 14, 15),
     lkas_unassigned=saved_lkas is None,
     distance_actions=(_button_action(params, 'DistanceButtonControl'),
@@ -178,6 +180,7 @@ def disarming_fault(events, CS, *, temporary_ui_process_failure: bool = False,
 
 class AolCardIntent:
   default_main_toggle = True
+  cruise_only = False
   controller_aol_action = None
 
   def __init__(self, settings: AolSettings, *, explicit_latch: bool = False, lkas_button_supported: bool = True,
@@ -287,6 +290,8 @@ class AolCardIntent:
     Missing/reordered control packets do not invent a disengagement. This is
     driver intent only; the existing vehicle and native owners retain authority.
     """
+    if self.cruise_only:
+      return
     self._engagement_observed_ns = now_ns
     manual = any(event.type not in (ButtonType.setCruise, ButtonType.accelCruise,
                                      ButtonType.decelCruise, ButtonType.resumeCruise)
@@ -408,7 +413,7 @@ class AolCardIntent:
       independent_buttons = self.independent_cruise_buttons and (main_managed or lkas_managed)
       # The opt-in is bound to existing HKG torque owners. Other physical
       # owners keep their current event and native contracts.
-      main_toggle = (main_managed or self.default_main_toggle and not independent_buttons) and not (
+      main_toggle = not self.cruise_only and (main_managed or self.default_main_toggle and not independent_buttons) and not (
         self.independent_cruise_buttons and self.settings.main_wheel_action)
       lkas_toggle = (lkas_managed or not independent_buttons and self.settings.default_lkas_toggle) and not getattr(
         self, 'allow_manumatic', False)
@@ -445,7 +450,7 @@ class AolCardIntent:
       elif not previously_held and gesture_held and self.settings.enabled and not CS.accFaulted and not self._fault_inhibit:
         # The physical gesture owns lateral intent even while ordinary cruise
         # is engaged. Dropping only the AOL latch leaves standard steering on.
-        lateral_engaged = not self.pause_lateral and (self.allowed_latch or standard_enabled)
+        lateral_engaged = not self.pause_lateral and (self.allowed_latch or (standard_enabled and not self.cruise_only))
         if lateral_engaged:
           self._record_latch_clear('physical_toggle')
         if (self.confirm_main_available and not lateral_engaged and self._main_held and not self._lkas_held and
@@ -552,4 +557,5 @@ class AolCardIntent:
   def output(self, CS) -> tuple[bool, bool, bool]:
     driving = CS.gearShifter not in (GearShifter.neutral, GearShifter.park, GearShifter.reverse, GearShifter.unknown)
     return (self.allowed_latch and self.settings.enabled and CS.canValid and driving,
-            self.pause_lateral or self._calibration_inhibit, self.pause_longitudinal or self._calibration_inhibit)
+            self.pause_lateral or self._calibration_inhibit or (self.cruise_only and not self.allowed_latch),
+            self.pause_longitudinal or self._calibration_inhibit)

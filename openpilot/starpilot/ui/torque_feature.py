@@ -84,6 +84,15 @@ class TorqueFeature:
       reason = ("Parked only. Saved for the next drive; zero restores this stage's original baseline. " +
                 "Only changed settings are locked; the other settings continue Auto Learn.") if matches else (
                 "Vehicle tune, controller or effect definition changed. Reset this manual tune before editing.")
+      review = ""
+      if saved is not None and not matches:
+        review = "Your saved changes don’t match this steering setup. Restore the previous setup or reset your changes before accepting findings."
+        if saved.context[1] != current[1]:
+          previous = "StarPilot" if saved.context[1] == "starpilot" else "standard torque"
+          selected = "StarPilot" if current[1] == "starpilot" else "standard torque"
+          review = (f"Your changes are saved for the {previous} controller. Switch back in Steering & Torque to keep them, " +
+                    f"or reset your changes to tune the {selected} controller.")
+        reason = "Saved for a different steering setup."
       rows = []
       for name in NAMES:
         low, high = coordinate_bounds(name)
@@ -105,7 +114,7 @@ class TorqueFeature:
                     'Manual override. Auto Learn is locked for this setting.' if name in locked else 'Eligible for Auto Learn.'), **common))
       if saved is not None:
         rows.append(FeatureRow("torque:surface:reset", "Reset manual tune", "Reset", choices=("Reset",),
-          available=allowed, reason="Remove manual overrides, including any restored speed adjustments. Auto Learn history is preserved.", **common))
+          available=allowed, tuning_review=review, **common))
       return tuple(rows)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, UnicodeError):
       return (FeatureRow("", "Manual tune", "Unavailable", reason="Saved tuning or controller context is invalid; repair it in Toggles"),)

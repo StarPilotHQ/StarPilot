@@ -66,6 +66,37 @@ class TestJetlinkSettings(unittest.TestCase):
     self.status = prepared._replace(reason="no gadget")
     self.assertEqual((self.owner.snapshot()["state"], self.owner.snapshot()["reason"]), ("unavailable", "no gadget"))
 
+  def test_the_commas_own_download_is_the_progress(self):
+    self.owner.configure({"mode": "usb"})
+    waiting = self.status._replace(ready=False, progress={"stage": "waiting", "frac": 0., "msg": "the comma downloads it", "code": "waiting_for_host"})
+    fetch = {"state": "downloading", "pid": 1, "oid": ONNX, "name": "remote", "got": 100 << 20, "total": 400 << 20, "speed": 5e6}
+    self.status = waiting._replace(fetch=fetch)
+    view = self.owner.snapshot()
+    self.assertEqual(view["progress"], "downloading 100 of 400 MB")
+    self.assertEqual(view["progressDetail"], {"code": "downloading", "frac": .25, "msg": view["progress"], "args": {"got_mb": 100, "total_mb": 400}})
+    for state, code in (("verifying", "downloading"), ("retrying", "download_stalled"), ("offline", "offline"),
+                        ("failed", "download_failed"), ("new state", "download_failed")):
+      self.status = waiting._replace(fetch={**fetch, "state": state})
+      self.assertEqual(self.owner.snapshot()["progressDetail"]["code"], code)
+    # what the link does with the model comes first
+    building = {"stage": "build", "frac": .4, "msg": "about 2 min left", "code": "build"}
+    self.status = waiting._replace(progress=building, fetch=fetch)
+    self.assertEqual(self.owner.snapshot()["progress"], "about 2 min left")
+    self.status = waiting
+    self.assertEqual(self.owner.snapshot()["progress"], "the comma downloads it")
+
+  def test_wifi_shows_and_is_never_offered(self):
+    # set over SSH only: Galaxy reads it, and may turn it off
+    self.params.values["JetlinkMode"] = 3
+    self.status = self.status._replace(mode="wifi", present=False, running="running", active=True)
+    view = self.owner.snapshot()
+    self.assertEqual((view["mode"], view["state"], view["active"]), ("wifi", "active", True))
+    self.assertTrue(self.owner.chooses_big(view))
+    with self.assertRaisesRegex(ValueError, "Choose Off, USB, or iPhone"):
+      self.owner.configure({"mode": "wifi"})
+    self.owner.configure({"mode": "off"})
+    self.assertEqual(self.params.values["JetlinkMode"], 0)
+
   def test_exact_choices_and_conflicts(self):
     for payload in ({"mode": 1}, {"mode": "other"}, {"chargePhone": 1}, {"unknown": True}):
       with self.assertRaises(ValueError):

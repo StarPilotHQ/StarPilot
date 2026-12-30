@@ -96,7 +96,8 @@ class TestSourceBuild(TestCase):
 
   def test_pack_port_combines_sources_and_pins_the_target(self):
     meta = self.root / "details.json"
-    meta.write_text(json.dumps({"id": "port", "name": "Port", "author": "Test", "description": "Fixture", "version": "1.2.3"}))
+    meta.write_text(json.dumps({"id": "port", "name": "Port", "author": "Test", "description": "Fixture", "version": "1.2.3",
+                                "categories": ["Vehicle Specific"]}))
     dest = self.root / "port"
     name = "opendbc_repo/opendbc/car/torque_data/override.toml"
     a = self.module("one", name, "value = 2\n")
@@ -105,6 +106,7 @@ class TestSourceBuild(TestCase):
     self.assertEqual(report["files"], 2)
     self.assertEqual((dest / "files" / name).read_text(), "value = 2\n")
     data = json.loads((dest / "module.json").read_bytes())
+    self.assertEqual(data["categories"], ["Vehicle Specific"])
     self.assertTrue(data["experimental"])
     self.assertEqual(data["base"], self.base)
     self.assertEqual(data["port"], {"platforms": ["DODGE_INTREPID_2003"], "firmware": {}, "dashcam": True})
@@ -151,3 +153,16 @@ class TestSourceBuild(TestCase):
     duplicate.write_text(before)
     with self.assertRaisesRegex(ValueError, "both the old and new"):
       source.compose(self.repo, [layer], target, None)
+
+  def test_native_checks_only_for_trusted_safety_builds(self):
+    with mock.patch.object(source.subprocess, "run") as run:
+      env = {"HOME": "/tmp"}
+      source.check_native_build(Path("."), ["openpilot/selfdrive/ui/ui.py"], env)
+      run.assert_not_called()
+      source.check_native_build(Path("."), ["opendbc_repo/opendbc/safety/ignition.h"], env)
+      assert run.call_args.args[0][-1] == "safety-all"
+      assert run.call_args.kwargs["check"]
+      assert run.call_args.kwargs["env"]["SAFETY_UBSAN_TRAP"] == "1"
+      run.side_effect = subprocess.CalledProcessError(1, "safety")
+      with self.assertRaises(subprocess.CalledProcessError):
+        source.check_native_build(Path("."), ["panda/board/main.c"], env)

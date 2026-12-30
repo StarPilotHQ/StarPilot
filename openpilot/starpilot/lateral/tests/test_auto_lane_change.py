@@ -244,6 +244,43 @@ class TestAutoLaneChange(unittest.TestCase):
         frame.roadEdges[edge].y[8] = direction * 3.
         self.assertFalse(adjacent_lane_available(frame, direction, minimum))
 
+  def test_curb_lane_countdown_requires_current_full_evidence(self):
+    from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+    from openpilot.starpilot.lateral.tests.test_lane_change_floor import state
+    for direction in (-1, 1):
+      for interruption in ("short", "long", "blind", "lost", "edge", "cruise", "narrow", "uncertain", "nav"):
+        with self.subTest(direction=direction, interruption=interruption):
+          helper = DesireHelper(LaneChangePolicy(auto_lane_change=True, auto_delay_s=1.))
+          car = state(25.)
+          car.brakePressed = False
+          car.leftBlinker, car.rightBlinker = direction < 0, direction > 0
+          outer = 0 if direction < 0 else 3
+
+          def tick(prob, defect="", outer=outer, direction=direction, car=car, helper=helper):
+            frame = model()
+            frame.laneLineProbs[outer] = prob
+            if defect == "edge":
+              frame.roadEdges[int(direction > 0)].y[8] = direction * 4.
+            if defect == "narrow":
+              frame.laneLines[outer] = line(direction * 4.4)
+            if defect == "uncertain":
+              frame.laneLineStds[outer] = .6
+            car.leftBlindspot = car.rightBlindspot = defect == "blind"
+            evidence = adjacent_lane_evidence(frame, direction, 2.7432)
+            helper.update(car, True, 1., engaged=defect != "cruise", auto_evidence=evidence == LaneEvidence.AVAILABLE,
+                          tracking_lane=evidence == LaneEvidence.TRACKING, marking_dip=evidence == LaneEvidence.MARKING_DIP,
+                          width_dip=evidence == LaneEvidence.WIDTH_DIP, nav_request=direction if defect == "nav" else 0)
+          for _ in range(15):
+            tick(.58)
+          for _ in range(12 if interruption == "long" else 4):
+            tick(.05 if interruption == "lost" else .35, interruption)
+          for _ in range(8):
+            tick(.62)
+          self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+          tick(.76)
+          expected = log.LaneChangeState.laneChangeStarting if interruption == "short" else log.LaneChangeState.preLaneChange
+          self.assertEqual(helper.lane_change_state, expected)
+
   def test_uncertain_lane_resets_auto_delay_but_allows_a_clear_manual_nudge(self):
     from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
     from openpilot.starpilot.lateral.tests.test_lane_change_floor import state

@@ -102,7 +102,9 @@ def exact_local_emission(witness, reference_raw, candidate_raw, recorded_debt, r
 class EncoderBranch:
   """Own previous raw/normalized torque and modified-Civic state per branch."""
 
-  def __init__(self, *, quality_contract=RECORDED_DEBT, identification_policy=STRICT_IDENTIFICATION, allow_unclipped_equal_output=False):
+  def __init__(self, *, quality_contract=RECORDED_DEBT, identification_policy=STRICT_IDENTIFICATION,
+               allow_unclipped_equal_output=False, allow_limited_equal_output=False):
+    self.allow_limited_equal_output = allow_limited_equal_output
     self.allow_unclipped_equal_output = allow_unclipped_equal_output
     self.quality_contract = clipping_quality(quality_contract)
     self.identification_policy = validate_identification_policy(identification_policy)
@@ -234,7 +236,11 @@ class EncoderBranch:
           raw = apply_meas_steer_torque_limits(requested_raw, self.previous, witness.measured_torque, params)
         original_demand = witness.unlimited_raw - witness.final_raw
         reference_demand = original_demand
-        if self.quality_contract != RECORDED_DEBT and not actual and not shadow:
+        compare_limited = (self.allow_limited_equal_output and self.quality_contract == RECORDED_DEBT
+                           and event.limited and not actual and not shadow and witness.mapping_kind == 'round' and not witness.shape
+                           and self.previous == witness.previous_torque and abs(requested_raw - witness.unlimited_raw) == 1
+                           and requested_raw * witness.unlimited_raw > 0)
+        if compare_limited or (self.quality_contract != RECORDED_DEBT and not actual and not shadow):
           reference_request = project_request(witness, witness.requested_torque, shape=shape)
           if reference_request is None:
             raise ValueError('paired native request support unavailable')
@@ -255,6 +261,10 @@ class EncoderBranch:
             zero_reference_relief_is_admitted(witness.unlimited_raw, reference_request, requested_raw,
               witness.final_raw, reference_raw, raw, original_demand, reference_demand, candidate_demand))
         if not admitted and self.quality_contract in (EXACT_EMISSION_QUALITY, ZERO_REFERENCE_QUALITY) and not actual and not shadow and event.limited:
+          admitted = exact_local_emission(witness, reference_raw, raw, original_demand, reference_demand, candidate_demand)
+        # Parked replay only. One rounding step on an already limited command
+        # must preserve the exact verified output and the entire limiter state.
+        if not admitted and compare_limited and reference_request == witness.unlimited_raw:
           admitted = exact_local_emission(witness, reference_raw, raw, original_demand, reference_demand, candidate_demand)
         if not actual and not shadow and not admitted:
           raise ValueError('candidate encoder clipping regression')
@@ -477,10 +487,10 @@ class EmissionHistory:
     return base, features
 
   def rollout(self, requests, start_ns, end_ns, windows=(), *, quality_contract=RECORDED_DEBT,
-              identification_policy=STRICT_IDENTIFICATION, feedback_reported=None, allow_unclipped_equal_output=False):
+              identification_policy=STRICT_IDENTIFICATION, feedback_reported=None, allow_unclipped_equal_output=False, allow_limited_equal_output=False):
     """Advance on EVERY actual emission, including unscored warmup emissions."""
     branch = EncoderBranch(quality_contract=quality_contract, identification_policy=identification_policy,
-                           allow_unclipped_equal_output=allow_unclipped_equal_output)
+                           allow_unclipped_equal_output=allow_unclipped_equal_output, allow_limited_equal_output=allow_limited_equal_output)
     if feedback_reported is not None and (type(feedback_reported) is not dict or feedback_reported):
       raise ValueError('empty private candidate reported CO sink required')
     values = {}
@@ -494,7 +504,7 @@ class EmissionHistory:
       window = next((i for i, (a, b) in enumerate(windows) if a <= event.control_ns <= b), 0)
       if window != last_window:
         branch = EncoderBranch(quality_contract=quality_contract, identification_policy=identification_policy,
-                           allow_unclipped_equal_output=allow_unclipped_equal_output)
+                           allow_unclipped_equal_output=allow_unclipped_equal_output, allow_limited_equal_output=allow_limited_equal_output)
         previous = None
       self.decode(event)
       value = branch.step(event, requests[event.control_ns])

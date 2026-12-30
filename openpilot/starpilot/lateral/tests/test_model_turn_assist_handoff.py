@@ -98,3 +98,45 @@ class TestHandoff(unittest.TestCase):
             model.position.y[1] = float('nan')
           self.assertEqual(assist.update(cs, model, N(latActive=True), direction * 0.003), direction * 0.003)
           self.assertTrue(assist.turn_hold_done)
+
+  def test_rolling_handoff_needs_sustained_path_match(self):
+    for d in (-1, 1):
+      cs, model = self.sample(d)
+      cs.brakePressed = cs.steeringDisengage = False
+      a = ModelTurnAssist()
+      a.curvature = d * .052
+      a.turn_hold_curvature = d * .06
+      cc = N(latActive=True)
+      for _ in range(40):
+        a.update(cs, model, cc, d * .05)
+      self.assertTrue(a.finishing_turn)
+      self.assertLessEqual(a.update(cs, model, cc, d * .04) * d, .052)
+      self.assertGreater(a.output_curvature * d, .04)
+      for _ in range(35):
+        a.update(cs, model, cc, d * .08)
+      self.assertTrue(a.turn_hold_done)
+      self.assertEqual(a.update(cs, model, cc, d * .04), d * .04)
+
+  def test_rolling_handoff_withdraws_on_lost_support(self):
+    for d in (-1, 1):
+      for block in ('brakePressed', 'steeringPressed', 'steeringDisengage', 'path', 'lane', 'admission', 'disabled', 'exit'):
+        with self.subTest(direction=d, block=block):
+          cs, model = self.sample(d)
+          cs.brakePressed = cs.steeringDisengage = False
+          a = ModelTurnAssist()
+          a.curvature = d * .052
+          a.turn_hold_curvature = d * .06
+          cc = N(latActive=True)
+          for _ in range(40):
+            a.update(cs, model, cc, d * .05)
+          self.assertTrue(a.finishing_turn)
+          if block == 'path':
+            model.position.y = [0.] * 4
+          elif block == 'lane':
+            model.meta.laneChangeState = 1
+          elif block == 'exit':
+            a.turn_hold_swept = 1.
+          elif hasattr(cs, block):
+            setattr(cs, block, True)
+          self.assertEqual(a.update(cs, model, cc, d * .04, turn_admitted=block != 'admission', anticipate=block != 'disabled'), d * .04)
+          self.assertFalse(a.finishing_turn)

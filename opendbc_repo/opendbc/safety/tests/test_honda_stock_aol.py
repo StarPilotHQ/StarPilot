@@ -19,6 +19,8 @@ CASES = (
   ("nidec-pedal-twn", 1, 804, 0, "honda_odyssey_twn_2018_generated", True, "GEARBOX_AUTO", 4),
   ("accord-mvl-stock", 20, 80, 0, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
   ("accord-mvl-stock-alt-brake", 20, 81, 0, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
+  ("accord-canfd-alpha", 20, 114, 0, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
+  ("accord-canfd-alpha-alt-brake", 20, 115, 0, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
   ("alt-radar-alpha", 20, 1058, 1, "honda_civic_hatchback_ex_2017_can_generated", False, "GEARBOX_AUTO", 4),
   ("alt-radar-alpha-alt-brake", 20, 1059, 1, "acura_rdx_2020_can_generated", False, "GEARBOX_AUTO", 4),
   ("mdx-tja-alpha", 20, 1570, 1, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
@@ -81,7 +83,7 @@ class TestHondaStockAol(unittest.TestCase):
     self.packer = CANPackerSafety(dbc)
     self.dbc = DBC(dbc)
     self.pedal = model == 1 and word in (544, 548, 608, 804)
-    self.scoped = experience == 32 and (word not in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211) or self.debug)
+    self.scoped = experience == 32 and (word not in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211, 114, 115) or self.debug)
 
   def packet(self, name, values, bus=None):
     expected = self.dbc.name_to_msg[name].sigs
@@ -114,7 +116,7 @@ class TestHondaStockAol(unittest.TestCase):
       self.safety.aol_set_host_request(1)
 
   def normal_engage(self, *, button=3, gas=0, brake=0):
-    if self.pedal or (self.debug and self.case[2] in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211)):
+    if self.pedal or (self.debug and self.case[2] in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211, 114, 115)):
       for value in (button, 0):
         scm = {"CRUISE_BUTTONS": value, "CRUISE_SETTING": 0}
         if self.alt:
@@ -132,6 +134,30 @@ class TestHondaStockAol(unittest.TestCase):
     if not alternate:
       values.update(ACC_STATUS=1, PEDAL_GAS=0)
     self.assertTrue(self.safety.safety_rx_hook(self.packet(name, values)))
+
+  def test_set_after_rejected_resume_retains_lateral_on_cancel(self):
+    for case in CASES:
+      self.configure(case)
+      if not self.scoped or not (self.pedal or (self.case[1] == 20 and self.case[2] & 2)):
+        continue
+      with self.subTest(case=case[0]):
+        self.safety.set_aol_test_heartbeat(False)
+        self.stream(request=False)
+        self.normal_engage(button=4)
+        for tick in range(1, 12):
+          self.safety.set_timer(1_000_000 + tick * 100_000)
+          self.safety.aol_set_host_request(0)
+          self.stream(request=False)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.normal_engage(button=3)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.safety.aol_set_host_request(3)
+        self.safety.set_aol_test_heartbeat(True)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 3)
+        self.normal_engage(button=2)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
 
   def test_cancel_preserves_only_existing_lateral_without_renewing_request(self):
     for case in CASES:
@@ -178,7 +204,7 @@ class TestHondaStockAol(unittest.TestCase):
 
   def test_normal_engagement_then_brake_without_main_or_lkas_gesture(self):
     for case in CASES:
-      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 608, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211) else (3,)):
+      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 608, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211, 114, 115) else (3,)):
         for gas in (0, 1):
           with self.subTest(case=case[0], button=button, gas=gas):
             self.configure(case)
@@ -358,7 +384,7 @@ class TestHondaStockAol(unittest.TestCase):
 
   def test_cold_valid_normal_grant_precedes_engaged_heartbeat(self):
     for case in CASES:
-      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 608, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211) else (3,)):
+      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 608, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211, 114, 115) else (3,)):
         with self.subTest(case=case[0], button=button):
           self.configure(case)
           self.safety.set_aol_test_heartbeat(False)
@@ -563,8 +589,8 @@ class TestHondaStockAol(unittest.TestCase):
         self.assertLessEqual(config.rx_checks_len, 8)
         self.assertGreaterEqual(config.rx_checks_len, 6)
         model, word = case[1:3]
-        primary_eps = (model == 1 and word in (260, 804)) or (model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571))
-        primary_gear = model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571)
+        primary_eps = (model == 1 and word in (260, 804)) or (model == 20 and word in (16, 17, 80, 81, 114, 115, 512, 513, 1058, 1059, 1570, 1571))
+        primary_gear = model == 20 and word in (16, 17, 80, 81, 114, 115, 512, 513, 1058, 1059, 1570, 1571)
         expected = [
           [(0x18F, self.pt, 7), (0, 0, 0) if primary_eps else (0x18F, self.pt, 6),
            (0, 0, 0) if primary_eps else (0x190, self.pt, 5)],
@@ -600,3 +626,127 @@ class TestHondaStockAol(unittest.TestCase):
           self.stream(cruise=1, request=False)
           self.assertEqual(self.safety.aol_get_request_mask(), 0)
           self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+
+class TestHondaManualAol(unittest.TestCase):
+  """The manual Fit (word 1028 = NIDEC_ALT | NIDEC_MANUAL): no gearbox message, 0x1A6 REVERSE_LIGHT is the gear source."""
+  WORDS = (1028,)
+
+  packet = TestHondaStockAol.packet
+  configure = TestHondaStockAol.configure
+  tearDown = TestHondaStockAol.tearDown
+
+  def setup_word(self, word, experience=32):
+    self.configure(("manual", 1, word, 0, "acura_ilx_2016_can_generated", True, None, None), experience)
+
+  def stream(self, *, main=True, lkas=0, reverse=0, eps=0, cruise=0, brake=0, omit=None):
+    frames = [
+      ("SCM_BUTTONS", {"CRUISE_SETTING": lkas, "MAIN_ON": int(main), "REVERSE_LIGHT": reverse}, 0),
+      ("ENGINE_DATA", {"XMISSION_SPEED": 30}, 0),
+      ("POWERTRAIN_DATA", {"ACC_STATUS": cruise, "BRAKE_PRESSED": brake}, 0),
+      ("STEER_STATUS", {"STEER_STATUS": eps}, 0),
+      ("BRAKE_COMMAND", {}, 2),
+    ]
+    for name, values, bus in frames:
+      if name != omit:
+        self.assertTrue(self.safety.safety_rx_hook(self.packet(name, values, bus)), name)
+    self.safety.aol_set_host_request(1)
+
+  def arm(self):
+    self.stream(main=False)
+    self.stream(main=True)
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_grants_without_a_gearbox_message(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)   # no gesture yet
+        self.arm()
+        config = self.safety.current_safety_config
+        addrs = {int(m.addr) for i in range(config.rx_checks_len) for m in config.rx_checks[i].msg}
+        self.assertFalse(addrs & {0x191, 0x1A3, 0x188})
+        self.assertIn(0x18F, addrs)
+
+  def test_late_gearbox_contradicts_manual_until_reconfiguration(self):
+    for address in (0x191, 0x1A3):
+      self.setup_word(1028)
+      self.arm()
+      self.safety.safety_rx_hook(libsafety_py.make_CANPacket(address, 1, bytes(8)))
+      self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+      self.safety.safety_rx_hook(libsafety_py.make_CANPacket(address, 0, bytes(8)))
+      self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+      self.stream(main=False)
+      self.stream(main=True)
+      self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_automatic_word_still_needs_its_gearbox_message(self):
+    for word in (4,):
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream(main=False)
+        self.stream(main=True)
+        self.stream(lkas=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_reverse_withholds_and_forward_restores(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream(main=False)
+        self.stream(main=True, reverse=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.stream(reverse=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.stream()
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_cruise_dropout_keeps_lateral_only(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word)
+        self.stream()
+        self.stream(cruise=1)
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.stream(cruise=0, brake=1)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_main_off_eps_fault_and_heartbeat_withdraw(self):
+    for word in self.WORDS:
+      for loss in ("main", "eps", "heartbeat"):
+        with self.subTest(word=word, loss=loss):
+          self.setup_word(word)
+          self.arm()
+          if loss == "heartbeat":
+            self.safety.set_aol_test_heartbeat(False)
+          else:
+            self.stream(main=loss != "main", eps=7 if loss == "eps" else 0)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_stale_reverse_or_eps_source_needs_a_new_gesture(self):
+    for word in self.WORDS:
+      for source in ("SCM_BUTTONS", "STEER_STATUS"):
+        with self.subTest(word=word, source=source):
+          self.setup_word(word)
+          self.arm()
+          self.safety.set_timer(1_300_001)
+          self.stream(omit=source)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.stream()
+          self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+          self.stream(lkas=1)
+          self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+  def test_unmarked_word_has_no_aol(self):
+    for word in self.WORDS:
+      with self.subTest(word=word):
+        self.setup_word(word, experience=0)
+        self.stream(main=False)
+        self.stream(main=True)
+        self.stream(lkas=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)

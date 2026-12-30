@@ -119,6 +119,8 @@ DESCRIPTIONS = {
   'reset_calibration': 'Clears saved camera and steering calibration. The device recalibrates on the next drive.',
   'reset_driver_monitoring': 'Clear saved wheel-side detection. Automatic detection restarts on the next drive.',
   'AlwaysAllowUploads': 'Allows queued full logs and videos to upload over metered networks. This uses mobile data.',
+  'StarPortUploads': ('Uploads only qlogs while StarPort is on the car screen. ' +
+                      'Videos and other files wait until it closes or the drive ends. Off holds qlogs too.'),
   'RecordAudio': 'Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive.',
   'RecordFront': 'Records cabin video for upload to help improve driver monitoring. Applies next drive.',
   'UseVOACC': ('Use vision-only adaptive cruise control instead of radar-assisted lead detection. ' +
@@ -128,7 +130,6 @@ DESCRIPTIONS = {
   'GMPedalLongitudinal': 'Uses a detected compatible pedal interceptor for StarPilot acceleration control.',
   'NavAutoDrive': ('Drives your route: steers through its turns, forks and exits, slows for them and prompts lanes and signals. ' +
     'Adds navigation driving models with an external GPU.'),
-  'SafeMode': 'For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive.',
   'DisableOpenpilotLongitudinal': 'Turns off StarPilot acceleration and braking control for the supported Bolt configuration.',
   'VoltSNG': 'Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it.',
   'GMAutoHold': 'Holds the brakes at a stop with cruise main on. Press the accelerator or the supported regen paddle to release.',
@@ -154,6 +155,7 @@ DESCRIPTIONS = {
   'TeslaWakeOnCAN': WAKE_DESCRIPTION,
   'RadarRecoveryAlert': 'Play a chime and show a brief message when a radar fault clears. You must re-engage manually.',
   'ReduceBorderAnimations': 'Plays one sweep per change and keeps the border glow.',
+  'DisablePostDriveStats': 'Skip the 15-second drive recap after parking.',
   'DisableBorderAnimations': 'Keeps the gradient without sweeps or glow. Overrides Reduce.',
   'CameraView': 'Chooses the camera view shown on the driving screen.',
   'DeveloperSidebar': 'Shows live developer metrics on the right of the Big driving screen. Off gives that space back to the road view.',
@@ -226,8 +228,8 @@ DESCRIPTIONS = {
 # These are initialization explanations, not a second defaults table.
 INITIALIZATION = {
   'VolkswagenMuteClusterTakeover': 'Applies after the next startup.',
-  'LateralControllerSelection': ('Applies when driving processes next start: the controller class, vehicle policy and ' +
-    'PID/filter state are constructed together.'),
+  'LateralControllerSelection': ('Applies on the next drive. Saved tuning changes stay with the controller you used. ' +
+    'Auto Learn requires torque steering.'),
   'UseStarPilotLongitudinalPlanner': 'Applies when the planner next starts: each choice runs a different planner process with its own subscriptions and state.',
   'TurnAssist': ('Applies when driving processes next start: the selected torque controller creates its ' +
     'low-speed feedback controller and filter state at initialization.'),
@@ -408,7 +410,7 @@ def purpose(row):
   if key.startswith('pip:mask:'):
     return 'Moves the camera-image crop center along the indicated axis.'
   if key.startswith('torque:surface:'):
-    return ('Removes the thirty manual steering overrides while keeping saved Auto Learn history.'
+    return ('Clears accepted findings and manual overrides for this vehicle. Keeps Auto Learn history.'
             if key == 'torque:surface:reset' else
             FLM_DESCRIPTIONS.get(key.removeprefix('torque:surface:')))
   if key.startswith('torque:'):

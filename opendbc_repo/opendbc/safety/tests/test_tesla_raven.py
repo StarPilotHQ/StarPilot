@@ -81,3 +81,35 @@ def test_accel_limits_and_driver_override():
   lib.set_controls_allowed(True)
   assert lib.safety_rx_hook(packet((0x370, bytes(4) + bytes([224, 0, 32, 0]), 0)))
   assert not lib.get_controls_allowed()
+
+
+def gateway(counter, drive, *, bus=1, address=0x348, length=8, corrupt=False):
+  data = bytearray([int(drive), 0xD3, 1, 0, 0, 0, counter, 0])
+  data[7] = ((0x4B + sum(data)) & 0xFF) ^ corrupt
+  lib.ignition_can_hook(packet((address, bytes(data[:length]), bus)))
+  return lib.get_ignition_can()
+
+
+def test_raven_ignition_before_safety_selection():
+  lib.init_tests()
+  assert not gateway(14, False)
+  assert gateway(15, True)
+  assert gateway(0, True)
+  assert gateway(1, False, corrupt=True)
+  assert gateway(2, False)
+  assert not gateway(3, False)
+
+
+def test_raven_ignition_rejects_invalid_or_unrelated_frames():
+  lib.init_tests()
+  assert not gateway(1, False)
+  assert not gateway(2, True, bus=0)
+  assert not gateway(2, True, bus=2)
+  assert not gateway(2, True, length=7)
+  assert not gateway(2, True, address=0x349)
+  assert not gateway(2, True, corrupt=True)
+  assert not gateway(3, True)
+  assert not gateway(3, True)
+  assert not gateway(5, True)
+  assert gateway(6, True)
+  assert not gateway(7, False)

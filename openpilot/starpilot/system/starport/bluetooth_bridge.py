@@ -682,6 +682,7 @@ class SharedBluetoothOwner(BluetoothOwner):
         if self.phone_lease is not lease or lease.released or not self.session_valid(session):
           raise BluetoothRejected('Bluetooth owner changed', code='changed')
         self.companion_devices.pop(address, None)
+        self._forget_pan_peer(address)
         return self.snapshot(session=session)
       hfp = '0000111e-0000-1000-8000-00805f9b34fb'
       if device is None or not device['paired']:

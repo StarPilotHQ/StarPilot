@@ -11,6 +11,47 @@ function page() {
   return vm
 }
 
+test("Module support uses the source host and repo, never an author-supplied URL", () => {
+  const vm = page()
+  const source = vm.state.sources[0]
+  const pkg = { source: source.id, id: "demo", author: "unknown", url: "https://invalid/" }
+  assert.equal(vm.projectLink(pkg), "https://github.com/owner/ZeroG")
+  assert.equal(vm.issueTracker(pkg), "")
+  source.issuesEnabled = true
+  assert.equal(vm.issueTracker(pkg), "https://github.com/owner/ZeroG/issues")
+  Object.assign(source, { host: "gitlab", project: "group/team/modules" })
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
+  pkg.issues = true
+  source.issuesEnabled = false
+  assert.equal(vm.issueTracker(pkg), "")
+  delete source.issuesEnabled
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
+  source.host = "local"
+  assert.equal(vm.issueTracker(pkg), "")
+  assert.equal(vm.issueTracker({source: "retired"}), "")
+})
+
+test("Confirm adds the exact repository and branch shown during review", async () => {
+  const vm = page()
+  const source = { host: "github", project: "owner/custom-repo", branch: "release/one", commit: "a".repeat(40) }
+  vm.refText = " owner/custom-repo "
+  vm.requestState = async (action, args) => {
+    assert.equal(action, "inspect")
+    assert.equal(args.ref, source.project)
+    return { source }
+  }
+  await vm.find()
+  assert.equal(vm.pending.access.repo, "github.com/" + source.project)
+  assert.equal(vm.pending.trusted, false)
+  vm.pending.trusted = true
+  vm.run = (action, args) => {
+    assert.equal(action, "add")
+    assert.equal(args.ref, "owner/custom-repo@release/one")
+    assert.equal(args.trust, "github.com/owner/custom-repo@" + source.commit + "#")
+  }
+  vm.confirm()
+})
+
 test("Leaving the page stops a batch before the next source", async t => {
   const vm = page()
   let release
@@ -61,6 +102,17 @@ test("A slow reply cannot strand an update check or trigger more requests", asyn
   assert.match(vm.error, /reload/i)
 })
 
+test("A metered comma stops the batch and shows the connection warning", async t => {
+  const vm = page()
+  const error = "ZeroG downloads need an unmetered connection on your comma."
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error, code: "zerog_network" }, { status: 409 }))
+  await vm.run("refreshAll")
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(vm.error, error)
+  assert.equal(vm.state.revision, "1")
+  assert.equal(vm.busy, "")
+})
+
 test("A source error preserves the last revision and does not hide later updates", async t => {
   const vm = page()
   vm.state.sources.push({ id: "two", host: "gitlab", project: "other/ZeroG", branch: "main", packages: [] })
@@ -93,6 +145,40 @@ test("Repeated package names stay distinct, searchable and in natural order", ()
   assert.deepEqual(vm.rows.map(p => vm.key(p)), ["two/tile"])
 })
 
+test("Category counts follow the visible catalog, without duplicating packages or hiding an empty selection", () => {
+  const vm = page()
+  const base = { author: "Author", vehicles: [], kind: "Port", name: "Panel", categories: ["Widgets", "Vehicle Specific"] }
+  vm.state.sources[0].packages = [
+    { ...base, id: "a" }, { ...base, id: "b", name: "Map", categories: ["Widgets"] },
+    { ...base, id: "c", categories: ["Navigation"], channel: "beta" },
+  ]
+  vm.state.sources.push({ id: "two", packages: [{ ...base, id: "a", kind: "Theme", categories: ["Themes"] }] })
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Themes", 1], ["Vehicle Specific", 1]])
+  assert.equal(vm.rows.length, 3)
+  vm.limit = 96
+  vm.chooseCategory("Vehicle Specific")
+  assert.equal(vm.limit, vm.pageSize)
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/a"])
+  vm.search = "map"
+  assert.deepEqual(vm.categories, [["Widgets", 1], ["Vehicle Specific", 0]])
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("")
+  assert.equal(vm.rows.length, 1)
+  vm.search = "vehicle specific"
+  assert.equal(vm.rows.length, 1)
+  vm.search = ""
+  vm.showBeta = true
+  vm.sourceFilter = "one"
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Vehicle Specific", 1]])
+  vm.filter = "Theme"
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("Widgets")
+  vm.open("Installed")
+  assert.equal(vm.category, "")
+  vm.open("Browse")
+  assert.equal(vm.rows.length, 4)
+})
+
 const style = { setProperty(key, value) { this[key] = value }, removeProperty(key) { delete this[key] } }
 globalThis.document = { documentElement: { style, dataset: {} } }
 
@@ -115,4 +201,96 @@ test("Catalog colors and Galaxy panels can arrive in either order", async t => {
   await late
   assert.equal(style["--starboard-accent"], undefined)
   assert.deepEqual(appearance.moduleSurfaces.value, [])
+})
+
+test("Last radar report belongs to the running version only", () => {
+  const vm = page()
+  const radarReport = { status: "blocked", reason: "CAN ID conflict" }
+  const pkg = { id: "receiver", source: "one", name: "Receiver", manifest: "v1", enabled: true, radarReport }
+  vm.state.installed.push(pkg)
+  vm.selected = vm.key(pkg)
+  vm.tab = "Installed"
+  assert.equal(vm.radarReport, radarReport)
+  vm.state.sources[0].packages.push({ ...pkg, manifest: "v2" })
+  vm.tab = "Browse"
+  assert.equal(vm.radarReport, null)
+  vm.tab = "Installed"
+  pkg.enabled = false
+  assert.equal(vm.radarReport, null)
+  vm.selected = null
+  assert.equal(vm.radarReport, null)
+})
+
+test("One review binds all owners and extra approvals to the exact plan", async () => {
+  const vm = page()
+  const source = vm.state.sources[0]
+  source.commit = "1".repeat(40)
+  source.packages = ["first", "second"].map((id, i) => ({ id, name: id, version: "1.0.0", changes: [], experimental: !!i,
+    manifest: String(i).repeat(64), port: i ? { extension: {} } : null }))
+  const packages = vm.packages
+  vm.toggleQueue(packages[1])
+  assert.equal(vm.queue.length, 1)
+  vm.requestState = async (action, { requests }) => {
+    assert.equal(action, "plan")
+    assert.deepEqual(requests, [{ source: "one", id: "second" }])
+    return { packages, signature: "reviewed", merge: [] }
+  }
+  await vm.reviewQueue()
+  assert.equal(vm.error, "")
+  const [first, second] = vm.pending.review
+  first.trusted = second.trusted = second.approved = true
+  let sent
+  vm.run = (action, args) => { sent = { action, args } }
+  vm.confirm()
+  assert.equal(sent, undefined)
+  second.risk = true
+  vm.confirm()
+  assert.equal(sent.action, "apply")
+  assert.equal(sent.args.signature, "reviewed")
+  assert.match(sent.args.approvals[0].trust, /#first$/)
+  assert.equal(sent.args.approvals[1].extension, packages[1].manifest)
+})
+
+test("Collections exclude private modules, uploads and settings and reject a changed package", () => {
+  const vm = page()
+  vm.state.sources.push({ id: "two", host: "github", project: "private/repo", private: true, packages: [] },
+    { id: "three", host: "local", project: "local/upload", packages: [] })
+  vm.state.installed = vm.state.sources.map(({ id }) => ({ id, source: id, enabled: true, manifest: "a".repeat(64), settingValues: { test: true } }))
+  vm.shareSetup()
+  assert.deepEqual(JSON.parse(vm.collection).packages, [["github.com/owner/ZeroG@main", "one", "a".repeat(64)]])
+  vm.state.sources[0].packages.push({ id: "one", manifest: "b".repeat(64) })
+  vm.openCollection(vm.collection)
+  assert.match(vm.error, /exact versions/)
+})
+
+test("Catalog refresh cannot silently drop or replace part of the queue", () => {
+  const vm = page()
+  vm.state.sources[0].packages = ["first", "second"].map(id => ({ id, name: id, manifest: id }))
+  for (const pkg of vm.packages) vm.toggleQueue(pkg)
+  vm.reviewChanges = () => assert.fail("A changed selection cannot be submitted")
+  vm.state.sources[0].packages[0].manifest = "other"
+  vm.reviewQueue()
+  assert.match(vm.error, /first changed/)
+  vm.toggleQueue(vm.queue[0])
+  vm.state.sources[0].packages.pop()
+  vm.reviewQueue()
+  assert.match(vm.error, /second changed/)
+})
+
+test("A partial catalog refresh identifies the unavailable repo on open and during Check all", async () => {
+  const vm = page()
+  vm.requestState = async action => action === "refreshStore"
+    ? { ...vm.state, featuredFailures: ["owner/other"], message: "Couldn’t check owner/other." }
+    : { ...vm.state, storeDue: true, featuredFailures: [], message: "" }
+  await vm.run()
+  assert.match(vm.message, /owner\/other/)
+  await vm.run("refreshAll")
+  assert.match(vm.message, /Checked 1 of 2/)
+  assert.match(vm.error, /owner\/other/)
+})
+
+test("Review spells out read-only head tracking access", () => {
+  const vm = page()
+  assert.equal(vm.accessLabel({ access: ["display", "head_pose"] }), "display, Head position and rotation (read-only)")
+  assert.equal(vm.accessLabel({ access: [] }), "No optional APIs")
 })

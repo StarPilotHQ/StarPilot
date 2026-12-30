@@ -392,7 +392,7 @@ GROUP_DESIGNS = {
     'light wheel with brake lights': 'palette',
   },
   'signal': {'pause on signal': 'pause', 'pause only while signaling': 'wheel', 'c4 turn signal animation': 'forward', 'c4 red blind-spot border': 'shield'},
-  'switch': {'driving mode': 'road', 'driving modes': 'layers', 'automatic conditions': 'sync', 'conditional/ccm': 'chip', 'safe mode': 'shield'},
+  'switch': {'driving mode': 'road', 'driving modes': 'layers', 'automatic conditions': 'sync', 'conditional/ccm': 'chip'},
   'camera': {'driver camera preview': 'play', 'camera view': 'eye', 'driver camera on reverse': 'left', 'record & upload cabin camera': 'cloud'},
   'radio': {
     'wi-fi': '',

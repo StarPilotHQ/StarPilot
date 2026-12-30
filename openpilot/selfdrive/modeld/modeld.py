@@ -66,7 +66,7 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, oncoming_side, route_turn_signal
-from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
+from openpilot.starpilot.navigation.lane_change import select_desire
 from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn
@@ -582,8 +582,6 @@ def main(demo=False):
   ) else []
   navigation_turn = TurnIntent(params, CP)
   experimental_nav = navigation_turn.auto_drive is not None and navigation_turn.auto_drive.sample(time.monotonic_ns())
-  if experimental_nav:
-    road_context_services.append('mapdOut')
   personality_services = ["selfdriveState", "slcState"] if any(
     getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
@@ -850,24 +848,17 @@ def main(demo=False):
       direction = -1 if car_state.leftBlinker and not car_state.rightBlinker else (1 if car_state.rightBlinker and not car_state.leftBlinker else 0)
       mono_now_ns, boot_now_ns, clock_skew_ns = paired_clocks_ns()
       runtime_lane_policy = refresh_lane_change_policy(lane_preferences, DH, car_state, mono_now_ns, auto_vehicle_capable)
-      request = navigation_turn.lane_request if DH.nav_direction or direction == navigation_turn.lane_request else 0
-      if request and not divided_road(sm, boot_now_ns):
-        request = 0
       evidence = LaneEvidence.UNAVAILABLE
-      if ((request != 0 or (runtime_lane_policy.auto_lane_change and direction != 0)) and
+      if (runtime_lane_policy.auto_lane_change and direction != 0 and
           lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
-        evidence = auto_evidence(sm, modelv2_send.modelV2, request or direction, runtime_lane_policy.minimum_lane_width_m,
+        evidence = auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
-      if request and evidence == LaneEvidence.AVAILABLE and not marked_lane(modelv2_send.modelV2, request,
-                                                                          runtime_lane_policy.minimum_lane_width_m):
-        evidence = LaneEvidence.UNAVAILABLE
-      turn_ahead = not request and forecast_turn(modelv2_send.modelV2, direction)
+      turn_ahead = forecast_turn(modelv2_send.modelV2, direction)
       if turn_ahead:
         evidence = LaneEvidence.UNAVAILABLE
       oncoming = oncoming_side(is_rhd)
-      if (evidence != LaneEvidence.UNAVAILABLE and not request and direction == oncoming and
-          slowing_signal(car_state)):
+      if (evidence != LaneEvidence.UNAVAILABLE and direction == oncoming and slowing_signal(car_state)):
         evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
@@ -875,10 +866,12 @@ def main(demo=False):
                                                   navigation_turn.automatic_turn_enabled),
         clock_skew_ns=clock_skew_ns, lane_change_state=DH.lane_change_state)
       engaged = bool(sm['carControl'].latActive)
-      following_route = navigation_turn.route_desire != log.Desire.none
+      # A keep-side hint gives way to the driver's own lane change; a routed turn does not.
+      following_route = navigation_turn.route_desire in (log.Desire.turnLeft, log.Desire.turnRight)
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
-                nav_request=request, now_ns=mono_now_ns,
+                now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
+                tracking_lane=evidence == LaneEvidence.TRACKING, marking_dip=evidence == LaneEvidence.MARKING_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
@@ -895,7 +888,7 @@ def main(demo=False):
       lane_status = LaneChangeStatus(lane_status_session, lane_status_sequence,
                                      int(modelv2_send.modelV2.frameId), int(modelv2_send.modelV2.timestampEof),
                                      mono_now_ns, mono_now_ns + 150_000_000, phase, status_direction,
-                                     runtime_lane_policy.auto_lane_change or bool(DH.nav_direction), engaged)
+                                     runtime_lane_policy.auto_lane_change, engaged)
       lane_status_sequence += 1
       lane_status_msg = None
       status_bytes = encode_lane_status(lane_status)

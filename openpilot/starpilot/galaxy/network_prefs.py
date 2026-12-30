@@ -20,7 +20,8 @@ from openpilot.starpilot.galaxy.hotspot import atomic_json, bounded_json
 from openpilot.starpilot.system.networkd_client import HEARD_MAX_AGE_S, NetworkdClient, heard, radio, strength
 from openpilot.system.ui.lib.wifi_manager import SecurityType, get_security_type
 
-DEFAULT = {'prefer': 'wifi', 'pauseHotspot': False, 'parkedOnly': []}
+UPLINKS = ('wifi', 'cellular', 'bluetooth')
+DEFAULT = {'order': list(UPLINKS), 'pauseHotspot': False, 'parkedOnly': []}
 CELLULAR_FIRST_METRIC = 2000   # above the modem's own default route (1000), so cellular wins while it is up
 UUID = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 METERED = {'Auto': 0, 'Metered': 1, 'Unmetered': 2}
@@ -35,8 +36,36 @@ JOIN_RUNNING_MAX_S = 90.0
 JOIN_RESULT_TTL_S = 600.0
 
 
+def valid_order(value) -> bool:
+  return type(value) is list and len(value) == len(UPLINKS) and all(isinstance(item, str) for item in value) and set(value) == set(UPLINKS)
+
+
+def preferred(prefs: dict) -> str:
+  """Return the higher-ranked Wi-Fi or cellular uplink."""
+  order = prefs['order']
+  return 'cellular' if order.index('cellular') < order.index('wifi') else 'wifi'
+
+
+def with_preferred(order: list[str], prefer: str) -> list[str]:
+  """Rank Wi-Fi and cellular around the existing Bluetooth slot."""
+  slots = [index for index, uplink in enumerate(order) if uplink != 'bluetooth']
+  ranked = list(order)
+  for index, uplink in zip(slots, (prefer, 'cellular' if prefer == 'wifi' else 'wifi'), strict=True):
+    ranked[index] = uplink
+  return ranked
+
+
+def _upgraded(value):
+  """Migrate the Wi-Fi and cellular preference with Bluetooth ranked last."""
+  if type(value) is dict and set(value) == {'prefer', 'pauseHotspot', 'parkedOnly'} and value['prefer'] in ('wifi', 'cellular'):
+    rest = {key: item for key, item in value.items() if key != 'prefer'}
+    return {**rest, 'order': [value['prefer'], 'cellular' if value['prefer'] == 'wifi' else 'wifi', 'bluetooth']}
+  return value
+
+
 def validate_prefs(value) -> dict:
-  if (type(value) is not dict or set(value) != set(DEFAULT) or value['prefer'] not in ('wifi', 'cellular') or
+  value = _upgraded(value)
+  if (type(value) is not dict or set(value) != set(DEFAULT) or not valid_order(value['order']) or
       type(value['pauseHotspot']) is not bool or type(value['parkedOnly']) is not list or len(value['parkedOnly']) > MAX_NETWORKS or
       any(type(item) is not str or not UUID.fullmatch(item) for item in value['parkedOnly'])):
     raise ValueError('Invalid network preferences')
@@ -54,7 +83,7 @@ def read_prefs(root=None) -> dict:
   try:
     return validate_prefs(bounded_json(prefs_path(root)))
   except (OSError, ValueError):
-    return {**DEFAULT, 'parkedOnly': []}
+    return {**DEFAULT, 'order': list(UPLINKS), 'parkedOnly': []}
 
 
 def valid_ssid(value) -> bool:
@@ -172,7 +201,7 @@ def rank(cli: SavedWifi, rows: list[dict]) -> int:
 def apply_preference(root=None, cli: SavedWifi | None = None) -> int:
   """Make every saved Wi-Fi network's route cost match the Wi-Fi/cellular preference; returns profiles changed."""
   cli = cli or SavedWifi()
-  wanted = CELLULAR_FIRST_METRIC if read_prefs(root)['prefer'] == 'cellular' else -1
+  wanted = CELLULAR_FIRST_METRIC if preferred(read_prefs(root)) == 'cellular' else -1
   rows = cli.saved()
   changed = rank(cli, rows)
   for row in rows:
@@ -235,7 +264,7 @@ class NetworkSettings:
     networks = [{key: row[key] for key in ('uuid', 'name', 'autoJoin', 'connected', 'metered', 'signal')} |
                 {'whileDriving': row['uuid'] not in prefs['parkedOnly']} for row in saved_rows]
     available = [row for row in getattr(self.cli, 'last_available', ()) if row['ssid'] not in saved_names]
-    return {'version': 1, 'editable': bool(parked), 'prefer': prefs['prefer'], 'pauseHotspot': prefs['pauseHotspot'],
+    return {'version': 1, 'editable': bool(parked), 'prefer': preferred(prefs), 'order': list(prefs['order']), 'pauseHotspot': prefs['pauseHotspot'],
             'cellular': cellular_status(self.params), 'link': self.link(), 'networks': networks, 'available': available,
             'lastJoin': self._last_join()}
 
@@ -385,9 +414,15 @@ class NetworkSettings:
         else:
           raise ValueError('Invalid network setting')
       elif action == 'prefer' and set(payload) == {'action', 'value'} and payload['value'] in ('wifi', 'cellular'):
-        self._save_prefs({**prefs, 'prefer': payload['value']})
+        self._save_prefs({**prefs, 'order': with_preferred(prefs['order'], payload['value'])})
         apply_preference(self.root, self.cli)
         if payload['value'] == 'wifi' and (moving := self._move_up(permitted, background)) is not None:
+          return moving
+      elif action == 'uplinks' and set(payload) == {'action', 'order'} and valid_order(payload['order']):
+        ranked = {**prefs, 'order': list(payload['order'])}
+        self._save_prefs(ranked)
+        apply_preference(self.root, self.cli)
+        if preferred(ranked) == 'wifi' and (moving := self._move_up(permitted, background)) is not None:
           return moving
       elif action == 'pauseHotspot' and set(payload) == {'action', 'value'} and type(payload['value']) is bool:
         self._save_prefs({**prefs, 'pauseHotspot': payload['value']})

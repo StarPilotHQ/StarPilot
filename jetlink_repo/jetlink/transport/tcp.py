@@ -91,16 +91,32 @@ class TcpTransport(StreamTransport):
   def datagrams(self) -> bool:
     return self._udp is not None
 
-  def send_datagrams(self, msg_type: int, seq: int, parts=(), flags: int = 0) -> None:
+  def send_datagrams(self, msg_type: int, seq: int, parts=(), flags: int = 0, wait: bool = True) -> bool:
     """The message as `datagrams`, one sendmsg each, once use_datagrams took
     an offer. A send the kernel refuses (the phone's server gone) fails the
-    link, as a refused send on the stream does."""
+    link, as a refused send on the stream does. Without `wait`, a datagram
+    the kernel has no room for ends it, and False: what did go is a message
+    short of a piece, which the phone's server drops when the next starts."""
     udp, token = self._udp
     try:
       for piece in datagrams(self._frame(msg_type, seq, parts, flags), token, seq):
-        udp.sendmsg(piece)
+        udp.sendmsg(piece, [], 0 if wait else socket.MSG_DONTWAIT)
+    except BlockingIOError:
+      return False
     except OSError as e:
       raise LinkError(f"frame datagrams failed: {e}") from e
+    return True
+
+  @property
+  def frames_ahead(self) -> bool:
+    """Over the cable's datagrams and nowhere else on a socket: a datagram is
+    queued or refused, never waited for, and every frame the caller can do
+    without is on that one channel, so an image ahead, its request and the
+    frames around them reach the phone in the order they were sent."""
+    return self.datagrams
+
+  def send_ahead(self, msg_type: int, seq: int, parts=()) -> bool:
+    return self.datagrams and self.send_datagrams(msg_type, seq, parts, wait=False)
 
   @classmethod
   def connect(cls, host: str, port: int = DEFAULT_PORT, timeout: float = 5.0) -> TcpTransport:
