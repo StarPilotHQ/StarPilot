@@ -78,6 +78,8 @@ def parse_args(argv=None):
   parser.add_argument("--output-dir", type=Path, default=Path("/data/openpilot/compiledmodels"))
   parser.add_argument("--input-format", choices=("auto", "supercombo", "split"), default="auto")
   parser.add_argument("--gpu", action="store_true")
+  parser.add_argument("--native", action="store_true",
+                      help="Build for the bundled tinygrad. Needs a supercombo that keeps its own history in state inputs")
   parser.add_argument("--image-history-pipeline", choices=("policy", "warp"), default="policy")
   parser.add_argument("--frame-skip", type=int)
   args, unknown = parser.parse_known_args(argv)
@@ -89,6 +91,8 @@ def parse_args(argv=None):
     parser.error("A lowercase model ID containing letters, digits, hyphens or underscores is required")
   if args.frame_skip is not None and args.frame_skip < 1:
     parser.error("--frame-skip must be positive")
+  if args.native and (args.gpu or args.frame_skip is not None or args.image_history_pipeline != "policy"):
+    parser.error("--native builds run on the device and leave history to the model")
   return args
 
 
@@ -113,9 +117,21 @@ def bank_compiler_revision() -> str:
     sys.path[:] = old_path
 
 
+def native_identity() -> dict[str, str]:
+  sys.path.insert(0, str(REPO_ROOT))
+  try:
+    from openpilot.starpilot.models.chronos_plan import PLAN_FORMAT
+    from openpilot.starpilot.models.runtime_bridge.native import REVISION
+    return {"artifact_format": PLAN_FORMAT, "compiler_revision": REVISION}
+  finally:
+    sys.path.pop(0)
+
+
 def main(argv=None):
   args = parse_args(argv)
   model_type, source_args = driving_compile_args(source_files(args.input_dir, args.model), args.input_format)
+  if args.native and model_type != "supercombo":
+    raise ValueError("--native requires driving_supercombo.onnx")
   sources = [Path(source_args[index]) for index in range(1, len(source_args), 2)]
   for source in sources:
     with source.open("rb") as file:
@@ -125,7 +141,7 @@ def main(argv=None):
   before = {path.name: sha256_file(path) for path in sources}
   output_dir = args.output_dir.resolve()
   output_dir.mkdir(parents=True, exist_ok=True)
-  output = output_dir / f"{args.model}_driving_tinygrad.pkl"
+  output = output_dir / f"{args.model}_driving_{'native_' if args.native else ''}tinygrad.pkl"
   env = compile_env(args.gpu)
   with tempfile.TemporaryDirectory(prefix=f".{args.model}-compile-", dir=output_dir) as temporary:
     env["TMPDIR"] = temporary
@@ -136,15 +152,19 @@ def main(argv=None):
                "--image-history-pipeline", args.image_history_pipeline, *source_args]
     if args.frame_skip is not None:
       command += ["--frame-skip", str(args.frame_skip)]
+    if args.native:
+      command = [sys.executable, "-m", "openpilot.starpilot.models.compile_plan", *source_args,
+                 "--behavior-version", args.version, "--output", str(staged), "--cache", temporary]
     subprocess.run(command, cwd=REPO_ROOT, env=env, check=True)
     if {path.name: sha256_file(path) for path in sources} != before:
       raise ValueError("ONNX source changed during compilation")
-    revision = bank_compiler_revision()
-    receipt = {"model_id": args.model, "behavior_version": args.version, "model_type": model_type,
-               "artifact_abi": "tinygrad_single_v1_arena", "compiler_revision": revision,
+    identity = native_identity() if args.native else {"artifact_abi": "tinygrad_single_v1_arena", "compiler_revision": bank_compiler_revision()}
+    receipt = {"model_id": args.model, "behavior_version": args.version, "model_type": model_type, **identity,
                "source_sha256": before, "artifact_sha256": sha256_file(staged), "artifact_size": staged.stat().st_size,
-               "execution_device": env["DEV"], "warp_device": env.get("WARP_DEV", env["DEV"]),
-               "image_history_pipeline": args.image_history_pipeline, "camera_resolutions": [[1928, 1208], [1344, 760]]}
+               "execution_device": env["DEV"]}
+    if not args.native:
+      receipt.update(warp_device=env.get("WARP_DEV", env["DEV"]), image_history_pipeline=args.image_history_pipeline,
+                     camera_resolutions=[[1928, 1208], [1344, 760]])
     staged.replace(output)
     receipt_path = output.with_suffix(".build.json")
     temporary_receipt = Path(temporary) / receipt_path.name

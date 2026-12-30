@@ -11,8 +11,10 @@ from urllib.error import URLError
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, GENERATION, MANIFEST_VERSION, _cached_entries, catalog_identities, model_entries,
 )
-from openpilot.starpilot.models.chronos_plan import ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
-from openpilot.starpilot.models.manager import ModelManager, catalog, preferences, verified_artifact
+from openpilot.starpilot.models.chronos_plan import PLAN_FORMAT, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
+from openpilot.starpilot.models.manager import (
+  ModelError, ModelManager, artifact_path, catalog, native_selection, preferences, resolve_runtime, validate_manifest, verified_artifact,
+)
 from openpilot.starpilot.models.personality_inputs import personality_inputs
 from openpilot.starpilot.models.zerog_models import path, sources
 
@@ -26,7 +28,7 @@ class ZeroGModelsTest(unittest.TestCase):
     temp = tempfile.TemporaryDirectory()
     self.addCleanup(temp.cleanup)
     self.root = Path(temp.name)
-    self.data = b"compiled test model"
+    self.data, self.native = b"compiled test model", b"compiled plan for the bundled tinygrad"
     self.row = {"id": "test-one", "name": "Test One", "version": "v16", "artifact_format": ARTIFACT_ABI, "artifact_chunk_count": 0,
                 "artifact_sha256": hashlib.sha256(self.data).hexdigest(), "artifact_size": len(self.data),
                 "personality_inputs": [{"id": "long", "name": "Long", "input": "long_personality", "options": OPTIONS,
@@ -47,7 +49,7 @@ class ZeroGModelsTest(unittest.TestCase):
     if url.startswith("https://huggingface.co/buckets/"):
       return io.BytesIO(json.dumps(self.official).encode())
     if url.startswith(f"{SOURCE}/models/{GENERATION}/test-one/test-one_driving_"):
-      return io.BytesIO(self.data)
+      return io.BytesIO(self.native if url.endswith("_driving_native_tinygrad.pkl") else self.data)
     source = url.removesuffix("/manifest.json")
     if source not in self.lists:
       raise URLError("offline")
@@ -117,6 +119,44 @@ class ZeroGModelsTest(unittest.TestCase):
       "amd": {**artifact, "execution_device": "AMD", "compiler_revision": COMPILER_REVISION}})
     self.refresh()
     self.assertEqual(self.act("download", model="test-one", variant="amd"), "Downloaded!")
+
+  def native_artifact(self):
+    return {"artifact_format": PLAN_FORMAT, "artifact_sha256": hashlib.sha256(self.native).hexdigest(), "artifact_size": len(self.native),
+            "artifact_chunk_count": 0}
+
+  def test_native_build_downloads_alongside_the_standard_one(self):
+    self.row["native_artifact"] = self.native_artifact()
+    self.select()
+    standard, native = (artifact_path("test-one", self.root, variant) for variant in ("standard", "native"))
+    self.assertEqual(next(row for row in self.manager.snapshot()["models"] if row["value"] == "test-one")["artifactSize"],
+                     len(self.data) + len(self.native))
+    self.assertEqual((standard.read_bytes(), native.read_bytes()), (self.data, self.native))
+    selected = native_selection("test-one", self.root)
+    self.assertEqual((selected.small_path, selected.small_version, selected.small_sha256), (native, "v16", hashlib.sha256(self.native).hexdigest()))
+    self.assertEqual(resolve_runtime(False, root=self.root).small_path, standard)
+    native.write_bytes(self.native[::-1])
+    self.assertIsNone(native_selection("test-one", self.root))
+    self.act("active", profile="small", model=DEFAULT_SMALL)
+    self.manager.action("delete", {"model": "test-one"})
+    self.assertFalse(standard.exists() or native.exists())
+
+  def test_model_without_a_native_build_has_no_native_selection(self):
+    self.select()
+    self.assertIsNone(native_selection("test-one", self.root))
+
+  def test_native_build_must_be_complete_and_beside_an_on_device_build(self):
+    valid = self.native_artifact()
+    without = {key: value for key, value in self.row.items() if not key.startswith("artifact_")}
+    rows = [{**self.row, "native_artifact": native} for native in (
+      None, [], {}, {**valid, "artifact_format": ARTIFACT_ABI}, {**valid, "artifact_sha256": "bad"}, {**valid, "artifact_size": 0},
+      {**valid, "min_runner_revision": 2}, {**valid, "unknown": True})]
+    rows += [{**self.row, "artifact_format": PLAN_FORMAT}, {**without, "native_artifact": valid},
+             {**self.row, "uses_external_gpu": True, "native_artifact": valid},
+             {**self.row, "runtime_artifacts": [{**valid, "min_runner_revision": 2}]}]
+    validate_manifest({**self.header, "models": [{**self.row, "native_artifact": valid}]})
+    for row in rows:
+      with self.subTest(row=row), self.assertRaises(ModelError):
+        validate_manifest({**self.header, "models": [row]})
 
   def test_damaged_state_lists_no_packages(self):
     for damaged in (5, [5], "models", [{}], [None]):

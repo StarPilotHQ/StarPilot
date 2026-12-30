@@ -1,18 +1,20 @@
 """Bundled QCOM inference using the catalog parser and the stock monitoring outputs."""
 
 import base64
-import pickle
+import io
 import time
 import os
 
 import numpy as np
 
+from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.models.chronos_plan import _MetadataUnpickler
 from openpilot.starpilot.models.runtime_bridge.execution import NativeInference
-from openpilot.starpilot.models.runtime_bridge.native import load
+from openpilot.starpilot.models.runtime_bridge.native import load, load_download, selected_download
 
 
 def slices(model):
-  return pickle.loads(base64.b64decode(model['metadata']['metadata']['output_slices']))
+  return _MetadataUnpickler(io.BytesIO(base64.b64decode(model['metadata']['metadata']['output_slices']))).load()
 
 
 def warp_for(prefix, w, h):
@@ -41,25 +43,31 @@ class Monitoring:
     return output, time.perf_counter() - start
 
 
-def driving(w, h):
+def small(w, h, selection=None):
+  """Start a downloaded native build, or the bundled model without a selection."""
   from openpilot.starpilot.models.catalog import DEFAULT_SMALL
-  from openpilot.starpilot.models.runner import CatalogModelState, REQUIRED_OUTPUTS, Parser
+  from openpilot.starpilot.models.runner import BEHAVIOR_COND, CatalogModelState, REQUIRED_OUTPUTS, Parser
   from openpilot.starpilot.models.personality_inputs import loaded_personality_inputs
   from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
-  class Scarab(CatalogModelState):
+  class NativeSmall(CatalogModelState):
     def __init__(self):
-      model, self.receipt = load('scarab')
+      model, self.receipt = load('scarab') if selection is None else load_download(selection)
       warp = warp_for('road', w, h)
-      self.behavior_version = 'v16'
+      self.model_id, self.behavior_version = (DEFAULT_SMALL, 'v16') if selection is None else (selection.small_id, selection.small_version)
       self.chestnut = False
-      self.model_id = DEFAULT_SMALL
       self.model_type = 'supercombo'
       self.parser = Parser()
       self.output_slices = slices(model)
-      self.npy = {name: np.zeros(model['input_specs'][name][0], np.float32) for name in ('desire', 'traffic_convention', 'action_t')}
+      if (self.behavior_version in ('v14', 'v15', 'v16') and 'action' not in self.output_slices or
+          model['metadata']['metadata'].get('view') not in (None, 'standard')):
+        raise ValueError('Unsupported native model outputs or camera view')
+      self.npy = {name: np.zeros(shape, dtype) for name, (shape, dtype, _) in model['input_specs'].items()
+                  if name != 'new_img' and f'next_{name}' not in model['output_specs']}
+      if 'behavior_cond' in self.npy:
+        self.npy['behavior_cond'][:] = BEHAVIOR_COND
       self.npy['M_inv'] = np.zeros((2, 3, 3), np.float32)
-      self.personality_inputs = loaded_personality_inputs(DEFAULT_SMALL, self.npy)
+      self.personality_inputs = loaded_personality_inputs(self.model_id, self.npy)
       self.prev_desire = np.zeros(8, np.float32)
       self.graph = NativeInference(model, warp, 'new_img', self.npy)
 
@@ -76,9 +84,9 @@ def driving(w, h):
       desire[0] = 0
       self.npy['desire'][:] = np.where(desire - self.prev_desire > 0.99, desire, 0)
       self.prev_desire[:] = desire
-      for name in ('traffic_convention', 'action_t'):
-        if name in inputs:
-          self.npy[name][:] = inputs[name]
+      for name, value in self.npy.items():
+        if name not in ('desire', 'M_inv') and name in inputs:
+          value[:] = inputs[name]
       for i, name in enumerate(self.vision_input_names):
         self.npy['M_inv'][i] = transforms[name]
       if timing is not None:
@@ -100,6 +108,16 @@ def driving(w, h):
         timing.mark()
       return parsed
 
-  model = Scarab()
+  model = NativeSmall()
   model.warmup()
   return model, model.receipt
+
+
+def driving(w, h):
+  selection = selected_download()
+  if selection is not None:
+    try:
+      return small(w, h, selection)
+    except Exception:
+      cloudlog.exception("selected small model load failed, using shipped Scarab")
+  return small(w, h)
