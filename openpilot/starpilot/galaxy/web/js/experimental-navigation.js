@@ -150,7 +150,7 @@ export const ExperimentalNavigationPanel = {
           </li>
           <li class="gx-card gx-step">
             <div class="gx-step__head"><span class="gx-step__num"><i class="bi bi-info-lg" aria-hidden="true"></i></span>
-              <div><h2>Route lane changes</h2><p>{{ setup.blindSpot ? 'When StarPilot asks you to move over, signal. It checks your blind spot sensors and can then start the lane change. If it does not, nudge the wheel.' : 'When StarPilot asks you to move over, check that the lane is clear, then signal. It can then start the lane change. If it does not, nudge the wheel. No blind spot sensors were found on this car, so nothing else watches that lane.' }}</p></div></div>
+              <div><h2>Route lane changes</h2><p>{{ setup.blindSpot ? 'When StarPilot asks you to move over, signal, then nudge the wheel to start the lane change. It waits while your blind spot sensors see a car.' : 'When StarPilot asks you to move over, check that the lane is clear, signal, then nudge the wheel to start the lane change. No blind spot sensors were found on this car, so nothing else watches that lane.' }} If you turned on Automatic Lane Changes, your signal starts it without a nudge.</p></div></div>
           </li>
         </ol>
       </template>
