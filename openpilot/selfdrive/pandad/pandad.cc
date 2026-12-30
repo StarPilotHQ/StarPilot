@@ -255,10 +255,11 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
       panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
     }
 
-    bool power_save_desired = !ignition_local;
-    if (((health.flags_pkt & HEALTH_FLAG_POWER_SAVE_ENABLED) != 0U) != power_save_desired) {
-      panda->set_power_saving(power_save_desired);
-    }
+    // XNOR Raven needs GTW_status before ignition or CarParams is available.
+    using Type = cereal::PandaState::PandaType;
+    const bool raven_standby = i == 0 && pandas.size() == 2 && panda->hw_type == Type::CUATRO &&
+                               pandas[1]->hw_type == Type::BLACK_PANDA;
+    panda->update_power_saving((health.flags_pkt & HEALTH_FLAG_POWER_SAVE_ENABLED) != 0U, !ignition_local, raven_standby);
 
     // set safety mode to NO_OUTPUT when car is off or we're not onroad. ELM327 is an alternative if we want to leverage athenad/connect
     bool should_close_relay = !ignition_local || !is_onroad;

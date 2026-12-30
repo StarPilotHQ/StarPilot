@@ -194,8 +194,11 @@ bool Panda::up_to_date() {
   return false;
 }
 
-void Panda::set_power_saving(bool power_saving) {
-  handle->control_write(0xe7, power_saving, 0);
+void Panda::update_power_saving(bool current, bool desired, bool standby_can1) {
+  // A reconnect can find the Cuatro already parked with the previous bus mask.
+  if (current != desired || (desired && !standby_configured && hw_type == cereal::PandaState::PandaType::CUATRO)) {
+    standby_configured = handle->control_write(0xe7, desired, standby_can1) >= 0;
+  }
 }
 
 void Panda::enable_deepsleep() {
