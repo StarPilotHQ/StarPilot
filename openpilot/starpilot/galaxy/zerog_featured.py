@@ -90,7 +90,7 @@ def refresh(root: Path, previous, allowed, fetch, approved, snapshot):
   zg.require(allowed() and not root.is_symlink(), "Park and sign in before checking the catalog.")
   deadline = time.monotonic() + 27
   remaining = 8 * 1024 * 1024
-  options = {"connection": Connection()} if fetch is zg.download else {}
+  options = {"connection": Connection(allow_cellular=True)} if fetch is zg.download else {}
 
   def get(url, limit):
     nonlocal remaining
@@ -131,6 +131,8 @@ def refresh(root: Path, previous, allowed, fetch, approved, snapshot):
         catalog = zg.read_catalog(source.copy(), index, get)
         pictures = {p["id"]: p["pictures"] for p in catalog["packages"] if p["pictures"]}
         rows.append(dict(source, spec=spec, selection=ids, index=index, pictures=pictures))
+      except zg.DownloadBlocked:
+        raise
       except ERRORS:
         failed.append(spec[1])
         if not previous:
@@ -147,5 +149,7 @@ def refresh(root: Path, previous, allowed, fetch, approved, snapshot):
     zg.save(root / CACHE, raw, allowed)
     zg.sync_dir(root)
     return sources, digest, failed
+  except zg.DownloadBlocked:
+    raise
   except ERRORS:
     raise zg.Invalid("Couldn’t refresh featured packages. Showing saved listings.") from None

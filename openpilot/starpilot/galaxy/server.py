@@ -918,7 +918,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       return delegated
 
     def zerog_request(self, payload=None):
-      from openpilot.starpilot.galaxy.zerog import Invalid, manage
+      from openpilot.starpilot.galaxy.zerog import DownloadBlocked, Invalid, manage
       identity = self.settings_session()
       if identity is None:
         self.json(401, {'error': 'Sign in to Galaxy'})
@@ -938,6 +938,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         revision_only = payload is None and urlsplit(self.path).query == "revision=1"
         result = manage(payload, allowed, vehicle, selection=lambda: vehicle_choices().owner.snapshot(), local=local, tokens=tokens,
                         revision_only=revision_only)
+      except DownloadBlocked as error:
+        self.json(409, {'error': str(error), 'code': 'zerog_network'})
       except Invalid as error:
         self.json(409, {'error': str(error)})
       except (TypeError, KeyError, ValueError, RecursionError, AttributeError, EOFError):

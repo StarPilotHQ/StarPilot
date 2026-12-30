@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -33,6 +34,44 @@ class TestZeroGStore(TestCase):
     if action:
       args.setdefault("revision", self.page()["revision"])
     return zg.manage(dict(args, action=action) if action else None, allowed, lambda: None, self.root, fetch=get)
+
+  def test_unmetered_cellular_refresh_and_install(self):
+    from openpilot.cereal import messaging
+    from openpilot.starpilot.software import zerog_policy as policy
+
+    self.enterContext(mock.patch.object(policy, "Path")).return_value.exists.return_value = True
+    state = messaging.new_message("deviceState", valid=True)
+    state.deviceState.networkType = "cell4G"
+    state.deviceState.networkMetered = False
+    self.enterContext(mock.patch.object(messaging, "sub_sock"))
+    self.enterContext(mock.patch.object(policy, "time")).monotonic.return_value = state.logMonoTime / 1e9
+    self.enterContext(mock.patch.object(messaging, "recv_one", return_value=state))
+    self.enterContext(mock.patch.object(messaging, "recv_one_or_none", return_value=state))
+    self.assertFalse(policy.Connection().allowed())
+
+    self.fetch.return_value = self.release(1)
+    self.feature(["owner/ZeroG"])
+    opener = self.enterContext(mock.patch.object(zg, "build_opener")).return_value
+    opener.open.side_effect = [BytesIO(data) for data in [*self.repository().side_effect, self.theme]]
+    source, = self.page("refreshStore", get=zg.download)["sources"]
+    args = {"id": "sample", "source": source["id"], "trust": "github.com/owner/ZeroG@" + "a" * 40 + "#sample"}
+    state.deviceState.networkMetered = True
+    with self.assertRaisesRegex(zg.DownloadBlocked, "your comma"):
+      self.page("install", get=zg.download, **args)
+    self.assertFalse(self.page()["installed"])
+    state.deviceState.networkMetered = False
+    installed, = self.page("install", get=zg.download, **args)["installed"]
+    self.assertEqual(installed["id"], "sample")
+
+  def test_connection_error_survives_catalog_refresh(self):
+    self.fetch.side_effect = zg.DownloadBlocked("Metered")
+    with self.assertRaisesRegex(zg.DownloadBlocked, "Metered"):
+      self.page("refreshStore")
+    self.fetch.side_effect = None
+    self.fetch.return_value = self.release(1)
+    self.feature(["owner/ZeroG"])
+    with self.assertRaisesRegex(zg.DownloadBlocked, "Metered"):
+      self.page("refreshStore", get=mock.Mock(side_effect=zg.DownloadBlocked("Metered")))
 
   def test_add_update_remove_without_software_update(self):
     old = self.page()

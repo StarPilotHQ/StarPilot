@@ -102,6 +102,17 @@ test("A slow reply cannot strand an update check or trigger more requests", asyn
   assert.match(vm.error, /reload/i)
 })
 
+test("A metered comma stops the batch and shows the connection warning", async t => {
+  const vm = page()
+  const error = "ZeroG downloads need an unmetered connection on your comma."
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error, code: "zerog_network" }, { status: 409 }))
+  await vm.run("refreshAll")
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(vm.error, error)
+  assert.equal(vm.state.revision, "1")
+  assert.equal(vm.busy, "")
+})
+
 test("A source error preserves the last revision and does not hide later updates", async t => {
   const vm = page()
   vm.state.sources.push({ id: "two", host: "gitlab", project: "other/ZeroG", branch: "main", packages: [] })

@@ -462,7 +462,7 @@ export const ZeroGPage = {
               if (source.default && data.featuredFailures?.length) failed.push(data.featuredFailures.join(", "))
               if (!data.parked || data.safeMode || data.damaged) return
             } catch (e) {
-              if (this.stale || e.status === 403) throw e
+              if (this.stale || e.status === 403 || e.code === "zerog_network") throw e
               failed.push(source.default ? source.name : source.project + "@" + source.branch)
             }
           }

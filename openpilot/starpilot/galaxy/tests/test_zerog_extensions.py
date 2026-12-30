@@ -452,6 +452,18 @@ def test_offline_and_metered_service(tmp_path, monkeypatch):
   assert services.read(worker.path.with_suffix(".status"))["status"] == "Waiting"
 
 
+@pytest.mark.parametrize("kind", ["wifi", "ethernet", "cell2G", "cell3G", "cell4G", "cell5G", "none", "unknown"])
+def test_package_download_networks(kind):
+  from openpilot.starpilot.software import zerog_policy as policy
+  device = Obj(networkType=kind)
+  assert not policy.unmetered(device, allow_cellular=True)
+  device.networkMetered = True
+  assert not policy.unmetered(device, allow_cellular=True)
+  device.networkMetered = False
+  assert policy.unmetered(device, allow_cellular=True) == (kind not in ("none", "unknown"))
+  assert policy.unmetered(device) == (kind in ("wifi", "ethernet"))
+
+
 def test_connection_rechecked_during_download(monkeypatch):
   client = Mock()
   monkeypatch.setattr(zg, "build_opener", client)
