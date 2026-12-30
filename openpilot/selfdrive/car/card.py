@@ -2050,7 +2050,8 @@ class Car(VehicleKeepalive):
             owner.stock_monitor = None
           else:
             if getattr(owner, "carnival_failure", None):
-              self.carnival_request = json.dumps(owner.carnival_failure)
+              snapshot = json.loads(getattr(self, "carnival_request", None) or "{}")
+              self.carnival_request = json.dumps({**snapshot, **owner.carnival_failure})
             if getattr(self, "carnival_request", None):
               try:
                 with carnival_stock_hold().open("r+") as hold:

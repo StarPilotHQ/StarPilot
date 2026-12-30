@@ -305,14 +305,16 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
             assert tick == 706
           elif scenario == "selective_rear_loss":
             assert tick == 711
-          if platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+          if platform in (CAR.KIA_CARNIVAL_HEV_4TH_GEN, CAR.KIA_CARNIVAL_2025):
             failure = startup.carnival_failure
+            assert failure["nrc"] == (0x31 if scenario == "selective_negative" else None)
+            assert 0 < failure["attempt_boot_ms"] <= now[0] // 1_000_000
             assert failure["frozen"] == (0x100 if scenario == "selective_frozen" else None)
             assert failure["expired"] == (0x100 if scenario == "selective_missing" else None)
             assert failure["conflict"] == (scenario == "selective_competing")
             assert failure["restored"] == startup.restored
             assert failure["parked"] == (scenario != "selective_shift")
-            if scenario == "selective_frozen":
+            if scenario == "selective_frozen" and platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
               from openpilot.starpilot.car.hyundai import carnival_startup, carnival_stock_hold
               monitor = startup.stock_monitor
               with patch.object(card, "state_update", return_value=(state, None)), patch.object(card, "state_publish"), \

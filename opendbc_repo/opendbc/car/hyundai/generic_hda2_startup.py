@@ -244,9 +244,10 @@ class GenericHDA2Startup(RadarHDA2Startup):
 
   def _wait_for_stock(self, ci, *, now_ns=0, expired=None):
     local = self.carnival_can
-    if local is not None and self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
+    if local is not None and self.cp.carFingerprint in (CAR.KIA_CARNIVAL_HEV_4TH_GEN, CAR.KIA_CARNIVAL_2025):
       # Preserve the rejected transaction across the onroad restart. Never use it for admission.
       self.carnival_failure = {
+        "nrc": getattr(self, "disable_nrc", None), "attempt_boot_ms": self.attempt_boot_ms,
         "response": self.disable_response, "restored": self.restored, "conflict": local.conflict,
         "frozen": local.frozen_addr, "expired": expired, "parked": ci.CS.out.standstill and ci.CS.out.gearShifter == CarState.GearShifter.park,
         "after_ack_ms": (now_ns - local.ack_ns) // 1_000_000 if local.ack_ns else None,
@@ -319,6 +320,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
     selective_failed = False
     try:
       if local is None or not local.ack_ns:
+        self.attempt_boot_ms = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
         success = self._disable(self.callbacks[0], self._send, bus=self.bus, addr=self.address,
                                 com_cont_req=self.communication_control_request())
         selective_failed = local is not None and (not success or self.disable_response != 'positive_communication_control')
