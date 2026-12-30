@@ -1,6 +1,7 @@
 """Read the active raylib backend's offscreen render targets."""
 
 import ctypes
+from collections.abc import Callable
 from functools import cache
 
 import numpy as np
@@ -24,6 +25,30 @@ def _software_readback():
 
 def software_readback() -> bool:
   return getattr(getattr(rl, "cpu", None), "software", False)
+
+
+class _Matrix(ctypes.Structure):
+  # Raylib's Matrix declares its fields row by row: m0, m4, m8, m12, m1, ...
+  _fields_ = [(f"m{column * 4 + row}", ctypes.c_float) for row in range(4) for column in range(4)]
+
+
+@cache
+def _modelview() -> Callable[[], _Matrix]:
+  function = ctypes.CDLL(native.__file__).rlGetMatrixModelview
+  function.argtypes = []
+  function.restype = _Matrix
+  return function
+
+
+def modelview_transform() -> tuple[float, float, float, float]:
+  """Return model-view scale and offset in output pixels."""
+  matrix = _modelview()()
+  return matrix.m0, matrix.m5, matrix.m12, matrix.m13
+
+
+def active_software_framebuffer() -> int:
+  """The framebuffer Raylib's software renderer draws into: 0 is its screen buffer."""
+  return _software_readback()[0]()
 
 
 def load_native_target(target: rl.RenderTexture) -> rl.Image:

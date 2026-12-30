@@ -6,6 +6,7 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,8 +37,8 @@ def cpu_mhz() -> dict[str, int]:
 
 
 class FrameLog:
-  def __init__(self, header: dict, folder: Path | None = None, clock=time.monotonic):
-    self.header, self.clock = header, clock
+  def __init__(self, header: dict, folder: Path | None = None, clock=time.monotonic, screen: Callable[[], dict] | None = None):
+    self.header, self.clock, self.screen = header, clock, screen
     self.folder = folder if folder is not None else log_directory()
     self.lines: queue.Queue = queue.Queue(maxsize=32)
     self.key = None
@@ -81,6 +82,8 @@ class FrameLog:
     onroad, alert, paced_fps = self.key
     record = {"event": "frames", "onroad": onroad, "alert": alert, "paced_fps": paced_fps, "frames": len(frames),
               "fps": round(len(frames) * 1000 / max(sum(frames), 0.001), 1), **{name: spread(values) for name, values in samples.items()}}
+    if self.screen is not None:
+      record["screen"] = self.screen()  # what the display engine does for the screen, which changes while driving
     try:
       device = sm["deviceState"]
       record |= {"cpu_percent": list(device.cpuUsagePercent), "cpu_temp_c": round(max(device.cpuTempC, default=0.0), 1),

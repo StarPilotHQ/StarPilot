@@ -7,6 +7,7 @@ import signal
 import sys
 import numpy as np
 
+from openpilot.starpilot.ui.native.renderer import SCREEN_SCALE, active_screen_layers
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.render_target import load_render_target
 import threading
@@ -270,7 +271,7 @@ class GuiApplication:
     if PC and os.getenv("SCALE") is None:
       self._scale = self._calculate_auto_scale()
     else:
-      self._scale = SCALE
+      self._scale = SCREEN_SCALE if "smaller" in active_screen_layers() and os.getenv("SCALE") is None else SCALE
 
     # Scale, then ensure dimensions are even
     self._scaled_width = int(self._width * self._scale)
@@ -384,7 +385,11 @@ class GuiApplication:
       if PC and not rl.is_window_ready():
         raise RuntimeError("Desktop UI window could not open; check the active monitor/display session")
 
-      needs_render_texture = self._scale != 1.0 or BURN_IN_MODE or RECORD
+      if not PC and self._scale != 1.0 and rl.get_screen_width() != self._scaled_width:
+        # The display won't enlarge a smaller picture, so Raylib opened at the panel's own size.
+        self._scale = self._mouse._scale = 1.0
+        self._scaled_width, self._scaled_height = self._width, self._height
+      needs_render_texture = (PC and self._scale != 1.0) or BURN_IN_MODE or RECORD
       if self._scale != 1.0:
         rl.set_mouse_scale(1 / self._scale, 1 / self._scale)
       if needs_render_texture:

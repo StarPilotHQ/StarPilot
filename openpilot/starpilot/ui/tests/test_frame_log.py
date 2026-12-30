@@ -93,3 +93,14 @@ def test_missing_messages_and_an_unwritable_folder_do_not_reach_the_ui(tmp_path)
     log.frame(app, {}, onroad=True, alert=False)
     log.frame(app, {}, onroad=True, alert=False)
   assert not (tmp_path / "file" / "logs").exists()
+
+
+def test_a_window_says_what_the_display_did_for_the_screen(tmp_path):
+  log, app, now = recorder(tmp_path)
+  states = [{"camera_layer": True}, {"camera_layer": False}]
+  log.screen = lambda: states.pop(0)
+  drive(log, app, now, 20)
+  drive(log, app, now, 20, alert=True)
+  log.screen_off(SM)
+  _start, first, second = log.flush()
+  assert first["screen"] == {"camera_layer": True} and second["screen"] == {"camera_layer": False}

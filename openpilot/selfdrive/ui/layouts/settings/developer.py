@@ -1,11 +1,13 @@
 from collections.abc import Callable
 
+from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, LABEL as HOLD_LABEL, DESCRIPTION as HOLD_DESCRIPTION
 from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
 from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
 from opendbc.car.volkswagen.meb_modes import MEB_CARS, settings_capable as meb_settings_capable
 from openpilot.starpilot.car.volkswagen.preferences import stock_long_requested
+from openpilot.starpilot.ui.native.renderer import SCREEN_DEVICES, SCREEN_KEY
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -36,6 +38,10 @@ DESCRIPTIONS = {
   'cellular_disabled': tr_noop(
     "Hang up cellular data and don't redial. The modem stays registered and the SIM is untouched. " +
     "Remote access over cellular data is unavailable while this is enabled."
+  ),
+  'screen_layers': tr_noop(
+    "Let the display enlarge the screen and show the road camera, so the processor has less to draw. " +
+    "Text is slightly softer. Applies after a device restart."
   ),
 }
 
@@ -121,6 +127,15 @@ class DeveloperLayout(Widget):
       callback=self._on_cellular_disabled,
     )
 
+    self._screen_layers_toggle = toggle_item(
+      lambda: tr("Faster Screen Drawing"),
+      description=lambda: tr(DESCRIPTIONS["screen_layers"]),
+      initial_state=self._params.get(SCREEN_KEY, return_default=True),
+      callback=self._on_screen_layers,
+      enabled=ui_state.is_offroad,
+    )
+    self._screen_layers_toggle.set_visible(HARDWARE.get_device_type() in SCREEN_DEVICES)
+
     self._scroller = Scroller([
       button_item("Arabesque", lambda: tr("OPEN"), callback=on_open_arabesque,
                   enabled=lambda: on_open_arabesque is not None and arabesque_available()),
@@ -133,6 +148,7 @@ class DeveloperLayout(Widget):
       self._alpha_long_toggle,
       self._always_hold_toggle,
       self._ui_debug_toggle,
+      self._screen_layers_toggle,
       self._cellular_disabled_toggle,
     ], line_separator=True, spacing=0)
 
@@ -189,6 +205,12 @@ class DeveloperLayout(Widget):
       value = (not stock_long_requested(self._params) if key == "AlphaLongitudinalEnabled" and meb_settings_capable(ui_state.CP)
                else self._params.get_bool(key))
       item.action_item.set_state(value)
+    self._screen_layers_toggle.action_item.set_state(self._params.get(SCREEN_KEY, return_default=True))
+
+  def _on_screen_layers(self, state: bool):
+    if ui_state.is_offroad():
+      self._params.put_bool(SCREEN_KEY, state, block=True)
+    self._screen_layers_toggle.action_item.set_state(self._params.get(SCREEN_KEY, return_default=True))
 
   def _on_always_hold(self, state: bool):
     if ui_state.is_offroad():

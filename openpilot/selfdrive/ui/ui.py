@@ -7,12 +7,17 @@ from openpilot.cereal import log, messaging
 from openpilot.common.hardware import COMMA_HARDWARE, HARDWARE
 from openpilot.common.time_helpers import refresh_local_timezone
 from openpilot.common.realtime import Priority, config_realtime_process, drop_realtime, set_core_affinity
+from openpilot.starpilot.ui.native.renderer import use_screen_layers
+
+use_screen_layers(HARDWARE.get_device_type() if COMMA_HARDWARE else "")  # before anything imports Raylib
+
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.starpilot.ui import software_fills
 from openpilot.starpilot.ui.frame_log import FrameLog
+from openpilot.starpilot.ui.native.screen_layers import install as install_screen_layers
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.startup import select_ui
@@ -69,6 +74,7 @@ def main():
   if BIG_UI and getattr(getattr(rl, "cpu", None), "software", False):
     software_fills.install(rl)
   gui_app.init_window("UI")
+  screen_layers = install_screen_layers()
   if star_ui:
     from openpilot.starpilot.ui.runtime_app import StarMainLayout, StarMiciMainLayout
     from openpilot.starpilot.ui.layout_preview_runtime import LayoutPreviewRuntime
@@ -111,7 +117,7 @@ def main():
     "commit": ui_state.params.get("GitCommit"), "branch": ui_state.params.get("GitBranch"), "agnos": HARDWARE.get_os_version(),
     "device": HARDWARE.get_device_type(), "cpu_drawing": bool(getattr(getattr(rl, "cpu", None), "software", False)),
     "width": gui_app.width, "height": gui_app.height, "target_fps": gui_app.target_fps, "cores": sorted(cores),
-  })
+  }, screen=None if screen_layers is None else screen_layers.state)
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None

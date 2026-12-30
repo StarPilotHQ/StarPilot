@@ -379,6 +379,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UnlockDoors", {PERSISTENT, BOOL, "0"}},
     {"ShowDebugInfo", {PERSISTENT, BOOL}},
     {"DeveloperSidebar", {PERSISTENT, BOOL, "0"}},
+    {"ScreenLayers", {PERSISTENT, BOOL, "1"}},
     {"ShowBrakeStatus", {PERSISTENT, BOOL, "0"}},
     {"BrakeLightVehicles", {PERSISTENT, BYTES}},
     {"WheelBrakeLights", {PERSISTENT, BOOL, "0"}},

@@ -45,6 +45,7 @@ bin/
 *.os-*
 *.so
 !openpilot/tools/replay/libmedia_mux.so
+!openpilot/starpilot/ui/native/screen/*.so
 !openpilot/starpilot/soloist/pulseaudio/lib/*.so
 !openpilot/starpilot/soloist/pulseaudio/modules/*.so
 *.a

@@ -1,5 +1,6 @@
 import platform
 import time
+from collections.abc import Callable
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 
@@ -80,6 +81,9 @@ TEXTURE_FRAGMENT_SHADER = VERSION + """
     fragColor = vec4(rgb, 1.0);
   }
   """
+
+
+VIDEO_SINK: Callable[..., bool] | None = None  # shows a frame without drawing it, when it can (native/screen_layers.py)
 
 
 class CameraView(Widget):
@@ -268,6 +272,10 @@ class CameraView(Widget):
       if frame.uv_offset < stride * height or len(data) < frame.uv_offset + stride * (height // 2):
         return
       curve, saturation = self._frame_color()
+      if VIDEO_SINK is not None and self._stream_type in ROAD_STREAMS and \
+          VIDEO_SINK(frame, src_rect, dst_rect, curve, round(saturation * 256), True):
+        self._texture_needs_update = False
+        return
       rl.cpu.target_raylib()
       rl.cpu.nv12(data, frame.uv_offset, stride, frame.width, height, dst_rect,
                   src_rect.width < 0, curve, round(saturation * 256), self._texture_needs_update)
