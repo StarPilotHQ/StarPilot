@@ -292,6 +292,7 @@ enum class SafetyModel_95551e5b1edaf451: uint16_t {
   MG,
   TESLA_PREAP,
   LEAPMOTOR,
+  GWM,
 };
 CAPNP_DECLARE_ENUM(SafetyModel, 95551e5b1edaf451);
 CAPNP_DECLARE_SCHEMA(d661512be2def77f);
