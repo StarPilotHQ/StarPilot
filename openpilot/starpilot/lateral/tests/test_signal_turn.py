@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.starpilot.lateral.lane_change_preferences import KEY, LaneChangePolicy, to_value
 from openpilot.starpilot.lateral.lane_change_smoothing import LaneChangeSmoother, limit_rate
-from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence, forecast_turn, slowing_signal
+from openpilot.starpilot.lateral.signal_turn import CONFIRM_NS, SignalTurnEvidence, forecast_turn, slowing_signal
 from openpilot.starpilot.lateral.turn_initiation_preferences import KEY as TURN_INITIATION_KEY
 from openpilot.starpilot.navigation.intent import TurnIntent
 
@@ -326,3 +326,31 @@ def test_rolling_signal_needs_a_matching_moving_path(tmp_path, direction, held, 
       selected = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False, stop_ahead=held)
     assert selected == (turn if tick == 3 and gate == 'clear' else log.Desire.none)
     owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=now + OFFSET, valid=gate != 'stale', enabled=True)
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+@pytest.mark.parametrize('block', [None, 'edge', 'lane', 'opposite', 'stop', 'weak', 'brake', 'pressed', 'pending', 'gap'])
+def test_rolling_approach_needs_continuous_evidence_and_strong_final_frame(direction, block):
+  owner = SignalTurnEvidence()
+  desire = log.Desire.turnLeft if direction < 0 else log.Desire.turnRight
+
+  def approach(sm, model):
+    car = sm['carState']
+    car.vEgo = 7.5
+    car.brakePressed = block == 'brake'
+    car.steeringPressed = block == 'pressed'
+    model.position.x = [float(i) for i in range(33)]
+    model.position.y = [direction * (.001 if block != 'opposite' else -.001) * i**2 for i in range(33)]
+    model.velocity.x = [7.5] * 32 + [0. if block == 'stop' else 7.]
+    model.laneLineProbs = [.6 if block == 'lane' else .01] * 4
+    edge = model.init('roadEdges', 2)[int(direction > 0)]
+    edge.y = [direction * (5. + (.0 if block == 'edge' else .1) * i) for i in range(33)]
+    if sm.logMonoTime['modelV2'] < BASE + CONFIRM_NS or block == 'weak':
+      model.meta.desirePrediction = forecast(desire, .65)[:8] + forecast(desire, .55)[8:]
+    if block == 'pending':
+      model.meta.laneChangeState = log.LaneChangeState.preLaneChange
+
+  assert not observe(owner, 0, direction, approach)[0]
+  if block != 'gap':
+    assert not observe(owner, 1, direction, approach)[0]
+  assert observe(owner, 2, direction, approach)[0] == (block is None)

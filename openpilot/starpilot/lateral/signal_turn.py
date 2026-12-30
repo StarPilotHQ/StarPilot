@@ -47,11 +47,29 @@ def rolling_path_speed(model, direction: int) -> float:
   return 0.
 
 
+def rolling_approach(car, model, side: int) -> bool:
+  # A widening unmarked approach can corroborate a forecast, never create one.
+  if not (3. <= car.vEgo < 20 * CV.MPH_TO_MS and car.aEgo <= SLOWING_ACCEL and
+          not (car.steeringPressed or car.steeringDisengage or car.brakePressed)):
+    return False
+  if len(model.roadEdges) != 2 or len(model.laneLineProbs) != 4:
+    return False
+  edge = model.roadEdges[int(side > 0)].y
+  lines = (0, 1) if side < 0 else (2, 3)
+  return (all(0 <= model.laneLineProbs[i] < .2 for i in lines) and
+          len(edge) == 33 and 0. < side * edge[0] < side * edge[10] < side * edge[14] < math.inf and
+          side * (edge[14] - edge[0]) >= 1. and
+          len(model.velocity.x) == 33 and all(math.isfinite(v) and v > 3. for v in model.velocity.x) and
+          len(model.position.x) == 33 and _plan_positions_are_finite(model) and get_plan_reach(model) >= 7. and
+          side * model.position.y[-1] > 0 and side * _plan_dual_probe(model, 4., 7.) > 0)
+
+
 class SignalTurnEvidence:
   def __init__(self):
     self.reset()
 
   def reset(self):
+    self.approach_ns = self.approach_frames = 0
     self.key = None
     self.since_ns = self.model_ns = self.eof_ns = 0
     self.ready = False
@@ -105,7 +123,7 @@ class SignalTurnEvidence:
           self.reset()
           return False
       # Forecasts, rather than desireState, avoid reusing an injected desire as evidence.
-      if any(prediction[offset + direction] < .6 or prediction[offset + opposite] > .2 or
+      if any(prediction[offset + opposite] > .2 or
              prediction[offset + int(log.Desire.laneChangeLeft)] + prediction[offset + int(log.Desire.laneChangeRight)] > .2
              for offset in (0, 8, 16)):
         self.reset()
@@ -120,11 +138,26 @@ class SignalTurnEvidence:
         self.key, self.since_ns = key, model_ns
       if model_ns > self.model_ns:
         self.model_ns, self.eof_ns = model_ns, int(model.timestampEof)
-        self.ready = model_ns - self.since_ns >= CONFIRM_NS
+        # Count sustained near-term agreement while the farther horizons catch up.
+        # Only a full-strength forecast may issue a hint or cancel a lane change.
+        strong = min(prediction[direction], prediction[8 + direction], prediction[16 + direction]) >= .6
+        if not strong:
+          self.since_ns = 0
+        elif not self.since_ns:
+          self.since_ns = model_ns
+        self.ready = strong and model_ns - self.since_ns >= CONFIRM_NS
+        if (not self.ready and state == log.LaneChangeState.off and prediction[direction] >= .6 and
+            min(prediction[8 + direction], prediction[16 + direction]) > FORECAST_TURN_PROB and
+            rolling_approach(sm['carState'], model, key[1])):
+          self.approach_ns = self.approach_ns or model_ns
+          self.approach_frames += 1
+          self.ready = strong and self.approach_frames >= 3 and model_ns - self.approach_ns >= CONFIRM_NS
+        else:
+          self.approach_ns = self.approach_frames = 0
         rolling = self.ready and state == log.LaneChangeState.off and 1. < sm['carState'].vEgo < 3.
         self.path_speed = rolling_path_speed(model, key[1]) if rolling else 0.
       # A low-speed forecast can support a turn hint without overriding a pending lane change.
       return sm['carState'].aEgo <= -.5 and self.current(sm, now_ns, now_boot_ns=now_boot_ns)
-    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
       self.reset()
       return False
