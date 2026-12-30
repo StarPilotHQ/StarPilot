@@ -17,6 +17,7 @@ from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY, CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.pid import PIDController
 from openpilot.starpilot.lateral.torque_shaping import (
+  predicted_setpoint,
   INTERP_SPEEDS,
   KP_INTERP,
   KI,
@@ -359,7 +360,7 @@ class GenesisG70TorquePolicy:
     raw_lateral_jerk = float(clip_float64(raw_lateral_jerk, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
     desired_lateral_jerk = float(clip_float64(self.jerk_filter.update(raw_lateral_jerk), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP))
     gravity_adjusted_future_lateral_accel = future_desired_lateral_accel - roll_compensation
-    setpoint = expected_lateral_accel + desired_lateral_jerk * lat_delay
+    setpoint = predicted_setpoint(CS, expected_lateral_accel, future_desired_lateral_accel, desired_lateral_jerk, lat_delay)
     desired_lateral_accel_magnitude_rate = (abs(setpoint) - abs(self.prev_desired_lateral_accel)) / self.dt
     unwind_detected = desired_lateral_accel_magnitude_rate < UNWIND_D_DES_THRESHOLD and abs(setpoint) < UNWIND_LAT_ACCEL_NEAR_ZERO
     self.prev_desired_lateral_accel = setpoint

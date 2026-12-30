@@ -11,6 +11,7 @@ from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from openpilot.common.constants import CV
 from openpilot.common.scalar_clip import clip_scalar
 from openpilot.starpilot.lateral.torque_shaping import (
+  predicted_setpoint,
   KP_INTERP,
   KI,
   LAT_ACCEL_REQUEST_BUFFER_SECONDS,
@@ -881,7 +882,7 @@ class Ioniq6TorquePolicy:
     raw_lateral_jerk = clip_scalar(raw_lateral_jerk, -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP)
     desired_lateral_jerk = clip_scalar(self.jerk_filter.update(raw_lateral_jerk), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP)
     gravity_adjusted_future_lateral_accel = future_desired_lateral_accel - roll_compensation
-    setpoint = expected_lateral_accel + desired_lateral_jerk * lat_delay
+    setpoint = predicted_setpoint(CS, expected_lateral_accel, future_desired_lateral_accel, desired_lateral_jerk, lat_delay)
     desired_lateral_accel_magnitude_rate = (abs(setpoint) - abs(self.prev_desired_lateral_accel)) / self.dt
     unwind_detected = desired_lateral_accel_magnitude_rate < UNWIND_D_DES_THRESHOLD and abs(setpoint) < UNWIND_LAT_ACCEL_NEAR_ZERO
     self.prev_desired_lateral_accel = setpoint

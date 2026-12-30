@@ -38,6 +38,18 @@ CENTER_CHATTER_JERK_DEADZONE_LAT_ACCEL_BP = [0.0, 0.18, 0.35]
 CENTER_CHATTER_JERK_DEADZONE_LAT_ACCEL_V = [1.0, 1.0, 0.0]
 
 
+def predicted_setpoint(cs, expected, future, jerk, delay):
+  setpoint = expected + jerk * delay
+  # Ease prediction only once delayed and current demand agree on a highway bend.
+  if cs.vEgo > 23.0 and expected * future > 0.0 and not cs.steeringPressed:
+    if getattr(cs, "leftBlinker", True) or getattr(cs, "rightBlinker", True):
+      return setpoint
+    demand = min(abs(expected), abs(future))
+    blend = max(0.0, min(1.0, (cs.vEgo - 23.0) / 3.0, (demand - 0.18) / 0.16, (1.25 - demand) / 0.4))
+    setpoint -= 0.5 * blend * jerk * delay
+  return setpoint
+
+
 def is_unwinding(previous: float, current: float, dt: float) -> bool:
   return abs(current) < UNWIND_LAT_ACCEL_NEAR_ZERO and (abs(current) - abs(previous)) / dt < UNWIND_D_DES_THRESHOLD
 

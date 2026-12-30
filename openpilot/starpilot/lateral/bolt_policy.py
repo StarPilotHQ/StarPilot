@@ -19,6 +19,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.pid import PIDController
 from openpilot.starpilot.lateral import bolt_shaping as shaping
 from openpilot.starpilot.lateral.torque_shaping import (
+  predicted_setpoint,
   FF_ROLL_OFFSET_FADE_BP,
   FF_ROLL_OFFSET_FADE_V,
   JERK_GAIN,
@@ -130,7 +131,7 @@ class BoltTorquePolicy:
     self.curvature_buffer.append(curvature)
     raw_jerk = clip_float64((future - expected) / max(delay, self.dt), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP)
     jerk = clip_float64(self.jerk_filter.update(raw_jerk), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP)
-    setpoint = expected + jerk * delay
+    setpoint = predicted_setpoint(cs, expected, future, jerk, delay)
     unwind = is_unwinding(self.previous_setpoint, setpoint, self.dt)
     self.previous_setpoint = setpoint
     rate = clip_float64(self.measurement_filter.update((measurement - self.previous_measurement) / self.dt), -MAX_LAT_JERK_UP, MAX_LAT_JERK_UP)
