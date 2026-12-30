@@ -143,6 +143,34 @@ class TestZeroGStore(TestCase):
     return mock.Mock(side_effect=[zg.encode({"default_branch": "main"}), zg.encode({"commit": {"sha": commit * 40}}),
                                   zg.encode({"name": name, "format": 1, "modules": [self.pkg, dict(self.pkg, id="other"), *extra]})])
 
+  def test_support_rows_exclude_secrets_disabled_and_tracking_only(self):
+    self.root.mkdir(exist_ok=True)
+    item = {"id": "addon", "name": "private", "version": "1.0.0", "enabled": True, "source": "private", "kind": "Port",
+            "settingValues": {"url": "secret"}, "discord": "private"}
+    state = self.root / "state.json"
+    state.write_bytes(zg.encode({"installed": [item, dict(item, enabled=False), dict(item, kind="Source")], "sources": [], "active": {}}))
+    self.assertEqual(zg.support_rows(self.root), [{"label": "addon", "value": "v1.0.0 · enabled"}])
+    state.write_bytes(b"{")
+    self.assertEqual(zg.support_rows(self.root)[0]["value"], "Unavailable")
+    (self.root / "safe-mode").touch()
+    self.assertEqual(zg.support_rows(self.root)[0]["value"], "ZeroG safe mode")
+
+  def test_author_contact_is_optional_listing_metadata(self):
+    index = {"name": "List", "format": 1, "modules": [self.pkg], "discord": {"sample": "dev.name_1", "other": "other"},
+             "issues": {"sample": True, "other": True}}
+    selected = featured.selected_index(index, {"sample"})
+    self.assertEqual(selected["discord"], {"sample": "dev.name_1"})
+    package, = zg.parse_catalog(self.source.copy(), selected)["packages"]
+    self.assertEqual(package["discord"], "dev.name_1")
+    self.assertTrue(package["issues"])
+    self.assertEqual(selected["issues"], {"sample": True})
+    selected["issues"]["sample"] = "https://invalid"
+    self.assertNotIn("issues", zg.parse_catalog(self.source.copy(), selected)["packages"][0])
+    self.assertEqual(package["manifest"], zg.digest(zg.encode(self.pkg)))
+    for contact in (None, [], "@handle", "dev..name", "x", "z" * 33, "https://invalid", "<@123>"):
+      selected["discord"]["sample"] = contact
+      self.assertNotIn("discord", zg.parse_catalog(self.source.copy(), selected)["packages"][0])
+
   def test_whitelist_syntax(self):
     self.feature(["someone/ZeroG", "gitlab:group/team/ports@beta"],
                  ["someone/ignored", "developer/one", "developer/ZeroG#two", "owner/repo/one", "https://gitlab.com/org/other#addon"])

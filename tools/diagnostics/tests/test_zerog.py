@@ -41,6 +41,33 @@ PORT = {"id": "test", "kind": "Port", "enabled": True, "running": True, "system"
         "pythonModules": {"openpilot.helper": "added", "openpilot.selfdrive.controls.controlsd": "modified"}}
 
 
+def test_speed_proposals_survive_qlog_and_require_a_unique_running_package(tmp_path):
+  import logging
+  from openpilot.common.logging_extra import SwagFormatter
+  from openpilot.common.swaglog import cloudlog
+  from openpilot.system.logmessaged import keep_in_qlog
+
+  module = dict(PORT, slot="a" * 64, manifest="b" * 64, source="c" * 20)
+  msg = {"event": "zerog.speed.v1", "manifest": module["manifest"], "beforeMps": 10., "limitMps": 7.}
+  record = logging.LogRecord("test", logging.INFO, __file__, 1, msg, (), None)
+  payload = SwagFormatter(cloudlog).format(record)
+  assert keep_in_qlog(logging.INFO, payload)
+  assert keep_in_qlog(logging.ERROR, "unrelated")
+  assert not keep_in_qlog(logging.INFO, "unrelated " + payload)
+  snapshot = header([module], runningSlot=module["slot"])
+  event = log.Event.new_message(valid=True, logMonoTime=123, errorLogMessage=payload)
+  duplicate = log.Event.new_message(valid=True, logMonoTime=123, logMessage=payload)
+  path = str(tmp_path / "qlog.zst")
+  save_log(path, [msg.as_reader() for msg in (snapshot, duplicate, event)])
+  assert zerog.analyze(LogReader(path))["navigationSpeedProposals"] == [
+    {"logMonoTime": 123, "id": "test", "source": module["source"], "beforeMps": 10., "limitMps": 7.}]
+  assert longitudinal.analyze(LogReader(path))["zeroG"]["navigationSpeedProposals"][0]["limitMps"] == 7.
+  for rows in ([], [module, module], [dict(module, running=False)], [dict(module, manifest="e" * 64)]):
+    assert not zerog.analyze([header(rows, runningSlot=module["slot"]), event])["navigationSpeedProposals"]
+  for value in ("", '"zerog.speed.v1"', json.dumps({"msg": dict(msg, limitMps=12)}), json.dumps({"msg": dict(msg, limitMps="x")})):
+    assert not zerog.analyze([snapshot, log.Event.new_message(valid=True, errorLogMessage=value)])["navigationSpeedProposals"]
+
+
 def test_segments_and_measured_process_scope(capsys):
   with TemporaryDirectory() as directory:
     paths = [str(Path(directory) / name) for name in ("qlog.zst", "rlog.zst")]

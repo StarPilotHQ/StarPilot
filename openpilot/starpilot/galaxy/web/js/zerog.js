@@ -154,6 +154,13 @@ export const ZeroGPage = {
       })
     },
     currentSource() { return this.sourceById.get(this.current?.source) },
+    supportLink() {
+      const { host, project } = this.currentSource || {}
+      if (!project || !["github", "gitlab"].includes(host)) return ""
+      const repo = "https://" + host + ".com/" + project.split("/").map(encodeURIComponent).join("/")
+      if (!this.current.issues) return repo
+      return repo + (host === "github" ? "/issues" : "/-/issues")
+    },
     queuedKeys() { return new Set(this.queue.map(item => this.key(item))) },
     eligibleUpdates() {
       return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.available(p) && !p.providerRevision)
@@ -623,6 +630,12 @@ export const ZeroGPage = {
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <p>{{current.description}}</p>
+          <div v-if="supportLink || current.discord" class="zg-row zg-wrap">
+            <strong>Module support</strong>
+            <span v-if="current.discord">Developer’s Discord · @{{current.discord}}</span>
+            <a v-if="supportLink" class="gx-link" :href="supportLink" target="_blank" rel="noopener noreferrer">{{current.issues ? 'Project issues' : 'Project page'}} ↗</a>
+          </div>
+          <p v-if="installed(current)" class="gx-note">If the issue goes away with this module disabled, tell the developer what happened. Include the installed version (v{{installed(current).version}}) and StarPilot {{state.starpilotVersion}}. Keep private logs out of public issues.</p>
           <div v-if="current.categories?.length" class="zg-categories" aria-label="Package categories" role="group">
             <button v-for="name in current.categories" :key="name" @click="open('Browse'); chooseCategory(name)">Browse {{name}}</button>
           </div>
@@ -734,6 +747,7 @@ export const ZeroGPage = {
           <button :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
         <template v-if="tab==='Browse' && packages.length">
+          <p class="gx-note">We check featured packages for signs of malicious code before listing them. Updates can change what they do. Only install what you trust. StarPilot isn’t responsible for third-party modules.</p>
           <div class="zg-search" @input="limit=pageSize">
             <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages" aria-label="Search packages, authors or vehicles"></label>
             <select v-model="filter" aria-label="Package type"><option value="All">All types</option><option v-for="t in types" :key="t">{{t}}</option></select>
@@ -822,6 +836,7 @@ export const ZeroGPage = {
           <GxNotice tone="warn" title="Do you trust this owner?">Anyone can publish a module or copy an author’s name. Check the repo and the changes. A malicious module could contain malware or put your vehicle at risk. StarPilot isn’t responsible for what you install.</GxNotice>
           <GxNotice v-if="part.extension" tone="danger" title="Extension access">
             {{accessLabel(part.extension)}}. Code can read device data and affect your vehicle. These declarations are not a sandbox.
+            <strong v-if="part.extension.bindings?.['navigation.speed']">This module can lower your speed unexpectedly, even for a turn you don’t take. Check its settings before driving.</strong>
           </GxNotice>
           <GxNotice v-if="part.hooks" tone="danger" title="Runtime hooks">This code runs inside StarPilot with access to your device and vehicle functions. Only install it if you trust the owner and have reviewed the code.</GxNotice>
           <GxNotice v-if="part.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>

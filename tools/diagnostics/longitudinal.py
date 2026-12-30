@@ -64,7 +64,7 @@ def analyze(messages, *, max_gap_s=0.25, context_age_s=0.5):
       service = message.which()
     except (AttributeError, RuntimeError):
       continue
-    if service in ("initData", "managerState", "procLog"):
+    if service in ("initData", "managerState", "procLog", "errorLogMessage"):
       zerog.add(message)
     if service not in SERVICES:
       continue

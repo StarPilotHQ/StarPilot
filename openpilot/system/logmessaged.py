@@ -9,6 +9,11 @@ from openpilot.common.hardware.hw import Paths
 from openpilot.common.swaglog import SWAGLOG_MAX_SIZE, cloudlog, get_file_handler
 
 
+def keep_in_qlog(level: int, record: str) -> bool:
+  # Retain sampled ZeroG ceiling changes on the existing qlog transport, preserving INFO severity.
+  return level >= 40 or (level == 20 and record.startswith('{"msg": {"event": "zerog.speed.v1",'))
+
+
 def main() -> NoReturn:
   log_handler = get_file_handler()
   log_handler.setFormatter(SwagLogFileFormatter(None))
@@ -51,7 +56,7 @@ def main() -> NoReturn:
       msg = messaging.new_message(None, valid=True, logMessage=record)
       log_message_sock.send(msg.to_bytes())
 
-      if level >= 40:  # logging.ERROR
+      if keep_in_qlog(level, record):
         msg = messaging.new_message(None, valid=True, errorLogMessage=record)
         error_log_message_sock.send(msg.to_bytes())
   finally:

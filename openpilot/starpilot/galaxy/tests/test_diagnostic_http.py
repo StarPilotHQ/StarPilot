@@ -163,6 +163,10 @@ class DiagnosticHTTPTest(unittest.TestCase):
     self.assertNotIn('private', json.dumps(result))
     self.assertEqual(gateway.views, {})
     self.assertEqual(gateway.intents, {})
+    from unittest.mock import patch
+    modules = [{"label": "some-module", "value": "v1.0.0 · enabled"}]
+    with patch("openpilot.starpilot.galaxy.zerog.support_rows", return_value=modules):
+      self.assertEqual(gateway.diagnostics()["sections"][0], {"title": "ZeroG", "rows": modules})
 
 
 if __name__ == '__main__':

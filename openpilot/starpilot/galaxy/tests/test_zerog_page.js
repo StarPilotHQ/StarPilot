@@ -11,6 +11,22 @@ function page() {
   return vm
 }
 
+test("Module support uses the source host and repo, never an author-supplied URL", () => {
+  const vm = page()
+  const source = vm.state.sources[0]
+  source.packages = [{ id: "demo", name: "Demo", author: "unknown", vehicles: [], url: "https://invalid/", kind: "Theme" }]
+  vm.selected = vm.key(vm.packages[0])
+  assert.equal(vm.supportLink, "https://github.com/owner/ZeroG")
+  source.packages[0].issues = true
+  assert.equal(vm.supportLink, "https://github.com/owner/ZeroG/issues")
+  Object.assign(source, { host: "gitlab", project: "group/team/modules" })
+  assert.equal(vm.supportLink, "https://gitlab.com/group/team/modules/-/issues")
+  source.host = "local"
+  assert.equal(vm.supportLink, "")
+  vm.selected = ""
+  assert.equal(vm.supportLink, "")
+})
+
 test("Confirm adds the exact repository and branch shown during review", async () => {
   const vm = page()
   const source = { host: "github", project: "owner/custom-repo", branch: "release/one", commit: "a".repeat(40) }

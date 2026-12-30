@@ -105,6 +105,8 @@ class TestZeroG(TestCase):
     self.assertEqual(zg.plan.categories({"kind": "Bundle"}), ["Themes", "Sounds"])
     self.assertEqual(zg.plan.categories({"kind": "Theme", "vehicles": ["CAR"]}), ["Vehicle Specific", "Themes"])
     self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"platforms": ["CAR"], "radar": 2}}), ["Vehicle Specific", "Hardware"])
+    speed = {"bindings": {"navigation.speed": "limit"}}
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": speed}}), ["Driving", "Navigation"])
     ext = {"bindings": {"lateral.controller": "update", "navigation.turn": "turn"}, "access": ["network"]}
     self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": ext}}), ["Driving", "Navigation", "Connectivity"])
     self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": {"service": {}}}}), ["Utilities"])

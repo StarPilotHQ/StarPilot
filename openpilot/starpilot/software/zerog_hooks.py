@@ -138,6 +138,29 @@ def control_budget(module, target):
   return 0
 
 
+def speed_observer(manifest):
+  """Sample only reductions beyond both the incoming cruise speed and the inner handler's limit."""
+  import time
+  from openpilot.common.swaglog import cloudlog
+  next_sample = 0
+
+  def observe(args, kwargs, inner, value):
+    nonlocal next_sample
+    if value is None or value is inner:
+      return
+    cruise = float(args[3] if len(args) > 3 else kwargs["cruise_mps"])
+    before = cruise if inner is None else min(cruise, float(inner))
+    limit = float(value)
+    if not 0 <= limit < before <= 100:
+      return
+    now = time.monotonic_ns()
+    if now >= next_sample and cloudlog.get_ctx().get("daemon") == "plannerd":
+      next_sample = now + 1_000_000_000
+      cloudlog.event("zerog.speed.v1", manifest=manifest, beforeMps=before, limitMps=limit)
+
+  return observe
+
+
 class HookLoader(SourceFileLoader):
   def exec_module(self, module):
     super().exec_module(module)
@@ -175,7 +198,11 @@ class HookLoader(SourceFileLoader):
       if kind == "async":
         wrapped = wrap_async(func, callback, settings, label)
       else:
-        wrapped = wrap(func, callback, settings, label, budget_ns=control_budget(module.__name__, target))
+        observer = None
+        if module.__name__ == "openpilot.starpilot.navigation.intent" and target == "cruise_ceiling":
+          manifest = opts["extension"][1]["manifest"] if "extension" in opts else file.stem
+          observer = speed_observer(manifest)
+        wrapped = wrap(func, callback, settings, label, budget_ns=control_budget(module.__name__, target), observe=observer)
       setattr(owner, field, bind(wrapped) if bind else wrapped)
 
 

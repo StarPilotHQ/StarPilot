@@ -53,8 +53,9 @@ def selected_index(index, wanted):
       groups.append({"format": group["format"], "modules": modules})
   if groups:
     result = {"name": index["name"], **groups[0], "editions": groups[1:]}
-    if isinstance(index.get("categories"), dict):
-      result["categories"] = {key: labels for key, labels in index["categories"].items() if key in wanted}
+    for field in ("categories", "discord", "issues"):
+      if isinstance(index.get(field), dict):
+        result[field] = {key: value for key, value in index[field].items() if key in wanted}
     return result
   return None
 

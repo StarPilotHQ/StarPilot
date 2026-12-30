@@ -112,6 +112,23 @@ class Segment:
     self.managed = {}
     self.samples = 0
     self.owners = {}
+    self.speed_limits = []
+
+  def record_speed_limit(self, event):
+    # The priority stream is present in both logs. Avoid counting the rlog's logMessage copy twice.
+    if not self.owners or len(self.speed_limits) >= 4096 or '"zerog.speed.v1"' not in event.errorLogMessage:
+      return
+    try:
+      msg = json.loads(event.errorLogMessage)["msg"]
+      if msg["event"] != "zerog.speed.v1":
+        return
+      owner = self.owners.get((self.info["runningSlot"], msg["manifest"]))
+      before, limit = msg["beforeMps"], msg["limitMps"]
+      if owner and type(before) in (float, int) and type(limit) in (float, int) and 0 <= limit < before <= 100:
+        self.speed_limits.append({"logMonoTime": event.logMonoTime, "id": owner[0], "source": owner[1],
+                                  "beforeMps": before, "limitMps": limit})
+    except (ValueError, KeyError, TypeError, RecursionError):
+      return
 
   def identify(self, proc):
     args = proc.cmdline
@@ -134,6 +151,8 @@ class Segment:
       self.headers += 1
       self.info = header(event.initData)
       self.owners = process_owners(self.info) if self.headers == 1 else {}
+    elif kind == "errorLogMessage" and event.valid:
+      self.record_speed_limit(event)
     elif kind == "managerState" and event.valid:
       self.managed = {p.pid: p.name for p in event.managerState.processes if p.running and p.pid > 0}
     elif kind == "procLog" and event.valid:
@@ -175,6 +194,7 @@ class Segment:
       elapsed = value["observedSeconds"]
       rows.append({**value, "meanCpuPercentOneCore": 100 * value["cpuSeconds"] / elapsed if elapsed else None})
     return {"snapshot": info, "holdStockTuning": bool(reasons), "reasons": reasons, "procLogSamples": self.samples,
+            "navigationSpeedProposals": self.speed_limits if info else [],
             "processes": rows, "moduleResources": [resources(m, rows, info.get("safeMode")) for m in info["modules"]] if info else []}
 
 

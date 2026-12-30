@@ -658,9 +658,11 @@ class SettingsGateway:
 
   def diagnostics(self) -> dict:
     """Read the same bounded, non-secret presentation used by driving settings."""
+    from openpilot.starpilot.galaxy.zerog import support_rows
+    modules = support_rows()
     with self.lock:
       ctx = self.context.sample()
-      sections = []
+      sections = [{"title": "ZeroG", "rows": modules}] if modules else []
       for page in ("torque", "torque/developer", "lane", "lane_change", "aol", "profiles", "slc", "curve"):
         state = self._state(page, ctx)
         sections.append({"title": state.title,

@@ -389,9 +389,13 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
   from openpilot.starpilot.software.zerog_native import MAX_SOURCE, MAX_SYSTEM_SOURCE, supported
   spec = zg.decode(metadata.read_bytes())
   if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
-      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "settings",
+      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "discord", "issues", "settings",
                      "channel", "requiredProvider", "depends", "conflicts"}):
     raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
+  if type(spec.get("issues", False)) is not bool:
+    raise ValueError("Set issues to true if the project accepts bug reports")
+  if "discord" in spec and not (isinstance(spec["discord"], str) and re.fullmatch(zg.DISCORD, spec["discord"])):
+    raise ValueError("Enter a Discord username without the @")
   labels = spec.get("categories", [])
   if not (isinstance(labels, list) and len(labels) <= 3 and all(v in zg.plan.CATEGORIES for v in labels) and len(set(labels)) == len(labels)):
     raise ValueError("Choose up to three different ZeroG categories")

@@ -93,6 +93,33 @@ def test_wrapper_fails_without_duplicate_calls(calls):
   assert original.call_count == 2
 
 
+def test_speed_observer_only_records_extra_limits_without_affecting_call_chain(monkeypatch):
+  from openpilot.common.swaglog import cloudlog
+  emit = Mock()
+  monkeypatch.setattr(cloudlog, "event", emit)
+  ctx = {"daemon": "navmapd"}
+  monkeypatch.setattr(cloudlog, "get_ctx", lambda: ctx)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1)
+  inner = Mock(return_value=None)
+  limit = Mock(side_effect=lambda call, settings, *args, **kwargs: min(8., call(*args, **kwargs) or 10.))
+  wrapped = hooks.wrap(inner, limit, {}, "one", observe=hooks.speed_observer("a" * 64))
+  assert wrapped(None, None, 1, 10.) == 8.
+  emit.assert_not_called()
+  ctx["daemon"] = "plannerd"
+  assert wrapped(None, None, 1, 10.) == 8.
+  assert wrapped(cruise_mps=10.) == 8.
+  emit.assert_called_once_with("zerog.speed.v1", manifest="a" * 64, beforeMps=10., limitMps=8.)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1_000_000_001)
+  inner.return_value = 7.
+  assert wrapped(cruise_mps=10.) == 7.
+  assert emit.call_count == 1
+  inner.return_value = 9.
+  emit.side_effect = OSError()
+  assert wrapped(cruise_mps=10.) == 8.
+  assert inner.call_count == limit.call_count == 5
+  emit.assert_called_with("zerog.speed.v1", manifest="a" * 64, beforeMps=9., limitMps=8.)
+
+
 def test_original_fault_cannot_be_hidden():
   def suppress(next_call, settings):
     try:

@@ -35,7 +35,7 @@ def categories(item):
     labels.append("Models")
   if port.get("radar"):
     labels.append("Hardware")
-  if bindings & {"longitudinal", "lateral", "planner"}:
+  if bindings & {"longitudinal", "lateral", "planner"} or "navigation.speed" in ext.get("bindings", {}):
     labels.append("Driving")
   if bindings & {"navigation", "starport"}:
     labels.append("Navigation")

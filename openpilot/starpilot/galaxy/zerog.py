@@ -24,6 +24,7 @@ from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.starpilot.zerog import MAX_STATE, ROOT, read_state, safe_mode, sync_dir
 
 SLUG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}"
+DISCORD = r"(?!.*\.\.)[a-z0-9_.]{2,32}"
 REV = r"[0-9a-f]{40}"
 MODEL_REPOSITORY = re.compile(r"https://(?:huggingface[.]co|raw[.]githubusercontent[.]com)(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}){2,10}")
 LIMITS = {"vehicle.json": 1024, "theme.json": 16384, "engage.wav": 300000, "sticker.png": 800000, "models.json": 1024}
@@ -439,6 +440,13 @@ def parse_catalog(source, index):
         known = [name for name in plan.CATEGORIES if name in values]
         if known:
           pkg["categories"] = known
+  contacts, issues = index.get("discord"), index.get("issues")
+  for pkg in packages:
+    username = contacts.get(pkg["id"]) if isinstance(contacts, dict) else None
+    if isinstance(username, str) and re.fullmatch(DISCORD, username):
+      pkg["discord"] = username
+    if isinstance(issues, dict) and issues.get(pkg["id"]) is True:
+      pkg["issues"] = True
   source["name"] = label(index["name"])
   source["packages"] = packages
   return source
@@ -651,6 +659,26 @@ def check_inputs(item):
     except (OSError, subprocess.SubprocessError):
       raise Invalid("Couldn't check the installed StarPilot version.") from None
     require(not reason, f'{reason}. Review this module against your installed StarPilot version. {" ".join(paths[:1])}')
+
+
+def support_rows(root=ROOT):
+  """Include saved module IDs and versions only. Reports may be shared publicly."""
+  try:
+    if safe_mode(root):
+      return [{"label": "Recovery", "value": "ZeroG safe mode"}]
+    rows = []
+    for item in read_state(root)["installed"]:
+      if item["enabled"] and item["kind"] != "Source":
+        version = item["version"]
+        if not (re.fullmatch(SLUG, item["id"]) and isinstance(version, str) and len(version) <= 48 and re.fullmatch(plan.VERSION, version)):
+          raise ValueError("Invalid module")
+        rows.append({"label": item["id"], "value": "v" + version + " · enabled"})
+        if len(rows) == 127:
+          rows.append({"label": "More modules", "value": "See ZeroG → Installed"})
+          break
+    return rows
+  except (OSError, ValueError, KeyError, RecursionError):
+    return [{"label": "Module list", "value": "Unavailable"}]
 
 
 def installation(source, pkg, old, *, activate, rebuild=False):
@@ -1262,6 +1290,10 @@ class _Transaction:
       item["pictures"] = listing["pictures"] if listing else []
       if listing and listing["manifest"] == item["manifest"]:
         item["categories"] = plan.categories(listing)
+        for key in ("discord", "issues"):
+          item.pop(key, None)
+          if key in listing:
+            item[key] = listing[key]
     for source in self.sources:
       source["default"] = self.catalogs[source["id"]].startswith("default-")
       if source.get("private"):

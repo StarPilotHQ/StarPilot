@@ -6,7 +6,7 @@ from time import monotonic_ns
 LOG = logging.getLogger("zerog.hooks")
 
 
-def wrap(original, callback, settings, label, *, budget_ns=0):
+def wrap(original, callback, settings, label, *, budget_ns=0, observe=None):
   enabled = True
   overruns = 0
 
@@ -57,6 +57,12 @@ def wrap(original, callback, settings, label, *, budget_ns=0):
         # Optional means the target may be missing. Never switch controllers mid-drive.
         LOG.warning("Slow ZeroG hook %s (%d us exclusive)", label, elapsed // 1000)
         budget_ns = 0
+    if observe is not None and called:
+      try:
+        observe(args, kwargs, result, value)
+      except Exception:
+        # Diagnostics must never affect a return value or cause a second call.
+        pass
     return value
 
   return invoke
