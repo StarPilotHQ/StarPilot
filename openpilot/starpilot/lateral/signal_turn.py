@@ -4,6 +4,7 @@ import math
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.starpilot.lateral.auto_lane_change import boottime_ns
+from openpilot.starpilot.lateral.model_turn_assist import CURVATURE_HOLD_CONFIRM_MIN, _plan_dual_probe, _plan_positions_are_finite, get_plan_reach
 
 MAX_AGE_NS = 150_000_000
 CONFIRM_NS = 100_000_000
@@ -33,6 +34,19 @@ def forecast_turn(model, direction: int) -> bool:
     return False
 
 
+def rolling_path_speed(model, direction: int) -> float:
+  # Check the predicted path independently of the turn probabilities.
+  try:
+    speed = model.velocity.x
+    if (len(speed) == 33 and all(math.isfinite(v) and v > .5 for v in speed) and
+        len(model.position.x) == 33 and _plan_positions_are_finite(model) and get_plan_reach(model) >= 7. and
+        direction * model.position.y[-1] >= 1. and direction * _plan_dual_probe(model, 4., 7.) > CURVATURE_HOLD_CONFIRM_MIN):
+      return speed[-1]
+  except (AttributeError, IndexError, TypeError, ValueError):
+    pass
+  return 0.
+
+
 class SignalTurnEvidence:
   def __init__(self):
     self.reset()
@@ -41,6 +55,7 @@ class SignalTurnEvidence:
     self.key = None
     self.since_ns = self.model_ns = self.eof_ns = 0
     self.ready = False
+    self.path_speed = 0.
 
   @staticmethod
   def context(sm, now_ns):
@@ -106,6 +121,8 @@ class SignalTurnEvidence:
       if model_ns > self.model_ns:
         self.model_ns, self.eof_ns = model_ns, int(model.timestampEof)
         self.ready = model_ns - self.since_ns >= CONFIRM_NS
+        rolling = self.ready and state == log.LaneChangeState.off and 1. < sm['carState'].vEgo < 3.
+        self.path_speed = rolling_path_speed(model, key[1]) if rolling else 0.
       # A low-speed forecast can support a turn hint without overriding a pending lane change.
       return sm['carState'].aEgo <= -.5 and self.current(sm, now_ns, now_boot_ns=now_boot_ns)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):

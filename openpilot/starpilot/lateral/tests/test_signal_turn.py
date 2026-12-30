@@ -289,3 +289,40 @@ def test_forecast_turn_reads_the_signalled_side_at_any_horizon():
 def test_slowing_signal_needs_city_speed_and_braking(speed, accel, brake, expected):
   assert slowing_signal(NS(vEgo=speed, aEgo=accel, brakePressed=brake)) is expected
   assert slowing_signal(NS()) is False
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+@pytest.mark.parametrize('held', [True, False])
+@pytest.mark.parametrize('gate', ['clear', 'brake', 'stop', 'opposite', 'straight', 'short', 'invalid', 'crawl',
+                                  'driver', 'weak', 'stale', 'off', 'slowing', 'pause'])
+def test_rolling_signal_needs_a_matching_moving_path(tmp_path, direction, held, gate):
+  params = Params(str(tmp_path))
+  params.put_bool(TURN_INITIATION_KEY, gate != 'off', block=True)
+  cp = structs.CarParams.new_message(carFingerprint='real', brand='toyota', steerControlType='torque')
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig.new_message(safetyModel='toyota')]
+  owner = TurnIntent(params, cp)
+  owner.guidance.sample(BASE - 1)
+  turn = log.Desire.turnLeft if direction == -1 else log.Desire.turnRight
+  for tick in range(4):
+    sm, now, model = frame(tick, direction)
+    cs, plan = sm['carState'], sm['longitudinalPlan']
+    cs.vEgo, cs.aEgo = (1.8, 1.) if held else (2.5, -.2)
+    if gate == 'slowing':
+      cs.aEgo = -1.
+    cs.brakePressed, cs.steeringPressed = gate == 'brake', gate == 'driver'
+    plan.speeds = [cs.vEgo, 8. if held else 2.4]
+    plan.shouldStop = gate == 'stop'
+    if gate == 'crawl':
+      plan.speeds[0] = .1
+    model.position.x = [i * (.15 if gate == 'short' else .4) for i in range(33)]
+    bend = {'straight': 0, 'opposite': -direction, 'invalid': float('nan')}.get(gate, direction)
+    model.position.y = [bend * .002 * i ** 2 for i in range(33)]
+    model.velocity.x = [cs.vEgo + i * .2 for i in range(33)]
+    if gate == 'pause':
+      model.velocity.x[10] = 0.
+    if gate == 'weak':
+      model.meta.desirePrediction = forecast(turn, .2)
+    with patch('openpilot.starpilot.lateral.signal_turn.boottime_ns', return_value=now + OFFSET):
+      selected = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False, stop_ahead=held)
+    assert selected == (turn if tick == 3 and gate == 'clear' else log.Desire.none)
+    owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=now + OFFSET, valid=gate != 'stale', enabled=True)

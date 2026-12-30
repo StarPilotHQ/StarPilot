@@ -631,18 +631,28 @@ class TurnIntent:
       elif self.signal_stop_completed:
         # A completed stop may release after its final planner sample clears.
         self.signal_stop_hold = self.signal_stop_completed = False
-      if self.signal_stop_hold or stop_ahead or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
+      if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       # A signal alone can make the model steer across a straight road. Check the
       # independent forecast after processing stops, even below lane-change speed.
-      if not (side_turn or self.signal_model.current(sm, now_ns)):
+      forecast = self.signal_model.current(sm, now_ns)
+      if not (side_turn or forecast):
         return current_desire
       # The plan can already be slowing to a crawl before shouldStop asserts.
       if not plan.speeds:
         return current_desire
       end_speed = plan.speeds[len(plan.speeds) - 1]
-      if not math.isfinite(end_speed) or end_speed < min(cs.vEgo, STOP_HOLD_MAX_SPEED):
+      if not math.isfinite(end_speed):
         return current_desire
+      if stop_ahead or end_speed < min(cs.vEgo, STOP_HOLD_MAX_SPEED):
+        # A slow rolling corner can outlast the stop estimate. Require a fresh
+        # matching bend and forward progress throughout both plans.
+        if (not forecast or cs.brakePressed or cs.steeringPressed or cs.steeringDisengage or
+            not 1. < cs.vEgo < 3. or cs.aEgo < -STOP_HOLD_MIN_DECEL or self.signal_model.path_speed <= 3. or
+            not all(math.isfinite(v) and v >= .9 * cs.vEgo for v in plan.speeds)):
+          return current_desire
+        if stop_ahead and not (cs.aEgo > 0. and end_speed > 5. and self.signal_model.path_speed > 5.):
+          return current_desire
       blindspot = cs.leftBlindspot if cs.leftBlinker else cs.rightBlindspot
       if blindspot:
         return current_desire
