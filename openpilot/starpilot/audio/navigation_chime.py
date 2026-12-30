@@ -55,4 +55,4 @@ class NavigationChimes:
     if phase in self.announced:
       return AudibleAlert.none
     self.announced.add(phase)
-    return AudibleAlert.engage
+    return AudibleAlert.prompt
