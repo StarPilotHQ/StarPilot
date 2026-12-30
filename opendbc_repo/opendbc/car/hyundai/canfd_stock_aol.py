@@ -186,6 +186,7 @@ GENERIC_HDA2_CARS = frozenset((
 ))
 
 INDEPENDENT_LONG_BUTTON_CARS = LONG_EV_CARS | GENERIC_HDA2_CARS | {
+  CAR.KIA_SORENTO_HEV_4TH_GEN,
   CAR.KIA_EV6, CAR.KIA_NIRO_EV_2ND_GEN, CAR.HYUNDAI_IONIQ_6, CAR.GENESIS_GV70_ELECTRIFIED_1ST_GEN,
   CAR.GENESIS_GV60_EV_1ST_GEN, CAR.KIA_SPORTAGE_5TH_GEN, CAR.KIA_CARNIVAL_2025,
 }
@@ -217,6 +218,10 @@ def qualified_long(cp, *, marked_only=False):
   word = _base_word(cp, experiences=(0, 32))
   if cp.carFingerprint in (CAR.KIA_EV6, CAR.GENESIS_GV60_EV_1ST_GEN, CAR.HYUNDAI_IONIQ_6):
     if word != 0x09:
+      return False
+  elif cp.carFingerprint == CAR.KIA_SORENTO_HEV_4TH_GEN:
+    if (word != 0x22 or len(cp.safetyConfigs) != 1 or not cp.alphaLongitudinalAvailable or
+        cp.flags != (HyundaiFlags.CANFD | HyundaiFlags.HYBRID | HyundaiFlags.CANFD_RADAR_SCC | HyundaiFlags.CANFD_ALT_BUTTONS)):
       return False
   elif cp.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN:
     if word is None or word | 0x804 not in SPORTAGE_LONG_AOL_WORDS:
