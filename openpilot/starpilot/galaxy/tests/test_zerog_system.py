@@ -155,6 +155,8 @@ class TestSystemPackage(TestCase):
                        "files": [{"path": self.js, "sha256": zg.digest(data), "size": len(data)}]})
 
     def fetch(url, *_):
+      if url == "https://api.github.com/repos/local/ZeroG":
+        return zg.encode({"has_issues": True})
       if "/branches/" in url:
         return zg.encode({"commit": {"sha": "a" * 40}})
       if url.endswith("zerog.json"):
@@ -167,6 +169,7 @@ class TestSystemPackage(TestCase):
     self.page = lambda payload=None: zg.manage(payload, lambda: True, lambda: None, self.root, fetch=fetch, local=True)
     result = self.page({"action": "add", "host": "github", "ref": "local/ZeroG@main", "revision": self.page()["revision"], "trust": self.owner})
     self.catalog = result["sources"][-1]
+    self.assertTrue(self.catalog["issuesEnabled"])
 
   def change(self, action, module, **kwargs):
     item = next(i for i in self.catalog["packages"] if i["id"] == module)

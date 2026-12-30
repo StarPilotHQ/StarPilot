@@ -73,6 +73,8 @@ def parse_source(row):
   host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
   zg.require(branch and re.fullmatch(zg.REV, row["commit"]))
   source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": trust.key(host, project, branch)}
+  if type(row.get("issuesEnabled")) is bool:
+    source["issuesEnabled"] = row["issuesEnabled"]
   source = zg.parse_catalog(source, row["index"])
   for pkg in source["packages"]:
     images = row["pictures"].get(pkg["id"], [])

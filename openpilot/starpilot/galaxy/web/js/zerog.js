@@ -154,13 +154,6 @@ export const ZeroGPage = {
       })
     },
     currentSource() { return this.sourceById.get(this.current?.source) },
-    supportLink() {
-      const { host, project } = this.currentSource || {}
-      if (!project || !["github", "gitlab"].includes(host)) return ""
-      const repo = "https://" + host + ".com/" + project.split("/").map(encodeURIComponent).join("/")
-      if (!this.current.issues) return repo
-      return repo + (host === "github" ? "/issues" : "/-/issues")
-    },
     queuedKeys() { return new Set(this.queue.map(item => this.key(item))) },
     eligibleUpdates() {
       return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.available(p) && !p.providerRevision)
@@ -219,6 +212,17 @@ export const ZeroGPage = {
     preview(p) {
       const installed = this.installed(p)
       return installed?.starboard && installed.version === p.version ? installed : p
+    },
+    projectLink(p) {
+      const { host, project } = this.sourceById.get(p.source) || {}
+      if (!project || !["github", "gitlab"].includes(host)) return ""
+      return "https://" + host + ".com/" + project.split("/").map(encodeURIComponent).join("/")
+    },
+    issueTracker(p) {
+      const source = this.sourceById.get(p.source)
+      const repo = this.projectLink(p)
+      if (!repo || !(source.issuesEnabled ?? p.issues)) return ""
+      return repo + (source.host === "github" ? "/issues" : "/-/issues")
     },
     sourceLabel(p) {
       const source = this.sourceById.get(p.source)
@@ -630,10 +634,12 @@ export const ZeroGPage = {
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <p>{{current.description}}</p>
-          <div v-if="supportLink || current.discord" class="zg-row zg-wrap">
-            <strong>Module support</strong>
+          <div v-if="projectLink(current) || current.discord" class="zg-row zg-wrap">
+            <a v-if="issueTracker(current)" class="gx-btn gx-btn--tonal" :href="issueTracker(current)" target="_blank" rel="noopener noreferrer">
+              <i class="bi bi-bug" aria-hidden="true"></i> Report a problem
+            </a>
+            <a v-else-if="projectLink(current)" class="gx-link" :href="projectLink(current)" target="_blank" rel="noopener noreferrer">Project page ↗</a>
             <span v-if="current.discord">Developer’s Discord · @{{current.discord}}</span>
-            <a v-if="supportLink" class="gx-link" :href="supportLink" target="_blank" rel="noopener noreferrer">{{current.issues ? 'Project issues' : 'Project page'}} ↗</a>
           </div>
           <p v-if="installed(current)" class="gx-note">If the issue goes away with this module disabled, tell the developer what happened. Include the installed version (v{{installed(current).version}}) and StarPilot {{state.starpilotVersion}}. Keep private logs out of public issues.</p>
           <div v-if="current.categories?.length" class="zg-categories" aria-label="Package categories" role="group">
@@ -791,6 +797,13 @@ export const ZeroGPage = {
                 </span>
               </span>
               <i aria-hidden="true" class="bi bi-chevron-right"></i>
+            </button>
+            <a v-if="tab === 'Installed' && issueTracker(p)" class="gx-btn gx-btn--text" :href="issueTracker(p)"
+               target="_blank" rel="noopener noreferrer" :aria-label="'Report a problem with ' + p.name">
+              <i class="bi bi-bug" aria-hidden="true"></i> Report a problem
+            </a>
+            <button v-else-if="tab === 'Installed' && p.discord" class="gx-btn gx-btn--text" @click="details(p)" :aria-label="'Report a problem with ' + p.name + ' on Discord'">
+              <i class="bi bi-discord" aria-hidden="true"></i> Report a problem
             </button>
             <a v-if="tab === 'Installed' && p.settings?.length" class="gx-btn gx-btn--tonal" :href="'#' + settingsPath(p)" :aria-label="p.name + ' settings'">
               <i class="bi bi-sliders" aria-hidden="true"></i> Settings

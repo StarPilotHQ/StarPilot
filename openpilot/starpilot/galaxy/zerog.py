@@ -373,18 +373,47 @@ def with_previews(source, get):
   return source
 
 
-def default_branch(host, project, get):
-  branch = label(decode(get(repo_api(host, project), 65536))["default_branch"])
+def issues_enabled(host, metadata):
+  if metadata.get("archived") or metadata.get("disabled"):
+    return False
+  if host == "github":
+    return metadata.get("has_issues") is True
+  if "issues_access_level" in metadata:
+    return metadata["issues_access_level"] == "enabled"
+  return None
+
+
+def check_issues(source, get):
+  # A pinned branch can skip the default branch lookup. Support must never block a valid catalog.
+  if source.get("issuesEnabled") is not None:
+    return
+  host = source["host"]
+  api = repo_api(host, source["project"])
+  try:
+    if host == "github":
+      source["issuesEnabled"] = issues_enabled(host, decode(get(api, 65536)))
+    else:
+      # Anonymous GitLab project responses can omit issues_access_level. An empty tracker is valid.
+      source["issuesEnabled"] = isinstance(json.loads(get(api + "/issues?per_page=1", 131072)), list)
+  except featured.ERRORS:
+    source["issuesEnabled"] = False
+
+
+def default_branch(host, project, get, support=None):
+  info = decode(get(repo_api(host, project), 65536))
+  if support is not None:
+    support["issuesEnabled"] = issues_enabled(host, info)
+  branch = label(info["default_branch"])
   source_ref(host, f"{project}@{branch}")
   return branch
 
 
-def public_ref(host, ref, get):
+def public_ref(host, ref, get, *, support=None):
   host, project, branch = source_ref(host, ref)
   # Older Galaxy versions used owner/branch for owner/ZeroG. Only a missing public repo is ambiguous.
   if project == ref.strip() and not project.endswith("/ZeroG"):
     try:
-      branch = default_branch(host, project, get)
+      branch = default_branch(host, project, get, support)
     except NotFound:
       owner, branch = project.split("/", 1)
       project = owner + "/ZeroG"
@@ -394,21 +423,26 @@ def public_ref(host, ref, get):
 def resolve_source(host, project, branch, get):
   github = host == "github"
   api = repo_api(host, project)
+  source = {"host": host, "project": project}
   if not branch:
-    branch = default_branch(host, project, get)
+    branch = default_branch(host, project, get, source)
   ref = quote(branch, safe="")
   data = decode(get(f"{api}/branches/{ref}" if github else f"{api}/repository/branches/{ref}", 131072))
   commit = data["commit"]["sha" if github else "id"]
   require(re.fullmatch(REV, commit))
-  return {"host": host, "project": project, "branch": branch, "commit": commit, "id": digest(encode([host, project, branch]))[:20]}
+  return dict(source, branch=branch, commit=commit, id=digest(encode([host, project, branch]))[:20])
 
 
-def catalog(host, project, branch, get, *, approval=None):
+def catalog(host, project, branch, get, *, approval=None, support=None):
   source = resolve_source(host, project, branch, get)
   if approval is not None:
     confirm_owner(approval, source)
   index = decode(get(raw_url(source, "zerog.json"), 256 * 1024))
-  return read_catalog(source, index, get)
+  source = read_catalog(source, index, get)
+  if support:
+    source["issuesEnabled"] = support["issuesEnabled"]
+  check_issues(source, get)
+  return source
 
 
 def read_catalog(source, index, get):
@@ -974,6 +1008,7 @@ class _Transaction:
 
   def update_source(self, payload):
     auth = None
+    support = {}
     if self.action == "import":
       updated = self.development().catalog()
     elif self.action != "refresh":
@@ -982,7 +1017,7 @@ class _Transaction:
         require(spec[0] == payload["host"], "Select the same provider as the repository URL.")
         auth = spec[0], spec[1], payload["token"]
       else:
-        spec = public_ref(payload["host"], payload["ref"], self.get)
+        spec = public_ref(payload["host"], payload["ref"], self.get, support=support)
     else:
       old = lookup(self.sources, payload["source"])
       require(old["host"] != "local", "Review the new upload under Sources.")
@@ -998,7 +1033,7 @@ class _Transaction:
       require(old["id"] in self.bundled, "Source retired. Remove installed packages first.")
       updated = self.bundled[old["id"]]
     elif self.action != "import":
-      updated = catalog(*spec, repo_get, approval=payload if self.action == "add" else None)
+      updated = catalog(*spec, repo_get, support=support, approval=payload if self.action == "add" else None)
       if auth:
         updated["private"] = True
       if self.action == "add" and payload.get("shared"):

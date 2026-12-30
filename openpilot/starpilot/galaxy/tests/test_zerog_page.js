@@ -14,17 +14,21 @@ function page() {
 test("Module support uses the source host and repo, never an author-supplied URL", () => {
   const vm = page()
   const source = vm.state.sources[0]
-  source.packages = [{ id: "demo", name: "Demo", author: "unknown", vehicles: [], url: "https://invalid/", kind: "Theme" }]
-  vm.selected = vm.key(vm.packages[0])
-  assert.equal(vm.supportLink, "https://github.com/owner/ZeroG")
-  source.packages[0].issues = true
-  assert.equal(vm.supportLink, "https://github.com/owner/ZeroG/issues")
+  const pkg = { source: source.id, id: "demo", author: "unknown", url: "https://invalid/" }
+  assert.equal(vm.projectLink(pkg), "https://github.com/owner/ZeroG")
+  assert.equal(vm.issueTracker(pkg), "")
+  source.issuesEnabled = true
+  assert.equal(vm.issueTracker(pkg), "https://github.com/owner/ZeroG/issues")
   Object.assign(source, { host: "gitlab", project: "group/team/modules" })
-  assert.equal(vm.supportLink, "https://gitlab.com/group/team/modules/-/issues")
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
+  pkg.issues = true
+  source.issuesEnabled = false
+  assert.equal(vm.issueTracker(pkg), "")
+  delete source.issuesEnabled
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
   source.host = "local"
-  assert.equal(vm.supportLink, "")
-  vm.selected = ""
-  assert.equal(vm.supportLink, "")
+  assert.equal(vm.issueTracker(pkg), "")
+  assert.equal(vm.issueTracker({source: "retired"}), "")
 })
 
 test("Confirm adds the exact repository and branch shown during review", async () => {

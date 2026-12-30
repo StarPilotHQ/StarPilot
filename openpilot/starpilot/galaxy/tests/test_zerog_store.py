@@ -73,7 +73,8 @@ class TestZeroGStore(TestCase):
   def test_reviewed_package_overlays_manual_repo_without_trusting_other_packages(self):
     head = "a" * 40
     index = {"format": 1, "name": "Test", "modules": [dict(self.pkg, version="2.0.0"), dict(self.pkg, id="other")]}
-    get = mock.Mock(side_effect=[zg.NotFound("No such repo"), zg.encode({"commit": {"id": head}}), zg.encode(index)])
+    get = mock.Mock(side_effect=[zg.NotFound("No such repo"), zg.encode({"commit": {"id": head}}), zg.encode(index),
+                                b"[]"])
     self.page("add", host="gitlab", ref="someone/main", trust=f"gitlab.com/someone/ZeroG@{head}#", get=get)
     self.fetch.return_value = self.release(1)
     source, = self.page("refreshStore")["sources"]
@@ -232,10 +233,21 @@ class TestZeroGStore(TestCase):
     self.page("remove", source=changed["sources"][0]["id"])
     self.assertFalse(self.page("refreshStore", get=self.repository())["sources"])
 
+  def test_issues_follow_repo_settings_without_a_package_update(self):
+    self.fetch.return_value = self.release(1)
+    self.feature(["owner/ZeroG"])
+    for enabled in (True, False):
+      get = mock.Mock(side_effect=[zg.encode({"default_branch": "main", "has_issues": enabled}),
+                                   zg.encode({"commit": {"sha": "a" * 40}}),
+                                   zg.encode({"name": "Example", "format": 1, "modules": [self.pkg]})])
+      self.page("refreshStore", get=get)
+      self.assertIs(self.page()["sources"][0]["issuesEnabled"], enabled)
+      self.assertEqual(get.call_count, 3 if enabled else 2)
+
   def test_bad_whitelist_cannot_replace_good_list_or_override_trust(self):
     self.fetch.return_value = self.release(1)
     self.feature(["gitlab:someone/ZeroG@main"])
-    get = mock.Mock(side_effect=[zg.encode({"commit": {"id": "c" * 40}}),
+    get = mock.Mock(side_effect=[zg.encode({"commit": {"id": "c" * 40}}), b"[]",
                                  zg.encode({"format": 1, "name": "Repo", "modules": [self.pkg, dict(self.pkg, id="extra")]})])
     page = self.page("refreshStore", get=get)
     self.assertEqual([p["trusted"] for p in page["sources"][0]["packages"]], [True, False])
@@ -245,7 +257,7 @@ class TestZeroGStore(TestCase):
         self.page("refreshStore", get=get)
       self.assertEqual(page["sources"], self.page()["sources"])
     self.feature(["gitlab:someone/ZeroG@main"])
-    get = mock.Mock(side_effect=[zg.encode({"commit": {"id": "d" * 40}}),
+    get = mock.Mock(side_effect=[zg.encode({"commit": {"id": "d" * 40}}), b"[]",
                                  zg.encode({"format": 1, "name": "Repo", "modules": [dict(self.pkg, version="2.0.0")]})])
     changed = self.page("refreshStore", get=get)
     self.assertFalse(changed["sources"][0]["packages"][0]["trusted"])

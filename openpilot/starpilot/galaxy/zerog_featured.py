@@ -120,8 +120,10 @@ def refresh(root: Path, previous, allowed, fetch, approved, snapshot):
       ids = sorted(wanted) if wanted is not None else None
       try:
         source = zg.resolve_source(*spec, get)
+        zg.check_issues(source, get)
         if old and old["commit"] == source["commit"] and old["selection"] == ids and old["branch"] == source["branch"]:
-          rows.append(old)
+          # Tracker settings can change without a new commit.
+          rows.append({**old, **source})
           continue
         index = selected_index(zg.decode(get(zg.raw_url(source, "zerog.json"), 256 * 1024)), wanted)
         if not index:
