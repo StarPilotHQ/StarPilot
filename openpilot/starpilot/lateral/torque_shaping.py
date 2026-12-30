@@ -38,6 +38,10 @@ CENTER_CHATTER_JERK_DEADZONE_LAT_ACCEL_BP = [0.0, 0.18, 0.35]
 CENTER_CHATTER_JERK_DEADZONE_LAT_ACCEL_V = [1.0, 1.0, 0.0]
 
 
+def is_unwinding(previous: float, current: float, dt: float) -> bool:
+  return abs(current) < UNWIND_LAT_ACCEL_NEAR_ZERO and (abs(current) - abs(previous)) / dt < UNWIND_D_DES_THRESHOLD
+
+
 def center_chatter_friction_jerk_deadzone(v_ego: float, setpoint: float, vehicle_deadzone: float) -> float:
   speed_deadzone = np.interp(max(v_ego, 0.0), CENTER_CHATTER_JERK_DEADZONE_SPEED_BP,
                              CENTER_CHATTER_JERK_DEADZONE_SPEED_V)
