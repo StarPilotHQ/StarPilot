@@ -44,7 +44,7 @@ def mute_seconds(kind: str, path: Path | None = None) -> float:
 def profile(action: str) -> None:
   if action not in ('acquire', 'release'):
     raise ValueError('Unknown profile action')
-  command = ['/usr/bin/python3', str(Path(__file__).with_name('phone_profile.py')), action]
+  command = ['/usr/bin/python3', '-B', str(Path(__file__).with_name('phone_profile.py')), action]
   if os.geteuid() != 0:
     command = ['/usr/bin/sudo', '-n', *command]
   result = subprocess.run(command, capture_output=True, text=True, timeout=60)
