@@ -90,7 +90,7 @@ def refresh(root: Path, previous, allowed, fetch, approved, snapshot):
   zg.require(allowed() and not root.is_symlink(), "Park and sign in before checking the catalog.")
   deadline = time.monotonic() + 27
   remaining = 8 * 1024 * 1024
-  options = {"connection": Connection(allow_cellular=True)} if fetch is zg.download else {}
+  options = {"connection": Connection()} if fetch is zg.download else {}
 
   def get(url, limit):
     nonlocal remaining

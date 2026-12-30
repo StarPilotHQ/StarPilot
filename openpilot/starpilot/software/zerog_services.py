@@ -499,8 +499,7 @@ class Events:
           self.online, self.metered, self.driving = False, False, None
           continue
         device = sm[topic]
-        self.online = str(getattr(device, "networkType", "")) in ("wifi", "ethernet", "cell2G", "cell3G", "cell4G", "cell5G")
-        self.metered = self.online and not policy.unmetered(device)
+        self.online, self.metered = policy.network_status(device)
         driving = bool(data["started"])
         # Missing data pauses workers. Only a confirmed state change starts or ends a trip.
         if self.last_driving != driving:

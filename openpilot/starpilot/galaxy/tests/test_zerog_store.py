@@ -35,19 +35,27 @@ class TestZeroGStore(TestCase):
       args.setdefault("revision", self.page()["revision"])
     return zg.manage(dict(args, action=action) if action else None, allowed, lambda: None, self.root, fetch=get)
 
-  def test_unmetered_cellular_refresh_and_install(self):
+  def test_personal_sim_refresh_and_install_with_cellular_metered_on(self):
     from openpilot.cereal import messaging
+    from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+    from openpilot.common.hardware import HARDWARE
+    from openpilot.starpilot.galaxy import companion
     from openpilot.starpilot.software import zerog_policy as policy
 
     self.enterContext(mock.patch.object(policy, "Path")).return_value.exists.return_value = True
     state = messaging.new_message("deviceState", valid=True)
     state.deviceState.networkType = "cell4G"
-    state.deviceState.networkMetered = False
+    state.deviceState.networkMetered = True
+    sim = self.enterContext(mock.patch.object(HARDWARE, "get_sim_info", return_value={"sim_id": "personal"}))
+    self.enterContext(mock.patch.object(companion, "phone_uplink_active", return_value=False))
+    self.enterContext(mock.patch.object(zg, "ROOT", self.root))
     self.enterContext(mock.patch.object(messaging, "sub_sock"))
     self.enterContext(mock.patch.object(policy, "time")).monotonic.return_value = state.logMonoTime / 1e9
     self.enterContext(mock.patch.object(messaging, "recv_one", return_value=state))
     self.enterContext(mock.patch.object(messaging, "recv_one_or_none", return_value=state))
-    self.assertFalse(policy.Connection().allowed())
+    self.assertTrue(policy.Connection().allowed())
+    defer_upload = policy.transfer_guard()
+    self.assertTrue(defer_upload())
 
     self.fetch.return_value = self.release(1)
     self.feature(["owner/ZeroG"])
@@ -55,11 +63,14 @@ class TestZeroGStore(TestCase):
     opener.open.side_effect = [BytesIO(data) for data in [*self.repository().side_effect, self.theme]]
     source, = self.page("refreshStore", get=zg.download)["sources"]
     args = {"id": "sample", "source": source["id"], "trust": "github.com/owner/ZeroG@" + "a" * 40 + "#sample"}
-    state.deviceState.networkMetered = True
-    with self.assertRaisesRegex(zg.DownloadBlocked, "your comma"):
+    self.assertFalse((self.root / "download-usage.json").exists())
+    sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+    budget = zg.download_budget(self.root)
+    budget.reserve(budget.limit)
+    with self.assertRaisesRegex(zg.DownloadBlocked, "Prime"):
       self.page("install", get=zg.download, **args)
     self.assertFalse(self.page()["installed"])
-    state.deviceState.networkMetered = False
+    sim.return_value = {"sim_id": "personal"}
     installed, = self.page("install", get=zg.download, **args)["installed"]
     self.assertEqual(installed["id"], "sample")
 

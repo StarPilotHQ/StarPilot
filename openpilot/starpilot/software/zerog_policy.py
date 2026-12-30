@@ -18,7 +18,7 @@ SCOPES = ("openpilot/selfdrive/controls/", "openpilot/selfdrive/car/", "openpilo
           "openpilot/starpilot/car/", "openpilot/starpilot/aol/", "openpilot/starpilot/flm/",
           "openpilot/starpilot/navigation/", "opendbc_repo/opendbc/car/", "opendbc_repo/opendbc/safety/", "panda/")
 RESTRICTED = "This package changes a protected StarPilot component."
-CONNECTION = "Connect to unmetered Wi-Fi or Ethernet and try again."
+CONNECTION = "Use Wi-Fi, Ethernet, a personal SIM or phone tethering on your comma to download ZeroG models."
 
 
 def protected(path):
@@ -62,22 +62,37 @@ def required(item):
   return "konik" if isolated(item) else item.get("requiredProvider")
 
 
-def unmetered(device, *, allow_cellular=False):
-  if getattr(device, "networkMetered", True) is not False:
-    return False
+def unmetered(device):
+  return str(getattr(device, "networkType", "")) in ("wifi", "ethernet") and getattr(device, "networkMetered", True) is False
+
+
+def network_status(device):
+  """Return (online, using Prime). Tethering also appears as cellular in deviceState."""
   kind = str(getattr(device, "networkType", ""))
-  return kind in ("wifi", "ethernet") or (allow_cellular and kind in ("cell2G", "cell3G", "cell4G", "cell5G"))
+  if kind in ("wifi", "ethernet"):
+    return True, False
+  if kind not in ("cell2G", "cell3G", "cell4G", "cell5G"):
+    return False, False
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy.companion import phone_uplink_active
+  try:
+    sim = HARDWARE.get_sim_info()
+    return True, sim["sim_id"].startswith(WEBBING_ICCID_PREFIX) and not phone_uplink_active()
+  except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    return False, False
 
 
 class Connection:
   """Subscribe on first transfer only. Invalidate the last observation after three seconds."""
-  def __init__(self, *, allow_cellular=False):
-    self.allow_cellular = allow_cellular
+  def __init__(self, *, uploads=False):
+    self.uploads = uploads
+    self.prime = False
     self.device = Path("/AGNOS").exists()
     self.sock = None
     self.until = 0.
 
-  def allowed(self):
+  def allowed(self, *, allow_prime=False):
     if not self.device:
       return True
     try:
@@ -90,8 +105,15 @@ class Connection:
       now = time.monotonic()
       if msg is not None:
         stamp = msg.logMonoTime / 1e9
-        self.until = stamp + 3 if msg.valid and stamp <= now and unmetered(msg.deviceState, allow_cellular=self.allow_cellular) else 0.
-      return now < self.until
+        self.until = 0.
+        if msg.valid and 0 <= now - stamp < 3:
+          if self.uploads:
+            online = unmetered(msg.deviceState)
+          else:
+            online, self.prime = network_status(msg.deviceState)
+          if online:
+            self.until = stamp + 3
+      return now < self.until and (allow_prime or not self.prime)
     except (ImportError, OSError, RuntimeError, ValueError, AttributeError, TypeError):
       return False
 
@@ -102,6 +124,6 @@ def transfer_guard():
 
   def blocked():
     if not hasattr(state, "connection"):
-      state.connection = Connection()
+      state.connection = Connection(uploads=True)
     return not state.connection.allowed()
   return blocked
