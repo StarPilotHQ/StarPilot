@@ -246,6 +246,28 @@ class ForceStopRuntimeTests(ForceStopRuntimeFixture):
           sm.valid['modelV2'] = False
         self.assertFalse(self.sample(sm).manual_hold)
 
+  def test_palisade_finishes_only_a_committed_no_lead_light_stop(self):
+    from dataclasses import replace
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import _palisade_stop_tail
+
+    model = Frame(40, horizon=.8)['modelV2']
+    model.action.desiredAcceleration = -.4
+    model.velocity.x = [.8 - i * .05 for i in range(16)] + [0.] * 17
+    frame = stop_frame(40, speed_mps=.8, acceleration_mps2=-.4, follow_model_stop=True)
+    plan = StopPlan(forcing=True, episode_ns=BASE)
+    policy = self.owner.policy
+    policy.from_light = True
+    self.assertTrue(_palisade_stop_tail(model, frame, plan, policy))
+    for change in (dict(lead_present=True), dict(secondary_lead=True), dict(tracking_lead=True), dict(sign=True),
+                   dict(speed_mps=1.), dict(pedal_override=True), dict(resume_requested=True), dict(acceleration_mps2=.1),
+                   dict(standstill=True), dict(follow_model_stop=False), dict(blinker=True), dict(driving_in_curve=True)):
+      self.assertFalse(_palisade_stop_tail(model, replace(frame, **change), plan, policy))
+    for change in (dict(forcing=False), dict(episode_ns=frame.model_ns), dict(tracked_distance_m=1.)):
+      self.assertFalse(_palisade_stop_tail(model, frame, replace(plan, **change), policy))
+    for tail in (.5, float('nan')):
+      model.velocity.x = [.8] * 16 + [tail] * 17
+      self.assertFalse(_palisade_stop_tail(model, frame, plan, policy))
+
   def test_unconfirmed_stationary_forecast_tail_keeps_preview_tracking(self):
     from unittest.mock import patch
     from openpilot.starpilot.longitudinal.tests.test_ioniq6_start import candidate

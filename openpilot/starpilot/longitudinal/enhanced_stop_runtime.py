@@ -76,6 +76,22 @@ def model_slow_point(model, speed: float) -> float | None:
   return None
 
 
+def _palisade_stop_tail(model, frame, plan, policy):
+  # A committed light stop can outlast the monotonic position horizon as predicted speed settles around zero.
+  if not (plan.forcing and policy.from_light and plan.episode_ns and frame.model_ns - plan.episode_ns >= 1_000_000_000 and
+          frame.follow_model_stop and not plan.should_stop and plan.tracked_distance_m == 0. and
+          not (frame.sign or policy.sign_confirmed or policy.queue_line is not None or frame.tracking_lead or
+               frame.lead_present or frame.secondary_lead or frame.resume_requested or frame.pedal_override or
+               frame.standstill or frame.blinker or frame.driving_in_curve) and
+          0. < frame.speed_mps <= .9 and frame.acceleration_mps2 is not None and frame.acceleration_mps2 < 0. and
+          math.isfinite(model.action.desiredAcceleration) and model.action.desiredAcceleration < 0.):
+    return False
+  x, v = model.position.x, model.velocity.x
+  return (len(x) == len(v) == 33 and all(0. <= d <= 1.25 for d in x) and x[-1] > 0. and
+          abs(v[0] - frame.speed_mps) <= .3 and all(-.15 <= speed <= 1.2 for speed in v) and
+          all(abs(v[i]) <= .15 for i in range(20, 33)))
+
+
 def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
   try:
     if not sm.seen['starpilotCarState'] or not sm.valid['starpilotCarState']:
@@ -355,6 +371,8 @@ class EnhancedStopRuntime:
         elif model_stop and not (frame.sign or self.policy.sign_confirmed):
           offset_ft = 4
       self.plan = self.policy.step(frame, tune, offset_ft)
+      if cp.carFingerprint == 'HYUNDAI_PALISADE_2023' and _palisade_stop_tail(model, frame, self.plan, self.policy):
+        self.plan = replace(self.plan, should_stop=True)
       if takeoff_enabled or monitor_queue:
         self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign, takeoff_enabled)
       return self.plan
