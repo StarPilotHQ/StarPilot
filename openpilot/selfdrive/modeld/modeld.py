@@ -872,6 +872,7 @@ def main(demo=False):
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
                 nav_request=request, now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
+                tracking_lane=evidence == LaneEvidence.TRACKING, marking_dip=evidence == LaneEvidence.MARKING_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
