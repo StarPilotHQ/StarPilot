@@ -30,7 +30,7 @@ class _Transition:
     return changed
 
 
-class _LateralTransition:
+class LateralTransition:
   """Announce a requested episode only after its first effective activation."""
   def __init__(self):
     self.session = None
@@ -44,11 +44,11 @@ class _LateralTransition:
     self.axis_sequence = 0
     self.axis_source_ns = 0
 
-  def update(self, intent, requested: bool, axis, now_ns: int) -> int:
+  def update(self, intent, requested: bool, axis, now_ns: int, *, max_gap_ns=COALESCE_NS) -> int:
     if intent is None:
       self.session = None
       return 0
-    baseline = intent.producerSessionId != self.session or now_ns - self.observed_at > COALESCE_NS
+    baseline = intent.producerSessionId != self.session or now_ns - self.observed_at > max_gap_ns
     if not baseline and intent.sequence <= self.sequence:
       return 0
     if baseline:
@@ -93,7 +93,7 @@ class _LateralTransition:
 
 class AxisAlerts:
   def __init__(self):
-    self.lateral = _LateralTransition()
+    self.lateral = LateralTransition()
     self.longitudinal = _Transition()
     self.last_sound = AudibleAlert.none
     self.last_sound_at = 0

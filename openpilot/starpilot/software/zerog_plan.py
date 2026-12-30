@@ -5,7 +5,10 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 14
+FORMAT = 15
+DRIVE_EVENTS = ("aol_engage", "aol_disengage", "longitudinal_engage", "longitudinal_disengage",
+                "lead_departure", "green_light", "stop_confirmed", "slc_confirmed", "slc_confirmation_requested",
+                "slc_detected", "lead_acquired", "lead_lost")
 REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 
 
@@ -32,6 +35,10 @@ def matches(version, requirement):
   # A caret keeps the first nonzero component fixed. Tilde allows patch updates.
   keep = 2 if requirement.startswith("~") else next((i + 1 for i, v in enumerate(minimum) if v), 3)
   return current >= minimum and current[:keep] == minimum[:keep]
+
+
+def drive_events(item):
+  return set(DRIVE_EVENTS).intersection(spec(item).get("service", {}).get("events", ()))
 
 
 def workers(item):

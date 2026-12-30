@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from openpilot.starpilot.software.zerog_plan import REF as REF, dependency as dependency, spec as spec
+from openpilot.starpilot.software.zerog_plan import DRIVE_EVENTS as DRIVE_EVENTS, REF as REF, dependency as dependency, spec as spec
 
 API = 1
 DIRECTORY = ".zerog-extensions"
@@ -46,7 +46,8 @@ STREAMS = {
   "power": ("deviceState", ("started", "freeSpacePercent", "memoryUsagePercent")),
   "controls": ("selfdriveState", ("enabled", "active")),
 }
-EVENTS = ("startup", "tick", "engage", "disengage", "onroad", "offroad", "action", "can", "message", *STREAMS)
+AUDIO_EVENTS = ("engage", "disengage", "onroad", "offroad", "action", *DRIVE_EVENTS)
+EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
 ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
           "sensors", "actions", "display", "models", "can", "messages", "head_pose")
@@ -142,7 +143,7 @@ def validate(item, files):
         needed.add("models")
       elif event in ("sensors", "rotation"):
         needed.add("sensors")
-      elif event in ("vehicle", "controls", "engage", "disengage", "radar"):
+      elif event in ("vehicle", "controls", "engage", "disengage", "radar") or event in DRIVE_EVENTS:
         needed.add("vehicle")
       elif event == "action":
         needed.add("actions")
@@ -217,7 +218,7 @@ def validate(item, files):
     starboard.validate(ext["style"])
     needed.add("display")
   sounds = ext.get("sounds", {})
-  require(type(sounds) is dict and sounds.keys() <= {"engage", "disengage", "onroad", "offroad", "action"}, "Invalid audio event")
+  require(type(sounds) is dict and sounds.keys() <= set(AUDIO_EVENTS), "Invalid audio event")
   for event, name in sounds.items():
     require(service and event in service["events"] and name in files and name.endswith(".wav"), "Missing audio file or event")
     needed.add("audio")

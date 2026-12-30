@@ -459,6 +459,7 @@ def parse_group(source, index):
   require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
   packages = [package(source, item) for item in modules]
   require(index["format"] >= 12 or not any(plan.advanced(pkg) for pkg in packages), "These features require catalog format 12")
+  require(index["format"] >= 15 or not any(plan.drive_events(pkg) for pkg in packages), "Driving events require catalog format 15")
   require(index["format"] >= 14 or not any(plan.workers(pkg) for pkg in packages), "Background workers require catalog format 14")
   require(index["format"] >= 13 or not any(plan.head_pose(pkg) for pkg in packages),
           "Head pose requires catalog format 13")

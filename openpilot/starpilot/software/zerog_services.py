@@ -171,6 +171,12 @@ def run_steps(link, step, context, interval, budget):
     peak = 0
 
 
+def sound_event(events, sounds):
+  # A module can listen to the generic edge and bind a more specific clip for the same sample.
+  return next((name for name in ext.DRIVE_EVENTS if name in events and name in sounds),
+              next((name for name in events if name in sounds), None))
+
+
 def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
   if hasattr(os, "sched_setscheduler"):
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
@@ -210,6 +216,8 @@ def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
       result = None
       context.outbox.clear()
       denied = budget.denied if budget else 0
+      play_until = data.pop("_playUntil", 0.)
+      clip = sound_event(data, sounds) if sounds else None
       for event, payload in data.items():
         previous = budget.denied if budget else 0
         try:
@@ -221,7 +229,7 @@ def worker(root, slot, manifest, link, *, metered=False, worker_name=None):
           continue
         if value is not None:
           result = output(value)
-        if event in sounds and (player is None or player.poll() is not None):
+        if event == clip and (event not in ext.DRIVE_EVENTS or time.monotonic() <= play_until) and (player is None or player.poll() is not None):
           player = subprocess.Popen(["aplay", "-q", str(base / ext.location(manifest) / sounds[event].removeprefix("extension/"))])
       reply(link, (time.monotonic_ns() - start) // 1000, bool(budget and budget.denied != denied), data=result, messages=context.outbox)
   finally:
@@ -240,6 +248,7 @@ class Service:
     cfg = ext.spec(item)
     self.config = dict(cfg["workers"][worker_name], events=["tick"], period=1) if worker_name else cfg["service"]
     self.events = set(self.config["events"])
+    self.drive_clips = self.events.intersection(cfg.get("sounds", {}), ext.DRIVE_EVENTS)
     self.outbox = {}
     self.filters = {tuple(pair) for pair in self.config.get("can", [])}
     self.network = "network" in ext.spec(item)["access"]
@@ -371,7 +380,7 @@ class Service:
     if self.metrics["calls"] == 1 or now >= self.next_report:
       self.report("Running", now)
 
-  def send(self, changes, driving, now, *, online=False, metered=False):
+  def send(self, changes, driving, now, *, online=False, metered=False, allow_clips=False):
     if self.failed:
       return
     mode = self.config.get("mode", "always")
@@ -427,6 +436,12 @@ class Service:
         request.unlink(missing_ok=True)
         if now < action.get("expires", 0):
           self.pending["action"] = {"id": action["id"]}
+    if self.drive_clips and not self.drive_clips.isdisjoint(self.pending):
+      # A busy handler still receives the events, without playing a late or offroad sound.
+      if "_playUntil" not in self.pending:
+        self.pending["_playUntil"] = now + .5
+      if not allow_clips or not driving:
+        self.pending["_playUntil"] = 0.
     if self.pending and not self.deadline:
       if self.child is None:
         self.start(now)
@@ -446,7 +461,7 @@ def project(message, keys):
 
 
 class Events:
-  def __init__(self, events):
+  def __init__(self, events, *, drive_clips=False):
     self.requested = set(events)
     self.driving = self.last_driving = self.engaged = None
     self.last_power = 0.
@@ -456,7 +471,16 @@ class Events:
       self.streams.add("controls")
     self.streams.update(self.requested.intersection(ext.STREAMS))
     self.streams = sorted(self.streams)
-    self.topics = sorted({ext.STREAMS[k][0] for k in self.streams})
+    topics = {ext.STREAMS[k][0] for k in self.streams}
+    self.drive_events = None
+    if self.requested.intersection(ext.DRIVE_EVENTS):
+      from openpilot.starpilot.software.zerog_audio import DriveEvents
+      self.drive_events = DriveEvents(self.requested)
+      topics.update(self.drive_events.topics)
+    self.drive_clips = drive_clips
+    if drive_clips:
+      topics.add("selfdriveState")
+    self.topics = sorted(topics)
 
   def sample(self, sm, now):
     changes = {}
@@ -493,6 +517,9 @@ class Events:
     if now - self.last_power > 3 or not sm.valid["deviceState"] or not sm.alive["deviceState"]:
       self.driving = None
       self.online = self.metered = False
+    if self.drive_events is not None:
+      drive = int(sm["deviceState"].startedMonoTime) if self.driving else 0
+      changes.update(self.drive_events.sample(sm, int(now * 1e9), drive))
     return changes
 
 
@@ -541,6 +568,10 @@ def supervise(services, sm, events, root):
       sm.update(0)
       now = time.monotonic()
       changes = events.sample(sm, now)
+      allow_clips = False
+      if events.drive_clips:
+        from openpilot.starpilot.software.zerog_audio import clip_allowed
+        allow_clips = clip_allowed(sm, int(now * 1e9))
       if filters:
         changes["can"] = can_sample(can, filters, time.monotonic_ns())
       if messages:
@@ -554,7 +585,7 @@ def supervise(services, sm, events, root):
       try:
         service.collect(now)
         if sample:
-          service.send(changes, events.driving, now, online=events.online, metered=events.metered)
+          service.send(changes, events.driving, now, online=events.online, metered=events.metered, allow_clips=allow_clips)
         if service.deadline:
           links.append(service.link)
       except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError):
@@ -584,7 +615,7 @@ def main():
   services = configured(items, directory)
   if not services:
     return
-  events = Events(set.union(*(s.events for s in services)))
+  events = Events(set.union(*(s.events for s in services)), drive_clips=any(s.drive_clips for s in services))
   sm = messaging.SubMaster(events.topics, ignore_avg_freq=events.topics)
   try:
     supervise(services, sm, events, ROOT)
