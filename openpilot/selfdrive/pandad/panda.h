@@ -48,6 +48,7 @@ struct can_frame {
 class Panda {
 private:
   std::unique_ptr<PandaCommsHandle> handle;
+  bool standby_configured = false;
 
 public:
   Panda(std::string serial, uint32_t bus_offset=0);
@@ -78,7 +79,7 @@ public:
   std::optional<std::vector<uint8_t>> get_firmware_version();
   bool up_to_date();
   std::optional<std::string> get_serial();
-  void set_power_saving(bool power_saving);
+  void update_power_saving(bool current, bool desired, bool standby_can1);
   void enable_deepsleep();
   void send_heartbeat(bool engaged, uint16_t shutdown_state);
   bool set_aol_axis_request(uint8_t axis_mask);
