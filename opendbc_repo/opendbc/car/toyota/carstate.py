@@ -62,8 +62,11 @@ class CarState(CarStateBase):
     self.angle_offset = FirstOrderFilter(None, 60.0, DT_CTRL, initialized=False)
     self.dashboard_limit = LimitTracker()
 
-    # Match Panda: the Corolla composite still requires both PCM and interceptor gas checks.
     self.independent_pedal_driver_input = CP.carFingerprint in (CAR.TOYOTA_RAV4, CAR.TOYOTA_AVALON) and pedal.supports_standstill_resume(CP)
+    self.corolla_pedal_echo = (CP.carFingerprint == CAR.TOYOTA_COROLLA and pedal.supports_standstill_resume(CP) and
+                               CP.safetyConfigs[0].safetyParam == 0xB558)
+    self.pedal_sample_ns = 0
+    self.last_pedal_command_ns = 0
     self.pedal_ready = False
     self.lkas_button = 0
     self.distance_button = 0
@@ -359,7 +362,9 @@ class CarState(CarStateBase):
       self.pedal_ready = bool(cp_pedal.pedal_valid and stamp > 0 and 0 <= cp_pedal._last_update_nanos - stamp <= 200_000_000)
       pedal_gas = (cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS'] + cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS2']) / 2 > 805
       # On these profiles the PCM gas bit includes throttle requested by the interceptor.
-      if not composite_pedal or (self.independent_pedal_driver_input and self.pedal_ready):
+      self.pedal_sample_ns = cp_pedal._last_update_nanos
+      recent_command = self.last_pedal_command_ns > 0 and 0 <= self.pedal_sample_ns - self.last_pedal_command_ns <= 100_000_000
+      if not composite_pedal or (self.pedal_ready and (self.independent_pedal_driver_input or (self.corolla_pedal_echo and recent_command))):
         ret.gasPressed = pedal_gas
       else:
         ret.gasPressed |= pedal_gas

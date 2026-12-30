@@ -615,7 +615,11 @@ class CarController(CarControllerBase):
         # Sustained launch demand can outrun acceleration feedback even with the rise limit.
         pedal_value = min(pedal_value, rise_limit, AVALON_PEDAL_MAX)
         self.last_pedal_value = pedal_value
-      can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
+      command = pedal.command(self.packer, pedal_value, self.frame // 2)
+      can_sends.append(command)
+      if CS.corolla_pedal_echo and command[1][4] & 0x80:
+        # Use the parser clock for both ends of the feedback window.
+        CS.last_pedal_command_ns = CS.pedal_sample_ns
     self.frame += 1
     if _projection is not None:
       _projection.finish(new_actuators.torque)

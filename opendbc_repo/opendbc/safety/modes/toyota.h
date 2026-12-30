@@ -63,6 +63,8 @@
   {.msg = {{0x116, 0, 8, 42U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{0x101, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
+static bool toyota_pedal_echo = false;
+static uint32_t toyota_pedal_tx_ts = 0U;
 static bool toyota_secoc = false;
 static bool toyota_alt_brake = false;
 static bool toyota_stock_longitudinal = false;
@@ -364,7 +366,12 @@ static void toyota_rx_hook(const CANPacket_t *msg) {
         bool cruise_engaged = GET_BIT(msg, 5U);  // PCM_CRUISE.CRUISE_ACTIVE
         pcm_cruise_check(cruise_engaged);
         if (composite_pcm_gas) {
-          toyota_composite_pcm_gas = !GET_BIT(msg, 4U);
+          // The Corolla PCM also reports light driver inputs below the pedal threshold.
+          // Ignore only feedback within 100 ms of a permitted interceptor command.
+          if (toyota_pedal_echo && (safety_get_ts_elapsed(microsecond_timer_get(), toyota_pedal_tx_ts) > 100000U)) {
+            toyota_pedal_echo = false;
+          }
+          toyota_composite_pcm_gas = !GET_BIT(msg, 4U) && !toyota_pedal_echo;
           gas_pressed = toyota_composite_pcm_gas || toyota_composite_pedal_gas;
         } else if (!toyota_pedal) { gas_pressed = !GET_BIT(msg, 4U); }  // PCM_CRUISE.GAS_RELEASED
         else { /* Standalone pedal retains its independently observed gas state. */ }
@@ -640,6 +647,10 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
   if ((toyota_dsu_bypass || toyota_legacy_sdsu || toyota_legacy_advert()) && toyota_alt_cruise && msg_matches(msg, 0x365U, 0U)) {
     tx = false;
   }
+  if (tx && !relay_malfunction && (current_safety_param == 0xB558U) && msg_matches(msg, 0x200U, 0U) && GET_BIT(msg, 39U)) {
+    toyota_pedal_echo = true;
+    toyota_pedal_tx_ts = microsecond_timer_get();
+  }
   return tx;
 }
 
@@ -661,6 +672,8 @@ static safety_config toyota_init(uint16_t param) {
   toyota_bypass_control = false;
   toyota_bypass_aeb = false;
   toyota_pedal_composite = toyota_pedal_composite_param(param);
+  toyota_pedal_echo = false;
+  toyota_pedal_tx_ts = 0U;
   toyota_composite_pcm_gas = false;
   toyota_composite_pedal_gas = false;
   toyota_aol_configure(base_param);
