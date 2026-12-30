@@ -430,6 +430,15 @@ def parse_catalog(source, index):
   require(len(packages) + unsupported <= 64 and len({p["id"] for p in packages}) == len(packages), "Duplicate or excessive module IDs")
   if unsupported:
     source["unsupported"] = unsupported
+  # Browse labels live outside the approved manifest. Ignore unfamiliar labels on older readers.
+  labels = index.get("categories", {})
+  if isinstance(labels, dict):
+    for pkg in packages:
+      values = labels.get(pkg["id"])
+      if isinstance(values, list) and 1 <= len(values) <= 3:
+        known = [name for name in plan.CATEGORIES if name in values]
+        if known:
+          pkg["categories"] = known
   source["name"] = label(index["name"])
   source["packages"] = packages
   return source
@@ -1238,7 +1247,7 @@ class _Transaction:
     self.commit(build)
 
   def response(self):
-    pictures = {(s["id"], p["id"], p["version"]): p["pictures"] for s in self.sources for p in s["packages"]}
+    listings = {(s["id"], p["id"], p["version"]): p for s in self.sources for p in s["packages"]}
     current = [{k: v for k, v in i.items() if k != "assets"} for i in self.installed]
     for item, original in zip(current, self.installed, strict=True):
       item["settings"] = module_rows(original) if item["kind"] != "Source" else []
@@ -1249,7 +1258,10 @@ class _Transaction:
       item["trusted"] = bool(trust.approval(item, self.entries))
       if item["enabled"] and not self.recovery and item.get("port", {}).get("radar") == 2:
         item["radarReport"] = native.zerog_radar.last_report(item)
-      item["pictures"] = pictures.get((item["source"], item["id"], item["version"]), [])
+      listing = listings.get((item["source"], item["id"], item["version"]))
+      item["pictures"] = listing["pictures"] if listing else []
+      if listing and listing["manifest"] == item["manifest"]:
+        item["categories"] = plan.categories(listing)
     for source in self.sources:
       source["default"] = self.catalogs[source["id"]].startswith("default-")
       if source.get("private"):
@@ -1257,6 +1269,7 @@ class _Transaction:
     versions = {(p["source"], p["id"]): p["version"] for p in self.installed if p["enabled"] and p["kind"] != "Source"}
 
     def annotate(pkg, source):
+      pkg["categories"] = plan.categories(pkg)
       if pkg.get("depends") or pkg.get("optionalDepends"):
         pins = {**pkg.get("depends", {}), **pkg.get("optionalDepends", {})}
         pkg["matched"] = [key for key, pin in pins.items() if (source, key) in versions and plan.matches(versions[source, key], pin)]

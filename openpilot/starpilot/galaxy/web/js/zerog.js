@@ -85,7 +85,7 @@ const BUILD_ACTIONS = new Set(["apply", "isolate", "install", "enable", "disable
 export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview, ModulePanels },
   props: { unauthorized: Function, settingsOnly: Boolean },
-  data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", selected: "", pending: null,
+  data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", category: "", showCategories: false, selected: "", pending: null,
     setupName: "", collection: "", queue: [], buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
@@ -116,10 +116,21 @@ export const ZeroGPage = {
       const { compare } = new Intl.Collator(undefined, { numeric: true })
       return [...items].sort((a, b) => compare(a.name, b.name))
     },
-    rows() {
+    matches() {
       const query = this.search.trim().toLowerCase()
       return this.sorted.filter(p => (!this.sourceFilter || p.source === this.sourceFilter) && (this.filter === "All" || this.typeName(p) === this.filter) &&
-        (!query || [p.name, p.id, p.author, this.sourceLabel(p), p.description, ...p.vehicles].join(" ").toLowerCase().includes(query)))
+        (!query || [p.name, p.id, p.author, this.sourceLabel(p), p.description, ...p.vehicles, ...(p.categories || [])].join(" ").toLowerCase().includes(query)))
+    },
+    categories() {
+      const counts = new Map()
+      if (this.category) counts.set(this.category, 0)
+      for (const p of this.matches) {
+        for (const name of p.categories || []) counts.set(name, (counts.get(name) || 0) + 1)
+      }
+      return Array.from(counts).sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
+    },
+    rows() {
+      return this.category ? this.matches.filter(p => p.categories?.includes(this.category)) : this.matches
     },
     duplicates() {
       const seen = new Set()
@@ -225,6 +236,11 @@ export const ZeroGPage = {
       this.shareLink = this.message = this.sourceFilter = this.search = this.selected = ""
       this.tab = tab
       this.filter = "All"
+      this.chooseCategory("")
+    },
+    chooseCategory(name) {
+      this.category = name
+      this.showCategories = false
       this.limit = PAGE_SIZE
     },
     details(p) {
@@ -607,6 +623,9 @@ export const ZeroGPage = {
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <p>{{current.description}}</p>
+          <div v-if="current.categories?.length" class="zg-categories" aria-label="Package categories" role="group">
+            <button v-for="name in current.categories" :key="name" @click="open('Browse'); chooseCategory(name)">Browse {{name}}</button>
+          </div>
           <div class="zg-facts">
             <div><small>Vehicle</small><strong>{{current.vehicles.length ? available(current) ? 'Matches this vehicle' : 'Different vehicle' : current.port?.platforms?.length ? 'Listed platforms' : 'All vehicles'}}</strong></div>
             <div><small>Activation</small><strong>{{current.kind==='Port' ? 'Restart required' : current.kind==='Source' ? 'Tracking only' : 'No restart'}}</strong></div>
@@ -716,16 +735,26 @@ export const ZeroGPage = {
         </div>
         <template v-if="tab==='Browse' && packages.length">
           <div class="zg-search" @input="limit=pageSize">
-            <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages, authors or vehicles" aria-label="Search packages, authors or vehicles"></label>
+            <label><i aria-hidden="true" class="bi bi-search"></i><input type="search" v-model="search" placeholder="Search packages" aria-label="Search packages, authors or vehicles"></label>
             <select v-model="filter" aria-label="Package type"><option value="All">All types</option><option v-for="t in types" :key="t">{{t}}</option></select>
             <select v-if="sources.length>1" v-model="sourceFilter" aria-label="Package source"><option value="">All sources</option>
               <option v-for="s in sources" :key="s.id" :value="s.id">{{s.project}} · {{s.branch}}</option>
             </select>
           </div>
+          <div v-if="categories.length" class="zg-categories" role="group" aria-label="Browse by category"
+            :class="{'zg-categories--compact': categories.length>3 && !showCategories}">
+            <button :aria-pressed="!category" @click="chooseCategory('')">All <span>{{matches.length}}</span></button>
+            <button v-for="[name, count] in categories" :key="name" :aria-pressed="category===name" @click="chooseCategory(name)">
+              {{name}} <span>{{count}}</span>
+            </button>
+            <button v-if="categories.length>3" class="zg-categories-toggle" :aria-expanded="showCategories" @click="showCategories=!showCategories">
+              {{showCategories?'Less':'More'}} <i aria-hidden="true" class="bi" :class="showCategories?'bi-chevron-up':'bi-chevron-down'"></i>
+            </button>
+          </div>
           <div class="zg-head zg-results">
             <span role="status">{{rows.length}} {{rows.length===1?'package':'packages'}}</span>
-            <button v-if="sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
-            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta"> Show betas</label>
+            <button v-if="category || sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
+            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta" @change="limit=pageSize"> Show betas</label>
           </div>
         </template>
         <div class="zg-grid" v-if="rows.length">
@@ -741,7 +770,8 @@ export const ZeroGPage = {
                 <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
                 <small v-if="duplicates.has(p.name)" :title="sourceLabel(p) + ' · ' + p.id">{{sourceLabel(p)}}</small>
                 <span class="zg-description">{{p.description}}</span>
-                <span class="zg-flags" v-if="p.channel==='beta' || p.experimental || installed(p)">
+                <span class="zg-flags" v-if="p.categories?.length || p.channel==='beta' || p.experimental || installed(p)">
+                  <span class="zg-labels" v-if="p.categories?.length">{{p.categories.join(' · ')}}</span>
                   <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
                   <span v-if="installed(p)" class="zg-good">{{updated(p)?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
                 </span>

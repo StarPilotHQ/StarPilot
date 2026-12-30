@@ -96,7 +96,8 @@ class TestSourceBuild(TestCase):
 
   def test_pack_port_combines_sources_and_pins_the_target(self):
     meta = self.root / "details.json"
-    meta.write_text(json.dumps({"id": "port", "name": "Port", "author": "Test", "description": "Fixture", "version": "1.2.3"}))
+    meta.write_text(json.dumps({"id": "port", "name": "Port", "author": "Test", "description": "Fixture", "version": "1.2.3",
+                                "categories": ["Vehicle Specific"]}))
     dest = self.root / "port"
     name = "opendbc_repo/opendbc/car/torque_data/override.toml"
     a = self.module("one", name, "value = 2\n")
@@ -105,6 +106,7 @@ class TestSourceBuild(TestCase):
     self.assertEqual(report["files"], 2)
     self.assertEqual((dest / "files" / name).read_text(), "value = 2\n")
     data = json.loads((dest / "module.json").read_bytes())
+    self.assertEqual(data["categories"], ["Vehicle Specific"])
     self.assertTrue(data["experimental"])
     self.assertEqual(data["base"], self.base)
     self.assertEqual(data["port"], {"platforms": ["DODGE_INTREPID_2003"], "firmware": {}, "dashcam": True})

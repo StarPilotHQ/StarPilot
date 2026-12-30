@@ -71,6 +71,44 @@ class TestZeroG(TestCase):
       with self.assertRaises(zg.Invalid):
         zg.validate_asset("models.json", zg.encode({"repository": bad}), self.root, lambda: True)
 
+  def test_categories_do_not_change_approvals_or_vehicle_compatibility(self):
+    source = self.state["sources"][-1]
+    theme = zg.lookup(source["packages"], "test")
+    self.assertEqual(theme["categories"], ["Themes"])
+    self.assertEqual(zg.lookup(source["packages"], "vehicle")["categories"], ["Vehicle Specific"])
+    self.run_action("install", source=self.source, id="test")
+    index = zg.decode(self.data["zerog.json"])
+    index["categories"] = {"test": ["Vehicle Specific", "Widgets"], "vehicle": ["Navigation"]}
+    self.data["zerog.json"] = zg.encode(index)
+    self.run_action("refresh", source=self.source)
+    for item in (zg.lookup(self.state["sources"][-1]["packages"], "test"), self.state["installed"][0]):
+      self.assertEqual(set(item["categories"]), {"Vehicle Specific", "Widgets"})
+      self.assertEqual(item["manifest"], theme["manifest"])
+      self.assertEqual(item["vehicles"], [])
+    self.assertTrue(self.state["installed"][0]["enabled"])
+    selected = zg.featured.selected_index(index, {"test"})
+    self.assertEqual(selected["categories"], {"test": index["categories"]["test"]})
+    self.assertEqual(zg.parse_catalog(source.copy(), selected)["packages"][0]["manifest"], theme["manifest"])
+
+  def test_unrecognized_categories_do_not_hide_a_release(self):
+    index = zg.decode(self.data["zerog.json"])
+    source = self.state["sources"][-1]
+    for values in (True, "Themes", [], ["Driving"] * 4, ["<script>"], [{"test": True}]):
+      index["categories"] = {"test": values}
+      pkg = zg.lookup(zg.parse_catalog(source.copy(), index)["packages"], "test")
+      self.assertEqual(zg.plan.categories(pkg), ["Themes"])
+    index["categories"] = {"test": ["New group", "Widgets", "Widgets"]}
+    pkg = zg.lookup(zg.parse_catalog(source.copy(), index)["packages"], "test")
+    self.assertEqual(pkg["categories"], ["Widgets"])
+
+  def test_infer_categories_for_existing_packages(self):
+    self.assertEqual(zg.plan.categories({"kind": "Bundle"}), ["Themes", "Sounds"])
+    self.assertEqual(zg.plan.categories({"kind": "Theme", "vehicles": ["CAR"]}), ["Vehicle Specific", "Themes"])
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"platforms": ["CAR"], "radar": 2}}), ["Vehicle Specific", "Hardware"])
+    ext = {"bindings": {"lateral.controller": "update", "navigation.turn": "turn"}, "access": ["network"]}
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": ext}}), ["Driving", "Navigation", "Connectivity"])
+    self.assertEqual(zg.plan.categories({"kind": "Port", "port": {"extension": {"service": {}}}}), ["Utilities"])
+
   def test_author_tested_releases_are_optional_and_pinned_per_package_version(self):
     from openpilot.starpilot.ui.brand import DISPLAY_VERSION
     self.assertEqual(self.state["starpilotVersion"], DISPLAY_VERSION)

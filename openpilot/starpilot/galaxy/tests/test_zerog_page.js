@@ -114,6 +114,40 @@ test("Repeated package names stay distinct, searchable and in natural order", ()
   assert.deepEqual(vm.rows.map(p => vm.key(p)), ["two/tile"])
 })
 
+test("Category counts follow the visible catalog, without duplicating packages or hiding an empty selection", () => {
+  const vm = page()
+  const base = { author: "Author", vehicles: [], kind: "Port", name: "Panel", categories: ["Widgets", "Vehicle Specific"] }
+  vm.state.sources[0].packages = [
+    { ...base, id: "a" }, { ...base, id: "b", name: "Map", categories: ["Widgets"] },
+    { ...base, id: "c", categories: ["Navigation"], channel: "beta" },
+  ]
+  vm.state.sources.push({ id: "two", packages: [{ ...base, id: "a", kind: "Theme", categories: ["Themes"] }] })
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Themes", 1], ["Vehicle Specific", 1]])
+  assert.equal(vm.rows.length, 3)
+  vm.limit = 96
+  vm.chooseCategory("Vehicle Specific")
+  assert.equal(vm.limit, vm.pageSize)
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/a"])
+  vm.search = "map"
+  assert.deepEqual(vm.categories, [["Widgets", 1], ["Vehicle Specific", 0]])
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("")
+  assert.equal(vm.rows.length, 1)
+  vm.search = "vehicle specific"
+  assert.equal(vm.rows.length, 1)
+  vm.search = ""
+  vm.showBeta = true
+  vm.sourceFilter = "one"
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Vehicle Specific", 1]])
+  vm.filter = "Theme"
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("Widgets")
+  vm.open("Installed")
+  assert.equal(vm.category, "")
+  vm.open("Browse")
+  assert.equal(vm.rows.length, 4)
+})
+
 const style = { setProperty(key, value) { this[key] = value }, removeProperty(key) { delete this[key] } }
 globalThis.document = { documentElement: { style, dataset: {} } }
 

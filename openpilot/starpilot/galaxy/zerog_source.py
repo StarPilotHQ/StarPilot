@@ -389,8 +389,12 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
   from openpilot.starpilot.software.zerog_native import MAX_SOURCE, MAX_SYSTEM_SOURCE, supported
   spec = zg.decode(metadata.read_bytes())
   if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
-      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "settings", "channel", "requiredProvider", "depends", "conflicts"}):
+      spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "settings",
+                     "channel", "requiredProvider", "depends", "conflicts"}):
     raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
+  labels = spec.get("categories", [])
+  if not (isinstance(labels, list) and len(labels) <= 3 and all(v in zg.plan.CATEGORIES for v in labels) and len(set(labels)) == len(labels)):
+    raise ValueError("Choose up to three different ZeroG categories")
   target = revision(repo, "HEAD")
   with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     tmp = Path(tmp)

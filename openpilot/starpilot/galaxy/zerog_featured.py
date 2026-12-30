@@ -52,7 +52,10 @@ def selected_index(index, wanted):
     if modules:
       groups.append({"format": group["format"], "modules": modules})
   if groups:
-    return {"name": index["name"], **groups[0], "editions": groups[1:]}
+    result = {"name": index["name"], **groups[0], "editions": groups[1:]}
+    if isinstance(index.get("categories"), dict):
+      result["categories"] = {key: labels for key, labels in index["categories"].items() if key in wanted}
+    return result
   return None
 
 

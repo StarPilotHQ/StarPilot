@@ -5284,6 +5284,14 @@
   .zg-results .gx-btn { min-height:28px; padding:2px 8px; }
   .zg-results label { gap:6px; cursor:pointer; }
   .zg-search select option { background:var(--background); }
+  .zg-categories { display:flex; flex-wrap:wrap; gap:8px; }
+  .zg-categories button { display:flex; align-items:center; gap:7px; min-height:38px; padding:6px 13px; border-radius:24px;
+    border:1px solid var(--glass-border); background:var(--surface-container); color:var(--on-surface); cursor:pointer; font-size:.86rem; font-weight:600; }
+  .zg-categories .zg-categories-toggle { display:none; }
+  .zg-categories button:hover,.zg-categories button:focus-visible { border-color:var(--primary); }
+  .zg-categories button[aria-pressed=true] { background:var(--primary-container); border-color:var(--primary); color:var(--primary-hover); }
+  .zg-categories button span { font-size:.79rem; font-variant-numeric:tabular-nums; opacity:.8; }
+  .zg-labels { color:var(--on-surface-variant); font-weight:500; }
   .zg-panel { display:flex; flex-direction:column; align-items:flex-start; gap:14px; padding:22px; background:var(--surface); border:1px solid var(--glass-border); border-radius:var(--radius-lg); min-width:0; }
   .zg-panel label,.zg-panel .gx-field { width:100%; }
   .zg-panel .gx-field { margin-top:8px; }
@@ -5351,6 +5359,10 @@
     .zg-tabs { justify-content:space-between; font-size:.88rem; gap:5px; }
     .zg-panel { padding:16px; }
     .zg h1 { font-size:1.55rem; }
+    .zg-categories { gap:6px; }
+    .zg-categories button { padding-inline:8px; gap:4px; }
+    .zg-categories .zg-categories-toggle { display:flex; }
+    .zg-categories--compact button:nth-child(n+4)[aria-pressed=false] { display:none; }
     .zg-search { gap:8px; font-size:.88rem; flex-wrap:wrap; }
     .zg-search label:has(~ select + select) { flex-basis:100%; }
     .zg-search select { padding:0 8px; max-width:48%; }
