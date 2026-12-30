@@ -119,6 +119,8 @@ DESCRIPTIONS = {
   'reset_calibration': 'Clears saved camera and steering calibration. The device recalibrates on the next drive.',
   'reset_driver_monitoring': 'Clear saved wheel-side detection. Automatic detection restarts on the next drive.',
   'AlwaysAllowUploads': 'Allows queued full logs and videos to upload over metered networks. This uses mobile data.',
+  'StarPortUploads': ('Uploads only qlogs while StarPort is on the car screen. ' +
+                      'Videos and other files wait until it closes or the drive ends. Off holds qlogs too.'),
   'RecordAudio': 'Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive.',
   'RecordFront': 'Records cabin video for upload to help improve driver monitoring. Applies next drive.',
   'UseVOACC': ('Use vision-only adaptive cruise control instead of radar-assisted lead detection. ' +

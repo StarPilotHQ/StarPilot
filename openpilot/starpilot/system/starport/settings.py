@@ -1,6 +1,7 @@
-"""Persistent StarPort enable state."""
+"""Persistent StarPort settings."""
 
 PARAM = "StarPortEnabled"
+UPLOADS_PARAM = "StarPortUploads"
 
 
 def enabled(params) -> bool:

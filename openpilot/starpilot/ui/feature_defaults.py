@@ -9,6 +9,7 @@ from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_A
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEAD_TAKEOFF_KEY
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY
 from openpilot.starpilot.speed_limits.runtime_settings import WHEEL_OVERRIDE_KEY
+from openpilot.starpilot.system.starport.settings import UPLOADS_PARAM
 
 AGGRESSIVE_COOLING_KEY = "AggressiveCoolingEnabled"
 AGGRESSIVE_COOLING_DESCRIPTION = ("Runs the fan sooner and harder to keep the comma 10-16 °C (18-29 °F) cooler on hot days, " +
@@ -43,6 +44,7 @@ BOOL_DEFAULTS = {
   LOW_SPEED_CRUISE_ON_SET: False,
   "DisengageOnAccelerator": False,
   AGGRESSIVE_COOLING_KEY: False,
+  UPLOADS_PARAM: False,
   CURVE_MASTER_KEY: False, CURVE_NO_LEAD_KEY: False, GENTLE_KEY: True,
   "ShowCSCStatus": False,
   "ForceAutoTuneOff": False, "AlwaysOnLateral": True, "NostalgiaMode": False,

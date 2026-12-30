@@ -157,6 +157,11 @@ export const GalaxySettingRow = {
     onSwitch(event) {
       const next = event.target.checked ? "On" : "Off"
       if (this.locked) { event.target.checked = this.currentValue === "On"; return }
+      if (next === "On" && this.row.confirmOn) {
+        event.target.checked = false
+        this.$emit("review", this.index, 1)
+        return
+      }
       return this.commit(next)
     },
     onSelect(event) { return this.commit(event.target.value) },

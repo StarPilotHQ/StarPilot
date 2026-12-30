@@ -1441,11 +1441,21 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.assertIsNone(files.get("RecordFront"))
       self.assertIsNone(files.get("RecordFrontLock"))
 
-  def test_data_page_has_only_upload_preference(self):
+  def test_data_page_has_only_upload_preferences(self):
     self.context.value = AuthorityContext(False, None, None)
     page = self.page("data")
-    self.assertEqual([row["label"] for row in page["rows"]], ["Always Allow Uploads"])
-    self.assertTrue(page["rows"][0]["available"])
+    self.assertEqual([row["label"] for row in page["rows"]], ["Always Allow Uploads", "Upload qlogs While StarPort Is Showing"])
+    self.assertTrue(all(row["available"] for row in page["rows"]))
+    self.assertEqual(page["rows"][1]["value"], "Off")
+    self.assertNotIn("confirmOn", page["rows"][0])
+    for value, direction in (("On", 1), ("Off", -1)):
+      page = self.page("data")
+      self.assertTrue(page["rows"][1]["confirmOn"])
+      intent = self.gateway.preview(page["view"], 1, direction, self.session, self.generation)
+      self.assertEqual(intent["proposed"], value)
+      self.assertEqual("Only qlogs upload" in intent["question"], value == "On")
+      self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+      self.assertEqual(self.params.get_bool("StarPortUploads"), value == "On")
 
   def test_recording_preferences_require_park_and_respect_policy(self):
     self.context.value = AuthorityContext(False, None, None)

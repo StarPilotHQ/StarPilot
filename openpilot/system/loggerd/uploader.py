@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
 from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader
+from openpilot.starpilot.system.starport.settings import UPLOADS_PARAM
 
 import json
 import os
@@ -182,10 +183,14 @@ class Uploader:
       if priority_files and not priority_pending and logdir not in self.immediate_folders and logdir != "boot":
         self.settled[logdir] = dir_mtime
 
+  def projecting(self) -> bool:
+    """StarPort is showing on the car screen during a drive."""
+    return self.streaming() and not self.params.get_bool("IsOffroad")
+
   def next_file_to_upload(self, metered: bool) -> tuple[str, str, str] | None:
     # Keep Connect current during projection. Filter after scanning so a deferred
     # camera file still counts as pending when deciding whether a route is settled.
-    qlogs_only = self.streaming() and not self.params.get_bool("IsOffroad")
+    qlogs_only = self.projecting()
     # Finish the scan so the generator can settle completed routes.
     priority = immediate = None
     for candidate in self.list_upload_files(metered):
@@ -281,6 +286,8 @@ class Uploader:
 
   def step(self, network_type: int, metered: bool) -> bool | None:
     if phone_uplink_active() or (defer_upload and defer_upload()):
+      return None
+    if self.projecting() and not self.params.get_bool(UPLOADS_PARAM):
       return None
     d = self.next_file_to_upload(metered)
     if d is None:

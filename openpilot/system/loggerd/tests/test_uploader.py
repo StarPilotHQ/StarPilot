@@ -92,8 +92,31 @@ class TestUploader(UploaderTestCase):
 
     assert log_handler.upload_order == exp_order, "Files uploaded in wrong order"
 
-  def test_starport_enabled_does_not_pause_onroad_qlogs(self, mocker):
+  def test_starport_holds_uploads_by_default_only_while_projecting(self, mocker):
     self.params.put_bool("StarPortEnabled", True, block=True)
+    self.params.put_bool("IsOffroad", False, block=True)
+    streaming = mocker.patch("openpilot.system.loggerd.uploader.StreamLeaseReader").return_value
+    uploader = Uploader("0000000000000000", Paths.log_root())
+
+    def uploads(segment):
+      self.make_file_with_data(self.seg_format.format(segment), "qlog.zst")
+      return uploader.step(4, metered=False)
+
+    streaming.return_value = False
+    assert uploads(0)
+    streaming.return_value = True
+    self.make_file_with_data("boot", self.seg_dir)
+    assert uploads(1) is None
+    self.params.put_bool("StarPortUploads", True, block=True)
+    assert uploader.step(4, metered=False) and uploader.last_filename.endswith("/qlog.zst")
+    self.params.put_bool("StarPortUploads", False, block=True)
+    assert uploads(2) is None
+    self.params.put_bool("IsOffroad", True, block=True)
+    assert uploader.step(4, metered=False)
+
+  def test_starport_uploads_keeps_onroad_qlogs(self, mocker):
+    self.params.put_bool("StarPortEnabled", True, block=True)
+    self.params.put_bool("StarPortUploads", True, block=True)
     self.params.put_bool("IsOffroad", False, block=True)
     mocker.patch("openpilot.system.loggerd.uploader.StreamLeaseReader").return_value.return_value = True
     self.make_file_with_data(self.seg_dir, "qcamera.ts")
@@ -107,6 +130,7 @@ class TestUploader(UploaderTestCase):
 
   def test_starport_defers_video_only_during_live_onroad_projection(self, mocker):
     self.params.put_bool("StarPortEnabled", True, block=True)
+    self.params.put_bool("StarPortUploads", True, block=True)
     self.params.put_bool("IsOffroad", False, block=True)
     streaming = mocker.patch("openpilot.system.loggerd.uploader.StreamLeaseReader").return_value
     streaming.return_value = True
