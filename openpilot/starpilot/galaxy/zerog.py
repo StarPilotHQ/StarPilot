@@ -1,5 +1,7 @@
 """ZeroG catalogs. Only locally approved native ports may run."""
 import base64
+import errno
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -99,23 +101,44 @@ class NoRedirect(HTTPRedirectHandler):
     return None
 
 
-def require_connection(connection):
-  if not connection.allowed():
-    raise DownloadBlocked("ZeroG downloads need an unmetered connection on your comma. " +
-                          "Use Wi-Fi or Ethernet. For an unlimited personal SIM, make sure Cellular Metered is off in the comma’s network settings.")
+@lru_cache(maxsize=1)
+def download_budget(root):
+  from openpilot.starpilot.software.zerog_meter import Budget
+  require(not root.is_symlink(), "Invalid ZeroG directory")
+  root.mkdir(mode=0o700, parents=True, exist_ok=True)
+  return Budget(root, lambda path, data: save(path, data, lambda: True), downloads=True)
+
+
+def download_step(connection, response=None, size=0):
+  """Check before opening a request and before every read, including network changes."""
+  if not connection.allowed(allow_prime=True):
+    raise DownloadBlocked("Check your comma’s internet connection and try again.")
+  if not connection.prime:
+    return response.read(size) if response is not None else None
+  try:
+    budget = download_budget(ROOT)
+    if response is None:
+      budget.reserve(4096)  # Request and connection setup.
+    elif getattr(response, "length", None) == 0:
+      return b""
+    else:
+      return budget.read(size, response.read)
+  except OSError as error:
+    if error.errno != errno.EDQUOT:
+      raise
+    raise DownloadBlocked("ZeroG reached today’s 8 MiB Prime download limit. Switch your comma to another connection or try again tomorrow.") from None
 
 
 def download(url, limit, allowed, deadline, *, headers=None, connection=None):
-  connection = connection or policy.Connection(allow_cellular=True)
-  require_connection(connection)
+  connection = connection or policy.Connection()
+  download_step(connection)
   req = Request(url, headers={"User-Agent": "StarPilot-ZeroG/1", **(headers or {})})
   try:
     with build_opener(NoRedirect).open(req, timeout=6) as response:
       output = bytearray()
       while True:
         require(time.monotonic() < deadline and allowed(), "Download stopped. Check parked state and sign-in.")
-        require_connection(connection)
-        chunk = response.read(min(65536, limit + 1 - len(output)))
+        chunk = download_step(connection, response, min(65536, limit + 1 - len(output)))
         if not chunk:
           return bytes(output)
         output.extend(chunk)
@@ -1309,7 +1332,7 @@ class _Transaction:
     self.deadline = time.monotonic() + 35
 
     self.upload = None
-    self.options = {"connection": policy.Connection(allow_cellular=True)} if self.fetch is download else {}
+    self.options = {"connection": policy.Connection()} if self.fetch is download else {}
     self.old_native = encode(self.state.get("native"))
     self.old_port = native.selected(self.state)
     self.old_vehicle = self.state["active"].get("vehicle.json")

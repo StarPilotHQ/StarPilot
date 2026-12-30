@@ -453,27 +453,65 @@ def test_offline_and_metered_service(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["wifi", "ethernet", "cell2G", "cell3G", "cell4G", "cell5G", "none", "unknown"])
-def test_package_download_networks(kind):
+@pytest.mark.parametrize("metered", [False, True])
+def test_package_download_networks(kind, metered, monkeypatch):
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
   from openpilot.starpilot.software import zerog_policy as policy
-  device = Obj(networkType=kind)
-  assert not policy.unmetered(device, allow_cellular=True)
-  device.networkMetered = True
-  assert not policy.unmetered(device, allow_cellular=True)
-  device.networkMetered = False
-  assert policy.unmetered(device, allow_cellular=True) == (kind not in ("none", "unknown"))
-  assert policy.unmetered(device) == (kind in ("wifi", "ethernet"))
+
+  sim = Mock(return_value={"sim_id": "personal"})
+  phone = Mock(return_value=False)
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", phone)
+  device = Obj(networkType=kind, networkMetered=metered)
+  online = kind not in ("none", "unknown")
+  assert policy.network_status(device) == (online, False)
+  sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+  assert policy.network_status(device) == (online, kind.startswith("cell"))
+  phone.return_value = True
+  assert policy.network_status(device) == (online, False)
+  if not kind.startswith("cell"):
+    sim.assert_not_called()
+  assert policy.unmetered(device) == (kind in ("wifi", "ethernet") and not metered)
+
+
+def test_prime_downloads_share_a_separate_daily_limit(tmp_path, monkeypatch):
+  from io import BytesIO
+  from openpilot.starpilot.software import zerog_meter as meter
+  monkeypatch.setattr(zg, "ROOT", tmp_path)
+  monkeypatch.setattr(meter, "DAILY_DOWNLOAD_BYTES", meter.BLOCK)
+  connection = Obj(allowed=Mock(return_value=True), prime=True)
+  zg.download_step(connection)
+  response = BytesIO(b"x" * meter.BLOCK)
+  assert len(zg.download_step(connection, response, meter.BLOCK)) == meter.BLOCK - 4096
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection, response, meter.BLOCK)
+  assert response.tell() == meter.BLOCK - 4096
+  zg.download_budget.cache_clear()
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection)
+  assert meter.Budget(tmp_path, services.write).reserve(1) == 1
+  connection.prime = False
+  assert len(zg.download_step(connection, response, meter.BLOCK)) == 4096
+  connection.prime = True
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection)
+  tomorrow = meter.time.gmtime(meter.time.time() + 86400)
+  monkeypatch.setattr(meter.time, "gmtime", lambda: tomorrow)
+  zg.download_step(connection)
 
 
 def test_connection_rechecked_during_download(monkeypatch):
   client = Mock()
   monkeypatch.setattr(zg, "build_opener", client)
-  conn = Obj(allowed=Mock(side_effect=[False, True, True, False]))
+  conn = Obj(allowed=Mock(side_effect=[False, True, True, False]), prime=False)
   client.return_value.open.return_value.__enter__ = Mock(return_value=Obj(read=lambda _: b"partial"))
   client.return_value.open.return_value.__exit__ = Mock(return_value=False)
-  with pytest.raises(zg.Invalid, match="unmetered"):
+  with pytest.raises(zg.DownloadBlocked, match="your comma"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_not_called()
-  with pytest.raises(zg.Invalid, match="unmetered"):
+  with pytest.raises(zg.DownloadBlocked, match="your comma"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_called_once()
 
@@ -665,8 +703,14 @@ def test_service_action_skips_catalog_response(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind, metered", [("wifi", True), ("ethernet", False), ("cell4G", False), ("cell5G", True), ("unknown", False)])
-def test_service_access_is_independent_of_bulk_downloads(kind, metered):
+def test_service_access_is_independent_of_bulk_downloads(kind, metered, monkeypatch):
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
   from openpilot.starpilot.software import zerog_policy as policy
+  sim = Mock(return_value={"sim_id": "personal"})
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", lambda: False)
   class Messages(dict):
     updated = valid = alive = {"deviceState": True}
     logMonoTime = {"deviceState": 1_000_000_000}
@@ -674,7 +718,10 @@ def test_service_access_is_independent_of_bulk_downloads(kind, metered):
   events = services.Events({"power"})
   events.sample(Messages(deviceState=device), 1.1)
   assert events.online == (kind != "unknown")
-  assert events.metered == (kind in ("cell4G", "cell5G", "wifi"))
+  assert not events.metered
+  sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+  events.sample(Messages(deviceState=device), 1.2)
+  assert events.metered == kind.startswith("cell")
   assert policy.unmetered(device) == (kind == "ethernet")
   events.sample(Messages(deviceState=device), 4.1)
   assert not events.online and not events.metered
@@ -696,13 +743,25 @@ def test_service_budget_is_shared_and_resets_daily(tmp_path, monkeypatch):
   assert first.reserve(1) == 1
 
 
-def test_metered_worker_posts_and_recovers_on_wifi(tmp_path):
+def test_network_service_switches_between_prime_and_personal_data(tmp_path, monkeypatch):
   from http.server import BaseHTTPRequestHandler, HTTPServer
   from threading import Thread
   import time
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
   from openpilot.starpilot.software import zerog_meter as meter
 
   calls = []
+  sim = Mock(return_value={"sim_id": WEBBING_ICCID_PREFIX + "123"})
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", lambda: False)
+  events = services.Events({"power"})
+
+  class Messages(dict):
+    updated = valid = alive = {"deviceState": True}
+    logMonoTime = {"deviceState": 1_000_000_000}
+
   class Webhook(BaseHTTPRequestHandler):
     def do_POST(self):
       calls.append(self.rfile.read(int(self.headers["Content-Length"])))
@@ -718,10 +777,11 @@ def test_metered_worker_posts_and_recovers_on_wifi(tmp_path):
   code = f"""
 from urllib.request import urlopen
 def handle(event, data, ctx):
-  with urlopen("http://127.0.0.1:{server.server_port}/", data=b"hello", timeout=1) as response:
+  payload = b"hello" if event == "tick" else (b"d" if data["started"] else b"p") * (1024 * 1024 + 1)
+  with urlopen("http://127.0.0.1:{server.server_port}/", data=payload, timeout=1) as response:
     return {{"code":response.status}}
 """.encode()
-  item = package(module(["python", "network"], service={"events": ["tick"], "period": 1}), {"extension/service.py": code})
+  item = package(module(["python", "network"], service={"events": ["tick", "power"], "period": 1}), {"extension/service.py": code})
   item["consent"] = item["manifest"]
   directory = ext.folder(tmp_path, item)
   directory.mkdir(parents=True)
@@ -729,28 +789,39 @@ def handle(event, data, ctx):
   (tmp_path / "state.json").write_text(json.dumps({"installed": [item], "sources": [], "active": {}}))
   worker = services.Service(item, tmp_path, tmp_path)
 
-  def tick(metered):
-    worker.next_tick = 0.
-    worker.send({}, False, time.monotonic(), online=True, metered=metered)
+  def send(kind, *, driving=None):
+    device = Obj(started=bool(driving), networkType=kind, networkMetered=True, freeSpacePercent=80, memoryUsagePercent=20)
+    changes = events.sample(Messages(deviceState=device), 1.1)
+    worker.next_tick = 0. if driving is None else math.inf
+    worker.send(changes if driving is not None else {}, events.driving, time.monotonic(), online=events.online, metered=events.metered)
     while worker.deadline:
       worker.collect(time.monotonic())
       time.sleep(.005)
     assert not worker.failed
 
   try:
-    tick(True)
+    send("cell4G")
     assert services.read(worker.path) == {"code": 204}
     assert calls == [b"hello"]
     worker.stop()
     meter.Budget(tmp_path, services.write).path.write_text(json.dumps({
       "day": time.strftime("%Y-%m-%d", time.gmtime()), "used": meter.DAILY_BYTES}))
-    tick(True)
+    send("cell4G")
     assert worker.metrics["dataLimited"] and calls == [b"hello"]
-    tick(False)
+    send("wifi")
     assert calls == [b"hello", b"hello"]
     assert not worker.metrics["dataLimited"]
-    tick(True)
+    send("cell4G")
     assert worker.metrics["dataLimited"] and len(calls) == 2
+
+    sim.return_value = {"sim_id": "personal"}
+    send("cell4G", driving=False)
+    send("cell4G", driving=True)
+    assert calls[2:] == [b"p" * (meter.DAILY_BYTES + 1), b"d" * (meter.DAILY_BYTES + 1)]
+    assert not worker.metrics["dataLimited"]
+    sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+    send("cell4G", driving=True)
+    assert worker.metrics["dataLimited"] and len(calls) == 4
   finally:
     worker.stop()
     server.shutdown()

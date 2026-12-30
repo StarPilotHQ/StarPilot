@@ -1,4 +1,4 @@
-"""Meter ordinary Python networking inside an individual ZeroG service process.
+"""Meter ZeroG downloads and ordinary Python service traffic on Prime.
 
 Count application bytes in both directions, plus an allowance for connection
 setup. Native code with device privileges can bypass this guard.
@@ -12,13 +12,15 @@ import threading
 import time
 
 DAILY_BYTES = 1024 * 1024
+DAILY_DOWNLOAD_BYTES = 8 * 1024 * 1024
 BLOCK = 8192
 INTERNET = (socket.AF_INET, socket.AF_INET6)
 
 
 class Budget:
-  def __init__(self, root, write):
-    self.path = root / "service-usage.json"
+  def __init__(self, root, write, *, downloads=False):
+    self.path = root / ("download-usage.json" if downloads else "service-usage.json")
+    self.limit = DAILY_DOWNLOAD_BYTES if downloads else DAILY_BYTES
     self.write = write
     self.lock = threading.Lock()
     self.day = ""
@@ -39,28 +41,29 @@ class Budget:
           except FileNotFoundError:
             record = {"day": day, "used": 0}
           used = 0 if record["day"] < day else record["used"]
-          if record["day"] > day or type(used) is not int or not 0 <= used <= DAILY_BYTES:
-            raise OSError("Invalid service usage record")
-          amount = min(DAILY_BYTES - used, max(BLOCK, size - self.credit))
+          if record["day"] > day or type(used) is not int or not 0 <= used <= self.limit:
+            raise OSError("Invalid ZeroG usage record")
+          amount = min(self.limit - used, max(BLOCK, size - self.credit))
           if amount and (partial or amount + self.credit >= size):
             self.write(self.path, json.dumps({"day": day, "used": used + amount}).encode())
             self.credit += amount
       if size > self.credit and not (partial and self.credit):
         self.denied += 1
-        raise OSError(errno.EDQUOT, "Metered service data limit reached")
+        raise OSError(errno.EDQUOT, "Prime data limit reached")
       count = min(self.credit, size)
       self.credit -= count
       return count
 
   def receive(self, sock, size, read):
-    # Limit the read itself, including clients asking for an entire response in one call.
-    if size < 0:
-      raise ValueError("Negative read length")
     if sock.type == socket.SOCK_DGRAM:
       # A short read would silently discard the rest of a datagram.
-      count = self.reserve(min(65535, size))
-    else:
-      count = self.reserve(min(BLOCK, size), partial=True)
+      return self.read(min(65535, size), read, partial=False)
+    return self.read(min(BLOCK, size), read)
+
+  def read(self, size, read, *, partial=True):
+    if size < 0:
+      raise ValueError("Negative read length")
+    count = self.reserve(size, partial=partial)
     used = 0
     day = self.day
     try:

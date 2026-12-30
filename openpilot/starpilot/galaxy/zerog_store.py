@@ -25,15 +25,14 @@ def download():
 def resource(url, limit):
   from openpilot.starpilot.galaxy import zerog as zg
   from openpilot.starpilot.software.zerog_policy import Connection
-  connection = Connection(allow_cellular=True)
-  zg.require_connection(connection)
+  connection = Connection()
+  zg.download_step(connection)
   with urlopen(url, timeout=6) as response:
     if not response.geturl().startswith("https://"):
       raise ValueError("Insecure catalog redirect")
     data = bytearray()
     while True:
-      zg.require_connection(connection)
-      chunk = response.read(min(65536, limit + 1 - len(data)))
+      chunk = zg.download_step(connection, response, min(65536, limit + 1 - len(data)))
       if not chunk:
         return bytes(data)
       data.extend(chunk)

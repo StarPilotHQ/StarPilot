@@ -102,9 +102,9 @@ test("A slow reply cannot strand an update check or trigger more requests", asyn
   assert.match(vm.error, /reload/i)
 })
 
-test("A metered comma stops the batch and shows the connection warning", async t => {
+test("A Prime download limit stops the batch and preserves the warning", async t => {
   const vm = page()
-  const error = "ZeroG downloads need an unmetered connection on your comma."
+  const error = "ZeroG reached today’s 8 MiB Prime download limit."
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error, code: "zerog_network" }, { status: 409 }))
   await vm.run("refreshAll")
   assert.equal(fetch.mock.callCount(), 1)
