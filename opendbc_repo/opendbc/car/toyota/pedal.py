@@ -6,7 +6,7 @@ from opendbc.car.toyota.toyotacan import toyota_checksum
 from opendbc.car import structs, CanData
 from opendbc.car.toyota.values import ARS510_RADAR_CAR, CAR, ToyotaFlags, MIN_ACC_SPEED, PEDAL_TRANSITION
 
-COROLLA_SDSU_PEDAL_WORD = 0xB158
+COROLLA_SDSU_PEDAL_WORDS = (0xB158, 0xB558)
 LONG_WORD = 0x2049
 STOCK_WORD = 0x2249
 CAMERA_PEDAL_CARS = frozenset((
@@ -128,9 +128,9 @@ def command(packer, value, counter):
 
 
 def supports_standstill_resume(cp):
-  profiles = {CAR.TOYOTA_RAV4: 0xB549, CAR.TOYOTA_AVALON: AVALON_ADVERT_PEDAL_WORD, CAR.TOYOTA_COROLLA: COROLLA_SDSU_PEDAL_WORD}
+  profiles = {CAR.TOYOTA_RAV4: (0xB549,), CAR.TOYOTA_AVALON: (AVALON_ADVERT_PEDAL_WORD,), CAR.TOYOTA_COROLLA: COROLLA_SDSU_PEDAL_WORDS}
   return (cp is not None and cp.brand == 'toyota' and cp.openpilotLongitudinalControl and
-          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == profiles.get(cp.carFingerprint) and configured(cp))
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam in profiles.get(cp.carFingerprint, ()) and configured(cp))
 
 
 def amount(cp, cc, cs, accel):
@@ -141,7 +141,7 @@ def amount(cp, cc, cs, accel):
   if cs.out.standstill:
     # ACC updates at 33 Hz. A cached positive ACC command cannot authorize
     # another 50 Hz pedal frame after the Corolla departure request ends.
-    if cp.carFingerprint == CAR.TOYOTA_COROLLA and cp.safetyConfigs[0].safetyParam == COROLLA_SDSU_PEDAL_WORD:
+    if cp.carFingerprint == CAR.TOYOTA_COROLLA and cp.safetyConfigs[0].safetyParam in COROLLA_SDSU_PEDAL_WORDS:
       if not (cc.enabled and cs.out.cruiseState.enabled and not cc.cruiseControl.cancel and
               cc.actuators.longControlState == structs.CarControl.Actuators.LongControlState.pid and cc.actuators.accel > 0.):
         return 0.
