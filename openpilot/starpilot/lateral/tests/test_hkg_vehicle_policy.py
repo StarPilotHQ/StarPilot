@@ -598,6 +598,24 @@ def test_ioniq_5_hda2_straight_feedback(monkeypatch, direction):
     step(**reset)
     assert step() == baseline
 
+  def request(target, jerk, bank=0.):
+    policy.future_lateral_accel = direction * target
+    return direction * policy.feedforward_context(direction * target - bank, direction * target, direction * jerk, 0., 28.)
+
+  steady = request(.14, 0.)
+  turn_in = request(.14, .4)
+  bank = request(.14, 0., .25)
+  for _ in range(150):
+    request(.14, .4)
+  assert request(.14, .4) == pytest.approx(turn_in)
+  eased = request(.14, 0.)
+  assert 0. < eased < steady
+  assert request(.14, 0., .25) - eased == pytest.approx(bank - steady)
+  assert request(0., -.3) == 0.
+  assert request(-.14, -.4) < 0.
+  step(pressed=True)
+  assert request(.14, 0.) == pytest.approx(steady)
+
 
 @pytest.mark.parametrize('direction', (-1., 1.))
 @pytest.mark.parametrize('alpha', (False, True))

@@ -172,6 +172,14 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           activity = self.ioniq_5_activity.update(min(abs(jerk), .4))
           self.ioniq_5_center = (min(1., max(0., (activity - .08) / .16)) *
                                  min(1., (speed - 12.) / 5.) * min(1., (.40 - demand) / .18))
+          # Ease a recurring correction as it levels off, preserving the initial response and road bank.
+          future = self.future_lateral_accel
+          if speed > 22. and future * setpoint > 0.:
+            shared = min(abs(setpoint), abs(future), .18)
+            growing = max(0., jerk if future > 0. else -jerk)
+            relief = max(0., shared - .48 * growing) * min(1., (speed - 22.) / 4.)
+            weight = min(.85, 1.4 * self.ioniq_5_center)
+            value -= weight * np.copysign(relief, future)
       ff_scale = shaping.get_ioniq_5_ff_scale(setpoint, jerk, speed)
       # Repeated rate limiting can put alternating turn-in and unwind gains out of phase with the rack.
       # Blend the gain, never the command, so a changing path still gets an immediate response.
