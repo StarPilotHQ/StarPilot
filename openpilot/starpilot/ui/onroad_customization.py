@@ -648,11 +648,11 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
-  for key in ('reduceBorderAnimations', 'disableBorderAnimations'):
+  for key in ('reduceBorderAnimations', 'disableBorderAnimations', 'disablePostDriveStats'):
     if key in value:
       fields.add(key)
       if type(value[key]) is not bool:
-        raise ValueError('Invalid border animation preference')
+        raise ValueError('Invalid visual preference')
   if 'autoHideWidgetBar' in value:
     fields.add('autoHideWidgetBar')
     if type(value['autoHideWidgetBar']) is not bool:
@@ -938,7 +938,7 @@ def validate_document(value):
     result['blindSpotLaneShading'] = True
   if value.get('mapNorthUp') is True:
     result['mapNorthUp'] = True
-  for key in ('reduceBorderAnimations', 'disableBorderAnimations'):
+  for key in ('reduceBorderAnimations', 'disableBorderAnimations', 'disablePostDriveStats'):
     if value.get(key) is True:
       result[key] = True
   if value.get('autoHideWidgetBar') is False:

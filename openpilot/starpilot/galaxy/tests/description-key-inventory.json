@@ -28,6 +28,7 @@
   "DeveloperSidebar",
   "DisableBorderAnimations",
   "DisableOpenpilotLongitudinal",
+  "DisablePostDriveStats",
   "DisengageOnAccelerator",
   "DownhillSpeedSurplus",
   "DriveModeAcceleration",

@@ -397,6 +397,16 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(next(row for row in self.page("display")["rows"] if row["id"] == "ReduceBorderAnimations")["value"], "On")
 
+  def test_display_saves_post_drive_opt_out(self):
+    self.context.value = AuthorityContext(True, None, None)
+    for before, choice in (("Off", 1), ("On", -1)):
+      display = self.page("display")
+      index = next(i for i, row in enumerate(display["rows"]) if row["id"] == "DisablePostDriveStats")
+      self.assertEqual(display["rows"][index]["value"], before)
+      intent = self.gateway.preview(display["view"], index, choice, self.session, self.generation)
+      self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    self.assertEqual(next(row for row in self.page("display")["rows"] if row["id"] == "DisablePostDriveStats")["value"], "Off")
+
   def test_appearance_confirmation_is_source_and_session_bound_without_cp(self):
     from openpilot.starpilot.ui.appearance_preferences import read_visibility
 
