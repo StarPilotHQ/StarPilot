@@ -47,7 +47,7 @@ def test_native_only_for_bundled_small(tmp_path, monkeypatch, other):
   bundled = other in (None, "download")
   assert native.prepare("driving") == bundled
   assert calls == [("native" if bundled else "legacy", "driving")]
-  assert os.environ["QCOM_PRIORITY"] == ("8" if other == "small" else "12")
+  assert os.environ["QCOM_PRIORITY"] == ("12" if bundled else "8")
 
 
 def test_inventory_rejects_link(tmp_path):

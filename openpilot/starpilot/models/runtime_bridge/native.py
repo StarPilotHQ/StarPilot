@@ -172,8 +172,9 @@ def prepare(role: str) -> bool:
     if fixed and prefs['small'] != manager.DEFAULT_SMALL:
       _download = _native_download(prefs)
     if not fixed or prefs['small'] != manager.DEFAULT_SMALL and _download is None:
-      # Native monitoring uses KGSL priority 8. At 12, catalog inference can be preempted every frame.
-      if fixed and not _legacy_monitoring(HARDWARE.get_device_type(), prefs) and os.environ.get('QCOM_PRIORITY') == '12':
+      # Native monitoring uses KGSL priority 8 whatever else is selected, Jetlink included. At 12, it can preempt
+      # catalog inference every frame.
+      if not _legacy_monitoring(HARDWARE.get_device_type(), prefs) and os.environ.get('QCOM_PRIORITY') == '12':
         os.environ['QCOM_PRIORITY'] = '8'
       runtime.prepare(role)
       return False
