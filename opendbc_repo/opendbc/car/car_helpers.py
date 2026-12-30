@@ -24,6 +24,7 @@ from opendbc.car.honda.discovery import (eps_needs_obd as honda_eps_needs_obd, n
                                          normal_bus_topology as honda_normal_bus_topology, radarless_bus0_topology)
 from opendbc.car.honda.values import CAR as HONDA, HondaFlags
 from opendbc.car.mazda.discovery import normal_bus0_topology as mazda_normal_bus0_topology
+from opendbc.car.gwm.discovery import normal_bus_topology as gwm_normal_bus_topology
 from opendbc.car.chrysler.discovery import normal_bus_topology as chrysler_normal_bus_topology
 from opendbc.car.rivian.discovery import normal_bus0_topology as rivian_normal_bus0_topology
 from opendbc.car.subaru.discovery import normal_bus_topology as subaru_normal_bus_topology
@@ -224,6 +225,7 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
           tesla_probe=tesla_normal_bus0_topology if _tesla_fw_uses_normal_bus0() else None) or
           ('honda' if honda_normal_bus_topology(normal_bus_packets) else None) or
           ('honda_bus0' if nidec_bus0_topology(normal_bus_packets) or radarless_bus0_topology(normal_bus_packets) else None) or
+          ('gwm' if gwm_normal_bus_topology(normal_bus_packets) else None) or
           ('chrysler' if chrysler_normal_bus_topology(normal_bus_packets) else None) or
           ('mazda' if mazda_normal_bus0_topology(normal_bus_packets) else None) or
           ('rivian' if rivian_normal_bus0_topology(normal_bus_packets) else None) or
@@ -234,12 +236,14 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         warmup_remaining = 0.1 - (time.monotonic() - start_time)
         if warmup_remaining > 0:
           time.sleep(warmup_remaining)
-        vin_buses = (0,) if normal_brand in ('ford', 'gm', 'volvo', 'tesla', 'chrysler', 'honda_bus0', 'mazda', 'rivian') else (0, 1)
+        vin_buses = (0,) if normal_brand in ('ford', 'gm', 'volvo', 'tesla', 'chrysler', 'honda_bus0', 'mazda', 'rivian', 'gwm') else (0, 1)
         if normal_brand == 'rivian':
           vin_rx_addr, vin_rx_bus, vin = get_vin(can_recv, can_send, vin_buses, physical_address=0x733)
         else:
           vin_rx_addr, vin_rx_bus, vin = get_vin(can_recv, can_send, vin_buses)
-        if normal_brand == 'honda_bus0':
+        if normal_brand == 'gwm':
+          car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='gwm', query_bus=0)
+        elif normal_brand == 'honda_bus0':
           car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='honda', query_bus=0)
           exact, matches = match_fw_to_car(car_fw, vin)
           bus0_layouts = HondaFlags.NIDEC | HondaFlags.BOSCH_RADARLESS
