@@ -85,6 +85,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_active = False
     self.ev6_stock_curve = ev6_hda1 and cp.pcmCruise and not cp.openpilotLongitudinalControl
     self.ev6_curve_relief = 0.
+    self.ev6_tracking_active = False
+    self.ev6_tracking_trim = FirstOrderFilter(0., .08, parent.dt) if ev6_hda1 else None
     self.ev6_road_path = FirstOrderFilter(0., .06, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
@@ -142,10 +144,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
       self.ev6_hda1_path.initialized = self.ev6_road_path.initialized = False
+      self.ev6_tracking_trim.x = 0.
       self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
       self.ev6_curve_active = True
+      self.ev6_tracking_active = not safety_limited
     if self.tucson_output is not None:
       self.tucson_output_active = (active and not (curvature_limited or self.steering_pressed or
                                                     self.previous_pressed or cs.leftBlinker or cs.rightBlinker))
@@ -214,6 +218,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
           path.initialized = self.ev6_road_path.initialized = False
+          self.ev6_tracking_trim.x = 0.
       ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
       # Positive curvature is a right turn here. Fade the extra feedforward
       # as the bend tightens, preserving the bank-adjusted base and feedback.
@@ -366,8 +371,17 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
       if self.ev6_hda1_weight:
-        # Ease shallow corrections without adding delay to steering reversals.
-        scale *= 1. - .36 * self.ev6_hda1_weight
+        # Restore some feedback on persistent drift, backing off as the car catches up.
+        taper = .36
+        if self.ev6_curve_active:
+          error = self.future_lateral_accel - measurement
+          predicted = error - .14 * self.measurement_filter.x if self.ev6_tracking_active else 0.
+          limit = min(.12 * abs(value), .14 * abs(error), .0224)
+          correction = self.ev6_tracking_trim.update(max(-limit, min(limit, .07 * predicted)))
+          self.ev6_tracking_trim.x = max(-limit, min(limit, correction))
+          if correction * error > 0. and value:
+            taper -= self.ev6_tracking_trim.x / value
+        scale *= 1. - taper * self.ev6_hda1_weight
       if self.ev6_stock_curve:
         # Ease into the turn less when measured acceleration already exceeds
         # both the delayed target and the upcoming request. Never add torque.

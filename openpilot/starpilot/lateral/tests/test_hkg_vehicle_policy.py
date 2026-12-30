@@ -597,3 +597,42 @@ def test_ioniq_5_hda2_straight_feedback(monkeypatch, direction):
     assert threshold > baseline[1]
     step(**reset)
     assert step() == baseline
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('alpha', (False, True))
+def test_ev6_hda1_tracking_taper_only_relaxes_for_persistent_understeer(direction, alpha, monkeypatch):
+  from types import SimpleNamespace
+
+  from opendbc.car import gen_empty_fingerprint
+  from openpilot.starpilot.lateral.hkg_vehicle_policy import HKGShapedTorquePolicy
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x1CF] = 8
+  ci = interfaces[CAR.KIA_EV6]
+  cp = ci.get_params(CAR.KIA_EV6, fp, [], alpha, False, False)
+  policy = LatControlTorque(cp.as_reader(), ci(cp), .01, controller_mode=ControllerMode.STARPILOT).starpilot_extension.policy
+  monkeypatch.setattr(HKGShapedTorquePolicy, 'update', lambda *args: None)
+  speed = 26.
+  target = direction * .25
+
+  def step(actual=0., active=True, pressed=False, signal=False, limited=False, safety=False, request=target, torque=.08):
+    cs = SimpleNamespace(vEgo=speed, steeringPressed=pressed, leftBlinker=signal, rightBlinker=False)
+    policy.update(active, cs, None, None, safety, request / speed**2, limited, .3)
+    policy.feedforward_context(request, request, 0., actual, speed)
+    return direction * policy.output_context(direction * torque, request, 0., actual, speed)
+
+  baseline = step(target)
+  for reset in (dict(active=False), dict(pressed=True), dict(signal=True), dict(limited=True), dict(request=1.)):
+    first = step()
+    for _ in range(50):
+      held = step()
+    assert baseline < first < held <= baseline * .76 / .64 + 1e-10
+    assert baseline < step(safety=True) < held
+    assert step(torque=0.) == 0.
+    assert step(target) == pytest.approx(baseline)
+    step(**reset)
+    assert policy.ev6_tracking_trim.x == 0.
+  for _ in range(50):
+    excess = step(2. * target)
+  assert 0. < excess < baseline
