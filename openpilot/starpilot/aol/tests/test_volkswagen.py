@@ -204,3 +204,93 @@ def test_gateway_first_acc_slot_uses_only_fresh_approved_control(case, monkeypat
     assert not (sm.valid["carControl"] and sm["carControl"].longActive)
     if case == "withdrawn":
       assert not sm["carControl"].enabled
+
+
+@pytest.mark.parametrize("case", (
+  "aol", "plain", "stock", "camera", "no_pedal", "unconfirmed", "standstill", "hold", "disabled", "long_active", "brake", "parking",
+  "main_off", "cancel", "cancel_event", "other_override", "no_override", "stale_events", "stale_control", "wrong_gear", "aeb",
+  "radar_stale", "radar_loss", "fault", "can", "no_panda", "denied", "session", "expired", "unacked", "unrequested", "old_axis",
+))
+def test_gateway_moving_gas_override(case, monkeypatch):
+  from opendbc.can import CANPacker
+  from opendbc.car.volkswagen.carcontroller import CarController
+  from opendbc.car.volkswagen.carstate import CarState
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.car import card, startup_panda
+
+  cp = params(sorted(MQB_CARS)[0], alpha=case != "stock", gateway=case != "camera")
+  if case != "plain":
+    cp.safetyConfigs[0].safetyParam |= policy_for(cp).safety_param_addition
+    cp.alternativeExperience = 32
+
+  owner = card.Car.__new__(card.Car)
+  sm = owner.sm = messaging.SubMaster(["carControl", "pandaStates", "onroadEvents", "aolAxisState", "aolSafetyWire"])
+  owner.CP, owner.CI, owner.ci_initialized = cp, CarInterface(cp), True
+  now = 2_000_000_000
+  proof = now - 5_000_000
+  monkeypatch.setattr(startup_panda, "time", SimpleNamespace(CLOCK_BOOTTIME=0, monotonic_ns=lambda: now, clock_gettime_ns=lambda _: now))
+  packer = CANPacker("vw_mqb")
+  frames = [packer.make_can_msg("GRA_ACC_01", 0, {"GRA_Hauptschalter": case != "main_off", "GRA_Abbrechen": case == "cancel"}),
+            packer.make_can_msg("ACC_06", 2, {"ACC_Status_ACC": 7 if case == "radar_loss" else 3, "ACC_Typ": 2})]
+  owner.CI.update([(now - 60_000_000, [])])
+  owner.CI.update([(now - (40_000_000 if case == "radar_stale" else 1_000_000), frames)])
+  ci = owner.CI
+  assert isinstance(ci.CS, CarState) and isinstance(ci.CC, CarController)
+  cs = structs.CarState(canValid=case != "can", gasPressed=case != "no_pedal", brakePressed=case == "brake",
+                        parkingBrake=case == "parking", accFaulted=case == "fault", gearShifter="reverse" if case == "wrong_gear" else "drive",
+                        vEgoRaw=4., standstill=case == "standstill", stockAeb=case == "aeb")
+  cs.cruiseState.available = True
+  ci.CS.out = cs.as_reader()
+  ci.CS.esp_hold_confirmation = case == "hold"
+  for tick in range(101):
+    stamp = now - (100 - tick) * 10_000_000
+    batch = []
+    if tick % 10 == 0:
+      ps = messaging.new_message("pandaStates", 1, valid=True, logMonoTime=stamp)
+      panda = ps.pandaStates[0]
+      panda.safetyModel = cp.safetyConfigs[0].safetyModel
+      panda.safetyParam = cp.safetyConfigs[0].safetyParam
+      panda.alternativeExperience = cp.alternativeExperience
+      panda.controlsAllowed = case != "no_panda"
+      batch.append(ps)
+    cc = messaging.new_message("carControl", valid=True, logMonoTime=stamp)
+    cc.carControl.enabled = case != "disabled"
+    cc.carControl.cruiseControl.override = case != "unconfirmed"
+    cc.carControl.longActive = case == "long_active"
+    if case != "stale_control" or tick <= 96:
+      batch.append(cc)
+    sm.update_msgs(stamp * 1e-9, batch)
+
+  events = messaging.new_message("onroadEvents", 1, valid=True, logMonoTime=1 if case == "stale_events" else proof)
+  event = events.onroadEvents[0]
+  event.name = "brakeHold" if case == "other_override" else "gasPressedOverride"
+  event.overrideLongitudinal = case != "no_override"
+  event.userDisable = case == "cancel_event"
+  msg = messaging.new_message("aolAxisState", valid=True, logMonoTime=proof)
+  axis = msg.aolAxisState
+  axis.qualified = axis.longitudinalActive = axis.desiredLongitudinal = True
+  axis.nativeAcknowledged = case != "unacked"
+  axis.sessionId = "drive"
+  axis.observedMonoTime = axis.faultEventMonoTime = proof
+  axis.sourceCarStateMonoTime = 1 if case == "old_axis" else proof
+  axis.validUntilMonoTime = now + 10_000_000
+  wire = messaging.new_message(None, valid=True, logMonoTime=proof)
+  wire.aolSafetyWire = encode_safety(SafetyState(1, True, proof, now - 1 if case == "expired" else now + 10_000_000,
+                                                15, cp.safetyConfigs[0].safetyParam, False, case != "denied", False,
+                                                case != "unrequested", "panda", "other" if case == "session" else "drive"))
+  sm.update_msgs(now * 1e-9, [events, msg, wire])
+  command = sm["carControl"]
+  allowed = owner.mqb_driver_override(cs, command, now)
+  assert allowed == (case in ("aol", "plain"))
+  if not allowed:
+    return
+
+  ci.CC.mqb_gas_override_ns = now
+  for frame, status in ((0, 4), (6, 2)):
+    ci.CC.frame = frame
+    act, sent = ci.apply(command.as_reader(), now + frame * 10_000_000)
+    data = {addr: int.from_bytes(payload, "little") for addr, payload, _ in sent}
+    assert act.accel == 0 and data[290] >> 60 & 7 == data[780] >> 61 == status
+    assert data[290] >> 24 & 2047 == data[302] >> 53 == 2046
+    assert data[302] >> 32 & 255 == 254
+    assert not (data[290] >> 56 & 3 or data[302] >> 28 & 31)

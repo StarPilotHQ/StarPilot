@@ -44,6 +44,7 @@ class CarController(CarControllerBase):
     self.packer_pt = CANPacker(dbc_names[Bus.pt])
     self.mqb_hud = dbc_names[Bus.pt] == "vw_mqb"
     self.mute_cluster_takeover = False
+    self.mqb_gas_override_ns = 0
     self.aeb_available = not CP.flags & VolkswagenFlags.PQ
 
     if CP.flags & VolkswagenFlags.MEB:
@@ -123,6 +124,10 @@ class CarController(CarControllerBase):
     mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (
       CS.out.gasPressed or CS.out.parkingBrake or (CS.out.brakePressed and not CS.out.standstill))
     mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
+    # One apply only. Gas always keeps long_active false and both requests inactive.
+    driver_override = (0 < self.mqb_gas_override_ns == now_nanos and mqb_override and not mqb_acc_fault and
+                       CS.out.gasPressed and CC.enabled and not CC.longActive and CC.cruiseControl.override)
+    self.mqb_gas_override_ns = 0
     lat_active = CC.latActive and not mqb_acc_fault
 
     # Card finalizes the AOL safety configuration after constructing the controller.
@@ -217,7 +222,7 @@ class CarController(CarControllerBase):
           allow_transition = long_active if self.mqb_hud else True
           esp_hold = CS.esp_hold_confirmation and not mqb_acc_fault
           stopping = allow_transition and actuators.longControlState == LongCtrlState.stopping
-          acc_control = self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
+          acc_control = 4 if driver_override else self.CCS.acc_control_value(CS.out.cruiseState.available, CS.out.accFaulted, long_active)
           accel = float(np.clip(actuators.accel, self.CCP.ACCEL_MIN, min(ACCEL_MAX_TAKEOFF, 3.0)) if long_active else 0)
           starting = allow_transition and actuators.longControlState == LongCtrlState.pid and (esp_hold or CS.out.vEgo < 0.25)
           can_sends.extend(self.CCS.create_acc_accel_control(self.packer_pt, self.CAN.pt, CS.acc_type, long_active, accel,
@@ -271,7 +276,8 @@ class CarController(CarControllerBase):
           icon_position = self.lead_icon.update(self.hud_lead_distance_m if lead_visible else 0., CS.out.vEgo)
         if lead_visible:
           lead_distance = icon_position if CS.upscale_lead_car_signal and icon_position > 0 else (512 if CS.upscale_lead_car_signal else 8)
-        acc_hud_status = self.CCS.acc_hud_status_value(CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive and not mqb_override)
+        acc_hud_status = 4 if driver_override else self.CCS.acc_hud_status_value(
+          CS.out.cruiseState.available, CS.out.accFaulted, CC.longActive and not mqb_override)
         # FIXME: PQ may need to use the on-the-wire mph/kmh toggle to fix rounding errors
         # FIXME: Detect clusters with vEgoCluster offsets and apply an identical vCruiseCluster offset
         set_speed = hud_control.setSpeed * CV.MS_TO_KPH
