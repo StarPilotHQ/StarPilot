@@ -600,7 +600,7 @@ def test_hybrid_carnival_full_mute_startup(scenario, marked):
   run_carnival_startup(CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, marked, scenario)
 
 
-@pytest.mark.parametrize("change", ("none", "ready", "missing", "stale", "bad_crc", "wrong_length", "other_state"))
+@pytest.mark.parametrize("change", ("none", "ready", "missing", "stale", "frozen", "bad_crc", "wrong_length", "other_state"))
 @pytest.mark.parametrize("index", (0, 1))
 def test_hybrid_requires_accessory_from_both_power_messages(change, index):
   from opendbc.car.hyundai.generic_hda2_startup import CarnivalLocalCan
@@ -614,6 +614,8 @@ def test_hybrid_requires_accessory_from_both_power_messages(change, index):
       power[index] = power_frames(tick, 4 if change == "ready" else 2)[index]
     elif change == "missing" or (change == "stale" and tick > 1):
       del power[index]
+    elif change == "frozen":
+      power[index] = power_frames(1)[index]
     elif change == "bad_crc":
       power[index] = (address, bytes([data[0] ^ 1]) + data[1:], bus)
     elif change == "wrong_length":

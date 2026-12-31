@@ -113,7 +113,8 @@ class CarnivalLocalCan:
           length, index, _ = self.power_streams[addr]
           if (stamp <= now_ns and len(data) == length and
               int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data))):
-            self.power[addr] = (stamp, data[index] >> 5)
+            previous, _, counter = self.power.get(addr, (0, 0, data[2]))
+            self.power[addr] = (stamp if data[2] != counter else previous, data[index] >> 5, data[2])
           else:
             self.power.pop(addr, None)
         if not self.ack_ns and bus == 1 and addr == 0x1A0:
@@ -158,7 +159,7 @@ class CarnivalLocalCan:
           self.valid.pop(addr, None)
 
   def ready(self):
-    return any(state == 4 for _, state in self.power.values())
+    return any(state == 4 for _, state, _ in self.power.values())
 
   def current(self, now_ns, *, split=False):
     if self.ack_ns and self.full_mute:
