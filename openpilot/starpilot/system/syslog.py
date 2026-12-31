@@ -71,7 +71,7 @@ def read(tags: set[str] | None = None, since: datetime | None = None, until: dat
     for number, line in enumerate(backwards(file)):
       if lines is not None and len(found) >= lines:
         return list(found)
-      # parsing is slow: of the lines that can't match, only some are, to notice when they're too old
+      # parse only possible matches, plus every 256th line to notice the time limit
       if number % 256 and wanted is not None and not any(tag in line for tag in wanted):
         continue
       entry = parse(line)

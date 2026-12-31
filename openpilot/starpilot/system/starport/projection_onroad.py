@@ -589,8 +589,7 @@ class ProjectionOnroad:
       if self.customization is not None:
         from openpilot.starpilot.system.starport.projection_layout import projection_customization
         if state.customization is not self._base_customization:
-          # The snapshot re-reads the comma's layout once a second as a new but usually equal document; rebuilding
-          # the car's layout from it cost ~8 ms a time under load.
+          # The snapshot is a new but usually equal document; rebuild only when it differs.
           if self._projection_customization is None or state.customization != self._base_customization:
             self._projection_customization = projection_customization(self.customization, state.customization)
           self._base_customization = state.customization
@@ -606,7 +605,7 @@ class ProjectionOnroad:
       if state.viewport_width != self.width:
         changes['viewport_width'] = self.width
       if changes:
-        state = replace(state, **changes)  # one copy of the 80-field state, not one per change
+        state = replace(state, **changes)
       real_alert = state.alert
       state = self._with_certificate_notice(self._with_reconnect_notice(state, now_ns), now_ns)
       state = self._with_bookmark_notice(state, now_ns)

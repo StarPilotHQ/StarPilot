@@ -142,8 +142,7 @@ def wait_for_request(producer: FrameProducer) -> FrameRequest:
 
 
 def headless_size(width: int, height: int, geometry, software: bool) -> tuple[int, int]:
-  """The headless framebuffer: the software renderer draws the visible area straight into its screen buffer, which
-  the display engine and the widget caches use only when it is exactly that size; the margins are added on readback."""
+  """Framebuffer size: the visible area for the software renderer, the full frame for the GPU."""
   return (geometry.width, geometry.height) if software else (width, height)
 
 
@@ -183,8 +182,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     request = wait_for_request(producer)
     geometry = projection_geometry(request.width, request.height, request.margin_w, request.margin_h)
     from openpilot.starpilot.ui.render_target import software_renderer
-    # Raylib's software renderer has no shaders or GPU readback: it hands the encoder RGBA, which the encoder converts,
-    # or the display engine composes its frames into the encoder's NV12.
+    # The software renderer has no shaders or GPU readback.
     software = software_renderer()
     context = HeadlessContext(*headless_size(request.width, request.height, geometry, software))
     resources.callback(context.close)
@@ -268,8 +266,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
       # Widget caches are drawn in the screen buffer, so only while the frame is drawn there too.
       retained.ENABLED = readback.direct
       if request.flags & FLAG_NV12:
-        # The display engine's free pipeline lays the video and the top shade under the UI and writes the encoder's NV12:
-        # the CPU draws only the UI, and nothing converts the video or the frame.
+        # The display engine composes video, shade and UI into the encoder's NV12.
         from openpilot.starpilot.system.starport import display_engine
         from openpilot.starpilot.ui import onroad_widget_style
         composed = display_engine.compose_readback(readback, *origin, rl, log=lambda message: print(message, flush=True))
@@ -285,7 +282,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
                                  asynchronous=bool(request.flags & FLAG_ASYNC_READBACK))
     resources.callback(lambda: readback.close())
     layers = None
-    if composed is not None and os.getenv("STARPORT_RETAIN_UI", "1") == "1":
+    if composed is not None:
       from openpilot.starpilot.system.starport.retained_ui import RetainedUI
       layers = RetainedUI(composed, layout)
       layout.onroad.projection_layers = layers
@@ -464,7 +461,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
         if composed is not None:
           composed.clear()  # transparent, for the planes under the UI
         elif software:
-          rl.cpu.target_raylib()  # an opaque CPU fill: Raylib's software clear costs ~5x as much
+          rl.cpu.target_raylib()  # opaque CPU fill, cheaper than Raylib's clear
           rl.cpu.rect(0, 0, geometry.width, geometry.height, rl.BLACK, rl.BLACK, rl.BLACK, rl.BLACK)
         else:
           rl.clear_background(rl.BLACK)

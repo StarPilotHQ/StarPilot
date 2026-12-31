@@ -204,8 +204,7 @@ class RetainedUI:
     return placed['x'], placed['y'], placed['width'], placed['height']
 
   def _layer(self, key, bounds, now, interval, draw, content=None):
-    """content: what the widget shows, when it can say; then the copy is kept until that changes (or CONTENT_MAX_AGE)
-    instead of for interval, which a ~100 ms frame outlasts."""
+    """Draw or reuse one widget; with content, reuse until it changes or CONTENT_MAX_AGE passes."""
     rl = self.rl
     screen = self.readback._screen
     h, w = screen.shape[:2]

@@ -2,6 +2,7 @@
 
 from collections import deque
 import errno
+import gc
 import io
 import json
 import os
@@ -745,4 +746,4 @@ def test_render_load_counts_collector_time_on_the_render_thread_only(monkeypatch
     assert load.frame == {"gc": 0.75, "gc_full": 0.5}
   finally:
     load.close()
-  assert load._collected not in __import__("gc").callbacks
+  assert load._collected not in gc.callbacks

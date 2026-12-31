@@ -270,6 +270,8 @@ class FrameConsumer:
     return None
 
   def close(self) -> None:
+    if self.fd < 0:
+      return
     try:
       self.release_demand()
       try:
@@ -284,7 +286,8 @@ class FrameConsumer:
       except FileNotFoundError:
         pass
       finally:
-        os.close(self.fd)
+        fd, self.fd = self.fd, -1
+        os.close(fd)
 
 
 class FrameProducer:

@@ -167,7 +167,7 @@ def test_uplink_dns_on_runit_is_a_file_networkd_reads(tmp_path, monkeypatch):
   monkeypatch.setattr(worker, 'STATUS_PATH', tmp_path / 'status')
   calls = []
   monkeypatch.setattr(worker, 'command', lambda args, check=True: calls.append(args) or Mock(stdout='[]', returncode=1))
-  worker.set_dns(worker.command)
+  worker.set_dns()
   assert (tmp_path / 'uplink.dns').read_text() == '198.18.0.2\n'
   backend = worker.Backend()
   backend.owned = True

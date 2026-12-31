@@ -1,12 +1,4 @@
-"""Car frames from Raylib's software renderer, read straight from memory.
-
-The software renderer has no GPU, so there is nothing to read back asynchronously and
-no shader to convert to NV12: the encoder converts the RGBA frame itself
-(``hw/rgba_to_nv12.h``). This copies the visible content target into the car's
-frame, places it inside the margins exactly as the GPU passes do, and turns the
-renderer's BGRA into the RGBA the encoder reads. When the content fills the renderer's own
-screen buffer, the frame is drawn there instead and read straight from its memory.
-"""
+"""Car frames from Raylib's software renderer, placed inside the car's margins as the GPU passes place them."""
 
 from __future__ import annotations
 
@@ -18,7 +10,7 @@ MARGIN_COLOR = (6, 6, 15, 255)  # the GPU passes' padding (gpu_nv12)
 
 try:
   import cv2
-except ImportError:  # the comma's venv ships OpenCV; the numpy path is ~15x slower there
+except ImportError:  # slower numpy path
   cv2 = None
 
 
@@ -110,9 +102,6 @@ class SoftwareReadback:
 
   def ready(self) -> bool:
     return self.pending
-
-  def gpu_finish(self) -> None:
-    pass
 
   def finish(self) -> memoryview:
     if not self.pending:

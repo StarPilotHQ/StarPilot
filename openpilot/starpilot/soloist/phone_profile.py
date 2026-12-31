@@ -1,6 +1,6 @@
 """Temporary AGNOS BlueALSA receiving profile. Invoked as root with a fixed action.
 
-Only a feature-owned /run drop-in (on runit also the service override that stands for it) is changed; Bluetooth power, bonds, bluetoothd,
+Only a feature-owned /run override is changed; Bluetooth power, bonds, bluetoothd,
 HFP and the on-disk service definition are untouched. Unknown service commands
 are rejected rather than replaced. The override disappears on reboot.
 """

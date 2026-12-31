@@ -5,8 +5,7 @@ import stat
 
 
 def read_saved(params, key: str, limit: int) -> tuple[bytes | None, bool]:
-  """Return complete bytes/absence and readability; never authorize a prefix. Params that keep values until their
-  file changes (the car view's ProjectionParams) keep these results too."""
+  """Return complete bytes/absence and readability; never authorize a prefix."""
   if getattr(type(params), "cached_saved", None) is not None:  # the type's: a mock's made-up attribute is not one
     return params.cached_saved(key, limit, _read_saved)
   return _read_saved(params, key, limit)

@@ -1,3 +1,5 @@
+import os
+
 from openpilot.starpilot.system.starport.frame_source import FORMAT_NV12, FrameConsumer, FrameProducer, FrameRequest, luma_summary
 
 
@@ -37,3 +39,16 @@ def test_retained_views_survive_reuse_and_restart(tmp_path):
   assert held[0] == bytes([1]) * 384
   producer.close()
   replacement.close()
+
+
+def test_a_second_close_leaves_a_reused_descriptor_open(tmp_path):
+  consumer = FrameConsumer(str(tmp_path / "frames"), borrow_frames=True)
+  number = consumer.fd
+  consumer.close()
+  other = os.open(tmp_path, os.O_RDONLY)
+  try:
+    assert other == number
+    consumer.close()
+    os.fstat(other)
+  finally:
+    os.close(other)

@@ -1,4 +1,4 @@
-"""The software PiP bubble: OpenCV's version matches the per-pixel NumPy one it replaced."""
+"""The OpenCV bubble matches a per-pixel NumPy reference."""
 
 from types import SimpleNamespace as NS
 

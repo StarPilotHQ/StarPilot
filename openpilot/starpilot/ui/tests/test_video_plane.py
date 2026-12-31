@@ -1,4 +1,3 @@
-import ctypes
 import struct
 from dataclasses import astuple
 
@@ -36,7 +35,7 @@ def test_frame_samples_read_luma_and_its_chroma_pair():
 
 
 def test_video_placement_clips_to_scissor_and_content():
-  placement = vp.video_placement(1000, 500, vp.Rect(0, 0, 1000, 500), vp.Rect(-100, 0, 1000, 500), None, 1.0, 0, 0, 640, 480,
+  placement = vp.video_placement(1000, 500, vp.Rect(0, 0, 1000, 500), vp.Rect(-100, 0, 1000, 500), 1.0, 0, 0, 640, 480,
                                  vp.Rect(0, 20, 640, 400))
   assert placement is not None
   assert placement.pixels == vp.Rect(0, 20, 640, 400)
@@ -45,19 +44,14 @@ def test_video_placement_clips_to_scissor_and_content():
 
 
 def test_video_placement_mirrors_from_the_far_side():
-  placement = vp.video_placement(1000, 500, vp.Rect(0, 0, -1000, 500), vp.Rect(0, 0, 1000, 500), None, 0.5, 0, 0, 250, 250)
+  placement = vp.video_placement(1000, 500, vp.Rect(0, 0, -1000, 500), vp.Rect(0, 0, 1000, 500), 0.5, 0, 0, 250, 250)
   assert placement is not None and placement.mirror
   assert placement.pixels == vp.Rect(0, 0, 250, 250)
   assert placement.source.x == 500.0 and placement.source.width == 500.0  # the left half on screen is the frame's right half
 
 
 def test_video_placement_off_screen_is_none():
-  assert vp.video_placement(100, 100, vp.Rect(0, 0, 100, 100), vp.Rect(700, 0, 100, 100), None, 1.0, 0, 0, 640, 480) is None
-
-
-def test_csc_blob_outlives_its_python_reference():
-  blob = vp.csc_blob(np.eye(3), (0, 0, 0))
-  assert ctypes.sizeof(blob) == struct.calcsize("<9q3I3I6I6I")
+  assert vp.video_placement(100, 100, vp.Rect(0, 0, 100, 100), vp.Rect(700, 0, 100, 100), 1.0, 0, 0, 640, 480) is None
 
 
 def test_even_source_grows_outward_and_keeps_one_pixel_per_pixel():

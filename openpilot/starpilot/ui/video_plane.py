@@ -45,9 +45,7 @@ def _grid() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def fit_csc(curve: np.ndarray, saturation: int, samples: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None):
-  """(matrix, offsets) of the plane conversion closest to rl.cpu.nv12 with this curve, over samples (y, u, v arrays
-  from the frame itself) or every color. Exact for linear curves; for the camera's
-  looks, whose gamma no plane conversion can bend, the scene's own colors decide where the line fits best."""
+  """(matrix, offsets) of the plane conversion closest to rl.cpu.nv12 with this curve."""
   y, u, v = (np.asarray(a, np.int64) for a in (samples if samples is not None else _grid()))
   if samples is not None:
     gy, gu, gv = _grid()
@@ -91,16 +89,14 @@ class VideoPlacement:
   mirror: bool
 
 
-def video_placement(frame_width: int, frame_height: int, src: Rect, dst: Rect, clip: Rect | None,
+def video_placement(frame_width: int, frame_height: int, src: Rect, dst: Rect,
                     scale: float, offset_x: float, offset_y: float, target_width: int, target_height: int,
                     clip_pixels: Rect | None = None) -> VideoPlacement | None:
-  """The visible part of a frame drawn from src into dst (drawing units), clipped to clip (drawing units), the
-  scissor (clip_pixels, target pixels) and the content."""
+  """The visible part of a frame drawn from src into dst (drawing units), clipped to the scissor (clip_pixels,
+  target pixels) and the content."""
   if dst.width <= 0 or dst.height <= 0 or scale <= 0 or src.height <= 0 or src.width == 0:
     return None
   bounds = [Rect(-offset_x / scale, -offset_y / scale, target_width / scale, target_height / scale), dst]
-  if clip is not None:
-    bounds.append(clip)
   x0, y0 = max(r.x for r in bounds), max(r.y for r in bounds)
   x1, y1 = min(r.x + r.width for r in bounds), min(r.y + r.height for r in bounds)
   px0, py0 = max(0, round(offset_x + x0 * scale)), max(0, round(offset_y + y0 * scale))
@@ -124,11 +120,7 @@ def video_placement(frame_width: int, frame_height: int, src: Rect, dst: Rect, c
 
 def even_source(placement: VideoPlacement, frame_width: int, frame_height: int, right: int, bottom: int,
                 left: int = 0, top: int = 0) -> tuple[Rect, Rect]:
-  """(source, target) for a placement on an NV12 plane, whose source must start and end on even pixels.
-
-  The source grows outward to even pixels and the target with it at the same scale, so a frame drawn one pixel per
-  pixel stays unscaled (the plane would otherwise resample all of it); the few pixels past the clip lie under the UI
-  drawn before the video. Where growing would leave the output (left, top, right, bottom), it shrinks instead."""
+  """(source, target) with the source on even pixels, grown outward, or shrunk at the output's edge."""
   source, pixels = placement.source, placement.pixels
 
   def axis(start: float, length: float, limit: int, at: float, size: float, low: int, high: int, flip: bool) -> tuple[float, float, float, float]:

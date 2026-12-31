@@ -221,8 +221,8 @@ class BlueZ:
       raise BluetoothRejected(error_name)
     return reply.body
 
-  def _objects(self) -> dict:
-    return _unwrap(self._call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')[0])
+  def _objects(self, timeout: float = 10.0) -> dict:
+    return _unwrap(self._call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', timeout=timeout)[0])
 
   @staticmethod
   def _adapter(objects: dict) -> tuple[str, dict]:

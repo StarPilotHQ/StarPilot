@@ -509,9 +509,8 @@ class PiPRenderer:
 
   def _bubble_key(self, frame, rect, crop, invert, gain, saturation, highlight=False) -> tuple | None:
     """The software bubble's (width, height, cache key), or None when it has no pixels."""
-    # Built at output size (the car screen draws the layout scaled), so no pixel is computed only to be scaled away.
     from openpilot.starpilot.ui.render_target import matrix_ready, modelview_scale
-    # The car view runs headless (no window) on the software renderer, where the matrix still holds the draw scale.
+    # Output size; headless, the matrix still holds the draw scale.
     scale_x, scale_y = modelview_scale() if matrix_ready() else (1., 1.)
     width, height = round(rect.width * (scale_x or 1)), round(rect.height * (scale_y or 1))
     if width <= 0 or height <= 0:

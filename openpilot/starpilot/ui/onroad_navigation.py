@@ -437,8 +437,7 @@ class NavigationCard:
       self._render_card(state, rect)
 
   def content_key(self, state):
-    """Everything the large card's drawing depends on besides its rect, so a cache can redraw it only when this changes.
-    None while it animates (auto-hide)."""
+    """What the large card shows, as a cache key; None while auto-hide animates."""
     nav = state.navigation
     if nav is None or self._auto_hide(state):
       return None

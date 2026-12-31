@@ -59,7 +59,10 @@ class ProjectionParams:
     try:
       from openpilot.starpilot.ui.param_changes import ParamChanges
       self._changes = ParamChanges(os.path.dirname(source.get_param_path("IsMetric")))
-    except (OSError, AttributeError, TypeError):
+    except OSError:
+      cloudlog.exception("param watch unavailable")
+      self._changes = None
+    except (AttributeError, TypeError):  # no inotify, or a mock
       self._changes = None
 
   def _read(self, method: str, key, args, kwargs):

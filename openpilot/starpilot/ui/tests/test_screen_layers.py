@@ -53,7 +53,7 @@ def frame():
 def setup(request, monkeypatch):
   width, height = request.param
   screen = np.full((height, width, 4), 255, np.uint8)
-  monkeypatch.setattr(screen_layers, "rl", SimpleNamespace(cpu=SimpleNamespace(screen=lambda: screen)))
+  monkeypatch.setattr(screen_layers, "rl", SimpleNamespace(cpu=SimpleNamespace(screen=lambda: screen), rl_draw_render_batch_active=lambda: None))
   monkeypatch.setattr(screen_layers, "active_screen_layers", lambda: frozenset({"camera"}))
   monkeypatch.setattr(screen_layers, "active_software_framebuffer", lambda: 0)
   scale = width / PANEL[0]

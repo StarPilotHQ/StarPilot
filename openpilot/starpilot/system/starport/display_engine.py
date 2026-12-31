@@ -1,13 +1,4 @@
-"""The display engine's free pipeline as the software car view's compositor, off the CPU and the GPU.
-
-The SDM845's display engine has a second pipeline (CRTC) and a writeback connector the comma's own screen leaves
-free. The car view then draws only its UI on the CPU, into Raylib's screen buffer cleared to transparent. The display
-engine scales and converts the camera video on its YUV planes, lays the static top shade and that UI over
-them, and writes the finished frame back as the NV12 the encoder takes: no pass over the video or the frame on the CPU.
-
-Raylib's software 2D drawing (rcpu) blends premultiplied over all four channels, so the UI drawn over transparent
-holds premultiplied color with true coverage, which the planes blend exactly as the CPU would have.
-"""
+"""Composes the car view (camera, shade, UI) into NV12 on the display engine's free writeback pipeline."""
 
 from __future__ import annotations
 
@@ -32,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from openpilot.common.hardware import HARDWARE
+from openpilot.starpilot.system.starport.software_readback import MARGIN_COLOR
 from openpilot.starpilot.ui.native.renderer import asked_screen_layers
 from openpilot.starpilot.ui.video_plane import REFIT_S, Rect, VideoPlacement, csc_blob, even_source, fit_csc, frame_samples, video_placement
 
@@ -44,7 +36,7 @@ FENCE_TIMEOUT_MS = 100
 MAX_VIDEO_BUFFERS = 48  # camerad cycles 18 buffers a stream; room for a stream switch
 MAX_MISSES = 5  # frames in a row the engine may miss before the car view draws on the CPU
 MAX_STAGES = 11  # layers the writeback blends in one commit, the UI included; a twelfth is refused
-# Smaller pictures cost about as much to put on a plane as to blend on the CPU, and each layer adds to the commit.
+# Smaller pictures cost as much on a plane as on the CPU.
 MIN_PLANE_PIXELS = 50_000
 IDLE_BUFFER_S = 3.0  # a video buffer no frame came in for this long is let go
 
@@ -195,10 +187,17 @@ class IonBuffer:
     alloc = bytearray(struct.pack("QQIIi4x", size, 4096, 1 << _ION_HEAP_SYSTEM, _ION_FLAG_CACHED if cached else 0, 0))
     fcntl.ioctl(ion, _ION_IOC_ALLOC, alloc)
     self._handle = struct.unpack("QQIIi4x", alloc)[4]
-    share = bytearray(struct.pack("ii", self._handle, 0))
-    fcntl.ioctl(ion, _ION_IOC_SHARE, share)
-    self.fd = struct.unpack("ii", share)[1]
-    self.map = mmap.mmap(self.fd, size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+    self.fd = -1
+    try:
+      share = bytearray(struct.pack("ii", self._handle, 0))
+      fcntl.ioctl(ion, _ION_IOC_SHARE, share)
+      self.fd = struct.unpack("ii", share)[1]
+      self.map = mmap.mmap(self.fd, size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+    except (OSError, ValueError):
+      if self.fd >= 0:
+        os.close(self.fd)
+      fcntl.ioctl(ion, _ION_IOC_FREE, bytearray(struct.pack("i", self._handle)))
+      raise
     self.address = C.addressof(C.c_char.from_buffer(self.map))
 
   def array(self, shape) -> np.ndarray:
@@ -335,10 +334,7 @@ class DisplayEngine:
     free = [index for index, crtc in enumerate(crtcs) if crtc not in busy]
     if not free:
       raise RuntimeError("no free display pipeline")
-    # AGNOS 4.9's writeback check looks up every connected display. Acquire those CRTCs
-    # during property parsing, where DRM can back off and retry a lock conflict. The
-    # driver's later clone-mode check assumes every lookup succeeded. A null fence
-    # pointer adds the CRTC state without requesting a fence or changing its mode.
+    # Add every busy CRTC to the commit: the 4.9 driver's writeback check assumes their states were acquired.
     self._display_locks = [(crtc, _OBJ_CRTC, "OUT_FENCE_PTR", 0) for crtc in crtcs if crtc in busy]
     self._crtc_index = free[-1]
     self.crtc, self.connector = crtcs[self._crtc_index], writeback.id
@@ -475,6 +471,7 @@ class DisplayEngine:
 
   def write(self, output: int, layers: list[Layer]) -> bool:
     """Start composing layers, bottom first, into the output framebuffer. wait() for it to finish."""
+    self.last_error = 0
     if not self.valid(layers):
       self.last_error = errno.EINVAL
       return False
@@ -609,8 +606,7 @@ class VideoBuffers:
 class Compositor:
   """One car-view frame at a time: video and shade layers collected while the UI draws, then the UI on top."""
 
-  def __init__(self, engine: DisplayEngine, left: int, top: int, content_width: int, content_height: int,
-               margin_color=(6, 6, 15, 255)):
+  def __init__(self, engine: DisplayEngine, left: int, top: int, content_width: int, content_height: int):
     self.engine = engine
     self.left, self.top, self.content_width, self.content_height = left, top, content_width, content_height
     width, height = engine.width, engine.height
@@ -618,7 +614,7 @@ class Compositor:
     self._ui = engine.buffer(width * height * 4, cached=False)
     self._ui_fb = engine.framebuffer(engine.handle(self._ui.fd), width, height, AB24, [width * 4], [0])
     ui = self._ui.array((height, width, 4))
-    ui[:] = margin_color
+    ui[:] = MARGIN_COLOR
     # Raylib keeps its rows bottom first. They are copied as they are and the UI plane shows the layer upside down, so
     # the content sits as far from the bottom of the buffer as it shows from the top of the frame.
     self._ui_content = ui[height - top - content_height:height - top, left:left + content_width]
@@ -647,7 +643,6 @@ class Compositor:
     self._blobs: dict[int, C.Array] = {}  # each video plane's conversion, alive until its next commit
     self._conversions: dict[tuple, tuple[float, C.Array]] = {}
     self.last_target: Rect | None = None  # content pixels the last video plane covers, a pixel or two past its clip
-    self.failures = 0
 
   @property
   def frame_bytes(self) -> int:
@@ -659,10 +654,6 @@ class Compositor:
     self.pip_targets.clear()
     self.camera_pending = True
     self._asked_before, self._asked = self._asked, {}
-
-  @property
-  def video_count(self) -> int:
-    return sum(1 for layer in self.layers if layer.csc)
 
   def conversion(self, frame, curve: np.ndarray, saturation: int, now: float, adapt: bool = True) -> C.Array:
     """The plane conversion for frames drawn with curve, refit to the scene every REFIT_S when adapt."""
@@ -696,11 +687,16 @@ class Compositor:
     """A static premultiplied picture (draw fills a (height, width, 4) array) and its framebuffer, made once per key."""
     cached = self._shades.get(key)
     if cached is None:
-      buffer = self.engine.buffer(width * height * 4, cached=False)
       picture = np.zeros((height, width, 4), np.uint8)
       draw(picture)
-      buffer.array((height, width, 4))[:] = picture
-      cached = (self.engine.framebuffer(self.engine.handle(buffer.fd), width, height, AB24, [width * 4], [0]), picture)
+      buffer, handle = self.engine.buffer(width * height * 4, cached=False), 0
+      try:
+        buffer.array((height, width, 4))[:] = picture
+        handle = self.engine.handle(buffer.fd)
+        cached = (self.engine.framebuffer(handle, width, height, AB24, [width * 4], [0]), picture)
+      except (OSError, RuntimeError):
+        self.engine.discard(buffer, 0, handle)
+        raise
       self._shades[key] = cached
     return cached
 
@@ -712,9 +708,9 @@ class Compositor:
         self._retired.append((cached[2], cached[0], cached[3]))
         del self._scratch[key]
         self._uploaded.pop(key, None)
-      buffer = self.engine.buffer(width * height * 4, cached=False)
-      handle = self.engine.handle(buffer.fd)
+      buffer, handle = self.engine.buffer(width * height * 4, cached=False), 0
       try:
+        handle = self.engine.handle(buffer.fd)
         fb = self.engine.framebuffer(handle, width, height, AB24, [width * 4], [0])
       except (OSError, RuntimeError):
         self.engine.discard(buffer, 0, handle)
@@ -836,7 +832,6 @@ class Compositor:
   def _write(self, layers: list[Layer], ui: Layer) -> bool:
     buffer, output = self._outputs[self._next]
     if not self.engine.write(output, [*layers, ui]):
-      self.failures += 1
       return False
     self._written = buffer
     self._submitted_video = {layer.framebuffer for layer in layers if layer.csc}
@@ -845,14 +840,16 @@ class Compositor:
 
   def close(self) -> None:
     # Removing a framebuffer while it is still scanned out can disable its plane.
-    self.engine.reset()
+    try:
+      self.engine.reset()
+    except (OSError, KeyError) as error:
+      print(f"display engine did not turn off: {error!r}", flush=True)
     self._videos.close()
 
   def finish(self) -> memoryview | None:
     """The finished NV12 frame, or None when the engine did not finish it."""
     buffer, self._written = self._written, None
     if buffer is None or not self.engine.wait():
-      self.failures += buffer is not None
       return None
     if buffer.map is None:
       return None
@@ -865,7 +862,6 @@ class Compositor:
           self.engine.discard(*retired)
           self._retired.remove(retired)
     buffer.invalidate()
-    self.failures = 0
     return memoryview(buffer.map)[:self.frame_bytes]
 
 
@@ -923,6 +919,7 @@ class ComposedReadback:
     self._composing = False
     self._last: memoryview | None = None
     self._fallback: np.ndarray | None = None
+    self._refused: set[str] = set()  # kinds of layer already logged as drawn on the CPU
     if compositor is not None:
       self.size = compositor.frame_bytes
     else:
@@ -977,7 +974,7 @@ class ComposedReadback:
       return False
     height, width = self._screen.shape[:2]
     placement = video_placement(frame.width, frame.height, Rect(src.x, src.y, src.width, src.height),
-                                Rect(dst.x, dst.y, dst.width, dst.height), None, scale_x, offset_x, offset_y, width, height, SCISSOR[0])
+                                Rect(dst.x, dst.y, dst.width, dst.height), scale_x, offset_x, offset_y, width, height, SCISSOR[0])
     if placement is None:
       return True
     try:
@@ -985,7 +982,8 @@ class ComposedReadback:
       self.compositor.last_target = None
       if not self.compositor.video(frame, placement, csc):
         return False
-    except (OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError) as error:
+      self._layer_failed("video", error)
       return False
     self._erase(placement.pixels, self.compositor.last_target)
     return True
@@ -1073,7 +1071,8 @@ class ComposedReadback:
         if self.compositor.layers and not self.compositor.layers[-1].csc and self.compositor.layers[-1].framebuffer == drawn:
           self.compositor.layers.pop()
         return False
-    except (OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError) as error:
+      self._layer_failed("shade", error)
       return False
     under = self._screen[screen_height - iy1:screen_height - iy0, ix0:ix1]
     cv2.flip(under, 0, dst=pixels)
@@ -1087,13 +1086,23 @@ class ComposedReadback:
         under[:] = part + ((under * keep + 127) // 255).astype(np.uint8)
     return True
 
+  def _layer_failed(self, kind: str, error: Exception) -> None:
+    if kind not in self._refused:
+      self._refused.add(kind)
+      self.log(f"display engine {kind} layer failed, drawing it on the CPU: {error!r}")
+
   def start(self, regions) -> None:
     if self.pending:
       raise RuntimeError("Previous frame was not finished")
     self.pending = True
     if self.broken:
       return
-    self._composing = self.compositor.compose(self._screen)
+    self._composing = False
+    try:
+      self._composing = self.compositor.compose(self._screen)
+    except (OSError, KeyError) as error:
+      self._missed(f"compose failed ({error!r})")
+      return
     if not self._composing:
       error = self.compositor.engine.last_error
       layers = "; ".join(f"plane {layer.plane} src {layer.source} to {layer.target} rot {layer.rotation}" for layer in self.compositor.layers)
@@ -1102,14 +1111,15 @@ class ComposedReadback:
   def ready(self) -> bool:
     return self.pending and (not self._composing or self.compositor.engine.ready())
 
-  def gpu_finish(self) -> None:
-    pass
-
   def finish(self) -> memoryview:
     if not self.pending:
       raise RuntimeError("No frame to finish")
     if not self.broken:
-      pixels = self.compositor.finish() if self._composing else None
+      pixels, reason = None, "frame did not finish"
+      try:
+        pixels = self.compositor.finish() if self._composing else None
+      except OSError as error:
+        reason = f"frame did not finish ({error!r})"
       if pixels is not None:
         self.misses, self._last = 0, pixels
         if self._probation:
@@ -1117,7 +1127,7 @@ class ComposedReadback:
           print("display engine recovered: the car view composes on the display engine again", flush=True)
         return pixels
       if self._composing:
-        self._missed("frame did not finish")
+        self._missed(reason)
       if not self.broken and self._last is not None:
         return self._last  # a frame missed now and then repeats the last one
     # The CPU path: this frame's UI (its video lost, the first time), every frame after it whole.
@@ -1152,10 +1162,10 @@ class ComposedReadback:
   def _adopt(self, engine: DisplayEngine, compositor: Compositor) -> None:
     self.compositor, self.engine = compositor, engine
     self.broken, self.misses, self._last = False, 0, None
+    self._refused.clear()
 
   def _open_failed(self, error: BaseException) -> None:
-    """Back off from an engine that would not open. Kept in this renderer, not FAILED_PATH: a renderer restarting while
-    the last one lets go of the engine is not a broken engine."""
+    """Back off in this renderer only; FAILED_PATH is for engines that opened and then failed."""
     self._open_failures += 1
     failures = self._open_failures
     self._retry_at = self.clock() + RECOVERY_S * 2 ** (failures - 1) if failures <= MAX_RECOVERIES else None
@@ -1176,8 +1186,7 @@ class ComposedReadback:
     self._retry_at = retry_at
 
   def _start_opening(self) -> None:
-    """Open the engine on a thread of its own: its socket, lock, buffers and framebuffers can take a while, and a frame
-    must not wait for them."""
+    """Open the engine on its own thread, so no frame waits for it."""
     result: dict = {}
 
     def run() -> None:
@@ -1228,7 +1237,10 @@ class ComposedReadback:
 
   def release(self) -> None:
     if self.pending and self._composing and self.compositor._written is not None:
-      self.compositor.finish()
+      try:
+        self.compositor.finish()
+      except OSError as error:
+        self.log(f"display engine frame was not released: {error!r}")
     self.pending = False
 
   def fall_back_to_sync(self) -> None:
@@ -1253,10 +1265,7 @@ class ComposedReadback:
 
 
 def compose_readback(software, left: int, top: int, rl, log=print, clock=time.monotonic) -> ComposedReadback | None:
-  """A ComposedReadback over software's frame (content at left, top), or None when the engine cannot be used this boot.
-
-  An engine that fails to open, or is still in its backoff, leaves the readback drawing on the CPU in NV12 and is tried
-  again on the backoff, so a problem at startup does not cost the whole session the engine."""
+  """A readback that draws on the CPU until the engine opens, or None when it can't be used this boot."""
   if not software.direct or not available() or gave_up():
     return None
   readback = ComposedReadback(None, software, rl, clock, origin=(left, top), log=log)

@@ -35,7 +35,7 @@ if [ -r /VERSION ]; then
   export AGNOS_ACCEPTED_VERSIONS="$AGNOS_VERSION $(</VERSION)"
 fi
 
-# The AGNOS manifests are still 20.8.4's, "auto" would install that over 21.0.1. Back to "auto" with 21.0.1's own.
+# "retain" until the AGNOS manifests hold 21.0.1.
 export AGNOS_UPDATE_POLICY="retain"
 # C3 selects its complete matching firmware chain in the AGNOS manifest loader.
 # Unknown hardware retains its installed OS.

@@ -46,7 +46,7 @@ def command(args, check=True):
   return subprocess.run(args, check=check, capture_output=True, text=True, timeout=3)
 
 
-def set_dns(command):
+def set_dns():
   if services.runit():
     temporary = NETWORKD_DNS.with_suffix('.new')
     temporary.write_text('198.18.0.2\n')
@@ -163,7 +163,7 @@ class Backend:
     self.status(True)
     command(['ip', 'rule', 'add', 'priority', '18000', 'lookup', 'main', 'suppress_prefixlength', '0'])
     command(['ip', 'rule', 'add', 'priority', '18001', 'table', TABLE])
-    set_dns(command)
+    set_dns()
 
 
 def main():

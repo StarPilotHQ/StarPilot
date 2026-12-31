@@ -36,7 +36,7 @@ def objects(run: Callable = subprocess.run) -> dict:
     try:
       client = BlueZ()
       try:
-        return client._objects()
+        return client._objects(timeout=3)
       finally:
         client.close()
     except (BluetoothRejected, BluetoothUnavailable) as error:

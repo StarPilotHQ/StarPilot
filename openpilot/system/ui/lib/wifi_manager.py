@@ -3,15 +3,14 @@ import socket
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
-from pathlib import Path
 from typing import Any
+
+from openpilot.starpilot.system.networkd_client import SOCKET
 
 try:
   from openpilot.common.params import Params
 except (ImportError, OSError):
   Params = None
-
-SOCKET = Path("/run/networkd/socket")  # networkd is in AGNOS
 
 # what networkd sends
 NO_STATE = {"ssid": None, "connected": False, "ip": "", "metered": 0, "networks": [], "saved": [], "wrong_password": None,

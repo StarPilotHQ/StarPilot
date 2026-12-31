@@ -1,7 +1,4 @@
-"""The comma's screen with help from the display engine: the road camera on a plane under the UI, and what's in use.
-
-The patched Raylib in screen/ does the display's side; see its README. The camera is off its plane in any frame that
-doesn't draw it here, so settings, the driver camera and offroad screens need nothing."""
+"""The road camera on a display plane under the comma's UI."""
 
 import ctypes as C
 import errno
@@ -67,7 +64,7 @@ class ScreenLayers:
       return False
     panel_width, panel_height, width, height, _, _, *scissor = self._read()
     placement = video_placement(frame.width, frame.height, Rect(src.x, src.y, src.width, src.height), Rect(dst.x, dst.y, dst.width, dst.height),
-                                None, scale_x, offset_x, offset_y, width, height, Rect(*scissor))
+                                scale_x, offset_x, offset_y, width, height, Rect(*scissor))
     if placement is None:
       return True
     hole = placement.pixels
@@ -92,6 +89,7 @@ class ScreenLayers:
       return False
     # The UI is transparent where the camera shows. What was drawn before the camera is under it, as on the CPU.
     x, y, w, h = (int(v) for v in (hole.x, hole.y, hole.width, hole.height))
+    rl.rl_draw_render_batch_active()
     rl.cpu.screen()[height - y - h:height - y, x:x + w] = 0
     return True
 

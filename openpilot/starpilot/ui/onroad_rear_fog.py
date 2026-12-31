@@ -30,7 +30,7 @@ def render_rear_fog(state, profile):
     return
   x, y = position["x"], position["y"]
   scale = 1.0 if str(profile) == "large" else .4
-  # About a hundred round-capped strokes: the software car view draws them once and then blits the icon.
+  # Cached: about a hundred strokes.
   _retained.draw((x, y, scale), (x + 8 * scale, y - 3 * scale, 102 * scale, 74 * scale), lambda: _draw(x, y, scale))
 
 

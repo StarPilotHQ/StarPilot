@@ -149,6 +149,71 @@ def test_a_broken_engine_is_tried_again_with_backoff(tmp_path, monkeypatch):
   assert not readback.broken and readback.misses == 1
 
 
+@pytest.mark.parametrize("step, error", (("compose", OSError(5, "commit")), ("compose", KeyError("csc_v1")), ("finish", OSError(5, "close"))))
+def test_an_engine_error_falls_back_to_the_cpu(tmp_path, monkeypatch, step, error):
+  monkeypatch.setattr(de, "FAILED_PATH", tmp_path / "failed")
+  compositor = _RecoveryCompositor()
+  compositor.ok = True
+
+  def fail(*_args):
+    raise error
+
+  monkeypatch.setattr(compositor, step, fail)
+  readback = de.ComposedReadback(cast(de.Compositor, compositor), _RecoverySoftware(), None, clock=lambda: 0.0)
+  for _ in range(de.MAX_MISSES):
+    assert len(_frame(readback)) == readback.size
+  assert readback.broken and de._failure() is not None
+
+
+def test_release_survives_an_engine_error(tmp_path, monkeypatch):
+  monkeypatch.setattr(de, "FAILED_PATH", tmp_path / "failed")
+  compositor, lines = _RecoveryCompositor(), []
+  compositor.ok, compositor._written = True, object()
+
+  def fail():
+    raise OSError(5, "close")
+
+  monkeypatch.setattr(compositor, "finish", fail)
+  readback = de.ComposedReadback(cast(de.Compositor, compositor), _RecoverySoftware(), None, log=lines.append)
+  readback.clear()
+  readback.start(None)
+  readback.release()
+  assert not readback.pending and len(lines) == 1
+
+
+def test_close_drops_the_video_buffers_when_the_engine_does_not_turn_off():
+  from unittest.mock import Mock
+  comp = _compositor()
+  comp._videos = Mock()
+  comp.engine.reset.side_effect = OSError(5, "commit")
+  comp.close()
+  comp._videos.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("step", ("handle", "framebuffer"))
+@pytest.mark.parametrize("picture", (lambda comp: comp.scratch("a", 8, 8), lambda comp: comp.shade_picture("a", 8, 8, lambda _: None)))
+def test_a_picture_that_fails_gives_its_buffer_back(step, picture):
+  comp = _compositor()
+  getattr(comp.engine, step).side_effect = RuntimeError("import failed")
+  with pytest.raises(RuntimeError):
+    picture(comp)
+  comp.engine.discard.assert_called_once()
+
+
+def test_an_unmappable_buffer_is_freed(monkeypatch):
+  calls = []
+  monkeypatch.setattr(de.fcntl, "ioctl", lambda _fd, request, _data: calls.append(request))
+
+  def fail(*_args):
+    raise OSError(12, "mmap")
+
+  monkeypatch.setattr(de.mmap, "mmap", fail)
+  monkeypatch.setattr(de.os, "close", lambda _fd: None)
+  with pytest.raises(OSError):
+    de.IonBuffer(3, 4096)
+  assert calls[-1] == de._ION_IOC_FREE
+
+
 def test_rgba_to_nv12_matches_the_encoder_on_flat_colors():
   pytest.importorskip("cv2")
   rgba = np.zeros((4, 4, 4), np.uint8)
@@ -227,7 +292,7 @@ def test_album_scaling_resets_video_conversion_and_decimation():
   target = de.Rect(0, 0, 32, 16)
   assert comp.overlay('album', source, target, np.zeros((16, 32, 4), np.uint8))
   art, = comp.layers
-  assert art.plane == 1 and comp.video_count == 0
+  assert art.plane == 1 and not any(layer.csc for layer in comp.layers)
   props = {k: v for _, _, k, v in de.DisplayEngine._layer(comp.engine, art, 0)}
   assert props['csc_v1'] == props['h_decimate'] == props['v_decimate'] == 0
   assert props['SRC_W'] == 80 << 16 and props['CRTC_W'] == 32
@@ -485,15 +550,15 @@ def test_the_ui_plane_shows_raylibs_rows_upside_down_inside_uneven_margins():
   ui = np.zeros((8, 10, 4), np.uint8)
   engine.buffer.return_value.array.return_value = ui
   engine.framebuffer.side_effect = iter(range(100, 110))
-  comp = de.Compositor(engine, 1, 1, 6, 4, margin_color=(9, 9, 9, 255))  # 1 above the content, 3 below
+  comp = de.Compositor(engine, 1, 1, 6, 4)  # 1 above the content, 3 below
   screen = np.zeros((4, 6, 4), np.uint8)
   screen[:, :, 0] = np.arange(4)[:, None]  # Raylib's rows, the bottom one first
   assert comp.compose(screen)
   ui_layer = engine.write.call_args.args[1][-1]
   assert ui_layer.rotation == de._ROTATE_0 | de._REFLECT_Y
   shown = ui[::-1]  # what the plane shows
-  assert list(shown[1:5, 1, 0]) == [3, 2, 1, 0] and (shown[0, :, 0] == 9).all() and (shown[5:, :, 0] == 9).all()
-  assert (shown[1:5, 0, 0] == 9).all() and (shown[1:5, 7:, 0] == 9).all()
+  assert list(shown[1:5, 1, 0]) == [3, 2, 1, 0] and (shown[0] == de.MARGIN_COLOR).all() and (shown[5:] == de.MARGIN_COLOR).all()
+  assert (shown[1:5, 0] == de.MARGIN_COLOR).all() and (shown[1:5, 7:] == de.MARGIN_COLOR).all()
 
 
 def test_writeback_acquires_display_state_without_requesting_a_display_fence():

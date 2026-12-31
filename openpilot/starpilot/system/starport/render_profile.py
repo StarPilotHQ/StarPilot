@@ -191,7 +191,7 @@ class RenderLoad:
       self.slowest = dict(self.frame, wall=wall)
     if self.frame["frame"] > self.heaviest.get("frame", 0):
       self.heaviest = dict(self.frame, wall=wall)
-    for name, seconds in self.frame.items():
+    for name, seconds in list(self.frame.items()):  # a collection can add "gc" meanwhile
       self.cpu[name] += seconds
     self.frame.clear()
 

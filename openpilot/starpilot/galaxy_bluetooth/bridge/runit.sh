@@ -1,6 +1,5 @@
 #!/bin/sh
-# What the two .service files here do, for AGNOS 21's runit. Runs as root: "register" links both services until
-# reboot, and runit calls the rest.
+# Runs the two .service files here under AGNOS 21's runit, as root.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 action=$1 name=${2:-}
@@ -36,7 +35,7 @@ as_comma() {
 }
 
 run() {
-  # the wait after a crash is here and not in finish, so it never holds up a stop or a shutdown
+  # wait here, not in finish, so a stop is never held up
   if [ "$(cat exit 2> /dev/null || echo 0)" != 0 ]; then rm -f exit; sleep "$1"; fi
 }
 
