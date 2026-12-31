@@ -5,10 +5,34 @@ import threading
 from collections import defaultdict
 
 from opendbc.car.structs import CarParams
+from panda import Panda
 from panda.tests.hitl.base import PandaTestCase, panda_test
 from panda.tests.hitl.helpers import time_many_sends, get_random_can_messages, clear_can_buffers
 
 class TestCanLoopback(PandaTestCase):
+  def _exchange(self, sender, receiver, messages):
+    start = time.monotonic()
+    sender.can_send_many(messages)
+    received = []
+    while len(received) < len(messages) and time.monotonic() - start < 1:
+      received.extend(receiver.can_recv())
+    elapsed = time.monotonic() - start
+    assert sorted(received) == sorted(messages), (len(messages), len(received), received[:8])
+    if sender is self.p:
+      assert sorted(self.p.can_recv()) == sorted((addr, dat, bus | 0x80) for addr, dat, bus in messages)
+    return elapsed
+
+  @panda_test(needs_jungle=True, panda_types=(Panda.HW_TYPE_RED_PANDA, Panda.HW_TYPE_TRES, Panda.HW_TYPE_CUATRO))
+  def test_canfd(self):
+    # same setup as pandad
+    self.p.set_safety_mode(CarParams.SafetyModel.allOutput)
+    for bus in range(3):
+      self.p.set_canfd_auto(bus, True)
+      self.panda_jungle.set_can_data_speed_kbps(bus, 2000)
+    for sender, receiver in ((self.panda_jungle, self.p), (self.p, self.panda_jungle)):
+      messages = [(0x200 + length, os.urandom(length), bus) for bus in range(3) for length in (12, 16, 20, 24, 32, 48, 64)]
+      self._exchange(sender, receiver, messages)
+
   @panda_test(needs_jungle=True)
   @panda_test(timeout=35)
   def test_send_recv(self):
