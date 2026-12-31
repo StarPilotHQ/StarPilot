@@ -64,7 +64,7 @@ class GalaxyProxy:
   def send(self, target, method, body, headers):
     request = urllib.request.Request(self.base + target, data=body if body else None, method=method, headers=headers)
     try:
-      response = self.opener.open(request, timeout=8)
+      response = self.opener.open(request, timeout=45 if method == 'POST' and target == '/api/zerog' else 8)
     except urllib.error.HTTPError as error:
       response = error
     with response:
