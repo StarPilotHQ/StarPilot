@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def flash_test(tmp_path_factory):
   directory = tmp_path_factory.mktemp('flash-self-test')
   declaration = re.search(
-    r'(?:#ifdef STM32H7\n)?extern int _app_start\[[^\n]+\n(?:#else\nextern int _app_start\[[^\n]+\n#endif)?',
+    r'(?:#ifdef STM32H7\n)?extern int app_start\[[^\n]+\n(?:#else\nextern int app_start\[[^\n]+\n#endif)?',
     (ROOT / 'board/main_comms.h').read_text(),
   ).group()
   source = (ROOT / 'board/drivers/self_test.h').read_text()
@@ -27,10 +27,10 @@ def flash_test(tmp_path_factory):
   code.write_text('\n'.join([
     '#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n#include "board/crypto/rsa.h"\n#define STM32H7',
     '#define FLASH_CRC_CHUNK 0x400U\n#define MIN(a,b) ((a)<(b)?(a):(b))', declaration,
-    'int _app_start[sizeof(_app_start) / sizeof(int)];', (ROOT / 'board/crc.h').read_text(), functions,
-    'void load(const void *p, unsigned n) { memset(_app_start, 0, sizeof(_app_start)); memcpy(_app_start, p, MIN(n,sizeof(_app_start))); crc32_init(); }',
-    'unsigned capacity(void) { return sizeof(_app_start); }',
-    'bool boot(void) { unsigned n=flash_crc_len(); return n && crc32((void *)_app_start,n)==flash_crc_stored(); }',
+    'int app_start[sizeof(app_start) / sizeof(int)];', (ROOT / 'board/crc.h').read_text(), functions,
+    'void load(const void *p, unsigned n) { memset(app_start, 0, sizeof(app_start)); memcpy(app_start, p, MIN(n,sizeof(app_start))); crc32_init(); }',
+    'unsigned capacity(void) { return sizeof(app_start); }',
+    'bool boot(void) { unsigned n=flash_crc_len(); return n && crc32((void *)app_start,n)==flash_crc_stored(); }',
     'bool tick(void) { unsigned crc=0; return flash_test_next(&crc); }',
   ]))
   library = directory / 'flash.so'

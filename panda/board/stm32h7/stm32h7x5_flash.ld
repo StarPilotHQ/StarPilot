@@ -61,17 +61,17 @@ fault_addr = 0x38003FF0;
 fault_pc = 0x38003FEC;
 
 _estack = 0x20020000;    /* end of RAM */
-_dtcmram_start = ORIGIN(DTCMRAM);
-_dtcmram_end = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
-_sram12_start = ORIGIN(SRAM12);
-_sram12_end = ORIGIN(SRAM12) + LENGTH(SRAM12);
-_sram4_start = ORIGIN(SRAM4);
-_sram4_end = ORIGIN(SRAM4) + LENGTH(SRAM4);
-_axisram_start = ORIGIN(AXISRAM);
-_axisram_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
-_itcmram_start = ORIGIN(ITCMRAM);
-_itcmram_end = ORIGIN(ITCMRAM) + LENGTH(ITCMRAM);
-_app_start = 0x08020000; /* Reserve Sector 0(128K) for bootloader */
+dtcmram_start = ORIGIN(DTCMRAM);
+dtcmram_end = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
+sram12_start = ORIGIN(SRAM12);
+sram12_end = ORIGIN(SRAM12) + LENGTH(SRAM12);
+sram4_start = ORIGIN(SRAM4);
+sram4_end = ORIGIN(SRAM4) + LENGTH(SRAM4);
+axisram_start = ORIGIN(AXISRAM);
+axisram_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
+itcmram_start = ORIGIN(ITCMRAM);
+itcmram_end = ORIGIN(ITCMRAM) + LENGTH(ITCMRAM);
+app_start = 0x08020000; /* Reserve Sector 0(128K) for bootloader */
 
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0x200;      /* required amount of heap  */
@@ -223,9 +223,9 @@ SECTIONS
     PROVIDE ( end = . );
     PROVIDE ( _end = . );
     . = ALIGN(512);
-    _stack_guard = .;
+    stack_guard = .;
     . = . + 512;
-    _stack_guard_end = .;
+    stack_guard_end = .;
     . = . + _Min_Heap_Size;
     . = . + _Min_Stack_Size;
     . = ALIGN(8);

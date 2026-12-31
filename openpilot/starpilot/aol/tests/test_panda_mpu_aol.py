@@ -46,7 +46,7 @@ void register_set(volatile uint32_t *reg, uint32_t value, uint32_t mask) { *reg 
 #define FAULT_MPU (1UL << 28)
 #define FAULT_REGISTER_DIVERGENT (1UL << 18)
 void fault_occurred_value(uint32_t fault, uint32_t value) { (void)fault; (void)value; }
-uint32_t _stack_guard;
+uint32_t stack_guard;
 ''' + masks + '\n#include "panda/board/stm32h7/llmpu.h"\n' + health + r'''
 void test_usb(uint16_t request, uint16_t param1) {
  struct { uint16_t param1; } packet = {param1}, *req = &packet;
