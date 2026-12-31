@@ -27,7 +27,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
                                                                       hard_stop_native_first=False, main_only=False, preferences=None, firmware=None,
                                                                       manual_ratio=None, camera_hud=False, manual_phase=0,
                                                                       paddle_gear_delay=0, paddle_eps=0, eps_delay=1, eps_lag=None,
-                                                                      exit_gear=0, exit_duration=7, exit_tick=220,
+                                                                      exit_gear=0, exit_duration=7, exit_tick=220, ratio_handoff=False,
                                                                       deadline_gap=False, fixed_angle_handoff=False, host_first_stop=False,
                                                                       source_outage=False, vm_angle_handoff=0, crawl=False, eps_brake_join=False,
                                                                       high_angle_guard=False, main_on_brake=False, guard_brake_release=False,
@@ -114,6 +114,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         reverse = 150 + manual_phase <= tick < 185
         exit_transition = exit_gear and exit_tick <= tick < exit_tick + exit_duration
         gear = exit_gear if exit_transition else manual_ratio if reverse and manual_ratio is not None else 3 if reverse else 121
+        if ratio_handoff and (exit_tick - 5 <= tick < exit_tick or exit_tick + exit_duration <= tick < exit_tick + exit_duration + 6):
+          gear = 161
         temporary = not (exit_gear or paddle_eps) and not guard_brake_release and 225 <= tick < 260
         main = (paddle_eps or exit_tick >= 310 and exit_gear or not 310 <= tick < 350) and (tick >= 30 or not main_only)
         if paddle_eps:
@@ -155,6 +157,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           'ES_DashStatus': {'Cruise_On': int(main), 'Cruise_Set_Speed': 100},
           'Transmission': {'Gear': gear},
         }
+        if ratio_handoff:
+          values['Wheel_Speeds'] = dict.fromkeys(('FL', 'FR', 'RL', 'RR'), 63.4)
         if rearm_on_brake in (1, 2):
           values['Dashlights'] = {'LEFT_BLINKER': int(rearm_on_brake == 1 and 340 <= tick < 355),
                                  'RIGHT_BLINKER': int(rearm_on_brake == 2 and 340 <= tick < 355)}
@@ -333,7 +337,10 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         paddle_entry = exit_tick < 185
         retained_exit = bool(manual_ratio and (exit_gear == 129 if paddle_entry else
                              exit_tick - 184 <= 200 and exit_gear in (1, 129)))
-        if exit_transition and (not retained_exit or tick >= exit_tick + 15):
+        if ratio_handoff:
+          retained_exit = exit_gear in (1, 129, 185, 193)
+        pause_end = exit_tick + (39 if ratio_handoff else 15)
+        if exit_transition and (not retained_exit or tick >= pause_end):
           expected_gear = structs.CarState.GearShifter.unknown
         assert cs.brakePressed == brake and cs.gearShifter == expected_gear, (tick, gear, cs.gearShifter, expected_gear)
         if tick >= 10:
@@ -572,17 +579,19 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         if paddle_eps and tick == paddle_eps_end + 25:
           assert row['cardLatch'] and row['armed'] and row['lat'] and row['permission'] == 1, row
           return
-        if exit_gear and tick == exit_tick - 1:
+        if exit_gear and tick == exit_tick - (6 if ratio_handoff else 1):
           assert row['cardLatch'] and row['armed'] and row['lat'] and row['permission'] == 1, row
         if exit_transition:
           assert not row['lat'] and not row['long'] and row['permission'] == 0, row
           assert all(not frame['request'] or not frame['nativeAccepted'] for frame in row['steering']), row
-          if retained_exit and tick < exit_tick + 15:
+          if retained_exit and tick < pause_end:
             assert row['cardLatch'] and row['armed'], row
-          elif tick > exit_tick and (not retained_exit or tick > exit_tick + 15):
+          elif tick > exit_tick and (not retained_exit or tick > pause_end):
             assert not row['cardLatch'] and not row['armed'], row
             return
-        recovery_tick = max(200, exit_tick + exit_duration + 15) if paddle_entry else exit_tick + exit_duration + 15
+        if ratio_handoff and not exit_transition and exit_tick - 5 <= tick < exit_tick + exit_duration + 6:
+          assert row['cardLatch'] and row['armed'] and not row['lat'] and not row['long'] and row['permission'] == 0, row
+        recovery_tick = max(200, exit_tick + exit_duration + 15) if paddle_entry else exit_tick + exit_duration + (25 if ratio_handoff else 15)
         if exit_gear and tick == recovery_tick:
           assert row['cardLatch'] and row['armed'] and row['lat'] and row['permission'] == 1, row
           return
@@ -976,3 +985,11 @@ def test_actual_braked_can_interruption(subaru_native_pair, tmp_path, crank):
   test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
     CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, preferences={'SubaruSNG': True},
     stop_resume=True, hard_stop_native_first=True, crank=crank)
+
+
+@pytest.mark.parametrize(('gear', 'duration'), [(1, 33), (129, 33), (185, 33), (193, 33), (1, 45), (200, 5)])
+def test_actual_crosstrek_ratio_handoff(subaru_native_pair, tmp_path, gear, duration):
+  # Sam Yau (@iode), report 9092885 and PR #351. Drive, ratio, transition, ratio, Drive.
+  test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
+    CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, exit_gear=gear,
+    exit_duration=duration, exit_tick=226, ratio_handoff=True, preferences={'SubaruSNG': True})

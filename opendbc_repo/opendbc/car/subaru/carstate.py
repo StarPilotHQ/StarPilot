@@ -14,6 +14,7 @@ SUBARU_CVT_MANUAL_GEARS = frozenset({129, 137, 145, 153, 161, 169, 177, 185, 193
 PADDLE_TRANSITION_GEARS = (1, 129)
 PADDLE_EXIT_WINDOW_NS = 2_000_000_000
 PADDLE_TRANSITION_PAUSE_NS = 150_000_000
+PADDLE_RATIO_HANDOFF_NS = 400_000_000
 
 
 class CarState(CarStateBase):
@@ -89,6 +90,12 @@ class CarState(CarStateBase):
       elif position == "D":
         self.paddle_drive_ns = gear_ns
         self.paddle_transition_ns = 0
+      elif (not self.paddle_drive_ns and self.paddle_ratio_ns and
+            gear in (1, 129, 185, 193) and not parser.can_invalid_cnt and
+            self.paddle_ratio_ns <= gear_ns < self.paddle_ratio_ns + PADDLE_RATIO_HANDOFF_NS):
+        # Sam Yau (@iode), #351 / 9092885. A ratio can drop out before Drive.
+        # Only a real mapped ratio starts the window. Transition frames cannot renew it.
+        self.paddle_transition_ns = self.paddle_ratio_ns
       elif gear in PADDLE_TRANSITION_GEARS and self.paddle_drive_ns:
         from_paddle = 0 < self.paddle_ratio_ns <= gear_ns <= self.paddle_ratio_ns + PADDLE_EXIT_WINDOW_NS
         # Manual-mode bit set, ratio still zero immediately after leaving Drive.
@@ -103,7 +110,12 @@ class CarState(CarStateBase):
 
     # Report the transition as a paddle pause so both Card and SelfdriveD
     # withdraw steering until the transmission reports Drive again.
-    return bool(0 < self.paddle_transition_ns <= now_ns < self.paddle_transition_ns + PADDLE_TRANSITION_PAUSE_NS and
+    ratio_handoff = self.paddle_transition_ns and not self.paddle_drive_ns
+    if ratio_handoff and (now_ns - gear_ns > 100_000_000 or parser.can_invalid_cnt):
+      self.paddle_transition_ns = self.paddle_ratio_ns = 0
+      return False
+    pause_ns = PADDLE_RATIO_HANDOFF_NS if ratio_handoff else PADDLE_TRANSITION_PAUSE_NS
+    return bool(0 < self.paddle_transition_ns <= now_ns < self.paddle_transition_ns + pause_ns and
                 stock_aol_qualified(self.CP, marked_only=True))
 
   def update(self, can_parsers) -> structs.CarState:
