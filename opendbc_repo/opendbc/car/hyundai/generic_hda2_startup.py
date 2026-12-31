@@ -68,7 +68,7 @@ def carnival_local_can(cp):
 
 
 def carnival_replaces_adas(cp):
-  return cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and carnival_local_can(cp)
+  return carnival_long(cp) and carnival_local_can(cp)
 
 
 class CarnivalLocalCan:
@@ -76,9 +76,13 @@ class CarnivalLocalCan:
   streams = {0x100: (24, 50_000_000), 0x500: (16, 250_000_000)}
   replaced = frozenset((0x12A, 0x160, 0x1A0, 0x1DA, 0x1E0, 0x1EA, 0x200, 0x345))
   muted = replaced | {0x161, 0x162, 0x1BA, 0x1E5, 0x38C}
+  # Hybrid power state in the top three bits: 3 is accessory, 4 is READY.
+  power_streams = {0x14A: (24, 13, 100_000_000), 0x2FA: (32, 14, 300_000_000)}
 
-  def __init__(self, ack_ns=0, *, require_rear=False, full_mute=False):
+  def __init__(self, ack_ns=0, *, require_rear=False, full_mute=False, require_accessory=False):
     self.require_rear = require_rear
+    self.require_accessory = require_accessory
+    self.power = {}
     self.full_mute = full_mute
     self.rear_counter = None
     self.rear_ns = 0
@@ -105,6 +109,13 @@ class CarnivalLocalCan:
             self.frozen_addr = addr
           self.rear_ns = stamp if advancing else 0
           self.rear_counter = data[2] if valid else None
+        if self.require_accessory and bus == 1 and addr in self.power_streams:
+          length, index, _ = self.power_streams[addr]
+          if (stamp <= now_ns and len(data) == length and
+              int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data))):
+            self.power[addr] = (stamp, data[index] >> 5)
+          else:
+            self.power.pop(addr, None)
         if not self.ack_ns and bus == 1 and addr == 0x1A0:
           idle = (len(data) == 32 and not data[8] & 0x70 and
                   int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data)))
@@ -146,9 +157,16 @@ class CarnivalLocalCan:
           self.forwarded.pop(addr, None)
           self.valid.pop(addr, None)
 
+  def ready(self):
+    return any(state == 4 for _, state in self.power.values())
+
   def current(self, now_ns, *, split=False):
     if self.ack_ns and self.full_mute:
       return not self.conflict
+    if self.require_accessory and not all(
+        addr in self.power and self.power[addr][1] == 3 and 0 <= now_ns - self.power[addr][0] <= age
+        for addr, (_, _, age) in self.power_streams.items()):
+      return False
     if self.require_rear and (not 0 < self.rear_ns <= now_ns or now_ns - self.rear_ns > 100_000_000):
       return False
     if not self.ack_ns and not (0 < self.stock_scc_ns <= now_ns and now_ns - self.stock_scc_ns <= 50_000_000):
@@ -205,7 +223,8 @@ class GenericHDA2Startup(RadarHDA2Startup):
     self.carnival_failure = None
     self.sorento = sorento_mes_long(cp)
     self.full_mute = carnival_replaces_adas(cp)
-    self.carnival_can = CarnivalLocalCan(require_rear=self.sorento) if carnival_local_can(cp) else None
+    self.carnival_can = (CarnivalLocalCan(require_rear=self.sorento, require_accessory=cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN)
+                         if carnival_local_can(cp) else None)
 
   def prepare(self, *, admission):
     # Selective takeover is only available through the deferred, parked transaction.
@@ -228,6 +247,10 @@ class GenericHDA2Startup(RadarHDA2Startup):
     if local is None or self.outcome is Outcome.STOCK_UNTOUCHED:
       return
     local.observe(packets, now_ns)
+    if self.outcome is Outcome.PENDING and self.published and not local.ack_ns and local.ready():
+      self.disable_response = 'hybrid_ready'
+      self._wait_for_stock(self.ci)
+      return
     if self.outcome is Outcome.SENT_UNCONFIRMED and not local.current(now_ns, split=True):
       if self.handed_off or local.conflict or now_ns - self.floor_ns > 1_000_000_000:
         state.canValid = False
@@ -259,7 +282,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
     if local is not None:
       # Preserve the rejected transaction across the onroad restart. Never use it for admission.
       self.carnival_failure = {
-        "nrc": getattr(self, "disable_nrc", None), "attempt_boot_ms": self.attempt_boot_ms,
+        "nrc": getattr(self, "disable_nrc", None), "attempt_boot_ms": getattr(self, "attempt_boot_ms", None),
         "response": self.disable_response, "restored": self.restored, "conflict": local.conflict,
         "frozen": local.frozen_addr, "expired": expired, "parked": ci.CS.out.standstill and ci.CS.out.gearShifter == CarState.GearShifter.park,
         "after_ack_ms": (now_ns - local.ack_ns) // 1_000_000 if now_ns and local.ack_ns else None,

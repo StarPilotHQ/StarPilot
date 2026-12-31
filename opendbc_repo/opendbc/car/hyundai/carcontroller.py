@@ -938,7 +938,8 @@ class CarController(CarControllerBase):
         can_sends.extend(create_carnival_adrv_messages(
           self.packer, self.CAN, self.frame,
           parked=CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.standstill,
-          drive_gear=CS.out.gearShifter == structs.CarState.GearShifter.drive))
+          drive_gear=CS.out.gearShifter == structs.CarState.GearShifter.drive,
+          hybrid=self.CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN))
       elif lka_steering and not ev9_long:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,

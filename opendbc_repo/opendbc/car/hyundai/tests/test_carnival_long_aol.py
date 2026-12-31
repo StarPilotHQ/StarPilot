@@ -64,7 +64,8 @@ def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, 
 
 def run_carnival_startup(platform, unmarked, marked, scenario):
   selective = scenario.startswith("selective")
-  full_mute = selective and platform == CAR.KIA_CARNIVAL_2025
+  full_mute = selective and platform != CAR.KIA_SORENTO_2024
+  hybrid = platform == CAR.KIA_CARNIVAL_HEV_4TH_GEN
   if scenario == "left_park" and platform != CAR.KIA_CARNIVAL_2025:
     pytest.skip("Gas Carnival startup only")
   if platform == CAR.KIA_NIRO_EV_2ND_GEN:
@@ -190,9 +191,22 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
         state = card.CI.update([(now[0], [f for f in frames if f[0] not in excluded])])
         if selective and tick > 640:
           traffic = local_traffic(tick) + [local_frame(0x1A0, tick, 1)] + [f for f in frames if f[0] == 0x1BA]
+          if hybrid and scenario != "selective_no_power":
+            traffic += power_frames(tick, 4 if scenario == "selective_ready" and tick == 700 else 3)
           startup.observe_carnival_can([(now[0], traffic)], now[0], state)
       assert state.canValid and not state.canTimeout and not state.accFaulted
       assert not requests and not muted[0] and startup.keeper is None
+      if scenario == "selective_ready":
+        assert startup.outcome is Outcome.STOCK_RESTART_PENDING and not emitted
+        assert startup.carnival_failure["response"] == "hybrid_ready"
+        for tick in range(1, 556):
+          now[0] += 10_000_000
+          packets = [(now[0], source_frames(startup.stock_monitor, tick, parked=True) + local_traffic(tick) + power_frames(tick, 4))]
+          startup.observe_carnival_can(packets, now[0], state)
+          assert startup.stock_restart_ready(packets, now[0]) == (tick >= 550)
+        return
+      if scenario == "selective_no_power":
+        assert not startup.sources_current(card.CI, now[0]) and startup.outcome is Outcome.PENDING
       command = structs.CarControl(enabled=scenario == "active_control", latActive=scenario == "active_control").as_reader()
       if scenario == "missing_source":
         parser = card.CI.can_parsers[Bus.pt]
@@ -263,6 +277,9 @@ def run_carnival_startup(platform, unmarked, marked, scenario):
         assert startup.restored == (scenario not in ("restore_failure", "parked_refusal"))
         return
       card.controls_update(state, command)
+      if scenario == "selective_no_power":
+        assert not requests and not emitted and startup.outcome is Outcome.PENDING
+        return
       if scenario in ("selective_late_session", "selective_aged_scc"):
         assert [command for _, command in requests] == [b"\x10\x03", b"\x10\x01"]
         assert not startup.disable_attempted and startup.outcome is Outcome.STOCK_RESTART_PENDING
@@ -547,11 +564,22 @@ def test_carnival_local_can_requires_live_motion_and_camera_forwarding(fault):
     assert local.current(now)
 
 
+def power_frames(counter, state=3):
+  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+  frames = []
+  for address, length, index in ((0x14A, 24, 13), (0x2FA, 32, 14)):
+    data = bytearray(length)
+    data[2], data[index] = counter % 256, state << 5
+    data[:2] = hkg_can_fd_checksum(address, None, data).to_bytes(2, 'little')
+    frames.append((address, bytes(data), 1))
+  return frames
+
+
 def local_traffic(tick):
   return [local_frame(0x100, tick)] + ([local_frame(0x500, tick // 20)] if tick % 20 == 0 else [])
 
 
-@pytest.mark.parametrize("platform,word", [(CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6), (CAR.KIA_SORENTO_2024, 0xB4)])
+@pytest.mark.parametrize("platform,word", [(CAR.KIA_SORENTO_2024, 0xB4)])
 @pytest.mark.parametrize("scenario", ("selective_positive", "selective_negative", "selective_silent",
                                       "selective_missing", "selective_frozen", "selective_competing"))
 def test_carnival_local_can_startup(platform, word, scenario):
@@ -563,6 +591,36 @@ def test_carnival_local_can_startup(platform, word, scenario):
                                       "selective_rear_return", "selective_shift", "selective_restore_failure"))
 def test_gas_carnival_full_mute_startup(scenario, aol):
   run_carnival_startup(CAR.KIA_CARNIVAL_2025, 0x20B4, 0x20B4 | aol, scenario)
+
+
+@pytest.mark.parametrize("marked", (0x20B6, 0x28B6, 0x2CB6))
+@pytest.mark.parametrize("scenario", ("selective_positive", "selective_negative", "selective_competing", "selective_acan_return",
+                                      "selective_rear_return", "selective_ready", "selective_no_power"))
+def test_hybrid_carnival_full_mute_startup(scenario, marked):
+  run_carnival_startup(CAR.KIA_CARNIVAL_HEV_4TH_GEN, 0x20B6, marked, scenario)
+
+
+@pytest.mark.parametrize("change", ("none", "ready", "missing", "stale", "bad_crc", "wrong_length", "other_state"))
+@pytest.mark.parametrize("index", (0, 1))
+def test_hybrid_requires_accessory_from_both_power_messages(change, index):
+  from opendbc.car.hyundai.generic_hda2_startup import CarnivalLocalCan
+  local = CarnivalLocalCan(require_accessory=True)
+  start = 10_000_000_000
+  for tick in range(1, 42):
+    now = start + tick * 10_000_000
+    power = power_frames(tick)
+    address, data, bus = power[index]
+    if change in ("ready", "other_state"):
+      power[index] = power_frames(tick, 4 if change == "ready" else 2)[index]
+    elif change == "missing" or (change == "stale" and tick > 1):
+      del power[index]
+    elif change == "bad_crc":
+      power[index] = (address, bytes([data[0] ^ 1]) + data[1:], bus)
+    elif change == "wrong_length":
+      power[index] = (address, data[:-1], bus)
+    local.observe([(now, local_traffic(tick) + [local_frame(0x1A0, tick, 1)] + power)], now)
+  assert local.current(now) == (change == "none")
+  assert local.ready() == (change == "ready")
 
 
 def test_petrol_fbl6_requires_rear_warnings_before_takeover():
@@ -602,7 +660,7 @@ def test_gas_carnival_selective_firmware_pair():
     assert not carnival_replaces_adas(cp) and not CarInterface(cp).CC.carnival_replaces_adas
 
 
-def test_other_fbl6_cars_do_not_replace_adas():
+def test_hybrid_replaces_adas_only_on_the_exact_firmware_pair():
   from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_replaces_adas
 
   fp, fw = sorento_layout()
@@ -615,7 +673,11 @@ def test_other_fbl6_cars_do_not_replace_adas():
   hybrid = CarInterface.get_params(CAR.KIA_CARNIVAL_HEV_4TH_GEN, fp, [structs.CarParams.CarFw(ecu="adas", address=0x730, bus=1)],
                                    True, False, False)
   hybrid.carFw = local_fw()
-  assert carnival_local_can(hybrid) and not carnival_replaces_adas(hybrid)
+  assert carnival_local_can(hybrid) and carnival_replaces_adas(hybrid) and CarInterface(hybrid).CC.carnival_replaces_adas
+  for index in (0, 1):
+    hybrid.carFw = local_fw()
+    hybrid.carFw[index].fwVersion = b"other"
+    assert not carnival_replaces_adas(hybrid) and not CarInterface(hybrid).CC.carnival_replaces_adas
 
 
 def test_sorento_mes_long_requires_exact_pair_and_topology():
