@@ -62,8 +62,8 @@ static void mazda_aol_request(uint8_t mask) {
 static void mazda_aol_grant(void) {
   mazda_aol_startup_pending = false;
   mazda_aol_token = true;
-  mazda_aol_pending = !heartbeat_engaged;
-  mazda_aol_session = heartbeat_engaged;
+  mazda_aol_pending = !safety.heartbeat_engaged;
+  mazda_aol_session = safety.heartbeat_engaged;
   mazda_aol_grant_ts = microsecond_timer_get();
 }
 
@@ -73,19 +73,19 @@ static uint8_t mazda_aol_request_mask(void) {
   const uint32_t grant_age = safety_get_ts_elapsed(now, mazda_aol_grant_ts);
   const bool pending_expired = mazda_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool expired = mazda_aol_requested &&
-    (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
-  if (relay_malfunction || expired || pending_expired || safety_rx_checks_invalid ||
-      (mazda_aol_session && !heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current()) {
+    (safety_get_ts_elapsed(now, safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+  if (safety.relay_malfunction || expired || pending_expired || safety.safety_rx_checks_invalid ||
+      (mazda_aol_session && !safety.heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current()) {
     mazda_aol_clear();
-  } else if (!mazda_aol_startup_pending && heartbeat_engaged && aol_rx_healthy() && mazda_aol_current()) {
+  } else if (!mazda_aol_startup_pending && safety.heartbeat_engaged && aol_rx_healthy() && mazda_aol_current()) {
     // Equal microsecond stamps cannot prove request-after-grant ordering.
     // Wait for a strictly later request; the original grant deadline stays fixed.
-    const bool pending_ack = !mazda_aol_pending || ((aol_host_axis_mask != 0U) &&
-      (safety_get_ts_elapsed(now, aol_host_request_ts) < grant_age));
+    const bool pending_ack = !mazda_aol_pending || ((safety.aol_host_axis_mask != 0U) &&
+      (safety_get_ts_elapsed(now, safety.aol_host_request_ts) < grant_age));
     if (pending_ack) {
       mazda_aol_pending = false;
       mazda_aol_session = true;
-      request = aol_host_axis_mask;
+      request = safety.aol_host_axis_mask;
     }
   } else {
   }
@@ -95,11 +95,11 @@ static uint8_t mazda_aol_request_mask(void) {
 static uint8_t mazda_aol_permission(void) {
   const uint8_t request = mazda_aol_request_mask();
   uint8_t permission = 0U;
-  if (acc_main_on && vehicle_moving && (mazda_aol_sources == 1U)) {
-    if (controls_allowed || mazda_aol_token) {
+  if (safety.acc_main_on && safety.vehicle_moving && (mazda_aol_sources == 1U)) {
+    if (safety.controls_allowed || mazda_aol_token) {
       permission = request & 1U;
     }
-    if (controls_allowed) {
+    if (safety.controls_allowed) {
       permission |= request & 2U;
     }
   }
@@ -135,18 +135,18 @@ static void mazda_aol_rx(const CANPacket_t *msg) {
     if (msg_matches(msg, 0x21CU, 0U, 8U)) {
       mazda_aol_seen |= 1U;
       mazda_aol_main_ts = microsecond_timer_get();
-      acc_main_on = GET_BIT(msg, 17U);
-      if ((mazda_aol_session && !heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current() || safety_rx_checks_invalid || ((mazda_aol_sources & 4U) != 0U)) {
+      safety.acc_main_on = GET_BIT(msg, 17U);
+      if ((mazda_aol_session && !safety.heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current() || safety.safety_rx_checks_invalid || ((mazda_aol_sources & 4U) != 0U)) {
         mazda_aol_clear();
-      } else if (!acc_main_on) {
+      } else if (!safety.acc_main_on) {
         mazda_aol_clear();
         mazda_aol_startup_pending = false;
         mazda_aol_neutral = true;
       } else if (mazda_aol_startup_pending && GET_BIT(msg, 3U)) {
         mazda_aol_startup_pending = false;
-      } else if (mazda_aol_startup_pending && vehicle_moving && (mazda_aol_sources == 1U) && !brake_pressed && !gas_pressed &&
-                 ((aol_host_axis_mask & 1U) != 0U) &&
-                 (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
+      } else if (mazda_aol_startup_pending && safety.vehicle_moving && (mazda_aol_sources == 1U) && !safety.brake_pressed && !safety.gas_pressed &&
+                 ((safety.aol_host_axis_mask & 1U) != 0U) &&
+                 (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
         // Dom follows fresh MAIN at boot. Wait through physical restrictions,
         // then require a strictly later host ACK within the original deadline.
         mazda_aol_startup_pending = false;
@@ -162,11 +162,11 @@ static void mazda_aol_rx(const CANPacket_t *msg) {
       // Mapped Cancel can request LAT only after the same fresh physical edge
       // and current host acknowledgment used by the other cruise buttons.
       const bool press = (msg->data[0] & 0x35U) != 0U;
-      if ((mazda_aol_session && !heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current() || safety_rx_checks_invalid || ((mazda_aol_sources & 4U) != 0U)) {
+      if ((mazda_aol_session && !safety.heartbeat_engaged) || !aol_rx_healthy() || !mazda_aol_current() || safety.safety_rx_checks_invalid || ((mazda_aol_sources & 4U) != 0U)) {
         mazda_aol_clear();
       } else if (!press) {
         mazda_aol_buttons_neutral = true;
-      } else if (mazda_aol_buttons_neutral && acc_main_on) {
+      } else if (mazda_aol_buttons_neutral && safety.acc_main_on) {
         mazda_aol_grant();
         mazda_aol_buttons_neutral = false;
       } else {
@@ -182,9 +182,9 @@ static void mazda_aol_rx(const CANPacket_t *msg) {
 static void mazda_aol_engagement(const CANPacket_t *msg, bool cruise_engaged, bool normal_engagement) {
   if (mazda_aol_enabled && msg_matches(msg, 0x21CU, 0U, 8U)) {
     const bool request_current = !mazda_aol_requested ||
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US);
-    const bool healthy = !(mazda_aol_session && !heartbeat_engaged) && acc_main_on && (mazda_aol_sources == 1U) &&
-      !brake_pressed && !gas_pressed && !relay_malfunction && !safety_rx_checks_invalid &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US);
+    const bool healthy = !(mazda_aol_session && !safety.heartbeat_engaged) && safety.acc_main_on && (mazda_aol_sources == 1U) &&
+      !safety.brake_pressed && !safety.gas_pressed && !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
       request_current && aol_rx_healthy() && mazda_aol_current();
     if (!healthy) {
       mazda_aol_cruise_neutral = false;

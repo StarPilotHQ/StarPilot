@@ -81,11 +81,11 @@ static bool volvo_c1_c2_hold = false;
 static uint32_t volvo_c1_c2_ts = 0U;
 static bool volvo_c1_c2_stopped = false;  // the car has been at a standstill in the hold (C3 enters it just before)
 static bool volvo_c1_acc_braked = false;
-static uint32_t volvo_c1_acc_brake_ts = 0U;
 
 static bool volvo_c1_tko_active = false;  // see VOLVO_C1_PARAM_TAKEOVER
 
 static void volvo_c1_update_brake_pressed(void) {
+  static uint32_t volvo_c1_acc_brake_ts = 0U;
   // the takeover's own stop and hold too: OP owns ACC there with the camera in standby (c1v40noaeb: without it the BCM's
   // hold read as the driver's pedal and ended the takeover at the latch)
   const bool acc_owns_brake = (volvo_c1_brake_status == 5U) ||
@@ -97,7 +97,7 @@ static void volvo_c1_update_brake_pressed(void) {
   }
   const bool grace = (volvo_c1_acc_active || volvo_c1_tko_active) && volvo_c1_acc_braked &&
                      (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_acc_brake_ts) <= VOLVO_C1_ACC_BRAKE_GRACE_US);
-  brake_pressed = volvo_c1_pressure_bits && !acc_owns_brake && !grace;
+  safety.brake_pressed = volvo_c1_pressure_bits && !acc_owns_brake && !grace;
 }
 
 // Resume button (0x10 byte 7 = 0x20) for stop and go. Stock ACC holds the car at standstill (0x1B0 hold flag)
@@ -152,7 +152,7 @@ static uint8_t volvo_c1_pa_state = VOLVO_C1_PA_IDLE;
 static uint32_t volvo_c1_pa_ts = 0U;  // the current phase's start
 
 static void volvo_c1_resume_rearm(void) {
-  if (!volvo_c1_brake_hold || !(volvo_c1_acc_active || volvo_c1_tko_active) || vehicle_moving) {
+  if (!volvo_c1_brake_hold || !(volvo_c1_acc_active || volvo_c1_tko_active) || safety.vehicle_moving) {
     volvo_c1_resume_budget = VOLVO_C1_RESUME_MAX_FRAMES;
   }
 }
@@ -165,8 +165,8 @@ static bool volvo_c1_resume_allowed(void) {
                      (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_pa_ts) >= VOLVO_C1_PA_PREP_RESUME_US);
   // a stock hold (the camera active) or the takeover's own hold (volvo_c1_tko_resume_ok: the ECM engaged and holding)
   const bool owner_ok = volvo_c1_acc_active || volvo_c1_tko_resume_ok();
-  const bool ok = controls_allowed && owner_ok && volvo_c1_brake_hold && !vehicle_moving &&
-                  !gas_pressed && !brake_pressed && !volvo_c1_brake_light_recent() && pa_ok && (volvo_c1_resume_budget > 0U);
+  const bool ok = safety.controls_allowed && owner_ok && volvo_c1_brake_hold && !safety.vehicle_moving &&
+                  !safety.gas_pressed && !safety.brake_pressed && !volvo_c1_brake_light_recent() && pa_ok && (volvo_c1_resume_budget > 0U);
   if (ok) {
     volvo_c1_resume_budget--;
   }
@@ -207,9 +207,9 @@ static void volvo_c1_aol_reset(void) {
 
 static uint8_t volvo_c1_aol_request(void) {
   uint8_t request = 0U;
-  if (heartbeat_engaged && aol_rx_healthy() && !safety_rx_checks_invalid && !relay_malfunction &&
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
-    request = aol_host_axis_mask;
+  if (safety.heartbeat_engaged && aol_rx_healthy() && !safety.safety_rx_checks_invalid && !safety.relay_malfunction &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -220,11 +220,11 @@ static uint8_t volvo_c1_aol_permission(void) {
   const bool drive = volvo_c1_aol_gear_seen && volvo_c1_aol_drive &&
     (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_aol_gear_ts) <= VOLVO_C1_AOL_GEAR_MAX_AGE_US);
   // Engaged stock ACC keeps steering as before; without it the LKA switch and the ACC main are both needed.
-  if (drive && (controls_allowed || (acc_main_on && volvo_c1_aol_lka_on))) {
+  if (drive && (safety.controls_allowed || (safety.acc_main_on && volvo_c1_aol_lka_on))) {
     permission = request & 1U;
     // The longitudinal axis only with OP long and engaged stock ACC (route 00000024: without it openpilot never ran
     // OP long once AOL was on). It only reports eligibility: OP's ACC frames still need volvo_c1_long_allowed.
-    if (volvo_c1_long && controls_allowed) {
+    if (volvo_c1_long && safety.controls_allowed) {
       permission |= request & 2U;
     }
   }
@@ -317,7 +317,6 @@ static bool volvo_c1_cam_alert = false;
 static uint32_t volvo_c1_cam_alert_ts = 0U;
 static VolvoC1CamFrames volvo_c1_brake_frames;
 static bool volvo_c1_op_braked = false;
-static uint32_t volvo_c1_op_brake_ts = 0U;
 static bool volvo_c1_relayed = false;
 static uint32_t volvo_c1_relay_ts = 0U;
 // Test 3: with the brake status hidden the camera no longer faults, but the brake module kept ramping pressure past
@@ -420,7 +419,7 @@ static bool volvo_c1_cam_frame_fresh(const VolvoC1CamFrames *frames, uint8_t i) 
 }
 
 static bool volvo_c1_long_allowed(void) {
-  return volvo_c1_long && controls_allowed && !gas_pressed_prev;
+  return volvo_c1_long && safety.controls_allowed && !safety.gas_pressed_prev;
 }
 
 // The takeover's templates: the camera's clean ACTIVE 0x160 (each type: byte 0 bit 7 set, and the masked copy every 5th
@@ -452,8 +451,13 @@ static bool volvo_c1_tko_measured_live(const CANPacket_t *msg) {
 }
 
 // the launch's Resume marker (VOLVO_C1_TKO_MARKER_US): set on a positive request without flags or stopping bit, within the window
+static int volvo_c1_decode_request(uint8_t byte) {
+  const uint8_t raw = byte & 0x7FU;
+  return (int)raw - 64;
+}
+
 static bool volvo_c1_tko_marker_ok(const CANPacket_t *msg) {
-  const int request = (int)(msg->data[7] & 0x7FU) - 64;
+  const int request = volvo_c1_decode_request(msg->data[7]);
   const bool recent = volvo_c1_tko_resume_seen &&
                       (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_tko_resume_ts) <= VOLVO_C1_TKO_MARKER_US);
   return volvo_c1_tko_active && recent && (request > 0) && ((msg->data[0] & 0x08U) == 0U) && ((msg->data[2] & 0x20U) == 0U) &&
@@ -502,7 +506,7 @@ static bool volvo_c1_tko_mode_ok(const CANPacket_t *msg) {
 }
 
 static bool volvo_c1_acc_request_tx_ok(const CANPacket_t *msg) {
-  const int request = (int)(msg->data[7] & 0x7FU) - 64;
+  const int request = volvo_c1_decode_request(msg->data[7]);
   const int request_min = volvo_c1_brake_test ? VOLVO_C1_BRAKE_TEST_REQUEST_MIN : VOLVO_C1_LONG_REQUEST_MIN;
   // Signals: ACC_BrakeRequest (byte 2 bit 5), ACC_BrakeRequest_B (byte 5 bit 5)
   const bool op_brake = (msg->data[2] & 0x20U) != 0U;
@@ -514,7 +518,7 @@ static bool volvo_c1_acc_request_tx_ok(const CANPacket_t *msg) {
   const bool stopping_bit = (msg->data[0] & 0x08U) != 0U;
   const bool fullstop_ok = volvo_c1_brake_test && stopping_bit && op_brake_b && (request <= 0) &&
                            (vehicle_speed.max < (VOLVO_C1_FULLSTOP_KPH * VEHICLE_SPEED_FACTOR / 3.6f));
-  const bool hold_flags = fullstop_ok && !op_brake && !vehicle_moving && (request >= VOLVO_C1_HOLD_REQUEST_MIN);
+  const bool hold_flags = fullstop_ok && !op_brake && !safety.vehicle_moving && (request >= VOLVO_C1_HOLD_REQUEST_MIN);
   const bool brake_ok = ((op_brake == op_brake_b) && (!op_brake || (volvo_c1_brake_test && (request <= 0)))) || hold_flags;
   const bool in_limits = (request >= request_min) && (request <= VOLVO_C1_LONG_REQUEST_MAX) && brake_ok;
   // without the brake test the flags are part of the camera's bytes OP must copy
@@ -549,7 +553,7 @@ static bool volvo_c1_acc_request_tx_ok(const CANPacket_t *msg) {
       // Stage B: while the camera brakes, OP may deepen its request (never lessen it), in the camera's frame with its
       // brake flags as sent (routes 0000003e/37: the camera's gentle braking for a stopped car or after a set speed cut
       // locked OP's firmer braking out, then released short of the car). Only with the brake test permission.
-      const int cam_request = (int)(cam[7] & 0x7FU) - 64;
+      const int cam_request = volvo_c1_decode_request(cam[7]);
       const bool deeper = volvo_c1_brake_test && cam_brakes && same && (request <= cam_request) &&
                           (request >= VOLVO_C1_BRAKE_TEST_REQUEST_MIN);
       ok = ok || unchanged || (same_but_flags && in_limits && !cam_brakes) || deeper;
@@ -577,28 +581,29 @@ static bool volvo_c1_acc_mode_tx_ok(const CANPacket_t *msg) {
   const bool coast_ok = (mode == 1U) && (traction >= 0x81U);  // -127 to -1: engine drag only
   const bool drive_ok = (mode == 2U) && (traction <= VOLVO_C1_LONG_TRACTION_MAX);
   const bool brake_ok = volvo_c1_brake_test && (mode == 0U) && (traction == 0U);
+  bool ok = false;
   if (volvo_c1_tko_active) {
     const bool numeric = (mode == 0U) ? (traction == 0U) : (mode == 1U) ? (traction >= 0x81U) : (traction <= VOLVO_C1_LONG_TRACTION_MAX);
-    return numeric && (mode != 3U) && volvo_c1_tko_mode_ok(msg);
-  }
-  bool ok = false;
-  for (uint8_t i = 0U; i < VOLVO_C1_CAM_FRAMES; i++) {
-    if (volvo_c1_cam_frame_fresh(&volvo_c1_cam_mode, i)) {
-      const uint8_t *cam = volvo_c1_cam_mode.data[i];
-      bool same_but_target = (msg->data[6] & 0xFCU) == (cam[6] & 0xFCU);
-      for (uint8_t byte = 0U; byte < 5U; byte++) {
-        same_but_target = same_but_target && (msg->data[byte] == cam[byte]);
+    ok = numeric && (mode != 3U) && volvo_c1_tko_mode_ok(msg);
+  } else {
+    for (uint8_t i = 0U; i < VOLVO_C1_CAM_FRAMES; i++) {
+      if (volvo_c1_cam_frame_fresh(&volvo_c1_cam_mode, i)) {
+        const uint8_t *cam = volvo_c1_cam_mode.data[i];
+        bool same_but_target = (msg->data[6] & 0xFCU) == (cam[6] & 0xFCU);
+        for (uint8_t byte = 0U; byte < 5U; byte++) {
+          same_but_target = same_but_target && (msg->data[byte] == cam[byte]);
+        }
+        const bool same = same_but_target && (msg->data[5] == cam[5]);
+        // Test 5: in its brake mode OP may lower byte 5 (SpeedTarget), the speed the braking aims for, below the camera's:
+        // the camera drops it to the lead's speed, or 0, while it brakes, and OP's copies kept its cruising value
+        const bool target_floor_ok = (((int)msg->data[5] + VOLVO_C1_BRAKE_TARGET_MAX_DROP_KPH) * 10000) >= (vehicle_speed.max * 36);  // kph vs (m/s * 1000)
+        const bool target_ok = brake_ok && (msg->data[5] <= cam[5]) && target_floor_ok;
+        const bool cam_brakes = (cam[6] & 0x3U) == 0U;
+        const bool unchanged = same && (msg->data[6] == cam[6]) && (msg->data[7] == cam[7]);
+        // the target may change also while the camera only engine-brakes (brake mode without its hydraulic flags)
+        ok = ok || unchanged || (same && !cam_brakes && (coast_ok || drive_ok || brake_ok)) ||
+             (same_but_target && target_ok && !volvo_c1_cam_hydraulic());
       }
-      const bool same = same_but_target && (msg->data[5] == cam[5]);
-      // Test 5: in its brake mode OP may lower byte 5 (SpeedTarget), the speed the braking aims for, below the camera's:
-      // the camera drops it to the lead's speed, or 0, while it brakes, and OP's copies kept its cruising value
-      const bool target_floor_ok = (((int)msg->data[5] + VOLVO_C1_BRAKE_TARGET_MAX_DROP_KPH) * 10000) >= (vehicle_speed.max * 36);  // kph vs (m/s * 1000)
-      const bool target_ok = brake_ok && (msg->data[5] <= cam[5]) && target_floor_ok;
-      const bool cam_brakes = (cam[6] & 0x3U) == 0U;
-      const bool unchanged = same && (msg->data[6] == cam[6]) && (msg->data[7] == cam[7]);
-      // the target may change also while the camera only engine-brakes (brake mode without its hydraulic flags)
-      ok = ok || unchanged || (same && !cam_brakes && (coast_ok || drive_ok || brake_ok)) ||
-           (same_but_target && target_ok && !volvo_c1_cam_hydraulic());
     }
   }
   return ok;
@@ -748,7 +753,7 @@ static bool volvo_c1_pa_cam_calm(void) {
 
 // conditions shared by arming and staying open
 static bool volvo_c1_pa_conditions(void) {
-  return volvo_c1_long_allowed() && !gas_pressed && !volvo_c1_brake_light_recent() && !volvo_c1_cam_alert_active() &&
+  return volvo_c1_long_allowed() && !safety.gas_pressed && !volvo_c1_brake_light_recent() && !volvo_c1_cam_alert_active() &&
          volvo_c1_cam_clean() && volvo_c1_pa_cam_calm() && volvo_c1_ecm_engaged();
 }
 
@@ -757,8 +762,8 @@ static bool volvo_c1_pa_can_arm(void) {
   const bool hold_latched = volvo_c1_brake_hold &&
     (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_brake_hold_ts) >= VOLVO_C1_PA_HOLD_MIN_US);
   return volvo_c1_pullaway && (volvo_c1_pa_state == VOLVO_C1_PA_IDLE) && volvo_c1_pa_conditions() && hold_latched &&
-         !vehicle_moving && (vehicle_speed.max == 0) && volvo_c1_ecm_hold() && !volvo_c1_c2_hold && !volvo_c1_tko_active &&
-         !volvo_c1_ecm_exit_on() && !volvo_c1_fullstop_recent() && !gas_pressed_prev && !brake_pressed && !brake_pressed_prev;
+         !safety.vehicle_moving && (vehicle_speed.max == 0) && volvo_c1_ecm_hold() && !volvo_c1_c2_hold && !volvo_c1_tko_active &&
+         !volvo_c1_ecm_exit_on() && !volvo_c1_fullstop_recent() && !safety.gas_pressed_prev && !safety.brake_pressed && !safety.brake_pressed_prev;
 }
 
 // Ends the window for good (until the re-arm): the camera's own 0x160/0x280 reach the car at once (volvo_c1_fwd_hook)
@@ -821,7 +826,7 @@ static void volvo_c1_pa_update(void) {
     const bool drive = volvo_c1_pa_state == VOLVO_C1_PA_DRIVE;
     const bool op_frames = volvo_c1_recent(volvo_c1_op_request_sent, volvo_c1_op_request_ts, VOLVO_C1_OP_FRAME_MAX_GAP_US);
     const bool abort = !volvo_c1_pa_conditions() || !op_frames || volvo_c1_kph_at_least(VOLVO_C1_PA_MAX_KPH) ||
-                       (prep && (vehicle_moving || (in_phase > VOLVO_C1_PA_PREP_MAX_US))) ||
+                       (prep && (safety.vehicle_moving || (in_phase > VOLVO_C1_PA_PREP_MAX_US))) ||
                        (release && (in_phase > VOLVO_C1_PA_RELEASE_MAX_US)) ||
                        (drive && (in_phase > VOLVO_C1_PA_DRIVE_MAX_US));
     if (abort) {
@@ -844,7 +849,7 @@ static void volvo_c1_pa_update(void) {
 // is +5 until the brake module lets go, then 0..VOLVO_C1_PA_REQ_MAX, up by at most one count per VOLVO_C1_PA_REQ_STEP_US and
 // never up from VOLVO_C1_PA_TAPER_KPH.
 static bool volvo_c1_pa_request_ok(const CANPacket_t *msg) {
-  const int request = (int)(msg->data[7] & 0x7FU) - 64;
+  const int request = volvo_c1_decode_request(msg->data[7]);
   const bool clean = ((msg->data[0] & 0x08U) == 0U) && ((msg->data[2] & 0x22U) == 0U) && ((msg->data[3] & 0x80U) == 0U) &&
                      ((msg->data[5] & 0x20U) == 0U);
   bool request_ok = request == VOLVO_C1_PA_PREP_REQ;  // PREP, RELEASE, or the frame that opens the window
@@ -922,14 +927,14 @@ static void volvo_c1_c2_update(void) {
   if (volvo_c1_c2_hold) {
     const bool op_frames = volvo_c1_recent(volvo_c1_op_request_sent, volvo_c1_op_request_ts, VOLVO_C1_OP_FRAME_MAX_GAP_US);
     const bool timed_out = safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_c2_ts) > VOLVO_C1_C2_MAX_US;
-    volvo_c1_c2_stopped = volvo_c1_c2_stopped || !vehicle_moving;
+    volvo_c1_c2_stopped = volvo_c1_c2_stopped || !safety.vehicle_moving;
     const bool too_fast = vehicle_speed.max >= (VOLVO_C1_FULLSTOP_KPH * VEHICLE_SPEED_FACTOR / 3.6f);
-    if ((vehicle_moving && volvo_c1_c2_stopped) || too_fast || gas_pressed || volvo_c1_cam_alert_active() ||
+    if ((safety.vehicle_moving && volvo_c1_c2_stopped) || too_fast || safety.gas_pressed || volvo_c1_cam_alert_active() ||
         volvo_c1_acc_active || timed_out ||
         (!op_frames && (safety_get_ts_elapsed(microsecond_timer_get(), volvo_c1_c2_ts) > VOLVO_C1_OP_FRAME_MAX_GAP_US))) {
       volvo_c1_c2_hold = false;
       volvo_c1_fullstop_sent = false;
-      controls_allowed = false;
+      safety.controls_allowed = false;
       // the camera is still in standby: if the ECM still has ACC engaged, it must drop it before it sees the camera's
       // standby (route 00000060), so the exit window opens (a camera back on or the collision warning need none)
       if (volvo_c1_ecm_engaged() && !volvo_c1_acc_active && !volvo_c1_cam_alert_active()) {
@@ -960,12 +965,12 @@ static void volvo_c1_tko_update(void) {
     const bool too_fast = volvo_c1_kph_at_least(VOLVO_C1_TKO_MAX_KPH);
     const bool resynced = volvo_c1_acc_active && volvo_c1_cam_clean_raw;
     // the ECM dropping ACC (the driver's brake light, 0.55 s) ends it too: OP never feeds a disengaged ECM active frames
-    if (!volvo_c1_takeover || gas_pressed || brake_pressed || volvo_c1_cam_alert_active() || volvo_c1_acc_active ||
+    if (!volvo_c1_takeover || safety.gas_pressed || safety.brake_pressed || volvo_c1_cam_alert_active() || volvo_c1_acc_active ||
         timed_out || too_fast || !op_frames || !volvo_c1_ecm_engaged()) {
       volvo_c1_tko_active = false;
-      const bool clean_handback = resynced && !gas_pressed && !brake_pressed && !volvo_c1_cam_alert_active();
+      const bool clean_handback = resynced && !safety.gas_pressed && !safety.brake_pressed && !volvo_c1_cam_alert_active();
       if (!clean_handback) {
-        controls_allowed = false;
+        safety.controls_allowed = false;
         if (volvo_c1_ecm_engaged() && !volvo_c1_acc_active && !volvo_c1_cam_alert_active()) {
           volvo_c1_ecm_exit = true;
           volvo_c1_ecm_exit_fast = true;
@@ -1040,7 +1045,7 @@ static bool volvo_c1_ecm_exit_mode_ok(const CANPacket_t *msg) {
 // engaged on bus 2 and the camera stayed active 5 s, to its own no-lead drop at the standstill (byte 3 0x10). In this window OP
 // may show the camera the ECM's standby (C3), mask its 0x270/0x355 and relay the 0x1B0, as from the drop on.
 static bool volvo_c1_tko_arming(void) {
-  return volvo_c1_takeover && controls_allowed && volvo_c1_acc_active && volvo_c1_ecm_engaged() &&
+  return volvo_c1_takeover && safety.controls_allowed && volvo_c1_acc_active && volvo_c1_ecm_engaged() &&
          !volvo_c1_kph_at_least(VOLVO_C1_TKO_ARM_KPH) &&
          volvo_c1_recent(volvo_c1_tko_cancel_sent, volvo_c1_tko_cancel_ts, VOLVO_C1_TKO_CANCEL_US);
 }
@@ -1050,7 +1055,7 @@ static bool volvo_c1_tko_arming(void) {
 // "ACC on, not engaged" 0x355 must not reach the engaged ECM) from the cancel to the resync, as the V60 port shows its camera
 // ACC standby for as long as OP owns the ECM
 static bool volvo_c1_c3_in_stop(void) {
-  return volvo_c1_brake_test && (volvo_c1_c2_hold || volvo_c1_tko_active || (controls_allowed && volvo_c1_fullstop_recent() &&
+  return volvo_c1_brake_test && (volvo_c1_c2_hold || volvo_c1_tko_active || (safety.controls_allowed && volvo_c1_fullstop_recent() &&
          (vehicle_speed.max < (VOLVO_C1_FULLSTOP_KPH * VEHICLE_SPEED_FACTOR / 3.6f))));
 }
 
@@ -1215,7 +1220,7 @@ static bool volvo_c1_fsm0_relay_ok(const CANPacket_t *msg) {
 static void volvo_c1_rx_hook(const CANPacket_t *msg) {
   if (msg->bus == VOLVO_MAIN_BUS) {
     if (msg->addr == VOLVO_C1_PSCM_1) {
-      update_sample(&angle_meas, volvo_c1_pscm_angle(msg));
+      update_sample(&safety.angle_meas, volvo_c1_pscm_angle(msg));
     }
 
     if (msg->addr == VOLVO_C1_CEM_0) {
@@ -1226,7 +1231,7 @@ static void volvo_c1_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_C1_SPEED) {
       const uint16_t speed_raw = ((uint16_t)msg->data[6] << 8U) | msg->data[7];
       const float speed = ((float)speed_raw * 0.01f) / 3.6f;
-      vehicle_moving = speed > 0.1f;
+      safety.vehicle_moving = speed > 0.1f;
       UPDATE_VEHICLE_SPEED(speed);
       volvo_c1_resume_rearm();
       if (speed > (VOLVO_C1_AUTO_SET_REARM_KPH / 3.6f)) {
@@ -1236,7 +1241,7 @@ static void volvo_c1_rx_hook(const CANPacket_t *msg) {
 
     if (msg->addr == VOLVO_C1_PEDAL_AND_BRAKE) {
       const unsigned int gas_raw = (((unsigned int)msg->data[1] & 0x3U) << 8U) | (unsigned int)msg->data[2];
-      gas_pressed = gas_raw > 50U;  // DBC factor 0.1: greater than 5 percent
+      safety.gas_pressed = gas_raw > 50U;  // DBC factor 0.1: greater than 5 percent
       if (volvo_c1_pullaway && (GET_LEN(msg) == 8U)) {
         volvo_c1_cam_frames_store(&volvo_c1_pedal_frames, msg);  // the override spoof's template
       }
@@ -1285,9 +1290,9 @@ static void volvo_c1_rx_hook(const CANPacket_t *msg) {
       // A pending camera-only Cancel must not arm takeover after a target appears.
       volvo_c1_tko_cancel_sent = false;
     }
-    acc_main_on = GET_BIT(msg, 57U);
+    safety.acc_main_on = GET_BIT(msg, 57U);
     const bool active = GET_BIT(msg, 58U);
-    if (active && acc_main_on && (msg->data[3] == 0U)) {  // capture a clean active 0x30 to replay in the hold (byte4=0)
+    if (active && safety.acc_main_on && (msg->data[3] == 0U)) {  // capture a clean active 0x30 to replay in the hold (byte4=0)
       const uint8_t slot = (msg->data[4] != 0U) ? 1U : 0U;
       for (uint8_t b = 0U; b < 8U; b++) { volvo_c1_fsm0_active[slot][b] = msg->data[b]; }
       volvo_c1_fsm0_active_valid[slot] = true;
@@ -1296,17 +1301,17 @@ static void volvo_c1_rx_hook(const CANPacket_t *msg) {
     const bool slow = vehicle_speed.max < (VOLVO_C1_FULLSTOP_KPH * VEHICLE_SPEED_FACTOR / 3.6f);
     // the takeover first (it owns the stop, the hold and the launch; the C2 hold, which ends on moving, never arms with it):
     // only the camera's drop right after OP's camera-only Cancel, below VOLVO_C1_TKO_ARM_KPH, with the ECM engaged
-    if (volvo_c1_takeover && controls_allowed && volvo_c1_acc_active && !active && volvo_c1_ecm_engaged() &&
+    if (volvo_c1_takeover && safety.controls_allowed && volvo_c1_acc_active && !active && volvo_c1_ecm_engaged() &&
         !volvo_c1_kph_at_least(VOLVO_C1_TKO_ARM_KPH) &&
         volvo_c1_recent(volvo_c1_tko_cancel_sent, volvo_c1_tko_cancel_ts, VOLVO_C1_TKO_CANCEL_US)) {
       volvo_c1_tko_active = true;  // OP owns ACC, controls held by the latch (not the camera)
       volvo_c1_tko_ts = microsecond_timer_get();
     }
-    if (volvo_c1_acc_active && !active && volvo_c1_brake_test && controls_allowed && slow && volvo_c1_fullstop_recent() &&
+    if (volvo_c1_acc_active && !active && volvo_c1_brake_test && safety.controls_allowed && slow && volvo_c1_fullstop_recent() &&
         !volvo_c1_tko_active) {
       volvo_c1_c2_hold = true;  // the camera in standby right after OP's own stop: OP holds (see VOLVO_C1_C2_MAX_US)
       volvo_c1_c2_ts = microsecond_timer_get();
-      volvo_c1_c2_stopped = !vehicle_moving;
+      volvo_c1_c2_stopped = !safety.vehicle_moving;
     }
     volvo_c1_acc_active = active;
     volvo_c1_cam_clean_raw = active && (msg->data[3] == 0U);
@@ -1374,7 +1379,7 @@ static void volvo_c1_optional_rx(const CANPacket_t *msg) {
         volvo_c1_ecm_hold_raw = (msg->data[0] & 0x10U) != 0U;
         volvo_c1_ecm_standby_raw = (msg->data[7] & 0x03U) == 0x02U;
         volvo_c1_ecm3_ts = microsecond_timer_get();
-        if ((volvo_c1_ecm_engaged_raw || volvo_c1_ecm_hold_raw) && !vehicle_moving) {
+        if ((volvo_c1_ecm_engaged_raw || volvo_c1_ecm_hold_raw) && !safety.vehicle_moving) {
           volvo_c1_auto_set_budget = 0U;  // ACC engaged at this stop (Auto Brake Hold's Set or the driver's): spent until it moves
         }
         volvo_c1_ecm_exit_update();
@@ -1413,8 +1418,8 @@ static bool volvo_c1_auto_set_allowed(void) {
                            !volvo_c1_ecm_hold() && !volvo_c1_ecm_engaged();
   const bool op_owns = volvo_c1_acc_active || volvo_c1_tko_active || volvo_c1_tko_arming() || volvo_c1_c2_hold ||
                        volvo_c1_c3_in_stop() || volvo_c1_c3_tail() || volvo_c1_ecm_exit_on() || volvo_c1_pa_open();
-  const bool ok = volvo_c1_brake_test && light_on && drive && ecm_standby && !op_owns && !vehicle_moving &&
-                  (vehicle_speed.max == 0) && !gas_pressed && !volvo_c1_cam_alert_active() && (volvo_c1_auto_set_budget > 0U);
+  const bool ok = volvo_c1_brake_test && light_on && drive && ecm_standby && !op_owns && !safety.vehicle_moving &&
+                  (vehicle_speed.max == 0) && !safety.gas_pressed && !volvo_c1_cam_alert_active() && (volvo_c1_auto_set_budget > 0U);
   if (ok) {
     volvo_c1_auto_set_budget--;
   }
@@ -1436,8 +1441,8 @@ static bool volvo_c1_angle_cmd_checks(int desired_angle, bool steer_control_enab
 
     // allow down limits at zero since small floats from openpilot will be rounded to 0
     // TODO: openpilot should be cognizant of this and not send small floats
-    int highest_desired_angle = desired_angle_last + ((desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
-    int lowest_desired_angle = desired_angle_last - ((desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
+    int highest_desired_angle = safety.desired_angle_last + ((safety.desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
+    int lowest_desired_angle = safety.desired_angle_last - ((safety.desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
 
     // check that commanded angle value isn't too far from measured, used to limit torque for some safety modes
     // ensure we start moving in direction of meas while respecting relaxed rate limits if error is exceeded
@@ -1448,17 +1453,17 @@ static bool volvo_c1_angle_cmd_checks(int desired_angle, bool steer_control_enab
       const int delta_angle_down_relaxed = (safety_interpolate(limits.angle_rate_down_lookup, fudged_speed_error) * limits.angle_deg_to_can) - 1.;
 
       // the minimum and maximum angle allowed based on the measured angle
-      const int lowest_desired_angle_error = angle_meas.min - 455 - 1;
-      const int highest_desired_angle_error = angle_meas.max + 455 + 1;
+      const int lowest_desired_angle_error = safety.angle_meas.min - 455 - 1;
+      const int highest_desired_angle_error = safety.angle_meas.max + 455 + 1;
 
       // the MAX is to allow the desired angle to hit the edge of the bounds and not require going under it
-      if (desired_angle_last > highest_desired_angle_error) {
-        const int delta = (desired_angle_last >= 0) ? delta_angle_down_relaxed : delta_angle_up_relaxed;
-        highest_desired_angle = SAFETY_MAX(desired_angle_last - delta, highest_desired_angle_error);
+      if (safety.desired_angle_last > highest_desired_angle_error) {
+        const int delta = (safety.desired_angle_last >= 0) ? delta_angle_down_relaxed : delta_angle_up_relaxed;
+        highest_desired_angle = SAFETY_MAX(safety.desired_angle_last - delta, highest_desired_angle_error);
 
-      } else if (desired_angle_last < lowest_desired_angle_error) {
-        const int delta = (desired_angle_last <= 0) ? delta_angle_down_relaxed : delta_angle_up_relaxed;
-        lowest_desired_angle = SAFETY_MIN(desired_angle_last + delta, lowest_desired_angle_error);
+      } else if (safety.desired_angle_last < lowest_desired_angle_error) {
+        const int delta = (safety.desired_angle_last <= 0) ? delta_angle_down_relaxed : delta_angle_up_relaxed;
+        lowest_desired_angle = SAFETY_MIN(safety.desired_angle_last + delta, lowest_desired_angle_error);
 
       } else {
         // already inside error boundary, don't allow commanding outside it
@@ -1475,7 +1480,7 @@ static bool volvo_c1_angle_cmd_checks(int desired_angle, bool steer_control_enab
     // check for violation;
     violation |= safety_max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
   }
-  desired_angle_last = desired_angle;
+  safety.desired_angle_last = desired_angle;
 
   // Angle should be close to current angle while not steering
   if (!steer_control_enabled) {
@@ -1489,13 +1494,14 @@ static bool volvo_c1_angle_cmd_checks(int desired_angle, bool steer_control_enab
 
   // reset to current angle if either controls is not allowed or there's a violation
   if (violation || !lateral_controls_allowed()) {
-    desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -limits.max_angle, limits.max_angle);
+    safety.desired_angle_last = SAFETY_CLAMP(safety.angle_meas.values[0], -limits.max_angle, limits.max_angle);
   }
 
   return violation;
 }
 
 static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
+  static uint32_t volvo_c1_op_brake_ts = 0U;
   static const AngleSteeringLimits VOLVO_C1_ANGLE_STEERING_LIMITS = {
     .max_angle = VOLVO_C1_MAX_ANGLE_CAN,
     .angle_deg_to_can = VOLVO_C1_ANGLE_DEG_TO_CAN,
@@ -1528,8 +1534,8 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
     const uint32_t torque_raw = (((uint32_t)msg->data[1] & 0x0FU) << 8U) | (uint32_t)msg->data[2];
     tx &= torque_raw == 2000U;
     tx &= (msg->data[1] & 0x20U) == 0U;
-    const int measured_max = angle_meas.max + VOLVO_C1_RELAY_ANGLE_TOLERANCE;
-    const int measured_min = angle_meas.min - VOLVO_C1_RELAY_ANGLE_TOLERANCE;
+    const int measured_max = safety.angle_meas.max + VOLVO_C1_RELAY_ANGLE_TOLERANCE;
+    const int measured_min = safety.angle_meas.min - VOLVO_C1_RELAY_ANGLE_TOLERANCE;
     tx &= !safety_max_limit_check(relayed_angle, measured_max, measured_min);
   }
 
@@ -1544,14 +1550,14 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
     const bool tko_cancel = volvo_c1_takeover && volvo_c1_long_allowed() && volvo_c1_ecm_engaged() &&
                             (volvo_c1_tko_active || (volvo_c1_acc_active && !volvo_c1_kph_at_least(VOLVO_C1_TKO_ARM_KPH)));
     const bool c2_cancel = !volvo_c1_cam_target && (msg->data[7] == 0x10U) && volvo_c1_buttons_match_stock(msg) && volvo_c1_brake_test &&
-                           controls_allowed && ((volvo_c1_acc_active && !vehicle_moving && volvo_c1_fullstop_recent()) ||
+                           safety.controls_allowed && ((volvo_c1_acc_active && !safety.vehicle_moving && volvo_c1_fullstop_recent()) ||
                                                 tko_cancel);
     // eucd_p3 resync: a Set for the camera only, above ~30 km/h while it is in standby, to re-engage its ACC (a Set only
     // engages ACC, which hands control back to the camera as the driver's would). Only while OP still owns ACC (the
     // takeover running, no pedal): never after the driver has taken over
     const bool c2_set = (msg->data[7] == 0x80U) && volvo_c1_buttons_match_stock(msg) && volvo_c1_takeover &&
-                        volvo_c1_tko_active && controls_allowed && !gas_pressed && !brake_pressed &&
-                        !volvo_c1_acc_active && vehicle_moving &&
+                        volvo_c1_tko_active && safety.controls_allowed && !safety.gas_pressed && !safety.brake_pressed &&
+                        !volvo_c1_acc_active && safety.vehicle_moving &&
                         (vehicle_speed.min > (VOLVO_C1_RESYNC_KPH * VEHICLE_SPEED_FACTOR / 3.6f));
     tx &= relay || c2_cancel || c2_set;
     if (tx && c2_cancel && volvo_c1_takeover) {
@@ -1591,6 +1597,8 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
       volvo_c1_tko_resume_seen = true;  // OP's own Resume in the takeover (VOLVO_C1_TKO_MARKER_US)
       volvo_c1_tko_resume_ts = microsecond_timer_get();
     }
+  } else {
+    // Other frames do not update button state.
   }
 
   if ((msg->addr == VOLVO_C1_ACC_REQUEST) || (msg->addr == VOLVO_C1_ACC_MODE) ||
@@ -1610,7 +1618,7 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
     bool op_ok = volvo_c1_long_allowed() && volvo_c1_acc_request_tx_ok(msg);
     if (volvo_c1_c2_hold && !volvo_c1_tko_active) {
       // in the hold only the hold: the stopping bit, flag B, no positive request
-      op_ok = op_ok && ((msg->data[0] & 0x08U) != 0U) && ((msg->data[5] & 0x20U) != 0U) && (((int)(msg->data[7] & 0x7FU) - 64) <= 0);
+      op_ok = op_ok && ((msg->data[0] & 0x08U) != 0U) && ((msg->data[5] & 0x20U) != 0U) && ((volvo_c1_decode_request(msg->data[7])) <= 0);
     }
     // the ECM-led exit (no controls needed), or its first frames while the hold is still on and the ECM engaged
     // (the takeover's too: the car side hands back before VOLVO_C1_TKO_MAX_US, its exit's first frames come while it still runs;
@@ -1623,7 +1631,7 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
     const bool pa_ok = (pa_open || volvo_c1_pa_can_arm()) && volvo_c1_pa_request_ok(msg);
     tx &= pa_open ? pa_ok : (op_ok || exit_ok || pa_ok);
     if (tx && pa_ok) {
-      const int request = (int)(msg->data[7] & 0x7FU) - 64;
+      const int request = volvo_c1_decode_request(msg->data[7]);
       if (!pa_open) {
         volvo_c1_pa_set(VOLVO_C1_PA_PREP);
       }
@@ -1665,7 +1673,7 @@ static bool volvo_c1_tx_hook(const CANPacket_t *msg) {
     // module never sees the camera drop active (route 00000051: the hold latched then released 90 ms later when the
     // camera went 0x8e->0x8a; c2_hold/tko_active arm on that same transition, one frame too late). Bounded: brake test,
     // controls allowed, recently full-stopping, stopped; the hold frame still passes volvo_c1_fsm0_hold_ok.
-    const bool fs_standstill_hold = volvo_c1_brake_test && volvo_c1_fullstop_recent() && !vehicle_moving;
+    const bool fs_standstill_hold = volvo_c1_brake_test && volvo_c1_fullstop_recent() && !safety.vehicle_moving;
     const bool c2_status = (volvo_c1_c2_hold || volvo_c1_tko_active || fs_standstill_hold) && volvo_c1_long_allowed() && volvo_c1_fsm0_hold_ok(msg);
     // the ECM-led exit: the same active replay after the hold, without controls, until the ECM drops ACC
     const bool exit_status = volvo_c1_ecm_exit_on() && volvo_c1_fsm0_hold_ok(msg);
@@ -1762,12 +1770,10 @@ static bool volvo_c1_fwd_hook(int bus_num, int addr) {
   const bool spoofed = ((unsigned int)bus_num == VOLVO_MAIN_BUS) && volvo_c1_pa_spoof_on() &&
                        ((((unsigned int)addr == VOLVO_C1_ECM4) && volvo_c1_recent(volvo_c1_ecm4_sent, volvo_c1_ecm4_ts, VOLVO_C1_OP_FRAME_MAX_GAP_US * 2U)) ||
                         (((unsigned int)addr == VOLVO_C1_PEDAL_AND_BRAKE) && volvo_c1_recent(volvo_c1_pedal_sent, volvo_c1_pedal_ts, VOLVO_C1_OP_FRAME_MAX_GAP_US)));
-  if (volvo_c1_cam_alert_active() && ((op_sends && ((unsigned int)bus_num == VOLVO_PARTY_BUS)) || relayed_brake || relayed_fsm0)) {
-    return false;  // the collision warning lockout: the camera's frames and the car's 0x1B0 always get through
-  }
+  const bool lockout = volvo_c1_cam_alert_active() && ((op_sends && ((unsigned int)bus_num == VOLVO_PARTY_BUS)) || relayed_brake || relayed_fsm0);
   // in the ECM-led exit OP's 0x160/0x280 keep the camera's standby frames off the car without controls
-  return (((unsigned int)bus_num == VOLVO_PARTY_BUS) && op_sends && (volvo_c1_long_allowed() || volvo_c1_ecm_exit_on())) ||
-         relayed_brake || relayed_fsm0 || relayed_buttons || c3_ecm || fsm3_masked || fsm5_masked || spoofed;
+  return !lockout && ((((unsigned int)bus_num == VOLVO_PARTY_BUS) && op_sends && (volvo_c1_long_allowed() || volvo_c1_ecm_exit_on())) ||
+         relayed_brake || relayed_fsm0 || relayed_buttons || c3_ecm || fsm3_masked || fsm5_masked || spoofed);
 }
 static safety_config volvo_c1_init(uint16_t param) {
   volvo_c1_long = GET_FLAG(param, VOLVO_C1_PARAM_LONG);
@@ -1834,7 +1840,7 @@ static safety_config volvo_c1_init(uint16_t param) {
   volvo_c1_op_request_sent = false;
   volvo_c1_op_mode_sent = false;
   volvo_c1_aol_reset();
-  volvo_c1_aol_enabled = (unsigned int)alternative_experience == 32U;
+  volvo_c1_aol_enabled = (unsigned int)safety.alternative_experience == 32U;
   if (volvo_c1_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = volvo_c1_aol_reset,

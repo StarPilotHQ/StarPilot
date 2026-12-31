@@ -77,7 +77,7 @@ static bool gm_hold_physical_ready(uint32_t now) {
   if (gm_hold_regen_released && (safety_get_ts_elapsed(now, gm_hold_regen_release_us) >= 1000000U)) {
     gm_hold_regen_released = false;
   }
-  return !safety_rx_checks_invalid && !relay_malfunction && gm_hold_sources_current(now) && gm_hold_main && gm_hold_forward && !gm_hold_gas &&
+  return !safety.safety_rx_checks_invalid && !safety.relay_malfunction && gm_hold_sources_current(now) && gm_hold_main && gm_hold_forward && !gm_hold_gas &&
          !gm_hold_regen && !gm_hold_brake_unavailable && (gm_hold_drive_us >= 3000000U);
 }
 

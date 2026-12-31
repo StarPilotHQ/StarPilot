@@ -164,7 +164,7 @@ static void tick_handler(void) {
     // Ordinary engagement follows the upstream heartbeat. AOL can retain its
     // heartbeat with neither axis active. Only a live withdrawal can retire
     // the last authorization; missing CAN or USB cannot acknowledge a disarm.
-    bool warning_engaged = heartbeat_engaged;
+    bool warning_engaged = safety.heartbeat_engaged;
     uint8_t permission = 0U;
     if (aol_policy != NULL) {
       #if defined(STM32H7) || defined(PAIRED_SAFETY)
@@ -180,17 +180,17 @@ static void tick_handler(void) {
       #endif
       warning_engaged = permission != 0U;
     }
-    if (is_car_safety_mode(current_safety_mode) && warning_engaged) {
+    if (is_car_safety_mode(safety.current_safety_mode) && warning_engaged) {
       alarm_armed = true;
-    } else if (is_car_safety_mode(current_safety_mode) && (aol_policy == NULL)) {
-      alarm_armed = heartbeat_engaged;
+    } else if (is_car_safety_mode(safety.current_safety_mode) && (aol_policy == NULL)) {
+      alarm_armed = safety.heartbeat_engaged;
     } else {
     }
 
     const bool fresh = (heartbeat_tick_counter == 1U) && !heartbeat_lost && !heartbeat_disabled &&
-                       (faults == 0U) && is_car_safety_mode(current_safety_mode) &&
+                       (faults == 0U) && is_car_safety_mode(safety.current_safety_mode) &&
                        (panda_ignition_line() || ignition_can) && (current_board->read_voltage_mV() >= 10000U);
-    bool native_fault = (faults != 0U) || relay_malfunction;
+    bool native_fault = (faults != 0U) || safety.relay_malfunction;
 #ifdef PAIRED_SAFETY
     native_fault = native_fault || redundancy_fault;
 #endif
@@ -198,8 +198,8 @@ static void tick_handler(void) {
       #if defined(STM32H7) || defined(PAIRED_SAFETY)
       safety_access_open();
       #endif
-      if ((parked_heartbeat && !heartbeat_engaged && confirmed_park_shutdown()) ||
-          (axes_withdrawn && (aol_host_axis_mask == 0U) && !safety_rx_checks_invalid && aol_rx_healthy())) {
+      if ((parked_heartbeat && !safety.heartbeat_engaged && confirmed_park_shutdown()) ||
+          (axes_withdrawn && (safety.aol_host_axis_mask == 0U) && !safety.safety_rx_checks_invalid && aol_rx_healthy())) {
         alarm_armed = false;
       }
       #if defined(STM32H7) || defined(PAIRED_SAFETY)
@@ -212,20 +212,20 @@ static void tick_handler(void) {
     // Retire only the prior engagement after the requested mode took effect.
     // Never interrupt a siren or clear an alarm on an uncommanded power loss.
     if (powered_handoff) {
-      if ((current_safety_mode == SAFETY_NOOUTPUT) && !native_fault && !panda_ignition_line() && !ignition_can) {
+      if ((safety.current_safety_mode == SAFETY_NOOUTPUT) && !native_fault && !panda_ignition_line() && !ignition_can) {
         alarm_armed = false;
       }
       powered_handoff = false;
     }
-    if ((!idle_lateral && !braked_steering) || vehicle_moving || !brake_pressed || gas_pressed || controls_allowed ||
+    if ((!idle_lateral && !braked_steering) || safety.vehicle_moving || !safety.brake_pressed || safety.gas_pressed || safety.controls_allowed ||
         native_fault || (permission > 1U)) {
       idle_ticks = 0U;
-      if (is_car_safety_mode(current_safety_mode) || native_fault) {
+      if (is_car_safety_mode(safety.current_safety_mode) || native_fault) {
         idle_shutdown = false;
       }
     } else if (fresh) {
       idle_shutdown = false;
-      if ((permission != 1U) || (aol_host_axis_mask != 1U) || safety_rx_checks_invalid || !aol_rx_healthy()) {
+      if ((permission != 1U) || (safety.aol_host_axis_mask != 1U) || safety.safety_rx_checks_invalid || !aol_rx_healthy()) {
         idle_ticks = 0U;
       } else if (idle_ticks < 3U) {
         idle_ticks++;
@@ -259,14 +259,14 @@ static void tick_handler(void) {
     simple_watchdog_kick();
     sound_tick();
 
-    if (relay_malfunction_prev != relay_malfunction) {
-      if (relay_malfunction) {
+    if (relay_malfunction_prev != safety.relay_malfunction) {
+      if (safety.relay_malfunction) {
         fault_occurred(FAULT_RELAY_MALFUNCTION);
       } else {
         fault_recovered(FAULT_RELAY_MALFUNCTION);
       }
     }
-    relay_malfunction_prev = relay_malfunction;
+    relay_malfunction_prev = safety.relay_malfunction;
 
     // re-init everything that uses harness status
     if (harness.status != prev_harness_status) {
@@ -275,7 +275,7 @@ static void tick_handler(void) {
 
       // re-init everything that uses harness status
       can_init_all();
-      set_safety_mode(current_safety_mode, current_safety_param);
+      set_safety_mode(safety.current_safety_mode, safety.current_safety_param);
       set_power_save_state(power_save_enabled);
     }
 
@@ -287,7 +287,7 @@ static void tick_handler(void) {
         fault_occurred_value(FAULT_TIMER, tick_dt);
       }
       // set green LED to be controls allowed
-      led_set(LED_GREEN, controls_allowed);
+      led_set(LED_GREEN, safety.controls_allowed);
 
       // turn off the blue LED, turned on by CAN
       // unless we are in power saving mode
@@ -308,7 +308,7 @@ static void tick_handler(void) {
       }
 
       // disabling heartbeat not allowed while in safety mode
-      if (is_car_safety_mode(current_safety_mode)) {
+      if (is_car_safety_mode(safety.current_safety_mode)) {
         heartbeat_disabled = false;
       }
 
@@ -324,19 +324,19 @@ static void tick_handler(void) {
       (void)consistent(true);
       safety_access_close();
 #else
-      if (controls_allowed && !heartbeat_engaged) {
-        heartbeat_engaged_mismatches += 1U;
-        if (heartbeat_engaged_mismatches >= 3U) {
+      if (safety.controls_allowed && !safety.heartbeat_engaged) {
+        safety.heartbeat_engaged_mismatches += 1U;
+        if (safety.heartbeat_engaged_mismatches >= 3U) {
           #if defined(STM32H7) || defined(PAIRED_SAFETY)
           safety_access_open();
           #endif
-          controls_allowed = false;
+          safety.controls_allowed = false;
           #if defined(STM32H7) || defined(PAIRED_SAFETY)
           safety_access_close();
           #endif
         }
       } else {
-        heartbeat_engaged_mismatches = 0U;
+        safety.heartbeat_engaged_mismatches = 0U;
       }
 #endif
 
@@ -353,18 +353,20 @@ static void tick_handler(void) {
           alarm_armed = false;
 
           // set flag to indicate the heartbeat was lost
-          if (is_car_safety_mode(current_safety_mode)) {
+          if (is_car_safety_mode(safety.current_safety_mode)) {
             heartbeat_lost = true;
           }
 
           // clear heartbeat engaged state
 #ifdef PAIRED_SAFETY
+          safety_access_open();
           paired_heartbeat(false);
+          safety_access_close();
 #else
-          heartbeat_engaged = false;
+          safety.heartbeat_engaged = false;
 #endif
 
-          if (current_safety_mode != SAFETY_SILENT) {
+          if (safety.current_safety_mode != SAFETY_SILENT) {
             set_safety_mode(SAFETY_SILENT, 0U);
           }
 
@@ -409,7 +411,7 @@ static void tick_handler(void) {
       // on to the next one
       uptime_cnt += 1U;
 #ifndef PAIRED_SAFETY
-      safety_mode_cnt += 1U;
+      safety.safety_mode_cnt += 1U;
 #endif
       ignition_can_cnt += 1U;
       wake_on_can_cnt += 1U;
@@ -595,7 +597,7 @@ int main(void) {
     } else {
       #ifdef STM32H7
       if ((hw_type == HW_TYPE_CUATRO) && !current_board->read_som_gpio()) {
-        assert_fatal(current_safety_mode == SAFETY_SILENT, "Error: Entering low power mode while not in SAFETY_SILENT. Hanging\n");
+        assert_fatal(safety.current_safety_mode == SAFETY_SILENT, "Error: Entering low power mode while not in SAFETY_SILENT. Hanging\n");
         enter_stop_mode(); // deep sleep, wakes on CAN or SBU activity
         assert_fatal(false, "Error: enter_stop_mode returned after system reset. Hanging\n");
       }

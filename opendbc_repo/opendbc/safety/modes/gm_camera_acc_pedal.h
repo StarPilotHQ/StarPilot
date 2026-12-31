@@ -212,8 +212,8 @@ static bool gm_camera_hold_sensor_ready(void) {
 
 static bool gm_camera_ready(void) {
   const bool ready = gm_camera_sources_current() && gm_camera_pair_good && gm_camera_main &&
-                     (gm_camera_acc != 3U) && gm_camera_forward && !gm_camera_driver_brake && !gm_camera_driver_gas && !gm_camera_regen && controls_allowed &&
-                     !gas_pressed && !safety_rx_checks_invalid && !relay_malfunction;
+                     (gm_camera_acc != 3U) && gm_camera_forward && !gm_camera_driver_brake && !gm_camera_driver_gas && !gm_camera_regen && safety.controls_allowed &&
+                     !safety.gas_pressed && !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
   if (!ready) { gm_camera_credit_clear(); gm_camera_launch = false; }
   return ready;
 }
@@ -298,14 +298,16 @@ static void gm_camera_pedal_rx(const CANPacket_t *msg) {
                                (!gm_ascm_sascm_seen || ((track1 <= 320) && (track2 <= 615)));
         if (!volt_rest) {
           if (gm_camera_launch && (gm_ascm_launch_frames > 0U)) {
-            gas_pressed = true;
+            safety.gas_pressed = true;
             gm_ascm_echo = false;
             gm_camera_launch = false;
             gm_camera_credit_clear();
           }
           gm_ascm_rest_samples = 0U;
-        } else if (gm_ascm_rest_samples < 3U) {
-          gm_ascm_rest_samples++;
+        } else {
+          if (gm_ascm_rest_samples < 3U) {
+            gm_ascm_rest_samples++;
+          }
         }
       }
       gm_camera_driver_gas = (track1 + track2) > 1190;

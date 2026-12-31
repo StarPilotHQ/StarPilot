@@ -69,15 +69,15 @@ static void subaru_aol_reset(void) {
 // The token cannot grant output until the existing fresh request and heartbeat
 // acknowledge it. A fault-clear while cruise remains held cannot mint a token.
 static void subaru_aol_grant(bool cruise) {
-  if (subaru_aol_enabled && cruise && !subaru_aol_cruise && controls_allowed &&
+  if (subaru_aol_enabled && cruise && !subaru_aol_cruise && safety.controls_allowed &&
       subaru_aol_main && subaru_aol_gear_qualified && subaru_aol_drive &&
       (safety_get_ts_elapsed(microsecond_timer_get(), subaru_aol_gear_ts) <= 100000U) &&
       (!subaru_aol_main_arm || !subaru_aol_acc_fault) &&
-      !subaru_aol_permanent && !subaru_aol_temporary && !brake_pressed &&
-      !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy()) {
+      !subaru_aol_permanent && !subaru_aol_temporary && !safety.brake_pressed &&
+      !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy()) {
     subaru_aol_token = true;
-    subaru_aol_pending = !heartbeat_engaged;
-    subaru_aol_session = heartbeat_engaged;
+    subaru_aol_pending = !safety.heartbeat_engaged;
+    subaru_aol_session = safety.heartbeat_engaged;
     subaru_aol_grant_ts = microsecond_timer_get();
   }
   subaru_aol_cruise = cruise;
@@ -94,7 +94,7 @@ static void subaru_aol_observe_main(bool main_on) {
              subaru_aol_gear_qualified && (subaru_aol_drive || subaru_aol_legacy_2025) &&
              (safety_get_ts_elapsed(microsecond_timer_get(), subaru_aol_gear_ts) <= 100000U) &&
              !subaru_aol_permanent && !subaru_aol_temporary && !subaru_aol_acc_fault &&
-             !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy()) {
+             !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy()) {
     subaru_aol_main_epoch = true;
     subaru_aol_park_seen = false;
   } else {
@@ -107,13 +107,13 @@ static void subaru_aol_observe_main(bool main_on) {
 
 static void subaru_aol_host_request(uint8_t mask) {
   if (subaru_aol_main_arm && subaru_aol_main_epoch && !subaru_aol_token && (mask != 0U) &&
-      subaru_aol_main && subaru_aol_gear_qualified && subaru_aol_drive && vehicle_moving &&
+      subaru_aol_main && subaru_aol_gear_qualified && subaru_aol_drive && safety.vehicle_moving &&
       (safety_get_ts_elapsed(microsecond_timer_get(), subaru_aol_gear_ts) <= 100000U) &&
-      !subaru_aol_acc_fault && !subaru_aol_permanent && !subaru_aol_temporary && !brake_pressed &&
-      !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy()) {
+      !subaru_aol_acc_fault && !subaru_aol_permanent && !subaru_aol_temporary && !safety.brake_pressed &&
+      !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy()) {
     subaru_aol_token = true;
-    subaru_aol_pending = !heartbeat_engaged;
-    subaru_aol_session = heartbeat_engaged;
+    subaru_aol_pending = !safety.heartbeat_engaged;
+    subaru_aol_session = safety.heartbeat_engaged;
     subaru_aol_grant_ts = microsecond_timer_get();
   }
   subaru_aol_requested |= mask != 0U;
@@ -125,17 +125,17 @@ static uint8_t subaru_aol_request(void) {
   const uint32_t grant_age = safety_get_ts_elapsed(now, subaru_aol_grant_ts);
   const bool pending_expired = subaru_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool request_expired = subaru_aol_requested &&
-    (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
-  if (relay_malfunction || safety_rx_checks_invalid || !aol_rx_healthy() || pending_expired || request_expired ||
-      (subaru_aol_session && !heartbeat_engaged)) {
+    (safety_get_ts_elapsed(now, safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+  if (safety.relay_malfunction || safety.safety_rx_checks_invalid || !aol_rx_healthy() || pending_expired || request_expired ||
+      (subaru_aol_session && !safety.heartbeat_engaged)) {
     subaru_aol_clear();
-  } else if (heartbeat_engaged) {
-    const bool acknowledged = !subaru_aol_pending || ((aol_host_axis_mask != 0U) &&
-      (safety_get_ts_elapsed(now, aol_host_request_ts) < grant_age));
+  } else if (safety.heartbeat_engaged) {
+    const bool acknowledged = !subaru_aol_pending || ((safety.aol_host_axis_mask != 0U) &&
+      (safety_get_ts_elapsed(now, safety.aol_host_request_ts) < grant_age));
     if (acknowledged) {
       subaru_aol_pending = false;
       subaru_aol_session = true;
-      request = aol_host_axis_mask & 1U;
+      request = safety.aol_host_axis_mask & 1U;
     }
   } else {
   }
@@ -155,11 +155,11 @@ static uint8_t subaru_aol_permission(void) {
     subaru_aol_clear();
   }
   uint8_t permission = 0U;
-  if (current && subaru_aol_main && subaru_aol_drive && vehicle_moving &&
+  if (current && subaru_aol_main && subaru_aol_drive && safety.vehicle_moving &&
       (!subaru_aol_main_arm || !subaru_aol_acc_fault) &&
       !subaru_aol_permanent && !subaru_aol_temporary) {
     if ((request != 0U) && subaru_aol_token &&
-        ((controls_allowed && subaru_aol_cruise) || subaru_aol_main_epoch)) {
+        ((safety.controls_allowed && subaru_aol_cruise) || subaru_aol_main_epoch)) {
       subaru_aol_armed = true;
     }
     if (subaru_aol_armed) {

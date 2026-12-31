@@ -35,10 +35,10 @@ static int get_health_pkt(void *dat) {
   health->flags_pkt = 0U;
   health->flags_pkt |= panda_ignition_line() ? HEALTH_FLAG_IGNITION_LINE : 0U;
   health->flags_pkt |= ignition_can ? HEALTH_FLAG_IGNITION_CAN : 0U;
-  health->flags_pkt |= controls_allowed ? HEALTH_FLAG_CONTROLS_ALLOWED : 0U;
+  health->flags_pkt |= safety.controls_allowed ? HEALTH_FLAG_CONTROLS_ALLOWED : 0U;
   health->flags_pkt |= power_save_enabled ? HEALTH_FLAG_POWER_SAVE_ENABLED : 0U;
   health->flags_pkt |= heartbeat_lost ? HEALTH_FLAG_HEARTBEAT_LOST : 0U;
-  health->flags_pkt |= safety_rx_checks_invalid ? HEALTH_FLAG_SAFETY_RX_CHECKS_INVALID : 0U;
+  health->flags_pkt |= safety.safety_rx_checks_invalid ? HEALTH_FLAG_SAFETY_RX_CHECKS_INVALID : 0U;
   health->flags_pkt |= bootkick_reset_triggered ? HEALTH_FLAG_SOM_RESET_TRIGGERED : 0U;
   health->flags_pkt |= heartbeat_disabled ? HEALTH_FLAG_HEARTBEAT_DISABLED : 0U;
   health->flags_pkt |= reset_flags;
@@ -48,9 +48,9 @@ static int get_health_pkt(void *dat) {
   health->tx_buffer_overflow_pkt = tx_buffer_overflow;
   health->rx_buffer_overflow_pkt = rx_buffer_overflow;
   health->car_harness_status_pkt = harness.status;
-  health->safety_mode_pkt = (uint8_t)(current_safety_mode);
-  health->safety_param_pkt = current_safety_param;
-  health->alternative_experience_pkt = alternative_experience;
+  health->safety_mode_pkt = (uint8_t)(safety.current_safety_mode);
+  health->safety_param_pkt = safety.current_safety_param;
+  health->alternative_experience_pkt = safety.alternative_experience;
 
   health->spi_error_count_pkt = spi_error_count;
 
@@ -101,7 +101,7 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
 #ifdef PAIRED_SAFETY
       {
         safety_access_open();
-        bool allowed = !is_car_safety_mode(current_safety_mode) && !controls_allowed && !heartbeat_engaged;
+        bool allowed = !is_car_safety_mode(safety.current_safety_mode) && !safety.controls_allowed && !safety.heartbeat_engaged;
         bool secondary = dual_secondary.configure(req->param1, req->param2, allowed);
         bool primary = tesla_preap_pedal_config_word(req->param1, req->param2, allowed);
         (void)consistent(primary == secondary);
@@ -109,7 +109,7 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       }
 #else
       (void)tesla_preap_pedal_config_word(req->param1, req->param2,
-        !is_car_safety_mode(current_safety_mode) && !controls_allowed && !heartbeat_engaged);
+        !is_car_safety_mode(safety.current_safety_mode) && !safety.controls_allowed && !safety.heartbeat_engaged);
 #endif
       break;
     case 0xb8:
@@ -132,12 +132,12 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
           .request_mask = aol_get_request_mask(),
           .permission_mask = aol_get_permission_mask(),
 #endif
-          .safety_mode = (uint8_t)current_safety_mode,
-          .safety_param = current_safety_param,
-          .capability_flags = (aol_policy != NULL) ? (0x1U | (aol_optional_release_capable ? 0x2U : 0U)) : 0U,
+          .safety_mode = (uint8_t)safety.current_safety_mode,
+          .safety_param = safety.current_safety_param,
+          .capability_flags = (aol_policy != NULL) ? (0x1U | (safety.aol_optional_release_capable ? 0x2U : 0U)) : 0U,
         };
         if ((status.safety_mode == SAFETY_TESLA) && (status.request_mask == 3U) && (status.permission_mask == 0U) &&
-            tesla_coop_takeover && steering_disengage && !controls_allowed) {
+            tesla_coop_takeover && safety.steering_disengage && !safety.controls_allowed) {
           status.capability_flags |= 0x4U;
         }
         #if defined(STM32H7) || defined(PAIRED_SAFETY)
@@ -325,12 +325,14 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     // **** 0xdf: set alternative experience
     case 0xdf:
       // you can only set this if you are in a non car safety mode
-      if (!is_car_safety_mode(current_safety_mode)) {
+      if (!is_car_safety_mode(safety.current_safety_mode)) {
 #ifdef PAIRED_SAFETY
+        safety_access_open();
         dual_secondary.experience(req->param1);
         set_experience(req->param1);
+        safety_access_close();
 #else
-        alternative_experience = req->param1;
+        safety.alternative_experience = req->param1;
 #endif
       }
       break;
@@ -376,7 +378,7 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
     #ifdef STM32H7
     // **** 0xee: write controls_allowed outside safety, for testing
     case 0xee:
-      controls_allowed = !controls_allowed;
+      safety.controls_allowed = !safety.controls_allowed;
       break;
     // **** 0xf0: run the stack into its MPU guard, for testing
     case 0xf0:
@@ -470,9 +472,11 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
         heartbeat_lost = false;
         heartbeat_disabled = false;
 #ifdef PAIRED_SAFETY
+        safety_access_open();
         paired_heartbeat(req->param1 == 1U);
+        safety_access_close();
 #else
-        heartbeat_engaged = (req->param1 == 1U);
+        safety.heartbeat_engaged = (req->param1 == 1U);
 #endif
         break;
       }
@@ -482,7 +486,7 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
       break;
     // **** 0xf8: disable heartbeat checks
     case 0xf8:
-      if (!is_car_safety_mode(current_safety_mode)) {
+      if (!is_car_safety_mode(safety.current_safety_mode)) {
         heartbeat_disabled = true;
       }
       break;

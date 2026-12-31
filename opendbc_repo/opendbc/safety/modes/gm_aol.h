@@ -36,9 +36,9 @@ static void gm_aol_reset(void) {
 }
 
 static uint8_t gm_aol_request_mask(void) {
-  return (gm_aol_enabled && heartbeat_engaged && !relay_malfunction && !safety_rx_checks_invalid &&
-          (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) ?
-         aol_host_axis_mask : 0U;
+  return (gm_aol_enabled && safety.heartbeat_engaged && !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
+          (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) ?
+         safety.aol_host_axis_mask : 0U;
 }
 
 static uint8_t gm_aol_permission_mask(void) {
@@ -52,7 +52,7 @@ static uint8_t gm_aol_permission_mask(void) {
     if (main_current && gear_current) {
       permission = request & 0x1U;
     }
-    if (!gm_aol_stock_only && controls_allowed && (!gm_cancel_remap_enabled || main_current) && ((request & 0x2U) != 0U)) {
+    if (!gm_aol_stock_only && safety.controls_allowed && (!gm_cancel_remap_enabled || main_current) && ((request & 0x2U) != 0U)) {
       permission |= 0x2U;
     }
   }
@@ -87,8 +87,8 @@ static void gm_aol_observe(const CANPacket_t *msg) {
 // The caller supplies exact profile acceptance after its normal mode initialization.
 static void gm_aol_initialize(bool profile_supported) {
   gm_aol_reset();
-  gm_aol_enabled = profile_supported && (((unsigned int)alternative_experience == GM_ALT_EXP_ALWAYS_ON_LATERAL) ||
-    (gm_cancel_remap_enabled && ((unsigned int)alternative_experience == (GM_ALT_EXP_ALWAYS_ON_LATERAL | GM_ALT_EXP_REMAP_CANCEL_TO_DISTANCE))));
+  gm_aol_enabled = profile_supported && (((unsigned int)safety.alternative_experience == GM_ALT_EXP_ALWAYS_ON_LATERAL) ||
+    (gm_cancel_remap_enabled && ((unsigned int)safety.alternative_experience == (GM_ALT_EXP_ALWAYS_ON_LATERAL | GM_ALT_EXP_REMAP_CANCEL_TO_DISTANCE))));
   if (gm_aol_enabled) {
     static const AolSafetyPolicy gm_aol_policy = {
       .reset = gm_aol_reset,

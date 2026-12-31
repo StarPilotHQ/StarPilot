@@ -67,28 +67,28 @@ static void gm_hybrid_reset(void) {
 static bool gm_hybrid_current(void) {
   static const uint32_t limits[11] = {300000U, 100000U, 100000U, 300000U, 300000U, 300000U,
                                     1000000U, 100000U, 100000U, 1000000U, 1000000U};
-  bool current = !safety_rx_checks_invalid && !relay_malfunction;
+  bool current = !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
   for (uint8_t i = 0U; i < 11U; i++) {
     if (((i != 8U) || gm_hybrid_pedal) && ((i < 9U) || !gm_hybrid_removed)) {
       current &= gm_hybrid_seen[i] && (safety_get_ts_elapsed(microsecond_timer_get(), gm_hybrid_us[i]) <= limits[i]);
     }
   }
   current &= !gm_hybrid_pedal || gm_hybrid_sensor_valid;
-  if (!current) { gm_hybrid_clear_credit(); controls_allowed = false; }
+  if (!current) { gm_hybrid_clear_credit(); safety.controls_allowed = false; }
   return current;
 }
 
 static bool gm_hybrid_ready(const bool allow_gas) {
   return gm_hybrid_current() && gm_hybrid_main && gm_hybrid_drive && gm_hybrid_eps &&
-         !brake_pressed && !gm_hybrid_regen &&
-         (allow_gas || (!gas_pressed && (!gm_hybrid_pedal || !gm_hybrid_sensor_gas)));
+         !safety.brake_pressed && !gm_hybrid_regen &&
+         (allow_gas || (!safety.gas_pressed && (!gm_hybrid_pedal || !gm_hybrid_sensor_gas)));
 }
 
 static uint8_t gm_hybrid_request(void) {
   uint8_t request = 0U;
-  if (heartbeat_engaged && !relay_malfunction && !safety_rx_checks_invalid &&
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
-    request = aol_host_axis_mask & (gm_hybrid_stock ? 1U : 3U);
+  if (safety.heartbeat_engaged && !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
+    request = safety.aol_host_axis_mask & (gm_hybrid_stock ? 1U : 3U);
   }
   return request;
 }
@@ -97,8 +97,8 @@ static uint8_t gm_hybrid_permission(void) {
   uint8_t permission = 0U;
   if (gm_hybrid_current() && gm_hybrid_main && gm_hybrid_drive && gm_hybrid_eps) {
     permission = gm_hybrid_request() & 1U;
-    if (!gm_hybrid_stock && controls_allowed && !brake_pressed && !gm_hybrid_regen &&
-        (!gm_hybrid_pedal || (!gm_hybrid_stock_active && !gas_pressed && !gm_hybrid_sensor_gas))) {
+    if (!gm_hybrid_stock && safety.controls_allowed && !safety.brake_pressed && !gm_hybrid_regen &&
+        (!gm_hybrid_pedal || (!gm_hybrid_stock_active && !safety.gas_pressed && !gm_hybrid_sensor_gas))) {
       permission |= gm_hybrid_request() & 2U;
     }
   }
@@ -107,7 +107,7 @@ static uint8_t gm_hybrid_permission(void) {
 
 static void gm_hybrid_invalid(void) {
   gm_cruise_status_clear();
-  gm_hybrid_clear_credit(); controls_allowed = false;
+  gm_hybrid_clear_credit(); safety.controls_allowed = false;
   for (uint8_t i = 0U; i < 11U; i++) { gm_hybrid_seen[i] = false; }
   aol_set_host_request(0U);
 }
@@ -143,7 +143,7 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
   for (uint8_t i = 0U; i < 11U; i++) {
     const unsigned int bus = (i >= 9U) ? 2U : 0U;
     if ((msg->addr == addresses[i]) && (msg->bus == bus)) {
-      if (GET_LEN(msg) != lengths[i]) { gm_hybrid_seen[i] = false; gm_hybrid_clear_credit(); controls_allowed = false; }
+      if (GET_LEN(msg) != lengths[i]) { gm_hybrid_seen[i] = false; gm_hybrid_clear_credit(); safety.controls_allowed = false; }
       else {
         const bool gap = gm_hybrid_seen[i] && (i == 2U) && (safety_get_ts_elapsed(now, gm_hybrid_us[i]) > 100000U);
         gm_hybrid_seen[i] = true; gm_hybrid_us[i] = now;
@@ -151,7 +151,7 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
         if (i == 0U) {
           for (uint8_t j = 0U; j < 8U; j++) { gm_hybrid_pscm[j] = msg->data[j]; }
           const uint32_t torque = (((uint32_t)msg->data[6] & 7U) << 8U) | msg->data[7];
-          update_sample(&torque_driver, to_signed((int)torque, 11));
+          update_sample(&safety.torque_driver, to_signed((int)torque, 11));
           const uint8_t eps = (msg->data[0] >> 3U) & 7U;
           gm_hybrid_eps = (eps != 2U) && (eps != 3U);
           gm_hybrid_eps_temporary = eps == 2U;
@@ -161,13 +161,13 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
           gm_hybrid_speed = ((((uint32_t)msg->data[0] << 8U) | msg->data[1]) >= 1242U) &&
                             ((((uint32_t)msg->data[2] << 8U) | msg->data[3]) >= 1242U) &&
                             (((msg->data[4] >> 3U) & 7U) == 1U) && ((msg->data[4] & 7U) == 1U);
-          vehicle_moving = ((((unsigned int)msg->data[0] << 8U) | msg->data[1]) > 10U) ||
+          safety.vehicle_moving = ((((unsigned int)msg->data[0] << 8U) | msg->data[1]) > 10U) ||
                            ((((unsigned int)msg->data[2] << 8U) | msg->data[3]) > 10U);
         } else if (i == 3U) {
           // On pedal profiles this is the interceptor output, not driver input.
-          if (!gm_hybrid_pedal) { gas_pressed = msg->data[5] != 0U; }
+          if (!gm_hybrid_pedal) { safety.gas_pressed = msg->data[5] != 0U; }
         }
-        else if (i == 4U) { gm_hybrid_main = GET_BIT(msg, 29U); brake_pressed = GET_BIT(msg, 40U); }
+        else if (i == 4U) { gm_hybrid_main = GET_BIT(msg, 29U); safety.brake_pressed = GET_BIT(msg, 40U); }
         else if (i == 5U) {
           gm_hybrid_stock_active = GET_BIT(msg, 39U);
           gm_hybrid_stock_speed = (((uint32_t)msg->data[2] & 15U) << 8U) | msg->data[3];
@@ -184,7 +184,7 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
             (gm_pedal_crc(msg) == msg->data[5]) && (!gm_hybrid_sensor_seen || (counter != gm_hybrid_sensor_counter));
           gm_hybrid_sensor_seen = true; gm_hybrid_sensor_counter = counter;
           gm_hybrid_sensor_gas = ((125677U * track1) + (251976U * track2)) > (uint32_t)198510000U;
-          gas_pressed = gm_hybrid_sensor_gas;
+          safety.gas_pressed = gm_hybrid_sensor_gas;
         } else {
         }
         if (i == 2U) {
@@ -213,7 +213,7 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
               }
               if (gm_hybrid_semantic_reset && (button == 1U)) { gm_hybrid_semantic_reset = false; }
               // Hybrid pedal takeover uses physical Cancel only to stop stock cruise.
-              if ((button == 5U) || ((button == 6U) && !gm_hybrid_pedal)) { controls_allowed = false; }
+              if ((button == 5U) || ((button == 6U) && !gm_hybrid_pedal)) { safety.controls_allowed = false; }
               gm_hybrid_button = button; gm_hybrid_button_seen = true;
             }
           }
@@ -228,20 +228,20 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
     if ((gm_hybrid_seen[4] && !gm_hybrid_main) || (gm_hybrid_seen[5] && !gm_hybrid_stock_active)) {
       pcm_cruise_check(false);
     } else if (current && gm_hybrid_main && gm_hybrid_stock_active) {
-      const bool previously_allowed = controls_allowed;
+      const bool previously_allowed = safety.controls_allowed;
       pcm_cruise_check(true);
       // Observe the PCM edge during a temporary fault, but never arm from it.
-      if (gm_hybrid_eps_temporary && !previously_allowed) { controls_allowed = false; }
+      if (gm_hybrid_eps_temporary && !previously_allowed) { safety.controls_allowed = false; }
     } else {
     }
   }
   const bool permanent_eps_withdrawal = !gm_hybrid_eps && !gm_hybrid_eps_temporary;
   if (!gm_hybrid_main || !gm_hybrid_drive || permanent_eps_withdrawal || (gm_hybrid_pedal && !gm_hybrid_sensor_valid)) {
-    gm_hybrid_clear_credit(); controls_allowed = false;
+    gm_hybrid_clear_credit(); safety.controls_allowed = false;
   }
   // Driver intervention withdraws actuation, not the physical cancellation slot.
-  if (brake_pressed || gm_hybrid_regen || (gm_hybrid_stock && gas_pressed)) {
-    controls_allowed = false;
+  if (safety.brake_pressed || gm_hybrid_regen || (gm_hybrid_stock && safety.gas_pressed)) {
+    safety.controls_allowed = false;
   }
 }
 
@@ -255,22 +255,22 @@ static bool gm_hybrid_button_tx(const CANPacket_t *msg) {
     (!gm_hybrid_tx_seen || (safety_get_ts_elapsed(now, gm_hybrid_tx_us) >= 40000U));
   const uint16_t word = ((uint16_t)msg->data[5] << 8U) | msg->data[6];
   const bool longitudinal = get_longitudinal_allowed();
-  bool cancel_long_request = controls_allowed;
-  if (alternative_experience != 0) { cancel_long_request = (gm_hybrid_request() & 2U) != 0U; }
+  bool cancel_long_request = safety.controls_allowed;
+  if (safety.alternative_experience != 0) { cancel_long_request = (gm_hybrid_request() & 2U) != 0U; }
   const bool cancel_context = gm_hybrid_stock_active && (gm_hybrid_stock || !gm_hybrid_pedal || cancel_long_request);
   const bool custom_cancel = cancel_context && (msg->data[3] == gm_hybrid_prefix) && (msg->data[4] == 0U) &&
                              (word == cancel[(gm_hybrid_phase + 1U) % 4U]);
-  const bool custom_resume = !gm_hybrid_stock && !gm_hybrid_pedal && gm_hybrid_speed && longitudinal && !gas_pressed && !brake_pressed &&
+  const bool custom_resume = !gm_hybrid_stock && !gm_hybrid_pedal && gm_hybrid_speed && longitudinal && !safety.gas_pressed && !safety.brake_pressed &&
     !gm_hybrid_regen && (msg->data[3] == gm_hybrid_prefix) && (msg->data[4] == 0U) && (word == resume[gm_hybrid_phase]);
   const uint8_t next_counter = (gm_hybrid_counter + 1U) % 4U;
   const unsigned int set_checksum = 0xDFU + ((unsigned int)msg->data[4] * 0x4EFU);
   const bool gas_set = !gm_hybrid_stock && !gm_hybrid_pedal && longitudinal_controls_allowed() &&
-    gas_pressed && gm_hybrid_stock_active && !brake_pressed && !gm_hybrid_regen && gm_hybrid_speed &&
+    safety.gas_pressed && gm_hybrid_stock_active && !safety.brake_pressed && !gm_hybrid_regen && gm_hybrid_speed &&
     ((gm_hybrid_stock_speed * 1250U) < (gm_hybrid_wheel_sum * 311U)) &&
     (!gm_hybrid_gas_set_seen || (safety_get_ts_elapsed(now, gm_hybrid_gas_set_us) >= 520000U)) &&
     (msg->data[3] == 1U) && (msg->data[4] == 0U) && (word == 0x30DFU);
-  const bool standard_set = !gm_hybrid_stock && !gm_hybrid_pedal && longitudinal && !gas_pressed &&
-    !brake_pressed && !gm_hybrid_regen && gm_hybrid_speed && (msg->data[3] == 1U) &&
+  const bool standard_set = !gm_hybrid_stock && !gm_hybrid_pedal && longitudinal && !safety.gas_pressed &&
+    !safety.brake_pressed && !gm_hybrid_regen && gm_hybrid_speed && (msg->data[3] == 1U) &&
     (word == (0x3000U | set_checksum)) && (msg->data[4] == next_counter);
   allowed &= custom_cancel || custom_resume || standard_set || gas_set;
   if (allowed) {
@@ -372,6 +372,6 @@ static safety_config gm_hybrid_init(uint16_t word) {
     .reset = gm_hybrid_reset, .host_request = NULL, .request_mask = gm_hybrid_request,
     .permission_mask = gm_hybrid_permission, .rx_invalid = gm_hybrid_invalid,
   };
-  if ((unsigned int)alternative_experience == 32U) { aol_policy = &policy; }
+  if ((unsigned int)safety.alternative_experience == 32U) { aol_policy = &policy; }
   return ret;
 }

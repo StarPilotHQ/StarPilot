@@ -1,25 +1,27 @@
 #pragma once
+#include <stddef.h>
 #include "board/dual_safety.h"
 #include "opendbc/safety/can_tx.h"
+
+#include "opendbc/safety/safety.h"
+#include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
 
 static SafetyEvent safety_event;
 // Each safety engine reads the same sampled time and stages its own emissions.
 // Only the paired driver may commit matching emissions to hardware.
-uint32_t microsecond_timer_get(void);
 uint32_t microsecond_timer_get(void) {
   return safety_event.now;
 }
-
-#include "opendbc/safety/safety.h"
-#include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
 
 void can_send(CANPacket_t *packet, uint8_t bus, bool skip) {
   SafetyEmissions *out = &safety_event.emissions;
   if (skip || (bus != packet->bus) || (out->count >= 2U)) {
     out->overflow = true;
-  } else if (safety_tx_hook(packet)) {
-    out->frames[out->count] = *packet;
-    out->count++;
+  } else {
+    if (safety_tx_hook(packet)) {
+      out->frames[out->count] = *packet;
+      out->count++;
+    }
   }
 }
 
@@ -46,7 +48,7 @@ static int run_forward(const CANPacket_t *msg, CANPacket_t *output, bool *replac
 #ifdef ALLOW_DEBUG
   if (
 #ifdef STM32F4
-      (current_safety_mode == SAFETY_VOLKSWAGEN_MQB) &&
+      (safety.current_safety_mode == SAFETY_VOLKSWAGEN_MQB) &&
 #endif
       safety_uses_forward_transform(msg)) {
     return safety_fwd_output_hook(msg, output, replaced);
@@ -58,28 +60,47 @@ static int run_forward(const CANPacket_t *msg, CANPacket_t *output, bool *replac
   return safety_fwd_packet_hook(msg);
 }
 
+typedef struct {
+  const safety_hooks *hooks;
+  const RxCheck *rx;
+  const CanMsg *tx;
+  const AolSafetyPolicy *policy;
+  const LongitudinalLimits *gm_limits;
+  const AngleSteeringParams *pinion;
+} SafetyBindings;
+
+static volatile SafetyBindings bindings = {.hooks = &nooutput_hooks, .pinion = &ford_pinion_geometry[0]};
+
+static bool bindings_valid(void) {
+  return (current_hooks == bindings.hooks) && (current_safety_config.rx_checks == bindings.rx) &&
+         (current_safety_config.tx_msgs == bindings.tx) && (aol_policy == bindings.policy) &&
+         (safety_setup.gm_long_limits == bindings.gm_limits) && (ford_bp_pinion_params == bindings.pinion);
+}
+
 static int run_setup(uint16_t mode, uint16_t param, uint32_t now) {
   safety_event.now = now;
-  return set_safety_hooks(mode, param);
+  int result = set_safety_hooks(mode, param);
+  bindings = (SafetyBindings){current_hooks, current_safety_config.rx_checks, current_safety_config.tx_msgs, aol_policy, safety_setup.gm_long_limits, ford_bp_pinion_params};
+  return result;
 }
 
 static void set_engaged(bool engaged) {
-  heartbeat_engaged = engaged;
+  safety.heartbeat_engaged = engaged;
 }
 
 static void check_engaged(void) {
-  if (controls_allowed && !heartbeat_engaged) {
-    heartbeat_engaged_mismatches++;
-    if (heartbeat_engaged_mismatches >= 3U) {
-      controls_allowed = false;
+  if (safety.controls_allowed && !safety.heartbeat_engaged) {
+    safety.heartbeat_engaged_mismatches++;
+    if (safety.heartbeat_engaged_mismatches >= 3U) {
+      safety.controls_allowed = false;
     }
   } else {
-    heartbeat_engaged_mismatches = 0U;
+    safety.heartbeat_engaged_mismatches = 0U;
   }
 }
 
 static void set_experience(int experience) {
-  alternative_experience = experience;
+  safety.alternative_experience = experience;
 }
 
 static void run_request(uint8_t mask, uint32_t now) {
@@ -99,57 +120,31 @@ static uint8_t read_requests(uint32_t now) {
 
 static void run_tick(uint32_t now) {
   safety_event.now = now;
-  safety_mode_cnt++;
+  safety.safety_mode_cnt++;
   safety_tick();
 }
 
 static const SafetyField state_fields[] = {
-  {&controls_allowed, sizeof(controls_allowed)},
-  {&relay_malfunction, sizeof(relay_malfunction)},
-  {&gas_pressed, sizeof(gas_pressed)},
-  {&gas_pressed_prev, sizeof(gas_pressed_prev)},
-  {&brake_pressed, sizeof(brake_pressed)},
-  {&brake_pressed_prev, sizeof(brake_pressed_prev)},
-  {&regen_braking, sizeof(regen_braking)},
-  {&regen_braking_prev, sizeof(regen_braking_prev)},
-  {&steering_disengage, sizeof(steering_disengage)},
-  {&steering_disengage_prev, sizeof(steering_disengage_prev)},
-  {&cruise_engaged_prev, sizeof(cruise_engaged_prev)},
+  {&safety, sizeof(safety)},
   {&vehicle_speed, sizeof(vehicle_speed)},
   {&vehicle_speed_2, sizeof(vehicle_speed_2)},
-  {&vehicle_moving, sizeof(vehicle_moving)},
-  {&acc_main_on, sizeof(acc_main_on)},
-  {&cruise_button_prev, sizeof(cruise_button_prev)},
-  {&safety_rx_checks_invalid, sizeof(safety_rx_checks_invalid)},
-  {&desired_torque_last, sizeof(desired_torque_last)},
-  {&rt_torque_last, sizeof(rt_torque_last)},
-  {&valid_steer_req_count, sizeof(valid_steer_req_count)},
-  {&invalid_steer_req_count, sizeof(invalid_steer_req_count)},
-  {&torque_meas, sizeof(torque_meas)},
-  {&torque_driver, sizeof(torque_driver)},
-  {&ts_torque_check_last, sizeof(ts_torque_check_last)},
-  {&ts_steer_req_mismatch_last, sizeof(ts_steer_req_mismatch_last)},
-  {&heartbeat_engaged, sizeof(heartbeat_engaged)},
-  {&heartbeat_engaged_mismatches, sizeof(heartbeat_engaged_mismatches)},
-  {&rt_angle_msgs, sizeof(rt_angle_msgs)},
-  {&ts_angle_check_last, sizeof(ts_angle_check_last)},
-  {&desired_angle_last, sizeof(desired_angle_last)},
-  {&angle_meas, sizeof(angle_meas)},
   {&curvature_state, sizeof(curvature_state)},
-  {&alternative_experience, sizeof(alternative_experience)},
-  {&safety_mode_cnt, sizeof(safety_mode_cnt)},
-  {&current_safety_mode, sizeof(current_safety_mode)},
-  {&current_safety_param, sizeof(current_safety_param)},
-  {&rx_status, sizeof(rx_status)},
-  {&aol_optional_release_capable, sizeof(aol_optional_release_capable)},
-  {&aol_host_axis_mask, sizeof(aol_host_axis_mask)},
-  {&aol_host_request_ts, sizeof(aol_host_request_ts)},
+  {&ford_bp_lateral, sizeof(ford_bp_lateral)},
+  {&ford_bp_pinion_curvature, sizeof(ford_bp_pinion_curvature)},
+  {&ford_bp_angle_mode_engaged, sizeof(ford_bp_angle_mode_engaged)},
+  {&ford_bp_shadow_curvature_raw, sizeof(ford_bp_shadow_curvature_raw)},
+  {&desired_path_angle_last, sizeof(desired_path_angle_last)},
+  {&desired_path_offset_last, sizeof(desired_path_offset_last)},
+  {&safety_setup, sizeof(SafetySetup) - sizeof(safety_setup.gm_long_limits)},
+  {&current_safety_config.rx_checks_len, sizeof(current_safety_config.rx_checks_len)},
+  {&current_safety_config.tx_msgs_len, sizeof(current_safety_config.tx_msgs_len)},
+  {&current_safety_config.disable_forwarding, sizeof(current_safety_config.disable_forwarding)},
 };
 
 #ifdef SECONDARY_SAFETY
 static bool same_authority(bool allowed, uint16_t mode, uint16_t param, bool malfunction) {
-  return (controls_allowed == allowed) && (current_safety_mode == mode) &&
-         (current_safety_param == param) && (relay_malfunction == malfunction);
+  return bindings_valid() && (safety.controls_allowed == allowed) && (safety.current_safety_mode == mode) &&
+         (safety.current_safety_param == param) && (safety.relay_malfunction == malfunction);
 }
 
 const SafetyEngine dual_secondary = {

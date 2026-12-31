@@ -19,9 +19,9 @@ static void volvo_eucd_aol_reset(void) {
 
 static uint8_t volvo_eucd_aol_request(void) {
   uint8_t request = 0U;
-  if (heartbeat_engaged && aol_rx_healthy() && !safety_rx_checks_invalid && !relay_malfunction &&
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
-    request = aol_host_axis_mask;
+  if (safety.heartbeat_engaged && aol_rx_healthy() && !safety.safety_rx_checks_invalid && !safety.relay_malfunction &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -31,11 +31,11 @@ static uint8_t volvo_eucd_aol_permission(void) {
   uint8_t permission = 0U;
   const bool drive = volvo_eucd_aol_gear_seen && volvo_eucd_aol_drive &&
     (safety_get_ts_elapsed(microsecond_timer_get(), volvo_eucd_aol_gear_ts) <= VOLVO_EUCD_AOL_GEAR_MAX_AGE_US);
-  if (drive && (acc_main_on || volvo_eucd_aol_lka_on)) {
+  if (drive && (safety.acc_main_on || volvo_eucd_aol_lka_on)) {
     permission = request & 1U;
   }
   // No gas or brake check, as the tx hook: denying them dropped the AOL latch, a pink frame (routes 0000000a, 00000027)
-  if (drive && controls_allowed) {
+  if (drive && safety.controls_allowed) {
     permission |= request & 2U;
   }
   return permission;

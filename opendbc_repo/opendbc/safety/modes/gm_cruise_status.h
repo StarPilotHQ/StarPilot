@@ -48,7 +48,7 @@ static bool gm_cruise_status_sources_current(void) {
                                     100000U, 100000U, 100000U, 1000000U, 1000000U};
   const uint32_t now = microsecond_timer_get();
   bool ready = (gm_cruise_status_bolt || gm_cruise_status_hybrid) &&
-               !safety_rx_checks_invalid && !relay_malfunction && aol_rx_healthy();
+               !safety.safety_rx_checks_invalid && !safety.relay_malfunction && aol_rx_healthy();
   const uint8_t count = (gm_cruise_status_hybrid && !gm_cruise_status_removed) ? 11U : 9U;
   for (uint8_t i = 0U; i < count; i++) {
     const uint32_t limit = (gm_cruise_status_hybrid && (i == 6U)) ? 1000000U : limits[i];

@@ -1052,6 +1052,8 @@ class SafetyTest(SafetyTestBase):
         # foreign command in this test with its actual shape, for both layouts.
         if test_name in ('TestHyundaiCanfdLKASteeringLongEV', 'TestHyundaiCanfdLKASteeringAltLongEV') and (addr, bus) == (0x160, 1):
           size = 16
+        if test_name == 'TestGwmSafety' and bus == 0 and addr in (0x12B, 0x143, 0x23D):
+          size = 64
         msg = make_msg(bus, addr, size)
         self.safety.set_controls_allowed(1)
         # TODO: this should be blocked

@@ -90,7 +90,7 @@ static void classic_non_scc_aol_clear_authorization(void) {
   classic_long_main_pressed = false;
   classic_scc_main_source_seen = false;
   classic_scc_main_source_ts = 0U;
-  aol_host_axis_mask = 0U;
+  safety.aol_host_axis_mask = 0U;
 }
 
 static void classic_non_scc_aol_reset(void) {
@@ -126,23 +126,23 @@ static uint8_t classic_non_scc_aol_request_mask(void) {
     (safety_get_ts_elapsed(now, classic_non_scc_aol_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool token_expired = classic_non_scc_aol_token && !classic_non_scc_aol_claimed &&
     (safety_get_ts_elapsed(now, classic_non_scc_aol_token_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
-  if (relay_malfunction || safety_rx_checks_invalid || expired || token_expired ||
+  if (safety.relay_malfunction || safety.safety_rx_checks_invalid || expired || token_expired ||
       (hyundai_kona_ev_label_cruise && !hyundai_kona_ev_label_fresh()) ||
-      (classic_non_scc_aol_session && !heartbeat_engaged)) {
+      (classic_non_scc_aol_session && !safety.heartbeat_engaged)) {
     classic_non_scc_aol_clear_authorization();
-  } else if (heartbeat_engaged) {
+  } else if (safety.heartbeat_engaged) {
     classic_non_scc_aol_session = true;
-    if (((classic_scc_aol_enabled && classic_non_scc_aol_lda) || classic_long_aol_enabled) && controls_allowed &&
+    if (((classic_scc_aol_enabled && classic_non_scc_aol_lda) || classic_long_aol_enabled) && safety.controls_allowed &&
         classic_non_scc_aol_main_seen && (!classic_long_aol_enabled || classic_non_scc_aol_main) &&
-        aol_rx_healthy() && ((aol_host_axis_mask & 1U) != 0U)) {
+        aol_rx_healthy() && ((safety.aol_host_axis_mask & 1U) != 0U)) {
       // Actual stock ACC activation can seed the host's LKAS-on-engage latch.
       classic_non_scc_aol_token = true;
       classic_non_scc_aol_token_ts = now;
     }
-    if (((aol_host_axis_mask & 1U) != 0U) && classic_non_scc_aol_token) {
+    if (((safety.aol_host_axis_mask & 1U) != 0U) && classic_non_scc_aol_token) {
       classic_non_scc_aol_claimed = true;
     }
-    result = aol_host_axis_mask & (classic_long_aol_enabled ? 3U : 1U);
+    result = safety.aol_host_axis_mask & (classic_long_aol_enabled ? 3U : 1U);
   } else {
     // Physical evidence may precede heartbeat but grants no permission yet.
   }
@@ -156,11 +156,11 @@ static uint8_t classic_non_scc_aol_permission_mask(void) {
   } else {
     const uint8_t request = classic_non_scc_aol_request_mask();
     const bool physical_authorized = (classic_long_aol_enabled || (classic_scc_aol_enabled && classic_non_scc_aol_lda)) ?
-      (classic_non_scc_aol_token || controls_allowed) :
-      (classic_non_scc_aol_main || classic_non_scc_aol_token || controls_allowed);
+      (classic_non_scc_aol_token || safety.controls_allowed) :
+      (classic_non_scc_aol_main || classic_non_scc_aol_token || safety.controls_allowed);
     result = (((request & 1U) != 0U) && classic_non_scc_aol_main_seen && physical_authorized &&
               (!classic_long_aol_enabled || classic_non_scc_aol_main)) ? 1U : 0U;
-    if (classic_long_aol_enabled && classic_non_scc_aol_main && controls_allowed && ((request & 2U) != 0U)) {
+    if (classic_long_aol_enabled && classic_non_scc_aol_main && safety.controls_allowed && ((request & 2U) != 0U)) {
       result |= 2U;
     }
   }
@@ -202,7 +202,7 @@ static void classic_non_scc_aol_rx(const CANPacket_t *msg) {
       const bool main_pressed = GET_BIT(msg, 3U);
       if (!main_pressed) {
         classic_long_main_neutral = true;
-      } else if (classic_long_main_neutral && !classic_long_main_pressed && (aol_host_axis_mask == 0U)) {
+      } else if (classic_long_main_neutral && !classic_long_main_pressed && (safety.aol_host_axis_mask == 0U)) {
         classic_non_scc_aol_token = true;
         classic_non_scc_aol_claimed = false;
         classic_non_scc_aol_token_ts = now;
@@ -249,7 +249,7 @@ static void classic_non_scc_aol_rx(const CANPacket_t *msg) {
       const bool pressed = classic_non_scc_aol_combined_pressed(now);
       if (!pressed) {
         classic_non_scc_aol_neutral_seen = true;
-      } else if (!first && classic_non_scc_aol_source_neutral[source] && !previous && classic_non_scc_aol_neutral_seen && (aol_host_axis_mask == 0U)) {
+      } else if (!first && classic_non_scc_aol_source_neutral[source] && !previous && classic_non_scc_aol_neutral_seen && (safety.aol_host_axis_mask == 0U)) {
         // Authorize the host's toggle; never invert a separate native latch.
         classic_non_scc_aol_token = true;
         classic_non_scc_aol_claimed = false;
@@ -264,9 +264,9 @@ static void classic_non_scc_aol_rx(const CANPacket_t *msg) {
 static void classic_non_scc_aol_configure(uint16_t param, bool legacy) {
   classic_non_scc_aol_reset();
   classic_scc_aol_enabled = classic_scc_aol_param(param) && (!legacy || ((param & (8U | 256U)) == 0U)) &&
-    ((unsigned int)alternative_experience == 32U);
+    ((unsigned int)safety.alternative_experience == 32U);
 #ifdef ALLOW_DEBUG
-  classic_long_aol_enabled = !legacy && classic_long_aol_param(param) && ((unsigned int)alternative_experience == 32U);
+  classic_long_aol_enabled = !legacy && classic_long_aol_param(param) && ((unsigned int)safety.alternative_experience == 32U);
 #endif
   classic_scc_aol_camera = classic_scc_aol_enabled && ((param & 8U) != 0U);
   classic_non_scc_aol_enabled = ((!legacy && ((param == HYUNDAI_FORTE_AOL_MAIN) || (param == HYUNDAI_FORTE_AOL_LDA) ||
@@ -274,7 +274,7 @@ static void classic_non_scc_aol_configure(uint16_t param, bool legacy) {
                                (param == HYUNDAI_NON_SCC_HEV_AOL_MAIN) || (param == HYUNDAI_NON_SCC_HEV_AOL_LDA) ||
                                (param == HYUNDAI_NON_SCC_EV_ALT_AOL_MAIN) || (param == HYUNDAI_NON_SCC_EV_ALT_AOL_LDA) ||
                                (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL))) || classic_scc_aol_enabled || classic_long_aol_enabled) &&
-    ((unsigned int)alternative_experience == 32U);
+    ((unsigned int)safety.alternative_experience == 32U);
   classic_non_scc_aol_lda = classic_non_scc_aol_enabled && (((classic_scc_aol_enabled || classic_long_aol_enabled) && ((param & 0x0800U) != 0U)) || (param == HYUNDAI_FORTE_AOL_LDA) || (param == HYUNDAI_KONA_AOL_LDA) ||
                                                           (param == HYUNDAI_NON_SCC_HEV_AOL_LDA) ||
                                                           (param == HYUNDAI_NON_SCC_EV_ALT_AOL_LDA) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL));

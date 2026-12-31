@@ -21,7 +21,7 @@ def native_template(tmp_path_factory, request):
   assert all(match is not None for match in matches)
   cases = ''.join(match[0] for match in matches if match is not None)
   main = (ROOT / 'panda/board/main.c').read_text()
-  warning = main[main.index('    bool warning_engaged ='):main.index('    if (is_car_safety_mode(current_safety_mode) && warning_engaged)')]
+  warning = main[main.index('    bool warning_engaged ='):main.index('    if (is_car_safety_mode(safety.current_safety_mode) && warning_engaged)')]
   health = (ROOT / 'panda/board/health.h').read_text()
   health = health[health.index('#define AOL_SAFETY_PROTOCOL_MAGIC'):health.index('} aol_safety_health_t;') + len('} aol_safety_health_t;')]
   cmsis = (ROOT / 'panda/board/stm32h7/inc/core_cm7.h').read_text()
@@ -63,12 +63,12 @@ void test_warning(void) {
  (void)warning_engaged;
 }
 // A supported policy callback may revoke controls on a host withdrawal.
-void test_host_withdrawal(uint8_t mask) { (void)mask; controls_allowed = false; }
+void test_host_withdrawal(uint8_t mask) { (void)mask; safety.controls_allowed = false; }
 void test_run(unsigned context) {
  init_tests();
  set_alternative_experience(32);
  if (set_safety_hooks(6, 3) != 0) abort();
- controls_allowed = true;
+ safety.controls_allowed = true;
  mpu_init();
  if (context == 0U) test_usb(0xd5, 0);
  else if (context == 1U) test_warning();
@@ -77,7 +77,7 @@ void test_run(unsigned context) {
    policy.host_request = test_host_withdrawal;
    aol_policy = &policy;
    test_usb(0xf5, 0);
- } else controls_allowed = false;
+ } else safety.controls_allowed = false;
  // The next normal safety entry detects any write outside the protected scope.
  mpu_safety_open();
  mpu_safety_close();
@@ -88,14 +88,12 @@ unsigned test_depth(void) { return critical_depth + mpu_safety_depth; }
   source = directory / 'mpu.c'
   source.write_text(code)
   linker = directory / 'safety.ld'
-  linker.write_text('''SECTIONS { .test_safety ALIGN(64) : {
+  linker.write_text('''SECTIONS { .test_safety ALIGN(4096) : {
 _ssafety = .;
-*(.data.controls_allowed .bss.controls_allowed)
-*(.data.current_safety_mode .bss.current_safety_mode)
-*(.data.current_safety_param .bss.current_safety_param)
 *(.data.current_hooks .bss.current_hooks)
 *(.data.current_safety_config .bss.current_safety_config)
-. = _ssafety + 64;
+*(.data.safety .bss.safety)
+. = _ssafety + 4096;
 } } INSERT BEFORE .data;
 ''')
   library = directory / 'mpu.so'

@@ -112,7 +112,7 @@ static bool hyundai_daw_fwd(const CANPacket_t *msg) {
   const uint32_t now = microsecond_timer_get();
   bool blocked = (msg->bus == 2U) && (msg->addr == 0x53EU) && (GET_LEN(msg) == 6U) && (hyundai_daw_addr == 0x53EU) &&
                  (hyundai_daw_len == 6U) && hyundai_daw_seen && hyundai_daw_sent &&
-                 !relay_malfunction && !safety_rx_checks_invalid &&
+                 !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
                  (safety_get_ts_elapsed(now, hyundai_daw_rx_ts) <= 100000U) &&
                  (safety_get_ts_elapsed(now, hyundai_daw_tx_ts) <= 100000U);
   if (blocked) {

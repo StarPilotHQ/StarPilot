@@ -37,7 +37,7 @@ static void subaru_stop_start_init(bool enabled, uint8_t gear_bus, bool state_ze
 static void subaru_stop_start_rx(const CANPacket_t *msg) {
   static const unsigned int SUBARU_STOP_START_INPUTS[] = {0x390U, 0x48U, 0x174U, 0x221U};
 
-  if (subaru_stop_start_enabled && (controls_allowed || lateral_controls_allowed() || vehicle_moving || gas_pressed || subaru_software_fault)) {
+  if (subaru_stop_start_enabled && (safety.controls_allowed || lateral_controls_allowed() || safety.vehicle_moving || safety.gas_pressed || subaru_software_fault)) {
     subaru_stop_start_done = true;
   }
   if (subaru_stop_start_enabled && !subaru_stop_start_done) {
@@ -73,8 +73,8 @@ static bool subaru_stop_start_tx(const CANPacket_t *msg) {
   const uint32_t now = microsecond_timer_get();
   bool allowed = subaru_stop_start_enabled && !subaru_stop_start_done &&
     (msg->addr == 0x390U) && (msg->bus == 1U) && (GET_LEN(msg) == 8U) &&
-    !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy() &&
-    !controls_allowed && !lateral_controls_allowed() && !vehicle_moving && !gas_pressed && !subaru_software_fault &&
+    !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy() &&
+    !safety.controls_allowed && !lateral_controls_allowed() && !safety.vehicle_moving && !safety.gas_pressed && !subaru_software_fault &&
     (safety_get_ts_elapsed(now, subaru_stop_start_start) >= 1000000U) &&
     (safety_get_ts_elapsed(now, subaru_stop_start_start) <= 10000000U) && (subaru_stop_start_count < 6U);
   for (int i = 0; i < 4; i++) {
