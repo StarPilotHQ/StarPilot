@@ -1,19 +1,19 @@
 # Raylib with display layers
 
-The comma 3 and 3X screen can use this Raylib in place of the one AGNOS installs. Only the comma's own UI loads it, and only when a layer is on. The comma four and every other program keep the AGNOS one.
+The comma 3 and 3X screen uses this Raylib in place of the one AGNOS installs. Only the comma's own UI loads it. The comma four and every other program keep the AGNOS one.
 
 - `smaller`: the UI is drawn at 1440x720 and the display enlarges it to the 2160x1080 panel. Text gets a little softer.
 - `camera`: the road camera is shown by the display on its own layer, under the UI, instead of being drawn by the CPU. Its colors are the closest the display's linear conversion gets to the CPU's.
 
 Neither has run on a real comma 3 or 3X yet, only on a simulated display. Both together save the most CPU time there.
 
-Both are on by default. **Faster Screen Drawing** in the Developer settings turns them off and on, after a device restart. If the screen can't be used, turn them off over SSH:
+Both are always on. If the screen can't be used, turn them off over SSH until the next update:
 
 ```bash
-echo -n 0 > /data/params/d/ScreenLayers && sudo reboot
+echo 'export STARPILOT_SCREEN_LAYERS=' >> /data/openpilot/launch_env.sh && sudo reboot
 ```
 
-Reboot rather than restarting only the UI: a killed UI can leave the display's layer settings changed, and only a UI that uses the layers undoes them. `STARPILOT_SCREEN_LAYERS` in the environment wins over the toggle and can name one layer (`smaller` or `camera`).
+Reboot rather than restarting only the UI: a killed UI can leave the display's layer settings changed, and only a UI that uses the layers undoes them. `STARPILOT_SCREEN_LAYERS` can also name one layer (`smaller` or `camera`).
 
 When the display refuses a layer, the UI goes back to drawing that part on the CPU and logs why. On branches where StarPort uses the display engine, it leaves the camera's layer alone while `camera` is on.
 

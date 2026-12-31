@@ -3,7 +3,6 @@
 import ctypes
 import errno
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -122,24 +121,3 @@ def test_colors_follow_the_scene_every_few_seconds(setup, monkeypatch):
   for now[0] in (0.0, 0.5, 1.0, screen_layers.REFIT_S + 0.1):
     layers.draw_camera(frame(), ROAD, DRAWN, CURVE, 256, True)
   assert len(fits) == 2
-
-
-def test_the_developer_toggle_is_the_3xs_and_saves_only_while_parked(tmp_path, monkeypatch):
-  from openpilot.selfdrive.ui.layouts.settings import developer
-  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
-  ui = SimpleNamespace(is_offroad=lambda: True, add_offroad_transition_callback=lambda _callback: None)
-  monkeypatch.setattr(developer, "ui_state", ui)
-  monkeypatch.setattr(developer, "toggle_item", lambda _title, initial_state, **_kwargs: MagicMock(state=initial_state))
-  monkeypatch.setattr(developer, "Scroller", MagicMock())
-  monkeypatch.setattr(developer, "button_item", MagicMock())
-  monkeypatch.setattr(developer, "ssh_key_item", MagicMock())
-  for device, shown in (("mici", False), ("tici", True), ("tizi", True)):
-    monkeypatch.setattr(developer, "HARDWARE", SimpleNamespace(get_device_type=lambda device=device: device))
-    layout = developer.DeveloperLayout()
-    layout._screen_layers_toggle.set_visible.assert_called_once_with(shown)
-    assert layout._screen_layers_toggle.state is True  # on until it is turned off
-  for parked, state, saved in ((True, False, False), (False, True, False), (True, True, True)):
-    ui.is_offroad = lambda parked=parked: parked
-    layout._on_screen_layers(state)
-    assert layout._params.get_bool(developer.SCREEN_KEY) is saved
-    layout._screen_layers_toggle.action_item.set_state.assert_called_with(saved)
