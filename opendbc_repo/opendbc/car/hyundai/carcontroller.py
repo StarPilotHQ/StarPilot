@@ -24,6 +24,8 @@ from opendbc.car import Bus, DT_CTRL, make_tester_present_msg, rate_limit, struc
 from opendbc.car.lateral import apply_driver_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai import hyundaicanfd, hyundaican
+from opendbc.car.hyundai.carnival_adrv import create_carnival_adrv_messages
+from opendbc.car.hyundai.generic_hda2_startup import carnival_replaces_adas
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.ray_pedal import create_ray_pedal_command, ray_pedal_gas, ray_pedal_enabled
 from opendbc.car.hyundai.ioniq6_longitudinal import Ioniq6LongitudinalPolicy
@@ -185,6 +187,7 @@ class CarController(CarControllerBase):
     self.torque_ev_lead_inputs = None
     self.torque_ev_floor_boot_ns = clock_boot_ns() if self.torque_ev_scc_enabled else 0
     self.adrv_template = None
+    self.carnival_replaces_adas = carnival_replaces_adas(CP)
     self.gv70_stock_fallback = False
     self.gv70_lead_inputs = None
     self.gv70_lead_enabled = gv70_lead_eligible(CP)
@@ -931,6 +934,11 @@ class CarController(CarControllerBase):
         can_sends.extend(long_sender.create_wind_adrv_keepalives(self.CAN, self.frame))
         can_sends.extend(long_sender.create_wind_parked_adrv_messages(
           self.CAN, self.frame, CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.standstill))
+      elif self.carnival_replaces_adas:
+        can_sends.extend(create_carnival_adrv_messages(
+          self.packer, self.CAN, self.frame,
+          parked=CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.standstill,
+          drive_gear=CS.out.gearShifter == structs.CarState.GearShifter.drive))
       elif lka_steering and not ev9_long:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,

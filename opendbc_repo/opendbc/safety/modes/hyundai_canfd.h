@@ -699,6 +699,7 @@ typedef struct {
   uint32_t tx_time;
 } NiroMirror;
 static NiroMirror niro_mirror;
+static bool hyundai_carnival_gas_long = false;
 
 static void hyundai_niro_mirror_rx(const CANPacket_t *msg) {
   if (niro_mirror.active && (msg->addr == 0x36AU) && (msg->bus == 1U) && (GET_LEN(msg) == 16U)) {
@@ -1921,6 +1922,54 @@ static bool hyundai_canfd_tx_hook_interceptor(const CANPacket_t *msg) {
   return result;
 }
 
+#ifdef ALLOW_DEBUG
+static bool hyundai_carnival_gas_tx(const CANPacket_t *msg) {
+  static const uint8_t body_100[21] = {0x00U, 0xFDU, 0xFFU, 0xE8U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x87U, 0x3BU, 0x00U, 0x00U, 0x00U, 0xFFU, 0xFFU, 0x00U, 0x08U, 0x00U, 0x00U, 0x00U};
+  static const uint8_t body_500[13] = {0U};
+  static const uint8_t body_161[29] = {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xC0U, 0xFFU, 0xF0U, 0xC0U, 0x03U, 0x00U, 0x00U, 0x40U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+  static const uint8_t body_162[29] = {0x26U, 0x00U, 0x00U, 0x00U, 0x00U, 0xC0U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+  static const uint8_t body_1e5[13] = {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x22U, 0x03U, 0x00U, 0x00U, 0x00U, 0x80U};
+  static const uint8_t body_38c[29] = {0xF7U, 0x9FU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+  const uint8_t *expected = NULL;
+  unsigned int body_len = 0U;
+  bool allowed = true;
+  if (msg->addr == 0x100U) {
+    expected = body_100;
+    body_len = sizeof(body_100);
+  } else if (msg->addr == 0x500U) {
+    expected = body_500;
+    body_len = sizeof(body_500);
+  } else if (msg->addr == 0x161U) {
+    expected = body_161;
+    body_len = sizeof(body_161);
+  } else if (msg->addr == 0x162U) {
+    expected = body_162;
+    body_len = sizeof(body_162);
+  } else if (msg->addr == 0x1E5U) {
+    expected = body_1e5;
+    body_len = sizeof(body_1e5);
+  } else if (msg->addr == 0x38CU) {
+    expected = body_38c;
+    body_len = sizeof(body_38c);
+  } else {
+  }
+  if (expected != NULL) {
+    const uint32_t xor_out = (body_len == 13U) ? (uint32_t)0x041DU : (uint32_t)0U;
+    allowed = !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy() &&
+              (GET_LEN(msg) == (body_len + 3U)) &&
+              (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ xor_out));
+    if ((msg->addr == 0x100U) || (msg->addr == 0x500U)) {
+      allowed = allowed && !safety.vehicle_moving;
+    }
+    for (unsigned int i = 0U; allowed && (i < body_len); i++) {
+      const bool drive_state = (msg->addr == 0x1E5U) && (i == 8U) && (msg->data[i + 3U] == 0x02U);
+      allowed = drive_state || (msg->data[i + 3U] == expected[i]);
+    }
+  }
+  return allowed;
+}
+#endif
+
 static bool hyundai_canfd_tx_hook_standard(const CANPacket_t *msg) {
 
   bool allowed;
@@ -1955,6 +2004,11 @@ static bool hyundai_canfd_tx_hook_standard(const CANPacket_t *msg) {
     allowed = hyundai_canfd_tx_hook_checked(msg);
   }
   }
+#ifdef ALLOW_DEBUG
+  if (hyundai_carnival_gas_long) {
+    allowed = allowed && hyundai_carnival_gas_tx(msg);
+  }
+#endif
   return allowed;
 }
 
@@ -2034,6 +2088,9 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   const bool carnival_hybrid_long_requested = (param == 0x20B6U) || (param == 0x28B6U);
   const bool sorento_mes_long = (param == 0x00B4U) || (param == 0x08B4U);
   const bool carnival_long_requested = (param == 0x20B4U) || (param == 0x28B4U) || carnival_hybrid_long_requested;
+#ifdef ALLOW_DEBUG
+  hyundai_carnival_gas_long = carnival_long_requested && !carnival_hybrid_long_requested;
+#endif
 
   if (hyundai_canfd_lkas_damping_100) {
     param &= (uint16_t)~8192U;
@@ -2550,6 +2607,22 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       if (safety_setup.hyundai_canfd_lka_steer_msg_alt) {
         SET_TX_MSGS(HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS, ret);
       }
+#ifdef ALLOW_DEBUG
+      if (hyundai_carnival_gas_long) {
+        static const CanMsg carnival_gas_long_tx_msgs[] = {
+          HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS_BODY
+          {0x100, 0, 24, .check_relay = false},
+          {0x500, 0, 16, .check_relay = false},
+          {0x100, 2, 24, .check_relay = false},
+          {0x500, 2, 16, .check_relay = false},
+          {0x161, 1, 32, .check_relay = false},
+          {0x162, 1, 32, .check_relay = false},
+          {0x1E5, 1, 16, .check_relay = false},
+          {0x38C, 1, 32, .check_relay = false},
+        };
+        SET_TX_MSGS(carnival_gas_long_tx_msgs, ret);
+      }
+#endif
     } else {
       // Longitudinal checks for LFA steering
       static const RxCheck hyundai_canfd_long_rx_checks[] = {
@@ -2979,6 +3052,9 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
 
 static safety_config hyundai_canfd_init(uint16_t supplied_param) {
   uint16_t raw_param = supplied_param;
+#ifdef ALLOW_DEBUG
+  hyundai_carnival_gas_long = false;
+#endif
   carnival_main.enabled = false;
   carnival_main.seen = false;
   carnival_main.neutral = false;

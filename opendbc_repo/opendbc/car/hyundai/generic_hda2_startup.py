@@ -2,7 +2,6 @@ from copy import deepcopy
 from typing import Any
 import time
 
-from opendbc.car import Bus
 from opendbc.car.structs import CarParams, CarState
 from opendbc.car.hyundai.canfd_stock_aol import GENERIC_HDA2_CARS as CARS, qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
@@ -68,13 +67,19 @@ def carnival_local_can(cp):
           any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and fw.fwVersion == camera for fw in cp.carFw))
 
 
+def carnival_replaces_adas(cp):
+  return cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and carnival_local_can(cp)
+
+
 class CarnivalLocalCan:
   # Factory A-CAN motion messages. The 32-byte E-CAN 0x500 is unrelated.
   streams = {0x100: (24, 50_000_000), 0x500: (16, 250_000_000)}
   replaced = frozenset((0x12A, 0x160, 0x1A0, 0x1DA, 0x1E0, 0x1EA, 0x200, 0x345))
+  muted = replaced | {0x161, 0x162, 0x1BA, 0x1E5, 0x38C}
 
-  def __init__(self, ack_ns=0, *, require_rear=False):
+  def __init__(self, ack_ns=0, *, require_rear=False, full_mute=False):
     self.require_rear = require_rear
+    self.full_mute = full_mute
     self.rear_counter = None
     self.rear_ns = 0
     self.ack_ns = ack_ns
@@ -104,6 +109,12 @@ class CarnivalLocalCan:
           idle = (len(data) == 32 and not data[8] & 0x70 and
                   int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data)))
           self.stock_scc_ns = stamp if idle and self.stock_scc_ns < stamp <= now_ns else 0
+        if self.ack_ns and self.full_mute:
+          if stamp > self.ack_ns and ((bus == 1 and addr in self.muted) or (bus == 0 and addr in self.streams)):
+            if self.conflict_addr is None:
+              self.conflict_addr = addr
+            self.conflict = True
+          continue
         if self.ack_ns and ((bus == 1 and addr in self.replaced) or (bus == 0 and addr == 0x51)):
           if self.conflict_addr is None:
             self.conflict_addr = addr
@@ -136,6 +147,8 @@ class CarnivalLocalCan:
           self.valid.pop(addr, None)
 
   def current(self, now_ns, *, split=False):
+    if self.ack_ns and self.full_mute:
+      return not self.conflict
     if self.require_rear and (not 0 < self.rear_ns <= now_ns or now_ns - self.rear_ns > 100_000_000):
       return False
     if not self.ack_ns and not (0 < self.stock_scc_ns <= now_ns and now_ns - self.stock_scc_ns <= 50_000_000):
@@ -191,6 +204,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
     self.stock_monitor = None
     self.carnival_failure = None
     self.sorento = sorento_mes_long(cp)
+    self.full_mute = carnival_replaces_adas(cp)
     self.carnival_can = CarnivalLocalCan(require_rear=self.sorento) if carnival_local_can(cp) else None
 
   def prepare(self, *, admission):
@@ -201,7 +215,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
 
   def communication_control_request(self):
     # Enable RX, disable normal TX only on the request network (E-CAN). Require a positive response.
-    return b'\x28\x01\xf1' if self.carnival_can is not None else super().communication_control_request()
+    return b'\x28\x01\xf1' if self.carnival_can is not None and not self.full_mute else super().communication_control_request()
 
   def sources_current(self, ci, now_ns):
     if not super().sources_current(ci, now_ns):
@@ -223,16 +237,11 @@ class GenericHDA2Startup(RadarHDA2Startup):
       return
     if self.outcome is not Outcome.PENDING or not local.ack_ns:
       return
-    # Gas KA4 loses its required 20 Hz rear warning source on a full mute.
-    # Detect two missed periods while still in diagnostic mode, before publishing ControlsReady.
     rear_lost = False
     if self.sorento:
       rear_lost = now_ns - max(local.ack_ns, local.rear_ns) > 100_000_000
-    elif self.cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and self.cp.deprecated.enableBsm:
-      rear_ns = self.ci.can_parsers[Bus.pt].ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"]
-      rear_lost = rear_ns > now_ns or now_ns - max(local.ack_ns, rear_ns) > 100_000_000
-    expired = next((addr for addr, (_, age) in local.streams.items()
-                    if now_ns - local.last.get(addr, (local.ack_ns, b''))[0] > age), None)
+    expired = None if self.full_mute else next((addr for addr, (_, age) in local.streams.items()
+                                               if now_ns - local.last.get(addr, (local.ack_ns, b''))[0] > age), None)
     if (rear_lost or local.conflict or local.frozen_addr is not None or expired is not None or
         not 0 <= now_ns - local.ack_ns <= 500_000_000 or
         (self.sorento and (state.accFaulted or state.cruiseState.enabled)) or
@@ -323,19 +332,23 @@ class GenericHDA2Startup(RadarHDA2Startup):
       if (not ci.CS.out.standstill or ci.CS.out.gearShifter != CarState.GearShifter.park or
           not local.current(now_ns) or (local.ack_ns and now_ns - local.ack_ns > 500_000_000)):
         return
+      # Cover one full period of the 5 Hz factory messages before replacing them.
+      if self.full_mute and local.ack_ns and now_ns - local.ack_ns < 250_000_000:
+        return
     selective_failed = False
     try:
       if local is None or not local.ack_ns:
         self.attempt_boot_ms = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
         success = self._disable(self.callbacks[0], self._send, bus=self.bus, addr=self.address,
                                 com_cont_req=self.communication_control_request())
-        selective_failed = local is not None and (not success or self.disable_response != 'positive_communication_control')
+        selective_failed = local is not None and (
+          not success or (not self.full_mute and self.disable_response != 'positive_communication_control'))
         if not success or not self.disable_attempted or selective_failed:
           raise RuntimeError('Ordinary HDA-II pending ECU disable was not sent successfully')
         if local is not None:
           # Stay in diagnostic mode until both stock streams advance after the ACK, with E-CAN quiet.
           self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-          self.carnival_can = CarnivalLocalCan(self.floor_ns, require_rear=self.sorento)
+          self.carnival_can = CarnivalLocalCan(self.floor_ns, require_rear=self.sorento, full_mute=self.full_mute)
           return
       self.outcome = Outcome.SENT_UNCONFIRMED
       self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
