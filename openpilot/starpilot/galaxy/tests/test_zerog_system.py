@@ -64,6 +64,35 @@ class TestSystemPackage(TestCase):
     row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
     return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
 
+  def test_vehicle_data_and_limit_edits_in_the_same_file(self):
+    from openpilot.starpilot.connect import provider
+    path = "opendbc_repo/opendbc/car/values.py"
+    original = source.git(self.repo, "rev-parse", self.base + ":" + path).decode().strip()
+    src = {"host": "github", "project": "owner/ZeroG", "commit": "a" * 40, "branch": "main"}
+    port = {"platforms": ["DODGE_INTREPID_2003"], "dashcam": False, "firmware": {}}
+
+    def stage(data):
+      files = [{"path": path, "size": len(data), "sha256": zg.digest(data)}]
+      row = zg.package(src, dict(json.loads(self.meta.read_bytes()), base=self.base, files=files, requires={path: original}, port=port))
+      item = dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+      with mock.patch.object(native, "run_child"):
+        native.stage(self.root, item, lambda *_: data, lambda: True)
+      return item
+
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=self.dir))
+    cloud = self.enterContext(mock.patch.object(provider, "configuration", return_value={"active": "comma", "selected": "comma"}))
+    old = stage(b"NAME = 'Updated'\n")
+    self.assertFalse(native.policy.required(old))
+    with self.assertRaisesRegex(ValueError, "Requires Konik"):
+      stage(b"STEER_MAX = 100\n")
+    self.assertTrue((self.root / "ports" / old["slot"]).is_dir())
+    cloud.return_value = {"active": "konik", "selected": "konik"}
+    changed = stage(b"STEER_MAX = 100\n")
+    self.assertEqual(native.policy.required(changed), "konik")
+    cloud.return_value = {"active": "comma", "selected": "comma"}
+    self.assertFalse(native.provider_ready(changed))
+    self.assertTrue(native.provider_ready(old))
+
   def test_new_controller_helper_and_worker_can_share_a_native_port(self):
     path = "openpilot/selfdrive/controls/lib/sample_helper.py"
     step = "extension/worker_sample.py"

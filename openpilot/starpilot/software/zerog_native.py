@@ -623,6 +623,9 @@ class _Build:
         with compat.checking(package, path=entry["path"] if name in self.diagnostics else name):
           validate_payload(name, data)
           policy.review(name, base, data)
+          if not policy.required(package) and policy.changes_limits(name, base, data):
+            package["outputLimits"] = True
+            require(provider_ready(package), PROVIDER_MESSAGE)
           if name == registry.SCHEMA:
             registry.number(package.get("port", {}).get("safetyMode"), base, data)
           if name == BOARD_MAIN and not package.get("port", {}).get("system"):
@@ -902,6 +905,10 @@ def activate(root):
   if safe_mode(root):
     return None
   state = read_state(root)
+  if any(i.get("requiredProvider") and i.get("port") for i in state["installed"]):
+    from openpilot.starpilot.galaxy.zerog import refresh_installed_providers
+    if refresh_installed_providers(root, state):
+      write_state(root, state)
   # The launcher runs before manager applies any pending provider change.
   blocked = [i for i in state["installed"] if i["enabled"] and not i.get("slot") and not provider_ready(i)]
   if blocked:

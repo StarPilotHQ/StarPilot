@@ -703,6 +703,49 @@ def confirm_release(payload, item, local):
     require(payload.get("risk") is True, "Acknowledge the startup risk of running this code.")
 
 
+PROVIDER_NOTICE = "Requires Konik instead of comma connect"
+
+
+def clear_inferred_provider(item, source):
+  # Older listings copied an inferred requirement into the install record. Only
+  # the original catalog entry can distinguish it from an author's requirement.
+  if (item.get("requiredProvider") != "konik" or PROVIDER_NOTICE not in item.get("changes", ()) or
+      not item.get("port") or policy.isolated(item) or item["source"] != source["id"]):
+    return False
+  for pkg in source["packages"]:
+    if pkg["id"] == item["id"] and pkg["manifest"] == item["manifest"] and "requiredProvider" not in pkg:
+      del item["requiredProvider"]
+      item["changes"].remove(PROVIDER_NOTICE)
+      return True
+  return False
+
+
+def refresh_installed_providers(root, state):
+  good = state.get("native", {}).get("good")
+  items = [*state["installed"], *(native.members(good) if good else [])]
+  pending = [i for i in items if i.get("requiredProvider") and PROVIDER_NOTICE in i.get("changes", ()) and not policy.isolated(i)]
+  if not pending:
+    return False
+  # Use only the local cache. A missing, corrupt or newer catalog proves nothing.
+  sources, _, _ = featured.load(root, {})
+  for key in state["sources"]:
+    if key == "default" or key.startswith("default-"):
+      continue
+    try:
+      source = load_catalog(root, key)
+      sources[source["id"]] = source
+    except featured.ERRORS:
+      continue
+  changed = False
+  for item in pending:
+    if source := sources.get(item["source"]):
+      try:
+        changed |= clear_inferred_provider(item, source)
+      except (KeyError, TypeError, AttributeError):
+        continue
+  return changed
+
+
 def listing(source, bundled, entries):
   # Merge public listings with manual sources. Only exact package approvals carry trust.
   sid = source["id"]
@@ -721,10 +764,6 @@ def listing(source, bundled, entries):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
       if pin["native"]["dashcam"]:
         pkg["changes"].append("Dashcam Mode only")
-    if policy.isolated(pkg):
-      pkg["requiredProvider"] = "konik"
-    if pkg.get("requiredProvider") and pkg["kind"] != "Source":
-      pkg["changes"] = [*pkg["changes"], "Requires Konik instead of comma connect"]
   return dict(source, packages=list(packages.values()))
 
 
@@ -1181,6 +1220,7 @@ class _Transaction:
         require(source["project"], "This source has been retired.")
         confirm_owner(payload, source, item["id"], item["commit"])
         confirm_release(payload, item, self.local)
+        clear_inferred_provider(item, source)
         require(native.provider_ready(item), native.PROVIDER_MESSAGE)
         check_inputs(item)
         self.approval = item
@@ -1202,7 +1242,8 @@ class _Transaction:
     elif self.action == "restore":
       require(self.local and payload.get("authorize") == payload["key"] and not self.state.get("native", {}).get("trial"),
               "Review the restore point and approve it directly from Galaxy.")
-      self.state["installed"] = history.restore(self.root, payload["key"], {s["id"] for s in self.sources if s["project"]}, self.vehicle)
+      sources = {s["id"]: s for s in self.sources if s["project"]}
+      self.state["installed"] = history.restore(self.root, payload["key"], sources, self.vehicle)
       self.message = "Restored modules and settings."
     elif self.action == "disableBlocked":
       self.blocked = compat.blocked(self.root, self.state)
@@ -1408,20 +1449,25 @@ class _Transaction:
         annotate(pkg, source["id"])
     for pkg in current:
       annotate(pkg, pkg["source"])
-    provider_revision = None
-    if self.local and not self.recovery:
-      affected = [i for i in [*current, *(p for s in self.sources for p in s["packages"])] if policy.isolated(i)]
-      if affected:
-        try:
-          from openpilot.starpilot.connect import provider
-          status = provider.status()
-          if status["active"] != "konik" and not status["restartRequired"]:
-            provider_revision = status["revision"]
-        except (OSError, KeyError, ValueError, TypeError):
-          pass
-        for package in affected:
-          package["requiredProvider"] = "konik"
-          package["providerRevision"] = provider_revision
+    # Derived requirements belong in the response, never in the installed manifest.
+    affected = []
+    for package in [*current, *(p for s in self.sources for p in s["packages"])]:
+      if policy.isolated(package):
+        affected.append(package)
+        package["requiredProvider"] = "konik"
+      if package.get("requiredProvider") and package["kind"] != "Source" and PROVIDER_NOTICE not in package["changes"]:
+        package["changes"] = [*package["changes"], PROVIDER_NOTICE]
+    if affected and self.local and not self.recovery:
+      provider_revision = None
+      try:
+        from openpilot.starpilot.connect import provider
+        status = provider.status()
+        if status["active"] != "konik" and not status["restartRequired"]:
+          provider_revision = status["revision"]
+      except (OSError, KeyError, ValueError, TypeError):
+        pass
+      for package in affected:
+        package["providerRevision"] = provider_revision
     return {"accent": self.state["active"].get("starboardAccent"), "safeMode": safe_mode(self.root), "native": native.summary(self.state),
             "revision": self.revision(), "storeDue": self.due, "featuredFailures": self.failed, "local": self.local,
             "history": history.summaries(self.root) if self.local and not self.recovery else [],

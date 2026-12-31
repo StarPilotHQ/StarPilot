@@ -14,9 +14,6 @@ PROTECTED = (
 RESERVED = re.compile(rb"driverMonitoring|driverStateV2|dmonitoring|driver_monitor|DriverStatus|faceDetected|awarenessStatus|" +
                       rb"ConnectProvider|STARPILOT_CLOUD|STARPILOT_ZEROG|[.]cloud-provider|/starpilot/connect|" +
                       rb"AthenadUploadQueue|networkMetered|AlwaysOnDM|DriverCamera|MonitoringMode|DriverDistracted", re.I)
-SCOPES = ("openpilot/selfdrive/controls/", "openpilot/selfdrive/car/", "openpilot/selfdrive/modeld/",
-          "openpilot/starpilot/car/", "openpilot/starpilot/aol/", "openpilot/starpilot/flm/",
-          "openpilot/starpilot/navigation/", "opendbc_repo/opendbc/car/", "opendbc_repo/opendbc/safety/", "panda/")
 RESTRICTED = "This package changes a protected StarPilot component."
 CONNECTION = "Use Wi-Fi, Ethernet, a personal SIM or phone tethering on your comma to download ZeroG models."
 
@@ -37,23 +34,58 @@ def review(path, original, proposed):
     raise ValueError(RESTRICTED)
 
 
+# Controllers and safety firmware can replace final output checks. Shared vehicle
+# definitions also contain unrelated data, so compare just the limit definitions.
+VEHICLE_CODE = ("opendbc_repo/opendbc/car/", "openpilot/starpilot/car/", "openpilot/selfdrive/car/",
+                "openpilot/starpilot/lateral/", "openpilot/starpilot/longitudinal/", "openpilot/selfdrive/controls/")
+LIMIT_NAME = re.compile(r"(?:[a-z0-9_]*_)?(?:steer_(?:max|delta_up|delta_down|driver_.*)|(?:steer_)?torque_(?:max|min)|" +
+                        r"(?:max|min)_(?:steer|steer_torque|torque|accel)|accel_(?:max|min)|(?:steering|torque|accel)_limits)(?:_.*)?$", re.I)
+LIMIT_FUNCTIONS = {"get_pid_accel_limits", "apply_driver_steer_torque_limits", "apply_meas_steer_torque_limits"}
+
+
+def output_limits(path):
+  if path.startswith(("opendbc_repo/opendbc/safety/", "panda/")):
+    return True
+  if not path.startswith(VEHICLE_CODE):
+    return False
+  return (path.startswith("openpilot/selfdrive/controls/lib/latcontrol") or
+          path.endswith(("/controlsd.py", "/longcontrol.py", "/lateral_controller_factory.py", "carcontroller.py",
+                         "/starpilot_controller.py", "/lateral_controller.py", "/longitudinal_controller.py", "/lateral.py",
+                         "steering_limits.py", "torque_limits.py", "accel_limits.py", "longitudinal_limits.py", "/aol_policy.h")))
+
+
+def changes_limits(path, original, proposed):
+  if not path.startswith(VEHICLE_CODE) or not path.endswith(".py") or original == proposed:
+    return False
+  import ast
+
+  def definitions(data):
+    for node in ast.walk(ast.parse(data or b"")):
+      if isinstance(node, ast.FunctionDef) and node.name in LIMIT_FUNCTIONS:
+        yield ast.dump(node)
+      elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if any(LIMIT_NAME.fullmatch(t.id if isinstance(t, ast.Name) else t.attr) for target in targets
+               for t in ast.walk(target) if isinstance(t, (ast.Name, ast.Attribute)) and isinstance(t.ctx, ast.Store)):
+          yield ast.dump(node)
+
+  return list(definitions(original)) != list(definitions(proposed))
+
+
 def isolated(item):
   port = item.get("port", {})
   if not port:
     return False
-  ext = port.get("extension", {})
-  if port.get("firmware") or port.get("safetyMode") or "driving" in ext.get("access", ()):
-    return True
-  if (port.get("platforms") and not port.get("dashcam") and not port.get("radar") and not port.get("system")):
+  if port.get("firmware") or port.get("safetyMode") or item.get("outputLimits"):
     return True
   from openpilot.starpilot.software.zerog_extensions import BINDINGS
+  ext = port.get("extension", {})
   for key in (*port.get("targets", {}), *ext.get("bindings", {}), *(p for paths in ext.get("aliases", {}).values() for p in paths)):
-    name = BINDINGS.get(key, key).partition(":")[0].replace(".", "/") + ".py"
-    if name.startswith(("opendbc/", *SCOPES)):
+    module, _, method = BINDINGS.get(key, key).partition(":")
+    path = ("opendbc_repo/" if module.startswith("opendbc.") else "") + module.replace(".", "/") + ".py"
+    if output_limits(path) or (path.startswith(VEHICLE_CODE) and method.partition("@")[0].split(".")[-1] in LIMIT_FUNCTIONS):
       return True
-  return any(f["path"].startswith(SCOPES) and not (port.get("dashcam") and "/car/" in f["path"] and
-             f["path"].endswith(("/values.py", "/interface.py", "/carstate.py", "/fingerprints.py", "/__init__.py")))
-             for f in item.get("files", ()))
+  return any(output_limits(f["path"]) for f in item.get("files", ()))
 
 
 def required(item):

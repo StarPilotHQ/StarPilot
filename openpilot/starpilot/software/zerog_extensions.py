@@ -55,6 +55,15 @@ ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "locat
 ROOT_KEYS = {"version", "access", "views", "service", "workers", "bindings", "imports", "exports", "models", "sounds", "style", "aliases"}
 
 
+def driving_binding(target):
+  """Permission disclosure for the resolved target, independent of the upload provider."""
+  return BINDINGS.get(target, target).startswith((
+    "opendbc.car.", "openpilot.selfdrive.car.", "openpilot.selfdrive.controls.", "openpilot.selfdrive.modeld.",
+    "openpilot.starpilot.car.", "openpilot.starpilot.navigation.", "openpilot.starpilot.aol.", "openpilot.starpilot.flm.",
+    "openpilot.starpilot.lateral.", "openpilot.starpilot.longitudinal.", "openpilot.starpilot.curve_speed.",
+  ))
+
+
 def require(ok, why):
   if not ok:
     raise ValueError("ZeroG extension · " + why)
@@ -215,8 +224,7 @@ def validate(item, files):
       for path in [BINDINGS.get(key, key), *paths]:
         zerog_hooks.validate({"hooks": 2, "platforms": [], "dashcam": False, "firmware": {}, "targets": {path: handler}},
                              ["hooks.py"], item.get("settings", []))
-        if not path.startswith(("openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport.",
-                                "openpilot.system.webrtc.webrtcd:schedule_teardown")):
+        if driving_binding(path):
           needed.add("driving")
   exports = ext.get("exports", [])
   records(exports, 32, KEY, "Invalid library exports")
