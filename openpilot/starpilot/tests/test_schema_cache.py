@@ -250,6 +250,14 @@ class TestSchemaCache(unittest.TestCase):
       self.assertEqual(cache.event_service_fingerprint(original.schema, "selected"),
                        cache.event_service_fingerprint(changed.schema, "selected"))
 
+  def test_fingerprint_ignores_position_in_file(self):
+    original, moved = self.event_schema(), self.event_schema(extra_arm="# moves the types after it\n")
+    self.assertEqual(cache.schema_fingerprint(original.schema), cache.schema_fingerprint(moved.schema))
+
+  def test_fingerprint_matches_pycapnp_2_1(self):
+    # AGNOS 20 saves with 2.1.0; a different hash stops startup, so fix _node_bytes instead of updating it
+    self.assertEqual(cache.schema_fingerprint(self.event_schema().schema), "3d222d1456d0e42c0604087e3fd76319c7579a3be8491560eb02023bc5404c1e")
+
   def test_service_fingerprint_rejects_selected_or_wrapper_changes(self):
     original = self.event_schema()
     for options in ({"selected": "Int64"}, {"enum_name": "otherMeaning"}, {"valid_default": "false"},
