@@ -215,7 +215,8 @@ def validate(item, files):
       for path in [BINDINGS.get(key, key), *paths]:
         zerog_hooks.validate({"hooks": 2, "platforms": [], "dashcam": False, "firmware": {}, "targets": {path: handler}},
                              ["hooks.py"], item.get("settings", []))
-        if not path.startswith(("openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport.")):
+        if not path.startswith(("openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport.",
+                                "openpilot.system.webrtc.webrtcd:schedule_teardown")):
           needed.add("driving")
   exports = ext.get("exports", [])
   records(exports, 32, KEY, "Invalid library exports")

@@ -447,6 +447,17 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   assert not zg.native.provider_ready(item)
 
 
+def test_live_view_teardown_binding_does_not_require_konik():
+  from openpilot.starpilot.software import zerog_policy as policy
+  files = {"extension/hooks.py": b"def hold(next_call, settings, *args, **kwargs): pass"}
+  item = module(["python"], bindings={"openpilot.system.webrtc.webrtcd:schedule_teardown": "hold"})
+  package(item, files)
+  assert not policy.required(item)
+  item = module(["python"], bindings={"openpilot.system.webrtc.webrtcd:handle_get_stream": "hold"})
+  with pytest.raises(zg.Invalid, match="Declare access to driving"):
+    package(item, files)
+
+
 def test_offline_and_metered_service(tmp_path, monkeypatch):
   from openpilot.starpilot.software import zerog_policy as policy
   assert policy.unmetered(Obj(networkType="ethernet", networkMetered=False))
