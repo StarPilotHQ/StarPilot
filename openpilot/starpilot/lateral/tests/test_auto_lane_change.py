@@ -244,7 +244,7 @@ class TestAutoLaneChange(unittest.TestCase):
         frame.roadEdges[edge].y[8] = direction * 3.
         self.assertFalse(adjacent_lane_available(frame, direction, minimum))
 
-  def test_brief_interior_stripe_dip_only_pauses_an_established_countdown(self):
+  def test_brief_interior_stripe_dip_requires_an_established_countdown(self):
     for direction, inner, outer, edge in ((-1, 1, 0, 0), (1, 2, 3, 1)):
       frame = model()
       frame.roadEdges[edge] = line(direction * 9.5)
@@ -459,7 +459,7 @@ if __name__ == "__main__":
   unittest.main()
 
 
-def test_interior_marking_pause_preserves_only_qualified_time():
+def test_width_countdown_needs_a_fresh_marking_at_launch():
   from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
   from openpilot.starpilot.lateral.tests.test_lane_change_floor import state
 
@@ -474,6 +474,5 @@ def test_interior_marking_pause_preserves_only_qualified_time():
       helper.update(car, True, 0., engaged=True, auto_evidence=evidence == LaneEvidence.AVAILABLE,
                     marking_dip=evidence == LaneEvidence.MARKING_DIP)
       assert helper.lane_change_state == log.LaneChangeState.preLaneChange
-    for _ in range(2):
-      helper.update(car, True, 0., engaged=True, auto_evidence=True)
+    helper.update(car, True, 0., engaged=True, auto_evidence=True)
     assert helper.lane_change_state == (log.LaneChangeState.laneChangeStarting if gap == 3 else log.LaneChangeState.preLaneChange)

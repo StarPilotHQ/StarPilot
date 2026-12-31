@@ -53,7 +53,7 @@ def drive(monkeypatch, tmp_path):
   monkeypatch.setattr(route_intent, '_declined', [None])
 
   def run(*, auto, switch=True, side=1, distance=277., v=27., kind='off ramp', modifier='slightRight', divided=False, width=3.7,
-          nudge=None, steer_away=None, blind_spot=None, unmarked=None, turning=None, seconds=8.):
+          nudge=None, steer_away=None, blind_spot=None, unmarked=None, turning=None, seconds=8., accel=0., braking=False):
     """The first lane change desire handed to the model, as (time, desire), and how long it was asked for."""
     params = Params(str(tmp_path))
     params.put_bool('NavAutoDrive', switch, block=True)
@@ -63,8 +63,8 @@ def drive(monkeypatch, tmp_path):
     policy = LaneChangePolicy(auto_lane_change=auto, auto_delay_s=.2)
     helper = DesireHelper(policy)
     monkeypatch.setattr(lane_change, 'divided_road', lambda sm, now: divided)
-    cs = NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=v, aEgo=0., standstill=False, leftBlindspot=False, rightBlindspot=False,
-            gasPressed=False, brakePressed=False, steeringDisengage=False, steeringAngleDeg=0.)
+    cs = NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=v, aEgo=accel, standstill=False, leftBlindspot=False, rightBlindspot=False,
+            gasPressed=False, brakePressed=braking, steeringDisengage=False, steeringAngleDeg=0.)
     step = NS(maneuverType=kind, maneuverModifier=modifier, text='')
     nav = NS(enabled=True, controlValid=True, status='guiding', sessionId='s', revision='1', startedMonoTime=START, instruction=step, version=2)
     plan = NS(shouldStop=False, speeds=[v])
@@ -100,7 +100,8 @@ def drive(monkeypatch, tmp_path):
                        'auto_vehicle_capable': True, 'lane_change_available': True, 'turn_supported': True, 'experimental_nav': switch, 'nav_inputs': None,
                        'is_rhd': False, 'lane_change_prob': .9 if asked and t - asked[0][0] < 3. else 0., 'LaneEvidence': LaneEvidence,
                        'auto_evidence': auto_lane_change.auto_evidence, 'auto_trigger_engaged': auto_lane_change.auto_trigger_engaged,
-                       'forecast_turn': signal_turn.forecast_turn,
+                       'forecast_turn': signal_turn.forecast_turn, 'divided_road': lane_change.divided_road,
+                       'marked_lane': lane_change.marked_lane,
                        'slowing_signal': signal_turn.slowing_signal, 'oncoming_side': route_intent.oncoming_side,
                        'matching_turn_signal': route_intent.matching_turn_signal, 'route_turn_signal': route_intent.route_turn_signal})
     return asked[0] if asked else None, round(len(asked) * .05, 2)
@@ -149,3 +150,13 @@ def test_the_route_does_not_change_when_either_style_starts(drive, distance):
     assert drive(auto=False, nudge=(1.5, 2.), **road) == ((1.55, D.laneChangeRight), 3.05)
     assert drive(auto=True, **road) == ((1.25, D.laneChangeRight), 3.05)
     assert drive(auto=True, turning=(0., 9.), **road)[0] is None
+
+
+def test_deceleration_alone_does_not_block_a_confirmed_same_direction_lane(drive):
+  road = {'auto': True, 'switch': False, 'side': -1, 'v': 12., 'accel': -.8}
+  assert drive(**road, divided=True)[0] == (1.25, D.laneChangeLeft)
+  assert drive(**road, divided=False)[0] is None
+  assert drive(**road, divided=True, braking=True)[0] is None
+  assert drive(**road, divided=True, unmarked=(0., 9.))[0] is None
+  assert drive(**road, divided=True, blind_spot=(0., 9.))[0] is None
+  assert drive(**road, divided=True, width=2.5)[0] is None

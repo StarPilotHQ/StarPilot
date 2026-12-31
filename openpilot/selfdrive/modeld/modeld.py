@@ -66,7 +66,7 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, oncoming_side, route_turn_signal
-from openpilot.starpilot.navigation.lane_change import select_desire
+from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn
@@ -579,7 +579,7 @@ def main(demo=False):
   personality_services = ["selfdriveState", "slcState"] if any(
     getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan",
+                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", "mapdOut",
                   *dict.fromkeys(road_context_services + personality_services)])
 
   publish_state = PublishState()
@@ -853,7 +853,10 @@ def main(demo=False):
       if turn_ahead:
         evidence = LaneEvidence.UNAVAILABLE
       oncoming = oncoming_side(is_rhd)
-      if (evidence != LaneEvidence.UNAVAILABLE and direction == oncoming and slowing_signal(car_state)):
+      # Deceleration alone does not imply a turn on a confirmed one-way multilane road.
+      if (evidence != LaneEvidence.UNAVAILABLE and direction == oncoming and slowing_signal(car_state) and
+          (car_state.brakePressed or not divided_road(sm, boot_now_ns) or
+           not marked_lane(modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m))):
         evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,

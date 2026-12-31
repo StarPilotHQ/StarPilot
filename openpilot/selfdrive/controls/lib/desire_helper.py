@@ -160,15 +160,18 @@ class DesireHelper:
           self.pre_lane_change_timer = 0.0
         delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
         # Keep signal-only progress separate from navigation and the width-dip allowance.
-        # A weak marking can pause the timer, but launch still needs full evidence.
+        # Count elapsed time while the lane still meets the width requirement.
+        # A fading stripe cannot start a maneuver, even after the delay expires.
         if auto_allowed and one_blinker and not nav_request and (tracking_lane or auto_evidence):
           self.tracking_time += DT_MDL
           self.marking_gap = 0.
-        elif auto_allowed and marking_dip and self.marking_gap + DT_MDL <= MAX_MARKING_GAP:
+        elif (auto_allowed and one_blinker and not nav_request and marking_dip and
+              self.tracking_time > 0. and self.marking_gap + DT_MDL <= MAX_MARKING_GAP):
+          self.tracking_time += DT_MDL
           self.marking_gap += DT_MDL
         else:
           self.tracking_time = self.marking_gap = 0.
-        tracked = self.tracking_time >= max(delay, .5)
+        tracked = self.tracking_time >= delay and not nav_request
         auto_ready = auto_allowed and auto_evidence and (self.pre_lane_change_timer >= delay or tracked)
         self.auto_status = self.status(carstate, self.lane_change_direction, automatic, engaged, auto_evidence or pause_for_width)
 

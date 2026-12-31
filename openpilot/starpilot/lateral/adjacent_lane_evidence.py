@@ -73,7 +73,7 @@ def adjacent_lane_evidence(model, direction: int, minimum_width_m: float, *, tra
       # Uncertain markings never authorize a change.
       minimum = max(3., minimum_width_m)
       # Between lanes the road edge is farther away than at a curb. Brief dips in
-      # the outer stripe can pause an established countdown, never advance it.
+      # the outer stripe can keep an established countdown, never start a change.
       if (tracking and model.laneLineStds[outer] <= .35 and
           width >= minimum and all(minimum <= lane_distances[i] <= 4.572 and abs(lane_distances[i] - width) <= .3 and
                                    edge_distances[i] - lane_distances[i] > 1.5 for i in (0, 8, 12))):
