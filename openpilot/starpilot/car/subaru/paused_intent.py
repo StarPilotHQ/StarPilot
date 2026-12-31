@@ -372,9 +372,30 @@ class StoppedCanPause:
   producer: str
   inventory: tuple
   counter: int
+  native_ns: int
   last_invalid: int = 0
   saw_error: bool = False
   recovered: bool = False
+
+
+def _waiting_for_stopped_poll(sm, cp, prior, axis, now_ns):
+  # Card can run just before the replacement OFF poll. Keep only the paused indication.
+  if (prior is None or not prior.recovered or not prior.saw_error or
+      not sm.seen['aolSafetyWire'] or not sm.valid['aolSafetyWire'] or not sm.alive['aolSafetyWire'] or
+      sm.logMonoTime['aolSafetyWire'] != prior.native_ns or
+      not 0 < now_ns - (prior.native_ns + SAFETY_MAX_AGE_NS) <= AXIS_MAX_AGE_NS or
+      not sm.valid['aolAxisState'] or str(axis.mode) != 'off' or str(axis.faultReason) != 'none' or
+      not axis.nativeAcknowledged or axis.sourceCarStateMonoTime <= prior.last_invalid or
+      axis.faultEventMonoTime != sm.logMonoTime['onroadEvents'] or
+      not sm.seen['pandaStates'] or not sm.valid['pandaStates'] or not sm.alive['pandaStates'] or
+      not prior.native_ns < sm.logMonoTime['pandaStates'] <= now_ns or
+      now_ns - sm.logMonoTime['pandaStates'] > SAFETY_MAX_AGE_NS or len(sm['pandaStates']) != 1):
+    return False
+  panda = sm['pandaStates'][0]
+  config = cp.safetyConfigs[0]
+  return bool(panda.safetyModel == config.safetyModel and panda.safetyParam == config.safetyParam and
+              panda.alternativeExperience == cp.alternativeExperience and not panda.controlsAllowed and
+              not panda.safetyRxChecksInvalid and not panda.heartbeatLost and not panda.faults)
 
 
 def observe_stopped_can(card, state, now_ns, *, fault_active, veto):
@@ -406,14 +427,18 @@ def observe_stopped_can(card, state, now_ns, *, fault_active, veto):
           for e in sm['onroadEvents'])):
     return
   native = _configured_transport_native(sm, cp, session, now_ns)
-  if not native_off(native):
+  if native_off(native):
+    inventory = native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)
+  elif (native is None and not events and state.canValid and not intent.allowed_latch and
+        not fault_active and not intent._fault_inhibit and _waiting_for_stopped_poll(sm, cp, prior, axis, now_ns)):
+    inventory = prior.inventory
+  else:
     return
-  inventory = native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)
   pt = card.CI.can_parsers[Bus.pt]
   samples = pt.vl_all['CruiseControl']
   counter = int(pt.vl['CruiseControl']['COUNTER'])
   reason = str(axis.faultReason)
-  healthy = (state.canValid and not events and not fault_active and not intent._fault_inhibit and
+  healthy = (native is not None and state.canValid and not events and not fault_active and not intent._fault_inhibit and
              not feedback.failed and feedback.healthy_feedback_ns == now_ns and feedback.session == session and
              feedback.healthy_inventory == inventory and sm.valid['aolAxisState'] and reason == 'none' and
              axis.nativeAcknowledged and str(axis.mode) == 'off' and axis.intentProducerSessionId == producer and
@@ -421,7 +446,7 @@ def observe_stopped_can(card, state, now_ns, *, fault_active, veto):
              now_ns - axis.sourceCarStateMonoTime <= AXIS_MAX_AGE_NS)
   if intent.allowed_latch:
     if healthy and feedback.ever_lateral_active:
-      intent._stopped_can = StoppedCanPause(now_ns, session, producer, inventory, counter)
+      intent._stopped_can = StoppedCanPause(now_ns, session, producer, inventory, counter, native.observedMonoTime)
     return
   if (prior is None or (session, producer, inventory) != (prior.session, prior.producer, prior.inventory) or
       not 0 < now_ns - prior.stamp <= 2 * SAFETY_MAX_AGE_NS or
@@ -430,6 +455,10 @@ def observe_stopped_can(card, state, now_ns, *, fault_active, veto):
       (reason != 'critical' and not sm.valid['aolAxisState']) or
       not all(samples['Cruise_On']) or any(samples['Cruise_Activated'])):
     return
+  if native is not None:
+    if native.observedMonoTime < prior.native_ns:
+      return
+    prior.native_ns = native.observedMonoTime
   # Never infer a continuous MAIN signal across missing cruise frames.
   for value in samples['COUNTER']:
     if value != (prior.counter + 1) % 16:

@@ -223,8 +223,10 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           values['Throttle']['Throttle_Pedal'] = 100
         omit = ()
         # Drop a parser-only source. Required Panda RX, leases and counters stay live.
-        restore = 207 if crank == 'long' else 186
-        if crank and 160 <= elapsed < restore:
+        dropped_poll = crank in ('gap', 'expired')
+        invalid_start = 181 if dropped_poll else 184
+        restore = 207 if crank == 'long' else 190 if dropped_poll else 186
+        if crank and invalid_start - 24 <= elapsed < restore:
           omit = ((Bus.pt, 'Brake_Pressure_L_R'),)
         incoming = stream.frames(values, tick=tick, omit=omit)
         if source_outage:
@@ -336,7 +338,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         assert cs.brakePressed == brake and cs.gearShifter == expected_gear, (tick, gear, cs.gearShifter, expected_gear)
         if tick >= 10:
           assert safety.safety_config_valid() and not (crank and cs.canTimeout)
-          assert cs.canValid == (not crank or not 184 <= elapsed < restore), (elapsed, cs.canValid)
+          assert cs.canValid == (not crank or not invalid_start <= elapsed < restore), (elapsed, cs.canValid)
         if hard_stop_receipt and not host_first_stop:
           _assert_hard_stop_fault_guards(card, cs, now + 2000)
         # Deliver each genuine10Hz native receipt once; do not refresh receive time/frequency from a cached snapshot.
@@ -347,7 +349,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           with patch('openpilot.selfdrive.controls.controlsd.time.monotonic_ns', return_value=now + 2000):
             expired, _ = controls.state_control()
           assert not expired.latActive and not expired.longActive
-        if crank == 'brief' and 187 <= elapsed < 197:
+        if crank in ('brief', 'gap', 'expired') and 187 <= elapsed < 197:
           motion = messaging.new_message('deviceMotion', valid=True, logMonoTime=now)
           motion.deviceMotion.posenetOK = True
           motion.deviceMotion.inputsOK = False
@@ -365,6 +367,9 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         order = None
         if aol and tick % 10 == 0:
           receipt, order = pandad.step(driven, published, now)
+        # A missing status publication must not refresh the prior native OFF receipt.
+        if (dropped_poll and elapsed == 190) or (crank == 'expired' and elapsed == 200):
+          receipt = None
         feed_perception_only(controls, now, elapsed, enabled=sd.enabled, active=sd.active)
         if angle_continuation and tick < 90:
           import math
@@ -518,19 +523,24 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           assert card.aol_card_intent.allowed_latch, ('SUBARU_STOPPED_FEEDBACK_GAP_CLEARED', row)
           assert not command.latActive and not command.longActive and row['permission'] == 0, row
           assert row['fault'] == 'none' and 'controlsMismatch' not in row['events'], row
-        if crank and elapsed >= 184 and stopped:
+        if crank and elapsed >= invalid_start and stopped:
           assert not row['lat'] and not row['long'] and row['permission'] == 0, row
           assert all(not frame['request'] and frame['output'] == 0 for frame in row['steering']), row
           if not cs.canValid:
             assert not row['intent'] and not row['armed'] and not row['cardLatch'], row
             assert 'canError' in row['events'] and row['fault'] == 'critical', row
-          if crank != 'brief':
+          if crank == 'expired' and elapsed == 205:
+            assert not row['armed'] and not row['intent'] and not row['cardLatch'], row
+            return
+          if crank not in ('brief', 'gap'):
             assert not row['cardLatch'] and not row['intent'], row
             if elapsed == 220:
               assert not row['armed'] and cs.canValid, row
               return
-          elif elapsed < 198:
+          elif elapsed < (201 if crank == 'gap' else 198):
             assert not row['cardLatch'] and not row['intent'], row
+            if elapsed == 200:
+              assert row['armed'] and order['plan'] == (1, 0, 1), row
             if elapsed == 190:
               assert 'locationdTemporaryError' in row['events'] and row['fault'] == 'availabilityPause', row
               assert row['armed'] and order['heartbeat'] and order['plan'] == (1, 0, 1), row
@@ -961,7 +971,7 @@ def test_actual_crosstrek_eps_across_panda_poll(subaru_native_pair, tmp_path, de
     paddle_eps=4, eps_delay=delay, eps_lag=lag, preferences={'SubaruSNG': True})
 
 
-@pytest.mark.parametrize('crank', ['brief', 'long', 'release', 'missing_main', 'main_off'])
+@pytest.mark.parametrize('crank', ['brief', 'gap', 'expired', 'long', 'release', 'missing_main', 'main_off'])
 def test_actual_braked_can_interruption(subaru_native_pair, tmp_path, crank):
   test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
     CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, preferences={'SubaruSNG': True},
