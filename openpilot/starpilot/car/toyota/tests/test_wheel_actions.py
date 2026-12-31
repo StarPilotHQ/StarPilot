@@ -37,9 +37,9 @@ class ToyotaButtons:
     self.packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
     self.tick = 0
 
-  def sample(self, lda=0):
+  def sample(self, lda=0, toggle=0, unavailable=0):
     self.tick += 1
-    frame = self.packer.make_can_msg('LKAS_HUD', 2, {'LDA_ON_MESSAGE': lda})
+    frame = self.packer.make_can_msg('LKAS_HUD', 2, {'LDA_ON_MESSAGE': lda, 'SET_ME_X02': toggle, 'LDA_UNAVAILABLE': unavailable})
     self.parsers[Bus.cam].update([(self.tick * 10_000_000, [frame])])
     result = self.state.update(self.parsers)
     # Isolated edge bench: transport health is a synthetic premise here.
@@ -86,6 +86,32 @@ def test_factory_settings_allow_auxiliary_lkas_hide_unreported_cancel_and_keep_c
   assert params.get(KEY) == 8
   assert not wheel.apply(FeatureSettingsRequest(row.key, b'8', 'Toggle AOL', capability=row.capability))
   assert not wheel.apply(FeatureSettingsRequest('wheel:CancelButtonControl', None, 'Bookmark', capability=row.capability))
+
+
+def lkas_presses(state):
+  events = [event.pressed for event in state.buttonEvents if event.type == TYPE.lkas]
+  assert events in ([], [True, False])
+  return len(events) // 2
+
+
+@pytest.mark.parametrize('start', (0, 0x10))
+def test_each_lkas_toggle_is_one_press_without_the_lda_message(start):
+  parser, other = ToyotaButtons(factory()), start ^ 0x10
+  assert not lkas_presses(parser.state.update(parser.parsers))  # nothing received yet
+  # The camera keeps the bit across drives, so its first value is not a press.
+  assert [lkas_presses(parser.sample(toggle=t, unavailable=1)) for t in (start, start, other, other, start, other)] == [0, 0, 1, 0, 1, 1]
+
+
+def test_lda_message_after_a_toggle_is_not_a_second_press():
+  parser = ToyotaButtons(factory())
+  parser.sample()  # the parser starts reading LKAS_HUD after the first update
+  assert [lkas_presses(parser.sample(lda, toggle)) for lda, toggle in
+          ((0, 0), (0, 0x10), (1, 0x10), (1, 0), (2, 0), (0, 0))] == [0, 1, 0, 1, 0, 0]
+
+
+def test_lda_message_still_works_when_the_bit_never_toggles():
+  parser = ToyotaButtons(factory())
+  assert [lkas_presses(parser.sample(lda)) for lda in (0, 1, 1, 2, 0)] == [0, 1, 0, 1, 0]
 
 
 @pytest.mark.parametrize('code', (1, 6, 8))
