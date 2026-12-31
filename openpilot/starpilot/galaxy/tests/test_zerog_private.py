@@ -19,7 +19,7 @@ def test_private_install(tmp_path, host, project):
   branch = api + ("/branches/" if github else "/repository/branches/") + "test%2Fone"
   auth = {"Authorization": "Bearer " + SECRET} if github else {"PRIVATE-TOKEN": SECRET}
   theme = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
-  module = {"id": "test", "author": "Test", "name": "Test", "description": "Test", "version": "1.0.0",
+  module = {"id": "test", "experimental": False, "author": "Test", "name": "Test", "description": "Test", "version": "1.0.0",
             "files": [{"path": "theme.json", "size": len(theme), "sha256": zg.digest(theme)}]}
   files = {"zerog.json": zg.encode({"format": 1, "name": "Test", "modules": [module]}), "modules/test/files/theme.json": theme}
   calls = []

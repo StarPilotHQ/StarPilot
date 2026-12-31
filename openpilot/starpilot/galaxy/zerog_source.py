@@ -213,7 +213,7 @@ def relocated_paths(repo, base, target, paths):
   return result
 
 
-def export(repo, base, tip, output, *, runtime_only=False):
+def export(repo, base, tip, output, *, experimental, runtime_only=False):
   base, tip = revision(repo, base), revision(repo, tip)
   paths = {p for p in changed(repo, base, tip) if not generated(p)}
   excluded = sorted(p for p in paths if runtime_only and development_file(p))
@@ -237,7 +237,9 @@ def export(repo, base, tip, output, *, runtime_only=False):
       raise ValueError(f"Unsupported module file {p}")
     files.append((p, git(repo, "show", tip + ":" + p), row.startswith(b"100755")))
   name = git(repo, "log", "--no-walk", "--format=%s", tip).decode().strip()
-  metadata = {"id": output.name, "name": name[:96], "version": "0.1.0", "description": name[:600], "base": base, "revision": tip,
+  if type(experimental) is not bool:
+    raise ValueError("Set experimental to true or false")
+  metadata = {"experimental": experimental, "id": output.name, "name": name[:96], "version": "0.1.0", "description": name[:600], "base": base, "revision": tip,
               "author": git(repo, "log", "--no-walk", "--format=%an", tip).decode().strip(), "deleted": deleted}
   if requires:
     metadata["requires"] = requires
@@ -392,6 +394,8 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "discord", "issues", "settings",
                      "channel", "experimental", "requiredProvider", "depends", "conflicts"}):
     raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
+  if type(spec.get("experimental")) is not bool:
+    raise ValueError("Set experimental to true or false in the package metadata")
   if type(spec.get("issues", False)) is not bool:
     raise ValueError("Set issues to true if the project accepts bug reports")
   if "discord" in spec and not (isinstance(spec["discord"], str) and re.fullmatch(zg.DISCORD, spec["discord"])):
@@ -427,7 +431,6 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       raise ValueError("An installable port cannot delete release files")
     if safety_mode is not None and (not system or not profiles):
       raise ValueError("Use --safety-mode with --system and --profile")
-    spec.setdefault("experimental", True)
     spec.update(base=target, requires={})
     entries = []
     for path in paths:
@@ -518,6 +521,7 @@ def main():
   create.add_argument("base")
   create.add_argument("revision")
   create.add_argument("output", type=Path)
+  create.add_argument("--experimental", choices=("true", "false"), required=True)
   create.add_argument("--runtime-only", action="store_true", help="List tests and diagnostic tools separately and leave them in the source repo")
   for action in ("compose", "stage", "build"):
     command = commands.add_parser(action)
@@ -542,7 +546,7 @@ def main():
   args = parser.parse_args()
   try:
     if args.action == "export":
-      result = export(args.repo, args.base, args.revision, args.output, runtime_only=args.runtime_only)
+      result = export(args.repo, args.base, args.revision, args.output, experimental=args.experimental == "true", runtime_only=args.runtime_only)
     elif args.action == "pack-port":
       result = pack_port(args.repo, args.modules, args.output, args.metadata, args.platform, args.dashcam, args.profile,
                          system=args.system, safety_mode=args.safety_mode)

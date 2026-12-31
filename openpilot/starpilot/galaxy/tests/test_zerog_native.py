@@ -131,7 +131,7 @@ class TestNativePorts(TestCase):
 
   def test_trusted_catalog_is_automatic_and_filters_sibling_packages(self):
     second = {"host": "gitlab", "project": "someone/examples", "branch": "main", "commit": "2" * 40}
-    sample = {"id": "demo", "version": "1.0.0", "author": "Example", "name": "Demo", "description": "Demo",
+    sample = {"id": "demo", "experimental": False, "version": "1.0.0", "author": "Example", "name": "Demo", "description": "Demo",
               "files": [{"path": "theme.json", "size": 1, "sha256": "1" * 64}]}
     second["packages"] = {"demo": {"version": "1.0.0", "sha256": zg.digest(zg.encode(sample))}}
     def fetch(*_):

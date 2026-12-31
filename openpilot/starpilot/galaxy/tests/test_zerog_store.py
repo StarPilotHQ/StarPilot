@@ -19,7 +19,7 @@ class TestZeroGStore(TestCase):
     self.fetch = self.enterContext(mock.patch.object(store, "download"))
     self.directory = self.enterContext(mock.patch.object(store, "resource", side_effect=OSError("No public directory")))
     self.theme = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
-    self.pkg = {"id": "sample", "name": "Sample", "version": "1.0.0", "author": "Test", "description": "Test",
+    self.pkg = {"id": "sample", "experimental": False, "name": "Sample", "version": "1.0.0", "author": "Test", "description": "Test",
                 "files": [{"path": "theme.json", "size": len(self.theme), "sha256": zg.digest(self.theme)}]}
     self.source = {"host": "gitlab", "project": "someone/ZeroG", "commit": "2" * 40, "branch": "main"}
     self.sid = trust.key("gitlab", "someone/ZeroG", "main")
@@ -221,6 +221,34 @@ class TestZeroGStore(TestCase):
     for contact in (None, [], "@handle", "dev..name", "x", "z" * 33, "https://invalid", "<@123>"):
       selected["discord"]["sample"] = contact
       self.assertNotIn("discord", zg.parse_catalog(self.source.copy(), selected)["packages"][0])
+
+  def test_experimental_declaration_is_required_and_preserves_starter_approvals(self):
+    item = self.pkg.copy()
+    item.pop("experimental")
+    index = {"name": "Test", "format": 1, "modules": [item]}
+    row = dict(self.source, index=index, pictures={})
+    with self.assertRaisesRegex(zg.Invalid, "experimental"):
+      store.parse_source(row)
+    sha = zg.digest(zg.encode(item))
+    pin = {"version": item["version"], "sha256": sha, "experimental": False}
+    entries = [dict(self.source, packages={"sample": pin})]
+    with mock.patch.object(trust, "pins", return_value=entries):
+      pkg, = store.parse_source(row)["packages"]
+      self.assertIs(pkg["experimental"], False)
+      self.assertEqual(pkg["manifest"], sha)
+      compiled = trust.compile_catalog(entries, lambda *_: zg.encode(index))
+      self.assertEqual(compiled[self.sid]["packages"], [pkg])
+      with self.assertRaisesRegex(zg.Invalid, "experimental"):
+        store.parse_source(dict(row, index=dict(index, modules=[dict(item, name="Changed")])))
+    selected = featured.selected_index(dict(index, experimental={"sample": False}), {"sample"})
+    pkg, = zg.parse_catalog(self.source.copy(), selected)["packages"]
+    self.assertIs(pkg["experimental"], False)
+    self.assertEqual(pkg["manifest"], sha)
+    for bad in (True, "false", 0, None):
+      with self.assertRaisesRegex(zg.Invalid, "experimental"):
+        zg.parse_catalog(self.source.copy(), dict(selected, experimental={"sample": bad}))
+    with self.assertRaisesRegex(zg.Invalid, "Conflicting experimental"):
+      zg.parse_catalog(self.source.copy(), dict(selected, modules=[self.pkg]))
 
   def test_whitelist_syntax(self):
     self.feature(["someone/ZeroG", "gitlab:group/team/ports@beta"],

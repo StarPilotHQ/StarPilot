@@ -29,7 +29,7 @@ class TestZeroG(TestCase):
     self.data["vehicle.json"] = zg.encode({"make": "Dodge", "model": "Intrepid", "year": 2003, "mode": "dashcam"})
     self.data["theme.json"] = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
     self.data["branch"] = zg.encode({"commit": {"sha": "1" * 40}})
-    modules = [{"id": k, "author": "Example", "name": k, "description": "Example", "version": version, "files": f,
+    modules = [{"id": k, "author": "Example", "name": k, "description": "Example", "version": version, "experimental": False, "files": f,
                     "base": "2" * 40 if k == "source" else ""} for k, f in files.items()]
     self.data["zerog.json"] = zg.encode({"format": 1, "name": "Test", "modules": modules})
 
@@ -449,6 +449,16 @@ class TestZeroG(TestCase):
       zg.manage({"action": "reset", "revision": self.state["revision"]}, lambda: True, lambda: None, self.root,
                 selection=lambda: mock.Mock(platform=current["platform"], valid=True, readable=True))
     self.assertEqual(runtime.active(self.root)["vehicle.json"], current)
+
+  def test_experimental_is_required_and_strict(self):
+    item = zg.decode(self.data["zerog.json"])["modules"][0]
+    item.pop("experimental")
+    source = self.state["sources"][-1]
+    for invalid in (item, *(dict(item, experimental=value) for value in (None, "false", "true", 0, 1))):
+      with self.assertRaisesRegex(zg.Invalid, "experimental"):
+        zg.package(source, invalid)
+    for value in (True, False):
+      self.assertIs(zg.package(source, dict(item, experimental=value))["experimental"], value)
 
   def test_beta_and_experimental_need_explicit_consent(self):
     data = zg.decode(self.data["zerog.json"])

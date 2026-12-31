@@ -46,7 +46,7 @@ class TestSystemPackage(TestCase):
       file.write_text("changed\n")
     (self.layer / "module.json").write_text(json.dumps({"base": self.base}))
     self.meta = self.dir / "metadata"
-    self.meta.write_bytes(zg.encode({"id": "port", "name": "Port", "description": "Test", "author": "Test", "version": "1.0.0"}))
+    self.meta.write_bytes(zg.encode({"id": "port", "experimental": True, "name": "Port", "description": "Test", "author": "Test", "version": "1.0.0"}))
     self.out = self.dir / "port"
 
   def tearDown(self):
@@ -350,7 +350,7 @@ class TestSystemPackage(TestCase):
     tip = source.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                      "commit-tree", tree, "-p", self.base, "-m", "Test").decode().strip()
     (self.repo / self.name).write_text("original\n")
-    report = source.export(self.repo, self.base, tip, self.out, runtime_only=True)
+    report = source.export(self.repo, self.base, tip, self.out, experimental=False, runtime_only=True)
     self.assertEqual(report["developmentOnly"], [test])
     self.assertEqual((self.out / "files" / self.name).read_text(), "changed\n")
     self.assertFalse((self.out / "files" / test).exists())

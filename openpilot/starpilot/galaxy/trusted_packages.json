@@ -21,15 +21,18 @@
               "sha256": "f856cfaabfdd6e5c2c4773823b8327ac702fad528ca077dbbcb4c9cf408ac838"
             }
           }
-        }
+        },
+        "experimental": false
       },
       "sad-trombone": {
         "version": "1.0.2",
-        "sha256": "2338d27073336fe0ebd0d8e79c34a93e06f3e5eb0b217bc89c2b79087da27ed2"
+        "sha256": "2338d27073336fe0ebd0d8e79c34a93e06f3e5eb0b217bc89c2b79087da27ed2",
+        "experimental": false
       },
       "starboard": {
         "version": "1.0.0",
-        "sha256": "f53ef7bad3fc2a2a9d554ec234d46898088cea9a533dc5ff59f9aca457832539"
+        "sha256": "f53ef7bad3fc2a2a9d554ec234d46898088cea9a533dc5ff59f9aca457832539",
+        "experimental": false
       }
     }
   }

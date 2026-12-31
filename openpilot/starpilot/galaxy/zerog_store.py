@@ -74,7 +74,7 @@ def parse_source(row):
   source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": trust.key(host, project, branch)}
   if type(row.get("issuesEnabled")) is bool:
     source["issuesEnabled"] = row["issuesEnabled"]
-  source = zg.parse_catalog(source, row["index"])
+  source = zg.parse_catalog(source, trust.starter_index(source, row["index"]))
   for pkg in source["packages"]:
     images = row["pictures"].get(pkg["id"], [])
     zg.require(type(images) is list and len(images) == len(pkg["pictures"]))

@@ -35,6 +35,20 @@ def approval(item, entries=None):
   return None
 
 
+def starter_index(source, index):
+  """Supply the explicit decisions for previously approved, immutable starter releases."""
+  from openpilot.starpilot.galaxy import zerog as zg
+  if index.get("format") != 1 or "experimental" in index:
+    return index
+  declarations = {}
+  for item in index["modules"]:
+    if "experimental" not in item:
+      pin = approval(dict(item, source=source["id"], manifest=zg.digest(zg.encode(item))))
+      if pin and "experimental" in pin:
+        declarations[item["id"]] = pin["experimental"]
+  return dict(index, experimental=declarations) if declarations else index
+
+
 def compile_catalog(entries, get, *, online=False):
   from openpilot.starpilot.galaxy import zerog as zg
   result = {}
@@ -44,16 +58,20 @@ def compile_catalog(entries, get, *, online=False):
     zg.require(branch and sid not in result and re.fullmatch(zg.REV, row["commit"]), "Duplicate source or invalid pin")
     source = dict(host=host, project=project, branch=branch, commit=row["commit"], id=sid)
     index = zg.decode(get(zg.raw_url(source, "zerog.json"), 256 * 1024))
+    index = starter_index(source, index)
     selected = []
     level = 1
     for group in (index, *index.get("editions", [])):
       matches = [m for m in group["modules"] if m["id"] in row["packages"]]
       if matches:
-        zg.parse_group(source, {"format": group["format"], "modules": matches})
+        zg.parse_group(source, {"format": group["format"], "modules": matches}, index.get("experimental", {}))
         selected.extend(matches)
         level = max(level, group["format"])
     zg.require(len(selected) == len(row["packages"]) and {m["id"] for m in selected} == row["packages"].keys(), "Missing or duplicate package")
+    declarations = {k: v for k, v in index.get("experimental", {}).items() if k in row["packages"]}
     index = {"name": index["name"], "format": level, "modules": selected}
+    if declarations:
+      index["experimental"] = declarations
     source = zg.read_catalog(source, index, get)
     for p in source["packages"]:
       pin = approval(dict(p, source=sid), entries)

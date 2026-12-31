@@ -251,14 +251,14 @@ def module_values(item, previous):
   return result
 
 
-def package(source, item):
+def package(source, item, *, declaration=None):
   module = item["id"]
   require(re.fullmatch(SLUG, module) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", label(item["version"], 48)))
   prerelease = "-" in item["version"] or source.get("branch") == "beta"
   channel = item.get("channel", "beta" if prerelease else "stable")
-  experimental = item.get("experimental", False)
+  experimental = item.get("experimental", declaration)
   require(channel in ("stable", "beta") and (not prerelease or channel == "beta"), "Invalid release channel")
-  require(type(experimental) is bool, "Experimental must be true or false")
+  require(type(experimental) is bool, f"{module} must set experimental to true or false")
   files = item["files"]
   deleted = item.get("deleted", [])
   require(isinstance(deleted, list) and len(deleted) <= 256 and (not deleted or item.get("base")))
@@ -493,7 +493,7 @@ def parse_catalog(source, index):
     if group["format"] > plan.FORMAT:
       unsupported += len(group["modules"])
       continue
-    packages.extend(parse_group(source, group))
+    packages.extend(parse_group(source, group, index.get("experimental", {})))
   require(len(packages) + unsupported <= 64 and len({p["id"] for p in packages}) == len(packages), "Duplicate or excessive module IDs")
   if unsupported:
     source["unsupported"] = unsupported
@@ -518,7 +518,7 @@ def parse_catalog(source, index):
   return source
 
 
-def parse_group(source, index):
+def parse_group(source, index, declarations=None):
   modules = index["modules"]
   require(type(index["format"]) is int and 1 <= index["format"] <= plan.FORMAT and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
@@ -540,7 +540,16 @@ def parse_group(source, index):
   require(index["format"] >= 4 or not any("depends" in m or "conflicts" in m for m in modules), "Package relationships need catalog format 4")
   require(index["format"] >= 3 or not any("port" in m for m in modules), "External ports need catalog format 3")
   require(index["format"] >= 2 or not any("requiredProvider" in m for m in modules), "Cloud requirements need catalog format 2")
-  packages = [package(source, item) for item in modules]
+  # Format 1 catalogs can declare false beside a package to preserve its original approval hash.
+  if declarations is None:
+    declarations = index.get("experimental", {})
+  require(type(declarations) is dict and all(v is False for v in declarations.values()), "Invalid experimental declaration")
+  packages = []
+  for item in modules:
+    declared = declarations.get(item["id"])
+    if declared is not None:
+      require("experimental" not in item and "port" not in item, "Conflicting experimental declaration")
+    packages.append(package(source, item, declaration=declared))
   require(index["format"] >= 12 or not any(plan.advanced(pkg) for pkg in packages), "These features require catalog format 12")
   require(index["format"] >= 15 or not any(plan.drive_events(pkg) for pkg in packages), "Driving events require catalog format 15")
   require(index["format"] >= 14 or not any(plan.workers(pkg) for pkg in packages), "Background workers require catalog format 14")
