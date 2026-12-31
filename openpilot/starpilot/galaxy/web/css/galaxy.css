@@ -5349,6 +5349,8 @@
   .zg-art img { height:100%; object-fit:cover; }
   .zg-gallery img { max-height:270px; }
   .zg-good { color:var(--success); }
+  .zg-detail > .zg-head { align-self:stretch; }
+  .zg-detail h2 { flex:1 1 8rem; min-width:0; }
   .zg-detail dl { display:grid; grid-template-columns:auto 1fr; gap:10px 22px; }
   .zg-detail dd { margin:0; }
   .zg-detail details { width:100%; border-top:1px solid var(--glass-border); padding-top:16px; }
@@ -5356,6 +5358,14 @@
   .zg code { display:block; margin-top:9px; color:var(--secondary); }
   .zg-empty { text-align:center; align-items:center; padding-block:48px; }
   .zg-empty>i { font-size:2.5rem; color:var(--primary-hover); }
+  @media (min-width:301px) and (max-width:767px) and (min-height:341px) {
+    .gx-card.zg-confirm {
+      --review-top: max(20px, env(safe-area-inset-top, 0px));
+      inset: var(--review-top) 0 var(--bottomnav-clearance);
+      max-height: calc(100dvh - var(--review-top) - var(--bottomnav-clearance));
+      background: var(--background);
+    }
+  }
   @media (max-width:560px) {
     .zg { gap:14px; }
     .zg-tabs { justify-content:space-between; font-size:.88rem; gap:5px; }

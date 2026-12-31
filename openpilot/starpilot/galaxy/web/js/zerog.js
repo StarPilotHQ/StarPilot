@@ -654,16 +654,21 @@ export const ZeroGPage = {
           </a>
         </div>
         <article class="zg-panel zg-detail">
-          <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="preview(current)" />
-          <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
-          <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
-          <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
+          <div class="zg-head zg-wrap">
+            <h2>{{current.name}}</h2>
+            <button v-if="currentSource?.private && !currentSource.connected && state.local && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
+            <button v-else-if="current.kind !== 'Source' && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
+            <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
+          </div>
+          <p>v{{current.version}} · {{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
           <div v-if="branches.length > 1" class="zg-categories" role="group" aria-label="Choose package branch">
             <button v-for="p in branches" :key="p.source" :aria-pressed="p.source === current.source" @click="details(p)">
               {{sourceById.get(p.source).branch}} <span>v{{p.version}}</span>
             </button>
           </div>
+          <StarBoardPreview v-if="current.starboard" :key="key(current)" :pkg="preview(current)" />
+          <div v-else-if="current.pictures.length" class="zg-gallery"><img v-for="pic in current.pictures" :key="pic" :src="pic" referrerpolicy="no-referrer" alt="Package preview"></div>
           <p>{{current.description}}</p>
           <div v-if="projectLink(current) || current.discord" class="zg-row zg-wrap">
             <a v-if="issueTracker(current)" class="gx-btn gx-btn--tonal" :href="issueTracker(current)" target="_blank" rel="noopener noreferrer">
@@ -719,9 +724,6 @@ export const ZeroGPage = {
           <GxNotice v-if="current.kind==='Vehicle'">Dashcam Mode only. Select the vehicle in Vehicle Settings after installing. Return to Auto before uninstalling.</GxNotice>
           <GxNotice v-else-if="current.kind!=='Port' && !available(current)">Vehicle match required.</GxNotice>
           <div class="zg-row zg-wrap">
-            <button v-if="currentSource?.private && !currentSource.connected && state.local && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
-            <button v-else-if="current.kind !== 'Source' && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
-            <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
             <button v-if="current.kind!=='Source' && !current.providerRevision && (!installed(current) || updated(current)) && available(current)"
               class="gx-btn gx-btn--tonal" :disabled="locked" @click="toggleQueue(current)">
               {{queuedKeys.has(key(current)) ? 'Remove from queue' : 'Add to queue'}}
