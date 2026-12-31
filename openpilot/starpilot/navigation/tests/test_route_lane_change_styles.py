@@ -92,7 +92,7 @@ def drive(monkeypatch, tmp_path):
       forecast = [0.] * 32
       for offset in range(0, 32, 8):
         forecast[offset + (D.turnRight if during(turning, t) else D.none)] = 1.
-      model = NS(frameAge=0, timestampEof=now, laneLines=[line(y) for y in ys], laneLineProbs=[outer, .95, .95, outer], laneLineStds=[.1] * 4,
+      model = NS(frameId=tick, frameAge=0, timestampEof=now, laneLines=[line(y) for y in ys], laneLineProbs=[outer, .95, .95, outer], laneLineStds=[.1] * 4,
                  roadEdges=[line(ys[0] - .5), line(ys[3] + .5)], roadEdgeStds=[.1] * 2, action=NS(shouldStop=False),
                  meta=NS(desirePrediction=forecast))
       exec(BLOCK, {'sm': sm, 'DH': helper, 'navigation_turn': intent, 'runtime_lane_policy': policy, 'mono_now_ns': now, 'boot_now_ns': now, 'clock_skew_ns': 0,

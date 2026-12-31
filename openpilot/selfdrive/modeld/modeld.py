@@ -608,6 +608,7 @@ def main(demo=False):
   creep_departure = False
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
+  width_reported = False
   saved_lane_policy = lane_preferences.applied
   from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
   lane_change_available = not niro_hda2_alpha_disables_bsm(CP)
@@ -846,7 +847,8 @@ def main(demo=False):
           lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
         evidence = auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
+                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable,
+                                 tracking=DH.tracking_time > 0. and DH.marking_gap < .15)
       turn_ahead = forecast_turn(modelv2_send.modelV2, direction)
       if turn_ahead:
         evidence = LaneEvidence.UNAVAILABLE
@@ -872,6 +874,12 @@ def main(demo=False):
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
                 turn_signal=experimental_nav and route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
                                               model_guided=nav_inputs is not None and nav_inputs.map_given))
+      if (DH.lane_change_state == log.LaneChangeState.preLaneChange and DH.auto_status == "laneUnavailable" and
+          evidence == LaneEvidence.WIDTH_DIP and not width_reported):
+        cloudlog.event("laneChangeBelowMinimum", frameId=int(modelv2_send.modelV2.frameId), direction=direction)
+        width_reported = True
+      if not direction:
+        width_reported = False
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
