@@ -102,31 +102,31 @@ def test_actual_required_rx_refusal(matrix, address, kind):
   assert len(matches) == 1, (hex(address), matches)
   index = matches[0]
   check = config.rx_checks[index]
-  original_timestamp = matrix.safety.rx_status[index].last_timestamp
+  original_timestamp = matrix.safety.safety.rx_status[index].last_timestamp
   matrix.tick(fault=(kind, address))
   if address == 0x260 and kind == 'length':
     # Generic required RX matches address, bus AND DLC. A wrong-DLC frame must
     # never renew the last good source; the unchanged native tick expires it.
     assert check.msg[0].frequency == 50
-    assert matrix.safety.rx_status[index].last_timestamp == original_timestamp
+    assert matrix.safety.safety.rx_status[index].last_timestamp == original_timestamp
     for _ in range(19):
       matrix.tick(fault=(kind, address))
-      assert matrix.safety.rx_status[index].last_timestamp == original_timestamp
+      assert matrix.safety.safety.rx_status[index].last_timestamp == original_timestamp
     # AOL's unchanged ten-period freshness bound is tighter than generic lag.
     assert matrix.now - original_timestamp == 200_000
-    assert not matrix.safety.rx_status[index].lagging and matrix.safety.aol_get_permission_mask() == 1
+    assert not matrix.safety.safety.rx_status[index].lagging and matrix.safety.aol_get_permission_mask() == 1
     matrix.tick(fault=(kind, address))
     assert matrix.now - original_timestamp == 210_000
-    assert matrix.safety.rx_status[index].last_timestamp == original_timestamp and not matrix.safety.rx_status[index].lagging
+    assert matrix.safety.safety.rx_status[index].last_timestamp == original_timestamp and not matrix.safety.safety.rx_status[index].lagging
     assert matrix.safety.aol_get_permission_mask() == 0
     assert not matrix.tx('STEERING_LKA', {'STEER_TORQUE_CMD': 1, 'STEER_REQUEST': 1})
     for _ in range(79):
       matrix.tick(fault=(kind, address))
-      assert matrix.safety.rx_status[index].last_timestamp == original_timestamp
+      assert matrix.safety.safety.rx_status[index].last_timestamp == original_timestamp
     assert matrix.now - original_timestamp == 1_000_000
-    assert not matrix.safety.rx_status[index].lagging and matrix.safety.aol_get_permission_mask() == 0
+    assert not matrix.safety.safety.rx_status[index].lagging and matrix.safety.aol_get_permission_mask() == 0
     matrix.tick(fault=(kind, address))
-    assert matrix.safety.rx_status[index].last_timestamp == original_timestamp and matrix.safety.rx_status[index].lagging
+    assert matrix.safety.safety.rx_status[index].last_timestamp == original_timestamp and matrix.safety.safety.rx_status[index].lagging
     assert matrix.now - original_timestamp == 1_010_000
   # EPS/MAIN observer DLC and required-source checksum refusals are immediate.
   assert matrix.safety.aol_get_permission_mask() == 0

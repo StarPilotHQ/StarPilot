@@ -43,17 +43,17 @@ static void tesla_screen_reset(void) {
 
 static uint8_t tesla_screen_request(void) {
   uint8_t request = 0U;
-  const bool expired = safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US;
-  if (!aol_rx_healthy() || relay_malfunction || expired) {
+  const bool expired = safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US;
+  if (!aol_rx_healthy() || safety.relay_malfunction || expired) {
     tesla_screen_clear();
-  } else if (tesla_screen_session && !heartbeat_engaged) {
+  } else if (tesla_screen_session && !safety.heartbeat_engaged) {
     tesla_screen_clear();
     // Clear the ended arm once. Subsequent healthy idle samples must establish
     // a new neutral/press edge; an OFF heartbeat cannot erase it every cycle.
     tesla_screen_session = false;
-  } else if (heartbeat_engaged) {
+  } else if (safety.heartbeat_engaged) {
     tesla_screen_session = true;
-    request = aol_host_axis_mask;
+    request = safety.aol_host_axis_mask;
   } else {
   }
   return request;
@@ -61,18 +61,18 @@ static uint8_t tesla_screen_request(void) {
 
 static bool tesla_screen_physical_ready(void) {
   return tesla_screen_drive && tesla_screen_occupant_ready && tesla_screen_eps_ready &&
-    !steering_disengage && !tesla_screen_autopark && !tesla_screen_acc_fault;
+    !safety.steering_disengage && !tesla_screen_autopark && !tesla_screen_acc_fault;
 }
 
 static uint8_t tesla_screen_permission(void) {
   const uint8_t request = tesla_screen_request();
   uint8_t permission = 0U;
   if (tesla_screen_physical_ready()) {
-    const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && brake_pressed)));
-    if (lateral && !(tesla_screen_brake_disengage && brake_pressed)) {
+    const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && safety.brake_pressed)));
+    if (lateral && !(tesla_screen_brake_disengage && safety.brake_pressed)) {
       permission = request & 1U;
     }
-    if (tesla_screen_longitudinal && tesla_screen_belt_latched && controls_allowed) {
+    if (tesla_screen_longitudinal && tesla_screen_belt_latched && safety.controls_allowed) {
       permission |= request & 2U;
     }
   }
@@ -83,8 +83,8 @@ static void tesla_screen_optional_rx(const CANPacket_t *msg) {
   if (tesla_screen_tap_enabled && msg_matches(msg, 0x3DFU, 1U, 8U)) {
     const bool pressed = msg->data[3] == 3U;
     if (tesla_screen_initialized && pressed && !tesla_screen_pressed && aol_rx_healthy() &&
-        tesla_screen_physical_ready() && !(tesla_screen_brake_disengage && brake_pressed)) {
-      const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && brake_pressed)));
+        tesla_screen_physical_ready() && !(tesla_screen_brake_disengage && safety.brake_pressed)) {
+      const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && safety.brake_pressed)));
       tesla_screen_override = lateral ? -1 : 1;
     }
     tesla_screen_initialized = true;
@@ -111,9 +111,9 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       tesla_screen_eps_ready = (status == 1U) || (status == 2U);
       // Isolated EAC_INHIBITED withdraws steering until a fresh ready sample.
       // Permanent faults and a physical steering disengage still clear intent.
-      if ((status > 2U) || steering_disengage) { tesla_screen_clear(); }
+      if ((status > 2U) || safety.steering_disengage) { tesla_screen_clear(); }
     }
-    if (msg_matches(msg, 0x145U, 0U, 8U) && tesla_screen_braked_main && brake_pressed_prev && !brake_pressed) {
+    if (msg_matches(msg, 0x145U, 0U, 8U) && tesla_screen_braked_main && safety.brake_pressed_prev && !safety.brake_pressed) {
       tesla_screen_brake_release_ts = microsecond_timer_get();
     }
     if (msg_matches(msg, 0x286U, 0U, 8U)) {
@@ -126,10 +126,10 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       }
       // Hold the existing brake-related selection briefly after release. OFF without brake grants no steering.
       const bool had_main = tesla_screen_main || tesla_screen_braked_main;
-      const bool expired_release = !brake_pressed &&
+      const bool expired_release = !safety.brake_pressed &&
         (safety_get_ts_elapsed(microsecond_timer_get(), tesla_screen_brake_release_ts) > 500000U);
       const bool lost_brake = tesla_screen_braked_main && (expired_release || ((tesla_screen_request() & 1U) == 0U));
-      const bool brake_continuity = brake_pressed || (tesla_screen_braked_main && !lost_brake);
+      const bool brake_continuity = safety.brake_pressed || (tesla_screen_braked_main && !lost_brake);
       tesla_screen_braked_main = (state == 0U) && brake_continuity && !tesla_screen_brake_disengage &&
         (tesla_screen_override == 0) && had_main && (tesla_screen_braked_main || tesla_screen_physical_ready()) &&
         ((tesla_screen_request() & 1U) != 0U);
@@ -142,7 +142,7 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       tesla_screen_main = main_available;
       tesla_screen_cruise = cruise;
     }
-    if ((msg_matches(msg, 0x286U, 0U, 8U) && tesla_screen_autopark) || (tesla_screen_brake_disengage && brake_pressed)) {
+    if ((msg_matches(msg, 0x286U, 0U, 8U) && tesla_screen_autopark) || (tesla_screen_brake_disengage && safety.brake_pressed)) {
       tesla_screen_clear();
     }
   }
@@ -163,7 +163,7 @@ static void tesla_screen_configure(uint16_t param) {
   const uint16_t screen_param = (uint16_t)(param & ~256U);
   tesla_screen_reset();
   tesla_screen_enabled = tesla_screen_param_valid(screen_param);
-  tesla_screen_enabled = tesla_screen_enabled && ((unsigned int)alternative_experience == 32U);
+  tesla_screen_enabled = tesla_screen_enabled && ((unsigned int)safety.alternative_experience == 32U);
   tesla_screen_tap_enabled = tesla_screen_enabled && GET_FLAG(screen_param, 512U);
   tesla_screen_brake_disengage = tesla_screen_enabled && GET_FLAG(screen_param, 1024U);
   tesla_screen_longitudinal = tesla_screen_enabled && GET_FLAG(screen_param, 1U);

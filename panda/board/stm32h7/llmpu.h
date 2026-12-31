@@ -22,7 +22,7 @@ static uint32_t mpu_rasr(uint32_t access, uint32_t size) {
 }
 
 static uint32_t mpu_safety_rasr(uint32_t access) {
-  return mpu_rasr(access, ARM_MPU_REGION_SIZE_64B);
+  return mpu_rasr(access, ARM_MPU_REGION_SIZE_4KB);
 }
 
 static uint32_t mpu_stack_guard_rasr(void) {

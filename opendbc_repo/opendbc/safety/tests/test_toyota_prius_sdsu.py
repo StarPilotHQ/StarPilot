@@ -73,10 +73,10 @@ def test_original_prius_required_status_lease_aeb_and_malformed_source(stock, ex
     assert not case.tx('ACC_CONTROL', {'ACCEL_CMD': .1})
     for failure in ('missing', 'short', 'mirror'):
       case.earn()
-      prior = int(case.native.rx_status[4].last_timestamp)
+      prior = int(case.native.safety.rx_status[4].last_timestamp)
       for _ in range(21):
         case.tick(status=None if failure == 'missing' else 0, malformed=failure == 'short', mirror=failure == 'mirror')
-      assert int(case.native.rx_status[4].last_timestamp) == prior
+      assert int(case.native.safety.rx_status[4].last_timestamp) == prior
       assert case.native.aol_get_permission_mask() == 0
       assert not case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})
       assert not case.tx('ACC_CONTROL', {'ACCEL_CMD': .1})
@@ -128,7 +128,7 @@ def test_original_prius_main_eps_independent_source_refusals(stock, experience, 
   try:
     case.earn()
     index = 6 if source == 0x1D3 else 5
-    prior = int(case.native.rx_status[index].last_timestamp)
+    prior = int(case.native.safety.rx_status[index].last_timestamp)
     for _ in range(41):
       case.now += 10_000
       case.native.set_timer(case.now)
@@ -149,10 +149,10 @@ def test_original_prius_main_eps_independent_source_refusals(stock, experience, 
       case.native.aol_set_host_request(3)
     if failure == 'checksum':
       # Native records reception independently of checksum validity.
-      assert int(case.native.rx_status[index].last_timestamp) == case.now
-      assert not case.native.rx_status[index].valid_checksum
+      assert int(case.native.safety.rx_status[index].last_timestamp) == case.now
+      assert not case.native.safety.rx_status[index].valid_checksum
     else:
-      assert int(case.native.rx_status[index].last_timestamp) == prior
+      assert int(case.native.safety.rx_status[index].last_timestamp) == prior
     assert case.native.aol_get_permission_mask() == 0
     assert not case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})
     assert not case.tx('ACC_CONTROL', {'ACCEL_CMD': .1})
@@ -182,7 +182,7 @@ def test_original_prius_contradictory_identity_requires_reconfiguration(stock, e
     assert case.native.set_safety_hooks(structs.CarParams.SafetyModel.toyota, word) == 0
     case.native.set_aol_test_heartbeat(True)
     assert case.native.current_safety_config.rx_checks_len == 7
-    assert all(case.native.rx_status[i].last_timestamp == 0 for i in range(7))
+    assert all(case.native.safety.rx_status[i].last_timestamp == 0 for i in range(7))
     assert not case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})
     case.earn()
     assert case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})
@@ -206,7 +206,7 @@ def test_original_prius_seventh_rx_slot_cannot_retain_warm_health(stock, experie
     case.native.set_aol_test_heartbeat(True)
     cfg = case.native.current_safety_config
     assert cfg.rx_checks_len == 7
-    assert all(case.native.rx_status[i].last_timestamp == 0 for i in range(7))
+    assert all(case.native.safety.rx_status[i].last_timestamp == 0 for i in range(7))
     assert not case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})
     case.earn()
     assert case.tx('STEERING_LKA', {'STEER_REQUEST': 1, 'STEER_TORQUE_CMD': 3})

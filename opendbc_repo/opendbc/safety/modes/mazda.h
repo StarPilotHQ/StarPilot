@@ -23,29 +23,29 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
     // sample speed: scale by 0.01 to get kph
     int speed = (msg->data[2] << 8) | msg->data[3];
-    vehicle_moving = speed > 10;  // moving when speed > 0.1 kph
+    safety.vehicle_moving = speed > 10;  // moving when speed > 0.1 kph
   }
 
   if (msg_matches(msg, MAZDA_STEER_TORQUE, MAZDA_MAIN)) {
     int torque_driver_new = msg->data[0] - 127U;
     // update array of samples
-    update_sample(&torque_driver, torque_driver_new);
+    update_sample(&safety.torque_driver, torque_driver_new);
   }
 
   // enter controls on rising edge of ACC, exit controls on ACC off
   if (msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
     bool cruise_engaged = msg->data[0] & 0x8U;
-    const bool was_allowed = controls_allowed;
+    const bool was_allowed = safety.controls_allowed;
     pcm_cruise_check(cruise_engaged);
-    mazda_aol_engagement(msg, cruise_engaged, !was_allowed && controls_allowed);
+    mazda_aol_engagement(msg, cruise_engaged, !was_allowed && safety.controls_allowed);
   }
 
   if (msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
-    gas_pressed = (msg->data[4] | (msg->data[5] & 0xF0U)) != 0U;
+    safety.gas_pressed = (msg->data[4] | (msg->data[5] & 0xF0U)) != 0U;
   }
 
   if (msg_matches(msg, MAZDA_PEDALS, MAZDA_MAIN)) {
-    brake_pressed = (msg->data[0] & 0x10U);
+    safety.brake_pressed = (msg->data[0] & 0x10U);
   }
 }
 
@@ -76,12 +76,12 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     // allow resume spamming while controls allowed, but
     // only allow cancel while controls not allowed
     bool cancel_cmd = (msg->data[0] == 0x1U);
-    if (!controls_allowed && !cancel_cmd) {
+    if (!safety.controls_allowed && !cancel_cmd) {
       tx = false;
     }
   }
 
-  mazda_aol_tx_commit(msg, tx && !relay_malfunction);
+  mazda_aol_tx_commit(msg, tx && !safety.relay_malfunction);
   return tx;
 }
 
@@ -101,7 +101,7 @@ static safety_config mazda_init(uint16_t param) {
   };
 
   mazda_aol_reset();
-  mazda_aol_enabled = (param == 0U) && ((unsigned int)alternative_experience == 32U);
+  mazda_aol_enabled = (param == 0U) && ((unsigned int)safety.alternative_experience == 32U);
   MAZDA_TX_MSGS[0].check_relay = !mazda_aol_enabled;
   MAZDA_TX_MSGS[2].check_relay = !mazda_aol_enabled;
   if (mazda_aol_enabled) {
@@ -115,7 +115,7 @@ static safety_config mazda_init(uint16_t param) {
     aol_policy = &policy;
   }
   safety_config ret = BUILD_SAFETY_CFG(mazda_rx_checks, MAZDA_TX_MSGS);
-  if (((unsigned int)alternative_experience == 32U) && (param != 0U)) {
+  if (((unsigned int)safety.alternative_experience == 32U) && (param != 0U)) {
     ret.tx_msgs = NULL;
     ret.tx_msgs_len = 0;
   }

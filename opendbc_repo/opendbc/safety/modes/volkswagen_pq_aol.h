@@ -75,20 +75,20 @@ static void pq_aol_request(uint8_t mask) {
 static uint8_t pq_aol_request_mask(void) {
   uint8_t request = 0U;
   const bool expired = pq_aol_requested &&
-    (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+    (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const uint32_t grant_age = safety_get_ts_elapsed(microsecond_timer_get(), pq_aol_grant_ts);
   const bool pending_expired = pq_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
-  if (!pq_aol_enabled || relay_malfunction || expired || pending_expired || safety_rx_checks_invalid ||
+  if (!pq_aol_enabled || safety.relay_malfunction || expired || pending_expired || safety.safety_rx_checks_invalid ||
       !aol_rx_healthy() || !pq_aol_current()) {
     pq_aol_clear();
   } else if (pq_aol_pending) {
-    if (heartbeat_engaged && ((aol_host_axis_mask & 2U) != 0U) &&
-        (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) < grant_age)) {
+    if (safety.heartbeat_engaged && ((safety.aol_host_axis_mask & 2U) != 0U) &&
+        (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) < grant_age)) {
       pq_aol_pending = false;
       pq_aol_session = true;
-      request = aol_host_axis_mask;
+      request = safety.aol_host_axis_mask;
     }
-  } else if (!heartbeat_engaged) {
+  } else if (!safety.heartbeat_engaged) {
     if (pq_aol_session) {
       pq_aol_clear();
     } else if (pq_aol_main_neutral &&
@@ -98,7 +98,7 @@ static uint8_t pq_aol_request_mask(void) {
     }
   } else {
     pq_aol_session = true;
-    request = aol_host_axis_mask;
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -106,11 +106,11 @@ static uint8_t pq_aol_request_mask(void) {
 static uint8_t pq_aol_permission(void) {
   const uint8_t request = pq_aol_request_mask();
   uint8_t permission = 0U;
-  if (acc_main_on && pq_aol_gear_drive && pq_aol_eps_ready) {
+  if (safety.acc_main_on && pq_aol_gear_drive && pq_aol_eps_ready) {
     if (pq_aol_token && pq_aol_speed_ready) {
       permission = request & 1U;
     }
-    if (volkswagen_longitudinal && pq_aol_long_armed && controls_allowed && !brake_pressed) {
+    if (safety_setup.volkswagen_longitudinal && pq_aol_long_armed && safety.controls_allowed && !safety.brake_pressed) {
       permission |= request & 2U;
     }
   }
@@ -166,7 +166,7 @@ static void pq_aol_optional_rx(const CANPacket_t *msg) {
 
 static void pq_aol_rx(const CANPacket_t *msg) {
   if (pq_aol_enabled) {
-    if (brake_pressed && (!brake_pressed_prev || vehicle_moving)) {
+    if (safety.brake_pressed && (!safety.brake_pressed_prev || safety.vehicle_moving)) {
       pq_aol_long_armed = false;
     }
     if (msg_matches(msg, MSG_BREMSE_1, 0U, 8U)) {
@@ -175,18 +175,18 @@ static void pq_aol_rx(const CANPacket_t *msg) {
       pq_aol_seen |= 8U;
       pq_aol_source_ts[3] = microsecond_timer_get();
     } else if (msg_matches(msg, MSG_MOTOR_5, 0U, 8U)) {
-      acc_main_on = GET_BIT(msg, 50U);
+      safety.acc_main_on = GET_BIT(msg, 50U);
       pq_aol_seen |= 1U;
       pq_aol_source_ts[0] = microsecond_timer_get();
-      if (!acc_main_on) {
+      if (!safety.acc_main_on) {
         pq_aol_startup = false;
         pq_aol_clear();
         pq_aol_main_neutral = true;
         pq_aol_neutral_ts = microsecond_timer_get();
-        controls_allowed = false;
-      } else if ((pq_aol_startup || pq_aol_main_neutral) && heartbeat_engaged && aol_rx_healthy() &&
-                 !safety_rx_checks_invalid && pq_aol_current() && pq_aol_gear_drive && pq_aol_eps_ready &&
-                 pq_aol_speed_ready && !brake_pressed) {
+        safety.controls_allowed = false;
+      } else if ((pq_aol_startup || pq_aol_main_neutral) && safety.heartbeat_engaged && aol_rx_healthy() &&
+                 !safety.safety_rx_checks_invalid && pq_aol_current() && pq_aol_gear_drive && pq_aol_eps_ready &&
+                 pq_aol_speed_ready && !safety.brake_pressed) {
         pq_aol_token = true;
         pq_aol_startup = false;
         pq_aol_main_neutral = false;
@@ -195,9 +195,9 @@ static void pq_aol_rx(const CANPacket_t *msg) {
     } else if (msg_matches(msg, MSG_MOTOR_2, 0U, 8U)) {
       const unsigned int status = (msg->data[2] >> 6) & 3U;
       const bool cruise = (status == 1U) || (status == 2U);
-      if (!volkswagen_longitudinal && cruise && !pq_aol_cruise && controls_allowed && acc_main_on &&
-          heartbeat_engaged && aol_rx_healthy() && !safety_rx_checks_invalid && pq_aol_current() &&
-          pq_aol_gear_drive && pq_aol_eps_ready && pq_aol_speed_ready && !brake_pressed) {
+      if (!safety_setup.volkswagen_longitudinal && cruise && !pq_aol_cruise && safety.controls_allowed && safety.acc_main_on &&
+          safety.heartbeat_engaged && aol_rx_healthy() && !safety.safety_rx_checks_invalid && pq_aol_current() &&
+          pq_aol_gear_drive && pq_aol_eps_ready && pq_aol_speed_ready && !safety.brake_pressed) {
         pq_aol_token = true;
         pq_aol_startup = false;
       }
@@ -211,18 +211,18 @@ static void pq_aol_rx(const CANPacket_t *msg) {
         pq_aol_long_armed = false;
         pq_aol_buttons = 0U;
         pq_aol_main_neutral = false;
-      } else if (volkswagen_longitudinal) {
+      } else if (safety_setup.volkswagen_longitudinal) {
         const uint8_t buttons = (GET_BIT(msg, 16U) ? 1U : 0U) | (GET_BIT(msg, 17U) ? 2U : 0U);
-        if ((!heartbeat_engaged && pq_aol_session) || relay_malfunction ||
-            !aol_rx_healthy() || safety_rx_checks_invalid || !pq_aol_current()) {
+        if ((!safety.heartbeat_engaged && pq_aol_session) || safety.relay_malfunction ||
+            !aol_rx_healthy() || safety.safety_rx_checks_invalid || !pq_aol_current()) {
           pq_aol_buttons = 0U;
         } else if (buttons == 0U) {
-          if (((pq_aol_buttons & 3U) != 0U) && controls_allowed && acc_main_on &&
-              pq_aol_gear_drive && pq_aol_eps_ready && (!brake_pressed || !vehicle_moving)) {
+          if (((pq_aol_buttons & 3U) != 0U) && safety.controls_allowed && safety.acc_main_on &&
+              pq_aol_gear_drive && pq_aol_eps_ready && (!safety.brake_pressed || !safety.vehicle_moving)) {
             pq_aol_token = true;
             pq_aol_long_armed = true;
-            pq_aol_pending = !heartbeat_engaged;
-            pq_aol_session = heartbeat_engaged;
+            pq_aol_pending = !safety.heartbeat_engaged;
+            pq_aol_session = safety.heartbeat_engaged;
             pq_aol_grant_ts = microsecond_timer_get();
             pq_aol_startup = false;
           }

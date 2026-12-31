@@ -109,7 +109,7 @@ class TestHyundaiKonaCcncFeedback(unittest.TestCase):
   def test_host_steering_is_independent_of_camera_counter_and_respects_authority(self):
     self.debug_mode()
     self.safety.set_timer(1_000_000)
-    for status in self.safety.rx_status:
+    for status in self.safety.safety.rx_status:
       status.msg_seen = True
       status.valid_checksum = True
       status.valid_quality_flag = True

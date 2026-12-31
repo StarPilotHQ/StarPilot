@@ -40,21 +40,21 @@ static uint8_t rivian_aol_request_mask(void) {
   const uint32_t now = microsecond_timer_get();
   const uint32_t grant_age = safety_get_ts_elapsed(now, rivian_aol_grant_ts);
   const bool request_expired = rivian_aol_requested &&
-    (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+    (safety_get_ts_elapsed(now, safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool pending_expired = rivian_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
   uint8_t request = 0U;
-  if (relay_malfunction || safety_rx_checks_invalid || !aol_rx_healthy() || request_expired || pending_expired ||
-      (rivian_aol_session && !heartbeat_engaged)) {
+  if (safety.relay_malfunction || safety.safety_rx_checks_invalid || !aol_rx_healthy() || request_expired || pending_expired ||
+      (rivian_aol_session && !safety.heartbeat_engaged)) {
     rivian_aol_clear();
-  } else if (heartbeat_engaged) {
+  } else if (safety.heartbeat_engaged) {
     // Pending activation needs a strictly later host request, inside the
     // original physical grant deadline. Neither observation renews that grant.
-    const bool joined = !rivian_aol_pending || ((aol_host_axis_mask != 0U) &&
-      (safety_get_ts_elapsed(now, aol_host_request_ts) < grant_age));
+    const bool joined = !rivian_aol_pending || ((safety.aol_host_axis_mask != 0U) &&
+      (safety_get_ts_elapsed(now, safety.aol_host_request_ts) < grant_age));
     if (joined) {
       rivian_aol_pending = false;
       rivian_aol_session = rivian_aol_token;
-      request = aol_host_axis_mask;
+      request = safety.aol_host_axis_mask;
     }
   } else {
   }
@@ -64,11 +64,11 @@ static uint8_t rivian_aol_request_mask(void) {
 static uint8_t rivian_aol_permission(void) {
   const uint8_t request = rivian_aol_request_mask();
   uint8_t permission = 0U;
-  if (acc_main_on && rivian_aol_drive && rivian_aol_eps_ok && rivian_aol_toi_ok) {
+  if (safety.acc_main_on && rivian_aol_drive && rivian_aol_eps_ok && rivian_aol_toi_ok) {
     if (rivian_aol_token && !rivian_aol_pending) {
       permission = request & 1U;
     }
-    if (rivian_aol_longitudinal && controls_allowed && !brake_pressed && !gas_pressed) {
+    if (rivian_aol_longitudinal && safety.controls_allowed && !safety.brake_pressed && !safety.gas_pressed) {
       permission |= request & 2U;
     }
   }
@@ -97,15 +97,15 @@ static void rivian_aol_observe(const CANPacket_t *msg) {
     }
     if (msg_matches(msg, 0x100U, 2U)) {
       const uint8_t feature = msg->data[2] >> 5U;
-      if ((feature == 1U) && (rivian_aol_feature != 1U) && controls_allowed && rivian_aol_drive &&
-          !brake_pressed && rivian_aol_eps_ok && rivian_aol_toi_ok) {
+      if ((feature == 1U) && (rivian_aol_feature != 1U) && safety.controls_allowed && rivian_aol_drive &&
+          !safety.brake_pressed && rivian_aol_eps_ok && rivian_aol_toi_ok) {
         rivian_aol_token = true;
         rivian_aol_pending = true;
         rivian_aol_grant_ts = microsecond_timer_get();
       }
       rivian_aol_feature = feature;
-      acc_main_on = (feature == 0U) || (feature == 1U);
-      if (!acc_main_on) {
+      safety.acc_main_on = (feature == 0U) || (feature == 1U);
+      if (!safety.acc_main_on) {
         rivian_aol_clear();
       }
     }

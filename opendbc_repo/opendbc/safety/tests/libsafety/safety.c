@@ -57,7 +57,7 @@ bool safety_config_valid() {
   }
 
   for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
-    const RxStatus status = rx_status[i];
+    const RxStatus status = safety.rx_status[i];
     bool valid = status.msg_seen && !status.lagging && status.valid_checksum && (status.wrong_counters < MAX_WRONG_COUNTERS) && status.valid_quality_flag;
     if (!valid) {
       // printf("i %d seen %d lagging %d valid checksum %d wrong counters %d valid quality flag %d\n", i, status.msg_seen, status.lagging, status.valid_checksum, status.wrong_counters, status.valid_quality_flag);
@@ -78,14 +78,14 @@ bool safety_test_rx_health_fixture(unsigned int variant, bool canfd) {
              .max_counter = 0U, .ignore_quality_flag = false}, {0}, {0}},
   };
   const safety_config original = current_safety_config;
-  const RxStatus saved_status = rx_status[0];
-  rx_status[0] = (RxStatus){.msg_seen = true, .index = 0, .valid_checksum = true,
+  const RxStatus saved_status = safety.rx_status[0];
+  safety.rx_status[0] = (RxStatus){.msg_seen = true, .index = 0, .valid_checksum = true,
     .valid_quality_flag = true, .last_timestamp = (variant == 3U) ? now - 100001U : now};
   current_safety_config.rx_checks = (variant == 1U) ? NULL : &check;
   current_safety_config.rx_checks_len = (variant == 0U) ? 0 : 1;
   const bool healthy = canfd ? hyundai_canfd_ioniq6_rx_healthy() : aol_rx_healthy();
   current_safety_config = original;
-  rx_status[0] = saved_status;
+  safety.rx_status[0] = saved_status;
   return healthy;
 }
 
@@ -96,40 +96,40 @@ int get_rx_checks_len(void) {
 // all RX checks valid, check stale last received age us ago
 void set_rx_checks_received(int stale, uint32_t age) {
   for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
-    rx_status[i].msg_seen = true;
-    rx_status[i].valid_checksum = true;
-    rx_status[i].valid_quality_flag = true;
-    rx_status[i].wrong_counters = 0;
-    rx_status[i].last_timestamp = (i == stale) ? (timer_cnt - age) : timer_cnt;
+    safety.rx_status[i].msg_seen = true;
+    safety.rx_status[i].valid_checksum = true;
+    safety.rx_status[i].valid_quality_flag = true;
+    safety.rx_status[i].wrong_counters = 0;
+    safety.rx_status[i].last_timestamp = (i == stale) ? (timer_cnt - age) : timer_cnt;
   }
 }
 
 void set_controls_allowed(bool c){
-  controls_allowed = c;
+  safety.controls_allowed = c;
 }
 
 void set_heartbeat_engaged_mismatches(uint32_t count) {
-  heartbeat_engaged_mismatches = count;
+  safety.heartbeat_engaged_mismatches = count;
 }
 
 uint32_t get_heartbeat_engaged_mismatches(void) {
-  return heartbeat_engaged_mismatches;
+  return safety.heartbeat_engaged_mismatches;
 }
 
 void set_aol_test_heartbeat(bool engaged) {
-  heartbeat_engaged = engaged;
+  safety.heartbeat_engaged = engaged;
 }
 
 void set_alternative_experience(int mode){
-  alternative_experience = mode;
+  safety.alternative_experience = mode;
 }
 
 void set_relay_malfunction(bool c){
-  relay_malfunction = c;
+  safety.relay_malfunction = c;
 }
 
 bool get_controls_allowed(void){
-  return controls_allowed;
+  return safety.controls_allowed;
 }
 
 bool get_ignition_can(void){
@@ -137,43 +137,43 @@ bool get_ignition_can(void){
 }
 
 bool get_relay_malfunction(void){
-  return relay_malfunction;
+  return safety.relay_malfunction;
 }
 
 bool get_gas_pressed_prev(void){
-  return gas_pressed_prev;
+  return safety.gas_pressed_prev;
 }
 
 void set_gas_pressed_prev(bool c){
-  gas_pressed_prev = c;
+  safety.gas_pressed_prev = c;
 }
 
 bool get_brake_pressed_prev(void){
-  return brake_pressed_prev;
+  return safety.brake_pressed_prev;
 }
 
 bool get_regen_braking_prev(void){
-  return regen_braking_prev;
+  return safety.regen_braking_prev;
 }
 
 bool get_steering_disengage_prev(void){
-  return steering_disengage_prev;
+  return safety.steering_disengage_prev;
 }
 
 bool get_cruise_engaged_prev(void){
-  return cruise_engaged_prev;
+  return safety.cruise_engaged_prev;
 }
 
 void set_cruise_engaged_prev(bool engaged){
-  cruise_engaged_prev = engaged;
+  safety.cruise_engaged_prev = engaged;
 }
 
 bool get_vehicle_moving(void){
-  return vehicle_moving;
+  return safety.vehicle_moving;
 }
 
 bool get_acc_main_on(void){
-  return acc_main_on;
+  return safety.acc_main_on;
 }
 
 float get_vehicle_speed_min(void){
@@ -185,11 +185,11 @@ float get_vehicle_speed_max(void){
 }
 
 int get_current_safety_mode(void){
-  return current_safety_mode;
+  return safety.current_safety_mode;
 }
 
 int get_current_safety_param(void){
-  return current_safety_param;
+  return safety.current_safety_param;
 }
 
 void set_timer(uint32_t t){
@@ -197,58 +197,58 @@ void set_timer(uint32_t t){
 }
 
 void set_torque_meas(int min, int max){
-  torque_meas.min = min;
-  torque_meas.max = max;
+  safety.torque_meas.min = min;
+  safety.torque_meas.max = max;
 }
 
 int get_torque_meas_min(void){
-  return torque_meas.min;
+  return safety.torque_meas.min;
 }
 
 int get_torque_meas_max(void){
-  return torque_meas.max;
+  return safety.torque_meas.max;
 }
 
 void set_torque_driver(int min, int max){
-  torque_driver.min = min;
-  torque_driver.max = max;
+  safety.torque_driver.min = min;
+  safety.torque_driver.max = max;
 }
 
 int get_torque_driver_min(void){
-  return torque_driver.min;
+  return safety.torque_driver.min;
 }
 
 int get_torque_driver_max(void){
-  return torque_driver.max;
+  return safety.torque_driver.max;
 }
 
 void set_rt_torque_last(int t){
-  rt_torque_last = t;
+  safety.rt_torque_last = t;
 }
 
 void set_desired_torque_last(int t){
-  desired_torque_last = t;
+  safety.desired_torque_last = t;
 }
 
 int get_desired_angle_last(void){
-  return desired_angle_last;
+  return safety.desired_angle_last;
 }
 
 void set_desired_angle_last(int t){
-  desired_angle_last = t;
+  safety.desired_angle_last = t;
 }
 
 void set_angle_meas(int min, int max){
-  angle_meas.min = min;
-  angle_meas.max = max;
+  safety.angle_meas.min = min;
+  safety.angle_meas.max = max;
 }
 
 int get_angle_meas_min(void){
-  return angle_meas.min;
+  return safety.angle_meas.min;
 }
 
 int get_angle_meas_max(void){
-  return angle_meas.max;
+  return safety.angle_meas.max;
 }
 
 void set_desired_curvature_last(int t){
@@ -276,27 +276,27 @@ int get_curvature_meas_max(void){
 // ***** car specific helpers *****
 
 void set_honda_alt_brake_msg(bool c){
-  honda_alt_brake_msg = c;
+  safety_setup.honda_alt_brake_msg = c;
 }
 
 void set_honda_fwd_brake(bool c){
-  honda_fwd_brake = c;
+  safety.honda_fwd_brake = c;
 }
 
 bool get_honda_fwd_brake(void){
-  return honda_fwd_brake;
+  return safety.honda_fwd_brake;
 }
 
 void init_tests(void){
-  safety_mode_cnt = 2U;  // avoid ignoring relay_malfunction logic
-  alternative_experience = 0;
+  safety.safety_mode_cnt = 2U;  // avoid ignoring relay_malfunction logic
+  safety.alternative_experience = 0;
   set_timer(0);
-  ts_steer_req_mismatch_last = 0;
-  valid_steer_req_count = 0;
-  invalid_steer_req_count = 0;
+  safety.ts_steer_req_mismatch_last = 0;
+  safety.valid_steer_req_count = 0;
+  safety.invalid_steer_req_count = 0;
 
   // assumes autopark on safety mode init to avoid a fault. get rid of that for testing
-  tesla_autopark = false;
+  safety.tesla_autopark = false;
 
   ignition_can = false;
   ignition_can_cnt = 0U;
@@ -316,12 +316,12 @@ void safety_test_toyota_aol_observe(const CANPacket_t *msg) {
 }
 
 bool safety_test_ford_aol_tx_bounds(int length, bool null_catalog) {
-  if ((current_safety_mode != SAFETY_FORD) || (current_safety_config.tx_msgs_len < 1) ||
+  if ((safety.current_safety_mode != SAFETY_FORD) || (current_safety_config.tx_msgs_len < 1) ||
       (current_safety_config.tx_msgs_len > 7)) {
     return false;
   }
-  const uint16_t mode = current_safety_mode;
-  const uint16_t param = current_safety_param;
+  const uint16_t mode = safety.current_safety_mode;
+  const uint16_t param = safety.current_safety_param;
   const int original_len = current_safety_config.tx_msgs_len;
   CanMsg original_tx[7];
   memcpy(original_tx, current_safety_config.tx_msgs, (size_t)original_len * sizeof(CanMsg));
@@ -346,7 +346,7 @@ bool safety_test_ford_aol_tx_bounds(int length, bool null_catalog) {
   }
   // The fixture starts from a fresh registered configuration and restores it.
   const int restored = set_safety_hooks(mode, param);
-  contract &= (restored == 0) && (current_safety_mode == mode) && (current_safety_param == param) &&
+  contract &= (restored == 0) && (safety.current_safety_mode == mode) && (safety.current_safety_param == param) &&
               (current_safety_config.tx_msgs_len == original_len) &&
               (memcmp(original_tx, current_safety_config.tx_msgs, (size_t)original_len * sizeof(CanMsg)) == 0);
   return contract;
@@ -361,8 +361,8 @@ bool safety_test_gm_ascm_adas(const CANPacket_t *msg) {
 }
 
 bool safety_test_gm_bolt_invalid_profile(void) {
-  const uint16_t mode = current_safety_mode;
-  const uint16_t param = current_safety_param;
+  const uint16_t mode = safety.current_safety_mode;
+  const uint16_t param = safety.current_safety_param;
   const safety_config fixture = gm_bolt_cc_profile_init(0U);
   const bool denied = (fixture.tx_msgs_len == 1) && (fixture.tx_msgs[0].addr == 0) &&
                       (fixture.tx_msgs[0].bus == 0U) && (fixture.tx_msgs[0].len == 0);
@@ -386,22 +386,22 @@ bool safety_test_hyundai_angle_invalid_capacity(unsigned int count) {
 
 // Toyota's actual required-RxStatus guard, exercised without a periodic safety tick.
 bool safety_test_toyota_rx_summary_invalid(void) {
-  return safety_rx_checks_invalid;
+  return safety.safety_rx_checks_invalid;
 }
 
 bool safety_test_toyota_invalid_counter_status(void) {
-  if ((current_safety_mode != SAFETY_TOYOTA) || (current_safety_config.rx_checks_len <= 0)) {
+  if ((safety.current_safety_mode != SAFETY_TOYOTA) || (current_safety_config.rx_checks_len <= 0)) {
     return false;
   }
-  rx_status[0].wrong_counters = MAX_WRONG_COUNTERS;
-  return !safety_rx_checks_invalid;
+  safety.rx_status[0].wrong_counters = MAX_WRONG_COUNTERS;
+  return !safety.safety_rx_checks_invalid;
 }
 
 // Test transport adapter only; enforces the actual board startup mode guard.
 bool tesla_preap_test_config_word(uint16_t index, uint16_t value) {
-  const bool non_car = (current_safety_mode == SAFETY_SILENT) || (current_safety_mode == SAFETY_NOOUTPUT) ||
-    (current_safety_mode == SAFETY_ELM327);
-  return tesla_preap_pedal_config_word(index, value, non_car && !controls_allowed && !heartbeat_engaged);
+  const bool non_car = (safety.current_safety_mode == SAFETY_SILENT) || (safety.current_safety_mode == SAFETY_NOOUTPUT) ||
+    (safety.current_safety_mode == SAFETY_ELM327);
+  return tesla_preap_pedal_config_word(index, value, non_car && !safety.controls_allowed && !safety.heartbeat_engaged);
 }
 unsigned int tesla_preap_test_config_read(uint8_t *out) {
   return tesla_preap_pedal_config_read(out);
@@ -486,26 +486,26 @@ bool safety_test_honda_aol_source_age(unsigned int source, uint32_t age, bool se
   const unsigned int index = honda_stock_aol_eps_index;
   if (index >= 7U) { return false; }
   const uint32_t now = microsecond_timer_get();
-  const RxStatus saved_eps = rx_status[index];
-  const RxStatus saved_gear = rx_status[index + 1U];
+  const RxStatus saved_eps = safety.rx_status[index];
+  const RxStatus saved_gear = safety.rx_status[index + 1U];
   const uint32_t saved_main = honda_stock_aol_main_ts;
   const uint32_t saved_sensor = honda_interceptor_sensor_us;
   const bool saved_seen = honda_interceptor_sensor_seen;
   const bool saved_valid = honda_interceptor_sensor_valid;
-  rx_status[index].msg_seen = true;
-  rx_status[index].last_timestamp = now;
-  rx_status[index + 1U].msg_seen = true;
-  rx_status[index + 1U].last_timestamp = now;
+  safety.rx_status[index].msg_seen = true;
+  safety.rx_status[index].last_timestamp = now;
+  safety.rx_status[index + 1U].msg_seen = true;
+  safety.rx_status[index + 1U].last_timestamp = now;
   honda_stock_aol_main_ts = now;
   honda_interceptor_sensor_seen = true;
   honda_interceptor_sensor_valid = true;
   honda_interceptor_sensor_us = now;
   if (source == 0U) {
-    rx_status[index].last_timestamp = now - age;
-    rx_status[index].msg_seen = seen;
+    safety.rx_status[index].last_timestamp = now - age;
+    safety.rx_status[index].msg_seen = seen;
   } else if (source == 1U) {
-    rx_status[index + 1U].last_timestamp = now - age;
-    rx_status[index + 1U].msg_seen = seen;
+    safety.rx_status[index + 1U].last_timestamp = now - age;
+    safety.rx_status[index + 1U].msg_seen = seen;
   } else if (source == 2U) {
     honda_stock_aol_main_ts = now - age;
   } else if (source == 3U) {
@@ -513,8 +513,8 @@ bool safety_test_honda_aol_source_age(unsigned int source, uint32_t age, bool se
     honda_interceptor_sensor_seen = seen;
   }
   const bool current = honda_stock_aol_sources_current();
-  rx_status[index] = saved_eps;
-  rx_status[index + 1U] = saved_gear;
+  safety.rx_status[index] = saved_eps;
+  safety.rx_status[index + 1U] = saved_gear;
   honda_stock_aol_main_ts = saved_main;
   honda_interceptor_sensor_us = saved_sensor;
   honda_interceptor_sensor_seen = saved_seen;
@@ -532,7 +532,7 @@ bool safety_test_honda_aol_unconfigured_sources(void) {
 
 
 bool safety_test_honda_rx_capacity(unsigned int count) {
-  if ((current_safety_mode != SAFETY_NOOUTPUT) || (count > 9U)) { return false; }
+  if ((safety.current_safety_mode != SAFETY_NOOUTPUT) || (count > 9U)) { return false; }
   RxCheck source[9] = {0};
   for (unsigned int i = 0U; i < 9U; i++) { source[i].msg[0].addr = 0x100U + i; }
   const unsigned int capacity = sizeof(honda_rx_workspace) / sizeof(honda_rx_workspace[0]);
@@ -546,15 +546,15 @@ bool safety_test_honda_rx_capacity(unsigned int count) {
 }
 
 int safety_test_honda_configuration_bounds(unsigned int count, unsigned int pt_bus) {
-  if ((current_safety_mode != SAFETY_NOOUTPUT) || controls_allowed || (aol_policy != NULL) || (count > 9U)) { return -1; }
+  if ((safety.current_safety_mode != SAFETY_NOOUTPUT) || safety.controls_allowed || (aol_policy != NULL) || (count > 9U)) { return -1; }
   RxCheck source[9] = {0};
   safety_config config = {.rx_checks = source, .rx_checks_len = (int)count};
-  const int previous_experience = alternative_experience;
-  alternative_experience = 32;
+  const int previous_experience = safety.alternative_experience;
+  safety.alternative_experience = 32;
   config = honda_stock_aol_configure(0U, false, false, pt_bus, config);
   const int result = (honda_stock_aol_flag(HONDA_STOCK_ENABLED) ? 1 : 0) |
     ((aol_policy != NULL) ? 2 : 0) | (config.rx_checks_len << 2);
-  alternative_experience = previous_experience;
+  safety.alternative_experience = previous_experience;
   set_safety_hooks(SAFETY_NOOUTPUT, 0U);
   return result;
 }
@@ -562,7 +562,7 @@ int safety_test_honda_configuration_bounds(unsigned int count, unsigned int pt_b
 
 #ifdef ALLOW_DEBUG
 bool safety_test_subaru_long_limits_without_wheel_source(bool early) {
-  if (current_safety_mode != SAFETY_NOOUTPUT) { return false; }
+  if (safety.current_safety_mode != SAFETY_NOOUTPUT) { return false; }
   const bool previous = subaru_early_global_torque;
   subaru_early_global_torque = early;
   struct SubaruLongCommandLimits out = {0};

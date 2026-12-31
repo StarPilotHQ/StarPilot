@@ -214,8 +214,6 @@ typedef struct {
   CanMsgCheck msg[MAX_ADDR_CHECK_MSGS];  // check either messages (e.g. honda steer)
 } RxCheck;
 
-extern RxStatus rx_status[MAX_RX_CHECKS];
-
 typedef struct {
   const RxCheck *rx_checks;
   int rx_checks_len;
@@ -273,7 +271,6 @@ void speed_mismatch_check(const float speed_2);
 void safety_tick(void);
 
 // This can be set by the safety hooks
-extern bool controls_allowed;
 // Vehicle modes register a policy only for their qualified AOL safety profile.
 typedef struct {
   void (*reset)(void);
@@ -283,52 +280,19 @@ typedef struct {
   void (*rx_invalid)(void);
 } AolSafetyPolicy;
 extern const AolSafetyPolicy *aol_policy;
-extern uint8_t aol_host_axis_mask;
-extern uint32_t aol_host_request_ts;
 #define AOL_HOST_REQUEST_TIMEOUT_US 300000U
 bool aol_rx_healthy(void);
 bool lateral_controls_allowed(void);
 bool longitudinal_controls_allowed(void);
 void aol_set_host_request(uint8_t axis_mask);
 uint8_t aol_get_permission_mask(void);
-extern bool aol_optional_release_capable;
 uint8_t aol_get_request_mask(void);
-extern bool relay_malfunction;
-extern bool gas_pressed;
-extern bool gas_pressed_prev;
-extern bool brake_pressed;
-extern bool brake_pressed_prev;
-extern bool regen_braking;
-extern bool regen_braking_prev;
-extern bool steering_disengage;
-extern bool steering_disengage_prev;
-extern bool cruise_engaged_prev;
-extern struct sample_t vehicle_speed;
-extern struct sample_t vehicle_speed_2;
-extern bool vehicle_moving;
-extern bool acc_main_on; // referred to as "ACC off" in ISO 15622:2018
-extern int cruise_button_prev;
-extern bool safety_rx_checks_invalid;
 
 // for safety modes with torque steering control
-extern int desired_torque_last;       // last desired steer torque
-extern int rt_torque_last;            // last desired torque for real time check
-extern int valid_steer_req_count;     // counter for steer request bit matching non-zero torque
-extern int invalid_steer_req_count;   // counter to allow multiple frames of mismatching torque request bit
-extern struct sample_t torque_meas;       // last 6 motor torques produced by the eps
-extern struct sample_t torque_driver;     // last 6 driver torques measured
-extern uint32_t ts_torque_check_last;
-extern uint32_t ts_steer_req_mismatch_last;  // last timestamp steer req was mismatched with torque
 
 // state for controls_allowed timeout logic
-extern bool heartbeat_engaged;             // openpilot enabled, passed in heartbeat USB command
-extern uint32_t heartbeat_engaged_mismatches;  // count of mismatches between heartbeat_engaged and controls_allowed
 
 // for safety modes with angle steering control
-extern uint32_t rt_angle_msgs;
-extern uint32_t ts_angle_check_last;
-extern int desired_angle_last;
-extern struct sample_t angle_meas;         // last 6 steer angles
 
 // for safety modes with curvature steering control
 typedef struct {
@@ -339,6 +303,117 @@ typedef struct {
   int steer_power_last;
   struct sample_t meas;          // last 6 steer curvatures
 } CurvatureSteeringState;
+
+
+typedef struct {
+  bool controls_allowed;
+  uint16_t current_safety_mode;
+  uint16_t current_safety_param;
+  bool relay_malfunction;
+  bool gas_pressed;
+  bool gas_pressed_prev;
+  bool brake_pressed;
+  bool brake_pressed_prev;
+  bool regen_braking;
+  bool regen_braking_prev;
+  bool steering_disengage;
+  bool steering_disengage_prev;
+  bool cruise_engaged_prev;
+  bool vehicle_moving;
+  bool acc_main_on;
+  int cruise_button_prev;
+  bool safety_rx_checks_invalid;
+  int desired_torque_last;
+  int rt_torque_last;
+  int valid_steer_req_count;
+  int invalid_steer_req_count;
+  struct sample_t torque_meas;
+  struct sample_t torque_driver;
+  uint32_t ts_torque_check_last;
+  uint32_t ts_steer_req_mismatch_last;
+  bool heartbeat_engaged;
+  uint32_t heartbeat_engaged_mismatches;
+  uint32_t rt_angle_msgs;
+  uint32_t ts_angle_check_last;
+  int desired_angle_last;
+  struct sample_t angle_meas;
+  int alternative_experience;
+  uint32_t safety_mode_cnt;
+  RxStatus rx_status[MAX_RX_CHECKS];
+  bool aol_optional_release_capable;
+  uint8_t aol_host_axis_mask;
+  uint32_t aol_host_request_ts;
+  int honda_brake;
+  bool honda_brake_switch_prev;
+  bool honda_fwd_brake;
+  uint8_t hyundai_last_button_interaction;
+  bool tesla_stock_aeb;
+  bool tesla_stock_lkas;
+  bool tesla_stock_lkas_prev;
+  bool tesla_autopark;
+  bool tesla_autopark_prev;
+  bool volkswagen_set_button_prev;
+  bool volkswagen_resume_button_prev;
+  bool volkswagen_brake_pedal_switch;
+  bool volkswagen_brake_pressure_detected;
+} SafetyState;
+
+typedef enum {
+  CHRYSLER_RAM_DT,
+  CHRYSLER_RAM_HD,
+  CHRYSLER_PACIFICA,  // plus Jeep
+} ChryslerPlatform;
+
+typedef enum {
+  GM_ASCM,
+  GM_CAM
+} GmHardware;
+
+typedef enum {HONDA_NIDEC, HONDA_BOSCH} HondaHw;
+
+typedef struct {
+  ChryslerPlatform chrysler_platform;
+  GmHardware gm_hw;
+  bool gm_pcm_cruise;
+  bool honda_alt_brake_msg;
+  bool honda_bosch_long;
+  bool honda_bosch_radarless;
+  bool honda_bosch_canfd;
+  HondaHw honda_hw;
+  bool hyundai_ev_gas_signal;
+  bool hyundai_hybrid_gas_signal;
+  bool hyundai_longitudinal;
+  bool hyundai_camera_scc;
+  bool hyundai_canfd_lka_steer_msg;
+  bool hyundai_alt_limits;
+  bool hyundai_fcev_gas_signal;
+  bool hyundai_alt_limits_2;
+  bool hyundai_legacy;
+  bool hyundai_canfd_alt_buttons;
+  bool hyundai_canfd_lka_steer_msg_alt;
+  bool nissan_alt_eps;
+  bool subaru_gen2;
+  bool subaru_pg_reversed_driver_torque;
+  bool tesla_longitudinal;
+  bool toyota_secoc;
+  bool toyota_alt_brake;
+  bool toyota_stock_longitudinal;
+  bool toyota_lta;
+  int toyota_dbc_eps_torque_factor;
+  bool volkswagen_longitudinal;
+  bool volkswagen_meb_alt_crc;
+  bool hyundai_non_scc;
+  bool hyundai_can_refresh_msgs;
+  bool hyundai_has_lda_button;
+  bool gm_pedal_long;
+  bool gm_pedal_acc;
+  const LongitudinalLimits *gm_long_limits;
+} SafetySetup;
+
+extern SafetySetup safety_setup;
+extern SafetyState safety;
+extern struct sample_t vehicle_speed;
+extern struct sample_t vehicle_speed_2;
 extern CurvatureSteeringState curvature_state;
 
 // Alt experiences can be set with a USB command
@@ -362,18 +437,13 @@ extern CurvatureSteeringState curvature_state;
 #define ALT_EXP_TOYOTA_AEB_HOLD 256
 #define ALT_EXP_TOYOTA_ENHANCED_BSM 512
 
-extern int alternative_experience;
-
 // time since safety mode has been changed
-extern uint32_t safety_mode_cnt;
 
 typedef struct {
   uint16_t id;
   const safety_hooks *hooks;
 } safety_hook_config;
 
-extern uint16_t current_safety_mode;
-extern uint16_t current_safety_param;
 extern safety_config current_safety_config;
 
 int safety_fwd_hook(int bus_num, int addr);
@@ -390,6 +460,8 @@ extern const safety_hooks nooutput_hooks;
 extern const safety_hooks alloutput_hooks;
 extern const safety_hooks ford_hooks;
 extern const safety_hooks gm_hooks;
+extern const safety_hooks gwm_hooks;
+extern const safety_hooks tesla_raven_hooks;
 extern const safety_hooks honda_nidec_hooks;
 extern const safety_hooks honda_bosch_hooks;
 extern const safety_hooks hyundai_canfd_hooks;

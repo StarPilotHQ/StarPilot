@@ -156,7 +156,7 @@ static void ford_rx_hook(const CANPacket_t *msg) {
   // Update in motion state from standstill signal
   if (msg_matches(msg, FORD_DesiredTorqBrk, FORD_MAIN_BUS)) {
     // Signal: VehStop_D_Stat
-    vehicle_moving = ((msg->data[3] >> 3) & 0x3U) != 1U;
+    safety.vehicle_moving = ((msg->data[3] >> 3) & 0x3U) != 1U;
   }
 
   // Update vehicle speed
@@ -199,22 +199,22 @@ static void ford_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, FORD_EngVehicleSpThrottle, FORD_MAIN_BUS)) {
     // Pedal position: (0.1 * val) in percent
     // Signal: ApedPos_Pc_ActlArb
-    gas_pressed = (((msg->data[0] & 0x03U) << 8) | msg->data[1]) > 0U;
+    safety.gas_pressed = (((msg->data[0] & 0x03U) << 8) | msg->data[1]) > 0U;
   }
 
   // Update brake pedal and cruise state
   if (msg_matches(msg, FORD_EngBrakeData, FORD_MAIN_BUS)) {
     // Signal: BpedDrvAppl_D_Actl
-    brake_pressed = ((msg->data[0] >> 4) & 0x3U) == 2U;
+    safety.brake_pressed = ((msg->data[0] >> 4) & 0x3U) == 2U;
 
     // Signal: CcStat_D_Actl
     unsigned int cruise_state = msg->data[1] & 0x07U;
     bool cruise_engaged = (cruise_state == 4U) || (cruise_state == 5U);
-    const bool cruise_rising = cruise_engaged && !cruise_engaged_prev;
+    const bool cruise_rising = cruise_engaged && !safety.cruise_engaged_prev;
     pcm_cruise_check(cruise_engaged);
     ford_aol_full_engagement(cruise_rising);
     if (ford_stock_switch) {
-      acc_main_on = (cruise_state == 3U) || cruise_engaged;
+      safety.acc_main_on = (cruise_state == 3U) || cruise_engaged;
     }
   }
   if (ford_stock_switch && msg_matches(msg, FORD_Steering_Data_FD1, FORD_MAIN_BUS)) {
@@ -281,11 +281,11 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     // Violation if resume button is pressed while controls not allowed, or
     // if cancel button is pressed when cruise isn't engaged.
     bool violation = false;
-    violation |= ((msg->data[1] >> 0) & 1U) && !cruise_engaged_prev;   // Signal: CcAslButtnCnclPress (cancel)
+    violation |= ((msg->data[1] >> 0) & 1U) && !safety.cruise_engaged_prev;   // Signal: CcAslButtnCnclPress (cancel)
     // Only an actual stock-cruise driver switch can request resume while OP is
     // inactive. Required RX health guards the original level-based permission.
-    const bool stock_resume_from_driver = ford_stock_switch && acc_main_on && ford_cancel_resume_button && aol_rx_healthy();
-    violation |= ((msg->data[3] >> 1) & 1U) && !(controls_allowed || stock_resume_from_driver);  // Signal: CcAsllButtnResPress (resume)
+    const bool stock_resume_from_driver = ford_stock_switch && safety.acc_main_on && ford_cancel_resume_button && aol_rx_healthy();
+    violation |= ((msg->data[3] >> 1) & 1U) && !(safety.controls_allowed || stock_resume_from_driver);  // Signal: CcAsllButtnResPress (resume)
 
     if (violation) {
       tx = false;
@@ -304,7 +304,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
       const int curvature = (msg->data[1] << 4) | (msg->data[2] >> 4);
       const uint32_t now = microsecond_timer_get();
       const bool source_current = ford_lka_available && ford_lka_speed_seen && ford_lka_speed2_seen && ford_lka_yaw_seen &&
-                                  (cruise_engaged_prev || (ford_aol_enabled && (ford_aol_permission_mask() != 0U))) &&
+                                  (safety.cruise_engaged_prev || (ford_aol_enabled && (ford_aol_permission_mask() != 0U))) &&
                                   safety_get_ts_elapsed(now, ford_lka_last_us) <= 100000U &&
                                   safety_get_ts_elapsed(now, ford_lka_speed_last_us) <= 100000U &&
                                   safety_get_ts_elapsed(now, ford_lka_speed2_last_us) <= 100000U &&
@@ -352,7 +352,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     unsigned int raw_path_offset = (msg->data[5] << 2) | (msg->data[6] >> 6);
 
     bool violation = false;
-    if (ford_bp_lateral) {  // BluePilot: 4-signal lateral
+    if (ford_bp_lateral) {
       violation = ford_bp_lmc_tx(false, raw_curvature, raw_curvature_rate, raw_path_offset, raw_path_angle, steer_control_enabled);
     } else {
       // These signals are not yet tested with the current safety limits
@@ -380,7 +380,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     unsigned int raw_path_offset = ((msg->data[4] & 0x3U) << 8) | msg->data[5];
 
     bool violation = false;
-    if (ford_bp_lateral) {  // BluePilot: 4-signal lateral
+    if (ford_bp_lateral) {
       violation = ford_bp_lmc_tx(true, raw_curvature, raw_curvature_rate, raw_path_offset, raw_path_angle, steer_control_enabled);
     } else {
       // These signals are not yet tested with the current safety limits
@@ -499,7 +499,7 @@ static safety_config ford_init(uint16_t configured_param) {
   const uint16_t FORD_PARAM_CANFD = 2;
   const uint16_t FORD_PARAM_LKA_STEERING = 4;
   const uint16_t FORD_PARAM_NEW_PORT = 8;
-  ford_stock_switch = (((unsigned int)alternative_experience == 0U) || (((unsigned int)alternative_experience == 32U) && ford_aol_param_valid(param))) &&
+  ford_stock_switch = (((unsigned int)safety.alternative_experience == 0U) || (((unsigned int)safety.alternative_experience == 32U) && ford_aol_param_valid(param))) &&
                       ((param == 0U) || (param == 2U) || (param == 8U) || (param == 10U) || (param == 12U));
   ford_cancel_resume_button = false;
   const bool ford_canfd = GET_FLAG(param, FORD_PARAM_CANFD);

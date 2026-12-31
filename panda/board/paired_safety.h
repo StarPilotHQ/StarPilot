@@ -6,12 +6,12 @@ void board_can_send(CANPacket_t *packet, uint8_t bus, bool skip);
 static volatile bool redundancy_fault = false;
 
 static bool consistent(bool agree) {
-  if (!agree || !dual_secondary.matches(controls_allowed, current_safety_mode, current_safety_param, relay_malfunction)) {
+  if (!agree || !bindings_valid() || !dual_secondary.matches(safety.controls_allowed, safety.current_safety_mode, safety.current_safety_param, safety.relay_malfunction)) {
     redundancy_fault = true;
   }
   if (redundancy_fault) {
-    controls_allowed = false;
-    aol_host_axis_mask = 0U;
+    safety.controls_allowed = false;
+    safety.aol_host_axis_mask = 0U;
   }
   return !redundancy_fault;
 }
@@ -65,11 +65,13 @@ static int paired_forward(const CANPacket_t *msg, CANPacket_t *out, bool *replac
   return consistent(same) ? primary : -1;
 }
 
+static bool safety_state_matches(void);
+
 static int paired_setup(uint16_t mode, uint16_t param) {
   uint32_t now = board_microsecond_timer_get();
   int secondary = dual_secondary.setup(mode, param, now);
   int primary = run_setup(mode, param, now);
-  bool matched = consistent(primary == secondary);
+  bool matched = consistent((primary == secondary) && safety_state_matches());
   return (matched || (mode == SAFETY_SILENT)) ? primary : -1;
 }
 

@@ -88,14 +88,14 @@ def test_original_prius_advert_main_eps_refusal_and_recovery(stock, experience, 
   try:
     case.earn()
     index = 5 if source == 0x1D3 else 4
-    prior = int(case.native.rx_status[index].last_timestamp)
+    prior = int(case.native.safety.rx_status[index].last_timestamp)
     for _ in range(41):
       case.tick(source=source, failure=failure)
     if failure == 'checksum':
-      assert int(case.native.rx_status[index].last_timestamp) == case.now
-      assert not case.native.rx_status[index].valid_checksum
+      assert int(case.native.safety.rx_status[index].last_timestamp) == case.now
+      assert not case.native.safety.rx_status[index].valid_checksum
     else:
-      assert int(case.native.rx_status[index].last_timestamp) == prior
+      assert int(case.native.safety.rx_status[index].last_timestamp) == prior
     refused(case)
     case.earn()
     active(case, stock, experience)
@@ -120,7 +120,7 @@ def test_original_prius_advert_sticky_conflict_until_reconfiguration(stock, expe
     case.native.set_aol_test_heartbeat(True)
     cfg = case.native.current_safety_config
     assert cfg.rx_checks_len == 6
-    assert all(case.native.rx_status[i].last_timestamp == 0 for i in range(6))
+    assert all(case.native.safety.rx_status[i].last_timestamp == 0 for i in range(6))
     case.earn()
     active(case, stock, experience)
   finally:

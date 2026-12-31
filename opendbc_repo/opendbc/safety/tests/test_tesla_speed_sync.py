@@ -454,8 +454,8 @@ class TestTeslaSpeedSyncChangesNothingElse(SyncFixture, unittest.TestCase):
                                               'tesla_sync_base_param', 'tesla_sync_configure'],
                             'safety.h': ['tesla_extended_param_valid']})
     # The request decisions reach only the wheel frame and the set-speed command, and are the hook's last word on them.
-    last_word = ('  if (msg->addr == 0x3C2U) {\n    tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);\n  }\n' +
-                 '  if (msg->addr == 0x213U) {\n    tx = tesla_sync_cmd_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);\n  }\n\n' +
+    last_word = ('  if (msg->addr == 0x3C2U) {\n    tx = tesla_sync_tx(msg, safety.tesla_stock_aeb, safety.tesla_autopark, safety.tesla_stock_lkas);\n  }\n' +
+                 '  if (msg->addr == 0x213U) {\n    tx = tesla_sync_cmd_tx(msg, safety.tesla_stock_aeb, safety.tesla_autopark, safety.tesla_stock_lkas);\n  }\n\n' +
                  '  return tx;\n}\n')
     self.assertIn(last_word, (safety / 'modes/tesla.h').read_text())
     code = re.sub(r'//[^\n]*', '', (safety / 'modes/tesla_speed_sync.h').read_text())
