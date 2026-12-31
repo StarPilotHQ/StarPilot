@@ -85,7 +85,12 @@ def test_profile_and_private_settings(tmp_path):
   assert "private-field" not in json.dumps(result)
   ctx = services.Context(tmp_path, tmp_path, pkg, [pkg])
   assert ctx.secret("url") == "private-field"
-  assert services.Context(tmp_path, tmp_path, dict(pkg, manifest="a"*64), [pkg]).secret("url") is None
+  assert services.Context(tmp_path, tmp_path, dict(pkg, manifest="a"*64), [pkg]).secret("url") == "private-field"
+  for other in (dict(pkg, source="other"), dict(pkg, id="other")):
+    assert services.Context(tmp_path, tmp_path, other, [other]).secret("url") is None
+  with pytest.raises(KeyError):
+    ctx.secret("label")
+  assert "private-field" not in (tmp_path / "state.json").read_text()
   page("checkpoint", name="Work")
   for _ in range(7):
     page("checkpoint")
@@ -96,8 +101,90 @@ def test_profile_and_private_settings(tmp_path):
   assert page()["history"][0]["name"] == "Work"
   page("forgetProfile", key=named[0].stem)
   assert not page()["history"]
+  # An old file left behind must never override a replacement or reappear after clearing it.
+  legacy = ext.secret_file(tmp_path, pkg, "url", legacy=True)
+  legacy.write_text("obsolete")
+  assert ctx.secret("url") == "private-field"
   page("secret", **dict(fields, value=""))
-  assert ctx.secret("url") is None
+  assert not legacy.exists() and ctx.secret("url") is None
+
+
+def test_private_setting_survives_reviewed_updates(repo, monkeypatch):
+  item = module(["python", "network"], service={"events": ["tick"]})
+  field = {"id": "url", "type": "secret", "default": "", "label": "Webhook"}
+  item["settings"] = [field]
+  package(item, {"extension/service.py": b"def handle(event, data, context): pass"})
+  identity = {"source": repo.source, "id": item["id"]}
+  def page(action="", **args):
+    payload = dict(action=action, revision=page()["revision"], **args) if action else None
+    return zg.manage(payload, lambda: True, lambda: None, repo.root, lambda url, *_: repo.data[url.split("/")[-1]], local=True)
+
+  def stage(root, pkg, *args, **kwargs):
+    pkg.update(slot=pkg["manifest"], builtFor="a"*40, platforms=[])
+
+  def release(version):
+    item.update(version=version, description=f"Description {version}")
+    repo.data["zerog.json"] = zg.encode({"format": 12, "name": "Test", "modules": [item]})
+    page("refresh", source=repo.source)
+    manifest = zg.digest(zg.encode(item))
+    return {"trust": "github.com/example/ZeroG@" + "1"*40 + "#test", "port": manifest, "extension": manifest, "experimental": True}
+
+  monkeypatch.setattr(zg.native, "stage", stage)
+  monkeypatch.setattr(zg.compat, "local_reader", lambda _: lambda *_: "a"*40)
+  page("install", **identity, **release("1.0.0"))
+  original, = zg.read_state(repo.root)["installed"]
+  # Emulate the manifest-specific filename written by the previous release.
+  legacy = repo.root / "private" / zg.digest(json.dumps([repo.source, "test", original["manifest"], "url"]).encode())
+  legacy.parent.mkdir(mode=0o700)
+  legacy.write_text("private-field")
+  legacy.chmod(0o600)
+  ctx = services.Context(repo.root, repo.root, original, [original])
+  assert ctx.secret("url") == "private-field"
+  assert page()["installed"][0]["configured"] == ["url"]
+
+  approval = release("1.0.1")
+  preview = page("plan", requests=[identity])
+  with pytest.raises(zg.Invalid, match="trust"):
+    page("apply", requests=[identity], signature=preview["signature"], approvals=[{}])
+  assert legacy.is_file() and ctx.secret("url") == "private-field"
+  result = page("apply", requests=[identity], signature=preview["signature"], approvals=[approval])
+  assert result["installed"][0]["configured"] == ["url"]
+  assert "private-field" not in json.dumps(result)
+  stable = ext.secret_file(repo.root, original, "url")
+  assert not legacy.exists() and stable.stat().st_mode & 0o777 == 0o600
+  assert ctx.secret("url") == "private-field"
+  page("install", **identity, **release("1.0.2"))
+  updated, = zg.read_state(repo.root)["installed"]
+  assert services.Context(repo.root, repo.root, updated, [updated]).secret("url") == "private-field"
+  assert "private-field" not in (repo.root / "state.json").read_text()
+  assert all("private-field" not in path.read_text() for path, _ in zg.history.entries(repo.root))
+  previous = page()["history"][0]["key"]
+  page("secret", **identity, key="url", value="replacement")
+  restored = page("restore", key=previous, authorize=previous)
+  assert restored["installed"][0]["version"] == "1.0.1"
+  assert ctx.secret("url") == "replacement"
+  page("uninstall", **identity)
+  assert not stable.exists() and ctx.secret("url") is None
+
+
+def test_private_settings_reject_links_and_forget_retired_keys(tmp_path):
+  item = module(["python"], service={"events": ["tick"]})
+  item["settings"] = [{"id": "old", "type": "secret", "default": "", "label": "Old"}]
+  pkg = package(item, {"extension/service.py": b"def handle(event, data, context): pass"})
+  path = ext.secret_file(tmp_path, pkg, "old")
+  path.parent.mkdir()
+  outside = tmp_path / "outside"
+  outside.write_text("unrelated")
+  path.symlink_to(outside)
+  assert services.Context(tmp_path, tmp_path, pkg, [pkg]).secret("old") is None
+  path.unlink()
+  field, = pkg["settings"]
+  for changed in (dict(field, id="new"), dict(field, type="text")):
+    path.write_text("private-field")
+    current = dict(pkg, settings=[changed])
+    zg.clean(tmp_path, {"sources": [], "installed": [current]})
+    assert not path.exists()
+    assert "private-field" not in json.dumps(zg.module_values(current, pkg))
 
 
 def test_can_filters_and_messages(tmp_path, monkeypatch):

@@ -957,7 +957,7 @@ export const SettingsPage = {
                       :placeholder="row.type==='secret' && pkg.configured?.includes(row.id)?'Saved · enter a replacement':''"></label>
                     <button class="gx-btn gx-btn--tonal" :disabled="locked || (row.type==='secret' && !local)">Save</button>
                     <p v-if="row.description" class="gx-note">{{row.description}}</p>
-                    <p v-if="row.type==='secret'" class="gx-note">{{local ? 'Use a trusted network. The module can read this field. Save an empty field to clear it.' : 'Connect directly to the device to edit private fields.'}}</p>
+                    <p v-if="row.type==='secret'" class="gx-note">{{local ? 'Use a trusted network. This module and its updates can read this field. Save an empty field to clear it.' : 'Connect directly to the device to edit private fields.'}}</p>
                   </form>
                   <GalaxySettingRow v-else v-show="row.id !== 'sbStyle' || !pkg.starboard" :row="row" :index="i" :disabled="locked"
                     :save-value="save" @reset-default="save(i, row.defaultValue)" />

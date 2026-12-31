@@ -841,13 +841,28 @@ def isolation(installed):
   return [list(key) for key in pool if key in disabled] if not disabled & pinned else []
 
 
+def migrate_secrets(root, installed):
+  # Run under the transaction lock while the previous manifest is still authoritative.
+  private = root / "private"
+  if not private.is_dir() or private.is_symlink():
+    return
+  moved = False
+  for item in installed:
+    for target, legacy in native.extensions.secret_files(root, item).values():
+      if native.extensions.saved_secret((target, legacy)) == legacy:
+        legacy.rename(target)
+        moved = True
+  if moved:
+    sync_dir(private)
+
+
 def clean(root, state):
   saved = [p for _, items in history.entries(root) for p in items]
   retained = set(state["sources"]) | {v for i in state["installed"] + saved for v in i["assets"].values() if type(v) is str}
   private = root / "private"
   if private.is_dir() and not private.is_symlink():
-    keep_private = {native.extensions.secret_file(root, i, r["id"]) for i in state["installed"]
-                    for r in i.get("settings", []) if r["type"] == "secret"}
+    keep_private = {native.extensions.saved_secret(paths) for item in state["installed"]
+                    for paths in native.extensions.secret_files(root, item).values()}
     for path in private.iterdir():
       if re.fullmatch("[0-9a-f]{64}", path.name) and path not in keep_private:
         path.unlink(missing_ok=True)
@@ -959,12 +974,13 @@ class _Transaction:
         item = lookup(self.state["installed"], payload["id"], payload["source"])
         row = lookup(module_rows(item), payload["key"])
         require(row["type"] == "secret" and valid_setting(row, payload["value"]), "Invalid private setting")
-        path = native.extensions.secret_file(self.root, item, row["id"])
+        path, legacy = native.extensions.secret_files(self.root, item)[row["id"]]
         path.parent.mkdir(mode=0o700, exist_ok=True)
         require(not self.root.is_symlink() and not path.parent.is_symlink() and self.allowed())
         if payload["value"]:
           save(path, payload["value"].encode(), self.allowed)
-        else:
+        legacy.unlink(missing_ok=True)
+        if not payload["value"]:
           path.unlink(missing_ok=True)
         sync_dir(path.parent)
         self.message = "Private field updated. Restart the service to apply."
@@ -1270,13 +1286,14 @@ class _Transaction:
         require(len(encode(dict(self.state, native=meta))) + 1024 <= MAX_STATE, "ZeroG storage limit reached")
     require(len(raw) <= MAX_STATE, "ZeroG storage limit reached")
     with compat.exclusive(Invalid):
-      require(encode(read_state(self.root).get("native")) == self.old_native, "Port state changed during startup. Reload ZeroG.")
+      current = read_state(self.root)
+      require(encode(current.get("native")) == self.old_native, "Port state changed during startup. Reload ZeroG.")
       if self.action == "apply":
-        require(read_state(self.root)["installed"] == json.loads(self.previous)
+        require(current["installed"] == json.loads(self.previous)
                 and self.vehicle() == self.selection_vehicle, "Setup changed. Review again.")
         require(all(native.provider_ready(i) for i in self.changes), native.PROVIDER_MESSAGE)
       if self.action == "disableBlocked":
-        require(compat.blocked(self.root, read_state(self.root)) == self.blocked, "Update changed. Check again.")
+        require(compat.blocked(self.root, current) == self.blocked, "Update changed. Check again.")
       if self.old_vehicle and self.state["active"].get("vehicle.json") != self.old_vehicle and self.selection is not None:
         selected = self.selection()
         require(selected.readable and selected.valid and selected.platform != self.old_vehicle["platform"],
@@ -1294,6 +1311,8 @@ class _Transaction:
           self.previous != encode(self.installed) and not self.recovery and not self.state.get("native", {}).get("trial")):
         point = history.remember(self.root, self.previous, self.allowed, pending=True)
       try:
+        if current["installed"] != self.installed:
+          migrate_secrets(self.root, current["installed"])
         save(self.root / "state.json", raw, self.allowed)
       except (OSError, Invalid):
         if point:
@@ -1349,8 +1368,8 @@ class _Transaction:
       item["settings"] = module_rows(original) if item["kind"] != "Source" else []
       item["settingValues"] = module_values(original, original)
       if self.local:
-        item["configured"] = [r["id"] for r in item["settings"] if r["type"] == "secret"
-                              and native.extensions.secret_file(self.root, item, r["id"]).is_file()]
+        item["configured"] = [key for key, paths in native.extensions.secret_files(self.root, item).items()
+                              if native.extensions.saved_secret(paths)]
       item["trusted"] = bool(trust.approval(item, self.entries))
       if item["enabled"] and not self.recovery and item.get("port", {}).get("radar") == 2:
         item["radarReport"] = native.zerog_radar.last_report(item)
