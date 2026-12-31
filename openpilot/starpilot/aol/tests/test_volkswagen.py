@@ -396,3 +396,32 @@ def test_mqb_physical_cancel_precedes_controls_update(manual):
     assert data[290] >> 60 & 7 == data[780] >> 61 == (2 if cancel else 3)
     assert data[290] >> 24 & 2047 == data[302] >> 53 == (2046 if cancel else 1534)
     assert 0x12b not in data
+
+
+@pytest.mark.parametrize("alpha", [False, True])
+@pytest.mark.parametrize("manual", [False, True])
+def test_mqb_aol_main_off_precedes_controls_update(alpha, manual):
+  from opendbc.can import CANPacker
+  cp = params(sorted(MQB_CARS)[0], manual=manual, alpha=alpha, gateway=True)
+  policy = policy_for(cp)
+  cp.alternativeExperience |= policy.alternative_experience_addition
+  cp.safetyConfigs[0].safetyParam |= policy.safety_param_addition
+  ci = CarInterface(cp)
+  packer = CANPacker("vw_mqb")
+  control = structs.CarControl(enabled=alpha, longActive=alpha, latActive=True)
+  control.actuators.torque = 0.5
+  control.actuators.accel = 0.45
+  ci.update([(900_000_000, [])])
+  for frame, status in ((0, 3), (6, 2), (12, 0), (18, 1)):
+    stamp = 1_000_000_000 + frame * 10_000_000
+    ci.update([(stamp, [packer.make_can_msg("TSK_06", 0, {"TSK_Status": status})])])
+    ci.CC.frame = frame
+    _, sent = ci.apply(control.as_reader(), stamp)
+    data = {addr: int.from_bytes(payload, "little") for addr, payload, _ in sent}
+    assert bool(data[294] >> 30 & 1) == (status >= 2)
+    if status < 2:
+      assert (data[294] >> 16 & 511) == 0
+      assert 919 not in data and 159 not in data
+      if alpha:
+        assert data[290] >> 60 & 7 == 0
+        assert data[290] >> 24 & 2047 == data[302] >> 53 == 2046
