@@ -64,10 +64,13 @@ struct sample_t vehicle_speed;
 struct sample_t vehicle_speed_2;
 CurvatureSteeringState curvature_state;
 #ifdef SECONDARY_SAFETY
-__attribute__((section(".data.secondary_safety")))
+SafetyCopy safety_b = {
+#else
+SafetyCopy safety_a = {
 #endif
-SafetyState safety = {.current_safety_mode = SAFETY_SILENT};
-SafetySetup safety_setup = {.toyota_dbc_eps_torque_factor = 100};
+  .state = {.current_safety_mode = SAFETY_SILENT},
+  .setup = {.toyota_dbc_eps_torque_factor = 100},
+};
 const AolSafetyPolicy *aol_policy = NULL;
 void aol_set_host_request(uint8_t axis_mask) {
   if (aol_policy != NULL) {

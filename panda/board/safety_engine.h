@@ -125,7 +125,7 @@ static void run_tick(uint32_t now) {
 }
 
 static const SafetyField state_fields[] = {
-  {&safety, sizeof(safety)},
+  {current_copy, sizeof(SafetyCopy) - sizeof(safety_setup.gm_long_limits)},
   {&vehicle_speed, sizeof(vehicle_speed)},
   {&vehicle_speed_2, sizeof(vehicle_speed_2)},
   {&curvature_state, sizeof(curvature_state)},
@@ -135,7 +135,6 @@ static const SafetyField state_fields[] = {
   {&ford_bp_shadow_curvature_raw, sizeof(ford_bp_shadow_curvature_raw)},
   {&desired_path_angle_last, sizeof(desired_path_angle_last)},
   {&desired_path_offset_last, sizeof(desired_path_offset_last)},
-  {&safety_setup, sizeof(SafetySetup) - sizeof(safety_setup.gm_long_limits)},
   {&current_safety_config.rx_checks_len, sizeof(current_safety_config.rx_checks_len)},
   {&current_safety_config.tx_msgs_len, sizeof(current_safety_config.tx_msgs_len)},
   {&current_safety_config.disable_forwarding, sizeof(current_safety_config.disable_forwarding)},

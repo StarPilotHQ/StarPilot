@@ -410,8 +410,20 @@ typedef struct {
   const LongitudinalLimits *gm_long_limits;
 } SafetySetup;
 
-extern SafetySetup safety_setup;
-extern SafetyState safety;
+typedef struct {
+  SafetyState state;
+  SafetySetup setup;
+} SafetyCopy;
+
+#ifdef SECONDARY_SAFETY
+extern SafetyCopy safety_b;
+#define current_copy (&safety_b)
+#else
+extern SafetyCopy safety_a;
+#define current_copy (&safety_a)
+#endif
+#define safety (current_copy->state)
+#define safety_setup (current_copy->setup)
 extern struct sample_t vehicle_speed;
 extern struct sample_t vehicle_speed_2;
 extern CurvatureSteeringState curvature_state;

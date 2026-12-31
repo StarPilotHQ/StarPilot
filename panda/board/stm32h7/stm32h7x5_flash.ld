@@ -172,9 +172,9 @@ SECTIONS
     _ssafety = .;
     *(.data.current_hooks .bss.current_hooks)
     *(.data.current_safety_config .bss.current_safety_config)
-    *(.data.safety .bss.safety)
+    *(.data.safety_a .bss.safety_a)
     _secondary_safety = .;
-    *(.data.secondary_safety)
+    *(.data.safety_b .bss.safety_b)
     _end_secondary_safety = .;
     *(.data.vehicle_speed .bss.vehicle_speed)
     *(.data.vehicle_speed_2 .bss.vehicle_speed_2)
@@ -186,7 +186,6 @@ SECTIONS
     *(.data.desired_path_angle_last .bss.desired_path_angle_last)
     *(.data.desired_path_offset_last .bss.desired_path_offset_last)
     *(.data.ford_bp_pinion_params .bss.ford_bp_pinion_params)
-    *(.data.safety_setup .bss.safety_setup)
     *(.data.bindings .bss.bindings)
     *(.data.aol_policy .bss.aol_policy)
     *(.data.redundancy_fault .bss.redundancy_fault)
@@ -233,7 +232,7 @@ SECTIONS
   } >DTCMRAM
 
   ASSERT((_esafety - _ssafety) <= 4096, "safety copies exceed MPU region")
-  ASSERT(DEFINED(safety) ? (safety >= _ssafety && safety + 6 <= _ssafety + 64) : !DEFINED(safety_tx_hook), "safety authority outside MPU snapshot")
+  ASSERT(DEFINED(safety_a) ? (safety_a >= _ssafety && safety_a + 6 <= _ssafety + 64) : !DEFINED(safety_tx_hook), "safety authority outside MPU snapshot")
   ASSERT(DEFINED(dual_secondary) ? (_secondary_safety < _end_secondary_safety && _end_secondary_safety <= _esafety) : 1, "secondary safety outside MPU region")
   ASSERT(DEFINED(current_safety_config) ? (current_safety_config >= _ssafety && current_safety_config < _esafety) : !DEFINED(safety_tx_hook), "current_safety_config not in the MPU region")
 

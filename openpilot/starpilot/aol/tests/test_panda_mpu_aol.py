@@ -92,7 +92,7 @@ unsigned test_depth(void) { return critical_depth + mpu_safety_depth; }
 _ssafety = .;
 *(.data.current_hooks .bss.current_hooks)
 *(.data.current_safety_config .bss.current_safety_config)
-*(.data.safety .bss.safety)
+*(.data.safety_a .bss.safety_a)
 . = _ssafety + 4096;
 } } INSERT BEFORE .data;
 ''')
