@@ -131,3 +131,20 @@ def test_f4_sector12_is_rejected_before_any_erase_or_write(tmp_path):
     cls.flash_static(handle, code, mcu.F4)
   handle.controlWrite.assert_not_called()
   handle.bulkWrite.assert_not_called()
+
+
+@pytest.mark.parametrize('family', ['F4', 'H7'])
+def test_flash_fills_only_erased_application_sectors(tmp_path, family):
+  cls, _, mcu = production_panda(tmp_path)
+  target = getattr(mcu, family)
+  cls.flasher_present = lambda handle: True
+  handle = SimpleNamespace(controlWrite=Mock(), bulkWrite=Mock())
+  sizes = target.config.sector_sizes
+  code = bytes(sizes[1]) + b'1234'
+  cls.flash_static(handle, code, target)
+  sectors = [call.args[2] for call in handle.controlWrite.call_args_list if call.args[1] == 0xb2]
+  assert sectors == [1, 2]
+  written = b''.join(call.args[1] for call in handle.bulkWrite.call_args_list)
+  assert len(written) == sum(sizes[1:3])
+  assert written[:len(code)] == code
+  assert written[len(code):] == b'\xff\xde' * ((len(written) - len(code)) // 2)
