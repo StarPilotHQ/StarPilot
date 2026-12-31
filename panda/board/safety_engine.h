@@ -3,24 +3,25 @@
 #include "board/dual_safety.h"
 #include "opendbc/safety/can_tx.h"
 
+#include "opendbc/safety/safety.h"
+#include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
+
 static SafetyEvent safety_event;
 // Each safety engine reads the same sampled time and stages its own emissions.
 // Only the paired driver may commit matching emissions to hardware.
-uint32_t microsecond_timer_get(void);
 uint32_t microsecond_timer_get(void) {
   return safety_event.now;
 }
-
-#include "opendbc/safety/safety.h"
-#include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
 
 void can_send(CANPacket_t *packet, uint8_t bus, bool skip) {
   SafetyEmissions *out = &safety_event.emissions;
   if (skip || (bus != packet->bus) || (out->count >= 2U)) {
     out->overflow = true;
-  } else if (safety_tx_hook(packet)) {
-    out->frames[out->count] = *packet;
-    out->count++;
+  } else {
+    if (safety_tx_hook(packet)) {
+      out->frames[out->count] = *packet;
+      out->count++;
+    }
   }
 }
 
@@ -134,7 +135,7 @@ static const SafetyField state_fields[] = {
   {&ford_bp_shadow_curvature_raw, sizeof(ford_bp_shadow_curvature_raw)},
   {&desired_path_angle_last, sizeof(desired_path_angle_last)},
   {&desired_path_offset_last, sizeof(desired_path_offset_last)},
-  {&safety_setup, offsetof(SafetySetup, gm_long_limits)},
+  {&safety_setup, sizeof(SafetySetup) - sizeof(safety_setup.gm_long_limits)},
   {&current_safety_config.rx_checks_len, sizeof(current_safety_config.rx_checks_len)},
   {&current_safety_config.tx_msgs_len, sizeof(current_safety_config.tx_msgs_len)},
   {&current_safety_config.disable_forwarding, sizeof(current_safety_config.disable_forwarding)},
