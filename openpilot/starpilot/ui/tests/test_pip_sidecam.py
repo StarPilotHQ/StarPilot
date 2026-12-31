@@ -893,6 +893,22 @@ def test_software_pip_native_matches_reference():
     np.testing.assert_allclose(native, reference, atol=1, rtol=0)
 
 
+def test_pip_nv12_matches_three_plane_sampling():
+  import numpy as np
+  from unittest import SkipTest
+  if pip_render.sample_pip_nv12 is None or pip_render.sample_plane is None:
+    raise SkipTest("Native NV12 PiP sampling unavailable on this host")
+  frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100,
+                          data=np.random.default_rng(43).bytes(144*148))
+  for x, y, invert in ((5.5, 7, False), (5, 7.5, True), (48, 16, True)):
+    args = (frame, 61, 59, "bubble", x, y, 80, invert, (.6, 1.1, 1.6), .75, True)
+    with patch.object(pip_render, "sample_pip_nv12", None):
+      pip_render._pip_sampling.cache_clear()
+      reference = pip_render._software_pip(*args)
+    pip_render._pip_sampling.cache_clear()
+    np.testing.assert_array_equal(pip_render._software_pip(*args), reference)
+
+
 def test_compact_camera_only_covers_road_with_a_complete_frame(monkeypatch):
   stream = Mock(generation=1)
   frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100, frame_id=1, data=bytes([128])*144*148)

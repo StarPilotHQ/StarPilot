@@ -5,7 +5,7 @@ import numpy as np
 
 from functools import lru_cache
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from openpilot.starpilot.ui.raylib import rl
 
@@ -18,6 +18,11 @@ try:
   from openpilot.starpilot.ui.native._ribbon import sample_camera
 except ImportError:
   sample_camera = None
+
+try:
+  from openpilot.starpilot.ui.native._ribbon import sample_pip_nv12
+except ImportError:
+  sample_pip_nv12 = None
 
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
@@ -182,13 +187,22 @@ def _sampling_taps(x, y, width, height):
   return left, top, right, bottom, xf, yf
 
 
+class _NV12SamplingMap(NamedTuple):
+  offsets: np.ndarray
+  fractions: np.ndarray
+
+
 @lru_cache(maxsize=4)
 def _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height):
   u, v, _, _, _, _ = _pip_grid(width, height, shape)
   x = crop_x + crop_size * (1-u if invert else u)
   y = crop_y + crop_size * v
-  return (_sampling_taps(x, y, stride, frame_height),
-          _sampling_taps(x/2, y/2, stride//2, frame_height//2))
+  luma = _sampling_taps(x, y, stride, frame_height)
+  chroma = _sampling_taps(x/2, y/2, stride//2, frame_height//2)
+  if shape == "bubble" and sample_pip_nv12 is not None and chroma[0].max() < stride//2 - 1 and chroma[1].max() < frame_height//2 - 1:
+    offsets = np.stack((luma[1]*stride + luma[0], chroma[1]*stride + 2*chroma[0]), axis=-1)
+    return _NV12SamplingMap(offsets, np.stack((*luma[4:], *chroma[4:]), axis=-1))
+  return luma, chroma
 
 
 def _sample_plane(plane, taps):
@@ -214,11 +228,15 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   uv = data[uv_offset:uv_offset+stride*(frame_height//2)].reshape(frame_height//2, stride//2, 2)
   _, _, shade, glare, rim, opacity = _pip_grid(width, height, shape)
   glare = glare if highlight else np.float32(0)
-  luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
-  if shape == "curved" and sample_camera is not None:
+  sampling = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
+  if isinstance(sampling, _NV12SamplingMap):
+    y_channel, cb, cr = sample_pip_nv12(y_plane, uv.reshape(frame_height//2, stride), *sampling)
+  elif shape == "curved" and sample_camera is not None:
+    luma_taps, chroma_taps = sampling
     y_channel, = sample_camera(y_plane, *luma_taps, False)
     cb, cr = sample_camera(uv.reshape(frame_height//2, stride), *chroma_taps, True)
   else:
+    luma_taps, chroma_taps = sampling
     y_channel = _sample_plane(y_plane, luma_taps)
     cb = _sample_plane(uv[:, :, 0], chroma_taps)
     cr = _sample_plane(uv[:, :, 1], chroma_taps)

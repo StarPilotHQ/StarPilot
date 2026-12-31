@@ -271,6 +271,44 @@ def sample_camera(const unsigned char[:, ::1] plane, const int[:, ::1] left, con
   return pixels
 
 
+@boundscheck(False)
+@wraparound(False)
+def sample_pip_nv12(const unsigned char[:, ::1] luma, const unsigned char[:, ::1] uv,
+                  const int[:, :, ::1] taps, const float[:, :, ::1] fractions):
+  """Read all three channels in one pass over the cached PiP map for an NV12 frame."""
+  cdef Py_ssize_t h = taps.shape[0], w = taps.shape[1], row, col, c, offset
+  cdef Py_ssize_t stride = luma.shape[1], limit = stride * (luma.shape[0] - 1) - 1
+  cdef Py_ssize_t uv_limit = stride * (uv.shape[0] - 1) - 3
+  cdef float upper, lower, fx, fy
+  cdef const unsigned char *src
+  if (uv.shape[1] != stride or taps.shape[2] != 2 or fractions.shape[0] != h or
+      fractions.shape[1] != w or fractions.shape[2] != 4 or limit <= 0 or uv_limit <= 0):
+    raise ValueError("Invalid NV12 PiP sampling map")
+  pixels = np.empty((3, h, w), dtype=np.float32)
+  cdef float[:, :, ::1] out = pixels
+  with nogil:
+    for row in range(h):
+      for col in range(w):
+        offset = taps[row,col,0]
+        if not 0 <= offset < limit:
+          raise ValueError("Luma tap outside frame")
+        src = &luma[0,0] + offset
+        fx, fy = fractions[row,col,0], fractions[row,col,1]
+        upper = sp_pip_lerp(src[0], src[1], fx)
+        lower = sp_pip_lerp(src[stride], src[stride+1], fx)
+        out[0,row,col] = sp_pip_lerp(upper, lower, fy)
+        offset = taps[row,col,1]
+        if not 0 <= offset < uv_limit:
+          raise ValueError("Chroma tap outside frame")
+        src = &uv[0,0] + offset
+        fx, fy = fractions[row,col,2], fractions[row,col,3]
+        for c in range(2):
+          upper = sp_pip_lerp(src[c], src[c+2], fx)
+          lower = sp_pip_lerp(src[stride+c], src[stride+c+2], fx)
+          out[c+1,row,col] = sp_pip_lerp(upper, lower, fy)
+  return pixels
+
+
 def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const int[:, :] top,
                  const int[:, :] right, const int[:, :] bottom, const float[:, :] xf, const float[:, :] yf):
   """Sample a PiP luma or chroma plane with cached bilinear taps."""
