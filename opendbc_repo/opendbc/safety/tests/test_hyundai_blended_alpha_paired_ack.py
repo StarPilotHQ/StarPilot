@@ -88,7 +88,7 @@ class AcknowledgedCancelStream:
     for _ in range(12):
       state = self.step(request=request)
     assert state.canValid and not state.canTimeout
-    assert not self.safety.safety.safety_rx_checks_invalid
+    assert not self.safety.safety_a.state.safety_rx_checks_invalid
     assert not self.safety.get_controls_allowed()
     assert not self.trace[-1]['hostEnabled']
 
@@ -97,7 +97,7 @@ class AcknowledgedCancelStream:
     return (SimpleNamespace(safetyModel=cp.safetyConfigs[0].safetyModel,
                             safetyParam=cp.safetyConfigs[0].safetyParam,
                             alternativeExperience=cp.alternativeExperience,
-                            safetyRxChecksInvalid=bool(self.safety.safety.safety_rx_checks_invalid),
+                            safetyRxChecksInvalid=bool(self.safety.safety_a.state.safety_rx_checks_invalid),
                             controlsAllowed=bool(self.safety.get_controls_allowed()),
                             faults=[], ignitionLine=True, ignitionCan=False), stamp, stamp + 1)
 
@@ -171,7 +171,7 @@ class AcknowledgedCancelStream:
     enabled, active = self.machine.update(events)
     self.cc.enabled = enabled  # Result of the actual caller, not a seeded intent.
     self.trace.append({'tick': self.tick, 'clockNs': now, 'nativeAllowed': bool(self.safety.get_controls_allowed()),
-                      'nativeRxInvalid': bool(self.safety.safety.safety_rx_checks_invalid), 'nativeAllRxAccepted': all(rx),
+                      'nativeRxInvalid': bool(self.safety.safety_a.state.safety_rx_checks_invalid), 'nativeAllRxAccepted': all(rx),
                       'pandaProducerNs': producer, 'pandaReceiptNs': received, 'pandaAllowed': panda.controlsAllowed,
                       'hostCanValid': bool(state.canValid), 'hostButtonEnable': bool(state.buttonEnable),
                       'hostEnableEvent': events.contains(ET.ENABLE), 'hostNoEntry': events.contains(ET.NO_ENTRY),
