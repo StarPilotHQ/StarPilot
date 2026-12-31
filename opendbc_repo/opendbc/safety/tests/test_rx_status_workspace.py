@@ -13,9 +13,9 @@ def test_largest_rx_configuration_and_mode_switch_reset(release):
   try:
     assert native.set_safety_hooks(36, 0) == 0
     assert native.current_safety_config.rx_checks_len == 17
-    assert len(native.safety.rx_status) >= native.current_safety_config.rx_checks_len
+    assert len(native.safety_a.state.rx_status) >= native.current_safety_config.rx_checks_len
     for mode, word in ((28, 0), (6, 0), (36, 0)):
-      for status in native.safety.rx_status:
+      for status in native.safety_a.state.rx_status:
         status.msg_seen = True
         status.index = 2
         status.valid_checksum = True
@@ -26,7 +26,7 @@ def test_largest_rx_configuration_and_mode_switch_reset(release):
         status.lagging = True
       assert native.set_safety_hooks(mode, word) == 0
       for index in range(native.current_safety_config.rx_checks_len):
-        status = native.safety.rx_status[index]
+        status = native.safety_a.state.rx_status[index]
         assert not status.msg_seen and status.index == 0
         assert not status.valid_checksum and not status.valid_quality_flag
         assert status.wrong_counters == status.last_counter == status.last_timestamp == 0

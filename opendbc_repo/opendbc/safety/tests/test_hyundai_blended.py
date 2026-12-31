@@ -234,7 +234,7 @@ class TestHyundaiBlendedStock(unittest.TestCase):
 
   def _refresh_hda2_aol_rx(self, now):
     self.safety.set_timer(now)
-    for status in self.safety.safety.rx_status:
+    for status in self.safety.safety_a.state.rx_status:
       status.msg_seen = status.valid_checksum = status.valid_quality_flag = True
       status.last_timestamp = now
 
