@@ -27,6 +27,7 @@ from opendbc.bluepilot_lateral.core.values_ext import (
   BP_ANGLE_LIMITS, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
 )
 from opendbc.bluepilot_lateral.params.manifest import default
+from openpilot.starpilot.car.ford.steering_limits import SPEED_KPH, steering_limits
 
 # The host negates path angle before packing the DBC range [-0.5, 0.5235] rad.
 # Keep saturation and clamping in the internal convention to prevent unsigned wrap.
@@ -109,6 +110,7 @@ class CurvatureConditioner:
 class StarPilotFordController:
   def __init__(self, CP, inputs, shared):
     self.CP = CP
+    self.module_limits = steering_limits(CP)
     self.conditioner = CurvatureConditioner()
     self.native_curvature_bounds: tuple[float, float] | None = None
     # StarPilot uses the platform defaults, not hidden BluePilot user adjustment knobs.
@@ -352,6 +354,9 @@ class StarPilotFordController:
     # here; this brings angle mode's actual steering intent in line with that proven behavior rather
     # than only clipping the value reported to panda (which would make the check a no-op).
     current_curvature = self.inputs.get_current_curvature(CS)
+    if self.module_limits is not None:
+      limit = float(interp(v_ego * 3.6, SPEED_KPH, self.module_limits)) / max(1., v_ego ** 2)
+      kappa_cmd = min(limit, max(-limit, kappa_cmd))
     self.shared.bp_curvature_deviation_limited = False
     if v_ego > 9:
       _kappa_cmd_pre_error_clip = kappa_cmd
