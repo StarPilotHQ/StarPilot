@@ -715,9 +715,9 @@ class Panda:
     self._require_fault_injection()
     self._handle.controlWrite(Panda.REQUEST_OUT, 0xeb, 0, 0, b'', expect_disconnect=True)
 
-  def inject_interrupt_fault(self, test):
+  def inject_interrupt_fault(self, test, param=0):
     self._require_fault_injection(h7=True)
-    self._handle.controlWrite(Panda.REQUEST_OUT, 0xef, test, 0, b'')
+    self._handle.controlWrite(Panda.REQUEST_OUT, 0xef, test, param, b'')
 
   def inject_nmi(self):
     self._require_fault_injection()
