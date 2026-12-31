@@ -291,10 +291,6 @@
     "recipe": "panda/SConscript",
     "required_tracked": true
   },
-  "panda/board/obj/gitversion.h": {
-    "recipe": "panda/SConscript",
-    "required_tracked": true
-  },
   "panda/board/obj/panda.bin.signed": {
     "recipe": "panda/SConscript",
     "required_tracked": true
