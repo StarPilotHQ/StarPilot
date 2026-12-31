@@ -17,8 +17,10 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.common.gpio import gpio_init, gpio_set
 from openpilot.common.hardware.comma.pins import GPIO
+from openpilot.starpilot.connect.provider import active_provider
 
 UBLOX_TTY = "/dev/ttyHS0"
+RECEIVE_LIMIT = 0x1000
 
 UBLOX_ACK = b"\xb5\x62\x05\x01\x02\x00"
 UBLOX_NACK = b"\xb5\x62\x05\x00\x02\x00"
@@ -43,7 +45,7 @@ def add_ubx_checksum(msg: bytes) -> bytes:
     B = (B + A) % 256
   return msg + bytes([A, B])
 
-def get_assistnow_messages() -> list[bytes]:
+def get_assistnow_messages() -> list[bytes] | None:
   params = Params()
   if token := params.get('AssistNowToken'):
     cloudlog.warning("Downloading AssistNow data directly from u-blox")
@@ -53,9 +55,13 @@ def get_assistnow_messages() -> list[bytes]:
       'datatype': 'eph,alm,aux',
     }, safe=':,'), timeout=5)
   elif dongle_id := params.get('DongleId'):
-    cloudlog.warning("Downloading AssistNow data from comma's AGPS proxy")
+    provider = active_provider().name
+    cloudlog.warning(f"Downloading AssistNow data from {provider}'s AGPS proxy")
     api = Api(dongle_id)
     r = api.get(f"v1/{dongle_id}/assist", access_token=api.get_token(), timeout=5)
+    if provider == "konik" and r.status_code == 404:
+      cloudlog.warning("Konik AssistNow unavailable (404), skipping assistance for this session")
+      return None
   else:
     raise RuntimeError("Neither AssistNowToken nor DongleId is configured")
 
@@ -83,7 +89,7 @@ class TTYPigeon:
 
   def receive(self) -> bytes:
     dat = b''
-    while len(dat) < 0x1000:
+    while len(dat) < RECEIVE_LIMIT:
       d = self.tty.read(0x40)
       dat += d
       if len(d) == 0:
@@ -301,21 +307,24 @@ def run_receiving(duration: int = 0):
   def download_assistnow() -> None:
     nonlocal assist_messages
     sm = messaging.SubMaster(['deviceState'])
-    while assist_messages is None:
+    while True:
       sm.update(1000)
       if system_time_valid() and sm['deviceState'].networkType != log.DeviceState.NetworkType.none:
         try:
           assist_messages = get_assistnow_messages()
+          return
         except Exception:
           cloudlog.warning("failed to get AssistNow messages")
       time.sleep(10.)
   threading.Thread(target=download_assistnow, daemon=True).start()
 
+  continued = False
   while (duration == 0) or (time.monotonic() - start_time < duration):
     if time_pending and time.monotonic() - last_time_check > 1.:
       last_time_check = time.monotonic()
       if system_time_valid():
         time_pending = False
+        continued = False
         try:
           send_time(pigeon)
         except Exception:
@@ -323,6 +332,7 @@ def run_receiving(duration: int = 0):
 
     if assist_messages is not None and not assist_attempted:
       assist_attempted = True
+      continued = False
       try:
         for msg in assist_messages:
           pigeon.send_with_ack(msg, ack=UBLOX_ASSIST_ACK)
@@ -333,13 +343,16 @@ def run_receiving(duration: int = 0):
 
     dat = pigeon.receive()
     if len(dat) > 0:
-      if dat[0] == 0x00:
+      # A capped read can split a UBX payload at a zero byte.
+      if dat[0] == 0x00 and (not continued or (len(dat) >= RECEIVE_LIMIT and not any(dat))):
         cloudlog.warning("received invalid data from ublox, re-initing!")
+        continued = False
         time_pending = not init(pigeon)
         assist_attempted = False
         continue
 
       # send out to socket
+      continued = len(dat) >= RECEIVE_LIMIT
       msg = messaging.new_message('ubloxRaw', len(dat), valid=True)
       msg.ubloxRaw = dat[:]
       pm.send('ubloxRaw', msg)
@@ -347,9 +360,11 @@ def run_receiving(duration: int = 0):
       # save almanac every 5 minutes
       if (time.monotonic() - last_almanac_save) > 60*5:
         save_almanac(pigeon)
+        continued = False
         last_almanac_save = time.monotonic()
     else:
       # prevent locking up a CPU core if ublox disconnects
+      continued = False
       time.sleep(0.001)
 
 
