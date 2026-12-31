@@ -153,8 +153,8 @@ test("Category counts follow the visible catalog, without duplicating packages o
     { ...base, id: "c", categories: ["Navigation"], channel: "beta" },
   ]
   vm.state.sources.push({ id: "two", packages: [{ ...base, id: "a", kind: "Theme", categories: ["Themes"] }] })
-  assert.deepEqual(vm.categories, [["Widgets", 2], ["Themes", 1], ["Vehicle Specific", 1]])
-  assert.equal(vm.rows.length, 3)
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Themes", 1], ["Vehicle Specific", 1]])
+  assert.equal(vm.rows.length, 4)
   vm.limit = 96
   vm.chooseCategory("Vehicle Specific")
   assert.equal(vm.limit, vm.pageSize)
@@ -167,7 +167,6 @@ test("Category counts follow the visible catalog, without duplicating packages o
   vm.search = "vehicle specific"
   assert.equal(vm.rows.length, 1)
   vm.search = ""
-  vm.showBeta = true
   vm.sourceFilter = "one"
   assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Vehicle Specific", 1]])
   vm.filter = "Theme"
@@ -177,6 +176,39 @@ test("Category counts follow the visible catalog, without duplicating packages o
   assert.equal(vm.category, "")
   vm.open("Browse")
   assert.equal(vm.rows.length, 4)
+})
+
+test("Browse shows every channel and a branch choice stays within the same repo and package", () => {
+  const vm = page()
+  const main = vm.state.sources[0]
+  const item = { id: "tile", name: "Tile", version: "1.0.0", vehicles: [], changes: [], url: "https://example.com/main" }
+  const next = { ...item, version: "1.1.0", channel: "beta", url: "https://example.com/next" }
+  main.packages = [item]
+  vm.state.sources.push(
+    { ...main, id: "two", branch: "testing", packages: [next, { ...next, id: "other" }] },
+    { ...main, id: "three", host: "gitlab" },
+    { ...main, id: "four", project: "other/ZeroG" },
+  )
+  vm.state.installed = [{ ...item, source: "one" }, { ...item, source: "two", enabled: true }]
+  assert.equal(vm.rows.length, 5)
+  assert.deepEqual(vm.updates.map(p => vm.key(p)), ["two/tile"])
+  vm.sourceFilter = "one"
+  vm.selected = "one/tile"
+  assert.deepEqual(vm.branches.map(p => p.source), ["one", "two"])
+  vm.shareLink = item.url
+  vm.$nextTick = () => {}
+  vm.details(vm.branches[1])
+  assert.equal(vm.shareLink, "")
+  assert.equal(vm.current.version, next.version)
+  vm.pending = vm.proposal("install", vm.current)
+  assert.equal(vm.pending.args.source, "two")
+  assert.equal(vm.pending.access.branch, "testing")
+  vm.pending.trusted = true
+  assert.equal(vm.approved, false)
+  vm.pending.risk = true
+  assert.equal(vm.approved, true)
+  assert.ok(vm.review(next.url + "#zerog=testing"))
+  assert.equal(vm.selected, "two/tile")
 })
 
 const style = { setProperty(key, value) { this[key] = value }, removeProperty(key) { delete this[key] } }

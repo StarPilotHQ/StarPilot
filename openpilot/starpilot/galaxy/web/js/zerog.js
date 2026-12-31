@@ -86,7 +86,7 @@ export const ZeroGPage = {
   components: { GxNotice, GxDialog, StarBoardPreview, ModulePanels },
   props: { unauthorized: Function, settingsOnly: Boolean },
   data: () => ({ controller: new AbortController(), stale: false, expandedKey: null, tab: "Browse", host: "github", privateRepo: false, refText: "", search: "", filter: "All", category: "", showCategories: false, selected: "", pending: null,
-    setupName: "", collection: "", queue: [], buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, showBeta: false, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
+    setupName: "", collection: "", queue: [], buildingSystem: false, progress: "", sourceFilter: "", limit: PAGE_SIZE, shareLink: "", state: { sources: [], installed: [] }, busy: "", error: "", message: "" }),
   computed: {
     sources() { return this.state.sources.filter(s => s.project) },
     installedByKey() { return new Map(this.state.installed.map(item => [this.key(item), item])) },
@@ -102,17 +102,11 @@ export const ZeroGPage = {
     packages() {
       return this.state.sources.flatMap(s => s.packages.map(p => ({ ...p, source: s.id, commit: p.commit || s.commit, repo: s.name, project: s.project })))
     },
-    visible() {
-      return this.packages.filter(p => p.channel !== "beta" || this.showBeta)
-    },
     updates() {
-      return this.packages.filter(p => {
-        const installed = this.installed(p)
-        return this.updated(p, installed) && (p.channel !== "beta" || this.showBeta || installed.channel === "beta")
-      })
+      return this.packages.filter(p => this.updated(p))
     },
     sorted() {
-      const items = this.tab === "Installed" ? this.state.installed : this.tab === "Updates" ? this.updates : this.visible
+      const items = this.tab === "Installed" ? this.state.installed : this.tab === "Updates" ? this.updates : this.packages
       const { compare } = new Intl.Collator(undefined, { numeric: true })
       return [...items].sort((a, b) => compare(a.name, b.name))
     },
@@ -170,7 +164,16 @@ export const ZeroGPage = {
       const pkg = this.current && this.installed(this.current)
       return pkg?.enabled && pkg.manifest === this.current.manifest ? pkg.radarReport : null
     },
-    current() { return this.rows.find(p => this.key(p) === this.selected) },
+    current() {
+      const items = this.tab === "Browse" ? this.packages : this.rows
+      return items.find(p => this.key(p) === this.selected)
+    },
+    branches() {
+      const source = this.currentSource
+      if (this.tab !== "Browse" || !source?.project || source.host === "local") return []
+      return this.packages.filter(p => p.id === this.current.id && p.project === source.project &&
+        this.sourceById.get(p.source).host === source.host)
+    },
     locked() { return this.stale || !!this.busy || !!this.state.safeMode || !!this.state.damaged || !this.state.parked },
   },
   mounted() { this.run() },
@@ -255,6 +258,7 @@ export const ZeroGPage = {
       this.limit = PAGE_SIZE
     },
     details(p) {
+      this.shareLink = ""
       this.selected = this.key(p)
       this.$nextTick(() => this.$refs.back?.focus())
     },
@@ -301,7 +305,6 @@ export const ZeroGPage = {
         this.state.sources.some(s => s.id === p.source && link === p.url + "#zerog=" + encodeURIComponent(s.branch)))
       if (!pkg) return false
       this.open("Browse")
-      if (pkg.channel === "beta") this.showBeta = true
       this.selected = this.key(pkg)
       return true
     },
@@ -602,7 +605,7 @@ export const ZeroGPage = {
           </template>
           <div class="zg-row"><button class="gx-btn" :disabled="locked || !refText.trim()">Find packages</button>
           <button type="button" class="gx-btn gx-btn--text" @click="privateRepo=false;host='github';refText='firestar5683/ZeroG@main'">Use Firestar’s repo</button></div>
-          <p>Only add repos from people you trust. Use owner/repo@branch to pick a branch. For betas, turn on Show betas in Browse.</p>
+          <p>Only add repos from people you trust. To try a different branch, enter owner/repo@branch.</p>
           <a class="gx-link" href="https://wiki.firestar.link/testing/usage/zerog/#make-your-own-module" rel="noopener noreferrer" target="_blank">Make your own module <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </form>
         <div class="zg-head zg-wrap"><h2>Your sources</h2>
@@ -633,6 +636,11 @@ export const ZeroGPage = {
           <div class="zg-row"><h2>{{current.name}}</h2><span class="zg-chip">v{{current.version}}</span></div>
           <p>{{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
+          <div v-if="branches.length > 1" class="zg-categories" role="group" aria-label="Choose package branch">
+            <button v-for="p in branches" :key="p.source" :aria-pressed="p.source === current.source" @click="details(p)">
+              {{sourceById.get(p.source).branch}} <span>v{{p.version}}</span>
+            </button>
+          </div>
           <p>{{current.description}}</p>
           <div v-if="projectLink(current) || current.discord" class="zg-row zg-wrap">
             <a v-if="issueTracker(current)" class="gx-btn gx-btn--tonal" :href="issueTracker(current)" target="_blank" rel="noopener noreferrer">
@@ -656,7 +664,7 @@ export const ZeroGPage = {
             <a class="gx-link" href="#/controls/page/data">Data &amp; Connections</a>
           </GxNotice>
           <GxNotice v-if="current.channel==='beta' || current.experimental" tone="warn">
-            <strong v-if="current.channel==='beta'">Beta release. </strong><strong v-if="current.experimental">Experimental. </strong>
+            <strong>{{current.experimental ? 'Experimental.' : 'Test version.'}}</strong>
             This version may break features or prevent startup. Check the release notes first.
           </GxNotice>
           <span v-if="current.trusted" class="zg-good"><i class="bi bi-patch-check" aria-hidden="true"></i> Trusted package · This version is on StarPilot’s list.</span>
@@ -774,7 +782,6 @@ export const ZeroGPage = {
           <div class="zg-head zg-results">
             <span role="status">{{rows.length}} {{rows.length===1?'package':'packages'}}</span>
             <button v-if="category || sourceFilter || search || filter!=='All'" class="gx-btn gx-btn--text" @click="open('Browse')">Clear filters</button>
-            <label v-if="packages.some(p=>p.channel==='beta')" class="zg-row"><input type="checkbox" v-model="showBeta" @change="limit=pageSize"> Show betas</label>
           </div>
         </template>
         <div class="zg-grid" v-if="rows.length">
@@ -790,9 +797,9 @@ export const ZeroGPage = {
                 <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
                 <small v-if="duplicates.has(p.name)" :title="sourceLabel(p) + ' · ' + p.id">{{sourceLabel(p)}}</small>
                 <span class="zg-description">{{p.description}}</span>
-                <span class="zg-flags" v-if="p.categories?.length || p.channel==='beta' || p.experimental || installed(p)">
+                <span class="zg-flags" v-if="p.categories?.length || p.experimental || installed(p)">
                   <span class="zg-labels" v-if="p.categories?.length">{{p.categories.join(' · ')}}</span>
-                  <span v-if="p.channel==='beta'">Beta</span><span v-if="p.experimental">Experimental</span>
+                  <span v-if="p.experimental">Experimental</span>
                   <span v-if="installed(p)" class="zg-good">{{updated(p)?'Update':installed(p).enabled?(p.kind==='Source'?'Tracking':'Installed'):'Disabled'}}</span>
                 </span>
               </span>
@@ -855,7 +862,7 @@ export const ZeroGPage = {
           <GxNotice v-if="part.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>
           <p v-if="part.system && !part.firmware">ZeroG will rebuild this same module when StarPilot updates. If the changes conflict, the update stops.</p>
           <label v-if="part.port"><input type="checkbox" v-model="part.approved"> I authorize this exact version to {{part.hooks ? 'run these hooks inside StarPilot' : part.system ? 'build and run a complete StarPilot system' : part.extension ? 'run this extension' : 'run vehicle code'}} on my device{{part.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
-          <label v-if="part.beta || part.experimental"><input type="checkbox" v-model="part.risk"> I want this {{part.experimental?'experimental ':''}}{{part.beta?'beta ':''}}release and understand it could break startup.</label>
+          <label v-if="part.beta || part.experimental"><input type="checkbox" v-model="part.risk"> I want this {{part.experimental ? 'experimental' : 'test'}} version and understand it could break startup.</label>
           <label><input type="checkbox" v-model="part.trusted"> I trust {{part.access.owner}} and have reviewed this {{part.action==='add'?'source':'version'}}.</label>
         </template>
         </template>
