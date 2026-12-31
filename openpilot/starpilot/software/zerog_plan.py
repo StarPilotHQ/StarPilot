@@ -5,7 +5,7 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 15
+FORMAT = 16
 CATEGORIES = ("Themes", "Sounds", "Widgets", "Vehicle Specific", "Driving", "Models", "Navigation", "Hardware",
               "Connectivity", "Utilities", "System", "Developer Tools")
 DRIVE_EVENTS = ("aol_engage", "aol_disengage", "longitudinal_engage", "longitudinal_disengage",

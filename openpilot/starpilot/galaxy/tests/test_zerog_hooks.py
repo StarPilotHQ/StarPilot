@@ -41,6 +41,7 @@ def test_consent():
   index = {"format": 8, "name": "Test", "modules": [package()]}
   item = zg.read_catalog(SOURCE.copy(), index, None)["packages"][0]
   assert item["kind"] == "Port" and not item["base"] and TARGET in item["changes"]
+  assert zg.package(SOURCE, dict(package(), experimental=False))["experimental"] is False
   with pytest.raises(zg.Invalid, match="format 8"):
     zg.read_catalog(SOURCE.copy(), dict(index, format=7), None)
   consent = {"experimental": True, "port": item["manifest"], "hooks": item["manifest"]}
@@ -52,7 +53,7 @@ def test_consent():
   for change in [{"hooks": True}, {"firmware": {"panda": "a" * 64}}, {"targets": {}}, {"system": True}, {"platforms": ["TEST"]}]:
     with pytest.raises(zg.Invalid):
       zg.package(SOURCE, dict(package(), port=dict(item["port"], **change)))
-  for change in [{"base": "a" * 40}, {"experimental": False}, {"files": [dict(item["files"][0], path="other.py")]}]:
+  for change in [{"base": "a" * 40}, {"experimental": "false"}, {"files": [dict(item["files"][0], path="other.py")]}]:
     with pytest.raises(zg.Invalid):
       zg.package(SOURCE, dict(package(), **change))
 

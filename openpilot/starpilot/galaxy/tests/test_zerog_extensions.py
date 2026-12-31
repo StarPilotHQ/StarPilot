@@ -29,6 +29,23 @@ def package(item, files):
   return dict(zg.package(SOURCE, item), source="test", enabled=True, assets={}, slot=SLOT)
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_extension_label_is_independent_of_approval(flag):
+  item = module(["python"], service={"events": ["tick"]})
+  item["experimental"] = flag
+  pkg = package(item, {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  assert pkg["experimental"] is flag
+  approval = {"port": pkg["manifest"], "extension": pkg["manifest"]}
+  with pytest.raises(zg.Invalid, match="experimental|startup risk"):
+    zg.confirm_release(approval, pkg, True)
+  approval["experimental" if flag else "risk"] = True
+  zg.confirm_release(approval, pkg, True)
+  with pytest.raises(zg.Invalid, match="direct local"):
+    zg.confirm_release(approval, pkg, False)
+  with pytest.raises(zg.Invalid, match="authorize this extension"):
+    zg.confirm_release(dict(approval, extension="0" * 64), pkg, True)
+
+
 def service():
   item = module(["display", "python", "actions"], service={"events": ["tick", "action"], "period": 5, "mode": "parked"},
                 views=[{"id": "view", "title": "View", "surface": "galaxy", "key": "count", "action": "reset"}])

@@ -108,6 +108,10 @@ class TestSourceBuild(TestCase):
     data = json.loads((dest / "module.json").read_bytes())
     self.assertEqual(data["categories"], ["Vehicle Specific"])
     self.assertTrue(data["experimental"])
+    meta.write_text(json.dumps(dict(json.loads(meta.read_bytes()), id="other", experimental=False)))
+    other = self.root / "other"
+    source.pack_port(self.repo, [a, b], other, meta, ["DODGE_INTREPID_2003"], True, [])
+    self.assertIs(json.loads((other / "module.json").read_bytes())["experimental"], False)
     self.assertEqual(data["base"], self.base)
     self.assertEqual(data["port"], {"platforms": ["DODGE_INTREPID_2003"], "firmware": {}, "dashcam": True})
 

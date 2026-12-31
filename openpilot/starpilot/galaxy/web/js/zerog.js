@@ -158,7 +158,7 @@ export const ZeroGPage = {
     },
     approved() {
       return (this.pending?.review || [this.pending]).every(p => p && (!p.access || p.trusted) &&
-        (!(p.port || p.restore) || p.approved) && (!(p.beta || p.experimental) || p.risk))
+        (!(p.port || p.restore) || p.approved) && (!p.warning || p.risk))
     },
     radarReport() {
       const pkg = this.current && this.installed(this.current)
@@ -373,6 +373,11 @@ export const ZeroGPage = {
       if (action === "disable") return this.run(action, { source: p.source, id: p.id })
       this.pending = this.proposal(action, p)
     },
+    releaseWarning(pkg) {
+      if (pkg.experimental) return "Experimental."
+      if (pkg.channel === "beta") return "Test version."
+      return pkg.port || pkg.kind === "Models" ? "Runs code on your device." : ""
+    },
     proposal(action, p) {
       const args = { source: p.source, id: p.id }
       if (action === "disableBlocked") args.target = this.state.blocked.target
@@ -386,11 +391,12 @@ export const ZeroGPage = {
         uninstall: "Uninstall", remove: "Remove source", reset: "Disable all modules", disableBlocked: "Disable incompatible modules and continue" }[action]
       const beta = access && pkg.channel === "beta"
       const experimental = access && pkg.experimental
+      const warning = access && this.releaseWarning(pkg)
       const unlisted = action === "install" && pkg.testedOn?.length && this.state.starpilotVersion &&
         !pkg.testedOn.includes(this.state.starpilotVersion)
       const peers = pkg.kind === "Port" && (action === "enable" || this.installed(pkg)?.enabled !== false)
         ? this.state.installed.filter(i => i.kind === "Port" && i.enabled && this.key(i) !== this.key(pkg)).map(i => i.name) : []
-      return { action: configure ? "configure" : action, args, access, beta, experimental, peers, testedOn: unlisted ? pkg.testedOn : null,
+      return { action: configure ? "configure" : action, args, access, beta, experimental, warning, peers, testedOn: unlisted ? pkg.testedOn : null,
         extension: access && pkg.port?.extension, port: access && pkg.port ? pkg.manifest : null, system: !!access && !!pkg.port?.system, hooks: !!access && !!pkg.port?.hooks,
         firmware: !!Object.keys(pkg.port?.firmware || {}).length, approved: false, risk: false, url: pkg.url, trusted: false, title: configure ? "Switch to Konik?" : question + (pkg.name ? " " + pkg.name : "") + "?",
         message: configure ? "New recordings will go to Konik after reboot. Previous recordings stay with their original provider. Reboot while parked, then return to finish installing " + pkg.name + "." :
@@ -416,7 +422,9 @@ export const ZeroGPage = {
         if (p.hooks) args.hooks = p.port
         if (p.system) args.system = p.port
       }
-      if (p.beta || p.experimental) Object.assign(args, { beta: !!p.beta, experimental: !!p.experimental })
+      if (p.beta) args.beta = true
+      if (p.experimental) args.experimental = true
+      else if (p.risk) args.risk = true
       return args
     },
     confirm() {
@@ -663,8 +671,8 @@ export const ZeroGPage = {
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
             <a class="gx-link" href="#/controls/page/data">Data &amp; Connections</a>
           </GxNotice>
-          <GxNotice v-if="current.channel==='beta' || current.experimental" tone="warn">
-            <strong>{{current.experimental ? 'Experimental.' : 'Test version.'}}</strong>
+          <GxNotice v-if="releaseWarning(current)" tone="warn">
+            <strong>{{releaseWarning(current)}}</strong>
             This version may break features or prevent startup. Check the release notes first.
           </GxNotice>
           <span v-if="current.trusted" class="zg-good"><i class="bi bi-patch-check" aria-hidden="true"></i> Trusted package · This version is on StarPilot’s list.</span>
@@ -862,7 +870,7 @@ export const ZeroGPage = {
           <GxNotice v-if="part.system" tone="danger" title="Full system access">This owner’s code can read local data and change startup, cloud services and vehicle behavior. It runs during the build. Recovery cannot undo changes to your data. Keep power connected and stay parked.</GxNotice>
           <p v-if="part.system && !part.firmware">ZeroG will rebuild this same module when StarPilot updates. If the changes conflict, the update stops.</p>
           <label v-if="part.port"><input type="checkbox" v-model="part.approved"> I authorize this exact version to {{part.hooks ? 'run these hooks inside StarPilot' : part.system ? 'build and run a complete StarPilot system' : part.extension ? 'run this extension' : 'run vehicle code'}} on my device{{part.firmware ? ' and install its Panda firmware on restart' : ''}}.</label>
-          <label v-if="part.beta || part.experimental"><input type="checkbox" v-model="part.risk"> I want this {{part.experimental ? 'experimental' : 'test'}} version and understand it could break startup.</label>
+          <label v-if="part.warning"><input type="checkbox" v-model="part.risk"> {{part.warning}} I understand this version could prevent StarPilot from starting.</label>
           <label><input type="checkbox" v-model="part.trusted"> I trust {{part.access.owner}} and have reviewed this {{part.action==='add'?'source':'version'}}.</label>
         </template>
         </template>

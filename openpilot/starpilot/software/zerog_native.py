@@ -121,7 +121,8 @@ def validate_port(item):
   require(type(images) is dict and len(images) <= 6, "Invalid Panda targets")
   for profile, sha in images.items():
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
-  require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
+  require(not item.get("deleted"), "External ports cannot delete files")
+  require(type(item.get("experimental", False)) is bool, "Experimental must be true or false")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
   require(not any(policy.protected(path) for path in paths), policy.RESTRICTED)
   if "extension" in rule:

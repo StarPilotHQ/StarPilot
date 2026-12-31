@@ -253,6 +253,23 @@ test("Last radar report belongs to the running version only", () => {
   assert.equal(vm.radarReport, null)
 })
 
+test("An extension without the Experimental badge still needs code and risk approval", () => {
+  const vm = page()
+  const pkg = { id: "panel", source: "one", manifest: "1".repeat(64), changes: [], experimental: false, port: { extension: {} } }
+  vm.pending = vm.proposal("install", pkg)
+  assert.equal(vm.pending.warning, "Runs code on your device.")
+  vm.pending.trusted = vm.pending.approved = true
+  assert.equal(vm.approved, false)
+  vm.pending.risk = true
+  assert.equal(vm.approved, true)
+  const args = vm.approvalFor(vm.pending)
+  assert.equal(args.risk, true)
+  assert.equal(args.extension, pkg.manifest)
+  assert.equal(args.experimental, undefined)
+  assert.equal(vm.releaseWarning({ ...pkg, experimental: true }), "Experimental.")
+  assert.equal(vm.releaseWarning({ kind: "Theme", experimental: false }), "")
+})
+
 test("One review binds all owners and extra approvals to the exact plan", async () => {
   const vm = page()
   const source = vm.state.sources[0]

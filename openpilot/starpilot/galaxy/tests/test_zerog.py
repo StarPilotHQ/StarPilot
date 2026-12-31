@@ -52,14 +52,17 @@ class TestZeroG(TestCase):
     self.assertEqual(path.read_bytes(), original)
     self.assertFalse(zg.LOCK.locked())
 
-  def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
+  def test_driving_models_require_review_regardless_of_experimental_label(self):
     repository = "https://huggingface.co/example/models/resolve/main"
     raw = self.data["models.json"] = zg.encode({"repository": repository})
     index = zg.decode(self.data["zerog.json"])
     module = {"id": "models", "author": "Example", "name": "Models", "description": "Example", "version": "1.0.0", "experimental": True,
               "files": [{"path": "models.json", "size": len(raw), "sha256": zg.digest(raw)}]}
-    with self.assertRaisesRegex(zg.Invalid, "experimental"):
-      zg.parse_catalog(dict(self.state["sources"][-1]), {**index, "modules": [{**module, "experimental": False}]})
+    unmarked = zg.package(self.state["sources"][-1], dict(module, experimental=False))
+    self.assertFalse(unmarked["experimental"])
+    with self.assertRaisesRegex(zg.Invalid, "startup risk"):
+      zg.confirm_release({}, unmarked, True)
+    zg.confirm_release({"risk": True}, unmarked, True)
     self.data["zerog.json"] = zg.encode({**index, "modules": [*index["modules"], module]})
     self.run_action("refresh", source=self.source)
     self.run_action("install", source=self.source, id="models", experimental=True)

@@ -302,7 +302,6 @@ def package(source, item):
   if payload == {"vehicle.json"} and not base:
     kind, changes = "Vehicle", ["Manual selection · Dashcam Mode only"]
   elif payload == {"models.json"} and not base:
-    require(experimental, "Driving models must be marked experimental")
     kind, changes = "Models", ["Adds driving models from the author’s repository. Models run as code.",
                                "The author can add models without a new package version"]
   elif payload <= LIMITS.keys() - {"vehicle.json", "models.json"} and not base:
@@ -327,7 +326,7 @@ def package(source, item):
     settings_schema([*settings, *starboard.rows(board)])
     changes = ["StarBoard", f'{len(board["styles"])} styles', "Panels, road and widgets"]
   if "port" in item:
-    require(kind == "Source" and experimental and not deleted, "External ports require experimental source without deletions")
+    require(kind == "Source" and not deleted, "External ports require source without deletions")
     try:
       native.validate_port(item)
     except ValueError as e:
@@ -691,6 +690,8 @@ def confirm_release(payload, item, local):
     require(payload.get("beta") is True, "Confirm you want this beta release.")
   if item.get("experimental"):
     require(payload.get("experimental") is True, "Confirm you want this experimental package.")
+  elif "port" in item or item.get("kind") == "Models":
+    require(payload.get("risk") is True, "Acknowledge the startup risk of running this code.")
 
 
 def listing(source, bundled, entries):

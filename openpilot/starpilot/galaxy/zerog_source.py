@@ -390,7 +390,7 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
   spec = zg.decode(metadata.read_bytes())
   if (output.exists() or output.is_symlink() or spec["id"] != output.name or not re.fullmatch(zg.SLUG, output.name) or
       spec.keys() - {"id", "name", "version", "description", "author", "notes", "testedOn", "categories", "discord", "issues", "settings",
-                     "channel", "requiredProvider", "depends", "conflicts"}):
+                     "channel", "experimental", "requiredProvider", "depends", "conflicts"}):
     raise ValueError("Use a new output folder named for the module ID and supply only package metadata")
   if type(spec.get("issues", False)) is not bool:
     raise ValueError("Set issues to true if the project accepts bug reports")
@@ -427,7 +427,8 @@ def pack_port(repo, modules, output, metadata, platforms, dashcam, profiles, *, 
       raise ValueError("An installable port cannot delete release files")
     if safety_mode is not None and (not system or not profiles):
       raise ValueError("Use --safety-mode with --system and --profile")
-    spec.update(base=target, experimental=True, requires={})
+    spec.setdefault("experimental", True)
+    spec.update(base=target, requires={})
     entries = []
     for path in paths:
       row = git(repo, "ls-tree", target, "--", path)
