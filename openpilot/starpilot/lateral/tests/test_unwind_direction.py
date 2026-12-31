@@ -80,3 +80,18 @@ def test_highway_curve_prediction_boundaries(speed, expected, future, weight):
 
   cs = structs.CarState.new_message(vEgo=speed)
   assert predicted_setpoint(cs, expected, future, -.5, .2) == pytest.approx(expected - .1 * (1. - .5 * weight))
+
+
+@pytest.mark.parametrize('direction', (-1., 1.))
+@pytest.mark.parametrize('speed,peak', [(12., .18), (14., .15), (16., .12), (30., .12)])
+def test_prediction_does_not_extend_small_peaks(direction, speed, peak):
+  from openpilot.starpilot.lateral.torque_shaping import predicted_setpoint
+
+  cs = structs.CarState.new_message(vEgo=speed)
+  for start, end in ((.12, .08), (.08, .12), (.12, -.08)):
+    assert predicted_setpoint(cs, direction * start, direction * end, direction * (.18 - start) / .2, .2) == pytest.approx(direction * peak)
+  assert predicted_setpoint(cs, direction * .08, direction * .16, direction * .2, .2) == pytest.approx(direction * .12)
+  for field in ('leftBlinker', 'rightBlinker', 'steeringPressed'):
+    setattr(cs, field, True)
+    assert predicted_setpoint(cs, direction * .12, direction * .08, direction * .3, .2) == pytest.approx(direction * .18)
+    setattr(cs, field, False)
