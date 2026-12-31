@@ -23,9 +23,8 @@
 #elif defined(STM32F4)
   #include "board/stm32f4/stm32f4_config.h"
 #else
-  // TODO: uncomment this, cppcheck complains
   // building for tests
-  //#include "fake_stm.h"
+  #include "board/fake_stm.h"
 #endif
 
 #endif  // BOARD_CONFIG_H
