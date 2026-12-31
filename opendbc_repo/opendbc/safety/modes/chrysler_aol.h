@@ -143,8 +143,12 @@ static void chrysler_aol_optional_rx(const CANPacket_t *msg) {
       const bool valid = (GET_LEN(msg) == 3U) &&
         (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg));
       if (!valid) {
-        chrysler_aol_cancelled = true;
-        chrysler_aol_armed = false;
+        // While stock ACC is engaged, DAS_3 (checked separately) decides cruise state, so a corrupt
+        // button frame is ignored. With ACC off, buttons are the only gesture source: fail closed.
+        if (!controls_allowed) {
+          chrysler_aol_cancelled = true;
+          chrysler_aol_armed = false;
+        }
         chrysler_aol_gesture_seen = false;
         chrysler_aol_seen[2] = false;
         chrysler_aol_button_neutral = false;
