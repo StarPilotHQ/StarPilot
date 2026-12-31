@@ -37,6 +37,14 @@ static uint8_t gwm_buttons = 0U;
 static uint8_t gwm_speed_buttons = 0U;
 static bool gwm_eps_fault = false;
 
+// Stop & Go: a stop made with ACC engaged may restart without the driver, unless
+// the brake, a cancel, an EPS fault or the time limit ends the window first.
+#define GWM_AUTO_RESUME_TIMEOUT_US 125000000U
+#define GWM_RESUME_PULL_GRACE_US      100000U
+static bool gwm_resume_enabled = false;
+static bool gwm_auto_resume = false;
+static uint32_t gwm_stop_ts = 0U;
+static uint32_t gwm_move_ts = 0U;
 
 
 static uint8_t gwm_get_counter(const CANPacket_t *msg) {
@@ -100,9 +108,22 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       uint32_t rl = ((msg->data[41] << 8) | msg->data[42]) & 0x1FFFU;
       uint32_t rr = ((msg->data[43] << 8) | msg->data[44]) & 0x1FFFU;
       float speed = (float)((fr + rr + rl + fl) / 4.0f * 0.05924739f * GWM_KPH_TO_MS);
+      const bool was_moving = safety.vehicle_moving;
       safety.vehicle_moving = speed > 0.0f;
       if (!safety.vehicle_moving && !gwm_stopped) {
+        gwm_auto_resume = gwm_resume_enabled && was_moving && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault && !gwm_wait_for_driver;
+        gwm_stop_ts = microsecond_timer_get();
         gwm_wait_for_driver = true;
+      }
+      if (!safety.controls_allowed ||
+          (!safety.vehicle_moving && (safety_get_ts_elapsed(microsecond_timer_get(), gwm_stop_ts) > GWM_AUTO_RESUME_TIMEOUT_US))) {
+        gwm_auto_resume = false;
+      }
+      if (safety.vehicle_moving && gwm_stopped) {
+        gwm_move_ts = microsecond_timer_get();
+        if (gwm_auto_resume) {
+          gwm_wait_for_driver = false;
+        }
       }
       gwm_stopped = !safety.vehicle_moving;
       UPDATE_VEHICLE_SPEED(speed);
@@ -110,11 +131,15 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
 
     if (msg->addr == GWM_BRAKE) {
       safety.brake_pressed = GET_BIT(msg, 11U);
+      if (safety.brake_pressed) {
+        gwm_auto_resume = false;
+      }
     }
 
     if (msg->addr == GWM_RX_STEER_RELATED) {
       gwm_eps_fault = GET_BIT(msg, 125U);
       if (gwm_eps_fault) {
+        gwm_auto_resume = false;
         safety.controls_allowed = false;
         safety.acc_main_on = false;
       }
@@ -150,6 +175,7 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       // Always On Lateral keeps steering with a foot on the brake.
       bool cancel_button = GET_BIT(msg, 46U);
       if (cancel_button) {
+        gwm_auto_resume = false;
         gwm_wait_for_driver = true;
         safety.acc_main_on = false;
         safety.controls_allowed = false;
@@ -180,13 +206,19 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
   bool tx = true;
   bool violation = false;
 
-  // The host may add Cancel, never a stalk pull or a speed/gap button.
+  // The host may add Cancel, and a stalk pull only to restart from an ACC stop.
+  // Never a speed/gap button.
+  const bool auto_resume = gwm_auto_resume && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault &&
+                           (!gwm_stopped || (safety_get_ts_elapsed(microsecond_timer_get(), gwm_stop_ts) <= GWM_AUTO_RESUME_TIMEOUT_US));
   if (msg_matches(msg, GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8U)) {
     const bool cancel = GET_BIT(msg, 46U);
     const uint8_t buttons = msg->data[5] & 0xB0U;
     const uint8_t speed_buttons = msg->data[6] & 0xCU;
     const bool stale = safety_get_ts_elapsed(microsecond_timer_get(), gwm_stalk_ts) > 50000U;
-    violation |= (buttons & (uint8_t)~gwm_buttons) != 0U;
+    const bool resume_pull = auto_resume &&
+      (gwm_stopped || (safety_get_ts_elapsed(microsecond_timer_get(), gwm_move_ts) <= GWM_RESUME_PULL_GRACE_US));
+    const uint8_t allowed_buttons = gwm_buttons | (resume_pull ? 0x80U : 0U);
+    violation |= (buttons & (uint8_t)~allowed_buttons) != 0U;
     violation |= (speed_buttons & (uint8_t)~gwm_speed_buttons) != 0U;
     violation |= (stale || cancel || ((gwm_buttons & 0x40U) != 0U)) && ((buttons != 0U) || (speed_buttons != 0U));
     violation |= ((gwm_buttons & 0x40U) != 0U) && !cancel;
@@ -210,7 +242,7 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 
       int gas_raw = ((msg->data[27] & 0x1FU) << 8) | (msg->data[28]);
       gas_raw = gas_raw - 192;
-      violation |= (gas_raw > 0) && (gwm_wait_for_driver || (brake_raw != 0));
+      violation |= (gas_raw > 0) && ((gwm_wait_for_driver && !auto_resume) || (brake_raw != 0));
       violation |= longitudinal_gas_checks(gas_raw, GWM_LONG_LIMITS);
     }
   }
@@ -269,6 +301,10 @@ static safety_config gwm_config(bool gwm_longitudinal) {
   gwm_eps_fault = false;
   gwm_stopped = false;
   gwm_wait_for_driver = false;
+  gwm_auto_resume = false;
+  gwm_resume_enabled = gwm_longitudinal;
+  gwm_stop_ts = 0U;
+  gwm_move_ts = 0U;
   // Never advertise a longitudinal axis without the matching TX profile.
   gwm_aol_reset();
   gwm_aol_enabled = ((unsigned int)safety.alternative_experience == 32U) && gwm_longitudinal;

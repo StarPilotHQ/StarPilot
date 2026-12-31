@@ -12,6 +12,13 @@ MAX_USER_TORQUE = 100  # 1.0 Nm
 
 STALK_COUNTER_CYCLE = 15
 
+# Stop & Go: the ACC ECU deactivates at a standstill (CRUISE_STATE_2 drops to 1 or
+# 2) and waits for a stalk pull. It gives up again ~4 s after re-engaging if the
+# car has not moved, so the pulse repeats while the planner still wants to go.
+RESUME_PULSE_FRAMES = 20       # 0.2 s at 100 Hz
+RESUME_RETRY_FRAMES = 50       # 0.5 s at 100 Hz
+RESUME_ACCEL_THRESHOLD = 0.05  # m/s^2
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -29,6 +36,29 @@ class CarController(CarControllerBase):
     # The sequence wraps at STALK_COUNTER_CYCLE, matching the stock stalk.
     self.stalk_counter = 0
 
+    self.resume_pulse = 0
+    self.resume_cooldown = 0
+
+  def update_resume(self, CC, CS):
+    if CS.auto_resume and CS.out.standstill:
+      # The port has a recorded uphill rollback. Require a driver pull on grades or without a pitch estimate.
+      near_level = len(CC.orientationNED) == 3 and abs(CC.orientationNED[1]) < 0.02
+      if not near_level or not CC.longActive or CC.cruiseControl.cancel or CC.driverMonitoringEscalation or CS.out.gasPressed:
+        CS.auto_resume = False
+    allowed = (self.CP.openpilotLongitudinalControl and CC.longActive and CS.auto_resume and CS.out.standstill and
+               not CS.steer_and_ap_stalk_msg["AP_ENABLE_COMMAND"] and
+               CC.actuators.accel > RESUME_ACCEL_THRESHOLD and CS.cruise_state_2 in (1, 2))
+    self.resume_cooldown = max(self.resume_cooldown - 1, 0)
+    if not allowed:
+      self.resume_pulse = 0
+    elif self.resume_pulse == 0 and self.resume_cooldown == 0:
+      self.resume_pulse = RESUME_PULSE_FRAMES
+    if self.resume_pulse == 0:
+      return False
+    self.resume_pulse -= 1
+    self.resume_cooldown = RESUME_RETRY_FRAMES
+    return True
+
   def update(self, CC, CS, now_nanos):
     can_sends = []
     actuators = CC.actuators
@@ -37,7 +67,7 @@ class CarController(CarControllerBase):
     # debounce has to know whether we are actually asking the EPS to steer.
     CS.lat_active = lat_active
 
-    # Relay physical buttons only. Cancel always wins over a simultaneous pull.
+    # Relay the physical buttons, plus the Stop & Go pull. Cancel always wins.
     self.stalk_counter = (self.stalk_counter + 1) % STALK_COUNTER_CYCLE
     can_sends.append(gwmcan.create_buttons_command(
       self.packer,
@@ -46,6 +76,7 @@ class CarController(CarControllerBase):
       CS.steer_and_ap_stalk_msg,
       cancel_command=CC.cruiseControl.cancel,
       inhibit_enable=CS.out.brakePressed or CS.out.steerFaultPermanent,
+      resume_command=self.update_resume(CC, CS),
     ))
 
     if self.frame % 2 == 0:  # 50 Hz
@@ -73,7 +104,9 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         standstill = actuators.longControlState == LongCtrlState.stopping
         self.accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
-        if CS.out.cruiseState.standstill and CC.longActive:
+        # Hold through the pull until the ACC ECU reports active. A pull alone is not an acknowledgement.
+        waiting = CS.out.standstill and ((CS.wait_for_driver and not CS.auto_resume) or CS.cruise_state_2 < 3)
+        if (CS.out.cruiseState.standstill or waiting) and CC.longActive:
           standstill = True
           self.accel = min(self.accel, self.CP.stopAccel)
         if self.accel < 0:

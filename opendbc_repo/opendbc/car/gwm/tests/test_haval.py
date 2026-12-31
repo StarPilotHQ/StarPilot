@@ -90,3 +90,122 @@ def test_no_synthetic_resume():
     stalk = next(dat for addr, dat, bus in sent if addr == 0xA1 and bus == 2)
     assert stalk[5] >> 6 == int(cc.cruiseControl.cancel)
     assert all(addr != 0x147 for addr, _, _ in sent)
+
+
+class SngRig:
+  def __init__(self):
+    from opendbc.car.gwm.carcontroller import CarController
+    from opendbc.car.gwm.values import DBC
+    self.cp = CarInterface.get_params(CAR.GWM_HAVAL_H6, gen_empty_fingerprint(), [], True, False, False)
+    self.ctrl = CarController(DBC[CAR.GWM_HAVAL_H6], self.cp)
+    self.cs = CarState(self.cp)
+    self.data = defaultdict(lambda: defaultdict(int))
+    self.stalk = self.data["STEER_AND_AP_STALK"]
+    self.n = 0
+
+  def speed(self, kph):
+    for w in ("FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT"):
+      self.data["WHEEL_SPEEDS"][f"{w}_WHEEL_SPEED"] = kph
+
+  def run(self, frames=1, accel=1., **cc_args):
+    pulls = 0
+    parser = SimpleNamespace(vl=self.data)
+    for _ in range(frames):
+      self.cs.out = self.cs.update({Bus.pt: parser, Bus.cam: parser})
+      active = self.cs.out.cruiseState.enabled
+      cc_args.setdefault("orientationNED", [0., 0., 0.])
+      cc = structs.CarControl(enabled=active, longActive=active, **cc_args)
+      cc.actuators.accel = accel
+      self.output, sent = self.ctrl.update(cc.as_reader(), self.cs, self.n * 10_000_000)
+      self.n += 1
+      pulls += next(dat for addr, dat, bus in sent if addr == 0xA1 and bus == 2)[5] >> 7
+    return pulls
+
+  def stop_with_acc(self):
+    self.data["ACC"]["CRUISE_STATE_2"] = 4
+    self.speed(30)
+    self.run()
+    self.stalk["AP_ENABLE_COMMAND"] = 1
+    self.run()
+    self.stalk["AP_ENABLE_COMMAND"] = 0
+    self.run(5)
+    assert self.cs.out.cruiseState.enabled and not self.cs.out.cruiseState.standstill
+    self.speed(0)
+    self.data["ACC"]["CRUISE_STATE_2"] = 2
+    assert self.run(200, accel=-0.75) == 0
+
+
+def test_stop_and_go_restarts_after_acc_stop():
+  rig = SngRig()
+  rig.stop_with_acc()
+  assert not rig.cs.out.cruiseState.standstill
+  assert rig.run(20) == 20
+  assert rig.run(49) == 0  # pause before retrying
+  assert rig.run(21) == 20
+  rig.data["ACC"]["CRUISE_STATE_2"] = 4  # the ECU is back
+  assert rig.run(100) == 0
+  rig.speed(5)
+  assert rig.run(100) == 0 and not rig.cs.out.cruiseState.standstill
+
+
+def test_stop_and_go_needs_the_driver_otherwise():
+  def brake(rig):
+    rig.data["BRAKE2"]["PEDAL_BRAKE_PRESSED"] = 1
+    rig.run()
+    rig.data["BRAKE2"]["PEDAL_BRAKE_PRESSED"] = 0
+
+  def cancel(rig):
+    rig.stalk["AP_CANCEL_COMMAND"] = 1
+    rig.run()
+    rig.stalk["AP_CANCEL_COMMAND"] = 0
+
+  def fault(rig):
+    rig.data["RX_STEER_RELATED"]["EPS_FAULT_PERMANENT"] = 1
+
+  def timeout(rig):
+    rig.run(12000, accel=-0.75)
+
+  for close in (brake, cancel, fault, timeout):
+    rig = SngRig()
+    rig.stop_with_acc()
+    close(rig)
+    assert rig.run(100) == 0, close.__name__
+    assert rig.cs.out.cruiseState.standstill, close.__name__
+
+  rig = SngRig()
+  rig.stop_with_acc()
+  assert rig.run(100, driverMonitoringEscalation=True) == 0
+
+
+def test_hold_until_acc_acknowledges_restart():
+  rig = SngRig()
+  rig.stop_with_acc()
+  assert rig.run(20) == 20
+  assert rig.output.accel <= rig.cp.stopAccel
+  rig.data["ACC"]["CRUISE_STATE_2"] = 4
+  assert rig.run(2) == 0
+  assert rig.output.accel > 0
+
+  for veto in ({"driverMonitoringEscalation": True}, {"cruiseControl": {"cancel": True}},
+               {"orientationNED": []}, {"orientationNED": [0., 0.06, 0.]}):
+    rig = SngRig()
+    rig.stop_with_acc()
+    assert rig.run(2, **veto) == 0
+    rig.data["ACC"]["CRUISE_STATE_2"] = 4
+    assert rig.run(2) == 0 and rig.output.accel <= rig.cp.stopAccel
+
+
+def test_driver_override_both_directions():
+  for torque in (-101, -100, -99, 99, 100, 101):
+    rig = SngRig()
+    rig.data["RX_STEER_RELATED"]["B_RX_DRIVER_TORQUE"] = torque
+    parser = SimpleNamespace(vl=rig.data)
+    rig.cs.out = rig.cs.update({Bus.pt: parser, Bus.cam: parser})
+    cc = structs.CarControl(enabled=True, latActive=True)
+    cc.actuators.torque = 0.25
+    out, sent = rig.ctrl.update(cc.as_reader(), rig.cs, 0)
+    steer = next(dat for addr, dat, bus in sent if addr == 0x12B and bus == 0)
+    assert bool(steer[15] & 32) == (abs(torque) < 100)
+    if abs(torque) >= 100:
+      assert out.torqueOutputCan == 0
+    assert all(addr != 0x147 for addr, _, _ in sent)
