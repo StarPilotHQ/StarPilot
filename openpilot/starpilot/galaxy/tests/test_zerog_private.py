@@ -5,7 +5,8 @@ from urllib.parse import quote
 
 import pytest
 
-from openpilot.starpilot.galaxy import zerog as zg
+from openpilot.starpilot import zerog as runtime
+from openpilot.starpilot.galaxy import zerog as zg, zerog_popularity as popularity
 from openpilot.starpilot.galaxy.auth import LocalSessions
 
 SECRET = "local-test-value"
@@ -13,7 +14,8 @@ COMMIT = "a" * 40
 
 
 @pytest.mark.parametrize("host, project", [("github", "owner/custom-repo"), ("gitlab", "team/test/ZeroG")])
-def test_private_install(tmp_path, host, project):
+def test_private_install(tmp_path, host, project, monkeypatch):
+  monkeypatch.setattr(runtime, "ROOT", tmp_path)
   github = host == "github"
   api = "https://api.github.com/repos/owner/custom-repo" if github else "https://gitlab.com/api/v4/projects/team%2Ftest%2FZeroG"
   branch = api + ("/branches/" if github else "/repository/branches/") + "test%2Fone"
@@ -72,6 +74,7 @@ def test_private_install(tmp_path, host, project):
     manage("refresh", source=sid, local=False)
   manage("refresh", source=sid)
   assert manage("install", source=sid, id="test", trust=trust + "test")["installed"][0]["enabled"]
+  assert not popularity.active_keys()
   assert all(SECRET.encode() not in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
   count = len(calls)
   assert not manage("disconnect", source=sid)["sources"][0]["connected"]

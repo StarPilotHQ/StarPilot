@@ -1,4 +1,5 @@
 from io import BytesIO
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -7,6 +8,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from openpilot.starpilot import zerog as runtime
+from openpilot.starpilot.analytics import report, settings
+from openpilot.starpilot.galaxy import zerog_popularity as popularity
 from openpilot.starpilot.galaxy import zerog as zg, zerog_featured as featured, zerog_store as store, zerog_trust as trust
 
 
@@ -18,6 +21,8 @@ class TestZeroGStore(TestCase):
     self.enterContext(mock.patch.object(store, "PUBLIC_KEY", public))
     self.fetch = self.enterContext(mock.patch.object(store, "download"))
     self.directory = self.enterContext(mock.patch.object(store, "resource", side_effect=OSError("No public directory")))
+    self.ranking = self.enterContext(mock.patch.object(popularity, "resource", side_effect=OSError("No rankings")))
+    self.enterContext(mock.patch.object(runtime, "ROOT", self.root))
     self.theme = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
     self.pkg = {"id": "sample", "experimental": False, "name": "Sample", "version": "1.0.0", "author": "Test", "description": "Test",
                 "files": [{"path": "theme.json", "size": len(self.theme), "sha256": zg.digest(self.theme)}]}
@@ -34,6 +39,80 @@ class TestZeroGStore(TestCase):
     if action:
       args.setdefault("revision", self.page()["revision"])
     return zg.manage(dict(args, action=action) if action else None, allowed, lambda: None, self.root, fetch=get)
+
+  def test_rankings_survive_offline_and_invalid_refresh_without_changing_approval(self):
+    self.fetch.return_value = self.release(1)
+    before = self.page("refreshStore")
+    self.assertNotIn("activeDevices", before["sources"][0]["packages"][0])
+    key = popularity.key(self.sid, "sample")
+    self.ranking.side_effect = None
+    self.ranking.return_value = zg.encode({"updated": 123, "packages": {key: [25, -2]}})
+    page = self.page("refreshStore")
+    self.ranking.assert_called_with(popularity.URL, popularity.MAX_SIZE, timeout=2)
+    self.assertEqual(page["revision"], before["revision"])
+    package = page["sources"][0]["packages"][0]
+    self.assertEqual((package["activeDevices"], package["weeklyChange"]), (25, -2))
+    self.assertTrue(package["trusted"])
+    for raw in (b"{}", b"x" * (popularity.MAX_SIZE + 1), zg.encode({"updated": 122, "packages": {}}),
+                *(zg.encode({"updated": 124, "packages": {key: counts}}) for counts in ([True, 1], [3, 4], [0, 0], [3, 1.5]))):
+      self.ranking.return_value = raw
+      self.assertEqual(self.page("refreshStore")["sources"], page["sources"])
+    self.ranking.side_effect = TimeoutError()
+    self.assertEqual(self.page("refreshStore")["sources"], page["sources"])
+    self.ranking.reset_mock()
+    (self.root / popularity.CACHE).write_bytes(b"broken")
+    self.assertEqual(self.page()["sources"], before["sources"])
+    self.ranking.assert_not_called()
+
+  def test_public_install_reports_one_version_independent_field(self):
+    self.fetch.return_value = self.release(1)
+    self.page("refreshStore")
+    args = {"id": "sample", "source": self.sid}
+    self.page("install", get=mock.Mock(return_value=self.theme), trust="gitlab.com/someone/ZeroG@" + "2" * 40 + "#sample", **args)
+    key = popularity.key(self.sid, "sample")
+    self.assertRegex(key, "^[a-f0-9]{24}$")
+    with mock.patch.object(settings, "_owner_rows", return_value=[]):
+      fields = settings.collect_settings(None, None)
+    payload = report.build_payload({"dongle_id": "test"}, fields, 1).decode()
+    self.assertIn("setting_zerog_" + key + "=1.0", payload)
+    self.assertNotIn("sample", payload)
+    self.assertNotIn(self.sid, payload)
+    self.fetch.return_value = self.release(2, dict(self.pkg, version="1.1.0"))
+    self.page("refreshStore")
+    self.assertEqual(popularity.active_keys(), {key})
+    self.page("disable", **args)
+    self.assertFalse(popularity.active_keys())
+
+  def test_usage_fields_fit_existing_stats_limits(self):
+    with mock.patch.object(settings, "MAX_FIELDS", 1):
+      fields = settings._fields([], modules={"b" * 24, "a" * 24})
+      self.assertTrue(fields["settings_truncated"])
+      self.assertEqual([k for k in fields if k.startswith("setting_zerog_")], ["setting_zerog_" + "a" * 24])
+    with mock.patch.object(settings, "MAX_BYTES", 135):
+      fields = settings._fields([], modules={"a" * 24})
+      self.assertTrue(fields["settings_truncated"])
+      self.assertFalse(any(k.startswith("setting_zerog_") for k in fields))
+
+  def test_only_enabled_public_packages_count(self):
+    def catalog(sid, host="github", **extra):
+      raw = zg.encode(dict(id=sid, host=host, packages=[{"id": "same"}], **extra))
+      ref = zg.digest(raw)
+      (self.root / (ref + ".json")).write_bytes(raw)
+      return ref
+    sources = [catalog("public"), catalog("local", "local"), catalog("private", private=True), catalog("port")]
+    items = [{"id": "same", "source": s, "name": "Sample", "kind": "Theme", "enabled": True} for s in ("public", "local", "private")]
+    items.extend([dict(items[0], source="port", kind="Port", slot="running"), dict(items[0], kind="Source", source="port")])
+    (self.root / "state.json").write_bytes(zg.encode({"sources": sources, "installed": items, "active": {}}))
+    public = popularity.key("public", "same")
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT="pending"):
+      self.assertEqual(popularity.active_keys(), {public})
+    with mock.patch.dict(os.environ, STARPILOT_ZEROG_SLOT="running"):
+      self.assertEqual(popularity.active_keys(), {public, popularity.key("port", "same")})
+    (self.root / "safe-mode").touch()
+    self.assertFalse(popularity.active_keys())
+    (self.root / "safe-mode").unlink()
+    (self.root / (sources[0] + ".json")).write_bytes(b"{}")
+    self.assertFalse(popularity.active_keys())
 
   def test_personal_sim_refresh_and_install_with_cellular_metered_on(self):
     from openpilot.cereal import messaging

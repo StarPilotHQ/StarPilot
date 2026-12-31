@@ -145,6 +145,37 @@ test("Repeated package names stay distinct, searchable and in natural order", ()
   assert.deepEqual(vm.rows.map(p => vm.key(p)), ["two/tile"])
 })
 
+test("Browse defaults to unique devices, with weekly growth and natural name sorting", () => {
+  const vm = page()
+  const pkg = { author: "Author", vehicles: [], kind: "Theme", categories: ["Themes"] }
+  vm.state.sources[0].packages = [
+    { ...pkg, id: "b", name: "Tile 10", activeDevices: 12, weeklyChange: -1 },
+    { ...pkg, id: "a", name: "Tile 2", activeDevices: 12, weeklyChange: 3 },
+    { ...pkg, id: "d", name: "Zoom", activeDevices: 5, weeklyChange: 4 },
+    { ...pkg, id: "c", name: "New" },
+  ]
+  const ids = () => vm.rows.map(p => p.id).join("")
+  assert.equal(ids(), "abdc")
+  assert.equal(vm.usageLabel(vm.rows[0]), "12 devices · 30 days")
+  vm.order = "trending"
+  assert.equal(ids(), "dacb")
+  assert.equal(vm.usageLabel(vm.rows[0]), "+4 devices vs last week")
+  assert.equal(vm.usageLabel(vm.rows[3]), "-1 device vs last week")
+  assert.equal(vm.usageLabel({ weeklyChange: 0 }), "No change vs last week")
+  vm.search = "tile"
+  assert.equal(ids(), "ab")
+  vm.search = ""
+  vm.order = "name"
+  assert.equal(ids(), "cabd")
+  vm.state.installed = vm.packages
+  vm.order = "popular"
+  vm.tab = "Installed"
+  assert.equal(ids(), "cabd")
+  vm.tab = "Updates"
+  vm.state.installed = vm.packages.map(p => ({ ...p, version: "older" }))
+  assert.equal(ids(), "cabd")
+})
+
 test("Category counts follow the visible catalog, without duplicating packages or hiding an empty selection", () => {
   const vm = page()
   const base = { author: "Author", vehicles: [], kind: "Port", name: "Panel", categories: ["Widgets", "Vehicle Specific"] }
