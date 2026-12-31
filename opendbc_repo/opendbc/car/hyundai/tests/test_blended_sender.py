@@ -212,11 +212,13 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
       (False, True, lead, (37.2, -3.8, 0, 1)),
       (True, True, lead, (37.2, -3.8, 0, 2)),
       (True, True, SimpleNamespace(present=True, distance=11.6, relative_speed=1.3), (11.6, 1.3, 0, 2)),
-      (True, True, None, (204.6, 34.6, 1, 0)),
+      (True, True, None, (204.6, 34.6, 1, 2)),
+      (False, True, None, (204.6, 34.6, 1, 1)),
+      (False, False, None, (204.6, 34.6, 1, 0)),
       (True, False, lead, (204.6, 34.6, 1, 0)),
-      (True, True, SimpleNamespace(present=False), (204.6, 34.6, 1, 0)),
-      (True, True, SimpleNamespace(present=True, distance=float('nan'), relative_speed=0.), (204.6, 34.6, 1, 0)),
-      (True, True, SimpleNamespace(present=True, distance=21., relative_speed=-16.5), (204.6, 34.6, 1, 0)),
+      (True, True, SimpleNamespace(present=False), (204.6, 34.6, 1, 2)),
+      (True, True, SimpleNamespace(present=True, distance=float('nan'), relative_speed=0.), (204.6, 34.6, 1, 2)),
+      (True, True, SimpleNamespace(present=True, distance=21., relative_speed=-16.5), (204.6, 34.6, 1, 2)),
   )):
     command.enabled = enabled
     command.hudControl.leadVisible = visible
@@ -230,7 +232,7 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
         assert data == old_data
         continue
       assert data[0] == hyundai_checksum(data[1:8])
-      mask = (0x7ff << 16) if addr == 0x421 else (0x1ff << 16) | (1 << 27) | (7 << 51)
+      mask = (0x7ff << 16) if addr == 0x421 else (0x1ff << 16) | (1 << 27)
       assert not (int.from_bytes(data, 'little') ^ int.from_bytes(old_data, 'little')) & ~(mask | 0xff)
     packets = {a: data for a, data, _ in actual}
     assert int.from_bytes(packets[0x389][2:4], 'little') & 511 == round(164 + expected[1] * 10)
@@ -264,14 +266,19 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
     frames = sender.commands(20, command, ci.CS, 0., False, 60., lead_inputs=inputs)
     data = next(data for addr, data, _ in frames if addr == 0x421)
     assert data[0] == hyundai_checksum(data[1:])
-    return int.from_bytes(data, 'little') >> 50 & 2047
+    word = int.from_bytes(data, 'little')
+    assert word >> 37 & 7 == command.hudControl.leadDistanceBars
+    assert word >> 16 & 2047 == 372
+    return word >> 50 & 2047
 
-  assert gap() == 394
+  for bars in (1, 2, 3, 4):
+    command.hudControl.leadDistanceBars = bars
+    assert gap() == 0
   command.enabled = False
-  assert gap() == 2046
+  assert gap() == 0
   command.enabled = True
   ci.CS.adrv_current = False
-  assert gap() == 2046
+  assert gap() == 0
   ci.CS.adrv_current = True
   point.dRel = 55.
   assert target(20) == (255, 35, 372, -38)
