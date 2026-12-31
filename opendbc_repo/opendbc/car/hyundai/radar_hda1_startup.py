@@ -3,7 +3,7 @@ from typing import Any
 import time
 
 from opendbc.can.parser import MAX_BAD_COUNTER
-from opendbc.car import Bus
+from opendbc.car import Bus, make_tester_present_msg
 from opendbc.car.hyundai.canfd_owner import config_index
 from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
@@ -47,6 +47,10 @@ def qualified(cp):
   )
 
 
+def deferred_sorento(cp):
+  return cp.carFingerprint == CAR.KIA_SORENTO_HEV_4TH_GEN and qualified_long(cp) and qualified(cp)
+
+
 class RadarHDA1Startup(ContinuousECUStartup):
   def __init__(self, cp, callbacks, *, clock=time.monotonic, keeper_factory=StartupKeeper):
     if not qualified(cp):
@@ -64,12 +68,58 @@ class RadarHDA1Startup(ContinuousECUStartup):
       self.prepared_cp = deepcopy(self.cp.to_dict())
     return self.cp
 
+  def prepare_when_controls_ready(self, *, admission):
+    if not deferred_sorento(self.cp):
+      return self.prepare(admission=admission)
+    if self.outcome is not None or self.closed:
+      raise RuntimeError("Sorento radar startup preparation is single-use")
+    if admission() is not True:
+      return self.prepare(admission=lambda: False)
+    self.admission = admission
+    self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    self.outcome = Outcome.PENDING
+    self.prepared_cp = deepcopy(self.cp.to_dict())
+    return self.cp
+
+  def commit_pending(self, ci, *, sources_current, control_current):
+    if (self.outcome is not Outcome.PENDING or self.closed or not self.published or ci is not self.ci or
+        not self.prepared_for(ci.CP) or not sources_current or not control_current or
+        self.admission is None or self.admission() is not True):
+      raise RuntimeError("Sorento radar takeover requires fresh sources, diagnostics and inactive controls")
+    try:
+      success = self._disable(self.callbacks[0], self._send, bus=self.bus, addr=self.address,
+                              com_cont_req=self.communication_control_request())
+      if not success or not self.disable_attempted:
+        raise RuntimeError("Sorento radar startup did not complete")
+      self.outcome = Outcome.SENT_UNCONFIRMED
+      self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+      self.keeper = self.keeper_factory(
+        lambda: self.callbacks[1]([make_tester_present_msg(self.address, self.bus, suppress_response=True)]), clock=self.clock)
+      self.keeper.start()
+    except Exception:
+      if self.keeper is not None:
+        self.keeper.stop()
+      self.outcome = Outcome.ABORT_UNCERTAIN
+      if (self.session_attempted or self.disable_attempted) and not self._restore():
+        raise RuntimeError("Sorento radar restoration unverified") from None
+      # LONG was already published. Verify factory SCC before restarting all consumers together.
+      self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+      self.stock_monitor = type(ci)(self.stock_cp)
+      self.outcome = Outcome.STOCK_RESTART_PENDING
+
+  def stock_restart_ready(self, can_list, now_ns):
+    if self.outcome is not Outcome.STOCK_RESTART_PENDING or self.closed or self.stock_monitor is None:
+      return False
+    state = self.stock_monitor.update(can_list)
+    return (state.standstill and not state.accFaulted and not state.cruiseState.enabled and
+            self.sources_current(self.stock_monitor, now_ns))
+
   def finalize_aol_configuration(self, ci):
     if self.published or self.closed or ci is not self.ci or not self.ready:
       raise RuntimeError("Radar HDA-I finalization requires configured startup")
     if self.prepared_for(ci.CP):
       return
-    long_aol = (self.outcome is Outcome.SENT_UNCONFIRMED and ci.CP.carFingerprint == CAR.KIA_SORENTO_HEV_4TH_GEN
+    long_aol = (self.outcome in (Outcome.PENDING, Outcome.SENT_UNCONFIRMED) and ci.CP.carFingerprint == CAR.KIA_SORENTO_HEV_4TH_GEN
                 and qualified_long(ci.CP, marked_only=True))
     if not long_aol and (self.outcome not in (Outcome.STOCK_UNTOUCHED, Outcome.STOCK_RESTORED) or
                          not stock_qualified(ci.CP, marked_only=True)):
@@ -114,6 +164,8 @@ class RadarHDA1Startup(ContinuousECUStartup):
 
   def before_control(self, **context):
     self.check()
+    if self.outcome in (Outcome.PENDING, Outcome.STOCK_RESTART_PENDING):
+      return False
     return self.outcome is not Outcome.SENT_UNCONFIRMED or (context["configured"] and context["sources_current"] and context["control_current"])
 
   def _warm_stock(self, ci):

@@ -310,6 +310,12 @@ class Car(VehicleKeepalive):
         if candidate in (HYUNDAI_CAR.KIA_CARNIVAL_2025, HYUNDAI_CAR.KIA_CARNIVAL_HEV_4TH_GEN, HYUNDAI_CAR.KIA_SORENTO_2024) and not REPLAY:
           from openpilot.starpilot.car.hyundai import carnival_startup
           cp, startup_requested = carnival_startup(cp, startup_requested, self.can_callbacks[0])
+        if candidate == HYUNDAI_CAR.KIA_SORENTO_HEV_4TH_GEN and startup_requested and not REPLAY:
+          from opendbc.car.hyundai.ecu_startup import stock_copy
+          from opendbc.car.hyundai.radar_hda1_startup import deferred_sorento
+          from openpilot.starpilot.car.hyundai import carnival_stock_hold
+          if deferred_sorento(cp) and carnival_stock_hold().exists():
+            cp, startup_requested = stock_copy(cp), False
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
           from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
           wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
@@ -1660,13 +1666,13 @@ class Car(VehicleKeepalive):
 
     from opendbc.car.hyundai.generic_hda2_startup import GenericHDA2Startup
     from opendbc.car.hyundai.ecu_startup import Outcome
-    pending_hda2 = (isinstance(self.vehicle_startup.owner, GenericHDA2Startup) and
-                        self.vehicle_startup.owner.outcome is Outcome.PENDING)
+    from opendbc.car.hyundai.radar_hda1_startup import RadarHDA1Startup
     startup_owner = self.vehicle_startup.owner
-    if isinstance(startup_owner, GenericHDA2Startup) and startup_owner.outcome is Outcome.STOCK_RESTART_PENDING:
+    deferred_hda = isinstance(startup_owner, (GenericHDA2Startup, RadarHDA1Startup))
+    if deferred_hda and startup_owner.outcome is Outcome.STOCK_RESTART_PENDING:
       self.publish_sendcan([], valid=False)
       return
-    if initialize_only and (pending_hda2 or
+    if initialize_only and ((deferred_hda and startup_owner.outcome is Outcome.PENDING) or
                             (self.mixed_startup_keepalive() and (startup_owner is None or startup_owner.pending_target))):
       # Fresh disabled controls alone are insufficient: finish the host's
       # selfdriveInitializing phase before suppressing factory ADAS output.
@@ -1684,7 +1690,7 @@ class Car(VehicleKeepalive):
       from opendbc.car.hyundai.ev6_startup import EV6Startup
       from opendbc.car.hyundai.ecu_startup import Outcome
       classic = self.vehicle_startup.owner
-      if isinstance(classic, (G90Startup, TorqueEVStartup, EV6Startup, GenericHDA2Startup)) and classic.outcome is Outcome.PENDING:
+      if isinstance(classic, (G90Startup, TorqueEVStartup, EV6Startup, GenericHDA2Startup, RadarHDA1Startup)) and classic.outcome is Outcome.PENDING:
         now = time.monotonic_ns()
         source = int(self.sm.logMonoTime['carControl'])
         receipt = int(self.sm.recv_time['carControl'] * 1e9)
@@ -1710,7 +1716,7 @@ class Car(VehicleKeepalive):
           if self.CP.carFingerprint == HYUNDAI_CAR.KIA_CARNIVAL_2025:
             from openpilot.starpilot.car.hyundai import carnival_request_snapshot
             self.carnival_request = carnival_request_snapshot(CS, getattr(self, "_deferred_radar_can", None), request_ns)
-          cloudlog.error("HDA II takeover unconfirmed, waiting for factory cruise in Park")
+          cloudlog.error("HDA takeover unconfirmed, waiting for factory cruise in Park")
           self.publish_sendcan([], valid=False)
           return
       elif mixed is not None and mixed.pending_target:
@@ -2046,7 +2052,7 @@ class Car(VehicleKeepalive):
           try:
             carnival_stock_hold().touch(mode=0o600)
           except OSError:
-            cloudlog.exception("Cannot hold HDA II on stock cruise for this ignition")
+            cloudlog.exception("Cannot hold HDA on stock cruise for this ignition")
             owner.stock_monitor = None
           else:
             if getattr(owner, "carnival_failure", None):
