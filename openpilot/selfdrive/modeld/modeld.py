@@ -862,6 +862,7 @@ def main(demo=False):
       # A keep-side hint gives way to the driver's own lane change; a routed turn does not.
       following_route = navigation_turn.route_desire in (log.Desire.turnLeft, log.Desire.turnRight)
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
+                model=modelv2_send.modelV2 if modelv2_send.valid else None,
                 now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 tracking_lane=evidence == LaneEvidence.TRACKING, marking_dip=evidence == LaneEvidence.MARKING_DIP,

@@ -12,7 +12,7 @@ APPROVED = {
   'selfdrive/locationd/locationd.py': '1e0f9a180bd2bd72c19859ef947a928d8fc248d1571df7afacd5dd29f9043397',
   'system/sensord/sensord.py': '1fde18126fd79c45c4a088d8c3e4a5bccb7c0bd724c7f7fb855e7ff8c5a6aa2f',
   'starpilot/car/volkswagen/model_smoothing.py': 'c56e767e5308ea27a07ec023f32a4d6a546e365e32e158aa78a4af04e211ad12',
-  'selfdrive/modeld/modeld.py': '6be77fb52a470a40048fbfba006b5d5639c6528572c368c36c2299f69665a5ef',
+  'selfdrive/modeld/modeld.py': '88de8deb364b15a9f0837063acdefdb7f557f7604fd96bd63f7e655f7f86096b',
   'starpilot/car/tesla/model_smoothing.py': '461c63d648c5e132fb9fa22b3c488c18e2b3b27544a9ec00a4c334e0803e6346',
   'starpilot/car/gm/model_smoothing.py': '1511413c76c32c815b83bb02f3454f743e046a09b8b654187fed3e1042d6949f',
   'starpilot/car/hyundai/model_smoothing.py': '28b1b8c64dd2d8e83f1bc71d39de7f797741d0911b39b7184a6e2d7d34d75243',

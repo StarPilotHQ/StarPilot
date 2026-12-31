@@ -162,6 +162,43 @@ class DesireHelperPreferencesTests(unittest.TestCase):
     taken.update(right, True, 0.0, auto_evidence=True, engaged=True)
     self.assertEqual(taken.lane_change_state, log.LaneChangeState.off)
 
+  def test_auto_attempt_that_stayed_inside_lane_allows_only_a_manual_retry(self):
+    for left in (False, True):
+      for interruption in ('none', 'crossed', 'uncertain', 'missing', 'dropped', 'driver'):
+        with self.subTest(left=left, interruption=interruption):
+          helper = DesireHelper(LaneChangePolicy(True, 0., True, True, 0., 3.))
+          cs = car(leftBlinker=left, rightBlinker=not left)
+          idx = 1 if left else 2
+          for frame in range(30):
+            model = SimpleNamespace(frameId=frame, laneLineProbs=[.95] * 4,
+                                    laneLines=[SimpleNamespace(y=[y]) for y in (-4., -1.3, 1.3, 4.)])
+            if frame == 7:
+              if interruption == 'crossed':
+                model.laneLines[idx].y[0] = .1
+              elif interruption == 'uncertain':
+                model.laneLineProbs[idx] = .4
+              elif interruption == 'missing':
+                model = None
+              elif interruption == 'dropped':
+                model.frameId += 1
+              elif interruption == 'driver':
+                cs.steeringPressed = True
+            helper.update(cs, True, float(2 <= frame < 20), model=model, auto_evidence=True, engaged=True)
+            if frame == 15:
+              self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
+          if interruption != 'none':
+            self.assertEqual(helper.lane_change_state, log.LaneChangeState.off)
+            continue
+          self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+          self.assertEqual(helper.desire, log.Desire.none)
+          cs.steeringPressed, cs.steeringTorque = True, 1 if left else -1
+          cs.leftBlindspot, cs.rightBlindspot = left, not left
+          helper.update(cs, True, 0., auto_evidence=True, engaged=True)
+          self.assertEqual(helper.auto_status, "blindspotBlocked")
+          cs.leftBlindspot = cs.rightBlindspot = False
+          helper.update(cs, True, 0., auto_evidence=True, engaged=True)
+          self.assertEqual(helper.desire, log.Desire.laneChangeLeft if left else log.Desire.laneChangeRight)
+
   def test_auto_never_uses_blindspot_or_unengaged_and_hazards_disarm(self):
     policy = LaneChangePolicy(True, 0.0, True, True, 0.0, 3.0)
     helper = DesireHelper(policy)
