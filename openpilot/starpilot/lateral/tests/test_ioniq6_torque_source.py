@@ -285,6 +285,34 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
       self.assertEqual(policy.damp_correction(sign * .01, 33.), sign * .01)
       self.assertEqual(policy.damp_correction(-sign * .24, 33.), -sign * .24)
 
+  def test_repeated_highway_corrections(self):
+    _, cp = ioniq_long_candidate()
+    policy = LatControlTorque(cp.as_reader(), CarInterface(cp), DT_CTRL).starpilot_extension.policy
+    cs = SimpleNamespace(vEgo=31., steeringPressed=False, steerFaultTemporary=False, steerFaultPermanent=False,
+                         leftBlinker=False, rightBlinker=False)
+
+    for sign in (-1., 1.):
+      weight = policy.highway_reversal_weight
+      policy.reset_highway_reversals()
+      for _ in range(80):
+        self.assertEqual(weight(cs, sign * .6, .9, .1), 0.)
+      for _ in range(30):
+        w = weight(cs, -sign * .6, .9, .1)
+      self.assertEqual(w, 1.)
+      self.assertEqual(weight(cs, 2., .9, .1), 0.)
+      self.assertEqual(weight(cs, .4, 2., .1), 0.)
+      self.assertEqual(weight(cs, .4, .9, .75), 0.)
+      for _ in range(180):
+        w = weight(cs, 0., .9, .1)
+      self.assertEqual(w, 0.)
+      for key in ('steeringPressed', 'steerFaultTemporary', 'steerFaultPermanent', 'leftBlinker', 'rightBlinker'):
+        policy.reset_highway_reversals()
+        weight(cs, .5, .9, .1)
+        self.assertGreater(weight(cs, -.5, .9, .1), 0.)
+        with mock.patch.object(cs, key, True):
+          self.assertEqual(weight(cs, -.5, .9, .1), 0.)
+        self.assertEqual(weight(cs, .5, .9, .1), 0.)
+
   def test_driver_override_and_inactivity_reset_pulse_filter(self):
     from opendbc.car.structs import CarState
     from opendbc.car.vehicle_model import VehicleModel

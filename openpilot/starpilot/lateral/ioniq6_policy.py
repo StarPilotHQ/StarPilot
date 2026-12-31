@@ -776,6 +776,7 @@ class Ioniq6TorquePolicy:
     self.damp_pulses = bool(not self.is_2025 and surface is None and CP.openpilotLongitudinalControl and
                             not CP.pcmCruise and CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.correction_torque = None
+    self.reset_highway_reversals()
     self.vehicle_factor = float(CP.lateralTuning.torque.latAccelFactor)
     parent.pid = PIDController([[0.0], [KP_INTERP[-1]]], KI, rate=1 / self.dt)
     parent.torque_params.latAccelFactor = self.vehicle_factor * IONIQ_6_BASE_LAT_ACCEL_FACTOR_MULT
@@ -791,7 +792,36 @@ class Ioniq6TorquePolicy:
     self.prev_center_friction = None
     self.low_speed_reset_threshold = min(max(CP.minSteerSpeed, 0.3), IONIQ_6_LOW_SPEED_PID_RESET_SPEED)
 
-  def damp_correction(self, torque, speed, demand=0.0):
+  def reset_highway_reversals(self):
+    self.jerk_direction = 0
+    self.jerk_age = 0.
+    self.reversal_hold = 0.
+    self.reversal_weight = 0.
+
+  def highway_reversal_weight(self, CS, jerk, demand, error):
+    # A single turn-in has no opposing jerk. Require a reversal within a short half-cycle.
+    if (CS.vEgo <= 23. or CS.steeringPressed or self.prev_steering_pressed or CS.steerFaultTemporary or
+        CS.steerFaultPermanent or CS.leftBlinker or CS.rightBlinker):
+      self.reset_highway_reversals()
+      return 0.
+    self.jerk_age += self.dt
+    self.reversal_hold = max(0., self.reversal_hold - self.dt)
+    if abs(jerk) >= 0.20:
+      direction = 1 if jerk > 0. else -1
+      if direction != self.jerk_direction:
+        if self.jerk_direction and self.jerk_age <= 1.25:
+          self.reversal_hold = 1.25
+        self.jerk_direction = direction
+        self.jerk_age = 0.
+
+    # Ramp the gain, never delay the steering command. Keep full authority for large errors and turns.
+    step = self.dt * (5. if self.reversal_hold > 0. else -2.5)
+    self.reversal_weight = clip_scalar(self.reversal_weight + step, 0., 1.)
+    return (self.reversal_weight * clip_scalar((CS.vEgo - 23.) / 5., 0., 1.) *
+            clip_scalar((1.95 - abs(demand)) / .45, 0., 1.) * clip_scalar((.68 - abs(error)) / .25, 0., 1.) *
+            clip_scalar((1.9 - abs(jerk)) / .7, 0., 1.))
+
+  def damp_correction(self, torque, speed, demand=0.0, reversal=0.):
     # Filter only growth. Never hold torque through an unwind or carry its sign across a reversal.
     previous = self.correction_torque
     if previous is None:
@@ -803,7 +833,9 @@ class Ioniq6TorquePolicy:
     # Soften short straight-line corrections at road speeds. Fade out as a bend develops.
     straight = clip_scalar((speed - 8.0) / 5.0, 0.0, 1.0) * clip_scalar((25.0 - speed) / 5.0, 0.0, 1.0)
     straight *= clip_scalar((0.45 - abs(demand)) / 0.22, 0.0, 1.0)
-    alpha = self.dt / (self.dt + 0.035 + 0.135 * highway + 0.037 * freeway + 0.04 * straight)
+    # Use less smoothing while feedback is reduced to avoid adding phase lag.
+    tau = 0.035 + 0.135 * highway + 0.037 * freeway + 0.04 * straight
+    alpha = self.dt / (self.dt + tau * (1. - 0.4 * reversal))
     filtered = previous + alpha * (torque - previous)
     self.correction_torque = min(max(filtered, min(0.0, torque)), max(0.0, torque))
     # Fade out on larger turns and bound the change even during a fast turn-in.
@@ -843,6 +875,7 @@ class Ioniq6TorquePolicy:
     measurement = measured_curvature * CS.vEgo ** 2
     future_desired_lateral_accel = desired_curvature * CS.vEgo ** 2
     if not active:
+      self.reset_highway_reversals()
       self.correction_torque = None
       self.prev_center_friction = None
       parent.pid.reset()
@@ -938,6 +971,12 @@ class Ioniq6TorquePolicy:
                                                 friction_threshold, CS, setpoint)
     selected_friction = self.center_friction(friction, CS,
       saturated=abs(friction_error) >= friction_threshold + lateral_accel_deadzone)
+    reversal = 0.
+    if self.damp_pulses:
+      reversal = self.highway_reversal_weight(CS, desired_lateral_jerk, setpoint, error)
+      # Offset only the fast proportional contribution before PID limiting. Preserve integral tracking.
+      ff -= reversal * 0.55 * current_kp * pid_log.error
+      selected_friction *= 1. - reversal * 0.85
     ff += auto_stages.apply_selected_friction(parent, CS, setpoint, float(selected_friction),
       active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited)
     if CS.vEgo < self.low_speed_reset_threshold:
@@ -968,7 +1007,7 @@ class Ioniq6TorquePolicy:
       if CS.steeringPressed or self.prev_steering_pressed or CS.steerFaultTemporary or CS.steerFaultPermanent:
         self.correction_torque = None
       else:
-        output_torque = self.damp_correction(output_torque, CS.vEgo, setpoint)
+        output_torque = self.damp_correction(output_torque, CS.vEgo, setpoint, reversal)
     pid_log.active = True
     pid_log.p = float(parent.pid.p)
     pid_log.i = float(parent.pid.i)
