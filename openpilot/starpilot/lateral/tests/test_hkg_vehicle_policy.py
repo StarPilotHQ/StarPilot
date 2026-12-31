@@ -657,6 +657,20 @@ def test_ev6_hda1_tracking_taper_only_relaxes_for_persistent_understeer(directio
     excess = step(2. * target)
   assert 0. < excess < baseline
 
+  speed = 10.
+  shallow = direction * .1
+  base = step(shallow, request=shallow)
+  for _ in range(80):
+    trimmed = step(2. * shallow, request=shallow)
+  assert .65 * base <= trimmed < base
+  assert step(0., request=shallow) == pytest.approx(base)
+  assert step(2. * shallow, request=shallow, safety=True) == pytest.approx(base)
+  assert policy.ev6_low_speed_trim.x == 0.
+  assert step(2. * shallow, request=shallow, torque=0.) == 0.
+  assert step(direction, request=direction * .6) == pytest.approx(step(direction * .6, request=direction * .6))
+  step(signal=True)
+  assert policy.ev6_low_speed_trim.x == 0.
+
 
 @pytest.mark.parametrize('direction', (-1., 1.))
 @pytest.mark.parametrize('alpha', (False, True))
