@@ -162,6 +162,16 @@ class TestGwmSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyTest,
     self._rx(self._speed_msg(0))
     self.assertTrue(self._resume_pull())
 
+  def test_no_automatic_pull_with_stock_acc(self):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, 0)
+    self.safety.init_tests()
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._speed_msg(10))
+    self._rx(self._stalk_idle())
+    self._rx(self._speed_msg(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self._resume_pull())
+
   def test_auto_resume_window_closes(self):
     closers = {
       "brake": (self._user_brake_msg, (1,)),

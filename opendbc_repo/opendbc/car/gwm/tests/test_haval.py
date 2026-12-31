@@ -113,9 +113,10 @@ class SngRig:
     for _ in range(frames):
       self.cs.out = self.cs.update({Bus.pt: parser, Bus.cam: parser})
       active = self.cs.out.cruiseState.enabled
+      cc_args.setdefault("orientationNED", [0., 0., 0.])
       cc = structs.CarControl(enabled=active, longActive=active, **cc_args)
       cc.actuators.accel = accel
-      _, sent = self.ctrl.update(cc.as_reader(), self.cs, self.n * 10_000_000)
+      self.output, sent = self.ctrl.update(cc.as_reader(), self.cs, self.n * 10_000_000)
       self.n += 1
       pulls += next(dat for addr, dat, bus in sent if addr == 0xA1 and bus == 2)[5] >> 7
     return pulls
@@ -174,3 +175,37 @@ def test_stop_and_go_needs_the_driver_otherwise():
   rig = SngRig()
   rig.stop_with_acc()
   assert rig.run(100, driverMonitoringEscalation=True) == 0
+
+
+def test_hold_until_acc_acknowledges_restart():
+  rig = SngRig()
+  rig.stop_with_acc()
+  assert rig.run(20) == 20
+  assert rig.output.accel <= rig.cp.stopAccel
+  rig.data["ACC"]["CRUISE_STATE_2"] = 4
+  assert rig.run(2) == 0
+  assert rig.output.accel > 0
+
+  for veto in ({"driverMonitoringEscalation": True}, {"cruiseControl": {"cancel": True}},
+               {"orientationNED": []}, {"orientationNED": [0., 0.06, 0.]}):
+    rig = SngRig()
+    rig.stop_with_acc()
+    assert rig.run(2, **veto) == 0
+    rig.data["ACC"]["CRUISE_STATE_2"] = 4
+    assert rig.run(2) == 0 and rig.output.accel <= rig.cp.stopAccel
+
+
+def test_driver_override_both_directions():
+  for torque in (-101, -100, -99, 99, 100, 101):
+    rig = SngRig()
+    rig.data["RX_STEER_RELATED"]["B_RX_DRIVER_TORQUE"] = torque
+    parser = SimpleNamespace(vl=rig.data)
+    rig.cs.out = rig.cs.update({Bus.pt: parser, Bus.cam: parser})
+    cc = structs.CarControl(enabled=True, latActive=True)
+    cc.actuators.torque = 0.25
+    out, sent = rig.ctrl.update(cc.as_reader(), rig.cs, 0)
+    steer = next(dat for addr, dat, bus in sent if addr == 0x12B and bus == 0)
+    assert bool(steer[15] & 32) == (abs(torque) < 100)
+    if abs(torque) >= 100:
+      assert out.torqueOutputCan == 0
+    assert all(addr != 0x147 for addr, _, _ in sent)

@@ -41,6 +41,7 @@ static bool gwm_eps_fault = false;
 // the brake, a cancel, an EPS fault or the time limit ends the window first.
 #define GWM_AUTO_RESUME_TIMEOUT_US 125000000U
 #define GWM_RESUME_PULL_GRACE_US      100000U
+static bool gwm_resume_enabled = false;
 static bool gwm_auto_resume = false;
 static uint32_t gwm_stop_ts = 0U;
 static uint32_t gwm_move_ts = 0U;
@@ -107,9 +108,10 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       uint32_t rl = ((msg->data[41] << 8) | msg->data[42]) & 0x1FFFU;
       uint32_t rr = ((msg->data[43] << 8) | msg->data[44]) & 0x1FFFU;
       float speed = (float)((fr + rr + rl + fl) / 4.0f * 0.05924739f * GWM_KPH_TO_MS);
+      const bool was_moving = safety.vehicle_moving;
       safety.vehicle_moving = speed > 0.0f;
       if (!safety.vehicle_moving && !gwm_stopped) {
-        gwm_auto_resume = safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault && !gwm_wait_for_driver;
+        gwm_auto_resume = gwm_resume_enabled && was_moving && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault && !gwm_wait_for_driver;
         gwm_stop_ts = microsecond_timer_get();
         gwm_wait_for_driver = true;
       }
@@ -206,7 +208,8 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 
   // The host may add Cancel, and a stalk pull only to restart from an ACC stop.
   // Never a speed/gap button.
-  const bool auto_resume = gwm_auto_resume && safety.controls_allowed;
+  const bool auto_resume = gwm_auto_resume && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault &&
+                           (!gwm_stopped || (safety_get_ts_elapsed(microsecond_timer_get(), gwm_stop_ts) <= GWM_AUTO_RESUME_TIMEOUT_US));
   if (msg_matches(msg, GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8U)) {
     const bool cancel = GET_BIT(msg, 46U);
     const uint8_t buttons = msg->data[5] & 0xB0U;
@@ -299,6 +302,7 @@ static safety_config gwm_config(bool gwm_longitudinal) {
   gwm_stopped = false;
   gwm_wait_for_driver = false;
   gwm_auto_resume = false;
+  gwm_resume_enabled = gwm_longitudinal;
   gwm_stop_ts = 0U;
   gwm_move_ts = 0U;
   // Never advertise a longitudinal axis without the matching TX profile.

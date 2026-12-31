@@ -165,6 +165,7 @@ class CarState(CarStateBase):
       self.wait_for_driver = True
     elif self.is_activation_lever_pulled and not self.prev_activation_lever_pulled:
       self.wait_for_driver = False
+      self.auto_resume = False
     elif not self.is_activation_lever_pulled and self.prev_activation_lever_pulled and not self.wait_for_driver:
       self.main_on = True
       self.acc_enabled = True

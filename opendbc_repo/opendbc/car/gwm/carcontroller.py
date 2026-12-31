@@ -40,8 +40,12 @@ class CarController(CarControllerBase):
     self.resume_cooldown = 0
 
   def update_resume(self, CC, CS):
+    if CS.auto_resume and CS.out.standstill:
+      # The port has a recorded uphill rollback. Require a driver pull on grades or without a pitch estimate.
+      near_level = len(CC.orientationNED) == 3 and abs(CC.orientationNED[1]) < 0.02
+      if not near_level or not CC.longActive or CC.cruiseControl.cancel or CC.driverMonitoringEscalation or CS.out.gasPressed:
+        CS.auto_resume = False
     allowed = (self.CP.openpilotLongitudinalControl and CC.longActive and CS.auto_resume and CS.out.standstill and
-               not CC.cruiseControl.cancel and not CC.driverMonitoringEscalation and not CS.out.gasPressed and
                not CS.steer_and_ap_stalk_msg["AP_ENABLE_COMMAND"] and
                CC.actuators.accel > RESUME_ACCEL_THRESHOLD and CS.cruise_state_2 in (1, 2))
     self.resume_cooldown = max(self.resume_cooldown - 1, 0)
@@ -100,7 +104,9 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         standstill = actuators.longControlState == LongCtrlState.stopping
         self.accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
-        if CS.out.cruiseState.standstill and CC.longActive:
+        # Hold through the pull until the ACC ECU reports active. A pull alone is not an acknowledgement.
+        waiting = CS.out.standstill and ((CS.wait_for_driver and not CS.auto_resume) or CS.cruise_state_2 < 3)
+        if (CS.out.cruiseState.standstill or waiting) and CC.longActive:
           standstill = True
           self.accel = min(self.accel, self.CP.stopAccel)
         if self.accel < 0:
