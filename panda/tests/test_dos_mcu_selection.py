@@ -36,7 +36,7 @@ def production_panda(tmp_path):
   return env['Panda'], env, mcu
 
 
-@pytest.mark.parametrize('hardware,expected', [(b'\x06', 'F4'), (b'\x07', 'H7'), (b'\x09', 'H7'), (b'\x0a', 'H7')])
+@pytest.mark.parametrize('hardware,expected', [(b'\x03', 'F4'), (b'\x06', 'F4'), (b'\x07', 'H7'), (b'\x09', 'H7'), (b'\x0a', 'H7')])
 def test_detected_hardware_selects_exact_firmware_and_dfu_config(tmp_path, hardware, expected):
   cls, env, mcu = production_panda(tmp_path)
   panda = cls()
@@ -45,10 +45,10 @@ def test_detected_hardware_selects_exact_firmware_and_dfu_config(tmp_path, hardw
   assert panda.get_mcu_type() == getattr(mcu, expected)
   panda.get_dfu_serial()
   env['PandaDFU'].st_serial_to_dfu_serial.assert_called_once_with(panda._serial, getattr(mcu, expected))
-  assert panda.is_internal() == (hardware != b'\x07')
+  assert panda.is_internal() == (hardware not in (b'\x03', b'\x07'))
 
 
-@pytest.mark.parametrize('hardware', [b'\x00', b'\x03', b'\xff'])
+@pytest.mark.parametrize('hardware', [b'\x00', b'\x04', b'\xff'])
 def test_unknown_hardware_never_defaults_to_h7(tmp_path, hardware):
   cls, _, _ = production_panda(tmp_path)
   panda = cls()
@@ -85,25 +85,38 @@ def test_pandad_signature_binds_detected_mcu_and_rejects_wrong_packet_hashes(tmp
   tree = ast.parse((ROOT / 'openpilot/selfdrive/pandad/pandad.py').read_text())
   functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {'get_expected_signature', 'flash_panda'}]
   mcu = constants().McuType
-  for target in (mcu.F4, mcu.H7):
+  from openpilot.starpilot.panda_wake import FirmwareChoice, firmware_path
+  cls, _, _ = production_panda(tmp_path)
+  for target, hardware, paired, expected in (
+    (mcu.F4, cls.HW_TYPE_DOS, False, 'panda.bin.signed'),
+    (mcu.F4, cls.HW_TYPE_DOS, True, 'panda_paired.bin.signed'),
+    (mcu.F4, cls.HW_TYPE_BLACK, True, 'panda.bin.signed'),
+    (mcu.H7, cls.HW_TYPE_TRES, False, 'panda_h7.bin.signed'),
+  ):
+    (tmp_path / expected).write_bytes(b'exact configured image')
+    choice = FirmwareChoice(paired_f4=paired)
     for versions in ((11, 22), (0, 0), (11, 23)):
-      device = SimpleNamespace(get_mcu_type=lambda: target, is_internal=lambda: True, bootstub=False,
+      device = SimpleNamespace(get_mcu_type=lambda: target, get_type=lambda: hardware, bootstub=False,
+                               is_internal=lambda: hardware in cls.INTERNAL_DEVICES,
                                get_version=lambda: 'current', get_signature=lambda: b'correct',
                                get_packets_versions=lambda: versions, close=Mock(), flash=Mock())
       factory = Mock(return_value=device)
+      factory.HW_TYPE_DOS = cls.HW_TYPE_DOS
       factory.HEALTH_PACKET_VERSION, factory.CAN_PACKET_VERSION = 11, 22
       factory.get_signature_from_firmware = Mock(return_value=b'correct')
       class Mismatch(Exception):
         pass
       env = {'os': os, 'FW_PATH': str(tmp_path), 'McuType': mcu, 'Panda': factory,
-             'PandaProtocolMismatch': Mismatch, 'cloudlog': Mock(), 'HARDWARE': Mock()}
+             'PandaProtocolMismatch': Mismatch, 'cloudlog': Mock(), 'HARDWARE': Mock(),
+             'FirmwareChoice': FirmwareChoice, 'DEFAULT_FIRMWARE_CHOICE': FirmwareChoice(),
+             'firmware_path': firmware_path, 'PACKET_VERSIONS': (11, 22)}
       exec(compile(ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[])), '<current-wrapper>', 'exec'), env)
       if versions == (11, 22):
-        env['flash_panda']('serial')
+        assert env['flash_panda']('serial', choice) == expected
       else:
         with pytest.raises(Mismatch, match='protocol hash mismatch'):
-          env['flash_panda']('serial')
-      factory.get_signature_from_firmware.assert_called_once_with(str(tmp_path / target.config.app_fn))
+          env['flash_panda']('serial', choice)
+      factory.get_signature_from_firmware.assert_called_once_with(str(tmp_path / expected))
       device.flash.assert_not_called()
       device.close.assert_called_once()
 
