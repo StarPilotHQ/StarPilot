@@ -65,7 +65,7 @@ def carnival_startup(cp, requested, recv=None):
     if carnival_stock_hold().exists():
       # OnroadCycleRequested splits the recording. The hold alone selects stock, even if the snapshot is missing.
       details = {}
-      if not sorento and (local_can or cp.carFingerprint == CAR.KIA_CARNIVAL_2025):
+      if local_can or cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
         try:
           with carnival_stock_hold().open("rb") as f:
             snapshot = json.loads(f.read(512))

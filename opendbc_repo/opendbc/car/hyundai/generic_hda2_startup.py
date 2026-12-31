@@ -79,6 +79,7 @@ class CarnivalLocalCan:
     self.rear_ns = 0
     self.ack_ns = ack_ns
     self.conflict = False
+    self.conflict_addr: int | None = None
     self.frozen_addr: int | None = None
     self.stock_scc_ns = 0
     self.last = {}
@@ -104,6 +105,8 @@ class CarnivalLocalCan:
                   int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(addr, None, bytearray(data)))
           self.stock_scc_ns = stamp if idle and self.stock_scc_ns < stamp <= now_ns else 0
         if self.ack_ns and ((bus == 1 and addr in self.replaced) or (bus == 0 and addr == 0x51)):
+          if self.conflict_addr is None:
+            self.conflict_addr = addr
           self.conflict = True  # Even a malformed physical frame proves the transmitter is still present.
         if addr not in self.streams or bus not in (0, 130):
           continue
@@ -240,18 +243,21 @@ class GenericHDA2Startup(RadarHDA2Startup):
         self._restore()
       except Exception:
         self.restored = False
-      self._wait_for_stock(self.ci, now_ns=now_ns, expired=expired)
+      self._wait_for_stock(self.ci, now_ns=now_ns, expired=expired, rear_lost=rear_lost)
 
-  def _wait_for_stock(self, ci, *, now_ns=0, expired=None):
+  def _wait_for_stock(self, ci, *, now_ns=0, expired=None, rear_lost=False):
     local = self.carnival_can
-    if local is not None and self.cp.carFingerprint in (CAR.KIA_CARNIVAL_HEV_4TH_GEN, CAR.KIA_CARNIVAL_2025):
+    if local is not None:
       # Preserve the rejected transaction across the onroad restart. Never use it for admission.
       self.carnival_failure = {
         "nrc": getattr(self, "disable_nrc", None), "attempt_boot_ms": self.attempt_boot_ms,
         "response": self.disable_response, "restored": self.restored, "conflict": local.conflict,
         "frozen": local.frozen_addr, "expired": expired, "parked": ci.CS.out.standstill and ci.CS.out.gearShifter == CarState.GearShifter.park,
-        "after_ack_ms": (now_ns - local.ack_ns) // 1_000_000 if local.ack_ns else None,
+        "after_ack_ms": (now_ns - local.ack_ns) // 1_000_000 if now_ns and local.ack_ns else None,
       }
+      if self.sorento:
+        self.carnival_failure.update(conflict_addr=local.conflict_addr, rear_lost=rear_lost,
+                                     acc_fault=ci.CS.out.accFaulted, cruise_enabled=ci.CS.out.cruiseState.enabled)
     self.outcome = Outcome.STOCK_RESTART_PENDING
     self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     self.stock_monitor = type(ci)(self.stock_cp)
