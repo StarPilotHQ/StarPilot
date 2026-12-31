@@ -31,7 +31,9 @@ class CarInterface(CarInterfaceBase):
       ret.openpilotLongitudinalControl = True
       ret.safetyConfigs[-1].safetyParam |= GwmFlags.LONG_CONTROL.value
 
-      # The driver must pull the stalk again at a stop.
+      # CarState and panda allow an automatic restart only after a stop made with
+      # ACC engaged. Every other stop still needs a stalk pull, so this stays False
+      # to keep the resume prompt for those.
       ret.autoResumeSng = False
       ret.longitudinalActuatorDelay = 0.25
 
