@@ -10,6 +10,7 @@ from openpilot.starpilot.aol.policy import AolVehiclePolicy
 
 LIGHTNING = 'FORD_F_150_LIGHTNING_MK1'
 ENGAGEMENT_RETRY_NS = 3_000_000_000
+REARM_WAIT_NS = 200_000_000
 
 _cycle_qualification: ContextVar[tuple[object, bool] | None] = ContextVar('ford_cycle_qualification', default=None)
 
@@ -36,6 +37,7 @@ def policy_for(cp):
     return AolVehiclePolicy(intent_supported=True, settings_supported=True, runtime_supported=True,
                             normal_runtime_supported=True, ordinary_axis_ack_required=qualified(cp, marked_only=True),
                             explicit_latch=True, alternative_experience_addition=32,
+                            cruise_main_required=cp.carFingerprint != LIGHTNING,
                             safety_param_addition=MANUAL if cp.transmissionType == structs.CarParams.TransmissionType.manual else 0)
   return AolVehiclePolicy()
 
@@ -58,6 +60,11 @@ def native_latch_rejected(cp, native):
   return qualified(cp, marked_only=True) and native.requestedLateral and not native.lateralAllowed
 
 
+def initial_request_pending(cp, feedback, intent, now_ns):
+  # With gas held, steering that comes back on has no acknowledged idle axis to start from, like the first grant.
+  return not feedback.ever_lateral_active or (cp.carFingerprint == LIGHTNING and 0 < now_ns - intent.armed_ns <= REARM_WAIT_NS)
+
+
 def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, producer):
   """Retain startup intent while request and first-grant receipts catch up."""
   from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, current_axis
@@ -65,7 +72,7 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
   try:
     axis = current_axis(sm, now_ns=now_ns)
     if (not qualified(cp, marked_only=True) or not intent.allowed_latch or intent.pause_lateral or
-        feedback.ever_lateral_active or feedback.failed or feedback.paused or feedback.pending_event or
+        not initial_request_pending(cp, feedback, intent, now_ns) or feedback.failed or feedback.paused or feedback.pending_event or
         feedback.cp != cp_identity(cp) or
         not cs.canValid or cs.canTimeout or cs.steerFaultTemporary or cs.steerFaultPermanent or
         cs.accFaulted or cs.vehicleSensorsInvalid or cs.steeringDisengage or cs.doorOpen or cs.seatbeltUnlatched or
@@ -84,7 +91,7 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
         axis.lateralActive or
         native is None or native.axisSessionId != axis.sessionId or not native.pandaInventory or
         bool(native.requestedLateral) != bool(native.lateralAllowed) or
-        native.lateralAllowed and (axis.desiredLateral or native.observedMonoTime <= axis.observedMonoTime) or
+        native.lateralAllowed and (axis.desiredLateral or cp.carFingerprint != LIGHTNING and native.observedMonoTime <= axis.observedMonoTime) or
         _healthy_transport_native(sm, cp, cs, str(axis.sessionId), now_ns, native,
                                   require_longitudinal=not cs.gasPressed) is None or
         feedback.healthy_inventory != (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory))):
@@ -124,7 +131,8 @@ class FordCardIntent(AolCardIntent):
     self.main_pulse = False
     self.main_pending_ns = 0
     self.main_idle_transition_qualified = False
-    self.retry_engagement = getattr(cp, 'carFingerprint', None) == LIGHTNING
+    self.lightning = getattr(cp, 'carFingerprint', None) == LIGHTNING
+    self.armed_ns = 0
     self.cruise_engaged = None
     self.engagement_retry_until_ns = 0
     effective = settings
@@ -177,12 +185,14 @@ class FordCardIntent(AolCardIntent):
   def _arm_from_full_engagement(self, CS, *, source_ns):
     # Resuming cruise must not undo a deliberate lateral pause.
     if not self.pause_lateral:
+      if not self.allowed_latch:
+        self.armed_ns = source_ns
       super()._arm_from_full_engagement(CS, source_ns=source_ns)
 
   def observe_full_engagement(self, CS, *, enabled, active, source_ns, observation_valid, now_ns, fault_active, native_rejection_ns=0):
     super().observe_full_engagement(CS, enabled=enabled, active=active, source_ns=source_ns, observation_valid=observation_valid,
                                     now_ns=now_ns, fault_active=fault_active, native_rejection_ns=native_rejection_ns)
-    if not self.retry_engagement or self.cruise_only:
+    if not self.lightning or self.cruise_only:
       return
     # A momentary fault while cruise engages consumes the engagement and would leave AOL off until the next one.
     was_engaged, self.cruise_engaged = self.cruise_engaged, bool(CS.cruiseState.enabled and CS.cruiseState.available)
@@ -201,6 +211,7 @@ class FordCardIntent(AolCardIntent):
       self._arm_from_full_engagement(CS, source_ns=source_ns)
 
   def update(self, CS, **kwargs):
+    was_latched = self.allowed_latch
     events = list(CS.buttonEvents)
     original_count = len(events)
     available = bool(CS.cruiseState.available)
@@ -213,6 +224,12 @@ class FordCardIntent(AolCardIntent):
       if self.main_pulse:
         events.append(structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=False))
         self.main_pulse = False
+      if self.lightning and self.main_available and not available:
+        self._record_latch_clear('cruise_off')
+        self.allowed_latch = False
+      # Setting cruise must not toggle off steering that is already on.
+      if self.lightning and not self.pause_lateral and (self.allowed_latch or kwargs.get('standard_enabled') and not self.auto_main):
+        pending_ns = 0
       if (pending_ns and 0 < now_ns - pending_ns <= 30_000_000 and available and
           self.settings.enabled and not cancelled and not CS.steerFaultPermanent and not CS.accFaulted):
         events.append(structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=True))
@@ -245,6 +262,8 @@ class FordCardIntent(AolCardIntent):
       # Automatic MAIN-on arms AOL even if ordinary cruise engaged first.
       kwargs['standard_enabled'] = False
     super().update(CS, **kwargs)
+    if self.allowed_latch and not was_latched:
+      self.armed_ns = now_ns
 
 
 def create_intent(cp, settings):

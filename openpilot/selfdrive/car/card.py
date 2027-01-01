@@ -53,6 +53,7 @@ from openpilot.starpilot.car.hyundai.aol import aol_safety_config as hyundai_aol
 from openpilot.starpilot.car.hyundai.aol import retained_shared_long_cancel_intent as hkg_cancel_intent_retained
 from openpilot.starpilot.car.ford.aol import (brake_pause_active as ford_brake_pause_active,
                                                awaiting_initial_request as ford_awaiting_initial_request,
+                                               initial_request_pending as ford_initial_request_pending,
                                                qualification_cycle as ford_qualification_cycle,
                                                qualified as qualified_ford_aol)
 from openpilot.starpilot.car.subaru import aol as subaru_aol
@@ -750,8 +751,8 @@ class Car(VehicleKeepalive):
       angle_arm_pending = pending_stock_angle_arm(self.CP, CS, self.sm, self.aol_card_intent,
         now_ns=now_ns, producer=self.slc_producer_session,
         acknowledged_arm_ns=getattr(self, '_angle_aol_acknowledged_arm_ns', 0))
-      ford_initial_wait = bool(not feedback.ever_lateral_active and
-        self.aol_card_intent.allowed_latch and qualified_ford_aol(self.CP, marked_only=True) and
+      ford_initial_wait = bool(self.aol_card_intent.allowed_latch and qualified_ford_aol(self.CP, marked_only=True) and
+        ford_initial_request_pending(self.CP, feedback, self.aol_card_intent, now_ns) and
         ford_awaiting_initial_request(self.CP, CS, self.sm,
           current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_axis_session()),
           feedback, self.aol_card_intent, now_ns=now_ns, producer=self.slc_producer_session))

@@ -21,11 +21,11 @@ class Drive:
     for _ in range(0 if started_engaged else 3):
       self.step(cruise=False)
 
-  def step(self, *, cruise=True, main=None, fault=False, buttons=(), **state):
+  def step(self, *, cruise=True, main=None, fault=False, buttons=(), standard=False, **state):
     self.now += TICK
     cs = structs.CarState(canValid=True, gearShifter='drive', buttonEvents=[{'type': b, 'pressed': p} for b, p in buttons], **state)
     cs.cruiseState.enabled, cs.cruiseState.available = cruise, cruise if main is None else main
-    self.owner.update(cs, now_ns=self.now, fault_active=fault, standard_enabled=False)
+    self.owner.update(cs, now_ns=self.now, fault_active=fault, standard_enabled=standard)
     self.owner.observe_full_engagement(cs, enabled=self.engaged, active=self.engaged, source_ns=self.now, observation_valid=True,
                                        now_ns=self.now, fault_active=fault)
     self.engaged = cruise
@@ -87,6 +87,37 @@ def test_vehicle_fault_ends_the_retry(state):
   drive.step(fault=True)
   drive.run(2, fault=True, **state)
   assert not drive.run(50)
+
+
+def lkas(drive, **kwargs):
+  drive.step(buttons=[('lkas', True)], **kwargs)
+  return drive.step(buttons=[('lkas', False)], **kwargs)
+
+
+def test_lane_keep_works_with_cruise_off_and_survives_setting_cruise():
+  drive = Drive()
+  assert lkas(drive, cruise=False)
+  assert drive.run(20, cruise=False)
+  assert all(drive.step() for _ in range(50))
+  assert all(drive.step(cruise=False, main=True) for _ in range(20))
+
+
+def test_turning_cruise_off_ends_steering_until_the_next_press():
+  drive = Drive()
+  assert drive.run(5)
+  assert not drive.step(cruise=False)
+  assert not drive.run(50, cruise=False) and not drive.owner.pause_lateral
+  assert lkas(drive, cruise=False)
+  assert drive.run(50, cruise=False)
+
+
+def test_setting_cruise_does_not_pause_steering_when_engagement_is_reported_first():
+  drive, other = Drive(), Drive(MACH_E)
+  for car in (drive, other):
+    for _ in range(5):
+      car.step(standard=True)
+  assert drive.owner.allowed_latch and not drive.owner.pause_lateral
+  assert not other.owner.allowed_latch and other.owner.pause_lateral
 
 
 def cruise_drops_before_brake(fingerprint):
