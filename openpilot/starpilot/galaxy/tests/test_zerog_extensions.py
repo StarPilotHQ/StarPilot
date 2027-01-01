@@ -531,7 +531,7 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   assert not zg.native.provider_ready(item)
   item["port"].pop("targets")
   item["port"]["firmware"] = {"panda": "b" * 64}
-  assert policy.isolated(item)
+  assert not policy.isolated(item) and zg.native.provider_ready(item)
   item["port"]["firmware"] = {}
   item["files"][0]["path"] = "openpilot/selfdrive/controls/lib/longcontrol.py"
   assert not policy.isolated(item)
@@ -673,7 +673,48 @@ def test_output_checks_cover_hooks_aliases_and_system_files():
   for path in ("opendbc_repo/opendbc/car/body/carcontroller.py", "openpilot/starpilot/car/ford/steering_limits.py",
                "openpilot/selfdrive/controls/lib/longcontrol.py"):
     assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
-  assert zg.policy.isolated(dict(item, files=[{"path": "opendbc_repo/opendbc/safety/modes/body.h"}]))
+  for path in ("opendbc_repo/opendbc/safety/modes/body.h", "opendbc_repo/opendbc/safety/ignition.h", "panda/board/main.c"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+
+
+def test_firmware_provider_follows_limits_only():
+  changes = zg.policy.changes_limits
+  path = "opendbc_repo/opendbc/safety/modes/body.h"
+  base = b"const TorqueSteeringLimits limits = {.max_torque = 300, .max_rate_up = 5};\nint bus = 1;"
+  assert not changes(path, base, base.replace(b"bus = 1", b"bus = 2"))
+  assert not changes(path, base, base + b"\n// .max_torque = 700\n/* .max_accel = 10 */")
+  assert not changes(path, base, base.replace(b"300", b"250"))
+  assert changes(path, base, base.replace(b"300", b"301"))
+  assert changes(path, base, base.replace(b"300", b"override"))
+  assert changes(path, base, b"")
+  guard = b"violation |= steer_torque_cmd_checks(torque, req, limits);"
+  assert changes(path, base + guard, base)
+  for code in (b"#define STEER_MAX 300U\n", b"#define CAP 300\n.max_torque = CAP,",
+               b"const TorqueSteeringLimits l = MODE_LIMITS(300, 3, 7);", b".max_torque_lookup = {{1}, {300}},"):
+    assert changes(path, code, code.replace(b"300", b"500"))
+  assert not changes(path, None, b"const float MAX_LATERAL_ACCEL = 4.0f;")
+  assert changes(path, None, b"const float MAX_LATERAL_ACCEL = 4.1f;")
+  honda = "opendbc_repo/opendbc/safety/modes/honda.h"
+  assert not changes(honda, None, b".max_accel = flag ? 200 : 400,")
+  assert changes(honda, None, b".max_accel = flag ? 401 : 350,")
+  assert not changes("panda/board/main.c", b"board_init();", b"board_init(); set_bus();")
+  assert not changes("opendbc_repo/opendbc/safety/ignition.h", b"return false;", b"return ignition;")
+  assert not changes("opendbc_repo/opendbc/safety/tests/test_body.py", None, b"MAX_TORQUE = 900")
+
+
+@pytest.mark.parametrize(("mode", "minimum", "maximum"), [
+  ("toyota", -4000, 4000), ("hyundai", -400, 400), ("tesla", 275, 475), ("ford", 4103, 6154), ("volvo_eucd", -100, 100),
+])
+def test_native_accel_compares_physical_units(mode, minimum, maximum):
+  path = f"opendbc_repo/opendbc/safety/modes/{mode}.h"
+
+  def limits(low, high):
+    return f"const LongitudinalLimits limits = {{.min_accel = {low}, .max_accel = {high}}};".encode()
+
+  edge = limits(minimum, maximum)
+  assert not zg.policy.changes_limits(path, limits(minimum + 1, maximum - 1), edge)
+  assert zg.policy.changes_limits(path, edge, limits(minimum - 1, maximum))
+  assert zg.policy.changes_limits(path, edge, limits(minimum, maximum + 1))
 
 
 def test_offline_and_metered_service(tmp_path, monkeypatch):

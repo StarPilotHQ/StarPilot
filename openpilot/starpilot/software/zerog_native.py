@@ -647,6 +647,10 @@ class _Build:
         if len(contributions) > 1:
           validate_payload(name, raw)
           policy.review(name, base, raw)
+          if policy.firmware_source(name) and not any(policy.required(i) for i in owners) and policy.changes_limits(name, base, raw):
+            for owner in owners:
+              owner["outputLimits"] = True
+            require(all(provider_ready(i) for i in owners), PROVIDER_MESSAGE)
         if name == registry.SCHEMA:
           model = registry.number(self.mode, base, raw)
         if self.system and name in (BOARD_MAIN, zerog_system.MANAGER):
@@ -917,10 +921,16 @@ def check_legacy_limits(item, slot):
       continue
     for entry in package["files"]:
       name = runtime_path(package, rule, entry["path"])
-      if not name.endswith(".py") or not name.startswith(policy.LIMIT_PATHS):
+      if not (policy.firmware_source(name) or (name.endswith(".py") and name.startswith(policy.LIMIT_PATHS))):
         continue
       original = compat.REPO / name
-      if policy.changes_limits(name, original.read_bytes() if original.is_file() else None, (slot / name).read_bytes()):
+      staged = slot / name
+      if name == BOARD_MAIN and not staged.is_file():
+        # A non-system slot keeps only the board image. Verify its cached source.
+        proposed = source_bytes(slot.parent.parent, package, entry, None, lambda: True, None, installed=staged)
+      else:
+        proposed = staged.read_bytes()
+      if policy.changes_limits(name, original.read_bytes() if original.is_file() else None, proposed):
         package["outputLimits"] = True
         require(provider_ready(package), PROVIDER_MESSAGE)
         break

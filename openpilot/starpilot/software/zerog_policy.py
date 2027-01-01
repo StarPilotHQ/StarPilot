@@ -47,8 +47,88 @@ LIMIT_FUNCTIONS = {"get_pid_accel_limits", "apply_driver_steer_torque_limits", "
 ACCEL_BOUND = 4.0  # m/s², either direction on either axis
 
 
+# LongitudinalLimits stores raw CAN values. These are the release signal
+# scales and offsets for the modes that use min_accel and max_accel.
+CAN_ACCEL = {
+  "ford": (.0039, -20), "volvo_eucd": (.04, 0),
+  **dict.fromkeys(("tesla", "tesla_hw1", "tesla_raven"), (.04, -15)),
+  **dict.fromkeys(("honda", "hyundai", "hyundai_canfd", "rivian"), (.01, 0)),
+  **dict.fromkeys(("toyota", "volkswagen_meb", "volkswagen_mqb", "volkswagen_pq"), (.001, 0)),
+}
+
+
+def firmware_changes_limits(path, original, proposed):
+  from collections import Counter, defaultdict, deque
+
+  def limits(data):
+    code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', ' ', (data or b"").decode().replace("\\\n", ""), flags=re.S)
+    defines = dict(re.findall(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+([^\n]+)", code))
+    bounds = defaultdict(deque)
+
+    def record(key, value):
+      value = defines.get(value.strip(), value)
+      bounds[key].append(re.sub(r"\s+", "", value))
+
+    # Compare the output fields, independently of message lists, RX checks,
+    # board initialization and the rest of the safety mode.
+    for key, value in re.findall(r"\b(\w+)\s*=(?!=)\s*([^\s,;{}][^,;{}]*)", code):
+      if LIMIT_NAME.fullmatch(key) or key in ("max_steer_power", "max_rate_up", "max_rate_down", "max_rt_delta", "max_gas", "min_gas", "max_brake"):
+        record(key, value)
+    for key, value in defines.items():
+      if LIMIT_NAME.fullmatch(key):
+        record(key, value)
+    for value in re.findall(r"\.max_torque_lookup\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\})", code):
+      record("max_torque_lookup", value)
+    # Some modes supply maximum torque as the first argument of a limits macro.
+    for key, torque in re.findall(r"\bTorqueSteeringLimits\s+(\w+)\s*=\s*\w+\s*\(\s*([^,]+),", code):
+      record(key, torque)
+    checks = Counter(re.findall(r"\b(steer_(?:torque|angle|curvature)_cmd_checks(?:_vm)?|longitudinal_(?:accel|gas|brake)_checks)\s*\(", code))
+    return bounds, checks
+
+  def number(value):
+    if value and re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)[fFuUlL]*", value):
+      return float(value.rstrip("fFuUlL"))
+    return None
+
+  mode = Path(path).stem
+  before, old_checks = limits(original)
+  after, checks = limits(proposed)
+  if old_checks - checks:
+    return True
+  for key, values in after.items():
+    for raw in values:
+      old = before[key].popleft() if before[key] else None
+      if old == raw:
+        continue
+      match = LIMIT_NAME.fullmatch(key)
+      if key in ("min_gas", "max_gas") and mode == "ford":
+        scale, offset = .01, -5
+      elif match and match.lastgroup == "accel":
+        scale, offset = CAN_ACCEL.get(mode, (1, 0)) if key in ("min_accel", "max_accel") else (1, 0)
+      else:
+        prior, value = number(old), number(raw)
+        if prior is None or value is None or not (value >= prior if key == "min_gas" else 0 < value <= prior):
+          return True
+        continue
+      # Some vehicles select between two literal limits at runtime.
+      choices = raw.partition("?")[2].split(":") if "?" in raw else [raw]
+      for choice in choices:
+        value = number(choice)
+        if value is None or not round((-ACCEL_BOUND - offset) / scale) <= value <= round((ACCEL_BOUND - offset) / scale):
+          return True
+  return any(before.values())
+
+
+def firmware_source(path):
+  return path.endswith((".c", ".h")) and path.startswith(("opendbc_repo/opendbc/safety/", "panda/", *VEHICLE_CODE))
+
+
 def changes_limits(path, original, proposed):
-  if not path.endswith(".py") or original == proposed or not path.startswith(LIMIT_PATHS):
+  if original == proposed:
+    return False
+  if firmware_source(path):
+    return firmware_changes_limits(path, original, proposed)
+  if not path.endswith(".py") or not path.startswith(LIMIT_PATHS):
     return False
   import ast
 
@@ -136,7 +216,7 @@ def isolated(item):
   port = item.get("port", {})
   if not port:
     return False
-  if port.get("firmware") or port.get("safetyMode") or item.get("outputLimits"):
+  if item.get("outputLimits"):
     return True
   from openpilot.starpilot.software.zerog_extensions import BINDINGS
   ext = port.get("extension", {})
@@ -145,7 +225,7 @@ def isolated(item):
     path = ("opendbc_repo/" if module.startswith("opendbc.") else "") + module.replace(".", "/") + ".py"
     if path.startswith(VEHICLE_CODE) and method.partition("@")[0].split(".")[-1] in LIMIT_FUNCTIONS:
       return True
-  return any(f["path"].startswith(("opendbc_repo/opendbc/safety/", "panda/")) for f in item.get("files", ()))
+  return False
 
 
 def required(item):

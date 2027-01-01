@@ -345,10 +345,16 @@ class TestNativePorts(TestCase):
       if cmd == "ls-tree":
         return "100644 blob 123" if args[-1] != compat.BRAND else ""
       return json.dumps(api)
+    # A firmware build alone needs the exact release, but no provider API.
+    compat.check_revision(git, item["base"], self.root)
+    item["outputLimits"] = True
+    self.save(item, {"good": item})
     with self.assertRaisesRegex(ValueError, "incompatible"):
       compat.check_revision(git, item["base"], self.root)
     api["RequiredProvider"] = 1
     compat.check_revision(git, item["base"], self.root)
+    del item["outputLimits"]
+    self.save(item, {"good": item})
     with self.assertRaisesRegex(ValueError, "incompatible"):
       compat.check_revision(git, "b"*40, self.root)
     from openpilot.starpilot.software.zerog_firmware import handoff
