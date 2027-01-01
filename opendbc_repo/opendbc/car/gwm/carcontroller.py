@@ -11,6 +11,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 MAX_USER_TORQUE = 100  # 1.0 Nm
 
 STALK_COUNTER_CYCLE = 15
+DOUBLE_PULL_NS = 350_000_000
 
 # Stop & Go: the ACC ECU deactivates at a standstill (CRUISE_STATE_2 drops to 1 or
 # 2) and waits for a stalk pull. It gives up again ~4 s after re-engaging if the
@@ -35,6 +36,9 @@ class CarController(CarControllerBase):
     # counter sequence at 100 Hz (independent of stock message phase/jitter).
     # The sequence wraps at STALK_COUNTER_CYCLE, matching the stock stalk.
     self.stalk_counter = 0
+    self.last_pull_ns = None
+    self.pull_held = False
+    self.skip_camera_pull = False
 
     self.resume_pulse = 0
     self.resume_cooldown = 0
@@ -67,15 +71,28 @@ class CarController(CarControllerBase):
     # debounce has to know whether we are actually asking the EPS to steer.
     CS.lat_active = lat_active
 
-    # Relay the physical buttons, plus the Stop & Go pull. Cancel always wins.
+    # One pull selects ACC. A rapid second pull also asks the camera to steer.
+    # Keep the physical input for StarPilot, but send only the ACC pull to the camera.
+    stalk = CS.steer_and_ap_stalk_msg
+    pull = bool(stalk["AP_ENABLE_COMMAND"])
+    if CC.cruiseControl.cancel or stalk["AP_CANCEL_COMMAND"] or CS.out.brakePressed or CS.out.steerFaultPermanent:
+      self.last_pull_ns = None
+      self.skip_camera_pull = pull and self.CP.openpilotLongitudinalControl
+    elif pull and not self.pull_held:
+      self.skip_camera_pull = (self.CP.openpilotLongitudinalControl and CS.out.cruiseState.enabled and not CS.out.standstill and
+                               self.last_pull_ns is not None and 0 < now_nanos - self.last_pull_ns <= DOUBLE_PULL_NS)
+      self.last_pull_ns = now_nanos
+    elif not pull:
+      self.skip_camera_pull = False
+    self.pull_held = pull
     self.stalk_counter = (self.stalk_counter + 1) % STALK_COUNTER_CYCLE
     can_sends.append(gwmcan.create_buttons_command(
       self.packer,
       self.CAN,
       self.stalk_counter,
-      CS.steer_and_ap_stalk_msg,
+      stalk,
       cancel_command=CC.cruiseControl.cancel,
-      inhibit_enable=CS.out.brakePressed or CS.out.steerFaultPermanent,
+      inhibit_enable=self.skip_camera_pull or CS.out.brakePressed or CS.out.steerFaultPermanent,
       resume_command=self.update_resume(CC, CS),
     ))
 

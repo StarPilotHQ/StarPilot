@@ -117,6 +117,7 @@ class SngRig:
       cc = structs.CarControl(enabled=active, longActive=active, **cc_args)
       cc.actuators.accel = accel
       self.output, sent = self.ctrl.update(cc.as_reader(), self.cs, self.n * 10_000_000)
+      self.sent = sent
       self.n += 1
       pulls += next(dat for addr, dat, bus in sent if addr == 0xA1 and bus == 2)[5] >> 7
     return pulls
@@ -209,3 +210,59 @@ def test_driver_override_both_directions():
     if abs(torque) >= 100:
       assert out.torqueOutputCan == 0
     assert all(addr != 0x147 for addr, _, _ in sent)
+
+
+def test_acc_double_pull_keeps_camera_in_acc_only():
+  for gap in (10, 13, 40):
+    rig = SngRig()
+    rig.speed(30)
+    rig.data["ACC"]["CRUISE_STATE_2"] = 2
+    rig.stalk["AP_ENABLE_COMMAND"] = 1
+    assert rig.run(9) == 9
+    rig.stalk["AP_ENABLE_COMMAND"] = 0
+    assert rig.run(gap) == 0
+    assert rig.cs.out.cruiseState.enabled
+    rig.stalk["AP_ENABLE_COMMAND"] = 1
+    rig.stalk["AP_INCREASE_DISTANCE_COMMAND"] = 1
+    assert rig.run(50) == (0 if gap < 40 else 50)
+    assert rig.cs.is_activation_lever_pulled
+    dat = next(dat for addr, dat, bus in rig.sent if addr == 0xA1 and bus == 2)
+    assert dat[0] == checksum(dat[1:], 0x2D) and dat[5] & 0x20
+    rig.stalk["AP_CANCEL_COMMAND"] = 1
+    assert rig.run() == 0
+    dat = next(dat for addr, dat, bus in rig.sent if addr == 0xA1 and bus == 2)
+    assert dat[5] >> 4 == 4 and not rig.cs.out.cruiseState.enabled
+
+
+def test_rapid_repull_after_brake_and_at_stop():
+  for brake in (True, False):
+    rig = SngRig()
+    rig.speed(30)
+    rig.stalk["AP_ENABLE_COMMAND"] = 1
+    assert rig.run(10) == 10
+    rig.stalk["AP_ENABLE_COMMAND"] = 0
+    rig.run(5)
+    if brake:
+      rig.data["BRAKE2"]["PEDAL_BRAKE_PRESSED"] = 1
+      rig.run()
+      rig.data["BRAKE2"]["PEDAL_BRAKE_PRESSED"] = 0
+    else:
+      rig.speed(0)
+      rig.run()
+    rig.stalk["AP_ENABLE_COMMAND"] = 1
+    assert rig.run(10) == 10
+
+
+def test_stock_acc_keeps_both_pulls_and_camera_warnings():
+  rig = SngRig()
+  rig.cp.openpilotLongitudinalControl = False
+  rig.speed(30)
+  for level in (1, 2, 3):
+    rig.data["LATERAL_STATE"]["BY_PASSME"] = level << 31
+    rig.stalk["AP_ENABLE_COMMAND"] = 1
+    assert rig.run(10) == 10
+    rig.stalk["AP_ENABLE_COMMAND"] = 0
+    assert rig.run(10) == 0
+    rig.run(1 if level == 1 else 5)
+    dat = next(dat for addr, dat, bus in rig.sent if addr == 0x23D and bus == 0)
+    assert (dat[19] >> 3) & 3 == level
