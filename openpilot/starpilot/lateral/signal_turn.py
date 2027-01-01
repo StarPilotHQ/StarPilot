@@ -72,7 +72,7 @@ class SignalTurnEvidence:
     self.approach_ns = self.approach_frames = 0
     self.key = None
     self.since_ns = self.model_ns = self.eof_ns = 0
-    self.ready = False
+    self.ready = self.opening = False
     self.path_speed = 0.
 
   @staticmethod
@@ -98,9 +98,9 @@ class SignalTurnEvidence:
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return None
 
-  def current(self, sm, now_ns, *, now_boot_ns=None):
+  def current(self, sm, now_ns, *, now_boot_ns=None, opening=False):
     boot = boottime_ns() if now_boot_ns is None else now_boot_ns
-    return bool(self.ready and self.key == self.context(sm, now_ns) and
+    return bool((self.opening if opening else self.ready) and self.key == self.context(sm, now_ns) and
                 0 < self.model_ns <= now_ns <= self.model_ns + MAX_AGE_NS and
                 0 < self.eof_ns <= boot <= self.eof_ns + MAX_AGE_NS)
 
@@ -138,9 +138,20 @@ class SignalTurnEvidence:
         self.key, self.since_ns = key, model_ns
       if model_ns > self.model_ns:
         self.model_ns, self.eof_ns = model_ns, int(model.timestampEof)
-        # Count sustained near-term agreement while the farther horizons catch up.
-        # Only a full-strength forecast may issue a hint or cancel a lane change.
         strong = min(prediction[direction], prediction[8 + direction], prediction[16 + direction]) >= .6
+        # Only corroborate the driver's side-turn hint. Cancelling a lane
+        # change still requires the sustained forecast below.
+        self.opening = False
+        car = sm['carState']
+        if (strong and state == log.LaneChangeState.off and 3. <= car.vEgo < 20 * CV.MPH_TO_MS and car.aEgo <= SLOWING_ACCEL and
+            len(model.meta.desireState) == 8 and 0. <= model.meta.desireState[direction] < FORECAST_TURN_PROB and
+            len(model.roadEdges) == 2 and len(model.laneLineProbs) == 4 and len(model.velocity.x) == 33):
+          side = key[1]
+          edge = model.roadEdges[int(side > 0)].y
+          lines = (0, 1) if side < 0 else (2, 3)
+          self.opening = (len(edge) == 33 and 0. < side * edge[0] < side * edge[8] < side * edge[12] < math.inf and
+                          side * (edge[8] - edge[0]) >= .5 and all(0 <= model.laneLineProbs[i] < .2 for i in lines) and
+                          all(math.isfinite(v) and v > 0. for v in model.velocity.x) and model.velocity.x[-1] > 3.)
         if not strong:
           self.since_ns = 0
         elif not self.since_ns:

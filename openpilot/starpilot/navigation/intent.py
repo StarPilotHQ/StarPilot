@@ -508,11 +508,16 @@ class TurnIntent:
       self.observe_override(cs, now_ns)
       if not self.automatic_turn_enabled or not navigation_idle(sm, now_ns):
         return current_desire
-      # The driver can be stopping before the plan shows it. With no route, use
-      # the normal stalk forecast, never the absence of an adjacent lane alone.
+      # Keep the confirmed side-turn hint when Auto Drive has no destination.
+      # Require an opening and a matching forecast in the same fresh frame.
+      hint = (side_turn and not waiting_for_lane and
+              navigation_state(sm[SERVICE]).status in ('noDestination', 'disabled') and
+              self.signal_model.current(sm, now_ns, opening=True) and
+              not (cs.brakePressed or cs.steeringPressed or cs.steeringDisengage) and
+              bool(sm['longitudinalPlan'].speeds) and sm['longitudinalPlan'].speeds[-1] >= cs.vEgo)
       stopping = cs.aEgo < -STOP_HOLD_MIN_DECEL and stopping_distance(cs.vEgo, cs.aEgo) < STOP_GUARD_DIST
       return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop,
-                                stop_ahead=stop_ahead or stopping, departure=departure, continuing=continuing)
+                                stop_ahead=stop_ahead or stopping, side_turn=hint, departure=departure, continuing=continuing)
     direction = route_direction(nav.instruction) if auto else 0
     key = (nav.sessionId, nav.startedMonoTime) if nav is not None else None
     if direction:

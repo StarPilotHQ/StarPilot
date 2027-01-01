@@ -258,3 +258,41 @@ def test_saved_preview_only_allows_independently_confirmed_signal(case, change):
   assert select(owner, sm) == (log.Desire.none if change else log.Desire.turnLeft)
   assert owner.route_desire == log.Desire.none and not owner.lane_request
   assert select(owner, sm, model_stop=True) == log.Desire.none
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('block', [None, 'brake', 'blind', 'override', 'lane', 'stop', 'weak', 'flat', 'stale', 'marked', 'already', 'slowing'])
+def test_idle_turn_hint_needs_fresh_matching_opening(case, side, block, monkeypatch):
+  from openpilot.starpilot.lateral.tests.test_signal_turn import frame
+  params, cp, _ = case
+  params.put_bool('NavAutoDrive', True, block=True)
+  owner = TurnIntent(params, cp)
+  sm, now, model = frame(0, side)
+  owner.guidance.sample(now - 1)
+  car = sm['carState']
+  car.vEgo = 4.
+  car.brakePressed = block == 'brake'
+  car.steeringPressed = block == 'override'
+  car.leftBlindspot = car.rightBlindspot = block == 'blind'
+  sm['longitudinalPlan'].speeds = [3. if block == 'slowing' else 6.]
+  service = 'starpilotNavigation'
+  sm[service] = NS(navigation=NS(version=2, status='noDestination', controlValid=False,
+                                startedMonoTime=sm['deviceState'].startedMonoTime, frameMonoTime=now))
+  sm.valid[service] = sm.alive[service] = True
+  sm.logMonoTime[service] = now
+  model.velocity.x = [4.] * 33
+  model.init('roadEdges', 2)
+  model.roadEdges[int(side > 0)].y = [side * (2. + (0. if block == 'flat' else i / 10.)) for i in range(33)]
+  model.laneLineProbs = [.9 if block == 'marked' else 0.] * 4
+  model.meta.desireState = [0.] * 8
+  turn = log.Desire.turnRight if side > 0 else log.Desire.turnLeft
+  if block == 'already':
+    model.meta.desireState[int(turn)] = 1.
+  if block == 'weak':
+    model.meta.desirePrediction = [1., 0., 0., 0., 0., 0., 0., 0.] * 4
+  boot = model.timestampEof
+  monkeypatch.setattr('openpilot.starpilot.lateral.signal_turn.boottime_ns', lambda: boot + (200_000_000 if block == 'stale' else 0))
+  assert not owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=boot, valid=True, enabled=True)
+  result = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False, side_turn=True,
+                        stop_ahead=block == 'stop', waiting_for_lane=block == 'lane')
+  assert result == (turn if block is None else log.Desire.none)
