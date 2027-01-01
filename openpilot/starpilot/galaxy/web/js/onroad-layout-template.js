@@ -227,6 +227,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               <p v-if="!projection && state.showFavoriteZones" class="gx-note">Favorite tap areas apply to enabled slots. Speed-limit controls and the steering wheel take priority when the drawer is closed.</p>
               </div></GxCollapse>
               <GxNotice v-if="state.placementError" tone="warn">{{ state.placementError }}</GxNotice>
+              <GxNotice v-else-if="roadCardWarning" tone="warn">{{ roadCardWarning }}</GxNotice>
             </section>
             <section class="gx-card gx-layout__inspector" aria-label="Widget placement" @focusin="revealField"> <!-- codespell:ignore focusin -->
               <nav ref="sections" class="gx-layout__switcher gx-layout__sections gx-settings-tabs gx-segmented" :class="{'is-stuck': state.stuck.sections}" aria-label="Editor sections">

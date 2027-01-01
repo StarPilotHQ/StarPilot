@@ -5,10 +5,8 @@ import time
 
 def layout(width, height, side, index, road=False):
   if road:
-    if height <= 300:
-      # Stack between MAX and the speed limit, below the rear fog indicator.
-      return 162, 52 if side == "left" else 102, 142, 42
-    return width // 2 - 266 if side == "left" else width // 2 + 12, int(.06 * height), 254, 72
+    from openpilot.starpilot.ui.onroad_customization import road_card_bounds
+    return road_card_bounds(width, height, side)
   # Home reserves the compact footer and the large journal, settings and alert regions.
   if height <= 300:
     return 366, 44, 160, 46
@@ -21,7 +19,7 @@ def road_clear(state, profile, bounds):
   extra = state.viewport_width - ROAD_BASE_WIDTH if profile == "large" else 0
   for name, item in state.customization["layouts"][profile].items():
     # Notifications draw above the road. The compact camera is the background.
-    if not item["enabled"] or name == "phone_notification" or (name == "pip_left" and profile == "compact"):
+    if not item["enabled"] or name.startswith("zerog_") or name == "phone_notification" or (name == "pip_left" and profile == "compact"):
       continue
     if name in ("nav_card", "nav_chip") and state.navigation is None:
       continue
@@ -130,14 +128,39 @@ class Renderer:
         state.reversing or state.reverse_driver_camera or state.appearance.camera_view == CameraViewChoice.DRIVER or
         (signals and (signals.left_blinker or signals.right_blinker)) or manual_slc_confirmation(profile, state)):
       return result
+    from openpilot.starpilot.ui.onroad_customization import ROAD_BASE_WIDTH
+    order = state.customization.get("widgetOrder", {}).get(profile, ())
+    if order == ["backdrop"]:  # Galaxy draws the movable cards over this layer.
+      return result
     width, height = profile.size
     if profile == "large":
       width = int(state.viewport_width)
-    now = time.monotonic()
+    positions = state.customization["layouts"][profile]
+    visible = []
     for side, key in self.road_views.items():
-      bounds = layout(width, height, side, 0, road=True)
-      if 0 <= bounds[0] <= width - bounds[2] and road_clear(state, profile, bounds):
-        self.paint(owner, key, bounds, now, road=True)
+      card_id = self.views[key].get("layoutId")
+      placed = positions.get(card_id)
+      if placed and not placed["enabled"]:
+        continue
+      x, y, w, h = layout(width, height, side, 0, road=True)
+      if placed:
+        x, y = round(placed["x"]), round(placed["y"])
+        if profile == "large":
+          x = max(30, min(x + (width - ROAD_BASE_WIDTH) // 2, width - 30 - w))
+      bounds = x, y, w, h
+      if not (0 <= x <= width - w and 0 <= y <= height - h and road_clear(state, profile, bounds)):
+        continue
+      # At most two cards. Only the front one shows if they overlap.
+      if visible:
+        previous, _, (left, top, _, _) = visible[0]
+        if abs(x - left) < w and abs(y - top) < h:
+          if previous in order and (card_id not in order or order.index(previous) > order.index(card_id)):
+            continue
+          visible.clear()
+      visible.append((card_id, key, bounds))
+    now = time.monotonic()
+    for _, key, bounds in visible:
+      self.paint(owner, key, bounds, now, road=True)
     return result
 
   def paint(self, owner, key, bounds, now, *, road=False, arrow=0):

@@ -266,6 +266,54 @@ def test_widget_tap_and_bounds(width, height):
   original.assert_called_once()
 
 
+def test_registered_road_cards_follow_saved_positions_and_layers(tmp_path):
+  from dataclasses import replace
+  from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+
+  views = [{"id": side, "surface": "road", "position": side, "title": side} for side in ("left", "right")]
+  item = dict(module(views=views), enabled=True, slot=SLOT, consent="v1", manifest="v1", source="repo")
+  base = tmp_path / SLOT
+  (base / ext.DIRECTORY).mkdir(parents=True)
+  (base / ext.DIRECTORY / "index.json").write_text(json.dumps({"v1": {"bindings": {}}}))
+  hooks = {}
+  ext.register(base, {"installed": [item]}, hooks)
+  render = next(iter(hooks.values()))[0][3]["callback"]
+  paint = render.__self__.paint = Mock()
+  left, right = (ext.road_card_id(item, view) for view in views)
+  assert "layoutId" not in views[0]
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  owner = Obj(fonts=Obj(profile=Profile.COMPACT), projection_viewport=None, alert=Obj(fading=False))
+  positions = state.customization["layouts"]
+  positions["compact"][left] = {"x": 164, "y": 93, "enabled": True}
+  positions["compact"][right] = {"x": 167, "y": 96, "enabled": False}
+  render(Mock(), {}, owner, state)
+  assert paint.call_args.args[2] == (164, 93, 142, 42)
+  positions["compact"][right]["enabled"] = True
+  for order in ([left, right], [right, left], ["backdrop"]):
+    paint.reset_mock()
+    state.customization["widgetOrder"] = {"compact": order}
+    render(Mock(), {}, owner, state)
+    if len(order) == 1:
+      paint.assert_not_called()
+    else:
+      paint.assert_called_once()
+      assert paint.call_args.args[1][1] == ("left" if order[-1] == left else "right")
+  owner.fonts.profile = Profile.LARGE
+  positions["large"][left] = {"x": -120, "y": 600, "enabled": True}
+  positions["large"][right] = {"x": 500, "y": 500, "enabled": False}
+  # The side camera takes priority until disabled.
+  render(Mock(), {}, owner, replace(state, viewport_width=1860))
+  paint.assert_not_called()
+  positions["large"]["pip_left"]["enabled"] = False
+  positions["large"][left]["y"] = 370
+  for width in (1860, 2160):
+    paint.reset_mock()
+    render(Mock(), {}, owner, replace(state, viewport_width=width))
+    paint.assert_called_once()
+    assert paint.call_args.args[2] == (30, 370, 254, 72)
+
+
 @pytest.mark.parametrize("profile", ["compact", "large"])
 def test_road_cards_yield_to_native_controls_and_prompts(profile):
   from dataclasses import replace

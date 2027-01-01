@@ -89,6 +89,27 @@ assert.equal(validSnapshot(restoredCompact), true, "Restored small-UI defaults a
 assert.deepEqual(clampPlacement(restoredCompact.metadata.profiles.compact, "max_speed", 174, 25, restoredCompact.document.layouts.compact), {x:174, y:25})
 assert.deepEqual(clampPlacement(restoredCompact.metadata.profiles.compact, "speed_limit", 330, 20, restoredCompact.document.layouts.compact), {x:330, y:20})
 assert.deepEqual(restoredCompact.document.layouts.large, data.document.layouts.large)
+{
+  const { document, defaults, metadata } = snapshot()
+  const key = "zerog_" + "a".repeat(24)
+  const profile = metadata.profiles.compact, layout = document.layouts.compact
+  const card = { ...widget("ZeroG · Status", "zerog_card", 142, 42, 162, 52), colors: {} }
+  profile.widgets[key] = card
+  layout[key] = { ...card.default, enabled: true }
+  defaults.layouts.compact[key] = { ...layout[key] }
+  assert.equal(validDocument(document, metadata), true)
+  const vm = { profile, layout, selectedWidget: card, selectedPosition: layout[key], selectedSize: [142, 42],
+    state: { selected: key, profile: "compact" }, previewX: id => layout[id].x }
+  const warning = () => OnroadLayoutPage.computed.roadCardWarning.call(vm)
+  assert.equal(warning(), "")
+  layout[key].x = 100
+  assert.match(warning(), /Maximum speed/)
+  layout.max_speed.enabled = false
+  assert.equal(warning(), "")
+  layout[key].x = 335
+  assert.equal(validDocument(document, metadata), false)
+}
+
 const withMode = copy(data)
 const modeId = "driving_mode_descriptions"
 withMode.metadata.profiles.compact.widgets[modeId] = {

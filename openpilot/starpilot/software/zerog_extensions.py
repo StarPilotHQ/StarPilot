@@ -413,6 +413,12 @@ def libraries(base, item, items):
   return SimpleNamespace(**result)
 
 
+def road_card_id(item, view):
+  # Follow the card across package updates. Titles and manifests can change.
+  identity = json.dumps([item["source"], item["id"], view["id"]]).encode()
+  return "zerog_" + hashlib.sha256(identity).hexdigest()[:24]
+
+
 def register(base, state, hooks):
   import sys
   from openpilot.starpilot.software.zerog_hooks import options
@@ -436,6 +442,8 @@ def register(base, state, hooks):
       hooks.setdefault(module, []).append((name, base / location(manifest), None, opts, settings, item["id"] + " " + target))
     for view in spec(item).get("views", []):
       if enabled(view, settings):
+        if view["surface"] == "road":
+          view = dict(view, layoutId=road_card_id(item, view))
         views.append((manifest, view))
   if any(v["surface"] in ("home", "road") for _, v in views):
     from openpilot.starpilot.software.zerog_views import Renderer

@@ -274,6 +274,7 @@ export const LayoutWidgetPreview = {
   methods: {
     unidenSignal: signalColor,
     withAlpha,
+    cardLine(text) { return text.length > 13 ? text.slice(0, 12) + "…" : text },
     modeLines(scene, profile) {
       const { mode } = previewScene(scene)
       return profile === "compact" && mode === "Speed Control Only" ? ["Speed Control", "Only"] : [mode]
@@ -318,7 +319,15 @@ export const LayoutWidgetPreview = {
         </g>
       </g>
       <g v-else-if="!native" data-preview-source="sketch">
-      <template v-if="widget.kind === 'driving_mode_descriptions'">
+      <svg v-if="widget.kind === 'zerog_card'" :width="widget.width" :height="widget.height" overflow="hidden">
+        <rect :width="widget.width" :height="widget.height" :rx="widget.height * .18" fill="#131224" fill-opacity=".91" />
+        <circle :cx="widget.height / 2" :cy="widget.height / 2" :r="widget.height * .15" :fill="widget.accent" />
+        <text :x="widget.height" :y="widget.height * (widget.caption ? .36 : .60)" :fill="widget.accent"
+          :font-size="widget.height * .32" font-weight="600">{{ cardLine(widget.cardTitle) }}</text>
+        <text v-if="widget.caption" :x="widget.height" :y="widget.height * .80" fill="white"
+          :font-size="widget.height * .36">{{ cardLine(widget.caption) }}</text>
+      </svg>
+      <template v-else-if="widget.kind === 'driving_mode_descriptions'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
           :font-size="profile === 'large' ? 64 : 18" font-weight="600" style="filter: drop-shadow(2px 2px 1px #000000aa)">
           <tspan v-for="(line, index) in modeLines(scene, profile)" :key="index" :x="widget.width / 2"
@@ -930,6 +939,22 @@ export const OnroadLayoutPage = {
     layoutScreen() { return this.projection ? "projection" : this.state.profile },
     availableProfiles() { return this.state.data?.supportedProfiles || (this.state.data?.activeProfile ? [this.state.data.activeProfile] : []) },
     selectedWidget() { return this.profile?.widgets[this.state.selected] },
+    roadCardWarning() {
+      if (this.selectedWidget?.kind !== "zerog_card" || !this.selectedPosition?.enabled) return ""
+      const { selected, profile } = this.state
+      const left = this.previewX(selected), top = this.selectedPosition.y
+      const [width, height] = this.selectedSize
+      const overlaps = Object.entries(this.profile.widgets).filter(([id, widget]) => {
+        if (id === selected || !this.layout[id].enabled || id === "phone_notification" || (profile === "compact" && id === "pip_left")) return false
+        const [w, h] = widgetSize(widget, this.layout[id])
+        const x = this.previewX(id), y = this.layout[id].y
+        return left < x + w && x < left + width && top < y + h && y < top + height
+      })
+      const blocked = overlaps.find(([id, widget]) => widget.kind !== "zerog_card" && !["nav_card", "nav_chip"].includes(id))
+      if (blocked) return "Move this card clear of " + blocked[1].label + " to see it on the road."
+      if (overlaps.some(([, widget]) => widget.kind === "zerog_card")) return "These cards overlap. Only the top card will show."
+      return overlaps.length ? "This card will hide during navigation." : ""
+    },
     canRotateWheel() {
       return wheelRotationAvailable(this.selectedWidget, this.state.profile,
         this.projection || this.state.data?.metadata?.projection === true)

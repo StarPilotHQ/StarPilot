@@ -29,6 +29,53 @@ class TestOnroadLayoutOwner(unittest.TestCase):
     first['enabled'] = not first['enabled']
     return {'revision': snapshot['revision'], 'document': document}
 
+  @patch("openpilot.starpilot.galaxy.zerog_panels.running")
+  def test_road_card_layout_tracks_active_views_across_updates(self, running):
+    view = {"surface": "road", "id": "status", "title": "Status", "when": "show", "position": "right"}
+    settings = {"show": True}
+    item = {"id": "sample", "name": "Sample", "source": "owner/repo", "manifest": "v1", "settingValues": settings,
+            "port": {"extension": {"views": [view, {"surface": "home", "id": "other"}]}}}
+    running.return_value = [item]
+    snap = self.owner.snapshot()
+    doc = snap["document"]
+    profiles = snap["metadata"]["profiles"]
+    key, = doc["layouts"]["large"].keys() - default_document()["layouts"]["large"].keys()
+    self.assertEqual(profiles["compact"]["widgets"][key]["label"], "ZeroG · Status")
+    self.assertEqual(doc["layouts"]["compact"][key], {"x": 162, "y": 102, "enabled": True})
+    self.assertEqual(doc["layouts"]["large"][key], {"x": 942, "y": 64, "enabled": True})
+    doc["widgetOrder"] = {"large": list(reversed(profiles["large"]["widgetOrder"]))}
+    doc["layouts"]["large"][key].update(x=501, y=360)
+    doc["layouts"]["compact"][key]["enabled"] = False
+    self.assertTrue(snap["defaults"]["layouts"]["compact"][key]["enabled"])
+    self.owner.save({"revision": snap["revision"], "document": doc}, session_valid=lambda: True)
+    item["manifest"] = "v2"
+    view["title"] = "New name"
+    saved = self.owner.snapshot()
+    self.assertEqual(saved["document"], doc)
+    self.assertEqual(saved["metadata"]["profiles"]["large"]["widgets"][key]["cardTitle"], "New name")
+    settings["show"] = False
+    disabled = self.owner.snapshot()
+    self.assertNotIn(key, disabled["document"]["widgetOrder"]["large"])
+    self.assertNotIn(key, disabled["metadata"]["profiles"]["compact"]["widgets"])
+    with self.assertRaises(LayoutChanged):
+      self.owner.save({"revision": saved["revision"], "document": doc}, session_valid=lambda: True)
+    with self.assertRaises(ValueError):
+      self.owner.save({"revision": disabled["revision"], "document": doc}, session_valid=lambda: True)
+    disabled["document"]["layouts"]["large"]["driver_monitor"]["x"] = 300
+    self.owner.save({"revision": disabled["revision"], "document": disabled["document"]}, session_valid=lambda: True)
+    settings["show"] = True
+    item["source"] = "other/repo"
+    replacement = self.owner.snapshot()
+    self.assertNotIn(key, replacement["document"]["layouts"]["large"])
+    self.assertIn("zerog_", replacement["document"]["widgetOrder"]["large"][-1])
+    item["source"] = "owner/repo"
+    restored = self.owner.snapshot()
+    for name in ("compact", "large"):
+      self.assertEqual(restored["document"]["layouts"][name][key], doc["layouts"][name][key])
+    doc["layouts"]["compact"][key]["x"] = 335
+    with self.assertRaises(ValueError):
+      self.owner.save({"revision": saved["revision"], "document": doc}, session_valid=lambda: True)
+
   def test_defaults_and_profile_edits_survive_independent_saves(self):
     initial = self.owner.snapshot()
     self.assertTrue(initial['editable'])

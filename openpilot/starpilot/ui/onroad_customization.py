@@ -327,12 +327,35 @@ ROAD_BASE_WIDTH = 1860
 SIDEBAR_EXTRA = 300
 ANCHOR_SHIFT = {"steering_wheel": 1.0, "pip_right": 1.0, NAV_CARD_WIDGET: 1.0, NAV_MAP_WIDGET: 1.0,
                 "current_speed": .5, "torque_bar": .5, NOTIFICATION_WIDGET: .5, MODE_WIDGET: .5, CLOCK_WIDGET: .5, WEATHER_WIDGET: .5}
+
+
+def _expandable(widget: Widget, shift: float):
+  base = PROFILES["large"]["bounds"]
+  if shift:
+    widget["anchorShift"] = shift
+  widget["bounds"] = {**base, "x": base["x"] - shift * SIDEBAR_EXTRA, "width": base["width"] + SIDEBAR_EXTRA}
+  widget["expandable"] = True
+
+
 for _key, _widget_data in PROFILES["large"]["widgets"].items():
-  if _key in ANCHOR_SHIFT:
-    _widget_data["anchorShift"] = ANCHOR_SHIFT[_key]
-  _base = PROFILES["large"]["bounds"]
-  _widget_data["bounds"] = {**_base, "x": _base["x"] - ANCHOR_SHIFT.get(_key, 0) * SIDEBAR_EXTRA, "width": _base["width"] + SIDEBAR_EXTRA}
-  _widget_data["expandable"] = True
+  _expandable(_widget_data, ANCHOR_SHIFT.get(_key, 0))
+
+
+def road_card_bounds(width, height, side):
+  if height <= 300:
+    return 162, 52 if side == "left" else 102, 142, 42
+  return width // 2 - 266 if side == "left" else width // 2 + 12, int(.06 * height), 254, 72
+
+
+def road_card_widget(profile, side="left"):
+  data = PROFILES[profile]
+  x, y, w, h = road_card_bounds(ROAD_BASE_WIDTH, data["height"], side)
+  widget = _widget("ZeroG", "zerog_card", w, h, x, y)
+  if profile == "large":
+    _expandable(widget, .5)
+  return widget
+
+
 # Older documents retain every saved placement and gain this independent widget.
 OPTIONAL_WIDGETS = frozenset({NOTIFICATION_WIDGET, WEATHER_WIDGET, MODE_WIDGET, CLOCK_WIDGET, STOPPED_TIMER_WIDGET, CEM_GAUGE_WIDGET,
                               NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog"})
@@ -783,9 +806,16 @@ def validate_document(value):
         result["roadColors"][profile][key] = color if key == "pathMode" else color.upper()
   for profile, data in PROFILES.items():
     layout = layouts[profile]
-    if type(layout) is not dict or set(layout) != set(data["widgets"]):
+    widgets = data["widgets"]
+    if type(layout) is not dict or not widgets.keys() <= layout.keys():
       raise ValueError("Invalid widget IDs")
-    for key, widget in data["widgets"].items():
+    # Layouts must still load without ZeroG, including during recovery.
+    extra = layout.keys() - widgets.keys()
+    if extra:
+      if len(extra) > 2 or any(type(k) is not str or not re.fullmatch(r"zerog_[0-9a-f]{24}", k) for k in extra):
+        raise ValueError("Invalid widget IDs")
+      widgets = {**widgets, **dict.fromkeys(sorted(extra), road_card_widget(profile))}
+    for key, widget in widgets.items():
       placement = layout[key]
       legacy_signal = key == SIGNAL_WIDGET and type(placement) is dict and 'bluetooth' not in placement
       if key == SIGNAL_WIDGET and type(placement) is dict and any(field not in placement for field in ('size', 'scale', 'bluetooth', 'wifiName')):
@@ -797,7 +827,7 @@ def validate_document(value):
         layout[key] = placement
       if key == UNIDEN_WIDGET and type(placement) is dict:
         placement = layout[key] = uniden_display(placement)
-      bounds = widget_bounds(profile, key)
+      bounds = widget.get("bounds", data["bounds"])
       if profile == 'large' and key == 'current_speed' and value['version'] >= 20 and not value.get('centerSpeedDisplay'):
         bounds = cast(Bounds, {**bounds, 'x': data['bounds']['x']})
       if value['version'] < 8 and key in SPEED_LAYOUT_V7[profile]:
@@ -918,7 +948,7 @@ def validate_document(value):
       if type(order) is list:
         order = [*order, *(key for key in PROFILES[profile]['widgets']
                           if (key in OPTIONAL_WIDGETS or profile == 'large' and key == 'following_distance') and key not in order)]
-      result['widgetOrder'][profile] = validate_widget_order(order, PROFILES[profile]['widgets'])
+      result['widgetOrder'][profile] = validate_widget_order(order, result['layouts'][profile])
   if 'speedSources' in value:
     result['speedSources'] = value['speedSources']
   if 'speedSourcesCard' in value:

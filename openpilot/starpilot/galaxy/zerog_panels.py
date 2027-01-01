@@ -19,6 +19,21 @@ def running(root):
   return [i for i in state["installed"] if i["enabled"] and i.get("slot") == slot and i.get("consent") == i.get("manifest") and ext.spec(i)]
 
 
+def road_cards(root=ROOT):
+  cards = {}
+  for item in running(root):
+    for view in ext.spec(item).get("views", []):
+      if view["surface"] != "road" or not ext.enabled(view, item.get("settingValues", {})):
+        continue
+      text = view.get("text", "—" if view.get("key") else "")
+      cards[ext.road_card_id(item, view)] = {
+        "label": "ZeroG · " + view["title"], "cardTitle": view["title"], "caption": text + view.get("unit", "") if text else "",
+        "accent": view.get("accent", "#AB82FF"), "side": view.get("position", "left"),
+        "note": item["name"] + " · This card hides during alerts, prompts and reversing.",
+      }
+  return cards
+
+
 def surfaces(root=ROOT):
   return sorted({v["surface"] for i in running(root) for v in ext.spec(i).get("views", [])
                  if v["surface"].startswith("galaxy") and ext.enabled(v, i.get("settingValues", {}))})
