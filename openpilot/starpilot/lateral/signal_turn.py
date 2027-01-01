@@ -74,6 +74,7 @@ class SignalTurnEvidence:
     self.since_ns = self.model_ns = self.eof_ns = 0
     self.ready = self.opening = False
     self.path_speed = 0.
+    self.bend_since = self.bend_frames = 0
 
   @staticmethod
   def context(sm, now_ns):
@@ -104,6 +105,11 @@ class SignalTurnEvidence:
                 0 < self.model_ns <= now_ns <= self.model_ns + MAX_AGE_NS and
                 0 < self.eof_ns <= boot <= self.eof_ns + MAX_AGE_NS)
 
+  def current_bend(self, sm, now_ns):
+    return (self.bend_frames >= 3 and self.model_ns - self.bend_since >= CONFIRM_NS and
+            self.key == self.context(sm, now_ns) and 0 < self.model_ns <= now_ns <= self.model_ns + MAX_AGE_NS and
+            0 < self.eof_ns <= boottime_ns() <= self.eof_ns + MAX_AGE_NS)
+
   def observe(self, sm, model, *, model_ns, now_ns, now_boot_ns, valid, enabled, clock_skew_ns=0, lane_change_state=None):
     key = self.context(sm, now_ns) if enabled else None
     try:
@@ -123,8 +129,7 @@ class SignalTurnEvidence:
           self.reset()
           return False
       # Forecasts, rather than desireState, avoid reusing an injected desire as evidence.
-      if any(prediction[offset + opposite] > .2 or
-             prediction[offset + int(log.Desire.laneChangeLeft)] + prediction[offset + int(log.Desire.laneChangeRight)] > .2
+      if any(prediction[offset + int(log.Desire.laneChangeLeft)] + prediction[offset + int(log.Desire.laneChangeRight)] > .2
              for offset in (0, 8, 16)):
         self.reset()
         return False
@@ -137,12 +142,34 @@ class SignalTurnEvidence:
         self.reset()
         self.key, self.since_ns = key, model_ns
       if model_ns > self.model_ns:
+        if model_ns - self.model_ns > CONFIRM_NS or model.timestampEof <= self.eof_ns:
+          self.bend_since = self.bend_frames = 0
         self.model_ns, self.eof_ns = model_ns, int(model.timestampEof)
+        # A driver can choose between plausible branches before the model
+        # picks one. Only the stalk hint uses this, never lane-change cancellation.
+        car, side = sm['carState'], key[1]
+        if (state == log.LaneChangeState.off and 1. < car.vEgo < 3. and car.aEgo > 0. and
+            not (car.brakePressed or car.steeringPressed or car.steeringDisengage) and
+            model.frameAge <= 1 and all(prediction[i + direction] > max(.33, prediction[i + opposite]) for i in (0, 8, 16)) and
+            len(model.roadEdges) == 2 and len(model.laneLineProbs) == 4 and
+            all(0 <= model.laneLineProbs[i] < .2 for i in ((0, 1) if side < 0 else (2, 3))) and
+            rolling_path_speed(model, side) > 5.):
+          edge = model.roadEdges[int(side > 0)].y
+          bend = (len(edge) == 33 and 0. < side * edge[0] < side * edge[8] < side * edge[10] < math.inf and
+                  side * (edge[8] - edge[0]) >= .5)
+        else:
+          bend = False
+        self.bend_since = (self.bend_since or model_ns) if bend else 0
+        self.bend_frames = self.bend_frames + 1 if bend else 0
+        if any(prediction[offset + opposite] > .2 for offset in (0, 8, 16)):
+          self.since_ns = self.approach_ns = self.approach_frames = 0
+          self.ready = self.opening = False
+          self.path_speed = 0.
+          return False
         strong = min(prediction[direction], prediction[8 + direction], prediction[16 + direction]) >= .6
         # Only corroborate the driver's side-turn hint. Cancelling a lane
         # change still requires the sustained forecast below.
         self.opening = False
-        car = sm['carState']
         if (strong and state == log.LaneChangeState.off and 3. <= car.vEgo < 20 * CV.MPH_TO_MS and car.aEgo <= SLOWING_ACCEL and
             len(model.meta.desireState) == 8 and 0. <= model.meta.desireState[direction] < FORECAST_TURN_PROB and
             len(model.roadEdges) == 2 and len(model.laneLineProbs) == 4 and len(model.velocity.x) == 33):
