@@ -50,6 +50,9 @@ class WidgetPlacement(TypedDict):
   opacity: NotRequired[int]
   bluetooth: NotRequired[bool]
   wifiName: NotRequired[bool]
+  turns: NotRequired[bool]
+  lanes: NotRequired[bool]
+  chime: NotRequired[bool]
   rotate: NotRequired[bool]
   scale: NotRequired[int]
 
@@ -77,6 +80,7 @@ class Widget(TypedDict):
   sizes: NotRequired[dict[str, list[int]]]
   scale: NotRequired[dict[str, int]]
   bluetoothToggle: NotRequired[bool]
+  promptToggles: NotRequired[bool]
   rotateToggle: NotRequired[bool]
   wifiNameHeight: NotRequired[int]
   anchorShift: NotRequired[float]
@@ -237,6 +241,20 @@ _nav_map["note"] = ("Road lines and your route over the camera. Drag the corner 
                     + "Turning it on here turns it off in the other screen's layout.")
 PROFILES["large"]["widgets"][NAV_MAP_WIDGET] = _nav_map
 
+SIGNAL_PROMPT_WIDGET = "signal_prompt"
+SIGNAL_PROMPT_SIZES = {"large": {"full": (720, 360), "medium": (720, 360), "small": (480, 240)},
+                       "compact": {"full": (320, 160), "medium": (320, 160), "small": (240, 120)}}
+SIGNAL_PROMPT_FIELDS = ("turns", "lanes", "chime")
+SIGNAL_PROMPT_DEFAULTS = {"enabled": True, "size": "full", "turns": True, "lanes": True, "chime": True}
+for _profile, (_x, _y) in {"large": (570, 660), "compact": (78, 76)}.items():
+  _prompt = _widget("Blinker suggestion", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
+  _prompt["default"].update(cast(WidgetPlacement, dict(SIGNAL_PROMPT_DEFAULTS)))
+  _prompt["sizes"] = {style: list(size) for style, size in SIGNAL_PROMPT_SIZES[_profile].items()}
+  _prompt["promptToggles"] = True
+  _prompt["note"] = ("Asks you to signal for a turn or lane change on your route. Full covers the whole screen; Medium and Small "
+                     + "stay where you place them, always on top. Hiding it also silences its chime.")
+  PROFILES[_profile]["widgets"][SIGNAL_PROMPT_WIDGET] = _prompt
+
 UNIDEN_WIDGET = "uniden_alerts"
 UNIDEN_DISPLAY_DEFAULTS = {"transparency": 8, "hide_when_no_alert": True, "scale": 100}
 UNIDEN_DISPLAY_FIELDS = set(UNIDEN_DISPLAY_DEFAULTS)
@@ -325,7 +343,7 @@ for _profile, _geometry in {"large": (112, 70, 165, 294), "compact": (45, 28, 22
 
 ROAD_BASE_WIDTH = 1860
 SIDEBAR_EXTRA = 300
-ANCHOR_SHIFT = {"steering_wheel": 1.0, "pip_right": 1.0, NAV_CARD_WIDGET: 1.0, NAV_MAP_WIDGET: 1.0,
+ANCHOR_SHIFT = {"steering_wheel": 1.0, "pip_right": 1.0, NAV_CARD_WIDGET: 1.0, NAV_MAP_WIDGET: 1.0, SIGNAL_PROMPT_WIDGET: .5,
                 "current_speed": .5, "torque_bar": .5, NOTIFICATION_WIDGET: .5, MODE_WIDGET: .5, CLOCK_WIDGET: .5, WEATHER_WIDGET: .5}
 
 
@@ -405,7 +423,8 @@ def saved_road_cards(layout, widgets, profile, *, viewport=None):
 
 # Older documents retain every saved placement and gain this independent widget.
 OPTIONAL_WIDGETS = frozenset({NOTIFICATION_WIDGET, WEATHER_WIDGET, MODE_WIDGET, CLOCK_WIDGET, STOPPED_TIMER_WIDGET, CEM_GAUGE_WIDGET,
-                              NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog"})
+                              NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog",
+                              SIGNAL_PROMPT_WIDGET})
 
 # The torque arc grows when the developer sidebar closes; protect both road widths.
 _torque = PROFILES['large']['widgets']['torque_bar']
@@ -468,10 +487,10 @@ def _fit_legacy_signal(placement: dict, bounds: Bounds) -> None:
 
 # Back-to-front order used when a layout first opts into custom layers.
 DEFAULT_WIDGET_ORDER = {
-  "large": (NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
+  "large": (SIGNAL_PROMPT_WIDGET, NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
             "steering_wheel", "torque_bar", "following_distance", "driver_monitor", MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
             STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog", "pip_left", "pip_right", NOTIFICATION_WIDGET),
-  "compact": ("speed_limit", "max_speed", "steering_wheel", "torque_bar",
+  "compact": (SIGNAL_PROMPT_WIDGET, "speed_limit", "max_speed", "steering_wheel", "torque_bar",
               "driver_monitor", *RAIL_WIDGETS, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
               STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, "rear_fog", "pip_left"),
 }
@@ -914,6 +933,8 @@ def validate_document(value):
         expected.add("scale")
       if key == SIGNAL_WIDGET:
         expected |= {"bluetooth", "wifiName"}
+      if key == SIGNAL_PROMPT_WIDGET:
+        expected |= set(SIGNAL_PROMPT_FIELDS)
       if key == UNIDEN_WIDGET:
         expected |= UNIDEN_DISPLAY_FIELDS
         if type(placement) is not dict or not valid_uniden_display(placement):
@@ -930,6 +951,8 @@ def validate_document(value):
           raise ValueError("Invalid widget opacity")
       if widget.get("sizes") and (type(placement["size"]) is not str or placement["size"] not in widget["sizes"]):
         raise ValueError("Invalid widget style")
+      if key == SIGNAL_PROMPT_WIDGET and any(type(placement[field]) is not bool for field in SIGNAL_PROMPT_FIELDS):
+        raise ValueError("Invalid blinker suggestion setting")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
         raise ValueError("Invalid widget scale")
       if key in SPEED_CARD_WIDGETS and profile == 'large' and not valid_cruise_scale(placement):
@@ -994,6 +1017,8 @@ def validate_document(value):
     result['widgetOrder'] = {}
     for profile, order in orders.items():
       if type(order) is list:
+        if SIGNAL_PROMPT_WIDGET not in order:
+          order = [SIGNAL_PROMPT_WIDGET, *order]
         order = [*order, *(key for key in PROFILES[profile]['widgets']
                           if (key in OPTIONAL_WIDGETS or profile == 'large' and key == 'following_distance') and key not in order)]
       result['widgetOrder'][profile] = validate_widget_order(order, result['layouts'][profile])
@@ -1166,6 +1191,10 @@ def fit_to_road(document, viewport_width):
   return {**document, "layouts": {**document["layouts"], "large": {**layout, **moved}}}
 
 
+def signal_prompt_placement(document, profile):
+  return document["layouts"].get(str(profile), {}).get(SIGNAL_PROMPT_WIDGET, SIGNAL_PROMPT_DEFAULTS)
+
+
 def widget_size(document, profile, widget):
   default = PROFILES[str(profile)]["widgets"][widget]
   position = placement(document, profile, widget)
@@ -1179,6 +1208,8 @@ def widget_size(document, profile, widget):
     return position["width"], position["height"]
   if widget == SIGNAL_WIDGET:
     return signal_size(position)
+  if widget == SIGNAL_PROMPT_WIDGET:
+    return SIGNAL_PROMPT_SIZES[str(profile)][position["size"]]
   return (position.get("size", WIDGET_SIZES[widget][str(profile)][1]),) * 2 if widget in WIDGET_SIZES else (default["width"], default["height"])
 
 

@@ -19,7 +19,7 @@ def road_clear(state, profile, bounds):
   extra = state.viewport_width - ROAD_BASE_WIDTH if profile == "large" else 0
   for name, item in state.customization["layouts"][profile].items():
     # Notifications draw above the road. The compact camera is the background.
-    if not item["enabled"] or name.startswith("zerog_") or name == "phone_notification" or (name == "pip_left" and profile == "compact"):
+    if not item["enabled"] or name.startswith("zerog_") or name in ("phone_notification", "signal_prompt") or (name == "pip_left" and profile == "compact"):
       continue
     if name in ("nav_card", "nav_chip") and state.navigation is None:
       continue
@@ -123,7 +123,7 @@ class Renderer:
     profile = owner.fonts.profile
     alert = state.alert
     signals = state.border_signals
-    if (owner.alert.fading or alert.size != AlertSize.NONE or alert.critical or alert.user_prompt or alert.visual_alert or state.signal_prompt or
+    if (owner.alert.fading or alert.size != AlertSize.NONE or alert.critical or alert.user_prompt or alert.visual_alert or state.shown_signal_prompt(profile) or
         state.customization.get("zeroGSticker") or state.quick_select_open or state.slc_prompt_open or
         state.reversing or state.reverse_driver_camera or state.appearance.camera_view == CameraViewChoice.DRIVER or
         (signals and (signals.left_blinker or signals.right_blinker)) or manual_slc_confirmation(profile, state)):

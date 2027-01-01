@@ -47,7 +47,7 @@ from openpilot.starpilot.ui.pip_owner import FORMAT_PREFIX as PIP_FORMAT_PREFIX,
 from openpilot.starpilot.ui.pip_preferences import read_pip
 from openpilot.starpilot.ui.pip_render import PiPRenderer
 from openpilot.starpilot.ui.pip_sidecam import Signals, Rect
-from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, signal_prompt_placement, widget_size
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.pip_warning import PiPWarningSource
 from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
@@ -1454,11 +1454,12 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       if mode in (ShellMode.ONROAD, ShellMode.HOME):
         self._notification_toast(snapshot.onroad, rect, home=mode == ShellMode.HOME)
       self._pip_signals_cache = None
-      prompt = snapshot.onroad.signal_prompt if mode == ShellMode.ONROAD else None
+      prompt = snapshot.onroad.shown_signal_prompt(self.profile) if mode == ShellMode.ONROAD else None
       if getattr(ui_state, 'replay_clock', None) is None and ui_state.started:
-        self._signal_chime.update(prompt, snapshot.onroad.observed_ns)
+        chime = signal_prompt_placement(snapshot.onroad.customization, self.profile)["chime"]
+        self._signal_chime.update(prompt if chime else None, snapshot.onroad.observed_ns)
         self._prompt_log.update(prompt)
-      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and prompt is None:
+      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and not (prompt and snapshot.onroad.signal_prompt_covers(self.profile)):
         self.favorites.render(time.monotonic())
     network = (mode == ShellMode.SETTINGS and self.profile == Profile.LARGE and snapshot.selected == Destination.NETWORK and
                snapshot.settings.destination(Destination.NETWORK).available and self.network_layer is not None)
@@ -1692,7 +1693,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._navigation_claimed = False
     self._onroad_claimed = False
     if mode == ShellMode.ONROAD:
-      if snapshot.onroad.signal_prompt is not None:
+      if snapshot.onroad.signal_prompt is not None and snapshot.onroad.signal_prompt_covers(self.profile):
         self.input.cancel()
         self._onroad_claimed = True
         return
