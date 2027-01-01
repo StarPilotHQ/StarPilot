@@ -542,9 +542,9 @@ export const LayoutWidgetPreview = {
       </g>
       <svg v-else-if="widget.kind === 'signal_prompt'" :width="widget.width" :height="widget.height" viewBox="0 0 480 240">
         <rect x="4" y="4" width="472" height="232" rx="24" fill="#1c1334" fill-opacity=".92" stroke="#c4aaff" stroke-width="2" :stroke-dasharray="widget.size === 'full' ? '10 8' : undefined" />
-        <path d="M157 128 V101 Q157 58 200 58 H282" fill="none" stroke="white" stroke-width="36" /><path d="M344 58 L276 12 V104 Z" fill="white" />
+        <path d="M157 128 V101 Q157 58 200 58 H282" fill="none" stroke="#b296ff" stroke-width="36" /><path d="M344 58 L276 12 V104 Z" fill="#b296ff" />
         <text x="240" y="174" text-anchor="middle" font-size="38" font-weight="700" fill="white">TURN RIGHT - SIGNAL</text>
-        <text x="240" y="216" text-anchor="middle" font-size="30" font-weight="700" fill="#ded6f4">{{ widget.size === 'full' ? 'Covers the whole screen' : 'in 250 ft' }}</text>
+        <text x="240" y="216" text-anchor="middle" font-size="30" font-weight="700" fill="#c7aef7">{{ widget.size === 'full' ? 'Covers the whole screen' : 'in 250 ft' }}</text>
       </svg>
       <g v-else-if="widget.kind === 'nav_chip'">
         <circle :cx="widget.width / 2" :cy="widget.height / 2" :r="widget.width / 2 - 1" fill="#0c0a16c8" stroke="#c4aaff6e" stroke-width="1.5" />
@@ -914,6 +914,8 @@ export const OnroadLayoutPage = {
         const index = items.findIndex(item => item.stack)
         if (index >= 0) items.push(...items.splice(index, 1))
       }
+      const prompt = items.findIndex(item => item.kind === 'signal_prompt')
+      if (prompt >= 0 && this.layout[items[prompt].id].size === 'full' && this.state.selected !== items[prompt].id) items.unshift(...items.splice(prompt, 1))
       return items.map((item) => {
         const below = item.visualInsetTop && this.layout[item.id].y < item.visualInsetTop
         const widget = {

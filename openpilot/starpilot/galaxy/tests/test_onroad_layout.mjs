@@ -1631,3 +1631,17 @@ for (const profile of ["large", "compact"]) {
   vm.setWidgetBarAutoHide(true)
   assert.equal(Object.hasOwn(vm.state.draft, "autoHideWidgetBar"), false)
 }
+
+{
+  const layout = { nav_card: { x: 96, y: 16 }, signal_prompt: { x: 98, y: 98, size: 'small' }, clock: { x: 330, y: 3 } }
+  const sizes = { full: [280, 140], medium: [280, 140], small: [220, 110] }
+  const vm = {
+    state: { selected: 'nav_card' }, layout, layers: null, previewHidden: () => false,
+    layerWidgets: [{ id: 'clock', width: 118, height: 20 }, { id: 'signal_prompt', kind: 'signal_prompt', width: 280, height: 140, sizes },
+      { id: 'nav_card', width: 368, height: 142 }]
+  }
+  const order = () => OnroadLayoutPage.computed.renderWidgets.call(vm).map(widget => widget.id)
+  assert.deepEqual(order(), ['nav_card', 'signal_prompt', 'clock'], 'a placed prompt follows the layer list')
+  layout.signal_prompt.size = 'full'
+  assert.deepEqual(order(), ['signal_prompt', 'nav_card', 'clock'], 'the full-screen outline stays clear of other widgets')
+}

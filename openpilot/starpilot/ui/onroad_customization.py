@@ -243,16 +243,16 @@ PROFILES["large"]["widgets"][NAV_MAP_WIDGET] = _nav_map
 
 SIGNAL_PROMPT_WIDGET = "signal_prompt"
 SIGNAL_PROMPT_SIZES = {"large": {"full": (720, 360), "medium": (720, 360), "small": (480, 240)},
-                       "compact": {"full": (320, 160), "medium": (320, 160), "small": (240, 120)}}
+                       "compact": {"full": (280, 140), "medium": (280, 140), "small": (220, 110)}}
 SIGNAL_PROMPT_FIELDS = ("turns", "lanes", "chime")
 SIGNAL_PROMPT_DEFAULTS = {"enabled": True, "size": "full", "turns": True, "lanes": True, "chime": True}
-for _profile, (_x, _y) in {"large": (570, 660), "compact": (78, 76)}.items():
+for _profile, (_x, _y) in {"large": (570, 660), "compact": (98, 98)}.items():
   _prompt = _widget("Navigation Prompts", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
   _prompt["default"].update(cast(WidgetPlacement, dict(SIGNAL_PROMPT_DEFAULTS)))
   _prompt["sizes"] = {style: list(size) for style, size in SIGNAL_PROMPT_SIZES[_profile].items()}
   _prompt["promptToggles"] = True
   _prompt["note"] = ("Asks you to signal for a turn or lane change on your route. Full covers the whole screen; Medium and Small "
-                     + "stay where you place them, always on top. Hiding it also silences its chime.")
+                     + "stay where you place them. Hiding it also silences its chime.")
   PROFILES[_profile]["widgets"][SIGNAL_PROMPT_WIDGET] = _prompt
 
 UNIDEN_WIDGET = "uniden_alerts"
@@ -487,12 +487,13 @@ def _fit_legacy_signal(placement: dict, bounds: Bounds) -> None:
 
 # Back-to-front order used when a layout first opts into custom layers.
 DEFAULT_WIDGET_ORDER = {
-  "large": (SIGNAL_PROMPT_WIDGET, NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
+  "large": (NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
             "steering_wheel", "torque_bar", "following_distance", "driver_monitor", MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog", "pip_left", "pip_right", NOTIFICATION_WIDGET),
-  "compact": (SIGNAL_PROMPT_WIDGET, "speed_limit", "max_speed", "steering_wheel", "torque_bar",
+            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, SIGNAL_PROMPT_WIDGET,
+            "rear_fog", "pip_left", "pip_right", NOTIFICATION_WIDGET),
+  "compact": ("speed_limit", "max_speed", "steering_wheel", "torque_bar",
               "driver_monitor", *RAIL_WIDGETS, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, "rear_fog", "pip_left"),
+              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, SIGNAL_PROMPT_WIDGET, "rear_fog", "pip_left"),
 }
 
 
@@ -1018,7 +1019,8 @@ def validate_document(value):
     for profile, order in orders.items():
       if type(order) is list:
         if SIGNAL_PROMPT_WIDGET not in order:
-          order = [SIGNAL_PROMPT_WIDGET, *order]
+          index = order.index(NAV_CARD_WIDGET) + 1 if NAV_CARD_WIDGET in order else len(order)
+          order = [*order[:index], SIGNAL_PROMPT_WIDGET, *order[index:]]
         order = [*order, *(key for key in PROFILES[profile]['widgets']
                           if (key in OPTIONAL_WIDGETS or profile == 'large' and key == 'following_distance') and key not in order)]
       result['widgetOrder'][profile] = validate_widget_order(order, result['layouts'][profile])

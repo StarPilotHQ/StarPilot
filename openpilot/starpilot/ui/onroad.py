@@ -237,17 +237,24 @@ class OnroadView:
       if state.signal_prompt_covers(profile):
         size = profile.size if profile == Profile.COMPACT else self.projection_viewport or (state.viewport_width, 1080)
         render_signal_prompt(self.fonts, prompt, state.metric, *size)
-      else:
-        placed = placement(state.customization, profile, SIGNAL_PROMPT_WIDGET)
-        x = placed["x"]
-        if profile == Profile.LARGE:
-          x += widget_anchor_shift(state.customization, SIGNAL_PROMPT_WIDGET) * (state.viewport_width - ROAD_BASE_WIDTH)
-        rl.rl_push_matrix()
-        try:
-          rl.rl_translatef(x, placed["y"], 0)
-          render_signal_prompt(self.fonts, prompt, state.metric, *widget_size(state.customization, profile, SIGNAL_PROMPT_WIDGET), card=True)
-        finally:
-          rl.rl_pop_matrix()
+      elif not state.customization.get("widgetOrder", {}).get(str(profile)):
+        self._signal_prompt(state)
+
+  def _signal_prompt(self, state):
+    profile = self.fonts.profile
+    prompt = state.shown_signal_prompt(profile)
+    if prompt is None or state.signal_prompt_covers(profile):
+      return
+    placed = placement(state.customization, profile, SIGNAL_PROMPT_WIDGET)
+    x = placed["x"]
+    if profile == Profile.LARGE:
+      x += widget_anchor_shift(state.customization, SIGNAL_PROMPT_WIDGET) * (state.viewport_width - ROAD_BASE_WIDTH)
+    rl.rl_push_matrix()
+    try:
+      rl.rl_translatef(x, placed["y"], 0)
+      render_signal_prompt(self.fonts, prompt, state.metric, *widget_size(state.customization, profile, SIGNAL_PROMPT_WIDGET), card=True)
+    finally:
+      rl.rl_pop_matrix()
 
   def _sticker(self, state, width, height):
     path = state.customization.get("zeroGSticker")
@@ -485,6 +492,7 @@ class OnroadView:
     submit(MODE_WIDGET, lambda: self._driving_mode(state, (width - 1860) / 2 if large else 0))
     submit(CLOCK_WIDGET, lambda: self._clock(state, (width - 1860) / 2 if large else 0))
     submit("weather", lambda: self._weather(state, (width - 1860) / 2 if large else 0))
+    submit(SIGNAL_PROMPT_WIDGET, lambda: self._signal_prompt(state))
     if state.alert.size != AlertSize.FULL:
       submit("rear_fog", lambda: render_rear_fog(state, profile))
     pending = manual_slc_confirmation(self.fonts.profile, state)

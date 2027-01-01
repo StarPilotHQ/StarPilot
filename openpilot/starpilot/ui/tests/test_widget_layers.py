@@ -105,13 +105,15 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   from pathlib import Path
   from types import SimpleNamespace as NS
   from unittest.mock import Mock
-  from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET, NAV_CHIP_WIDGET, STOPPED_TIMER_WIDGET, placement, widget_order, RAIL_WIDGETS
+  from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET, NAV_CHIP_WIDGET, SIGNAL_PROMPT_WIDGET, STOPPED_TIMER_WIDGET, \
+                                                                 placement, widget_order, RAIL_WIDGETS
 
   source = Path(__file__).parents[1] / 'onroad.py'
   tree = ast.parse(source.read_text())
   method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_ordered_widgets')
   namespace: dict[str, Any] = {'CLOCK_WIDGET': CLOCK_WIDGET, 'MODE_WIDGET': MODE_WIDGET,
-                             'NAV_CHIP_WIDGET': NAV_CHIP_WIDGET, 'placement': placement, 'widget_order': widget_order,
+                             'NAV_CHIP_WIDGET': NAV_CHIP_WIDGET, 'SIGNAL_PROMPT_WIDGET': SIGNAL_PROMPT_WIDGET,
+                             'placement': placement, 'widget_order': widget_order,
                              'RAIL_WIDGETS': RAIL_WIDGETS, 'STOPPED_TIMER_WIDGET': STOPPED_TIMER_WIDGET,
                              'render_rear_fog': lambda *args: seen.append('rear_fog'), 'compact_wheel_warning': lambda state: False,
                'manual_slc_confirmation': lambda profile, state: False, 'AlertSize': NS(NONE='none', FULL='full'), 'CameraViewChoice': NS(NONE='none'),
@@ -126,6 +128,7 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   view._driving_mode = lambda *args: seen.append(MODE_WIDGET)
   view._clock = lambda *args: seen.append(CLOCK_WIDGET)
   view._weather = lambda *args: seen.append('weather')
+  view._signal_prompt = lambda state: seen.append(SIGNAL_PROMPT_WIDGET)
   view._stopped_timer = lambda *args: seen.append(STOPPED_TIMER_WIDGET)
   for attr, key in [('unified_speed', 'cruise_limits'), ('current_speed', 'current_speed'), ('cem_gauge', 'cem_gauge'),
                     ('steering_wheel', 'steering_wheel'), ('torque_bar', 'torque_bar')]:
@@ -156,9 +159,9 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   state = NS(customization=document, camera_available=True, viewport_width=1860, alert=NS(size='none'), stopped_duration_s=65,
              appearance=NS(camera_view='road'))
   namespace['_ordered_widgets'](view, NS(x=30, y=30, width=1800, height=1020), state)
-  assert seen == [key for key in order if key not in ('phone_notification', 'signal_prompt')]  # Toasts draw after the HUD.
+  assert seen == [key for key in order if key != 'phone_notification']  # Toasts draw after the HUD.
   view.pip_layer.assert_called_once()  # Acquire the camera frame once, then draw each side at its layer.
-  for selected in (key for key in order if key not in ('phone_notification', 'signal_prompt')):
+  for selected in (key for key in order if key != 'phone_notification'):
     seen.clear()
     namespace['_ordered_widgets'](view, NS(x=30, y=30, width=1800, height=1020), state, only_widget=selected)
     assert seen == [selected]
