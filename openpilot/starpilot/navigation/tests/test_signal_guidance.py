@@ -299,12 +299,16 @@ def test_idle_turn_hint_needs_fresh_matching_opening(case, side, block, monkeypa
 
 
 @pytest.mark.parametrize('direction', [-1, 1])
-@pytest.mark.parametrize('gate', [None, 'off', 'edge', 'straight', 'opposite', 'lane', 'stop', 'brake', 'override', 'blind', 'stale', 'crawl', 'gap'])
-def test_stalk_guides_a_confirmed_bend_before_model_decision(case, direction, gate, monkeypatch):
+@pytest.mark.parametrize('fork', [False, True])
+@pytest.mark.parametrize('gate', [None, 'off', 'edge', 'straight', 'opposite', 'lane', 'stop', 'brake', 'override', 'blind', 'stale', 'crawl', 'gap',
+                                  'slow_exit', 'closed', 'marked'])
+def test_stalk_guides_a_confirmed_bend_before_model_decision(case, direction, gate, fork, monkeypatch):
   from openpilot.starpilot.lateral.tests.test_signal_turn import frame
   params, cp, _ = case
   if gate == 'off':
     params.put_bool(TURN_KEY, False, block=True)
+  if fork:
+    params.put_bool('NavAutoDrive', True, block=True)
   owner = TurnIntent(params, cp)
   owner.guidance.sample(1)
   turn = log.Desire.turnLeft if direction < 0 else log.Desire.turnRight
@@ -322,6 +326,22 @@ def test_stalk_guides_a_confirmed_bend_before_model_decision(case, direction, ga
     model.init('roadEdges', 2)[int(direction > 0)].y = [direction * (3. + (0. if gate == 'edge' else .1 * i)) for i in range(33)]
     left = (direction < 0) != (gate == 'opposite')
     model.meta.desirePrediction = [.3, .45 if left else .25, .25 if left else .45, 0., 0., 0., 0., 0.] * 4
+    if fork or gate in ('slow_exit', 'closed', 'marked'):
+      service = 'starpilotNavigation'
+      sm[service] = NS(navigation=NS(version=2, status='noDestination', controlValid=False,
+                                    startedMonoTime=sm['deviceState'].startedMonoTime, frameMonoTime=now))
+      sm.valid[service] = sm.alive[service] = True
+      sm.logMonoTime[service] = now
+      model.roadEdges[int(direction < 0)].y = [-direction * (3. + .1 * i) for i in range(33)]
+      # The model prefers the other exit, but both are plausible and the path bends toward the signal.
+      other = .65 if gate == 'opposite' else .5
+      left_prob, right_prob = (.25, other) if direction < 0 else (other, .25)
+      model.meta.desirePrediction = [.75 - other, left_prob, right_prob, 0., 0., 0., 0., 0.] * 4
+      model.velocity.x = [4. if tick < 2 or gate == 'slow_exit' else 6.] * 33
+      if gate == 'closed':
+        model.roadEdges[int(direction < 0)].y = [-direction * 3.] * 33
+      if gate == 'marked':
+        model.laneLineProbs = [.9] * 4
     boot = model.timestampEof
     assert not owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=boot,
                                           valid=not (gate == 'gap' and tick == 1), enabled=True)
