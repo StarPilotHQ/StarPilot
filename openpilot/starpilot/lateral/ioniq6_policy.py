@@ -809,15 +809,15 @@ class Ioniq6TorquePolicy:
     if abs(jerk) >= 0.20:
       direction = 1 if jerk > 0. else -1
       if direction != self.jerk_direction:
-        if self.jerk_direction and self.jerk_age <= 1.25:
-          self.reversal_hold = 1.25
+        if self.jerk_direction and self.jerk_age <= 1.65:
+          self.reversal_hold = 1.35
         self.jerk_direction = direction
         self.jerk_age = 0.
 
     # Ramp the gain, never delay the steering command. Keep full authority for large errors and turns.
     step = self.dt * (5. if self.reversal_hold > 0. else -2.5)
     self.reversal_weight = clip_scalar(self.reversal_weight + step, 0., 1.)
-    return (self.reversal_weight * clip_scalar((CS.vEgo - 23.) / 5., 0., 1.) *
+    return (self.reversal_weight * clip_scalar((CS.vEgo - 23.) / 3., 0., 1.) *
             clip_scalar((1.95 - abs(demand)) / .45, 0., 1.) * clip_scalar((.68 - abs(error)) / .25, 0., 1.) *
             clip_scalar((1.9 - abs(jerk)) / .7, 0., 1.))
 
@@ -975,8 +975,8 @@ class Ioniq6TorquePolicy:
     if self.damp_pulses:
       reversal = self.highway_reversal_weight(CS, desired_lateral_jerk, setpoint, error)
       # Offset only the fast proportional contribution before PID limiting. Preserve integral tracking.
-      ff -= reversal * 0.55 * current_kp * pid_log.error
-      selected_friction *= 1. - reversal * 0.85
+      ff -= reversal * 0.70 * current_kp * pid_log.error
+      selected_friction *= 1. - reversal * 0.95
     ff += auto_stages.apply_selected_friction(parent, CS, setpoint, float(selected_friction),
       active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited)
     if CS.vEgo < self.low_speed_reset_threshold:

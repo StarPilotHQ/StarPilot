@@ -299,6 +299,10 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
       for _ in range(30):
         w = weight(cs, -sign * .6, .9, .1)
       self.assertEqual(w, 1.)
+      with mock.patch.object(cs, "vEgo", 26.):
+        self.assertEqual(weight(cs, -sign * .6, .9, .1), 1.)
+      with mock.patch.object(cs, "vEgo", 24.5):
+        self.assertAlmostEqual(weight(cs, -sign * .6, .9, .1), .5)
       self.assertEqual(weight(cs, 2., .9, .1), 0.)
       self.assertEqual(weight(cs, .4, 2., .1), 0.)
       self.assertEqual(weight(cs, .4, .9, .75), 0.)
