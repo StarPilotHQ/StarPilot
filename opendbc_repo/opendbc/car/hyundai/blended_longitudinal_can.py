@@ -66,7 +66,7 @@ def create_acc_commands_can_canfd_blended(packer, enabled, accel, upper_jerk, id
 
 
 def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_last, upper_jerk, idx,
-                                               hud_control, set_speed, stopping, long_override, use_fca, CP, *, lead=None):
+                                               hud_control, set_speed, stopping, long_override, use_fca, CP, *, lead=None, reference_gap=204.6):
   commands = []
   bus = CanBus(CP).ECAN
   jerk = 5.0
@@ -78,7 +78,6 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
     accel_value = max(accel_last - jerk / 50.0, min(accel, accel_last + jerk / 50.0))
 
   # Stock mixed HDA II uses inverted validity and raw 2046/510 for no target.
-  # Like sunnypilot Palisade HDA II, leave MIN_DISTANCE_BAR (ACC_ObjDist_Ref) clear.
   visible = lead is not None
   message_values = [
     ("SCC11", {
@@ -93,6 +92,7 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
       "TauGapSet": hud_control.leadDistanceBars,
       "VSetDis": set_speed,
       "ACC_ObjDist": lead.distance if visible else 204.6,
+      "ACC_ObjDist_Ref": reference_gap if enabled else 204.6,
       "ACCMode": 2 if enabled and long_override else 1 if enabled else 0,
       "StopReq": 1 if stopping else 0,
     }),
@@ -235,12 +235,12 @@ def create_radar_aux_messages(packer, CAN, frame, hda2=False, *, bars=0, sides=N
     if frame % freq != 0:
       continue
 
-    counter = frame % (0xF if hda2 else 0x10)
+    # Mixed HDA II counters advance per transmission, independently of the 100 Hz loop.
+    counter = frame // freq % 15 if hda2 else frame % 16
     if hda2 and addr == "RADAR_0x398" and bars in (1, 2, 3, 4):
       values = values | {"BYTE5": RADAR_0x398_GAP_BASE | (bars << 3)}
     if hda2 and sides is not None and addr in ("RADAR_0x399", "RADAR_0x39a"):
       values = side_car_frame_values(*sides, False)[int(addr == "RADAR_0x39a")]
-      counter = frame // freq % 0xF
     msg_values = values | {"COUNTER": counter}
     msg_values["CHECKSUM"] = create_checksum_can_canfd_blended(packer, CAN.ECAN, addr, msg_values)
     commands.append(packer.make_can_msg(addr, CAN.ECAN, msg_values))

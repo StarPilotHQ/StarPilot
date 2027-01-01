@@ -115,6 +115,10 @@ class TestBlendedSender(unittest.TestCase):
             wanted.append((0x485, 1))
           self.assertEqual([(address, bus) for address, _, bus in messages], wanted)
           packets = {address: data for address, data, _ in messages}
+          if hdaii:
+            for addr, period in ((0x363, 2), (0x398, 5), (0x399, 5), (0x39A, 5), (0x39B, 5), (0x39C, 5), (0x43A, 20), (0x485, 5)):
+              if frame % period == 0:
+                self.assertEqual(packets[addr][1] >> 4, frame // period % 15, hex(addr))
           if hdaii and frame % 5 == 0:
             self.assertEqual(decode(ci, 0x2A4, packets[0x2A4], 'COUNTER'), camera)
           for address, data, _ in messages:
@@ -271,14 +275,15 @@ def test_hda2_lead_fields_follow_fresh_target_without_changing_control():
     assert word >> 16 & 2047 == 372
     return word >> 50 & 2047
 
-  for bars in (1, 2, 3, 4):
+  for bars, expected_gap in ((1, 348), (2, 394), (3, 462), (4, 2046)):
     command.hudControl.leadDistanceBars = bars
-    assert gap() == 0
+    assert gap() == expected_gap
+  command.hudControl.leadDistanceBars = 3
   command.enabled = False
-  assert gap() == 0
+  assert gap() == 2046
   command.enabled = True
   ci.CS.adrv_current = False
-  assert gap() == 0
+  assert gap() == 2046
   ci.CS.adrv_current = True
   point.dRel = 55.
   assert target(20) == (255, 35, 372, -38)

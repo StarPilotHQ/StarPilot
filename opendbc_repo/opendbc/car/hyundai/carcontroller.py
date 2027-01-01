@@ -557,7 +557,8 @@ class CarController(CarControllerBase):
         can_sends.append(hyundaican.create_ray_lfahda_mfc(self._ray_lfa_packer, CC.latActive, self._ray_lfa_icon))
       elif is_blended(self.CP):
         lfa_icon = 2 if CC.enabled or CC.latActive else 3 if disengaging else 0
-        can_sends.append(hyundaican.create_blended_lfahda(self.packer, self.CAN, self.frame, lfa_icon))
+        counter = self.frame // 5 % 15 if self.blended_longitudinal is not None and self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG else self.frame
+        can_sends.append(hyundaican.create_blended_lfahda(self.packer, self.CAN, counter, lfa_icon))
       else:
         can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC.enabled, lfa_icon=self.classic_lfa_icon))
 
