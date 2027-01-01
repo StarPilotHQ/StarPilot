@@ -170,7 +170,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.gentle_curve_slowdown = True
     self.personality_accel_boost = PersonalityAccelBoost(dt)
-    self.personality_boost_scale = 1.0
+    self.personality_boost_scale: float | None = None
     self.excess_personality_boost = 0.0
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
@@ -616,7 +616,9 @@ class LongitudinalPlanner:
         self.a_cruise = button_target
     cruise_should_stop = should_stop(v_ego, self.a_cruise, self.stop_speed)
 
-    relaxed = personality == log.LongitudinalPersonality.relaxed
+    # Without a StarPilot slider, keep the native personality curve.
+    native_boost = self.personality_boost_scale is None
+    scale = 1.0 if self.personality_boost_scale is None else self.personality_boost_scale
     curve_offset = 0.0
     roll = sm['vehicleParameters'].roll
     if (self.gentle_curve_slowdown and e2e_active and self.CP.openpilotLongitudinalControl and not reset_state and
@@ -649,21 +651,20 @@ class LongitudinalPlanner:
       lateral_accel=(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase)
                      if self.CP.steerRatio > 0 and self.CP.wheelbase > 0 else math.inf),
       blocked=bool(boost_blocked or convergence_blocked or
-                   not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
-      scale=self.personality_boost_scale, converge=converge,
+                   not (converge or traffic_mode is True) or scale == 0.0),
+      scale=scale, converge=converge,
       follow_seconds=float(self.mpc.params[0, 4]) if converge else None,
       uncapped=ceiling.effective_mps is None and navigation_target is None,
       slc_limited=ceiling.effective_mps is not None and navigation_target is None)
     extra_boost_model = encouraged_model
     personality_model = output_a_target_e2e
-    if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
+    if boost_blocked or traffic_mode is True or scale == 0.0 or (native_boost and personality == log.LongitudinalPersonality.relaxed):
       self.personality_accel_boost.reset()
       self.excess_personality_boost = 0.0
     else:
-      boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
+      boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0, strength=None if native_boost else 1.0)
       # Crossing zero must not instantly multiply the bias accumulated while coasting.
       bonus = boosted_model - output_a_target_e2e
-      scale = self.personality_boost_scale
       excess = (scale - 1.0) * bonus if scale > 1.0 and output_a_target_e2e > 0.0 else 0.0
       self.excess_personality_boost = min(excess, self.excess_personality_boost + BOOST_RATE * self.dt)
       personality_model = output_a_target_e2e + min(scale, 1.0) * bonus + self.excess_personality_boost

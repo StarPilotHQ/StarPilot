@@ -154,11 +154,12 @@ def test_galaxy_boost_slider_round_trip_and_planner_preference(tmp_path):
   gateway = SettingsGateway(params, Mock(wraps=context), clock=lambda: 10.0)
   viewer = NudgePreferences(params)
   assert not viewer.sample(1_000_000_000)
-  assert viewer.boost_scales == {"relaxed": 1., "standard": 1., "aggressive": 1., "traffic": 2.}
-  assert viewer.boost_strengths == {"relaxed": None, "standard": None, "aggressive": None}
+  assert viewer.boost_scales == {"relaxed": 0., "standard": .5, "aggressive": 1., "traffic": 2.}
   params.put(BOOST_KEYS["standard"], 150., block=True)
   _, _, legacy = page_row(gateway, "End to End Boost Strength", "standard")
   assert float(legacy["value"]) == 75.0
+  viewer.sample(2_000_000_000)
+  assert viewer.boost_scales["standard"] == .75
   params.remove(BOOST_KEYS["standard"])
   for name, default, chosen in (("relaxed", 0, 100), ("standard", 50, 100), ("aggressive", 100, 100), ("traffic", 200, 100)):
     page, index, row = page_row(gateway, "End to End Boost Strength", name)
@@ -169,14 +170,12 @@ def test_galaxy_boost_slider_round_trip_and_planner_preference(tmp_path):
     assert params.get(BOOST_STRENGTH_KEYS.get(name, BOOST_KEYS[name])) == chosen
   _, _, nudge = page_row(gateway, "Add Extra Boost")
   assert nudge["level"] == "simple" and nudge["value"] == nudge["defaultValue"] == "On"
-  assert not viewer.sample(2_000_000_000)
-  assert viewer.boost_strengths == {"relaxed": 1., "standard": 1., "aggressive": 1.}
-  assert viewer.boost_scales == {"relaxed": 2., "standard": 1.5, "aggressive": 1., "traffic": 1.}
+  assert not viewer.sample(3_000_000_000)
+  assert viewer.boost_scales == dict.fromkeys(BOOST_KEYS, 1.)
   for name, default in (("relaxed", 0), ("standard", 50), ("aggressive", 100)):
     params.put(BOOST_STRENGTH_KEYS[name], float(default), block=True)
-  assert not viewer.sample(3_000_000_000)
-  assert viewer.boost_strengths == {"relaxed": 0., "standard": .5, "aggressive": 1.}
-  assert viewer.boost_scales == {"relaxed": 1., "standard": 1., "aggressive": 1., "traffic": 1.}
-  Path(params.get_param_path(BOOST_STRENGTH_KEYS["relaxed"])).write_bytes(b"201")
   assert not viewer.sample(4_000_000_000)
-  assert viewer.boost_strengths["relaxed"] == viewer.boost_scales["relaxed"] == 0.
+  assert viewer.boost_scales == {"relaxed": 0., "standard": .5, "aggressive": 1., "traffic": 1.}
+  Path(params.get_param_path(BOOST_STRENGTH_KEYS["relaxed"])).write_bytes(b"201")
+  assert not viewer.sample(5_000_000_000)
+  assert viewer.boost_scales["relaxed"] == 0.
