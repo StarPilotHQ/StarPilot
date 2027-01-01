@@ -13,14 +13,14 @@ from opendbc.can.packer import CANPacker
 
 
 class CANFixture:
-  def __init__(self, monkeypatch):
+  def __init__(self, monkeypatch, cp=None):
     self.now = 10_000_000_000
     self.queue = deque()
     monkeypatch.setattr(vehicle.time, 'monotonic_ns', lambda: self.now)
     monkeypatch.setattr(vehicle.time, 'clock_gettime_ns', lambda _: self.now + 2_000_000_000)
     monkeypatch.setattr(messaging, 'sub_sock', Mock())
     monkeypatch.setattr(messaging, 'recv_one_or_none', lambda _: self.queue.popleft() if self.queue else None)
-    self.reader = vehicle.ParkedVehicleReader(stock_ioniq().as_reader())
+    self.reader = vehicle.ParkedVehicleReader(stock_ioniq().as_reader() if cp is None else cp)
     self.packers = {bus: CANPacker(parser.dbc_name) for bus, parser in self.reader.parsers.items()}
     # Normal CarState lazy subscriptions become explicit before generating data.
     self.reader.state.update(self.reader.parsers)
@@ -34,10 +34,13 @@ class CANFixture:
         if state.name in omit:
           continue
         values = {}
-        if state.name == self.reader.state.gear_msg_canfd:
+        if state.name == getattr(self.reader.state, 'gear_msg_canfd', 'GEAR_PACKET'):
           values['GEAR'] = self.park if gear is None else gear
+        if state.name == 'PCM_CRUISE':
+          values['GAS_RELEASED'] = 1
         if state.name == 'WHEEL_SPEEDS':
-          values.update(dict.fromkeys(('WHL_SpdFLVal', 'WHL_SpdFRVal', 'WHL_SpdRLVal', 'WHL_SpdRRVal'), speed))
+          pattern = 'WHEEL_SPEED_{}' if self.reader.cp.brand == 'toyota' else 'WHL_Spd{}Val'
+          values.update({pattern.format(wheel): speed for wheel in ('FL', 'FR', 'RL', 'RR')})
         if state.name == 'CRUISE_BUTTONS':
           values['CRUISE_BUTTONS'] = button
         address, data, src = self.packers[bus].make_can_msg(state.name, parser.bus, values)

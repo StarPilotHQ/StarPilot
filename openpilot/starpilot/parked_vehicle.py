@@ -19,6 +19,13 @@ MAX_PACKETS = 32
 MAX_FRAMES = 512
 DWELL_NS = 1_000_000_000
 
+# These carry display/button data, not gear, speed, gas or cruise engagement.
+# Some arrive at 1 Hz. Still require native parser validity and a recent frame.
+SLOW_PARK_MESSAGES = {
+  'toyota': frozenset(('LKAS_HUD', 'PCS_HUD', 'BODY_CONTROL_STATE_2', 'LIGHT_STALK', 'PCM_CRUISE_4')),
+  'gm': frozenset(('BCMTurnSignals',)),
+}
+
 
 @dataclass(frozen=True)
 class ParkedSample:
@@ -37,12 +44,13 @@ def stationary(state) -> bool:
 
 class ParkedVehicleReader:
   """Independent raw CAN subscriber with original parser checksum/counter checks."""
-  def __init__(self, cp):
+  def __init__(self, cp, *, monitor_park=False):
     platform = PLATFORMS.get(cp.carFingerprint)
     if cp.notCar or platform is None or platform.__module__.split('.')[-2] != cp.brand:
       raise ValueError('A recognized current vehicle identity is required')
     # Detached copy prevents a UI/manager transition changing parser identity.
     self.cp = cp.as_builder().as_reader()
+    self.slow_messages = SLOW_PARK_MESSAGES.get(cp.brand, ()) if monitor_park else ()
     state_type = importlib.import_module(f'opendbc.car.{cp.brand}.carstate').CarState
     self.state = state_type(self.cp)
     self.parsers = self.state.get_can_parsers(self.cp)
@@ -84,8 +92,12 @@ class ParkedVehicleReader:
       # frequencies. The game additionally requires fresh actual required frames;
       # receiving unrelated CAN cannot keep a remembered Park/zero speed alive.
       required = [message for parser in self.parsers.values() for message in parser.message_states.values() if not message.ignore_alive]
-      fresh = bool(required) and all(message.timestamps and
-                                    0 <= stamp - message.timestamps[-1] <= MAX_AGE_NS for message in required)
+      fresh = bool(required)
+      for message in required:
+        limit = MAX_AGE_NS + (1_000_000_000 if message.name in self.slow_messages else 0)
+        if not message.timestamps or not 0 <= stamp - message.timestamps[-1] <= limit:
+          fresh = False
+          break
       if not stationary(state) or not fresh:
         self.sample = None
         self.since_ns = None
