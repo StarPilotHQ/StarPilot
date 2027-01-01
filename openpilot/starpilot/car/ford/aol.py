@@ -8,6 +8,8 @@ from opendbc.car.ford.aol import AOL_WORDS, MANUAL, temporary_restriction, aol_s
 from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 
+LIGHTNING = 'FORD_F_150_LIGHTNING_MK1'
+ENGAGEMENT_RETRY_NS = 3_000_000_000
 
 _cycle_qualification: ContextVar[tuple[object, bool] | None] = ContextVar('ford_cycle_qualification', default=None)
 
@@ -103,6 +105,11 @@ def ordinary_axis_request_allowed(cp, cs):
   return qualified(cp, marked_only=True) and cs.canValid and not cs.canTimeout and not cs.steerFaultPermanent
 
 
+def cruise_off_leads_brake(cp, state):
+  # The Lightning drops cruise 0.1-0.8 s before it reports the brake pedal.
+  return bool(cp.carFingerprint == LIGHTNING and state.cruiseState.available and not state.cruiseState.enabled)
+
+
 def retain_on_native_denial(cp, native, state):
   return temporary_restriction(cp, state)
 
@@ -117,6 +124,9 @@ class FordCardIntent(AolCardIntent):
     self.main_pulse = False
     self.main_pending_ns = 0
     self.main_idle_transition_qualified = False
+    self.retry_engagement = getattr(cp, 'carFingerprint', None) == LIGHTNING
+    self.cruise_engaged = None
+    self.engagement_retry_until_ns = 0
     effective = settings
     self.auto_main = settings.lkas_action != AOL_TOGGLE and settings.main_action != AOL_TOGGLE
     if self.auto_main:
@@ -168,6 +178,27 @@ class FordCardIntent(AolCardIntent):
     # Resuming cruise must not undo a deliberate lateral pause.
     if not self.pause_lateral:
       super()._arm_from_full_engagement(CS, source_ns=source_ns)
+
+  def observe_full_engagement(self, CS, *, enabled, active, source_ns, observation_valid, now_ns, fault_active, native_rejection_ns=0):
+    super().observe_full_engagement(CS, enabled=enabled, active=active, source_ns=source_ns, observation_valid=observation_valid,
+                                    now_ns=now_ns, fault_active=fault_active, native_rejection_ns=native_rejection_ns)
+    if not self.retry_engagement or self.cruise_only:
+      return
+    # A momentary fault while cruise engages consumes the engagement and would leave AOL off until the next one.
+    was_engaged, self.cruise_engaged = self.cruise_engaged, bool(CS.cruiseState.enabled and CS.cruiseState.available)
+    if self.cruise_engaged and was_engaged is False:
+      self.engagement_retry_until_ns = now_ns + ENGAGEMENT_RETRY_NS
+    buttons = structs.CarState.ButtonEvent.Type
+    manual = any(event.type in (buttons.cancel, buttons.lkas, buttons.mainCruise) for event in CS.buttonEvents)
+    if (not self.cruise_engaged or self.allowed_latch or self.pause_lateral or manual or not self.settings.enabled or
+        not CS.canValid or CS.canTimeout or CS.accFaulted or CS.steerFaultPermanent or now_ns > self.engagement_retry_until_ns):
+      self.engagement_retry_until_ns = 0
+      return
+    if (observation_valid and enabled and active and not fault_active and not native_rejection_ns and not self._fault_inhibit and
+        self._gesture_neutral_seen and not self._main_held and not self._lkas_held and not self.main_pending_ns and not self.main_pulse and
+        CS.gearShifter == structs.CarState.GearShifter.drive):
+      self.engagement_retry_until_ns = 0
+      self._arm_from_full_engagement(CS, source_ns=source_ns)
 
   def update(self, CS, **kwargs):
     events = list(CS.buttonEvents)

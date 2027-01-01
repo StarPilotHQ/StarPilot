@@ -195,7 +195,7 @@ class TransportPauseFeedback(HondaTransportPause):
     from openpilot.starpilot.car.hyundai.aol import qualified_ccnc_long_aol as ev9_qualified
     from opendbc.car import structs
     ev9 = cp.brand == 'hyundai' and ev9_qualified(cp, marked_only=True)
-    from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
+    from openpilot.starpilot.car.ford.aol import cruise_off_leads_brake, qualified as ford_qualified
     ford_withdrawal = bool(cp.brand == 'ford' and ford_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl and
       (cs.brakePressed or not cs.cruiseState.enabled or physical_cancel(cs, cp) or
        not axis.desiredLongitudinal and not axis.longitudinalActive) and not cs.regenBraking and
@@ -282,7 +282,7 @@ class TransportPauseFeedback(HondaTransportPause):
       native is not None and native.observedMonoTime == self.lateral_native_ns and
       0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS)
     health_before_grant = bool(((ford_withdrawal or classic_brake or tesla_health_current) and cs.brakePressed or volkswagen_withdrawal or
-      ford_cancel_health or tesla_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal) and
+      ford_withdrawal and cruise_off_leads_brake(cp, cs) or ford_cancel_health or tesla_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal) and
       native is not None and native.sourcePandaStatesMonoTime > 0 and
       native.sourcePandaStatesMonoTime < int(sm.logMonoTime['pandaStates']) and
       all(not slot.controlsAllowed for slot, config in zip(sm['pandaStates'], cp.safetyConfigs, strict=True)
