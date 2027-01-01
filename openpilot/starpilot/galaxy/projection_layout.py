@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from openpilot.starpilot.galaxy.onroad_layout import LayoutChanged
+from openpilot.starpilot.galaxy.onroad_layout import _road_cards, add_road_cards, retain_road_cards, validate_road_cards
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.system.starport.display_profile import (
@@ -25,10 +26,12 @@ class _ScreenSource:
     return str(self.path)
 
 
-def _revision(screen, document):
+def _revision(screen, document, cards=None):
   digest = hashlib.sha256(b'StarPilot projection layout v1\0')
   for raw in (screen, document):
     digest.update(b'absent\0' if raw is None else b'present\0' + len(raw).to_bytes(8, 'big') + raw)
+  if cards:
+    digest.update(json.dumps(cards, sort_keys=True).encode())
   return digest.hexdigest()
 
 
@@ -83,9 +86,15 @@ class ProjectionLayoutOwner:
               'Saved projection layout is unavailable' if not readable else None)
     base = read_customization(self.params)
     metadata = layout_metadata(screen) if screen is not None else None
+    cards = _road_cards() if metadata else {}
+    if metadata:
+      if document is defaults:
+        document = {**defaults, 'widgets': defaults['widgets'].copy()}
+      add_road_cards('large', metadata, document['widgets'], defaults['widgets'], document.get('widgetOrder'), cards,
+                     viewport=(metadata['width'], metadata['height']))
     return {'version': 1, 'document': document, 'defaults': defaults,
             'metadata': metadata,
-            'screen': screen, 'revision': _revision(screen_raw, raw),
+            'screen': screen, 'revision': _revision(screen_raw, raw, cards),
             'available': available, 'editable': bool(available and self.parked()), 'valid': valid,
             'reason': reason, 'retainedLayout': raw is not None,
             'colors': {'palette': base['palette'], 'widgetColors': base['widgetColors']['large'],
@@ -98,9 +107,18 @@ class ProjectionLayoutOwner:
     raw, readable = read_saved(self.source, DOCUMENT_KEY, MAX_BYTES)
     if not readable or not screen_readable or screen is None:
       raise LayoutChanged('Projection screen or layout is unavailable; reconnect and reload')
-    if payload['revision'] != _revision(screen_raw, raw):
+    cards = _road_cards()
+    if payload['revision'] != _revision(screen_raw, raw, cards):
       raise LayoutChanged('Projection screen or layout changed; reload before saving')
     document = validate_layout(payload['document'], screen)
+    validate_road_cards(document['widgets'], cards)
+    if raw and b'"zerog_' in raw and len(cards) < 2:
+      try:
+        previous = decode_layout(raw, screen)
+      except (ValueError, TypeError, UnicodeError, RecursionError):
+        previous = None
+      if previous:
+        retain_road_cards(document['widgets'], document.get('widgetOrder'), previous['widgets'], cards)
     encoded = json.dumps(document, separators=(',', ':'), allow_nan=False).encode()
 
     def authorized():

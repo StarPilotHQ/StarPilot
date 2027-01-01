@@ -30,6 +30,29 @@ class TestOnroadLayoutOwner(unittest.TestCase):
     return {'revision': snapshot['revision'], 'document': document}
 
   @patch("openpilot.starpilot.galaxy.zerog_panels.running")
+  def test_round_card_size_and_upgrades(self, running):
+    view = {"surface": "road", "id": "status", "title": "Status", "shape": "round", "size": 54}
+    running.return_value = [{"id": "sample", "name": "Sample", "source": "repo", "port": {"extension": {"views": [view]}}}]
+    snap = self.owner.snapshot()
+    doc = snap["document"]
+    key, = doc["layouts"]["large"].keys() - default_document()["layouts"]["large"].keys()
+    for profile in ("compact", "large"):
+      self.assertEqual(doc["layouts"][profile][key]["size"], 54)
+      self.assertEqual(snap["metadata"]["profiles"][profile]["widgets"][key]["resizable"]["default"], 54)
+    payload = {"revision": snap["revision"], "document": doc}
+    for size in (True, 23, 241, 55.5):
+      doc["layouts"]["compact"][key]["size"] = size
+      with self.assertRaises(ValueError):
+        self.owner.save(payload, session_valid=lambda: True)
+    doc["layouts"]["compact"][key].update(size=60, x=410, enabled=False)
+    self.owner.save(payload, session_valid=lambda: True)
+    self.assertEqual(self.owner.snapshot()["document"], doc)
+    view.update(shape="rect", width=140, height=44)
+    del view["size"]
+    switched = self.owner.snapshot()["document"]["layouts"]["compact"][key]
+    self.assertEqual(switched, {"x": 336, "y": 42, "enabled": False, "width": 140, "height": 44})
+
+  @patch("openpilot.starpilot.galaxy.zerog_panels.running")
   def test_road_card_layout_tracks_active_views_across_updates(self, running):
     view = {"surface": "road", "id": "status", "title": "Status", "when": "show", "position": "right"}
     settings = {"show": True}
@@ -41,10 +64,10 @@ class TestOnroadLayoutOwner(unittest.TestCase):
     profiles = snap["metadata"]["profiles"]
     key, = doc["layouts"]["large"].keys() - default_document()["layouts"]["large"].keys()
     self.assertEqual(profiles["compact"]["widgets"][key]["label"], "ZeroG · Status")
-    self.assertEqual(doc["layouts"]["compact"][key], {"x": 162, "y": 102, "enabled": True})
-    self.assertEqual(doc["layouts"]["large"][key], {"x": 942, "y": 64, "enabled": True})
+    self.assertEqual(doc["layouts"]["compact"][key], {"x": 162, "y": 102, "width": 142, "height": 42, "enabled": True})
+    self.assertEqual(doc["layouts"]["large"][key], {"x": 942, "y": 64, "width": 254, "height": 72, "enabled": True})
     doc["widgetOrder"] = {"large": list(reversed(profiles["large"]["widgetOrder"]))}
-    doc["layouts"]["large"][key].update(x=501, y=360)
+    doc["layouts"]["large"][key].update(x=501, y=360, width=308, height=110)
     doc["layouts"]["compact"][key]["enabled"] = False
     self.assertTrue(snap["defaults"]["layouts"]["compact"][key]["enabled"])
     self.owner.save({"revision": snap["revision"], "document": doc}, session_valid=lambda: True)

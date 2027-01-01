@@ -260,6 +260,9 @@ def package(source, item, *, declaration=None):
   experimental = item.get("experimental", declaration)
   require(channel in ("stable", "beta") and (not prerelease or channel == "beta"), "Invalid release channel")
   require(type(experimental) is bool, f"{module} must set experimental to true or false")
+  minimum = item.get("minZeroG", 1)
+  require(type(minimum) is int and minimum >= 1, "Invalid minimum ZeroG level")
+  require(minimum <= plan.FORMAT, f"{module} needs ZeroG level {minimum}. Update StarPilot and try again.")
   files = item["files"]
   deleted = item.get("deleted", [])
   require(isinstance(deleted, list) and len(deleted) <= 256 and (not deleted or item.get("base")))
@@ -375,7 +378,7 @@ def package(source, item, *, declaration=None):
           "vehicles": [label(v) for v in vehicles], "version": item["version"], "notes": label(item["notes"], 1200) if item.get("notes") else "",
           **({"depends": depends} if depends else {}), **({"conflicts": conflicts} if conflicts else {}),
           **({"optionalDepends": optional} if optional else {}),
-          **({"testedOn": tested} if tested else {}),
+          **({"testedOn": tested} if tested else {}), **({"minZeroG": minimum} if "minZeroG" in item else {}),
           "channel": channel, "experimental": experimental, **({"settings": settings} if settings else {}),
           **({"requiredProvider": item["requiredProvider"]} if "requiredProvider" in item else {}),
           **({"starboard": item["starboard"]} if "starboard" in item else {}),
@@ -485,14 +488,17 @@ def read_catalog(source, index, get):
 def parse_catalog(source, index):
   # Separate format groups keep the base listing usable by older clients.
   groups = index.get("editions", [])
-  require(type(groups) is list and len(groups) <= 16, "Invalid catalog editions")
+  require(type(groups) is list and len(groups) < plan.FORMAT, "Invalid catalog editions")
   packages = parse_group(source, index)
   unsupported = 0
+  source.pop("unsupported", None)
+  source.pop("nextLevel", None)
   for group in groups:
     require(type(group) is dict and type(group.get("format")) is int and group["format"] > index["format"]
             and type(group.get("modules")) is list and 1 <= len(group["modules"]) <= 64, "Invalid catalog edition")
     if group["format"] > plan.FORMAT:
       unsupported += len(group["modules"])
+      source["nextLevel"] = min(source.get("nextLevel", group["format"]), group["format"])
       continue
     packages.extend(parse_group(source, group, index.get("experimental", {})))
   require(len(packages) + unsupported <= 64 and len({p["id"] for p in packages}) == len(packages), "Duplicate or excessive module IDs")
@@ -521,6 +527,8 @@ def parse_catalog(source, index):
 
 def parse_group(source, index, declarations=None):
   modules = index["modules"]
+  if type(index["format"]) is int and index["format"] > plan.FORMAT:
+    raise Invalid(f'This source needs ZeroG level {index["format"]}. You have level {plan.FORMAT}. Update StarPilot and try again.')
   require(type(index["format"]) is int and 1 <= index["format"] <= plan.FORMAT and type(modules) is list and 1 <= len(modules) <= 64,
           "Invalid ZeroG catalog")
   # Earlier clients must reject the catalog instead of silently ignoring a provider requirement.
@@ -552,6 +560,8 @@ def parse_group(source, index, declarations=None):
       require("experimental" not in item and "port" not in item, "Conflicting experimental declaration")
     packages.append(package(source, item, declaration=declared))
   require(index["format"] >= 12 or not any(plan.advanced(pkg) for pkg in packages), "These features require catalog format 12")
+  require(all(pkg.get("minZeroG", 1) <= index["format"] for pkg in packages), "Regenerate the catalog for the required ZeroG level")
+  require(index["format"] >= 18 or not any(plan.card_geometry(pkg) for pkg in packages), "Road card sizing requires catalog format 18")
   require(index["format"] >= 17 or not any(plan.shortcuts(pkg) for pkg in packages), "Quick Select shortcuts require catalog format 17")
   require(index["format"] >= 15 or not any(plan.drive_events(pkg) for pkg in packages), "Driving events require catalog format 15")
   require(index["format"] >= 14 or not any(plan.workers(pkg) for pkg in packages), "Background workers require catalog format 14")
@@ -1142,6 +1152,8 @@ class _Transaction:
       if auth:
         updated["private"] = True
       if self.action == "add" and payload.get("shared"):
+        if updated.get("unsupported") and not any(pkg["id"] == payload["id"] for pkg in updated["packages"]):
+          raise Invalid("Package unavailable. Some packages need a newer ZeroG. Update StarPilot and check the link again.")
         shared = lookup(updated["packages"], payload["id"])
         require(payload["commit"] == updated["commit"] and payload["shared"] == shared["url"] + "#zerog=" + quote(updated["branch"], safe=""),
                 "This package link has changed. Ask for a new link.")
@@ -1485,7 +1497,7 @@ class _Transaction:
             "history": history.summaries(self.root) if self.local and not self.recovery else [],
             "isolate": isolation(self.installed) if self.local and not self.recovery else [],
             "development": self.local and (self.root / "inbox.zip").is_file(),
-            "sources": self.sources, "installed": current, "starpilotVersion": DISPLAY_VERSION,
+            "sources": self.sources, "installed": current, "starpilotVersion": DISPLAY_VERSION, "zeroGLevel": plan.FORMAT,
             "blocked": compat.blocked(self.root, self.state), "vehicle": self.vehicle(), "parked": self.allowed(), "message": self.message}
 
   def run(self, payload, revision_only):

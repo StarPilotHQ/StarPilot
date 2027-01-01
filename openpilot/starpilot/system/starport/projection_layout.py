@@ -11,7 +11,7 @@ from openpilot.starpilot.ui.onroad_customization import (CEM_GAUGE_WIDGET, CLOCK
                                                          SIGNAL_SCALE_RANGE, SIGNAL_SIZES, UNIDEN_WIDGET, UNIDEN_DISPLAY_FIELDS, scaled_size, uniden_display,
                                                          STOPPED_TIMER_WIDGET, WEATHER_WIDGET, CEM_GAUGE_FRAME, CEM_GAUGE_INSET, MAP_MIN_SIZE, NAV_CARD_SIZE,
                                                          SPEED_ALIGNMENTS, customization_metadata, signal_size, valid_signal_scale, valid_uniden_display,
-                                                         validate_map_box, validate_widget_order)
+                                                         saved_road_cards, validate_map_box, validate_widget_order)
 from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.onroad_customization import (SPEED_LAYOUT_V7, migrate_speed_layout, migrate_large_sign_layout,
@@ -254,6 +254,8 @@ def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
     migrate_speed_layout(result['widgets'], 'large', metadata['bounds'], widgets=metadata['widgets'])
     result['version'] = 2
     return validate_layout_for_viewport(result, viewport)
+  if type(value) is dict and type(value.get('widgets')) is dict:
+    metadata['widgets'].update(saved_road_cards(value['widgets'], metadata['widgets'], 'large', viewport=viewport))
   fields = {'version', 'canvas', 'widgets'}
   if type(value) is dict:
     fields |= {field for field in ('widgetOrder', 'clock24Hour', 'largeUiGammaTrial', *DISPLAY_DEFAULTS) if field in value}
@@ -516,6 +518,11 @@ def projection_customization(document, base_customization):
   # Match the editor's default layers, keeping PiP above the map.
   result.setdefault('widgetOrder', {})['large'] = list(document['widgetOrder'] if 'widgetOrder' in document else
                                                        layout_metadata_for_viewport((width, height))['widgetOrder'])
+  if any(k.startswith('zerog_') and p['enabled'] for k, p in document['widgets'].items()):
+    # Cache screen-space obstacles once per layout. Projected controls have their own sizes and anchors.
+    widgets = layout_metadata_for_viewport((width, height))['widgets']
+    result['projectionObstacles'] = [(p['x'], p['y'], *placement_size(k, widgets[k], p, document))
+                                     for k, p in document['widgets'].items() if k in widgets and p['enabled']]
   result['layouts']['large'] = {}
   for key, placement in document['widgets'].items():
     dx, dy = shifts.get(key, (0, 0))

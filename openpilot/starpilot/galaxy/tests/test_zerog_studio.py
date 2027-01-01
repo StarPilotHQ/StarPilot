@@ -28,6 +28,20 @@ def test_versions(version, pin, ok):
   assert plan.matches(version, pin) is ok
 
 
+def test_minimum_zerog_level(repo):
+  from pathlib import Path
+  api = zg.decode((Path(zg.__file__).parents[1] / "zerog_api.json").read_bytes())
+  assert api["Level"] == plan.FORMAT
+  index = zg.decode(repo.data["zerog.json"])
+  item = zg.lookup(index["modules"], "test")
+  for level in (False, 0, "18", plan.FORMAT + 1):
+    with pytest.raises(zg.Invalid, match="ZeroG level"):
+      zg.package({}, dict(item, minZeroG=level))
+  item["minZeroG"] = plan.FORMAT
+  with pytest.raises(zg.Invalid, match="Regenerate"):
+    zg.parse_catalog(dict(repo.state["sources"][-1]), index)
+
+
 def test_edition_and_transaction(repo):
   index = zg.decode(repo.data["zerog.json"])
   theme = zg.lookup(index["modules"], "test")
@@ -39,6 +53,9 @@ def test_edition_and_transaction(repo):
   repo.data["zerog.json"] = zg.encode(index)
   repo.run_action("refresh", source=repo.source)
   assert repo.state["sources"][-1]["unsupported"] == 1
+  assert repo.state["sources"][-1]["nextLevel"] == repo.state["zeroGLevel"] + 1
+  with pytest.raises(zg.Invalid, match=f"ZeroG level {plan.FORMAT + 1}.*Update StarPilot"):
+    zg.parse_catalog({}, dict(index, format=plan.FORMAT + 1))
   requests = [{"source": repo.source, "id": "test"}]
   previous = (repo.root / "state.json").read_bytes()
   revision = repo.state["revision"]

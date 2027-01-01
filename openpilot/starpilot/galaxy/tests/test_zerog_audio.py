@@ -36,9 +36,12 @@ def test_audio_contract():
     package(*audio("arbitrary"))
 
 
-@pytest.mark.parametrize("feature,reason", [("DriveEvents", "driving events"), ("Shortcuts", "shortcuts")])
+@pytest.mark.parametrize("feature,reason", [("DriveEvents", "driving events"), ("Shortcuts", "shortcuts"), ("RoadCardSize", "road card sizes")])
 def test_update_requires_event_support(tmp_path, feature, reason):
-  if feature == "Shortcuts":
+  if feature == "RoadCardSize":
+    view = {"surface": "road", "id": "status", "title": "Status", "shape": "round", "size": 54}
+    pkg = package(module(["display"], views=[view]), {"extension/content.json": b"{}"})
+  elif feature == "Shortcuts":
     from openpilot.starpilot.galaxy.tests.test_zerog_extensions import shortcut_module
     pkg = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
   else:

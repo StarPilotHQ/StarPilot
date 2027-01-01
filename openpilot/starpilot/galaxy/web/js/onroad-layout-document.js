@@ -314,8 +314,10 @@ export function validSnapshot(data) {
         !positive(area.width) || !positive(area.height) || area.x + area.width > profile.width ||
         area.y + area.height > profile.height || typeof widget.label !== "string" || typeof widget.kind !== "string" ||
         !positive(widget.width) || !positive(widget.height) || widget.width > area.width || widget.height > area.height) return false
-      if (widget.box && (!(widget.kind === "nav_map" || projection && ["nav_card", "pip_camera"].includes(widget.kind)) ||
-        (widget.kind === "nav_map" ? !object(widget.opacity) : !positive(widget.aspectRatio)) ||
+      const card = widget.kind === "zerog_card"
+      if (card && widget.shape != null && (widget.shape === "round" ? !widget.resizable || widget.box : widget.shape !== "rect" || !widget.box || widget.resizable)) return false
+      if (widget.box && (!(card && widget.shape === "rect" || widget.kind === "nav_map" || projection && ["nav_card", "pip_camera"].includes(widget.kind)) ||
+        (widget.kind === "nav_map" ? !object(widget.opacity) : !card && !positive(widget.aspectRatio)) ||
         ![widget.box.minWidth, widget.box.maxWidth, widget.box.minHeight, widget.box.maxHeight].every(Number.isInteger) ||
         widget.box.minWidth < 24 || widget.box.minHeight < 24 || widget.box.minWidth > widget.box.maxWidth ||
         widget.box.minHeight > widget.box.maxHeight || widget.box.maxWidth > area.width || widget.box.maxHeight > area.height)) return false
@@ -337,7 +339,7 @@ export function validSnapshot(data) {
         widget.scale.max > (["cruise_limits", "current_speed"].includes(widget.kind) ? 150 : 100) || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
       if (widget.backgroundToggle != null && (!projection || !["nav_home", "nav_work", "bookmark", "car_exit"].includes(widget.kind) ||
         widget.backgroundToggle !== true || !widget.opacity)) return false
-      if (widget.resizable && (!["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||
+      if (widget.resizable && (!(card && widget.shape === "round") && !["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||
         !Number.isInteger(widget.resizable.default) || !Number.isInteger(widget.resizable.max) ||
         widget.resizable.default !== widget.width || widget.width !== widget.height ||
         widget.resizable.min < 24 || widget.resizable.max > area.width || widget.resizable.max > area.height ||

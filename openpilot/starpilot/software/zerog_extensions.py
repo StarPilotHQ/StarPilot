@@ -111,6 +111,8 @@ def records(values, limit, pattern, message):
 
 def validate(item, files):
   ext = spec(item)
+  if type(ext) is dict and type(ext.get("version")) is int and ext["version"] > API:
+    raise ValueError("This module needs a newer ZeroG extension API. Update StarPilot and try again.")
   require(type(ext) is dict and not ext.keys() - ROOT_KEYS and type(ext.get("version")) is int and ext["version"] == API,
           "Expected extension version 1 with supported fields")
   require(len(json.dumps(ext).encode()) <= 24576, "Keep extension metadata under 24 KiB")
@@ -190,11 +192,19 @@ def validate(item, files):
   ids = set()
   for view in views:
     require(type(view) is dict and not view.keys() - {"id", "surface", "title", "text", "key", "chart", "action", "open", "when", "accent",
-                                                     "animation", "style", "position", "unit", "font", "image", "page"},
+                                                     "animation", "style", "position", "unit", "font", "image", "page", "shape", "size", "width", "height"},
             "Unsupported view field")
     require(re.fullmatch(NAME, view["id"]) and view["id"] not in ids and view["surface"] in SURFACES, "Invalid view ID or surface")
     ids.add(view["id"])
+    geometry = view.keys() & {"shape", "size", "width", "height"}
+    require(not geometry or view["surface"] == "road", "Only road cards have a size")
     if view["surface"] == "road":
+      shape = view.get("shape", "rect")
+      require(shape in ("round", "rect"), "Use round or rect for a road card")
+      limits = {"size": (24, 240)} if shape == "round" else {"width": (64, 476), "height": (24, 240)}
+      for field in geometry - {"shape"}:
+        require(field in limits and type(view[field]) is int and limits[field][0] <= view[field] <= limits[field][1],
+                "Use size for round cards (24–240), or width (64–476) and height (24–240) for rectangles")
       require(view.get("animation", "none") == "none", "Onroad cards must be static")
     require("when" not in view or view["when"] in toggles, "The view switch must be a declared toggle")
     require(re.fullmatch(r"#[a-fA-F0-9]{6}", view.get("accent", "#AB82FF")), "Use #RRGGBB for the accent")
@@ -229,6 +239,7 @@ def validate(item, files):
     for key, handler in bindings.items():
       paths = aliases.get(key, [])
       records(paths, 4, r"[^ ]{1,240}", "Invalid migration aliases")
+      require(key in BINDINGS or ":" in key, f"Unknown hook {key}. Check for a StarPilot update or ask the module author.")
       for path in [BINDINGS.get(key, key), *paths]:
         zerog_hooks.validate({"hooks": 2, "platforms": [], "dashcam": False, "firmware": {}, "targets": {path: handler}},
                              ["hooks.py"], item.get("settings", []))
@@ -290,7 +301,7 @@ def resolve(item, source):
       resolved[name] = value
       break
     else:
-      require(hooks.options(value).get("optional"), f"Missing required binding {key}")
+      require(hooks.options(value).get("optional"), f"Missing required binding {key}. Check for a StarPilot update or ask the module author.")
       skipped.append(key)
   if skipped:
     require(resolved or ext.get("workers") or ext.get("service") or ext.get("views"), "All bindings unavailable")

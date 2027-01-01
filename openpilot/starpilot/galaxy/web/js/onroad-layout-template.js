@@ -185,9 +185,9 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :aria-pressed="state.selected === widget.id" @focus="state.selected = widget.id" @keydown="onKey(widget.id, $event)"
                   @pointerdown="startDrag(widget.id, $event)">
                   <template v-if="widget.hitBands"><rect v-for="band in widget.hitBands" :key="band.x" class="gx-layout__hit" v-bind="band" fill="transparent" /></template>
-                  <rect v-else class="gx-layout__hit" :y="-(widget.visualInsetTop || 0)" :width="widget.width" :height="widget.height + (widget.visualInsetTop || 0) + (widget.visualInsetBottom || 0)" fill="transparent" />
+                  <rect v-else class="gx-layout__hit" :rx="widget.shape === 'round' ? widget.width / 2 : 0" :y="-(widget.visualInsetTop || 0)" :width="widget.width" :height="widget.height + (widget.visualInsetTop || 0) + (widget.visualInsetBottom || 0)" fill="transparent" />
                   <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" />
-                  <rect class="gx-layout__selection" v-bind="widget.outline" fill="none" stroke="#b799ff" :stroke-width="state.profile === 'large' ? 5 : 1.5" stroke-dasharray="6 4" />
+                  <rect class="gx-layout__selection" v-bind="widget.outline" :rx="widget.shape === 'round' ? widget.width / 2 : widget.outline.rx" fill="none" stroke="#b799ff" :stroke-width="state.profile === 'large' ? 5 : 1.5" stroke-dasharray="6 4" />
                   <g v-if="widget.box && state.selected === widget.id && editable" class="gx-layout__resize" role="button" :aria-label="'Resize ' + widget.label"
                     :transform="'translate(' + widget.width + ' ' + widget.height + ')'" @pointerdown="startResize(widget.id, $event)">
                     <circle r="34" fill="transparent" /><circle r="16" fill="#b799ff" stroke="#16121f" stroke-width="4" />
@@ -295,7 +295,11 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <label class="gx-layout__widget-picker"><span class="gx-layout__picker-head">Selected widget<span v-if="selectedWidget && selectedPosition.enabled" class="gx-note">{{ selectedSize[0] }} × {{ selectedSize[1] + (selectedWidget.box ? 0 : selectedWidget.visualInsetTop || 0) }} px</span></span><GalaxySelect class="gx-field gx-field--full" :value="state.selected" :disabled="!!state.drag" @change="state.selected = $event.target.value">
                   <option v-for="widget in widgets" :key="widget.id" :value="widget.id">{{ widget.label }}{{ layout[widget.id].enabled ? '' : ' · Inactive' }}</option>
                 </GalaxySelect></label>
-                <div v-if="selectedWidget && !selectedPosition.enabled" class="gx-layout__panel"><p class="gx-note">Add this widget to edit its position and colors.</p><button class="gx-btn" :disabled="!editAvailable" @click="add(state.selected)">Add to layout</button></div>
+                <label v-if="projection && selectedWidget?.kind === 'zerog_card'">
+                  <input type="checkbox" :checked="selectedPosition.enabled" :disabled="!editAvailable || !!state.drag"
+                    @change="$event.target.checked ? add(state.selected) : remove()"> Show on StarPort
+                </label>
+                <div v-else-if="selectedWidget && !selectedPosition.enabled" class="gx-layout__panel"><p class="gx-note">Add this widget to edit its position and colors.</p><button class="gx-btn" :disabled="!editAvailable" @click="add(state.selected)">Add to layout</button></div>
               <p v-if="selectedWidget && selectedPosition.enabled && sceneHidden(state.selected)" class="gx-note">This widget is hidden in this scenario. <button class="gx-btn gx-btn--tonal" type="button" :disabled="!!state.drag || !!state.layerDrag" @click="state.scene = 'general'">Edit in General preview</button></p>
               <div v-if="selectedWidget && selectedPosition.enabled" class="gx-layout__position">
                 <label v-if="selectedWidget.resizable">Size
@@ -399,14 +403,14 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 </div>
                 <div class="gx-layout__coordinates"><label>X<input class="gx-field" type="number" step="1" :min="limits.minX" :max="limits.maxX" :value="selectedPosition.x" :disabled="!editAvailable || !!state.drag" @change="positionInput('x', $event)"></label>
                   <label>Y<input class="gx-field" type="number" step="1" :min="limits.minY" :max="limits.maxY" :value="selectedPosition.y" :disabled="!editAvailable || !!state.drag" @change="positionInput('y', $event)"></label><template v-if="selectedWidget.box">
-                  <label>Width<input class="gx-field" type="number" step="10" :min="selectedWidget.box.minWidth" :max="selectedWidget.box.maxWidth" :value="selectedPosition.width" :disabled="!editAvailable || !!state.drag" @change="boxInput('width', $event)"></label>
-                  <label>Height<input class="gx-field" type="number" step="10" :min="selectedWidget.box.minHeight" :max="selectedWidget.box.maxHeight" :value="selectedPosition.height" :disabled="!editAvailable || !!state.drag" @change="boxInput('height', $event)"></label></template></div>
+                  <label>Width<input class="gx-field" type="number" :step="selectedWidget.kind === 'zerog_card' ? 1 : 10" :min="selectedWidget.box.minWidth" :max="selectedWidget.box.maxWidth" :value="selectedPosition.width" :disabled="!editAvailable || !!state.drag" @change="boxInput('width', $event)"></label>
+                  <label>Height<input class="gx-field" type="number" :step="selectedWidget.kind === 'zerog_card' ? 1 : 10" :min="selectedWidget.box.minHeight" :max="selectedWidget.box.maxHeight" :value="selectedPosition.height" :disabled="!editAvailable || !!state.drag" @change="boxInput('height', $event)"></label></template></div>
                 <template v-if="selectedWidget.box">
                   <label :for="'layout-box-width'">Width · {{ selectedPosition.width }}</label>
-                  <input id="layout-box-width" class="gx-slider" :style="sliderFill(selectedPosition.width, selectedWidget.box.minWidth, selectedWidget.box.maxWidth)" type="range" step="10" :min="selectedWidget.box.minWidth" :max="selectedWidget.box.maxWidth"
+                  <input id="layout-box-width" class="gx-slider" :style="sliderFill(selectedPosition.width, selectedWidget.box.minWidth, selectedWidget.box.maxWidth)" type="range" :step="selectedWidget.kind === 'zerog_card' ? 1 : 10" :min="selectedWidget.box.minWidth" :max="selectedWidget.box.maxWidth"
                     :value="selectedPosition.width" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @input="boxSlider('width', $event)" @change="finishColorEdit" @blur="finishColorEdit">
                   <label :for="'layout-box-height'">Height · {{ selectedPosition.height }}</label>
-                  <input id="layout-box-height" class="gx-slider" :style="sliderFill(selectedPosition.height, selectedWidget.box.minHeight, selectedWidget.box.maxHeight)" type="range" step="10" :min="selectedWidget.box.minHeight" :max="selectedWidget.box.maxHeight"
+                  <input id="layout-box-height" class="gx-slider" :style="sliderFill(selectedPosition.height, selectedWidget.box.minHeight, selectedWidget.box.maxHeight)" type="range" :step="selectedWidget.kind === 'zerog_card' ? 1 : 10" :min="selectedWidget.box.minHeight" :max="selectedWidget.box.maxHeight"
                     :value="selectedPosition.height" :disabled="!editAvailable || !!state.drag || !!state.layerDrag" @input="boxSlider('height', $event)" @change="finishColorEdit" @blur="finishColorEdit">
                   <span class="gx-note">Smaller sizes let more of the road show through.</span>
                 </template>

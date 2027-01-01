@@ -202,7 +202,7 @@ for (const [index, key] of ['nav_home', 'nav_work', 'bookmark', 'car_exit'].entr
   const payload = projectionPayload({revision: 'appearance', document: vm.state.draft}, data.metadata)
   assert.equal(payload.document.widgets[key].opacity, 25 + index * 10)
   assert.equal(payload.document.widgets[key].background, false)
-  const preview = OnroadLayoutPage.computed.renderWidgets.call({layerWidgets: [{id: key, ...profile.widgets[key]}], layout: vm.layout,
+  const preview = OnroadLayoutPage.computed.renderWidgets.call({state: vm.state, layerWidgets: [{id: key, ...profile.widgets[key]}], layout: vm.layout,
     previewHidden: () => false})[0]
   assert.equal(preview.opacity, 25 + index * 10)
   assert.equal(preview.background, false)

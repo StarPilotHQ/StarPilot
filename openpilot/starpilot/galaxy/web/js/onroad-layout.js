@@ -247,6 +247,7 @@ export const LayoutWidgetPreview = {
     nav() { return navLook },
     googleMap() { return navLook.map === "google" },
     googleRoutes() { return navLook.routes === "google" },
+    cardHeight() { return Math.min(this.widget.height, Math.floor(this.widget.width / 2)) },
     roadNameSize() { return Math.max(18, Math.min(this.widget.width, this.widget.height) * .075) },
     sheet() {
       if (this.art?.url || this.profile !== 'compact') return this.art
@@ -319,13 +320,20 @@ export const LayoutWidgetPreview = {
         </g>
       </g>
       <g v-else-if="!native" data-preview-source="sketch">
-      <svg v-if="widget.kind === 'zerog_card'" :width="widget.width" :height="widget.height" overflow="hidden">
+      <svg v-if="widget.kind === 'zerog_card' && widget.shape === 'round'" :width="widget.width" :height="widget.height" viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="48" fill="#131224" fill-opacity=".91" :stroke="widget.accent" stroke-width="4" />
+        <text x="50" y="50" dominant-baseline="central" text-anchor="middle" fill="white" font-weight="600"
+          :font-size="(widget.caption || widget.cardTitle).length > 4 ? 19 : 32">{{ (widget.caption || widget.cardTitle).slice(0, 6) }}</text>
+      </svg>
+      <svg v-else-if="widget.kind === 'zerog_card'" :width="widget.width" :height="widget.height" overflow="hidden">
         <rect :width="widget.width" :height="widget.height" :rx="widget.height * .18" fill="#131224" fill-opacity=".91" />
-        <circle :cx="widget.height / 2" :cy="widget.height / 2" :r="widget.height * .15" :fill="widget.accent" />
-        <text :x="widget.height" :y="widget.height * (widget.caption ? .36 : .60)" :fill="widget.accent"
-          :font-size="widget.height * .32" font-weight="600">{{ cardLine(widget.cardTitle) }}</text>
-        <text v-if="widget.caption" :x="widget.height" :y="widget.height * .80" fill="white"
-          :font-size="widget.height * .36">{{ cardLine(widget.caption) }}</text>
+        <g :transform="'translate(0 ' + (widget.height - cardHeight) / 2 + ')'">
+        <circle :cx="cardHeight / 2" :cy="cardHeight / 2" :r="cardHeight * .15" :fill="widget.accent" />
+        <text :x="cardHeight" :y="cardHeight * (widget.caption ? .36 : .60)" :fill="widget.accent"
+          :font-size="cardHeight * .32" font-weight="600">{{ cardLine(widget.cardTitle) }}</text>
+        <text v-if="widget.caption" :x="cardHeight" :y="cardHeight * .80" fill="white"
+          :font-size="cardHeight * .36">{{ cardLine(widget.caption) }}</text>
+        </g>
       </svg>
       <template v-else-if="widget.kind === 'driving_mode_descriptions'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"

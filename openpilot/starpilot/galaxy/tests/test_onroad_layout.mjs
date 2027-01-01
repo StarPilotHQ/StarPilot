@@ -108,6 +108,18 @@ assert.deepEqual(restoredCompact.document.layouts.large, data.document.layouts.l
   assert.equal(warning(), "")
   layout[key].x = 335
   assert.equal(validDocument(document, metadata), false)
+  Object.assign(card, {shape: "round", width: 54, height: 54, resizable: {min: 24, max: 240, default: 54}})
+  Object.assign(layout[key], {x: 166, size: 54})
+  assert.equal(validDocument(document, metadata), true)
+  layout[key].size = 241
+  assert.equal(validDocument(document, metadata), false)
+  delete card.resizable
+  delete layout[key].size
+  Object.assign(card, {shape: "rect", box: {minWidth: 64, maxWidth: 476, minHeight: 24, maxHeight: 240}})
+  Object.assign(layout[key], {width: 158, height: 52})
+  assert.equal(validDocument(document, metadata), true)
+  layout[key].width = 311
+  assert.equal(validDocument(document, metadata), false)
 }
 
 const withMode = copy(data)

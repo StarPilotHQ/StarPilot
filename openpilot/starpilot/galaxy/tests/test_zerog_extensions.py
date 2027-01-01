@@ -266,6 +266,50 @@ def test_widget_tap_and_bounds(width, height):
   original.assert_called_once()
 
 
+def test_future_module_points_to_update():
+  item = module(["python"], bindings={"future.hook": "apply"})
+  with pytest.raises(zg.Invalid, match="StarPilot update"):
+    package(item, {"extension/hooks.py": b"pass"})
+  item["port"]["extension"]["version"] = ext.API + 1
+  with pytest.raises(zg.Invalid, match="Update StarPilot"):
+    package(item, {"extension/hooks.py": b"pass"})
+
+
+def test_road_card_geometry():
+  view = {"surface": "road", "id": "status", "title": "Status"}
+  for fields in ({"shape": "round", "size": 54}, {"width": 240, "height": 66}):
+    item = module(["display"], views=[dict(view, **fields)])
+    package(item, {"extension/content.json": b"{}"})
+    assert zg.plan.card_geometry(item)
+    assert zg.parse_group(SOURCE, {"format": 18, "modules": [item]})
+    with pytest.raises(zg.Invalid, match="format 18"):
+      zg.parse_group(SOURCE, {"format": 17, "modules": [item]})
+  for fields in ({"shape": "round", "width": 54}, {"size": 44}, {"shape": "round", "size": True},
+                 {"width": 477}, {"height": 23}, {"surface": "home", "shape": "round"}):
+    with pytest.raises(zg.Invalid):
+      package(module(["display"], views=[dict(view, **fields)]), {"extension/content.json": b"{}"})
+
+
+def test_projected_cards_respect_visibility_and_controls():
+  from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  owner = Obj(fonts=Obj(profile=Profile.LARGE), projection_viewport=(1920, 1080), alert=Obj(fading=False))
+  view = {"surface": "road", "id": "x", "layoutId": "zerog_x", "shape": "round", "size": 54}
+  renderer = Renderer([("a", view)])
+  renderer.card = Mock()
+  placed = {"x": 500, "y": 340, "size": 78, "enabled": False}
+  state.customization["layouts"]["large"]["zerog_x"] = placed
+  state.customization["projectionObstacles"] = [(560, 340, 50, 50)]
+  renderer.road(Mock(), {}, owner, state)
+  placed["enabled"] = True
+  renderer.road(Mock(), {}, owner, state)
+  renderer.card.assert_not_called()
+  placed["x"] = 400
+  renderer.road(Mock(), {}, owner, state)
+  assert renderer.card.call_args.args[3] == (400, 340, 78, 78)
+
+
 def test_registered_road_cards_follow_saved_positions_and_layers(tmp_path):
   from dataclasses import replace
   from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
@@ -1250,6 +1294,77 @@ def test_worker_stops_if_supervisor_stalls(monkeypatch):
   services.run_steps(Mock(), step, None, 60, None)
   step.assert_called_once_with(None)
   assert waits == [services.TIMEOUT]
+
+
+def test_cold_start_and_crash_diagnostics(tmp_path, monkeypatch):
+  import time
+  item = module(["python"], service={"events": ["tick"], "period": 1})
+  item["settings"] = [{"id": "url", "type": "secret", "default": "", "label": "Webhook"}]
+  code = b"""import sys, time
+time.sleep(3.8)
+n = 0
+def handle(event, payload, context):
+  global n
+  n += 1
+  if n > 1:
+    print("x" * 10000, file=sys.stderr)
+    raise RuntimeError("bad destination " + context.secret("url"))
+"""
+  pkg = package(item, {"extension/service.py": code})
+  manifest = pkg["consent"] = pkg["manifest"]
+  directory = ext.folder(tmp_path, pkg)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  (directory.parent / "index.json").write_text(json.dumps({manifest: {"bindings": {}, "skipped": []}}))
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}))
+  path = ext.secret_file(tmp_path, pkg, "url")
+  path.parent.mkdir()
+  path.write_text("sensitive-value")
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  service = services.Service(pkg, tmp_path, tmp_path)
+  try:
+    for deadline in (8, 2):
+      now = time.monotonic()
+      service.send({}, False, now)
+      assert service.deadline == now + deadline
+      while service.deadline:
+        service.collect(time.monotonic())
+        time.sleep(.01)
+      if deadline == 8:
+        assert service.metrics["calls"] == 1 and not service.failed
+    status = panels.panels(tmp_path)[0]["status"]
+    assert service.failed and status["status"] == "Worker stopped"
+    assert "sensitive-value" not in json.dumps(status)
+    assert "RuntimeError: bad destination [redacted]" in status["errorTail"]
+    assert len(status["errorTail"]) <= 512 and len(status["errorTail"].splitlines()) <= 6
+  finally:
+    service.stop()
+
+
+def test_named_worker_failure_shows_only_its_own_error(tmp_path, monkeypatch):
+  import time
+  item, files = worker_pair()
+  files["extension/worker_process.py"] = b"def step(ctx): raise ValueError('bad sample')"
+  pkg = package(item, files)
+  manifest = pkg["consent"] = pkg["manifest"]
+  directory = ext.folder(tmp_path, pkg)
+  directory.mkdir(parents=True)
+  (directory / "worker_process.py").write_bytes(files["extension/worker_process.py"])
+  (directory.parent / "index.json").write_text(json.dumps({manifest: {"bindings": {}, "skipped": []}}))
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}))
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  service = services.Service(pkg, tmp_path, tmp_path, worker_name="process")
+  try:
+    service.send({}, False, time.monotonic())
+    while service.deadline:
+      service.collect(time.monotonic())
+      time.sleep(.01)
+    first, second = panels.panels(tmp_path)[0]["workers"]
+    assert "errorTail" not in first and second["errorTail"].endswith("ValueError: bad sample")
+  finally:
+    service.stop()
 
 
 def test_worker_pair_handoff_and_recovery(tmp_path, monkeypatch):

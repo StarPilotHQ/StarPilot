@@ -3,6 +3,7 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import signal
 import socket
@@ -17,6 +18,7 @@ from openpilot.starpilot.zerog import ROOT, safe_mode
 PACKET = 8192
 RSS_KB = 96 * 1024
 TIMEOUT = 2.0
+STARTUP_TIMEOUT = 8.0
 SHORTCUT_LIFETIME = .75
 
 
@@ -254,7 +256,8 @@ class Service:
     self.network = "network" in ext.spec(item)["access"]
     self.metered = False
     self.path = worker_path(directory, item, worker_name) if worker_name else directory / item["manifest"]
-    self.child = self.link = None
+    self.child = self.link = self.stderr = None
+    self.tail = b""
     self.deadline = self.next_tick = self.next_report = 0.
     self.failed = False
     self.pending = {}
@@ -282,11 +285,41 @@ class Service:
       args.append("--metered")
     with peer:
       self.child = subprocess.Popen(args, env=env, pass_fds=(peer.fileno(),), start_new_session=True, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    self.stderr = self.child.stderr
+    os.set_blocking(self.stderr.fileno(), False)
+    self.tail = b""
+    self.metrics.pop("errorTail", None)
     self.next_check = now + 1
     self.metrics.update(calls=0, maxUs=0, peakKiB=0, cpuPercent=0.)
     self.cpu_start = None
     self.next_report = 0.
+
+  def drain_errors(self):
+    # Bound memory and work per poll, including for a noisy worker.
+    if self.stderr:
+      with suppress(BlockingIOError):
+        data = os.read(self.stderr.fileno(), 65536)
+        if data:
+          self.tail = (self.tail + data)[-8192:]
+        else:
+          self.stderr.close()
+          self.stderr = None
+
+  def error_tail(self):
+    text = self.tail.decode("utf-8", "replace")
+    if len(self.tail) == 8192:
+      text = text.partition("\n")[2]
+    for paths in ext.secret_files(self.root, self.item).values():
+      if path := ext.saved_secret(paths):
+        if value := path.read_text():
+          text = text.replace(value, "[redacted]")
+    lines = []
+    for line in text.splitlines()[-6:]:
+      if re.search(r"(?i)://|authorization|bearer |(?:password|token|secret|api[_-]?key)\W*[:=]", line):
+        line = "[redacted]"
+      lines.append("".join(c for c in line if c.isprintable()))
+    return "\n".join(lines).strip()[-512:]
 
   def stop(self):
     if self.child:
@@ -296,6 +329,12 @@ class Service:
         pass
       self.child.wait(timeout=2)
       self.child = None
+    if self.stderr:
+      with suppress(OSError):
+        self.drain_errors()
+      if self.stderr:
+        self.stderr.close()
+        self.stderr = None
     if self.link:
       self.link.close()
       self.link = None
@@ -309,6 +348,11 @@ class Service:
     self.failed = True
     self.metrics["ready"] = False
     self.stop()
+    if self.tail:
+      with suppress(OSError, ValueError):
+        if detail := self.error_tail():
+          self.metrics["errorTail"] = detail
+      self.tail = b""
     # A full runtime directory must not stop the other workers.
     with suppress(OSError):
       self.path.unlink(missing_ok=True)
@@ -340,6 +384,7 @@ class Service:
   def collect(self, now):
     if not self.child or self.failed:
       return
+    self.drain_errors()
     if self.child.poll() is not None:
       return self.fail("Worker stopped", now)
     if not self.deadline:
@@ -352,6 +397,8 @@ class Service:
     try:
       raw = self.link.recv(PACKET)
     except BlockingIOError:
+      if not self.metrics["calls"]:
+        self.check_idle(now)
       return
     if not raw:
       return self.fail("Worker stopped", now)
@@ -464,7 +511,7 @@ class Service:
       if self.child is None:
         self.start(now)
       self.link.send(encode(self.pending))
-      self.deadline = now + TIMEOUT
+      self.deadline = now + (TIMEOUT if self.metrics["calls"] else STARTUP_TIMEOUT)
       self.pending.clear()
 
 
@@ -608,6 +655,8 @@ def supervise(services, sm, events, root):
                        drive_id=drive_id)
         if service.deadline:
           links.append(service.link)
+        if service.stderr:
+          links.append(service.stderr)
       except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError):
         service.fail("Worker error", now)
     select.select(links, [], [], max(0., next_sample - time.monotonic()))
@@ -647,4 +696,10 @@ def main():
 if __name__ == "__main__":
   with socket.socket(fileno=int(sys.argv[4])) as channel:
     name = next((arg.removeprefix("--worker=") for arg in sys.argv[5:] if arg.startswith("--worker=")), None)
-    worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel, metered="--metered" in sys.argv[5:], worker_name=name)
+    try:
+      worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], channel, metered="--metered" in sys.argv[5:], worker_name=name)
+    except Exception:
+      # Emit the traceback before closing the socket wakes the supervisor.
+      import traceback
+      traceback.print_exc()
+      raise SystemExit(1) from None

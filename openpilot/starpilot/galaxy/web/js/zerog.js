@@ -617,6 +617,7 @@ export const ZeroGPage = {
         </div>
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
+          <p v-if="state.zeroGLevel" class="gx-note">ZeroG level {{state.zeroGLevel}} · StarPilot {{state.starpilotVersion}}</p>
           <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="if(host!==item) privateRepo=false;host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
           <label>Username, repo, package link or collection<input required maxlength="32768" v-model="refText" class="gx-field" placeholder="firestar5683/ZeroG" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label v-if="state.local"><input type="checkbox" v-model="privateRepo"> Private repository</label>
@@ -637,7 +638,7 @@ export const ZeroGPage = {
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3 v-if="s.host==='local'">Development upload</h3>
           <h3 v-else><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host==='local'?'On this device':s.host+'.com/'+s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
-          <p v-if="s.unsupported">{{s.unsupported}} packages need a newer StarPilot release.</p>
+          <p v-if="s.unsupported">{{s.unsupported}} {{s.unsupported === 1 ? 'package needs' : 'packages need'}} {{s.nextLevel ? 'ZeroG level ' + s.nextLevel + ' or later' : 'a newer ZeroG'}}. Update StarPilot, then check this source again.</p>
           <p v-if="s.private"><i class="bi bi-lock" aria-hidden="true"></i> Private · {{s.connected ? 'Connected for this session' : 'Reconnect to download updates'}}</p>
           <div class="zg-row">
           <button v-if="s.private && state.local" class="gx-btn gx-btn--tonal" :disabled="locked" @click="reconnect(s)">{{s.connected?'Replace token':'Reconnect'}}</button>
@@ -686,6 +687,7 @@ export const ZeroGPage = {
             <div><small>Activation</small><strong>{{current.kind==='Port' ? 'Restart required' : current.kind==='Source' ? 'Tracking only' : 'No restart'}}</strong></div>
             <div><small>Package</small><strong>{{typeName(current)}} · {{Math.max(1,Math.ceil(current.size/1024))}} KiB</strong></div>
           </div>
+          <span v-if="current.minZeroG">Needs ZeroG level {{current.minZeroG}} or later</span>
           <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
@@ -785,6 +787,9 @@ export const ZeroGPage = {
           <div><h2>Module updates</h2><p class="gx-note">Choose which versions to install after checking.</p></div>
           <button :disabled="locked" class="gx-btn" @click="run('refreshAll')"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> Check all sources</button>
         </div>
+        <p v-if="tab === 'Browse' && state.sources.some(s => s.unsupported)" class="gx-note">
+          Some packages need a newer ZeroG. Update StarPilot, then <button class="gx-btn gx-btn--text" @click="open('Sources')">check your sources</button>.
+        </p>
         <template v-if="tab==='Browse' && packages.length">
           <p class="gx-note">We check featured packages for signs of malicious code before listing them. Updates can change what they do. Only install what you trust. StarPilot isn’t responsible for third-party modules.</p>
           <div class="zg-search" @input="limit=pageSize">

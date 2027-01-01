@@ -38,22 +38,39 @@ def _road_cards():
     return {}
 
 
-def _add_cards(metadata, document, defaults, cards):
-  for name, profile in metadata["profiles"].items():
-    layout = document["layouts"][name]
-    order = document.get("widgetOrder", {}).get(name)
-    for key in layout.keys() - profile["widgets"].keys() - cards.keys():
-      del layout[key]
-      if order is not None:
-        order.remove(key)
-    for key, card in cards.items():
-      widget = road_card_widget(name, card["side"])
-      profile["widgets"][key] = {**widget, **card, "colors": {}}
-      profile["widgetOrder"].append(key)
-      defaults["layouts"][name][key] = widget["default"].copy()
-      layout.setdefault(key, widget["default"].copy())
-      if order is not None and key not in order:
-        order.append(key)
+def add_road_cards(name, profile, layout, defaults, order, cards, *, viewport=None):
+  for key in layout.keys() - profile["widgets"].keys() - cards.keys():
+    del layout[key]
+    if order is not None:
+      order.remove(key)
+  for key, card in cards.items():
+    widget = road_card_widget(name, card["side"], card, viewport=viewport)
+    profile["widgets"][key] = {**widget, **card, "colors": {}}
+    defaults[key] = widget["default"].copy()
+    saved = layout.get(key, {})
+    # Keep position and visibility across upgrades from fixed cards or changes of shape.
+    placed = layout[key] = {field: saved.get(field, value) for field, value in defaults[key].items()}
+    bounds = widget.get("bounds", profile["bounds"])
+    for axis, extent in (("x", "width"), ("y", "height")):
+      size = placed.get("size", placed.get(extent))
+      placed[axis] = min(placed[axis], bounds[axis] + bounds[extent] - size)
+    for stack in (profile["widgetOrder"], order):
+      if stack is not None and key not in stack:
+        stack.insert(stack.index("car_exit") if viewport else len(stack), key)
+
+
+def validate_road_cards(layout, cards):
+  if ({key for key in layout if key.startswith("zerog_")} != cards.keys() or
+      any(("size" in layout[key]) != (card.get("shape") == "round") for key, card in cards.items())):
+    raise ValueError("Invalid ZeroG road cards")
+
+
+def retain_road_cards(layout, order, previous, cards):
+  dormant = [key for key in previous if key.startswith("zerog_") and key not in cards]
+  for key in dormant[:2 - len(cards)]:
+    layout[key] = previous[key]
+    if order is not None:
+      order.insert(order.index("car_exit") if "car_exit" in order else len(order), key)
 
 
 def _revision(raw: bytes | None, rows=(), rotation: bytes | None = None, cards=None) -> str:
@@ -108,7 +125,8 @@ class OnroadLayoutOwner:
       profile["widgets"]["rear_fog"]["hidden"] = main_bus(self.vehicle_params()) is None
     cards = _road_cards()
     defaults = default_document()
-    _add_cards(metadata, document, defaults, cards)
+    for name, profile in metadata["profiles"].items():
+      add_road_cards(name, profile, document["layouts"][name], defaults["layouts"][name], document.get("widgetOrder", {}).get(name), cards)
     return {"document": document, "defaults": defaults, "revision": _revision(raw, rows, rotation, cards),
             "metadata": metadata, "editable": readable and rotation_readable and parked, "valid": valid,
             "activeProfile": None, "display": display, "failed": []}
@@ -135,8 +153,7 @@ class OnroadLayoutOwner:
     if payload["revision"] != _revision(source, tuple(rows.values()), rotation, cards):
       raise LayoutChanged("Saved layout changed; reload before saving")
     for layout in document["layouts"].values():
-      if {key for key in layout if key.startswith("zerog_")} != cards.keys():
-        raise ValueError("Invalid ZeroG road cards")
+      validate_road_cards(layout, cards)
 
     # Keep disabled cards' positions until an active card needs the space.
     if source and b'"zerog_' in source and len(cards) < 2:
@@ -146,11 +163,7 @@ class OnroadLayoutOwner:
         previous = None
       if previous:
         for name, layout in document["layouts"].items():
-          dormant = [key for key in previous["layouts"][name] if key.startswith("zerog_") and key not in cards]
-          for key in dormant[:2 - len(cards)]:
-            layout[key] = previous["layouts"][name][key]
-            if name in document.get("widgetOrder", {}):
-              document["widgetOrder"][name].append(key)
+          retain_road_cards(layout, document.get("widgetOrder", {}).get(name), previous["layouts"][name], cards)
     encoded = json.dumps(document, separators=(",", ":"), allow_nan=False).encode()
     if len(encoded) > MAX_BYTES:
       raise ValueError("Layout is too large")

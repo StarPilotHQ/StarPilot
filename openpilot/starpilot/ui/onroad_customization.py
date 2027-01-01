@@ -341,19 +341,66 @@ for _key, _widget_data in PROFILES["large"]["widgets"].items():
   _expandable(_widget_data, ANCHOR_SHIFT.get(_key, 0))
 
 
-def road_card_bounds(width, height, side):
-  if height <= 300:
-    return 162, 52 if side == "left" else 102, 142, 42
-  return width // 2 - 266 if side == "left" else width // 2 + 12, int(.06 * height), 254, 72
+def road_card_bounds(width, height, side, view=None, placed=None):
+  compact = height <= 300
+  view, placed = view or {}, placed or {}
+  if view.get("shape") == "round":
+    w = h = placed.get("size", view.get("size", 54 if compact else 96))
+  else:
+    w = placed.get("width", view.get("width", 142 if compact else 254))
+    h = placed.get("height", view.get("height", 42 if compact else 72))
+  if compact:
+    x, y = 162, 52 if side == "left" else 102
+    if view.get("shape") == "round":
+      x, y = (193 if side == "left" else 273) - w // 2, (42 if side == "left" else 158 - h)
+    return min(max(0, x), 476 - w), min(max(0, y), height - h), w, h
+  x = width // 2 + (-w - 12 if side == "left" else 12)
+  return max(30, min(x, width - 30 - w)), min(int(.06 * height), height - 30 - h), w, h
 
 
-def road_card_widget(profile, side="left"):
-  data = PROFILES[profile]
-  x, y, w, h = road_card_bounds(ROAD_BASE_WIDTH, data["height"], side)
+def road_card_widget(profile, side="left", view=None, *, viewport=None):
+  width, height = viewport or (ROAD_BASE_WIDTH, PROFILES[profile]["height"])
+  x, y, w, h = road_card_bounds(width, height, side, view)
   widget = _widget("ZeroG", "zerog_card", w, h, x, y)
-  if profile == "large":
+  if viewport:
+    widget["default"]["enabled"] = False
+  elif profile == "large":
     _expandable(widget, .5)
+  if view is not None:
+    if view.get("shape") == "round":
+      widget["resizable"] = {"min": 24, "max": 240, "default": w}
+      widget["default"]["size"] = w
+    else:
+      area = PROFILES[profile]["bounds"]
+      widget["box"] = {"minWidth": 64, "minHeight": 24, "maxWidth": area["width"], "maxHeight": area["height"]}
+      widget["default"].update(width=w, height=h)
   return widget
+
+
+def saved_road_cards(layout, widgets, profile, *, viewport=None):
+  # Validate saved sizes even if the module is disabled or absent on this boot.
+  extra = layout.keys() - widgets.keys()
+  if len(extra) > 2 or any(type(k) is not str or not re.fullmatch(r"zerog_[0-9a-f]{24}", k) for k in extra):
+    raise ValueError("Invalid widget IDs")
+  cards = {}
+  for key in sorted(extra):
+    placement = layout[key]
+    if type(placement) is not dict:
+      raise ValueError("Invalid road card")
+    view = None  # Legacy comma layouts saved position and visibility only.
+    if "size" in placement:
+      view = {"shape": "round"}
+    elif viewport or placement.keys() & {"width", "height"}:
+      view = {"shape": "rect"}
+    widget = road_card_widget(profile, view=view, viewport=viewport)
+    for field in ("size", "width", "height"):
+      if field in widget["default"]:
+        limits = widget.get("resizable") or widget["box"]
+        suffix = "" if field == "size" else field.title()
+        if type(placement.get(field)) is not int or not limits["min" + suffix] <= placement[field] <= limits["max" + suffix]:
+          raise ValueError("Invalid road card size")
+    cards[key] = widget
+  return cards
 
 
 # Older documents retain every saved placement and gain this independent widget.
@@ -812,9 +859,7 @@ def validate_document(value):
     # Layouts must still load without ZeroG, including during recovery.
     extra = layout.keys() - widgets.keys()
     if extra:
-      if len(extra) > 2 or any(type(k) is not str or not re.fullmatch(r"zerog_[0-9a-f]{24}", k) for k in extra):
-        raise ValueError("Invalid widget IDs")
-      widgets = {**widgets, **dict.fromkeys(sorted(extra), road_card_widget(profile))}
+      widgets = {**widgets, **saved_road_cards(layout, widgets, profile)}
     for key, widget in widgets.items():
       placement = layout[key]
       legacy_signal = key == SIGNAL_WIDGET and type(placement) is dict and 'bluetooth' not in placement
@@ -857,7 +902,9 @@ def validate_document(value):
       has_rotation = widget.get('rotateToggle') and type(placement) is dict and 'rotate' in placement
       if has_rotation:
         expected.add('rotate')
-      if widget.get("box"):
+      if key in extra:
+        expected = set(widget["default"])
+      elif widget.get("box"):
         expected |= {"width", "height", "opacity"}
       elif widget.get("opacity"):
         expected.add("opacity")
@@ -875,7 +922,7 @@ def validate_document(value):
         raise ValueError("Invalid widget placement")
       if has_rotation and type(placement['rotate']) is not bool:
         raise ValueError('Invalid wheel rotation setting')
-      if widget.get("box"):
+      if widget.get("box") and key not in extra:
         validate_map_box(placement, widget)
       elif widget.get("opacity"):
         low, high = widget["opacity"]["min"], widget["opacity"]["max"]
@@ -916,6 +963,7 @@ def validate_document(value):
           elif profile == 'compact' and key == 'speed_limit':
             dimensions = (118, 132)
         dimension = (dimensions[0 if axis == 'x' else 1] if dimensions else
+                     placement["size"] if key in extra and "size" in placement else
                      size if key in WIDGET_SIZES else placement[extent] if widget.get("box") else
                      signal_size(placement)[0 if axis == 'x' else 1] if key == SIGNAL_WIDGET else
                      cruise_size(placement)[0 if axis == 'x' else 1] if key == "cruise_limits" else

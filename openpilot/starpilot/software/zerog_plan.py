@@ -5,7 +5,7 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 17
+FORMAT = 18
 CATEGORIES = ("Themes", "Sounds", "Widgets", "Vehicle Specific", "Driving", "Models", "Navigation", "Hardware",
               "Connectivity", "Utilities", "System", "Developer Tools")
 DRIVE_EVENTS = ("aol_engage", "aol_disengage", "longitudinal_engage", "longitudinal_disengage",
@@ -73,6 +73,10 @@ def matches(version, requirement):
 
 def drive_events(item):
   return set(DRIVE_EVENTS).intersection(spec(item).get("service", {}).get("events", ()))
+
+
+def card_geometry(item):
+  return any(view.keys() & {"shape", "size", "width", "height"} for view in spec(item).get("views", []) if isinstance(view, dict))
 
 
 def shortcuts(item):

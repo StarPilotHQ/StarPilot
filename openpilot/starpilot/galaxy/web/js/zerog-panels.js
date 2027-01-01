@@ -97,7 +97,8 @@ export const ModulePanels = {
       <p v-if="error" role="alert">{{error}}</p>
       <p v-else-if="message" role="status">{{message}}</p>
       <details v-if="current" class="zg-ext-health">
-        <summary>Module activity · {{current.status.status || (current.workers?.length ? 'Workers' : current.dynamic ? 'Waiting for events' : 'No background service')}}</summary>
+        <summary>Module activity · {{current.workers?.some(w => w.errorTail) ? 'Worker error' : current.status.status || (current.workers?.length ? 'Workers' : current.dynamic ? 'Waiting for events' : 'No background service')}}</summary>
+        <pre v-if="current.status.errorTail">{{current.status.errorTail}}</pre>
         <div v-if="current.status.calls" class="zg-row">
           <span>{{current.status.cpuPercent}}% CPU</span>
           <span>{{(current.status.peakKiB/1024).toFixed(1)}} MiB peak</span>
@@ -106,6 +107,7 @@ export const ModulePanels = {
         </div>
         <div v-for="worker in current.workers" :key="worker.name" class="zg-row">
           <strong>{{worker.name}}</strong><span>{{worker.mode}} · {{worker.status || 'Waiting'}}</span>
+          <pre v-if="worker.errorTail">{{worker.errorTail}}</pre>
           <template v-if="worker.steps">
             <span>{{worker.cpuPercent}}% CPU</span><span>{{(worker.peakKiB/1024).toFixed(1)}} MiB peak</span>
             <span>{{worker.steps}} steps</span><span>{{(worker.maxUs/1000).toFixed(2)}} ms slowest</span>

@@ -28,6 +28,7 @@ def road_cards(root=ROOT):
       text = view.get("text", "—" if view.get("key") else "")
       cards[ext.road_card_id(item, view)] = {
         "label": "ZeroG · " + view["title"], "cardTitle": view["title"], "caption": text + view.get("unit", "") if text else "",
+        "shape": view.get("shape", "rect"), **{k: view[k] for k in ("size", "width", "height") if k in view},
         "accent": view.get("accent", "#AB82FF"), "side": view.get("position", "left"),
         "note": item["name"] + " · This card hides during alerts, prompts and reversing.",
       }

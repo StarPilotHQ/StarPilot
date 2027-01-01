@@ -3,10 +3,10 @@ import math
 import time
 
 
-def layout(width, height, side, index, road=False):
+def layout(width, height, side, index, road=False, view=None, placed=None):
   if road:
     from openpilot.starpilot.ui.onroad_customization import road_card_bounds
-    return road_card_bounds(width, height, side)
+    return road_card_bounds(width, height, side, view, placed)
   # Home reserves the compact footer and the large journal, settings and alert regions.
   if height <= 300:
     return 366, 44, 160, 46
@@ -124,7 +124,7 @@ class Renderer:
     alert = state.alert
     signals = state.border_signals
     if (owner.alert.fading or alert.size != AlertSize.NONE or alert.critical or alert.user_prompt or alert.visual_alert or state.signal_prompt or
-        owner.projection_viewport or state.customization.get("zeroGSticker") or state.quick_select_open or state.slc_prompt_open or
+        state.customization.get("zeroGSticker") or state.quick_select_open or state.slc_prompt_open or
         state.reversing or state.reverse_driver_camera or state.appearance.camera_view == CameraViewChoice.DRIVER or
         (signals and (signals.left_blinker or signals.right_blinker)) or manual_slc_confirmation(profile, state)):
       return result
@@ -135,25 +135,35 @@ class Renderer:
     width, height = profile.size
     if profile == "large":
       width = int(state.viewport_width)
+    projection = owner.projection_viewport
+    if projection:
+      if "projectionObstacles" not in state.customization:
+        return result
+      width, height = map(int, projection)
     positions = state.customization["layouts"][profile]
     visible = []
     for side, key in self.road_views.items():
       card_id = self.views[key].get("layoutId")
       placed = positions.get(card_id)
-      if placed and not placed["enabled"]:
+      if (projection and not placed) or (placed and not placed["enabled"]):
         continue
-      x, y, w, h = layout(width, height, side, 0, road=True)
+      x, y, w, h = layout(width, height, side, 0, road=True, view=self.views[key], placed=placed)
       if placed:
         x, y = round(placed["x"]), round(placed["y"])
-        if profile == "large":
-          x = max(30, min(x + (width - ROAD_BASE_WIDTH) // 2, width - 30 - w))
+        if profile == "large" and not projection:
+          x += (width - ROAD_BASE_WIDTH) // 2
+        x = max(30, min(x, width - 30 - w)) if profile == "large" else min(x, 476 - w)
+        y = min(y, height - h - (30 if profile == "large" else 0))
       bounds = x, y, w, h
-      if not (0 <= x <= width - w and 0 <= y <= height - h and road_clear(state, profile, bounds)):
+      if projection:
+        if any(x < a + dw and a < x + w and y < b + dh and b < y + h for a, b, dw, dh in state.customization["projectionObstacles"]):
+          continue
+      elif not (0 <= x <= width - w and 0 <= y <= height - h and road_clear(state, profile, bounds)):
         continue
       # At most two cards. Only the front one shows if they overlap.
       if visible:
-        previous, _, (left, top, _, _) = visible[0]
-        if abs(x - left) < w and abs(y - top) < h:
+        previous, _, (left, top, pw, ph) = visible[0]
+        if x < left + pw and left < x + w and y < top + ph and top < y + h:
           if previous in order and (card_id not in order or order.index(previous) > order.index(card_id)):
             continue
           visible.clear()
@@ -182,7 +192,16 @@ class Renderer:
     fonts = owner.fonts
     x, y, w, h = bounds
     color = rl.Color(*self.colors[manifest, view["id"]], 255)
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), .36, 8, rl.Color(19, 18, 36, 232))
+    background = rl.Color(19, 18, 36, 232)
+    circle = road and view.get("shape") == "round"
+    if circle:
+      rl.draw_circle(x + w // 2, y + h // 2, w / 2, color)
+      rl.draw_circle(x + w // 2, y + h // 2, w * .46, background)
+    else:
+      rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), .36, 8, background)
+      if road and h > w // 2:
+        y += (h - w // 2) // 2
+        h = w // 2
     cx, cy = x + h // 2, y + h // 2
     animation = "none" if road else view.get("animation")
     image_key = manifest, view["id"]
@@ -200,7 +219,9 @@ class Renderer:
       path = ROOT / "ports" / os.environ["STARPILOT_ZEROG_SLOT"] / location(manifest) / view["image"].removeprefix("extension/")
       textures[image_key] = rl.load_texture(str(path))
     inset = h
-    if textures is not None:
+    if circle:
+      inset = int(w * .1)
+    elif textures is not None:
       texture = textures[image_key]
       if texture.id:
         size = int(h * .65)
@@ -221,16 +242,18 @@ class Renderer:
     weight = {"bold": FontRole.BOLD, "mono": FontRole.FALLBACK}.get(view.get("font"), FontRole.MEDIUM)
     available = w - inset - (int(h * .38) if arrow else 6)
     caption = str(value) + view.get("unit", "") if value != "" else ""
-    for line, text in enumerate((view["title"], caption)):
+    if circle:
+      available = int(w * .80)
+    for line, text in enumerate((caption or view["title"],) if circle else (view["title"], caption)):
       if not text:
         continue
       size = int(h * (.32 if line == 0 else .36))
-      key = image_key, line
+      key = image_key, line, h
       cache = self.labels.get(key)
       if not cache or cache[:2] != (text, available):
         label = text[:24]
         if fonts.measure(label, weight, size).width > available:
-          size = max(11, int(size * .86))
+          size = max(7, int(size * (.60 if circle else .86)))
         if len(label) < len(text) or fonts.measure(label, weight, size).width > available:
           while label and fonts.measure(label + "...", weight, size).width > available:
             label = label[:-1]
@@ -238,4 +261,8 @@ class Renderer:
         self.labels[key] = text, available, label, size
       else:
         label, size = cache[2:]
+      if circle:
+        measured = fonts.measure(label, weight, size)
+        fonts.draw(label, weight, size, x + (w - measured.width) / 2, y + (h - measured.height) / 2, rl.WHITE)
+        return
       fonts.draw(label, weight, size, x + inset, y + int(h * (.1 + line * .4 if caption else .30)), rl.WHITE if line else color)

@@ -5419,4 +5419,5 @@
 .zg-history .zg-head,.zg-ext-health .zg-row { border-top:1px solid var(--glass-border); padding-block:14px; }
 .zg-history p,.zg-ext-health .zg-row { color:var(--on-surface-variant); line-height:1.4; margin:8px 0; overflow-wrap:anywhere; }
 .zg-history .zg-head>div { min-width:0; }
+.zg-ext-health pre { white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; flex-basis:100%; }
 .zg-ext-health code { display:block; margin-top:6px; overflow-wrap:anywhere; }

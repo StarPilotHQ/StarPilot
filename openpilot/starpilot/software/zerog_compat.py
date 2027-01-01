@@ -183,7 +183,9 @@ def check_revision(git, target, root=None):
   from openpilot.starpilot.software import zerog_policy as policy
   conflicts = []
   for item in enabled:
-    if api.get(item["kind"]) != item.get("api", 1):
+    if item.get("minZeroG", 1) >= 18 and api.get("Level", 0) < item["minZeroG"]:
+      reason, paths = f'This module needs ZeroG level {item["minZeroG"]}', []
+    elif api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
     elif zerog_plan.advanced(item) and api.get("Studio") != 1:
       reason, paths = "This module needs a newer ZeroG runtime", []
@@ -191,6 +193,8 @@ def check_revision(git, target, root=None):
       reason, paths = "This release cannot check package dependencies", []
     elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
       reason, paths = "This release does not support ZeroG extensions", []
+    elif zerog_plan.card_geometry(item) and api.get("RoadCardSize") != 1:
+      reason, paths = "This release does not support custom road card sizes", []
     elif zerog_plan.shortcuts(item) and api.get("Shortcuts") != 1:
       reason, paths = "This release cannot deliver ZeroG shortcuts", []
     elif zerog_plan.drive_events(item) and api.get("DriveEvents") != 1:
