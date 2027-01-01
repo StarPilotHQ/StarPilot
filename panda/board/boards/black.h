@@ -70,6 +70,10 @@ static void black_init(void) {
   set_gpio_alternate(GPIOA, 8, GPIO_AF11_CAN3);
   set_gpio_alternate(GPIOA, 15, GPIO_AF11_CAN3);
 
+  // Give the open-drain relay outputs a defined level when released.
+  set_gpio_pullup(GPIOC, 10, PULL_UP);
+  set_gpio_pullup(GPIOC, 11, PULL_UP);
+
   // GPS OFF
   set_gpio_output(GPIOC, 5, 0);
   set_gpio_output(GPIOC, 12, 0);
