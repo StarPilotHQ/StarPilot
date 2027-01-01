@@ -247,7 +247,7 @@ SIGNAL_PROMPT_SIZES = {"large": {"full": (720, 360), "medium": (720, 360), "smal
 SIGNAL_PROMPT_FIELDS = ("turns", "lanes", "chime")
 SIGNAL_PROMPT_DEFAULTS = {"enabled": True, "size": "full", "turns": True, "lanes": True, "chime": True}
 for _profile, (_x, _y) in {"large": (570, 660), "compact": (78, 76)}.items():
-  _prompt = _widget("Blinker suggestion", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
+  _prompt = _widget("Navigation Prompts", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
   _prompt["default"].update(cast(WidgetPlacement, dict(SIGNAL_PROMPT_DEFAULTS)))
   _prompt["sizes"] = {style: list(size) for style, size in SIGNAL_PROMPT_SIZES[_profile].items()}
   _prompt["promptToggles"] = True
@@ -952,7 +952,7 @@ def validate_document(value):
       if widget.get("sizes") and (type(placement["size"]) is not str or placement["size"] not in widget["sizes"]):
         raise ValueError("Invalid widget style")
       if key == SIGNAL_PROMPT_WIDGET and any(type(placement[field]) is not bool for field in SIGNAL_PROMPT_FIELDS):
-        raise ValueError("Invalid blinker suggestion setting")
+        raise ValueError("Invalid navigation prompt setting")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
         raise ValueError("Invalid widget scale")
       if key in SPEED_CARD_WIDGETS and profile == 'large' and not valid_cruise_scale(placement):
