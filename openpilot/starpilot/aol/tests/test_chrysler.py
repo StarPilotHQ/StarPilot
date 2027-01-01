@@ -189,6 +189,53 @@ class TestChryslerAol(unittest.TestCase):
     _, frames = ci.apply(command.as_reader(), 1_060_000_000)
     self.assertFalse(any(address == 0xB1 for address, _, _ in frames))
 
+  def test_eps_dropout_disengages_and_alerts_instead_of_showing_steering(self):
+    from openpilot.cereal import log
+    from openpilot.selfdrive.car.car_events import CarEvents
+    from openpilot.selfdrive.selfdrived.events import ET, Events
+    from openpilot.selfdrive.selfdrived.state import State, StateMachine
+    from openpilot.starpilot.aol.vehicle import intent_disarming_fault
+
+    cp = cp_for(CAR.CHRYSLER_PACIFICA_2018_HYBRID)
+    ci = CarInterface(cp)
+    ci.update([])
+    ci.CC.frame = 202
+    packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+    car_events, state_machine = CarEvents(cp), StateMachine()
+    state_machine.state = State.enabled
+    intent = create_intent(cp, replace(SETTINGS, lkas_action=0, main_action=0), policy_for(cp))
+    command = structs.CarControl(enabled=True, latActive=True)
+    command.actuators.torque = 0.1
+    previous = structs.CarState().as_reader()
+
+    # Recorded sequence: active, temporary fault for 0.05 s, then inactive with every fault bit clear.
+    phases = [(8, 0)] * 200 + [(0, 1)] * 5 + [(0, 0)] * 100
+    for tick, (lkas_state, temporary) in enumerate(phases):
+      now = 1_000_000_000 + tick * 10_000_000
+      cs = ci.update([(now, [
+        packer.make_can_msg('SPEED_1', 0, {'SPEED_LEFT': 26.0, 'SPEED_RIGHT': 26.0}),
+        packer.make_can_msg('GEAR', 0, {'PRNDL': 4}),
+        packer.make_can_msg('DAS_3', 0, {'ACC_AVAILABLE': 1, 'ACC_ACTIVE': 1}),
+        packer.make_can_msg('EPS_2', 0, {'LKAS_STATE': lkas_state, 'LKAS_TEMPORARY_FAULT': temporary}),
+      ])])
+      ci.apply(command.as_reader(), now)
+      cs.canValid, cs.canTimeout = True, False  # this fixture sends only the messages it needs
+      reader = cs.as_reader()
+      events = Events()
+      events.add_from_msg(car_events.update(reader, previous, command.as_reader()).to_msg())
+      enabled, _ = state_machine.update(events)
+      intent.update(cs, now_ns=now, fault_active=intent_disarming_fault(cp, events.to_msg(), cs))
+      previous = reader
+      if tick == 199:
+        self.assertTrue(enabled)
+        self.assertTrue(intent.output(cs)[0])
+
+    self.assertFalse(enabled)
+    self.assertFalse(intent.output(cs)[0])  # always-on lateral does not keep claiming to steer either
+    self.assertIn(log.OnroadEvent.EventName.steerUnavailable, events.names)
+    alerts = events.create_alerts([ET.PERMANENT])
+    self.assertIn("LKAS Fault: Restart the car to engage", [f"{a.alert_text_1} {a.alert_text_2}".strip() for a in alerts])
+
   def test_forced_torque_does_not_remove_classic_aol_or_change_its_baseline(self):
     cp = cp_for(CAR.JEEP_GRAND_CHEROKEE)
     self.assertTrue(qualified(cp))
