@@ -26,7 +26,9 @@ class TestChryslerAolSafety(unittest.TestCase):
     self.native.set_alternative_experience(experience)
     result = self.native.set_safety_hooks(self.cp.safetyConfigs[0].safetyModel.raw, self.cp.safetyConfigs[0].safetyParam)
     if result != 0:
-      self.assertTrue(self.cp.dashcamOnly)
+      self.assertEqual(candidate, CAR.JEEP_CHEROKEE_5TH_GEN)
+      release_cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, True, False)
+      self.assertTrue(release_cp.dashcamOnly)
       self.assertEqual(result, -1)  # release excludes an existing debug-only model
     self.native.set_aol_test_heartbeat(True)
     self.now = 0
@@ -314,6 +316,19 @@ class TestChryslerAolSafety(unittest.TestCase):
         with self.subTest(name, report_phase=report_phase):
           results = self.steer_through_buttons(buttons, report_phase=report_phase, cruise=True)
           self.assertTrue(all(torque > 0 and allowed for _, torque, allowed in results), results)
+
+  def test_bad_button_cannot_extend_its_own_window_or_hide_wrong_length(self):
+    for malformed in (False, True):
+      self.arm(CAR.CHRYSLER_PACIFICA_2018_HYBRID)
+      self.feed(23, active=True)
+      self.native.aol_set_host_request(1)
+      self.assertEqual(self.native.aol_get_permission_mask(), 1)
+      bad = bytes.fromhex(self.LOGGED_BUTTONS[self.BAD_BUTTON])
+      for tick in (25, 27):
+        self.feed(tick, active=True, omit=((0, 'CRUISE_BUTTONS'),))
+        self.native.aol_set_host_request(1)
+        self.native.safety_rx_hook(self.packet((0x23B, bad[:2] if malformed else bad, 0)))
+        self.assertEqual(self.native.aol_get_permission_mask(), int(not malformed and tick == 25))
 
   def test_bad_button_with_cruise_on_never_grants_or_outlives_permission(self):
     for candidate in CHRYSLER_AOL_CARS:

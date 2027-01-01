@@ -50,6 +50,15 @@ class TestChryslerEpsDropout(unittest.TestCase):
     self.assertTrue(self.run_for(2.0, EPS_OFF, speed=0.0, active=False).steerFaultPermanent)
     self.assertFalse(self.run_for(0.1, EPS_ACTIVE).steerFaultPermanent)
 
+  def test_autopark_is_not_lkas_readiness(self):
+    self.setup_car()
+    self.run_for(1., 2)
+    self.assertFalse(self.run_for(1., EPS_OFF).steerFaultPermanent)
+    self.run_for(1., EPS_ACTIVE)
+    self.assertTrue(self.run_for(1., EPS_OFF).steerFaultPermanent)
+    self.assertTrue(self.run_for(1., 2).steerFaultPermanent)
+    self.assertFalse(self.run_for(0.1, EPS_ACTIVE).steerFaultPermanent)
+
   def test_normal_inactive_states_are_not_faults(self):
     for name, steps in {
       "short blip": ((2.0, EPS_ACTIVE, {}), (0.1, EPS_OFF, {}), (0.5, EPS_ACTIVE, {})),

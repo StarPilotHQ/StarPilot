@@ -144,7 +144,7 @@ class CarState(CarStateBase):
     if self.CP.flags & ChryslerFlags.STEERING_SPEED_BYPASS:
       return False
 
-    if lkas_state != 0:
+    if lkas_state == 8:  # LKAS ready. State 2 belongs to AutoPark.
       self.eps_was_active = True
       self.eps_dropout = False
 
