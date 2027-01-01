@@ -48,7 +48,7 @@ STREAMS = {
   "controls": ("selfdriveState", ("enabled", "active")),
 }
 AUDIO_EVENTS = ("engage", "disengage", "onroad", "offroad", "action", *DRIVE_EVENTS)
-EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", *STREAMS)
+EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", "shortcut", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
 ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
           "sensors", "actions", "display", "models", "can", "messages", "head_pose")
@@ -141,13 +141,21 @@ def validate(item, files):
     needed.add("storage")
   service = ext.get("service")
   if service is not None:
-    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe"}
+    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe", "shortcuts"}
             and "extension/service.py" in files,
             "Supply extension/service.py and a service event list")
     events = service.get("events")
     records(events, len(EVENTS), NAME, "Declare service.events")
     require(events and set(events) <= set(EVENTS) and service.get("mode", "always") in ("always", "parked", "driving"), "Unknown event or mode")
     require("when" not in service or service["when"] in toggles, "The service switch must be a declared toggle")
+    if "shortcuts" in service or "shortcut" in events:
+      shortcuts = service.get("shortcuts")
+      require("shortcut" in events and service.get("mode") != "parked" and type(shortcuts) is dict and 1 <= len(shortcuts) <= 8,
+              "Declare 1 to 8 shortcuts and subscribe to shortcut in a driving or always service")
+      require(all(re.fullmatch(NAME, key) and isinstance(label, str) and label.isprintable() and
+                  label == label.strip() and 0 < len(label) <= 32 for key, label in shortcuts.items())
+              and len(set(shortcuts.values())) == len(shortcuts), "Use unique shortcut IDs and short labels")
+      needed.add("actions")
     filters = service.get("can", [])
     require(type(filters) is list and len(filters) <= 16 and bool(filters) == ("can" in events), "List the CAN bus and ID for each subscription")
     seen = set()

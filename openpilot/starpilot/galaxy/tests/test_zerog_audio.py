@@ -36,8 +36,13 @@ def test_audio_contract():
     package(*audio("arbitrary"))
 
 
-def test_update_requires_drive_events(tmp_path):
-  pkg = package(*audio("green_light"))
+@pytest.mark.parametrize("feature,reason", [("DriveEvents", "driving events"), ("Shortcuts", "shortcuts")])
+def test_update_requires_event_support(tmp_path, feature, reason):
+  if feature == "Shortcuts":
+    from openpilot.starpilot.galaxy.tests.test_zerog_extensions import shortcut_module
+    pkg = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  else:
+    pkg = package(*audio("green_light"))
   (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "active": {}, "sources": []}))
   api = {"Port": 1, "ExternalPort": 1, "SystemRebuild": 1, "Extensions": 1}
 
@@ -51,8 +56,8 @@ def test_update_requires_drive_events(tmp_path):
 
   with pytest.raises(ValueError, match="incompatible"):
     zerog_compat.check_revision(git, "HEAD", tmp_path)
-  assert "driving events" in (tmp_path / "blocked.json").read_text()
-  api["DriveEvents"] = 1
+  assert reason in (tmp_path / "blocked.json").read_text()
+  api[feature] = 1
   zerog_compat.check_revision(git, "HEAD", tmp_path)
   assert not (tmp_path / "blocked.json").exists()
 

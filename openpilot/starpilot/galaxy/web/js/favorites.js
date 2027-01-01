@@ -15,7 +15,7 @@ export function validFavorites(data) {
     typeof data.valid === "boolean" && Array.isArray(data.slots) && data.slots.length === 3 &&
     data.slots.every((slot) => slot && typeof slot.enabled === "boolean" && typeof slot.show_onroad === "boolean" &&
       (slot.key === null || typeof slot.key === "string") && typeof slot.label === "string" && slot.label.length <= 32) &&
-    Array.isArray(data.options) && data.options.length <= 228 && data.options.every((option) => option &&
+    Array.isArray(data.options) && data.options.length <= 228 + 6 * 8 && data.options.every((option) => option &&
       typeof option.key === "string" && typeof option.label === "string" && ["toggle", "enum", "action"].includes(option.kind)) &&
     new Set(data.options.map((option) => option.key)).size === data.options.length &&
     Array.isArray(data.states) && data.states.length === 3 && data.states.every((state, index) => state &&
@@ -142,11 +142,11 @@ export const FavoritesPage = {
   },
   template: `
     <section class="gx-settings gx-favorites" aria-label="Quick Select" :inert="busy" :aria-busy="busy || undefined">
-      <div class="gx-settings__header gx-page-header"><div><h1>Quick Select</h1><p>Choose your three driving-screen shortcuts.</p></div>
+      <div class="gx-settings__header gx-page-header"><div><h1>Quick Select</h1><p>Choose three shortcuts for your screen or steering wheel.</p></div>
         </div>
       <div class="gx-favorites__intro">
         <p class="gx-note">Small UI: tap the invisible left, middle or right third. Big UI: tap or swipe the lower-left corner to open Quick Select.</p>
-        <p class="gx-note">Assigning a shortcut does not activate it. Each control keeps its usual availability; some settings can only change while parked.</p>
+        <p class="gx-note">In Wheel Controls, assign a button to the same Quick Select number. You can leave Show onroad off to use just the button.</p>
       </div>
       <GxState v-if="mode !== 'local'">Connect to local Galaxy to configure Quick Select.</GxState>
       <template v-else>

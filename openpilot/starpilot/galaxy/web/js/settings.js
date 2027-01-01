@@ -847,7 +847,12 @@ export const SettingsPage = {
     async openLayoutTarget(target) { (await import("./router.js")).navigate(target === "projection" ? "/theme_maker/starport" : "/theme_maker") },
     rowKey(row, index) { return `${this.state.data.page}:${row.id || row.key || row.page || index}` },
     closeLayout() { this.state.layoutOpen = false; this.state.section = "visual"; this.feed.start(this.initialPage) },
-    closeFavorites() { this.state.favoritesOpen = false; this.state.section = "visual"; this.feed.start("hub") },
+    closeFavorites() {
+      this.state.favoritesOpen = false
+      if (this.feed.page === "wheel") return this.feed.start("wheel")
+      this.state.section = "visual"
+      this.feed.start("hub")
+    },
     selectSection(section) {
       if (this.busy) return
       if (this.sections) {
@@ -919,6 +924,12 @@ export const SettingsPage = {
       <p class="gx-page-description" v-else-if="state.data?.page === 'slc'">Control how speed limits change your set speed.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'wheel' && !state.data.rows?.some(row => row.id?.startsWith('heading:tesla_'))">Assign what the steering-wheel controls do.</p>
       <p class="gx-page-description" v-else-if="['aggressive','standard','relaxed'].includes(state.data?.page)">Adjust acceleration, braking and following for this driving style.</p>
+      <div v-if="mode === 'local' && state.data?.page === 'wheel' && state.data.rows?.some(row => row.choices?.includes('Quick Select 1'))" class="gx-card gx-row">
+        <div class="gx-row__info"><span class="gx-row__label">Quick Select</span>
+          <p class="gx-note">Choose a shortcut, including actions from ZeroG modules. Assign its number to a button below.</p>
+        </div>
+        <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="open('favorites')">Set up</button>
+      </div>
       <GxState v-if="mode !== 'local'">Local settings are unavailable in preview.</GxState>
       <template v-else>
         <GxNotice v-if="state.data && state.data.vehicleIdentified === false && (initialPage !== 'hub' || ['driving', 'vehicle'].includes(controlCategory.id))" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>

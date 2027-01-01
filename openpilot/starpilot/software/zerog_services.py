@@ -17,6 +17,7 @@ from openpilot.starpilot.zerog import ROOT, safe_mode
 PACKET = 8192
 RSS_KB = 96 * 1024
 TIMEOUT = 2.0
+SHORTCUT_LIFETIME = .75
 
 
 def runtime(slot, boot):
@@ -379,7 +380,23 @@ class Service:
     if self.metrics["calls"] == 1 or now >= self.next_report:
       self.report("Running", now)
 
-  def send(self, changes, driving, now, *, online=False, metered=False, allow_clips=False):
+  def shortcut(self, now, drive):
+    # A busy handler can take the press on its next turn only if it is still fresh and from this drive.
+    if self.metrics.get("shortcutDrive") != drive or now >= self.next_report:
+      self.metrics["shortcutDrive"] = drive
+      self.report(self.metrics["status"], now)
+    path = self.path.with_suffix(".shortcut")
+    if (drive and self.deadline) or not path.exists():
+      return
+    request = read(path)
+    path.unlink(missing_ok=True)
+    stamp = request.get("time")
+    key = request.get("id")
+    if (drive and request.get("drive") == drive and type(stamp) in (int, float) and 0 <= now - stamp <= SHORTCUT_LIFETIME
+        and isinstance(key, str) and key in self.config["shortcuts"]):
+      self.pending["shortcut"] = {"id": key}
+
+  def send(self, changes, driving, now, *, online=False, metered=False, allow_clips=False, drive_id=0):
     if self.failed:
       return
     mode = self.config.get("mode", "always")
@@ -397,6 +414,8 @@ class Service:
     if changed:
       self.metered = metered
       self.metrics.pop("dataLimited", None)
+    if "shortcut" in self.events:
+      self.shortcut(now, drive_id if driving and not paused and not changed else 0)
     if paused or changed:
       if self.child:
         self.stop()
@@ -555,7 +574,8 @@ def supervise(services, sm, events, root):
     can = messaging.sub_sock("can", conflate=False)
   messages = any(s.config.get("publish") for s in services)
   workers = any(s.worker_name for s in services)
-  interval = .25 if len(events.topics) > 1 or filters or messages or workers else 1.
+  shortcuts = "shortcut" in events.requested
+  interval = .25 if len(events.topics) > 1 or filters or messages or workers or shortcuts else 1.
   next_sample = 0.
   while any(not s.failed for s in services):
     now = time.monotonic()
@@ -566,6 +586,7 @@ def supervise(services, sm, events, root):
       sm.update(0)
       now = time.monotonic()
       changes = events.sample(sm, now)
+      drive_id = int(sm["deviceState"].startedMonoTime) if shortcuts and events.driving else 0
       allow_clips = False
       if events.drive_clips:
         from openpilot.starpilot.software.zerog_audio import clip_allowed
@@ -583,7 +604,8 @@ def supervise(services, sm, events, root):
       try:
         service.collect(now)
         if sample:
-          service.send(changes, events.driving, now, online=events.online, metered=events.metered, allow_clips=allow_clips)
+          service.send(changes, events.driving, now, online=events.online, metered=events.metered, allow_clips=allow_clips,
+                       drive_id=drive_id)
         if service.deadline:
           links.append(service.link)
       except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError):

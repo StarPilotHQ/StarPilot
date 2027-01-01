@@ -607,6 +607,82 @@ def test_connection_rechecked_during_download(monkeypatch):
   client.assert_called_once()
 
 
+def shortcut_module():
+  return module(["python", "actions"], service={"events": ["shortcut"], "shortcuts": {"ping": "Ping"}})
+
+
+def test_shortcuts_require_driving_opt_in():
+  files = {"extension/service.py": b"def handle(event, data, ctx): pass"}
+  item = shortcut_module()
+  package(item, files)
+  assert zg.parse_group(SOURCE, {"format": 17, "modules": [item]})
+  with pytest.raises(zg.Invalid, match="format 17"):
+    zg.parse_group(SOURCE, {"format": 16, "modules": [item]})
+  for config in ({"mode": "parked"}, {"events": ["action"]}, {"shortcuts": {}}, {"shortcuts": {"bad key": "Go"}},
+                 {"shortcuts": {"a": "Go", "b": "Go"}}, {"shortcuts": {"a": " "}}, {"shortcuts": {"a": "x" * 33}}):
+    item = shortcut_module()
+    ext.spec(item)["service"].update(config)
+    with pytest.raises(zg.Invalid):
+      package(item, files)
+  item = shortcut_module()
+  ext.spec(item)["access"].remove("actions")
+  with pytest.raises(zg.Invalid, match="actions"):
+    package(item, files)
+
+
+def test_shortcut_delivery_and_recovery(tmp_path, monkeypatch):
+  import select
+  from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
+  code = b'def handle(event, data, ctx): return {"event": event, "name": data["id"]}'
+  item = package(shortcut_module(), {"extension/service.py": code})
+  item["consent"] = item["manifest"]
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(panels, "ROOT", tmp_path)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  state = {"installed": [item], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  directory = ext.folder(tmp_path, item)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  worker = services.Service(item, tmp_path, tmp_path)
+  clock = services.time.monotonic
+  try:
+    worker.send({}, True, clock(), drive_id=100)
+    key, = shortcuts()
+    assert not shortcuts(100, lambda: False)[key].invoke()
+    assert not shortcuts(99, lambda: True)[key].available
+    action = shortcuts(100, lambda: True)[key]
+    assert action.invoke() and not action.invoke()
+    worker.send({}, True, clock(), drive_id=100)
+    assert select.select([worker.link], [], [], services.TIMEOUT)[0]
+    worker.collect(clock())
+    assert services.read(worker.path) == {"event": "shortcut", "name": "ping"}
+    request_safe_mode(tmp_path)
+    assert not shortcuts(100, lambda: True)
+  finally:
+    worker.stop()
+
+
+def test_shortcut_rejects_parked_stale_busy_and_other_drives(tmp_path):
+  pkg = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  worker = services.Service(pkg, tmp_path, tmp_path)
+  worker.child, worker.link = Mock(), Mock()
+  request = worker.path.with_suffix(".shortcut")
+  for driving, drive, command, stamp in [(False, 1, "ping", 10), (None, 1, "ping", 10), (True, 2, "ping", 10),
+                                          (True, 1, "reset", 10), (True, 1, "ping", 9), (True, 1, "ping", 11)]:
+    services.write(request, services.encode({"id": command, "drive": drive, "time": stamp}))
+    worker.send({}, driving, 10, drive_id=1)
+    assert not request.exists() and not worker.pending
+  worker.deadline = 11
+  services.write(request, services.encode({"id": "ping", "drive": 1, "time": 10}))
+  worker.send({}, True, 10, drive_id=1)
+  worker.deadline = 0
+  worker.send({}, True, 11, drive_id=1)
+  worker.link.send.assert_not_called()
+  assert not request.exists()
+  assert not worker.path.with_suffix(".request").exists()
+
+
 def test_stale_commands_do_not_survive_transitions(tmp_path):
   worker = services.Service(service(), tmp_path, tmp_path)
   request = worker.path.with_suffix(".request")
