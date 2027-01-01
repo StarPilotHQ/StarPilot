@@ -511,7 +511,7 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   monkeypatch.setattr(provider, "select_provider", partial(provider.select_provider, boot=lambda: "current"))
   item = service()
   assert not policy.required(item)
-  target = ext.BINDINGS["lateral.controller"]
+  target = "opendbc.car.lateral:apply_driver_steer_torque_limits"
   item["port"]["targets"] = {target: "apply"}
   assert policy.isolated(item) and not zg.native.provider_ready(item)
   rev = provider.status()["revision"]
@@ -534,6 +534,8 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   assert policy.isolated(item)
   item["port"]["firmware"] = {}
   item["files"][0]["path"] = "openpilot/selfdrive/controls/lib/longcontrol.py"
+  assert not policy.isolated(item)
+  item["outputLimits"] = True
   assert policy.isolated(item)
   (tmp_path / "provider.json").write_text("invalid")
   assert not zg.native.provider_ready(item)
@@ -550,7 +552,8 @@ def test_live_view_binding_does_not_require_konik(target, access):
   assert "requiredProvider" not in zg.listing(dict(SOURCE, id="test", packages=[pkg]), {}, [])["packages"][0]
 
 
-@pytest.mark.parametrize("target", ["navigation.turn", "model.inference", "planner.longitudinal"])
+@pytest.mark.parametrize("target", ["navigation.turn", "model.inference", "planner.longitudinal", "lateral.controller",
+                                    "longitudinal.controller", "opendbc.car.body.carcontroller:CarController.update"])
 def test_driving_permission_does_not_select_a_provider(target):
   files = {"extension/hooks.py": b"def apply(next_call, settings, *args, **kwargs): pass"}
   with pytest.raises(zg.Invalid, match="Declare access to driving"):
@@ -584,21 +587,80 @@ def test_old_provider_warning_needs_exact_catalog_evidence(tmp_path, cached):
     assert (zg.PROVIDER_NOTICE in saved["changes"]) == (cached != "matching")
 
 
+def test_controller_notice_migration_only_covers_the_original_manifest(tmp_path):
+  sid = "a3aaf5f99785dfb218a6"
+  manifest = "426323a44b96c6414043304832414c4cb50b70e15653dd6fa986564578b72899"
+  item = dict(module(["python", "driving"], bindings={"longitudinal.controller": "apply"}), source=sid,
+              manifest=manifest, requiredProvider="konik", kind="Port", changes=[zg.PROVIDER_NOTICE])
+  for other in (dict(item, source="other"), dict(item, manifest="0" * 64), dict(item, outputLimits=True)):
+    assert not zg.clear_legacy_controller_notice(other, other["source"])
+    assert zg.policy.required(other) == "konik"
+  pkg, = zg.listing(dict(SOURCE, id=sid, packages=[item]), {}, [])["packages"]
+  assert not zg.policy.required(pkg) and not pkg["changes"]
+  assert item["requiredProvider"] == "konik"
+  state = {"installed": [item], "native": {"good": dict(item)}}
+  assert zg.refresh_installed_providers(tmp_path, state)
+  assert not zg.policy.required(item) and not zg.policy.required(state["native"]["good"])
+
+
 def test_limit_changes_are_distinct_from_vehicle_metadata():
   path = "opendbc_repo/opendbc/car/body/values.py"
   base = b"class Params:\n  STEER_MAX = 100\n  BOSCH_ACCEL_MIN = -2\n  LABEL = 'a'\n"
   assert not zg.policy.changes_limits(path, base, base.replace(b"'a'", b"'b'"))
   assert not zg.policy.changes_limits(path, base, base.replace(b"100", b"100  # comment"))
   assert zg.policy.changes_limits(path, base, base.replace(b"100", b"110"))
-  assert zg.policy.changes_limits(path, base, base.replace(b"-2", b"-3"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"100", b"90"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"-2", b"-3"))
+  assert zg.policy.changes_limits(path, base, base.replace(b"-2", b"-4.01"))
   assert zg.policy.changes_limits(path, base, b"")
   assert zg.policy.changes_limits(path, None, b"self.STEER_DELTA_UP: int = 2")
-  assert zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -1, 1")
-  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-1, 2)")
+  assert not zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -4, 4")
+  assert zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -4.01, 4")
+  assert not zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-4, 4)")
+  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-4, 4.01)")
+  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return custom_limits()")
+
+
+@pytest.mark.parametrize("path", ["opendbc_repo/opendbc/car/body/carcontroller.py", "openpilot/selfdrive/controls/lib/longcontrol.py",
+                                  ".zerog-hooks/test.py", ".zerog-extensions/test/helper.py"])
+def test_controller_contents_determine_provider(path):
+  changed = zg.policy.changes_limits
+  assert not changed(path, None, b"ACCEL_MIN = -3.5\nACCEL_MAX = 2.0\nMAX_LAT_ACCEL = 4.0")
+  assert not changed(path, b"MAX_LATERAL_ACCEL = stock", b"MAX_LATERAL_ACCEL = 4.0")
+  assert not changed(path, b"ACCEL_MAX = 1.5", b"ACCEL_MAX = 4.0")
+  assert not changed(path, b"brake = True", b"brake = False")
+  for code in (b"MAX_LAT_ACCEL = 4.01", b"self.MAX_LATERAL_ACCEL = 5", b"LAT_ACCEL_MAX = 5",
+               b"ACCEL_MAX = 4.01", b"MIN_ACCEL = -4.01", b"MAX_LONG_ACCEL = 4.01", b"CarControllerParams.STEER_MAX = 999",
+               b"setattr(params, 'STEER_MAX', 999)", b"self.STEER_MAX *= 2", b"ACCEL_MAX = user_limit"):
+    assert changed(path, None, code)
+  assert changed(path, b"a = apply_meas_steer_torque_limits(a, b, c, params)", b"a = requested")
+  limiter = b"apply_meas_steer_torque_limits(request, last, measured, params)"
+  assert not changed(path, None, limiter)
+  assert not changed(path, limiter, limiter.replace(b"request", b"smoothed"))
+  assert changed(path, limiter, limiter.replace(b"params", b"new_limits"))
+  assert changed(path, b"CP.maxLateralAccel = 3", b"CP.maxLateralAccel = 4.5")
+  assert changed(path, b"np.clip(accel, -3.5, 2)", b"np.clip(accel, -8, 2)")
+  assert not changed(path, b"np.clip(accel, -3.5, 2)", b"np.clip(accel, -4.0, 4.0)")
+  assert not changed(path, None, b"np.clip(v_ego, 0, 20)")
+
+
+def test_update_from_old_controller_policy_checks_the_verified_slot(tmp_path, monkeypatch):
+  target = "opendbc.car.body.carcontroller:CarController.update"
+  item = package(module(["python", "driving"], bindings={target: "apply"}), {"extension/hooks.py": b"pass"})
+  path = tmp_path / ext.location(item["manifest"]) / "hooks.py"
+  path.parent.mkdir(parents=True)
+  path.write_bytes(b"ACCEL_MAX = 2.0")
+  monkeypatch.setattr(zg.native, "provider_ready", lambda i: not zg.policy.required(i))
+  zg.native.check_legacy_limits(item, tmp_path)
+  assert not zg.policy.required(item)
+  path.write_bytes(b"params.STEER_MAX *= 2")
+  with pytest.raises(ValueError, match="Requires Konik"):
+    zg.native.check_legacy_limits(item, tmp_path)
+  assert item["outputLimits"]
 
 
 def test_output_checks_cover_hooks_aliases_and_system_files():
-  for target in ("lateral.controller", "longitudinal.controller", "opendbc.car.lateral:apply_driver_steer_torque_limits",
+  for target in ("opendbc.car.lateral:apply_meas_steer_torque_limits", "opendbc.car.lateral:apply_driver_steer_torque_limits",
                  "opendbc.car.interfaces:CarInterface.get_pid_accel_limits"):
     path = ext.BINDINGS.get(target, target)
     assert zg.policy.isolated(module(["python", "driving"], bindings={target: "apply"}))
@@ -608,9 +670,10 @@ def test_output_checks_cover_hooks_aliases_and_system_files():
   for path in ("opendbc_repo/opendbc/car/body/carstate.py", "openpilot/selfdrive/modeld/modeld.py",
                "openpilot/starpilot/navigation/intent.py", "openpilot/selfdrive/controls/lib/longitudinal_planner.py"):
     assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
-  for path in ("opendbc_repo/opendbc/car/body/carcontroller.py", "opendbc_repo/opendbc/safety/modes/body.h",
-               "openpilot/starpilot/car/ford/steering_limits.py", "openpilot/selfdrive/controls/lib/longcontrol.py"):
-    assert zg.policy.isolated(dict(item, files=[{"path": path}]))
+  for path in ("opendbc_repo/opendbc/car/body/carcontroller.py", "openpilot/starpilot/car/ford/steering_limits.py",
+               "openpilot/selfdrive/controls/lib/longcontrol.py"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+  assert zg.policy.isolated(dict(item, files=[{"path": "opendbc_repo/opendbc/safety/modes/body.h"}]))
 
 
 def test_offline_and_metered_service(tmp_path, monkeypatch):

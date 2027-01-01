@@ -518,6 +518,7 @@ def parse_catalog(source, index):
           pkg["categories"] = known
   contacts, issues = index.get("discord"), index.get("issues")
   for pkg in packages:
+    clear_legacy_controller_notice(pkg, source.get("id"))
     username = contacts.get(pkg["id"]) if isinstance(contacts, dict) else None
     if isinstance(username, str) and re.fullmatch(DISCORD, username):
       pkg["discord"] = username
@@ -730,6 +731,18 @@ def confirm_release(payload, item, local):
 PROVIDER_NOTICE = "Requires Konik instead of comma connect"
 
 
+# This catalog repeated the old controller-hook rule as a provider dependency.
+# Match the original source and complete manifest, including every file digest.
+def clear_legacy_controller_notice(item, source_id):
+  if (source_id != "a3aaf5f99785dfb218a6" or item.get("manifest") != "426323a44b96c6414043304832414c4cb50b70e15653dd6fa986564578b72899"
+      or not item.get("requiredProvider") or policy.isolated(item)):
+    return False
+  del item["requiredProvider"]
+  item["changes"] = [c for c in item["changes"] if c != PROVIDER_NOTICE]
+  item["notes"] = item.get("notes", "").replace("Requires Konik in Data & Connections because it hooks CarController.update. ", "")
+  return True
+
+
 def clear_inferred_provider(item, source):
   # Older listings copied an inferred requirement into the install record. Only
   # the original catalog entry can distinguish it from an author's requirement.
@@ -747,9 +760,12 @@ def clear_inferred_provider(item, source):
 def refresh_installed_providers(root, state):
   good = state.get("native", {}).get("good")
   items = [*state["installed"], *(native.members(good) if good else [])]
+  changed = False
+  for item in items:
+    changed |= clear_legacy_controller_notice(item, item.get("source"))
   pending = [i for i in items if i.get("requiredProvider") and PROVIDER_NOTICE in i.get("changes", ()) and not policy.isolated(i)]
   if not pending:
-    return False
+    return changed
   # Use only the local cache. A missing, corrupt or newer catalog proves nothing.
   sources, _, _ = featured.load(root, {})
   for key in state["sources"]:
@@ -760,7 +776,6 @@ def refresh_installed_providers(root, state):
       sources[source["id"]] = source
     except featured.ERRORS:
       continue
-  changed = False
   for item in pending:
     if source := sources.get(item["source"]):
       try:
@@ -781,6 +796,7 @@ def listing(source, bundled, entries):
   pins = trust.pins() if any(pkg["kind"] == "Source" for pkg in packages.values()) else ()
   visible = []
   for pkg in packages.values():
+    clear_legacy_controller_notice(pkg, sid)  # Previously cached manual source
     pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
     item = dict(pkg, source=sid, commit=pkg.get("commit", source["commit"]))
     pkg["trusted"] = bool(trust.approval(item, entries))

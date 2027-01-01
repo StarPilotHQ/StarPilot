@@ -81,8 +81,11 @@ class TestSystemPackage(TestCase):
 
     self.enterContext(mock.patch.object(provider, "root_path", return_value=self.dir))
     cloud = self.enterContext(mock.patch.object(provider, "configuration", return_value={"active": "comma", "selected": "comma"}))
-    old = stage(b"NAME = 'Updated'\n")
+    old = stage(b"NAME = 'Updated'\nACCEL_MIN = -4.0\nACCEL_MAX = 4.0\nMAX_LAT_ACCEL = 4.0\n")
     self.assertFalse(native.policy.required(old))
+    for change in (b"MAX_LAT_ACCEL = 4.1", b"ACCEL_MIN = -4.01", b"ACCEL_MAX = 4.01"):
+      with self.assertRaisesRegex(ValueError, "Requires Konik"):
+        stage(change + b"\n")
     with self.assertRaisesRegex(ValueError, "Requires Konik"):
       stage(b"STEER_MAX = 100\n")
     self.assertTrue((self.root / "ports" / old["slot"]).is_dir())

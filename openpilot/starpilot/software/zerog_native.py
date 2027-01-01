@@ -482,6 +482,16 @@ def merge_file(repo, work, name, base, current, incoming, conflict):
     raise ValueError(conflict) from None
 
 
+def runtime_path(package, rule, name):
+  if rule.get("extension") and name.startswith("extension/"):
+    return extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
+  if rule.get("hooks"):
+    return zerog_hooks.location(package["manifest"])
+  if rule.get("radar"):
+    return zerog_radar.location(package["manifest"]) + "/" + name
+  return name
+
+
 class _Build:
   """Resolve all contributions against one release, then publish a single verified slot."""
 
@@ -538,13 +548,8 @@ class _Build:
       for entry in package["files"]:
         name = entry["path"]
         if not name.startswith("pictures/"):
-          if rule.get("extension") and name.startswith("extension/"):
-            name = extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
-          elif rule.get("hooks"):
-            name = zerog_hooks.location(package["manifest"])
-          elif rule.get("radar"):
-            name = zerog_radar.location(package["manifest"]) + "/" + name
-          else:
+          name = runtime_path(package, rule, name)
+          if name == entry["path"]:
             require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
                     "Unsupported native file")
           self.files.setdefault(name, []).append((package, entry))
@@ -809,6 +814,8 @@ def prepared_items(state, target):
   items = copy.deepcopy(members(current))
   for package in items:
     package.update(slot=prepared["slot"], tree=prepared["tree"])
+    if package["manifest"] in prepared.get("outputLimits", ()):
+      package["outputLimits"] = True
     if skipped := prepared.get("skippedHooks", {}).get(package["manifest"]):
       package["skippedHooks"] = skipped
     else:
@@ -872,6 +879,7 @@ def prepare_update(repo, target, parked, progress, *, root=ROOT):
     raise
   require(parked() and state == read_state(root), "ZeroG: Module settings or parked state changed. Retry the update.")
   meta["prepared"] = {"slot": items[0]["slot"], "previous": current["slot"], "tree": items[0]["tree"], "target": target}
+  meta["prepared"]["outputLimits"] = [i["manifest"] for i in items if i.get("outputLimits")]
   if skipped := {i["manifest"]: i["skippedHooks"] for i in items if i.get("skippedHooks")}:
     meta["prepared"]["skippedHooks"] = skipped
   require(prepared_items(state, target) == items, "ZeroG: Inconsistent module build. Update stopped.")
@@ -898,6 +906,24 @@ def restore_layers(state):
     if (item["source"], item["id"]) in broken:
       item["enabled"] = False
   state["active"] = resolve(state["installed"])
+
+
+def check_legacy_limits(item, slot):
+  # An older updater built this verified slot before controller edits were
+  # inspected individually. Check once on the handoff to the new release.
+  for package in members(item):
+    rule = package.get("port")
+    if not rule or policy.required(package):
+      continue
+    for entry in package["files"]:
+      name = runtime_path(package, rule, entry["path"])
+      if not name.endswith(".py") or not name.startswith(policy.LIMIT_PATHS):
+        continue
+      original = compat.REPO / name
+      if policy.changes_limits(name, original.read_bytes() if original.is_file() else None, (slot / name).read_bytes()):
+        package["outputLimits"] = True
+        require(provider_ready(package), PROVIDER_MESSAGE)
+        break
 
 
 def activate(root):
@@ -927,6 +953,7 @@ def activate(root):
     return None
   try:
     require(not meta.get("trial"), "The previous start did not finish")
+    legacy_update = False
     if meta.get("prepared"):
       target = compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip()
       if needs_update(state, target):
@@ -934,8 +961,10 @@ def activate(root):
         for old, new in zip(members(item), replacements, strict=True):
           state["installed"][state["installed"].index(old)] = new
         item = selected(state)
-        meta.pop("prepared")
+        legacy_update = "outputLimits" not in meta.pop("prepared")
     slot = check_slot(root, item)
+    if legacy_update:
+      check_legacy_limits(item, slot)
     if not good or item["slot"] != good["slot"]:
       meta.update(trial=item["slot"], message="Checking the new ZeroG build on this start.")
       write_state(root, state)

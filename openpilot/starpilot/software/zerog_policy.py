@@ -34,42 +34,102 @@ def review(path, original, proposed):
     raise ValueError(RESTRICTED)
 
 
-# Controllers and safety firmware can replace final output checks. Shared vehicle
-# definitions also contain unrelated data, so compare just the limit definitions.
+# Classify authority changes while staging the verified payload, never on the driving loop.
 VEHICLE_CODE = ("opendbc_repo/opendbc/car/", "openpilot/starpilot/car/", "openpilot/selfdrive/car/",
                 "openpilot/starpilot/lateral/", "openpilot/starpilot/longitudinal/", "openpilot/selfdrive/controls/")
-LIMIT_NAME = re.compile(r"(?:[a-z0-9_]*_)?(?:steer_(?:max|delta_up|delta_down|driver_.*)|(?:steer_)?torque_(?:max|min)|" +
-                        r"(?:max|min)_(?:steer|steer_torque|torque|accel)|accel_(?:max|min)|(?:steering|torque|accel)_limits)(?:_.*)?$", re.I)
+LIMIT_PATHS = (*VEHICLE_CODE, ".zerog-hooks/", ".zerog-extensions/")
+LIMIT_NAME = re.compile(
+  r"(?:[a-z0-9]+_)*(?:(?P<accel>(?:max|min)_(?:(?:lat(?:eral)?|long(?:itudinal)?)_)?accel|accel_(?:max|min)|accel_limits)|" +
+  r"(?P<torque>steer_max|(?:steer_)?torque_max|max_(?:steer|steer_torque|torque))|" +
+  r"steer_(?:delta_up|delta_down|driver_.*)|(?:steer_)?torque_min|min_torque|(?:steering|torque)_limits)(?:_.*)?$", re.I)
 LIMIT_FUNCTIONS = {"get_pid_accel_limits", "apply_driver_steer_torque_limits", "apply_meas_steer_torque_limits"}
-
-
-def output_limits(path):
-  if path.startswith(("opendbc_repo/opendbc/safety/", "panda/")):
-    return True
-  if not path.startswith(VEHICLE_CODE):
-    return False
-  return (path.startswith("openpilot/selfdrive/controls/lib/latcontrol") or
-          path.endswith(("/controlsd.py", "/longcontrol.py", "/lateral_controller_factory.py", "carcontroller.py",
-                         "/starpilot_controller.py", "/lateral_controller.py", "/longitudinal_controller.py", "/lateral.py",
-                         "steering_limits.py", "torque_limits.py", "accel_limits.py", "longitudinal_limits.py", "/aol_policy.h")))
+# Provider policy only. Vehicle command limits are set separately.
+ACCEL_BOUND = 4.0  # m/s², either direction on either axis
 
 
 def changes_limits(path, original, proposed):
-  if not path.startswith(VEHICLE_CODE) or not path.endswith(".py") or original == proposed:
+  if not path.endswith(".py") or original == proposed or not path.startswith(LIMIT_PATHS):
     return False
   import ast
+
+  def number(node):
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+      return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and (value := number(node.operand)) is not None:
+      return -value
+    return None
+
+  def bound(n):
+    return number(n.value if isinstance(n, (ast.Assign, ast.AnnAssign)) else n)
+
+  def bounded_accel(node):
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+      node = node.value
+    if isinstance(node, (ast.Tuple, ast.List)):
+      return bool(node.elts) and all(bounded_accel(v) for v in node.elts)
+    value = number(node)
+    return value is not None and abs(value) <= ACCEL_BOUND
+
+  def limit_key(name):
+    # CarParams uses camelCase while controller constants use underscores.
+    key = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    return key if LIMIT_NAME.fullmatch(key) else None
 
   def definitions(data):
     for node in ast.walk(ast.parse(data or b"")):
       if isinstance(node, ast.FunctionDef) and node.name in LIMIT_FUNCTIONS:
-        yield ast.dump(node)
+        yield node.name, node
       elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if any(LIMIT_NAME.fullmatch(t.id if isinstance(t, ast.Name) else t.attr) for target in targets
-               for t in ast.walk(target) if isinstance(t, (ast.Name, ast.Attribute)) and isinstance(t.ctx, ast.Store)):
-          yield ast.dump(node)
+        for target in targets:
+          for t in ast.walk(target):
+            if isinstance(t, (ast.Name, ast.Attribute)) and isinstance(t.ctx, ast.Store):
+              name = t.id if isinstance(t, ast.Name) else t.attr
+              if key := limit_key(name):
+                yield key, node
+      elif isinstance(node, ast.Call):
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name in LIMIT_FUNCTIONS:
+          # Changing the requested torque still passes through the same limiter.
+          if name.startswith("apply_") and node.args:
+            node.args = node.args[1:]
+          yield name, node
+        elif name == "setattr" and len(node.args) == 3 and isinstance(node.args[1], ast.Constant):
+          field = node.args[1].value
+          if isinstance(field, str) and (key := limit_key(field)):
+            yield key, node.args[2]
+        elif name in ("clip", "_clip") and len(node.args) == 3:
+          request, low, high = node.args
+          field = getattr(request, "attr", getattr(request, "id", ""))
+          if field in ("accel", "accel_cmd", "apply_torque", "apply_steer", "steer_torque", "lat_accel", "lateral_accel"):
+            # Compare the bounds, independently of the requested value.
+            for side, bound in (("min", low), ("max", high)):
+              yield side + "_" + field.removesuffix("_cmd"), bound
 
-  return list(definitions(original)) != list(definitions(proposed))
+  # Compare each bound with its own release value. Never equate raw steering
+  # torque units with m/s², or treat a removed or unknown limiter as a reduction.
+  previous = {}
+  for key, node in definitions(original):
+    previous.setdefault(key, []).append(node)
+  for key, node in definitions(proposed):
+    old = previous[key].pop(0) if previous.get(key) else None
+    if old and ast.dump(old) == ast.dump(node):
+      continue
+    if old is None and isinstance(node, ast.Call) and key in LIMIT_FUNCTIONS and len(node.args) <= 3 and not node.keywords:
+      continue
+    if key == "get_pid_accel_limits" and isinstance(node, ast.FunctionDef) and len(node.body) == 1:
+      result = node.body[0]
+      if isinstance(result, ast.Return) and isinstance(result.value, ast.Tuple) and len(result.value.elts) == 2 and bounded_accel(result.value):
+        continue
+    match = LIMIT_NAME.fullmatch(key)
+    if match and match.lastgroup == "accel" and bounded_accel(node):
+      continue
+    if match and match.lastgroup == "torque" and old:
+      before, after = bound(old), bound(node)
+      if before is not None and after is not None and 0 <= after <= before:
+        continue
+    return True
+  return any(previous.values())
 
 
 def isolated(item):
@@ -83,9 +143,9 @@ def isolated(item):
   for key in (*port.get("targets", {}), *ext.get("bindings", {}), *(p for paths in ext.get("aliases", {}).values() for p in paths)):
     module, _, method = BINDINGS.get(key, key).partition(":")
     path = ("opendbc_repo/" if module.startswith("opendbc.") else "") + module.replace(".", "/") + ".py"
-    if output_limits(path) or (path.startswith(VEHICLE_CODE) and method.partition("@")[0].split(".")[-1] in LIMIT_FUNCTIONS):
+    if path.startswith(VEHICLE_CODE) and method.partition("@")[0].split(".")[-1] in LIMIT_FUNCTIONS:
       return True
-  return any(output_limits(f["path"]) for f in item.get("files", ()))
+  return any(f["path"].startswith(("opendbc_repo/opendbc/safety/", "panda/")) for f in item.get("files", ()))
 
 
 def required(item):
