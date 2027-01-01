@@ -15,7 +15,9 @@ class TestNativePorts(TestCase):
     self.addCleanup(tmp.cleanup)
     self.root = Path(tmp.name)
     self.source = zg.load_catalog(self.root, "default")
-    self.port = dict(zg.lookup(self.source["packages"], "dodge-intrepid"), source=self.source["id"], kind="Port", assets={},
+    manifest = json.loads((Path(__file__).parent / "fixtures/legacy_port.json").read_bytes())
+    self.legacy = zg.package(self.source, manifest, declaration=False)
+    self.port = dict(self.legacy, source=self.source["id"], kind="Port", assets={},
                      commit=self.source["commit"], enabled=True, pictures=[])
     self.rule = native.approval(self.port)
     self.port["tree"] = self.rule["opendbc"]
@@ -153,8 +155,23 @@ class TestNativePorts(TestCase):
     with self.assertRaisesRegex(zg.Invalid, "changed"):
       trust.compile_catalog([second], fetch)
 
+  def test_retired_port_stays_approved_for_existing_installs_only(self):
+    entries = trust.pins()
+    self.assertTrue(trust.approval(self.port, entries)["retired"])
+    cached = dict(self.source, packages=[self.legacy])
+    self.assertEqual(zg.listing(cached, {}, entries)["packages"], [])
+    self.assertEqual(zg.listing(cached, {}, [])["packages"], [])
+    entries[0]["packages"] = {self.port["id"]: trust.approval(self.port, entries)}
+    self.assertEqual(trust.compile_catalog(entries, mock.Mock(side_effect=AssertionError)), {})
+    item, _ = self.slot("installed")
+    self.save(item, {"good": item})
+    page = zg.manage(None, lambda: True, lambda: None, self.root)
+    self.assertTrue(page["installed"][0]["enabled"])
+    self.assertNotIn(item["id"], [pkg["id"] for source in page["sources"] for pkg in source["packages"]])
+
   def test_port_data_never_grants_itself_native_access(self):
     source = copy.deepcopy(self.source)
+    source["packages"].append(self.legacy)
     source["id"] = "not-the-approved-source"
     default = self.root / "default.json"
     default.write_bytes(zg.encode({source["id"]: source}))
@@ -217,7 +234,13 @@ class TestNativePorts(TestCase):
     sha = zg.digest(zg.encode(stale))
     (self.root / (sha + ".json")).write_bytes(zg.encode(stale))
     native.write_state(self.root, {"sources": [sha], "installed": [], "active": {}})
-    source, = zg.manage(None, lambda: True, lambda: None, self.root)["sources"]
+    # Simulate the release in which this port was still listed.
+    entries = trust.pins()
+    trust.approval(self.port, entries).pop("retired")
+    default = self.root / "default.json"
+    default.write_bytes(zg.encode({src["id"]: dict(src, packages=[self.legacy])}))
+    with mock.patch.object(trust, "DEFAULT", default), mock.patch.object(trust, "pins", return_value=entries):
+      source, = zg.manage(None, lambda: True, lambda: None, self.root)["sources"]
     self.assertFalse(zg.lookup(source["packages"], "mine")["trusted"])
     port = zg.lookup(source["packages"], "dodge-intrepid")
     self.assertEqual(port["kind"], "Port")

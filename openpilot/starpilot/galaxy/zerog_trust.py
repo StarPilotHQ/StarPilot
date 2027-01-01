@@ -53,6 +53,10 @@ def compile_catalog(entries, get, *, online=False):
   from openpilot.starpilot.galaxy import zerog as zg
   result = {}
   for row in entries:
+    # Keep exact native approvals for installed ports, even after they leave Browse.
+    row = dict(row, packages={k: v for k, v in row["packages"].items() if not v.get("retired")})
+    if not row["packages"]:
+      continue
     host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
     sid = key(host, project, branch)
     zg.require(branch and sid not in result and re.fullmatch(zg.REV, row["commit"]), "Duplicate source or invalid pin")

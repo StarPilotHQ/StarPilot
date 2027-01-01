@@ -756,17 +756,22 @@ def listing(source, bundled, entries):
   if curated and curated is not source:
     for pkg in curated["packages"]:
       packages[pkg["id"]] = dict(pkg, commit=curated["commit"])
+  pins = trust.pins() if any(pkg["kind"] == "Source" for pkg in packages.values()) else ()
+  visible = []
   for pkg in packages.values():
     pkg.setdefault("channel", "beta" if "-" in pkg["version"] or source["branch"] == "beta" else "stable")
     item = dict(pkg, source=sid, commit=pkg.get("commit", source["commit"]))
     pkg["trusted"] = bool(trust.approval(item, entries))
     # Catalog approval can list a port, but only this release can grant native access.
-    pin = trust.approval(item) if pkg["kind"] == "Source" and pkg["trusted"] else None
-    if pin and pin.get("native"):
+    pin = trust.approval(item, pins) if pkg["kind"] == "Source" else None
+    if pin and pin.get("retired"):  # A cached catalog may still include an old port.
+      continue
+    visible.append(pkg)
+    if pkg["trusted"] and pin and pin.get("native"):
       pkg.update(kind="Port", changes=["Native vehicle software", "Restart required", "Uses StarPilot Panda firmware"])
       if pin["native"]["dashcam"]:
         pkg["changes"].append("Dashcam Mode only")
-  return dict(source, packages=list(packages.values()))
+  return dict(source, packages=visible)
 
 
 def check_inputs(item):

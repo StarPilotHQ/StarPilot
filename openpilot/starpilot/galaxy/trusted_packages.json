@@ -22,7 +22,8 @@
             }
           }
         },
-        "experimental": false
+        "experimental": false,
+        "retired": true
       },
       "sad-trombone": {
         "version": "1.0.2",

@@ -433,7 +433,7 @@ class TestZeroG(TestCase):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
     self.assertEqual(packages["starboard"]["kind"], "Theme")
     self.assertEqual(packages["sad-trombone"]["kind"], "Sound")
-    self.assertEqual(packages["dodge-intrepid"]["kind"], "Port")
+    self.assertNotIn("dodge-intrepid", packages)
 
   def test_watch_does_not_install_source(self):
     with mock.patch.object(zg.compat, "local_reader", return_value=lambda *args: ""):
