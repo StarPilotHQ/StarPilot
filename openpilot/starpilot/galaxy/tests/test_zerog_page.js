@@ -11,6 +11,16 @@ function page() {
   return vm
 }
 
+test("Framework requirements gate installation independently of vehicle matching", () => {
+  const vm = page()
+  const pkg = { vehicles: [], minZeroG: "1.10.0", needsZeroGUpdate: true }
+  assert.equal(vm.available(pkg), true)
+  assert.equal(vm.installable(pkg), false)
+  assert.equal(vm.installable({ ...pkg, needsZeroGUpdate: false }), true)
+  assert.equal(vm.installable({ vehicles: ["another car"] }), false)
+  assert.equal(vm.installable({ vehicles: [] }), true)
+})
+
 test("Module support uses the source host and repo, never an author-supplied URL", () => {
   const vm = page()
   const source = vm.state.sources[0]

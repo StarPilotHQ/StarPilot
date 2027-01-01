@@ -5,13 +5,28 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 18
+FORMAT = 19
 CATEGORIES = ("Themes", "Sounds", "Widgets", "Vehicle Specific", "Driving", "Models", "Navigation", "Hardware",
               "Connectivity", "Utilities", "System", "Developer Tools")
 DRIVE_EVENTS = ("aol_engage", "aol_disengage", "longitudinal_engage", "longitudinal_disengage",
                 "lead_departure", "green_light", "stop_confirmed", "slc_confirmed", "slc_confirmation_requested",
                 "slc_detected", "lead_acquired", "lead_lost")
 REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
+
+
+def framework_version(api):
+  # Earlier updaters require every entry in zerog_api.json to be an integer.
+  parts = [api.get(key) for key in ("VersionMajor", "VersionMinor", "VersionPatch")]
+  if all(type(n) is int and n >= 0 for n in parts):
+    return ".".join(map(str, parts))
+  return None
+
+
+def needs_update(item, version):
+  minimum = item.get("minZeroG")
+  if not isinstance(minimum, str):
+    return False
+  return not version or tuple(map(int, version.split("."))) < tuple(map(int, minimum.split(".")))
 
 
 def spec(item):

@@ -34,12 +34,70 @@ def test_minimum_zerog_level(repo):
   assert api["Level"] == plan.FORMAT
   index = zg.decode(repo.data["zerog.json"])
   item = zg.lookup(index["modules"], "test")
-  for level in (False, 0, "18", plan.FORMAT + 1):
-    with pytest.raises(zg.Invalid, match="ZeroG level"):
+  assert repo.state["zeroGVersion"] == plan.framework_version(api)
+  assert plan.framework_version({}) is None
+  for level in (False, 0, "18", "v1.0.0", "1.2", "1.0.0-beta", "01.0.0", None, 19):
+    with pytest.raises(zg.Invalid, match="ZeroG version"):
       zg.package({}, dict(item, minZeroG=level))
-  item["minZeroG"] = plan.FORMAT
+  item["minZeroG"] = 18
   with pytest.raises(zg.Invalid, match="Regenerate"):
     zg.parse_catalog(dict(repo.state["sources"][-1]), index)
+
+
+def test_framework_version_is_independent_of_package_and_catalog(repo, monkeypatch):
+  monkeypatch.setattr(zg, "ZEROG_VERSION", "1.9.10")
+  index = zg.decode(repo.data["zerog.json"])
+  theme = zg.lookup(index["modules"], "test")
+  theme["minZeroG"] = "1.10.0"
+  with pytest.raises(zg.Invalid, match="Regenerate"):
+    zg.parse_catalog(dict(repo.state["sources"][-1]), dict(index, format=18))
+  index["modules"].remove(theme)
+  index["editions"] = [{"format": 19, "modules": [theme]}]
+  repo.data["zerog.json"] = zg.encode(index)
+  repo.run_action("refresh", source=repo.source)
+  listing = zg.lookup(repo.state["sources"][-1]["packages"], "test")
+  assert listing["needsZeroGUpdate"] and listing["version"] == "1.0.0"
+  module = {"source": repo.source, "id": "test"}
+  for action, args in (("plan", {"requests": [module]}), ("install", module)):
+    with pytest.raises(zg.Invalid, match=r"v1\.10\.0.*v1\.9\.10.*Update StarPilot"):
+      repo.run_action(action, **args)
+  repo.run_action("install", source=repo.source, id="vehicle")
+  monkeypatch.setattr(zg, "ZEROG_VERSION", "1.10.0")
+  repo.run_action("install", **module)
+  assert zg.lookup(repo.state["installed"], "test")["minZeroG"] == "1.10.0"
+  repo.run_action("disable", **module)
+  monkeypatch.setattr(zg, "ZEROG_VERSION", "1.9.11")
+  with pytest.raises(zg.Invalid, match="Update StarPilot"):
+    repo.run_action("enable", **module)
+  monkeypatch.setattr(zg, "ZEROG_VERSION", "1.10.1")
+  repo.run_action("enable", **module)
+
+
+def test_framework_update_target(repo):
+  index = zg.decode(repo.data["zerog.json"])
+  item = zg.lookup(index["modules"], "test")
+  item["minZeroG"] = zg.ZEROG_VERSION
+  repo.data["zerog.json"] = zg.encode(dict(index, format=19))
+  repo.run_action("refresh", source=repo.source)
+  repo.run_action("install", source=repo.source, id="test")
+  api = {"Theme": 1, "Level": 19}
+
+  def git(command, *args):
+    if command == "rev-parse":
+      return "a" * 40
+    if command == "ls-tree":
+      return "100644 blob 123" if args[-1] == zg.compat.API else ""
+    assert command == "show" and args[-1].endswith(":" + zg.compat.API)
+    return json.dumps(api)
+
+  for fields in ({}, {"VersionMajor": 0, "VersionMinor": 99, "VersionPatch": 99}):
+    api.update(fields)
+    with pytest.raises(ValueError, match="incompatible"):
+      zg.compat.check_revision(git, "HEAD", repo.root)
+    assert f"ZeroG v{zg.ZEROG_VERSION}" in (repo.root / "blocked.json").read_text()
+  api.update(VersionMajor=2, VersionMinor=0, VersionPatch=0)
+  zg.compat.check_revision(git, "HEAD", repo.root)
+  assert not (repo.root / "blocked.json").exists()
 
 
 def test_edition_and_transaction(repo):
@@ -54,7 +112,7 @@ def test_edition_and_transaction(repo):
   repo.run_action("refresh", source=repo.source)
   assert repo.state["sources"][-1]["unsupported"] == 1
   assert repo.state["sources"][-1]["nextLevel"] == repo.state["zeroGLevel"] + 1
-  with pytest.raises(zg.Invalid, match=f"ZeroG level {plan.FORMAT + 1}.*Update StarPilot"):
+  with pytest.raises(zg.Invalid, match="newer ZeroG.*Update StarPilot"):
     zg.parse_catalog({}, dict(index, format=plan.FORMAT + 1))
   requests = [{"source": repo.source, "id": "test"}]
   previous = (repo.root / "state.json").read_bytes()

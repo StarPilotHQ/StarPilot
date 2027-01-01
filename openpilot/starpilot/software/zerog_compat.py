@@ -182,9 +182,12 @@ def check_revision(git, target, root=None):
   from openpilot.starpilot.galaxy import zerog_trust as trust
   from openpilot.starpilot.software import zerog_policy as policy
   conflicts = []
+  target_version = zerog_plan.framework_version(api)
   for item in enabled:
-    if item.get("minZeroG", 1) >= 18 and api.get("Level", 0) < item["minZeroG"]:
-      reason, paths = f'This module needs ZeroG level {item["minZeroG"]}', []
+    if zerog_plan.needs_update(item, target_version):
+      reason, paths = f'This module needs ZeroG v{item["minZeroG"]} or later', []
+    elif item.get("minZeroG") == 18 and api.get("Level", 0) < 18:
+      reason, paths = "This module needs a newer ZeroG", []
     elif api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
     elif zerog_plan.advanced(item) and api.get("Studio") != 1:

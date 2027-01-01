@@ -158,7 +158,7 @@ export const ZeroGPage = {
     currentSource() { return this.sourceById.get(this.current?.source) },
     queuedKeys() { return new Set(this.queue.map(item => this.key(item))) },
     eligibleUpdates() {
-      return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.available(p) && !p.providerRevision)
+      return this.updates.filter(p => this.installed(p)?.enabled && p.kind !== "Source" && this.installable(p) && !p.providerRevision)
     },
     isolated() {
       const ids = new Set((this.state.isolate || []).map(pair => pair.join("/")))
@@ -252,6 +252,7 @@ export const ZeroGPage = {
       return item && (item.version !== p.version || (this.sourceById.get(p.source)?.host === "local" && item.manifest !== p.manifest))
     },
     available(p) { return !p.vehicles.length || p.vehicles.includes(this.state.vehicle) },
+    installable(p) { return !p.needsZeroGUpdate && this.available(p) },
     reconnect(source) {
       this.open("Sources")
       this.host = source.host
@@ -554,7 +555,7 @@ export const ZeroGPage = {
   template: `
     <section class="zg">
       <header v-if="!settingsOnly" class="zg-head">
-        <div class="zg-brand"><i aria-hidden="true" class="bi bi-layers"></i><h1>ZeroG</h1></div>
+        <div class="zg-brand"><i aria-hidden="true" class="bi bi-layers"></i><h1>ZeroG</h1><small v-if="state.zeroGVersion" class="gx-note">v{{state.zeroGVersion}}</small></div>
         <button class="gx-btn gx-btn--tonal" @click="open('Sources')"><i aria-hidden="true" class="bi bi-plus-lg"></i> Add source</button>
       </header>
       <nav v-if="!settingsOnly" class="zg-tabs" aria-label="ZeroG">
@@ -617,7 +618,7 @@ export const ZeroGPage = {
         </div>
         <form class="zg-panel" @submit.prevent="find">
           <h2>Add a source</h2>
-          <p v-if="state.zeroGLevel" class="gx-note">ZeroG level {{state.zeroGLevel}} · StarPilot {{state.starpilotVersion}}</p>
+          <p v-if="state.zeroGVersion" class="gx-note">ZeroG v{{state.zeroGVersion}} · StarPilot {{state.starpilotVersion}}</p>
           <div class="zg-row"><button v-for="item in ['github','gitlab']" :key="item" type="button" class="gx-btn" :class="{'gx-btn--tonal':host!==item}" :aria-pressed="host===item" @click="if(host!==item) privateRepo=false;host=item"><i aria-hidden="true" class="bi" :class="'bi-'+item"></i>{{item==='github'?'GitHub':'GitLab'}}</button></div>
           <label>Username, repo, package link or collection<input required maxlength="32768" v-model="refText" class="gx-field" placeholder="firestar5683/ZeroG" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label v-if="state.local"><input type="checkbox" v-model="privateRepo"> Private repository</label>
@@ -638,7 +639,7 @@ export const ZeroGPage = {
         <div v-for="s in state.sources" :key="s.id" class="zg-panel">
           <h3 v-if="s.host==='local'">Development upload</h3>
           <h3 v-else><i aria-hidden="true" class="bi" :class="'bi-'+s.host"></i> {{s.name}}</h3><p>{{s.host==='local'?'On this device':s.host+'.com/'+s.project}} · {{s.branch}} · {{s.commit.slice(0,8)}} · {{s.packages.length}} packages</p>
-          <p v-if="s.unsupported">{{s.unsupported}} {{s.unsupported === 1 ? 'package needs' : 'packages need'}} {{s.nextLevel ? 'ZeroG level ' + s.nextLevel + ' or later' : 'a newer ZeroG'}}. Update StarPilot, then check this source again.</p>
+          <p v-if="s.unsupported">{{s.unsupported}} {{s.unsupported === 1 ? 'package needs' : 'packages need'}} a newer ZeroG. Update StarPilot, then check this source again.</p>
           <p v-if="s.private"><i class="bi bi-lock" aria-hidden="true"></i> Private · {{s.connected ? 'Connected for this session' : 'Reconnect to download updates'}}</p>
           <div class="zg-row">
           <button v-if="s.private && state.local" class="gx-btn gx-btn--tonal" :disabled="locked" @click="reconnect(s)">{{s.connected?'Replace token':'Reconnect'}}</button>
@@ -657,9 +658,9 @@ export const ZeroGPage = {
         <article class="zg-panel zg-detail">
           <div class="zg-head zg-wrap">
             <h2>{{current.name}}</h2>
-            <button v-if="currentSource?.private && !currentSource.connected && state.local && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
-            <button v-else-if="current.kind !== 'Source' && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked || !available(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
-            <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !available(current)" @click="request('track',current)">Track compatibility</button>
+            <button v-if="!current.needsZeroGUpdate && currentSource?.private && !currentSource.connected && state.local && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked" @click="reconnect(currentSource)">Reconnect to install</button>
+            <button v-else-if="current.kind !== 'Source' && (!installed(current) || updated(current))" class="gx-btn" :disabled="locked || !installable(current)" @click="request('install',current)">{{installed(current)?'Update':'Install'}}</button>
+            <button v-if="current.kind==='Source' && installed(current)?.version !== current.version" class="gx-btn" :disabled="locked || !installable(current)" @click="request('track',current)">Track compatibility</button>
           </div>
           <p>v{{current.version}} · {{current.author}} · {{current.repo}} · {{current.commit.slice(0,8)}}</p>
           <p class="gx-note">{{sourceLabel(current)}} · {{current.id}}</p>
@@ -687,7 +688,10 @@ export const ZeroGPage = {
             <div><small>Activation</small><strong>{{current.kind==='Port' ? 'Restart required' : current.kind==='Source' ? 'Tracking only' : 'No restart'}}</strong></div>
             <div><small>Package</small><strong>{{typeName(current)}} · {{Math.max(1,Math.ceil(current.size/1024))}} KiB</strong></div>
           </div>
-          <span v-if="current.minZeroG">Needs ZeroG level {{current.minZeroG}} or later</span>
+          <GxNotice v-if="current.needsZeroGUpdate" tone="warn" :title="'Requires ZeroG v' + current.minZeroG + ' or later'">
+            You have ZeroG v{{state.zeroGVersion}}. Update StarPilot, then check this source again.
+          </GxNotice>
+          <span v-else-if="typeof current.minZeroG === 'string'">Requires ZeroG v{{current.minZeroG}} or later</span>
           <span v-if="current.testedOn?.length">Author tested on StarPilot {{current.testedOn.join(', ')}}</span>
           <GxNotice v-if="current.requiredProvider && current.kind !== 'Source'" tone="warn" title="Requires Konik">
             New recordings use Konik. Switching back to comma connect disables this module on reboot.
@@ -726,12 +730,12 @@ export const ZeroGPage = {
           <GxNotice v-if="current.kind==='Vehicle'">Dashcam Mode only. Select the vehicle in Vehicle Settings after installing. Return to Auto before uninstalling.</GxNotice>
           <GxNotice v-else-if="current.kind!=='Port' && !available(current)">Vehicle match required.</GxNotice>
           <div class="zg-row zg-wrap">
-            <button v-if="current.kind!=='Source' && !current.providerRevision && (!installed(current) || updated(current)) && available(current)"
+            <button v-if="current.kind!=='Source' && !current.providerRevision && (!installed(current) || updated(current)) && installable(current)"
               class="gx-btn gx-btn--tonal" :disabled="locked" @click="toggleQueue(current)">
               {{queuedKeys.has(key(current)) ? 'Remove from queue' : 'Add to queue'}}
             </button>
             <template v-if="installed(current)">
-              <button class="gx-btn gx-btn--tonal" :disabled="locked" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
+              <button class="gx-btn gx-btn--tonal" :disabled="locked || (!installed(current).enabled && installed(current).needsZeroGUpdate)" @click="request(installed(current).enabled?'disable':'enable', current)">{{installed(current).enabled?'Disable':'Enable'}}</button>
               <button v-if="current.kind==='Port' && (current.trusted || current.port) && installed(current).version===current.version" class="gx-btn gx-btn--tonal" :disabled="locked || state.native?.trial" @click="request('rebuild',current)">{{current.port?.extension ? 'Recheck extension' : current.port?.hooks ? 'Recheck hooks' : current.port?.radar ? 'Recheck radar' : current.port?.system ? 'Rebuild system' : 'Rebuild Panda'}}</button>
               <button class="gx-btn gx-btn--text" :disabled="locked" @click="request('uninstall',current)">Uninstall</button>
             </template>
@@ -832,6 +836,7 @@ export const ZeroGPage = {
               <span class="zg-copy">
                 <span class="zg-name"><strong>{{p.name}}</strong><i v-if="p.trusted" class="bi bi-patch-check zg-good" aria-label="Trusted package" title="Trusted package"></i></span>
                 <small>{{typeName(p)}} · {{p.author}} · v{{p.version}}</small>
+                <small v-if="p.needsZeroGUpdate">Requires ZeroG v{{p.minZeroG}} or later</small>
                 <small v-if="duplicates.has(p.name)" :title="sourceLabel(p) + ' · ' + p.id">{{sourceLabel(p)}}</small>
                 <span class="zg-description">{{p.description}}</span>
                 <small class="zg-usage" v-if="tab==='Browse' && p.activeDevices">{{usageLabel(p)}}</small>
