@@ -34,7 +34,7 @@ const CARDS = {
     card("volumes", "Alert Volumes", "bi-volume-up", ["WarningImmediateVolume", "WarningSoftVolume", "RefuseVolume", "PromptDistractedVolume",
       "PromptVolume", "AolEngageVolume", "AccEngageVolume"], { desc: "Auto starts from a 50% baseline and follows cabin noise." }),
     card("alerts", "Optional Alerts", "bi-bell", ["GreenLightAlert", "LeadDepartingAlert", "LoudBlindspotAlert",
-      "LoudBlindspotAlertWhenDisengaged", "LoudBlindspotAlertMuteAtStandstill"]),
+      "LoudBlindspotAlertWhenDisengaged"]),
     card("pack", "Sound Pack", "bi-music-note-list", ["SoundPack"]),
   ],
   lane_change: [
@@ -67,7 +67,6 @@ const CHILDREN = {
     "SLCAdvanceHigherSeconds", "SLCAdvanceLowerSeconds", "slc:offset:*", "slc_reset"]]],
   // Stop lights and Model stop time stay: conditional mode and takeoffs use them without Enhanced Stops.
   profiles: [["ForceStops", "Off", ["AutoResumeStopSigns", "ForceStopDistanceOffset"]], ["CoastDownhills", "Off", ["DownhillSpeedSurplus"]]],
-  sounds: [["LoudBlindspotAlertWhenDisengaged", "Off", ["LoudBlindspotAlertMuteAtStandstill"]]],
   lane_change: [
     ["lane_change:auto", "Off", ["lane_change:require_cruise", "lane_change:delay", "lane_change:width"]],
     ["lane_change:close_gap", "Off", ["lane_change:close_gap_seconds"]],
