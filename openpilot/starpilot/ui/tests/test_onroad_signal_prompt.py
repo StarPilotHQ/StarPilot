@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.soundd import AudibleAlert, Soundd, sound_list
 from openpilot.starpilot.audio import navigation_chime
 from openpilot.starpilot.audio.navigation_chime import NavigationChimes, PromptPublisher
 from openpilot.starpilot.ui.onroad import OnroadView
+from openpilot.starpilot.ui.onroad_customization import DEFAULT_WIDGET_ORDER, PROFILES, default_document, validate_document
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
@@ -222,3 +223,62 @@ def test_cars_without_sensors_are_told_to_check(route):
     state = road('laneRight')
     renderer.render(replace(state, navigation=replace(state.navigation, check_blind_spot=True)))
   assert [call.args[0] for call in renderer.fonts.draw.call_args_list] == ['MOVE RIGHT - SIGNAL', 'in 80 m - check blind spot']
+
+
+def placed_road(cue, profile='compact', **settings):
+  current = road(cue)
+  document = default_document()
+  document['layouts'][profile]['signal_prompt'].update(settings)
+  return replace(current, customization=validate_document(document))
+
+
+@pytest.mark.parametrize('settings,turn,lane', [({}, True, True), ({'enabled': False}, False, False),
+                                                ({'turns': False}, False, True), ({'lanes': False}, True, False)])
+def test_suggestions_follow_their_switches(settings, turn, lane):
+  assert bool(placed_road('autoLeft', **settings).shown_signal_prompt(Profile.COMPACT)) is turn
+  assert bool(placed_road('laneRight', **settings).shown_signal_prompt(Profile.COMPACT)) is lane
+  assert placed_road('autoLeft', **settings).shown_signal_prompt(Profile.LARGE) is not None
+
+
+@pytest.mark.parametrize('size,box', [('medium', (320, 160)), ('small', (240, 120))])
+def test_card_draws_at_its_saved_place_and_leaves_the_road_usable(size, box):
+  renderer, current = view(), placed_road('autoRight', size=size, x=40, y=50)
+  with patch('openpilot.starpilot.ui.onroad_navigation.rl', Vector2=rl.Vector2, Color=rl.Color, Rectangle=rl.Rectangle) as draw, \
+       patch('openpilot.starpilot.ui.onroad.rl') as placed:
+    renderer.render(current)
+  placed.rl_translatef.assert_called_once_with(40, 50, 0)
+  placed.rl_pop_matrix.assert_called_once()
+  card = draw.draw_rectangle_rounded.call_args.args[0]
+  assert (card.width, card.height) == box
+  draw.draw_rectangle_gradient_v.assert_not_called()
+  assert not current.signal_prompt_covers(Profile.COMPACT)
+  assert road('autoRight').signal_prompt_covers(Profile.COMPACT)
+
+
+def test_large_card_keeps_its_center_when_the_sidebar_closes():
+  renderer, current = view(), placed_road('autoRight', 'large', size='medium')
+  renderer.fonts.profile, renderer._large = Profile.LARGE, Mock()
+  renderer._traffic_presentation, renderer.projection_viewport = (lambda state: state), None
+  with patch('openpilot.starpilot.ui.onroad.render_signal_prompt'), patch('openpilot.starpilot.ui.onroad.rl') as placed:
+    for width in (1860, 2160):
+      renderer.render(replace(current, viewport_width=width))
+  assert [call.args[0] for call in placed.rl_translatef.call_args_list] == [570, 720]
+
+
+def test_saved_layouts_gain_the_full_screen_suggestion_behind_other_widgets():
+  older = default_document()
+  older['widgetOrder'] = {profile: [key for key in DEFAULT_WIDGET_ORDER[profile] if key != 'signal_prompt'] for profile in older['layouts']}
+  for layout in older['layouts'].values():
+    del layout['signal_prompt']
+  result = validate_document(older)
+  for profile, layout in result['layouts'].items():
+    assert layout['signal_prompt'] == PROFILES[profile]['widgets']['signal_prompt']['default']
+    assert layout['signal_prompt']['size'] == 'full' and result['widgetOrder'][profile][0] == 'signal_prompt'
+
+
+@pytest.mark.parametrize('field,bad', [('turns', 1), ('chime', None), ('size', 'huge'), ('x', 400)])
+def test_bad_suggestion_settings_are_rejected(field, bad):
+  document = default_document()
+  document['layouts']['compact']['signal_prompt'][field] = bad
+  with pytest.raises(ValueError):
+    validate_document(document)

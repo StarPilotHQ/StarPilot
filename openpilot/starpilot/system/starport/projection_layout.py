@@ -7,7 +7,7 @@ from pathlib import Path
 from openpilot.starpilot.system.starport.identity import DATA_DIR
 from openpilot.starpilot.system.starport.display_profile import screen_geometry
 from openpilot.starpilot.ui.onroad_customization import (CEM_GAUGE_WIDGET, CLOCK_WIDGET, NOTIFICATION_WIDGET, JETLINK_WIDGET, MODE_WIDGET,
-                                                         SIGNAL_OPACITY, SIGNAL_WIDGET,
+                                                         SIGNAL_OPACITY, SIGNAL_PROMPT_WIDGET, SIGNAL_WIDGET,
                                                          SIGNAL_SCALE_RANGE, SIGNAL_SIZES, UNIDEN_WIDGET, UNIDEN_DISPLAY_FIELDS, scaled_size, uniden_display,
                                                          STOPPED_TIMER_WIDGET, WEATHER_WIDGET, CEM_GAUGE_FRAME, CEM_GAUGE_INSET, MAP_MIN_SIZE, NAV_CARD_SIZE,
                                                          SPEED_ALIGNMENTS, customization_metadata, signal_size, valid_signal_scale, valid_uniden_display,
@@ -80,7 +80,8 @@ def layout_metadata_for_viewport(viewport):
   profile.pop('inputZonePriority', None)
   widgets = profile['widgets']
   widgets.pop(JETLINK_WIDGET)  # Big-screen only for now
-  profile['widgetOrder'] = [key for key in profile['widgetOrder'] if key != JETLINK_WIDGET]
+  widgets.pop(SIGNAL_PROMPT_WIDGET)
+  profile['widgetOrder'] = [key for key in profile['widgetOrder'] if key not in (JETLINK_WIDGET, SIGNAL_PROMPT_WIDGET)]
   for widget in widgets.values():
     for field in ('bounds', 'anchorShift', 'expandable', 'rotateToggle', 'horizonHome'):
       widget.pop(field, None)

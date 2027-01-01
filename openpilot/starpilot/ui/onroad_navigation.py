@@ -83,14 +83,16 @@ def _glass_glow(center, radius, shine):
     draw_circle_gradient_legacy(int(center.x), int(center.y), radius, shine, rl.BLANK)
 
 
-def render_signal_prompt(fonts, nav, metric, width, height):
-  """Draw over the entire road view, including the compact sidebar."""
+def render_signal_prompt(fonts, nav, metric, width, height, *, card=False):
   turn = nav.cue in AUTO_TURNS
   right = nav.signal_side == 'right'
   scale = min(height / 240, width / 480)
   cx, top = width / 2, (height - 240 * scale) / 2
-  rl.draw_rectangle_gradient_v(0, 0, int(width), int(height), rl.Color(28, 19, 52, 222), GLASS)
-  _glass_glow(rl.Vector2(cx, top + 64 * scale), 148 * scale, GLASS_SHINE)
+  if card:
+    rl.draw_rectangle_rounded(rl.Rectangle(0, 0, width, height), .2, 16, rl.Color(28, 19, 52, 235))
+  else:
+    rl.draw_rectangle_gradient_v(0, 0, int(width), int(height), rl.Color(28, 19, 52, 222), GLASS)
+  _glass_glow(rl.Vector2(cx, top + 64 * scale), (64 if card else 148) * scale, GLASS_SHINE)
   inset = 4 * scale
   frame = rl.Rectangle(inset, inset, width - 2 * inset, height - 2 * inset)
   rl.draw_rectangle_rounded_lines_ex(frame, .2, 16, 2 * scale, GLASS_EDGE)

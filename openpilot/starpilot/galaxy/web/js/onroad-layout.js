@@ -523,6 +523,12 @@ export const LayoutWidgetPreview = {
           <path d="M38 48 H78 M67 37 L78 48 L67 59" />
         </g>
       </g>
+      <svg v-else-if="widget.kind === 'signal_prompt'" :width="widget.width" :height="widget.height" viewBox="0 0 480 240">
+        <rect x="4" y="4" width="472" height="232" rx="24" fill="#1c1334" fill-opacity=".92" stroke="#c4aaff" stroke-width="2" :stroke-dasharray="widget.size === 'full' ? '10 8' : undefined" />
+        <path d="M157 128 V101 Q157 58 200 58 H282" fill="none" stroke="white" stroke-width="36" /><path d="M344 58 L276 12 V104 Z" fill="white" />
+        <text x="240" y="174" text-anchor="middle" font-size="38" font-weight="700" fill="white">TURN RIGHT - SIGNAL</text>
+        <text x="240" y="216" text-anchor="middle" font-size="30" font-weight="700" fill="#ded6f4">{{ widget.size === 'full' ? 'Covers the whole screen' : 'in 250 ft' }}</text>
+      </svg>
       <g v-else-if="widget.kind === 'nav_chip'">
         <circle :cx="widget.width / 2" :cy="widget.height / 2" :r="widget.width / 2 - 1" fill="#0c0a16c8" stroke="#c4aaff6e" stroke-width="1.5" />
         <path d="M36 52 V22 M24 33 L36 21 L48 33" fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
@@ -936,6 +942,7 @@ export const OnroadLayoutPage = {
     },
     sizeChoice() {
       const kind = this.selectedWidget?.kind
+      if (kind === 'signal_prompt') return { label: 'Size', options: Object.keys(this.selectedWidget.sizes) }
       if (kind === 'network_signal') return { label: 'Style', options: Object.keys(this.selectedWidget.sizes) }
       return { label: 'Size', options: ['big', 'small'] }
     },
@@ -1856,7 +1863,7 @@ export const OnroadLayoutPage = {
       this.state.notice = ""
     },
     setWidgetToggle(field, value) {
-      const flag = { bluetooth: 'bluetoothToggle', wifiName: 'wifiNameHeight' }[field]
+      const flag = { bluetooth: 'bluetoothToggle', wifiName: 'wifiNameHeight', turns: 'promptToggles', lanes: 'promptToggles', chime: 'promptToggles' }[field]
       if (!this.editable || this.state.drag || this.state.layerDrag || !flag || !this.selectedWidget?.[flag]) return
       this.finishColorEdit()
       const before = clone(this.state.draft)
