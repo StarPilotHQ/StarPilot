@@ -389,7 +389,7 @@ class TestProjectionLayout(unittest.TestCase):
     before = copy.deepcopy(base)
     document = default_layout(SCREEN)
     converted = projection_customization(document, base)
-    own = (*PROJECTION_WIDGETS, 'jetlink_status', 'pip_left', 'pip_right', 'current_speed', 'cruise_limits')
+    own = (*PROJECTION_WIDGETS, 'jetlink_status', 'signal_prompt', 'pip_left', 'pip_right', 'current_speed', 'cruise_limits')
     self.assertEqual(converted['layouts']['large']['current_speed'], {'x': 640, 'y': 30, 'enabled': True, 'scale': 100, 'opacity': 0})
     self.assertEqual(converted['layouts']['large']['cruise_limits'], {'x': 88, 'y': 75, 'enabled': True, 'scale': 100, 'opacity': 0})
     native = {key: value for key, value in converted['layouts']['large'].items() if key not in own}

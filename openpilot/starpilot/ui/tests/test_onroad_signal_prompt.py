@@ -282,3 +282,13 @@ def test_bad_suggestion_settings_are_rejected(field, bad):
   document['layouts']['compact']['signal_prompt'][field] = bad
   with pytest.raises(ValueError):
     validate_document(document)
+
+
+@pytest.mark.parametrize('profile,bounds', [(Profile.COMPACT, (164, 93, 142, 42)), (Profile.LARGE, (600, 700, 254, 72))])
+def test_suggestion_never_blocks_road_cards(profile, bounds):
+  from openpilot.starpilot.software.zerog_views import road_clear
+  current = state()
+  document = default_document()
+  for key, widget in document['layouts'][str(profile)].items():
+    widget['enabled'] = key == 'signal_prompt'
+  assert road_clear(replace(current, customization=document, viewport_width=1860), profile, bounds)
