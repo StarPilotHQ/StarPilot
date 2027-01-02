@@ -3,7 +3,7 @@ from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, make_tester_present_msg, structs
 from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.lateral import (apply_driver_steer_torque_limits, apply_std_steer_angle_limits,
-                                apply_steer_angle_limits_vm, common_fault_avoidance)
+                                apply_steer_angle_limits_vm, common_fault_avoidance, get_max_angle_vm)
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.jacobw_angle import MAX_ANGLE as JACOBW_MAX_ANGLE, filter_angle as jacobw_filter_angle, limit_angle as jacobw_limit_angle
@@ -251,6 +251,10 @@ class CarController(CarControllerBase):
                                                      self.p.FIXED_ANGLE_LIMITS)
         elif self.CP.carFingerprint in (CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025):
           assert self.VM is not None
+          if angle_active and not self.angle_was_active and self.CP.carFingerprint == CAR.SUBARU_CROSSTREK_2025:
+            speed = max(CS.out.vEgoRaw - 1., 1.)
+            maximum = min(JACOBW_MAX_ANGLE, get_max_angle_vm(speed, self.VM, self.p))
+            angle_active = abs(self.apply_angle_last) < maximum
           apply_angle, angle_active = jacobw_limit_angle(
             angle_target, self.apply_angle_last, CS.out.vEgo,
             CS.out.steeringAngleDeg, angle_active, self.p, self.VM)

@@ -183,3 +183,19 @@ def test_hackathon_acceleration_sweep(sign):
     # The wire quantizes to .01 degree; allow only that quantization in acceleration.
     quantization = abs(controller.VM.calc_curvature(math.radians(.01), speed, 0.)) * speed ** 2
     assert peak <= MAX_LATERAL_ACCEL + quantization + 1e-3
+
+
+@pytest.mark.parametrize('sign', (-1, 1))
+def test_crosstrek_reengagement_waits_for_transmitted_angle_inside_limits(sign):
+  _, controller, command, state = setup_controller(CAR.SUBARU_CROSSTREK_2025)
+  for speed in (2., 25.):
+    state.out.vEgo = state.out.vEgoRaw = speed
+    maximum = min(190., get_max_angle_vm(max(speed - 1., 1.), controller.VM, controller.p))
+    state.out.steeringAngleDeg = sign * (maximum + 1.)
+    command.latActive = False
+    assert not step(controller, command, state)[1]['LKAS_Request']
+    command.latActive = True
+    assert not step(controller, command, state)[1]['LKAS_Request']
+    state.out.steeringAngleDeg = 0.
+    assert not step(controller, command, state)[1]['LKAS_Request']
+    assert step(controller, command, state)[1]['LKAS_Request']
